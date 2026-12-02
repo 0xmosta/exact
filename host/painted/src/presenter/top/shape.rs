@@ -199,12 +199,13 @@ fn closes(kernel: &Kernel, row: &NodeRef<'_>, pop: &NodeRef<'_>, modal: bool) ->
     Invocation::of(kernel, row).is_some_and(|i| i.closes(pop, modal))
 }
 
-/// A node's text: a `text`'s own, white space collapsed; else its
-/// children's, a space between them, less what is hidden from assistive
-/// technology (a submenu row's `›`).
+/// A node's text: a `text`'s own as it is read (`NodeRef::read_runs`: an
+/// image in it is its label), white space collapsed; else its children's, a
+/// space between them, less what is hidden from assistive technology (a
+/// submenu row's `›`).
 fn text_of(kernel: &Kernel, node: &NodeRef<'_>) -> String {
     if node.node_type == NodeType::Text {
-        let text: String = node.text_runs().iter().map(|r| &*r.text).collect();
+        let text = node.read_runs().concat();
         return text.split_whitespace().collect::<Vec<_>>().join(" ");
     }
     node.children()

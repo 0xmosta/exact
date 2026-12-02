@@ -229,6 +229,18 @@ impl NodeArena {
         false
     }
 
+    /// A face's text as read ([`Self::read_runs`]), its white space collapsed
+    /// as its `white-space` has the web collapse it.
+    fn read_words(&self, text: u32) -> String {
+        let words = self.read_runs(text).concat();
+        let white_space = self
+            .computed_source(text, StyleId::WhiteSpace)
+            .white_space
+            .model();
+        exact_textflow::collapse(&[words.as_str()], white_space)
+            .map_or(words, |collapsed| collapsed.runs.concat())
+    }
+
     pub(crate) fn press_face(&self, slot: u32) -> Option<PressFace> {
         if !self.is_native_button(slot) && self.node_type(slot) != NodeType::Pressable {
             return None;
@@ -247,15 +259,7 @@ impl NodeArena {
                 NodeType::Text => {
                     texts += 1;
                     if texts <= 2 {
-                        let mut runs = Vec::new();
-                        self.text_runs(child, &mut runs);
-                        let text: String = runs.iter().map(|r| &*r.text).collect();
-                        let white_space = self
-                            .computed_source(child, StyleId::WhiteSpace)
-                            .white_space
-                            .model();
-                        let text = exact_textflow::collapse(&[text.as_str()], white_space)
-                            .map_or(text, |collapsed| collapsed.runs.concat());
+                        let text = self.read_words(child);
                         let text = (!text.is_empty()).then_some(text);
                         if texts == 1 {
                             face.title = text;
@@ -387,9 +391,7 @@ impl NodeArena {
                 if !shown(*text) {
                     return None;
                 }
-                let mut runs = Vec::new();
-                self.text_runs(*text, &mut runs);
-                let words: String = runs.iter().map(|r| &*r.text).collect();
+                let words = self.read_words(*text);
                 let words = words.trim();
                 if words.is_empty() {
                     return None;

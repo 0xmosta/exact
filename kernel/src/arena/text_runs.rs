@@ -1,8 +1,10 @@
 //! The text runs a box's leaves make (LLP 1064 D5, LLP 1011.002): their text as shown, their
 //! leaves in order, and a reservation's text.
 
+use std::borrow::Cow;
+
 use super::NodeArena;
-use crate::generated::{FieldSizing, NodeType, PropId, StyleId};
+use crate::generated::{FieldSizing, NodeType, PropId, StyleId, Visibility};
 use crate::text::TextRun;
 
 impl NodeArena {
@@ -212,5 +214,28 @@ impl NodeArena {
                 _ => {}
             }
         }
+    }
+
+    /// [`crate::NodeRef::read_runs`] of the paragraph at `slot`.
+    pub(crate) fn read_runs(&self, slot: u32) -> Vec<Cow<'_, str>> {
+        let (mut runs, mut leaves) = (Vec::new(), Vec::new());
+        self.text_runs(slot, &mut runs);
+        self.text_leaves(slot, &mut leaves);
+        runs.into_iter()
+            .zip(leaves)
+            .map(|(run, leaf)| {
+                if run.inline.is_none() {
+                    return run.text;
+                }
+                let props = self.props(leaf);
+                if props.bool(PropId::AccessibilityElementsHidden) == Some(true)
+                    || self.computed_source(leaf, StyleId::Visibility).visibility
+                        != Visibility::Visible
+                {
+                    return "".into();
+                }
+                props.str(PropId::AccessibilityLabel).unwrap_or("").into()
+            })
+            .collect()
     }
 }

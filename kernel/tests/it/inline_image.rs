@@ -217,8 +217,13 @@ fn a_hidden_image_is_no_run() {
 }
 
 #[test]
-fn a_nonvisible_image_keeps_its_box_but_contributes_no_readable_label() {
-    for visibility in ["visible", "hidden", "collapse"] {
+fn a_nonvisible_or_aria_hidden_image_keeps_its_box_and_reads_as_nothing() {
+    for (visibility, aria_hidden, label) in [
+        ("visible", false, "star"),
+        ("hidden", false, ""),
+        ("collapse", false, ""),
+        ("visible", true, ""),
+    ] {
         let mut k = paragraph(
             &[
                 (StyleId::Height, "20px"),
@@ -230,23 +235,26 @@ fn a_nonvisible_image_keeps_its_box_but_contributes_no_readable_label() {
         k.apply(
             1,
             2,
-            &[Op::SetProp {
-                id: 4,
-                prop: PropId::AccessibilityLabel,
-                value: "star".into(),
-            }],
+            &[
+                Op::SetProp {
+                    id: 4,
+                    prop: PropId::AccessibilityLabel,
+                    value: "star".into(),
+                },
+                Op::SetProp {
+                    id: 4,
+                    prop: PropId::AccessibilityElementsHidden,
+                    value: aria_hidden.into(),
+                },
+            ],
         )
         .unwrap();
         let paragraph = k.node(2).unwrap();
         assert_eq!(paragraph.text_runs()[1].inline.unwrap().width, 30.0);
         assert_eq!(
             paragraph.read_runs(),
-            [
-                "ab",
-                if visibility == "visible" { "star" } else { "" },
-                " ef"
-            ],
-            "{visibility}"
+            ["ab", label, " ef"],
+            "visibility={visibility}, aria-hidden={aria_hidden}"
         );
     }
 }

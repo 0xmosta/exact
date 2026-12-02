@@ -56,7 +56,9 @@ component App
         text "S"
       column id="traymenu" popover="auto"
         button testId="open" press=open
-          text "Open Snap"
+          text
+            text "Open "
+            text "Snap" font-weight=600
         hr
         button testId="pause" disabled=true
           text "Pause"

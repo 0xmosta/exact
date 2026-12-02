@@ -864,3 +864,70 @@ fn a_scale_only_measurement_revision_remeasures_without_a_tree_edit() {
     layout(&mut k);
     assert_eq!(calls.get(), 0, "the new revision's offers are reused");
 }
+
+#[test]
+fn an_image_in_a_title_or_a_badge_is_read_as_its_label() {
+    // Tab 2 holds its title 3, whose runs are `One `, the image 7 and
+    // ` two`, and a badge box 8 whose text 9 holds `3 `, the image 10 and
+    // ` new`.
+    let mut k = tree(Box::new(MonospaceMeasurer::default()));
+    let create = |id, node_type| Op::CreateView { id, node_type };
+    let children = |id, children: &[u32]| Op::SetChildren {
+        id,
+        children: children.to_vec(),
+    };
+    k.apply(
+        0,
+        2,
+        &[
+            create(6, NodeType::Text),
+            create(7, NodeType::Image),
+            create(8, NodeType::View),
+            create(9, NodeType::Text),
+            create(10, NodeType::Image),
+            create(11, NodeType::Text),
+            create(12, NodeType::Text),
+            Op::ClearProp {
+                id: 3,
+                prop: PropId::Text,
+            },
+            prop(6, PropId::Text, "One "),
+            prop(4, PropId::Text, " two"),
+            prop(11, PropId::Text, "3 "),
+            prop(12, PropId::Text, " new"),
+            prop(2, PropId::AccessibilityRole, "tab"),
+            prop(2, PropId::AccessibilityControls, "panel"),
+            Op::SetStyle {
+                id: 8,
+                patch: rows(&[(StyleId::BackgroundColor, "red")]),
+            },
+            children(3, &[6, 7, 4]),
+            children(9, &[11, 10, 12]),
+            children(8, &[9]),
+            children(2, &[3, 8]),
+        ],
+    )
+    .unwrap();
+    let read = |k: &Kernel| {
+        let face = k.press_face(2).unwrap();
+        (face.title.unwrap(), face.badge.unwrap())
+    };
+    assert_eq!(read(&k), ("One two".into(), "3 new".into()), "no label");
+    k.apply(
+        0,
+        3,
+        &[
+            prop(7, PropId::AccessibilityLabel, "star"),
+            prop(10, PropId::AccessibilityLabel, "moon"),
+        ],
+    )
+    .unwrap();
+    assert_eq!(read(&k), ("One star two".into(), "3 moon new".into()));
+    let hidden = |id| Op::SetProp {
+        id,
+        prop: PropId::AccessibilityElementsHidden,
+        value: PropValue::Bool(true),
+    };
+    k.apply(0, 4, &[hidden(7), hidden(10)]).unwrap();
+    assert_eq!(read(&k), ("One two".into(), "3 new".into()), "aria-hidden");
+}

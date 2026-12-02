@@ -341,30 +341,12 @@ impl<'a> NodeRef<'a> {
         leaves
     }
 
-    /// [`Self::text_runs`]' text as it is read and copied (LLP 1011.002
-    /// D4): an image's `aria-label` in its run's place, nothing without one.
+    /// [`Self::text_runs`]' text as it is read and set in a title
+    /// (LLP 1011.002 D4): an image's `aria-label` in its run's place, and
+    /// nothing for an image that has none, is `aria-hidden` or is not
+    /// `visibility: visible`.
     pub fn read_runs(&self) -> Vec<std::borrow::Cow<'a, str>> {
-        let mut leaves = Vec::new();
-        self.arena.text_leaves(self.slot, &mut leaves);
-        let arena = self.arena;
-        self.text_runs()
-            .into_iter()
-            .zip(leaves)
-            .map(|(run, leaf)| match run.inline {
-                Some(_)
-                    if arena.computed_source(leaf, StyleId::Visibility).visibility
-                        != crate::Visibility::Visible =>
-                {
-                    "".into()
-                }
-                Some(_) => arena
-                    .props(leaf)
-                    .str(PropId::AccessibilityLabel)
-                    .unwrap_or("")
-                    .into(),
-                None => run.text,
-            })
-            .collect()
+        self.arena.read_runs(self.slot)
     }
 
     /// The scale this paragraph is drawn at, as its last layout chose it

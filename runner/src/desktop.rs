@@ -84,7 +84,8 @@ pub fn label(kernel: &Kernel, id: ViewId) -> String {
     }
     let mut text = String::new();
     for d in kernel.preorder_where(&[id], |t, _| t == NodeType::Text) {
-        if let Some(n) = kernel.node(d) {
+        // An inline text's words are among its paragraph's runs.
+        if let Some(n) = kernel.node(d).filter(|n| !n.is_inline_run()) {
             text.extend(n.read_runs().iter().map(|r| r.to_string()));
         }
     }
