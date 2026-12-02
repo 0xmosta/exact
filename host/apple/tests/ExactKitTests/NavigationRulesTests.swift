@@ -16,8 +16,10 @@ final class NavigationRulesTests: XCTestCase {
         _ = NSApplication.shared
         let p = Presenter()
         defer { p.reset() }
-        func apply(_ ops: [[String: Any]]) {
-            p.apply(batchFixture(ops: ops, timers: false, motion: false, clock: nil, error: nil))
+        func apply(_ ops: [[String: Any]], segments: [SegmentGroup]? = nil) {
+            var batch = batchFixture(ops: ops, timers: false, motion: false, clock: nil, error: nil)
+            batch.segmentGroups = segments
+            p.apply(batch)
         }
         apply([
             ["op": "create", "id": 1, "kind": "view", "props": ["accessibilityRole": "tablist"]],
@@ -29,7 +31,7 @@ final class NavigationRulesTests: XCTestCase {
             ["op": "children", "id": 3, "ids": [5]],
             ["op": "children", "id": 1, "ids": [2, 3]],
             ["op": "roots", "ids": [1]],
-        ])
+        ], segments: [SegmentGroup(id: 1, kind: .segmented, members: [2, 3], reports: true)])
         let owner = try XCTUnwrap(p.views[1]), icon = try XCTUnwrap(p.views[4])
         let segments = try XCTUnwrap(owner.subviews.first { $0 is NSSegmentedControl } as? NSSegmentedControl)
         for name in ["airpodsmax", "exact.nonexistent.symbol", "", "airpodsmax"] {

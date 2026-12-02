@@ -189,7 +189,6 @@ impl Kernel {
     }
 
     fn publish_document_commit(&mut self, mut receipt: CommitReceipt) -> CommitReceipt {
-        self.arena.settle_segments();
         let changed = !receipt.created.is_empty()
             || !receipt.destroyed.is_empty()
             || !receipt.touched.is_empty();

@@ -132,7 +132,7 @@ final class AccessibilityTreeMacTests: XCTestCase {
         XCTAssertNil(p.segments.control(of: 30))
         XCTAssertFalse(tab.isHidden)
         reads("as authored")
-        p.apply(wireBatch([["op": "props", "id": 30, "set": ["accessibilityRole": "tablist"]]]))
+        p.apply(wireBatch([["op": "props", "id": 30, "set": ["accessibilityRole": "tablist"]]], segments: [segmented(30, [31, 32])]))
         XCTAssertNotNil(p.segments.control(of: 30))
         XCTAssertTrue(tab.isHidden)
         reads("drawn by the segmented control")

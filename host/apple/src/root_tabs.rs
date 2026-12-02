@@ -99,8 +99,8 @@ impl<D: DataSource> Host<D> {
         Ok(())
     }
 
-    /// Send each group whose UIKit control changed with the tree that produced it: `{"id", "kind", "members"}`,
-    /// with no kind for a group whose members are drawn as authored.
+    /// Send each group whose Apple control changed with the tree that produced it: `{"id", "kind", "members",
+    /// "reports"}`, with no kind for a group whose members are drawn as authored.
     pub(super) fn segment_groups(&mut self, batch: &mut Batch) {
         let groups = self.runner.kernel_mut().take_apple_groups();
         if groups.is_empty() {
@@ -108,13 +108,14 @@ impl<D: DataSource> Host<D> {
         }
         let said: Vec<serde_json::Value> = (groups.into_iter())
             .map(|(id, group)| match group {
-                Some((kind, members)) => serde_json::json!({
+                Some(draw) => serde_json::json!({
                     "id": id,
-                    "kind": match kind {
+                    "kind": match draw.kind {
                         exact_kernel::segmented::AppleKind::Segmented => "segmented",
                         exact_kernel::segmented::AppleKind::TabBar => "tabBar",
                     },
-                    "members": members,
+                    "members": draw.members,
+                    "reports": draw.reports,
                 }),
                 None => serde_json::json!({ "id": id }),
             })

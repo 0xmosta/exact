@@ -1,13 +1,12 @@
 // The segmented control a presenter's segment host draws for a tablist or
 // radio group, measured before the layout that places it
-// (`TextMeasurer::segmented_size`). On iOS and tvOS the kernel decides which
-// groups UIKit draws (`NodeArena::apple_group`) and asks for its control at
-// the group's control size alone: UIKit's control is one height whatever its
-// segments (`SegmentHost.heights`), measured as the session's traits are set,
-// so the answer is the drawn control's and the host reports nothing. On the
-// Mac the kernel asks with the group's segments, as AppKit's control is as
-// wide as they are: each request's control is measured, on main, and the
-// host's report of the control it draws stands.
+// (`TextMeasurer::segmented_size`). The kernel decides which groups a host
+// draws (`NodeArena::apple_group`), and the answer is the drawn control's, so
+// the host reports nothing for it. On iOS and tvOS the kernel asks at the
+// group's control size alone: UIKit's control is one height whatever its
+// segments (`SegmentHost.heights`), measured as the session's traits are set.
+// On the Mac it asks with the group's segments, as AppKit's control is as
+// wide as they are: each request's control is measured, on main.
 #if os(iOS) || os(tvOS)
 import UIKit
 #else
@@ -84,11 +83,11 @@ final class SegmentedMeasureCache: @unchecked Sendable {
     /// Each request's size at the session's appearance, within a budget: a
     /// session's history of segments is not kept.
     private var entries = RecentMeasures<SegmentedMeasureRequest, CGSize?>(entries: 64, bytes: 16 << 10) { request, _ in
-        request.faces.reduce(16) { bytes, face in
+        request.faces.reduce(MemoryLayout<SegmentedMeasureRequest>.stride) { bytes, face in
             switch face {
-            case .title(let words): bytes + words.utf8.count
-            case .symbol(let role): bytes + role.utf8.count
-            case .picture: bytes + 1
+            case .title(let words): bytes + MemoryLayout<SegmentedMeasureRequest.Face>.stride + words.utf8.count
+            case .symbol(let role): bytes + MemoryLayout<SegmentedMeasureRequest.Face>.stride + role.utf8.count
+            case .picture: bytes + MemoryLayout<SegmentedMeasureRequest.Face>.stride
             }
         }
     }

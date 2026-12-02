@@ -155,7 +155,7 @@ final class SymbolColorMacTests: XCTestCase {
         ops.append(["op": "create", "id": 400, "kind": "image", "props": symbol, "handlers": [], "style": style])
         ops.append(["op": "frame", "id": 400, "x": 0.0, "y": 0.0, "w": 24.0, "h": 24.0])
         ops.append(["op": "children", "id": 1, "ids": [100, 200, 300, 400]])
-        p.apply(wireBatch(ops))
+        p.apply(wireBatch(ops, segments: [segmented(100, [102, 104], reports: true), segmented(200, [202, 204], reports: true)]))
         XCTAssertGreaterThan(pixels(try presentedImage(p, 400)).green, 0, "a page symbol bakes its written green")
         XCTAssertGreaterThan(pixels(try presentedImage(p, 303)).green, 0, "a one-tab tablist stays as authored: its image is the page's")
         for owner: UInt32 in [100, 200] {

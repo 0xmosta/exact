@@ -41,7 +41,7 @@ final class HeaderMacTests: XCTestCase {
     /// Back control (21), its heading (22) and a Share button (23, text);
     /// then its page (25). `extra` is applied in the same batch, before the
     /// roots are set.
-    private func fixture(selected: String = "a", extra: [[String: Any]] = []) -> Presenter {
+    private func fixture(selected: String = "a", extra: [[String: Any]] = [], segments: [[String: Any]] = []) -> Presenter {
         _ = NSApplication.shared
         let p = Presenter()
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 700, height: 400), styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
@@ -64,7 +64,7 @@ final class HeaderMacTests: XCTestCase {
         ops += [children(20, [21, 22, 23]), children(3, [20, 25])]
         ops += extra
         ops += [children(1, [2, 3]), ["op": "roots", "ids": [1]]]
-        p.apply(wireBatch(ops))
+        p.apply(segments.isEmpty ? wireBatch(ops) : wireBatch(ops, segments: segments))
         return p
     }
     private func select(_ key: String, in p: Presenter) {
@@ -894,7 +894,7 @@ final class HeaderMacTests: XCTestCase {
         let tablist = view(17, "view", ["accessibilityRole": "tablist", "accessibilityLabel": "Filter"])
             + tab(171, "All", selected: true) + tab(172, "Unread") + tab(173, "Flagged")
             + [children(17, [171, 172, 173]), children(10, [11, 12, 17, 13, 14])]
-        let p = fixture(extra: tablist)
+        let p = fixture(extra: tablist, segments: [segmented(17, [171, 172, 173])])
         // Leave room for AppKit's expanded segments.
         window.setContentSize(NSSize(width: 1200, height: 400))
         var pressed: [UInt32] = []
@@ -966,14 +966,14 @@ final class HeaderMacTests: XCTestCase {
         XCTAssertEqual(renamed.selectedIndex, 1)
 
         // A tab that shows a symbol is no segment of a toolbar's group: the header stays painted, whole.
-        p.apply(wireBatch(view(1721, "image", ["symbolName": "tray"]) + [children(172, [1721, 1720])]))
+        p.apply(wireBatch(view(1721, "image", ["symbolName": "tray"]) + [children(172, [1721, 1720])], segments: [authored(17)]))
         XCTAssertEqual(window.title, "Shelf")
         XCTAssertFalse(try node(p, 10).isHidden)
         XCTAssertEqual(identifiers(), [back])
         XCTAssertTrue(toolbar.centeredItemIdentifiers.isEmpty)
         XCTAssertTrue((p.toolbar.summary["headerKept"] as? String)?.contains("tablist") == true)
         XCTAssertFalse(p.toolbar.adopts(try node(p, 17)))
-        p.apply(wireBatch([children(172, [1720])]))
+        p.apply(wireBatch([children(172, [1720])], segments: [segmented(17, [171, 172, 173])]))
         XCTAssertEqual(window.title, "Library")
 
         // Let go: the page's own control is made of it again.

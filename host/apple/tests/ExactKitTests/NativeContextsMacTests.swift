@@ -93,7 +93,7 @@ final class NativeContextsMacTests: XCTestCase {
                      "style": ["appearance": "auto", "text_color": [0, 0, 0, 255]]],
                     ["op": "frame", "id": id, "x": Double(i) * 100, "y": 0.0, "w": 100.0, "h": 30.0]]
         }
-        p.apply(wireBatch(ops + [["op": "children", "id": 1, "ids": [2, 3, 4]], ["op": "roots", "ids": [1]]]))
+        p.apply(wireBatch(ops + [["op": "children", "id": 1, "ids": [2, 3, 4]], ["op": "roots", "ids": [1]]], segments: [segmented(1, [2, 3, 4])]))
         let segments = try XCTUnwrap(p.views[1]?.subviews.compactMap { $0 as? NSSegmentedControl }.first)
         XCTAssertEqual(segments.segmentCount, 3)
         XCTAssertNotNil(segments.image(forSegment: 0))
@@ -131,7 +131,7 @@ final class NativeContextsMacTests: XCTestCase {
                      "style": ["appearance": "auto", "text_color": [0, 0, 0, 255]]],
                     ["op": "frame", "id": id, "x": Double(i) * 100, "y": 0.0, "w": 100.0, "h": 30.0]]
         }
-        p.apply(wireBatch(ops + [["op": "children", "id": 1, "ids": [2, 3, 4]], ["op": "roots", "ids": [1]]]))
+        p.apply(wireBatch(ops + [["op": "children", "id": 1, "ids": [2, 3, 4]], ["op": "roots", "ids": [1]]], segments: [segmented(1, [2, 3, 4])]))
         let segments = try XCTUnwrap(p.views[1]?.subviews.compactMap { $0 as? NSSegmentedControl }.first)
         XCTAssertEqual(segments.segmentCount, 3)
         XCTAssertEqual((0..<3).map { segments.label(forSegment: $0) }, ["Week", "Month", "Year"])

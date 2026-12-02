@@ -25,7 +25,7 @@ final class SegmentsMacTests: XCTestCase {
             ["op": "children", "id": 10, "ids": [11, 12]],
             ["op": "roots", "ids": [10]],
             ["op": "frame", "id": 10, "x": 0.0, "y": 0.0, "w": 400.0, "h": 40.0],
-        ]))
+        ], segments: [segmented(10, [11, 12])]))
         return (p, w, try XCTUnwrap(p.segments.control(of: 10)))
     }
 
@@ -269,7 +269,10 @@ final class SegmentsMacTests: XCTestCase {
         return try XCTUnwrap(counts?["kernelLayouts"] as? Int, reply)
     }
 
-    func testSegmentsReportNativeHeightWithoutRepeatedOrStaleMeasurements() throws {
+    /// The control of segments the kernel reads is the size its measurer gave for them and reports nothing; it fills
+    /// the content box, padding around it, and a group the kernel keeps as authored gives its tabs back. A control a
+    /// hatch sizes, or of segments only the drawn control has (`reports`), reports its own size.
+    func testSegmentsTheKernelReadsReportNothingAndOthersTheirOwnSize() throws {
         _ = NSApplication.shared
         let p = Presenter()
         let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 200), styleMask: [.titled], backing: .buffered, defer: false)
@@ -291,65 +294,46 @@ final class SegmentsMacTests: XCTestCase {
             ["op": "children", "id": 10, "ids": [11, 12]],
             ["op": "roots", "ids": [10]],
             ["op": "frame", "id": 10, "x": 0.0, "y": 0.0, "w": 400.0, "h": 16.0],
-        ]))
+        ], segments: [segmented(10, [11, 12])]))
         let owner = try XCTUnwrap(p.views[10])
         let control = try XCTUnwrap(p.segments.control(of: 10))
         drain()
-        let size = try XCTUnwrap(reports.last ?? nil)
-        XCTAssertEqual(size, control.intrinsicContentSize, "the control's own size, not the box's")
-        XCTAssertGreaterThan(size.height, 16, "an unsized text row must not squash the native control")
-        XCTAssertEqual(control.frame, owner.contentBox(), "the kernel still owns the final box")
-        p.apply(wireBatch([["op": "frame", "id": 10, "x": 0.0, "y": 0.0,
-                            "w": 400.0, "h": Double(size.height)]]))
-        drain()
-        let count = reports.count
+        XCTAssertTrue(reports.isEmpty, "the measurer gave its size")
+        XCTAssertEqual(control.frame, owner.contentBox(), "the kernel owns the box")
+        let height = control.intrinsicContentSize.height
+        p.apply(wireBatch([["op": "style", "id": 10, "style": ["box_sizing": "border-box", "padding_top": 6.0, "padding_bottom": 4.0]],
+                           ["op": "frame", "id": 10, "x": 0.0, "y": 0.0, "w": 300.0, "h": Double(height + 10)],
+                           contentOp(10, 300, Double(height + 10), padding: [6, 0, 4, 0])]))
+        XCTAssertEqual(control.frame, owner.contentBox())
+        XCTAssertEqual(control.frame.height, height, "the padding does not squash the control")
+        // A hatch's segment width sizes the control: it reports its size, and withdraws it when the width goes
+        control.setWidth(120, forSegment: 0)
         p.segments.sync()
         drain()
-        XCTAssertEqual(reports.count, count, "unchanged native sizes are not published again")
-        p.apply(wireBatch([["op": "frame", "id": 10, "x": 0.0, "y": 0.0,
-                            "w": 300.0, "h": Double(size.height)]]))
+        XCTAssertEqual(reports.last ?? nil, control.intrinsicContentSize)
+        control.setWidth(0, forSegment: 0)
+        p.segments.sync()
         drain()
-        XCTAssertEqual(reports.count, count, "its height does not follow the box's width, so a resize does not remeasure")
-        XCTAssertEqual(control.frame, owner.contentBox())
-        // The control fills the content box, and its report is its own size
-        // under any box sizing: the runtime adds the group's padding and
-        // border around it (`segmented::apply_size`).
-        p.apply(wireBatch([["op": "style", "id": 10,
-                            "style": ["box_sizing": "border-box", "padding_top": 6.0, "padding_bottom": 4.0]],
-                           contentOp(10, 300, Double(size.height), padding: [6, 0, 4, 0])]))
+        XCTAssertEqual(reports.count, 2)
+        XCTAssertNil(reports.last ?? nil)
+        // Segments only the drawn control has report its size
+        p.apply(wireBatch([], segments: [segmented(10, [11, 12], reports: true)]))
         drain()
-        XCTAssertEqual(reports.count, count, "the padding changes no report")
-        p.apply(wireBatch([["op": "frame", "id": 10, "x": 0.0, "y": 0.0,
-                            "w": 300.0, "h": Double(size.height + 10)],
-                           contentOp(10, 300, Double(size.height + 10), padding: [6, 0, 4, 0])]))
-        XCTAssertEqual(control.frame, owner.contentBox())
-        XCTAssertEqual(control.frame.height, size.height, "the padding does not squash the control")
-        p.apply(wireBatch([["op": "style", "id": 10,
-                            "style": ["box_sizing": "content-box", "padding_top": 6.0, "padding_bottom": 4.0]]]))
-        drain()
-        XCTAssertEqual((reports.last ?? nil)?.height, size.height)
-        // Measured at zero width too: tabs replaced there still reserve it.
-        p.apply(wireBatch([["op": "frame", "id": 10, "x": 0.0, "y": 0.0, "w": 0.0, "h": 0.0],
-                           ["op": "children", "id": 10, "ids": [12, 11]]]))
-        drain()
-        XCTAssertEqual((reports.last ?? nil)?.height, size.height, "a zero-width tablist keeps its native minimum")
+        XCTAssertEqual(reports.last ?? nil, control.intrinsicContentSize)
         let replaced = try XCTUnwrap(p.segments.control(of: 10))
         p.apply(wireBatch([["op": "props", "id": 10,
-                            "set": ["accessibilityRole": "tablist", "accessibilityOrientation": "vertical"]]]))
+                            "set": ["accessibilityRole": "tablist", "accessibilityOrientation": "vertical"]]], segments: [authored(10)]))
         drain()
-        XCTAssertNil(reports.last ?? nil, "leaving the projection clears its native minimum")
+        XCTAssertEqual(reports.count, 3, "a group the kernel no longer draws a control for is told nothing")
         XCTAssertNil(control.superview)
         XCTAssertNil(replaced.superview)
         XCTAssertFalse(try XCTUnwrap(p.views[11]).isHidden)
     }
 
-    /// A segment shows the words of the children that stay, a leaving one's
-    /// none. A column header in a `thead` is its native header's, one in a
-    /// body a segmented control, as the runtime sizes them
-    /// (`table::column_header`). A group whose control goes as it leaves the
-    /// role, or becomes a header, reports nothing: the runtime forgets what it
-    /// said of a group that left the role, and a header's size is its own.
-    func testSegmentsReadTheTabsThatStayAndRetireWithoutAReport() throws {
+    /// A segment shows the words of the children that stay, a leaving one's none, and is named by its tab's name,
+    /// which an `aria-label` that says more gives it (LLP 1116 D6). A group whose control goes as it leaves the role
+    /// reports nothing: the runtime forgets what it said of it.
+    func testSegmentsShowTheirTabsWordsAndNamesAndRetireWithoutAReport() throws {
         let (p, _, control) = try tablist()
         var reports: [CGSize?] = []
         p.onIntrinsic = { sizes in
@@ -362,27 +346,13 @@ final class SegmentsMacTests: XCTestCase {
         XCTAssertEqual(control.label(forSegment: 0), "One More")
         p.apply(wireBatch([["op": "exit", "id": 15]]))
         XCTAssertEqual(control.label(forSegment: 0), "One", "a leaving child shows in no segment")
-
-        p.apply(wireBatch([
-            ["op": "create", "id": 30, "kind": "view", "props": ["semanticTag": "tbody"]],
-            ["op": "create", "id": 31, "kind": "view", "props": ["semanticTag": "tr"]],
-            ["op": "props", "id": 10, "set": ["accessibilityRole": "tablist", "semanticTag": "th"]],
-            ["op": "children", "id": 31, "ids": [10]],
-            ["op": "children", "id": 30, "ids": [31]],
-            ["op": "roots", "ids": [30]],
-        ]))
-        XCTAssertNotNil(p.segments.control(of: 10), "a body's column header")
-        drain()
-        let count = reports.count
-        p.apply(wireBatch([["op": "props", "id": 30, "set": ["semanticTag": "thead"]]]))
-        drain()
-        XCTAssertNil(p.segments.control(of: 10), "a header group's column header")
-        XCTAssertEqual(reports.count, count, "a header reports only its own size")
-        p.apply(wireBatch([["op": "props", "id": 30, "set": ["semanticTag": "tbody"]]]))
-        XCTAssertNotNil(p.segments.control(of: 10))
+        p.apply(wireBatch([["op": "props", "id": 12, "set": ["accessibilityRole": "tab", "testId": "two", "accessibilityLabel": "Second"]]]))
+        let second = try XCTUnwrap(control.accessibilityChildren()?.last as? NSAccessibilityElement)
+        XCTAssertEqual(control.label(forSegment: 1), "Two", "its words")
+        XCTAssertEqual(second.accessibilityLabel(), "Second", "its name")
         drain()
         let shown = reports.count
-        p.apply(wireBatch([["op": "props", "id": 10, "set": ["accessibilityRole": "group", "semanticTag": "th"]]]))
+        p.apply(wireBatch([["op": "props", "id": 10, "set": ["accessibilityRole": "group"]]], segments: [authored(10)]))
         drain()
         XCTAssertNil(p.segments.control(of: 10))
         XCTAssertEqual(reports.count, shown, "a group that left the role reports nothing")

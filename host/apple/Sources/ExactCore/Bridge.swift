@@ -1423,8 +1423,8 @@ public struct RootTabs: Equatable {
     }
 }
 
-/// What UIKit draws for a tablist or radio group, as the kernel decides it
-/// (`Kernel::take_apple_groups`, `NodeArena::apple_group`): the iOS and tvOS
+/// What an Apple host draws for a tablist or radio group, as the kernel
+/// decides it (`Kernel::take_apple_groups`, `NodeArena::apple_group`): the
 /// host draws exactly that, and the kernel has laid the group out for it.
 public struct SegmentGroup: Equatable {
     public enum Kind: Equatable { case segmented, tabBar }
@@ -1433,13 +1433,19 @@ public struct SegmentGroup: Equatable {
     public let kind: Kind?
     /// Its members, in order.
     public let members: [UInt32]
+    /// Whether the host reports the control's size, which only the drawn control has: a tab bar, and on the Mac a
+    /// segment the kernel does not read.
+    public let reports: Bool
 
-    public init(id: UInt32, kind: Kind?, members: [UInt32]) { (self.id, self.kind, self.members) = (id, kind, members) }
+    public init(id: UInt32, kind: Kind?, members: [UInt32], reports: Bool = false) {
+        (self.id, self.kind, self.members, self.reports) = (id, kind, members, reports)
+    }
 
     init?(_ o: [String: BatchValue]) {
         guard let id = o["id"]?.number else { return nil }
         let kind: Kind? = switch o["kind"]?.string { case "segmented": .segmented; case "tabBar": .tabBar; default: nil }
-        self.init(id: UInt32(id), kind: kind, members: (o["members"]?.array ?? []).compactMap { $0.number.map { UInt32($0) } })
+        self.init(id: UInt32(id), kind: kind, members: (o["members"]?.array ?? []).compactMap { $0.number.map { UInt32($0) } },
+                  reports: o["reports"] == .bool(true))
     }
 }
 

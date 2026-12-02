@@ -6,9 +6,9 @@
 //! the web's neutral segmented control, `host/web/neutral.css`'s track with
 //! the checked radio raised on it (LLP 1115.000 D17).
 //!
-//! Which group is one is iOS's rule (`NodeArena::apple_group`, which the iOS
-//! host draws): horizontal, no written `appearance: none`, each live child a
-//! native button with the group's member role (`tab` or `radio`). Material asks for two or
+//! Which group is one is the Apple hosts' rule (`NodeArena::apple_group`,
+//! which they draw): horizontal, no written `appearance: none`, each live
+//! child a native button with the group's member role (`tab` or `radio`). Material asks for two or
 //! more, each one text or one symbol. Navigation-root tabs keep their bar.
 //! The neutral look follows the web's sheet: `bordered` or `gray` members,
 //! and tablists with `aria-controls` keep their tab-bar treatment.
@@ -23,7 +23,7 @@
 mod apple;
 
 pub(crate) use apple::AppleGroup;
-pub use apple::AppleKind;
+pub use apple::{AppleDraw, AppleKind};
 
 use crate::arena::NodeArena;
 use crate::generated::{AlignItems, AlignSelf, Display, FlexDirection};
@@ -50,7 +50,7 @@ pub enum SegmentPlace {
 /// the answer (`Kernel::measure_segments`).
 #[derive(Clone, Debug)]
 pub(crate) struct SegmentMeasure {
-    pub(crate) request: Option<crate::SegmentedRequest>,
+    pub(crate) request: crate::SegmentedRequest,
     pub(crate) revision: u64,
     pub(crate) size: Option<(f32, f32)>,
 }
@@ -139,26 +139,12 @@ impl NodeArena {
     }
 
     /// The least the content box of `slot`, a tablist or radio group, can be
-    /// for the segmented control or tab bar an Apple host draws in it
-    /// (`Kernel::measure_segments`). On iOS and tvOS, for what the kernel
-    /// decides UIKit draws: a segmented control's measured height, or its
-    /// host's report where a hatch's look sizes it, and a tab bar's report.
-    /// On the Mac its host's report, else, until that report, what the
-    /// host's measurer answered for its segments; `None` for one its host
-    /// said it does not draw (`segments_declined`). Layout takes it as the
-    /// content box's minimum (`apply_size`).
+    /// for the control an Apple host draws in it (`Kernel::measure_segments`):
+    /// its host's report, which stands for what only the drawn control has,
+    /// else what the measurer answered for the control the kernel decided.
+    /// Layout takes it as the content box's minimum (`apply_size`).
     pub(crate) fn segment_size(&self, slot: u32) -> Option<(f32, f32)> {
-        if metrics::column() == Column::Ios {
-            // A report, of a tab bar or a control a hatch's look sizes, is what layout cannot know
-            let reported = self.segment_reports.get(&slot).copied();
-            return match self.apple_groups.get(&slot)?.kind {
-                AppleKind::Segmented => reported.or_else(|| self.segment_measures.get(&slot)?.size),
-                AppleKind::TabBar => reported,
-            };
-        }
-        if self.segments_declined.contains(slot) {
-            return None;
-        }
+        self.apple_groups.get(&slot)?;
         (self.segment_reports.get(&slot).copied())
             .or_else(|| self.segment_measures.get(&slot)?.size)
     }
@@ -166,184 +152,12 @@ impl NodeArena {
     /// Forget what the kernel knows of `slot`'s segmented control: it is
     /// gone.
     pub(crate) fn forget_segments(&mut self, slot: u32) {
-        self.leave_segments(slot);
+        self.segment_groups.remove(slot);
+        self.segment_measures.remove(&slot);
+        self.segment_reports.remove(&slot);
         self.apple_groups.remove(&slot);
         self.segments_dirty.remove(slot);
         self.apple_changed.remove(slot);
-        self.segment_reports.remove(&slot);
-        self.segments_declined.remove(slot);
-    }
-
-    /// `slot` is no longer a tablist or radio group: the kernel asks about it
-    /// no more. What its host last said of it stays to the end of the commit,
-    /// as a role cleared and restored in one commit reaches its host as no
-    /// change (`settle_segments`).
-    fn leave_segments(&mut self, slot: u32) {
-        self.segment_groups.remove(slot);
-        self.segments_unreported.remove(slot);
-        self.segment_measures.remove(&slot);
-        self.segments_left.insert(slot);
-    }
-
-    /// The end of a commit: what the hosts said of each group that left the
-    /// role in it and is still out of it goes, as its host forgets it too.
-    pub(crate) fn settle_segments(&mut self) {
-        if self.segments_left.is_empty() {
-            return;
-        }
-        let left: Vec<u32> = self.segments_left.iter().collect();
-        self.segments_left.clear();
-        for slot in left {
-            if !self.segment_groups.contains(slot) {
-                self.segment_reports.remove(&slot);
-                self.segments_declined.remove(slot);
-            }
-        }
-    }
-
-    /// The segments of the segmented control an Apple host draws for
-    /// `slot`, which its measurer sizes (`TextMeasurer::segmented_size`).
-    /// It follows each host's rule (`SegmentsIOS.sync`, `SegmentsMac.sync`)
-    /// and says nothing where it cannot follow it exactly: a horizontal
-    /// `tablist` or `radiogroup` with no written `appearance: none`, not a
-    /// navigation root's own list, whose buttons of the member role that
-    /// handle a press (`presses`) are two or more, none its host may lift
-    /// out of the group (`liftable`), each one segment (`segment_face`). On
-    /// the Mac a list, whose rows a table may take, is not asked about. A tab
-    /// that is a symbol over its words, as each of an iOS tab bar's is, is no
-    /// segment.
-    pub(crate) fn native_segments(&self, slot: u32) -> Option<crate::SegmentedRequest> {
-        let column = metrics::column();
-        if !matches!(column, Column::Ios | Column::Mac)
-            || (column == Column::Mac && self.node_type(slot) == crate::NodeType::List)
-        {
-            return None;
-        }
-        let props = self.props(slot);
-        let member = match props.str(PropId::AccessibilityRole) {
-            Some("tablist") => "tab",
-            Some("radiogroup") => "radio",
-            _ => return None,
-        };
-        let style = self.style(slot);
-        if props.str(PropId::AccessibilityOrientation) == Some("vertical")
-            || (style.written.has(StyleId::Appearance)
-                && style.appearance == crate::Appearance::None)
-            || (member == "tab" && self.navigation_root_list(slot))
-        {
-            return None;
-        }
-        let members: Vec<u32> = (self.children(slot).iter().copied())
-            .filter(|&c| {
-                self.is_live(c)
-                    && (self.is_native_button(c) || self.node_type(c) == crate::NodeType::Pressable)
-                    && self.props(c).str(PropId::AccessibilityRole) == Some(member)
-                    && self.presses.contains(c)
-            })
-            .collect();
-        if members.len() < 2 || members.iter().any(|&m| self.liftable(m)) {
-            return None;
-        }
-        let segments = (members.iter())
-            .map(|&m| self.segment_face(m, column))
-            .collect::<Option<Vec<_>>>()?;
-        Some(crate::SegmentedRequest {
-            segments,
-            control_size: style.control_size,
-        })
-    }
-
-    /// Whether `slot`'s host may lift it out of its parent's view, where a
-    /// segment host reads it from: out of flow (`top_layer::layout_position`,
-    /// a popover in the top layer included), or a shared element a transition
-    /// can fly.
-    fn liftable(&self, slot: u32) -> bool {
-        matches!(
-            crate::style::top_layer::layout_position(self, slot),
-            crate::PositionType::Absolute | crate::PositionType::Fixed
-        ) || self.props(slot).get(PropId::SharedElement).is_some()
-    }
-
-    /// The segment `slot`, a tab or a radio, shows (`NodeView.segmentFace`),
-    /// where the kernel reads it exactly as its host does: a native button's
-    /// words alone or symbol alone; on iOS and tvOS a button whose child is
-    /// one picture, as UIKit's control is one height whatever its pictures;
-    /// a button whose children are texts, its title their words as written,
-    /// joined, but those not shown (`accessibleText`). `None` where a child
-    /// is hidden from accessibility, as its host keeps the tab as authored,
-    /// or one its host may lift out of the button (`liftable`); for a picture on the
-    /// Mac, whose size is the one its host lays out; and for words the kernel
-    /// cannot read as its host does: Markdown, a text of spans, and on the
-    /// Mac, whose title is the tab's accessible name, a child's own name. On
-    /// the Mac a symbol is its SF Symbol, as the button's face draws it; a
-    /// role with none draws a custom icon, whose size its host lays out.
-    fn segment_face(&self, slot: u32, column: Column) -> Option<crate::SegmentFace> {
-        if self.is_native_button(slot) {
-            let face = self
-                .press_face(slot)
-                .filter(|face| face.fits && !face.raster)?;
-            return match (face.title, face.symbol) {
-                (Some(title), None) => self.mac_titled(slot, column, title),
-                (None, Some(role)) => {
-                    let name = crate::apple_symbol_name(&role);
-                    (column == Column::Ios || !name.is_empty())
-                        .then(|| crate::SegmentFace::Symbol(name.to_owned()))
-                }
-                _ => None,
-            };
-        }
-        let children = self.children(slot);
-        let unread = |c: &u32| {
-            self.props(*c).bool(PropId::AccessibilityElementsHidden) == Some(true)
-                || self.liftable(*c)
-        };
-        if children.iter().any(unread) {
-            return None;
-        }
-        if let [image] = children {
-            if self.node_type(*image) == crate::NodeType::Image {
-                return (column == Column::Ios).then_some(crate::SegmentFace::Picture);
-            }
-        }
-        let mut words = Vec::new();
-        for &c in children {
-            let props = self.props(c);
-            if self.node_type(c) != crate::NodeType::Text
-                || !self.children(c).is_empty()
-                || self.markup(c) != crate::text::Markup::None
-                || props.get(PropId::Atoms).is_some()
-                || (column == Column::Mac
-                    && (props.get(PropId::AccessibilityLabel).is_some()
-                        || props.get(PropId::AccessibilityLabelledBy).is_some()))
-            {
-                return None;
-            }
-            if self.style(c).display == Display::None {
-                continue;
-            }
-            // The words as shown, transformed as their host's runs carry them
-            match self.shown_text(c) {
-                Some(text) if !text.is_empty() => words.push(text),
-                _ => {}
-            }
-        }
-        let title = words.join(" ");
-        if title.is_empty() {
-            return None;
-        }
-        self.mac_titled(slot, column, title)
-    }
-
-    /// A title segment for `slot`; on the Mac only where its `aria-label`,
-    /// if it has one that is not empty, is the title, and no other element
-    /// names it: AppKit shows a title segment's accessible name as its label
-    /// (`NodeView.accessibleName`).
-    fn mac_titled(&self, slot: u32, column: Column, title: String) -> Option<crate::SegmentFace> {
-        let props = self.props(slot);
-        let renamed = props.get(PropId::AccessibilityLabelledBy).is_some()
-            || (props.str(PropId::AccessibilityLabel))
-                .is_some_and(|label| !label.is_empty() && label != title);
-        (column != Column::Mac || !renamed).then_some(crate::SegmentFace::Title(title))
     }
 
     /// Whether `slot` is itself a grouped list's row: as the web's sheet has
@@ -558,19 +372,13 @@ pub(crate) fn prop_changed(
         let container = matches!(arena.node_type(slot), View | List | ScrollView)
             && matches!(metrics::column(), Column::Ios | Column::Mac);
         let group = arena.props(slot).str(PropId::AccessibilityRole);
-        if container && matches!(group, Some("tablist" | "radiogroup")) {
-            let reported =
-                arena.segment_reports.contains_key(&slot) || arena.segments_declined.contains(slot);
-            if arena.segment_groups.insert(slot) {
-                if !reported {
-                    arena.segments_unreported.insert(slot);
-                }
-                // Restyle it to take its control's size again, from a report it kept too
-                restyle(arena, layout, &[slot]);
-            }
-        } else if arena.segment_groups.contains(slot) {
-            // The size it held goes with the role
-            arena.leave_segments(slot);
+        let joins = container && matches!(group, Some("tablist" | "radiogroup"));
+        if if joins {
+            arena.segment_groups.insert(slot)
+        } else {
+            arena.segment_groups.remove(slot)
+        } {
+            // Decided again, and the size it held goes with a role it leaves
             restyle(arena, layout, &[slot]);
         }
     }
@@ -607,7 +415,10 @@ fn changed(
     touched: &mut Vec<crate::NodeKey>,
 ) -> bool {
     let column = metrics::column();
-    if !matches!(column, Column::Material | Column::Neutral | Column::Ios) {
+    if !matches!(
+        column,
+        Column::Material | Column::Neutral | Column::Ios | Column::Mac
+    ) {
         return false;
     }
     let group = |s: u32| {
@@ -633,8 +444,29 @@ fn changed(
             groups.extend(std::iter::once(slot).filter(|s| role || group(*s)));
             groups.extend(parent.filter(|p| group(*p)));
         }
-        Change::Prop(PropId::Text | PropId::ImageSource | PropId::AccessibilityElementsHidden) => {
-            groups.extend(parent.and_then(|p| arena.parent(p)).filter(|g| group(*g)));
+        Change::Prop(PropId::SemanticTag | PropId::Scope) => {
+            // A column header in a header group is its native header's (`table::column_header`): its cell's tag and
+            // scope and its row group's tag decide it
+            groups.extend(std::iter::once(slot).filter(|s| group(*s)));
+            for &row in arena.children(slot) {
+                groups.extend(arena.children(row).iter().copied().filter(|s| group(*s)));
+            }
+        }
+        Change::Prop(
+            PropId::Text
+            | PropId::ImageSource
+            | PropId::AccessibilityElementsHidden
+            | PropId::Markup
+            | PropId::Atoms,
+        ) => {
+            // A member's child, or a span of one, which decide the member's segment (`apple_group`)
+            let group_above = parent.and_then(|p| arena.parent(p));
+            groups.extend(group_above.filter(|g| group(*g)));
+            groups.extend(
+                group_above
+                    .and_then(|g| arena.parent(g))
+                    .filter(|g| group(*g)),
+            );
         }
         Change::Prop(PropId::NavigationKey) => {
             // Root-tab discovery stops at route keys. A new key can hide
@@ -684,8 +516,8 @@ fn changed(
     }
     groups.sort_unstable();
     groups.dedup();
-    if column == Column::Ios {
-        // iOS draws the control itself: of the group, only its size is the kernel's (`segment_size`)
+    if matches!(column, Column::Ios | Column::Mac) {
+        // An Apple host draws the control itself: of the group, only its size is the kernel's (`segment_size`)
         restyle(arena, layout, &groups);
         return !groups.is_empty();
     }
@@ -713,7 +545,10 @@ pub(crate) fn children_changed(
     parent: u32,
 ) {
     let column = metrics::column();
-    if !matches!(column, Column::Material | Column::Neutral | Column::Ios) {
+    if !matches!(
+        column,
+        Column::Material | Column::Neutral | Column::Ios | Column::Mac
+    ) {
         return;
     }
     let group = |slot: u32| {
@@ -727,10 +562,15 @@ pub(crate) fn children_changed(
         .find(|s| group(*s))
         .into_iter()
         .chain(arena.children(parent).iter().copied().filter(|c| group(*c)))
+        // A header cell a row moved under a header group
+        .chain(
+            (arena.children(parent).iter())
+                .flat_map(|&row| arena.children(row).iter().copied().filter(|c| group(*c))),
+        )
         .chain(navigation_lists(arena, parent))
         .chain(behind_keyed_children(arena, parent));
     let groups: Vec<u32> = groups.collect();
-    if column == Column::Ios {
+    if matches!(column, Column::Ios | Column::Mac) {
         restyle(arena, layout, &groups);
         return;
     }

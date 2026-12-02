@@ -87,16 +87,9 @@ pub struct NodeArena {
     /// current role and font, under the measurer's revision the kernel last
     /// measured at (`Kernel::measures_symbol`).
     pub(crate) measured_symbols: SlotSet,
-    /// Segmented groups whose host said, with a report of no size, that it
-    /// does not draw them as its segmented control: no size of the control
-    /// stands for them until it reports one (`NodeArena::segment_size`).
-    pub(crate) segments_declined: SlotSet,
     /// The tablists and radio groups, which an Apple host can draw as its
     /// own segmented control (`Kernel::measure_segments`).
     pub(crate) segment_groups: SlotSet,
-    /// The groups whose host has not reported on its control yet: the
-    /// kernel's measurement sizes them until it does.
-    pub(crate) segments_unreported: SlotSet,
     /// What the kernel last asked its measurer about each group, and the
     /// answer (`NodeArena::segment_size`).
     pub(crate) segment_measures: IdMap<u32, crate::segmented::SegmentMeasure>,
@@ -106,10 +99,6 @@ pub struct NodeArena {
     /// The views that handle a press (`Kernel::set_presses`): an Apple host
     /// draws only those as a segmented control's segments.
     pub(crate) presses: SlotSet,
-    /// The groups that left the tablist or radio group role in the commit
-    /// being made: what their hosts said of them goes when the commit ends
-    /// with them out of it (`NodeArena::settle_segments`).
-    pub(crate) segments_left: SlotSet,
     /// What UIKit draws for each group it draws a control for (`NodeArena::apple_group`).
     pub(crate) apple_groups: IdMap<u32, crate::segmented::AppleGroup>,
     /// The groups whose inputs changed since the kernel last decided them (`Kernel::measure_segments`).
@@ -250,13 +239,10 @@ impl Clone for NodeArena {
             relative: self.relative.clone(),
             symbols_owed: self.symbols_owed.clone(),
             measured_symbols: self.measured_symbols.clone(),
-            segments_declined: self.segments_declined.clone(),
             segment_groups: self.segment_groups.clone(),
-            segments_unreported: self.segments_unreported.clone(),
             segment_measures: self.segment_measures.clone(),
             segment_reports: self.segment_reports.clone(),
             presses: self.presses.clone(),
-            segments_left: self.segments_left.clone(),
             apple_groups: self.apple_groups.clone(),
             segments_dirty: self.segments_dirty.clone(),
             apple_changed: self.apple_changed.clone(),
@@ -367,13 +353,10 @@ impl NodeArena {
         self.relative = Default::default();
         self.symbols_owed.clear();
         self.measured_symbols.clear();
-        self.segments_declined.clear();
         self.segment_groups.clear();
-        self.segments_unreported.clear();
         self.segment_measures.clear();
         self.segment_reports.clear();
         self.presses.clear();
-        self.segments_left.clear();
         self.apple_groups.clear();
         self.segments_dirty.clear();
         self.apple_changed.clear();

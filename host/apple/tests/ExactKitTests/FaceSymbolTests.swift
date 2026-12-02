@@ -260,7 +260,7 @@ final class FaceSymbolTests: XCTestCase {
         [["op": "create", "id": id, "kind": kind, "props": props, "handlers": handlers, "style": ["text_color": [0, 0, 0, 255]]],
          ["op": "frame", "id": id, "x": x, "y": 0.0, "w": w, "h": 30.0]]
     }
-    @MainActor private func presenter(_ ops: [[String: Any]], faces: [UInt32: ButtonFace] = [:]) -> Presenter {
+    @MainActor private func presenter(_ ops: [[String: Any]], faces: [UInt32: ButtonFace] = [:], segments: [[String: Any]] = []) -> Presenter {
         _ = NSApplication.shared
         let p = Presenter()
         p.buttonFace = { faces[$0] ?? ButtonFace() }
@@ -268,7 +268,7 @@ final class FaceSymbolTests: XCTestCase {
         w.isReleasedWhenClosed = false
         w.contentView = p.viewport
         window = w
-        p.apply(wireBatch(ops))
+        p.apply(segments.isEmpty ? wireBatch(ops) : wireBatch(ops, segments: segments))
         return p
     }
     private func face(symbol: String?, title: String? = nil, label: String? = nil) -> ButtonFace {
@@ -449,7 +449,8 @@ final class FaceSymbolTests: XCTestCase {
                     ["op": "frame", "id": id, "x": Double(i) * 100, "y": 0.0, "w": 100.0, "h": 30.0]]
         }
         let p = presenter(ops + [["op": "children", "id": 1, "ids": [2, 3]], ["op": "roots", "ids": [1]]],
-                          faces: [2: face(symbol: Self.token, label: "Reply"), 3: face(symbol: "map", label: "Map")])
+                          faces: [2: face(symbol: Self.token, label: "Reply"), 3: face(symbol: "map", label: "Map")],
+                          segments: [segmented(1, [2, 3], reports: true)])
         let segments = try XCTUnwrap(p.views[1]?.subviews.compactMap { $0 as? NSSegmentedControl }.first)
         let image = try XCTUnwrap(segments.image(forSegment: 0))
         XCTAssertTrue(Self.isTemplate(image), "the path, tinted by the control")

@@ -1,7 +1,8 @@
 // Answers a session can measure again, kept within a budget of entries and
 // bytes. Two generations: a lookup that finds an entry in the older moves it
-// to the newer, and when the newer passes its budget it becomes the older and
-// the previous older is released. What layouts keep asking for survives each
+// to the newer, and when an entry would take the newer past its budget the
+// newer becomes the older and the previous older is released, so no more than
+// two budgets are held. An answer larger than the whole budget is not kept. What layouts keep asking for survives each
 // turn; what none asks for any more (a count's old title, a width a resize
 // passed) is released within two budgets' worth of new entries.
 struct RecentMeasures<Key: Hashable, Value> {
@@ -25,12 +26,15 @@ struct RecentMeasures<Key: Hashable, Value> {
 
     mutating func insert(_ key: Key, _ value: Value) {
         if let old = older.removeValue(forKey: key) { olderBytes -= cost(key, old) }
-        if let old = newer.updateValue(value, forKey: key) { newerBytes -= cost(key, old) }
-        newerBytes += cost(key, value)
-        if newer.count > entries || newerBytes > bytes {
+        if let old = newer.removeValue(forKey: key) { newerBytes -= cost(key, old) }
+        let size = cost(key, value)
+        guard size <= bytes else { return }
+        if newer.count == entries || newerBytes + size > bytes {
             older = newer; olderBytes = newerBytes
             newer = [:]; newerBytes = 0
         }
+        newer[key] = value
+        newerBytes += size
     }
 
     mutating func removeAll() {

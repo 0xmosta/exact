@@ -216,7 +216,8 @@ final class AccessibilityClientMacTests: XCTestCase {
         super.tearDown()
     }
 
-    private func fixture(_ ops: [[String: Any]]) throws -> Presenter {
+    /// A presenter in a window holding a page button and `ops`, with what the kernel decides AppKit draws for each group in `segments`.
+    private func fixture(_ ops: [[String: Any]], segments: [[String: Any]] = []) throws -> Presenter {
         guard AXIsProcessTrusted() else { throw XCTSkip("this process is not trusted for accessibility") }
         // AppKit serves accessibility clients once the application has finished launching.
         if !Self.launched {
@@ -233,14 +234,15 @@ final class AccessibilityClientMacTests: XCTestCase {
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = p.viewport
-        p.apply(wireBatch([
+        let page: [[String: Any]] = [
             ["op": "create", "id": 1, "kind": "view"],
             ["op": "create", "id": 2, "kind": "button", "handlers": ["press"], "props": ["testId": "page-button", "accessibilityLabel": "More actions"]],
             ["op": "children", "id": 1, "ids": [2]],
             ["op": "roots", "ids": [1]],
             ["op": "frame", "id": 1, "x": 0.0, "y": 0.0, "w": 400.0, "h": 300.0],
             ["op": "frame", "id": 2, "x": 0.0, "y": 0.0, "w": 100.0, "h": 30.0],
-        ] + ops))
+        ]
+        p.apply(segments.isEmpty ? wireBatch(page + ops) : wireBatch(page + ops, segments: segments))
         p.syncAccessibility()
         window.orderFront(nil)
         return p
@@ -322,7 +324,7 @@ final class AccessibilityClientMacTests: XCTestCase {
             ["op": "children", "id": 31, "ids": [33]], ["op": "children", "id": 32, "ids": [34]],
             ["op": "children", "id": 30, "ids": [31, 32]], ["op": "children", "id": 1, "ids": [2, 30]],
             ["op": "frame", "id": 30, "x": 0, "y": 50, "w": 250, "h": 40],
-        ])
+        ], segments: [segmented(30, [31, 32])])
         let client = AXClient()
         XCTAssertNotNil(client.element("page-button"))
         XCTAssertNotNil(p.segments.control(of: 30))

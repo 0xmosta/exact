@@ -380,10 +380,13 @@ func wireBatch(_ ops: [[String: Any]], segments: [[String: Any]]) -> Batch {
     return batch
 }
 
-/// `group` drawn as UIKit's segmented control of `members`, in order.
-func segmented(_ group: UInt32, _ members: [UInt32]) -> [String: Any] { ["id": group, "kind": "segmented", "members": members] }
+/// `group` drawn as its host's segmented control of `members`, in order; `reports` where only the drawn control has
+/// its size.
+func segmented(_ group: UInt32, _ members: [UInt32], reports: Bool = false) -> [String: Any] {
+    ["id": group, "kind": "segmented", "members": members, "reports": reports]
+}
 /// `group` drawn as UIKit's tab bar of `members`, in order.
-func tabBar(_ group: UInt32, _ members: [UInt32]) -> [String: Any] { ["id": group, "kind": "tabBar", "members": members] }
+func tabBar(_ group: UInt32, _ members: [UInt32]) -> [String: Any] { ["id": group, "kind": "tabBar", "members": members, "reports": true] }
 /// `group`'s members drawn as authored.
 func authored(_ group: UInt32) -> [String: Any] { ["id": group] }
 
