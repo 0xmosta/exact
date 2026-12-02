@@ -397,15 +397,26 @@ async function suite({ open: openSession, check: record }, reset) {
     check(text('fact-h') === String(h) && text('fact-v') === String(v), `${tag}: the screen prints ${text('fact-h')}×${text('fact-v')}, layout.env ${h}×${v}`);
     check(text('fact-size') === `${l.viewport.w}×${l.viewport.h}`, `${tag}: fact-size ${text('fact-size')} vs layout ${l.viewport.w}×${l.viewport.h}`);
     check(l.env['device-posture'] === (two ? 'folded' : 'continuous'), `${tag}: layout.env reports posture ${l.env['device-posture']}`);
-    // The panes sit exactly on the two rects, cut where the routes end (`routesEnd`), whichever axis the device splits
-    // (across: each pane the routes' height; down: each the viewport's width, the lower one ending with the routes).
-    const list = box(l, 'pane-list'), detail = box(l, 'pane-detail'), end = await routesEnd(s, l, tag);
-    const on = (pane, r, full) => pane && (full ? near(pane.x, r[0]) && near(pane.w, l.viewport.w) && onGrid(pane.y, r[1]) && onGrid(pane.h, Math.min(r[1] + r[3], end) - r[1]) : onGrid(pane.x, r[0]) && onGrid(pane.w, r[2]) && near(pane.y, r[1]) && near(pane.h, end - r[1]));
-    if (segs?.length === 2 && (h === 2 || v === 2)) check(on(list, segs[0], v === 2) && on(detail, segs[1], v === 2), `${tag}: the panes sit on the segments ${JSON.stringify(segs)} (${h}×${v}) above ${end}: list ${JSON.stringify(list)} detail ${JSON.stringify(detail)}`);
-    // One segment: side by side where the window is at least 700 points wide, in the halves the Duo's segments take (the
-    // 40-point band between them), else the list above the detail
-    else if (l.viewport.w >= 700) check(list && detail && near(list.x, 0) && onGrid(list.w, l.viewport.w / 2 - 20) && onGrid(detail.x, l.viewport.w / 2 + 20) && onGrid(detail.x + detail.w, l.viewport.w) && near(detail.y, list.y) && onGrid(detail.y + detail.h, end), `${tag}: the list beside the detail, the halves of a book fold, ending with the routes at ${end}: list ${JSON.stringify(list)} detail ${JSON.stringify(detail)}`);
-    else check(list && detail && near(list.w, l.viewport.w) && near(detail.w, l.viewport.w) && detail.y >= list.y + list.h - 0.01 && onGrid(detail.y + detail.h, end), `${tag}: one pane, the list above the detail, ending with the routes at ${end}: list ${JSON.stringify(list)} detail ${JSON.stringify(detail)}`);
+    // The panes meet in the middle of the band between the two rects, cut where the routes end (`routesEnd`), whichever
+    // axis the device splits (across: each pane the routes' height; down: each the viewport's width, the lower one ending
+    // with the routes). The detail's scroller reaches the viewport's right edge, under the Duo's side bar.
+    const list = box(l, 'pane-list'), detail = box(l, 'pane-detail'), scroller = box(l, 'detail-scroll'), end = await routesEnd(s, l, tag);
+    const panes = `list ${JSON.stringify(list)} detail ${JSON.stringify(detail)}`;
+    if (segs?.length === 2 && (h === 2 || v === 2)) {
+      const [a, b] = segs, down = v === 2, mid = down ? (a[1] + a[3] + b[1]) / 2 : (a[0] + a[2] + b[0]) / 2;
+      check(list && detail && (down
+        ? near(list.w, l.viewport.w) && near(detail.w, l.viewport.w) && onGrid(list.y, a[1]) && onGrid(list.y + list.h, mid) && onGrid(detail.y, mid) && onGrid(detail.y + detail.h, Math.min(b[1] + b[3], end))
+        : onGrid(list.x, a[0]) && onGrid(list.x + list.w, mid) && onGrid(detail.x, mid) && onGrid(detail.x + detail.w, b[0] + b[2]) && near(list.y, a[1]) && near(detail.y, b[1]) && near(list.h, end - a[1]) && near(detail.h, end - b[1])),
+      `${tag}: the panes meet at ${mid}, in the band between the segments ${JSON.stringify(segs)} (${h}×${v}), above ${end}: ${panes}`);
+    }
+    // One segment: side by side where the window is at least 700 points wide, meeting in its middle, else the list above
+    // the detail, meeting halfway down
+    else if (l.viewport.w >= 700) check(list && detail && near(list.x, 0) && onGrid(list.w, l.viewport.w / 2) && onGrid(detail.x, l.viewport.w / 2) && onGrid(detail.x + detail.w, l.viewport.w) && near(detail.y, list.y) && onGrid(detail.y + detail.h, end), `${tag}: the list beside the detail, meeting in the middle, ending with the routes at ${end}: ${panes}`);
+    else check(list && detail && near(list.w, l.viewport.w) && near(detail.w, l.viewport.w) && onGrid(detail.y, list.y + list.h) && onGrid(detail.y + detail.h, end), `${tag}: the list above the detail, meeting, ending with the routes at ${end}: ${panes}`);
+    check(scroller && onGrid(scroller.x + scroller.w, l.viewport.w), `${tag}: the detail's scroller reaches the viewport's right edge ${l.viewport.w}: ${JSON.stringify(scroller)}`);
+    // Stacked, the list's scroller reaches it too, under the Duo's side bar on the closed Duo
+    const listScroller = box(l, 'item-list');
+    if (v === 2 || (segs?.length !== 2 && l.viewport.w < 700)) check(listScroller && onGrid(listScroller.x + listScroller.w, l.viewport.w), `${tag}: the list's scroller reaches the viewport's right edge ${l.viewport.w}: ${JSON.stringify(listScroller)}`);
     check(text('detail-title') === chosen, `${tag}: the selection survived: ${text('detail-title')} (was ${chosen})`);
   };
   /** At a fold, layout `l` has two segments, and no control of the screen shown lies on the band between them, the
@@ -678,12 +689,14 @@ async function suite({ open: openSession, check: record }, reset) {
         check(byTestId(tree, 'panes-workspace-echo')?.props.text === 'Keep this draft', `${tag}: the draft survives`);
         check(byTestId(tree, 'panes-activity-count')?.props.text === '1', `${tag}: the other pane's state survives`);
       };
+      // Each layout has its own description, the same each time it is chosen
+      const described = {};
       for (const mode of ['split', 'overlay', 'css', 'split']) {
         where = `arrangement-${mode}`;
         await s.tap(`panes-${mode}`); await settle(s);
         const tree = await s.tree();
-        const label = mode === 'css' ? 'Authored responsive layout' : `UIKit ${mode === 'overlay' ? 'Overlay' : 'Split'}`;
-        check(byTestId(tree, 'panes-policy')?.props.text === label, `${where}: the active presentation is named`);
+        const said = byTestId(tree, 'panes-policy')?.props.text;
+        check(!!said && (described[mode] ??= said) === said && Object.entries(described).every(([other, text]) => other === mode || text !== said), `${where}: the active presentation is described: ${said}`);
         for (const choice of ['split', 'overlay', 'css']) {
           check(byTestId(tree, `panes-${choice}`)?.props.accessibilityPressed === String(choice === mode), `${where}: ${choice} has the right selection state`);
         }

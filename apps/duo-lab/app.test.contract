@@ -11,21 +11,28 @@ test "the Fold screen says the posture, flat"
 test "flat and wide, the list and its detail take a book fold's halves" on web
   size 951x669
   expect layout "pane-list" left == 0
-  expect layout "pane-list" right == 455.5 within 0.5
-  expect layout "pane-detail" left == 495.5 within 0.5
+  expect layout "pane-list" right == 475.5 within 0.5
+  expect layout "pane-detail" left == 475.5 within 0.5
   expect layout "pane-detail" right == 951
   expect layout "pane-detail" top == layout "pane-list" top
+  // The scrollers reach the line and the display's edges; inside them the content rests off the band a fold would
+  // make, 455.5 to 495.5
+  expect layout "item-list" left == 0
+  expect layout "item-list" right == 475.5 within 0.5
+  expect layout "detail-scroll" right == 951
+  expect layout "fold-readout" right == 443.5 within 0.5
+  expect layout "detail-title" left == 512 within 1
 
-// Upright, 669 points wide, as a laptop fold stacks them, so that fold moves neither
+// Upright, 669 points wide, as a laptop fold stacks them, the panes meeting halfway down
 test "flat and upright or narrow, the list sits above its detail" on web
   size 466x678
   expect layout "pane-list" width == 466
   expect layout "pane-detail" width == 466
-  expect layout "pane-list" bottom <= layout "pane-detail" top
+  expect layout "pane-list" bottom == layout "pane-detail" top
   resize 669x951
   clock settle
   expect layout "pane-list" width == 669
-  expect layout "pane-list" bottom <= layout "pane-detail" top
+  expect layout "pane-list" bottom == layout "pane-detail" top
 
 test "each claim's link opens the screen that shows it"
   tap "item-2"
@@ -62,9 +69,12 @@ test "each claim's link opens the screen that shows it"
   expect tree has "keyboard-checks"
 
 // On the web every route's header is one row of Back, the title and the bar's buttons, as tall as `Head`'s floor of
-// 3.5rem (56 points at the default text size), so going between two screens with headers keeps the content's top in place
+// 3.5rem (56 points at the default text size), so going between two screens with headers keeps the content's top in place.
+// Fold, which has no bar, draws its title in a row as tall, its readout below it where another tab's content starts.
 test "every route's header is the same height" on web
   size 466x678
+  expect layout "fold-header" height == 56
+  expect layout "fold-readout" top == 56
   tap "tab-panes"
   expect layout "panes-header" height == 56
   tap "panes-next"

@@ -1,9 +1,10 @@
 // Duo Lab's cases across folds, which need an iPhone Duo simulator's hinge: `bun scripts/smoke.mjs duo --only lab` runs
 // them (`bun scripts/agent.mjs ios --app duo-lab --chrome platform --test scripts/duo/fold.test.contract` on a Duo, by
 // hand). The hinge and the turn are the device's, not the session's, so each test opens the device flat before it turns
-// and ends flat. The panes' edges are the Duo's segments: 455.5 points, then the 40-point band.
+// and ends flat. Fold's panes meet in the middle of the Duo's 40-point band, 455.5 to 495.5 points, their scrollers
+// reaching the display's edges.
 
-test "folded like a book, the list keeps to the first segment, the detail to the second, and the claim stays chosen" on ios
+test "folded like a book, the list and its detail meet in the band, and the claim stays chosen" on ios
   fold 180
   clock settle
   rotate landscapeLeft
@@ -13,8 +14,13 @@ test "folded like a book, the list keeps to the first segment, the detail to the
   clock settle
   expect text "fact-said" == "Folded like a book: two segments side by side"
   expect text "fact-h" == "2"
-  expect layout "pane-list" right == 455.5 within 0.5
-  expect layout "pane-detail" left == 495.5 within 0.5
+  // The content rests off the band; the detail's scroller reaches the display's edge, outside the Duo's side bar
+  expect layout "pane-list" right == 475.5 within 0.5
+  expect layout "pane-detail" left == 475.5 within 0.5
+  expect layout "item-list" left == 0
+  expect layout "detail-scroll" right == 951
+  expect layout "fold-readout" right == 443.5 within 0.5
+  expect layout "detail-title" left == 512 within 1
   expect text "detail-title" == "The list and its detail take a segment each"
   fold 0
   clock settle
@@ -23,7 +29,7 @@ test "folded like a book, the list keeps to the first segment, the detail to the
   clock settle
   expect text "detail-title" == "The list and its detail take a segment each"
 
-test "folded like a laptop, the list keeps to the upper segment and the detail to the lower" on ios
+test "folded like a laptop, the list above and its detail below meet in the band" on ios
   fold 180
   clock settle
   rotate portrait
@@ -32,8 +38,11 @@ test "folded like a laptop, the list keeps to the upper segment and the detail t
   clock settle
   expect text "fact-said" == "Folded like a laptop: one segment above the other"
   expect text "fact-v" == "2"
-  expect layout "pane-list" bottom == 455.5 within 0.5
-  expect layout "pane-detail" top == 495.5 within 0.5
+  expect layout "pane-list" bottom == 475.5 within 0.5
+  expect layout "pane-detail" top == 475.5 within 0.5
+  expect layout "item-list" right == 669
+  expect layout "detail-scroll" right == 669
+  expect layout "detail-title" top == 512 within 1
   fold 180
   clock settle
 

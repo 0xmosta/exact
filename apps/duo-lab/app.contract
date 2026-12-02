@@ -5,7 +5,7 @@ use ArrangementView, ArrangementSettings from "./arrangement-view.contract"
 // segments, and what `bun scripts/smoke.mjs duo` drives fully open, partially folded and closed. Five tabs:
 //
 // - Fold: what a fold does to a layout, as twelve claims in a list and its detail laid on the segments with
-//   `env(viewport-segment-*)`, the fold band empty between them, under a card that reads the posture out. A claim
+//   `env(viewport-segment-*)`, meeting at a line in the fold band, under a card that reads the posture out. A claim
 //   another screen shows links there.
 // - Panes: two panes that keep their draft and place as the layout switches between UIKit's split and overlay and an
 //   authored one, and as the device folds.
@@ -122,11 +122,13 @@ style Card
 // A sheet snaps between a peek and a reading height from where it was let go.
 fn sheetStop(projected: number): number = projected < 300 ? 200 : 400
 
-// A fold's segments for the Fold screen's panes, each falling back to the last segments reported, then to the halves
-fn firstWidth(v: PaneViewport): string = match v.segments.at(0) { case some(a) => `env(viewport-segment-width 0 0, ${a.width}px)`, case none => "calc(50% - 20px)" }
-fn firstHeight(v: PaneViewport): string = match v.segments.at(0) { case some(a) => `env(viewport-segment-height 0 0, ${a.height}px)`, case none => "calc(50% - 20px)" }
-fn secondLeft(v: PaneViewport): string = match v.segments.at(1) { case some(b) => `env(viewport-segment-left 1 0, ${b.x}px)`, case none => "calc(50% + 20px)" }
-fn secondTop(v: PaneViewport): string = match v.segments.at(1) { case some(b) => `env(viewport-segment-top 0 1, ${b.y}px)`, case none => "calc(50% + 20px)" }
+// For the Fold screen's panes, the middle of the band between two segments, across and down, and half its width, each
+// falling back to the last segments reported; with one segment, the middle of the route and the 20 points either side
+// of it that the Duo's band would take
+fn middleX(v: PaneViewport): string = match v.segments.at(0) { case some(a) => match v.segments.at(1) { case some(b) => `calc((env(viewport-segment-width 0 0, ${a.width}px) + env(viewport-segment-left 1 0, ${b.x}px)) / 2)`, case none => "50%" }, case none => "50%" }
+fn middleY(v: PaneViewport): string = match v.segments.at(0) { case some(a) => match v.segments.at(1) { case some(b) => `calc((env(viewport-segment-height 0 0, ${a.height}px) + env(viewport-segment-top 0 1, ${b.y}px)) / 2)`, case none => "50%" }, case none => "50%" }
+fn halfBandX(v: PaneViewport): string = match v.segments.at(0) { case some(a) => match v.segments.at(1) { case some(b) => `calc((env(viewport-segment-left 1 0, ${b.x}px) - env(viewport-segment-width 0 0, ${a.width}px)) / 2)`, case none => "20px" }, case none => "20px" }
+fn halfBandY(v: PaneViewport): string = match v.segments.at(0) { case some(a) => match v.segments.at(1) { case some(b) => `calc((env(viewport-segment-top 0 1, ${b.y}px) - env(viewport-segment-height 0 0, ${a.height}px)) / 2)`, case none => "20px" }, case none => "20px" }
 
 // The posture in words, as a person holds the device
 fn postureSaid(v: Viewport): string = v.devicePosture == "folded" ? (v.horizontalViewportSegments == 2 ? "Folded like a book: two segments side by side" : v.verticalViewportSegments == 2 ? "Folded like a laptop: one segment above the other" : "Folded") : "Flat: one segment"
@@ -163,15 +165,18 @@ component DuoLab
   derive twoDown = viewport.verticalViewportSegments == 2
   // The Fold screen's list and detail sit side by side across a book fold and on a flat display at least 700 points wide
   // (the inner display on its side, 951), else one above the other (upright, 669, as a laptop fold stacks them); width
-  // alone decides, so a keyboard that shortens the viewport changes nothing. Flat, they take the halves the segments
-  // would, the Duo's 40-point band between them, so a fold of the whole panel moves nothing and rewraps no line; a
-  // window smaller than the panel, or a hinge off its centre, still moves them at once. Folded, a browser drops `env(viewport-segment-*)` a frame before it
-  // reports the posture, so each length falls back to the last segments `exactViewport()` gave.
+  // alone decides, so a keyboard that shortens the viewport changes nothing. The panes meet at a line in the middle of
+  // the band, or, flat, of the route, and each pads its content off the band inside its scroller (flat, the 20 points
+  // either side of the middle that the Duo's band would take), so a fold of the whole panel moves nothing and rewraps no
+  // line; a window smaller than the panel, or a hinge off its centre, still moves them at once. Scrolling content may
+  // cross the band, as Apple's adaptive-layout talk allows. Folded, a browser drops `env(viewport-segment-*)` a frame
+  // before it reports the posture, so each length falls back to the last segments `exactViewport()` gave.
   derive across = twoAcross or (not twoDown and viewport.width >= 700)
-  derive listWidth = twoAcross ? firstWidth(paneViewport) : across ? "calc(50% - 20px)" : "100%"
-  derive listHeight = across ? "100%" : twoDown ? firstHeight(paneViewport) : "calc(50% - 20px)"
-  derive detailLeft = twoAcross ? secondLeft(paneViewport) : across ? "calc(50% + 20px)" : "0px"
-  derive detailTop = across ? "0px" : twoDown ? secondTop(paneViewport) : "calc(50% + 20px)"
+  derive listWidth = across ? middleX(paneViewport) : "100%"
+  derive listHeight = across ? "100%" : middleY(paneViewport)
+  derive detailLeft = across ? middleX(paneViewport) : "0px"
+  derive detailTop = across ? "0px" : middleY(paneViewport)
+  derive halfBand = across ? halfBandX(paneViewport) : halfBandY(paneViewport)
   // The note screen is a pane that does not scroll, so a fold
   // moves it (docs/recipes/foldables.md). On a book fold (two segments across) it takes
   // the trailing segment, as Apple's talk moves an alert there, near the outer display as
@@ -431,23 +436,28 @@ component DuoLab
                   head title=(entry.name == "fold" ? "Fold" : "Note")
                   if entry.name == "fold"
                     // Two segments across: the list on the first, the detail on the
-                    // second, each inset on its own side by the safe area kept clear
-                    // of the panel's corners (LLP 1123 D10); two down (the Duo's inner
-                    // panel upright): the list on the upper, the detail on the lower.
-                    // A pane reaching the bottom ends where the route does: under
-                    // UIKit's tab bar along the bottom by the home indicator's inset,
-                    // which its padding takes; at the bottom beside UIKit's rail; above
-                    // the web's tablist. The band belongs to neither (LLP 1078 D1, D3).
-                    // The two panes stay the same views in every posture, so the list
-                    // keeps its place, and have no layout transition: a pane that moves
-                    // rewraps its text at once, and a transition would show both wraps.
-                    column testId="pane-list" width=listWidth height=listHeight box-sizing="border-box" padding-top=safeTop padding-right=(across ? "0px" : safeRight) padding-bottom=(across ? safeBottom : "0px") padding-left=safeLeft
+                    // second; two down (the Duo's inner panel upright): the list on
+                    // the upper, the detail on the lower. They meet at a line in the
+                    // band's middle, and each pane's scroller reaches the display's
+                    // edges and the line, so its content scrolls under the safe area
+                    // and its scroll indicator stands at the edge, outside the Duo's
+                    // side bar. Inside it, the safe area kept clear of the panel's
+                    // corners (LLP 1123 D10) and half the band pad the content, which
+                    // rests off the band (LLP 1078 D1, D3). A pane reaching the bottom
+                    // ends where the route does: under UIKit's tab bar along the
+                    // bottom; at the bottom beside UIKit's rail; above the web's
+                    // tablist. The line is the detail's edge, with a soft shadow, which
+                    // dark mode does not show. The two panes stay the same views in
+                    // every posture, so the list keeps its place, and have no layout
+                    // transition: a pane that moves rewraps its text at once, and a
+                    // transition would show both wraps.
+                    column testId="pane-list" width=listWidth height=listHeight
                       // The title and the readout scroll with the claims, so a short pane shows more of them
-                      scroll flex=1 min-height=0 width="100%" testId="item-list"
+                      scroll flex=1 min-height=0 width="100%" box-sizing="border-box" padding-top=safeTop padding-right=(across ? halfBand : safeRight) padding-bottom=(across ? safeBottom : halfBand) padding-left=safeLeft testId="item-list"
                         Facts(viewport=viewport)
                         ItemList(items=items, selected=selected, choose=choose)
-                    column testId="pane-detail" position="absolute" top=detailTop left=detailLeft right=0 bottom=0 box-sizing="border-box" padding-top=(across ? safeTop : "0px") padding-right=safeRight padding-bottom=safeBottom padding-left=(across ? "0px" : safeLeft) background-color="-exact-secondary-background"
-                      Detail(items=items, selected=selected, show=navigate, showSheet=showSheet)
+                    column testId="pane-detail" position="absolute" top=detailTop left=detailLeft right=0 bottom=0 box-sizing="border-box" border-left-width=(across ? "-exact-hairline" : "0px") border-left-style="solid" border-top-width=(across ? "0px" : "-exact-hairline") border-top-style="solid" border-color="-exact-separator" box-shadow=(across ? "-2px 0 6px rgba(0, 0, 0, 0.06)" : "0 -2px 6px rgba(0, 0, 0, 0.06)") background-color="-exact-secondary-background"
+                      Detail(items=items, selected=selected, show=navigate, showSheet=showSheet, padTop=(across ? safeTop : halfBand), padRight=safeRight, padBottom=safeBottom, padLeft=(across ? halfBand : safeLeft))
                     // The sheet a claim opens, which UIKit places
                     dialog id="fold-sheet" testId="fold-sheet" width="100%" box-sizing="border-box"
                       header
@@ -505,9 +515,12 @@ component Facts
   props
     viewport: Viewport
   view
-    column padding-left=12 padding-right=12 padding-top=12 padding-bottom=6 gap=10
-      text "Fold" class=Title padding=0 padding-left=12 testId="fold-title"
-      column class=Card gap=4 testId="fold-readout"
+    column padding-bottom=6
+      // As a route's bar stands (`Head`): a 3.5rem row with the title 16 points in, centred above the row's last point,
+      // where the bar's line is, so the title and the readout below it sit where another tab's title and content do
+      row align-items="center" min-height="3.5rem" box-sizing="border-box" padding-left=16 padding-right=16 padding-bottom=1 testId="fold-header"
+        text "Fold" class=Title padding=0 testId="fold-title"
+      column class=Card gap=4 margin-left=12 margin-right=12 testId="fold-readout"
         text postureSaid(viewport) font-size=15 font-weight=600 white-space="nowrap" overflow="hidden" text-overflow="ellipsis" testId="fact-said"
         row gap=4 align-items="baseline" white-space="nowrap" overflow="hidden"
           text "posture" class=Note font-size=12 padding=0
@@ -542,8 +555,13 @@ component Detail
     selected: number
     show: action
     showSheet: action
+    // What pads the content inside the pane's scroller: the safe area, and half the band on the side the panes meet
+    padTop: string
+    padRight: string
+    padBottom: string
+    padLeft: string
   view
-    scroll flex=1 min-height=0 width="100%" testId="detail-scroll"
+    scroll flex=1 min-height=0 width="100%" box-sizing="border-box" padding-top=padTop padding-right=padRight padding-bottom=padBottom padding-left=padLeft testId="detail-scroll"
       column padding=16 gap=10
         for item in items key=item.id
           if item.id == selected
