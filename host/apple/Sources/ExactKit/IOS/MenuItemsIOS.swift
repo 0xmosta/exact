@@ -52,13 +52,16 @@ extension MenuHost {
                     ? UIAction(title: face.title, image: image(of: row), attributes: .disabled) { _ in }
                     : UIMenu(title: face.title, image: image(of: row), identifier: Self.submenuIdentifier(row), children: children)
                 element.subtitle = face.subtitle
+                // Read by what it shows, whatever its label: UIKit's row reads an action's
+                // accessibility label and ignores a menu's (iOS 26.5), and the dimmed
+                // action reads as the submenu it stands for.
                 kept.shape.append("▸\(row.id).\(row.incarnation)|\(face.title)|\(face.subtitle ?? "")|\(imageKey(of: row))|\(element is UIAction)")
                 sections[sections.count - 1].items.append(element)
                 rows.append(GivenRow(row, title: element.title, subtitle: element.subtitle))
                 return true
             } else if row.handlers.contains("press") || row.defaultLink != nil || opensConfirmation(row) || presenter?.invocation(of: row).map({ $0.opens && $0.target.props["accessibilityRole"] != "menu" }) == true {
                 let id = row.id, token = row.incarnation
-                let image = image(of: row), keeps = keeping && keepsOpen(row, in: pop, path: path)
+                let image = image(of: row), keeps = keeping && keepsOpen(row, in: pop, path: path), name = row.authoredLabel
                 let action = UIAction(title: face.title, image: image) { [weak self] action in
                     if !keeps { self?.barMenuClosed() } // A pick dismisses the menu.
                     self?.presenter?.personAct { // The person's pick (LLP 1123 D6)
@@ -99,6 +102,7 @@ extension MenuHost {
                     }
                 }
                 action.subtitle = face.subtitle
+                action.accessibilityLabel = name
                 if row.props["accessibilityChecked"] == "true" { action.state = .on }
                 // As the Mac's menu and iOS's alert have it: an inert row is shown, never chosen.
                 if row.disabled || row.authoredInert { action.attributes.insert(.disabled) }
@@ -106,9 +110,9 @@ extension MenuHost {
                 #if os(iOS)
                 if keeps { action.attributes.insert(.keepsMenuPresented); kept.keeps = true }
                 #endif
-                kept.shape.append("\(id).\(token)|\(face.title)|\(face.subtitle ?? "")|\(imageKey(of: row))|\(action.state.rawValue)|\(action.attributes.rawValue)")
+                kept.shape.append("\(id).\(token)|\(face.title)|\(face.subtitle ?? "")|\(imageKey(of: row))|\(action.state.rawValue)|\(action.attributes.rawValue)|\(name ?? "")")
                 sections[sections.count - 1].items.append(action)
-                rows.append(GivenRow(row, title: action.title, subtitle: action.subtitle))
+                rows.append(GivenRow(row, title: action.title, subtitle: action.subtitle, name: name))
                 return true
             }
             return false

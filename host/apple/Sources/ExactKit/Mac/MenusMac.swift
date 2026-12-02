@@ -1019,16 +1019,7 @@ package final class MenuHost: NSObject {
         if v.kind == "text" { return v.paragraphSpec().runs.map(\.text).joined() }
         // A native button's children are its face, not views: its title, else its label.
         if v.isNativeButton { return [v.face?.shown, v.face?.subtitle].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " — ") }
-        // A custom button whose face fits shows it too: a symbol-only row its
-        // label (LLP 1069.011.000 D5); other content keeps its text.
-        if v.isButton, let face = v.face, face.fits, let shown = face.shown { return shown }
-        // Its accessible name: an `aria-hidden` child (a submenu row's `›`,
-        // which the platform menu draws itself) is not part of it.
-        return v.childNodes
-            .filter { $0.props["accessibilityElementsHidden"] != "true" }
-            .map(title(of:))
-            .filter { !$0.isEmpty }
-            .joined(separator: " ")
+        return contentTitle(of: v)
     }
 }
 

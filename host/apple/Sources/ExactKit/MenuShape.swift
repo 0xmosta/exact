@@ -49,22 +49,43 @@ extension NodeView {
     /// A section's title: the text its `aria-labelledby` names, else its
     /// `aria-label`; nil where it has neither.
     var menuSectionTitle: String? { authoredLabel }
+
+    /// The children an item's title and subtitle are read from: those the
+    /// page shows and exposes. A `display: none` child shows nothing, and an
+    /// `aria-hidden` one (a submenu row's `›`, which the platform menu draws
+    /// itself) is no part of the row's accessible name (LLP 1021 §5.2).
+    var itemContent: [NodeView] { childNodes.filter { !$0.leftOut } }
 }
 
 extension MenuHost {
     /// A menu item shows a native button's face. In a custom row, two stacked
-    /// texts supply its title and subtitle, even when the button is bare in place.
+    /// texts supply its title and subtitle, even when the button is bare in
+    /// place; a first text with no words leaves the row its one title.
     func label(of row: NodeView) -> (title: String, subtitle: String?) {
         if row.isNativeButton {
             let face = row.face
             return (face?.shown ?? "", face?.subtitle)
         }
-        let kids = row.childNodes.filter { $0.props["accessibilityElementsHidden"] != "true" }
+        let kids = row.itemContent
         let texts = kids.filter { $0.kind == "text" }, images = kids.filter { $0.kind == "image" }
         guard row.isButton, texts.count == 2, images.count <= 1, texts.count + images.count == kids.count,
               Self.stacks(row, texts) else { return (title(of: row), nil) }
-        let subtitle = title(of: texts[1])
-        return (title(of: texts[0]), subtitle.isEmpty ? nil : subtitle)
+        let first = title(of: texts[0]), second = title(of: texts[1])
+        return first.isEmpty ? (title(of: row), nil) : (first, second.isEmpty ? nil : second)
+    }
+
+    /// The title of a custom button or a box: its content's, joined. A
+    /// button whose content has none is titled by its authored label.
+    func contentTitle(of v: NodeView) -> String {
+        let content = v.itemContent
+        // A custom button whose face fits shows it too: a symbol-only row its
+        // label (LLP 1069.011.000 D5); other content keeps its text. The
+        // kernel reads the face's title from the button's text whether or not
+        // that text is content, so a face with a hidden text does not stand.
+        let hidden = v.childNodes.contains { $0.kind == "text" && $0.leftOut }
+        if v.isButton, !hidden, let face = v.face, face.fits, let shown = face.shown { return shown }
+        let words = content.map(title(of:)).filter { !$0.isEmpty }.joined(separator: " ")
+        return words.isEmpty && v.isButton ? v.authoredLabel ?? "" : words
     }
 
     /// Whether `row` lays `texts` one under the other, as its style says (a

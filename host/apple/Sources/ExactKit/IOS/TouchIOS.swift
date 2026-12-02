@@ -59,12 +59,13 @@ public final class ExactWindow: UIWindow {
 }
 
 /// A row given to a menu UIKit shows: its node, and the label UIKit's row
-/// reads (its title, then its subtitle after a comma).
+/// reads (the `name` its action was given, else its title, then its
+/// subtitle after a comma).
 struct GivenRow {
     let row: UInt32, incarnation: UInt64, label: String
-    init(_ node: NodeView, title: String, subtitle: String?) {
+    init(_ node: NodeView, title: String, subtitle: String?, name: String? = nil) {
         row = node.id; incarnation = node.incarnation
-        label = subtitle.map { $0.isEmpty ? title : "\(title), \($0)" } ?? title
+        label = name ?? subtitle.map { $0.isEmpty ? title : "\(title), \($0)" } ?? title
     }
 }
 

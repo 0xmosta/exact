@@ -6169,9 +6169,14 @@ On iOS and Android, a native menu button's second `text` is its subtitle.
 In a custom `button`, two block texts in a block button or two texts in a flex
 column supply the title and subtitle. The second may sit inside an `if`.
 Side-by-side texts or an absolutely positioned count form one title.
+In a custom `button` on iOS and macOS, a text that is `display="none"` or
+`aria-hidden` is in neither, and a button left with no words is titled by its
+`aria-label`.
 On Android a checked item keeps its symbol leading and shows the check trailing.
-Without a symbol, the check is leading. An Android menu button’s `aria-label` names
-the action for accessibility. Otherwise the reader uses its exposed text, falling
+Without a symbol, the check is leading. A menu button’s `aria-label` names its
+item for accessibility on iOS and Android, except an iOS row that opens a
+submenu, which UIKit reads from the title and subtitle it shows. Without an
+`aria-label`, Android’s reader uses the exposed text, falling
 back to the painted title and subtitle when all the text is decorative.
 Windows window and status menu flyouts draw only the title line. When a checked
 item has a symbol, the flyout shows the symbol alone.
