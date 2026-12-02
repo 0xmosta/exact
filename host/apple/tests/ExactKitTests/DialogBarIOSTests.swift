@@ -106,6 +106,15 @@ final class DialogBarIOSTests: XCTestCase {
         XCTAssertGreaterThan(sheet.scroller.adjustedContentInset.top, 0, "the dialog is laid out under the bar")
         XCTAssertEqual(try XCTUnwrap(p.views[2]).authoredLabel, "Invite people", "the hidden heading still names the dialog")
 
+        // Invite hidden by `visibility` has no item, and the agent's tap on it is refused; shown, it is the item again.
+        let invite = try XCTUnwrap(p.views[33])
+        p.apply(wireBatch([["op": "style", "id": 33, "style": ["appearance": "auto", "visibility": "hidden"]]]))
+        XCTAssertEqual(item.rightBarButtonItems?.count, 0)
+        XCTAssertNotNil(p.navigation.activateChrome(invite)?["error"])
+        p.apply(wireBatch([["op": "style", "id": 33, "style": ["appearance": "auto"]]]))
+        XCTAssertEqual(item.rightBarButtonItems?.map(\.title), ["Invite"])
+        XCTAssertFalse(nav.isNavigationBarHidden, "the bar stayed")
+
         // Cancel, which only closes the dialog, closes it from the bar.
         let cancel = try XCTUnwrap(item.leftBarButtonItems?.first)
         _ = (cancel.target as? NSObject)?.perform(cancel.action)

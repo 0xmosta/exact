@@ -14,6 +14,10 @@ import ExactKit
 struct HeaderShape: Equatable {
     struct Item: Equatable {
         let id: UInt32, title: String, symbol: String?, label: String?, disabled: Bool, accessibilityDisabled: Bool
+        /// CSS `visibility` hides the button and all it holds (`hiddenWhole`): no item. UIKit's bar
+        /// keeps no room for an item it does not show, where the page keeps the button's box. A
+        /// readout is drawn as written, so it keeps its room.
+        let unseen: Bool
         /// The button's `testId`: the item's `accessibilityIdentifier`, so
         /// XCUITest and Maestro address it as any other node (LLP 1116 D2).
         let testId: String?
@@ -149,6 +153,7 @@ struct HeaderShape: Equatable {
             #else
             hasPaintedFace = badge != nil
             #endif
+            unseen = !hosted && button.hiddenWhole
             let invocation = button.presenter?.invocation(of: button)
             menu = invocation.map { $0.opensPopover && button.presenter?.menus.pullsDown($0.target) == true } == true
             menuTitle = menu ? invocation?.target.props["accessibilityLabel"] ?? "" : ""
@@ -278,6 +283,9 @@ struct HeaderShape: Equatable {
     /// The readouts the bar shows in views of their own (LLP 1141.004 D1),
     /// lifted out of the header rather than hidden with it.
     let hosted: [NodeView]
+    /// The buttons and links `visibility` hides whole (`Item.unseen`), which have no item: the agent's
+    /// tap on one is refused.
+    let unseen: [NodeView]
     /// Explicit opt-outs stay in the authored header with their descendants.
     let authored: [NodeView]
     let authoredBack: Bool
@@ -340,12 +348,17 @@ struct HeaderShape: Equatable {
         let hosted = readouts
         #endif
         self.hosted = hosted
+        var unseen: [NodeView] = []
         let item = { (node: NodeView) -> Item? in
             if hosted.contains(where: { $0 === node }) { return Item(node, hosted: true) }
-            return rule.hosted.contains(where: { $0 === node }) ? nil : Item(node)
+            guard !rule.hosted.contains(where: { $0 === node }) else { return nil }
+            let item = Item(node)
+            if item.unseen { unseen.append(node) }
+            return item.unseen ? nil : item
         }
         leading = rule.leading.filter(projects).compactMap(item)
         trailing = rule.trailing.filter(projects).compactMap(item)
+        self.unseen = unseen
         self.search = search
         self.segments = segments
         self.group = group
@@ -372,6 +385,21 @@ struct HeaderShape: Equatable {
 
     static func == (a: HeaderShape, b: HeaderShape) -> Bool {
         a.header === b.header && a.family == b.family && a.authoredBack == b.authoredBack && a.title == b.title && a.level == b.level && a.leading == b.leading && a.trailing == b.trailing && a.search === b.search && a.segments === b.segments && a.group == b.group && a.authored.map(\.id) == b.authored.map(\.id) && a.hosted.map(\.id) == b.hosted.map(\.id)
+    }
+}
+
+extension NodeView {
+    /// CSS `visibility` hides this element and all it holds: nothing of it paints or takes a press,
+    /// where a descendant that computes `visible` still would (CSS 2.2 §11.2). A native button's
+    /// face is its control's, hidden with it.
+    var hiddenWhole: Bool {
+        guard !accessibilityExposed else { return false }
+        guard !isNativeButton, let presenter else { return true }
+        return (presenter.flats.children(of: id) ?? childNodes.map(\.id)).allSatisfy { id in
+            if let child = presenter.views[id] { return child.style["display"]?.string == "none" || child.hiddenWhole }
+            guard let style = presenter.flats.leaves[id]?.style else { return true }
+            return style["display"]?.string == "none" || cssVisibilityHides(style)
+        }
     }
 }
 

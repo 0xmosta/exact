@@ -71,9 +71,9 @@ final class HostedItemView: UIView {
     /// see `aria-hidden` and `inert` on logical ancestors past the lift.
     /// Returns whether the size changed.
     func refit() -> Bool {
-        let hidden = node.inert || node.authoredLine.contains { $0.props["accessibilityElementsHidden"] == "true" }
+        let hidden = node.inert || node.authoredAriaHidden
         if accessibilityElementsHidden != hidden { accessibilityElementsHidden = hidden }
-        updateReadout(hidden: hidden)
+        updateReadout()
         let laid = CGSize(width: max(0, node.frame.maxX), height: max(0, node.frame.maxY))
         guard laid != size else { return false }
         size = laid
@@ -109,24 +109,25 @@ final class HostedItemView: UIView {
         picture = nil
     }
 
-    private func updateReadout(hidden: Bool) {
-        guard !hidden, !node.cssVisibilityHidden, node.props["accessibilityRole"] == "status" else {
-            readout = nil
-            largeContent(nil)
-            return
-        }
-        let authoredLabel = node.authoredLabel
-        let label = authoredLabel ?? node.exposedContentName
-        let trimmed = label.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else {
+    /// The readout's name, its `aria-label` or the words it shows: what VoiceOver says of it in the bar
+    /// and the title of its entry in the overflow menu (`BarHosted.name`). Nil where VoiceOver finds no
+    /// readout: `aria-hidden` or `inert` takes it out, `visibility` hides all of it, or it names nothing.
+    var name: String? {
+        guard !node.inert, !node.authoredAriaHidden, !node.hiddenWhole, node.props["accessibilityRole"] == "status" else { return nil }
+        let label = node.authoredLabel ?? node.exposedContentName
+        return label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : label
+    }
+
+    private func updateReadout() {
+        guard let label = name else {
             readout = nil
             largeContent(nil)
             return
         }
         let element = readout ?? UIAccessibilityElement(accessibilityContainer: self)
         if element.accessibilityLabel != label { element.accessibilityLabel = label }
-        let text = authoredLabel == nil ? "" : node.exposedText.trimmingCharacters(in: .whitespacesAndNewlines)
-        let value = text.isEmpty || text == trimmed ? nil : text
+        let text = node.authoredLabel == nil ? "" : node.exposedText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let value = text.isEmpty || text == label.trimmingCharacters(in: .whitespacesAndNewlines) ? nil : text
         if element.accessibilityValue != value { element.accessibilityValue = value }
         // The viewer shows what VoiceOver says: the name, then the words where they differ.
         largeContent(value.map { "\(label), \($0)" } ?? label)
@@ -261,10 +262,12 @@ final class BarHosted: LiftedNodes {
     }
 
     /// In UIKit's overflow menu a custom view shows nothing: a readout is
-    /// there by its name, dimmed (D3), made again as the name changes.
+    /// there by its name, dimmed (D3), made again as the name changes. One
+    /// VoiceOver finds no readout for in the bar (`aria-hidden`, say) has
+    /// no entry: UIKit's menu has no row VoiceOver passes over.
     private func name(_ id: UInt32) {
         guard let entry = hosted[id] else { return }
-        let name = entry.view.node.accessibleName
+        let name = entry.view.name ?? ""
         guard name != entry.menu else { return }
         hosted[id]?.menu = name
         entry.item.menuRepresentation = name.isEmpty ? nil : UIAction(title: name, attributes: .disabled) { _ in }

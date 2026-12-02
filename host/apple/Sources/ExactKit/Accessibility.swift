@@ -278,7 +278,7 @@ extension NodeView {
         // `aria-hidden` in the authored tree, which a node UIKit holds in
         // another container (a bar's hosted item, LLP 1141.004 D3; a painted
         // popover) still has above it.
-        return accessibilityVisible && !authoredLine.contains { $0.props["accessibilityElementsHidden"] == "true" }
+        return accessibilityVisible && !authoredAriaHidden
         #endif
     }
     #if os(macOS)

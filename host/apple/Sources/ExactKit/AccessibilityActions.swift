@@ -27,7 +27,7 @@ extension NodeView {
         #if os(macOS)
         return accessibilityVisible && !accessibilityHiddenByProp
         #else
-        guard !authoredLine.contains(where: { $0.props["accessibilityElementsHidden"] == "true" }) else { return false }
+        guard !authoredAriaHidden else { return false }
         if accessibilityVisible && !accessibilityElementsHidden { return true }
         guard accessibilityExposed, !authoredInert else { return false }
         return presenter?.navigation.tipItem(self)?.0.isEnabled == true || projectedReorderResponder(accessibility: true) != nil

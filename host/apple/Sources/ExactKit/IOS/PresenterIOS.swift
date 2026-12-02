@@ -1481,5 +1481,9 @@ extension NodeView {
         sequence(first: self as UIView, next: { [weak presenter] in presenter?.authoredParent(of: $0) ?? $0.superview })
             .lazy.compactMap { $0 as? NodeView }
     }
+
+    /// `aria-hidden` on the node or above it in the authored tree, which UIKit does not see
+    /// past a node it holds in another container (a bar's item, a painted popover).
+    package var authoredAriaHidden: Bool { authoredLine.contains { $0.props["accessibilityElementsHidden"] == "true" } }
 }
 #endif

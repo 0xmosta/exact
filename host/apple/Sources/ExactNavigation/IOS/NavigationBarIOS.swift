@@ -166,7 +166,8 @@ final class BarPress: NSObject {
     var activeForeground: SavedForeground?
     init(_ id: UInt32, _ host: NavigationHost) { self.id = id; self.hostRef = host }
     @objc func press() {
-        guard let host, let node = host.presenter.views[id] else { return }
+        // An item `visibility` has hidden since its bar was projected (a transition holds the projection) presses nothing.
+        guard let host, let node = host.presenter.views[id], !node.hiddenWhole else { return }
         // A popover that is no menu, named with no press of its own, opens
         // from the item (`MenuHost.openFromBar`); with a press, after it
         // (`MenuHost.invoke`).
@@ -295,12 +296,16 @@ extension NavigationHost {
         let bottom = false
         let dialogs: [RouteController] = []
         #endif
+        // A button `visibility` hides whole has no item in its bar (`HeaderShape.unseen`): nothing takes the
+        // tap, as in the page. Asked again after the tap's pointer handlers, which can hide it.
+        let unseen = { node.hiddenWhole && self.barLeavesOut(node, of: shown) }
+        if unseen() { return ["error": "bar item #\(id) is hidden by `visibility`: its bar shows no item to tap"] }
         guard bottom || shown.contains(where: { c in
             c.barPresses.contains { $0.id == node.id }
                 || c.barNodes.contains { $0 === node }
                 || c.lifted.map { node === $0 || node.isDescendant(of: $0) } == true
         }) || dialogs.contains(where: { bar in bar.barPresses.contains { $0.id == node.id } }) else { return nil }
-        guard !node.disabled, !node.inert, before(nil), !node.disabled, !node.inert, presenter.views[node.id] === node else { return ["error": "bar item #\(id) is unavailable"] }
+        guard !node.disabled, !node.inert, before(nil), !node.disabled, !node.inert, presenter.views[node.id] === node, !unseen() else { return ["error": "bar item #\(id) is unavailable"] }
         // An item whose button only opens a menu is UIKit's pull-down, which
         // no public API opens: under the agent's painted popovers it opens
         // painted (`agentOpen(barItem:)`); under UIKit's menus a real touch opens it.
@@ -601,6 +606,17 @@ extension NavigationHost {
         case .installed: return columns.showsDetail ? columns.detailRoutes.first : nil
         case .incoming(let detail): return detail
         }
+    }
+
+    /// Whether `node` is a button the bar of a shown route or dialog gives no item, `visibility` hiding
+    /// it whole (`HeaderShape.unseen`).
+    private func barLeavesOut(_ node: NodeView, of shown: [RouteController]) -> Bool {
+        var shapes = shown.map { barShape(of: $0, in: $0.navigationController).0 }
+        #if os(iOS)
+        let dialogs = shownDialogBars
+        shapes += dialogBars.map { id, bar in dialogs.contains { $0 === bar } ? presenter.views[id].flatMap(HeaderShape.dialogBar) : nil }
+        #endif
+        return shapes.contains { $0?.unseen.contains { $0 === node } == true }
     }
 
     /// The header shape and the bar a route shows in its stack
@@ -1241,6 +1257,9 @@ extension NavigationHost {
 
     /// What a bar item says of its control besides its face.
     private func configure(_ item: UIBarButtonItem, _ i: HeaderShape.Item, image: UIImage?, press: BarPress) -> UIBarButtonItem {
+        // `aria-hidden` on a button is not followed (LLP 1141.004 D3): UIKit takes an item's control from VoiceOver
+        // only by `accessibilityElementsHidden` on the control's view, which the item does not give, and an item
+        // that is no accessibility element leaves its symbol or title a stop under UIKit's name for it.
         item.accessibilityLabel = i.label ?? (i.title.isEmpty ? nil : i.title)
         item.accessibilityIdentifier = i.testId
         item.isEnabled = !i.disabled
