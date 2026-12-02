@@ -40,6 +40,9 @@ fn foldBottom(v: PaneViewport): string = match v.segments.at(1) { case some(b) =
 fn bandMiddleX(v: PaneViewport): string = match v.segments.at(0) { case some(a) => match v.segments.at(1) { case some(b) => `calc((env(viewport-segment-right 0 0, ${a.x + a.width}px) + env(viewport-segment-left 1 0, ${b.x}px)) / 2)`, case none => "50%" }, case none => "50%" }
 fn bandMiddleY(v: PaneViewport): string = match v.segments.at(0) { case some(a) => match v.segments.at(1) { case some(b) => `calc((env(viewport-segment-bottom 0 0, ${a.y + a.height}px) + env(viewport-segment-top 0 1, ${b.y}px)) / 2)`, case none => "50%" }, case none => "50%" }
 
+// What the chosen layout shows, where Split and Overlay are UIKit's (iOS 27.1), and what the web offers instead
+fn layoutDescription(controls: bool, mode: string): string = controls ? (mode == "css" ? "CSS lays out both panes" : mode == "overlay" ? "UIKit lays the first pane over the second, or across the fold from it" : "UIKit splits the panes, or shows the first alone where they don't fit") : "Responsive layout. Split and Overlay require the native iOS app on iOS 27.1 or later."
+
 // How UIKit's arrangement moves its panes as a Duo folds and opens (iOS 27.1): a spring of 0.3 s with no bounce
 fn foldSpring(v: PaneViewport): string = v.prefersReducedMotion ? "none" : "-exact-spring(439, 41.9, 1)"
 
@@ -81,13 +84,21 @@ component ArrangementScreen
   view
     column navigationKey=routeKey navigationBar=(anchored ? "none" : "auto") -exact-safe-area=(anchored ? "none" : sidesOff ? "left right" : none) testId=`screen-${routeName}` position="absolute" inset=0
       if not anchored
-        ArrangementChrome(title=title, nextTitle=nextTitle, pushed=pushed, prefix=prefix, mode=mode, controls=nativeArrangement, native=native, bar=true, openNext=openNext, showSplit=layout("split"), showOverlay=layout("overlay"), showAuthored=layout("css"))
+        ArrangementChrome(title=title, nextTitle=nextTitle, pushed=pushed, prefix=prefix, mode=mode, controls=nativeArrangement, bar=true, openNext=openNext, showSplit=layout("split"), showOverlay=layout("overlay"), showAuthored=layout("css"))
       // Segment edges are viewport-relative. Keep the chrome inside the first pane whenever the panes anchor, so it adds no
       // offset above them.
-      column id=`${prefix}-container` arrangement=(native ? mode : "none") testId=`${prefix}-container` flex=1 min-height=0 position=(flowed and down ? "static" : "relative") display="flex" flex-direction=(anchored ? "column" : direction) justify-content=(flowed and across ? "space-between" : "flex-start") gap=(native ? 12 : 0)
+      // Side by side in Authored mode on iOS, the host takes a scroller at a route's top only with nothing in flow beside
+      // it (`NavigationHostingIOS.topScroller`), so neither pane takes the bar's edge, the route pads below the bar, and
+      // a hairline closes it off from the panes
+      column id=`${prefix}-container` border-top=(nativeArrangement and not native and not anchored and direction == "row" ? "-exact-hairline solid -exact-separator" : none) arrangement=(native ? mode : "none") testId=`${prefix}-container` flex=1 min-height=0 position=(flowed and down ? "static" : "relative") display="flex" flex-direction=(anchored ? "column" : direction) justify-content=(flowed and across ? "space-between" : "flex-start") gap=(native ? 12 : 0)
         Pane(name="Workspace", prefix=`${prefix}-workspace`, anchored=anchored, flowed=flowed, leading=true, across=across, down=down, sidesOff=sidesOff, native=native, segment=foldWidth(viewport), lowerTop=foldBottom(viewport), spring=spring)
           if anchored
-            ArrangementChrome(title=title, nextTitle=nextTitle, pushed=pushed, prefix=prefix, mode=mode, controls=nativeArrangement, native=false, bar=false, openNext=openNext, showSplit=layout("split"), showOverlay=layout("overlay"), showAuthored=layout("css"))
+            ArrangementChrome(title=title, nextTitle=nextTitle, pushed=pushed, prefix=prefix, mode=mode, controls=nativeArrangement, bar=false, openNext=openNext, showSplit=layout("split"), showOverlay=layout("overlay"), showAuthored=layout("css"))
+          // Under iOS's bar, which has no room for a subtitle beside the buttons on a narrow display, the first pane says
+          // what the chosen layout shows and scrolls it away with its content, so nothing stands between the bar and the
+          // panes
+          if not anchored and nativeArrangement
+            text layoutDescription(true, mode) color="-exact-secondary-label" testId=`${prefix}-policy`
         // Where the app's CSS lays both panes out on one segment, they meet at a line between them, across or below the
         // first in either reading direction; UIKit spaces its own Split and Overlay
         if not folded and not native
@@ -110,7 +121,6 @@ component ArrangementChrome
     prefix: string
     mode: string
     controls: bool
-    native: bool
     openNext: action
     showSplit: action
     showOverlay: action
@@ -126,9 +136,10 @@ component ArrangementChrome
     else
       header display="flex" flex-wrap="wrap" align-items="center" gap=8 padding=12 testId=`${prefix}-header`
         ChromeItems(title=title, nextTitle=nextTitle, pushed=pushed, bar=bar, prefix=prefix, mode=mode, controls=controls, openNext=openNext, showSplit=showSplit, showOverlay=showOverlay, showAuthored=showAuthored)
-    // What the chosen layout shows. Under UIKit's bar, which draws no line, a hairline closes the header off from the
-    // panes; the web's bar has its own line, and the row in the pane is no header above them
-    text (controls ? (mode == "css" ? "CSS lays out both panes" : mode == "overlay" ? "UIKit shows one pane" : "UIKit shows both panes") : "Responsive layout. Split and Overlay require the native iOS app on iOS 27.1 or later.") border-bottom=(bar and controls ? "-exact-hairline solid -exact-separator" : none) padding=12 padding-left=(native ? "calc(12px + var(--exact-safe-area-inset-left))" : "12px") padding-right=(native ? "calc(12px + var(--exact-safe-area-inset-right))" : "12px") testId=`${prefix}-policy`
+    // What the chosen layout shows: on the web, which shows no Split or Overlay, a line of text under the bar; in the row
+    // in the pane, a line of text under the row. Under iOS's bar the first pane says it (`ArrangementScreen`)
+    if not (bar and controls)
+      text layoutDescription(controls, mode) padding=12 testId=`${prefix}-policy`
 
 // The chrome's title and buttons, which a header holds as its own children
 component ChromeItems
@@ -216,7 +227,7 @@ component Pane
     scroll id=`${prefix}-pane` testId=`${prefix}-pane` flex-grow=(paneBasis == "auto" ? 0 : 1) flex-shrink=1 flex-basis=paneBasis min-width=0 min-height=0 position=(anchored or lower ? "absolute" : "relative") top=paneTop left=paneLeft right=paneRight align-self=(anchored and across ? (leading ? "flex-start" : "flex-end") : "auto") bottom=paneBottom width=paneWidth height=paneHeight -exact-layout-transition=spring background-color="Canvas"
       column padding-top=paddingTop padding-bottom=paddingBottom padding-left=paddingLeft padding-right=paddingRight gap=12
         children
-        text name role="heading" aria-level=2
+        text name role="heading" aria-level=2 testId=`${prefix}-heading`
         text "Edit, scroll, switch layouts, and fold. Your place and draft should stay."
         input id=`${prefix}-draft` value=draft input=write placeholder="A draft to keep" aria-label=`${name} draft` testId=`${prefix}-draft`
         // Wrap a long word anywhere so the echo stays inside its pane, where on a book fold only the padding keeps it off
@@ -235,8 +246,8 @@ component Pane
           button press=clear command="close" commandfor=`${prefix}-confirmation` destructive=true testId=`${prefix}-confirm`
             text "Clear"
         for row in rows key=row
-          column padding-top=12 padding-bottom=12 gap=4
-            text `${name} ${row}` role="heading" aria-level=3 testId=`${prefix}-row-${row}`
+          column padding-top=12 padding-bottom=12 gap=4 testId=`${prefix}-row-${row}`
+            text `${name} ${row}` role="heading" aria-level=3
             text "Each pane scrolls independently. Try rotating, folding, opening the keyboard, and returning from another screen."
 
 // A line between panes: a hairline border, which a host draws at least a device pixel thick, though Safari can draw

@@ -103,6 +103,68 @@ test "folded like a laptop in Authored mode, Panes' panes meet at a line in the 
   fold 180
   clock settle
 
+// Opened flat, UIKit's split lays Panes' panes out from the display's top, under the 82-point bar, and insets their
+// content 16 points below it, the first pane's starting with what the layout shows, which scrolls away with it; so it
+// does in the pushed route's panes. Side by side in Authored mode the route pads below the bar and the panes start a
+// hairline below it, under the line that closes the bar off.
+test "opened flat, Panes' panes start under the bar, the first with what the layout shows" on ios
+  fold 180
+  clock settle
+  rotate landscapeLeft
+  clock settle
+  tap "tab-panes"
+  tap "panes-split"
+  clock settle
+  expect layout "panes-workspace-pane" top == 0
+  expect layout "panes-activity-pane" top == 0
+  expect layout "panes-policy" top == 98 within 1
+  expect layout "panes-activity-heading" top == 98 within 1
+  tap "panes-next"
+  clock settle
+  tap "pushed-split"
+  clock settle
+  expect layout "pushed-workspace-pane" top == 0
+  expect layout "pushed-activity-pane" top == 0
+  expect layout "pushed-policy" top == 98 within 1
+  back
+  clock settle
+  tap "panes-css"
+  clock settle
+  expect layout "panes-container" top == 82
+  expect layout "panes-workspace-pane" top == 82.33 within 0.05
+  tap "panes-split"
+  clock settle
+  expect layout "panes-policy" top == 98 within 1
+  tap "panes-workspace-pane" drag 0 -200
+  clock settle
+  expect layout "panes-policy" top <= 0
+
+// Folded like a book, Split's panes start at the display's top and the first opens with what the layout shows, 16
+// points below the bar; closed upright, where UIKit shows the first pane alone, so does that pane
+test "folded and closed, Split's first pane opens with what the layout shows" on ios
+  fold 180
+  clock settle
+  rotate landscapeLeft
+  clock settle
+  tap "tab-panes"
+  tap "panes-split"
+  clock settle
+  fold 130
+  clock settle
+  expect layout "panes-workspace-pane" top == 0
+  expect layout "panes-activity-pane" top == 0
+  expect layout "panes-policy" top == 98 within 1
+  fold 180
+  clock settle
+  rotate portrait
+  clock settle
+  fold 0
+  clock settle
+  expect layout "panes-workspace-pane" top == 0
+  expect layout "panes-policy" top == 98 within 1
+  fold 180
+  clock settle
+
 // Folded, the sheet spans 8 to 467 points, 12 past the first segment, its Done inside it
 test "a sheet is centred flat, and folded like a book rises on the leading segment with Done off the band" on ios
   fold 180
