@@ -666,7 +666,7 @@ import assert from 'node:assert/strict';
 import {mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, utimesSync, readdirSync, statSync, realpathSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {resolve, dirname} from 'node:path';
-import {keptCrates, registryPackages} from './host/apple/crates.mjs';
+import {keptCrates, keptStoreDir, registryPackages} from './scripts/kept-crates.mjs';
 const run = realpathSync(mkdtempSync(resolve(tmpdir(), 'exact-kept-crates-'))), home = resolve(run, 'home');
 const put = (file, text, at) => { mkdirSync(dirname(file), {recursive:true}); writeFileSync(file, text); if (at) utimesSync(file, at, at); };
 const lock = resolve(run, 'Cargo.lock');
@@ -695,7 +695,7 @@ const unit = (target, dir, pkg, hash, build = false) => {
   }
 };
 const A = '0'.repeat(15), kept = (lockFile = lock) => keptCrates({root: run, env: {HOME: home, RUSTUP_TOOLCHAIN: '1.0.0'}, profile: 'host-dev'});
-const store = resolve(home, '.cache/exact/apple-crates/1.0.0-host-dev/app'), generations = () => existsSync(store) ? readdirSync(store).filter(n => n.startsWith('gen-')).sort() : [];
+const store = resolve(keptStoreDir({env: {HOME: home}, channel: '1.0.0', profile: 'host-dev'}), 'app'), generations = () => existsSync(store) ? readdirSync(store).filter(n => n.startsWith('gen-')).sort() : [];
 const units = (target, dir) => existsSync(resolve(target, dir, '.fingerprint')) ? readdirSync(resolve(target, dir, '.fingerprint')).sort() : [];
 try {
   // The first directory to build makes the first generation: its registry units, not its own crates nor what stands on them.

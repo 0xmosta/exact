@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import process from 'node:process';
 import { appleCargo, stableLlvmToolsFault } from './cargo-check.mjs';
-import { keptCrates } from '../host/apple/crates.mjs';
+import { keptCrates } from './kept-crates.mjs';
 
 test('SQLite filesystem probes are disabled only for required-reason Apple destinations', () => {
   const env = { LIBSQLITE3_FLAGS: '-DSQLITE_MAX_COLUMN=1234' };

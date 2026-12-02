@@ -195,7 +195,7 @@ export function pathFrom(from, to) {
  * path written, not the directory it reaches, so a crate named both through the app's `.exact/checkout` link and by
  * its real path is two packages of one name, and the graph does not resolve. A workspace exact2 generates (`generated`:
  * an app's `.exact/shells` and `.exact/gpu`, a game's `.shells`) names the real path, so every app of the checkout
- * compiles the same packages and `host/apple/crates.mjs` can give one app's units to the next; its members take
+ * compiles the same packages and `scripts/kept-crates.mjs` can give one app's units to the next; its members take
  * exact2's crates from its `[workspace.dependencies]` (`checkoutPathDependencies`). A workspace the app authored is
  * committed, so it names the link (`pathFrom`), and what exact2 adds to its graph does too, unless the app is in the
  * checkout's own repository, whose workspace names it by relative path (expo/exact-build#755). Returns the checkout's

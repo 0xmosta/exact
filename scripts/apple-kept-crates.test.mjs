@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
-import { checkoutCrates, checkoutPackages, keptCrates } from '../host/apple/crates.mjs';
+import { checkoutCrates, checkoutPackages, keptCrates, keptForBake, keptStoreDir } from './kept-crates.mjs';
 import { pinned } from './test-workspace.mjs';
 
 // LLP 1168.000 §4 D3 (a): apps naming one checkout share its compiled path crates, per checkout, development only.
@@ -54,7 +54,8 @@ function build(app) {
   return fresh;
 }
 const keeper = (home, root, app, more = {}) => keptCrates({ root, profile, app, env: { HOME: home, RUSTUP_TOOLCHAIN: 'fixture', ...more } });
-const scopes = (home) => { const kind = resolve(home, '.cache/exact/apple-crates', `fixture-${profile}`, 'app'); return readdirSync(kind).filter(name => name.startsWith('checkout-')).map(name => resolve(kind, name)); };
+const storeRoot = (home, p = profile) => keptStoreDir({ env: { HOME: home }, channel: 'fixture', profile: p });
+const scopes = (home) => { const kind = resolve(storeRoot(home), 'app'); return readdirSync(kind).filter(name => name.startsWith('checkout-')).map(name => resolve(kind, name)); };
 const units = (scope) => { const gen = readdirSync(scope).filter(name => name.startsWith('gen-')).sort().at(-1); return readdirSync(resolve(scope, gen, profile, '.fingerprint')); };
 
 test('a second app of a checkout starts with the checkout\'s crates and keeps none of its own', () => {
@@ -141,13 +142,13 @@ test('a rebuild in the same target after an edit makes the next generation, and 
       const home_ = resolve(run, `${label}-home`), shared = { ...appOf(resolve(run, label), root), target };
       build(shared);
       keeper(home_, root, shared, named ? { CARGO_TARGET_DIR: target } : {}).keep(shared.target, 'app', resolve(shared.dir, 'Cargo.lock'));
-      assert.equal(existsSync(resolve(home_, '.cache/exact/apple-crates', `fixture-${profile}`, 'app')) ? scopes(home_).length : 0, 0, label);
+      assert.equal(existsSync(resolve(storeRoot(home_), 'app')) ? scopes(home_).length : 0, 0, label);
     }
   } finally { rmSync(run, { recursive: true, force: true }); }
 }, 180_000);
 
 test('a CARGO_TARGET_DIR keeps nothing, registry crates included, and takes only the registry\'s', () => {
-  const run = realpathSync(mkdtempSync(resolve(tmpdir(), 'exact-kept-shared-'))), store = (home) => resolve(home, '.cache/exact/apple-crates');
+  const run = realpathSync(mkdtempSync(resolve(tmpdir(), 'exact-kept-shared-'))), store = (home) => resolve(home, '.cache/exact/kept-crates');
   const made = (home) => existsSync(store(home)) ? readdirSync(store(home), { recursive: true }).filter(path => /(^|\/)(gen-|\.making-)/.test(path)) : [];
   try {
     const root = checkout(resolve(run, 'checkout')), first = appOf(resolve(run, 'first'), root);
@@ -159,7 +160,7 @@ test('a CARGO_TARGET_DIR keeps nothing, registry crates included, and takes only
     // The control: the same target, as the app's own, keeps its registry (cfg-if) and checkout units, and the next app's starts from them.
     const own = resolve(run, 'own-home');
     keeper(own, root, first).keep(first.target, 'app', resolve(first.dir, 'Cargo.lock'));
-    assert.ok(made(own).some(path => path.startsWith(`fixture-${profile}/app/gen-`)), 'a registry generation');
+    assert.ok(made(own).some(path => path.includes(`fixture-${profile}/app/gen-`)), 'a registry generation');
     assert.equal(scopes(own).length, 1);
     const next = appOf(resolve(run, 'next'), root);
     keeper(own, root, next).take(next.target, 'app');
@@ -227,7 +228,7 @@ test('a checkout scope whose checkout is gone, or unused for 14 days, is removed
     const root = checkout(resolve(run, 'checkout'));
     const first = appOf(resolve(run, 'first'), root);
     build(first);
-    const kind = resolve(home, '.cache/exact/apple-crates', `fixture-${profile}`, 'app');
+    const kind = resolve(storeRoot(home), 'app');
     const old = Date.now() / 1000 - 15 * 24 * 3600;
     for (const [name, record] of [['checkout-gone', { root: resolve(run, 'gone'), used: Date.now() }], ['checkout-unused', { root, used: old * 1000 }]]) {
       mkdirSync(resolve(kind, name, 'gen-1'), { recursive: true });
@@ -268,5 +269,65 @@ test('take removes deps artifacts alongside the fingerprint of an invalidated un
     assert.ok(!restoredPrints.some(name => name.endsWith(`-${hash}`)), 'invalidated fingerprint is removed');
     assert.ok(!restoredDeps.some(name => name.includes(`-${hash}.`)), 'invalidated deps artifacts are removed');
     assert.deepEqual(build(second), { cfg_if: true, exact_proof_base: false, exact_proof_kit: false, chat: false });
+  } finally { rmSync(run, { recursive: true, force: true }); }
+}, 120_000);
+
+test('Android/Linux/Windows triples share kept release crates across worktrees under development trust and never under production trust (#2901)', () => {
+  const run = realpathSync(mkdtempSync(resolve(tmpdir(), 'exact-kept-multi-'))), home = resolve(run, 'home');
+  const put = (file, body) => { mkdirSync(resolve(file, '..'), { recursive: true }); writeFileSync(file, body); };
+  const addUnit = (target, dir, pkg, hash) => {
+    const at = resolve(target, dir), lib = pkg.replaceAll('-', '_');
+    put(resolve(at, '.fingerprint', `${pkg}-${hash}`, `lib-${lib}`), hash);
+    put(resolve(at, 'deps', `lib${lib}-${hash}.rlib`), `${pkg}@${dir}`);
+    const dep = resolve(at, 'deps', `${lib}-${hash}.d`);
+    put(dep, `${dep}: /registry/${pkg}/src/lib.rs\n`);
+  };
+  try {
+    const root = checkout(resolve(run, 'checkout'));
+    const wt1 = appOf(resolve(run, 'wt1'), root), wt2 = appOf(resolve(run, 'wt2'), root), wt3 = appOf(resolve(run, 'wt3'), root);
+    const lock = resolve(wt1.dir, 'Cargo.lock');
+    const H = '0'.repeat(15);
+    const androidArm = 'aarch64-linux-android/release', androidX86 = 'x86_64-linux-android/release', linux = 'x86_64-unknown-linux-gnu/release';
+    for (const dir of ['release', androidArm, androidX86, linux]) {
+      addUnit(wt1.target, dir, 'cfg-if', H + '1');
+      addUnit(wt1.target, dir, 'exact-proof-base', H + '2');
+      addUnit(wt1.target, dir, 'chat', H + '3');
+    }
+    // Production trust neither keeps nor takes.
+    const prod = keptCrates({ root, profile: 'release', app: wt1, env: { HOME: home, RUSTUP_TOOLCHAIN: 'fixture', EXACT_UPDATE_TRUST: 'production' } });
+    prod.keep(wt1.target, 'app', lock);
+    assert.equal(existsSync(resolve(home, '.cache/exact/kept-crates')), false, 'production trust never keeps');
+
+    // EXACT_KEPT_CRATES=0 disables keeping.
+    const off = keptCrates({ root, profile: 'release', app: wt1, env: { HOME: home, RUSTUP_TOOLCHAIN: 'fixture', EXACT_KEPT_CRATES: '0' } });
+    off.keep(wt1.target, 'app', lock);
+    assert.equal(existsSync(resolve(home, '.cache/exact/kept-crates')), false, 'EXACT_KEPT_CRATES=0 keeps nothing');
+
+    // Development trust with release profile keeps all triples (excluding app crate) even when buildBake sets env.CARGO_TARGET_DIR = app.target.
+    const bake = keptForBake(root, { dir: wt1.dir, workspace: wt1.workspace, target: wt1.target, manifest: {} }, 'linux', 'android', 'aarch64-linux-android', { profile: 'release' }, { HOME: home, RUSTUP_TOOLCHAIN: 'fixture', EXACT_UPDATE_TRUST: 'development', CARGO_TARGET_DIR: wt1.target });
+    bake.finish();
+    const relKind = resolve(storeRoot(home, 'release'), 'app');
+    const [scope] = readdirSync(relKind).filter(n => n.startsWith('checkout-')).map(n => resolve(relKind, n));
+    assert.ok(scope, 'checkout scope created for release profile');
+
+    // Production trust refuses to take even when cache exists.
+    keptCrates({ root, profile: 'release', app: wt2, env: { HOME: home, RUSTUP_TOOLCHAIN: 'fixture', EXACT_UPDATE_TRUST: 'production' } }).take(wt2.target, 'app', 'aarch64-linux-android');
+    assert.equal(existsSync(wt2.target), false, 'production trust never takes');
+
+    // Second worktree takes all triples cleanly and rewrites .d paths.
+    keptForBake(root, { dir: wt2.dir, workspace: wt2.workspace, target: wt2.target, manifest: {} }, 'linux', 'android', 'aarch64-linux-android', { profile: 'release' }, { HOME: home, RUSTUP_TOOLCHAIN: 'fixture', EXACT_UPDATE_TRUST: 'development', CARGO_TARGET_DIR: wt2.target });
+    for (const dir of ['release', androidArm, androidX86, linux]) {
+      const prints = readdirSync(resolve(wt2.target, dir, '.fingerprint')).sort();
+      assert.deepEqual(prints, [`cfg-if-${H}1`, `exact-proof-base-${H}2`], dir);
+      const dep = resolve(wt2.target, dir, 'deps', `exact_proof_base-${H}2.d`);
+      assert.ok(readFileSync(dep, 'utf8').startsWith(`${dep}: `), `rewritten .d in ${dir}`);
+    }
+
+    // Per-<triple>/<profile> take when host release/ already exists seeds only the missing triple without overwriting host release/ or forging lineage.
+    addUnit(wt3.target, 'release', 'cfg-if', H + '9');
+    keptCrates({ root, profile: 'release', app: wt3, env: { HOME: home, RUSTUP_TOOLCHAIN: 'fixture', EXACT_UPDATE_TRUST: 'development' } }).take(wt3.target, 'app', 'aarch64-linux-android');
+    assert.deepEqual(readdirSync(resolve(wt3.target, 'release', '.fingerprint')), [`cfg-if-${H}9`], 'existing host release untouched');
+    assert.deepEqual(readdirSync(resolve(wt3.target, androidArm, '.fingerprint')).sort(), [`cfg-if-${H}1`, `exact-proof-base-${H}2`], 'missing android triple seeded');
+    assert.equal(existsSync(resolve(wt3.target, 'kept-crates-release.json')), false, 'partial triple seed does not forge coherent generation stamp');
   } finally { rmSync(run, { recursive: true, force: true }); }
 }, 120_000);

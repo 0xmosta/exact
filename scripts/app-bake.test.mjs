@@ -220,7 +220,7 @@ test.each(['source additions', 'package watches', 'build-script helpers', 'new R
 }, 60_000);
 
 test('kept registry units rebuild foreign dep-info while retaining valid units', async () => {
-  const { keptCrates } = await import('../host/apple/crates.mjs');
+  const { keptCrates, keptStoreDir } = await import('./kept-crates.mjs');
   const { unitDepInfo } = await import('./cargo-dep-info.mjs');
   const root = pinned(realpathSync(mkdtempSync(resolve(tmpdir(), 'exact-crate-proof-'))));
   const profile = 'cache-proof', first = resolve(root, 'first'), second = resolve(root, 'second');
@@ -246,7 +246,7 @@ test('kept registry units rebuild foreign dep-info while retaining valid units',
     const home = resolve(root, 'cache-home');
     const cache = keptCrates({ root, profile, env: { HOME: home, RUSTUP_TOOLCHAIN: 'fixture' } });
     cache.keep(first, 'app', resolve(root, 'Cargo.lock'));
-    const store = resolve(home, '.cache/exact/apple-crates', `fixture-${profile}`, 'app');
+    const store = resolve(keptStoreDir({ env: { HOME: home }, channel: 'fixture', profile }), 'app');
     const generation = resolve(store, readdirSync(store).find(name => name.startsWith('gen-')));
     const snapshot = () => readdirSync(generation, { recursive: true }).sort().map(file => {
       const path = resolve(generation, file), stat = statSync(path, { bigint: true });
