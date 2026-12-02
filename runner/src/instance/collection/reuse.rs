@@ -47,6 +47,8 @@ const REFUSED_PROPS: &[PropId] = &[
     PropId::ScrollLeft,
     PropId::HeightDragFor,
     PropId::TransformDragFor,
+    PropId::TransformDragAxis,
+    PropId::TransformDragBounds,
     PropId::BackgroundMaterial,
     PropId::GlassGroup,
     PropId::Popover,

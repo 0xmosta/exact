@@ -16,6 +16,7 @@
 //! host's output is compared against.
 
 use crate::property::{Property, Value};
+use crate::transform_drag::{ReturnClamp, TransformClamp};
 use crate::transition::{Curve, Running, Transition, TransitionError, Transitions};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::hash::{BuildHasherDefault, Hasher};
@@ -199,6 +200,8 @@ pub struct SpringDescriptor {
     pub velocity: Value,
     /// Parameters captured when this curve began.
     pub config: crate::spring::SpringConfig,
+    /// Optional range clamp inherited from a confined 1-axis transform drag.
+    pub clamp: Option<ReturnClamp>,
 }
 
 /// A spring in flight, restated for a host that lowers it instead of
@@ -314,6 +317,8 @@ pub struct Engine {
     // Held presentations, by hold serial, for a release velocity where the
     // platform measures none (LLP 1057.001 §3). Only live holds keep one.
     held: BTreeMap<u64, crate::velocity::VelocityTracker>,
+    // Active 1-axis confinement for held transform pairs, keyed by hold serial.
+    held_clamps: BTreeMap<u64, hold::HeldClamp>,
     // Each node's `-exact-layout-transition` declaration (LLP 1063): the only thing
     // that moves `Property::Layout`, so `transition: all` never covers layout.
     layout: BTreeMap<u64, Transition>,
@@ -860,6 +865,7 @@ impl Engine {
             target: running.to,
             velocity: *velocity,
             config: *config,
+            clamp: running.clamp,
         })
     }
 

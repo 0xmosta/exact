@@ -4,6 +4,7 @@ import Foundation
 import CoreGraphics
 
 package struct TransformDragBinding: Equatable {
+    package enum Axis: String, Equatable { case both, x, y }
     let id: UInt32
     package let runtime: UInt64
     package let handleKey: UInt64
@@ -11,12 +12,19 @@ package struct TransformDragBinding: Equatable {
     package let targetKey: UInt64?
     package let clip: UInt32?
     package let clipKey: UInt64?
+    package let axis: Axis
 
     init?(_ op: [String: Any]) {
         func id(_ key: String) -> UInt32? { (op[key] as? Int).flatMap(UInt32.init(exactly:)) }
         func key(_ key: String) -> UInt64? { (op[key] as? String).flatMap(UInt64.init) }
         guard let view = id("id"), let runtime = key("runtime"), let handle = key("handleKey") else { return nil }
         self.id = view; self.runtime = runtime; handleKey = handle
+        if let rawAxis = op["axis"] as? String {
+            guard let parsed = Axis(rawValue: rawAxis) else { return nil }
+            axis = parsed
+        } else {
+            axis = .both
+        }
         if ["target", "targetKey", "clip", "clipKey"].allSatisfy({ op[$0] is NSNull }) {
             target = nil; targetKey = nil; clip = nil; clipKey = nil
         } else {

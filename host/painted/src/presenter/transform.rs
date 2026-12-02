@@ -109,10 +109,18 @@ impl<D: DataSource> Presenter<D> {
             at_ms + time_offset,
         )?;
         if accepted {
+            let shown = self
+                .host
+                .engine()
+                .value(
+                    pair.translate().token.node(),
+                    exact_motion::Property::Translate,
+                )
+                .unwrap_or(translate);
             if pinched.is_some() {
                 held.sampled = Some((at_ms, sample));
             } else {
-                held.sample(at_ms, delta, translate);
+                held.sample(at_ms, delta, shown);
             }
             self.dirty = true;
         }
@@ -161,7 +169,12 @@ impl<D: DataSource> Presenter<D> {
                     .unwrap_or(Value::ZERO)
             })
         } else {
-            [held.release_velocity(), Value::ZERO]
+            [
+                self.host
+                    .engine()
+                    .clamp_hold_velocity(pair.translate().token, held.release_velocity()),
+                Value::ZERO,
+            ]
         };
         let dispatched = self
             .host

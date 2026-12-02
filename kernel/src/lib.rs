@@ -121,7 +121,7 @@ pub use text::{
     SegmentedRequest, SymbolRequest, TextEdges, TextMeasureRequest, TextMeasurer, TextMetrics,
     TextRun, TextStyle, UnderEdge,
 };
-pub use transform::TransformDragBinding;
+pub use transform::{TransformClamp, TransformDragAxis, TransformDragBinding, TransformDragBounds};
 pub use txn::{CommitReceipt, Exit, MAX_DEPTH};
 pub use wire::{look_rows, FrameBuilder, Op, LOOK_FOCUS_VISIBLE, LOOK_HOVER};
 

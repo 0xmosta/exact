@@ -57,3 +57,41 @@ test('passed-over transform targets are journaled once until no longer valid', (
     globalThis.requestAnimationFrame = oldFrame;
   }
 });
+
+test('confined axis permits omitting transformgeometry and rejects bounds without x or y', () => {
+  const views = new Map(), bindings = new Map();
+  const element = (id, extra = {}) => {
+    const el = { id, valid: true, dataset: {}, ...extra };
+    views.set(id, el);
+    return el;
+  };
+  const clip = element(1), target = element(2), handle = element(3, { $trelease() {} });
+  target.parentElement = clip;
+  handle.parentElement = target;
+  handle.dataset.transformdragfor = target.id;
+  const oldFrame = globalThis.requestAnimationFrame;
+  globalThis.requestAnimationFrame = fn => fn();
+  try {
+    const drag = transformDrags({
+      w: {}, views, viewId: el => el.id, now: () => 0, inflight: { n: 0 },
+      eligible: el => !!el?.valid, say() {},
+      api: { attachTransformDrag() {}, transformBinding: b => bindings.set(b.id, b) },
+    });
+    drag.attach(handle);
+    // 2-axis without transformgeometry does not bind.
+    drag.reconcile();
+    expect(bindings.get(handle.id)?.target ?? null).toBeNull();
+    // 1-axis binds without transformgeometry and publishes axis.
+    target.dataset.transformdragaxis = 'x';
+    drag.reconcile();
+    expect(bindings.get(handle.id)?.target).toBe(target.id);
+    expect(bindings.get(handle.id)?.axis).toBe('x');
+    // Bounds on 2-axis invalidates the binding.
+    target.dataset.transformdragaxis = 'both';
+    target.dataset.transformdragbounds = '0px 100px';
+    drag.reconcile();
+    expect(bindings.get(handle.id)?.target).toBeNull();
+  } finally {
+    globalThis.requestAnimationFrame = oldFrame;
+  }
+});

@@ -246,13 +246,25 @@ impl Motion {
         values: [f64; 3],
         now: f64,
     ) -> Result<Option<(u64, u64, [f64; 3])>, EngineError> {
+        self.begin_pair_confined(node, values, now, None)
+    }
+
+    /// Capture a node's translate and scale with optional 1-axis confinement
+    /// and range bounds (LLP 1057.001 §4, #2534).
+    pub fn begin_pair_confined(
+        &mut self,
+        node: u64,
+        values: [f64; 3],
+        now: f64,
+        clamp: Option<exact_motion::TransformClamp>,
+    ) -> Result<Option<(u64, u64, [f64; 3])>, EngineError> {
         let presented = [
             Value::new(values[0], values[1]),
             Value::new(values[2], values[2]),
         ];
-        let Some(pair) = self
-            .engine
-            .begin_transform_hold(node, now, Some(presented))?
+        let Some(pair) =
+            self.engine
+                .begin_transform_hold_confined(node, now, Some(presented), clamp)?
         else {
             return Ok(None);
         };
@@ -280,14 +292,36 @@ impl Motion {
         values: [f64; 3],
         now: f64,
     ) -> Result<bool, EngineError> {
+        Ok(self.update_pair_clamped(serial, values, now)?.is_some())
+    }
+
+    /// Move a pair and return the engine's clamped `[x, y, scale]` presentation.
+    pub fn update_pair_clamped(
+        &mut self,
+        serial: u64,
+        values: [f64; 3],
+        now: f64,
+    ) -> Result<Option<[f64; 3]>, EngineError> {
         let Some(pair) = self.pairs.get(&serial).copied() else {
-            return Ok(false);
+            return Ok(None);
         };
         let values = [
             Value::new(values[0], values[1]),
             Value::new(values[2], values[2]),
         ];
-        self.engine.update_transform_hold(pair, now, values)
+        if !self.engine.update_transform_hold(pair, now, values)? {
+            return Ok(None);
+        }
+        let node = pair.translate().token.node();
+        let t = self
+            .engine
+            .value(node, Property::Translate)
+            .unwrap_or(values[0]);
+        let s = self
+            .engine
+            .value(node, Property::Scale)
+            .unwrap_or(values[1]);
+        Ok(Some([t.x, t.y, s.x]))
     }
 
     /// Move a hold; `false` for a stale one.

@@ -142,6 +142,25 @@ pub extern "C" fn m_begin(node: f64, p: u32, x: f64, y: f64, now: f64) -> f64 {
     }
 }
 
+/// Parse `transformDragBounds` (`len` bytes in `IO`) into `[min_px, min_pct, max_px, max_pct]`
+/// in `SCRATCH`; returns 1 when valid, else 0.
+#[no_mangle]
+pub extern "C" fn m_drag_bounds(len: u32) -> u32 {
+    let text = unsafe { String::from_utf8_lossy(&IO[..len as usize]).into_owned() };
+    let Some(bounds) = exact_motion::TransformDragBounds::parse(&text) else {
+        return 0;
+    };
+    unsafe {
+        SCRATCH = [
+            bounds.min.px(),
+            bounds.min.pct(),
+            bounds.max.px(),
+            bounds.max.pct(),
+        ];
+    }
+    1
+}
+
 /// Begin a transform pair on `node`: its translate serial (0 for none);
 /// the scale serial and the values taken (x, y, scale) in the scratch.
 #[no_mangle]
@@ -155,13 +174,49 @@ pub extern "C" fn m_pair_begin(node: f64, x: f64, y: f64, scale: f64, now: f64) 
     }
 }
 
-/// Move a pair by its translate serial: 1 when accepted.
+/// Begin a transform pair with optional 1-axis confinement (`axis`: 0=both, 1=x, 2=y;
+/// `bounded`: 1 if `[min, max]` applies). Leaves clamped `[x, y, scale, scale_serial]` in scratch.
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub extern "C" fn m_pair_begin_confined(
+    node: f64,
+    x: f64,
+    y: f64,
+    scale: f64,
+    now: f64,
+    axis: u32,
+    bounded: u32,
+    min: f64,
+    max: f64,
+) -> f64 {
+    let axis = match axis {
+        1 => exact_motion::TransformDragAxis::X,
+        2 => exact_motion::TransformDragAxis::Y,
+        _ => exact_motion::TransformDragAxis::Both,
+    };
+    let range = (bounded != 0).then_some([min, max]);
+    let Some(clamp) = exact_motion::TransformClamp::new(axis, range) else {
+        return 0.0;
+    };
+    match state().begin_pair_confined(node as u64, [x, y, scale], now, Some(clamp)) {
+        Ok(Some((t, s, v))) => {
+            unsafe { SCRATCH = [v[0], v[1], v[2], s as f64] };
+            t as f64
+        }
+        _ => 0.0,
+    }
+}
+
+/// Move a pair by its translate serial: 1 when accepted, leaving clamped `[x, y, scale, 0]` in scratch.
 #[no_mangle]
 pub extern "C" fn m_pair_update(serial: f64, x: f64, y: f64, scale: f64, now: f64) -> u32 {
-    matches!(
-        state().update_pair(serial as u64, [x, y, scale], now),
-        Ok(true)
-    ) as u32
+    match state().update_pair_clamped(serial as u64, [x, y, scale], now) {
+        Ok(Some(v)) => {
+            unsafe { SCRATCH = [v[0], v[1], v[2], 0.0] };
+            1
+        }
+        _ => 0,
+    }
 }
 
 /// Move a hold: 1 when accepted.

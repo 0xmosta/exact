@@ -406,22 +406,31 @@ impl<D: DataSource> Presenter<D> {
                         ((true, false), true)
                     }
                 }
-                Candidate::Transform(b) => (
-                    kernel.node_by_key(b.handle).map_or((false, false), |n| {
-                        let action = n.style.touch_action;
-                        if matches!(
-                            action,
-                            exact_kernel::TouchAction::Auto
-                                | exact_kernel::TouchAction::Manipulation
-                        ) {
-                            (true, true)
-                        } else {
-                            let (x, y) = gives(action);
-                            (!x, !y)
-                        }
-                    }),
-                    true,
-                ),
+                Candidate::Transform(b) => {
+                    if b.axis == exact_kernel::TransformDragAxis::X && self.in_gesture_edge(at_x) {
+                        ((false, false), false)
+                    } else {
+                        let (ax, ay) = kernel.node_by_key(b.handle).map_or((false, false), |n| {
+                            let action = n.style.touch_action;
+                            if matches!(
+                                action,
+                                exact_kernel::TouchAction::Auto
+                                    | exact_kernel::TouchAction::Manipulation
+                            ) {
+                                (true, true)
+                            } else {
+                                let (x, y) = gives(action);
+                                (!x, !y)
+                            }
+                        });
+                        let (cx, cy) = match b.axis {
+                            exact_kernel::TransformDragAxis::Both => (ax, ay),
+                            exact_kernel::TransformDragAxis::X => (ax, false),
+                            exact_kernel::TransformDragAxis::Y => (false, ay),
+                        };
+                        ((cx, cy), true)
+                    }
+                }
                 // A mouse's lift takes a drag in any direction (LLP 1094.000 D13).
                 Candidate::Group(_) | Candidate::Lift { .. } => ((true, true), true),
                 // A `pan` hears what its `touch-action` does not give to

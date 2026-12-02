@@ -41,10 +41,7 @@ impl<D: DataSource> Host<D> {
             .runner
             .handlers()
             .into_iter()
-            .filter(|(_, events)| {
-                events.contains(&EventKind::Transformrelease)
-                    && events.contains(&EventKind::Transformgeometry)
-            })
+            .filter(|(_, events)| events.contains(&EventKind::Transformrelease))
             .filter_map(|(view, _)| self.kernel().node(view).map(|n| n.key))
             .collect();
     }
@@ -60,7 +57,16 @@ impl<D: DataSource> Host<D> {
         if hidden || inert {
             return None;
         }
-        self.kernel().transform_drag_binding(handle)
+        let binding = self.kernel().transform_drag_binding(handle)?;
+        if !binding.axis.is_confined()
+            && !self
+                .runner
+                .handlers_of(node.id)
+                .contains(&EventKind::Transformgeometry)
+        {
+            return None;
+        }
+        Some(binding)
     }
     pub(super) fn reconcile_transform_bindings(&mut self) {
         let mut first = None;
@@ -157,11 +163,14 @@ impl<D: DataSource> Host<D> {
         {
             return Ok(None);
         }
-        let view = self
+        let target = self
             .kernel()
             .node_by_key(binding.target)
-            .expect("live target")
-            .id;
+            .expect("live target");
+        let (view, frame) = (target.id, target.frame);
+        let Ok(clamp) = binding.resolve_clamp(frame.width as f64, frame.height as f64) else {
+            return Ok(None);
+        };
         let p = self.presented(view);
         let values = [
             self.played_value(node, Property::Translate, now_ms / 1000.)
@@ -174,7 +183,7 @@ impl<D: DataSource> Host<D> {
         }
         let held = self
             .engine
-            .begin_transform_hold(node, now_ms / 1000., Some(values))
+            .begin_transform_hold_confined(node, now_ms / 1000., Some(values), clamp)
             .map_err(|e| format!("transform begin: {e:?}"))?;
         if let Some(held) = held {
             self.transform_bindings.active = Some(Active {
@@ -255,6 +264,21 @@ impl<D: DataSource> Host<D> {
         if !self.transform_drag_update(held, binding, values, now_ms)? {
             return Ok(false);
         }
+        let node = held.translate().token.node();
+        let clamped_translate = self
+            .engine
+            .value(node, Property::Translate)
+            .unwrap_or(values[0]);
+        let clamped_scale = self
+            .engine
+            .value(node, Property::Scale)
+            .unwrap_or(values[1]);
+        let clamped_vx = self
+            .engine
+            .clamp_hold_velocity(held.translate().token, velocities[0]);
+        let clamped_vs = self
+            .engine
+            .clamp_hold_velocity(held.scale().token, velocities[1]);
         self.transform_bindings
             .active
             .as_mut()
@@ -268,12 +292,12 @@ impl<D: DataSource> Host<D> {
         self.dispatch_at(
             view,
             Event::TransformRelease {
-                x: values[0].x,
-                y: values[0].y,
-                scale: values[1].x,
-                vx: velocities[0].x,
-                vy: velocities[0].y,
-                vscale: velocities[1].x,
+                x: clamped_translate.x,
+                y: clamped_translate.y,
+                scale: clamped_scale.x,
+                vx: clamped_vx.x,
+                vy: clamped_vx.y,
+                vscale: clamped_vs.x,
             },
             now_ms,
         )

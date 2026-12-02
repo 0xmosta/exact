@@ -98,7 +98,7 @@ impl<D: DataSource> Presenter<D> {
         let Candidate::Transform(b) = self.transform_candidate(node.key)? else {
             return None;
         };
-        Some(b)
+        (!b.axis.is_confined()).then_some(b)
     }
 
     /// The agent supplies a recognized pinch, paced like UIKit's recognized carrier.

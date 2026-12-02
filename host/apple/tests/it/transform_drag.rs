@@ -97,3 +97,72 @@ fn transform_release_velocity_follows_the_input_time_not_the_clock() {
         );
     }
 }
+
+#[test]
+fn confined_one_axis_drag_works_without_transformgeometry_and_clamps_move_and_release() {
+    let plan = contract::compile(
+        r#"component App
+  state seen = ""
+  action finish(px: number, py: number, s: number, vx: number, vy: number, vs: number)
+    seen = `${px},${py},${s},${vx},${vy},${vs}`
+  view
+    column testId="clip" width=320 height=200 overflow="hidden" padding=0 border-width=0
+      column id="drawer" testId="drawer" width="100%" height="100%" box-sizing="border-box" padding=0 border-width=0 transformDragAxis="x" transformDragBounds="0px 50%" translate="0px 10px" scale=1 transition="translate -exact-spring(180, 12, 1)"
+        column testId="handle" transformDragFor="drawer" transformrelease=finish
+"#,
+    )
+    .unwrap()
+    .encode();
+    let (mut h, batch) = Host::boot(
+        &plan,
+        NoData,
+        Box::new(MonospaceMeasurer::default()),
+        400.,
+        800.,
+    )
+    .unwrap();
+    let batch: serde_json::Value = serde_json::from_str(&batch).unwrap();
+    let binding = batch["ops"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|op| op["op"] == "transform-drag")
+        .unwrap_or_else(|| panic!("{batch}"));
+    assert_eq!(binding["axis"], "x", "{binding}");
+    let [runtime, handle, target, clip] = ["runtime", "handleKey", "targetKey", "clipKey"]
+        .map(|key| binding[key].as_str().unwrap().parse::<u64>().unwrap());
+    let mut send = |op, tokens: [u64; 2], values, now, at| -> serde_json::Value {
+        let identity = [runtime, handle, target, clip, 1, tokens[0], tokens[1]];
+        let reply = h
+            .transform_motion(&packet(op, identity, values, now, at))
+            .finish();
+        let reply: serde_json::Value = serde_json::from_str(&reply).unwrap();
+        assert_eq!(reply["accepted"], true, "{reply}");
+        reply
+    };
+    send(10, [0; 2], [320., 200., 320., 200., 0., 0.], 1000., 1000.);
+    let begun = send(11, [0; 2], [0., 10., 1., 0., 0., 0.], 1000., 1000.);
+    let tokens = ["translateToken", "scaleToken"]
+        .map(|key| begun[key].as_str().unwrap().parse::<u64>().unwrap());
+    // 50% of 320px = 160px max; push to 220px with stray y=99 and scale=2.
+    let moved = send(12, tokens, [220., 99., 2., 0., 0., 0.], 1020., 1020.);
+    let ops = moved["batch"]["ops"].as_array().unwrap();
+    let present = |prop| {
+        ops.iter()
+            .find(|op| op["op"] == "present" && op["property"] == prop)
+            .unwrap_or_else(|| panic!("missing {prop} present in {moved}"))
+    };
+    assert_eq!(present("translate")["x"], 160, "{moved}");
+    assert_eq!(present("translate")["y"], 10, "{moved}");
+    assert_eq!(present("scale")["x"], 1, "{moved}");
+    let released = send(13, tokens, [220., 99., 2., 0., 0., 0.], 1040., 1040.);
+    assert_eq!(
+        released["velocity"],
+        serde_json::json!([0, 0, 0]),
+        "{released}"
+    );
+    assert_eq!(
+        h.runner().slot("seen"),
+        Some(&exact_runner::Value::str("160,10,1,0,0,0"))
+    );
+}

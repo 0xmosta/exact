@@ -1172,11 +1172,17 @@ pub(crate) fn check_prop_value(
         PropId::Wakelock => Some((&["screen", "none"], "`wakelock` takes \"screen\" (the display stays awake while this element is displayed) or \"none\" (the default)")),
         PropId::Orientationlock => Some((&["portrait", "landscape", "portrait-primary", "portrait-secondary", "landscape-primary", "landscape-secondary", "natural", "any", "current", "none"], "`orientationlock` takes a Screen Orientation API lock type (\"portrait\", \"landscape\", \"portrait-primary\", \"portrait-secondary\", \"landscape-primary\", \"landscape-secondary\", \"natural\", \"any\"), \"current\" (the orientation the window has when the lock begins) or \"none\" (the default)")),
         PropId::AccessibilityLive => Some((&["off", "polite", "assertive"], "`aria-live` takes \"off\", \"polite\" or \"assertive\"")),
+        PropId::TransformDragAxis => Some((crate::transform_drag::AXIS_WORDS, crate::transform_drag::AXIS_MSG)),
         _ => None,
     };
     if let (Some((allowed, why)), Expr::Str(s, _)) = (words, value) {
         if !allowed.contains(&s.as_str()) {
             return err("lower-attr-value", why, span);
+        }
+    }
+    if prop == PropId::TransformDragBounds {
+        if let Expr::Str(s, _) = value {
+            crate::transform_drag::check_bounds_literal(s, span)?;
         }
     }
     // @ref LLP 1053.000 D4 — a material is a name in the schema's table, or

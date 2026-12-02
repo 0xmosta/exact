@@ -47,6 +47,7 @@ fn descriptor_is_copyable_and_unchanged_by_seeks_or_unrelated_holds() {
             target: Value::new(100.0, 20.0),
             velocity: Value::ZERO,
             config: SpringConfig::default(),
+            clamp: None,
         }
     );
     e.observe(Change {

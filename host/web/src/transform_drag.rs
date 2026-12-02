@@ -16,7 +16,7 @@
 
 use super::{Batch, Host, HostError};
 use exact_kernel::{motion::motion_node, NodeKey, TransformDragBinding, ViewId};
-use exact_motion::{HoldEnd, TransformHold, Value};
+use exact_motion::{HoldEnd, Property, TransformHold, Value};
 use exact_runner::{DataSource, Event, Timed};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -120,6 +120,8 @@ impl Input {
                 handle: key(r.u64()?),
                 target: key(r.u64()?),
                 clip: key(r.u64()?),
+                axis: Default::default(),
+                bounds: None,
             };
             let sequence = r.u64()?;
             let tokens = [r.u64()?, r.u64()?];
@@ -304,11 +306,12 @@ impl<D: DataSource> Host<D> {
         let Some(record) = self.transform_drags.handles.get(&view) else {
             return Ok(stale());
         };
-        if record.key != input.binding.handle
-            || self.transform_drag_binding(view) != Some(input.binding)
-        {
+        let live_binding = self
+            .transform_drag_binding(view)
+            .filter(|b| b.same_nodes(input.binding));
+        let Some(live_binding) = live_binding.filter(|_| record.key == input.binding.handle) else {
             return Ok(self.transform_stale());
-        }
+        };
         let geometry = record.geometry;
         if input.sequence == 0 || input.sequence < geometry.sequence {
             return Ok(stale());
@@ -322,7 +325,7 @@ impl<D: DataSource> Host<D> {
             let Some(active) = self.transform_drags.pairs.get(&input.tokens[0]).copied() else {
                 return Ok(stale());
             };
-            if active.binding != input.binding
+            if !active.binding.same_nodes(input.binding)
                 || active.sequence != input.sequence
                 || active.held.scale().token.serial() != input.tokens[1]
                 || active.action_fired
@@ -342,12 +345,19 @@ impl<D: DataSource> Host<D> {
             return self.transform_geometry(view, &input, geometry);
         }
         if input.op == 11 {
+            let Some(dims) = geometry.dimensions else {
+                return Ok(stale());
+            };
+            let Ok(clamp) = live_binding.resolve_clamp(dims[0], dims[1]) else {
+                return Ok(stale());
+            };
             let held = self
                 .springs
                 .begin_transform_hold(
-                    motion_node(input.binding.target),
+                    motion_node(live_binding.target),
                     input.samples(),
                     input.now_ms / 1000.0,
+                    clamp,
                 )
                 .map_err(|_| "transform begin refused")?;
             let Some(held) = held else {
@@ -356,13 +366,13 @@ impl<D: DataSource> Host<D> {
             let target_view = self
                 .runner
                 .kernel()
-                .node_by_key(input.binding.target)
+                .node_by_key(live_binding.target)
                 .expect("binding target")
                 .id;
             self.transform_drags.pairs.insert(
                 held.translate().token.serial(),
                 Active {
-                    binding: input.binding,
+                    binding: live_binding,
                     target_view,
                     sequence: input.sequence,
                     held,
@@ -403,8 +413,22 @@ impl<D: DataSource> Host<D> {
         {
             return Ok(self.transform_stale());
         }
+        let target_node = motion_node(active.binding.target);
+        if let (Some(t), Some(s)) = (
+            self.springs
+                .presented_value(target_node, Property::Translate),
+            self.springs.presented_value(target_node, Property::Scale),
+        ) {
+            input.values[0] = t.x;
+            input.values[1] = t.y;
+            input.values[2] = s.x;
+        }
         if input.op == 12 {
-            return Ok(accepted(self.hold_batch(input.now_ms)));
+            let batch = self.hold_batch(input.now_ms);
+            return Ok(format!(
+                "{{\"accepted\":true,\"value\":[{},{},{}],\"batch\":{batch}}}",
+                input.values[0], input.values[1], input.values[2]
+            ));
         }
         if let Some(pair) = self.transform_drags.pairs.get_mut(&input.tokens[0]) {
             pair.action_fired = true;
@@ -430,8 +454,8 @@ impl<D: DataSource> Host<D> {
             self.deliver_after(view, input.event(), Vec::new(), early_error, still);
         let batch = self.batch_from(batch, &receipts, error.as_deref());
         Ok(format!(
-            "{{\"accepted\":true,\"dispatched\":true,\"committed\":{committed},\"velocity\":[{},{},{}],\"batch\":{batch}}}",
-            input.values[3], input.values[4], input.values[5]
+            "{{\"accepted\":true,\"dispatched\":true,\"committed\":{committed},\"value\":[{},{},{}],\"velocity\":[{},{},{}],\"batch\":{batch}}}",
+            input.values[0], input.values[1], input.values[2], input.values[3], input.values[4], input.values[5]
         ))
     }
 
@@ -461,7 +485,10 @@ impl<D: DataSource> Host<D> {
         let dispatch = changed && self.transform_drags.handles[&view].geometry_handler;
         let (mut batch, early_error, had_timers) = self.commit_input_timers(input.now_ms);
         // A timer can replace the binding; its geometry needs a fresh observation.
-        if self.transform_drag_binding(view) != Some(input.binding) {
+        if self
+            .transform_drag_binding(view)
+            .is_none_or(|b| !b.same_nodes(input.binding))
+        {
             let (receipts, error, committed) =
                 self.deliver_after(view, input.event(), Vec::new(), early_error, false);
             return Ok(admitted(
@@ -518,13 +545,16 @@ impl<D: DataSource> Host<D> {
 
     fn transform_drag_binding(&self, view: ViewId) -> Option<TransformDragBinding> {
         let handle = self.transform_drags.handles.get(&view)?;
-        if !handle.geometry_handler || !handle.release_handler {
+        if !handle.release_handler {
             return None;
         }
         self.runner
             .kernel()
             .transform_drag_binding(handle.key)
-            .filter(|b| Some(b.target) == self.transform_drags.owner)
+            .filter(|b| {
+                (handle.geometry_handler || b.axis.is_confined())
+                    && Some(b.target) == self.transform_drags.owner
+            })
     }
 
     fn reconcile_transform_owner(&mut self) {
@@ -536,10 +566,13 @@ impl<D: DataSource> Host<D> {
         let mut current_valid = false;
         let mut valid = BTreeMap::new();
         for h in self.transform_drags.handles.values() {
-            if !h.geometry_handler || !h.release_handler {
+            if !h.release_handler {
                 continue;
             }
-            if let Some(b) = kernel.transform_drag_binding(h.key) {
+            if let Some(b) = kernel
+                .transform_drag_binding(h.key)
+                .filter(|b| h.geometry_handler || b.axis.is_confined())
+            {
                 valid.insert(
                     b.target,
                     kernel.node_by_key(b.target).expect("valid target").id,
@@ -653,7 +686,9 @@ impl<D: DataSource> Host<D> {
         let owner = self.transform_drags.owner;
         for (&view, handle) in &mut self.transform_drags.handles {
             let binding = kernel.transform_drag_binding(handle.key).filter(|b| {
-                handle.geometry_handler && handle.release_handler && Some(b.target) == owner
+                handle.release_handler
+                    && (handle.geometry_handler || b.axis.is_confined())
+                    && Some(b.target) == owner
             });
             if handle.published == Some(binding) {
                 continue;
@@ -667,7 +702,14 @@ impl<D: DataSource> Host<D> {
                     (b.clip, kernel.node_by_key(b.clip)?.id),
                 ])
             });
-            batch.transform_drag(view, self.transform_drags.runtime, handle.key, targets);
+            let axis = binding.map_or("both", |b| b.axis.as_str());
+            batch.transform_drag(
+                view,
+                self.transform_drags.runtime,
+                handle.key,
+                targets,
+                axis,
+            );
         }
     }
 }

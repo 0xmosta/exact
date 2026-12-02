@@ -126,13 +126,16 @@ pub trait Motion {
     ) -> Result<Option<HoldStart>, EngineError>;
     /// Move a hold.
     fn update_hold(&mut self, serial: u64, value: Value, now: f64) -> Result<bool, EngineError>;
-    /// Capture a translate and scale pair.
+    /// Capture a translate and scale pair with optional 1-axis confinement.
     fn begin_transform_hold(
         &mut self,
         node: u64,
         values: [Value; 2],
         now: f64,
+        clamp: Option<exact_motion::TransformClamp>,
     ) -> Result<Option<TransformHold>, EngineError>;
+    /// Current presented value of a property, if adopted.
+    fn presented_value(&self, node: u64, property: Property) -> Option<Value>;
     /// Move a translate and scale pair.
     fn update_transform_hold(
         &mut self,
@@ -256,8 +259,13 @@ impl Motion for Still {
         _: u64,
         _: [Value; 2],
         _: f64,
+        _: Option<exact_motion::TransformClamp>,
     ) -> Result<Option<TransformHold>, EngineError> {
         Ok(None)
+    }
+
+    fn presented_value(&self, _: u64, _: Property) -> Option<Value> {
+        None
     }
 
     fn update_transform_hold(
@@ -568,8 +576,12 @@ impl Motion for Springs {
         node: u64,
         values: [Value; 2],
         now: f64,
+        clamp: Option<exact_motion::TransformClamp>,
     ) -> Result<Option<TransformHold>, EngineError> {
-        let Some(pair) = self.engine.begin_transform_hold(node, now, Some(values))? else {
+        let Some(pair) =
+            self.engine
+                .begin_transform_hold_confined(node, now, Some(values), clamp)?
+        else {
             return Ok(None);
         };
         self.holds.retain(|_, token| self.engine.has_hold(*token));
@@ -578,6 +590,10 @@ impl Motion for Springs {
             self.playing.remove(&(node, start.token.property()));
         }
         Ok(Some(pair))
+    }
+
+    fn presented_value(&self, node: u64, property: Property) -> Option<Value> {
+        self.engine.value(node, property)
     }
 
     fn update_transform_hold(

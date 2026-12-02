@@ -16,8 +16,13 @@ use crate::path::PathValue;
 /// An entry point's answer.
 type Answer<T> = Result<T, EngineError>;
 /// How a hold begins: on a transform's two values, or on one property.
-type BeginTransformHold =
-    fn(&mut Engine, u64, f64, Option<[Value; 2]>) -> Answer<Option<TransformHold>>;
+type BeginTransformHold = fn(
+    &mut Engine,
+    u64,
+    f64,
+    Option<[Value; 2]>,
+    Option<TransformClamp>,
+) -> Answer<Option<TransformHold>>;
 type BeginHold = fn(&mut Engine, u64, Property, f64, Option<Value>) -> Answer<Option<HoldStart>>;
 /// A node's `animation-timeline` and range.
 type TimelineBinding = Option<(NamedTimeline, [f64; 2])>;
@@ -119,7 +124,7 @@ impl EngineLinks {
         observe_path: |_, _, _| {},
         observe_filter: |_, _, _, _| {},
         observe_clip: |_, _, _| {},
-        begin_transform_hold: |_, _, _, _| Ok(None),
+        begin_transform_hold: |_, _, _, _, _| Ok(None),
         update_transform_hold: |_, _, _, _, _| Ok(false),
         begin_hold: |_, _, _, _, _| Ok(None),
         update_hold: |_, _, _, _, _| Ok(false),
@@ -160,6 +165,7 @@ impl Engine {
             lowered: Default::default(),
             forced: Default::default(),
             held: Default::default(),
+            held_clamps: Default::default(),
             layout: Default::default(),
             dark: Default::default(),
             node_dark: Default::default(),

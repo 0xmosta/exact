@@ -192,6 +192,14 @@ impl<D: DataSource> Presenter<D> {
                     .node_by_key(binding.handle)
                     .expect("live handle")
                     .id;
+                if !self
+                    .host
+                    .runner()
+                    .handlers_of(view)
+                    .contains(&EventKind::Transformgeometry)
+                {
+                    continue;
+                }
                 let [box_width, box_height, port_width, port_height] = dimensions;
                 let dispatched = self.host.dispatch_at(
                     view,

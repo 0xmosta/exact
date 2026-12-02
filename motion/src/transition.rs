@@ -13,6 +13,7 @@
 use crate::easing::{Easing, EasingError};
 use crate::property::{Property, Value};
 use crate::spring::{SpringConfig, SpringError};
+use crate::transform_drag::ReturnClamp;
 
 /// Most transitions one node may declare.
 pub const MAX_TRANSITIONS: usize = 8;
@@ -275,6 +276,9 @@ pub(crate) struct Running {
     /// engine time it began: every reading is at that time, so it does not
     /// move until the frame starts it.
     pub pending: Option<f64>,
+    /// Optional axis range clamp inherited from a confined 1-axis transform drag
+    /// release so returning spring or easing overshoot never leaves bounds.
+    pub clamp: Option<ReturnClamp>,
 }
 
 /// The shape of a running transition's progress.
@@ -400,6 +404,7 @@ impl Running {
             reversing_adjusted_start,
             reversing_shortening,
             pending: None,
+            clamp: None,
         }
     }
 
@@ -455,39 +460,40 @@ impl Running {
     /// while pending, at the time it began.
     pub fn sample(&self, now: f64) -> RunningSample {
         let now = self.pending.unwrap_or(now);
-        match &self.curve {
+        let mut out = match &self.curve {
             Curve::Easing { easing, duration } => {
                 if now < self.start {
-                    return RunningSample {
+                    RunningSample {
                         value: self.from,
                         velocity: Value::ZERO,
                         done: false,
-                    };
-                }
-                if *duration <= 0.0 || now - self.start >= *duration {
-                    return RunningSample {
+                    }
+                } else if *duration <= 0.0 || now - self.start >= *duration {
+                    RunningSample {
                         value: self.to,
                         velocity: Value::ZERO,
                         done: true,
-                    };
-                }
-                let input = (now - self.start) / duration;
-                let progress = easing.progress(input);
-                // Velocity by a central difference over one sample step; only
-                // a spring started from this value reads it.
-                let step = 1.0 / crate::spring::SAMPLE_RATE;
-                let before = easing.progress(((now - self.start) - step).max(0.0) / duration);
-                let after = easing.progress(((now - self.start) + step).min(*duration) / duration);
-                let slope = (after - before) / (2.0 * step);
-                let distance = if self.property == Property::Rotate {
-                    Value::scalar(crate::rotation::distance(self.from, self.to))
+                    }
                 } else {
-                    self.to - self.from
-                };
-                RunningSample {
-                    value: self.interpolate(progress),
-                    velocity: distance.map(|d| d * slope),
-                    done: false,
+                    let input = (now - self.start) / duration;
+                    let progress = easing.progress(input);
+                    // Velocity by a central difference over one sample step; only
+                    // a spring started from this value reads it.
+                    let step = 1.0 / crate::spring::SAMPLE_RATE;
+                    let before = easing.progress(((now - self.start) - step).max(0.0) / duration);
+                    let after =
+                        easing.progress(((now - self.start) + step).min(*duration) / duration);
+                    let slope = (after - before) / (2.0 * step);
+                    let distance = if self.property == Property::Rotate {
+                        Value::scalar(crate::rotation::distance(self.from, self.to))
+                    } else {
+                        self.to - self.from
+                    };
+                    RunningSample {
+                        value: self.interpolate(progress),
+                        velocity: distance.map(|d| d * slope),
+                        done: false,
+                    }
                 }
             }
             Curve::Spring {
@@ -496,28 +502,36 @@ impl Running {
                 settle,
             } => {
                 if now < self.start {
-                    return RunningSample {
+                    RunningSample {
                         value: self.from,
                         velocity: *velocity,
                         done: false,
-                    };
-                }
-                let elapsed = now - self.start;
-                let (value, speed) = self.spring_sample(config, *velocity, elapsed);
-                if elapsed >= *settle {
-                    return RunningSample {
-                        value: self.to,
-                        velocity: Value::ZERO,
-                        done: true,
-                    };
-                }
-                RunningSample {
-                    value,
-                    velocity: speed,
-                    done: false,
+                    }
+                } else {
+                    let elapsed = now - self.start;
+                    let (value, speed) = self.spring_sample(config, *velocity, elapsed);
+                    if elapsed >= *settle {
+                        RunningSample {
+                            value: self.to,
+                            velocity: Value::ZERO,
+                            done: true,
+                        }
+                    } else {
+                        RunningSample {
+                            value,
+                            velocity: speed,
+                            done: false,
+                        }
+                    }
                 }
             }
+        };
+        if let Some(clamp) = self.clamp {
+            let (value, velocity) = clamp.clamp_sample(out.value, out.velocity);
+            out.value = value;
+            out.velocity = velocity;
         }
+        out
     }
 
     fn interpolate(&self, progress: f64) -> Value {
@@ -563,17 +577,18 @@ impl Running {
         else {
             return None;
         };
+        let clamp = |v: Value| self.clamp.map_or(v, |c| c.clamp_value(v));
         let duration = self.end_time() - self.start;
         if duration <= 0.0 {
-            return Some((0.0, vec![self.from, self.to]));
+            return Some((0.0, vec![clamp(self.from), clamp(self.to)]));
         }
         let count = (duration * crate::spring::SAMPLE_RATE).round() as usize;
         let mut values = Vec::with_capacity(count + 1);
         for n in 0..count {
             let t = n as f64 / crate::spring::SAMPLE_RATE;
-            values.push(self.spring_sample(config, *velocity, t).0);
+            values.push(clamp(self.spring_sample(config, *velocity, t).0));
         }
-        values.push(self.to);
+        values.push(clamp(self.to));
         Some((duration, values))
     }
 

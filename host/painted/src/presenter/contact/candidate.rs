@@ -38,11 +38,13 @@ impl Candidate {
         match self {
             Candidate::Arrange(_) | Candidate::Height { .. } => dy.abs() > dx.abs(),
             Candidate::Swipe(_) => dx.abs() > dy.abs(),
+            Candidate::Transform(b) => match b.axis {
+                exact_kernel::TransformDragAxis::Both => true,
+                exact_kernel::TransformDragAxis::X => dx.abs() > dy.abs(),
+                exact_kernel::TransformDragAxis::Y => dy.abs() > dx.abs(),
+            },
             // A grouped row lifts in any direction (LLP 1094 D6).
-            Candidate::Transform(_)
-            | Candidate::Pan(_)
-            | Candidate::Group(_)
-            | Candidate::Lift { .. } => true,
+            Candidate::Pan(_) | Candidate::Group(_) | Candidate::Lift { .. } => true,
         }
     }
 }

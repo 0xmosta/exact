@@ -152,6 +152,9 @@ impl Engine {
             return None;
         }
         let running = slot.running()?;
+        if running.clamp.is_some() {
+            return None;
+        }
         let curve = played_curve(running)?;
         // A played transition is its host's: it never waits for a frame
         // here (LLP 1003.001 D8).

@@ -572,27 +572,18 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "transformrelease" => AttrTarget::Handler("transformrelease"),
         "reordertargetchange" => AttrTarget::Handler("reordertargetchange"),
         "reorderdrop" => AttrTarget::Handler("reorderdrop"),
-        "reorderFor" => AttrTarget::Prop(p("reorderFor")),
-        "reorderGroup" => AttrTarget::Prop(p("reorderGroup")),
-        "transformDragFor" => AttrTarget::Prop(p("transformDragFor")),
-        "heightDragFor" => AttrTarget::Prop(p("heightDragFor")),
+        "reorderFor"
+        | "reorderGroup"
+        | "transformDragFor"
+        | "transformDragAxis"
+        | "transformDragBounds"
+        | "heightDragFor" => AttrTarget::Prop(p(name)),
         "surface" => AttrTarget::Surface, // the canvas's surface (LLP 1009 D3)
         // props (HTML and ARIA attribute names; `testId` is Exact's)
-        "poster" => AttrTarget::Prop(p("poster")),
-        "autoplay" => AttrTarget::Prop(p("autoplay")),
-        "controls" => AttrTarget::Prop(p("controls")),
-        "loop" => AttrTarget::Prop(p("loop")),
-        "muted" => AttrTarget::Prop(p("muted")),
-        "preload" => AttrTarget::Prop(p("preload")),
-        "playsinline" => AttrTarget::Prop(p("playsinline")),
-        "crossorigin" => AttrTarget::Prop(p("crossorigin")),
-        "controlslist" => AttrTarget::Prop(p("controlslist")),
-        "disablepictureinpicture" => AttrTarget::Prop(p("disablepictureinpicture")),
-        "disableremoteplayback" => AttrTarget::Prop(p("disableremoteplayback")),
-        "volume" => AttrTarget::Prop(p("volume")),
-        "playbackRate" => AttrTarget::Prop(p("playbackRate")),
-        "currentTime" => AttrTarget::Prop(p("currentTime")),
-        "paused" => AttrTarget::Prop(p("paused")),
+        "poster" | "autoplay" | "controls" | "loop" | "muted" => AttrTarget::Prop(p(name)),
+        "preload" | "playsinline" | "crossorigin" | "controlslist" => AttrTarget::Prop(p(name)),
+        "disablepictureinpicture" | "disableremoteplayback" => AttrTarget::Prop(p(name)),
+        "volume" | "playbackRate" | "currentTime" | "paused" => AttrTarget::Prop(p(name)),
         "playbackVisibilityThreshold" => AttrTarget::Prop(p("playbackVisibilityThreshold")),
         "preservesPitch" => AttrTarget::Prop(p("preservesPitch")),
         "allowsPictureInPicturePlayback" => AttrTarget::Prop(p("allowsPictureInPicturePlayback")),

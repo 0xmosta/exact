@@ -348,12 +348,13 @@ impl Batch {
         runtime: u64,
         handle: exact_kernel::NodeKey,
         binding: Option<[(exact_kernel::NodeKey, u32); 2]>,
+        axis: &str,
     ) {
         use exact_kernel::motion::motion_node;
         let id = |i: usize| binding.map_or("null".into(), |b| b[i].1.to_string());
         let key =
             |i: usize| binding.map_or("null".into(), |b| format!("\"{}\"", motion_node(b[i].0)));
-        self.ops.push(format!("{{\"op\":\"transform-drag\",\"id\":{view},\"runtime\":\"{runtime}\",\"handleKey\":\"{}\",\"target\":{},\"targetKey\":{},\"clip\":{},\"clipKey\":{}}}",motion_node(handle),id(0),key(0),id(1),key(1)));
+        self.ops.push(format!("{{\"op\":\"transform-drag\",\"id\":{view},\"runtime\":\"{runtime}\",\"handleKey\":\"{}\",\"target\":{},\"targetKey\":{},\"clip\":{},\"clipKey\":{},\"axis\":\"{axis}\"}}",motion_node(handle),id(0),key(0),id(1),key(1)));
     }
 
     pub(crate) fn retire_transform_token(

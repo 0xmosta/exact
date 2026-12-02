@@ -716,7 +716,7 @@ export function motionController({views,now,generation,request,applyBatch,inert,
     },
     transformBinding(op) {
       const old=transformBindings.get(op.id);
-      if(old&&['runtime','handleKey','target','targetKey','clip','clipKey'].every(k=>old[k]===op[k])&&transformLocal(old))return;
+      if(old&&['runtime','handleKey','target','targetKey','clip','clipKey','axis'].every(k=>old[k]===op[k])&&transformLocal(old))return;
       if(old)detachTransform(old);
       if(transformBindings.has(op.id))return;
       if(op.target===null||op.clip===null||!views.has(op.id)||!views.has(op.target)||!views.has(op.clip))return;
@@ -904,7 +904,9 @@ export function motionController({views,now,generation,request,applyBatch,inert,
       // Content under the anchored focus stays under the current one; scale
       // multiplies by the pinch, so translate follows the centroid.
       function position(d) {
-        const a=d.anchor,f=focal(d);
+        const a=d.anchor,f=focal(d),ax=d.binding.axis;
+        if(ax==='x')return [f.x-a.x+a.value[0],a.value[1],a.value[2]];
+        if(ax==='y')return [a.value[0],f.y-a.y+a.value[1],a.value[2]];
         const k=d.gesture||d.wheel?(d.factor??1)/a.factor:f.spread>0&&a.spread>0?f.spread/a.spread:1;
         const from=[a.x-a.cx,a.y-a.cy],to=[f.x-a.cx,f.y-a.cy];
         return [to[0]-k*(from[0]-a.value[0]),to[1]-k*(from[1]-a.value[1]),a.value[2]*k];
@@ -941,7 +943,7 @@ export function motionController({views,now,generation,request,applyBatch,inert,
         const value=position(d),t=now();
         if(!finiteTerminal([...value,0,0,0])||!Number.isFinite(t)||t<d.t){stop();return false;}
         const reply=request(transformFacts(d.binding,'transform-move',[...value,0,0,0],d.pair,t));
-        if(reply.accepted===true)present(d,value);
+        if(reply.accepted===true)present(d,reply.value?.length===3?reply.value:value);
         if(reply.batch)applyBatch(reply.batch);
         if(drag!==d)return false;
         if(reply.accepted!==true||!pairLocal(d)||!transformSample(getComputedStyle(d.binding.targetEl))){stop();return false;}
@@ -956,7 +958,7 @@ export function motionController({views,now,generation,request,applyBatch,inert,
         if(!finiteTerminal(values)||!Number.isFinite(t)||t<d.t){stop();return;}
         drag=null;active.delete(id);suppressClick=true;
         const reply=request(transformFacts(d.binding,'transform-action',values,d.pair,t));
-        if(reply.accepted===true)present(d,v);
+        if(reply.accepted===true)present(d,reply.value?.length===3?reply.value:v);
         if(reply.batch)applyBatch(reply.batch);
         const cancel=reply.accepted!==true||reply.committed!==true;
         const velocity=reply.velocity?.length===3&&reply.velocity.every(Number.isFinite)?reply.velocity:[0,0,0];
@@ -966,16 +968,18 @@ export function motionController({views,now,generation,request,applyBatch,inert,
         api.end(d.pair[1],[velocity[2],velocity[2]],cancel);
         clearContact(d);
       }
+      const confined=b=>b?.axis==='x'||b?.axis==='y';
       on('pointerdown',e=>{
         if(e.button!==0||interactive(e))return;
-        const second=drag&&!drag.wheel&&!drag.gesture&&drag.pointers.size===1&&!drag.pointers.has(e.pointerId);
+        const second=drag&&!confined(drag.binding)&&!drag.wheel&&!drag.gesture&&drag.pointers.size===1&&!drag.pointers.has(e.pointerId);
         if(!second&&!e.isPrimary)return;
         if(!second&&(pressable(e,el)||lifts(e,el)))return;
         const d=second?drag:arm(e,{x:e.clientX,y:e.clientY,id,el,deferred:contacts().get(e.pointerId)==='pending'});if(!d)return;
         d.pointers.set(e.pointerId,[e.clientX,e.clientY]);
+        if(!second&&confined(d.binding))d.pendingCapture=true;
         if(second&&d.deferred){d.deferred=false;d.unwatch?.();for(const pointer of d.pointers.keys())el.setPointerCapture(pointer);}
-        if(!second&&d.deferred)d.unwatch=watchEnd(el,finish);
-        if(!d.deferred)el.setPointerCapture(e.pointerId);e.preventDefault();
+        if(!second&&(d.deferred||d.pendingCapture))d.unwatch=watchEnd(el,finish);
+        if(!d.deferred&&!d.pendingCapture){el.setPointerCapture(e.pointerId);e.preventDefault();}
         // A second finger is a pinch: recognized at once, then re-anchored.
         if(second){if(!d.pair&&!begin(d))return;if(drag===d)anchor(d);}
       });
@@ -988,7 +992,10 @@ export function motionController({views,now,generation,request,applyBatch,inert,
         if(drag!==d)return false;
         if(!stop.valid()){stop();return false;}
         if(!d.pair) {
-          if(Math.hypot(e.clientX-d.x,e.clientY-d.y)<gesture().slop)return false;
+          const dx=e.clientX-d.x,dy=e.clientY-d.y;
+          if(Math.hypot(dx,dy)<gesture().slop)return false;
+          if((d.binding.axis==='x'&&Math.abs(dy)>=Math.abs(dx))||(d.binding.axis==='y'&&Math.abs(dx)>=Math.abs(dy))){stop();return false;}
+          if(d.pendingCapture){d.pendingCapture=false;el.setPointerCapture(e.pointerId);}
           if(!begin(d))return false;
           e.preventDefault();e.stopPropagation();return true;
         }
@@ -1017,7 +1024,7 @@ export function motionController({views,now,generation,request,applyBatch,inert,
       // as macOS and Preview); unzoomed it stays the page's scroll.
       on('wheel',e=>{
         if(drag&&!drag.wheel)return;
-        const b=transformBindings.get(id);if(!transformLocal(b)||!b.admitted)return;
+        const b=transformBindings.get(id);if(!transformLocal(b)||!b.admitted||confined(b))return;
         const unit=e.deltaMode===1?16:e.deltaMode===2?innerHeight:1,dx=e.deltaX*unit,dy=e.deltaY*unit;
         let d=drag;
         if(!d&&!e.ctrlKey&&!(transformSample(getComputedStyle(b.targetEl))?.[2]>1.001))return;
@@ -1032,7 +1039,7 @@ export function motionController({views,now,generation,request,applyBatch,inert,
       });
       // Safari's trackpad and touch pinch: cumulative scale about the gesture.
       on('gesturestart',e=>{
-        if(drag)return;e.preventDefault();
+        if(drag||confined(transformBindings.get(id)))return;e.preventDefault();
         const d=arm(e,{factor:1});if(!d)return;
         d.gesture={x:e.clientX,y:e.clientY,spread:0};begin(d);
       });

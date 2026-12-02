@@ -49,7 +49,13 @@ final class MouseTransformDrag {
         guard let candidate, let presenter, presenter.views[candidate.id] === candidate else { return false }
         let point = event.locationInWindow
         if hold == nil {
-            guard hypot(point.x - origin.x, point.y - origin.y) > Gesture.slop else { return false }
+            let dx = point.x - origin.x, dy = origin.y - point.y
+            guard hypot(dx, dy) > Gesture.slop else { return false }
+            let axis = presenter.transformBindings[candidate.id]?.axis ?? .both
+            if axis != .both {
+                let horizontal = abs(dx) > abs(dy)
+                if (axis == .x && !horizontal) || (axis == .y && horizontal) { self.candidate = nil; return false }
+            }
             guard let started = TransformDragHold(candidate, time: event.timestamp) else { self.candidate = nil; return false }
             hold = started; origin = point
             presenter.selection.clear()
@@ -89,7 +95,7 @@ final class MouseTransformDrag {
             if let node = view as? NodeView {
                 guard SwipeInput.allows(node) else { return nil }
                 if let binding = presenter?.transformBindings[node.id], binding.target != nil,
-                   let clipID = binding.clip, let clip = presenter?.views[clipID] {
+                   binding.axis == .both, let clipID = binding.clip, let clip = presenter?.views[clipID] {
                     // A synthesized gesture has no window: its location is the screen's.
                     let inWindow = event.window == nil ? (clip.window?.convertPoint(fromScreen: event.locationInWindow) ?? event.locationInWindow) : event.locationInWindow
                     let p = clip.convert(inWindow, from: nil)

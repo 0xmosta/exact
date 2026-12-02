@@ -37,6 +37,8 @@ impl Input {
                 handle: key(r.u64()?),
                 target: key(r.u64()?),
                 clip: key(r.u64()?),
+                axis: Default::default(),
+                bounds: None,
             };
             let sequence = r.u64()?;
             let tokens = [r.u64()?, r.u64()?];

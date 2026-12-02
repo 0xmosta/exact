@@ -144,7 +144,7 @@ impl<'a> Walk<'a> {
                     {
                         continue;
                     }
-                    if has(attrs, "transformgeometry") && has(attrs, "transformrelease") {
+                    if has(attrs, "transformrelease") {
                         if let Some(a) = attr(attrs, "transformDragFor") {
                             if let Some(target) = self.target(&a.value) {
                                 self.bindings.push(Binding {

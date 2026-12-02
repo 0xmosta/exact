@@ -108,4 +108,16 @@ extension TransformDragTests {
         XCTAssertNil(TransformDragPosition(matrix: CGAffineTransform(scaleX: -1, y: -1), center: center))
         XCTAssertNil(TransformDragPosition(matrix: CGAffineTransform(scaleX: 0, y: 0), center: center))
     }
+
+    func testBindingDecodesAxisAndDefaultsToBoth() {
+        var op: [String: Any] = ["id": 11, "runtime": "1", "handleKey": "2",
+            "target": 12, "targetKey": "3", "clip": 13, "clipKey": "4"]
+        XCTAssertEqual(TransformDragBinding(op)?.axis, .both)
+        op["axis"] = "x"
+        XCTAssertEqual(TransformDragBinding(op)?.axis, .x)
+        op["axis"] = "y"
+        XCTAssertEqual(TransformDragBinding(op)?.axis, .y)
+        op["axis"] = "invalid"
+        XCTAssertNil(TransformDragBinding(op))
+    }
 }

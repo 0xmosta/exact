@@ -1302,3 +1302,44 @@ fn overdue_timer_rebind_preserves_the_new_targets_initial_geometry() {
         accepted(&p.send(&mut host));
     }
 }
+
+#[test]
+fn confined_one_axis_drag_clamps_without_transformgeometry() {
+    let source = r#"component App
+  state seen = ""
+  action finish(px: number, py: number, s: number, vx: number, vy: number, vs: number)
+    seen = `${px},${py},${s},${vx},${vy},${vs}`
+  view
+    column width=320 height=200 overflow="hidden" padding=0 border-width=0
+      column id="drawer" testId="drawer" width="100%" height="100%" box-sizing="border-box" padding=0 border-width=0 transformDragAxis="x" transformDragBounds="0px 50%" translate="0px 8px" scale=1 transition="translate -exact-spring(180, 12, 1)"
+        column testId="handle" transformDragFor="drawer" transformrelease=finish
+"#;
+    let (mut host, mut p, boot_batch) = boot_source(source);
+    assert!(boot_batch.contains("\"axis\":\"x\""), "{boot_batch}");
+    p.values = [320.0, 200.0, 320.0, 200.0, 0.0, 0.0];
+    accepted(&p.send(&mut host));
+    p.op = 11;
+    p.values = [0.0, 8.0, 1.0, 0.0, 0.0, 0.0];
+    let begun = p.send(&mut host);
+    accepted(&begun);
+    p.tokens = [
+        quoted(&begun, "translateToken"),
+        quoted(&begun, "scaleToken"),
+    ];
+    p.op = 12;
+    p.now = 20.0;
+    p.values = [240.0, 99.0, 2.0, 0.0, 0.0, 0.0];
+    let moved = p.send(&mut host);
+    accepted(&moved);
+    assert!(moved.contains("\"value\":[160,8,1]"), "{moved}");
+    p.op = 13;
+    p.now = 40.0;
+    p.values = [240.0, 99.0, 2.0, 0.0, 0.0, 0.0];
+    let released = p.send(&mut host);
+    accepted(&released);
+    assert!(released.contains("\"velocity\":[0,0,0]"), "{released}");
+    assert_eq!(
+        host.runner().slot("seen"),
+        Some(&Value::str("160,8,1,0,0,0"))
+    );
+}

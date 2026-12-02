@@ -34,7 +34,8 @@ extension NodeView {
         #if os(iOS)
         // Only the screen-edge one: iOS 26's content pop is the same class,
         // and it waits for the swipe in turn, so waiting on it would leave neither.
-        if gesture === swipeRecognizer, let nav = other.view?.next as? UINavigationController,
+        if (gesture === swipeRecognizer || (gesture === transformRecognizer && transformRecognizer?.maximumNumberOfTouches == 1)),
+           let nav = other.view?.next as? UINavigationController,
            nav.interactivePopGestureRecognizer === other { return true }
         #endif
         guard dragRecognizers.contains(where: { $0 === gesture }), let owner = other.view as? NodeView,

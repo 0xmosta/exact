@@ -409,3 +409,45 @@ fn a_resize_handler_hears_its_content_box_after_layout_and_cannot_spin() {
     let width = k.node(id(&p, "spinner")).unwrap().frame.width;
     assert!(width < 200.0, "one growth per layout, not a spin: {width}");
 }
+
+#[test]
+fn confined_x_drag_clamps_without_geometry_and_yields_vertical_pan_to_scroller() {
+    let mut p = boot(
+        r#"component App
+  state x = 0
+  state seen = ""
+  action release(px: number, py: number, s: number, vx: number, vy: number, vs: number)
+    x = px
+    seen = `${px},${py},${s},${vx},${vy},${vs}`
+  view
+    scroll testId="scroller" width=300 height=300 overflow-y="auto"
+      column width=300 height=800
+        box testId="clip" width=240 height=120 overflow="hidden" box-sizing="border-box" padding=0 border-width=0
+          box id="card" testId="card" width="100%" height="100%" box-sizing="border-box" padding=0 border-width=0 transformDragAxis="x" transformDragBounds="0px 100px" translate=`${x}px 0px` scale=1 transition="translate -exact-spring(300,30,1)"
+            box testId="handle" width="100%" height="100%" transformDragFor="card" transformrelease=release
+      text seen testId="seen"
+"#,
+    );
+    let card = key(&p, "card");
+    // Android / reader scroll arbitration sees only X claimed, leaving Y open to the vertical scroller.
+    assert_eq!(p.scrollers_at(120., 60.).claims, (true, false));
+    // Vertical pan declines the x drag instead of claiming it.
+    assert!(p.pointer_down(120., 60., 0.).unwrap());
+    assert!(!p.pointer_move(120., 30., 16.).unwrap());
+    assert_eq!(held(&p, card), [false, false]);
+    assert!(!p.pointer_up(120., 20., 32.).unwrap());
+    assert_eq!(text(&p, "seen"), "");
+    // Horizontal pan claims the x drag and clamps x to [0, 100], locking y at 0.
+    assert!(p.pointer_down(40., 60., 100.).unwrap());
+    assert!(p.pointer_move(60., 64., 116.).unwrap());
+    assert_eq!(held(&p, card), [true, true]);
+    assert!(p.pointer_move(200., 90., 132.).unwrap());
+    assert_eq!(
+        p.host()
+            .engine()
+            .value(motion_node(card), Property::Translate),
+        Some(Value::new(100., 0.))
+    );
+    assert!(p.pointer_up(200., 90., 148.).unwrap());
+    assert_eq!(text(&p, "seen"), "100,0,1,0,0,0");
+}

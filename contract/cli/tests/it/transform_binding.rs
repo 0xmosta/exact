@@ -1232,3 +1232,44 @@ fn a_match_arm_limits_a_transform_target_to_the_rows_that_take_it() {
         assert_eq!(owners, count, "{src}");
     }
 }
+
+#[test]
+fn confined_axis_accepts_transformrelease_without_transformgeometry_and_rejects_bad_bounds() {
+    let base = |target_attrs: &str, handle_events: &str| {
+        format!(
+            "component App\n  state x = 0\n  action release({RELEASE})\n    x = x\n  view\n    column overflow=\"hidden\"\n      column id=\"photo\" width=\"100%\" height=\"100%\" box-sizing=\"border-box\"{target_attrs}\n        column testId=\"handle\" transformDragFor=\"photo\" {handle_events}\n"
+        )
+    };
+    // 1-axis confined target allows transformrelease without transformgeometry.
+    for attrs in [
+        " transformDragAxis=\"x\"",
+        " transformDragAxis=\"x\" transformDragBounds=\"0px 320px\"",
+        " transformDragAxis=\"y\" transformDragBounds=\"-100% calc(100% - 64px)\"",
+    ] {
+        let src = base(attrs, "transformrelease=release");
+        contract::compile(&src).unwrap_or_else(|e| panic!("expected ok for {attrs}: {e:?}"));
+    }
+    // 2-axis default still requires transformgeometry alongside transformrelease.
+    for attrs in ["", " transformDragAxis=\"both\""] {
+        let src = base(attrs, "transformrelease=release");
+        assert!(
+            contract::compile(&src).is_err(),
+            "2-axis without transformgeometry should fail: {attrs}"
+        );
+    }
+    // transformDragBounds without axis x/y, bad axis, inverted bounds, or unitless nonzero fail.
+    for attrs in [
+        " transformDragBounds=\"0px 200px\"",
+        " transformDragAxis=\"both\" transformDragBounds=\"0px 200px\"",
+        " transformDragAxis=\"z\"",
+        " transformDragAxis=\"x\" transformDragBounds=\"200px 100px\"",
+        " transformDragAxis=\"x\" transformDragBounds=\"0 200\"",
+        " transformDragAxis=\"x\" transformDragBounds=\"10px\"",
+    ] {
+        let src = base(attrs, "transformrelease=release");
+        assert!(
+            contract::compile(&src).is_err(),
+            "invalid confinement should fail: {attrs}"
+        );
+    }
+}

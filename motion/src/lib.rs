@@ -54,6 +54,7 @@ pub mod path;
 pub mod property;
 pub mod rotation;
 pub mod spring;
+pub mod transform_drag;
 pub mod transition;
 pub mod uikit;
 pub mod velocity;
@@ -76,6 +77,9 @@ pub use parse::{link_transitions, ParseError};
 pub use path::{PathCommand, PathValue};
 pub use property::{Property, Value};
 pub use spring::{Keyframe, SpringConfig, SpringError, SpringSample, LAYOUT_EXTENT};
+pub use transform_drag::{
+    BoundTerm, ReturnClamp, TransformClamp, TransformDragAxis, TransformDragBounds,
+};
 pub use transition::{
     TimingFunction, Transition, TransitionError, TransitionProgress, TransitionProperty,
     Transitions, MAX_TRANSITIONS,

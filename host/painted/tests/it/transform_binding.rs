@@ -240,3 +240,53 @@ fn pair_moves_also_publish_an_unrelated_running_height_projection() {
         "pair clock advancement must drain layout properties too"
     );
 }
+
+#[test]
+fn confined_one_axis_drag_clamps_without_transformgeometry_and_zeros_wall_velocity() {
+    let source = r#"component App
+  state x = 0
+  state seen = ""
+  action release(px: number, py: number, s: number, vx: number, vy: number, vs: number)
+    x = px
+    seen = `${px},${py},${s},${vx},${vy},${vs}`
+  view
+    box width=400 height=500
+      box width=200 height=150 overflow="hidden"
+        box id="drawer" testId="drawer" width="100%" height="100%" box-sizing="border-box" transformDragAxis="x" transformDragBounds="0px 50%" translate=`${x}px 12px` scale=1 transition="translate -exact-spring(300,30,1)"
+          box height=40 testId="handle" transformDragFor="drawer" transformrelease=release
+      text seen testId="seen"
+"#;
+    let mut h = boot(source);
+    let b = binding(&h, "handle");
+    let pair = h.transform_drag_begin(b, 0.).unwrap().unwrap();
+    // 50% of 200px target width = 100px max bound; push past it to 180px with y=99, scale=2.
+    assert!(h
+        .transform_drag_update(pair, b, [Value::new(180., 99.), Value::new(2., 2.)], 20.)
+        .unwrap());
+    assert_eq!(
+        h.engine().value(motion_node(b.target), Property::Translate),
+        Some(Value::new(100., 12.))
+    );
+    assert_eq!(
+        h.engine().value(motion_node(b.target), Property::Scale),
+        Some(Value::new(1., 1.))
+    );
+    // Dispatch release with outward positive vx — wall must clamp position and zero outward vx.
+    assert!(h
+        .dispatch_transform_held(
+            pair,
+            b,
+            [Value::new(180., 99.), Value::new(2., 2.)],
+            [Value::new(600., 400.), Value::new(3., 3.)],
+            30.,
+        )
+        .unwrap());
+    let seen = h
+        .kernel()
+        .node_by_key(key(&h, "seen"))
+        .unwrap()
+        .props
+        .str(PropId::Text)
+        .unwrap();
+    assert_eq!(seen, "100,12,1,0,0,0");
+}

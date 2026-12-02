@@ -104,6 +104,7 @@ mod timers;
 mod tips;
 mod tools;
 mod transfer;
+mod transform_drag;
 mod type_tokens;
 mod values;
 pub mod var_tokens;
@@ -640,6 +641,7 @@ fn lower_body(
         }
     }
     lint::action_targets(checked, &mut l.errors);
+    transform_drag::check_view(checked, &mut l.errors);
     l.check_anatomy(file);
     l.errors.extend(provenance::check(checked));
     let refused = l.declare_keyframes(file);

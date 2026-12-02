@@ -20,14 +20,18 @@ extension NodeView {
     func updateTransformDragGesture() {
         // tvOS has no multi-finger pan or pinch.
         #if !os(tvOS)
-        if presenter?.transformBindings[id]?.target != nil, transformRecognizer == nil {
-            let pan = TimedPan(target: self, action: #selector(transformDragging(_:)))
-            pan.maximumNumberOfTouches = 2; pan.delegate = self
-            let pinch = TimedPinch(target: self, action: #selector(transformDragging(_:)))
-            pinch.delegate = self
-            addGestureRecognizer(pan); addGestureRecognizer(pinch)
-            transformRecognizer = pan; contact = TransformContact(pinch)
-            hostTransformGestures()
+        if let binding = presenter?.transformBindings[id], binding.target != nil {
+            if transformRecognizer == nil {
+                let pan = TimedPan(target: self, action: #selector(transformDragging(_:)))
+                pan.maximumNumberOfTouches = binding.axis == .both ? 2 : 1; pan.delegate = self
+                let pinch = TimedPinch(target: self, action: #selector(transformDragging(_:)))
+                pinch.delegate = self
+                addGestureRecognizer(pan); addGestureRecognizer(pinch)
+                transformRecognizer = pan; contact = TransformContact(pinch)
+                hostTransformGestures()
+            } else {
+                transformRecognizer?.maximumNumberOfTouches = binding.axis == .both ? 2 : 1
+            }
         } else if presenter?.transformBindings[id]?.target == nil, transformRecognizer != nil {
             let previous = transformHold; transformHold = nil
             DispatchQueue.main.async { previous?.cancel() }
@@ -36,22 +40,30 @@ extension NodeView {
         #endif
     }
     /// The binding's recognizers: eligible handles only, and the pinch only
-    /// where the platform would not zoom — a node from here up whose
-    /// `touch-action` excludes `pinch-zoom`, as the browser decides (§2).
-    /// The pan leaves the platform an axis the handle's own `touch-action`
-    /// names when a scroller would take it (rule 2: `pan-x` on a pager's
-    /// photo pages it sideways), as a browser cancels the pointer; `auto`
-    /// and `manipulation` keep every drag the binding's, and a pan joining
-    /// the binding's pinch is always admitted (rule 6).
+    /// where the binding is unconfined (`axis == .both`) and the platform
+    /// would not zoom — a node from here up whose `touch-action` excludes
+    /// `pinch-zoom`, as the browser decides (§2). On 1-axis confined drags,
+    /// perpendicular pans reject before recognition so perpendicular scrollers
+    /// and edge back-swipe work. On unconfined drags, the pan leaves the
+    /// platform an axis the handle's own `touch-action` names when a scroller
+    /// would take it (rule 2: `pan-x` on a pager's photo pages it sideways),
+    /// as a browser cancels the pointer; `auto` and `manipulation` keep every
+    /// drag the binding's, and a pan joining the binding's pinch is always
+    /// admitted (rule 6).
     func transformShouldBegin(_ gesture: UIGestureRecognizer) -> Bool? {
         guard gesture === transformRecognizer || gesture === contact?.pinch else { return nil }
-        guard SwipeInput.allows(self), presenter?.transformBindings[id]?.target != nil else { return false }
-        guard gesture === transformRecognizer else { return !allowsPinchZoom }
-        let action = style["touch_action"]?.string ?? "auto"
-        guard action != "auto", action != "manipulation", let pan = gesture as? UIPanGestureRecognizer else { return true }
-        if let pinch = contact?.pinch, pinch.state == .began || pinch.state == .changed { return true }
+        guard SwipeInput.allows(self), let binding = presenter?.transformBindings[id], binding.target != nil else { return false }
+        guard gesture === transformRecognizer else { return binding.axis == .both && !allowsPinchZoom }
+        guard let pan = gesture as? UIPanGestureRecognizer else { return true }
         let velocity = pan.velocity(in: self), translation = pan.translation(in: self)
         let direction = velocity == .zero ? translation : velocity
+        if binding.axis != .both, direction != .zero {
+            let horizontal = abs(direction.x) > abs(direction.y)
+            if (binding.axis == .x && !horizontal) || (binding.axis == .y && horizontal) { return false }
+        }
+        let action = style["touch_action"]?.string ?? "auto"
+        guard action != "auto", action != "manipulation" else { return true }
+        if binding.axis == .both, let pinch = contact?.pinch, pinch.state == .began || pinch.state == .changed { return true }
         guard direction != .zero else { return true }
         let location = pan.location(in: self)
         return !platformPans(direction, from: CGPoint(x: location.x - translation.x, y: location.y - translation.y))
@@ -94,6 +106,7 @@ extension NodeView {
         return true
     }
     package func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+        guard presenter?.transformBindings[id]?.axis == .both else { return false }
         let pair: [UIGestureRecognizer?] = [transformRecognizer, contact?.pinch]
         return pair.contains { $0 === gesture } && pair.contains { $0 === other }
     }

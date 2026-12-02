@@ -1,6 +1,7 @@
 //! Temporary presentation ownership; committed style remains the target.
 
-use super::{validate_value, Engine, EngineError, Owner, Property, Running, Value};
+use super::{validate_value, Engine, EngineError, Owner, Property, Running, Slot, Value};
+use crate::transform_drag::TransformClamp;
 use crate::transition::TimingFunction;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -88,6 +89,14 @@ pub enum HoldEnd {
     Cancel,
 }
 
+/// Active 1-axis confinement held alongside a live transform pair.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct HeldClamp {
+    pub(super) clamp: TransformClamp,
+    pub(super) locked_translate: Value,
+    pub(super) locked_scale: Value,
+}
+
 impl Engine {
     /// Atomically take presentation ownership of this node's Translate and
     /// Scale. Arrays are always `[translate, scale]`. `None` captures both
@@ -106,7 +115,21 @@ impl Engine {
         now_s: f64,
         presented: Option<[Value; 2]>,
     ) -> Result<Option<TransformHold>, EngineError> {
-        (self.links.begin_transform_hold)(self, node, now_s, presented)
+        (self.links.begin_transform_hold)(self, node, now_s, presented, None)
+    }
+
+    /// [`Engine::begin_transform_hold`] with optional 1-axis confinement and
+    /// range bounds (LLP 1057.001 §4, expo/exact#2534): clamps the captured
+    /// start translate, locks the perpendicular axis and scale across live
+    /// updates, clamps post-clamp velocity, and clamps returning motion.
+    pub fn begin_transform_hold_confined(
+        &mut self,
+        node: u64,
+        now_s: f64,
+        presented: Option<[Value; 2]>,
+        clamp: Option<TransformClamp>,
+    ) -> Result<Option<TransformHold>, EngineError> {
+        (self.links.begin_transform_hold)(self, node, now_s, presented, clamp)
     }
 
     pub(super) fn begin_transform_hold_full(
@@ -114,8 +137,9 @@ impl Engine {
         node: u64,
         now_s: f64,
         presented: Option<[Value; 2]>,
+        clamp: Option<TransformClamp>,
     ) -> Result<Option<TransformHold>, EngineError> {
-        self.begin_transform_hold_with_counter(node, now_s, presented, &NEXT_SERIAL)
+        self.begin_transform_hold_with_counter(node, now_s, presented, clamp, &NEXT_SERIAL)
     }
 
     fn begin_transform_hold_with_counter(
@@ -123,6 +147,7 @@ impl Engine {
         node: u64,
         now_s: f64,
         presented: Option<[Value; 2]>,
+        clamp: Option<TransformClamp>,
         counter: &AtomicU64,
     ) -> Result<Option<TransformHold>, EngineError> {
         let keys = [(node, Property::Translate), (node, Property::Scale)];
@@ -130,7 +155,18 @@ impl Engine {
             return Ok(None);
         }
         self.validate_time(now_s)?;
-        let values = presented.unwrap_or_else(|| {
+        let active_clamp = match clamp {
+            Some(c) if c.axis.is_confined() => {
+                if let Some([lo, hi]) = c.range {
+                    if !lo.is_finite() || !hi.is_finite() || lo > hi {
+                        return Err(EngineError::NonFinite);
+                    }
+                }
+                Some(c)
+            }
+            _ => None,
+        };
+        let mut values = presented.unwrap_or_else(|| {
             keys.map(|key| {
                 let slot = &self.slots[&key];
                 slot.running().map_or(slot.presented(), |running| {
@@ -140,6 +176,9 @@ impl Engine {
         });
         for (key, value) in keys.into_iter().zip(values) {
             validate_value(key.1, value)?;
+        }
+        if let Some(c) = active_clamp {
+            values[0] = c.clamp_translate(values[0], values[0]);
         }
         let serial = allocate_serials(counter, 2)?;
         self.advance(now_s)?;
@@ -162,6 +201,21 @@ impl Engine {
                 value: values[i],
             }
         });
+        if let Some(c) = active_clamp {
+            let slots = &self.slots;
+            self.held_clamps.retain(|s, _| {
+                slots
+                    .entries()
+                    .any(|slot| slot.owner() == Some(Owner::Held(*s)))
+            });
+            let hc = HeldClamp {
+                clamp: c,
+                locked_translate: translate.value,
+                locked_scale: scale.value,
+            };
+            self.held_clamps.insert(translate.token.serial, hc);
+            self.held_clamps.insert(scale.token.serial, hc);
+        }
         for start in [translate, scale] {
             self.track(start.token, now_s, start.value);
         }
@@ -211,6 +265,11 @@ impl Engine {
         }
         if !at_s.is_finite() {
             return Err(EngineError::NonFinite);
+        }
+        let mut values = values;
+        if let Some(hc) = self.held_clamps.get(&held.translate.token.serial).copied() {
+            values[0] = hc.clamp.clamp_translate(hc.locked_translate, values[0]);
+            values[1] = hc.locked_scale;
         }
         self.advance(now_s)?;
         for (start, value) in starts.into_iter().zip(values) {
@@ -377,11 +436,30 @@ impl Engine {
         if !self.has_hold(token) || !now_s.is_finite() {
             return None;
         }
-        Some(
-            self.held
-                .get(&token.serial)
-                .map_or(Value::ZERO, |t| t.estimate(now_s)),
-        )
+        let raw = self
+            .held
+            .get(&token.serial)
+            .map_or(Value::ZERO, |t| t.estimate(now_s));
+        Some(self.clamp_hold_velocity(token, raw))
+    }
+
+    /// Clamp a candidate release `velocity` against any active confinement on
+    /// `token` (zeroing the locked axis/scale and outward velocity at bounds).
+    pub fn clamp_hold_velocity(&self, token: HoldToken, velocity: Value) -> Value {
+        let Some(hc) = self.held_clamps.get(&token.serial) else {
+            return velocity;
+        };
+        if token.property == Property::Scale {
+            return Value::ZERO;
+        }
+        if token.property == Property::Translate {
+            let current = self
+                .slots
+                .get(&(token.node, Property::Translate))
+                .map_or(hc.locked_translate, Slot::presented);
+            return hc.clamp.clamp_velocity(current, velocity);
+        }
+        velocity
     }
 
     /// Record what the host actually displays for a live hold when its
@@ -441,16 +519,29 @@ impl Engine {
         if !self.has_hold(token) {
             return Ok(false);
         }
-        let velocity = match end {
+        let mut velocity = match end {
             HoldEnd::Release { velocity } => velocity,
             HoldEnd::Cancel => Value::ZERO,
         };
         validate_value(token.property, velocity)?;
         self.advance(now_s)?;
         self.held.remove(&token.serial);
+        let held_clamp = self.held_clamps.remove(&token.serial);
         let key = (token.node, token.property);
         let slot = self.slots.get_mut(&key).expect("live hold");
         let from = slot.presented();
+        if let Some(hc) = held_clamp {
+            velocity = if token.property == Property::Scale {
+                Value::ZERO
+            } else if token.property == Property::Translate {
+                hc.clamp.clamp_velocity(from, velocity)
+            } else {
+                velocity
+            };
+        }
+        let return_clamp = held_clamp
+            .filter(|_| token.property == Property::Translate)
+            .and_then(|hc| hc.clamp.return_clamp());
         let declaration = self
             .transitions
             .get(&token.node)
@@ -481,6 +572,7 @@ impl Engine {
                 1.0,
             );
             curve.pending = pend;
+            curve.clamp = return_clamp;
             curve
         });
         let presented = if let Some(curve) = &running {
@@ -565,7 +657,7 @@ mod tests {
                 let (mut e, tokens) = moving_pair(held);
                 let before = format!("{e:?}");
                 assert_eq!(
-                    e.begin_transform_hold_with_counter(7, 0.4, None, &counter),
+                    e.begin_transform_hold_with_counter(7, 0.4, None, None, &counter),
                     Err(EngineError::HoldSerialExhausted)
                 );
                 assert_eq!(format!("{e:?}"), before);
@@ -581,7 +673,7 @@ mod tests {
         let counter = AtomicU64::new(u64::MAX - 2);
         let (mut e, _) = moving_pair([false, false]);
         let pair = e
-            .begin_transform_hold_with_counter(7, 0.1, None, &counter)
+            .begin_transform_hold_with_counter(7, 0.1, None, None, &counter)
             .unwrap()
             .unwrap();
         assert_eq!(pair.translate().token.serial(), u64::MAX - 2);
@@ -589,7 +681,7 @@ mod tests {
         assert_eq!(counter.load(Ordering::Relaxed), u64::MAX);
         let before = format!("{e:?}");
         assert_eq!(
-            e.begin_transform_hold_with_counter(7, 0.2, None, &counter),
+            e.begin_transform_hold_with_counter(7, 0.2, None, None, &counter),
             Err(EngineError::HoldSerialExhausted)
         );
         assert_eq!(format!("{e:?}"), before);
@@ -609,12 +701,13 @@ mod tests {
                 7,
                 0.1,
                 Some([Value::ZERO, Value::four(2.0, 1.0, 1.0, 0.0)]),
+                None,
                 &counter
             ),
             Err(EngineError::InvalidValueShape)
         );
         assert_eq!(
-            e.begin_transform_hold_with_counter(7, f64::NAN, None, &counter),
+            e.begin_transform_hold_with_counter(7, f64::NAN, None, None, &counter),
             Err(EngineError::NonFinite)
         );
         assert_eq!(format!("{e:?}"), before);
@@ -625,7 +718,8 @@ mod tests {
                 7,
                 f64::NAN,
                 Some([Value::new(f64::NAN, f64::NAN); 2]),
-                &counter
+                None,
+                &counter,
             ),
             Ok(None)
         );
@@ -675,7 +769,7 @@ mod tests {
         let before = format!("{e:?}");
         // The finite endpoints overflow during interpolation after the delay.
         assert_eq!(
-            e.begin_transform_hold_with_counter(7, 0.3, None, &counter),
+            e.begin_transform_hold_with_counter(7, 0.3, None, None, &counter),
             Err(EngineError::NonFinite)
         );
         assert_eq!(format!("{e:?}"), before);

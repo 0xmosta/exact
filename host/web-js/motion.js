@@ -208,7 +208,7 @@ export async function engine({ clock, wall, views, viewId, hooks, say, inflight 
     else if (w.m_unheight(id)) api.retire(id, 'height');
   }
   const api = motionController({ views, now, generation: () => 0, request, applyBatch, inert: inertAncestor, carry });
-  const T = transformDrags({ w, views, viewId, api, lower, ops, now, authored, holds, held, eligible, inflight, say });
+  const T = transformDrags({ w, put, views, viewId, api, lower, ops, now, authored, holds, held, eligible, inflight, say });
   const A = arrangeDrags({ w, views, viewId, api, lower, ops, now, applyBatch, authored, holds, held, hooks, After: globalThis.exact.After });
   // A list's wrappers during a preview are motion nodes too (list.js).
   hooks.observe = observe;

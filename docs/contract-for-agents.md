@@ -4050,7 +4050,12 @@ Keep `id` and `testId` separate:
 Events bind actions (`press=save`, `input=edit(item.id)`). Captured arguments come
 before host payload arguments. Do not add an event object or a JavaScript closure.
 `navigate` is special: no captured arguments and zero or one location parameter.
-`transformgeometry` and `transformrelease` must be paired. The complete payload
+`transformgeometry` and `transformrelease` must be paired on a 2-axis target; a
+1-axis target (`transformDragAxis="x"` or `"y"`, optionally with
+`transformDragBounds="<min> <max>"` in CSS `<length-percentage>` resolved against the
+target's own axis dimension) may omit `transformgeometry`, locks the perpendicular
+axis and scale, clamps live drag and spring return, and yields perpendicular pans
+and pinch (LLP 1057.001 §4). The complete payload
 matrix is in [events](contract-grammar.md#events).
 
 Known host commands are statements, not expression-returning functions. Several

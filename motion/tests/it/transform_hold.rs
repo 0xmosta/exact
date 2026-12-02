@@ -1,7 +1,8 @@
 //! One fixed Translate + Scale takeover, with independent token cleanup.
 use exact_motion::{
     Change, Engine, EngineError, HoldEnd, HoldStart, Property, SpringConfig, TimingFunction,
-    TransformHold, Transition, TransitionProperty, Transitions, Value,
+    TransformClamp, TransformDragAxis, TransformHold, Transition, TransitionProperty, Transitions,
+    Value,
 };
 
 const NODE: u64 = (7 << 32) | 31;
@@ -488,4 +489,124 @@ fn a_tracked_display_replaces_the_held_sample_for_velocity() {
         "presentation untouched"
     );
     assert!(!e.track_hold(start.token, f64::NAN, Value::ZERO));
+}
+
+#[test]
+fn confined_transform_hold_clamps_axis_locks_perpendicular_and_zeros_wall_velocity() {
+    let mut e = Engine::new();
+    commit(&mut e, Property::Translate, Value::new(10.0, 25.0));
+    commit(&mut e, Property::Scale, Value::new(1.5, 1.5));
+    e.set_transitions(NODE, spring(SpringConfig::default()))
+        .unwrap();
+    e.frame();
+    let clamp = TransformClamp {
+        axis: TransformDragAxis::X,
+        range: Some([0.0, 100.0]),
+    };
+    let pair = e
+        .begin_transform_hold_confined(NODE, 0.0, None, Some(clamp))
+        .unwrap()
+        .unwrap();
+    // Moving past the max bound with perpendicular y and scale changes clamps x, locks y and scale.
+    for i in 1..=5 {
+        let t = i as f64 * 0.01;
+        let raw_x = 80.0 + 20.0 * i as f64;
+        assert!(e
+            .update_transform_hold(pair, t, [Value::new(raw_x, 99.0), Value::new(3.0, 3.0)])
+            .unwrap());
+    }
+    assert_eq!(
+        e.value(NODE, Property::Translate),
+        Some(Value::new(100.0, 25.0))
+    );
+    assert_eq!(e.value(NODE, Property::Scale), Some(Value::new(1.5, 1.5)));
+    let v = e.hold_velocity(pair.translate().token, 0.05).unwrap();
+    assert_eq!(
+        v.x, 0.0,
+        "outward velocity at max wall must be zeroed: {v:?}"
+    );
+    assert_eq!(
+        v.y, 0.0,
+        "locked perpendicular velocity must be zero: {v:?}"
+    );
+    assert_eq!(
+        e.hold_velocity(pair.scale().token, 0.05),
+        Some(Value::ZERO),
+        "locked scale velocity must be zero"
+    );
+    // Inward velocity away from the wall is preserved once moving inward.
+    for (t, x) in [(0.16, 95.0), (0.17, 85.0), (0.18, 70.0)] {
+        assert!(e
+            .update_transform_hold(pair, t, [Value::new(x, -40.0), Value::new(2.0, 2.0)])
+            .unwrap());
+    }
+    assert_eq!(
+        e.value(NODE, Property::Translate),
+        Some(Value::new(70.0, 25.0))
+    );
+    let inward = e.hold_velocity(pair.translate().token, 0.18).unwrap();
+    assert!(
+        inward.x < 0.0 && inward.y == 0.0,
+        "inward velocity: {inward:?}"
+    );
+}
+
+#[test]
+fn confined_transform_hold_return_spring_never_overshoots_bounds() {
+    let mut e = Engine::new();
+    // Underdamped spring that would normally overshoot target 0.0 below 0.0.
+    e.set_transitions(
+        NODE,
+        spring(SpringConfig {
+            stiffness: 250.0,
+            damping: 8.0,
+            mass: 1.0,
+        }),
+    )
+    .unwrap();
+    commit(&mut e, Property::Translate, Value::new(0.0, 12.0));
+    commit(&mut e, Property::Scale, Value::new(1.0, 1.0));
+    e.frame();
+    let clamp = TransformClamp {
+        axis: TransformDragAxis::X,
+        range: Some([0.0, 100.0]),
+    };
+    let pair = e
+        .begin_transform_hold_confined(NODE, 0.0, None, Some(clamp))
+        .unwrap()
+        .unwrap();
+    assert!(e
+        .update_transform_hold(pair, 0.02, [Value::new(40.0, 12.0), Value::new(1.0, 1.0)])
+        .unwrap());
+    // Release with strong negative velocity back toward 0.0.
+    e.end_hold(
+        pair.translate().token,
+        0.02,
+        HoldEnd::Release {
+            velocity: Value::new(-1800.0, 500.0),
+        },
+    )
+    .unwrap();
+    e.end_hold(pair.scale().token, 0.02, HoldEnd::Cancel)
+        .unwrap();
+    // Pre-sampled frames stay inside [0, 100] and keep y locked at 12.
+    let frames = e.spring_frames(NODE, Property::Translate).unwrap();
+    assert!(!frames.values.is_empty());
+    for v in &frames.values {
+        assert!(
+            v.x >= 0.0 && v.x <= 100.0,
+            "spring_frames overshot clamp: {v:?}"
+        );
+        assert!((v.y - 12.0).abs() < 1e-9, "y drifted: {v:?}");
+    }
+    // Live advance also stays inside [0, 100].
+    for step in 1..=60 {
+        e.advance(0.02 + step as f64 * 0.016).unwrap();
+        let v = e.value(NODE, Property::Translate).unwrap();
+        assert!(
+            v.x >= 0.0 && v.x <= 100.0,
+            "advance overshot clamp at step {step}: {v:?}"
+        );
+        assert!((v.y - 12.0).abs() < 1e-9, "y drifted: {v:?}");
+    }
 }

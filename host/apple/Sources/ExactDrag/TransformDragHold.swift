@@ -42,7 +42,9 @@ final class TransformDragHold {
               let target = session.presenter.views[targetID], SwipeInput.allows(handle), SwipeInput.allows(target),
               let geometry = session.presenter.handles?.geometry.current(binding),
               let presentation = target.transformDragPresentation(),
-              let start = presentation.moved(dx: Double(travel.x), dy: Double(travel.y)) else { return nil }
+              let start = presentation.moved(
+                  dx: binding.axis == .y ? 0 : Double(travel.x),
+                  dy: binding.axis == .x ? 0 : Double(travel.y)) else { return nil }
         self.session = session; self.handle = handle; self.target = target; self.binding = binding
         window = target.window
         generation = session.generation; sequence = geometry.sequence
@@ -169,6 +171,9 @@ extension TransformDragHold {
     /// its one release as a finger's. Delivery `recognized`; nil when refused.
     static func recognizedPinch(_ handle: NodeView, scale: Double, focal: CGPoint) -> String? {
         guard scale.isFinite, scale > 0 else { return "pinch: expected a positive finite scale" }
+        guard handle.presenter?.transformBindings[handle.id]?.axis == .both else {
+            return "pinch is disabled on a 1-axis transform drag"
+        }
         let start = ProcessInfo.processInfo.systemUptime
         guard let hold = TransformDragHold(handle, time: start), let origin = TransformDragPosition(hold.current) else {
             return "the photo binding on view \(handle.id) refused to begin (geometry not current, or disabled)"

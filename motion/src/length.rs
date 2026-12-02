@@ -29,6 +29,41 @@ pub fn translate(text: &str, z: bool) -> Option<Value> {
     Some(Value::four(x.0, y.0, x.1, y.1))
 }
 
+/// One CSS `<length-percentage>` token as `(px, pct)`: unitless `0`, `<number>px`,
+/// `<number>%`, or `calc(...)` of them. Rejects nonzero unitless numbers.
+pub fn parse_length_percentage(token: &str) -> Option<(f64, f64)> {
+    let number = |n: &str| {
+        exact_num::parse_f64(n.trim())
+            .ok()
+            .filter(|n| n.is_finite())
+    };
+    if let Some(n) = word::strip_unit(token, "%") {
+        return number(n).map(|n| (0.0, n));
+    }
+    if let Some(n) = word::strip_unit(token, "px") {
+        return number(n).map(|n| (n, 0.0));
+    }
+    if number(token) == Some(0.0) {
+        return Some((0.0, 0.0));
+    }
+    if !token
+        .as_bytes()
+        .get(..5)
+        .is_some_and(|f| f.eq_ignore_ascii_case(b"calc("))
+    {
+        return None;
+    }
+    let mut p = Calc {
+        s: token.as_bytes(),
+        at: 0,
+        depth: 0,
+    };
+    match (p.value()?, p.at == token.len()) {
+        (Term::Length(px, pct), true) if px.is_finite() && pct.is_finite() => Some((px, pct)),
+        _ => None,
+    }
+}
+
 /// One axis as px and a percentage. A number without a unit is px, as the
 /// keyframe grammar's lengths are.
 fn axis(token: &str) -> Option<(f64, f64)> {
