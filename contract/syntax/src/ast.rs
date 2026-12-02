@@ -114,9 +114,23 @@ pub struct File {
     /// Refusals left to the loader (LLP 1091.002).
     pub deferred: Vec<crate::members::Deferred>,
 }
+impl Component {
+    /// Whether a use's argument or a `provide` is `name` or `name(args)` for
+    /// a `name` that `named` accepts: how the components this one uses come
+    /// to call its actions.
+    pub fn hands_on(&self, named: impl Fn(&str) -> bool) -> bool {
+        let names = |e: &Expr| matches!(e, Expr::Ident(n, _) | Expr::Call(n, ..) if named(n));
+        self.provides.iter().any(|p| names(&p.expr))
+            || Node::walk(&self.view).any(
+                |n| matches!(n, Node::Use { args, .. } if args.iter().any(|a| names(&a.value))),
+            )
+    }
+}
+
 impl File {
-    /// Keep the selected component and every component placed by its view.
-    pub fn retain_component_tree(&mut self, root: usize) {
+    /// For each component, whether it is the selected one or is placed by
+    /// the view of one that is reached.
+    pub fn component_tree(&self, root: usize) -> Vec<bool> {
         let components: BTreeMap<_, _> = self
             .components
             .iter()
@@ -136,7 +150,12 @@ impl File {
                 }),
             );
         }
-        let mut keep = reached.into_iter();
+        reached
+    }
+
+    /// Keep the selected component and every component placed by its view.
+    pub fn retain_component_tree(&mut self, root: usize) {
+        let mut keep = self.component_tree(root).into_iter();
         self.components.retain(|_| keep.next().unwrap());
     }
 

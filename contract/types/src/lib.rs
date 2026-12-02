@@ -1420,8 +1420,8 @@ fn check_children(file: &File, types: &mut Types, sink: &mut Sink) {
             sink.push(e);
         }
     }
-    for c in file.components.iter().skip(1) {
-        let ct = component::check_component(c, types, None, &[], &[], &[], sink);
+    for index in 1..file.components.len() {
+        let ct = component::subtree::check(file, index, types, sink);
         types.components.push(ct);
     }
 }

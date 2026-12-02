@@ -44,13 +44,26 @@ pub(super) fn literal(
 /// shape has one. What writes the expression out again without types (the
 /// Lean embedding, `contract lean`) asks [`Shapes::reads_length_field`];
 /// lowering decides by the type it compiles.
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub(crate) struct LengthReads {
     fields: BTreeSet<Span>,
     counts: BTreeSet<Span>,
 }
 
 impl Shapes {
+    /// The `.length` reads recorded so far, for a check that is run again
+    /// to put back ([`Shapes::set_length_reads`]).
+    pub(crate) fn length_reads(&self) -> LengthReads {
+        self.lengths.lock().map(|g| g.clone()).unwrap_or_default()
+    }
+
+    /// Put back what [`Shapes::length_reads`] gave.
+    pub(crate) fn set_length_reads(&self, reads: LengthReads) {
+        if let Ok(mut guard) = self.lengths.lock() {
+            *guard = reads;
+        }
+    }
+
     /// Whether the `x.length` written at `span` reads a record's field.
     pub fn reads_length_field(&self, span: Span) -> bool {
         self.lengths

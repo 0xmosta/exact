@@ -1,0 +1,45 @@
+// A child's untyped action parameter takes the enum passed through a direct or forwarded action prop.
+component App
+  state picked = ""
+  action report(value: string)
+    picked = `${picked}${value}`
+  view
+    column
+      Direct(reportPick=report)
+      Forwarded(reportPick=report)
+
+component Direct
+  props
+    reportPick: action
+  action pick(value)
+    reportPick(value)
+  view
+    Choice(label="direct", run=pick)
+
+component Forwarded
+  props
+    reportPick: action
+  action pick(value)
+    reportPick(value)
+  view
+    Middle(run=pick)
+
+component Middle
+  props
+    run: action
+  view
+    Choice(label="forwarded", run=run)
+
+component Choice
+  props
+    label: string
+    run: action
+  state mode: enum<"idle", "busy"> = "busy"
+  view
+    button "Pick" press=run(mode) testId=label
+
+test "action prop inference"
+  tap "direct"
+  expect state picked == "busy"
+  tap "forwarded"
+  expect state picked == "busybusy"

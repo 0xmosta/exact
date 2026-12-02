@@ -10,6 +10,7 @@ use exact_kernel::{Kernel, PropValue};
 use exact_plan::Value;
 use exact_runner::{DataError, DataSource, Event, Runner};
 
+mod action_props;
 mod values;
 
 /// `items()` answers two `Item`s, `x` and `y`; nothing else answers.
