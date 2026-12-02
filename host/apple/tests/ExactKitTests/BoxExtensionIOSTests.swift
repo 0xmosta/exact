@@ -355,7 +355,8 @@ final class BoxExtensionIOSTests: XCTestCase {
 
     /// While a layout transition's surface paints the box, its border with its picture, the strip is hidden and the
     /// picture's own layers, a fitted image's among them, go back on the box over the surface; when it ends the strip
-    /// shows again with the picture in it; and an extension that ends meanwhile leaves the image over the surface.
+    /// shows again with the picture in it; an extension that ends meanwhile leaves the image over the surface; and a
+    /// mirror lets the picture go with its lease.
     func testALayoutTransitionHidesTheStripUntilItEnds() throws {
         guard let scene = hostedWindowScene() else { throw missing("scene", "the extension view draws in a scene's window") }
         guard #available(iOS 26, *) else { throw XCTSkip("UIBackgroundExtensionView needs iOS 26") }
@@ -409,6 +410,15 @@ final class BoxExtensionIOSTests: XCTestCase {
         XCTAssertLessThan(try XCTUnwrap(after.firstIndex { $0 === surface2 }), try XCTUnwrap(after.firstIndex { $0 === fitted }), "still over the surface")
         image.layoutResize = .zero
         image.applySurface()
+        // A mirror lets the picture go with its lease
+        image.setExtension(UIEdgeInsets(top: 20, left: 0, bottom: 0, right: 0))
+        image.layer.displayIfNeeded()
+        let mirror = try XCTUnwrap(image.boxExtension?.view as? ExtensionView)
+        image.raster = nil
+        let shot = try XCTUnwrap(Bitmap.blank(width: 80, height: 60))
+        mirror.layer.render(in: shot.context)
+        let bytes = try XCTUnwrap(shot.bytes).assumingMemoryBound(to: UInt8.self)
+        XCTAssertFalse((0..<(80 * 60)).contains { bytes[$0 * 4] > 128 && bytes[$0 * 4 + 3] > 128 }, "no red of the picture left in the mirror")
     }
 
     /// An image mirrors itself in Exact's own view, placed in the transaction that places the image: through an

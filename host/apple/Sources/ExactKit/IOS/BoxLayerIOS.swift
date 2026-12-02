@@ -201,34 +201,106 @@ extension NodeView {
         for (r, mask) in zip(radii, masks) where r > 0 { corners.insert(mask) }
         let l = imageLayer ?? NodeImageLayer()
         let mounted = l.superlayer === pictureHost
+        // Whether the picture's moves take the caller's animation (`BoxPartLayer`)
+        let animates = mounted && !CATransaction.disableActions()
         CATransaction.begin()
-        CATransaction.setDisableActions(!mounted || CATransaction.disableActions())
+        CATransaction.setDisableActions(!animates)
         defer { CATransaction.commit() }
         if !mounted {
             // Where `draw(_:)` paints it: under the border and the children.
             imageLayer = l
             insertBoxSublayer(l)
         }
+        let fitted = rect.offsetBy(dx: -clip.minX, dy: -clip.minY)
+        // Where its gravity says the fit, the clip holds the pixels itself, as a `UIImageView`'s layer holds its image
+        // (LLP 1171 D25): one layer fewer for the render server to prepare in every frame, and the gravity follows the
+        // clip through UIKit's animated resize.
+        let gravity = positionCentred ? Self.heldGravity[fit] : nil
+        let holds = gravity.map { $0 == .resize || Self.naturalAspect(pixels, bitmap.naturalSize) } ?? false
+        let picture = l.sublayers?.first as? NodeImageLayer
+        // The clip takes the pixels from a fitted picture only once neither moves: a pass that moves the picture, or
+        // the clip around it, or seeds one from the clip, in the caller's animation, looks again when the move ends
+        let moves = picture.map { l.frame != clip || $0.frame != fitted } ?? (l.contents != nil && !holds)
+        if animates, moves, Presenter.animationMayBeOpen { CATransaction.setCompletionBlock { [weak self] in self?.applyImageLayer() } }
         if l.frame != clip { l.frame = clip }
-        let whole = l.sublayers?.first as? NodeImageLayer ?? NodeImageLayer()
+        if l.cornerRadius != radius { l.cornerRadius = radius }
+        if l.cornerCurve != layer.cornerCurve { l.cornerCurve = layer.cornerCurve }
+        if radius > 0, l.maskedCorners != corners { l.maskedCorners = corners }
+        if holds, let gravity {
+            // A fitted picture moving to its centred place, or in a moving clip, shows the current pixels meanwhile
+            if let picture, picture.contents != nil {
+                if picture.frame != fitted { picture.frame = fitted }
+                CATransaction.setDisableActions(true)
+                showFitted(pixels, bitmap, in: picture)
+                if Self.moving(l) || Self.moving(picture) { return }
+            }
+            CATransaction.setDisableActions(true)
+            l.sublayers?.forEach { $0.removeFromSuperlayer() }
+            if l.contentsGravity != gravity { l.contentsGravity = gravity }
+            // All of the pixels, where a flight showed part of them
+            if l.contentsRect != CGRect(x: 0, y: 0, width: 1, height: 1) { l.contentsRect = CGRect(x: 0, y: 0, width: 1, height: 1) }
+            if (l.contents as AnyObject?) !== pixels { l.contents = pixels }
+            RasterGeometry.filter(l, rendering: style["image_rendering"]?.string)
+            l.applyDynamicRange(hdr: bitmap.isHDR, headroom: bitmap.headroom, limit: style["dynamic_range_limit"]?.string)
+            // A `cover` image overflows the clip, and a radius rounds it; a `fill` or `contain` one fills it exactly
+            let clips = gravity == .resizeAspectFill || radius > 0
+            if l.masksToBounds != clips { l.masksToBounds = clips }
+            return
+        }
+        let whole = picture ?? NodeImageLayer()
         if whole.superlayer !== l {
             l.addSublayer(whole)
             CATransaction.setDisableActions(true)
+            // Taken from the clip, the fitted picture starts where the clip showed the pixels, as presented, and moves
+            // to its place in the caller's animation
+            if let held = l.contents, CFGetTypeID(held as CFTypeRef) == CGImage.typeID, let shown = l.presentation()?.bounds.size {
+                let pixels = held as! CGImage, outgoing = Self.heldGravity.first { $0.value == l.contentsGravity }?.key ?? "fill"
+                whole.frame = RasterGeometry.rect(natural: CGSize(width: pixels.width, height: pixels.height), content: CGRect(origin: .zero, size: shown), fit: outgoing)
+                CATransaction.setDisableActions(!animates)
+            }
         }
-        let fitted = rect.offsetBy(dx: -clip.minX, dy: -clip.minY)
         if whole.frame != fitted { whole.frame = fitted }
         CATransaction.setDisableActions(true)
         l.contents = nil
         l.applyDynamicRange(hdr: false, headroom: 0, limit: nil)
         l.contentsRect = CGRect(x: 0, y: 0, width: 1, height: 1)
+        showFitted(pixels, bitmap, in: whole)
+        if !l.masksToBounds { l.masksToBounds = true }
+    }
+
+    /// Whether UIKit is moving or resizing `layer` (`BoxPartLayer`)
+    private static func moving(_ layer: CALayer) -> Bool {
+        layer.animationKeys()?.contains { $0.hasPrefix("position") || $0.hasPrefix("bounds") } == true
+    }
+
+    /// The fitted picture's pixels, stretched to its frame, with the image's sampling and range
+    private func showFitted(_ pixels: CGImage, _ bitmap: any ImageBitmap, in whole: CALayer) {
         whole.contentsGravity = .resize
         if (whole.contents as AnyObject?) !== pixels { whole.contents = pixels }
         RasterGeometry.filter(whole, rendering: style["image_rendering"]?.string)
         whole.applyDynamicRange(hdr: bitmap.isHDR, headroom: bitmap.headroom, limit: style["dynamic_range_limit"]?.string)
-        if l.cornerRadius != radius { l.cornerRadius = radius }
-        if l.cornerCurve != layer.cornerCurve { l.cornerCurve = layer.cornerCurve }
-        if radius > 0, l.maskedCorners != corners { l.maskedCorners = corners }
-        if !l.masksToBounds { l.masksToBounds = true }
+    }
+
+    /// The fits Core Animation's gravity says, centred, as a `UIImageView`'s content modes place an image.
+    private static let heldGravity: [String: CALayerContentsGravity] = ["fill": .resize, "contain": .resizeAspect, "cover": .resizeAspectFill]
+
+    /// Whether `object-position` centres the image at any box size, as the gravity does through UIKit's animated
+    /// resize: unwritten, or 50 % on both axes, as a percentage with no length (a `calc()` is not taken to centre).
+    private var positionCentred: Bool {
+        guard let position = style["object_position"]?.array else { return true }
+        return position.count == 2 && position.allSatisfy {
+            guard case .object(let o) = $0, o["pct"]?.number == 50 else { return false }
+            return o.keys.allSatisfy { $0 == "pct" || $0 == "px" } && (o["px"]?.number ?? 0) == 0
+        }
+    }
+
+    /// Whether the decoded pixels keep the natural aspect, which `contain` and `cover` fit by
+    /// (https://www.w3.org/TR/css-images-3/#the-object-fit) and the gravity takes from the pixels. Decoding at the box's
+    /// size rounds each side to a whole pixel, which keeps it only where the rounding comes out even; elsewhere the
+    /// fitted picture stretches the whole bitmap to the natural aspect.
+    private static func naturalAspect(_ pixels: CGImage, _ natural: CGSize) -> Bool {
+        let a = CGFloat(pixels.width) * natural.height, b = CGFloat(pixels.height) * natural.width
+        return abs(a - b) <= 1e-9 * max(a, b)
     }
 
     /// A `background-image` gradient (LLP 1066) as a sublayer under

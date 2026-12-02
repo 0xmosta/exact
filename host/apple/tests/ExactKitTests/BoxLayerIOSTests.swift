@@ -395,10 +395,6 @@ final class BoxLayerIOSTests: XCTestCase {
         XCTAssertEqual(corners.layer.cornerRadius, 0)
     }
 
-    /// An image's decoded pixels are a sublayer's contents: the visible part
-    /// of the fitted image (`contentsRect`), carrying the radius, with no
-    /// bitmap painted for the view. An image whose clip the sublayer cannot
-    /// say (padding under a radius) draws as before.
     /// A photo the pixel grid draws a device pixel wider than layout's box
     /// fills the drawn box: clipped at layout's width, its last column was
     /// bare, a hairline between two photos that meet.
@@ -425,9 +421,23 @@ final class BoxLayerIOSTests: XCTestCase {
         image.layer.displayIfNeeded()
         let clip = try XCTUnwrap(image.imageLayer)
         XCTAssertEqual(clip.frame, image.bounds, "the picture's clip is the drawn box, not layout's 75.5 points")
+        // The drawn box's last device-pixel column, 226, past layout's 75.5 points (226.5), is painted
+        let ctx = try XCTUnwrap(CGContext(data: nil, width: 227, height: 3, bitsPerComponent: 8, bytesPerRow: 227 * 4,
+            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        ctx.scaleBy(x: 3, y: 3)
+        image.layer.render(in: ctx)
+        let bytes = try XCTUnwrap(ctx.data).assumingMemoryBound(to: UInt8.self)
+        XCTAssertEqual([bytes[226 * 4], bytes[226 * 4 + 3]], [255, 255], "its last column is the picture's")
     }
 
-    func testAnImagesPixelsAreASublayersContents() throws {
+    /// An image's decoded pixels are its clip's own contents where the clip's
+    /// gravity says the fit (LLP 1171 D25), carrying the radius, with no
+    /// bitmap painted for the view. Placed off centre (`object-position`), or
+    /// decoded at another aspect than the natural one that `contain` and
+    /// `cover` fit by, they are a fitted sublayer's, which keeps the natural
+    /// aspect; under a radius the clip cannot say (padding over a radius),
+    /// they draw.
+    func testAnImagesPixelsAreItsClipsContents() throws {
         let root = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("exact-image-layer-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -458,20 +468,23 @@ final class BoxLayerIOSTests: XCTestCase {
         let padded = image(2, ["object_fit": .string("cover"), "padding_left": 4, "border_radius_top_left": 20,
             "border_radius_top_right": 20, "border_radius_bottom_right": 20, "border_radius_bottom_left": 20])
         padded.applyContentBox(padding: [0, 0, 0, 4])
-        let skewed = image(3, ["object_fit": .string("cover")], "skewed.png")
+        let centred: BatchValue = .array([.object(["pct": .number(50)]), .object(["pct": .number(50)])])
+        let topLeft: BatchValue = .array([.object(["pct": .number(0)]), .object(["pct": .number(0)])])
+        let skewed = image(3, ["object_fit": .string("cover"), "object_position": topLeft], "skewed.png")
+        let skewedCentred = image(5, ["object_fit": .string("cover"), "object_position": centred], "skewed.png")
+        let explicit = image(6, ["object_fit": .string("cover"), "object_position": centred])
         let letterboxed = image(4, ["object_fit": .string("contain"), "border_radius_top_left": 8, "border_radius_top_right": 8,
             "border_radius_bottom_right": 8, "border_radius_bottom_left": 8])
         let end = Date(timeIntervalSinceNow: 5)
-        while (avatar.raster == nil || padded.raster == nil || skewed.raster == nil || letterboxed.raster == nil) && Date() < end { RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.01)) }
-        avatar.layer.displayIfNeeded(); padded.layer.displayIfNeeded(); skewed.layer.displayIfNeeded(); letterboxed.layer.displayIfNeeded()
+        while (avatar.raster == nil || padded.raster == nil || skewed.raster == nil || letterboxed.raster == nil || skewedCentred.raster == nil || explicit.raster == nil) && Date() < end { RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.01)) }
+        for n in [avatar, padded, skewed, letterboxed, skewedCentred, explicit] { n.layer.displayIfNeeded() }
 
         let sub = try XCTUnwrap(avatar.imageLayer)
-        let whole = try XCTUnwrap(sub.sublayers?.first)
-        XCTAssertTrue((whole.contents as AnyObject?) === avatar.raster?.image.image)
+        XCTAssertTrue((sub.contents as AnyObject?) === avatar.raster?.image.image)
+        XCTAssertNil(sub.sublayers, "no fitted sublayer")
         XCTAssertNil(avatar.layer.contents, "no bitmap of the view's size")
         XCTAssertEqual(sub.frame, avatar.bounds)
-        XCTAssertEqual(whole.frame, CGRect(x: -20, y: 0, width: 80, height: 40))
-        XCTAssertEqual(whole.contentsGravity, .resize)
+        XCTAssertEqual(sub.contentsGravity, .resizeAspectFill)
         XCTAssertEqual(sub.cornerRadius, 20); XCTAssertTrue(sub.masksToBounds)
 
         XCTAssertNil(padded.imageLayer)
@@ -482,19 +495,26 @@ final class BoxLayerIOSTests: XCTestCase {
         let boxed = try XCTUnwrap(letterboxed.imageLayer)
         XCTAssertNil(letterboxed.layer.contents)
         XCTAssertEqual(boxed.frame, letterboxed.bounds)
-        XCTAssertEqual(boxed.sublayers?.first?.frame, CGRect(x: 0, y: 10, width: 40, height: 20))
+        XCTAssertTrue((boxed.contents as AnyObject?) === letterboxed.raster?.image.image)
+        XCTAssertEqual(boxed.contentsGravity, .resizeAspect)
         XCTAssertEqual(boxed.cornerRadius, 8); XCTAssertTrue(boxed.masksToBounds)
 
-        // The decoded aspect differs; the fitted rectangle retains the natural one.
+        XCTAssertNil(explicit.imageLayer?.sublayers, "an explicit 50% 50% centres it")
+        XCTAssertTrue((explicit.imageLayer?.contents as AnyObject?) === explicit.raster?.image.image)
+
+        // Decoded at the box's size, the aspect differs from the natural one,
+        // which `cover` fits by: centred or not, the fitted rectangle keeps it.
         let reduced = try XCTUnwrap(skewed.raster?.image.image)
         XCTAssertLessThan(reduced.width, 4000, "decoded at the box's size")
-        XCTAssertNotEqual(Double(reduced.width) / Double(reduced.height), 4000.0 / 1001, accuracy: 0.01)
+        XCTAssertNotEqual(Double(reduced.width) / Double(reduced.height), 4000.0 / 1001, accuracy: 0.001)
+        XCTAssertNil(skewedCentred.imageLayer?.contents)
+        XCTAssertEqual(try XCTUnwrap(skewedCentred.imageLayer?.sublayers?.first).bounds.width, 40 * 4000.0 / 1001, accuracy: 0.0001)
         let skewedSub = try XCTUnwrap(skewed.imageLayer)
         let skewedWhole = try XCTUnwrap(skewedSub.sublayers?.first)
         XCTAssertEqual(skewedWhole.contentsGravity, .resize)
         let fitted = 40 * 4000.0 / 1001
         XCTAssertEqual(skewedWhole.bounds.width, fitted, accuracy: 0.0001)
-        XCTAssertEqual(skewedWhole.frame.midX, 20, accuracy: 0.0001)
+        XCTAssertEqual(skewedWhole.frame.minX, 0, accuracy: 0.0001, "at the box's left edge")
 
         window.layoutIfNeeded(); CATransaction.flush()
         // UIKit's animated bounds and the pixels must cover the same box throughout a resize.
@@ -509,8 +529,8 @@ final class BoxLayerIOSTests: XCTestCase {
         XCTAssertEqual(pixelsBounds.fromValue as? NSValue, viewBounds.fromValue as? NSValue)
         XCTAssertEqual(sub.bounds.size, avatar.bounds.size)
         XCTAssertEqual(sub.animation(forKey: "position")?.duration ?? 0, viewBounds.duration, accuracy: 0.001, "its centre moves with the box")
-        XCTAssertEqual(whole.bounds.width / whole.bounds.height, 2, accuracy: 0.0001)
-        XCTAssertFalse(sub.animationKeys()?.contains { $0.hasPrefix("contentsRect") } ?? false)
+        XCTAssertEqual(sub.contentsGravity, .resizeAspectFill, "which crops the pixels in each frame")
+        XCTAssertFalse(sub.animationKeys()?.contains { $0.hasPrefix("contents") } ?? false)
         UIView.animate(withDuration: 0.8) {
             skewed.frame.size = CGSize(width: 160, height: 80)
             skewed.applyImageLayer()
@@ -540,14 +560,183 @@ final class BoxLayerIOSTests: XCTestCase {
         avatar.raster = nil
         XCTAssertNil(avatar.imageLayer, "no pixels outlive the lease")
         XCTAssertNil(sub.superlayer)
-        padded.raster = nil; skewed.raster = nil; letterboxed.raster = nil
+        padded.raster = nil; skewed.raster = nil; letterboxed.raster = nil; skewedCentred.raster = nil; explicit.raster = nil
+    }
+
+    /// An image's pixels move between its clip and a fitted picture in the caller's animation: taken from the clip,
+    /// the fitted picture starts where the clip showed it, centred or letterboxed, and moves to its place; moving back
+    /// to the centre, it finishes the move, through further passes and showing their sampling, before the clip takes
+    /// the pixels.
+    func testAnImageMovesBetweenItsClipAndAFittedPictureInUIKitsAnimation() throws {
+        let png = try XCTUnwrap(UIGraphicsImageRenderer(size: CGSize(width: 80, height: 40)).image { context in
+            UIColor.red.setFill(); context.fill(CGRect(x: 0, y: 0, width: 40, height: 40))
+            UIColor.blue.setFill(); context.fill(CGRect(x: 40, y: 0, width: 40, height: 40))
+        }.pngData())
+        let p = Presenter(), loader = RasterLoader(), resolver = AssetResolver(root: URL(fileURLWithPath: NSTemporaryDirectory()))
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 100, height: 100))
+        defer { loader.shutdown(); window.isHidden = true }
+        p.viewport.frame = window.bounds; window.addSubview(p.viewport); window.makeKeyAndVisible()
+        let centred: BatchValue = .array([.object(["pct": .number(50)]), .object(["pct": .number(50)])])
+        let left: BatchValue = .array([.object(["pct": .number(0)]), .object(["pct": .number(50)])])
+        let image = NodeView(id: 1, kind: "image", presenter: p)
+        p.views[1] = image; p.viewport.addSubview(image)
+        image.frame = CGRect(x: 0, y: 0, width: 40, height: 40)
+        image.applyStyle(["object_fit": .string("cover"), "object_position": centred])
+        image.loadGeneration = 1
+        loader.load(image, source: "data:image/png;base64," + png.base64EncodedString(), resolver: resolver)
+        let end = Date(timeIntervalSinceNow: 5)
+        while image.raster == nil && Date() < end { RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.02)) }
+        image.layer.displayIfNeeded(); window.layoutIfNeeded(); CATransaction.flush()
+        let clip = try XCTUnwrap(image.imageLayer)
+        XCTAssertNotNil(clip.contents, "centred, the clip holds the pixels")
+        func start(_ layer: CALayer) throws -> CGPoint {
+            let key = try XCTUnwrap(layer.animationKeys()?.first { $0.hasPrefix("position") })
+            let move = try XCTUnwrap(layer.animation(forKey: key) as? CABasicAnimation)
+            let from = try XCTUnwrap(move.fromValue as? NSValue).cgPointValue
+            return move.isAdditive ? CGPoint(x: layer.position.x + from.x, y: layer.position.y + from.y) : from
+        }
+
+        UIView.animate(withDuration: 0.3) {
+            image.applyStyle(["object_fit": .string("cover"), "object_position": left])
+            image.applyImageLayer()
+        }
+        let picture = try XCTUnwrap(clip.sublayers?.first)
+        XCTAssertNil(clip.contents)
+        XCTAssertEqual(picture.frame, CGRect(x: 0, y: 0, width: 80, height: 40), "its left half in the box")
+        XCTAssertEqual(try start(picture), CGPoint(x: 20, y: 20), "from the centre, where the clip showed it")
+
+        picture.removeAllAnimations()
+        UIView.animate(withDuration: 0.3) {
+            image.applyStyle(["object_fit": .string("cover"), "object_position": centred])
+            image.applyImageLayer()
+        }
+        XCTAssertTrue(clip.sublayers?.first === picture, "the fitted picture finishes its move")
+        XCTAssertNil(clip.contents)
+        XCTAssertEqual(try start(picture), CGPoint(x: 40, y: 20))
+        XCTAssertEqual(picture.frame, CGRect(x: -20, y: 0, width: 80, height: 40))
+        // Applied again while it moves, with another sampling, it keeps moving and shows that sampling
+        image.applyStyle(["object_fit": .string("cover"), "object_position": centred, "image_rendering": .string("crisp-edges")])
+        image.applyImageLayer(); image.layer.displayIfNeeded()
+        XCTAssertTrue(clip.sublayers?.first === picture, "still moving")
+        XCTAssertNil(clip.contents)
+        XCTAssertEqual(picture.magnificationFilter, .nearest)
+        let landed = Date(timeIntervalSinceNow: 5)
+        while clip.contents == nil && Date() < landed { RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.02)) }
+        XCTAssertNotNil(clip.contents, "the clip takes the pixels once the move lands")
+        XCTAssertNil(clip.sublayers)
+        XCTAssertEqual(clip.magnificationFilter, .nearest)
+
+        // Taken from a clip that letterboxed them (`contain`), the fitted picture starts at the letterbox
+        image.applyStyle(["object_fit": .string("contain"), "object_position": centred])
+        image.applyImageLayer(); CATransaction.flush()
+        XCTAssertEqual(clip.contentsGravity, .resizeAspect)
+        UIView.animate(withDuration: 0.3) {
+            image.applyStyle(["object_fit": .string("cover"), "object_position": left])
+            image.applyImageLayer()
+        }
+        let boxed = try XCTUnwrap(clip.sublayers?.first)
+        let grow = try XCTUnwrap((boxed.animation(forKey: "bounds") ?? boxed.animation(forKey: "bounds.size")) as? CABasicAnimation)
+        let delta = try XCTUnwrap(grow.fromValue as? NSValue)
+        let size = grow.keyPath == "bounds.size" ? delta.cgSizeValue : delta.cgRectValue.size
+        let from = grow.isAdditive ? CGSize(width: boxed.bounds.width + size.width, height: boxed.bounds.height + size.height) : size
+        XCTAssertEqual(from, CGSize(width: 40, height: 20), "the letterboxed picture, not the cover's")
+        XCTAssertEqual(boxed.bounds.size, CGSize(width: 80, height: 40))
+        clip.removeAllAnimations(); boxed.removeAllAnimations(); CATransaction.flush()
+
+        // Centred while only the clip moves (a box widening to the left-placed cover), the fitted picture stays until
+        // the clip lands
+        UIView.animate(withDuration: 0.3) { image.frame.size = CGSize(width: 80, height: 40); image.applyImageLayer() }
+        XCTAssertNotNil(clip.animation(forKey: "bounds") ?? clip.animation(forKey: "bounds.size"))
+        XCTAssertNil(boxed.animationKeys())
+        image.applyStyle(["object_fit": .string("cover"), "object_position": centred]); image.applyImageLayer()
+        XCTAssertTrue(clip.sublayers?.first === boxed, "kept while the clip moves")
+        let clipLanded = Date(timeIntervalSinceNow: 5)
+        while clip.contents == nil && Date() < clipLanded { RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.02)) }
+        XCTAssertNotNil(clip.contents, "the clip takes the pixels once it lands")
+        XCTAssertNil(clip.sublayers)
+
+        // Centred while a move that began placed at the left goes on, the fitted picture stays until it lands
+        image.applyStyle(["object_fit": .string("cover"), "object_position": left])
+        UIView.performWithoutAnimation { image.frame.size = CGSize(width: 40, height: 30); image.applyImageLayer() }
+        CATransaction.flush()
+        let shrunk = try XCTUnwrap(clip.sublayers?.first)
+        XCTAssertEqual(shrunk.frame, CGRect(x: 0, y: 0, width: 60, height: 30))
+        UIView.animate(withDuration: 0.3) { image.frame.size = CGSize(width: 80, height: 40); image.applyImageLayer() }
+        XCTAssertNotNil(shrunk.animation(forKey: "bounds") ?? shrunk.animation(forKey: "bounds.size"))
+        image.applyStyle(["object_fit": .string("cover"), "object_position": centred]); image.applyImageLayer()
+        XCTAssertTrue(clip.sublayers?.first === shrunk, "kept while it moves")
+        let moveLanded = Date(timeIntervalSinceNow: 5)
+        while clip.contents == nil && Date() < moveLanded { RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.02)) }
+        XCTAssertNotNil(clip.contents, "the clip takes the pixels once the move lands")
+        XCTAssertNil(clip.sublayers)
+        image.raster = nil
+    }
+
+    /// An image's half-transparent pixels show once: in the GPU capture (`Shadow`) while they change hands in the
+    /// transaction it captures in, between the clip's own contents and a fitted sublayer, the clip animating, since it
+    /// mirrors the model's contents and sublayers and only what an animation drives as presented; and in a box whose
+    /// sides `draw(_:)` paints, which paints no pixels a layer shows.
+    func testAnImagesPixelsShowOnce() throws {
+        let png = try XCTUnwrap(UIGraphicsImageRenderer(size: CGSize(width: 40, height: 40)).image { context in
+            UIColor(red: 1, green: 0, blue: 0, alpha: 0.5).setFill(); context.fill(CGRect(x: 0, y: 0, width: 40, height: 40))
+        }.pngData())
+        let p = Presenter(), loader = RasterLoader(), resolver = AssetResolver(root: URL(fileURLWithPath: NSTemporaryDirectory()))
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 100, height: 100))
+        defer { loader.shutdown(); window.isHidden = true }
+        p.viewport.frame = window.bounds; window.addSubview(p.viewport); window.makeKeyAndVisible()
+        func image(_ id: UInt32, _ style: NodeStyle) -> NodeView {
+            let n = NodeView(id: id, kind: "image", presenter: p)
+            p.views[id] = n; p.viewport.addSubview(n)
+            n.frame = CGRect(x: 0, y: 0, width: 40, height: 40)
+            n.applyStyle(style)
+            n.loadGeneration = 1
+            loader.load(n, source: "data:image/png;base64," + png.base64EncodedString(), resolver: resolver)
+            return n
+        }
+        let centred: BatchValue = .array([.object(["pct": .number(50)]), .object(["pct": .number(50)])])
+        let topLeft: BatchValue = .array([.object(["pct": .number(0)]), .object(["pct": .number(0)])])
+        let held = image(1, ["object_position": centred])
+        let blue: BatchValue = .array([0, 0, 255, 255].map { .number($0) }), red: BatchValue = .array([255, 0, 0, 255].map { .number($0) })
+        let sided = image(2, ["border_width": 2, "border_color_top": red, "border_color_right": blue, "border_color_bottom": blue, "border_color_left": blue])
+        let end = Date(timeIntervalSinceNow: 5)
+        while (held.raster == nil || sided.raster == nil) && Date() < end { RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.02)) }
+        held.layer.displayIfNeeded(); sided.layer.displayIfNeeded()
+
+        func alpha(_ bitmap: Bitmap) throws -> Int { Int(try XCTUnwrap(bitmap.bytes).assumingMemoryBound(to: UInt8.self)[(20 * 40 + 20) * 4 + 3]) }
+        XCTAssertTrue(sided.boxDrawn)
+        XCTAssertNotNil(sided.imageLayer)
+        let drawn = try XCTUnwrap(Bitmap.blank(width: 40, height: 40))
+        sided.layer.render(in: drawn.context)
+        XCTAssertEqual(try alpha(drawn), 128, accuracy: 2, "the clip's pixels, not drawn under them again")
+
+        guard let shadow = Shadow.shared else { throw XCTSkip("the GPU capture needs a Metal device") }
+        let clip = try XCTUnwrap(held.imageLayer)
+        XCTAssertNotNil(clip.contents)
+        // An animation that holds the opacity at 1 keeps the clip animating
+        let pulse = CABasicAnimation(keyPath: "opacity"); pulse.fromValue = 1; pulse.toValue = 1; pulse.duration = 60
+        clip.add(pulse, forKey: "pulse")
+        CATransaction.flush()
+        func captured() throws -> Int {
+            let bitmap = try XCTUnwrap(Bitmap.blank(width: 40, height: 40))
+            XCTAssertTrue(shadow.render(held, scale: 1, into: bitmap))
+            return try alpha(bitmap)
+        }
+        XCTAssertEqual(try captured(), 128, accuracy: 2)
+        held.applyStyle(["object_position": topLeft]); held.applyImageLayer()
+        XCTAssertNil(clip.contents); XCTAssertNotNil(clip.sublayers?.first)
+        XCTAssertEqual(try captured(), 128, accuracy: 2, "handed to a fitted sublayer in this transaction, once")
+        CATransaction.flush()
+        held.applyStyle(["object_position": centred]); held.applyImageLayer()
+        XCTAssertNotNil(clip.contents); XCTAssertNil(clip.sublayers)
+        XCTAssertEqual(try captured(), 128, accuracy: 2, "taken back by the clip in this transaction, once")
+        held.raster = nil; sided.raster = nil
     }
 
     /// A `-exact-tint-color` draws the bitmap as a template from the same decoded
     /// pixels, through `draw(_:)` (a canvas capture drops a mask layer): the
     /// opaque half takes the tint, the transparent half stays clear, and a
     /// `light-dark()` tint follows a live appearance change. Without the row
-    /// the pixels are the sublayer's contents again.
+    /// the pixels are a layer's contents again.
     /// A bordered rounded image's pixels end at the border's inner curve
     /// (CSS Backgrounds 3 §5.3), as `BoxLayerMacTests` checks on AppKit.
     func testABorderedRoundedImageIsClippedToTheBordersInnerCurve() throws {
@@ -630,8 +819,7 @@ final class BoxLayerIOSTests: XCTestCase {
 
         mark.applyStyle(["object_fit": .string("contain")])
         mark.layer.displayIfNeeded()
-        let sub = try XCTUnwrap(mark.imageLayer)
-        XCTAssertTrue((sub.sublayers?.first?.contents as AnyObject?) === mark.raster?.image.image)
+        XCTAssertTrue((mark.imageContentLayer?.contents as AnyObject?) === mark.raster?.image.image)
         mark.raster = nil
     }
 

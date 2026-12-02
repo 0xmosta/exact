@@ -347,6 +347,8 @@ extension NodeView {
         set {
             if newValue != nil || aside != nil { asideMade.raster = newValue }
             if newValue == nil, let l = imageLayer { l.removeFromSuperlayer(); imageLayer = nil }
+            // An extension's mirror shows the picture as well (`placeMirror`)
+            if newValue == nil { (boxExtension?.view as? ExtensionView)?.dropPicture() }
             // Its picture let go, its blurs go too: they hold its pixels
             if newValue == nil { extras?.mirrorBlurs = nil }
             if isNativeButton { presenter?.controls.refreshRaster(self) }

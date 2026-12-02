@@ -107,6 +107,14 @@ final class ExtensionView: UIView {
         showLevels(images)
     }
 
+    /// The picture's lease ended: nothing shows its pixels, its mirrors' levels included, until the box places another.
+    func dropPicture() {
+        drawing = nil
+        func clear(_ layer: CALayer) { layer.mask = nil; layer.backgroundColor = nil; layer.contents = nil }
+        clear(picture)
+        for mirror in mirrors { for level in mirror.levels { for piece in level.pieces { clear(piece.picture) } } }
+    }
+
     /// Where Core Animation shows the box, its content box and its picture now: what a layer made inside an animation
     /// starts from, so that it moves with the layers already drawn there. The last placement can be one no frame showed:
     /// set earlier in the turn (a batch places the box at its new size with the reach it had, then the edge pass gives

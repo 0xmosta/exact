@@ -253,11 +253,14 @@ package final class Shadow {
             shadow.contents = nil
         }
         // A layer Core Animation is animating (an SVG draw-in, a pulse, a
-        // colour: LLP 1055.000) is captured as it shows, not as its model.
-        let shown = layer.animationKeys()?.isEmpty == false ? (layer.presentation() ?? layer) : layer
-        copy(shown, to: shadow)
+        // colour: LLP 1055.000) is captured as it shows, not as its model;
+        // what no animation drives is the model's, as the sublayers walked
+        // below are, so pixels handed between the layer's own contents and a
+        // sublayer in this transaction show once.
+        copy(layer, to: shadow)
+        layer.overlayAnimations(onto: shadow)
         if let node = layer.delegate as? NodeView { node.setPaintPosition(node.paintZPosition) }
-        else { rank(layer, shown.zPosition) }
+        else { rank(layer, layer.zPosition) }
         // An SVG part's mask (a gradient under its shape) comes along; a
         // placed child's own, not the empty one that hides it on screen.
         if let mask = layer.boxMask {

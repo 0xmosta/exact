@@ -52,18 +52,6 @@ extension Capture {
             return layer
         }
         #endif
-        func overlay(_ animation: CAAnimation, from presentation: CALayer, onto layer: CALayer) {
-            if let group = animation as? CAAnimationGroup {
-                for child in group.animations ?? [] { overlay(child, from: presentation, onto: layer) }
-            } else if let property = animation as? CAPropertyAnimation, let keyPath = property.keyPath {
-                // Rank and topology stay model-owned. The animation's storage
-                // key is arbitrary; keyPath names what it actually animates,
-                // including components such as transform.translation.x.
-                let key = String(keyPath.prefix { $0 != "." })
-                guard !["zPosition", "mask", "sublayers"].contains(key) else { return }
-                layer.setValue(presentation.value(forKeyPath: keyPath), forKeyPath: keyPath)
-            }
-        }
         func copy(_ source: CALayer, inheritedFlip: Bool = false, inheritedScale: CGFloat = 2) -> CALayer {
             source.displayIfNeeded()
             // Start with the model: presentation does not yet contain writes
@@ -81,11 +69,7 @@ extension Capture {
             layer.isGeometryFlipped = values.isGeometryFlipped
             #endif
             layer.isHidden = values.isHidden
-            if let keys = source.animationKeys(), !keys.isEmpty, let presentation = source.presentation() {
-                for key in keys {
-                    if let animation = source.animation(forKey: key) { overlay(animation, from: presentation, onto: layer) }
-                }
-            }
+            source.overlayAnimations(onto: layer)
             if layer.isHidden { return layer }
             #if os(macOS)
             let scale = owners[ObjectIdentifier(source)]?.pixelScale ?? inheritedScale
@@ -269,4 +253,23 @@ extension Capture {
         return rep.cgImage
     }
     #endif
+}
+
+extension CALayer {
+    /// Onto `copy`, a copy of this layer's model, the value each of its animations shows now (`presentation()`). Rank
+    /// and topology stay the model's, and so does what an animation does not drive, which the presentation shows only
+    /// as of the last commit. An animation's storage key is arbitrary; its key path names what it drives, components
+    /// such as `transform.translation.x` included.
+    package func overlayAnimations(onto copy: CALayer) {
+        guard let keys = animationKeys(), !keys.isEmpty, let presentation = presentation() else { return }
+        func overlay(_ animation: CAAnimation) {
+            if let group = animation as? CAAnimationGroup {
+                group.animations?.forEach(overlay)
+            } else if let property = animation as? CAPropertyAnimation, let keyPath = property.keyPath {
+                guard !["zPosition", "mask", "sublayers"].contains(String(keyPath.prefix { $0 != "." })) else { return }
+                copy.setValue(presentation.value(forKeyPath: keyPath), forKeyPath: keyPath)
+            }
+        }
+        for key in keys { if let animation = animation(forKey: key) { overlay(animation) } }
+    }
 }

@@ -210,8 +210,7 @@ final class HDRImageTests: XCTestCase {
         let bitmap = try XCTUnwrap(node.raster?.image)
         XCTAssertTrue(bitmap.isHDR)
         node.applyImageLayer()
-        let clip = try XCTUnwrap(node.imageLayer)
-        let content = try XCTUnwrap(clip.sublayers?.first)
+        let content = try XCTUnwrap(node.imageContentLayer)
         XCTAssertTrue((content.contents as AnyObject?) === bitmap.image)
         let images = try XCTUnwrap(loader.diagnostics["images"] as? [[String: Any]])
         let color = try XCTUnwrap(images.first?["color"] as? [String: Any])
@@ -237,10 +236,10 @@ final class HDRImageTests: XCTestCase {
 
         node.flightLook = nil
         node.applyImageLayer()
-        XCTAssertNil(flying.contents)
-        XCTAssertEqual(flying.preferredDynamicRange, .standard)
-        XCTAssertEqual(flying.contentsHeadroom, 0)
-        XCTAssertEqual(flying.sublayers?.first?.preferredDynamicRange, .constrainedHigh)
+        let landed = try XCTUnwrap(node.imageContentLayer)
+        XCTAssertTrue((landed.contents as AnyObject?) === bitmap.image)
+        XCTAssertEqual(landed.preferredDynamicRange, .constrainedHigh)
+        XCTAssertEqual(landed.contentsHeadroom, CGFloat(bitmap.headroom))
     }
     #endif
 
