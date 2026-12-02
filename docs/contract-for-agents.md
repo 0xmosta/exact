@@ -6618,14 +6618,23 @@ in logical points, before the page avoids it, whatever `interactive-widget` says
 CSS's `env(keyboard-inset-height)`. It is the keyboard's layout guide on iOS (a
 dialog sheet's field included, though the page under the sheet is not avoided and
 the agent's `layout.env` then says 0), the IME's inset on Android, and on the web
-`navigator.virtualKeyboard.boundingRect` where the page overlays the keys, else how
-far the visual viewport falls short of the layout viewport's bottom
-(`innerHeight - visualViewport.height - visualViewport.offsetTop`). Under
-`resizes-content` without the VirtualKeyboard API the keys shrink the page itself
-(its `height` is the shorter one) and nothing covers it: 0. It is 0 with no
-keyboard, and on macOS, desktop Linux and Windows. It changes in the commit
-that shrinks the viewport, so `height + keyboardHeight` holds still while the keys
-move. With a hardware keyboard iOS still shows a short bar of its own, and this is
+the height of `navigator.virtualKeyboard.boundingRect` where that is above 0 (the
+page overlays the keys), else how far the visual viewport falls short of the layout
+viewport's bottom. The layout viewport there is the root element's client box
+(`document.documentElement.clientHeight`; `innerHeight` grows with a page wider
+than the device), and a pinch zoom shrinks the visual viewport with nothing below
+it, so the shortfall is what the zoomed visual viewport leaves of that height,
+`(clientHeight - visualViewport.height * scale) / scale`, at most
+`clientHeight - visualViewport.height - visualViewport.offsetTop`. Under
+`resizes-content` without the VirtualKeyboard API Chromium's keys shrink the page
+itself (its `height` is the shorter one) and nothing covers it: 0. Safari's keys
+shrink only the visual viewport, so there `keyboardHeight` is that shortfall, and
+a root that says `resizes-content` takes the visual viewport's height while the
+page is unzoomed and the document does not scroll. It is 0 with no
+keyboard, and on macOS, desktop Linux and Windows. On a native host it changes in
+the commit that shrinks the viewport, so `height + keyboardHeight` holds still
+while the keys move; on the web the sum moves with the keys.
+With a hardware keyboard iOS still shows a short bar of its own, and this is
 its height: a row of the app's own on the keys that suits only a software keyboard
 tests a height (`when viewport.keyboardHeight >= 120`). A `row role="toolbar"
 toolbarPlacement="keyboard"` at the bottom of the page or of a sheet route sits on

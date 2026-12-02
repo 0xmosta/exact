@@ -89,8 +89,9 @@ test('keyboardHeight is what the keyboard covers', () => served([
 }), 180000);
 
 // Under `interactive-widget=resizes-content`, without the VirtualKeyboard
-// API, the keys shrink the page itself: both viewports lose them, nothing is
-// over the page, and the honest overlap is 0, its height the shorter one.
+// API, Chromium's keys shrink the page itself: both viewports and the root's
+// client box lose them, nothing is over the page, and the honest overlap is 0,
+// its height the shorter one. The test's viewport shrinks as that page does.
 test('keyboardHeight under resizes-content without the VirtualKeyboard API is 0', () => served([
   'shape Viewport',
   '  keyboardHeight: number',
@@ -105,40 +106,39 @@ test('keyboardHeight under resizes-content without the VirtualKeyboard API is 0'
   '      input value=name input=edit aria-label="Name" testId="name"',
   '',
 ].join('\n'), async ({ page, resource, until }) => {
-  const full = await page.evaluate(() => innerHeight);
+  const { width, height: full } = page.viewportSize();
   await page.focus('[data-testid="name"]');
-  await page.evaluate(() => {
-    window.keys = 300;
-    dispatchEvent(new Event('resize'));
-    visualViewport.dispatchEvent(new Event('resize'));
-  });
+  await page.setViewportSize({ width, height: full - 300 });
   await until(v => v.height === full - 300, 'the page the keys shrank');
   expect((await resource()).keyboardHeight).toBe(0);
 }, {}, () => {
   if (navigator.virtualKeyboard) Object.defineProperty(navigator, 'virtualKeyboard', { configurable: true, value: undefined });
-  for (const [proto, name] of [[VisualViewport.prototype, 'height'], [window, 'innerHeight']]) {
-    const read = Object.getOwnPropertyDescriptor(proto, name).get;
-    Object.defineProperty(proto, name, { configurable: true, get() { return read.call(this) - (window.keys ?? 0); } });
-  }
 }), 180000);
 
-// Safari ignores `interactive-widget`: its keys shrink only the visual viewport. Under `resizes-content` the root then
-// takes the visual viewport's height, so a box at its bottom stays above the keys, as in Chromium's resized page.
-test('under resizes-content keys that shrink only the visual viewport shorten the root', () => served([
+// Safari ignores `interactive-widget` and has no VirtualKeyboard API: its keys shrink only the visual viewport. Under
+// `resizes-content` the root then takes the visual viewport's height, so a box at its bottom stays above the keys, as
+// in Chromium's resized page, and `keyboardHeight` is the keys', which still cover the layout viewport.
+test('under resizes-content keys that shrink only the visual viewport shorten the root and read as keyboardHeight', () => served([
+  'shape Viewport',
+  '  keyboardHeight: number',
+  '  height: number',
   'component App',
+  '  resource viewport = exactViewport() as shape Viewport',
   '  view',
   '    column interactive-widget="resizes-content" position="relative" height="100%"',
   '      column testId="end" position="absolute" bottom=0 left=0 right=0 height=10',
   '',
-].join('\n'), async ({ page }) => {
+].join('\n'), async ({ page, until }) => {
   const full = await page.evaluate(() => innerHeight);
   const ends = bottom => page.waitForFunction(bottom => Math.round(document.querySelector('[data-testid="end"]').getBoundingClientRect().bottom) === bottom, bottom, { timeout: 5000 });
   await ends(full);
   await page.evaluate(() => { window.keys = 300; visualViewport.dispatchEvent(new Event('resize')); });
   await ends(full - 300);
+  await until(v => v.keyboardHeight === 300 && v.height === full, 'the keys over the layout viewport');
   await page.evaluate(() => { window.keys = 0; visualViewport.dispatchEvent(new Event('resize')); });
   await ends(full);
 }, {}, () => {
+  if (navigator.virtualKeyboard) Object.defineProperty(navigator, 'virtualKeyboard', { configurable: true, value: undefined });
   const read = Object.getOwnPropertyDescriptor(VisualViewport.prototype, 'height').get;
   Object.defineProperty(VisualViewport.prototype, 'height', { configurable: true, get() { return read.call(this) - (window.keys ?? 0); } });
 }), 180000);
