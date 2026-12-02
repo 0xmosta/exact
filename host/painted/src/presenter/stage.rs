@@ -35,10 +35,10 @@
 //! box the sheet's own route was laid out in.
 use super::*;
 use crate::navigation::{sheet_of, Presented};
-use crate::paint::stage::{destination_path, Cross, Item, Stage};
+use crate::paint::stage::{destination_path, Cross, Item, Place, Stage};
 use crate::paint::tape::Tape;
 use crate::paint::{Rect4, Shape};
-use exact_kernel::{BlockAxis, HostBlock, Kernel, NodeKey};
+use exact_kernel::{BlockAxis, BlockSpace, HostBlock, Kernel, NodeKey};
 use std::rc::Rc;
 use tiny_skia::Transform;
 
@@ -191,8 +191,8 @@ struct Sheet {
     /// ancestors it is lifted out of, and keeps as it slides out; `None`
     /// follows the session's.
     scheme: Option<bool>,
-    /// The sheet route's projected top app bar picture, kept for `Closing`.
-    bar: Option<Rc<Tape>>,
+    /// The route the sheet's projected top app bar pictures and the picture, kept for `Closing`.
+    bar: Option<(NodeKey, Rc<Tape>)>,
     /// Corner radii `[tl, tr, 0, 0]`, kept for `Closing`.
     corners: [f32; 4],
 }
@@ -325,6 +325,44 @@ impl<D: DataSource> Presenter<D> {
         Some((self.sheet_span().0, self.sheet_top_now(sheet)))
     }
 
+    /// Where a route in the sheet `modal` has its block's origin in the page: the sheet's where the stage presents
+    /// sheets, else the box the sheet's own route was laid out in, which a route pushed inside it takes.
+    pub(super) fn sheet_block_origin(&self, modal: NodeKey) -> Option<(f32, f32)> {
+        match self.stage_presents() {
+            true => self.sheet_origin(modal),
+            false => (self.host.kernel().node_by_key(modal))
+                .map(|n| (n.frame.x - self.page.0, n.frame.y - self.page.1)),
+        }
+    }
+
+    /// The border box an authored part poses the route `key` about: as it is laid out now while it is live, else as
+    /// its kept drawing recorded it, which a layout after the part was read may have resized.
+    fn posed_size(&self, key: NodeKey) -> Option<(f32, f32)> {
+        match self.host.kernel().node_by_key(key) {
+            Some(n) => Some((n.frame.width, n.frame.height)),
+            None => self.brush.kept_size(key),
+        }
+    }
+
+    /// The bar the leaving route `old` showed, kept for its crossing: the page's, where `old` was the page's route, or
+    /// the last picture of the bar of the sheet `sheet`, which a pop leaves in place.
+    pub(super) fn leaving_bar(
+        &self,
+        old: NodeKey,
+        sheet: Option<NodeKey>,
+    ) -> Option<(Rc<Tape>, Rect4)> {
+        match sheet {
+            None => (self.stage.bar.as_ref())
+                .filter(|(route, ..)| *route == old)
+                .map(|(_, tape, frame)| (tape.clone(), *frame)),
+            Some(modal) => (self.stage.sheets.iter())
+                .find(|s| s.modal == modal)
+                .and_then(|s| s.bar.clone())
+                .filter(|(route, _)| *route == old)
+                .map(|(_, tape)| (tape, (0.0, 0.0, 0.0, 0.0))),
+        }
+    }
+
     fn sheet_top_now(&self, sheet: &Sheet) -> f32 {
         let now = self.host.now();
         match &self.stage.gesture {
@@ -404,7 +442,10 @@ impl<D: DataSource> Presenter<D> {
                     from,
                     scale,
                     scheme: sheet.scheme,
-                    bar: sheet.bar,
+                    // Its bar where the sheet's last picture is of the route it closes with
+                    bar: (sheet.bar)
+                        .filter(|(route, _)| *route == sheet.shown)
+                        .map(|(_, tape)| tape),
                     corners: sheet.corners,
                 });
             }
@@ -581,79 +622,6 @@ impl<D: DataSource> Presenter<D> {
         Some((kernel.layout_stamp(), height.max(0.0)))
     }
 
-    /// The routes in each sheet laid out in its block: the sheet's width
-    /// and visible detent height (on a shell with no bars, the box its own
-    /// route was laid out in); the rest given back theirs.
-    fn place_sheets(&mut self, stack: &[ViewId], kinds: &[Presented]) {
-        let kernel = self.host.kernel();
-        let (_, width) = self.sheet_span();
-        let mut blocks: Vec<(ViewId, HostBlock)> = Vec::new();
-        for (index, route) in stack.iter().enumerate() {
-            let Some(sheet_at) = sheet_of(kinds, index) else {
-                continue;
-            };
-            let block = if self.stage_presents() {
-                let Some(sheet) = (self.stage.sheets.iter()).find(|s| {
-                    kernel
-                        .node(stack[sheet_at])
-                        .is_some_and(|n| n.key == s.modal)
-                }) else {
-                    continue;
-                };
-                let h = detents::sheet_layout_height(
-                    self.viewport.1,
-                    self.sheet_top_now(sheet),
-                    &sheet.heights,
-                );
-                HostBlock {
-                    tactic: Default::default(),
-                    width: BlockAxis::Is(width),
-                    height: BlockAxis::Is(h.round()),
-                }
-            } else {
-                // A route pushed inside a sheet takes the box its sheet was
-                // laid out in; the sheet's own keeps the author's.
-                if index == sheet_at {
-                    continue;
-                }
-                let Some(frame) = kernel.node(stack[sheet_at]).map(|n| n.frame) else {
-                    continue;
-                };
-                HostBlock {
-                    tactic: Default::default(),
-                    width: BlockAxis::Is(frame.width),
-                    height: BlockAxis::Is(frame.height),
-                }
-            };
-            blocks.push((*route, block));
-        }
-        let mut changed = false;
-        let before = std::mem::take(&mut self.stage.blocks);
-        for id in before {
-            if !blocks.iter().any(|(b, _)| *b == id) && self.host.kernel().host_block(id).is_some()
-            {
-                changed |= (self.host.runner_mut().kernel_mut())
-                    .set_host_block(id, None)
-                    .is_ok();
-            }
-        }
-        for (id, block) in &blocks {
-            if self.host.kernel().host_block(*id) != Some(*block) {
-                match (self.host.runner_mut().kernel_mut()).set_host_block(*id, Some(*block)) {
-                    Ok(()) => changed = true,
-                    Err(e) => self.host.log(format!("sheet: {e:?}")),
-                }
-            }
-        }
-        self.stage.blocks = blocks.into_iter().map(|(id, _)| id).collect();
-        if changed {
-            if let Err(e) = self.host.layout_unauthored() {
-                self.host.log(e);
-            }
-            self.dirty = true;
-        }
-    }
-
     /// A push or a pop of one route crosses on the shared axis; a switch
     /// between page stacks fades through. A part the route it adds
     /// or removes declares plays instead (`stage/authored.rs`), on a shell
@@ -750,18 +718,7 @@ impl<D: DataSource> Presenter<D> {
         if still {
             return;
         }
-        let bar = match sheet {
-            None => (self.stage.bar.as_ref())
-                .filter(|(route, ..)| route == old)
-                .map(|(_, tape, frame)| (tape.clone(), *frame)),
-            Some(modal) => self
-                .stage
-                .sheets
-                .iter()
-                .find(|s| s.modal == modal)
-                .and_then(|s| s.bar.clone())
-                .map(|tape| (tape, (0.0, 0.0, 0.0, 0.0))),
-        };
+        let bar = self.leaving_bar(*old, sheet);
         let rtl = authored::shift_rtl(self.host.kernel(), stack, within);
         self.stage.shift = Some(Shift {
             forward,
@@ -879,9 +836,10 @@ impl<D: DataSource> Presenter<D> {
         (width, top_modal, sheets, crossing)
     }
 
-    pub(super) fn set_sheet_bar(&mut self, modal: NodeKey, bar: Option<Rc<Tape>>) {
+    /// The sheet `modal`'s bar picture, of the route `route`.
+    pub(super) fn set_sheet_bar(&mut self, modal: NodeKey, route: NodeKey, bar: Option<Rc<Tape>>) {
         if let Some(sheet) = self.stage.sheets.iter_mut().find(|s| s.modal == modal) {
-            sheet.bar = bar;
+            sheet.bar = bar.map(|tape| (route, tape));
         }
     }
 
@@ -1088,12 +1046,12 @@ impl<D: DataSource> Presenter<D> {
         key: NodeKey,
         pose: Pose,
         bar: Option<(Rc<Tape>, Rect4)>,
-        place: Option<(f32, f32)>,
+        place: Option<((f32, f32), bool)>,
     ) {
         let kernel = self.host.kernel();
         let live = kernel.node_by_key(key);
         let lift = self.container_lift(key);
-        let Some(at) = place else {
+        let Some((at, in_block)) = place else {
             let through = self.stage.shift.as_ref().filter(|s| s.through);
             let key = match &live {
                 Some(n) => {
@@ -1130,7 +1088,18 @@ impl<D: DataSource> Presenter<D> {
         let size = live
             .as_ref()
             .map_or(kept_size, |n| (n.frame.width, n.frame.height));
-        let ts = pose.transform(at);
+        let place = match in_block {
+            true => Place::Block {
+                origin: Transform::from_translate(at.0, at.1),
+                pose: pose.transform((0.0, 0.0)),
+            },
+            false => Place::Border(pose.transform(at)),
+        };
+        let inset = match &live {
+            Some(n) => (n.frame.x, n.frame.y),
+            None => self.brush.kept_in_block(key).unwrap_or_default(),
+        };
+        let ts = place.at(inset);
         let fades = pose.opacity < 1.0;
         if fades {
             stage.items.push(Item::Opacity(pose.opacity));
@@ -1147,9 +1116,13 @@ impl<D: DataSource> Presenter<D> {
             Some(n) => {
                 stage.skip.push(n.id);
                 let tape = !self.motion_off();
-                stage.items.push(Item::Route { id: n.id, ts, tape });
+                stage.items.push(Item::Route {
+                    id: n.id,
+                    place,
+                    tape,
+                });
             }
-            None => stage.items.push(Item::Taped(key, ts)),
+            None => stage.items.push(Item::Taped(key, place)),
         }
         if let Some((tape, frame)) = bar {
             let page = self.chrome().frame;
@@ -1251,7 +1224,10 @@ impl<D: DataSource> Presenter<D> {
                         false => [(incoming, in_pose), (outgoing, out_pose)],
                     };
                     for (key, pose) in order {
-                        let ts = ts.pre_concat(pose.transform((0.0, 0.0)));
+                        let place = Place::Block {
+                            origin: ts,
+                            pose: pose.transform((0.0, 0.0)),
+                        };
                         items.push(Item::Opacity(pose.opacity));
                         let route_bar = crossing_bars.get(&key).cloned().or_else(|| {
                             self.stage
@@ -1260,20 +1236,29 @@ impl<D: DataSource> Presenter<D> {
                                 .filter(|s| s.sheet == Some(sheet.modal) && s.outgoing == key)
                                 .and_then(|s| s.bar.as_ref().map(|(t, _)| t.clone()))
                         });
-                        match kernel.node_by_key(key) {
+                        let live = kernel.node_by_key(key);
+                        let inset = match &live {
+                            Some(n) => (n.frame.x, n.frame.y),
+                            None => self.brush.kept_in_block(key).unwrap_or_default(),
+                        };
+                        match live {
                             Some(n) => {
                                 stage.skip.push(n.id);
                                 stage.bare.push(n.id);
                                 items.push(Item::Route {
                                     id: n.id,
-                                    ts,
+                                    place,
                                     tape: true,
                                 });
                             }
-                            None => items.push(Item::Taped(key, ts)),
+                            None => items.push(Item::Taped(key, place)),
                         }
+                        // Its bar below the handle, posed with it about its border box
                         if let Some(tape) = route_bar {
-                            items.push(Item::Picture(tape, ts.pre_translate(0.0, sheet.handle)));
+                            let bar = place
+                                .at(inset)
+                                .pre_translate(-inset.0, sheet.handle - inset.1);
+                            items.push(Item::Picture(tape, bar));
                         }
                         items.push(Item::PopOpacity);
                     }
@@ -1284,10 +1269,15 @@ impl<D: DataSource> Presenter<D> {
                     let tape = !self.motion_off();
                     items.push(Item::Route {
                         id: shown.id,
-                        ts,
+                        place: Place::Block {
+                            origin: ts,
+                            pose: Transform::identity(),
+                        },
                         tape,
                     });
-                    if let Some(tape) = &sheet.bar {
+                    if let Some((_, tape)) =
+                        (sheet.bar.as_ref()).filter(|(route, _)| *route == sheet.shown)
+                    {
                         items.push(Item::Picture(
                             tape.clone(),
                             ts.pre_translate(0.0, sheet.handle),
@@ -1325,7 +1315,11 @@ impl<D: DataSource> Presenter<D> {
             stage
                 .sheets
                 .push(Item::Fill(shape, container(None, dark), ts));
-            stage.sheets.push(Item::Taped(closing.shown, ts));
+            let place = Place::Block {
+                origin: ts,
+                pose: Transform::identity(),
+            };
+            stage.sheets.push(Item::Taped(closing.shown, place));
             if let Some(tape) = &closing.bar {
                 stage.sheets.push(Item::Picture(
                     tape.clone(),
@@ -1348,7 +1342,14 @@ impl<D: DataSource> Presenter<D> {
         };
         if let Some(shift) = self.stage.shift.as_ref().filter(|s| s.sheet == sheet) {
             if let Some(part) = &shift.authored {
-                let pose = part.pose(now - shift.progress.start);
+                // About the moving route's settled border box while it is live, its block installed and its band
+                // cleared; a removed route keeps the size it left with
+                let moving = if shift.forward {
+                    shift.incoming
+                } else {
+                    shift.outgoing
+                };
+                let pose = part.pose_at(now - shift.progress.start, self.posed_size(moving));
                 return match shift.forward {
                     true => (Pose::REST, pose),
                     false => (pose, Pose::REST),
@@ -1417,7 +1418,13 @@ impl<D: DataSource> Presenter<D> {
         }
         match &self.stage.preview {
             Some(p) => match self.previewed_exit(p) {
-                Some(exit) => (exit.pose(self.play_ms(p.shown(now), exit.ms())), Pose::REST),
+                Some(exit) => {
+                    let size = (self.stage.top.as_ref()).and_then(|top| self.posed_size(top.key));
+                    (
+                        exit.pose_at(self.play_ms(p.shown(now), exit.ms()), size),
+                        Pose::REST,
+                    )
+                }
                 None => (p.page_pose(now, width, self.viewport.1), Pose::REST),
             },
             None => (Pose::REST, Pose::REST),
@@ -1436,9 +1443,10 @@ impl<D: DataSource> Presenter<D> {
                 true => [(shift.outgoing, out_pose), (shift.incoming, in_pose)],
                 false => [(shift.incoming, in_pose), (shift.outgoing, out_pose)],
             };
-            let place = (shift.sheet.and_then(|m| kernel.node_by_key(m)))
-                .map(|n| (n.frame.x - self.page.0, n.frame.y - self.page.1));
+            let place = shift.sheet.and_then(|m| self.sheet_block_origin(m));
             for (key, pose) in order {
+                // The sheet's own route lies at its box; a route pushed inside it, in a block there
+                let place = place.map(|at| (at, Some(key) != shift.sheet));
                 self.stage_page_route(stage, key, pose, None, place);
             }
             return;
@@ -1464,7 +1472,10 @@ impl<D: DataSource> Presenter<D> {
         stage.skip.push(shown.id);
         stage.items.push(Item::Route {
             id: shown.id,
-            ts: Transform::from_translate(at.0, at.1),
+            place: Place::Block {
+                origin: Transform::from_translate(at.0, at.1),
+                pose: Transform::identity(),
+            },
             tape: exits,
         });
     }

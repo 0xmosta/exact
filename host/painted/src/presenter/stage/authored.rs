@@ -73,9 +73,10 @@ impl Authored {
         self.animations.end_time() * 1000.0
     }
 
-    /// The owner's pose `ms` into the part, its picture about its centre.
-    pub(super) fn pose(&self, ms: f64) -> Pose {
-        let (w, h) = self.size;
+    /// The owner's pose `ms` into the part, its picture about the centre of the border box `size`, else of the one the
+    /// part was read with.
+    pub(super) fn pose_at(&self, ms: f64, size: Option<(f32, f32)>) -> Pose {
+        let (w, h) = size.unwrap_or(self.size);
         let picture = (self.animations).picture(ms.max(0.0) / 1000.0, (f64::from(w), f64::from(h)));
         Pose {
             dx: picture.translate.0 as f32,
@@ -178,9 +179,7 @@ impl<D: DataSource> Presenter<D> {
         // spring, as Compose's fly beside NavHost's own (LLP 1013.004 D2).
         self.fly_routes(forward, (old, new), &flights::bounds_spring());
         let start = now - seek.map_or(0.0, |p| self.play_ms(p, ms).min(ms));
-        let bar = (self.stage.bar.as_ref())
-            .filter(|(route, ..)| *route == old && sheet.is_none())
-            .map(|(_, tape, frame)| (tape.clone(), *frame));
+        let bar = self.leaving_bar(old, sheet);
         self.stage.shift = Some(Shift {
             forward,
             // Authored crossings read `authored` directly in `shift_poses` before shared-X `rtl`.
@@ -235,9 +234,13 @@ impl<D: DataSource> Presenter<D> {
             Some((id, _, _)) => {
                 stage.skip.push(id);
                 let tape = !self.motion_off();
-                stage.sheets.push(Item::Route { id, ts, tape });
+                stage.sheets.push(Item::Route {
+                    id,
+                    place: Place::Border(ts),
+                    tape,
+                });
             }
-            None => stage.sheets.push(Item::Taped(key, ts)),
+            None => stage.sheets.push(Item::Taped(key, Place::Border(ts))),
         }
         if let Some((tape, frame)) = bar {
             let bar_page = self.window_to_page(frame);
@@ -313,10 +316,10 @@ mod tests {
             animations,
             size: (100., 80.),
         };
-        let pose = route.pose(500.);
+        let pose = route.pose_at(500., None);
         let bounds = crate::paint::bbox(pose.transform((0., 0.)), (0., 0., 100., 80.));
         assert_eq!(bounds, (50., 20., 0., 40.));
         assert!(crate::paint::space::inverse_affine(pose.transform((0., 0.))).is_none());
-        assert_eq!(route.pose(1000.).scale_axes, (-1., 0.));
+        assert_eq!(route.pose_at(1000., None).scale_axes, (-1., 0.));
     }
 }

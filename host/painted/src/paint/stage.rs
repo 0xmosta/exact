@@ -40,20 +40,40 @@ pub(crate) enum Item {
     Opacity(f32),
     PopOpacity,
     Fill(Shape, [u8; 4], Transform),
-    /// A live route, its border box at the origin of `ts`'s space; `tape`
-    /// keeps its drawing.
+    /// A live route where `place` puts it; `tape` keeps its drawing.
     Route {
         id: ViewId,
-        ts: Transform,
+        place: Place,
         tape: bool,
     },
-    /// A route's kept drawing, through `ts`.
-    Taped(NodeKey, Transform),
+    /// A route's kept drawing, where `place` puts it.
+    Taped(NodeKey, Place),
     /// A picture of the presenter's own (a bar), through `ts`.
     Picture(Rc<Tape>, Transform),
     /// A box that takes the touches in a rectangle for a node: a scrim is
     /// its sheet's.
     Hit(ViewId, Rect4),
+}
+
+/// Where a stage item puts a route: its border box at a transform's origin,
+/// or the origin of the block it is laid out in, as a sheet's route is, which
+/// its block's band places in from that origin (LLP 1123 D2). The painter
+/// puts a route in a block at its frame there, or at the frame its drawing
+/// was kept at, and poses it about its border box.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Place {
+    Border(Transform),
+    Block { origin: Transform, pose: Transform },
+}
+
+impl Place {
+    /// The transform of the route's border box, which lies at `frame` in its block.
+    pub(crate) fn at(self, (x, y): (f32, f32)) -> Transform {
+        match self {
+            Place::Border(ts) => ts,
+            Place::Block { origin, pose } => origin.pre_translate(x, y).pre_concat(pose),
+        }
+    }
 }
 
 /// A route crossing in the page, drawn where the walk paints it.
@@ -187,6 +207,8 @@ struct KeptRoute {
     placement: Transform,
     /// Its border box's size.
     size: (f32, f32),
+    /// Where its border box lay in its block, for a route drawn in one (`Place::Block`); zero otherwise.
+    in_block: (f32, f32),
     /// The page offset when recorded, for a replay among the roots.
     page: PaintOffset,
     /// Its place in paint order and each ancestor's, from the route up.
@@ -341,6 +363,16 @@ impl Painter {
         self.kept.routes.get(&key).map(|route| route.placement)
     }
 
+    /// A kept route's border box's size, as its drawing recorded it.
+    pub(crate) fn kept_size(&self, key: NodeKey) -> Option<(f32, f32)> {
+        self.kept.routes.get(&key).map(|route| route.size)
+    }
+
+    /// Where a kept route's border box lay in its block (`Place::Block`).
+    pub(crate) fn kept_in_block(&self, key: NodeKey) -> Option<(f32, f32)> {
+        self.kept.routes.get(&key).map(|route| route.in_block)
+    }
+
     /// The rows are gone from the backend: no drawing holding one stands.
     pub(super) fn unkeep_rows(&mut self) {
         self.kept.routes.retain(|_, route| !route.tape.draws_rows());
@@ -388,7 +420,7 @@ impl Painter {
             self.backend.pop_clip();
         }
         if self.keeps(walk, id) {
-            self.keep_route(walk, id, ts, offset, pane);
+            self.keep_route(walk, id, ts, offset, pane, (0.0, 0.0));
         }
     }
 
@@ -804,15 +836,15 @@ impl Painter {
                 Item::Opacity(a) => self.backend.push_opacity(a.clamp(0.0, 1.0)),
                 Item::PopOpacity => self.backend.pop_opacity(),
                 Item::Fill(shape, color, ts) => self.backend.fill(shape, *color, *ts),
-                Item::Route { id, ts, tape } => self.stage_route(walk, *id, *ts, *tape),
-                Item::Taped(key, ts) => {
+                Item::Route { id, place, tape } => self.stage_route(walk, *id, *place, *tape),
+                Item::Taped(key, place) => {
                     let flies = self.shared.frames.iter().any(|f| f.from == *key);
                     if let Some(route) = self.kept.routes.get(key).filter(|_| !flies) {
                         let tape = route.tape.clone();
                         tape.replay_live(
                             self.backend.as_mut(),
                             &mut self.text.borrow_mut(),
-                            *ts,
+                            place.at(route.in_block),
                             Some(tape::Live {
                                 scene: walk.scene,
                                 scroll_grids: &walk.scroll_grids,
@@ -859,18 +891,28 @@ impl Painter {
         grid::rect_on_grid(node.frame, offset, grid)
     }
 
-    /// A live route at the origin of `ts`, and its drawing kept.
-    fn stage_route(&mut self, walk: &mut Walk<'_, '_>, id: ViewId, ts: Transform, tape: bool) {
+    /// A live route where `place` puts it, and its drawing kept.
+    fn stage_route(&mut self, walk: &mut Walk<'_, '_>, id: ViewId, place: Place, tape: bool) {
         let Some(node) = walk.scene.kernel.node(id) else {
             return;
         };
-        let suspend =
-            grid::changes_axes(ts) || grid::leaves_grid(&node, &(walk.scene.presented)(id));
-        self.without_grid(suspend, |painter| {
-            let at = painter.drawn_offset((node.frame.x, node.frame.y));
+        let leaves = grid::leaves_grid(&node, &(walk.scene.presented)(id));
+        let suspend = |ts| grid::changes_axes(ts) || leaves;
+        let frame = (node.frame.x, node.frame.y);
+        // On the grid a route in a block lies at its frame snapped as its subtree is drawn
+        let snapped = (!suspend(place.at(frame)))
+            .then(|| self.drawn_offset(frame))
+            .map_or(frame, |(x, y)| (x as f32, y as f32));
+        let in_block = match place {
+            Place::Border(_) => (0.0, 0.0),
+            Place::Block { .. } => snapped,
+        };
+        let ts = place.at(in_block);
+        self.without_grid(suspend(ts), |painter| {
+            let at = painter.drawn_offset(frame);
             painter.node_at(walk, id, ts, at, None);
             if tape && painter.kept.recording.is_none() {
-                painter.keep_route(walk, id, ts, at, None);
+                painter.keep_route(walk, id, ts, at, None, in_block);
             }
         });
     }
@@ -991,7 +1033,8 @@ impl Painter {
     /// Record the complete branch from `id` down: each node's own paint
     /// and compositing, including portable commands for retained rows.
     /// Normalize its border box to the origin and retain the ancestor
-    /// spaces that remove page, row-local and scroll placement at replay.
+    /// spaces that remove page, row-local and scroll placement at replay,
+    /// and `in_block`, where its border box lies in its block (`Place::Block`).
     /// Surviving ancestors supply their live placement and compositing;
     /// sticky commands read surviving scrollers' current offsets.
     fn keep_route(
@@ -1001,6 +1044,7 @@ impl Painter {
         ts: Transform,
         offset: PaintOffset,
         pane: Option<Pane>,
+        in_block: (f32, f32),
     ) {
         let Some(node) = walk.scene.kernel.node(id) else {
             return;
@@ -1029,6 +1073,7 @@ impl Painter {
                 tape: Rc::new(normalized.tape()),
                 placement,
                 size,
+                in_block,
                 page: self.drawn_scroll(walk.scene.page),
                 path,
                 pane: pane.map(|pane| Pane {
@@ -1210,7 +1255,7 @@ mod tests {
                 skip: vec![id],
                 sheets: vec![Item::Route {
                     id,
-                    ts: Transform::from_scale(0.5, 0.5),
+                    place: Place::Border(Transform::from_scale(0.5, 0.5)),
                     tape: true,
                 }],
                 ..Stage::default()
@@ -1241,7 +1286,7 @@ mod tests {
                 skip: vec![id],
                 sheets: vec![Item::Route {
                     id,
-                    ts: Transform::identity(),
+                    place: Place::Border(Transform::identity()),
                     tape: true,
                 }],
                 ..Stage::default()

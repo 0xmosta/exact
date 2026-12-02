@@ -879,7 +879,7 @@ impl<D: DataSource> Presenter<D> {
                 .node_by_key(shown)
                 .map(|n| n.id)
                 .and_then(|id| self.sheet_bar_picture(id, width, top_modal == Some(modal)));
-            self.set_sheet_bar(modal, bar);
+            self.set_sheet_bar(modal, shown, bar);
         }
         let mut out = BTreeMap::new();
         for key in crossing {

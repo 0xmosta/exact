@@ -55,6 +55,8 @@ impl<D: DataSource> Presenter<D> {
             return;
         };
         let poses = self.shift_poses(self.host.now(), shift.sheet);
+        // A route in a sheet lies at its frame in its block, at the sheet's origin
+        let block = (shift.sheet.and_then(|m| self.sheet_block_origin(m))).unwrap_or_default();
         let kernel = self.host.kernel();
         for f in &mut self.brush.shared.frames {
             let mut route = kernel.node_by_key(f.to);
@@ -72,8 +74,7 @@ impl<D: DataSource> Presenter<D> {
             } else {
                 poses.0
             };
-            // A node's frame is absolute.
-            let at = (route.frame.x, route.frame.y);
+            let at = (block.0 + route.frame.x, block.1 + route.frame.y);
             // posed = at + d + o + s(p - o) for p in the route, s each
             // axis's scale; rest = at + p.
             let (o, d) = (pose.origin, (pose.dx, pose.dy));

@@ -1,5 +1,7 @@
-//! Sheet detent parsing and content-height ceiling resolution (LLP 1075.003 §9.11, §9.13).
+//! Sheet detent parsing, content-height ceiling resolution (LLP 1075.003 §9.11, §9.13) and the blocks each sheet lays
+//! its routes out in.
 
+use super::*;
 use exact_kernel::PropId;
 
 /// The room a sheet's drag handle takes at its top, points: Material's
@@ -358,5 +360,85 @@ pub(super) fn reconcile_index(
             .unwrap_or_else(|| current_at.min(words.len() - 1))
     } else {
         current_at.min(words.len() - 1)
+    }
+}
+
+impl<D: DataSource> Presenter<D> {
+    /// The routes in each sheet laid out in its block: the sheet's width
+    /// and visible detent height (on a shell with no bars, the box its own
+    /// route was laid out in); the rest given back theirs.
+    pub(super) fn place_sheets(&mut self, stack: &[ViewId], kinds: &[Presented]) {
+        let kernel = self.host.kernel();
+        let (_, width) = self.sheet_span();
+        let mut blocks: Vec<(ViewId, HostBlock)> = Vec::new();
+        for (index, route) in stack.iter().enumerate() {
+            let Some(sheet_at) = sheet_of(kinds, index) else {
+                continue;
+            };
+            let block = if self.stage_presents() {
+                let Some(sheet) = (self.stage.sheets.iter()).find(|s| {
+                    kernel
+                        .node(stack[sheet_at])
+                        .is_some_and(|n| n.key == s.modal)
+                }) else {
+                    continue;
+                };
+                let h = detents::sheet_layout_height(
+                    self.viewport.1,
+                    self.sheet_top_now(sheet),
+                    &sheet.heights,
+                );
+                HostBlock {
+                    tactic: Default::default(),
+                    width: BlockAxis::Is(width),
+                    height: BlockAxis::Is(h.round()),
+                }
+            } else {
+                // A route pushed inside a sheet takes the box its sheet was
+                // laid out in; the sheet's own keeps the author's.
+                if index == sheet_at {
+                    continue;
+                }
+                let Some(frame) = kernel.node(stack[sheet_at]).map(|n| n.frame) else {
+                    continue;
+                };
+                HostBlock {
+                    tactic: Default::default(),
+                    width: BlockAxis::Is(frame.width),
+                    height: BlockAxis::Is(frame.height),
+                }
+            };
+            blocks.push((*route, block));
+        }
+        let mut changed = false;
+        let before = std::mem::take(&mut self.stage.blocks);
+        for id in before {
+            if !blocks.iter().any(|(b, _)| *b == id) && self.host.kernel().host_block(id).is_some()
+            {
+                changed |= (self.host.runner_mut().kernel_mut())
+                    .set_host_block(id, None)
+                    .is_ok();
+            }
+        }
+        for (id, block) in &blocks {
+            if self.host.kernel().host_block(*id) != Some(*block) {
+                match (self.host.runner_mut().kernel_mut()).set_host_block(*id, Some(*block)) {
+                    Ok(()) => changed = true,
+                    Err(e) => self.host.log(format!("sheet: {e:?}")),
+                }
+            }
+            // A sheet places its blocks itself, whatever space a route had before it became a sheet's
+            let kernel = self.host.runner_mut().kernel_mut();
+            changed |= kernel
+                .set_block_space(*id, BlockSpace::Own)
+                .unwrap_or(false);
+        }
+        self.stage.blocks = blocks.into_iter().map(|(id, _)| id).collect();
+        if changed {
+            if let Err(e) = self.host.layout_unauthored() {
+                self.host.log(e);
+            }
+            self.dirty = true;
+        }
     }
 }

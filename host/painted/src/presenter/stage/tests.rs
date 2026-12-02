@@ -8,6 +8,8 @@ use crate::paint::Backend;
 
 #[path = "flights_tests.rs"]
 mod flights;
+#[path = "owner_tests.rs"]
+mod owner;
 #[path = "parts_tests.rs"]
 mod parts;
 #[path = "replay_tests.rs"]

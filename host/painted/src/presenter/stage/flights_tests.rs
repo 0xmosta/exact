@@ -443,3 +443,116 @@ fn a_route_that_flies_in_whole_keeps_the_route_beneath_drawn_until_it_lands() {
     after(&mut p, 1000.0);
     assert!(p.host().flight_frames().is_empty() && p.stage.shift.is_none());
 }
+
+/// A thumbnail in a sheet and a hero on a route an authored part scales
+/// into the sheet share a name.
+const IN_SHEET: &str = r##"routes nav
+  home "/"
+    sheet "/sheet"
+      detail "/sheet/detail"
+keyframes grow
+  from scale="0.5"
+style Grows
+  ::view-transition-new
+    animation="grow 400ms linear both"
+component App
+  action go(url: string)
+    nav = push(nav, url)
+  action back
+    nav = back(nav)
+  view
+    main navigationKey=`${top(nav).id}` navigationBack="back" viewport-fit="cover" width="100%" height="100%"
+      for e in stack(nav) key=e.id
+        if e.name == "home"
+          column navigationKey=`${e.id}` testId="route-home" position="absolute" inset=0 background-color="#ffffff"
+            button press=go("/sheet") testId="open-sheet" height=40
+              text "Sheet"
+        if e.name == "sheet"
+          column navigationKey=`${e.id}` navigationPresentation="modal" navigationDetent="large" testId="route-sheet" position="absolute" inset=0
+            button press=go("/sheet/detail") testId="open" height=40
+              text "Open"
+            box sharedElement="photo" testId="thumb" width=80 height=60 background-color="#ff0000"
+        if e.name == "detail"
+          column navigationKey=`${e.id}` class=Grows testId="route-detail" position="absolute" inset=0 background-color="#ffffff"
+            box sharedElement="photo" testId="hero" width=400 height=300 background-color="#ff0000" -exact-layout-transition="none"
+"##;
+
+/// A flight into a route scaled into a sheet aims at the route's rest
+/// there: its block's origin in the sheet plus its frame in the block.
+#[test]
+fn a_flight_aims_at_the_rest_of_a_scaled_route_in_a_sheet() {
+    for owners in [false, true] {
+        let mut p = paired_with(IN_SHEET);
+        p.host.runner_mut().kernel_mut().set_owner_layout(owners);
+        tap(&mut p, "open-sheet");
+        after(&mut p, 1000.0);
+        tap(&mut p, "open");
+        after(&mut p, 200.0);
+        // The route's own box, after the scrim's touch area under its id
+        let view = id(&p, "route-detail");
+        let posed = (p.boxes().iter())
+            .filter(|b| b.id == view)
+            .last()
+            .unwrap()
+            .rect;
+        let frame = p.host().kernel().node(view).unwrap().frame;
+        let (_, sheet) = p.top_sheet().unwrap();
+        let rest = (sheet.0 + frame.x, sheet.1 + frame.y);
+        assert!(posed.2 < frame.width - 1.0, "{posed:?} is scaled");
+        let [sx, sy, x, y] = p.brush.shared.frames[0].unpose;
+        let aimed = (posed.0 * sx + x, posed.1 * sy + y);
+        assert!(
+            near(aimed.0, rest.0) && near(aimed.1, rest.1),
+            "{owners}: {aimed:?} {rest:?}"
+        );
+    }
+}
+
+/// On a shell with no bars, a flight into a route scaled into a sheet aims
+/// at its rest in the box the sheet's own route was laid out in, wherever
+/// its author put that box.
+#[test]
+fn a_flight_aims_at_the_rest_of_a_scaled_route_in_a_sheet_with_no_bars() {
+    let plan = IN_SHEET.replace(
+        r#"testId="route-sheet" position="absolute" inset=0"#,
+        r#"testId="route-sheet" position="absolute" left=0 right=0 top=100 bottom=0"#,
+    );
+    for owners in [false, true] {
+        let (mut p, error) = Presenter::boot_with_fixture_fonts(
+            &crate::test_plan(&plan),
+            (),
+            (412., 916.),
+            1.,
+            PathBuf::new(),
+            PainterChoice::Canvas,
+        )
+        .unwrap();
+        assert!(error.is_none(), "{error:?}");
+        p.host_mut().flights.enabled = true;
+        p.host.runner_mut().kernel_mut().set_owner_layout(owners);
+        p.frame();
+        tap(&mut p, "open-sheet");
+        after(&mut p, 1000.0);
+        tap(&mut p, "open");
+        after(&mut p, 200.0);
+        assert!(!p.stage_presents());
+        let view = id(&p, "route-detail");
+        let posed = (p.boxes().iter())
+            .filter(|b| b.id == view)
+            .last()
+            .unwrap()
+            .rect;
+        let kernel = p.host().kernel();
+        let frame = kernel.node(view).unwrap().frame;
+        let sheet = kernel.node(id(&p, "route-sheet")).unwrap().frame;
+        assert!(sheet.y > 99.0, "{sheet:?}");
+        let rest = (sheet.x - p.page.0 + frame.x, sheet.y - p.page.1 + frame.y);
+        assert!(posed.2 < frame.width - 1.0, "{posed:?} is scaled");
+        let [sx, sy, x, y] = p.brush.shared.frames[0].unpose;
+        let aimed = (posed.0 * sx + x, posed.1 * sy + y);
+        assert!(
+            near(aimed.0, rest.0) && near(aimed.1, rest.1),
+            "{owners}: {aimed:?} {rest:?}"
+        );
+    }
+}
