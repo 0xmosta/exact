@@ -150,53 +150,69 @@ pub fn run(file: &Path, options: &Options) -> Result<bool, String> {
     println!("delivered forms: tap press without modifiers; type replacement; type key press at a box or text without press (its handlers; no default); answer source; clock +N, data, settle, until state (fields and indices included); leading size (no layout) and prefer platform; expect (host-only reads omitted)");
     let mut delivery = crate::receipt::Delivery::default();
     let mut located = Vec::new();
-    for (test_file, tests) in authored {
-        for t in &tests {
-            let scripted =
-                crate::script::test_case(&show(&test_file), &source, Some(&file), t, Some(&plan))?;
-            let d = &scripted.delivery;
-            delivery.settle_bounds += d.settle_bounds;
-            delivery.until_met += d.until_met;
-            if let Some((_, kind, _)) = &d.stopped {
-                delivery.until_not_met += usize::from(kind == "clock until (not met)");
-            }
-            delivery.mutation_events += d.mutation_events;
-            delivery.mutation_bounds += d.mutation_bounds;
-            let expansion = if let Some(path) = &d.expansion {
-                format!("; settle expanded to {} events ({} bounded); test clock {} advances ({} bounded); kept: {}",
-                    d.settle_events.unwrap_or(0), d.settle_bounds, d.mutation_events, d.mutation_bounds,
-                    path.display())
-            } else {
-                String::new()
-            };
-            if let Some((span, kind, why)) = &d.stopped {
-                let skip = d.taken == 0 && scripted.case.events.is_empty();
-                let summary = format!("{:?} stopped at {kind}", t.name);
-                if skip {
-                    delivery.skipped.push(summary);
-                } else {
-                    delivery.partial.push(summary);
-                }
-                println!(
-                    "{} {}: stopped at {}: {kind}: {why}{expansion}",
-                    if skip { "SKIP" } else { "PART" },
-                    scripted.case.name,
-                    at_span(&test_file, *span)
-                );
-                if skip {
-                    continue;
-                }
-            } else {
-                delivery.whole += 1;
-                println!("WHOLE {}{expansion}", scripted.case.name);
-            }
-            let steps = d.events.iter().map(|s| (test_file.clone(), *s)).collect();
-            located.push(Located { scripted, steps });
+    // Each phase below runs its scripts side by side and takes their results
+    // in script order: nothing printed or counted depends on `jobs`.
+    let jobs = crate::jobs();
+    let authored: Vec<_> = authored
+        .iter()
+        .flat_map(|(test_file, tests)| tests.iter().map(move |t| (test_file, t)))
+        .collect();
+    let mut scripts = crate::side_by_side(authored.len() + 1, jobs, |i| match authored.get(i) {
+        Some((test_file, t)) => {
+            crate::script::test_case(&show(test_file), &source, Some(&file), t, Some(&plan))
         }
+        None => Ok(crate::explore_with(
+            &show(&file),
+            &source,
+            Some(&file),
+            Some(&plan),
+        )),
+    });
+    let explore = scripts.pop().expect("the explore script")?;
+    for (&(test_file, t), scripted) in authored.iter().zip(scripts) {
+        let scripted = scripted?;
+        let d = &scripted.delivery;
+        delivery.settle_bounds += d.settle_bounds;
+        delivery.until_met += d.until_met;
+        if let Some((_, kind, _)) = &d.stopped {
+            delivery.until_not_met += usize::from(kind == "clock until (not met)");
+        }
+        delivery.mutation_events += d.mutation_events;
+        delivery.mutation_bounds += d.mutation_bounds;
+        let expansion = if let Some(path) = &d.expansion {
+            format!("; settle expanded to {} events ({} bounded); test clock {} advances ({} bounded); kept: {}",
+                d.settle_events.unwrap_or(0), d.settle_bounds, d.mutation_events, d.mutation_bounds,
+                path.display())
+        } else {
+            String::new()
+        };
+        if let Some((span, kind, why)) = &d.stopped {
+            let skip = d.taken == 0 && scripted.case.events.is_empty();
+            let summary = format!("{:?} stopped at {kind}", t.name);
+            if skip {
+                delivery.skipped.push(summary);
+            } else {
+                delivery.partial.push(summary);
+            }
+            println!(
+                "{} {}: stopped at {}: {kind}: {why}{expansion}",
+                if skip { "SKIP" } else { "PART" },
+                scripted.case.name,
+                at_span(test_file, *span)
+            );
+            if skip {
+                continue;
+            }
+        } else {
+            delivery.whole += 1;
+            println!("WHOLE {}{expansion}", scripted.case.name);
+        }
+        let steps = d.events.iter().map(|s| (test_file.clone(), *s)).collect();
+        located.push(Located { scripted, steps });
     }
     let tests = located.len();
     located.push(Located {
-        scripted: crate::explore_with(&show(&file), &source, Some(&file), Some(&plan)),
+        scripted: explore,
         steps: Vec::new(),
     });
     delivery.mutation_events += located[tests].scripted.delivery.mutation_events;
@@ -206,41 +222,39 @@ pub fn run(file: &Path, options: &Options) -> Result<bool, String> {
     let record = |case: &Case, data: &oracle::Oracle| {
         options.js.then(|| crate::js::record(&plan, case, data))
     };
-    let mut observations = Vec::new();
-    let mut recorded = Vec::new();
-    for l in &located {
-        let case = &l.scripted.case;
-        let (lines, data) = crate::observe::run(
-            plan.clone(),
-            oracle::Oracle::for_case(&plan, case),
-            &case.events,
-        );
-        recorded.push(record(case, &data.expect("the oracle comes back")));
-        observations.push(lines);
-    }
+    let (mut recorded, mut observations): (Vec<_>, Vec<_>) =
+        crate::side_by_side(located.len(), jobs, |i| {
+            let case = &located[i].scripted.case;
+            let (lines, data) = crate::observe::run(
+                plan.clone(),
+                oracle::Oracle::for_case(&plan, case),
+                &case.events,
+            );
+            (record(case, &data.expect("the oracle comes back")), lines)
+        })
+        .into_iter()
+        .unzip();
     let mut rendered = BTreeSet::new();
     let mut walk_census = crate::census::Census::default();
+    // Every walk's seed, drawn in walk order before any walk runs.
     let mut rng = crate::rng::Rng::new(seed);
-    for i in 0..options.walks {
+    let seeds: Vec<u64> = (0..options.walks).map(|_| rng.next_u64()).collect();
+    let walks = crate::side_by_side(options.walks, jobs, |i| {
         let prefix = if i % 2 == 1 && tests > 0 {
             Some(&located[(i / 2) % tests].scripted.case)
         } else {
             None
         };
-        let (walk, driver) = crate::walk::generate(
-            &plan,
-            &base,
-            prefix,
-            rng.next_u64(),
-            i,
-            options.steps,
-            &inputs,
-        );
+        let (walk, driver) =
+            crate::walk::generate(&plan, &base, prefix, seeds[i], i, options.steps, &inputs);
+        (record(&walk.scripted.case, driver.oracle()), walk)
+    });
+    for (run, walk) in walks {
         delivery.mutation_events += walk.scripted.delivery.mutation_events;
         delivery.mutation_bounds += walk.scripted.delivery.mutation_bounds;
         rendered.extend(walk.rendered);
         walk_census.observe(&walk.observation);
-        recorded.push(record(&walk.scripted.case, driver.oracle()));
+        recorded.push(run);
         observations.push(walk.observation);
         located.push(Located {
             scripted: walk.scripted,
@@ -250,18 +264,20 @@ pub fn run(file: &Path, options: &Options) -> Result<bool, String> {
     delivery.walks = options.walks;
     let originals = located.len();
     if plan.slots.iter().any(|s| s.is_persisted()) {
-        for i in 0..originals {
-            let l = &located[i];
-            let scripted = crate::stored_variant(&l.scripted);
-            let is_walk = i > tests;
-            let (lines, actions, driver) = stored_run(&plan, &scripted.case, is_walk);
+        let stored = crate::side_by_side(originals, jobs, |i| {
+            let scripted = crate::stored_variant(&located[i].scripted);
+            let (lines, actions, driver) = stored_run(&plan, &scripted.case, i > tests);
+            let run = record(&scripted.case, driver.oracle());
+            (run, scripted, lines, actions)
+        });
+        for (i, (run, scripted, lines, actions)) in stored.into_iter().enumerate() {
             rendered.extend(actions);
-            if is_walk {
+            if i > tests {
                 walk_census.observe(&lines);
             }
-            recorded.push(record(&scripted.case, driver.oracle()));
+            recorded.push(run);
             observations.push(lines);
-            let steps = l.steps.clone();
+            let steps = located[i].steps.clone();
             located.push(Located { scripted, steps });
             delivery.stores += 1;
         }

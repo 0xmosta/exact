@@ -351,7 +351,8 @@ from that field's authored tests, then source literals, then the generator. Walk
 press keys on boxes and text with a `keycapture`, `key` or `keyup` handler. They
 draw from the target's authored keys and from key names in its handlers, such as
 `x`, `Escape` and `F2`. Every script also runs from a seeded store when the app persists state, with the same
-oracle answers as its empty-store run.
+oracle answers as its empty-store run. The scripts run on `DIFFTEST_JOBS` threads (default half the cores), and
+the output and receipt are the same for any number of them.
 
 State properties beside the `test` blocks in `app.test.contract`:
 
