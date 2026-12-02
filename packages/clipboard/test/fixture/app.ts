@@ -13,6 +13,18 @@ const APNG = 'iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAACGFjVEwAAAACAAAAAP
 const HUGE_HEADER = 'iVBORw0KGgoAAAANSUhEUv//////////CAIAAABdlLlp';
 const BIG = 'iVBORw0KGgoAAAANSUhEUgAAIygAACMoCAIAAADit+XtAAAAC0lEQVR4nGNggAEAAAoAAX+AdF4AAAAASUVORK5CYII=';
 
+// Android's bound on one clipboard item's strings (expo/exact#1588): each string weighs the larger of its UTF-8 bytes
+// and two bytes for each UTF-16 unit.
+const BOUND = 256 * 1024;
+const weight = (s: string) => Math.max(new TextEncoder().encode(s).length, 2 * s.length);
+/** `unit` repeated, then ASCII, to weigh at most `target`, or one step past it when `over`. */
+const fill = (unit: string, target: number, over: boolean) => {
+  let s = unit.repeat(Math.floor(target / weight(unit)));
+  while (weight(s + 'a') <= target) s += 'a';
+  return over ? s + 'a' : s;
+};
+const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
+
 const bytes = (b64: string) => Uint8Array.from(atob(b64), c => c.charCodeAt(0));
 const said = (e: unknown) => { const x = e as { name?: string; message?: string }; return `${x.name}: ${x.message}`; };
 
@@ -53,6 +65,7 @@ const sources: Sources = {
           'text/html': '<p><b onclick="void 0">Résumé</b> <a href="javascript:void(0)">note</a><script type="application/json">discard</script></p>',
           'text/plain': 'Plain fallback',
         })]); break;
+        case 'later': await sleep(4000); await writeText('written after Home'); break;
         case 'expiry':
           // January 2000 in milliseconds would be in the future if read as seconds.
           await write([new ClipboardItem({ 'text/plain': 'ephemeral note' })], { apple: { localOnly: true, expirationDate: Date.UTC(2000, 0, 1) } });
@@ -85,7 +98,20 @@ const sources: Sources = {
           late('A');
           return { text: `${await a} | ${refused}` };
         }
-        default: return { text: `no kind ${kind}` };
+        default: {
+          // `fill:<ascii|cjk|emoji|html>:<the label's weight>[:over]` fills Android's bound beside the clip's label.
+          const [word, unit, label, over] = kind.split(':');
+          if (word !== 'fill') return { text: `no kind ${kind}` };
+          const target = BOUND - Number(label);
+          if (unit === 'html') {
+            const text = fill('a', Math.floor(target / 2), false), html = fill('é', target - weight(text), over === 'over');
+            await write([new ClipboardItem({ 'text/plain': text, 'text/html': html })]);
+            return { text: `ok ${kind} ${weight(text) + weight(html)}` };
+          }
+          const text = fill({ ascii: 'a', cjk: '語', emoji: '🍋' }[unit] ?? 'a', target, over === 'over');
+          await writeText(text);
+          return { text: `ok ${kind} ${weight(text)}` };
+        }
       }
       return { text: `ok ${kind}` };
     } catch (e) {

@@ -241,3 +241,28 @@ The [Windows formats documentation](https://learn.microsoft.com/windows/win32/da
 describes synthesized bitmap formats. [Chromium's clipboard writer](https://chromium.googlesource.com/chromium/src/+/main/ui/base/clipboard/clipboard_win.cc)
 offers PNG first for consumers including Word. Neither establishes the
 installed consumers' results; record the checks above before landing.
+
+## Android writes (expo/exact#1588)
+
+Boot an emulator (API 29 needs `host.android.minimumOS` `"10"` in the fixture's
+`app.json`; the default `"12"` installs from API 31). With
+`ANDROID_SERIAL=emulator-<port>`:
+
+1. `bun packages/clipboard/test/agent.mjs android`: every write and read under the
+   agent, on the session's clipboard.
+2. `bun packages/clipboard/test/android-device.mjs`: bound to the device's clipboard,
+   plain text, CJK, emoji and text with HTML each at the 256 KiB bound land and
+   read back, one step past it is refused, an image and its text land and read
+   back, and a write made while the app is at Home lands.
+3. Paste into another app: open a page with a `contenteditable` in Chrome and
+   paste. The text a write left must appear; after **png**, an 8×8 image.
+4. Press **png**, open the app, go Home, `adb shell am kill <package>` and check
+   `pidof` finds no process. Paste in Chrome: the image must appear, served by a
+   process Android starts for the provider alone.
+5. `adb shell content read --uri content://<package>.exact.files/clipboard/<uuid>.png`
+   must fail with `SecurityException` (no grant; the provider is not exported).
+6. Force-stop is Android's own: it takes back the grants of apps that already
+   pasted the clip, so such an app is refused afterwards, while an app pasting it
+   for the first time still is granted.
+7. On API 33 and later the system's copy preview shows the image after **png**.
+
