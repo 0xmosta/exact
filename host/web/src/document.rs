@@ -1066,7 +1066,13 @@ impl<S: Source> Walk<'_, '_, S> {
             .filter_map(|(_, v)| v.as_deref()?.parse::<u16>().ok())
             .fold(0, |bits, f| bits | f);
         if flags != said || z != "null" {
+            // As paint.js writes it: `JSON.stringify` of the bits and the `data-exact-zi` text.
+            let z = if z == "null" { z } else { format!("\"{z}\"") };
             attrs.push(("data-exact-paint".into(), Some(format!("[{flags},{z}]"))));
+        }
+        // paint.js `paintFlush` marks a node that stacks by the host's policy alone.
+        if self.tables.is_some() && paint.own.policy {
+            attrs.push(("data-exact-policy".into(), None));
         }
         self.open(id, element, &attrs)?;
         if matches!(element, "img" | "input" | "hr") {

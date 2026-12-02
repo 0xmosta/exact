@@ -101,13 +101,16 @@ function adopt(p, tag, cls, attrs) {
   p.$n = shell.nextSibling;
   e.$exactTree = true;
   e.authoredInert = attrs?.inert !== undefined;
+  // The served paint summary (`data-exact-paint`) stays: only a waiting row's is read (paint.js `paintWait`), and
+  // taking it off every element restyled each one.
   e.$paintWaiting = false;
   e.$paintFacts = null;
-  e.removeAttribute('data-exact-paint');
   // Inline rows stay, except spinner alignment: its class follows the live parent.
   if (attrs?.['data-exact-progress'] !== undefined) e.style.removeProperty('justify-self');
   if (e.hasAttribute('data-view')) e.removeAttribute('data-view');
+  // With the paint piece, this commit's flush decides the served `isolation` (paint.js `paintFlush`).
   if (
+    !Paint &&
     attrs?.['data-exact-own-isolation'] === undefined &&
     !e.hasAttribute('data-exact-own-isolation') &&
     !e.hasAttribute('data-exact-policy') &&

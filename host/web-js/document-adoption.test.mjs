@@ -78,9 +78,9 @@ function watch() {
 // What each renderer's page still leaves for the runtime (expo/exact#2645): the field its page focuses without the
 // runtime, and adoption's writes.
 const LEFT = {
-  js: ['field', { '+<!---->': 10, 'data-exact-paint': 3, style: 2 }],
+  js: ['field', { '+<!---->': 10 }],
   rust: [null, { '+<!---->': 10, autofocus: 1, class: 1, 'data-autofocus': 1, 'data-exact-f': 21, 'data-exact-looks': 1, 'data-exact-opacity': 1,
-    'data-exact-paint': 20, 'data-exact-policy': 1, 'data-exact-zi': 1, 'data-site': 21, style: 5 }],
+    'data-exact-zi': 1, 'data-site': 21, style: 1 }],
 };
 
 for (const how of ['js', 'rust']) chromeTest(`adopting a page ${how === 'js' ? "Bun's renderer" : 'the render host'} served writes only what is listed`, async () => {
