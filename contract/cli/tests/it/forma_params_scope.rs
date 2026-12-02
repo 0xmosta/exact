@@ -389,11 +389,16 @@ fn a_short_name_is_a_components_a_text_has_an_identity_and_icons_fold() {
 }
 
 /// Many ranged params, each given a value in the design's `params` block,
-/// build in moments: the lines resolved by one index and their values folded
-/// together, a probe per value index, not a fold of the design per value
-/// (the checker's work in param counts, Astra's round 1).
+/// build about as fast as with none set: the lines are resolved by one index
+/// and their values folded together, a probe per value index, not a fold of
+/// the design per value. The build with the values is timed between two of
+/// the same source without them and held to twice their mean: a ratio,
+/// because a busy machine raises the CPU time the same work takes. Most of
+/// either build is the Contract source's own compile. The build with the
+/// values measures 0.9x to 1.1x, loaded or not, and 7x with a fold of the
+/// design per value.
 #[test]
-fn many_ranged_params_set_by_the_design_build_in_moments() {
+fn many_ranged_params_set_by_the_design_build_about_as_fast_as_unset() {
     let n = 1500;
     let mut src = String::from("component App\n  params\n");
     for k in 0..n {
@@ -408,21 +413,35 @@ fn many_ranged_params_set_by_the_design_build_in_moments() {
         let v = if k == 7 { "2" } else { "0.7" };
         design += &format!("  App.p{k} = {v}\n");
     }
-    let path = app(
-        "many-ranged",
+    let unset_path = app(
+        "many-ranged-unset",
+        &[("app.contract", &src), ("app.forma", DESIGN)],
+    );
+    let set_path = app(
+        "many-ranged-set",
         &[("app.contract", &src), ("app.forma", &design)],
     );
-    let began = cpu();
-    let built = contract::compile_path(&path);
-    let took = cpu() - began;
-    // (in CPU time: 0.5 s now, 4.9 s before the batch per value index)
-    assert!(
-        took < std::time::Duration::from_millis(2500),
-        "{took:?} of CPU"
-    );
-    // `p7`'s value, out of its range, is refused as before.
+
+    let time_build = |path: &std::path::Path| {
+        let began = cpu();
+        let built = contract::compile_path(path);
+        (cpu() - began, built)
+    };
+    let (unset_first, built) = time_build(&unset_path);
+    built.unwrap();
+    let (set, built) = time_build(&set_path);
+    // `p7`'s value is out of its range.
     let e = built.unwrap_err();
     assert_eq!(e.id, "forma-param-range", "{e:?}");
+    assert!(e.message.contains("p7"), "{e:?}");
+    let (unset_second, built) = time_build(&unset_path);
+    built.unwrap();
+
+    let ratio = 2.0 * set.as_secs_f64() / (unset_first + unset_second).as_secs_f64();
+    assert!(
+        ratio <= 2.0,
+        "set build {set:?}, unset builds {unset_first:?} and {unset_second:?}, ratio {ratio:.2}x"
+    );
 }
 
 /// A ranged line whose value reads a param through a theme token is folded

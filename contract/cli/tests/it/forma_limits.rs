@@ -207,34 +207,65 @@ fn many_profile_colours_are_taken_in_moments() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// The build's one-scheme question and its retention walk read each token
-/// once (the checker bound's sweep): 10,000 tokens marked `scheme=fixed`
-/// beside a chain of 400 aliases written backwards, and a chain of 30,000
-/// names a param's value reads, build in moments (15.6 s before, 1.4 s
-/// now).
+/// The build's one-scheme question and its retention walk grow with the
+/// design, not its square: 10,000 tokens marked `scheme=fixed` beside a
+/// chain of 400 aliases written backwards, and a chain of 30,000 names a
+/// param's value reads, build in about four times the CPU time of a design
+/// a quarter the size. The build is the one with warnings, where the
+/// one-scheme question is asked. The bound is a ratio because a busy machine
+/// raises the CPU time the same work takes (1.6 times beside two busy loops
+/// a core). The small builds run on both sides of the large one so that a
+/// change in load reaches both timings, and the test takes the median of
+/// three such rounds, which one burst of load cannot move (a round beside
+/// other builds has measured 5.4x). The median for linear walks is 4.2x to
+/// 4.5x, loaded or not; a scan of the tokens per name measures 9.5x in the
+/// scheme walk and 6.8x in the retention walk.
 #[test]
 fn the_builds_scheme_and_retention_walks_are_linear() {
-    let dir = reading("limits-walks");
-    let mut src = String::from("forma t\n\ntheme\n  ink = #111111\n");
-    for k in 0..10_000 {
-        src += &format!("  f{k} = #222222  scheme=fixed\n");
+    fn design(divisor: usize) -> String {
+        let mut src = String::from("forma t\n\ntheme\n  ink = #111111\n");
+        for k in 0..10_000 / divisor {
+            src += &format!("  f{k} = #222222  scheme=fixed\n");
+        }
+        for k in (1..400 / divisor).rev() {
+            src += &format!("  a{k} = a{}\n", k - 1);
+        }
+        src += "  a0 = f0\n";
+        let names = 30_000 / divisor;
+        for k in 1..names {
+            src += &format!("  c{k} = c{}\n", k - 1);
+        }
+        src += &format!("  c0 = #333333\n\nparams\n  Map.pin = c{}\n", names - 1);
+        src
     }
-    for k in (1..400).rev() {
-        src += &format!("  a{k} = a{}\n", k - 1);
-    }
-    src += "  a0 = f0\n";
-    for k in 1..30_000 {
-        src += &format!("  c{k} = c{}\n", k - 1);
-    }
-    src += "  c0 = #333333\n\nparams\n  Map.pin = c29999\n";
-    std::fs::write(dir.join("app.forma"), &src).unwrap();
-    let began = cpu();
-    let built = contract::compile_path(&dir.join("app.contract"));
-    let took = cpu() - began;
-    // (in CPU time: 9.2 s before the sweep, 0.9 s now at load 180)
-    assert!(took < Duration::from_secs(4), "{took:?} of CPU");
-    assert!(built.is_ok(), "{:?}", built.err());
-    let _ = std::fs::remove_dir_all(&dir);
+
+    let small_dir = reading("limits-walks-small");
+    let large_dir = reading("limits-walks-large");
+    std::fs::write(small_dir.join("app.forma"), design(4)).unwrap();
+    std::fs::write(large_dir.join("app.forma"), design(1)).unwrap();
+    let small_path = small_dir.join("app.contract");
+    let large_path = large_dir.join("app.contract");
+
+    let time_builds = |path: &std::path::Path, passes| {
+        let began = cpu();
+        for _ in 0..passes {
+            let (built, _) = contract::compile_path_all_warned(path, false);
+            built.unwrap();
+        }
+        cpu() - began
+    };
+    let round = || {
+        let before = time_builds(&small_path, 2);
+        let large = time_builds(&large_path, 1);
+        let small = before + time_builds(&small_path, 2);
+        4.0 * large.as_secs_f64() / small.as_secs_f64()
+    };
+    let mut ratios = [round(), round(), round()];
+    ratios.sort_by(f64::total_cmp);
+    assert!(
+        ratios[1] <= 6.0,
+        "the full design took {ratios:.2?} times a quarter of it, for 4x the tokens"
+    );
 }
 
 /// The axes and `when` caps are design limits: the build refuses past them
