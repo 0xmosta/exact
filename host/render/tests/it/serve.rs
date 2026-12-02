@@ -1217,7 +1217,7 @@ pub(super) fn unchunk(mut body: &[u8]) -> Vec<u8> {
 }
 
 #[test]
-fn a_navigation_renders_an_uncovered_tree_only_once_more_with_a_kernel() {
+fn a_tree_the_fold_does_not_cover_asks_its_sources_once() {
     static READS: AtomicUsize = AtomicUsize::new(0);
     struct Cards;
     impl DataSource for Cards {
@@ -1265,7 +1265,7 @@ component Site
         generations: None,
     };
     let served = serving(Server::bind(serve, plan, "").unwrap(), || Cards);
-    for (target, reads) in [("/px", 1), ("/rem", 2)] {
+    for (target, reads) in [("/px", 1), ("/rem", 1)] {
         for navigate in [false, true] {
             let dest = if navigate {
                 "Sec-Fetch-Dest: document\r\n"

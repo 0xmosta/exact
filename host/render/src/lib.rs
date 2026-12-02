@@ -350,24 +350,9 @@ pub(crate) fn render_with_faults_at<D: DataSource + 'static, F: Fn() -> D>(
                 .map_err(|e| e.to_string())?;
                 Some((document, tree.handlers(plan)))
             }
-            // What the kernel-free fold doesn't cover, or a tree a kernel
-            // would have refused: the page renders again, with a kernel,
-            // which writes it or reports the refusal as ever.
             Err(why) if projection == Projection::Auto => {
-                crate::log(format_args!("render {location}: with a kernel ({why})"));
-                retire(page, data);
-                return render_with_faults_at(
-                    plan,
-                    data,
-                    viewport,
-                    location,
-                    site,
-                    deadline,
-                    ids,
-                    Projection::Kernel,
-                    now_ms,
-                    delivery,
-                    faults,
+                return with_kernel(
+                    plan, data, page, &why, viewport, location, site, deadline, delivery, faults,
                     tables,
                 );
             }
@@ -384,6 +369,86 @@ pub(crate) fn render_with_faults_at<D: DataSource + 'static, F: Fn() -> D>(
     } else {
         None
     };
+    written(
+        plan,
+        data,
+        page,
+        settled_tree,
+        viewport,
+        location,
+        site,
+        ids,
+        delivery,
+        tables,
+    )
+}
+
+/// A settled page whose tree has no kernel-free document (`why`), written
+/// with a kernel. What the fold doesn't cover is projected from the page's
+/// checkpoint, so no source is asked a second time. A tree a kernel would
+/// refuse is rendered again with one, which reports the refusal.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn with_kernel<D: DataSource + 'static, F: Fn() -> D>(
+    plan: &exact_runner::Program,
+    data: &F,
+    page: Settling<D>,
+    why: &exact_runner::DocTreeError,
+    viewport: exact_runner::Viewport,
+    location: &str,
+    site: &Site,
+    deadline: Duration,
+    delivery: &exact_runner::delivery::Delivery,
+    faults: Option<&exact_runner::runner::faults::Faults>,
+    tables: Option<&exact_web::document::NodeTables>,
+) -> Result<Rendered, String> {
+    crate::log(format_args!("render {location}: with a kernel ({why})"));
+    if matches!(why, exact_runner::DocTreeError::Unsupported(_)) {
+        return written(
+            plan,
+            data,
+            page,
+            None,
+            viewport,
+            location,
+            site,
+            Ids::Any,
+            delivery,
+            tables,
+        );
+    }
+    let now_ms = page.runner.now_ms();
+    retire(page, data);
+    render_with_faults_at(
+        plan,
+        data,
+        viewport,
+        location,
+        site,
+        deadline,
+        Ids::Any,
+        Projection::Kernel,
+        now_ms,
+        delivery,
+        faults,
+        tables,
+    )
+}
+
+/// A settled page's [`Rendered`]: its document is `settled_tree` (with its
+/// handlers), the settled runner's own projection, or else the checkpoint's.
+#[allow(clippy::too_many_arguments)]
+fn written<D: DataSource + 'static, F: Fn() -> D>(
+    plan: &exact_runner::Program,
+    data: &F,
+    mut page: Settling<D>,
+    settled_tree: Option<(Document, Handlers)>,
+    viewport: exact_runner::Viewport,
+    location: &str,
+    site: &Site,
+    ids: Ids,
+    delivery: &exact_runner::delivery::Delivery,
+    tables: Option<&exact_web::document::NodeTables>,
+) -> Result<Rendered, String> {
     let (checkpoint, settled, clocked) = (page.checkpoint.clone(), page.settled, page.clocked);
     let mut drew = ambient_tainted(&mut page.runner);
     retire(page, data);
@@ -400,6 +465,7 @@ pub(crate) fn render_with_faults_at<D: DataSource + 'static, F: Fn() -> D>(
         Some(settled) => settled,
         None => {
             let defer = route_at(plan, location).is_some_and(|r| r.render == RenderPolicy::Build);
+            let defer_media = ids == Ids::Any && tables.is_some_and(|t| !t.media.is_empty());
             let mut booted = exact_runner::page::Platform::Web
                 .boot(|| {
                     exact_runner::page::defer_media(defer_media, || {
@@ -645,6 +711,9 @@ pub(crate) fn retire<D: DataSource + 'static, F: Fn() -> D>(page: Settling<D>, d
     RETIRED.with(|r| r.borrow_mut().push(Box::new(runner)));
 }
 
+/// The events each view of a document hears.
+type Handlers = exact_kernel::SortedMap<exact_kernel::ViewId, Vec<exact_plan::EventKind>>;
+
 /// The rendered page's head, digest and activation around its document.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn finish(
@@ -652,7 +721,7 @@ pub(crate) fn finish(
     site: &Site,
     location: &str,
     document: Document,
-    handlers: exact_kernel::SortedMap<exact_kernel::ViewId, Vec<exact_plan::EventKind>>,
+    handlers: Handlers,
     checkpoint: String,
     state: exact_runner::Checkpoint,
     settled: Settled,

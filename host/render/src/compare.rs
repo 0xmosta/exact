@@ -176,7 +176,7 @@ fn streamed<D: DataSource + 'static, F: Fn() -> D>(
 }
 
 /// `text` with the checkpoint's clock (`"time":<ms>`) blanked.
-fn without_clock(text: &str) -> String {
+pub(crate) fn without_clock(text: &str) -> String {
     const TIME: &str = "\"time\":";
     match text.find(TIME) {
         Some(at) => {
@@ -206,7 +206,7 @@ fn without_ids(root: &str) -> String {
 }
 
 /// `page` with its checkpoint's digest blanked.
-fn without_digest(page: &str) -> String {
+pub(crate) fn without_digest(page: &str) -> String {
     const DIGEST: &str = "data-digest=\"";
     match page.find(DIGEST) {
         Some(at) => {

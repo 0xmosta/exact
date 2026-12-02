@@ -744,7 +744,7 @@ export const classifications = [
     ["painted:host/painted/src/presenter/window.rs", "Presenter::window"],
     ["render:host/render/src/cli.rs", "main main_with"],
     ["render:host/render/src/direct.rs", "boot_swap_js render_js"],
-    ["render:host/render/src/lib.rs", "activate ambient_tainted projects_as_booted render render_as render_with render_with_faults_at Rendered::status retire settle_at"],
+    ["render:host/render/src/lib.rs", "activate ambient_tainted projects_as_booted render render_as render_with render_with_faults_at Rendered::status retire settle_at with_kernel written"],
     ["render:host/render/src/page.rs", "capture capture_js page page_with_rules scroll_document_js"],
     ["render:host/render/src/pages.rs", "pages"],
     ["render:host/render/src/requests.rs", "render_with_at"],

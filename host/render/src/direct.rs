@@ -33,8 +33,8 @@ pub(crate) struct Streamed {
 /// `late`: whether the page, by the activation its render decides, needs
 /// the entry's preloads its early head left out. `Ok(None)` when the page
 /// has no direct render (the plan); nothing was sent. A tree the fold
-/// cannot cover is rendered with a kernel here, keeping any boot document's
-/// head and swap.
+/// cannot cover is written with a kernel here ([`crate::with_kernel`]),
+/// keeping any boot document's head and swap.
 /// `limit` bounds what is sent: a page past it is the error, with what went
 /// before it sent.
 #[allow(clippy::too_many_arguments)]
@@ -125,26 +125,13 @@ pub(crate) fn render_js<D: DataSource + 'static, F: Fn() -> D>(
     let tree = match page.runner.document_tree() {
         Ok(tree) => tree,
         Err(why) => {
-            crate::log(format_args!("render {location}: with a kernel ({why})"));
-            retire(page, data);
-            // The kernel's render is another runner's: no view of it is a
+            // The kernel's document is another runner's: no view of it is a
             // boot control's, and the swap drops every queued event.
             if let Some(boot) = &mut boot {
                 boot.controls.clear();
             }
-            let rendered = crate::render_with_faults_at(
-                plan,
-                data,
-                viewport,
-                location,
-                site,
-                deadline,
-                Ids::Any,
-                Projection::Kernel,
-                crate::render_time(),
-                delivery,
-                None,
-                tables,
+            let rendered = crate::with_kernel(
+                plan, data, page, &why, viewport, location, site, deadline, delivery, None, tables,
             )?;
             let late = late(rendered.activate);
             let body = crate::page::body_js(shell, js, &rendered, late, false, checkpoints);
@@ -380,8 +367,10 @@ pub fn boot_swap_js() -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::page::body_js;
     use exact_plan::Value;
     use exact_runner::{Answer, DataError, Outcome, Request, Response, Store};
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::{mpsc, Arc, Mutex};
     /// The host work these tests hand out (LLP 1047.001 D12).
     struct TestWork;
@@ -412,7 +401,18 @@ component Cards
         text card font-size="1.5rem"
 "#;
 
-    struct Cards(Arc<Mutex<Option<mpsc::Receiver<()>>>>);
+    /// Holds its answer until the receiver hears, and counts the requests it runs.
+    struct Cards(Arc<Mutex<Option<mpsc::Receiver<()>>>>, Arc<AtomicUsize>);
+
+    impl Cards {
+        fn held(hold: &Arc<Mutex<Option<mpsc::Receiver<()>>>>) -> Cards {
+            Cards(hold.clone(), Default::default())
+        }
+
+        fn ready() -> Cards {
+            Cards(Default::default(), Default::default())
+        }
+    }
 
     impl DataSource for Cards {
         fn query(&mut self, source: &str, _: &[Value]) -> Result<Value, DataError> {
@@ -424,6 +424,7 @@ component Cards
         }
 
         fn continuation(&mut self, _: u64) -> Option<Box<dyn FnOnce() -> Outcome + Send>> {
+            self.1.fetch_add(1, Ordering::SeqCst);
             let hold = self.0.lock().unwrap().take();
             Some(Box::new(move || {
                 if let Some(hold) = hold {
@@ -461,7 +462,7 @@ component Cards
         let mut sent = String::new();
         let streamed = render_js(
             &plan,
-            &|| Cards(hold.clone()),
+            &|| Cards::held(&hold),
             Default::default(),
             "/",
             &Site::default(),
@@ -515,6 +516,64 @@ component Cards
         assert!(cached.contains(">first<") && cached.contains(">second<"));
     }
 
+    /// A tree the fold does not cover (a `rem` length) is written by a kernel from the settled page's checkpoint: the
+    /// page a kernel render serves, with each source asked once.
+    #[test]
+    fn a_page_the_fold_does_not_cover_asks_each_source_once() {
+        use crate::compare::{without_clock, without_digest};
+        let plan = contract::compile(SOURCE).unwrap();
+        let asked = Arc::new(AtomicUsize::new(0));
+        let data = || Cards(Default::default(), asked.clone());
+        let asks = || asked.swap(0, Ordering::SeqCst);
+        let js = Js::of(SHELL).unwrap();
+        let served =
+            |page: &Rendered| without_digest(&body_js(SHELL, &js, page, false, false, None));
+        let render = |projection| {
+            crate::render_with_at(
+                &plan,
+                &data,
+                Default::default(),
+                "/",
+                &Site::default(),
+                Duration::from_secs(30),
+                Ids::Any,
+                projection,
+                0.0,
+                &Default::default(),
+            )
+            .unwrap()
+        };
+        let kernel = render(Projection::Kernel);
+        assert!(kernel.document.root.contains(">second<"));
+        assert_eq!(asks(), 1);
+        let auto = render(Projection::Auto);
+        assert_eq!(asks(), 1);
+        assert_eq!(served(&auto), served(&kernel));
+        let streamed = render_js(
+            &exact_runner::Program::new(plan.clone()),
+            &data,
+            Default::default(),
+            "/",
+            &Site::default(),
+            Duration::from_secs(30),
+            &Default::default(),
+            SHELL,
+            &js,
+            |_| false,
+            usize::MAX,
+            None,
+            None,
+            &mut |_| {},
+        )
+        .unwrap()
+        .expect("a streamed page");
+        assert_eq!(asks(), 1);
+        assert_eq!(
+            without_clock(&without_digest(&streamed.body)),
+            without_clock(&served(&kernel))
+        );
+    }
+
     /// A boot control's queued events go to its own view in the settled
     /// page, or nowhere: a loading branch's button the answer replaced is not
     /// the button now at its place.
@@ -544,7 +603,7 @@ component Cards
         let mut sent = String::new();
         render_js(
             &plan,
-            &|| Cards(hold.clone()),
+            &|| Cards::held(&hold),
             Default::default(),
             "/",
             &Site::default(),
@@ -577,7 +636,7 @@ component Cards
         assert!(sent.contains(&swap), "{sent}");
         let result = crate::compare::location(
             &plan,
-            &|| Cards(Arc::new(Mutex::new(None))),
+            &Cards::ready,
             Default::default(),
             "/",
             &Site::default(),
@@ -594,7 +653,7 @@ component Cards
         let plan = contract::compile(&SOURCE.replace(" font-size=\"1.5rem\"", "")).unwrap();
         let result = crate::compare::location(
             &plan,
-            &|| Cards(Arc::new(Mutex::new(None))),
+            &Cards::ready,
             Default::default(),
             "/",
             &Site::default(),

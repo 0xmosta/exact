@@ -8,8 +8,8 @@
 //! value a row refuses (or `none`) unset. Its children are the tree's, in the
 //! order the tree gives its kernel. What a kernel would have refused — a row
 //! outside its domain, a child its parent can't hold, a tree too deep — is
-//! refused here too, and so is what the fold doesn't cover (a virtualized
-//! list, a relative length): the render then renders again with a kernel.
+//! refused here too, and so is what the fold doesn't cover (a relative
+//! length, a design's modes): the render then writes it with a kernel.
 
 use super::{theme::ThemeIndex, *};
 use exact_kernel::id::IdMap;
