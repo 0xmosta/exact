@@ -407,7 +407,7 @@ fn scroll_into_view_commits_admit_drag_data_on_action_and_materialized_rows() {
   state items = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35]
   action poisonAndSeek
     badUrl = "javascript:alert(1)"
-    badFiles = ["Info.plist", "app:/secret/key.txt"]
+    badFiles = ["Info.plist", "app:/data/secret/key.txt"]
     scrollIntoView("feed", 30, block="start")
   view
     column height=400 width=300
@@ -437,7 +437,9 @@ fn scroll_into_view_commits_admit_drag_data_on_action_and_materialized_rows() {
         "{logged:?}"
     );
     assert!(
-        logged.iter().any(|l| l.contains("app:/secret/key.txt")),
+        logged
+            .iter()
+            .any(|l| l.contains("app:/data/secret/key.txt is outside the app's fs.read grants")),
         "{logged:?}"
     );
     assert!(
