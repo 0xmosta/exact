@@ -45,7 +45,18 @@ open stalls, queued items get a share of the remaining time. A second image
 read during the first rejects with `NotReadableError`. Provider-backed
 `readText()` has four workers of its own. Inline text needs no worker.
 
-An agent drive reads its own session pasteboard by default.
+`write` and `writeText` take one `ClipboardItem` of `text/plain`,
+`text/html` and `image/png`. On Android the item's strings (with the app's
+name as the clip's label) must fit 256 KiB, counted as the larger of UTF-8
+bytes and two bytes per UTF-16 unit, or the write rejects with `DataError`.
+Android sanitizes HTML with a strict tokenizer that rejects, with
+`NotAllowedError`, markup a browser would repair, and gives an HTML-only item
+the text of its sanitized HTML. Android does not write `image/png` or data
+given as a promise yet (expo/exact#1588): such a write is refused when it is
+called. A later write supersedes one still waiting, which rejects with
+`AbortError`.
+
+An agent drive reads and writes the clipboard of its own session by default.
 
 See the [clipboard reference](../../docs/reference.md#clipboard-images) for
 writes, platform formats and the Apple paste permission (LLP 1133.006 D6–D7).

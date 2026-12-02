@@ -3729,7 +3729,7 @@ Foreground data code on macOS, iOS, Android and Windows can use `has(type)` and
 `changeCount()` with the `clipboard.probe` grant. These calls work on mount
 and use pasteboard metadata. See [clipboard probes and formats](reference.md#clipboard-images).
 
-Data code can write `text/html` on macOS, iOS and the web. Pass the markup
+Data code can write `text/html` on macOS, iOS, Android and the web. Pass the markup
 as a string in a `ClipboardItem` with an optional `text/plain` fallback.
 The host sanitizes the HTML before writing the item. An iOS write accepts
 a second argument such as `{ apple: { localOnly: true, expirationDate: when } }`,
@@ -3741,6 +3741,8 @@ text})])`, with an `app:/` path to a PNG (or at most 2 MiB of PNG bytes)
 and `writeText(text)`. The host writes a new PNG of the image's pixels, frame
 0 of an animation; convert another format first with
 `storage.fs.compressImage(…, {type: "image/png"})`. Web, macOS and iOS;
+Android writes `writeText` and text items (their strings must fit 256 KiB)
+and refuses `image/png` until expo/exact#1588's part 3;
 Windows accepts the `app:/` path form and `writeText`, but refuses in-memory
 image bytes with `NotSupportedError`. A path's file is at most 64 MiB and
 its image at most 64,000,000 pixels. Windows offers registered `PNG` first,
@@ -3756,7 +3758,7 @@ The app's Contract names the package with a `use` (`use ClipboardItem from
 "@exact/clipboard"`), which links it. Under the agent neither this nor
 `copyText` touches the person's clipboard: the write lands on the session's
 own pasteboard (in memory on the web and Windows), and `state.extensions.clipboard.implementation`
-shows the last one (`EXACT_DEVICE=real` writes the real one on Apple and Windows).
+shows the last one (`EXACT_DEVICE=real` writes the real one on Apple, Android and Windows).
 
 ### Text selection
 
