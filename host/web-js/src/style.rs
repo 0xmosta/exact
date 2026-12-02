@@ -1015,7 +1015,7 @@ pub fn style_writes(id: u16, timeline: bool, written: bool) -> Result<Vec<Write>
         StyleId::TintColor => vec![with("--exact-tint", &TINT_MAP)],
         StyleId::ObjectPosition => vec![
             with("--exact-object-position", &OBJECT_POSITION_MAP),
-            with("object-position", "v=>v==null?v:'var(--exact-tint-offset,var(--exact-object-position,50% 50%))'"),
+            with("object-position", "v=>v==null?v:'var(--exact-object-position,50% 50%)'"),
         ],
         // The rendered page has this fallback before the browser reads the computed fit.
         StyleId::ObjectFit => vec![

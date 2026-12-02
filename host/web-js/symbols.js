@@ -35,7 +35,7 @@ Hooks.image = e => {
   const s = e.getAttribute("data-symbol-source");
   if (s?.startsWith("symbol:icon|")) draw(e, s.slice(7));
   else if (s || e.hasAttribute("data-app-src")) image(e);
-  else template(e, e.getAttribute("src"));
+  else template(e, e.getAttribute("src"), true);
 };
 
 let Table = {}, rolesReady = false;
@@ -317,10 +317,10 @@ function appSource(e, v) {
       .finally(() => inflight.n--);
   }, (e.$appMountKey ??= {}));
 }
-// A raster with a `-exact-tint-color` is a template (element.rs `host_css`, LLP
-// 1011 §3): its alpha masks the tint. A source that becomes a raster takes
-// the mask; one that becomes a symbol (or no tint) drops it.
-const TEMPLATE = ["mask-image", "mask-size", "mask-repeat", "mask-position", "mask-origin", "mask-clip", "--exact-tint-offset"];
+// A raster with a `-exact-tint-color` is a template (element_symbol.rs `tinted_raster`, LLP 1011 §3): its alpha masks
+// the tint, by the page's rule for `data-exact-tinted` (neutral.css). A source that becomes a raster takes the mark and
+// its file as the mask; one that becomes a symbol (or no tint) drops them, and what `tintFit` wrote.
+const TEMPLATE = ["mask-image", "mask-size", "mask-position", "--exact-tint-fit"];
 // The selectors whose rules declare `--exact-tint` (the class rules nest under the root's selector, as `& .c1`), read
 // from the sheets once, and again when a sheet is added (this module's own, a loaded piece's): the scan per image
 // built was 6% of a scrolling feed's task time (LLP 1071.001 A5).
@@ -328,28 +328,24 @@ let Tints = null, Sheets = 0;
 const collect = (rules, into) => { for (const r of rules) { if (r.selectorText && r.style?.getPropertyValue("--exact-tint")) into.add(r.selectorText.replace(/^&\s*/, "")); if (r.cssRules) collect(r.cssRules, into); } };
 const tints = () => { const n = document.styleSheets.length; if (!Tints || n !== Sheets) { Sheets = n; Tints = new Set(); for (const sh of document.styleSheets) { try { collect(sh.cssRules, Tints); } catch {} } } return Tints; };
 const tinted = e => !!e.style.getPropertyValue("--exact-tint") || (e.classList.length > 0 && [...e.classList].some(c => tints().has("." + c)));
-function template(e, v) {
+function template(e, v, literal) {
   if (e.localName !== "img" || !v || !tinted(e)) {
     if (e.$template) {
       for (const p of TEMPLATE) e.style.removeProperty(p);
-      e.style.removeProperty("background-color");
-      e.style.setProperty("object-position", "var(--exact-object-position,50% 50%)");
+      e.removeAttribute("data-exact-tinted");
       e.$template = false;
     }
     return;
   }
   image(e);
-  e.style.setProperty("background-color", "var(--exact-tint)");
-  e.style.setProperty("mask-image", `url(${JSON.stringify(v)})`);
-  e.style.setProperty("mask-size", "var(--exact-tint-size,100% 100%)");
-  e.style.setProperty("mask-repeat", "no-repeat");
-  e.style.setProperty("mask-position", "var(--exact-object-position,50% 50%)");
-  e.style.setProperty("mask-origin", "content-box");
-  e.style.setProperty("mask-clip", "content-box");
-  e.style.setProperty("--exact-tint-offset", "-100000px 0");
-  e.style.setProperty("object-position", "var(--exact-tint-offset,var(--exact-object-position,50% 50%))");
   e.$template = true;
   e.$untemplate = () => template(e, null);
+  // A literal source's mark is the build's or the server's and its class holds its mask: nothing is written here,
+  // and the commit's refresh checks the mask and fits it with the rest.
+  if (literal && e.hasAttribute("data-exact-tinted") && !e.style.getPropertyValue("mask-image")) return;
+  const mask = `url(${JSON.stringify(v)})`;
+  if (e.style.getPropertyValue("mask-image") !== mask) e.style.setProperty("mask-image", mask);
+  if (!e.hasAttribute("data-exact-tinted")) e.setAttribute("data-exact-tinted", "");
   if (!globalThis.__exactRender) tintFit(e);
 }
 function refresh(targets) {
@@ -398,6 +394,9 @@ function refresh(targets) {
   for (const [el, fit, position] of fits) { el.style.setProperty("--exact-symbol-fit", fit); el.style.setProperty("--exact-symbol-position", position); }
   // A symbol's new intrinsic size can change the space its raster siblings have.
   for (const el of rasters) {
+    // A class's mask is the build's URL for the file, which is not the picture's where the page's release moves its
+    // `src` (elements.js `releaseAsset`).
+    if (!el.style.getPropertyValue("mask-image") && getComputedStyle(el).maskImage !== `url("${el.src}")`) el.style.setProperty("mask-image", `url(${JSON.stringify(el.getAttribute("src"))})`);
     tintFit(el);
     if (typeof ScaleDown !== "undefined") { if (getComputedStyle(el).objectFit === "scale-down") ScaleDown.add(el); else ScaleDown.delete(el); }
   }

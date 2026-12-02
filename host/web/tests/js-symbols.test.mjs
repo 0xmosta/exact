@@ -132,9 +132,9 @@ test('a bound raster writes its tint mask during rendering without reading brows
     for (const source of ['assets/first.png', 'assets/next.png']) {
       expect(PropHooks.src(image, source)).toBe(false);
       expect(image.style.getPropertyValue('mask-image')).toBe(`url("${source}")`);
-      expect(image.style.getPropertyValue('mask-clip')).toBe('content-box');
     }
-    expect(image.style.getPropertyValue('mask-position')).toBe('var(--exact-object-position,50% 50%)');
+    // Its mark, for the page's rule, and its file: nothing else is its own.
+    expect([image.hasAttribute('data-exact-tinted'), [...image.props.keys()].sort()]).toEqual([true, ['--exact-tint', 'mask-image']]);
   } finally {
     PropHooks.src(image, null);
     delete globalThis.__exactRender;

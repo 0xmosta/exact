@@ -61,14 +61,22 @@ fn a_tinted_raster_is_its_alpha_masking_the_tint() {
     };
     let mark = create("mark");
     assert!(mark.contains("--exact-tint:light-dark("), "{mark}");
+    // Its style holds its file alone: the page's rule for the mark holds the rest (neutral.css).
+    assert!(mark.contains("\"data-exact-tinted\":\"\""), "{mark}");
     assert!(
-        mark.contains("background-color:var(--exact-tint);mask-image:url(\\\"assets/mark.png\\\");mask-size:var(--exact-tint-size);"),
+        mark.contains("mask-image:url(\\\"assets/mark.png\\\");"),
         "{mark}"
     );
-    assert!(
-        mark.contains("mask-position:var(--exact-object-position,50% 50%);mask-origin:content-box;mask-clip:content-box;--exact-tint-offset:-100000px 0;object-position:var(--exact-tint-offset,var(--exact-object-position));"),
-        "{mark}"
-    );
+    for shared in [
+        "background-color",
+        "mask-size",
+        "mask-repeat",
+        "mask-position",
+        "mask-origin",
+        "mask-clip",
+    ] {
+        assert!(!mark.contains(&format!("{shared}:")), "{shared}: {mark}");
+    }
     assert!(mark.contains("--exact-object-position:7px 11px;"), "{mark}");
     assert!(mark.contains("--exact-tint-size:contain;"), "{mark}");
     assert!(
@@ -81,11 +89,11 @@ fn a_tinted_raster_is_its_alpha_masking_the_tint() {
         down.contains("transition:--exact-tint 0.2s linear 0s;"),
         "{down}"
     );
-    assert!(!create("plain").contains("mask-image"));
-    assert!(
-        !create("symbol").contains("mask-image:url("),
-        "a symbol's mask is the glue's"
-    );
+    for bare in ["plain", "symbol"] {
+        let bare = create(bare);
+        assert!(!bare.contains("mask-image:url("), "{bare}");
+        assert!(!bare.contains("data-exact-tinted"), "{bare}");
+    }
     let wide = host.dispatch(view_with_test_id(&host, "toggle"), Event::Press);
     assert!(
         wide.contains("--exact-tint-size:cover;"),

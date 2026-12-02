@@ -89,9 +89,9 @@ const rasterMaskSize = {
   'scale-down': 'var(--exact-tint-fit,contain)',
 };
 
-// A raster mask follows the computed fit and position, using the decoded size for scale-down.
+// A tinted raster's mask follows the computed fit and position, using the decoded size for scale-down.
 export function tintFit(el) {
-  if (!globalThis.CSS?.supports || !el.style.getPropertyValue('mask-size')) return;
+  if (!globalThis.CSS?.supports || !el.hasAttribute('data-exact-tinted')) return;
   const cs = getComputedStyle(el);
   const fit = cs.objectFit;
   const fits = fit === 'scale-down' && el.complete && fitsContentBox(cs, el.naturalWidth, el.naturalHeight);

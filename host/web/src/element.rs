@@ -323,33 +323,17 @@ pub(super) fn host_css_with_assets(
     if node.is_root && node.style.position_type == exact_kernel::PositionType::Static {
         css.push_str("position:relative;");
     }
-    // A raster image with a `-exact-tint-color` is a template (LLP 1011 §3): its
-    // alpha masks the tint, fitted and positioned in the content box as
-    // `object-fit` fits the picture, which moves out of the box, where the
-    // replaced element's own clip hides it. `scale-down` needs the natural
-    // size, which only the page knows: the glue sets `--exact-tint-fit`.
-    // This masks the box paint too (declared in LLP 1001 §1). An img cannot
-    // paint a ::before/::after layer; keep its replaced-element sizing.
-    if node.node_type == NodeType::Image && node.style.mask.has(StyleId::TintColor) {
-        if let Some(source) = node
-            .props
-            .str(PropId::ImageSource)
-            .filter(|s| !s.starts_with("symbol:"))
-        {
-            if !node.style.mask.has(StyleId::ObjectPosition) {
-                css.push_str("--exact-object-position:50% 50%;");
-            }
-            if !node.style.mask.has(StyleId::ObjectFit) {
-                css.push_str("--exact-tint-size:100% 100%;");
-            }
-            let source = match assets {
-                Some(assets) => super::document::rewrite_media_asset(assets, "img", "src", source),
-                None => std::borrow::Cow::Borrowed(source),
-            };
-            css.push_str("background-color:var(--exact-tint);mask-image:url(");
-            css.push_str(&crate::css::css_string(&source));
-            css.push_str(");mask-size:var(--exact-tint-size);mask-repeat:no-repeat;mask-position:var(--exact-object-position,50% 50%);mask-origin:content-box;mask-clip:content-box;--exact-tint-offset:-100000px 0;object-position:var(--exact-tint-offset,var(--exact-object-position));");
-        }
+    // A tinted raster's own file (`symbol::tinted_raster`). The mask covers the
+    // box's paint too (declared in LLP 1001 §1): an img cannot paint a
+    // ::before/::after layer, and keeps its replaced-element sizing.
+    if let Some(source) = symbol::tinted_raster(node) {
+        let source = match assets {
+            Some(assets) => super::document::rewrite_media_asset(assets, "img", "src", source),
+            None => std::borrow::Cow::Borrowed(source),
+        };
+        css.push_str("mask-image:url(");
+        css.push_str(&crate::css::css_string(&source));
+        css.push_str(");");
     }
     // @ref LLP 1053.000 D4 — linked when the plan names a material.
     if let (Some(name), Some(material)) = (

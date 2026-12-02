@@ -972,13 +972,13 @@ test('retired pictures skip adapters, image switches clear template tint and ref
     switchImg.style.setProperty('--exact-tint', 'red');
     const sSw = scope(() => {
       PropHooks.src(switchImg, 'https://example.com/a.png');
-      expect(switchImg.styles.get('--exact-tint-offset')).toBe('-100000px 0');
+      expect([switchImg.attrs.has('data-exact-tinted'), switchImg.styles.get('mask-image')]).toEqual([true, 'url("https://example.com/a.png")']);
       admitResult = 'denied';
       PropHooks.src(switchImg, 'swatch:blocked');
     }, null, true);
     mounted(sSw);
     expect(switchImg.styles.has('mask-image')).toBe(false);
-    expect(switchImg.styles.has('--exact-tint-offset')).toBe(false);
+    expect(switchImg.attrs.has('data-exact-tinted')).toBe(false);
     expect(switchImg.$why).toBe('denied');
     PropHooks.src(switchImg, 'https://example.com/b.png');
     expect(switchImg.$why).toBeNull();

@@ -3,11 +3,25 @@
 
 use exact_kernel::{PropId, SortedMap, StyleId};
 
-/// Populates symbol attributes and the authored-sizing mark for an `Image` node.
+/// The source of a raster image with a `-exact-tint-color`, a template
+/// (LLP 1011 §3): its alpha masks the tint. The page's sheet holds what every
+/// such picture shares, keyed on `data-exact-tinted` (neutral.css), and the
+/// picture's style holds its file as `mask-image`.
+pub(super) fn tinted_raster<'a>(node: &super::NodeFacts<'a>) -> Option<&'a str> {
+    (node.node_type == exact_kernel::NodeType::Image && node.style.mask.has(StyleId::TintColor))
+        .then(|| node.props.str(PropId::ImageSource))
+        .flatten()
+        .filter(|s| !s.starts_with("symbol:"))
+}
+
+/// Populates the tinted mark, symbol attributes and the authored-sizing mark for an `Image` node.
 /// The sizing mark keeps the zero-specificity default symbol box (`1em * scale`)
 /// from overriding single-axis sizing, `aspect-ratio`, `border-box` padding,
 /// inset stretching, or flex/grid sizing.
 pub(super) fn image_marks(out: &mut SortedMap<String, String>, node: &super::NodeFacts<'_>) {
+    if tinted_raster(node).is_some() {
+        out.insert("data-exact-tinted".into(), String::new());
+    }
     let source = node.props.str(PropId::ImageSource);
     let may_be_symbol = source.is_none() || source.is_some_and(|s| s.starts_with("symbol:"));
     if may_be_symbol && has_authored_sizing(&node.style.written) {

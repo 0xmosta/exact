@@ -75,7 +75,7 @@ impl Em<'_> {
         let src = parts.props.get("src");
         let app = src.is_some_and(|s| s.starts_with("app:/"));
         let symbol = parts.props.contains_key("data-symbol-path");
-        let tint = parts.css.contains("--exact-tint-offset:");
+        let tint = parts.props.contains_key("data-exact-tinted");
         (bound || app || symbol || tint).then_some(bound)
     }
 

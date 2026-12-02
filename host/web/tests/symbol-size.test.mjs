@@ -85,7 +85,7 @@ for (const [file, [stand, names, run]] of Object.entries(RUNTIMES)) {
       const borderBox = 'box-sizing:border-box;width:4.625px;padding:1px;border:1px solid';
       await page.setContent(`<style>${symbolSheet(source)}</style><div id="exact-root">
         ${icon('symbol', '', 'M0 0H1V160H0Z', '0 0 1 160', css)}
-        <img id="raster" style="${css};${borderBox};mask-size:var(--exact-tint-fit,contain)">
+        <img id="raster" data-exact-tinted style="${css};${borderBox};mask-size:var(--exact-tint-fit,contain)">
         </div><script>${stand} ${glueDeclarations(source, names)} globalThis.paint = () => { ${run} };</script>`);
       const fits = await page.evaluate(async () => {
         const raster = document.getElementById('raster');
@@ -158,7 +158,7 @@ async function checkPlacement(engine, file, [stand, names, run], painted) {
           const tint = tinted ? `background-color:red;--exact-object-position:${position};object-position:-100000px 0;mask-size:${maskSize};mask-position:var(--exact-object-position,50% 50%);mask-origin:content-box;mask-clip:content-box;mask-repeat:no-repeat` : '';
           const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}"><path d="M0 0H${w}V${h}H0Z" fill="red"/></svg>`;
           const actual = kind === 'video' ? `<video id="actual-${i}" data-oracle-video="${h}" muted autoplay playsinline style="${css}"></video>`
-            : `<img id="actual-${i}" data-oracle-bitmap ${tinted ? 'data-oracle-tint' : ''} style="${css};${tint}">`;
+            : `<img id="actual-${i}" data-oracle-bitmap ${tinted ? 'data-oracle-tint data-exact-tinted' : ''} style="${css};${tint}">`;
           return `<div class="row">${actual}<img id="oracle-${i}" style="${css};${fit ? '' : 'object-fit:contain'}" src="data:image/svg+xml,${encodeURIComponent(svg)}"></div>`;
         }
         const bottom = h * (overflow ? 2 : 1);
@@ -485,7 +485,7 @@ engineTest.chromium('chromium: loaded raster scale-down follows symbol source an
     await page.setContent(`<div id="exact-root">${cases.map(id => {
       const titled = id.startsWith('title'), symbol = own(`symbol-${id}`, 'circle', `font-size:20px;display:block;flex:none;${titled ? 'width:1em;height:1em' : ''}`);
       const face = titled ? button(`button-${id}`, symbol + `<span id="title-${id}" data-exact-text style="font-size:20px">I</span>`, 'display:flex;flex:none;padding:0;border:0') : symbol;
-      const raster = `<img id="raster-${id}" style="flex:1;min-width:0;height:40px;object-fit:scale-down;mask-size:var(--exact-tint-fit,contain)">`;
+      const raster = `<img id="raster-${id}" data-exact-tinted style="flex:1;min-width:0;height:40px;object-fit:scale-down;mask-size:var(--exact-tint-fit,contain)">`;
       return `<div style="display:flex;width:${titled ? 90 : 70}px;align-items:flex-start">${id.endsWith('before') ? face + raster : raster + face}</div>`;
     }).join('')}</div><script>${stand} ${glueDeclarations(source, names)} globalThis.paint = () => { ${run} };</script>`);
     const result = await page.evaluate(async cases => {
