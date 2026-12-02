@@ -9,6 +9,31 @@ use std::fmt::Write as _;
 
 #[path = "text_style.rs"]
 mod text_style;
+
+/// A node's bindings with their indices, a tinted image's source last:
+/// symbols.js `template` reads the tint when the source arrives, and a source
+/// written before its tint would be no template. Its style rows stay together
+/// (lower.rs `Interleaved`).
+pub(super) fn source_after_tint(
+    plan: &exact_plan::Plan,
+    node_type: NodeType,
+    bindings: impl Iterator<Item = exact_plan::BindingsId>,
+) -> Vec<(usize, exact_plan::BindingsId)> {
+    let mut order: Vec<_> = bindings.enumerate().collect();
+    let is = |b, kind, id| {
+        let b = plan.binding(b);
+        b.kind == kind && b.id == id
+    };
+    if node_type == NodeType::Image
+        && order
+            .iter()
+            .any(|&(_, b)| is(b, BindingKind::Style, StyleId::TintColor as u16))
+    {
+        order.sort_by_key(|&(_, b)| is(b, BindingKind::Prop, PropId::ImageSource as u16));
+    }
+    order
+}
+
 impl Em<'_> {
     /// Clock ticks format cached instants without evaluating app code.
     pub(super) fn live_time(

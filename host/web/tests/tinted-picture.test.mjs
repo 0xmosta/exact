@@ -142,7 +142,7 @@ component App
     } finally { await browser.close(); }
   }, 60_000);
 
-  engineTest.chromium('chromium: adopting and refitting write no style on a picture whose class holds its mask', async () => {
+  engineTest.chromium('chromium: adopting and refitting write no style on a picture the page served with its mask', async () => {
     const browser = await suiteBrowser('chromium');
     try {
       const tab = await open(browser, undefined, () => {
@@ -152,7 +152,7 @@ component App
         globalThis.styleWrites = (id) => { note(observer.takeRecords()); return seen.filter(seen => seen === id).length; };
       });
       const masks = () => tab.evaluate(() => ['literal', 'bound'].map(id => [...document.querySelector(`[data-testid="${id}"]`).style].filter(name => name.startsWith('mask'))));
-      expect([await tab.evaluate(() => globalThis.styleWrites('literal')), await masks()]).toEqual([0, [[], ['mask-image']]]);
+      expect([await tab.evaluate(() => ['literal', 'bound'].map(globalThis.styleWrites)), await masks()]).toEqual([[0, 0], [[], ['mask-image']]]);
       // The swap's commit fits every picture again, and writes the bound one its new file.
       await tab.click('[data-testid="swap"]');
       await tab.waitForFunction(() => getComputedStyle(document.querySelector('[data-testid="bound"]')).maskImage.includes('/c-'));

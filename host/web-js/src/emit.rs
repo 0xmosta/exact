@@ -1133,7 +1133,7 @@ impl Em<'_> {
             self.lower_candidate(i, &parts, element, !kinds.is_empty(), markdown),
             Vec::new(),
         );
-        for (k, b) in row.bindings.iter().enumerate() {
+        for (k, b) in rows::source_after_tint(plan, node_type, row.bindings.iter()) {
             let b = plan.binding(b);
             if self.named_record(i, &b, &e, scope)? {
                 continue;
