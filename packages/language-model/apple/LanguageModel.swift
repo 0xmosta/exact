@@ -468,7 +468,7 @@ public final class LanguageModelModule: ExactPackage {
         switch name {
         case "languageModelAvailability": reply(availability(args))
         case "createLanguageModel":
-            do { try create(args, origin: origin, reply: reply) } catch { refused(error) }
+            do { try create(args, reply: reply) } catch { refused(error) }
         case "prompt", "promptStreaming":
             guard let s = session() else { return reply(["error": "InvalidStateError"]) }
             // A handler of `s`'s own response prompting `s` would wait on itself (D9, reentry).
@@ -538,7 +538,7 @@ public final class LanguageModelModule: ExactPackage {
         }
     }
 
-    private func create(_ args: [String: Any], origin: String, reply: @escaping ([String: Any]) -> Void) throws {
+    private func create(_ args: [String: Any], reply: @escaping ([String: Any]) -> Void) throws {
         if agent { advanceAll() }
         let a = availability(args)
         let state = a["availability"] as? String ?? "unavailable"
@@ -555,9 +555,6 @@ public final class LanguageModelModule: ExactPackage {
         }
         guard state == "downloadable" || state == "downloading" else { return made() }
         if downloading == nil {
-            // A download is a person's act (D5, D10): the app's own call, in the foreground.
-            guard origin == "app" else { say("create: refused, person-required (\(origin) origin) to start a download"); return reply(["error": "NotAllowedError"]) }
-            guard context.foreground else { say("create: refused, a download starts in the foreground"); return reply(["error": "NotAllowedError"]) }
             downloading = 0
             say("download started (agent)")
             announce(Self.availabilityKey)

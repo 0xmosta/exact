@@ -111,11 +111,8 @@
     },
     {
       "send": "createLanguageModel",
-      "download": {
-        "when": "downloadable",
-        "origin": "app",
-        "foreground": true
-      },
+      "origin": "app",
+      "foreground": true,
       "gesture": true,
       "handlers": "tools[].name",
       "options": {

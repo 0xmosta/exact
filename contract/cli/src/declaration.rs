@@ -1004,12 +1004,6 @@ fn substitute(entry: &Value, interface: &Value) -> Result<String, String> {
                 value == "implementation",
                 "`overlays` is \"implementation\"",
             )?,
-            // A send that may start a download (LLP 1133.016 D5, D10): the
-            // availability it starts one in, and what the call needs then.
-            "download" => check(
-                value["when"].is_string(),
-                "`download` names the availability `when` it starts one",
-            )?,
             // The field path in a call's options that names data sources its
             // implementation may run (`invoke`, LLP 1133.016 D15 item 1); and
             // the handle option whose handlers a call's own handles take.

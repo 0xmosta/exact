@@ -12,9 +12,6 @@
 //   work it serves. The web's loop is open: a reply of `tool-call` items is
 //   answered with `tool-response` messages and prompted again, at most 16
 //   calls a response.
-// - A download starts only from the app's own input in the foreground (D5):
-//   the implementation applies the declaration's `download` rule, told the
-//   call's origin, since only it knows the model is `downloadable`.
 // - Under the agent no browser API is used (§9): replies come from the
 //   script `prefer extension language-model.responses=[…]`, a token each 25 ms
 //   of the session clock.
@@ -41,6 +38,8 @@ function cut(text) {
 /** Tokens as §9 cuts them: at the end of each run of whitespace. */
 const tokens = text => text ? text.split(/(?<=\s)(?=\S)/) : [];
 const errorOf = (e, fallback = 'OperationError') => ({ error: typeof e?.name === 'string' && /Error$/.test(e.name) ? e.name : fallback });
+/** What a response that failed with `e` reads: a call's own error answer carries no reason. */
+const failureOf = e => ({ ...errorOf(e), reason: typeof e?.reason === 'string' ? e.reason : null });
 const isError = v => v && typeof v === 'object' && !Array.isArray(v) && Object.keys(v).length === 1 && typeof v.error === 'string';
 
 export function implementation({ changed, agent, now, foreground, log, invoke }) {
@@ -83,6 +82,27 @@ export function implementation({ changed, agent, now, foreground, log, invoke })
   };
   // A page shown again re-reads availability (D5): a model may have arrived or gone while it was hidden.
   if (Browser && typeof document === 'object') document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') announce(AVAILABILITY); });
+
+  // The creates whose downloads are running: the newest one's progress is the availability's.
+  const browserDownloads = new Set();
+  /** The browser's create, a download it starts read as `downloading` with its `progress` while it runs (D5). */
+  async function createBrowser(options) {
+    const download = { progress: 0 };
+    try {
+      return await Browser.create({ ...options, monitor: m => m.addEventListener('downloadprogress', e => {
+        download.progress = e.loaded;
+        browserDownloads.add(download);
+        downloading = download;
+        announce(AVAILABILITY);
+      }) });
+    } finally {
+      browserDownloads.delete(download);
+      if (downloading === download) {
+        downloading = [...browserDownloads].at(-1) ?? null;
+        announce(AVAILABILITY);
+      }
+    }
+  }
 
   // ---------------------------------------------------------------- sessions and turns
   const windowOf = s => agent ? agentWindow : s.window;
@@ -132,24 +152,48 @@ export function implementation({ changed, agent, now, foreground, log, invoke })
     s.stale = true;
     s.creating = null;
   }
-  /** The browser's session for `s`, built from the transcript when it has none or the transcript changed under it. */
-  async function platform(s) {
+  /** Why a call from `origin` may not build a browser session now, or null: a build is a create, which may download the model (D5). */
+  const unbuildable = origin => origin !== 'app' ? `person-required (${origin} origin)` : foreground() ? null : 'not in the foreground';
+  function refusedRebuild(why) {
+    say(`rebuild: refused, ${why}`);
+    return Object.assign(new DOMException(why, 'NotAllowedError'), { refused: true });
+  }
+  /**
+   * The browser's session for `s`, built from the transcript when it has none or the transcript changed under it.
+   * Only the app's own call (`origin`) in the foreground builds one, and only while the model reads `available`;
+   * any caller takes a live session or a build already running.
+   */
+  async function platform(s, origin) {
     if (s.platform && !s.stale) return s.platform;
     if (s.creating) return s.creating;
     s.platform?.destroy?.();
     s.platform = null;
-    const creating = Browser.create({ ...s.options, initialPrompts: messagesOf(s) }).then(made => {
-      // An abort can admit another prompt while this create is pending.
+    const requireBuildable = () => { const why = unbuildable(origin); if (why) throw refusedRebuild(why); };
+    requireBuildable();
+    // An abort can admit another prompt while the availability read or create is pending.
+    const checkCurrent = made => {
       if (lookup(s.id) !== s || s.creating !== creating) {
-        made.destroy?.();
+        made?.destroy?.();
         throw new DOMException('The session changed while its browser session was being created', 'AbortError');
       }
+    };
+    const creating = (async () => {
+      const available = await Browser.availability(s.options);
+      checkCurrent();
+      if (available !== 'available') {
+        announce(AVAILABILITY);
+        if (available === 'unavailable') throw new DOMException('The model is unavailable', 'NotSupportedError');
+        throw Object.assign(new DOMException('The model is not ready', 'OperationError'), { reason: 'model-not-ready' });
+      }
+      requireBuildable();
+      const made = await createBrowser({ ...s.options, initialPrompts: messagesOf(s) });
+      checkCurrent(made);
       s.platform = made;
       s.stale = false;
       made.addEventListener?.('contextoverflow', () => { s.overflowed = true; });
       if (made.contextWindow ?? made.inputQuota) s.window = made.contextWindow ?? made.inputQuota;
       return made;
-    }).finally(() => { if (s.creating === creating) s.creating = null; });
+    })().finally(() => { if (s.creating === creating) s.creating = null; });
     s.creating = creating;
     return creating;
   }
@@ -256,7 +300,7 @@ export function implementation({ changed, agent, now, foreground, log, invoke })
     const r = {
       id: `response-${++serial}`, session: s, state: 'generating', text: '', calls: [], overflowed: false, error: null,
       schema, typed, omit: !!args.omitResponseConstraintInput, whole: !streaming, turn: { input: args.input, calls: [], reply: null },
-      handle: streaming ? null : s.id, request: how?.request ?? null,
+      handle: streaming ? null : s.id, origin: how?.origin, request: how?.request ?? null,
     };
     responses.set(r.id, r);
     if (r.request != null) byRequest.set(r.request, r);
@@ -267,8 +311,9 @@ export function implementation({ changed, agent, now, foreground, log, invoke })
     return r;
   }
 
+  const inputCost = r => cost(r.turn.input) + (r.schema && !r.omit ? schemaCost(r.schema) : 0);
   /** The input fitted to the window, evicting oldest turns (D6): false, with the response failed, when it cannot. */
-  function admitInput(r, extra = cost(r.turn.input) + (r.schema && !r.omit ? schemaCost(r.schema) : 0)) {
+  function admitInput(r, extra = inputCost(r)) {
     const s = r.session, had = s.turns.length;
     s.responding = r;
     const fits = fit(s, extra);
@@ -346,8 +391,11 @@ export function implementation({ changed, agent, now, foreground, log, invoke })
     if (r.state !== 'generating') return;
     const s = r.session;
     let session;
-    try { session = await platform(s); } catch (e) {
-      if (r.state === 'generating') { s.turns.push(r.turn); end(r, 'failed', errorOf(e)); }
+    try { session = await platform(s, r.origin); } catch (e) {
+      if (r.state !== 'generating') return;
+      // A caller refused the rebuild has not reached the session, so nothing of it is committed. Any other
+      // failure keeps its input (D6), admitted as one that reached the model is.
+      if (e?.refused || admitInput(r)) end(r, 'failed', failureOf(e));
       return;
     }
     // A response that ended during an await before admission has freed the session for its next call; admitting its
@@ -361,9 +409,14 @@ export function implementation({ changed, agent, now, foreground, log, invoke })
     let extra;
     const measure = session.measureContextUsage ?? session.measureInputUsage;
     if (measure) try { extra = await measure.call(session, input, options); } catch {}
-    if (r.state !== 'generating' || !admitInput(r, extra)) return;
+    if (r.state !== 'generating') return;
+    extra ??= inputCost(r);
+    // An input that evicts leaves the session to rebuild: a caller that may not is refused before anything is evicted.
+    const why = counted(s) + extra > windowOf(s) && s.turns.length ? unbuildable(r.origin) : null;
+    if (why) { end(r, 'failed', errorOf(refusedRebuild(why))); return; }
+    if (!admitInput(r, extra)) return;
     try {
-      if (r.overflowed) session = await platform(s);
+      if (r.overflowed) session = await platform(s, r.origin);
       for (;;) {
         if (r.state !== 'generating') return;
         // Text pieces land in the cell as they come; a `tool-call` item is collected (the explainer's open loop).
@@ -400,7 +453,7 @@ export function implementation({ changed, agent, now, foreground, log, invoke })
       end(r, 'complete');
     } catch (e) {
       if (r.state !== 'generating' && r.state !== 'calling-tool') return;
-      const failure = errorOf(e);
+      const failure = failureOf(e);
       if (failure.error === 'QuotaExceededError') s.overflowed = r.overflowed = true;
       invalidate(s);
       end(r, failure.error === 'AbortError' ? 'aborted' : 'failed', failure.error === 'AbortError' ? null : failure);
@@ -423,7 +476,7 @@ export function implementation({ changed, agent, now, foreground, log, invoke })
     async languageModelAvailability(args = {}) {
       return agent ? agentAvailability() : browserAvailability(args);
     },
-    async createLanguageModel(args = {}, how = {}) {
+    async createLanguageModel(args = {}) {
       if (agent) advanceAll();
       const available = agent ? agentAvailability() : null;
       if (agent) {
@@ -431,9 +484,6 @@ export function implementation({ changed, agent, now, foreground, log, invoke })
         if (args.tools?.length && !available.tools) return { error: 'NotSupportedError' };
         if (available.availability === 'downloadable' || available.availability === 'downloading') {
           if (!downloading) {
-            // A download is a person's act (D5, D10): the app's own call, in the foreground.
-            if (how.origin !== 'app') { say(`create: refused, person-required (${how.origin} origin) to start a download`); return { error: 'NotAllowedError' }; }
-            if (!foreground()) { say('create: refused, a download starts in the foreground'); return { error: 'NotAllowedError' }; }
             downloading = { progress: 0 };
             say('download started (agent)');
             announce(AVAILABILITY);
@@ -444,6 +494,8 @@ export function implementation({ changed, agent, now, foreground, log, invoke })
         try { return createdOr(makeSession(args)); } catch (e) { return errorOf(e, 'TypeError'); }
       }
       if (!Browser) return { error: 'NotSupportedError' };
+      // Admission saw the page shown; a call that waited for this module to load may find it hidden (D5).
+      if (!foreground()) { say('create: refused, not in the foreground'); return { error: 'NotAllowedError' }; }
       // The browser's create runs here, inside the press's dispatch when it came from one, so its activation holds (D15 item 5).
       let made;
       try {
@@ -453,20 +505,12 @@ export function implementation({ changed, agent, now, foreground, log, invoke })
           expectedInputs: args.expectedInputs,
           expectedOutputs: draft.tools.length ? [...(args.expectedOutputs ?? [{ type: 'text' }]), { type: 'tool-call' }] : args.expectedOutputs,
           initialPrompts: messagesOf({ ...draft, turns: draft.turns }),
-          monitor: m => m.addEventListener('downloadprogress', e => {
-            downloading ??= { progress: 0 };
-            downloading.progress = e.loaded;
-            announce(AVAILABILITY);
-          }),
         };
-        const creating = Browser.create(options);
-        made = await creating;
+        made = await createBrowser(options);
       } catch (e) {
-        downloading = null;
         say(`create: ${e?.name ?? 'failed'}: ${e?.message ?? e}`);
         return errorOf(e, 'NotSupportedError');
       }
-      if (downloading) { downloading = null; announce(AVAILABILITY); }
       try { return createdOr(makeSession(args, made)); } catch (e) { made.destroy?.(); return errorOf(e, 'TypeError'); }
     },
     async prompt(args, how) {
@@ -547,10 +591,10 @@ export function implementation({ changed, agent, now, foreground, log, invoke })
       drop(s, 'destroyed by the app');
       return done(session);
     },
-    async prewarmLanguageModel({ session }) {
+    async prewarmLanguageModel({ session }, how) {
       const s = lookup(session);
       if (!s) return { error: 'InvalidStateError' };
-      if (!agent && Browser) try { await platform(s); } catch (e) { return errorOf(e); }
+      if (!agent && Browser) try { await platform(s, how?.origin); } catch (e) { return errorOf(e); }
       return done(session);
     },
     /** Under the agent: the preferred availability, laid over the agent model's, and the script, rate and window (§9). */

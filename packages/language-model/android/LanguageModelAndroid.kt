@@ -100,7 +100,7 @@ class MlKit(private val m: LanguageModelModule) {
     }
 
     /** A create: at once while available, after a download this call may start while downloadable (D5, D10). */
-    fun create(args: JSONObject, origin: String, made: (Int) -> Unit, reply: (JSONObject) -> Unit) {
+    fun create(args: JSONObject, made: (Int) -> Unit, reply: (JSONObject) -> Unit) {
         val model = client(args.optJSONObject("android") ?: JSONObject())
         scope.launch {
             val a = read(model)
@@ -109,7 +109,8 @@ class MlKit(private val m: LanguageModelModule) {
                 "unavailable" -> reply(JSONObject().put("error", "NotSupportedError"))
                 else -> {
                     if (download == null) {
-                        if (!m.startsDownload(origin)) return@launch reply(JSONObject().put("error", "NotAllowedError"))
+                        // Admission saw the app in the foreground; the status read above may have outlasted it (D5).
+                        if (!m.context.foreground) return@launch reply(JSONObject().put("error", "NotAllowedError"))
                         startDownload(model)
                     }
                     waiting += { ok ->

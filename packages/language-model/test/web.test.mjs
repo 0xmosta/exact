@@ -2,17 +2,21 @@
 import { afterEach, expect, test } from 'bun:test';
 import { implementation } from '../web/index.js';
 
+const app = { origin: 'app' }, tool = { origin: 'tool' };
+const availabilityKey = 'language-model.languageModelAvailability';
 const implementations = [];
 afterEach(() => { for (const impl of implementations.splice(0)) impl.destroy(); });
 
-function browser(promptStreaming, invoke = async () => ({ text: 'null' }), beforeCreate = () => {}, append = async () => {}) {
+function browser(promptStreaming, invoke = async () => ({ text: 'null' }), beforeCreate = () => {}, append = async () => {},
+  { foreground = () => true, availability = () => 'available', changed = () => {}, log } = {}) {
   const created = [], prompts = [], destroyed = [];
   const previous = Object.getOwnPropertyDescriptor(globalThis, 'LanguageModel');
   globalThis.LanguageModel = class {
+    static async availability(options) { return availability(options); }
     static async create(options) {
       const id = created.length;
       created.push(options);
-      await beforeCreate(id);
+      await beforeCreate(id, options);
       return {
         contextWindow: 4096,
         promptStreaming(input, options) { prompts.push({ id, input }); return promptStreaming(input, options); },
@@ -23,7 +27,7 @@ function browser(promptStreaming, invoke = async () => ({ text: 'null' }), befor
   };
   let impl;
   try {
-    impl = implementation({ agent: false, now: () => 0, foreground: () => true, changed() {}, invoke });
+    impl = implementation({ agent: false, now: () => 0, foreground, changed, log, invoke });
   } finally {
     if (previous) Object.defineProperty(globalThis, 'LanguageModel', previous);
     else delete globalThis.LanguageModel;
@@ -31,6 +35,138 @@ function browser(promptStreaming, invoke = async () => ({ text: 'null' }), befor
   implementations.push(impl);
   return { impl, created, prompts, destroyed };
 }
+
+test('tools can prompt a live session, and only the foreground app can start a rebuild', async () => {
+  let visible = true;
+  const checked = [], journal = [];
+  const { impl, created, prompts } = browser(async function* () { yield 'A reply.'; }, undefined, undefined, undefined, {
+    foreground: () => visible,
+    availability: options => { checked.push(options); return 'available'; },
+    log: line => journal.push(line),
+  });
+  const expectedInputs = [{ type: 'text', languages: ['en'] }];
+  const source = await impl.createLanguageModel({ expectedInputs }, app);
+  expect(await impl.prompt({ session: source.id, input: 'Live' }, tool)).toMatchObject({ text: 'A reply.' });
+
+  const { id: session } = await impl.cloneLanguageModel({ session: source.id });
+  const refused = { error: 'NotAllowedError' };
+  expect(await impl.prompt({ session, input: 'From a tool' }, tool)).toEqual(refused);
+  const { id: streamed } = await impl.promptStreaming({ session, input: 'Streamed from a tool' }, tool);
+  expect(await impl.prewarmLanguageModel({ session }, tool)).toEqual(refused);
+  expect(await impl.languageModelResponse({ response: streamed })).toMatchObject({ state: 'failed', ...refused });
+  visible = false;
+  expect(await impl.prompt({ session, input: 'While hidden' }, app)).toEqual(refused);
+  expect(await impl.createLanguageModel({}, app)).toEqual(refused);
+  expect(checked).toEqual([]);
+  expect(created).toHaveLength(1);
+  expect(journal.filter(line => line.includes('refused'))).toEqual([
+    'language-model: rebuild: refused, person-required (tool origin)',
+    'language-model: rebuild: refused, person-required (tool origin)',
+    'language-model: rebuild: refused, person-required (tool origin)',
+    'language-model: rebuild: refused, not in the foreground',
+    'language-model: create: refused, not in the foreground',
+  ]);
+
+  visible = true;
+  expect(await impl.prompt({ session, input: 'From the app' }, app)).toMatchObject({ text: 'A reply.' });
+  expect(checked).toEqual([{ expectedInputs, expectedOutputs: undefined }]);
+  expect(created).toHaveLength(2);
+  // A refused prompt left nothing in the transcript the rebuild replays.
+  expect(created[1].initialPrompts).toEqual([{ role: 'user', content: 'Live' }, { role: 'assistant', content: 'A reply.' }]);
+  expect(prompts).toEqual([{ id: 0, input: 'Live' }, { id: 1, input: 'From the app' }]);
+});
+
+test('an input that would evict is refused to a caller that cannot rebuild, and evicts nothing', async () => {
+  const { impl, created, prompts } = browser(async function* () { yield 'ok'; });
+  const { id: session } = await impl.createLanguageModel({}, app);
+  // 4,000 bytes cost 1,004 tokens and each reply 5: four exchanges fill 4,036 of the stand-in's 4,096.
+  const long = n => `${n}`.repeat(4000);
+  for (const n of [1, 2, 3]) await impl.prompt({ session, input: long(n) }, app);
+  expect(await impl.prompt({ session, input: long(4) }, tool)).toMatchObject({ text: 'ok', overflowed: false });
+  expect(await impl.prompt({ session, input: long(5) }, tool)).toEqual({ error: 'NotAllowedError' });
+  expect(await impl.prompt({ session, input: 'Short' }, tool)).toMatchObject({ text: 'ok', overflowed: false });
+  expect(created).toHaveLength(1);
+
+  expect(await impl.prompt({ session, input: long(6) }, app)).toMatchObject({ text: 'ok', overflowed: true });
+  expect(created).toHaveLength(2);
+  expect(created[1].initialPrompts.filter(m => m.role === 'user').map(m => m.content)).toEqual([long(2), long(3), long(4), 'Short']);
+  expect(prompts.map(p => p.id)).toEqual([0, 0, 0, 0, 0, 1]);
+});
+
+test('a rebuild announces an absent model and fails whole and streaming prompts', async () => {
+  let available = 'downloadable';
+  const announced = [];
+  const { impl, created } = browser(async function* () {}, undefined, undefined, undefined, {
+    availability: () => available,
+    changed: key => announced.push(key),
+  });
+  const source = await impl.createLanguageModel({}, app);
+  const { id: session } = await impl.cloneLanguageModel({ session: source.id });
+  const failure = { error: 'OperationError', reason: 'model-not-ready' };
+  expect(await impl.prompt({ session, input: 'Whole' }, app)).toEqual({ error: failure.error });
+  expect(announced.splice(0)).toContain(availabilityKey);
+
+  const { id: response } = await impl.promptStreaming({ session, input: 'Stream' }, app);
+  // A queued append answers after the response has ended.
+  await impl.appendLanguageModel({ session, input: 'Remember this' });
+  expect(await impl.languageModelResponse({ response })).toMatchObject({ state: 'failed', ...failure });
+  expect(announced.splice(0)).toContain(availabilityKey);
+
+  available = 'unavailable';
+  expect(await impl.prewarmLanguageModel({ session }, app)).toEqual({ error: 'NotSupportedError' });
+  expect(announced.splice(0)).toEqual([availabilityKey]);
+  available = 'downloadable';
+  expect(await impl.prewarmLanguageModel({ session }, app)).toEqual({ error: failure.error });
+  expect(created).toHaveLength(1);
+
+  // Each failed prompt keeps its input, within the window: five of 1,004 tokens leave the four that fit 4,096.
+  const long = n => `${n}`.repeat(4000);
+  for (let n = 1; n <= 5; n++) await impl.prompt({ session, input: long(n) }, app);
+  available = 'available';
+  expect(await impl.prewarmLanguageModel({ session }, app)).toEqual({ id: session });
+  expect(created[1].initialPrompts.filter(m => m.role === 'user').map(m => m.content)).toEqual([2, 3, 4, 5].map(long));
+});
+
+test('a rebuild rechecks the foreground and reports a download that starts after the availability read', async () => {
+  let visible = true, status = 'available';
+  const checking = Promise.withResolvers(), checked = Promise.withResolvers();
+  const downloading = Promise.withResolvers(), finish = Promise.withResolvers();
+  const announced = [];
+  let availability = () => { checking.resolve(); return checked.promise; };
+  const { impl, created } = browser(async function* () { yield 'A reply.'; }, undefined, (id, options) => {
+    if (id === 0) return;
+    status = 'downloadable';
+    const monitor = new EventTarget();
+    options.monitor?.(monitor);
+    monitor.dispatchEvent(Object.assign(new Event('downloadprogress'), { loaded: 0.5 }));
+    downloading.resolve();
+    return finish.promise;
+  }, undefined, {
+    foreground: () => visible,
+    availability: () => availability(),
+    changed: key => announced.push(key),
+  });
+  const source = await impl.createLanguageModel({}, app);
+  const { id: session } = await impl.cloneLanguageModel({ session: source.id });
+  const hidden = impl.prompt({ session, input: 'Before hiding' }, app);
+  await checking.promise;
+  visible = false;
+  checked.resolve('available');
+  expect(await hidden).toEqual({ error: 'NotAllowedError' });
+  expect(created).toHaveLength(1);
+
+  visible = true;
+  availability = () => status;
+  announced.length = 0;
+  const reply = impl.prompt({ session, input: 'After showing' }, app);
+  await downloading.promise;
+  expect(await impl.languageModelAvailability()).toMatchObject({ availability: 'downloading', progress: 0.5 });
+  expect(announced.splice(0)).toEqual([availabilityKey]);
+  finish.resolve();
+  expect(await reply).toMatchObject({ text: 'A reply.' });
+  expect(await impl.languageModelAvailability()).toMatchObject({ availability: 'downloadable' });
+  expect(announced).toContain(availabilityKey);
+});
 
 for (const partial of ['', 'A partial reply.']) {
   test(`an app abort rebuilds the browser session with its input and ${partial ? 'partial' : 'empty'} reply`, async () => {
@@ -50,12 +186,12 @@ for (const partial of ['', 'A partial reply.']) {
       { role: 'assistant', content: 'An earlier answer.' },
     ];
     const { id: session } = await impl.createLanguageModel({ initialPrompts }, { origin: 'app' });
-    const { id: response } = await impl.promptStreaming({ session, input: 'A question' });
+    const { id: response } = await impl.promptStreaming({ session, input: 'A question' }, app);
     await started.promise;
     expect(await impl.languageModelResponse({ response })).toMatchObject({ state: 'generating', text: partial });
 
     // The next prompt is already queued when abort frees the session.
-    const next = impl.prompt({ session, input: 'Follow up' });
+    const next = impl.prompt({ session, input: 'Follow up' }, app);
     await impl.abortLanguageModelResponse({ response });
     expect(await next).toMatchObject({ text: 'Next reply.' });
     expect(created).toHaveLength(2);
@@ -68,7 +204,7 @@ for (const partial of ['', 'A partial reply.']) {
     expect(prompts).toEqual([{ id: 0, input: 'A question' }, { id: 1, input: 'Follow up' }]);
     expect(await impl.languageModelResponse({ response })).toMatchObject({ state: 'aborted', text: partial });
 
-    await impl.prompt({ session, input: 'After completion' });
+    await impl.prompt({ session, input: 'After completion' }, app);
     expect(created).toHaveLength(2);
     expect(prompts.at(-1)).toEqual({ id: 1, input: 'After completion' });
   });
@@ -86,9 +222,9 @@ for (const stop of ['destroy-session', 'dispose', 'destroy-app']) {
       await stopped;
     });
     const { id: session } = await impl.createLanguageModel({}, { origin: 'app' });
-    const { id: response } = await impl.promptStreaming({ session, input: 'A question' });
+    const { id: response } = await impl.promptStreaming({ session, input: 'A question' }, app);
     await started.promise;
-    const queued = impl.prompt({ session, input: 'Follow up' });
+    const queued = impl.prompt({ session, input: 'Follow up' }, app);
     const settled = [];
     const appended = impl.appendLanguageModel({ session, input: 'An appended question' });
     const cloned = impl.cloneLanguageModel({ session });
@@ -128,18 +264,18 @@ test('a superseded browser rebuild cannot replace the session that completed a n
     if (id === 1) { creating.resolve(); return release.promise; }
   });
   const { id: session } = await impl.createLanguageModel({}, { origin: 'app' });
-  const { id: a } = await impl.promptStreaming({ session, input: 'A' });
+  const { id: a } = await impl.promptStreaming({ session, input: 'A' }, app);
   await started.promise;
   await impl.abortLanguageModelResponse({ response: a });
-  const { id: b } = await impl.promptStreaming({ session, input: 'B' });
+  const { id: b } = await impl.promptStreaming({ session, input: 'B' }, app);
   await creating.promise;
   await impl.abortLanguageModelResponse({ response: b });
-  expect(await impl.prompt({ session, input: 'C' })).toMatchObject({ text: 'C reply.' });
+  expect(await impl.prompt({ session, input: 'C' }, app)).toMatchObject({ text: 'C reply.' });
 
   release.resolve();
   // Join the held creation and its continuations before checking which cache survived.
   await new Promise(setImmediate);
-  expect(await impl.prompt({ session, input: 'D' })).toMatchObject({ text: 'D reply.' });
+  expect(await impl.prompt({ session, input: 'D' }, app)).toMatchObject({ text: 'D reply.' });
   expect(prompts).toEqual([{ id: 0, input: 'A' }, { id: 2, input: 'C' }, { id: 2, input: 'D' }]);
   expect(created).toHaveLength(3);
   expect(created[2].initialPrompts).toEqual([
@@ -159,11 +295,11 @@ for (const stop of [false, true]) {
     const initialPrompts = [{ role: 'user', content: 'Earlier input' }];
     const source = await impl.createLanguageModel({ initialPrompts }, { origin: 'app' });
     const { id: session } = await impl.cloneLanguageModel({ session: source.id });
-    const prewarm = impl.prewarmLanguageModel({ session });
+    const prewarm = impl.prewarmLanguageModel({ session }, app);
     await creating.promise;
     let reply;
     if (stop) await impl.destroyLanguageModel({ session });
-    else reply = impl.prompt({ session, input: 'A question' });
+    else reply = impl.prompt({ session, input: 'A question' }, tool);
     release.resolve();
 
     expect(await prewarm).toEqual(stop ? { error: 'AbortError' } : { id: session });
@@ -183,13 +319,13 @@ test('an append invalidates a pending prewarm built without the appended input',
   });
   const source = await impl.createLanguageModel({}, { origin: 'app' });
   const { id: session } = await impl.cloneLanguageModel({ session: source.id });
-  const prewarm = impl.prewarmLanguageModel({ session });
+  const prewarm = impl.prewarmLanguageModel({ session }, app);
   await creating.promise;
   expect(await impl.appendLanguageModel({ session, input: 'Remember this' })).toMatchObject({ id: session });
   release.resolve();
   expect(await prewarm).toEqual({ error: 'AbortError' });
 
-  expect(await impl.prompt({ session, input: 'A question' })).toMatchObject({ text: 'A reply.' });
+  expect(await impl.prompt({ session, input: 'A question' }, app)).toMatchObject({ text: 'A reply.' });
   expect(created).toHaveLength(3);
   expect(created[2].initialPrompts).toEqual([{ role: 'user', content: 'Remember this' }]);
   expect(prompts).toEqual([{ id: 2, input: 'A question' }]);
@@ -209,9 +345,9 @@ for (const stop of ['destroy-session', 'dispose', 'destroy-app']) {
       if (id === 1) { creating.resolve(); return release.promise; }
     });
     const { id: session } = await impl.createLanguageModel({}, { origin: 'app' });
-    const { id: response } = await impl.promptStreaming({ session, input: 'A question' });
+    const { id: response } = await impl.promptStreaming({ session, input: 'A question' }, app);
     await started.promise;
-    const pending = impl.prompt({ session, input: 'Follow up' });
+    const pending = impl.prompt({ session, input: 'Follow up' }, app);
     await impl.abortLanguageModelResponse({ response });
     await creating.promise;
 
@@ -267,8 +403,8 @@ for (const phase of ['buffered', 'stream-end']) {
       });
       const { id: session } = await impl.createLanguageModel({ tools }, { origin: 'app' });
       const pending = stop === 'cancel'
-        ? impl.prompt({ session, input: 'Go' }, { request: 7 })
-        : impl.promptStreaming({ session, input: 'Go' });
+        ? impl.prompt({ session, input: 'Go' }, { ...app, request: 7 })
+        : impl.promptStreaming({ session, input: 'Go' }, app);
       const { response, ended } = await stopped.promise;
       expect(ended).toMatchObject(stop.startsWith('destroy') ? { error: 'InvalidStateError' } : {
         state: 'aborted', text: phase === 'buffered' ? '' : 'A partial reply.', toolCalls: [],
@@ -294,8 +430,8 @@ for (const stop of ['abort', 'cancel', 'dispose', 'destroy-session', 'destroy-ap
     });
     const { id: session } = await impl.createLanguageModel({ tools }, { origin: 'app' });
     const pending = stop === 'cancel'
-      ? impl.prompt({ session, input: 'Go' }, { request: 7 })
-      : impl.promptStreaming({ session, input: 'Go' });
+      ? impl.prompt({ session, input: 'Go' }, { ...app, request: 7 })
+      : impl.promptStreaming({ session, input: 'Go' }, app);
     await entered.promise;
     const response = impl.state().responses[0].id;
     const calling = await impl.languageModelResponse({ response });
@@ -331,7 +467,7 @@ test('an uninterrupted browser reply runs every tool and prompts with their resu
     return { text: JSON.stringify(args.n) };
   });
   const { id: session } = await impl.createLanguageModel({ tools }, { origin: 'app' });
-  expect(await impl.prompt({ session, input: 'Go' })).toMatchObject({ text: 'Done.' });
+  expect(await impl.prompt({ session, input: 'Go' }, app)).toMatchObject({ text: 'Done.' });
   expect(invoked).toEqual([1, 2].map(n => ({ name: 'charge', args: { n } })));
   expect(prompts[1].input).toEqual([{ role: 'user', content: [1, 2].map(n => ({
     type: 'tool-response', value: { callID: `c${n}`, name: 'charge', result: [{ type: 'text', value: `${n}` }], error: undefined },
@@ -355,7 +491,7 @@ for (const ending of ['resolves', 'rejects', 'destroy-session']) {
     const { id: session } = await impl.createLanguageModel({}, { origin: 'app' });
     const first = impl.appendLanguageModel({ session, input: 'First' });
     await entered.promise;
-    const reply = impl.prompt({ session, input: 'A question' });
+    const reply = impl.prompt({ session, input: 'A question' }, app);
     const clone = impl.cloneLanguageModel({ session });
     const second = impl.appendLanguageModel({ session, input: 'Second' });
     await new Promise(setImmediate);
@@ -413,20 +549,20 @@ test('a stream is kept by its call only while it is live, and a destroyed sessio
   const sizes = () => maps.map(m => m.size);
   const { id: session } = await impl.createLanguageModel({}, { origin: 'app' });
   for (let request = 1; request <= 100; request++) {
-    const { id } = await impl.promptStreaming({ session, input: `question ${request}` }, { request });
+    const { id } = await impl.promptStreaming({ session, input: `question ${request}` }, { ...app, request });
     expect(await impl.languageModelResponse({ response: id })).toMatchObject({ state: 'complete' });
   }
   expect(sizes()).toEqual([1, 8, 0]);
 
   // A live one stays until its call is let go, which still aborts it.
   impl.preferred({ rate: 0, responses: [{ text: 'held', hold: true }, { text: 'held', hold: true }] });
-  const { id: held } = await impl.promptStreaming({ session, input: 'held' }, { request: 101 });
+  const { id: held } = await impl.promptStreaming({ session, input: 'held' }, { ...app, request: 101 });
   expect(sizes()[2]).toBe(1);
   impl.cancel(101);
   expect(await impl.languageModelResponse({ response: held })).toMatchObject({ state: 'aborted' });
   expect(sizes()[2]).toBe(0);
 
-  await impl.promptStreaming({ session, input: 'held again' }, { request: 102 });
+  await impl.promptStreaming({ session, input: 'held again' }, { ...app, request: 102 });
   await impl.destroyLanguageModel({ session });
   expect(sizes()).toEqual([0, 0, 0]);
 });

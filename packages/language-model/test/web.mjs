@@ -16,8 +16,8 @@
 //
 // `--agent` drives the fixture under the agent instead (§10's drives 7 and
 // 8 on the web runtime): a constrained prompt's typed answer, a tool's round
-// trip, a handler that prompts its own session, a handler that would start a
-// download, and a superseded prompt cancelled at the implementation.
+// trip, a handler that prompts its own session, a handler that would create
+// a session, and a superseded prompt cancelled at the implementation.
 //
 // usage: bun packages/language-model/test/web.mjs [--agent] [chromium] [firefox] [webkit]
 //   (every engine by default; `bunx playwright@1.65.1 install firefox webkit` first)

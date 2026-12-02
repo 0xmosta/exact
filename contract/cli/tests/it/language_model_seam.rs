@@ -2,7 +2,7 @@
 //! items 1-3; §10's drives 7 and 8), with the implementation played as the
 //! host's native slot and the data module's `tools` by a Rust stand-in:
 //! a handler runs only for a handle whose call listed it, under the `tool`
-//! origin, which each module call it makes carries; a send let go is
+//! origin, which prevents it from creating a session; a send let go is
 //! cancelled at the implementation; a poll ends with its answer.
 
 use crate::source::{boxed, Source};
@@ -142,9 +142,8 @@ impl exact_runner::DataSource for Tools {
 type Calls = Arc<Mutex<Vec<Json>>>;
 type Held = Arc<Mutex<Vec<Reply>>>;
 
-/// A runner over the app, its implementation bound as in production: a
-/// create answers `s1` unless a tool made it (the download rule's
-/// refusal); a prompt is held until the test answers it; a response reads
+/// A runner over the app with its implementation bound as in production.
+/// A create answers `s1`, a prompt waits for the test, and a response reads
 /// `generating` until `r1` has ended.
 fn boot(name: &str) -> (App, Runner<Source>, Calls, Held) {
     let app = App::new(name);
@@ -164,9 +163,6 @@ fn boot(name: &str) -> (App, Runner<Source>, Calls, Held) {
         let v: Json = serde_json::from_slice(&body).unwrap();
         seen.lock().unwrap().push(v.clone());
         let answer = match (v["send"].as_str(), v["source"].as_str()) {
-            (Some("createLanguageModel"), _) if v["origin"] == "tool" => {
-                json!({ "error": "NotAllowedError", "message": "person-required (tool origin)" })
-            }
             (Some("createLanguageModel"), _) => {
                 json!({ "id": "s1", "contextWindow": 4096, "tools": ["findNotes"], "overflowed": false })
             }
@@ -288,40 +284,41 @@ fn a_handler_runs_only_for_a_handle_whose_call_listed_it() {
     );
 }
 
-/// Drive 8: a handler that calls `createLanguageModel` makes it as `tool`,
-/// which the implementation's download rule refuses; the refusal is the
-/// handler's answer to the model.
+/// Drive 8. A model's tool handler receives `person-required` when it
+/// calls `createLanguageModel`, before the implementation is asked.
 #[test]
-fn a_handlers_module_call_carries_the_tool_origin() {
+fn a_models_tool_cannot_create_a_session() {
     let (_app, mut r, calls, _held) = boot("origin");
     let mut waiting = Vec::new();
     r.act("create", Vec::new()).unwrap();
     pump(&mut r, &mut waiting);
     let body = json!({ "extension": "language-model", "handle": "s1", "handler": "findNotes", "args": { "query": "create" } });
     let answer = invoke(&mut r, &mut waiting, body);
-    let made = sent(&calls.lock().unwrap(), "createLanguageModel")
-        .into_iter()
-        .cloned()
-        .collect::<Vec<_>>();
-    assert_eq!(made.len(), 2, "{made:?}");
+    let calls = calls.lock().unwrap();
+    let made = sent(&calls, "createLanguageModel");
+    assert_eq!(made.len(), 1, "{made:?}");
     assert_eq!(made[0]["origin"], "app", "the person's create");
-    assert_eq!(made[1]["origin"], "tool", "the handler's");
     assert!(
         answer["text"].as_str().unwrap().contains("person-required"),
         "{answer}"
     );
 }
 
-/// Drive 7: a tool invocation of the app that would start a download is
-/// told it comes from a tool, and the implementation refuses it.
+/// Drive 7. The runner refuses a tool invocation's create before dispatch.
 #[test]
-fn a_tool_invocations_create_is_told_its_origin() {
+fn a_tool_invocations_create_is_refused_before_dispatch() {
     let (_app, mut r, calls, _held) = boot("drive7");
     let mut waiting = Vec::new();
     r.act_from(CallOrigin::Tool, "create", Vec::new()).unwrap();
     pump(&mut r, &mut waiting);
     let calls = calls.lock().unwrap();
-    assert_eq!(sent(&calls, "createLanguageModel")[0]["origin"], "tool");
+    assert!(sent(&calls, "createLanguageModel").is_empty(), "{calls:?}");
+    let journal = logs(&r);
+    assert!(
+        journal
+            .contains("language-model.createLanguageModel: refused, person-required (tool origin)"),
+        "{journal}"
+    );
     assert_eq!(
         format!("{:?}", r.slot("made")),
         "Some(Option(None))",

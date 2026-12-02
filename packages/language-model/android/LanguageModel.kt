@@ -321,12 +321,11 @@ class LanguageModelModule(context: ExtensionContext) : ExactExtension(context) {
     override fun later(name: String, args: JSONObject, reply: (JSONObject) -> Unit) = later(name, args, null, Cause.none, reply)
 
     override fun later(name: String, args: JSONObject, preferred: Any?, cause: Cause, reply: (JSONObject) -> Unit) {
-        val origin = cause.origin
         val session = { sessions[args.optString("session")] }
         try {
             when (name) {
                 "languageModelAvailability" -> if (agent) reply(agentAvailability(args)) else mlkit!!.availability(args, reply)
-                "createLanguageModel" -> create(args, origin, reply)
+                "createLanguageModel" -> create(args, reply)
                 "prompt", "promptStreaming" -> {
                     val s = session() ?: return reply(error("InvalidStateError"))
                     // ML Kit generates only for the app in the foreground (D10).
@@ -408,31 +407,22 @@ class LanguageModelModule(context: ExtensionContext) : ExactExtension(context) {
 
     private fun error(code: String) = JSONObject().put("error", code)
 
-    private fun create(args: JSONObject, origin: String, reply: (JSONObject) -> Unit) {
+    private fun create(args: JSONObject, reply: (JSONObject) -> Unit) {
         if (agent) advanceAll()
         if ((args.optJSONArray("tools")?.length() ?: 0) > 0) return reply(error("NotSupportedError"))
         val made = { window: Int ->
             try { reply(makeSession(args, window)?.let(::createdInfo) ?: error("QuotaExceededError")) } catch (e: Refused) { reply(error(e.code)) }
         }
-        if (!agent) return mlkit!!.create(args, origin, made, reply)
+        if (!agent) return mlkit!!.create(args, made, reply)
         val state = agentAvailability(args).optString("availability")
         if (state == "unavailable") return reply(error("NotSupportedError"))
         if (state == "available") return made(agentWindow)
         if (downloading == null) {
-            // A download is a person's act (D5, D10): the app's own call, in the foreground.
-            if (!startsDownload(origin)) return reply(error("NotAllowedError"))
             downloading = 0.0
             say("download started (agent)")
             announce(AVAILABILITY)
         }
         waiting += { ok -> if (ok) made(agentWindow) else reply(error("NotSupportedError")) }
-    }
-
-    /** Whether a create from `origin` may start a download (D5, D10), journaled when it may not. */
-    fun startsDownload(origin: String): Boolean {
-        if (origin != "app") { say("create: refused, person-required ($origin origin) to start a download"); return false }
-        if (!context.foreground) { say("create: refused, a download starts in the foreground"); return false }
-        return true
     }
 
     /** Under the agent: the preferred availability, laid over the agent model's, and the script, rate and window (§9). */

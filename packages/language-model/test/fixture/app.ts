@@ -29,9 +29,8 @@ export const tools = {
     try { await prompt({ session: own, input: 'Again.' }); met.push('promptOwn answered'); } catch (e) { met.push(`promptOwn ${code(e)}`); }
     return 'done';
   },
-  // A model's call is never more than `tool` (D10): it may not start a download.
-  startDownload: async () => {
-    try { await createLanguageModel({}); met.push('startDownload created'); } catch (e) { met.push(`startDownload ${code(e)}`); }
+  createSession: async () => {
+    try { await createLanguageModel({}); met.push('createSession created'); } catch (e) { met.push(`createSession ${code(e)}`); }
     return 'done';
   },
 };
@@ -52,7 +51,7 @@ const sources: Sources = {
     try {
       const made = await createLanguageModel({ tools: [
         { name: 'promptOwn', description: 'Prompts this session again', inputSchema: NOTHING },
-        { name: 'startDownload', description: 'Creates a session', inputSchema: NOTHING },
+        { name: 'createSession', description: 'Creates a session', inputSchema: NOTHING },
       ] });
       own = made.id;
       return { text: own };
