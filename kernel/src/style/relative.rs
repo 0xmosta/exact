@@ -185,11 +185,26 @@ pub fn text_style_weight(id: u8, column: crate::style::metrics::Column) -> u16 {
 
 /// Text style `id`'s leading in `column`: a line height over its size, or
 /// `normal`, the face's own (LLP 1115.000 D12.2).
-pub fn text_style_leading(id: u8, column: crate::style::metrics::Column) -> crate::LineHeight {
-    crate::TEXT_STYLES
-        .get(usize::from(id))
-        .and_then(|s| s.leadings[column_index(column)])
-        .map_or(crate::LineHeight::Normal, crate::LineHeight::Number)
+pub fn text_style_leading(
+    id: u8,
+    column: crate::style::metrics::Column,
+    root: f32,
+) -> crate::LineHeight {
+    use crate::LineHeight;
+    let Some(style) = crate::TEXT_STYLES.get(usize::from(id)) else {
+        return LineHeight::Normal;
+    };
+    if column == crate::style::metrics::Column::Ios {
+        let bodies = crate::TEXT_STYLE_BODIES;
+        let root = root.clamp(bodies[0], bodies[bodies.len() - 1]);
+        let size = ramp(style.sizes, root);
+        let pitch = ramp(style.ios_pitches, root);
+        // An f32 ratio can straddle a whole point even at the style's own
+        // size (29 / 23). Round only the final product to layout precision.
+        return LineHeight::Number(f64::from(pitch) / f64::from(size));
+    }
+    style.leadings[column_index(column)]
+        .map_or(LineHeight::Normal, |n| LineHeight::Number(f64::from(n)))
 }
 
 /// The size of text style `id` at `root` in the process's metric column.
@@ -216,13 +231,16 @@ pub fn text_style_size(id: u8, root: f32) -> f32 {
 fn ramp(sizes: &[f32], root: f32) -> f32 {
     let bodies = crate::TEXT_STYLE_BODIES;
     let last = bodies.len() - 1;
-    if root <= bodies[0] {
+    if root < bodies[0] {
         return sizes[0] * root / bodies[0];
     }
-    if root >= bodies[last] {
+    if root > bodies[last] {
         return sizes[last] * root / bodies[last];
     }
     let i = bodies.iter().position(|&b| b >= root).unwrap_or(last);
+    if root == bodies[i] {
+        return sizes[i];
+    }
     let (b0, b1) = (bodies[i - 1], bodies[i]);
     let t = (root - b0) / (b1 - b0);
     sizes[i - 1] + (sizes[i] - sizes[i - 1]) * t

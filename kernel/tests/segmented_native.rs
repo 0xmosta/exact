@@ -675,9 +675,10 @@ fn a_segmented_control_has_its_hosts_measured_size_until_its_host_reports() {
 
     metrics::set_column(Column::Web);
     let (mut web, asked, _) = group("tablist", &WORDS, &[]);
+    let (mut web_words, _, _) = group("tablist", &WORDS, &[(StyleId::Appearance, "none")]);
     assert_eq!(
         height(&mut web),
-        words_alone,
+        height(&mut web_words),
         "the web draws the authored tabs"
     );
     assert!(asked.borrow().is_empty());

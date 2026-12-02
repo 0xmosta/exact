@@ -17,11 +17,7 @@ struct TextSpecKey: Equatable {
 extension NodeView {
     /// Resolve the computed tagged row after inheritance, using this node's font.
     package var usedLineHeight: CGFloat? {
-        // JSON carries shortest f32 decimals; the measurement ABI carries f32
-        // values. Resolve in the kernel's precision before widening for CoreText.
-        if let ratio = style["line_height"]?.number { return CGFloat(Float(ratio) * Float(number("font_size", PageFacts.defaultRootFontSize))) }
-        if let length = style["line_height"]?.string, length.hasSuffix("px"), let n = Float(length.dropLast(2)) { return CGFloat(n) }
-        return nil
+        TextStyle.lineHeight(style["line_height"], size: number("font_size", PageFacts.defaultRootFontSize))
     }
 
     func textRun(_ value: String) -> Run {
@@ -295,7 +291,7 @@ extension NodeView {
             base.fixedInk = style["text_color"]?.fixesInk == true
             let atoms = MarkdownAtoms(kinds: props["atoms"] ?? "", faces: props["atomFaces"] ?? "", styles: props["atomStyles"] ?? "", dark: night, contrast: contrast ?? SystemColor.highContrast,
                                       rtl: style["direction"]?.string == "rtl")
-            runs = MarkdownLink.installed?.expand(source, base: base, color: textChannels("text_color", dark: night),
+            runs = MarkdownLink.installed?.expand(source, base: base, lineHeightRatio: style["line_height"]?.number, color: textChannels("text_color", dark: night),
                                                   boldText: text?.boldTextSteps(base.family) == true, atoms: atoms) ?? [textRun(source)]
             if cssVisibilityHidden { for i in runs.indices { runs[i].hidden = true } }
             // `currentcolor` in a shadow or stroke is each piece's own colour.

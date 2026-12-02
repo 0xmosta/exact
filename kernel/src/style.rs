@@ -254,8 +254,10 @@ impl Dimension {
 pub enum LineHeight {
     /// The receiving font's natural metrics.
     Normal,
-    /// A unitless multiple of the receiving font size.
-    Number(f32),
+    /// A unitless multiple of the receiving font size. Authored ratios are
+    /// exactly representable as f32, the binary wire format. Computed
+    /// platform ratios can need f64 and are not encoded on that wire.
+    Number(f64),
     /// An absolute length in logical pixels.
     Length(f32),
 }
@@ -265,7 +267,7 @@ impl LineHeight {
     pub fn resolve(self, font_size: f32) -> Option<f32> {
         match self {
             Self::Normal => None,
-            Self::Number(n) => Some(n * font_size),
+            Self::Number(n) => Some((n * f64::from(font_size)) as f32),
             Self::Length(n) => Some(n),
         }
     }
@@ -273,22 +275,27 @@ impl LineHeight {
     pub fn is_finite(self) -> bool {
         match self {
             Self::Normal => true,
-            Self::Number(n) | Self::Length(n) => n.is_finite(),
+            Self::Number(n) => n.is_finite(),
+            Self::Length(n) => n.is_finite(),
         }
     }
-    /// CSS refuses negative line heights.
+    /// A stored line height is nonnegative and must fit its wire representation.
     pub fn is_valid(self) -> bool {
         self.is_finite()
             && match self {
                 Self::Normal => true,
-                Self::Number(n) | Self::Length(n) => n >= 0.0,
+                Self::Number(n) => n >= 0.0 && n == f64::from(n as f32),
+                Self::Length(n) => n >= 0.0,
             }
     }
     /// The CSS spelling. Percentages and font-relative lengths are unsupported.
     pub fn css(self) -> String {
         match self {
             Self::Normal => "normal".into(),
-            Self::Number(n) => exact_num::text!("{}", exact_num::Shortest32(n)),
+            Self::Number(n) if n == f64::from(n as f32) => {
+                exact_num::text!("{}", exact_num::Shortest32(n as f32))
+            }
+            Self::Number(n) => exact_num::text!("{}", exact_num::Shortest(n)),
             Self::Length(n) => exact_num::text!("{}px", exact_num::Shortest32(n)),
         }
     }
@@ -386,7 +393,7 @@ impl StyleValue<'_> {
 
     pub(crate) fn line_height(&self, style: StyleId) -> Result<LineHeight, StyleValueError> {
         let value = match self {
-            Self::Number(n) if *n >= 0.0 => Some(LineHeight::Number(*n as f32)),
+            Self::Number(n) if *n >= 0.0 => Some(LineHeight::Number(f64::from(*n as f32))),
             Self::Text(t) if t.trim().eq_ignore_ascii_case("normal") => Some(LineHeight::Normal),
             Self::Text(t) => t
                 .trim()

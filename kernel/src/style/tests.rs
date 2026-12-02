@@ -1071,3 +1071,11 @@ fn native_visual_codecs_parse_and_round_trip_without_registration() {
         assert_eq!(decoded, style, "{}: {text}", id.name());
     }
 }
+
+#[test]
+#[cfg(debug_assertions)]
+#[should_panic(expected = "line-height ratio must fit the wire")]
+fn the_wire_refuses_a_ratio_that_would_round() {
+    let mut writer = crate::wire::codec::Writer::new();
+    writer.line_height(LineHeight::Number(22.0 / 17.0));
+}

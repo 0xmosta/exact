@@ -98,7 +98,7 @@ static NEUTRAL_STARTS: std::sync::LazyLock<[StyleProps; 3]> = std::sync::LazyLoc
         _ => unreachable!("the neutral look has this row"),
     };
     let mut field = WEB_START.clone();
-    field.line_height = crate::LineHeight::Number(number(metric::CONTROL_LINE_HEIGHT));
+    field.line_height = crate::LineHeight::Number(f64::from(number(metric::CONTROL_LINE_HEIGHT)));
     field.mask.set(StyleId::LineHeight);
     field.text_color =
         crate::ColorValue::Role(crate::style::roles::role("FieldText").expect("schema role"));

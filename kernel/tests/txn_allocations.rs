@@ -162,14 +162,14 @@ fn create_move_destroy_churn_allocations() {
     // 199,982,068 requested bytes, and 172,484 / 246,788 peak live bytes,
     // with a four-word style mask. Each further word (the fifth for style rows
     // past 256, the sixth past 320) adds 8 bytes to each mask: 2,064,000
-    // requested bytes here, and 2,080 / 2,048 peak live bytes. Leave room for
-    // small changes while retaining the allocation reduction and keeping peak
-    // memory within 1% of the unreserved transaction.
+    // requested bytes here, and 2,080 / 2,048 peak live bytes. The unitless line-height
+    // row holds an f64 so a platform pitch survives multiplication by the font
+    // size. Keep the allocation-count caps and bound the extra storage for that row.
     for (mirrored, total) in measurements {
         let (calls, bytes, peak) = if mirrored {
-            (540_000, 202_000_000, 253_000)
+            (540_000, 202_500_000, 254_000)
         } else {
-            (531_000, 194_000_000, 178_000)
+            (531_000, 194_000_000, 179_000)
         };
         assert!(total.calls < calls, "{total:?}");
         assert!(total.bytes < bytes, "{total:?}");

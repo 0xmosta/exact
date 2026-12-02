@@ -200,6 +200,9 @@ pub struct NodeArena {
     pub(crate) fit_scales: IdMap<u32, f32>,
     pub(crate) document_language: String,
     pub(crate) document_style: StyleProps,
+    /// iOS's text style rows at the root font size, made when first read
+    /// and dropped when the root changes (`text_style.rs`).
+    pub(crate) ios_text_styles: std::cell::OnceCell<Rc<[StyleProps]>>,
     /// A clone's wide colours, kept while it lives apart from a kernel:
     /// let go once a kernel holding it publishes its own mark.
     pub(crate) kept: crate::style::wide::Keep,
@@ -290,6 +293,7 @@ impl Clone for NodeArena {
             fit_scales: self.fit_scales.clone(),
             document_language: self.document_language.clone(),
             document_style: self.document_style.clone(),
+            ios_text_styles: self.ios_text_styles.clone(),
             text_revisions: vec![TextRevisions::default(); self.text_revisions.len()],
             text_domain: TextDomain::default(),
             text_serial: 0,

@@ -1,9 +1,8 @@
 //! A platform text style's weight and leading (LLP 1115.000 D12.2): where a
 //! node's `font-size` names a style (`-exact-headline`) and the node does not
 //! write `font-weight` or `line-height`, the style's, for this process's
-//! column (the Mac's `headline` is bold, its leadings its own). Named through
-//! the `font` shorthand (`fontShorthand`) the style resets both, as CSS's
-//! shorthand does, so it beats an inherited value; named by a bare
+//! column. Named through the `font` shorthand (`fontShorthand`) the style
+//! resets both, so it beats an inherited value; named by a bare
 //! `font-size` it fills only what nothing above says. Per longhand: written
 //! on the node, then a shorthand's style, then inherited, then a bare
 //! style's, then CSS's default.
@@ -17,24 +16,27 @@ use std::sync::LazyLock;
 /// ids below a declared family's (`contract/lower/src/fonts.rs`).
 const GENERIC_STACKS: u16 = 8;
 
-/// Each text style's rows in each column, as a start: its weight and its
-/// leading (a ratio, or `normal`).
-static STARTS: LazyLock<Vec<[StyleProps; 5]>> = LazyLock::new(|| {
+/// The starts whose leading does not depend on the root font size.
+static STARTS: LazyLock<Vec<[StyleProps; 4]>> = LazyLock::new(|| {
     crate::TEXT_STYLES
         .iter()
         .map(|style| {
-            std::array::from_fn(|column| {
-                let mut rows = StyleProps::default().with_rows(|rows| {
-                    rows.font_weight = style.weights[column];
-                    rows.line_height =
-                        style.leadings[column].map_or(LineHeight::Normal, LineHeight::Number);
-                });
-                rows.mask = start_rows();
-                rows
+            [0, 2, 3, 4].map(|column| {
+                let leading = style.leadings[column]
+                    .map_or(LineHeight::Normal, |n| LineHeight::Number(f64::from(n)));
+                start(style.weights[column], leading)
             })
         })
         .collect()
 });
+
+fn start(weight: u16, leading: LineHeight) -> StyleProps {
+    let mut rows = StyleProps::default();
+    rows.font_weight = weight;
+    rows.line_height = leading;
+    rows.mask = start_rows();
+    rows
+}
 
 pub(super) fn start_rows() -> StyleMask {
     StyleMask::of(StyleId::FontWeight).union(StyleMask::of(StyleId::LineHeight))
@@ -59,6 +61,70 @@ pub fn bolder(weight: u16) -> u16 {
 }
 
 impl NodeArena {
+    /// iOS's rows for every text style at the root font size: its weight,
+    /// and its leading read from the pitch ramp there.
+    fn ios_text_styles(&self) -> &[StyleProps] {
+        self.ios_text_styles.get_or_init(|| {
+            let (column, root) = (metrics::Column::Ios, self.document_style.font_size);
+            crate::TEXT_STYLES
+                .iter()
+                .enumerate()
+                .map(|(id, style)| {
+                    start(
+                        style.weights[index(column)],
+                        crate::style::relative::text_style_leading(id as u8, column, root),
+                    )
+                })
+                .collect()
+        })
+    }
+
+    fn style_start(&self, id: u8) -> Option<&StyleProps> {
+        let column = metrics::column();
+        if column == metrics::Column::Ios {
+            self.ios_text_styles().get(usize::from(id))
+        } else {
+            Some(&STARTS.get(usize::from(id))?[index(column).saturating_sub(1)])
+        }
+    }
+
+    fn uses_document_font_size(&self, slot: u32) -> bool {
+        let size = self.computed_source(slot, StyleId::FontSize);
+        !size.mask.has(StyleId::FontSize) || std::ptr::eq(size, &self.document_style)
+    }
+
+    /// The platform's leading for iOS text whose size and leading are unsaid.
+    pub(super) fn implicit_body_leading(&self, slot: u32) -> Option<&StyleProps> {
+        if metrics::column() != metrics::Column::Ios
+            || !matches!(
+                self.node_type(slot),
+                crate::NodeType::Text | crate::NodeType::TextInput
+            )
+            || self.style(slot).written.has(StyleId::LineHeight)
+            || !self.uses_document_font_size(slot)
+            || !self.system_family(self.computed_source(slot, StyleId::FontFamily).font_family)
+        {
+            return None;
+        }
+        static BODY: LazyLock<u8> = LazyLock::new(|| {
+            crate::style::relative::text_style("-exact-body").expect("schema body style")
+        });
+        self.ios_text_styles().get(usize::from(*BODY))
+    }
+
+    /// The parent's body fallback a written `inherit` can take when the
+    /// cascade supplies no authored line height.
+    pub(super) fn inherited_body_leading(&self, slot: u32) -> Option<(u32, &StyleProps)> {
+        if metrics::column() != metrics::Column::Ios
+            || !self.style(slot).written.has(StyleId::LineHeight)
+            || self.style(slot).mask.has(StyleId::LineHeight)
+        {
+            return None;
+        }
+        let parent = self.parent(slot)?;
+        Some((parent, self.implicit_body_leading(parent)?))
+    }
+
     /// HTML's strong importance increases the inherited weight when the
     /// element leaves its own weight unsaid (HTML §15.3.4).
     pub(super) fn strong_text(&self, slot: u32) -> bool {
@@ -86,9 +152,9 @@ impl NodeArena {
 
     /// The rows a style named through the `font` shorthand gives `slot`: a
     /// start, beneath what the node writes and above what it inherits.
-    pub(crate) fn text_style_start(&self, slot: u32) -> Option<&'static StyleProps> {
+    pub(crate) fn text_style_start(&self, slot: u32) -> Option<&StyleProps> {
         match self.named_text_style(slot)? {
-            (id, true) => Some(&STARTS.get(usize::from(id))?[index(metrics::column())]),
+            (id, true) => self.style_start(id),
             _ => None,
         }
     }
@@ -107,7 +173,13 @@ impl NodeArena {
         // filled there: a nearer bare style replaces that.
         let parent = self.parents[slot as usize];
         let mut above = rows.said();
-        for row in [StyleId::FontWeight, StyleId::LineHeight] {
+        let ios = metrics::column() == metrics::Column::Ios;
+        let fills = if ios {
+            &[StyleId::FontWeight][..]
+        } else {
+            &[StyleId::FontWeight, StyleId::LineHeight][..]
+        };
+        for &row in fills {
             let bare = parent
                 .and_then(|p| self.text_style_source(p, row))
                 .is_some_and(|s| matches!(self.named_text_style(s), Some((_, false))));
@@ -117,10 +189,19 @@ impl NodeArena {
         }
         let rows = rows.child(own);
         let unsaid = |style: &StyleProps| style.mask.minus(own.mask).minus(own.written);
-        if let Some(start) = self.text_style_start(slot) {
+        let rows = if let Some(start) = self.text_style_start(slot) {
             rows.fill(start, unsaid(start))
         } else if let Some(bare) = self.bare_style_rows(slot) {
             rows.fill(bare, unsaid(bare).minus(above))
+        } else {
+            rows
+        };
+        // An explicit inherit can carry body leading past nearer bare fills.
+        if ios {
+            rows.fill(
+                self.computed_source(slot, StyleId::LineHeight),
+                StyleMask::of(StyleId::LineHeight),
+            )
         } else {
             rows
         }
@@ -201,9 +282,9 @@ impl NodeArena {
     /// The rows `slot`'s own bare `font-size` style gives, when its size
     /// names one and no shorthand did (a shorthand's is a start,
     /// [`Self::text_style_start`]).
-    pub(crate) fn bare_style_rows(&self, slot: u32) -> Option<&'static StyleProps> {
+    pub(crate) fn bare_style_rows(&self, slot: u32) -> Option<&StyleProps> {
         match self.named_text_style(slot)? {
-            (id, false) => Some(&STARTS.get(usize::from(id))?[index(metrics::column())]),
+            (id, false) => self.style_start(id),
             _ => None,
         }
     }
@@ -213,11 +294,7 @@ impl NodeArena {
     /// its node and its rows. A node that writes the row, a clear among
     /// them, is passed over (`inherit` there takes its parent's, a further
     /// style's fill; a clear below inherits the style's).
-    pub(crate) fn bare_text_style(
-        &self,
-        slot: u32,
-        id: StyleId,
-    ) -> Option<(u32, &'static StyleProps)> {
+    pub(crate) fn bare_text_style(&self, slot: u32, id: StyleId) -> Option<(u32, &StyleProps)> {
         if !start_rows().has(id) {
             return None;
         }
@@ -232,13 +309,14 @@ impl NodeArena {
         }
         None
     }
-    /// A style's rows (weight, leading) that something at or above `slot`
-    /// says: written, or a start (a shorthand's style among them); not a
-    /// bare style's fill or CSS's default. A bare style below fills only
-    /// the others, so a move that changes these and no value here still
-    /// changes what such a descendant computes.
+    /// The inherited rows whose source can affect a descendant even when
+    /// the value here does not change. A bare style fills unsaid weight and
+    /// leading. The iOS body fallback also needs a size from the document.
     pub(crate) fn said_style_rows(&self, slot: u32) -> StyleMask {
         let mut said = StyleMask::EMPTY;
+        if metrics::column() == metrics::Column::Ios && !self.uses_document_font_size(slot) {
+            said.set(StyleId::FontSize);
+        }
         for id in [StyleId::FontWeight, StyleId::LineHeight] {
             let mut cur = Some(slot);
             while let Some(s) = cur {
@@ -325,7 +403,8 @@ impl crate::NodeRef<'_> {
     /// The node whose platform text style supplies inherited row `id` here
     /// (LLP 1115.000 D12.2): its weight or leading, named through the `font`
     /// shorthand with nothing written below it, or by a bare `font-size` with
-    /// nothing above saying the row. `None` when no style does.
+    /// nothing above saying the row. On iOS this includes implicit body leading.
+    /// `None` when no style does.
     pub fn style_source_of(&self, id: StyleId) -> Option<crate::ViewId> {
         self.arena
             .text_style_source(self.slot, id)
@@ -333,7 +412,7 @@ impl crate::NodeRef<'_> {
     }
 
     /// Row `id` as this node's own text style gives it, when the style is
-    /// named here (LLP 1115.000 D12.2): for a writer that declares a style's
+    /// supplied here (LLP 1115.000 D12.2): for a writer that declares a style's
     /// weight and leading where it is named and lets them inherit, as the
     /// JS target's stylesheet does.
     pub fn style_given(&self, id: StyleId) -> Option<StyleProps> {
@@ -353,9 +432,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn shorthand_mask_matches_every_platform_column() {
+    fn static_starts_supply_weight_and_leading() {
         for style in STARTS.iter().flatten() {
-            assert_eq!(start_rows(), style.mask);
+            assert_eq!(
+                style.mask,
+                StyleMask::of(StyleId::FontWeight).union(StyleMask::of(StyleId::LineHeight))
+            );
         }
     }
 }

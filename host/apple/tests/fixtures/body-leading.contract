@@ -1,0 +1,18 @@
+component App
+  view
+    column align-items="start"
+      text testId="body" width="3.5rem" "A word A word A word"
+      text testId="inline-body" width="3.5rem"
+        text "A word A word A word"
+      text testId="fixed" width="3.5rem" font-size=17 "A word A word A word"
+      text testId="footnote" font="-exact-footnote" "A word"
+      text testId="authored-ratio" font-size=25 line-height=1.2 "Authored"
+      text testId="markdown" markup="markdown" "# Heading\n\nParagraph"
+      text testId="markdown-length" markup="markdown" line-height="30px" "# Heading\n\nParagraph"
+      text testId="markdown-authored-ratio" markup="markdown" font-size=16 line-height=1.5 "# Heading\n\nParagraph"
+      text testId="markdown-authored-length" markup="markdown" font-size=16 line-height="24px" "# Heading\n\nParagraph"
+      input testId="input" value="A word"
+      textarea testId="native-area" value="A word\nA word"
+      textarea testId="bare-area" appearance="none" value="A word\nA word"
+      textarea testId="fixed-area" appearance="none" font-size=17 value="A word\nA word"
+      textarea testId="authored-area" line-height="28px" value="A word\nA word"

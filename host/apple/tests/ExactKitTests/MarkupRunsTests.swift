@@ -40,6 +40,7 @@ final class MarkupRunsTests: XCTestCase {
         XCTAssertEqual(runs.map(\.text).joined(), "Title\n\nSome bold and code and a link.")
         let title = runs[0]
         XCTAssertEqual(title.size, 26); XCTAssertEqual(title.weight, 700)
+        XCTAssertEqual(title.lineHeight, 24, "a length does not scale with the heading")
         XCTAssertEqual(runs.first { $0.text == "bold" }?.weight, 700)
         XCTAssertEqual(runs.first { $0.text == "code" }?.family, MarkupRuns.monospaceFamily)
         let link = runs.first { $0.text == "a link" }!
@@ -50,6 +51,54 @@ final class MarkupRunsTests: XCTestCase {
         XCTAssertNil(gap.lineHeight)
         XCTAssertEqual(MarkupRuns.expand("", base: base, color: nil), [])
     }
+
+    #if os(iOS)
+    func testMarkdownHeadingUsesItsOwnSizeToResolveBodyLeading() throws {
+        let path = try XCTUnwrap(ProcessInfo.processInfo.environment["EXACT_BODY_LEADING_PLAN"])
+        let session = ExactApp.shared.makeSession(label: "markdown-leading")
+        defer { session.destroy() }
+        XCTAssertNil(session.boot(plan: try Data(contentsOf: URL(fileURLWithPath: path)),
+                                  size: CGSize(width: 320, height: 800)).error)
+        session.apply(session.runtime.setRootFontSize(17))
+        for name in ["markdown", "markdown-length"] {
+            let node = try XCTUnwrap(session.presenter.views.values.first { $0.props["testId"] == name }, name)
+            let spec = node.paragraphSpec()
+            let heading = try XCTUnwrap(spec.runs.first { $0.text.hasPrefix("Heading") })
+            let paragraph = try XCTUnwrap(spec.runs.first { $0.text.hasPrefix("Paragraph") })
+            let numeric = name == "markdown"
+            let pitch = numeric ? CGFloat(Float(22.0 / 17.0 * Double(heading.size))) : 30
+            XCTAssertEqual(heading.lineHeight, pitch)
+            XCTAssertEqual(paragraph.lineHeight, numeric ? 22 : 30)
+            let layout = try XCTUnwrap(node.paragraphLayout())
+            XCTAssertGreaterThan(try XCTUnwrap(layout.lineBottoms.first), heading.size)
+            let bottom = try XCTUnwrap(layout.lineBottoms.last)
+            XCTAssertEqual(bottom - (try XCTUnwrap(layout.lineBottoms.dropLast().last)), numeric ? 22 : 30)
+            XCTAssertEqual(bottom, node.layoutBounds.height, accuracy: 0.01)
+        }
+    }
+    #endif
+
+    #if os(macOS)
+    func testMarkdownHeadingResolvesARatioAtItsOwnSizeButKeepsALength() throws {
+        let path = try XCTUnwrap(ProcessInfo.processInfo.environment["EXACT_BODY_LEADING_PLAN"])
+        let session = ExactApp.shared.makeSession(label: "markdown-leading")
+        defer { session.destroy() }
+        XCTAssertNil(session.boot(plan: try Data(contentsOf: URL(fileURLWithPath: path)),
+                                  size: CGSize(width: 320, height: 800)).error)
+        let cases: [(String, CGFloat)] = [("markdown-authored-ratio", 39), ("markdown-authored-length", 24)]
+        for (name, pitch) in cases {
+            let node = try XCTUnwrap(session.presenter.views.values.first { $0.props["testId"] == name }, name)
+            let spec = node.paragraphSpec()
+            let heading = try XCTUnwrap(spec.runs.first { $0.text.hasPrefix("Heading") })
+            let paragraph = try XCTUnwrap(spec.runs.first { $0.text.hasPrefix("Paragraph") })
+            XCTAssertEqual(heading.size, 26, name)
+            XCTAssertEqual(heading.lineHeight, pitch, name)
+            XCTAssertEqual(paragraph.lineHeight, 24, name)
+            let layout = try XCTUnwrap(node.paragraphLayout())
+            XCTAssertEqual(try XCTUnwrap(layout.lineBottoms.last), node.layoutBounds.height, accuracy: 0.01, name)
+        }
+    }
+    #endif
 
     /// LLP 1115.000 D12.3: under Bold Text the kernel steps the node's
     /// weight; a piece's own bold takes the same step (700 to 900).

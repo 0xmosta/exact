@@ -6,6 +6,41 @@ use exact_kernel::{
 };
 
 #[test]
+fn a_ratio_the_wire_cannot_carry_refuses_the_entire_batch() {
+    use exact_kernel::{ApplyError, Kernel, KernelError, LineHeight, NodeType, Op};
+
+    let mut kernel = Kernel::with_monospace();
+    let before = kernel.export(None).unwrap();
+    for ratio in [1.2, 22.0 / 17.0] {
+        let result = kernel.apply(
+            0,
+            1,
+            &[
+                Op::CreateView {
+                    id: 1,
+                    node_type: NodeType::Text,
+                },
+                Op::SetStyle {
+                    id: 1,
+                    patch: Box::new(StyleProps::default().with_rows(|rows| {
+                        rows.mask.set(StyleId::LineHeight);
+                        rows.line_height = LineHeight::Number(ratio);
+                    })),
+                },
+            ],
+        );
+        assert_eq!(
+            result.unwrap_err(),
+            KernelError::Apply(ApplyError::InvalidLineHeight { op_index: 1 })
+        );
+        assert_eq!(kernel.live_count(), 0);
+        assert_eq!(kernel.epoch(), 0);
+        assert_eq!(kernel.receipts().count(), 0);
+        assert_eq!(kernel.export(None).unwrap(), before);
+    }
+}
+
+#[test]
 fn auto_z_index_round_trips_separately_from_every_integer() {
     use exact_kernel::{export, wire, Kernel, NodeType, Op};
     let mut style = StyleProps::default();

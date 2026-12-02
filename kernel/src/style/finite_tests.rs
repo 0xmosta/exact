@@ -78,7 +78,7 @@ fn line_height_css_is_the_text_format_wrote() {
     values.extend((0..5000).map(|_| f32::from_bits(next(&mut state) as u32 & 0x7fff_ffff)));
     for n in values.into_iter().filter(|n| n.is_finite()) {
         let shown = exact_num::Shortest32(n);
-        assert_eq!(LineHeight::Number(n).css(), shown.to_string());
+        assert_eq!(LineHeight::Number(f64::from(n)).css(), shown.to_string());
         assert_eq!(LineHeight::Length(n).css(), format!("{shown}px"));
     }
     assert_eq!(LineHeight::Normal.css(), "normal");

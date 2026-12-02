@@ -35,21 +35,10 @@ extension InlineText {
     }
     static func run(_ text: String, style: NodeStyle, href: String = "", dark: Bool, contrast: Bool? = nil, elevated: Bool = false,
                     tint: PlatformColor? = nil) -> Run {
-        func number(_ key: String, _ fallback: Double = 0) -> Double { style[key]?.number ?? fallback }
-        let size = Float(number("font_size", Double(PageFacts.defaultRootFontSize)))
-        let height: CGFloat?
-        if let ratio = style["line_height"]?.number { height = CGFloat(Float(ratio) * size) }
-        else if let px = style["line_height"]?.string, px.hasSuffix("px"), let value = Float(px.dropLast(2)) { height = CGFloat(value) }
-        else { height = nil }
-        var run = Run(text: text, size: CGFloat(size), weight: Int(number("font_weight", 400)),
-                      family: Int(number("font_family")), italic: style["font_style"]?.string == "italic",
-                      lineHeight: height, letterSpacing: CGFloat(Float(number("letter_spacing"))),
-                      numeric: Int(number("font_variant_numeric")),
-                      ligatures: Int(number("font_variant_ligatures")),
-                      stretch: CGFloat(Float(number("font_stretch", 100))),
-                      variations: FontAxis.of(style), features: FontFeature.of(style),
-                      color: style["text_color"]?.textChannels(dark: dark, contrast: contrast, elevated: elevated, tint: tint),
-                      decoration: style["text_decoration_line"]?.string ?? "", href: href)
+        var run = TextStyle.run(text, style: style)
+        run.color = style["text_color"]?.textChannels(dark: dark, contrast: contrast, elevated: elevated, tint: tint)
+        run.decoration = style["text_decoration_line"]?.string ?? ""
+        run.href = href
         (run.shadow, run.stroke) = RunPaintRows(style).resolve(dark: dark, contrast: contrast, elevated: elevated, tint: tint,
                                                                color: run.color ?? SystemColor.canvasTextChannels(dark: dark, contrast: contrast))
         run.hidden = (style["visibility"]?.string ?? "visible") != "visible"

@@ -10,6 +10,67 @@ use super::*;
 use exact_runner::{DataError, DataSource, Runner};
 
 #[test]
+fn line_height_ratios_round_trip_without_losing_precision() {
+    use exact_kernel::style::{
+        metrics::Column,
+        relative::{text_style, text_style_leading},
+    };
+    use exact_kernel::LineHeight;
+
+    let mut authored = StyleProps::default();
+    authored
+        .set_dynamic(StyleId::LineHeight, &StyleValue::Number(1.2))
+        .unwrap();
+    let body = text_style_leading(text_style("-exact-body").unwrap(), Column::Ios, 40.0);
+    for (leading, size, pitch) in [
+        (authored.line_height, 25.0, 30.0f32.next_up()),
+        (body, 40.0, 48.0),
+        (LineHeight::Number(-0.0), 25.0, 0.0),
+    ] {
+        let mut rows = StyleProps::default();
+        rows.mask.set(StyleId::LineHeight);
+        rows.line_height = leading;
+        let (json, _) = style_json_resolved(&rows);
+        let ratio = json
+            .strip_prefix(r#"{"line_height":"#)
+            .unwrap()
+            .strip_suffix('}')
+            .unwrap();
+        if pitch == 0.0 {
+            assert_eq!(ratio, "0");
+        }
+        let decoded = LineHeight::Number(ratio.parse().unwrap());
+        assert_eq!(decoded, leading);
+        assert_eq!(decoded.resolve(size), Some(pitch));
+    }
+}
+
+#[test]
+fn a_text_style_sends_its_computed_size_even_at_the_kernel_default() {
+    use exact_kernel::{Kernel, Op};
+
+    let mut kernel = Kernel::with_monospace();
+    kernel
+        .apply(
+            0,
+            0,
+            &[Op::CreateView {
+                id: 1,
+                node_type: NodeType::Text,
+            }],
+        )
+        .unwrap();
+    for (epoch, size) in [17.0, 16.0, 19.0].into_iter().enumerate() {
+        kernel.set_root_font_size(size).unwrap();
+        kernel.apply(0, epoch as u64 + 1, &[]).unwrap();
+        let node = kernel.node(1).unwrap();
+        let json: serde_json::Value =
+            serde_json::from_str(&style_json_for(&node, &Env::default()).0).unwrap();
+        assert_eq!(json["font_size"].as_f64(), Some(f64::from(size)));
+    }
+}
+
+#[test]
 fn video_fit_distinguishes_an_absent_declaration_from_an_authored_clear() {
     for (declaration, expected) in [
         ("", "contain"),

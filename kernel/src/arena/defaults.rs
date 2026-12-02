@@ -3,6 +3,31 @@ use super::*;
 use crate::style::metrics::{self, Column};
 use std::borrow::Cow;
 
+#[derive(Clone, Copy)]
+enum CascadeSource {
+    Initial,
+    Row(u32),
+    Start(u32),
+    Bare(u32),
+    Body(u32),
+}
+
+impl CascadeSource {
+    fn text_style_slot(self, arena: &NodeArena, rows: &StyleProps) -> Option<u32> {
+        match self {
+            Self::Bare(slot) | Self::Body(slot) => Some(slot),
+            Self::Start(slot)
+                if arena
+                    .text_style_start(slot)
+                    .is_some_and(|s| std::ptr::eq(s, rows)) =>
+            {
+                Some(slot)
+            }
+            _ => None,
+        }
+    }
+}
+
 static HEADER: std::sync::LazyLock<StyleProps> = std::sync::LazyLock::new(|| {
     // Static defaults keep roles, independent of the initializing app's theme.
     let role = |name| {
@@ -445,6 +470,9 @@ impl NodeArena {
         if original.mask.has(id) {
             return original;
         }
+        if id == StyleId::LineHeight {
+            return self.line_height_source(slot).0;
+        }
         // Only inherited rows walk ancestors. Use row IDs to skip providers
         // without building their styles or consulting the session's theme.
         let inherited = id.inherited();
@@ -489,14 +517,48 @@ impl NodeArena {
         if self.document_style.mask.has(id) {
             return &self.document_style;
         }
-        &self.styles[slot as usize]
+        original
     }
 
-    /// The slot whose text style supplies inherited row `id` for `slot`
-    /// (LLP 1115.000 D12.2): one that names it through the `font`
-    /// shorthand, where nothing written stops the walk first, or the
-    /// nearest bare `font-size` style when nothing above says the row.
+    fn line_height_source(&self, slot: u32) -> (&StyleProps, CascadeSource) {
+        let own = self.style(slot);
+        if own.mask.has(StyleId::LineHeight) {
+            return (own, CascadeSource::Row(slot));
+        }
+        let mut winner = (own, CascadeSource::Initial);
+        self.copy_cascade(
+            slot,
+            StyleMask::of(StyleId::LineHeight),
+            |rows, _, source| {
+                winner = (rows, source);
+            },
+        );
+        winner
+    }
+
+    pub(crate) fn provenance_source(&self, slot: u32, id: StyleId) -> Option<u32> {
+        if id != StyleId::LineHeight {
+            return self.inherited_source(slot, id);
+        }
+        let (rows, source) = self.line_height_source(slot);
+        match source {
+            CascadeSource::Row(from) => Some(from),
+            CascadeSource::Body(from) if from != slot => Some(from),
+            _ if self.style(slot).written.has(StyleId::LineHeight) => {
+                source.text_style_slot(self, rows)
+            }
+            _ => None,
+        }
+    }
+
+    /// The slot whose text style supplies row `id` (LLP 1115.000 D12.2).
+    /// A shorthand takes precedence over inheritance, a bare `font-size`
+    /// fills an unsaid row, and iOS body leading can supply `line-height`.
     pub fn text_style_source(&self, slot: u32, id: StyleId) -> Option<u32> {
+        if id == StyleId::LineHeight {
+            let (rows, source) = self.line_height_source(slot);
+            return source.text_style_slot(self, rows);
+        }
         let mut cur = Some(slot);
         while let Some(s) = cur {
             let own = &self.styles[s as usize];
@@ -557,6 +619,15 @@ impl NodeArena {
         rows: StyleMask,
         mut copy: impl FnMut(&StyleProps, StyleMask),
     ) {
+        self.copy_cascade(slot, rows, |from, mask, _| copy(from, mask));
+    }
+
+    fn copy_cascade<'a>(
+        &'a self,
+        slot: u32,
+        rows: StyleMask,
+        mut copy: impl FnMut(&'a StyleProps, StyleMask, CascadeSource),
+    ) {
         let mut pending = rows
             .intersect(StyleMask::INHERITED)
             .minus(self.styles[slot as usize].mask);
@@ -564,8 +635,9 @@ impl NodeArena {
         // Per row, the nearest bare `font-size` style on the way up whose
         // node does not write the row (LLP 1115.000 D12.2): a style gives
         // two rows, so two fills at most.
-        let mut bare: [Option<(&StyleProps, StyleMask)>; 2] = [None, None];
+        let mut bare = [None; 2];
         let mut claimed = StyleMask::default();
+        let mut inherited_body = None;
         while !pending.is_empty() {
             let Some(p) = cur else { break };
             let ancestor: &StyleProps = &self.styles[p as usize];
@@ -573,36 +645,56 @@ impl NodeArena {
                 let claim = rows.mask.minus(ancestor.written).minus(claimed);
                 if let Some(free) = bare.iter_mut().find(|b| b.is_none()) {
                     if !claim.is_empty() {
-                        *free = Some((rows, claim));
+                        *free = Some((p, rows, claim));
                         claimed = claimed.union(claim);
                     }
                 }
             }
             let found = pending.intersect(ancestor.mask);
             if !found.is_empty() {
-                copy(ancestor, found);
+                copy(ancestor, found, CascadeSource::Row(p));
                 pending = pending.minus(found);
             }
             for start in self.style_starts(p) {
                 let stopped = pending.intersect(start.mask).minus(ancestor.written);
                 if !stopped.is_empty() {
-                    copy(start, stopped);
+                    copy(start, stopped, CascadeSource::Start(p));
                     pending = pending.minus(stopped);
                 }
             }
+            if pending.has(StyleId::LineHeight) && inherited_body.is_none() {
+                inherited_body = self.inherited_body_leading(p);
+            }
             cur = self.parents[p as usize];
         }
+        if let Some((from, body)) = inherited_body {
+            if pending.has(StyleId::LineHeight) {
+                let row = StyleMask::of(StyleId::LineHeight);
+                copy(body, row, CascadeSource::Body(from));
+                pending = pending.minus(row);
+            }
+        }
         // What nothing above says, a bare style fills.
-        for (style, claim) in bare.into_iter().flatten() {
+        for (from, style, claim) in bare.into_iter().flatten() {
             let found = pending.intersect(claim);
             if !found.is_empty() {
-                copy(style, found);
+                copy(style, found, CascadeSource::Bare(from));
                 pending = pending.minus(found);
             }
         }
         let found = pending.intersect(self.document_style.mask);
         if !found.is_empty() {
-            copy(&self.document_style, found);
+            copy(&self.document_style, found, CascadeSource::Initial);
+            pending = pending.minus(found);
+        }
+        if pending.has(StyleId::LineHeight) {
+            if let Some(body) = self.implicit_body_leading(slot) {
+                copy(
+                    body,
+                    StyleMask::of(StyleId::LineHeight),
+                    CascadeSource::Body(slot),
+                );
+            }
         }
     }
 }

@@ -47,7 +47,7 @@ enum MarkupRuns {
     /// the lines' (`atoms.rtl`, D4). Its kind's own paint draws (colours,
     /// radius, underline); a border, a ring and a state's paint do
     /// not, in a reader.
-    static func expand(_ source: String, base: Run, color: [Double]?, boldText: Bool = false, atoms: MarkdownAtoms = MarkdownAtoms()) -> [Run] {
+    static func expand(_ source: String, base: Run, lineHeightRatio: Double? = nil, color: [Double]?, boldText: Bool = false, atoms: MarkdownAtoms = MarkdownAtoms()) -> [Run] {
         var out: [Run] = []
         var text = source
         let handle = AtomHandle.of(atoms), paint = AtomPaint.resolve(atoms), metrics = AtomPaint.metrics(atoms)
@@ -63,6 +63,7 @@ enum MarkupRuns {
                 var run = base
                 run.text = String(decoding: UnsafeBufferPointer(start: p.text, count: p.len), as: UTF8.self)
                 run.size = (base.size * CGFloat(p.scale)).rounded(.toNearestOrEven)
+                if let lineHeightRatio { run.lineHeight = TextStyle.lineHeight(ratio: lineHeightRatio, size: run.size) }
                 if p.font_weight != 0 { run.weight = boldText ? TextEngine.bolder(Int(p.font_weight)) : Int(p.font_weight) }
                 if p.italic != 0 { run.italic = true }
                 if p.mono != 0 { run.family = monospaceFamily }

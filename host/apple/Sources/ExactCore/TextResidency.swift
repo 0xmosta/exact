@@ -72,6 +72,7 @@ package enum TextMetricKey {
         // source run; a plain request hashes as its Spec does.
         if request.markup != 0 {
             h.combine(Int(request.markup))
+            h.combine(request.markupLineHeightRatio)
             // A label's width is its face's (LLP 1045.000 D2).
             if request.atoms_len > 0, let a = request.atoms { h.combine(bytes: UnsafeRawBufferPointer(start: a, count: request.atoms_len)) }
             if request.faces_len > 0, let f = request.faces { h.combine(bytes: UnsafeRawBufferPointer(start: f, count: request.faces_len)) }

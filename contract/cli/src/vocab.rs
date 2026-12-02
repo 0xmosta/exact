@@ -907,6 +907,7 @@ const AUTOCAPITALIZE: &str = "`words` for a person's name, `none` for a username
 /// LLP 1116.021 D6: five round-19 builders looked `overflow-wrap` up when a large text spilled, and
 /// `anywhere` broke their words.
 const OVERFLOW_WRAP: &str = "text wraps between words by default; at a large text size give the row room (flex-wrap=\"wrap\" with a flex-basis in rem) rather than breaking words. `break-word` breaks only a word wider than its line (a pasted link); `anywhere` breaks inside any word (\"Octo/ber\"), which verify names on prose: it is for a URL or a token on a `link` or in a monospace face. `word-break` is not admitted";
+const LINE_HEIGHT: &str = "on iOS a text style's line height is the pitch UIKit sets it at for the current Dynamic Type size, and text in a system font that says no size and no line height takes body's (22 at 17). A written size that is no text style, a declared family and a control's or a bar's font keep `normal`, the face's own metrics. A written line height wins";
 
 const SCALE: &str = "one or two factors, x then y, as CSS scale: `scale=\"1 0.5\"` keeps width and halves height; one value applies to both axes. Numbers and percentages work on rows and in keyframes, transitions and springs. `none` is `1 1`.";
 
@@ -1133,10 +1134,9 @@ fn attr_json(name: &str, a: &AttrTarget) -> Value {
     if name == "border-radius" {
         doc["note"] = SHEET_RADIUS.into();
     }
-    if name == "overflow-wrap" {
-        doc["note"] = OVERFLOW_WRAP.into();
-    }
     match name {
+        "overflow-wrap" => doc["note"] = OVERFLOW_WRAP.into(),
+        "line-height" => doc["note"] = LINE_HEIGHT.into(),
         "transform" => doc["note"] = vocab::BOX_TRANSFORM_REFUSAL.into(),
         "scale" => doc["note"] = SCALE.into(),
         "translate" => doc["note"] = TRANSLATE.into(),
@@ -1293,9 +1293,6 @@ fn attr_detail(name: &str, a: &AttrTarget) -> Vec<String> {
             if name == "border-radius" {
                 lines.push(SHEET_RADIUS.into());
             }
-            if name == "overflow-wrap" {
-                lines.push(OVERFLOW_WRAP.into());
-            }
             if name.starts_with("-exact-hit-slop") {
                 lines.push(HIT_SLOP.into());
             }
@@ -1303,6 +1300,8 @@ fn attr_detail(name: &str, a: &AttrTarget) -> Vec<String> {
                 lines.push(ZOOM.into());
             }
             match name {
+                "overflow-wrap" => lines.push(OVERFLOW_WRAP.into()),
+                "line-height" => lines.push(LINE_HEIGHT.into()),
                 "transform" => lines.push(vocab::BOX_TRANSFORM_REFUSAL.into()),
                 "scale" => lines.push(SCALE.into()),
                 "translate" => lines.push(TRANSLATE.into()),

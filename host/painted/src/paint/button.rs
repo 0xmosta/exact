@@ -109,7 +109,7 @@ fn material_typography(style: &StyleProps, scale: f32) -> StyleProps {
     let mut out = style.clone();
     out.font_family = 0;
     out.font_style = exact_kernel::FontStyle::Normal;
-    out.line_height = exact_kernel::LineHeight::Number(20.0 / 14.0);
+    out.line_height = exact_kernel::LineHeight::Number(f64::from(20.0f32 / 14.0));
     out.letter_spacing = 0.1 * style.font_size / 16.0;
     if !style.mask.has(StyleId::FontSize) {
         out.font_size = style.font_size * 14.0 / 16.0 * scale;

@@ -399,7 +399,12 @@ pub(crate) fn style_json_rows(
             }
             RowValue::LineHeight(v) => {
                 match v {
-                    exact_kernel::LineHeight::Number(n) => push_num(&mut out, n),
+                    exact_kernel::LineHeight::Number(n) if n == 0.0 => {
+                        out.push('0');
+                    }
+                    exact_kernel::LineHeight::Number(n) => {
+                        let _ = write!(out, "{n}");
+                    }
                     _ => {
                         let _ = write!(out, "\"{}\"", v.css());
                     }
@@ -1070,6 +1075,11 @@ fn style_json_shown(
         ask.set(StyleId::FontWeight);
     }
     let mut computed = node.computed_style(ask);
+    // The text readers need the measured size even when it is the kernel's
+    // initial 16 and the cascade leaves the row unmarked.
+    if rows.has(StyleId::FontSize) {
+        computed.mask.set(StyleId::FontSize);
+    }
     if authored_text_style_weight {
         computed.written.set(StyleId::FontWeight);
     }

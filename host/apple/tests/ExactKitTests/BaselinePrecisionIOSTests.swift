@@ -62,7 +62,7 @@ final class BaselinePrecisionIOSTests: XCTestCase {
                 XCTAssertEqual(actual, expected, "complete ink span at \(scale)x, \(size)pt")
                 XCTAssertEqual(CapturePixels.bytes(exact.cgImage), CapturePixels.bytes(native.cgImage),
                                "UILabel's glyph coverage at \(scale)x, \(size)pt")
-                XCTAssertEqual(paragraph.height, [13: CGFloat(16), 16: 18, 17: 20][Int(size)], "Chrome's line height retains UIKit's glyph placement")
+                XCTAssertEqual(paragraph.height, [13: CGFloat(15), 16: 19, 17: 20][Int(size)], "the system face's normal height")
                 if let directory = ProcessInfo.processInfo.environment["EXACT_PIXEL_CAPTURES"] {
                     for (name, image) in [("exact", exact), ("label", native)] {
                         try image.pngData()?.write(to: URL(fileURLWithPath: directory).appendingPathComponent("baseline-\(Int(scale))x-\(Int(size))-\(name).png"))

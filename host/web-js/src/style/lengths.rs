@@ -90,7 +90,7 @@ pub static TEXT_STYLE_ROWS: LazyLock<[String; 2]> = LazyLock::new(|| {
     let (mut weights, mut leadings) = (Vec::new(), Vec::new());
     for (i, name) in style_names() {
         let weight = relative::text_style_weight(i as u8, Column::Web).to_string();
-        let leading = relative::text_style_leading(i as u8, Column::Web).css();
+        let leading = relative::text_style_leading(i as u8, Column::Web, relative::MEDIUM).css();
         weights.push(format!("{name:?}:{weight:?}"));
         leadings.push(format!("{name:?}:{leading:?}"));
     }

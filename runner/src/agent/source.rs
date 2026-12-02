@@ -9,9 +9,8 @@ use std::fmt::Write;
 /// expression (`dynamic`) or not, or another's: `dynamic`, `heading` (a
 /// heading's implied size or weight, LLP 1115.000 D12.2), `authored`, `style`
 /// with the node whose platform text style gives it (a weight or a leading,
-/// D12.2), `inherited` with the ancestor whose own row won (its view, its plan
-/// site where it has one, and the token it read), or `initial`; the row's
-/// object closed.
+/// D12.2), `inherited` with the ancestor that supplied the row (its view,
+/// its plan site and token where present), or `initial`. Closes the row object.
 pub(super) fn write<D: DataSource>(
     runner: &Runner<D>,
     node: &NodeRef,
@@ -26,21 +25,16 @@ pub(super) fn write<D: DataSource>(
         s.push_str(",\"source\":\"heading\"}");
     } else if own {
         s.push_str(",\"source\":\"authored\"}");
+    } else if let Some(from) = node.source_of(row) {
+        let _ = write!(s, ",\"source\":\"inherited\",\"from\":{from}");
+        if let Some((site, _)) = runner.site_of(from) {
+            let _ = write!(s, ",\"fromSite\":{}", site.0);
+        }
+        token_json(runner, from, row, s);
+        s.push('}');
     } else if let Some(from) = node.style_source_of(row) {
         let _ = write!(s, ",\"source\":\"style\",\"from\":{from}}}");
     } else {
-        match node.source_of(row) {
-            Some(from) => {
-                // And the token the ancestor's own row read, its link; and that ancestor's plan site, which the
-                // design server names by its source (forma/1.16 `fromAt`).
-                let _ = write!(s, ",\"source\":\"inherited\",\"from\":{from}");
-                if let Some((site, _)) = runner.site_of(from) {
-                    let _ = write!(s, ",\"fromSite\":{}", site.0);
-                }
-                token_json(runner, from, row, s);
-                s.push('}');
-            }
-            None => s.push_str(",\"source\":\"initial\"}"),
-        }
+        s.push_str(",\"source\":\"initial\"}");
     }
 }

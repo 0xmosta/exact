@@ -7,7 +7,7 @@
 //! and its styles carry their own leading. One test, its own process: the
 //! column is the process's.
 use exact_kernel::style::metrics::{set_column, Column};
-use exact_kernel::{Kernel, RowValue, StyleId};
+use exact_kernel::{Kernel, Offer, RowValue, StyleId};
 use exact_runner::{DataError, DataSource, Runner, Value};
 
 struct NoData;
@@ -18,12 +18,38 @@ impl DataSource for NoData {
     }
 }
 
-const SOURCE: &str = r#"component App
+const SOURCE: &str = r#"font "Fixture Sans" = "assets/DejaVuSans.ttf"
+component App
   state big = false
   action flip
     big = not big
   view
     column testId="root"
+      text testId="body" "Body"
+      text testId="footnote" font="-exact-footnote" "Footnote"
+      text testId="points" font-size=17 "Points"
+      column font-size=17
+        text testId="points-child" "Fixed size from parent"
+      column font-size="1rem"
+        text testId="rem-child" "Root-sized by the author"
+      text testId="custom-family" font-family="Fixture Sans" "Declared family"
+      text testId="authored-leading" line-height=1.5 "Authored"
+      text testId="authored-normal" line-height="normal" "Normal"
+      text testId="family-parent" font-family="Fixture Sans"
+        text testId="family-inherit" font-family="system-ui" line-height="inherit" "Inherits normal"
+      column
+        text testId="column-inherit" line-height="inherit" "Inherits normal"
+      text testId="deep-body"
+        text font-size=34 line-height="inherit"
+          text font-size="-exact-footnote"
+            text testId="deep-run" font-size="-exact-caption1" "Inherits body leading"
+      text testId="body-runs"
+        text "Body "
+        text font-size=17 "Fixed "
+        text font="-exact-footnote" "Footnote"
+        text testId="inherited-run" font-size=34 line-height="inherit" "Larger"
+      column font="-exact-footnote"
+        text testId="scaled-leading" font-size=26 "Fixed size, inherited ratio"
       column font-weight=700 line-height=2
         text testId="shorthand" font="-exact-body" "Shorthand"
         text testId="bare" font-size="-exact-headline" "Bare"
@@ -63,10 +89,9 @@ const SOURCE: &str = r#"component App
         text testId="passed" font-size="-exact-body" font-weight="inherit" "Passed"
 "#;
 
-fn boot() -> Runner<NoData> {
-    let plan = contract::compile(SOURCE).unwrap_or_else(|e| panic!("{e}"));
+fn boot(plan: &exact_plan::Plan) -> Runner<NoData> {
     let mut r = Runner::boot(
-        plan,
+        plan.clone(),
         NoData,
         Kernel::with_monospace(),
         Default::default(),
@@ -100,9 +125,12 @@ fn view(r: &Runner<NoData>, id: &str) -> u32 {
 
 #[test]
 fn a_text_style_gives_its_weight_and_leading_by_its_precedence_and_column() {
+    let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../scripts/fixtures/fonts/app.contract");
+    let plan = contract::compile_path_source(&file, SOURCE).unwrap_or_else(|e| panic!("{e}"));
     // The web's column: iOS's weights, `normal` leading.
     set_column(Column::Web);
-    let r = boot();
+    let r = boot(&plan);
     assert_eq!(
         weight(&r, "shorthand"),
         400.0,
@@ -240,7 +268,7 @@ fn a_text_style_gives_its_weight_and_leading_by_its_precedence_and_column() {
     );
     // The Mac's column: a bold headline, and the styles' own leading.
     set_column(Column::Mac);
-    let r = boot();
+    let r = boot(&plan);
     assert_eq!(weight(&r, "h5"), 700.0, "the Mac's headline is bold");
     assert_eq!(weight(&r, "alone"), 700.0);
     assert_eq!(weight(&r, "shorthand"), 400.0);
@@ -249,6 +277,7 @@ fn a_text_style_gives_its_weight_and_leading_by_its_precedence_and_column() {
         "body's 13/16 on the Mac: {}",
         leading(&r, "shorthand")
     );
+    assert_eq!(used_leading(&r, "body"), None);
     for column in [
         Column::Ios,
         Column::Mac,
@@ -258,7 +287,7 @@ fn a_text_style_gives_its_weight_and_leading_by_its_precedence_and_column() {
         Column::Terminal,
     ] {
         set_column(column);
-        let mut r = boot();
+        let mut r = boot(&plan);
         let native = matches!(column, Column::Ios | Column::Mac | Column::Material);
         let title = if native { 400.0 } else { 700.0 };
         let third = if native { 400.0 } else { 600.0 };
@@ -329,5 +358,96 @@ fn a_text_style_gives_its_weight_and_leading_by_its_precedence_and_column() {
             "{column:?} removing a font restores the heading weight"
         );
     }
+    set_column(Column::Ios);
+    let mut r = boot(&plan);
+    let root = view(&r, "root");
+    let layout = |r: &mut Runner<NoData>| {
+        r.kernel_mut()
+            .compute_layout(root, Offer::definite(400.0, 2000.0))
+            .unwrap();
+    };
+    r.set_root_font_size(17.0).unwrap();
+    layout(&mut r);
+    assert_eq!(used_leading(&r, "body"), Some(22.0));
+    assert_eq!(node(&r, "body").frame.height, 22.0);
+    assert_eq!(used_leading(&r, "footnote"), Some(18.0));
+    assert_eq!(used_leading(&r, "authored-leading"), Some(25.5));
+    for id in [
+        "points",
+        "points-child",
+        "rem-child",
+        "custom-family",
+        "authored-normal",
+        "family-parent",
+        "family-inherit",
+        "column-inherit",
+    ] {
+        assert_eq!(used_leading(&r, id), None, "{id}");
+    }
+    let run_heights = node(&r, "body-runs")
+        .text_runs()
+        .iter()
+        .map(|run| run.style.used_line_height())
+        .collect::<Vec<_>>();
+    assert_eq!(run_heights, [Some(22.0), None, Some(18.0), Some(44.0)]);
+    assert_eq!(used_leading(&r, "inherited-run"), Some(44.0));
+    assert_eq!(
+        node(&r, "family-parent").text_runs()[0].style.line_height,
+        exact_kernel::LineHeight::Normal
+    );
+    let body_leading = row(&r, "deep-body", StyleId::LineHeight);
+    let RowValue::LineHeight(body_ratio) = body_leading else {
+        unreachable!()
+    };
+    assert_eq!(row(&r, "deep-run", StyleId::LineHeight), body_leading);
+    assert_eq!(
+        node(&r, "deep-body").text_runs()[0].style.line_height,
+        body_ratio
+    );
+    let line_height = StyleId::LineHeight;
+    let body = node(&r, "deep-body");
+    let inherited = node(&r, "deep-run");
+    assert_eq!(body.style_source_of(line_height), Some(body.id));
+    assert_eq!(
+        body.style_given(line_height).unwrap().line_height,
+        body_ratio
+    );
+    assert!(!body.says(line_height));
+    assert_eq!(inherited.style_source_of(line_height), Some(body.id));
+    assert!(inherited.style_given(line_height).is_none());
+    assert!(inherited.says(line_height));
+    for (id, source) in [("deep-body", "style"), ("deep-run", "inherited")] {
+        let json: serde_json::Value =
+            serde_json::from_str(&exact_runner::agent::node(&r, view(&r, id))).unwrap();
+        let provenance = &json["style"]["line_height"];
+        assert_eq!(provenance["source"], source, "{id}");
+        assert_eq!(provenance["from"], body.id, "{id}");
+    }
+    assert_eq!(used_leading(&r, "scaled-leading"), Some(36.0));
+    let before = ["body", "scaled-leading"].map(|id| node(&r, id).paragraph_stamp().unwrap());
+    r.set_root_font_size(19.0).unwrap();
+    layout(&mut r);
+    assert_eq!(used_leading(&r, "body"), Some(24.0));
+    assert_eq!(node(&r, "body").frame.height, 24.0);
+    assert_eq!(used_leading(&r, "footnote"), Some(20.0));
+    assert_eq!(used_leading(&r, "scaled-leading"), Some(26.0 * 20.0 / 15.0));
+    for (id, before) in ["body", "scaled-leading"].into_iter().zip(before) {
+        let after = node(&r, id).paragraph_stamp().unwrap();
+        assert!(!after.same_metrics(&before), "{id} needs remeasurement");
+    }
     set_column(Column::Web);
+}
+
+fn node<'a>(r: &'a Runner<NoData>, id: &str) -> exact_kernel::NodeRef<'a> {
+    r.kernel().node(view(r, id)).unwrap()
+}
+
+fn used_leading(r: &Runner<NoData>, id: &str) -> Option<f32> {
+    let node = node(r, id);
+    let RowValue::LineHeight(leading) = node.computed(StyleId::LineHeight) else {
+        unreachable!()
+    };
+    let style = node.text_style();
+    assert_eq!(leading, style.line_height, "{id}: row and measurer agree");
+    style.used_line_height()
 }

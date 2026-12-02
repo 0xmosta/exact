@@ -144,6 +144,7 @@ fn host_facts(
         if px != arena.document_style.font_size {
             arena.relative.invalidate_all();
             arena.document_style.font_size = px;
+            arena.ios_text_styles = Default::default();
             if px == MEDIUM {
                 arena.document_style.mask = arena
                     .document_style
@@ -165,12 +166,23 @@ fn host_facts(
                     receipt.layout_invalidated = true;
                     touched.push(arena.key(slot));
                 }
-                if arena.inherited_source(slot, StyleId::FontSize).is_none()
+                let follows_root_size = arena.inherited_source(slot, StyleId::FontSize).is_none()
                     && !arena
                         .control_text_start(slot)
-                        .is_some_and(|s| s.mask.has(StyleId::FontSize))
+                        .is_some_and(|s| s.mask.has(StyleId::FontSize));
+                let changed = if follows_root_size {
+                    rows
+                } else if crate::style::metrics::column() == crate::style::metrics::Column::Ios
+                    && matches!(arena.node_type(slot), NodeType::Text | NodeType::TextInput)
+                    && arena.text_style_source(slot, StyleId::LineHeight).is_some()
                 {
-                    inherited_changed(arena, layout, slot, rows, touched, receipt);
+                    // A fixed-size run can still inherit a text style's changing ratio.
+                    StyleMask::of(StyleId::LineHeight)
+                } else {
+                    StyleMask::EMPTY
+                };
+                if !changed.is_empty() {
+                    inherited_changed(arena, layout, slot, changed, touched, receipt);
                     touched.push(arena.key(slot));
                 }
             }

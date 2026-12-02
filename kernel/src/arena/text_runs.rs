@@ -5,7 +5,7 @@ use std::borrow::Cow;
 
 use super::NodeArena;
 use crate::generated::{FieldSizing, NodeType, PropId, StyleId, Visibility};
-use crate::text::TextRun;
+use crate::text::{RunRows, TextRun};
 
 impl NodeArena {
     pub(crate) fn reservation_text<'a>(
@@ -13,8 +13,8 @@ impl NodeArena {
         slot: u32,
         text: &'a str,
     ) -> std::borrow::Cow<'a, str> {
-        let rows = crate::text::RunRows::from_rows(self.style(slot), |rows, take| {
-            self.copy_inherited(slot, rows, take)
+        let rows = RunRows::from_rows(self.style(slot), |rows, take| {
+            self.copy_inherited(slot, rows, take);
         });
         rows.hyphens.shown(crate::text::case::shown(
             rows.transform,
@@ -26,8 +26,8 @@ impl NodeArena {
     /// [`Self::text_runs`] at `scale` of their size (a fit's measurement).
     pub(crate) fn text_runs_at<'a>(&'a self, slot: u32, scale: f32, out: &mut Vec<TextRun<'a>>) {
         let start = out.len();
-        let rows = crate::text::RunRows::from_rows(&self.styles[slot as usize], |rows, take| {
-            self.copy_inherited(slot, rows, take)
+        let rows = RunRows::from_rows(&self.styles[slot as usize], |rows, take| {
+            self.copy_inherited(slot, rows, take);
         });
         self.text_runs_after(
             slot,
@@ -46,7 +46,7 @@ impl NodeArena {
     fn text_runs_after<'a>(
         &'a self,
         slot: u32,
-        rows: crate::text::RunRows,
+        rows: RunRows,
         out: &mut Vec<TextRun<'a>>,
         boundary: &mut crate::text::case::WordBoundary,
     ) {

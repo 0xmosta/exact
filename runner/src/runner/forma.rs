@@ -323,7 +323,10 @@ impl<D: DataSource> Forma<'_, D> {
         // `line-height` reads it beside the `font-size` it writes.
         let line_height = match parts.leading {
             None => style
-                .and_then(|id| text_style_leading(id, column).resolve(size as f32))
+                .and_then(|id| {
+                    text_style_leading(id, column, self.runner.root_font_size() as f32)
+                        .resolve(size as f32)
+                })
                 .map(f64::from),
             Some("normal") => None,
             Some(l) => match exact_num::parse_f64(l) {

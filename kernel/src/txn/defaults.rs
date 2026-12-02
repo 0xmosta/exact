@@ -135,8 +135,7 @@ pub(super) fn changed(
         style_changed(arena, layout, slot, rows, receipt);
         propagate_inherited(arena, layout, slot, rows, touched, receipt);
     }
-    // What is said above changed, if no value here did: a bare text style
-    // below fills what is not (LLP 1115.000 D12.2).
+    // A source can change a descendant's text style with equal values here.
     let said = before
         .said_style
         .minus(after.said_style)

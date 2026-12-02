@@ -18,15 +18,22 @@ package enum TextStyle {
         default: return rtl ? 2 : 0
         }
     }
+    /// Multiply in Double, then round to the kernel's f32 points.
+    package static func lineHeight(ratio: Double, size: CGFloat) -> CGFloat {
+        CGFloat(Float(ratio * Double(Float(size))))
+    }
+
+    package static func lineHeight(_ value: BatchValue?, size: CGFloat) -> CGFloat? {
+        if let ratio = value?.number { return lineHeight(ratio: ratio, size: size) }
+        if let px = value?.string, px.hasSuffix("px"), let n = Float(px.dropLast(2)) { return CGFloat(n) }
+        return nil
+    }
+
     package static func run(_ text: String, style: NodeStyle, defaultSize: Double = Double(SessionFacts.defaultRootFontSize)) -> Run {
-        let size = Float(style["font_size"]?.number ?? defaultSize)
-        let height: CGFloat?
-        if let ratio = style["line_height"]?.number { height = CGFloat(Float(ratio) * size) }
-        else if let px = style["line_height"]?.string, px.hasSuffix("px"), let value = Float(px.dropLast(2)) { height = CGFloat(value) }
-        else { height = nil }
-        return Run(text: text, size: CGFloat(size), weight: Int(style["font_weight"]?.number ?? 400),
+        let size = CGFloat(Float(style["font_size"]?.number ?? defaultSize))
+        return Run(text: text, size: size, weight: Int(style["font_weight"]?.number ?? 400),
                    family: Int(style["font_family"]?.number ?? 0), italic: style["font_style"]?.string == "italic",
-                   lineHeight: height, letterSpacing: CGFloat(Float(style["letter_spacing"]?.number ?? 0)),
+                   lineHeight: lineHeight(style["line_height"], size: size), letterSpacing: CGFloat(Float(style["letter_spacing"]?.number ?? 0)),
                    numeric: Int(style["font_variant_numeric"]?.number ?? 0),
                    ligatures: Int(style["font_variant_ligatures"]?.number ?? 0),
                    stretch: CGFloat(Float(style["font_stretch"]?.number ?? 100)),

@@ -207,7 +207,7 @@ struct OracleInlineText: Decodable {
         func number(_ key: String, _ fallback: Double = 0) -> Double { style[key]?.number ?? fallback }
         let size = Float(number("font_size", 16))
         let height: CGFloat?
-        if let ratio = style["line_height"]?.number { height = CGFloat(Float(ratio) * size) }
+        if let ratio = style["line_height"]?.number { height = TextStyle.lineHeight(ratio: ratio, size: CGFloat(size)) }
         else if let px = style["line_height"]?.string, px.hasSuffix("px"), let value = Float(px.dropLast(2)) { height = CGFloat(value) }
         else { height = nil }
         var run = Run(text: text, size: CGFloat(size), weight: Int(number("font_weight", 400)),
@@ -241,7 +241,7 @@ private struct OracleInlineStyle: Decodable {
         run.family = Int(try c.decodeIfPresent(Double.self, forKey: .font_family) ?? 0)
         run.italic = try c.decodeIfPresent(String.self, forKey: .font_style) == "italic"
         if let height = try c.decodeIfPresent(OracleInlineLineHeight.self, forKey: .line_height) {
-            run.lineHeight = height.pixels.map(CGFloat.init) ?? height.ratio.map { CGFloat($0 * size) }
+            run.lineHeight = height.pixels.map(CGFloat.init) ?? height.ratio.map { TextStyle.lineHeight(ratio: $0, size: CGFloat(size)) }
         }
         run.letterSpacing = CGFloat(Float(try c.decodeIfPresent(Double.self, forKey: .letter_spacing) ?? 0))
         run.decoration = try c.decodeIfPresent(String.self, forKey: .text_decoration_line) ?? ""
@@ -253,10 +253,10 @@ private struct OracleInlineStyle: Decodable {
 
 private struct OracleInlineLineHeight: Decodable {
     var pixels: Float?
-    var ratio: Float?
+    var ratio: Double?
     init(from decoder: Decoder) throws {
         let c = try decoder.singleValueContainer()
-        if let n = try? c.decode(Double.self) { ratio = Float(n) }
+        if let n = try? c.decode(Double.self) { ratio = n }
         else {
             let text = try c.decode(String.self)
             if text.hasSuffix("px") { pixels = Float(text.dropLast(2)) }

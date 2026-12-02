@@ -1,4 +1,5 @@
 import Foundation
+import CExact
 import XCTest
 @testable import ExactKit
 @testable import ExactDrag
@@ -570,6 +571,58 @@ final class BatchDecodeTests: XCTestCase {
             XCTAssertEqual(row.borderColors[3], [1,2,3,4])
             XCTAssertEqual(row.paint.shadow, [1,2,3]); XCTAssertEqual(row.paint.strokeWidth, 2)
             XCTAssertEqual(row.paint.strokeColor, [3,4,5,6])
+        }
+    }
+
+    func testUnitlessLineHeightsRoundOnlyAfterTheProduct() throws {
+        for (size, pitch) in [(11, 13), (23, 29), (44, 52)] {
+            let ratio = Double(pitch) / Double(size)
+            let style: NodeStyle = ["font_size": .number(Double(size)), "line_height": .number(ratio)]
+            XCTAssertEqual(TextStyle.run("text", style: style).lineHeight, CGFloat(pitch))
+            XCTAssertEqual(InlineText.run("text", style: style, dark: false).lineHeight, CGFloat(pitch))
+            let run = #"{"id":2,"parent":1,"style":{"line_height":\#(ratio),"font_size":\#(size)}}"#
+            for op in [#"{"op":"paragraph","id":1,"runs":[\#(run)]}"#,
+                       #"{"runs":[\#(run)],"id":1,"op":"paragraph"}"#] {
+                let batch = try compare(#"{"ops":[\#(op)]}"#)
+                XCTAssertEqual(batch.ops.first?.runs.first?.lightRun.lineHeight, CGFloat(pitch))
+            }
+        }
+    }
+
+    func testAuthoredAndPlatformRatiosResolveToTheKernelsPitch() throws {
+        let path = try XCTUnwrap(ProcessInfo.processInfo.environment["EXACT_BODY_LEADING_PLAN"])
+        let plan = try Data(contentsOf: URL(fileURLWithPath: path))
+        var measured: [UInt32: Float] = [:]
+        try withUnsafeMutablePointer(to: &measured) { pitches in
+            let runtime = Runtime()
+            defer { runtime.destroy() }
+            runtime.on {
+                exact_set_measure(runtime.rt, { context, request in
+                    let request = request!.pointee
+                    let strut = request.strut
+                    if strut.has_line_height != 0 {
+                        context!.assumingMemoryBound(to: [UInt32: Float].self).pointee[request.view] = strut.line_height
+                    }
+                    return ExactMetrics(width: 1, height: strut.line_height, baseline: 0)
+                }, UnsafeMutableRawPointer(pitches))
+            }
+            _ = runtime.setRootFontSize(40)
+            let batch = runtime.bootPlan(plan, width: 320, height: 800)
+            XCTAssertNil(batch.error)
+            let authored: (String, Float, Float) = ("authored-ratio", 25, Float(30).nextUp)
+            #if os(iOS)
+            let cases = [authored, ("body", 40, 48)]
+            #else
+            let cases = [authored]
+            #endif
+            for (name, size, pitch) in cases {
+                let op = try XCTUnwrap(batch.ops.first { $0.props["testId"] == name }, name)
+                let fontSize = try XCTUnwrap(op.style["font_size"]?.number, name)
+                let kernel = try XCTUnwrap(pitches.pointee[op.id], name)
+                XCTAssertEqual(fontSize, Double(size), name)
+                XCTAssertEqual(kernel, pitch, name)
+                XCTAssertEqual(TextStyle.lineHeight(op.style["line_height"], size: CGFloat(fontSize)), CGFloat(kernel), name)
+            }
         }
     }
 

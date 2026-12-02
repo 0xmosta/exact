@@ -95,7 +95,7 @@ pub fn row_json(row: StyleId, v: RowValue<'_>, out: &mut String) {
         }
         RowValue::LineHeight(v) => match v {
             exact_kernel::LineHeight::Number(n) => {
-                let _ = write!(out, "{}", num(n as f64));
+                let _ = write!(out, "{}", num(n));
             }
             _ => quote(&v.css(), out),
         },

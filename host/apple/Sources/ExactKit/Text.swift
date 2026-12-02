@@ -56,8 +56,8 @@ final class PresentedText: TextPresentation {
         return nil
         #endif
     }
-    func markdown(_ engine: TextEngine, source: Run, atoms: String, faces: String, rtl: Bool) -> [Run]? {
-        MarkdownLink.installed?.expand(source.text, base: source, color: nil, boldText: engine.boldTextSteps(source.family), atoms: MarkdownAtoms(kinds: atoms, faces: faces, rtl: rtl))
+    func markdown(_ engine: TextEngine, source: Run, lineHeightRatio: Double?, atoms: String, faces: String, rtl: Bool) -> [Run]? {
+        MarkdownLink.installed?.expand(source.text, base: source, lineHeightRatio: lineHeightRatio, color: nil, boldText: engine.boldTextSteps(source.family), atoms: MarkdownAtoms(kinds: atoms, faces: faces, rtl: rtl))
     }
     func resolveRuns(_ engine: TextEngine, runs: [Run]) -> [Run] { MarkdownLink.installed?.atomIcons(engine, runs, node: nil) ?? runs }
     func editorMarkdown(_ engine: TextEngine, source: Run, atoms: String, faces: String, rtl: Bool, width: CGFloat?) -> [Run]? {

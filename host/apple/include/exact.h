@@ -1,4 +1,4 @@
-/* exact.h — the Apple host's C ABI, v10 (LLP 1008 §4; LLP 1031 D2).
+/* exact.h — the Apple host's C ABI (LLP 1008 §4; LLP 1031 D2).
  *
  * Session calls take a runtime handle: exact_create() hands one out (a u32,
  * never 0, never reused) and exact_destroy() frees everything attributable
@@ -32,7 +32,7 @@
 #include <stdint.h>
 
 /* The ABI's version: part of the compatibility id (LLP 1030 D3a). */
-#define EXACT_ABI_VERSION 22
+#define EXACT_ABI_VERSION 23
 
 #ifdef __cplusplus
 extern "C" {
@@ -334,6 +334,8 @@ typedef struct ExactMeasureRequest {
     const uint8_t *faces; size_t faces_len; /* its `atomFaces` JSON */
     uint8_t natural;       /* 1: natural text (LLP 1060.000 D3): each paragraph's base is
                               exact_text_paragraph_bases's, `direction` its fallback and alignment's */
+    uint8_t has_markup_line_height_ratio; /* 1 if display pieces resolve the source's unitless line height */
+    double markup_line_height_ratio;
 } ExactMeasureRequest;
 
 /* LLP 1045 D3/D4. Markdown source into display pieces, the same for measure and paint. */

@@ -871,8 +871,8 @@ else {
     check((await f.clock('settle')).settled === true, 'the chained scroll settled');
     l = await f.layout();
     const limit = box(l, 'rows').sy;
-    // 652 is a parity number: the fixture's rows under each host's text
-    // metrics. If it moves on one host, the hosts have parted.
+    // 652 is a parity number: the fixture's rows at the line height it pins.
+    // If it moves on one host, the hosts have parted.
     check(limit === 652, `the scroll node stops at ${limit}, not 652 (the same limit on both hosts)`);
     check(box(l, 'root').y < 0, `a scroll node at its edge (${limit}) did not chain to the page (root at ${box(l, 'root').y})`);
     check(box(l, 'rows').sy === limit, 'the scroll node moved past its edge');

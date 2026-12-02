@@ -461,11 +461,15 @@ package final class TextArea: UITextView {
         return super.canPerformAction(action, withSender: sender)
     }
     #endif
-    // Keep TextKit's lines the authored CSS line boxes (`setLineHeight`), and the
+    // Keep TextKit's lines in their computed CSS line boxes (`setLineHeight`), and the
     // node's `direction` the base (LLP 1001 §1). Updating storage attributes
     // preserves the value and selected range; replacing attributedText would
     // reset a selection (including a read-only one).
     func applyLineHeight(_ height: CGFloat?, direction: NSWritingDirection) {
+        // A fixed pitch already includes leading. TextKit must not add the font's again.
+        if let manager = textLayoutManager, manager.usesFontLeading != (height == nil) {
+            manager.usesFontLeading = height == nil
+        }
         let paragraph = NSMutableParagraphStyle()
         paragraph.alignment = textAlignment
         paragraph.baseWritingDirection = direction

@@ -1464,7 +1464,7 @@ package final class TextEngine {
             let atoms = utf8(request.atoms, request.atoms_len), faces = utf8(request.faces, request.faces_len)
             if request.markup == 2, let laid = presentation?.editorMarkdown(self, source: source, atoms: atoms, faces: faces, rtl: request.direction == 1, width: request.width >= 0 ? CGFloat(request.width) : nil) {
                 runs = laid + runs.dropFirst()
-            } else if let expanded = presentation?.markdown(self, source: source, atoms: atoms, faces: faces, rtl: request.direction == 1) { runs = presentation?.resolveRuns(self, runs: expanded) ?? expanded }
+            } else if let expanded = presentation?.markdown(self, source: source, lineHeightRatio: request.markupLineHeightRatio, atoms: atoms, faces: faces, rtl: request.direction == 1) { runs = presentation?.resolveRuns(self, runs: expanded) ?? expanded }
             else if requiresMarkdownExpansion { refusedMarkdown = request.view; runs = [] }
         }
         // Metric-only keys match the geometry used by the colored presenter.

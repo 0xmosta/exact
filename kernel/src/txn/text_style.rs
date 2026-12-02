@@ -5,8 +5,7 @@
 use super::*;
 use crate::StyleId;
 
-/// `changed` with the rows a text style gives, when the size of `slot`
-/// moved and it named a style before (`named`) or does now.
+/// `changed` with the text-style rows a font change can affect.
 pub(super) fn with_style_rows(
     arena: &NodeArena,
     slot: u32,
@@ -17,6 +16,11 @@ pub(super) fn with_style_rows(
         changed
             .union(StyleMask::of(StyleId::FontWeight))
             .union(StyleMask::of(StyleId::LineHeight))
+    } else if crate::style::metrics::column() == crate::style::metrics::Column::Ios
+        && (changed.has(StyleId::FontSize) || changed.has(StyleId::FontFamily))
+    {
+        // A fixed-size descendant can inherit the body leading this font changes.
+        changed.union(StyleMask::of(StyleId::LineHeight))
     } else {
         changed
     }

@@ -2,8 +2,8 @@ import CoreText
 import Foundation
 
 /// CSS extents size the line; the platform baseline positions its glyphs.
-/// Aggregating these separately prevents one run's native ascent and another
-/// run's adjusted descent from making a mixed-font line taller than Chrome's.
+/// Aggregating these separately keeps a run's native baseline from adding
+/// to another run's layout descent.
 package struct TextLineBox: Sendable {
     package private(set) var above: CGFloat = 0
     package private(set) var below: CGFloat = 0
@@ -39,8 +39,8 @@ package struct TextLineBox: Sendable {
         baseline = max(baseline, other.baseline)
     }
 
-    /// Explicit inline boxes keep their authored extents; normal ones include
-    /// the actual fallback face. CoreText may coalesce differently sized boxes.
+    /// An inline box with a computed height keeps its extents. A normal one
+    /// includes the fallback face. CoreText may coalesce differently sized boxes.
     package static func paragraph(_ line: CTLine, strut: TextLineBox, scale: CGFloat,
                                   authored: (CFRange) -> [TextLineBox]) -> TextLineBox {
         var box = strut
@@ -56,13 +56,10 @@ package struct TextLineBox: Sendable {
     }
 }
 
-/// CSS line heights use the web host's metrics and Chrome's rounding, which
-/// is in device pixels: `scale` is the device pixels a point. The Mac passes
-/// its window's backing scale (`TextEngine.lineScale`); headless sessions and
-/// every other host pass 1, whole points (LLP 1008 §3).
-/// UIKit positions glyphs at its face's ascent within that height.
-/// On iOS PresentedText.measure returns nil; FieldChromeIOS keeps UIFont.lineHeight
-/// for native editors. Reader line boxes do not change those control metrics.
+/// CSS line boxes use the face's metrics, rounded to device pixels.
+/// The Mac passes its window's backing scale (`TextEngine.lineScale`).
+/// Headless sessions and UIKit use whole points (LLP 1008 §3).
+/// UIKit positions glyphs on a normal line at the face's unrounded ascent.
 package enum CSSLineBox {
     /// A text advance as the browser's layout holds it: rounded up to its
     /// 1/64 px layout unit, never to a whole point (a chip's width).
@@ -91,20 +88,11 @@ package enum CSSLineBox {
     /// The font's ascent and descent rounded to whole device pixels, as
     /// Chrome rounds them (`SkScalarRoundToInt` of the zoomed font's).
     private static func devicePixels(_ font: CTFont, scale: CGFloat) -> (CGFloat, CGFloat) {
-        #if canImport(UIKit)
-        // Chrome system-ui uses SFNS's hhea metrics (1980/-432 at 2048 units/em).
-        // SFUI paints the same UI family with different vertical metrics; keep
-        // its glyphs, but use the web's line box for author-laid-out text.
-        if (CTFontCopyPostScriptName(font) as String).hasPrefix(".SFUI-") {
-            let size = CTFontGetSize(font)
-            return ((size * 1980 / 2048 * scale).rounded(), (size * 432 / 2048 * scale).rounded())
-        }
-        #endif
         return ((CTFontGetAscent(font) * scale).rounded(), (CTFontGetDescent(font) * scale).rounded())
     }
 
     /// Above and below the baseline: `line-height: normal` when `height` is
-    /// nil, else the authored line height, its half-leading floored to a
+    /// nil, else the computed line height, its half-leading floored to a
     /// device pixel.
     package static func extents(_ font: CTFont, height: CGFloat?, scale: CGFloat = 1) -> (CGFloat, CGFloat) {
         let scale = max(1, scale)

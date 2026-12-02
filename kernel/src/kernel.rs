@@ -200,12 +200,13 @@ impl<'a> NodeRef<'a> {
     /// The node whose own row supplies `id` here: this node when it sets the
     /// row; for a row the schema marks inherited, the nearest logical ancestor
     /// that does; `None` when the initial value applies (LLP 1035.000 D1).
+    /// For line height this also names a text style inherited through a clear.
     /// Which rows have own values stays in `style.mask`, and which declarations the
     /// author wrote in `style.written`; this is where a computed value came
     /// from.
     pub fn source_of(&self, id: StyleId) -> Option<ViewId> {
         self.arena
-            .inherited_source(self.slot, id)
+            .provenance_source(self.slot, id)
             .map(|s| self.arena.local_id(s))
     }
 

@@ -8833,9 +8833,8 @@ implementation for its supported APIs.
 Other text takes a style by name with `font`, as WebKit's
 `font: -apple-system-headline`: `font="-exact-footnote"` (or
 `"-apple-system-footnote"`) sets the style's size and a `normal` font style, and
-the style's weight and leading as each platform draws it (LLP 1115.000 D12.2:
-the Mac's `headline` bold and its styles' own leading, 13/16 for body; iOS's the
-face's own), beating an inherited weight or line height as CSS's shorthand
+the style's weight and leading as each platform draws it (LLP 1115.000 D12.2),
+beating an inherited weight or line height as CSS's shorthand
 resets them. The styles are `-exact-large-title`, `-exact-title1`, `-exact-title2`,
 `-exact-title3`, `-exact-headline`, `-exact-body`, `-exact-callout`,
 `-exact-subheadline`, `-exact-footnote`, `-exact-caption1`, `-exact-caption2`;
@@ -8850,6 +8849,14 @@ line height written on the node wins either way, and `layout` names each one's
 source (`style`, `heading`, `inherited`, `authored`). `font` takes nothing else
 but `inherit`, the common reset's: a control's text then takes every font
 longhand from the text around it.
+
+On iOS a text style's line height is the pitch UIKit sets the style at for the
+current Dynamic Type size, on every line, and it inherits as a multiple of the
+font size. Text in a system font that says no size and no line height is body
+and takes body's (22 pt at the default 17). A written size that is no text
+style (`font-size=17`, `font-size="1rem"`) and a declared family keep `normal`,
+the face's own metrics; so does text whose font a control or a bar gives.
+
 Bold Text (iOS's setting, Android's font weight adjustment) weights the system
 font one step heavier, a written weight included, as a hand-built app's text
 is, and leaves a family the app names alone: write the weight you mean, not one

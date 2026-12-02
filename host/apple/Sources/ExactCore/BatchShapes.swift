@@ -231,9 +231,7 @@ extension InlineStyle {
     package mutating func height(_ value: BatchValue?) throws {
         guard let value, value != .null else { return }
         switch value {
-        case .number(let ratio): run.lineHeight = CGFloat(Float(ratio) * Float(run.size))
-        case .string(let s):
-            if s.hasSuffix("px"), let px = Float(s.dropLast(2)) { run.lineHeight = CGFloat(px) }
+        case .number, .string: run.lineHeight = TextStyle.lineHeight(value, size: run.size)
         default: throw BatchReader.Invalid.wire
         }
     }

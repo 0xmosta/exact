@@ -60,7 +60,9 @@ pub fn fills(node: &NodeFacts<'_>, out: &mut String) {
         }
         let value = match id {
             StyleId::FontWeight => text_style_weight(style, Column::Web).to_string(),
-            _ => text_style_leading(style, Column::Web).css(),
+            _ => {
+                text_style_leading(style, Column::Web, exact_kernel::style::relative::MEDIUM).css()
+            }
         };
         if shorthand {
             write!(out, "{name}:{value};--exact-said-{name}: ;").unwrap();

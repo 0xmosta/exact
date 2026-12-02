@@ -5,8 +5,7 @@ import CoreText
 import CExact
 @testable import ExactKit
 
-/// Chrome system-ui at scale 1, as the web scroll fixture lays it out.
-/// FieldChromeIOS keeps UIFont.lineHeight for native editors.
+/// UIKit text uses the face's own metrics for `normal`, at whole-point layout.
 final class TextParityIOSTests: XCTestCase {
     func testRuntimeInstalledFamilyUsesItsOwnFace() throws {
         guard !TextEngine.installedFaces("Menlo").isEmpty else { throw missing("fonts", "Menlo unavailable") }
@@ -24,36 +23,28 @@ final class TextParityIOSTests: XCTestCase {
         let font = engine.font(size: 20, weight: 700, family: 8, italic: false) as CTFont
         XCTAssertEqual(CTFontCopyFamilyName(font) as String, "Menlo")
     }
-    func testNormalLineHeightIsTheWebHostsSystemUI() {
+    func testNormalLineHeightUsesTheSystemFacesOwnMetrics() {
         let engine = TextEngine(resolve: { _ in nil })
-        let cases: [(CGFloat, CGFloat)] = [
-            (11, 13), (12, 15), (13, 16), (14, 17),
-            (15, 18), (16, 18), (17, 20), (20, 23),
-            (24, 28), (28, 33), (34, 40),
-        ]
-        for (size, height) in cases {
+        let pinned: [CGFloat: CGFloat] = [13: 15, 16: 19, 17: 20, 20: 24]
+        for size in [11, 12, 13, 14, 15, 16, 17, 20, 24, 28, 34] as [CGFloat] {
             let font = engine.font(size: size, weight: 400, family: 0, italic: false)
+            let height = font.ascender.rounded() + (-font.descender).rounded() + font.leading.rounded()
+            if let expected = pinned[size] { XCTAssertEqual(height, expected, "\(size)pt") }
             let p = paragraph(engine, "Hxg\nHxg", size: size)
             XCTAssertEqual(p.height, height * 2, "\(size)px")
             XCTAssertEqual(p.firstBaseline, font.ascender, accuracy: 1e-6, "UIKit's baseline at \(size)px")
-            XCTAssertEqual(p.baselines[1] - p.baselines[0], height, accuracy: 1e-6, "Chrome's line advance at \(size)px")
+            XCTAssertEqual(p.baselines[1] - p.baselines[0], height, accuracy: 1e-6, "line advance at \(size)pt")
         }
     }
 
-    func testFortyNormal14pxRowsKeepTheSharedScrollLimit() {
-        let engine = TextEngine(resolve: { _ in nil })
-        let rows = (0..<40).map { paragraph(engine, "Row \($0)", size: 14).height }.reduce(0, +)
-        XCTAssertEqual(rows + 39 * 4 + 16 - 200, 652)
-    }
-
-    @MainActor func testMixedSizesAndLineHeightsKeepChromesLineBoxes() async {
+    @MainActor func testMixedSizesAndLineHeightsKeepEachRunsExtents() async {
         let engine = TextEngine(resolve: { _ in nil })
         let native16 = engine.font(size: 16, weight: 400, family: 0, italic: false).ascender
         let cases: [(base: CGFloat, baseHeight: CGFloat?, span: CGFloat, spanHeight: CGFloat?, height: CGFloat, baseline: CGFloat)] = [
-            (16, nil, 13, nil, 18, native16), (13, nil, 16, nil, 18, native16),
-            (16, 18, 13, nil, 18, 15), (13, nil, 16, 18, 18, 15),
-            (16, nil, 13, 16, 18, native16), (16, nil, 13, 20, 20, native16),
-            (16, 24, 13, nil, 24, 18),
+            (16, nil, 13, nil, 19, native16), (13, nil, 16, nil, 19, native16),
+            (16, 18, 13, nil, 18, 14), (13, nil, 16, 18, 18, 14),
+            (16, nil, 13, 16, 19, native16), (16, nil, 13, 20, 21, native16),
+            (16, 24, 13, nil, 24, 17),
         ]
         for c in cases {
             let base = Run(text: "H", size: c.base, weight: 400, family: 0, italic: false,

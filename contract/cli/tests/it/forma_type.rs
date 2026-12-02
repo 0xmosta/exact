@@ -7,7 +7,7 @@
 
 use crate::scratch::Scratch;
 use crate::source::{boxed, NoData, Source};
-use exact_kernel::{Kernel, StyleId};
+use exact_kernel::{Kernel, LineHeight, RowValue, StyleId};
 use exact_plan::Plan;
 use exact_runner::Runner;
 
@@ -126,8 +126,8 @@ fn a_type_token_writes_only_its_longhands() {
     assert!(!body.style.mask.has(StyleId::FontStyle));
     assert!(body.style.written.has(StyleId::LineHeight), "written rows");
     assert_eq!(
-        format!("{:?}", body.computed(StyleId::LineHeight)),
-        "LineHeight(Number(1.35))"
+        body.computed(StyleId::LineHeight),
+        RowValue::LineHeight(LineHeight::Number(f64::from(1.35f32)))
     );
     assert_ne!(
         body.style.font_family, 0,
@@ -151,12 +151,12 @@ fn a_type_token_writes_only_its_longhands() {
     );
     // A token that varies: each text reads its own tuple's.
     assert_eq!(
-        format!("{:?}", node(&r, "dense").computed(StyleId::LineHeight)),
-        "LineHeight(Number(1.2))"
+        node(&r, "dense").text_style().line_height,
+        LineHeight::Number(f64::from(1.2f32))
     );
     assert_eq!(
-        format!("{:?}", node(&r, "roomy").computed(StyleId::LineHeight)),
-        "LineHeight(Number(1.5))"
+        node(&r, "roomy").text_style().line_height,
+        LineHeight::Number(1.5)
     );
     // Bold Text: a system family under a type token steps, an authored
     // weight included; a named family is left alone (D12.3).
@@ -173,10 +173,7 @@ fn a_type_token_writes_only_its_longhands() {
     assert_eq!(set, 3, "size, leading and family of the one text");
     assert!(receipt.layout_invalidated);
     let body = node(&r, "body");
-    assert_eq!(
-        format!("{:?}", body.computed(StyleId::LineHeight)),
-        "LineHeight(Number(1.5))"
-    );
+    assert_eq!(body.text_style().line_height, LineHeight::Number(1.5));
 }
 
 /// A family token resolves to the stack the compiler declared for it, by

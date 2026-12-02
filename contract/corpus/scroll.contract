@@ -3,6 +3,8 @@
 // chains to the page (LLP 1008 §5) — the web's `overscroll-behavior: auto`.
 // A press on "Above" writes the container's `scrollTop`; `scroll-behavior:
 // smooth` animates that write (and only that: a wheel is the reader's own).
+// The rows pin their line height, so every host stops at the same limit
+// whatever its font's own line is (LLP 1115.000 D14.2).
 component Rows
   state top = 0
   action jump
@@ -12,7 +14,7 @@ component Rows
       button testId="above" press=jump
         text "Above"
       scroll height=200 width="100%" testId="rows" background-color="#f0f0f0" scroll-behavior="smooth" scrollTop=top
-        column gap=4 padding=8
+        column gap=4 padding=8 line-height="17px"
           text "Row 0" font-size=14 testId="row-0"
           text "Row 1" font-size=14 testId="row-1"
           text "Row 2" font-size=14 testId="row-2"

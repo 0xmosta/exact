@@ -150,7 +150,7 @@ impl<'a> Reader<'a> {
         use crate::style::LineHeight;
         let value = match self.u8()? {
             0 => LineHeight::Normal,
-            1 => LineHeight::Number(self.f32()?),
+            1 => LineHeight::Number(f64::from(self.f32()?)),
             2 => LineHeight::Length(self.f32()?),
             _ => return Err(DecodeError::InvalidLineHeight),
         };
@@ -526,8 +526,13 @@ impl Writer {
         match value {
             LineHeight::Normal => self.u8(0),
             LineHeight::Number(n) => {
+                debug_assert_eq!(
+                    n,
+                    f64::from(n as f32),
+                    "line-height ratio must fit the wire"
+                );
                 self.u8(1);
-                self.f32(n);
+                self.f32(n as f32);
             }
             LineHeight::Length(n) => {
                 self.u8(2);
@@ -759,7 +764,7 @@ mod tests {
         // Recomputed when the schema changes; the digest test prints the value.
         // Apple JSON record and inline style declarations participate (LLP 1172.001 E4),
         // even when the EXWF codec bytes above stay unchanged.
-        assert_eq!(SCHEMA_DIGEST, 0x955e7712d8e304cc);
+        assert_eq!(SCHEMA_DIGEST, 0xe5105a4386c122fa);
     }
 
     #[test]
