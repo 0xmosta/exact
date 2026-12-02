@@ -269,6 +269,29 @@ final class SegmentsMacTests: XCTestCase {
         return try XCTUnwrap(counts?["kernelLayouts"] as? Int, reply)
     }
 
+    /// A request that misses the cache is measured on main; when the session's traits change while it waits, the
+    /// measurement taken at the new traits is kept for them, and answers the request the change asks again.
+    func testAMeasurementTakenAtNewTraitsWhileItsRequestWaitedIsKeptForThem() throws {
+        _ = NSApplication.shared
+        let cache = SegmentedMeasureCache()
+        let surface = NSView(frame: NSRect(x: 0, y: 0, width: 400, height: 100))
+        cache.configure(try XCTUnwrap(NSAppearance(named: .aqua)), scale: 2, in: surface)
+        let original = try XCTUnwrap(ControlLink.measureSegments)
+        defer { ControlLink.measureSegments = original }
+        var measured = 0
+        ControlLink.measureSegments = { request, view in
+            measured += 1
+            // The traits change as the request waits for main
+            if measured == 1 { cache.configure(NSAppearance(named: .darkAqua)!, scale: 2, in: surface) }
+            return original(request, view)
+        }
+        let request = SegmentedMeasureRequest(faces: [.title("One"), .title("Two")], controlSize: "medium")
+        XCTAssertNil(cache.answer(request), "asked at the old traits")
+        let size = try XCTUnwrap(cache.answer(request), "asked again at the new traits")
+        XCTAssertEqual(measured, 1, "the measurement at the new traits answers it")
+        XCTAssertEqual(size, original(request, surface))
+    }
+
     /// The control of segments the kernel reads is the size its measurer gave for them and reports nothing; it fills
     /// the content box, padding around it, and a group the kernel keeps as authored gives its tabs back. A control a
     /// hatch sizes, or of segments only the drawn control has (`reports`), reports its own size.

@@ -163,6 +163,9 @@ final class ElementHatches: ElementHatching {
     /// still there.
     func destroyed(_ id: UInt32) {
         waiting[id] = nil
+        #if os(iOS) || os(tvOS)
+        reported[id] = nil
+        #endif
         // Configured and not yet built: its element ends too.
         guard let entry = nodes.removeValue(forKey: id), configured.remove(id) != nil || entry.told else { return }
         call(.ended, entry)
@@ -284,7 +287,8 @@ final class ElementHatches: ElementHatching {
     }
 
     #if os(iOS) || os(tvOS)
-    private var reported: Set<String> = []
+    /// What each hatched node's journal said changed outside Exact, said once while the node lives.
+    private var reported: [UInt32: Set<String>] = [:]
     /// Before each batch, in a development build (LLP 1075.003 §3.5,
     /// 1075.003.000 §3.6): what Exact owns of each hatched node's scroll view,
     /// text field or text view against what it writes, journaled once.
@@ -298,7 +302,7 @@ final class ElementHatches: ElementHatching {
             if let text = node.textArea, text.delegate !== node { changed.append("the text view's delegate") }
             for property in changed {
                 let line = "element \(node.props["hatch"] ?? "") #\(node.id): \(property) changed outside Exact, which owns it"
-                if reported.insert(line).inserted { presenter.session?.log(line) }
+                if reported[node.id, default: []].insert(line).inserted { presenter.session?.log(line) }
             }
         }
     }

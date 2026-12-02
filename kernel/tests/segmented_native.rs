@@ -6,9 +6,9 @@
 use exact_kernel::segmented::{AppleDraw, AppleKind};
 use exact_kernel::style::metrics::{self, Column};
 use exact_kernel::{
-    ControlSize, Kernel, MonospaceMeasurer, NodeType, Offer, Op, PropId, PropValue, SegmentFace,
-    SegmentedRequest, StyleId, StyleProps, StyleValue, TextMeasureRequest, TextMeasurer,
-    TextMetrics,
+    ControlSize, HostCover, Kernel, MonospaceMeasurer, NodeType, Offer, Op, PropId, PropValue,
+    SegmentFace, SegmentedRequest, StyleId, StyleProps, StyleValue, TextMeasureRequest,
+    TextMeasurer, TextMetrics,
 };
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -376,6 +376,22 @@ fn a_segmented_control_has_its_hosts_measured_size_until_its_host_reports() {
     // A bar no taller than the padding it spans leaves the content box no least size
     assert!(k.set_intrinsic_size(2, Some((1.0, 0.0))).unwrap());
     assert_eq!(height(&mut k), tabs_alone);
+
+    // A group under a host's cover has its control's height below the cover, where its host draws the control
+    let (mut k, _, _) = group("radiogroup", &WORDS, &[]);
+    k.set_host_cover(2, Some(HostCover::Edges([12.0, 0.0, 0.0, 0.0])))
+        .unwrap();
+    assert_eq!(height(&mut k), 31.0 + 12.0);
+    let key = k.node(2).unwrap().key;
+    assert_eq!(k.segment_clearance(key), Some([0.0, 12.0, 0.0, 0.0]));
+    let (mut authored, _, _) = group("tablist", &WORDS, &[(StyleId::Appearance, "none")]);
+    height(&mut authored);
+    let key = authored.node(2).unwrap().key;
+    assert_eq!(
+        authored.segment_clearance(key),
+        None,
+        "a box drawn as authored"
+    );
 
     // A tab bar that stops being one drops its host's report, which was of the bar
     let (mut k, _, _) = group("tablist", &bar, &[]);

@@ -415,6 +415,16 @@ impl Kernel {
         Some((left, top, right, bottom))
     }
 
+    /// The clearance a host's cover takes inside `key`'s padding, left, top, right and bottom, for a group whose
+    /// Apple host draws a control in place of its members (`NodeArena::apple_group`): the control sits in the content
+    /// box layout reserved below the cover, as a field's editor does, where the content box a host's insets take
+    /// (`resolved_padding`) holds the covered part too. `None` for any other box.
+    pub fn segment_clearance(&self, key: NodeKey) -> Option<[f32; 4]> {
+        let slot = self.arena.resolve(key)?;
+        self.arena.apple_groups.contains_key(&slot).then_some(())?;
+        Some(self.arena.inset(slot)?.cover)
+    }
+
     /// Used margins from the last layout, including percentages resolved
     /// against the containing block's content width (CSS 2.1 §8.3).
     pub(crate) fn resolved_margins(&self, key: NodeKey) -> Option<[f32; 4]> {

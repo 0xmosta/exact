@@ -875,7 +875,15 @@ pub(super) fn published_content_box(
             padding: None,
         });
     }
-    let (x, y, width, height) = exact_kernel::svg::scene::content_box(kernel, node);
+    let (mut x, mut y, mut width, mut height) = exact_kernel::svg::scene::content_box(kernel, node);
+    // A segmented control or tab bar drawn in a group's place sits below a cover, where layout reserved its content
+    if let Some([left, top, right, bottom]) = kernel.segment_clearance(node.key) {
+        (x, y) = (x + left, y + top);
+        (width, height) = (
+            (width - left - right).max(0.0),
+            (height - top - bottom).max(0.0),
+        );
+    }
     let f = node.frame;
     let (left, top, right, bottom) = kernel.resolved_padding(node.key).unwrap_or_default();
     let button = exact_kernel::ControlKind::of(node.node_type, node.props)

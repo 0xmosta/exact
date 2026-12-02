@@ -99,6 +99,23 @@ final class SegmentedSizeIOSTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(reports.last ?? nil).height, height - 10, accuracy: 0.5, "its content box's least")
     }
 
+    /// UIKit's heights are measured once for each set of traits (`SegmentedMeasureCache.configure`): the same traits
+    /// again build no probe control, and new ones measure again.
+    func testUIKitsHeightsAreMeasuredOncePerSetOfTraits() throws {
+        let cache = SegmentedMeasureCache()
+        let original = try XCTUnwrap(ControlLink.segmentHeights)
+        defer { ControlLink.segmentHeights = original }
+        var probes = 0
+        ControlLink.segmentHeights = { probes += 1; return original($0) }
+        let surface = UIView(frame: CGRect(x: 0, y: 0, width: 400, height: 100))
+        let large = UITraitCollection(preferredContentSizeCategory: .large)
+        XCTAssertTrue(cache.configure(large, in: surface))
+        XCTAssertFalse(cache.configure(large, in: surface))
+        XCTAssertEqual(probes, 1, "the same traits measure nothing")
+        cache.configure(UITraitCollection(preferredContentSizeCategory: .accessibilityExtraExtraExtraLarge), in: surface)
+        XCTAssertEqual(probes, 2, "new traits measure again")
+    }
+
     /// The kernel asks for UIKit's control's height before the layout that places it (`SegmentedMeasureCache`):
     /// the boot's first batch has each group at its final height, the control's where its tabs are shorter (words,
     /// small pictures, a large radio group), its tabs' where they are taller (native buttons' symbols), and the
