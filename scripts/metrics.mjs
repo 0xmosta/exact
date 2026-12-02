@@ -108,13 +108,16 @@ if (process.argv.includes('--stress-url')) {
 // LLP 1172.011 E1: production brotli-11 bytes, with the shared core (hello's one text node) gated independently.
 // `target` is the size to reach; `entry` and `eager` are ceilings that fail the run. Eager includes app.js and every
 // preloaded chunk, so moving code out of the entry cannot evade the ratchet. Lower ceilings when a cut lands.
-// Ceilings after the link-by-use cuts from 7f4abbc2b, 2026-11-14. Growth requires an explicit budget change.
+// Each ceiling is what main measured on 2026-12-02 (LLP 1047.002 D5.1): a tripwire, not a size accepted, with no slack,
+// since a row left over its ceiling or far under it attributes its growth to nobody. Three were raised that day for
+// what a plan with routes had linked in the week before, which D5.1 lists: the starter's entry by 11.6 KB, Caltrain's
+// by 15.8 KB and Caltrain's eager closure by 12.9 KB. Growth requires an explicit budget change, with its reason here.
 const JS_TARGET_BYTES = {
-  hello: { target: 14 * 1024, entry: 10754, eager: 11269 },
-  starter: { target: 45 * 1024, entry: 44842, eager: 77875 },
-  realworld: { target: 45 * 1024, entry: 69958, eager: 105243 },
-  'video-player': { target: 17 * 1024, entry: 35240, eager: 63852 },
-  caltrain: { target: 25 * 1024, entry: 56570, eager: 97030 },
+  hello: { target: 14 * 1024, entry: 10621, eager: 10621 },
+  starter: { target: 45 * 1024, entry: 56497, eager: 70343 },
+  realworld: { target: 45 * 1024, entry: 68825, eager: 101235 },
+  'video-player': { target: 17 * 1024, entry: 34495, eager: 43314 },
+  caltrain: { target: 25 * 1024, entry: 72386, eager: 110002 },
 };
 
 const brotli = (b) => brotliCompressSync(b, { params: { [constants.BROTLI_PARAM_QUALITY]: 11, [constants.BROTLI_PARAM_SIZE_HINT]: b.length } }).length;

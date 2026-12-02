@@ -418,7 +418,7 @@ export function modules(rows, bound = {}, views = {}, events = {}) {
   // The extension's chunk, and the session's one instance of its implementation, which its names and its views share
   // (LLP 1133.008 D8 item 1).
   const { chunk, instance, loaded } = packageInstances(bound, async (extension, m) => {
-    const context = { changed: key => reask([...byKey.values()].filter(r => r.key.split("#")[0] === key && route(r) !== "substitute").map(r => r.key)), agent: clock.agent, ...(clock.agent && extension === "clipboard" && { clipboard: clock.clipboard }), config: m.config ?? {}, now: () => { time(); return clock.now; }, clocked: fn => { Clocked.push(fn); }, foreground: shown, log: say, tracks, files, audioSession,
+    const context = { changed: key => reask([...byKey.values()].filter(r => r.key.split("#")[0] === key && route(r) !== "substitute").map(r => r.key)), agent: clock.agent, ...(clock.agent && extension === "clipboard" && { clipboard: clock.clipboard ??= { item: null } }), config: m.config ?? {}, now: () => { time(); return clock.now; }, clocked: fn => { Clocked.push(fn); }, foreground: shown, log: say, tracks, files, audioSession,
       after: (ms, body) => hatchClock.after(ms, body),
       // The app's grant lines, and the host's auth session for an implementation (LLP 1133.014 D10 item 3).
       grants: data.grants ?? "", get authSession() { return globalThis.exact?.authSession; },

@@ -38,7 +38,7 @@ test('a production hello page ships no input chunk and still mounts', async () =
   }
 }, 60000);
 
-test('the production starter stays within its 45 KiB budget and its header button works', async () => {
+test('the production starter stays within its entry ceiling and its header button works', async () => {
   if (webCompiler().cmd === 'cargo') throw new Error('build the compiler first: cargo build -p exact-web-js');
   const root = resolve(import.meta.dir, '../..'), dir = mkdtempSync(resolve(root, 'target/starter-bytes-'));
   const app = resolve(dir, 'starter'), dev = resolve(dir, 'development'), dist = resolve(dir, 'production');
@@ -55,8 +55,8 @@ test('the production starter stays within its 45 KiB budget and its header butto
     const bytes = brotliCompressSync(entry, { params: {
       [constants.BROTLI_PARAM_QUALITY]: 11, [constants.BROTLI_PARAM_SIZE_HINT]: entry.length,
     } }).length;
-    // scripts/metrics.mjs JS_TARGET_BYTES: the production artifact, compressed as it ships.
-    expect(bytes).toBeLessThanOrEqual(45 * 1024);
+    // scripts/metrics.mjs JS_TARGET_BYTES `starter.entry`: the production artifact, compressed as it ships.
+    expect(bytes).toBeLessThanOrEqual(56497);
     expect(entry.toString()).not.toContain('focus window');
     expect(entry.toString()).not.toContain('clipboard');
     expect(entry.toString()).not.toContain('vibrate');
