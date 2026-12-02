@@ -59,7 +59,16 @@ pub struct Row {
     /// reserve the leading check column even when unchecked.
     pub checkable: bool,
     /// What it opens, for a row that opens a submenu or a dialog.
-    pub opens: Option<NodeKey>,
+    pub opens: Option<Opens>,
+}
+
+/// What a row opens in its menu's place.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Opens {
+    /// The popover or the dialog.
+    pub target: NodeKey,
+    /// The target is itself a menu, so the row opens a submenu.
+    pub menu: bool,
 }
 
 /// Explicitly written container style overrides on a menu popover (LLP
@@ -465,6 +474,7 @@ pub fn menu(
     kernel: &Kernel,
     pop: ViewId,
     pressed: &dyn Fn(ViewId) -> bool,
+    is_menu: &dyn Fn(NodeKey) -> bool,
     project: impl Fn(&NodeRef<'_>) -> Row,
 ) -> Option<Plan> {
     let pop = kernel.node(pop)?;
@@ -499,7 +509,10 @@ pub fn menu(
             .filter(|i| i.opens() && i.target != pop.key)
             .map(|i| i.target);
         (is_button(&node) && (pressed(node.id) || opens.is_some())).then(|| Row {
-            opens,
+            opens: opens.map(|target| Opens {
+                target,
+                menu: is_menu(target),
+            }),
             ..project(&node)
         })
     };

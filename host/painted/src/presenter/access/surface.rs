@@ -73,7 +73,6 @@ struct PopupContent {
 struct PopupMetadata {
     info: BTreeMap<ViewId, BarNodeInfo>,
     menu_flags: BTreeMap<ViewId, i32>,
-    menu_targets: BTreeMap<exact_kernel::NodeKey, bool>,
 }
 
 impl PopupAccess {
@@ -139,11 +138,7 @@ impl<D: DataSource> Presenter<D> {
             .map(|p| p.content.metadata.clone())
             .unwrap_or_default();
         {
-            let PopupMetadata {
-                info,
-                menu_flags,
-                menu_targets,
-            } = &mut *metadata.borrow_mut();
+            let PopupMetadata { info, menu_flags } = &mut *metadata.borrow_mut();
             let mut remember = |view| {
                 info.entry(view)
                     .or_insert_with(|| self.access_bar_info(view));
@@ -162,7 +157,7 @@ impl<D: DataSource> Presenter<D> {
                     if !select {
                         menu_flags
                             .entry(row.node)
-                            .or_insert_with(|| self.surface_menu_flags(row, menu_targets));
+                            .or_insert_with(|| self.surface_menu_flags(row));
                     }
                 }
             });
@@ -198,7 +193,6 @@ impl<D: DataSource> Presenter<D> {
         let Some(shown) = self.surface() else {
             return 0;
         };
-        let menu_targets = RefCell::new(BTreeMap::new());
         build_surface(
             b,
             &shown,
@@ -206,7 +200,7 @@ impl<D: DataSource> Presenter<D> {
             &self.status_menu_ancestors(),
             || self.surface_scroll_label(shown.node),
             |view| self.access_bar_info(view),
-            |row| self.surface_menu_flags(row, &mut menu_targets.borrow_mut()),
+            |row| self.surface_menu_flags(row),
         )
     }
 
@@ -218,11 +212,7 @@ impl<D: DataSource> Presenter<D> {
             .unwrap_or_default()
     }
 
-    fn surface_menu_flags(
-        &self,
-        row: &Row,
-        menu_targets: &mut BTreeMap<exact_kernel::NodeKey, bool>,
-    ) -> i32 {
+    fn surface_menu_flags(&self, row: &Row) -> i32 {
         let mut flags = 0;
         if self.host.kernel().node(row.node).is_some_and(|n| {
             let role = n.props.str(PropId::AccessibilityRole);
@@ -233,15 +223,8 @@ impl<D: DataSource> Presenter<D> {
         }) {
             flags |= flag::CHECKABLE;
         }
-        if let Some(key) = row.opens {
-            let opens_menu = *menu_targets.entry(key).or_insert_with(|| {
-                self.host.kernel().node_by_key(key).is_some_and(|target| {
-                    matches!(self.surface_plan(target.id, false), Some(Plan::Menu { .. }))
-                })
-            });
-            if opens_menu {
-                flags |= flag::EXPANDABLE;
-            }
+        if row.opens.is_some_and(|opens| opens.menu) {
+            flags |= flag::EXPANDABLE;
         }
         flags
     }
@@ -524,7 +507,7 @@ mod tests {
     }
 
     #[test]
-    fn popup_access_caches_submenu_targets_per_key_and_reuses_ancestors() {
+    fn popup_access_marks_submenu_rows_expandable_and_reuses_the_ancestor() {
         let triggers = (0..6)
             .map(|i| {
                 format!(
@@ -562,13 +545,10 @@ mod tests {
         p.frame();
         let kernel = p.host.kernel();
         let tray = kernel.node_by_key(kernel.find_by_id("tray")[0]).unwrap().id;
-        let sub_key = kernel.find_by_id("sub")[0];
         assert!(p.open_status_menu(tray, (300., 180.), false, false, 0.));
         let root = p.popup_access(None).unwrap();
         let meta = root.content.metadata.borrow();
-        // Six buttons share one submenu target: classified once per NodeKey.
-        assert_eq!(meta.menu_targets.len(), 1);
-        assert_eq!(meta.menu_targets.get(&sub_key), Some(&true));
+        assert_eq!(meta.menu_flags.len(), 6);
         assert!(meta
             .menu_flags
             .values()

@@ -691,6 +691,218 @@ fn scrolling_windows_menu_keeps_its_rounded_corner_clip() {
     );
 }
 
+/// The box of the pixels in a row, right of its label, that are not the container's.
+fn row_ink_bounds(
+    pixmap: &tiny_skia::Pixmap,
+    container: [u8; 4],
+    (x, y, width, height): Rect4,
+    label_end: f32,
+    scale: f32,
+) -> Option<(u32, u32, u32, u32)> {
+    let columns = ((label_end * scale).ceil() as u32 + 1)..((x + width) * scale).floor() as u32;
+    let lines = (y * scale).ceil() as u32..((y + height) * scale).floor() as u32;
+    let mut bounds = None;
+    for y in lines {
+        for x in columns.clone() {
+            let pixel = pixmap.pixel(x, y).unwrap();
+            if [pixel.red(), pixel.green(), pixel.blue(), pixel.alpha()] != container {
+                bounds = Some(match bounds {
+                    None => (x, y, x + 1, y + 1),
+                    Some((left, top, right, bottom)) => (
+                        x.min(left),
+                        y.min(top),
+                        (x + 1).max(right),
+                        (y + 1).max(bottom),
+                    ),
+                });
+            }
+        }
+    }
+    bounds
+}
+
+/// Each symbol's box and ink, where every symbol is a submenu's chevron.
+fn chevrons(layout: &Layout) -> (Vec<Rect4>, Vec<[u8; 4]>) {
+    (layout.items.iter())
+        .filter_map(|item| match item {
+            Item::Symbol(role, rect, ink, direction) => {
+                assert_eq!(
+                    (role.as_str(), *direction),
+                    ("forward-chevron", Direction::Ltr)
+                );
+                Some((*rect, *ink))
+            }
+            _ => None,
+        })
+        .unzip()
+}
+
+fn label_end(layout: &Layout, index: usize) -> f32 {
+    let (node, (x, _, width, _)) = layout.texts()[index];
+    assert_eq!(node, layout.targets[index].node);
+    x + width
+}
+
+#[test]
+fn windows_submenu_rows_draw_a_trailing_chevron() {
+    let src = r#"component App
+  state leaves = true
+  action noop
+    let _ = 0
+  action prune
+    leaves = false
+  task pruning mount
+    every(100, prune)
+  view
+    column
+      button "Open" popovertarget="m" testId="open"
+      column id="m" popover="auto" role="menu"
+        button "Copy" press=noop
+        button popovertarget="sub"
+          text "More"
+          text "›" aria-hidden=true
+        button "Delete…" commandfor="confirm" command="show-modal"
+        button "Off" popovertarget="sub" disabled=true
+        button "Open more options for files and folders in this window or in a new tab" popovertarget="sub"
+      column id="sub" popover="auto" role="menu"
+        if leaves
+          button "Deeper" press=noop
+          button "Back" popovertarget="m"
+      dialog id="confirm" role="alertdialog"
+        text "Delete it?"
+        button "Delete" press=noop commandfor="confirm" command="close"
+        button "Cancel" commandfor="confirm" command="close"
+"#;
+    let (mut p, _) = boot(src, "windows", (400., 400.), false);
+    p.tap(id(&p, "open")).unwrap();
+    p.run_commands(|| ());
+    p.frame();
+
+    let open = p.top.open.as_ref().unwrap();
+    let rows: Vec<_> = (open.plan.rows())
+        .map(|row| (row.title.as_str(), row.opens.map(|opens| opens.menu)))
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            ("Copy", None),
+            ("More", Some(true)),
+            ("Delete…", Some(false)),
+            ("Off", Some(true)),
+            (
+                "Open more options for files and folders in this window or in a new tab",
+                Some(true),
+            ),
+        ]
+    );
+
+    // The submenu rows' chevrons, `size` wide: 16 from the menu's side, centred in the row.
+    let boxes = |layout: &Layout, size: f32| {
+        [1, 3, 4].map(|index| {
+            let (_, y, _, height) = layout.targets[index].rect;
+            (
+                layout.size.0 - 16. - size,
+                y + (height - size) / 2.,
+                size,
+                size,
+            )
+        })
+    };
+    let layout = &open.layout;
+    let (drawn, inks) = chevrons(layout);
+    assert_eq!(drawn, boxes(layout, 12.));
+    assert_eq!(
+        inks,
+        [
+            Role::OnSurfaceVariant,
+            Role::Disabled,
+            Role::OnSurfaceVariant
+        ]
+        .map(|r| r.color(false))
+    );
+    assert!(label_end(layout, 4) <= drawn[2].0 - 24. + 0.01);
+    assert!(layout.items.iter().any(|item| match item {
+        Item::Text(p, _, _, node) if *node == layout.targets[4].node => p
+            .layout_runs()
+            .flat_map(|run| run.glyphs)
+            .any(|glyph| glyph.start == glyph.end),
+        _ => false,
+    }));
+
+    for scale in [1., 1.5] {
+        let mut raster = crate::raster::Raster::transparent();
+        raster.begin(layout.size.0, layout.size.1, scale);
+        layout.paint(
+            &mut raster,
+            &mut p.brush.text.borrow_mut(),
+            Feedback::default(),
+        );
+        let pixmap = raster.finish().unwrap();
+        let bounds = |index: usize| {
+            row_ink_bounds(
+                &pixmap,
+                layout.container,
+                layout.targets[index].rect,
+                label_end(layout, index),
+                scale,
+            )
+        };
+        assert_eq!(bounds(0), None, "Copy at {scale}x");
+        assert_eq!(bounds(2), None, "Delete… at {scale}x");
+        let ink = bounds(1).expect("More's chevron");
+        // U+E974's ink in its 12 px em, measured in Segoe Fluent Icons: 4 to
+        // 8.5 px across and 2 to 10 px down.
+        let (x, y, ..) = drawn[0];
+        let glyph = [x + 4., y + 2., x + 8.5, y + 10.].map(|edge| edge * scale);
+        let edges = [ink.0, ink.1, ink.2, ink.3].map(|edge| edge as f32);
+        assert!(
+            (edges.iter().zip(glyph)).all(|(edge, glyph)| (edge - glyph).abs() <= 1.5),
+            "More's chevron at {scale}x has ink bounds {ink:?}, the glyph's are {glyph:?}"
+        );
+    }
+
+    let palette = crate::presenter::ContrastPalette {
+        window: [0, 0, 0, 255],
+        text: [255, 255, 255, 255],
+        link: [0, 255, 255, 255],
+        disabled: [0, 255, 0, 255],
+        highlight: [255, 255, 0, 255],
+        highlighted_text: [0, 0, 0, 255],
+        button: [0, 0, 0, 255],
+        button_text: [255, 255, 255, 255],
+    };
+    let contrast = Inputs {
+        contrast: Some(palette),
+        ..open.inputs
+    };
+    let layout = Layout::desktop(
+        &mut p.brush.text.borrow_mut(),
+        &open.plan,
+        open.node,
+        &contrast,
+    );
+    assert_eq!(
+        chevrons(&layout).1,
+        [palette.text, palette.disabled, palette.text]
+    );
+
+    assert!(p.set_text_scale(1.5).is_none());
+    let layout = &p.top.open.as_ref().unwrap().layout;
+    let drawn = chevrons(layout).0;
+    assert_eq!(drawn, boxes(layout, 18.));
+    assert!(label_end(layout, 4) <= drawn[2].0 - 24. + 0.01);
+
+    // The submenu loses its rows while its opener's menu is open.
+    p.clock(150.);
+    p.frame();
+    let open = p.top.open.as_ref().unwrap();
+    assert!(open
+        .plan
+        .rows()
+        .all(|row| row.opens.is_none_or(|opens| !opens.menu)));
+    assert!(chevrons(&open.layout).0.is_empty());
+}
+
 #[test]
 fn system_role_background_refreshes_on_palette_update_and_keeps_scroll_and_press() {
     if !crate::presenter::control::material_tests::material_process() {

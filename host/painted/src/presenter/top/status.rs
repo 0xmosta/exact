@@ -137,7 +137,7 @@ impl<D: DataSource> Presenter<D> {
         let name = kernel.node(id)?.props.str(PropId::Popovertarget)?;
         let key = self.element(name).filter(|_| !name.is_empty())?;
         let pop = kernel.node_by_key(key)?.id;
-        matches!(self.surface_plan(pop, false), Some(Plan::Menu { .. })).then_some(key)
+        matches!(self.surface_shape(pop), Some(Plan::Menu { .. })).then_some(key)
     }
 
     /// Whether the root's `-exact-menu-remove` names `status-quit`.
@@ -388,7 +388,7 @@ impl<D: DataSource> Presenter<D> {
         }
         let kernel = self.host.kernel();
         let pop = kernel.node_by_key(pop_key)?.id;
-        let Some(Plan::Menu { entries, .. }) = self.surface_plan(pop, false) else {
+        let Some(Plan::Menu { entries, .. }) = self.surface_shape(pop) else {
             return None;
         };
         visited.push(pop_key);
@@ -403,7 +403,9 @@ impl<D: DataSource> Presenter<D> {
                     };
                     let children = row
                         .opens
-                        .and_then(|sub| self.collect_status_menu(sub, visited, depth + 1))
+                        .and_then(|opens| {
+                            self.collect_status_menu(opens.target, visited, depth + 1)
+                        })
                         .unwrap_or_default();
                     out.push(StatusMenuEntry::Item {
                         action: StatusMenuAction::Node(node.key.index, node.key.generation),

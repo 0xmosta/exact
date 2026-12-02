@@ -483,7 +483,7 @@ export const classifications = [
     ["painted:host/painted/src/presenter/stage.rs", "Presenter::motion_off"],
     ["painted:host/painted/src/presenter/status_bar.rs", "Presenter::resolve_status_bar Presenter::status_bar"],
     ["painted:host/painted/src/presenter/swipe.rs", "Presenter::swipe_candidate Presenter::swipe_ways"],
-    ["painted:host/painted/src/presenter/top.rs", "Presenter::serve_windows Presenter::surface Presenter::surface_plan"],
+    ["painted:host/painted/src/presenter/top.rs", "Presenter::serve_windows Presenter::surface Presenter::surface_plan Presenter::surface_plan_with"],
     ["painted:host/painted/src/presenter/top/inspect.rs", "Presenter::surface_json"],
     ["painted:host/painted/src/presenter/top/overlay.rs", "Presenter::serve_overlays"],
     ["painted:host/painted/src/presenter/transform.rs", "Presenter::transform_candidate"],

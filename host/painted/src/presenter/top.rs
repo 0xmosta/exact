@@ -16,6 +16,7 @@ use super::*;
 use crate::paint::ripple::Ripple;
 use exact_kernel::invocation::Action;
 use exact_kernel::NodeKey;
+use std::cell::RefCell;
 
 pub(super) mod area;
 mod input;
@@ -28,7 +29,7 @@ pub(crate) mod shape;
 mod status;
 pub use look::Target;
 use look::{Inputs, Layout};
-pub use shape::{Entry, Plan, Row};
+pub use shape::{Entry, Opens, Plan, Row};
 pub use status::{StatusItem, StatusMenu, StatusMenuAction, StatusMenuEntry, EXIT};
 
 /// What a shell's windows are drawn from: it records what `paint` draws
@@ -319,6 +320,31 @@ impl<D: DataSource> Presenter<D> {
     /// What `pop` is to the top layer, shown modally or as a popover: an
     /// alert, a menu, or nothing it shows. A select is its options' menu.
     pub(in crate::presenter) fn surface_plan(&self, pop: ViewId, modal: bool) -> Option<Plan> {
+        let targets = RefCell::new(BTreeMap::new());
+        self.surface_plan_with(pop, modal, &|key| {
+            *targets.borrow_mut().entry(key).or_insert_with(|| {
+                let target = self.host.kernel().node_by_key(key);
+                let plan = target.and_then(|target| self.surface_shape(target.id));
+                matches!(plan, Some(Plan::Menu { .. }))
+            })
+        })
+    }
+
+    /// `pop`'s plan as a popover for a reader of no row's
+    /// [`shape::Opens::menu`]: no target is read, and each `menu` is false.
+    fn surface_shape(&self, pop: ViewId) -> Option<Plan> {
+        self.surface_plan_with(pop, false, &|_| false)
+    }
+
+    /// [`Self::surface_plan`], asking `is_menu` whether a row's target is a
+    /// menu: two menus may open each other, so a target's own rows are not
+    /// planned to answer it.
+    fn surface_plan_with(
+        &self,
+        pop: ViewId,
+        modal: bool,
+        is_menu: &dyn Fn(NodeKey) -> bool,
+    ) -> Option<Plan> {
         if self.is_select(pop) {
             return self.select_plan(pop);
         }
@@ -337,7 +363,7 @@ impl<D: DataSource> Presenter<D> {
                     return None;
                 }
             }
-            let mut plan = shape::menu(kernel, pop, &pressed, |node| {
+            let mut plan = shape::menu(kernel, pop, &pressed, is_menu, |node| {
                 if self.top.overlay.enabled {
                     shape::row(kernel, node, false)
                 } else {
