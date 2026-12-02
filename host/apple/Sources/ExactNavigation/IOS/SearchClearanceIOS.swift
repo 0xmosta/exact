@@ -169,4 +169,41 @@ extension NavigationHost {
         return shown
     }
 }
+
+/// A clear child of a search field, resized with it, that calls `resized` as the field's size changes. UIKit moves the
+/// field it floats above the keys on animations of its own that lay none of the session's views out: back from the
+/// background on an open iPhone Duo it first shows the field as wide as the sidebar and reaching past the keys' top, as
+/// it laid it out for the system's snapshots, then lifts and widens it above the keys. What clears the field
+/// (`NavigationHost.searchOccupancy`) reads it again at each size it passes through. It does not see a move that keeps
+/// the field's size, which UIKit makes with the keys, whose own refit follows them.
+final class SearchFieldFollower: UIView {
+    private let resized: () -> Void
+    private var size: CGSize = .zero
+
+    /// Gives `field` a follower that calls `resized`, unless it has one.
+    static func follow(_ field: UISearchTextField, resized: @escaping () -> Void) {
+        guard !field.subviews.contains(where: { $0 is SearchFieldFollower }) else { return }
+        let follower = SearchFieldFollower(resized: resized)
+        follower.frame = field.bounds
+        follower.size = field.bounds.size
+        follower.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        field.insertSubview(follower, at: 0)
+    }
+
+    private init(resized: @escaping () -> Void) {
+        self.resized = resized
+        super.init(frame: .zero)
+        isUserInteractionEnabled = false
+        accessibilityElementsHidden = true
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard bounds.size != size else { return }
+        size = bounds.size
+        resized()
+    }
+}
 #endif

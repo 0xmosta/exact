@@ -249,6 +249,44 @@ extension SearchLevelsIOSTests {
         XCTAssertTrue(drawn.minX < row.maxX && drawn.maxX > row.minX, "the field lies over the results' column. \(facts)")
         XCTAssertLessThanOrEqual(row.maxY, drawn.minY + 0.5, "the last row ends above the field. \(facts)")
     }
+
+    /// The results' inset follows the field UIKit floats above the keys wherever UIKit moves it. Back from the background
+    /// on an open iPhone Duo, UIKit first shows the field as wide as the sidebar and reaching past the keys' top, as it
+    /// laid it out for the system's snapshots, then lifts and widens it above the keys on an animation of its own, with
+    /// no layout of the session's views. No test can send its app to the background, so this one moves the view that
+    /// holds the field as UIKit does: reaching past the keys' top, the field is not one the results clear, and above the
+    /// keys at its full width it is again.
+    func testDetailResultsFollowTheFieldAboveTheKeysWhereverUIKitMovesIt() throws {
+        guard UIApplication.shared.connectedScenes.first is UIWindowScene else { throw missing("scene", "UIKit presents search and its keyboard in a window scene") }
+        let fixture = try boot(regular: true, detailSearch: true)
+        try fixture.navigate("/visual")
+        let window = try XCTUnwrap(window)
+        let shown = expectation(forNotification: UIResponder.keyboardDidShowNotification, object: nil)
+        try fixture.openQuery("Fuji")
+        wait(for: [shown], timeout: 15)
+        fixture.settle("the keys and the results are in place")
+        guard let keys = KeyboardSampleIOS.existing(in: window)?.sample, keys.frame.intersects(window.bounds) else {
+            throw XCTSkip("the simulator laid the keyboard out outside this window \(window.bounds); run this class alone")
+        }
+        let field = fixture.search.bindEditor(), holder = try XCTUnwrap(field.superview)
+        let list = try XCTUnwrap(try fixture.node("results-list").scrollView)
+        func screen(_ v: UIView) -> CGRect { v.convert(v.bounds, to: window) }
+        let wide = holder.frame, port = screen(list), sidebar = screen(try XCTUnwrap(fixture.split.list.viewIfLoaded))
+        // The edge the results' rows scroll under at the bottom, on screen
+        func edge() -> CGFloat { port.maxY - list.adjustedContentInset.bottom }
+        func facts() -> String { "field \(screen(field)), list \(port) insets \(list.adjustedContentInset), keys \(keys.frame)" }
+        XCTAssertLessThanOrEqual(edge(), screen(field).minY + 0.5, "the results clear the field. \(facts())")
+
+        let lower = keys.frame.minY - field.bounds.height + 3 - screen(field).minY
+        holder.frame = CGRect(x: wide.minX, y: wide.minY + lower, width: sidebar.width - 40, height: wide.height)
+        waitFor("the results take only the keys with the field reaching past their top", cap: 5, facts: facts) {
+            screen(field).maxY > keys.frame.minY + 1 && abs(edge() - keys.frame.minY) < 0.5
+        }
+        holder.frame = wide
+        waitFor("the results clear the field above the keys again", cap: 5, facts: facts) {
+            screen(field).maxY <= keys.frame.minY && edge() <= screen(field).minY + 0.5
+        }
+    }
 }
 
 /// Runs `body` on each display frame until `stop`, which ends the display link's hold on it.

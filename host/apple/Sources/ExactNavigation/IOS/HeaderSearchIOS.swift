@@ -33,6 +33,8 @@ final class HeaderSearch: NSObject, UISearchBarDelegate, UISearchControllerDeleg
     private var restoreEditing = false
     /// The field's selection as a fold began, as offsets from the start of its text.
     private var savedSelection: (start: Int, end: Int)?
+    /// What clears the field reads it again on the main queue's next turn (`fieldResized`).
+    private var fieldOwed = false
     var hasDeferredPostureRestore: Bool { restoreActivation || restoreEditing || savedSelection != nil }
     package var shownField: UITextField { bindEditor() }
     #endif
@@ -178,8 +180,22 @@ final class HeaderSearch: NSObject, UISearchBarDelegate, UISearchControllerDeleg
             field?.applyFieldDirection()
             ink()
             dress(fresh: true)
+            SearchFieldFollower.follow(editor) { [weak self] in self?.fieldResized() }
         }
         return editor
+    }
+
+    /// UIKit resized the field while the search is open, where it may float above the keys (`SearchFieldFollower`):
+    /// what clears the field reads it again on the main queue's next turn, after UIKit's layout. A resize while that
+    /// turn is owed adds nothing, since the turn reads the field as it is then.
+    private func fieldResized() {
+        guard controller.isActive, !fieldOwed else { return }
+        fieldOwed = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            fieldOwed = false
+            host?.presenter.owners.publish()
+        }
     }
 
     func bindResults(in owner: RouteController, field: NodeView) {
