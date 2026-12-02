@@ -46,6 +46,25 @@ test "folded like a laptop, the list above and its detail below meet in the band
   fold 180
   clock settle
 
+// Folded in Authored mode, Pushed panes hides its bar, and the row in its first pane draws the Back the bar would
+test "folded in Authored mode, Pushed panes keeps a Back" on ios
+  fold 180
+  clock settle
+  rotate landscapeLeft
+  clock settle
+  tap "tab-panes"
+  tap "panes-next"
+  clock settle
+  tap "pushed-css"
+  fold 130
+  clock settle
+  tap "pushed-back"
+  clock settle
+  expect tree missing "screen-panes-next"
+  expect tree has "screen-panes"
+  fold 180
+  clock settle
+
 // Folded, the sheet spans 8 to 467 points, 12 past the first segment, its Done inside it
 test "a sheet is centred flat, and folded like a book rises on the leading segment with Done off the band" on ios
   fold 180

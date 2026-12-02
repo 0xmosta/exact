@@ -112,8 +112,22 @@ test('Duo panes retain state and avoid book and laptop hinges in both reading di
     await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
     await page.waitForFunction(() => {
       const rect = document.querySelector('[data-testid="panes-activity-pane"]').getBoundingClientRect();
-      return Math.abs(rect.left - 646) < 1 && Math.abs(rect.right - 1280) < 1;
+      return Math.abs(rect.left - 640) < 1 && Math.abs(rect.right - 1280) < 1;
     });
+    // Flat, the panes meet at the divider between them, in either reading direction, once they stop moving (a pane
+    // read mid-move does not touch it, so the wait retries; a timeout here names the direction that never met)
+    for (const direction of ['ltr', 'rtl']) {
+      await page.evaluate(direction => { document.documentElement.dir = direction; }, direction);
+      await page.waitForFunction(() => {
+        const at = id => document.querySelector(`[data-testid="panes-${id}"]`);
+        if (['workspace-pane', 'activity-pane'].some(id => at(id).getAnimations().length)) return false;
+        const edges = id => { const r = at(id).getBoundingClientRect(); return [r.left, r.right]; };
+        const [first, line, second] = ['workspace-pane', 'divider', 'activity-pane'].map(edges);
+        const [before, after] = document.documentElement.dir === 'rtl' ? [second, first] : [first, second];
+        return Math.abs(before[1] - line[0]) < 0.01 && Math.abs(line[1] - after[0]) < 0.01;
+      }, null, { timeout: 10000 }).catch(e => { throw new Error(`${direction}: the panes never met the divider (${e.message})`); });
+    }
+    await page.evaluate(() => { document.documentElement.dir = 'ltr'; });
     expect(await echo()).toEqual({ overflow: 0, wrapped: true });
     await page.getByTestId('panes-activity-draft').fill('');
     await page.evaluate(() => {
@@ -122,7 +136,8 @@ test('Duo panes retain state and avoid book and laptop hinges in both reading di
     });
     await cdp.send('Emulation.setDeviceMetricsOverride', { width: 800, height: 1000, deviceScaleFactor: 1, mobile: false });
     await page.getByTestId('panes-next').click();
-    await page.getByTestId('pushed-next').click();
+    // Back to the panes by the bar's Back (in the header's shadow root, which Playwright's locators reach)
+    await page.getByTestId('pushed-header').locator('button[part="back"]').click();
     expect(await page.getByTestId('panes-workspace-echo').textContent()).toBe('Keep this draft');
     await page.getByTestId('tab-fold').click();
     expect(await page.getByTestId('fact-h').textContent()).toBe('1');
@@ -185,7 +200,8 @@ test('Duo panes retain state and avoid book and laptop hinges in both reading di
           const settled = start => page.waitForFunction(([id, edge, start]) => {
             const pane = document.querySelector(`[data-testid="${id}"]`);
             const tabs = document.querySelectorAll('[data-testid="tab-bar"] [role="tab"]');
-            return (start == null || Math.abs(pane.getBoundingClientRect()[edge] - start) < 0.5) && !pane.getAnimations().length && [...tabs].every(tab => !tab.getAnimations().length);
+            // A start `boxes` read is rounded, so it lies within half a pixel of the edge
+            return (start == null || Math.abs(pane.getBoundingClientRect()[edge] - start) <= 0.5) && !pane.getAnimations().length && [...tabs].every(tab => !tab.getAnimations().length);
           }, [ids[1], edge, start]);
           await settled();
           const flat = await boxes(ids);

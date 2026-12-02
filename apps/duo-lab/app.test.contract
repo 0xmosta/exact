@@ -23,6 +23,17 @@ test "flat and wide, the list and its detail take a book fold's halves" on web
   expect layout "fold-readout" right == 443.5 within 0.5
   expect layout "detail-title" left == 512 within 1
 
+// Laid out by the app's CSS, Panes' panes meet at a line between them, side by side and stacked
+test "the panes meet at a line" on web
+  size 951x669
+  tap "tab-panes"
+  expect layout "panes-workspace-pane" right == layout "panes-divider" left
+  expect layout "panes-divider" right == layout "panes-activity-pane" left
+  resize 466x678
+  clock settle
+  expect layout "panes-workspace-pane" bottom == layout "panes-divider" top
+  expect layout "panes-divider" bottom == layout "panes-activity-pane" top
+
 // Upright, 669 points wide, as a laptop fold stacks them, the panes meeting halfway down
 test "flat and upright or narrow, the list sits above its detail" on web
   size 466x678
@@ -80,6 +91,8 @@ test "every route's header is the same height" on web
   tap "panes-next"
   clock settle
   expect layout "pushed-header" height == 56
+  // Its bar's Back is its only one
+  expect tree missing "pushed-next"
   back
   clock settle
   tap "tab-arrangement"
