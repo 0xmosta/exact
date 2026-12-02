@@ -5,6 +5,7 @@ import android.content.ClipboardManager
 import android.os.CancellationSignal
 import android.os.Handler
 import android.os.Looper
+import android.os.OperationCanceledException
 import android.os.TransactionTooLargeException
 import dev.exact.canvas.AgentClipboard
 import dev.exact.canvas.ExtensionContext
@@ -149,13 +150,14 @@ internal class Writer(private val context: ExtensionContext) {
     private fun work() {
         val w = waiting.getAndSet(null) ?: return
         if (w.signal.isCanceled) return
-        val result = runCatching { prepare(w.item) }
+        val result = runCatching { prepare(w.item, w.signal) }
         ui.post { finish(w, result) }
     }
 
-    private fun prepare(item: Item): Prepared {
+    private fun prepare(item: Item, signal: CancellationSignal): Prepared {
         val html = item.html ?: return Prepared(item.text!!, null)
-        val clean = try { sanitizeHtml(html) } catch (e: HtmlRefusal) { throw Refusal("NotAllowedError", "could not sanitize text/html: ${e.message}") }
+        // The tokenizer checks between links, so a cancelled or superseded write stops there.
+        val clean = try { sanitizeHtml(html) { signal.throwIfCanceled() } } catch (e: HtmlRefusal) { throw Refusal("NotAllowedError", "could not sanitize text/html: ${e.message}") }
         if (utf8Length(clean.html) > MAX_TEXT) throw Refusal("DataError", "sanitized text/html is over 1 MiB")
         // An item's own plain text wins over the text read from its HTML.
         return Prepared(item.text ?: clean.text, clean.html)
@@ -170,7 +172,11 @@ internal class Writer(private val context: ExtensionContext) {
             if (AgentClipboard.copies != w.copies) refusal("AbortError", "a later write superseded it")
             else land(w.item, it)
         }, { e ->
-            if (e is Refusal) refusal(e.code, e.message) else refusal("UnknownError", "could not write the clipboard item: $e")
+            when (e) {
+                is Refusal -> refusal(e.code, e.message)
+                is OperationCanceledException -> refusal("AbortError", "a later write superseded it")
+                else -> refusal("UnknownError", "could not write the clipboard item: $e")
+            }
         })
         w.reply(answer)
     }
