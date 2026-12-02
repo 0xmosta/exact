@@ -53,7 +53,7 @@ import { gathered, nativeIntentModule, launchIntentModule, pressesTools, swiftPM
 import { appleLinkArgs, embedLibrary, prepareLibrary } from '../../scripts/package-libraries.mjs';
 import { quiet, quietFor } from './quiet.mjs';
 import { keptCrates } from './crates.mjs';
-import { appleCargo } from '../../scripts/cargo-check.mjs';
+import { appleCargo, stableLlvmToolsFault } from '../../scripts/cargo-check.mjs';
 import { linkedPlanArgs, placeLinkedPlan } from '../../scripts/linked-plan.mjs';
 import { fitReservedPlan, repackBase, repackReceipt, reservedPlan } from './native-extras.mjs';
 import { fitEntitlements, reserveEntitlements } from './sections.mjs';
@@ -714,6 +714,7 @@ async function main(args, lockHeld = false) {
   cargoEnv.EXACT_BAKE_OUTPUT = !ios && unsigned ? resolve(bakeOutput(app, cargoEnv), 'unsigned') : bakeOutput(app, cargoEnv);
   const hermes = ios && existsSync(resolve(app.dir, 'app.ts')) && cargoEnv.EXACT_JS_ENGINE !== 'stub' && hermesBundle(target, cargoEnv);
   if (hermes && !hermes.installed) throw new Error((await import('../../scripts/exact.mjs')).hermesRefusal(hermes, cargoEnv));
+  const llvm = production && stableLlvmToolsFault(PINNED_RUST, cargoEnv); if (llvm) throw new Error(llvm);
   // What the bake is expected to decide (the manifest's store level). The
   // shared Swift scratch is the same whatever it decides; the composition and
   // capture directory name the Swift host's environment before the bake ends.

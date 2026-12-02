@@ -87,6 +87,8 @@ inherits = "size"
 
 [profile.balanced.package.exact-kernel]
 opt-level = 3
+# Cargo ranks package.<name> above build-override; keep exact-kernel's build.rs unstripped (exact-kernel itself is an rlib).
+strip = false
 [profile.balanced.package.exact-runner]
 opt-level = 3
 [profile.balanced.package.taffy]

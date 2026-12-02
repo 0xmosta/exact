@@ -46,7 +46,8 @@ if (import.meta.main && process.argv[2] === 'status' && !process.argv.includes('
 }
 const { BINARYEN, binaryenVersion, binaryenArchive } = await import('../host/web/stages.mjs');
 export { binaryenVersion, binaryenArchive };
-const { freeSpace, ROOM_GB } = await import('./filesystem.mjs');
+const { freeSpace, ROOM_GB, closeFilesystemReader } = await import('./filesystem.mjs');
+import { stableLlvmToolsFault } from './cargo-check.mjs';
 import { basename, delimiter, dirname, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { webCompilesRust } from './app-shells.mjs';
@@ -61,7 +62,6 @@ const { applyPattern, createApp, createGame, patternList, rustApp, UNCACHED_CRAT
 const { gameDefaults, prepareContractGame, sdkFetch } = await import('../game/app/shells.mjs');
 const { HOST_SDKS, HOST_SWIFT, appleSdkName, developerDir, xcodeRefusal } = await import('../host/apple/devices.mjs');
 const { appleArtifacts, assertAppleIdentity } = await import('../host/apple/build.mjs');
-const { closeFilesystemReader } = await import('./filesystem.mjs');
 const { builtAppMatches, jsTargetBuild } = await import('../host/web/serve.mjs');
 const { signRelease } = await import('../host/apple/assets.mjs');
 const { appleCrossReport, CROSS_IOS_ROWS, hasCrossSdk, iosSimulatorTarget } = await import('../host/apple/sdk.mjs');
@@ -488,8 +488,8 @@ export function sdkReport(env = process.env, { only = null, device = false, tv =
     rows.push(row('rustup', rustup.split(' ')[1], 'any', !!rustup, 'install rustup from https://rustup.rs'));
     const rust = output('rustc', [`+${pin.channel}`, '--version']).split(' ')[1];
     // Cargo apart from rustc: a PATH can put another cargo first and leave rustup's rustc.
-    const proxy = cargoProxyFault(pin.channel, env);
-    rows.push(row('Rust', proxy ? "another cargo first on PATH" : rust, pin.channel, rust === pin.channel && !proxy, proxy || 'exact setup'));
+    const proxy = cargoProxyFault(pin.channel, env), llvm = !proxy && rust === pin.channel ? stableLlvmToolsFault(pin.channel, env) : null;
+    rows.push(row('Rust', proxy ? "another cargo first on PATH" : llvm ? `${rust} (no llvm-tools)` : rust, pin.channel, rust === pin.channel && !proxy && !llvm, proxy || llvm || 'exact setup'));
   }
   const nightlyRoot = want('web nightly', 'web nightly wasm32', 'web nightly clippy') ? output('rustc', [`+${WEB_TOOLCHAIN}`, '--print', 'sysroot']) : '';
   const nightly = !!nightlyRoot && existsSync(resolve(nightlyRoot, 'lib/rustlib/src/rust/library/Cargo.toml'));

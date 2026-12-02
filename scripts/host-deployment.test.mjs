@@ -8,7 +8,7 @@ import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSyn
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import process from 'node:process';
-import { appleCargo } from './cargo-check.mjs';
+import { appleCargo, stableLlvmToolsFault } from './cargo-check.mjs';
 import { keptCrates } from '../host/apple/crates.mjs';
 
 test('SQLite filesystem probes are disabled only for required-reason Apple destinations', () => {
@@ -24,6 +24,26 @@ test('SQLite filesystem probes are disabled only for required-reason Apple desti
     }
   }
   expect(env.LIBSQLITE3_FLAGS).toBe('-DSQLITE_MAX_COLUMN=1234');
+});
+
+test('pinned stable toolchain requests llvm-tools and balanced exact-kernel keeps build.rs unstripped', () => {
+  const root = resolve(import.meta.dir, '..');
+  const pin = Bun.TOML.parse(readFileSync(resolve(root, 'rust-toolchain.toml'), 'utf8')).toolchain;
+  expect(pin.components).toContain('llvm-tools');
+  const cargo = Bun.TOML.parse(readFileSync(resolve(root, 'Cargo.toml'), 'utf8'));
+  expect(cargo.profile.balanced.package['exact-kernel'].strip).toBe(false);
+  const sysroot = mkdtempSync(resolve(tmpdir(), 'exact-llvm-tools-'));
+  try {
+    const fake = (host) => () => ({ status: 0, stdout: `${sysroot}\n${host}\n` });
+    expect(stableLlvmToolsFault(pin.channel, {}, fake('x86_64-unknown-linux-gnu'))).toBeNull();
+    expect(stableLlvmToolsFault(pin.channel, {}, fake('aarch64-apple-darwin'))).toContain(`rustup component add llvm-tools --toolchain ${pin.channel}`);
+    const lib = resolve(sysroot, 'lib/rustlib/aarch64-apple-darwin/lib');
+    mkdirSync(lib, { recursive: true });
+    writeFileSync(resolve(lib, 'libLLVM.dylib'), '');
+    expect(stableLlvmToolsFault(pin.channel, {}, fake('aarch64-apple-darwin'))).toBeNull();
+  } finally {
+    rmSync(sysroot, { recursive: true, force: true });
+  }
 });
 
 // One macOS deployment target for every cargo call's host side: two calls sharing a target directory

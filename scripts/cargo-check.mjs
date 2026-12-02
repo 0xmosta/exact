@@ -97,6 +97,18 @@ export function webToolchainEnv(env, { linksWasm = false, recheck = false } = {}
   return cargoEnvironment({ ...env, RUSTUP_TOOLCHAIN: WEB_TOOLCHAIN, EXACT_WEB_SIZE: WEB_SIZE });
 }
 
+/** Check that the pinned stable toolchain carries `llvm-tools` on macOS: `withHostDeployment()` runs
+ * Cargo through `/bin/sh` (`exact-rustc`), which SIP strips `DYLD_FALLBACK_LIBRARY_PATH` from, so
+ * `rust-objcopy` aborts with `SIGABRT` unless `lib/rustlib/<host>/lib/libLLVM.dylib` is installed. */
+export function stableLlvmToolsFault(channel, env = process.env, execute = spawnSync) {
+  const printed = execute('rustc', [`+${channel}`, '--print', 'sysroot', '--print', 'host-tuple'], { cwd: ROOT, env, encoding: 'utf8' });
+  if (printed.status !== 0) return null;
+  const [sysroot, host = ''] = printed.stdout.trim().split('\n');
+  if (!sysroot || !host.endsWith('-apple-darwin')) return null;
+  if (existsSync(resolve(sysroot, 'lib/rustlib', host, 'lib/libLLVM.dylib'))) return null;
+  return `${channel} lacks llvm-tools (rust-objcopy needs libLLVM.dylib under exact-rustc): rustup component add llvm-tools --toolchain ${channel}`;
+}
+
 /** Cargo's unused-patch diagnostics for the patches every outside workspace must carry (LLP 1036.001 D2).
  * Match both package and canonical path; an author's patch with the same name still needs attention.
  * Cargo shares one help block across consecutive unused patches, so keep it if any of them is the author's. */
