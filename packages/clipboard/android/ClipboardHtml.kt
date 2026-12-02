@@ -451,8 +451,8 @@ private fun whatwgHost(authority: String): Boolean {
     if (port.isNotEmpty() && !port(port)) return false
     if (bracket) return ipv6(host)
     val decoded = percentDecoded(host)
-    // Bounded before ICU, whose UTS 46 is super-linear in a long label or many marks; a DNS name has at most 253
-    // characters, and Chromium refuses longer ones. Android may refuse more than the web here.
+    // Bounded before ICU, whose UTS 46 is super-linear in a long label or many marks. The bound, a DNS name's 253
+    // characters, is Android's own: Chromium and WebKit keep longer hosts, so Android refuses more than the web here.
     // Also in its decomposition: UTS 46 composes `<` or `>` with U+0338 into U+226E or U+226F, which the web refuses.
     if (decoded.length > MOST_HOST || decoded.any(::forbiddenInDomain) ||
         java.text.Normalizer.normalize(decoded, java.text.Normalizer.Form.NFD).any(::forbiddenInDomain)) return false
@@ -507,14 +507,21 @@ private val uts46: Pair<android.icu.text.IDNA, Set<android.icu.text.IDNA.Error>>
 } catch (_: Throwable) { null }
 
 /** [domain] as WHATWG's domain-to-ASCII gives it, by the device's ICU, or null where it fails, where ICU is missing
- * or throws, or where an `xn--` label of the input or the result is not one ([punycodeLabel]): ICU 63 maps a bare
- * `xn--` to an empty label, so the input's are checked too. */
+ * or throws, or where an `xn--` label of the input or the result is not one ([punycodeLabel]). ICU 63 and 66 (API 29
+ * and 30) map a bare `xn--` to an empty label, so the input's labels are checked too, as UTS 46 maps them (`。` to `.`,
+ * full-width and compatibility letters to ASCII) before it splits them. */
 private fun asciiDomain(domain: String): String? {
     fun punycodes(name: String) = name.asciiLower().split('.').all { label -> !label.startsWith("xn--") || punycodeLabel(label) }
-    if (!punycodes(domain)) return null
+    val mapped = try { uts46Mapping?.normalize(domain) } catch (_: Throwable) { null } ?: return null
+    if (!punycodes(mapped)) return null
     val ascii = toAscii(domain) ?: return null
     return ascii.takeIf(::punycodes)
 }
+
+/** UTS 46's mapping alone, as ICU applies it before splitting labels; null where ICU lacks it. */
+private val uts46Mapping: android.icu.text.Normalizer2? = try {
+    android.icu.text.Normalizer2.getInstance(null, "uts46", android.icu.text.Normalizer2.Mode.COMPOSE)
+} catch (_: Throwable) { null }
 
 private fun toAscii(domain: String): String? {
     val (idna, ignored) = uts46 ?: return null
@@ -540,6 +547,8 @@ private fun punycodeLabel(label: String): Boolean {
 /** RFC 3492's Punycode decoding of [input], or null where it is malformed or overflows. */
 private fun punycodeDecode(input: String): String? {
     val delimiter = input.lastIndexOf('-')
+    // RFC 3492 writes the delimiter only after basic code points; ICU refuses one that leads.
+    if (delimiter == 0) return null
     val output = ArrayList<Int>()
     for (i in 0 until maxOf(delimiter, 0)) { if (input[i].code >= 0x80) return null; output.add(input[i].code) }
     var n = 128L
