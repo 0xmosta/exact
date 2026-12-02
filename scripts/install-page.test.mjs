@@ -18,7 +18,7 @@ import { readManifest, rustPolicy, rebuildPolicy } from './app.mjs';
 import { compressionCache, developmentOpenPage, listPublicFiles, readStaticFile, serveBuildTree, serveStatic, staticWatchChanges, applyStaticTreeChange, warmCompression, WEB_CONTENT_TYPES } from '../host/web/serve.mjs';
 import { request as httpRequest } from 'node:http';
 import { brotliDecompressSync, gunzipSync } from 'node:zlib';
-import { COMPRESSIBLE, bodyDigest } from '../host/web/compression.mjs';
+import { COMPRESSIBLE } from '../host/web/compression.mjs';
 import { publishRoot } from './deploy.mjs';
 import { DirectoryOrigin, webReleasePath } from './origin.mjs';
 import { developmentLinks } from '../host/apple/build.mjs';
@@ -944,13 +944,15 @@ test('the production server sends warm bodies compressed, with validators', asyn
   const compressed = { '/robots.txt': 'text/plain; charset=utf-8', '/sitemap.xml': 'application/xml', '/assets/notes.md': 'text/markdown; charset=utf-8', '/assets/face.ttf': 'font/ttf', '/assets/face.otf': 'font/otf' };
   const asIs = { '/assets/face.woff': 'font/woff', '/assets/face.woff2': 'font/woff2', '/assets/dot.png': 'image/png' };
   for (const path of Object.keys({ ...compressed, ...asIs })) writeFileSync(join(dir, path), text);
-  // A site's own files at its root, which only a JS-target build's server sends: each is compressed once it is asked for.
-  const site = { '/llms.txt': 'text/plain; charset=utf-8', '/notes.md': 'text/markdown; charset=utf-8' }, own = Buffer.from('a line of the site\n'.repeat(600));
-  for (const path of Object.keys(site)) writeFileSync(join(dir, path), own);
+  // A site's own files at its root, which only a JS-target build's server sends, and warms with the rest of its tree.
+  const site = { '/llms.txt': 'text/plain; charset=utf-8', '/notes.md': 'text/markdown; charset=utf-8' };
+  for (const path of Object.keys(site)) writeFileSync(join(dir, path), 'a line of the site\n'.repeat(600));
   // A fresh resident reader: a timed-out test's cleanup can kill the shared one.
   closeFilesystemReader();
   const compression = compressionCache();
   assert.equal(await warmCompression(dir, compression), 6 + Object.keys(compressed).length);
+  const tree = compressionCache();
+  assert.equal(await warmCompression(dir, tree, true), 6 + Object.keys({ ...compressed, ...site }).length);
   const get = (server, path, headers = {}) => new Promise((done, fail) => {
     const req = httpRequest({ host: '127.0.0.1', port: server.address().port, path, headers }, res => {
       const chunks = []; res.on('data', c => chunks.push(c)); res.on('end', () => done({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks) }));
@@ -960,7 +962,7 @@ test('the production server sends warm bodies compressed, with validators', asyn
   const listen = handler => new Promise(done => { const server = createServer(handler); server.listen(0, '127.0.0.1', () => done(server)); });
   const production = await listen((req, res) => serveStatic(dir, req, res, null, compression));
   const plain = await listen((req, res) => serveStatic(dir, req, res));
-  const built = await listen((req, res) => serveBuildTree(dir, req, res, { compression }));
+  const built = await listen((req, res) => serveBuildTree(dir, req, res, { compression: tree }));
   try {
     const br = await get(production, '/glue.js', { 'accept-encoding': 'gzip, br' });
     assert.equal(br.headers['content-encoding'], 'br'); assert.equal(br.headers.vary, 'Accept-Encoding');
@@ -972,9 +974,10 @@ test('the production server sends warm bodies compressed, with validators', asyn
     for (const [path, type] of Object.entries(compressed)) assert.deepEqual(await sent(production, path), [type, 'br', 'Accept-Encoding'], path);
     for (const [path, type] of Object.entries(asIs)) assert.deepEqual(await sent(production, path), [type, undefined, undefined], path);
     for (const [path, type] of Object.entries(compressed)) assert.deepEqual(await sent(built, path), [type, 'br', 'Accept-Encoding'], path);
-    assert.deepEqual(await sent(built, '/llms.txt'), [site['/llms.txt'], undefined, 'Accept-Encoding']);
-    await compression.warm(bodyDigest(own), own);
     for (const [path, type] of Object.entries(site)) assert.deepEqual(await sent(built, path), [type, 'br', 'Accept-Encoding'], path);
+    // A page's Markdown, negotiated at the page's address.
+    const notes = await get(built, '/notes', { accept: 'text/markdown', 'accept-encoding': 'br' });
+    assert.deepEqual([notes.headers['content-type'], notes.headers['content-encoding'], notes.headers.vary], [site['/notes.md'], 'br', 'Accept, Accept-Encoding']);
     for (const [path, type] of Object.entries(asIs)) assert.deepEqual(await sent(built, path), [type, undefined, undefined], path);
     const gz = await get(production, '/glue.js', { 'accept-encoding': 'gzip, br;q=0' });
     assert.equal(gz.headers['content-encoding'], 'gzip'); assert.deepEqual(gunzipSync(gz.body), glue);

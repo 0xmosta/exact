@@ -263,6 +263,14 @@ export function withGenerationBase(html, id, base = '/') {
   return text.includes(from) ? text.replace(from, `<base href="${base}${PREFIX.slice(1)}${id}/">`) : text;
 }
 
+/** The files of the tree at `dir` that no dot hides, by name: what a build's server sends by name beside its declared
+ * dot paths (serve.mjs `treeFile`), a site's own `llms.txt`, a page's Markdown and each chunk among them. */
+export function treeNames(dir, under = '') {
+  let entries;
+  try { entries = readdirSync(dir, { withFileTypes: true }); } catch { return []; }
+  return entries.flatMap(entry => entry.name.startsWith('.') ? [] : entry.isDirectory() ? treeNames(resolve(dir, entry.name), `${under}${entry.name}/`) : entry.isFile() ? [under + entry.name] : []);
+}
+
 /** What a server answers for a request path on `dist` (`base`, the path it serves the build under): a generation's
  * file (a path under one, or any path for a drive's `pinned` one), else the current build's, read whole from one
  * build; a document's base set to its generation. `{ status, route?, body?, id?, render? }`: 200, 301 with the

@@ -25,7 +25,7 @@ import { slashRelative, within } from '../../scripts/paths.mjs';
 
 import { INSTALL_FILES, INSTALL_PUBLIC, INSTALL_ROOT, installRoute, installNetworkPage } from '../../scripts/install-page.mjs';
 import { compressible, acceptedEncodings, bodyDigest, compressionCache, matchesETag } from './compression.mjs';
-import { buildBase, foreignBeside, generationPath, keepGeneration, reapGenerations, servedFile } from './generations.mjs';
+import { buildBase, foreignBeside, generationPath, keepGeneration, reapGenerations, servedFile, treeNames } from './generations.mjs';
 import { builtFile } from '../web-js/content-names.mjs';
 
 const PUBLIC_FILES = new Set([
@@ -1145,19 +1145,19 @@ export function webCacheControl(found) {
   return found.route.startsWith(UPDATE_TREE) && !INSTALL_PUBLIC.includes(found.route) ? 'no-store' : 'no-cache';
 }
 
-/** Warm every compressible file the server will answer for: a local build's
- * public files, or a published root's current release. */
+/** Warm every compressible file the server will answer for: a local build's public files, a published root's current
+ * release, or (`js`) every file a JS-target build's server sends by name, each as that server reads it. */
 export { compressionCache };
 export async function warmCompression(dist, compression, js = false) {
-  let names;
-  try { names = listPublicFiles(dist); } catch { names = []; }
-  if (!js && !names.includes('app.wasm')) {
+  let names = []; try { names = listPublicFiles(dist); } catch { /* none */ }
+  if (js) names = [...new Set([...names, ...treeNames(dist)])];
+  else if (!names.includes('app.wasm')) {
     try { names = parseWebRoot(readFileSync(resolve(dist, webRootPath))).files.map(card => card.name); } catch { return 0; }
   }
   let warmed = 0;
   await Promise.all(names.filter(name => compressible(webContentType('/' + name))).map(async name => {
-    const found = await readStaticFileAsync(dist, '/' + name);
-    if (found) { await compression.warm(bodyDigest(found.body), found.body); warmed++; }
+    const found = await (js ? servedFile(dist, buildBase(dist) + name.split('/').map(encodeURIComponent).join('/')) : readStaticFileAsync(dist, '/' + name));
+    if (found?.body && (found.status ?? 200) === 200) { await compression.warm(bodyDigest(found.body), Buffer.isBuffer(found.body) ? found.body : Buffer.from(found.body)); warmed++; }
   }));
   return warmed;
 }
