@@ -71,6 +71,7 @@ shape Crumb
 shape Page
   slug: string
   path: string
+  canonical: string
   movedFrom: string[]
   section: string
   crumbs: Crumb[]

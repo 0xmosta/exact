@@ -141,6 +141,21 @@ test('copying delivers the onboarding prompt and the current article after navig
   expect(markdown).not.toContain('# Start here: building an app with Exact');
 }));
 
+test('the canonical link and og:url name the page a link opens, and the page Back returns to', () => withPage({}, async page => {
+  const head = () => page.evaluate(() => [
+    [...document.querySelectorAll('link[rel="canonical"]')].map(link => link.getAttribute('href')),
+    [...document.querySelectorAll('meta[property="og:url"]')].map(meta => meta.getAttribute('content')),
+  ]);
+  await visit(page, '/');
+  expect(await head()).toEqual([[`${site.origin}/`], [`${site.origin}/`]]);
+  await page.getByTestId('nav-recipeWebsite').click();
+  await page.waitForFunction(() => document.title.startsWith('Recipe: a website'));
+  expect(await head()).toEqual([[`${site.origin}/recipes/website`], [`${site.origin}/recipes/website`]]);
+  await page.goBack();
+  await page.waitForFunction(title => document.title === title, site.homeTitle);
+  expect(await head()).toEqual([[`${site.origin}/`], [`${site.origin}/`]]);
+}));
+
 test('a late Copy markdown answer copies nothing after a later copy or a page change', () => withPage({}, async page => {
   await page.addInitScript(() => {
     window.clipboardWrites = [];

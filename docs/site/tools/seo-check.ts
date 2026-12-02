@@ -139,7 +139,8 @@ for (const p of pages) {
   if (p.path !== '/' && shown !== p.title) fail(p.path, `headline ${JSON.stringify(shown)} is not the page title`);
   for (const href of ICONS) if (!html.includes(` href="${href}"`)) fail(p.path, `no link to ${href}`);
   if (!html.includes(`<meta property="og:locale" content="${site.locale}">`)) fail(p.path, 'no og:locale');
-  if (ORIGIN && !html.includes(`<meta property="og:url" content="${ORIGIN + p.path}">`)) fail(p.path, 'no og:url for its canonical URL');
+  const ogUrls = [...html.matchAll(/<meta property="og:url" content="([^"]*)"/g)].map(m => m[1]);
+  if (ORIGIN && (ogUrls.length !== 1 || ogUrls[0] !== ORIGIN + p.path)) fail(p.path, `og:url is ${JSON.stringify(ogUrls)}, not one ${ORIGIN + p.path}`);
   const title = unescapeHtml(html.match(/<title[^>]*>([^<]*)<\/title>/)?.[1] ?? '');
   pathsByTitle.set(title, [...(pathsByTitle.get(title) ?? []), p.path]);
   const titleWidth = searchTitleWidth(title);
@@ -148,9 +149,9 @@ for (const p of pages) {
   if (!html.includes('<link rel="llms-txt" href="/llms.txt">')) fail(p.path, 'no llms-txt link');
   if (ORIGIN) for (const tag of ['property="og:image"', 'property="og:image:url"', 'property="og:image:secure_url"', 'name="twitter:image"']) if (!html.includes(`<meta ${tag} content="${ORIGIN}${SHARE_IMAGE}"`)) fail(p.path, `no ${tag} for ${SHARE_IMAGE}`);
   for (const link of vagueLinks(html)) fail(p.path, `link ${link} does not say where it goes; Lighthouse's link-text audit fails it, so name the target in the link`);
-  const canonical = html.match(/<link rel="canonical" href="([^"]*)">/)?.[1];
-  if (ORIGIN && canonical !== ORIGIN + p.path) fail(p.path, `canonical is ${JSON.stringify(canonical)}, not ${ORIGIN + p.path}`);
-  if (!ORIGIN && canonical) fail(p.path, 'a canonical link without an origin');
+  const canonicals = [...html.matchAll(/<link rel="canonical" href="([^"]*)"/g)].map(m => m[1]);
+  if (ORIGIN && (canonicals.length !== 1 || canonicals[0] !== ORIGIN + p.path)) fail(p.path, `canonical is ${JSON.stringify(canonicals)}, not one ${ORIGIN + p.path}`);
+  if (!ORIGIN && canonicals.length) fail(p.path, 'a canonical link without an origin');
 }
 for (const [title, paths] of pathsByTitle) if (paths.length > 1) fail(paths.join(', '), `${paths.length} pages share the title ${JSON.stringify(title)}; write one for each in headTitles in constants/navigation.ts`);
 

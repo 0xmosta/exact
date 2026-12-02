@@ -467,6 +467,7 @@ pages.forEach(page => {
   const data = {
     slug: page.route,
     path: page.path,
+    canonical: ORIGIN ? ORIGIN + page.path : '',
     movedFrom: Object.entries(redirects).filter(([, to]) => to === page.path).map(([from]) => from),
     section: sections.find(x => x.pages.some(n => n.source === page.source))?.title ?? '',
     crumbs: trailOf(page).map(({ title, path, icon, linked }) => ({ title, href: linked ? path : '', icon })),

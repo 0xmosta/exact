@@ -124,6 +124,7 @@ const none = { title: '', href: '' };
 const missing: Page = {
   slug: 'notfound',
   path: '',
+  canonical: '',
   movedFrom: [],
   section: '',
   crumbs: [],
