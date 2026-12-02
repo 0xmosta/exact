@@ -137,3 +137,11 @@ long, so `bun run build` stops when a `<title>` is wider. Write a shorter title 
 heading, the path and the JSON-LD headline keep the heading. The build also stops when a key names
 no page, and when two pages share a `<title>`, as two guides' sections with one heading do: give one
 of them its own title in `headTitles`, and its own description in its guide's `sectionDescriptions`.
+
+## Markdown parity
+
+A page's Markdown carries everything that its HTML says. HTML that only a reader in a browser needs
+carries `data-markdown-ignore`: the hidden agent note, the prompt card's title and subtitle, and the
+previous and next links. `app.json` declares the word under `data`, as the build requires for each
+`data-*` word. afdocs' `markdown-content-parity` skips an element with the attribute, so it compares
+the content alone. Give new HTML-only text of this kind the same attribute.

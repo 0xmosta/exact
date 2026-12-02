@@ -137,7 +137,7 @@ component Article
     row justify-content="center" padding="clamp(24px, 5vw, 64px) clamp(20px, 3vw, 32px) 24px"
       main flex=1 min-width=0 max-width=(page.slug == "home" ? "60rem" : "48rem") testId="page"
         // Not shown, but in the page's text: an agent that reads the HTML learns where the Markdown is.
-        text position="absolute" width="0.0625rem" height="0.0625rem" overflow="hidden" white-space="nowrap" testId="agent-note"
+        text position="absolute" width="0.0625rem" height="0.0625rem" overflow="hidden" white-space="nowrap" data-markdown-ignore="true" testId="agent-note"
           text "This documentation is available as Markdown for AI agents and LLMs. See the full Markdown index at "
           text "/llms.txt" href="/llms.txt" target="_blank" tabindex=-1
           text ", or add .md to any page's URL."
@@ -168,7 +168,7 @@ component Article
             view overflow="hidden" inert=roomy max-height="clamp(0px, (1280px - 100vw) * 1000, 400px)" margin-top="clamp(0px, (1280px - 100vw) * 1000, 48px)"
               Helpful(href=page.feedbackUrl, voted=voted, vote=vote, place="-end")
             view height=1 background-color="var(--color-border-secondary)" margin="48px 0 24px"
-            row flex-wrap="wrap" gap=16
+            row flex-wrap="wrap" gap=16 data-markdown-ignore="true"
               if page.prev.href != ""
                 PageLink(link=page.prev, label="Previous", end=false)
               if page.next.href != ""

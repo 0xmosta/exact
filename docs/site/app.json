@@ -5,6 +5,7 @@
   "id": "dev.exact.docs",
   "start_url": "/",
   "display": "standalone",
+  "data": ["markdown-ignore"],
   "app": {
     "id": "dev.exact.docs",
     "name": "Exact Docs"

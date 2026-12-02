@@ -83,7 +83,7 @@ component AgentPrompt
         row flex="1 1 16rem" min-width=0 align-items="flex-start" gap=12
           view display="flex" align-items="center" justify-content="center" width=32 height=32 flex-shrink=0 border="1px solid var(--color-border-secondary)" border-radius="var(--radius-lg)" background-color="var(--color-background-default)"
             image "symbol:sparkles" aria-hidden=true font-size="var(--text-sm)" color="var(--color-icon-default)"
-          column gap=2 min-width=0
+          column gap=2 min-width=0 data-markdown-ignore="true"
             text title font-size="var(--text-base)" font-weight=600 color="var(--color-text-default)"
             text "Paste this into Claude, Cursor, Codex, or another agent." font-size="var(--text-sm)" color="var(--color-text-secondary)"
         button press=copyBlock(id, source) appearance="none" display="flex" align-items="center" gap=6 padding="6px 12px" border="1px solid var(--color-border-secondary)" border-radius="var(--radius-lg)" background-color="var(--color-background-default)" testId="agent-prompt-copy"
