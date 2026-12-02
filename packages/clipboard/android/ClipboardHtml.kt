@@ -406,9 +406,9 @@ private class HtmlReader(private val s: String, private val check: () -> Unit) {
             j++
         }
         // With no digits HTML writes the reference as text. Chromium's DOMParser reads `&#x;` as U+FFFD, its HTML parser
-        // as text, so a hexadecimal one with no digits is not modelled; a decimal one is text in both.
+        // as text, so that one is not modelled; `&#x` before anything else, and `&#;`, are text in both.
         if (j == digits) {
-            if (hex) refuse("a hexadecimal reference with no digits")
+            if (hex && value.getOrNull(j) == ';') refuse("a hexadecimal reference with no digits")
             out.append(value, start, j)
             return j
         }
@@ -449,8 +449,21 @@ private fun whatwgHost(authority: String): Boolean {
     val port = authority.substring(if (bracket) close + 1 else host.length)
     if (!bracket && host.isEmpty()) return false
     if (port.isNotEmpty() && !port(port)) return false
-    return if (bracket) ipv6(host) else domain(asciiDomain(percentDecoded(host)) ?: return false)
+    if (bracket) return ipv6(host)
+    val decoded = percentDecoded(host)
+    // Bounded before ICU, whose UTS 46 is super-linear in a long label or many marks; a DNS name has at most 253
+    // characters, and Chromium refuses longer ones. Android may refuse more than the web here.
+    // Also in its decomposition: UTS 46 composes `<` or `>` with U+0338 into U+226E or U+226F, which the web refuses.
+    if (decoded.length > MOST_HOST || decoded.any(::forbiddenInDomain) ||
+        java.text.Normalizer.normalize(decoded, java.text.Normalizer.Form.NFD).any(::forbiddenInDomain)) return false
+    val ascii = asciiDomain(decoded) ?: return false
+    return ascii.length <= MOST_HOST && domain(ascii)
 }
+
+/** The longest host kept: DNS's 253 characters, checked before and after UTS 46. */
+private const val MOST_HOST = 253
+
+private fun forbiddenInDomain(c: Char) = c < ' ' || c == '\u007f' || c in FORBIDDEN_DOMAIN
 
 /** WHATWG's forbidden host code points, which an opaque host may not hold. */
 private const val FORBIDDEN_HOST = "\u0000\t\n\r #/:<>?@[\\]^|"
@@ -466,7 +479,8 @@ private fun opaqueAuthority(authority: String): Boolean {
     val colon = hostPort.indexOf(':')
     val host = if (colon < 0) hostPort else hostPort.substring(0, colon)
     if (colon >= 0 && host.isEmpty()) return false
-    if (host.any { it in FORBIDDEN_HOST }) return false
+    // Chromium and WebKit refuse a non-ASCII opaque host, which WHATWG would percent-encode; so does Android.
+    if (host.any { it in FORBIDDEN_HOST || it.code >= 0x80 }) return false
     return colon < 0 || port(hostPort.substring(colon))
 }
 
@@ -482,29 +496,85 @@ private fun port(port: String): Boolean {
     return digits.length <= 5 && (digits.isEmpty() || digits.toInt() <= 65535)
 }
 
-/** UTS 46 as WHATWG's domain-to-ASCII sets it: non-transitional, CheckBidi and CheckJoiners, no STD3 rules. */
-private val uts46: android.icu.text.IDNA? = try {
+/** UTS 46 as WHATWG's domain-to-ASCII sets it (non-transitional, CheckBidi and CheckJoiners, no STD3 rules), and the
+ * errors its settings leave unchecked (CheckHyphens and VerifyDnsLength are false); null where ICU is missing. */
+private val uts46: Pair<android.icu.text.IDNA, Set<android.icu.text.IDNA.Error>>? = try {
     android.icu.text.IDNA.getUTS46Instance(android.icu.text.IDNA.NONTRANSITIONAL_TO_ASCII or
-        android.icu.text.IDNA.NONTRANSITIONAL_TO_UNICODE or android.icu.text.IDNA.CHECK_BIDI or android.icu.text.IDNA.CHECK_CONTEXTJ)
+        android.icu.text.IDNA.NONTRANSITIONAL_TO_UNICODE or android.icu.text.IDNA.CHECK_BIDI or android.icu.text.IDNA.CHECK_CONTEXTJ) to
+        setOf(android.icu.text.IDNA.Error.LEADING_HYPHEN, android.icu.text.IDNA.Error.TRAILING_HYPHEN,
+            android.icu.text.IDNA.Error.HYPHEN_3_4, android.icu.text.IDNA.Error.EMPTY_LABEL,
+            android.icu.text.IDNA.Error.LABEL_TOO_LONG, android.icu.text.IDNA.Error.DOMAIN_NAME_TOO_LONG)
 } catch (_: Throwable) { null }
 
-/** The errors WHATWG's settings leave unchecked: CheckHyphens and VerifyDnsLength are false. */
-private val IGNORED_IDNA = setOf(android.icu.text.IDNA.Error.LEADING_HYPHEN, android.icu.text.IDNA.Error.TRAILING_HYPHEN,
-    android.icu.text.IDNA.Error.HYPHEN_3_4, android.icu.text.IDNA.Error.EMPTY_LABEL, android.icu.text.IDNA.Error.LABEL_TOO_LONG,
-    android.icu.text.IDNA.Error.DOMAIN_NAME_TOO_LONG)
-
-/** [domain] as WHATWG's domain-to-ASCII gives it (UTS 46 ToASCII by the device's ICU), or null where it fails, or where
- * ICU is missing or throws. */
+/** [domain] as WHATWG's domain-to-ASCII gives it, by the device's ICU, or null where it fails, where ICU is missing
+ * or throws, or where an `xn--` label of the input or the result is not one ([punycodeLabel]): ICU 63 maps a bare
+ * `xn--` to an empty label, so the input's are checked too. */
 private fun asciiDomain(domain: String): String? {
-    val idna = uts46 ?: return null
+    fun punycodes(name: String) = name.asciiLower().split('.').all { label -> !label.startsWith("xn--") || punycodeLabel(label) }
+    if (!punycodes(domain)) return null
+    val ascii = toAscii(domain) ?: return null
+    return ascii.takeIf(::punycodes)
+}
+
+private fun toAscii(domain: String): String? {
+    val (idna, ignored) = uts46 ?: return null
     return try {
         val info = android.icu.text.IDNA.Info()
         val out = StringBuilder(domain.length)
         idna.nameToASCII(domain, out, info)
-        out.toString().takeIf { info.errors.all { it in IGNORED_IDNA } && it.isNotEmpty() }
+        out.toString().takeIf { info.errors.all { it in ignored } && it.isNotEmpty() }
     } catch (_: Throwable) {
         null
     }
+}
+
+/** Whether [label], lower-case `xn--…`, is a Punycode label the web accepts, checked here rather than trusted to the
+ * device's ICU (ICU 63 to 75 keep some that ICU 78, Chromium and WebKit refuse): it decodes, to a non-empty label with a
+ * non-ASCII code point that does not itself start `xn--`, and ToASCII of that gives [label] back. */
+private fun punycodeLabel(label: String): Boolean {
+    val decoded = punycodeDecode(label.substring(4)) ?: return false
+    if (decoded.isEmpty() || decoded.all { it.code < 0x80 } || decoded.asciiLower().startsWith("xn--")) return false
+    return toAscii(decoded) == label
+}
+
+/** RFC 3492's Punycode decoding of [input], or null where it is malformed or overflows. */
+private fun punycodeDecode(input: String): String? {
+    val delimiter = input.lastIndexOf('-')
+    val output = ArrayList<Int>()
+    for (i in 0 until maxOf(delimiter, 0)) { if (input[i].code >= 0x80) return null; output.add(input[i].code) }
+    var n = 128L
+    var i = 0L
+    var bias = 72
+    var at = if (delimiter >= 0) delimiter + 1 else 0
+    while (at < input.length) {
+        val old = i
+        var w = 1L
+        var k = 36
+        while (true) {
+            if (at >= input.length) return null
+            val c = input[at++]
+            val digit = when (c) { in 'a'..'z' -> c - 'a'; in 'A'..'Z' -> c - 'A'; in '0'..'9' -> c - '0' + 26; else -> return null }
+            i += digit * w
+            if (i > Int.MAX_VALUE) return null
+            val t = if (k <= bias) 1 else if (k >= bias + 26) 26 else k - bias
+            if (digit < t) break
+            w *= 36 - t
+            if (w > Int.MAX_VALUE) return null
+            k += 36
+        }
+        val size = output.size + 1
+        var delta = if (old == 0L) (i - old) / 700 else (i - old) / 2
+        delta += delta / size
+        var steps = 0
+        while (delta > 455) { delta /= 35; steps += 36 }
+        bias = (steps + 36 * delta / (delta + 38)).toInt()
+        n += i / size
+        i %= size
+        if (n > 0x10FFFF || n in 0xD800..0xDFFF) return null
+        output.add(i.toInt(), n.toInt())
+        i++
+    }
+    return buildString { output.forEach { appendCodePoint(it) } }
 }
 
 /** [host] percent-decoded to bytes and read as UTF-8 (a BOM kept, malformed bytes as U+FFFD), as WHATWG reads it. */

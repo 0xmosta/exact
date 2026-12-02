@@ -17,7 +17,7 @@ import java.io.File
  * it may refuse instead. What it writes reads back unchanged and holds only the allowlist's elements.
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34], manifest = Config.NONE)
+@Config(sdk = [29, 34], manifest = Config.NONE)
 class AndroidHtmlTest {
     private val vectors = JSONArray(File("../../../packages/clipboard/test/html-vectors.json").readText())
     private val allowed = ("a b blockquote br caption code dd del div dl dt em h1 h2 h3 h4 h5 h6 hr i ins kbd li mark ol p pre s " +
@@ -88,13 +88,21 @@ class AndroidHtmlTest {
         }
     }
 
-    @Test fun anInternationalHostOfAMegabyteCostsOnePass() {
-        for (label in listOf("\u00e9", "a", "xn--e1afmkfd.", "%C3%A9")) {
-            val host = label.repeat((1 shl 20) / (label.length * 2))
+    @Test fun aHostThatSlowsUts46IsRefusedBeforeIt() {
+        // ICU's nameToASCII is super-linear in these: 30–41 s, 8.5 s and 16 s before the host was bounded.
+        val shapes = mapOf(
+            "combining marks" to "a" + "\u0301\u0316".repeat(65_536),
+            "one long Han label" to "\u4f8b".repeat(349_000),
+            "many short expanding labels" to "\u05d0.".repeat((1 shl 20) / 2),
+            "a megabyte of letters" to "a".repeat(1 shl 20),
+            "percent-encoded letters" to "%C3%A9".repeat((1 shl 20) / 6),
+        )
+        for ((shape, host) in shapes) {
             val start = System.nanoTime()
-            sanitizeHtml("<a href=\"http://$host/\">x</a>")
+            val out = sanitizeHtml("<a href=\"http://$host/\">x</a>").html
             val seconds = (System.nanoTime() - start) / 1e9
-            assertTrue("${label}…: $seconds s", seconds < 2)
+            assertTrue("$shape: $seconds s", seconds < 1)
+            assertEquals(shape, "<a>x</a>", out)
         }
     }
 

@@ -1470,7 +1470,8 @@
   "name": "hexadecimal reference with no digits before a letter",
   "input": "a&#xg",
   "android": {
-   "refused": "a hexadecimal reference with no digits"
+   "html": "a&amp;#xg",
+   "text": "a&#xg"
   },
   "web": "a&amp;#xg",
   "apple": "<p>ag</p>"
@@ -1504,5 +1505,165 @@
   },
   "web": "x",
   "apple": "x"
+ },
+ {
+  "name": "href 633 Hebrew labels past the DNS length",
+  "input": "<a href=\"http://\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0.\u05d0./\">x</a>",
+  "android": {
+   "html": "<a>x</a>",
+   "text": "x"
+  },
+  "web": "<a>x</a>",
+  "apple": "<a>x</a>"
+ },
+ {
+  "name": "href less-than composed with a long solidus",
+  "input": "<a href=\"http://\u226e/\">x</a>",
+  "android": {
+   "html": "<a>x</a>",
+   "text": "x"
+  },
+  "web": "<a href=\"http://\u226e/\">x</a>",
+  "apple": "<a href=\"http://\u226e/\">x</a>"
+ },
+ {
+  "name": "href greater-than composed with a long solidus",
+  "input": "<a href=\"http://\u226f/\">x</a>",
+  "android": {
+   "html": "<a>x</a>",
+   "text": "x"
+  },
+  "web": "<a href=\"http://\u226f/\">x</a>",
+  "apple": "<a href=\"http://\u226f/\">x</a>"
+ },
+ {
+  "name": "href percent-encoded less-than before U+0338",
+  "input": "<a href=\"http://%3C\u0338/\">x</a>",
+  "android": {
+   "html": "<a>x</a>",
+   "text": "x"
+  },
+  "web": "<a>x</a>",
+  "apple": "<a href=\"http://%3C\u0338/\">x</a>"
+ },
+ {
+  "name": "href less-than before a percent-encoded U+0338",
+  "input": "<a href=\"http://<%CC%B8/\">x</a>",
+  "android": {
+   "html": "<a>x</a>",
+   "text": "x"
+  },
+  "web": "<a>x</a>",
+  "apple": "<a>x</a>"
+ },
+ {
+  "name": "href composed less-than inside a label",
+  "input": "<a href=\"http://a\u226eb/\">x</a>",
+  "android": {
+   "html": "<a>x</a>",
+   "text": "x"
+  },
+  "web": "<a href=\"http://a\u226eb/\">x</a>",
+  "apple": "<a href=\"http://a\u226eb/\">x</a>"
+ },
+ {
+  "name": "href punycode label that decodes to xn--",
+  "input": "<a href=\"http://\u00e9.xn--xn---epa/\">x</a>",
+  "android": {
+   "html": "<a>x</a>",
+   "text": "x"
+  },
+  "web": "<a>x</a>",
+  "apple": "<a>x</a>"
+ },
+ {
+  "name": "href empty punycode label after an IDN",
+  "input": "<a href=\"http://\u00e9.xn--/\">x</a>",
+  "android": {
+   "html": "<a>x</a>",
+   "text": "x"
+  },
+  "web": "<a>x</a>",
+  "apple": "<a>x</a>"
+ },
+ {
+  "name": "href punycode label ending in a hyphen after an IDN",
+  "input": "<a href=\"http://\u00e9.xn--abc-/\">x</a>",
+  "android": {
+   "html": "<a>x</a>",
+   "text": "x"
+  },
+  "web": "<a>x</a>",
+  "apple": "<a>x</a>"
+ },
+ {
+  "name": "href punycode label of ASCII after an IDN",
+  "input": "<a href=\"http://\u00e9.xn--ss-/\">x</a>",
+  "android": {
+   "html": "<a>x</a>",
+   "text": "x"
+  },
+  "web": "<a>x</a>",
+  "apple": "<a>x</a>"
+ },
+ {
+  "name": "href ASCII punycode label failing bidi",
+  "input": "<a href=\"http://9.xn--4dbrk0ce.com/\">x</a>",
+  "android": {
+   "html": "<a>x</a>",
+   "text": "x"
+  },
+  "web": "<a href=\"http://9.xn--4dbrk0ce.com/\">x</a>",
+  "apple": "<a>x</a>"
+ },
+ {
+  "name": "mailto with an ideographic space host",
+  "input": "<a href=\"mailto://\u3000\">x</a>",
+  "android": {
+   "html": "<a>x</a>",
+   "text": "x"
+  },
+  "web": "<a>x</a>",
+  "apple": "<a>x</a>"
+ },
+ {
+  "name": "mailto with a Cyrillic letter in the host",
+  "input": "<a href=\"mailto://a\u043eb\">x</a>",
+  "android": {
+   "html": "<a>x</a>",
+   "text": "x"
+  },
+  "web": "<a>x</a>",
+  "apple": "<a href=\"mailto://a\u043eb\">x</a>"
+ },
+ {
+  "name": "mailto with a symbol host",
+  "input": "<a href=\"mailto://\u263a\">x</a>",
+  "android": {
+   "html": "<a>x</a>",
+   "text": "x"
+  },
+  "web": "<a>x</a>",
+  "apple": "<a href=\"mailto://\u263a\">x</a>"
+ },
+ {
+  "name": "mailto with an astral host",
+  "input": "<a href=\"mailto://\ud840\udc00/\">x</a>",
+  "android": {
+   "html": "<a>x</a>",
+   "text": "x"
+  },
+  "web": "<a>x</a>",
+  "apple": "<a href=\"mailto://\ud840\udc00/\">x</a>"
+ },
+ {
+  "name": "hexadecimal reference with no digits at the end",
+  "input": "a&#x",
+  "android": {
+   "html": "a&amp;#x",
+   "text": "a&#x"
+  },
+  "web": "a&amp;#x",
+  "apple": "<p>a</p>"
  }
 ]
