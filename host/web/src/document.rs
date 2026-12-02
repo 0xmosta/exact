@@ -918,7 +918,11 @@ impl<S: Source> Walk<'_, '_, S> {
                         .strip_prefix("symbol:")
                         .and_then(exact_kernel::Icon::parse)
                         .and_then(|icon| icon.template_size(size as f32))
-                        .unwrap_or((size as f32, size as f32));
+                        .map_or((size, size), |(w, h)| (f64::from(w), f64::from(h)));
+                    // To the thousandth of a pixel, as `symbolPlaceholder` spells a side
+                    // (symbol-geometry.js): the pass then finds its own source served.
+                    let side = |px: f64| (px * 1000.0).round() / 1000.0;
+                    let (width, height) = (side(width), side(height));
                     let ratio = if width == height {
                         String::new()
                     } else {

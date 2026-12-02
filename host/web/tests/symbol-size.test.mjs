@@ -426,7 +426,7 @@ for (const [file, [stand, names, run]] of Object.entries(RUNTIMES)) engineTest.c
     await page.evaluate(async () => {
       globalThis.placeholders = await Promise.all([20, 26].map(async point => {
         const image = new Image();
-        image.src = `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="${point}" height="${point}"/>`)}`;
+        image.src = symbolPlaceholder(point, point);
         await image.decode();
         return image;
       }));
@@ -454,7 +454,7 @@ for (const [file, [stand, names, run]] of Object.entries(RUNTIMES)) engineTest.c
       ${own(`padded-${width}`, 'circle', `position:absolute;left:0;top:0;font-size:20px;width:${width}px;height:${width}px;padding:10%;object-fit:scale-down`)}
       </div>`).join('')}</div><script>${stand} ${glueDeclarations(source, names)} globalThis.paint = () => { ${run} };</script>`);
     const result = await page.evaluate(async () => {
-      const url = point => `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="${point}" height="${point}"/>`)}`;
+      const url = point => symbolPlaceholder(point, point);
       globalThis.placeholders = await Promise.all([20, 100].map(async point => {
         const image = new Image(); image.src = url(point); await image.decode(); return image;
       }));
@@ -489,7 +489,7 @@ engineTest.chromium('chromium: loaded raster scale-down follows symbol source an
       return `<div style="display:flex;width:${titled ? 90 : 70}px;align-items:flex-start">${id.endsWith('before') ? face + raster : raster + face}</div>`;
     }).join('')}</div><script>${stand} ${glueDeclarations(source, names)} globalThis.paint = () => { ${run} };</script>`);
     const result = await page.evaluate(async cases => {
-      const url = point => `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="${point}" height="${point}"/>`)}`;
+      const url = point => symbolPlaceholder(point, point);
       globalThis.placeholders = await Promise.all([20, 40].map(async point => {
         const image = new Image(); image.src = url(point); await image.decode(); return image;
       }));
@@ -510,6 +510,32 @@ engineTest.chromium('chromium: loaded raster scale-down follows symbol source an
       return samples;
     }, cases);
     expect(result).toEqual(['auto', 'contain', 'auto'].map(fit => cases.map(() => [true, 40, fit === 'auto', fit])));
+  } finally { await suite.close(); }
+}, 10000);
+
+// A served icon's source is already the pass's own, and may not have loaded when the pass runs: its load then gives
+// the icon its box, which takes the space a `scale-down` sibling was fitted to.
+for (const [file, [stand, names, run]] of Object.entries(RUNTIMES)) engineTest.chromium(`chromium: a placeholder that is already an icon's source and still loading refits its siblings when it loads (${file})`, async () => {
+  const source = readFileSync(resolve(ROOT, file), 'utf8'), suite = await suiteBrowser('chromium', { timeout: 10000 });
+  try {
+    const page = await suite.newPage();
+    await page.setContent(`<div id="exact-root"><div style="display:flex;width:80px;align-items:flex-start">
+      ${own('loading', 'circle', 'font-size:40px;display:block;flex:none')}
+      ${own('sibling', 'circle', 'font-size:60px;display:block;flex:1;min-width:0;height:80px;object-fit:scale-down')}
+      </div></div><script>${stand} ${glueDeclarations(source, names)} globalThis.paint = () => { ${run} };</script>`);
+    const result = await page.evaluate(async () => {
+      const loading = document.getElementById('loading'), sibling = document.getElementById('sibling');
+      const fit = () => [sibling.clientWidth, sibling.style.getPropertyValue('--exact-symbol-fit')];
+      sibling.src = symbolPlaceholder(60, 60); await sibling.decode();
+      loading.src = symbolPlaceholder(40, 40);
+      const complete = loading.complete;
+      globalThis.paint();
+      const before = fit();
+      await new Promise(done => loading.addEventListener('load', done, { once: true }));
+      await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+      return { complete, before, after: fit() };
+    });
+    expect(result).toEqual({ complete: false, before: [80, '60px 60px'], after: [40, 'contain'] });
   } finally { await suite.close(); }
 }, 10000);
 

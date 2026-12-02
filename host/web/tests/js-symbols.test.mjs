@@ -366,7 +366,7 @@ for (const engine of ['chromium', 'webkit']) engineTest[engine](`a symbol is red
 
 // A read of computed style after the pass's writes brings style up to date in the commit's task, for the frame to do
 // again once the fit is written. Only `scale-down` needs one: it follows the box, which the placeholder may size.
-for (const engine of ['chromium', 'webkit']) engineTest[engine](`a pass reads a symbol's computed style once, and again only for a fit that follows its box (${engine})`, async () => {
+for (const engine of ['chromium', 'webkit']) engineTest[engine](`a pass reads the computed style of a symbol with no title once, and again only for a fit that follows its box (${engine})`, async () => {
   const symbol = (id, style) => `<img id="${id}" data-symbol-source="symbol:book" data-symbol-path="M0 0L24 24" style="${style}">`;
   const content = symbol('fill', 'object-position:10% 20%') + symbol('down', 'object-fit:scale-down;width:40px;height:40px');
   const boot = `import { symbols } from '/symbols.js';
