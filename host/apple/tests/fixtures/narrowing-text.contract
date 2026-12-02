@@ -1,0 +1,12 @@
+// A box of wrapped text that an action narrows from 300 points to 180 under a
+// layout transition's spring (LayoutTransitionTextIOSTests).
+component NarrowingText
+  state narrow = false
+  action toggle
+    narrow = not narrow
+  view
+    column padding=24
+      button press=toggle testId="toggle"
+        text "Narrow"
+      column testId="box" width=(narrow ? 180 : 300) background-color="-exact-secondary-background" -exact-layout-transition="-exact-spring(240, 26, 1)"
+        text testId="words" "The quick brown fox jumps over the lazy dog and then wanders off across the field to find another."

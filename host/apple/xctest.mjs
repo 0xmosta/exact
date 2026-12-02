@@ -291,6 +291,8 @@ export function compileFixtures(root, run, env, dir, prefix, appId) {
   contract([resolve(root, 'host/apple/tests/fixtures/tab-top-request.contract'), '-o', env[`${prefix}_TAB_TOP_REQUEST_PLAN`] = resolve(dir, 'tab-top-request.plan')]);
   // TabStacksIOSTests': a tabpanel inside its root's tablist.
   contract([resolve(root, 'host/apple/tests/fixtures/nested-panel-tabs.contract'), '-o', env[`${prefix}_NESTED_PANEL_TABS_PLAN`] = resolve(dir, 'nested-panel-tabs.plan')]);
+  // LayoutTransitionTextIOSTests': a box of wrapped text an action narrows under a layout transition's spring.
+  contract([resolve(root, 'host/apple/tests/fixtures/narrowing-text.contract'), '-o', env[`${prefix}_NARROWING_TEXT_PLAN`] = resolve(dir, 'narrowing-text.plan')]);
   // NavigationMoreIOSTests': more tabs than an iPhone's tab bar shows, so UIKit lists some under More.
   contract([resolve(root, 'host/apple/tests/fixtures/more-tabs.contract'), '-o', env[`${prefix}_MORE_TABS_PLAN`] = resolve(dir, 'more-tabs.plan')]);
   // NotificationActionTests': a post's declared actions and the root's handler.
