@@ -499,7 +499,13 @@ fn a_header_element_a_targets_bar_has_no_place_for_is_named() {
     ));
 }
 
-fn warned_header(name: &str, targets: &str, header: &str) -> contract::Warned {
+fn warned_header(
+    name: &str,
+    targets: &str,
+    root_attrs: &str,
+    header_attrs: &str,
+    header: &str,
+) -> contract::Warned {
     let dir = crate::scratch::Scratch::new(format!("exact2-header-{name}-{}", std::process::id()));
     std::fs::write(
         dir.join("app.json"),
@@ -509,14 +515,20 @@ fn warned_header(name: &str, targets: &str, header: &str) -> contract::Warned {
     )
     .unwrap();
     let source = format!(
-        "style AvatarBox\n  width=32\n  height=32\n  border-radius=16\n  background-color=\"-exact-fill\"\nroutes nav\n  home \"/\"\ncomponent App\n  state on = true\n  state more = false\n  action go\n    more = !more\n  view\n    main navigationKey=`${{top(nav).id}}`\n      for e in stack(nav) key=e.id\n        column navigationKey=`${{e.id}}`\n          header\n{header}          text \"Body\"\n"
+        "style AvatarBox\n  width=32\n  height=32\n  border-radius=16\n  background-color=\"-exact-fill\"\nstyle Gone\n  display=\"none\"\nroutes nav\n  home \"/\"\ncomponent App\n  state on = true\n  state more = false\n  action go\n    more = !more\n  view\n    main navigationKey=`${{top(nav).id}}`{root_attrs}\n      for e in stack(nav) key=e.id\n        column navigationKey=`${{e.id}}`\n          header{header_attrs}\n{header}          text \"Body\"\n"
     );
     std::fs::write(dir.join("app.contract"), source).unwrap();
     contract::compile_path_all_warned(&dir.at("app.contract"), false)
 }
 
 fn compile_header(name: &str, targets: &str, header: &str) -> (Vec<String>, Vec<(String, String)>) {
-    let (plan, warnings) = warned_header(name, targets, header);
+    header_diagnostics(name, warned_header(name, targets, "", "", header))
+}
+
+fn header_diagnostics(
+    name: &str,
+    (plan, warnings): contract::Warned,
+) -> (Vec<String>, Vec<(String, String)>) {
     let errors = plan
         .err()
         .into_iter()
@@ -560,6 +572,105 @@ fn a_header_counts_headings_per_rendering() {
             assert!(warnings[0].1.contains(message), "{warnings:?}");
         }
     }
+}
+
+#[test]
+fn a_header_without_its_optional_heading_has_the_rules_of_an_untitled_bar() {
+    let heading = r#"text "Car" role="heading""#;
+    let optional = format!("if on|  {heading}");
+    let button = "button press=go|  progress";
+    let search = r#"input type="search" press=go"#;
+    let kept = r#"progress appearance="none""#;
+    let kept_button = r#"button press=go appearance="none"|  progress"#;
+    let names_progress = "holds no heading, and this `progress`";
+    let mut failed = Vec::new();
+    for (name, parts, error, warning_text) in [
+        ("optional-heading", format!("{optional}|{button}"), "this button, whose face", ""),
+        ("opposite-arm", format!("{optional}|else|  button press=go|    progress"), "this button, whose face", ""),
+        ("separate-choice", format!("{optional}|if more|  button press=go|    progress"), "this button, whose face", ""),
+        ("readout", format!(r#"{optional}|row role="status"|  button press=go|    text "x""#), "a button in a readout", ""),
+        ("search-after-optional-heading", format!("{optional}|{search}"), "", ""),
+        ("search-after-heading", format!("{heading}|{search}"), "", ""),
+        ("search-alone", search.into(), "", ""),
+        ("upper-case-search", format!(r#"{heading}|input type="SEARCH" press=go"#), "", ""),
+        ("computed-search", format!(r#"{heading}|input type=(on ? "text" : "search") press=go"#), "", ""),
+        ("computed-search-only", format!(r#"{heading}|input type=(on ? "search" : "SEARCH") press=go"#), "", ""),
+        ("computed-pressable-field", format!(r#"{heading}|input type=(on ? "text" : "password") press=go"#), "this `input`, which presses", ""),
+        ("computed-field-type", format!(r#"{optional}|else|  input type=(on ? "text" : "password")|  button press=go|    progress"#), "", ""),
+        ("class-may-hide", format!("{optional}|else|  button press=go class=(on ? AvatarBox : Gone)|    progress"), "", ""),
+        ("class-may-hide-link", format!(r#"{optional}|else|  link href="/x" class=(on ? AvatarBox : Gone)|    progress"#), "", ""),
+        ("class-hides", format!("{optional}|else|  button press=go class=Gone|    progress"), "", ""),
+        ("visibility-hides", format!(r#"{optional}|else|  button press=go visibility="hidden"|    progress|  button press=go|    text "Save""#), "", ""),
+        ("class-hides-readout-child", format!(r#"{optional}|else|  row role="status"|    text "Ready"|    button class=Gone press=go|      text "Retry""#), "", ""),
+        ("class-may-hide-box", format!("{optional}|else|  column class=(on ? AvatarBox : Gone)|    button press=go|      progress"), "", ""),
+        ("disabled-may-be-idle", format!("{optional}|else|  button disabled=on|    progress"), "", ""),
+        ("href-may-be-empty", format!(r#"{optional}|else|  link href=(on ? "/next" : "")|    progress"#), "", ""),
+        ("popover-target-may-be-empty", format!(r#"{optional}|else|  button popovertarget=(on ? "menu" : "")|    progress|  column id="menu" popover="auto""#), "", ""),
+        ("appearance-may-be-kept", format!(r#"{optional}|else|  row press=go appearance=(on ? "auto" : "none")|    progress"#), "", ""),
+        ("second-search-may-show", format!(r#"{optional}|else|  if more|    input type="search"|    button press=go|      progress|  input type="search""#), "", ""),
+        ("idle-button-holds-heading", format!("button|  if on|    {heading}|  else|    button press=go|      progress"), "", ""),
+        ("readout-holds-heading", format!(r#"row role="status"|  if on|    {heading}|button press=go|  text "Save""#), "", ""),
+        ("kept-sibling", format!("{optional}|else|  button press=go|    progress|{kept}"), "", ""),
+        ("kept-sibling-without-heading", format!("{kept}|{button}"), "", names_progress),
+        ("kept-box-without-heading", format!(r#"column appearance="none"|  progress|{button}"#), "", names_progress),
+        ("kept-blockquote-without-heading", r#"blockquote appearance="none"|  button press=go|    text "Save""#.into(), "", ""),
+        ("kept-button-without-heading", kept_button.into(), "", ""),
+        ("kept-button-beside-bar-button", format!(r#"{kept_button}|button press=go|  text "Save""#), "", ""),
+    ] {
+        let (errors, warnings) =
+            compile_header(name, "\"ios\": {}", &indent_header(&parts, 12));
+        let errors_match = if error.is_empty() {
+            errors.is_empty()
+        } else {
+            matches!(errors.as_slice(), [message] if message.starts_with(error))
+        };
+        let warnings_match = if warning_text.is_empty() {
+            warnings.is_empty()
+        } else {
+            matches!(warnings.as_slice(), [(id, message)] if id == "lower-header-no-bar"
+                && message.contains(warning_text))
+        };
+        if !errors_match || !warnings_match {
+            failed.push((name, errors, warnings));
+        }
+    }
+    assert!(failed.is_empty(), "{failed:#?}");
+}
+
+#[test]
+fn an_untitled_rendering_warns_about_a_readout_tvos_leaves_out() {
+    let header = indent_header(
+        r#"if on|  text "Car" role="heading"|  progress|else|  row role="status"|    text "Ready""#,
+        12,
+    );
+    let (errors, warnings) = compile_header(
+        "optional-title-readout",
+        "\"tvos\": {}, \"macos\": {}",
+        &header,
+    );
+    assert!(errors.is_empty(), "{errors:?}");
+    assert!(
+        matches!(warnings.as_slice(), [(id, message)]
+        if id == "header-item-left-out" && message.starts_with("this readout")),
+        "{warnings:?}"
+    );
+}
+
+#[test]
+fn a_header_hidden_by_its_class_has_no_bar_items_to_warn_about() {
+    let name = "hidden-header";
+    let header = indent_header(
+        r#"if on|  text "Inbox" role="heading"|else|  row role="status"|    text "Ready""#,
+        12,
+    );
+    let (errors, warnings) = header_diagnostics(
+        name,
+        warned_header(name, "\"tvos\": {}", "", " class=Gone", &header),
+    );
+    assert!(
+        errors.is_empty() && warnings.is_empty(),
+        "{errors:?} {warnings:?}"
+    );
 }
 
 #[test]
@@ -612,13 +723,21 @@ fn only_a_filled_box_with_a_face_inside_the_title_can_be_its_avatar() {
         );
     }
     let spinner = avatar.replace("text \"AL\"", "progress");
-    let (_, warnings) = compile_header(
-        "avatar-spinner",
-        ios,
-        &wrapped(&format!("{spinner}{heading}")),
-    );
-    assert_eq!(warnings.len(), 1, "{warnings:?}");
-    assert_eq!(warnings[0].0, "lower-header-unplaced");
+    let classed_spinner = spinner.replace("column ", "column class=AvatarBox ");
+    let spinner_with_class = spinner.replace("progress", "progress class=AvatarBox");
+    for (name, face) in [
+        ("avatar-spinner", spinner),
+        ("classed-avatar-spinner", classed_spinner),
+        ("avatar-with-classed-spinner", spinner_with_class),
+    ] {
+        let (errors, warnings) = compile_header(name, ios, &wrapped(&format!("{face}{heading}")));
+        assert!(errors.is_empty(), "{name}: {errors:?}");
+        assert!(
+            matches!(warnings.as_slice(), [(id, message)]
+                if id == "lower-header-unplaced" && message.starts_with("this box")),
+            "{name}: {warnings:?}"
+        );
+    }
     let button = avatar.replace("text \"AL\"", "button press=go\n                progress");
     let (errors, _) = compile_header("avatar-button", ios, &format!("{button}{heading}"));
     assert_eq!(errors.len(), 1, "{errors:?}");
@@ -654,6 +773,69 @@ fn only_a_filled_box_with_a_face_inside_the_title_can_be_its_avatar() {
 }
 
 #[test]
+fn an_avatar_names_the_content_of_an_arm_that_shows_no_face() {
+    let mut failed = Vec::new();
+    for (name, face, named) in [
+        (
+            "photo-or-spinner",
+            r#"if on|  image "https://example.com/photo.png"|else|  progress"#,
+            Some("this `progress` "),
+        ),
+        (
+            "optional-spinner",
+            "if on|  progress",
+            Some("this `progress` "),
+        ),
+        (
+            "initials-or-unlabelled-image",
+            r#"if on|  text "AL"|else|  text|    image "https://example.com/photo.png""#,
+            Some("this `text` "),
+        ),
+        (
+            "optional-photo",
+            r#"if on|  image "https://example.com/photo.png""#,
+            None,
+        ),
+        (
+            "visible-run-of-a-hidden-text",
+            r#"if on|  text visibility="hidden"|    text "AL" visibility="visible""#,
+            None,
+        ),
+        (
+            "initials-and-hidden-run",
+            r#"text "AL"|if on|  text|    text "unused" display="none""#,
+            None,
+        ),
+        (
+            "separate-choices",
+            r#"if on|  image "https://example.com/photo.png"|if more|  text "AL""#,
+            None,
+        ),
+        (
+            "kept-spinner",
+            r#"if on|  image "https://example.com/photo.png"|else|  progress appearance="none""#,
+            None,
+        ),
+    ] {
+        let face = indent_header(face, 16);
+        let header = format!(
+            "            row\n              column background-color=\"blue\"\n{face}              text \"Ada\" role=\"heading\"\n"
+        );
+        let (errors, warnings) = compile_header(name, "\"ios\": {}", &header);
+        let warnings_match = if let Some(named) = named {
+            matches!(warnings.as_slice(), [(id, message)] if id == "lower-header-unplaced"
+                && message.starts_with(named))
+        } else {
+            warnings.is_empty()
+        };
+        if !errors.is_empty() || !warnings_match {
+            failed.push((name, errors, warnings));
+        }
+    }
+    assert!(failed.is_empty(), "{failed:#?}");
+}
+
+#[test]
 fn the_mac_warns_when_a_header_button_has_no_toolbar_face() {
     let mac = "\"macos\": {}";
     let header = "            text \"Car\" role=\"heading\"\n            button press=go aria-label=\"Edit\"\n              image \"symbol:add\"\n              image \"symbol:info\"\n";
@@ -674,6 +856,111 @@ fn the_mac_warns_when_a_header_button_has_no_toolbar_face() {
     assert!(
         errors.is_empty() && warnings.is_empty(),
         "{errors:?} {warnings:?}"
+    );
+
+    let mut failed = Vec::new();
+    for (name, label, warns) in [
+        ("empty-run", r#"text font-size=13|  text """#, true),
+        (
+            "hidden-run",
+            r#"text font-size=13|  text "Edit" display="none""#,
+            true,
+        ),
+        (
+            "invisible-run",
+            r#"text font-size=13|  text "Edit" visibility="hidden""#,
+            true,
+        ),
+        (
+            "unlabelled-image",
+            r#"text font-size=13|  image "https://example.com/photo.png""#,
+            true,
+        ),
+        (
+            "labelled-image",
+            r#"text font-size=13|  image "https://example.com/photo.png" aria-label="Edit""#,
+            false,
+        ),
+        (
+            "image-with-alt",
+            r#"text font-size=13|  image "https://example.com/photo.png" alt="Edit""#,
+            false,
+        ),
+        ("space-run", r#"text font-size=13|  text " ""#, false),
+        ("strong", r#"strong "Edit" font-size=13"#, false),
+        ("em", r#"em "Edit" font-size=13"#, false),
+        ("p", r#"p "Edit" font-size=13"#, false),
+        (
+            "time",
+            r#"time datetime=0 format="relative" font-size=13"#,
+            false,
+        ),
+    ] {
+        let header = format!("{header}{}", indent_header(label, 14));
+        let (errors, warnings) = compile_header(&format!("two-symbols-{name}"), mac, &header);
+        let warnings_match = if warns {
+            matches!(warnings.as_slice(), [(id, message)] if id == "header-item-left-out"
+                && message.contains("without a supported toolbar face"))
+        } else {
+            warnings.is_empty()
+        };
+        if !errors.is_empty() || !warnings_match {
+            failed.push((name, errors, warnings));
+        }
+    }
+    assert!(failed.is_empty(), "{failed:#?}");
+}
+
+#[test]
+fn the_mac_passes_over_the_roots_back_control_before_checking_the_toolbar_face() {
+    let control = |id| {
+        format!(
+            r#"if on|  button id="{id}" press=go appearance="none"|    image "symbol:back"|if more|  text "Inbox" role="heading""#
+        )
+    };
+    let mut failed = Vec::new();
+    for (name, parts, warns) in [
+        ("back", control("back"), false),
+        ("other", control("other"), true),
+        (
+            "heading-with-back-id",
+            r#"text "Inbox" role="heading" id="back"|text "Unread""#.into(),
+            false,
+        ),
+    ] {
+        let header = indent_header(&parts, 12);
+        let (errors, warnings) = header_diagnostics(
+            name,
+            warned_header(
+                name,
+                "\"macos\": {}",
+                r#" navigationBack="back""#,
+                "",
+                &header,
+            ),
+        );
+        let warnings_match = if warns {
+            matches!(warnings.as_slice(), [(kind, message)] if kind == "header-item-left-out"
+                && message.contains(r#"a button that writes `appearance="none"`"#))
+        } else {
+            warnings.is_empty()
+        };
+        if !errors.is_empty() || !warnings_match {
+            failed.push((name, errors, warnings));
+        }
+    }
+    assert!(failed.is_empty(), "{failed:#?}");
+}
+
+#[test]
+fn the_mac_keeps_a_pressable_prose_heading_in_the_page() {
+    let header = indent_header(r#"button press=go|  strong "Inbox" role="heading""#, 12);
+    let (errors, warnings) = compile_header("pressable-prose-heading", "\"macos\": {}", &header);
+    assert!(errors.is_empty(), "{errors:?}");
+    assert!(
+        matches!(warnings.as_slice(), [(id, message)]
+        if id == "header-item-left-out" && message.contains("a pressable title")),
+        "{warnings:?}"
     );
 }
 
@@ -949,8 +1236,13 @@ fn ios_titles_and_readouts_take_the_words_of_each_text_tag() {
         let header = format!(
             "            p \"Car\" role=\"heading\" testId=\"heading\"\n            {authored} testId=\"subtitle\"\n            row role=\"status\" aria-label=\"Updated\"\n              {authored} testId=\"readout-text\"\n"
         );
-        let (result, warnings) =
-            warned_header(&format!("title-readout-{tag}"), "\"ios\": {}", &header);
+        let (result, warnings) = warned_header(
+            &format!("title-readout-{tag}"),
+            "\"ios\": {}",
+            "",
+            "",
+            &header,
+        );
         let (plan, _) = result.unwrap_or_else(|errors| panic!("{tag}: {errors:?}"));
         assert!(
             warnings.iter().all(|w| !w.id.starts_with("lower-header")),
