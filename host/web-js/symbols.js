@@ -333,7 +333,8 @@ function template(e, v, literal) {
     if (e.$template) {
       for (const p of TEMPLATE) e.style.removeProperty(p);
       e.removeAttribute("data-exact-tinted");
-      e.$template = false;
+      if (e.$cors) e.removeAttribute("crossorigin");
+      e.$template = e.$cors = false;
     }
     return;
   }
@@ -346,6 +347,9 @@ function template(e, v, literal) {
   const mask = `url(${JSON.stringify(v)})`;
   if (e.style.getPropertyValue("mask-image") !== mask) e.style.setProperty("mask-image", mask);
   if (!e.hasAttribute("data-exact-tinted")) e.setAttribute("data-exact-tinted", "");
+  // The mask's fetch is a CORS one, and so is the picture's, for one response to answer both (element_symbol.rs
+  // `image_marks`). The source is written after this, so its fetch starts in that mode.
+  if (!e.hasAttribute("crossorigin")) { e.setAttribute("crossorigin", ""); e.$cors = true; }
   if (!globalThis.__exactRender) tintFit(e);
 }
 function refresh(targets) {

@@ -1,16 +1,16 @@
 // A tinted raster (LLP 1011 §3) under the page's rule for `data-exact-tinted` (neutral.css): what its style computes
 // to beside a build's class, that a picture which is no longer a template has its own paint again, and that forced
 // colours leave its ink the colour of the text around it. The page's stylesheet is a default build's (look.mjs).
-import { afterAll, beforeAll, describe, expect } from 'bun:test';
+import { afterAll, describe, expect } from 'bun:test';
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync as readBuilt, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { chromium, suiteBrowser } from '../../../scripts/agent-launch.mjs';
+import { suiteBrowser } from '../../../scripts/agent-launch.mjs';
 import { engineTests } from '../../../scripts/coverage.mjs';
 import { decodePng, encodePng } from '../../../scripts/png.mjs';
 import { withLook } from '../look.mjs';
-import { hostFixtureFile as readFileSync } from './glue-fixture.mjs';
+import { glueDeclarations, hostFixtureFile as readFileSync } from './glue-fixture.mjs';
 
 const ROOT = resolve(import.meta.dir, '../../..');
 const engineTest = await engineTests();
@@ -69,13 +69,53 @@ engineTest.chromium('chromium: in forced colours a tinted picture keeps its mask
   } finally { await browser.close(); }
 }, 30000);
 
+// A tinted picture from another origin is fetched in CORS mode, as its mask is, so it fails where the origin sends no
+// CORS headers. Each runtime's image events then say which failure it was, and probe only for that.
+for (const engine of ['chromium', 'webkit']) engineTest[engine](`${engine}: a tinted picture another origin refuses is an error that names CORS, in both runtimes`, async () => {
+  const requests = [], picture = Buffer.from(encodePng({ width: 4, height: 4, data: new Uint8Array(64).fill(255) }));
+  const other = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: (request) => {
+    const path = new URL(request.url).pathname;
+    requests.push(`${path} ${request.headers.get('origin') ? 'cors' : 'no-cors'}`);
+    return path === '/missing.png' ? new Response('missing', { status: 404 })
+      : new Response(picture, { headers: { 'content-type': 'image/png', 'cache-control': 'no-store', ...(path === '/open.png' ? { 'access-control-allow-origin': '*' } : {}) } });
+  } });
+  const [wasm, js] = [['../wasm/views.js', ['imageEvents']], ['../../web-js/elements.js', ['IMAGE_ERROR', 'CORS_ERROR', 'Probes', 'srcOf', 'verdictKey', 'imageEvent']]]
+    .map(([file, names]) => glueDeclarations(readFileSync(new URL(file, import.meta.url), 'utf8'), names));
+  // `outside`: a picture whose author chose its mode, here none, loads, and a CORS probe says whether its mask does.
+  const pictures = [['closed', 'crossorigin'], ['missing', 'crossorigin'], ['open', 'crossorigin'], ['closed', '']].map(([file, mode]) =>
+    `<img id="${mode ? file : 'outside'}" ${mode} data-exact-tinted alt="" src="http://127.0.0.1:${other.port}/${file}.png">`).join('');
+  const own = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response(`<!doctype html><div id="exact-root">${pictures}</div>
+    <script>globalThis.said = { wasm: {}, js: {} };
+      { const imageProbes = new Map(), inflight = new Set(), IMAGE_ERROR = 'image', CORS_ERROR = 'cors'; ${wasm}
+        for (const image of document.images) imageEvents(image, message => { said.wasm[image.id] = message ?? 'load'; }); }
+      { ${js}
+        for (const image of document.images) for (const kind of ['load', 'error']) imageEvent(image, kind, message => { said.js[image.id] = message ?? 'load'; }, { n: 0 }); }
+    </script>`, { headers: { 'content-type': 'text/html' } }) });
+  const browser = await suiteBrowser(engine);
+  try {
+    const tab = await browser.newPage();
+    await tab.goto(`http://127.0.0.1:${own.port}/`);
+    await tab.waitForFunction(() => Object.keys(said.wasm).length === 4 && Object.keys(said.js).length === 4);
+    const needs = 'a tinted image from another origin needs CORS (Access-Control-Allow-Origin)';
+    expect([engine, await tab.evaluate(() => said)]).toEqual([engine, {
+      wasm: { closed: 'cors', missing: 'image', open: 'load', outside: 'cors' },
+      js: { closed: needs, missing: 'the image did not load', open: 'load', outside: needs },
+    }]);
+    // A picture that loads is not probed.
+    expect(requests.filter(request => request.startsWith('/open.png'))).toEqual(['/open.png cors']);
+  } finally { await browser.close(); own.stop(true); other.stop(true); }
+}, 30000);
+
 // An app built with Bun's renderer and served: a literal picture, whose class holds its mask, and a bound one, whose
 // own style does.
 describe('a build of tinted pictures', () => {
   const app = mkdtempSync(join(tmpdir(), 'exact-tinted-')), dist = join(app, 'dist');
+  const requests = [];
   let server;
-  beforeAll(() => {
-    if (chromium().unavailable) return;
+  // Built by the first test an engine here can run. Files named by their content are served as a host serves them,
+  // cached for good (serve.mjs).
+  const build = () => {
+    if (server) return;
     mkdirSync(join(app, 'assets'));
     for (const name of ['a', 'b', 'c']) writeFileSync(join(app, `assets/${name}.svg`), '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M2 2h12v12H2z"/></svg>');
     writeFileSync(join(app, 'app.json'), JSON.stringify({ name: 'tinted', app: { id: 'com.exact.tinted', name: 'Tinted' } }));
@@ -96,12 +136,15 @@ component App
     expect(built.status, built.stdout + built.stderr).toBe(0);
     server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: (request) => {
       const path = new URL(request.url).pathname, file = Bun.file(join(dist, path.endsWith('/') ? `${path}index.html` : path));
-      return file.size ? new Response(file) : new Response('missing', { status: 404 });
+      if (!file.size) return new Response('missing', { status: 404 });
+      requests.push(path);
+      return new Response(file, path.startsWith('/assets/') ? { headers: { 'cache-control': 'public, max-age=31536000, immutable' } } : undefined);
     } });
-  }, 600_000);
+  };
   afterAll(() => { server?.stop(true); rmSync(app, { recursive: true, force: true }); });
   // The agent's page (`?agent=1`) has `exact.ready`, which resolves once the page is adopted.
   const open = async (browser, options, before) => {
+    build();
     const tab = await browser.newPage(options);
     if (before) await tab.addInitScript(before);
     await tab.goto(`http://127.0.0.1:${server.port}/?agent=1`);
@@ -116,6 +159,7 @@ component App
   }));
 
   engineTest.chromium('chromium: the served page holds a picture\'s file and the sheet the rest, which computes to the template', async () => {
+    build();
     const served = readBuilt(join(dist, 'index.html'), 'utf8');
     expect(served.match(/mask-(?:size|repeat|position|origin|clip):/g)).toHaveLength(5);
     const browser = await suiteBrowser('chromium');
@@ -129,7 +173,7 @@ component App
       await tab.waitForFunction(() => getComputedStyle(document.querySelector('[data-testid="bound"]')).maskImage.includes('/c-'));
       expect((await pictures(tab))[1]).toEqual(['bound', true, 'c.svg', ...template]);
     } finally { await browser.close(); }
-  }, 60_000);
+  }, 600_000);
 
   engineTest.chromium('chromium: a built page keeps a picture\'s ink in forced colours', async () => {
     const browser = await suiteBrowser('chromium');
@@ -140,7 +184,7 @@ component App
       const pixel = (x, y) => [...data.subarray((y * width + x) * 4, (y * width + x) * 4 + 3)].join();
       expect(pixel(x, y)).not.toBe(pixel(x + 200, y));
     } finally { await browser.close(); }
-  }, 60_000);
+  }, 600_000);
 
   engineTest.chromium('chromium: adopting and refitting write no style on a picture the page served with its mask', async () => {
     const browser = await suiteBrowser('chromium');
@@ -158,5 +202,25 @@ component App
       await tab.waitForFunction(() => getComputedStyle(document.querySelector('[data-testid="bound"]')).maskImage.includes('/c-'));
       expect([await tab.evaluate(() => [globalThis.styleWrites('literal'), globalThis.styleWrites('bound') > 0]), await masks()]).toEqual([[0, true], [[], ['mask-image']]]);
     } finally { await browser.close(); }
-  }, 60_000);
+  }, 600_000);
+
+  // WebKit keeps a file fetched outside CORS mode apart from one fetched in it, as a mask is: a picture outside it was
+  // two requests, and three with a preload.
+  engineTest.webkit('webkit: a picture\'s preload, image and mask are one request for its file', async () => {
+    build();
+    expect(readBuilt(join(dist, 'index.html'), 'utf8')).toMatch(/<link rel="preload" as="image" href="assets\/a-[^"]*" crossorigin fetchpriority="high">/);
+    const browser = await suiteBrowser('webkit');
+    try {
+      requests.length = 0;
+      const tab = await open(browser);
+      const files = async () => {
+        await tab.waitForLoadState('networkidle');
+        return ['a', 'b', 'c'].map(name => requests.filter(path => path.startsWith(`/assets/${name}-`)).length);
+      };
+      expect(await files()).toEqual([1, 1, 0]);
+      await tab.click('[data-testid="swap"]');
+      await tab.waitForFunction(() => getComputedStyle(document.querySelector('[data-testid="bound"]')).maskImage.includes('/c-'));
+      expect(await files()).toEqual([1, 1, 1]);
+    } finally { await browser.close(); }
+  }, 600_000);
 });

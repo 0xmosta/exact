@@ -165,32 +165,34 @@ export function forgetList(el) {
   lists.delete(el);
 }
 export function imageEvents(el, fire) {
-  const probe = (src) => {
-    if (!imageProbes.has(src)) {
+  const probe = (src, cors) => {
+    const key = `${cors}\0${src}`;
+    if (!imageProbes.has(key)) {
       const p = new Promise((ok) => {
-        Object.assign(new Image(), {
-          crossOrigin: "anonymous",
+        Object.assign(new Image(), cors ? { crossOrigin: "anonymous" } : {}, {
           onload: () => ok(true),
           onerror: () => ok(false)
         }).src = src;
       });
       inflight.add(p);
       p.finally(() => inflight.delete(p));
-      imageProbes.set(src, p);
+      imageProbes.set(key, p);
     }
-    return imageProbes.get(src);
+    return imageProbes.get(key);
   };
   const settle = (failed) => {
     const src = el.currentSrc;
     if (el.hasAttribute("data-symbol-path") || el.exactSettled === src) {
       return;
     }
-    (failed || !getComputedStyle(el).maskImage?.includes("url(") || /^(data|blob):/.test(src) || new URL(src, location.href).origin === location.origin ? Promise.resolve(!failed) : probe(src)).then((ok) => {
+    const cors = el.crossOrigin === "anonymous";
+    const away = el.hasAttribute("data-exact-tinted") && !/^(data|blob):/.test(src) && new URL(src, location.href).origin !== location.origin;
+    (away && failed === cors ? probe(src, !cors) : Promise.resolve(null)).then((probed) => {
       if (el.currentSrc !== src || el.exactSettled === src) {
         return;
       }
       el.exactSettled = src;
-      fire(ok ? null : failed ? IMAGE_ERROR : CORS_ERROR);
+      fire(!failed && probed !== false ? null : failed && !probed ? IMAGE_ERROR : CORS_ERROR);
     });
   };
   el.addEventListener("load", () => settle(false));

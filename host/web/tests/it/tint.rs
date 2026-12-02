@@ -41,7 +41,7 @@ fn a_tinted_raster_is_its_alpha_masking_the_tint() {
     column
       button "Toggle" press=toggle testId="toggle"
       image "assets/mark.png" testId="mark" width=80 height=40 object-fit=(wide ? "cover" : "contain") object-position=(wide ? "right bottom" : "7px 11px") -exact-tint-color="light-dark(#000000, #ffffff)"
-      image "assets/mark.png" testId="down" object-fit="scale-down" -exact-tint-color="#ff0000" transition="-exact-tint-color 200ms linear"
+      image "assets/mark.png" testId="down" object-fit="scale-down" -exact-tint-color="#ff0000" transition="-exact-tint-color 200ms linear" crossorigin="use-credentials"
       image "assets/mark.png" testId="plain" object-fit="cover"
       image "symbol:search" testId="symbol" -exact-tint-color="#ff0000"
 "##,
@@ -63,6 +63,12 @@ fn a_tinted_raster_is_its_alpha_masking_the_tint() {
     assert!(mark.contains("--exact-tint:light-dark("), "{mark}");
     // Its style holds its file alone: the page's rule for the mark holds the rest (neutral.css).
     assert!(mark.contains("\"data-exact-tinted\":\"\""), "{mark}");
+    // Its own fetch is in the mask's mode, CORS, unless its author chose one.
+    assert!(mark.contains("\"crossorigin\":\"\""), "{mark}");
+    assert!(
+        create("down").contains("\"crossorigin\":\"use-credentials\""),
+        "an author's mode stays"
+    );
     assert!(
         mark.contains("mask-image:url(\\\"assets/mark.png\\\");"),
         "{mark}"
@@ -93,6 +99,7 @@ fn a_tinted_raster_is_its_alpha_masking_the_tint() {
         let bare = create(bare);
         assert!(!bare.contains("mask-image:url("), "{bare}");
         assert!(!bare.contains("data-exact-tinted"), "{bare}");
+        assert!(!bare.contains("crossorigin"), "{bare}");
     }
     let wide = host.dispatch(view_with_test_id(&host, "toggle"), Event::Press);
     assert!(

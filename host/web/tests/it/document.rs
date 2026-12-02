@@ -129,7 +129,7 @@ fn images_decode_asynchronously_with_their_loading_and_hero_attributes() {
         r#"component App
   view
     column
-      image "assets/hero.png" alt="Hero"
+      image "assets/hero.png" alt="Hero" -exact-tint-color="currentcolor"
       image "assets/ordinary.png" alt="Ordinary"
       for name in ["a", "b"] key=name
         image `assets/${name}.png` alt=name
@@ -156,7 +156,17 @@ fn images_decode_asynchronously_with_their_loading_and_hero_attributes() {
         assert_eq!(image.contains("fetchpriority=\"high\""), hero, "{image}");
     }
     assert_eq!(doc.root.matches("decoding=").count(), images.len());
-    assert_eq!(doc.hero_image.unwrap().src, "assets/hero.png");
+    // A tinted hero is fetched in CORS mode, as its mask is, and so is its preload.
+    assert_eq!(
+        images
+            .iter()
+            .map(|image| image.contains("crossorigin"))
+            .collect::<Vec<_>>(),
+        [true, false, false, false]
+    );
+    let hero = doc.hero_image.unwrap();
+    assert_eq!(hero.src, "assets/hero.png");
+    assert!(hero.preload().unwrap().contains(" crossorigin"), "{hero:?}");
 }
 
 fn caltrain() -> (Host<caltrain_data::Caltrain>, String) {

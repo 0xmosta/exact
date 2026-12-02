@@ -21,6 +21,10 @@ pub(super) fn tinted_raster<'a>(node: &super::NodeFacts<'a>) -> Option<&'a str> 
 pub(super) fn image_marks(out: &mut SortedMap<String, String>, node: &super::NodeFacts<'_>) {
     if tinted_raster(node).is_some() {
         out.insert("data-exact-tinted".into(), String::new());
+        // CSS fetches a mask in CORS mode. The picture is fetched in it too, so
+        // that one response answers both: WebKit shares none between the two
+        // modes, and would fetch the file twice.
+        out.get_or_insert_with("crossorigin".into(), String::new);
     }
     let source = node.props.str(PropId::ImageSource);
     let may_be_symbol = source.is_none() || source.is_some_and(|s| s.starts_with("symbol:"));
