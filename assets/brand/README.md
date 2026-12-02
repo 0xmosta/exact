@@ -13,5 +13,5 @@ Readers:
 - The install page (`scripts/install-page.mjs`) inlines `exact-mark.svg` in its footer.
 - The docs site's home link draws `docs/site/assets/icons/exact-mark.svg`, the same geometry with the lines drawn as fills so that the icon can be tinted. Keep it identical to `exact-mark.svg`.
 - The docs site's favicons are in `docs/site/assets/favicons`. `apple-touch-icon.png` is `exact-avatar.svg` at 180 px. At 16 to 48 px the avatar's lines would be thinner than a pixel and "Ex" could not be read, so `favicon.svg` draws the avatar's square mark without "Ex", at three quarters of the tile and with lines 2.5 units wide on a 32-unit tile; the PNGs are that file at 16, 32 and 48 px, and `favicon.ico` holds the 16 and 32 px PNGs.
-- The docs site's share image, `docs/site/assets/og-image.png`, is `exact-wordmark.svg` at 1200 px wide. Every page names it as `og:image` and `twitter:image` through its `head`.
+- The docs site's share image, `docs/site/assets/exact-og-image.png`, is the mark in white, centered on a black 2400 × 1278 px canvas. Every page names it as `og:image` and `twitter:image` through its `head`.
 - `docs/site/fixtures/components.md` shows `exact-mark.svg` as its sample image.
