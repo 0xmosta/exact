@@ -998,17 +998,24 @@ impl<D: DataSource> Host<D> {
     /// `env(safe-area-inset-*)` resolves to, laid out again when a node
     /// uses one. Whether anything changed.
     pub fn set_safe_area(&mut self, [top, right, bottom, left]: [f32; 4]) -> Result<bool, String> {
-        let kernel = self.runner.kernel_mut();
+        let before = self.runner.kernel().env();
         let env = exact_kernel::Env {
             top,
             right,
             bottom,
             left,
-            ..kernel.env().clone()
+            ..before.clone()
         };
-        let restyled = kernel
+        let mut restyled = self
+            .runner
+            .kernel_mut()
             .set_env(env)
             .map_err(|e| format!("safe area: {e:?}"))?;
+        if self.navigation.bars.room.is_some()
+            && [top, right, bottom, left] != [before.top, before.right, before.bottom, before.left]
+        {
+            restyled |= self.project_bars();
+        }
         match self
             .runner
             .refresh_geometry()

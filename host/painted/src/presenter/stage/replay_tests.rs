@@ -244,7 +244,7 @@ fn sticky_replay_in_a_retained_row_follows_live_scroll() {
         .replace("height=\"100%\"", "height=400")
         .replace(
             "position=\"absolute\" left=40 top=100 right=0 bottom=0",
-            "position=\"sticky\" top=100 height=100",
+            "position=\"sticky\" top=100 height=100 -exact-safe-area=\"top\"",
         )
         .replace(
             "      if second",

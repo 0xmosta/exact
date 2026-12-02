@@ -1006,6 +1006,7 @@ fn a_removed_branch_follows_its_surviving_ancestors_layout_and_scroll() {
         .replace("WRAP", "translate=\"30px 0px\"")
         .replace("    main ", "    main testId=\"port\" overflow=\"scroll\" position=\"absolute\" top=(full ? 100 : 0) ")
         .replace("height=\"100%\" background-color=\"#000000\"", "height=400 background-color=\"#000000\"")
+        .replace("testId=\"original\"", "testId=\"original\" -exact-safe-area=\"top\"")
         .replace("              button press=swap", "              column position=\"absolute\" left=100 top=200 width=40 height=40 background-color=\"#00ff00\"\n              button press=swap");
     let mut p = phone_source(&source);
     assert_eq!(p.frame().pixel(150, 210).unwrap().green(), 255);
@@ -1047,7 +1048,7 @@ fn a_removed_sticky_route_keeps_its_position() {
         .replace("height=\"100%\"", "height=400")
         .replace(
             "position=\"absolute\" left=40 top=100 right=0 bottom=0",
-            "position=\"sticky\" top=100 height=100",
+            "position=\"sticky\" top=100 height=100 -exact-safe-area=\"top\"",
         )
         .replace(
             "      if second",
@@ -1077,7 +1078,7 @@ fn a_removed_sticky_route_follows_its_surviving_scrollers_grid() {
         .replace("testId=\"swap\" height=40", "testId=\"swap\" width=40 height=40")
         .replace(
             "position=\"absolute\" left=40 top=100 right=0 bottom=0",
-            "position=\"sticky\" top=100 height=100",
+            "position=\"sticky\" top=100 height=100 -exact-safe-area=\"top\"",
         )
         .replace(
             "      if second",

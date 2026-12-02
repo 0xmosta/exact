@@ -161,3 +161,85 @@ fn a_rotation_that_only_swaps_the_cutout_repaints_the_idle_route() {
     );
     assert_eq!(p.frame().pixel(25, y).unwrap(), blue);
 }
+
+#[test]
+fn a_covered_route_with_no_bar_clears_status_and_gesture_bars_once() {
+    let base = r#"routes nav
+  home "/"
+    page "/page"
+
+component App
+  action open
+    nav = push(nav, path("page"))
+  action back
+    nav = back(nav)
+  view
+    main viewport-fit="cover" navigationKey=`${top(nav).id}` navigationBack="back" width="100%" height="100%" position="relative"
+      for e in stack(nav) key=e.id
+        column navigationKey=`${e.id}` EXTRA position="absolute" inset=0 display="flex" flex-direction="column" box-sizing="border-box" testId=`route-${e.name}`
+          column flex=1 testId=`body-${e.name}`
+            text e.name
+          button press=open height=48 testId=`bottom-${e.name}`
+            text "Action"
+"#;
+    // Root and pushed routes with navigationBar="none" and credited top padding clear top once and clear the 24 dp bottom bar.
+    let source = base.replace(
+        "EXTRA",
+        r#"navigationBar="none" padding-top="var(--exact-safe-area-inset-top)""#,
+    );
+    let (mut p, _) = barred(&source);
+    let body = p.rect_of(id(&p, "body-home")).unwrap();
+    let button = p.rect_of(id(&p, "bottom-home")).unwrap();
+    assert_eq!(body.1, 52., "credited top inset clears status bar once");
+    assert_eq!(
+        button.1 + button.3,
+        916. - 24.,
+        "root route clears the bottom gesture bar"
+    );
+    // Pushed route clears the bottom bar the same way.
+    tap(&mut p, "bottom-home").unwrap();
+    p.tick(p.host().now() + 1000.);
+    let pushed_body = p.rect_of(id(&p, "body-page")).unwrap();
+    let pushed_button = p.rect_of(id(&p, "bottom-page")).unwrap();
+    assert_eq!(pushed_body.1, 52.);
+    assert_eq!(pushed_button.1 + pushed_button.3, 916. - 24.);
+    // Keyboard resizing content drops env.bottom to 0 so the button sits directly above the keyboard.
+    assert_eq!(
+        p.set_window(Window {
+            keyboard: [0., 0., 300., 0.],
+            ..WINDOW
+        }),
+        None
+    );
+    let above_kb = p.rect_of(id(&p, "bottom-page")).unwrap();
+    assert_eq!(above_kb.1 + above_kb.3, 916. - 300.);
+
+    // Explicit padding-bottom reading the safe-area inset is credited once, never double-padded.
+    let credited = base.replace(
+        "EXTRA",
+        r#"navigationBar="none" padding-bottom="var(--exact-safe-area-inset-bottom)""#,
+    );
+    let (mut p, _) = barred(&credited);
+    let body = p.rect_of(id(&p, "body-home")).unwrap();
+    let button = p.rect_of(id(&p, "bottom-home")).unwrap();
+    assert_eq!(body.1, 52., "uncredited route clears status bar");
+    assert_eq!(
+        button.1 + button.3,
+        916. - 24.,
+        "credited bottom clears once"
+    );
+
+    // Opting out of safe-area clearance lets content reach the window edges.
+    let opt_out = base.replace("EXTRA", r#"navigationBar="none" -exact-safe-area="none""#);
+    let (mut p, _) = barred(&opt_out);
+    assert_eq!(p.rect_of(id(&p, "body-home")).unwrap().1, 0.);
+    let button = p.rect_of(id(&p, "bottom-home")).unwrap();
+    assert_eq!(button.1 + button.3, 916.);
+
+    // A transparent bar lets content flow to the top while still clearing the bottom bar.
+    let transparent = base.replace("EXTRA", r#"navigationBar="transparent""#);
+    let (mut p, _) = barred(&transparent);
+    assert_eq!(p.rect_of(id(&p, "body-home")).unwrap().1, 0.);
+    let button = p.rect_of(id(&p, "bottom-home")).unwrap();
+    assert_eq!(button.1 + button.3, 916. - 24.);
+}

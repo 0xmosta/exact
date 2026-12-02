@@ -139,11 +139,13 @@ impl<D: DataSource> Host<D> {
     pub(crate) fn layout(&mut self) -> Result<bool, String> {
         let changed = self.layout_anchored()?;
         let env = self.runner.kernel().arena().env();
-        // The route's new frame determines how much of a side band reaches it.
-        if changed && (env.left > 0.0 || env.right > 0.0) && !self.navigation.bars.stacks.is_empty()
+        // The route's new frame determines how much of a safe-area band reaches it.
+        if changed
+            && (env.top > 0.0 || env.right > 0.0 || env.bottom > 0.0 || env.left > 0.0)
+            && !self.navigation.bars.stacks.is_empty()
         {
-            // Clearance can change an intrinsically sized route's width and move
-            // its edge again. Use the same bound as the UIKit cover delivery.
+            // Clearance can change an intrinsically sized route's box and move
+            // its edges again. Use the same bound as the UIKit cover delivery.
             for _ in 0..8 {
                 if !self.project_bars() || !self.layout_anchored()? {
                     break;
