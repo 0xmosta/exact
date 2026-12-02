@@ -1010,7 +1010,7 @@ test.each(['pending', 'resume', 'resume-refreeze', 'refused', 'skipped'])('freez
         rt.hd(root, {headTitle: () => `${pageFact()[0]} ${feed()}`});
         const label = text => parent => {
           const el = document.createElement('div'); el.textContent = text; el.dataset.sharedElement = 'panel';
-          el.style.setProperty('--exact-layout-transition', '20 0 linear'); parent.append(el); rt.pr(el);
+          el.style.setProperty('--exact-layout-transition', '20 0 linear'); parent.append(el); rt.useShared(); rt.pr(el);
         };
         rt.when(root, changed, label('After'), label('Before'));
       });

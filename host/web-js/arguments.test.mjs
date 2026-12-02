@@ -645,7 +645,7 @@ test.each(['refresh', 'topic', 'store', 'handoff'])('the refresh policy survives
         if (mode === 'topic') rt.commit(() => rt.sourceChanged(view.r, 'topic'));
         if (mode === 'store') rt.Store.peer('key', 'new');
         document.startViewTransition = cb => { update = cb; return { ready: new Promise(() => {}), finished: new Promise(() => {}) }; };
-        rt.pr(); await rt.pieces(); rt.useCommands({ startViewTransition: () => () => {} });
+        rt.useShared(); rt.pr(); await rt.pieces(); rt.useCommands({ startViewTransition: () => () => {} });
         rt.commit(() => rt.C('startViewTransition', []));
       } else {
         globalThis.__exactDevReplacement = { defer(f) { if (frozen) deferred.push(f); return frozen; } };
@@ -699,7 +699,7 @@ test('a refused argument rolls back immediately while a kept reply waits on a de
       });
       rt.commit(() => rt.W(seq, 1));
       document.startViewTransition = cb => { update = cb; return { ready: new Promise(() => {}), finished: new Promise(() => {}) }; };
-      rt.pr(); await rt.pieces(); rt.useCommands({ startViewTransition: () => () => {} });
+      rt.useShared(); rt.pr(); await rt.pieces(); rt.useCommands({ startViewTransition: () => () => {} });
       rt.commit(() => rt.C('startViewTransition', []));
       reads[0]({});
       await Promise.resolve();
@@ -735,7 +735,7 @@ test('deferred follow-up preserves joined origin, forced store re-ask, peer-stor
       rt.clock.agent = true;
       let update;
       document.startViewTransition = cb => { update = cb; return { ready: new Promise(() => {}), finished: new Promise(() => {}), skipTransition() {} }; };
-      rt.pr(); await rt.pieces(); rt.useCommands({ startViewTransition: () => () => {} });
+      rt.useShared(); rt.pr(); await rt.pieces(); rt.useCommands({ startViewTransition: () => () => {} });
 
       // 1. Joined origin survives an intervening app commit superseding a deferred follow-up.
       const seq1 = rt.sig(0), seen1 = [], reads1 = [];

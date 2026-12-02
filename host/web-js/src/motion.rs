@@ -420,7 +420,8 @@ impl Em<'_> {
         }
     }
 
-    /// Install probes before mounting a plan with exits, bound layout transitions, or `sharedElement`.
+    /// Install probes before mounting a plan with exits, bound layout transitions, or `sharedElement`, which also
+    /// links shared.js.
     pub(super) fn presence_bindings(&mut self, body: &mut String) {
         if ["px", "fixedExit", "lt"]
             .iter()
@@ -432,7 +433,8 @@ impl Em<'_> {
         }
         if self.shared.has_any {
             let install = self.uses.rt("sharedRegions");
-            let _ = write!(body, "{install}();");
+            let shared = self.uses.rt("useShared");
+            let _ = write!(body, "{install}();{shared}();");
         }
     }
 

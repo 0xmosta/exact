@@ -83,7 +83,7 @@ test('a change waits for deferred view-transition tails and their host commands'
       let panel;
       const label = text => parent => {
         const el = document.createElement('div'); el.textContent = text; el.dataset.sharedElement = 'panel';
-        el.style.setProperty('--exact-layout-transition', '20 0 linear'); parent.append(el); rt.pr(el);
+        el.style.setProperty('--exact-layout-transition', '20 0 linear'); parent.append(el); rt.useShared(); rt.pr(el);
       };
       rt.Hosts.mark = value => commands.push(value);
       rt.gated(0, () => rt.commit(() => seen.push([key(), panel.textContent, commands.slice(), rt.clock.now])), true, false, () => true, key, 'sync', 0, 0, 0, true);
@@ -144,7 +144,7 @@ test('a new child change waits until its prepared view is published', async () =
       rt.ownedTasks();
       const label = text => parent => {
         const el = document.createElement('div'); el.textContent = text; el.dataset.sharedElement = 'panel';
-        el.style.setProperty('--exact-layout-transition', '20 0 linear'); parent.append(el); rt.pr(el);
+        el.style.setProperty('--exact-layout-transition', '20 0 linear'); parent.append(el); rt.useShared(); rt.pr(el);
         if (text === 'new') rt.gated(0, () => rt.commit(() => seen.push(panel.textContent)),
           true, false, () => true, () => 1, 'changed', 0, 0, 0, true, 0, '/child');
       };
@@ -208,7 +208,7 @@ test.each([false, true])('a superseded prepared child stops its timer before pub
       rt.ownedTasks();
       const label = text => parent => {
         const el = document.createElement('div'); el.textContent = text; el.dataset.sharedElement = 'panel';
-        el.style.setProperty('--exact-layout-transition', '20 0 linear'); parent.append(el); rt.pr(el);
+        el.style.setProperty('--exact-layout-transition', '20 0 linear'); parent.append(el); rt.useShared(); rt.pr(el);
         if (text === 'new') rt.gated(10, () => rt.commit(() => seen.push(panel.textContent)),
           false, false, () => true, () => 1, 'tick', 0, 0, 0, false, 0, '/child');
       };

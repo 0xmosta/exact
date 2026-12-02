@@ -82,7 +82,7 @@ async function outputPage({ reader = null, sequence = false, hapticOnly = false 
       el.dataset.sharedElement = 'panel';
       el.style.setProperty('--exact-layout-transition', '20 0 linear');
       parent.append(el);
-      rt.pr(el);
+      rt.useShared(); rt.pr(el);
     };
     rt.mount(root => {
       if (reader) {

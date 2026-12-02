@@ -846,7 +846,7 @@ test('reentrant commit during mount drain mounts remaining siblings before neste
     };
     globalThis.matchMedia = () => ({ matches: false });
     globalThis.exact = {};
-    rtPoison.pr();
+    rtPoison.useShared(); rtPoison.pr();
     await rtPoison.pieces();
     const boom = rtPoison.sig(0);
     const sBad = rtPoison.scope(() => {

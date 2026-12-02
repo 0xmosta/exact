@@ -47,7 +47,7 @@ for (const grouped of [false, true]) test(`a deferred drop keeps its own result 
     const label = text => parent => {
       const el = document.createElement('span'); el.textContent = text;
       el.dataset.sharedElement = 'status'; el.style.setProperty('--exact-layout-transition', '20 0 linear');
-      parent.append(el); rt.pr(el);
+      parent.append(el); rt.useShared(); rt.pr(el);
     };
     const own = rt.scope(() => {
       list.vl(port, rows, i => i(), (w, i) => {

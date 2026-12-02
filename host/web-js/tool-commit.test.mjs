@@ -80,7 +80,7 @@ test('a replacing commit publishes supersession after its deferred view update',
       rt.data.answer = () => ({ promise: new Promise(resolve => replies.push(resolve)) });
       const panel = text => parent => {
         const el = document.createElement('div'); el.textContent = text; el.dataset.sharedElement = 'panel';
-        el.style.setProperty('--exact-layout-transition', '20 0 linear'); parent.append(el); rt.pr(el);
+        el.style.setProperty('--exact-layout-transition', '20 0 linear'); parent.append(el); rt.useShared(); rt.pr(el);
       };
       rt.mount(root => {
         mutation = rt.mut('save', slot, [], 's');
@@ -593,7 +593,7 @@ test('a call stays running until its deferred tree update, which skips its comma
       const side = rt.sig(false), output = {};
       const panel = text => parent => {
         const el = document.createElement('div'); el.textContent = text; el.dataset.sharedElement = 'panel';
-        el.style.setProperty('--exact-layout-transition', '20 0 linear'); parent.append(el); rt.pr(el);
+        el.style.setProperty('--exact-layout-transition', '20 0 linear'); parent.append(el); rt.useShared(); rt.pr(el);
       };
       rt.mount(root => rt.when(root, side, panel('new'), panel('old')));
       await rt.pieces();
@@ -663,7 +663,7 @@ test('a freeze preserves tool command reporting while discarding held output sta
       midi({}, true);
       const panel = text => parent => {
         const el = document.createElement('div'); el.textContent = text; el.dataset.sharedElement = 'panel';
-        el.style.setProperty('--exact-layout-transition', '20 0 linear'); parent.append(el); rt.pr(el);
+        el.style.setProperty('--exact-layout-transition', '20 0 linear'); parent.append(el); rt.useShared(); rt.pr(el);
       };
       rt.mount(root => rt.when(root, side, panel('new'), panel('old')));
       await rt.pieces();
@@ -718,7 +718,7 @@ test('a family member removed in a deferred tree update supersedes its call past
       rt.data.answer = () => ({ promise: new Promise(resolve => { finish = resolve; }) });
       const panel = text => parent => {
         const el = document.createElement('div'); el.textContent = text; el.dataset.sharedElement = 'panel';
-        el.style.setProperty('--exact-layout-transition', '20 0 linear'); parent.append(el); rt.pr(el);
+        el.style.setProperty('--exact-layout-transition', '20 0 linear'); parent.append(el); rt.useShared(); rt.pr(el);
       };
       rt.mount(root => {
         rows = resEach('rows', 'row', ids, x => x, x => [x], '[s', 's', '');

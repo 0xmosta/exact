@@ -38,7 +38,7 @@ for (const launch of ['/', '/#top', '/item/a%7Cb', '/item/a%7Cb?view=one#top']) 
         rt.router(router, navigation);
       });
       window.fixture = { rt, router, navigation, lines: () => rt.journal.filter(l => l.includes('popped the stack')) };
-      if (deferred) { rt.pr(document.createElement('div')); await rt.pieces(); }
+      if (deferred) { rt.useShared(); rt.pr(document.createElement('div')); await rt.pieces(); }
     }, { launch, deferred, home, detail });
     const release = () => page.evaluate(() => { const tail = globalThis.heldTail; globalThis.heldTail = null; tail?.(); });
     const click = async text => {

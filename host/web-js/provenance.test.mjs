@@ -346,7 +346,7 @@ test('a deferred view-transition tail restores its commit origin and causes', as
       el.dataset.sharedElement = 'panel';
       el.style.setProperty('--exact-layout-transition', '20 0 linear');
       parent.append(el);
-      rt.pr(el);
+      rt.useShared(); rt.pr(el);
     };
     rt.mount(root => rt.when(root, side, panel('new'), panel('old')));
     await rt.pieces();
