@@ -13,6 +13,9 @@ import java.nio.IntBuffer
 internal class Bounds {
     /** A kept row's node by id ([measure] places it where op 17 or 55 draws it). */
     var row: (Int) -> android.graphics.RenderNode? = { null }
+    /** A picture's slot node by id; bounded slots (clipToBounds) cover their row-space bounds. */
+    var slot: (Int) -> android.graphics.RenderNode? = { null }
+    private val walker = Structure()
     private val m = Matrix()
     private val through = Matrix()
     private val values = FloatArray(9)
@@ -132,18 +135,53 @@ internal class Bounds {
                 27 -> { add(out, f(b, i + 2), f(b, i + 3), f(b, i + 2) + f(b, i + 4), f(b, i + 3) + f(b, i + 5)); i += 14 }
                 42 -> { val p = i + 2 + 2 * b.get(i + 1); add(out, f(b, p), f(b, p + 1), f(b, p) + f(b, p + 2), f(b, p + 1) + f(b, p + 3)); i = p + 12 }
                 28 -> { add(out, f(b, i + 3), f(b, i + 4), f(b, i + 3) + f(b, i + 5), f(b, i + 4) + f(b, i + 6)); i += 16 + (b.get(i + 15) + 3) / 4 }
-                // A filter's region holds what it draws, blurred or shadowed.
-                53 -> { add(out, f(b, i + 2), f(b, i + 3), f(b, i + 2) + f(b, i + 4), f(b, i + 3) + f(b, i + 5)); i += 2 + b.get(i + 1) }
+                // A filter's region holds what it draws, blurred or shadowed, clipped to that region.
+                53 -> {
+                    add(out, f(b, i + 2), f(b, i + 3), f(b, i + 2) + f(b, i + 4), f(b, i + 3) + f(b, i + 5))
+                    var depth = 1; i += 2 + b.get(i + 1)
+                    while (i < n && depth > 0) {
+                        when (b.get(i)) { 53 -> depth++; 54 -> depth-- }
+                        i = walker.end(b, i)
+                    }
+                    if (depth != 0) return false
+                }
                 54 -> i += 1
                 40 -> {
                     val reach = 3f * f(b, i + 2) + 2f
                     add(out, f(b, i + 3) - reach, f(b, i + 4) - reach, f(b, i + 3) + f(b, i + 5) + reach, f(b, i + 4) + f(b, i + 6) + reach)
                     i += 27
                 }
+                23 -> {
+                    val node = slot(b.get(i + 1))?.takeIf { it.clipToBounds }
+                    if (node != null) add(out, node.left.toFloat(), node.top.toFloat(), node.right.toFloat(), node.bottom.toFloat(), absolute = true)
+                    else { val clip = clips.lastOrNull() ?: return false; add(out, clip.left, clip.top, clip.right, clip.bottom, absolute = true) }
+                    i += 2
+                }
+                20 -> {
+                    val clip = clips.lastOrNull() ?: return false
+                    add(out, clip.left, clip.top, clip.right, clip.bottom, absolute = true)
+                    var depth = 1; i += 2
+                    while (i < n && depth > 0) {
+                        when (b.get(i)) { 20 -> depth++; 21 -> depth-- }
+                        i = walker.end(b, i)
+                    }
+                    if (depth != 0) return false
+                }
+                29 -> {
+                    val clip = clips.lastOrNull() ?: return false
+                    add(out, clip.left, clip.top, clip.right, clip.bottom, absolute = true)
+                    i += 2
+                }
+                52 -> {
+                    val clip = clips.lastOrNull() ?: return false
+                    add(out, clip.left, clip.top, clip.right, clip.bottom, absolute = true)
+                    i += 3
+                }
+                50, 51 -> i += 2 + b.get(i + 1)
                 24, 30, 31 -> i += 3 + b.get(i + 2)
                 32 -> i += 2
                 33 -> i += 3
-                else -> return false // 20/21 a scroller's rows, 23 a slot, 29 a layer: not bounded here
+                else -> return false
             }
         }
         // Antialiasing reaches a pixel past a shape's edge.

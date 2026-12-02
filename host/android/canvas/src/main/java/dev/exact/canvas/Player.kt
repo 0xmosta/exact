@@ -88,6 +88,7 @@ internal class Player(private val fonts: Map<Int, Font>) {
         val reused: Boolean,
         val shiftX: Float,
         val shiftY: Float,
+        val fallback: RectF?,
     )
     /** What is drawn in place of a scroller's own node, for one whose edge the reader stretches ([Scrolling]). */
     var holder: ((Int) -> android.graphics.RenderNode?)? = null
@@ -299,7 +300,7 @@ internal class Player(private val fonts: Map<Int, Font>) {
 
     /** A filter open in a replay (op 53): the canvas it draws into, its node (null when it draws unfiltered), and
      * the shift before it. */
-    private class Filtered(val outer: Canvas, val node: android.graphics.RenderNode?, val shiftX: Float, val shiftY: Float, val clipBase: Int = 0) {
+    private class Filtered(val outer: Canvas, val node: android.graphics.RenderNode?, val shiftX: Float, val shiftY: Float, val clipBase: Int = 0, val fallback: RectF? = null) {
         var parentPlacements: ArrayList<PaintedOrigins.Placement>? = null
     }
     private val filters = ArrayList<Filtered>()
@@ -312,8 +313,8 @@ internal class Player(private val fonts: Map<Int, Font>) {
     private fun filterOpen(c: Canvas, b: IntBuffer, at: Int): Canvas {
         saveMatrix()
         // Before RenderEffect (Android 12) the box draws unfiltered; exact2 sends no filter there.
-        if (android.os.Build.VERSION.SDK_INT < 31) { filters.add(Filtered(c, null, shiftX, shiftY)); return c }
-        val effect = filterEffect(b, at + 6) ?: run { filters.add(Filtered(c, null, shiftX, shiftY)); return c }
+        if (android.os.Build.VERSION.SDK_INT < 31) { filters.add(Filtered(c, null, shiftX, shiftY, fallback = layerFallback)); return c }
+        val effect = filterEffect(b, at + 6) ?: run { filters.add(Filtered(c, null, shiftX, shiftY, fallback = layerFallback)); return c }
         rect.set(f(b, at + 2), f(b, at + 3), f(b, at + 2) + f(b, at + 4), f(b, at + 3) + f(b, at + 5))
         current.mapRect(backdropBounds, rect)
         val l = Math.floor(backdropBounds.left.toDouble()).toInt(); val t = Math.floor(backdropBounds.top.toDouble()).toInt()
@@ -321,7 +322,8 @@ internal class Player(private val fonts: Map<Int, Font>) {
         node.setPosition(l, t, Math.ceil(backdropBounds.right.toDouble()).toInt(), Math.ceil(backdropBounds.bottom.toDouble()).toInt())
         node.setClipToBounds(true)
         node.setRenderEffect(effect)
-        filters.add(Filtered(c, node, shiftX, shiftY, matrixDepth))
+        filters.add(Filtered(c, node, shiftX, shiftY, matrixDepth, layerFallback))
+        layerFallback = null
         shiftX += l; shiftY += t
         val inner = node.beginRecording()
         current.postTranslate(-l.toFloat(), -t.toFloat())
@@ -333,6 +335,7 @@ internal class Player(private val fonts: Map<Int, Font>) {
     private fun filterClose(c: Canvas): Canvas {
         val open = filters.removeAt(filters.size - 1)
         restoreMatrix()
+        layerFallback = open.fallback
         val node = open.node ?: return c.also { it.setMatrix(current) }
         node.endRecording()
         shiftX = open.shiftX; shiftY = open.shiftY
@@ -401,7 +404,12 @@ internal class Player(private val fonts: Map<Int, Font>) {
     private var tint = 1f
     private var tintEnd = -1
     private val walker = Structure()
-    private val measurer = Bounds()
+    private val measurer = Bounds().also {
+        it.row = { id -> row(id) }
+        it.slot = { id -> slot(id) }
+    }
+    /** Fallback bounds in stream coordinates when [Bounds.measure] cannot bound an op 7 run; null delegates to the canvas clip. */
+    private var layerFallback: RectF? = null
     private val layerRect = RectF()
     private val layerMatrix = Matrix()
 
@@ -428,12 +436,15 @@ internal class Player(private val fonts: Map<Int, Font>) {
         return fills == 1
     }
 
-    /** What [from, to) draws, in the canvas's coordinates now (for saveLayer): the [window] when unknown, since a
-     * null bound is the view's clip, which cuts off the bands. */
+    /** What [from, to) draws, in the canvas's coordinates now (for saveLayer): [layerFallback] when unknown, or null
+     * so clipped target nodes (kept rows, filters, backdrops, bounded layers) use their own recording bounds (#2963). */
     private fun layerBounds(b: IntBuffer, from: Int, to: Int): RectF? {
         // The stream's matrices are absolute device pixels, moved by the shift: measured there, mapped back.
         layerMatrix.set(current); layerMatrix.postTranslate(shiftX, shiftY)
-        if (to < 0 || !measurer.measure(b, from, to, layerRect, layerMatrix)) layerRect.set(window)
+        if (to < 0 || !measurer.measure(b, from, to, layerRect, layerMatrix)) {
+            val fb = layerFallback ?: return null
+            layerRect.set(fb)
+        }
         if (layerRect.isEmpty) return null
         layerRect.offset(-shiftX, -shiftY)
         if (!current.invert(layerMatrix)) return null
@@ -443,10 +454,10 @@ internal class Player(private val fonts: Map<Int, Font>) {
     }
 
     /** [replay] into a node whose origin is at ([dx], [dy]) in the stream's pixels. */
-    fun replayAt(canvas: Canvas, b: IntBuffer, from: Int, n: Int, dx: Float, dy: Float, into: android.graphics.RenderNode? = null, reuseGroups: Boolean = false) {
+    fun replayAt(canvas: Canvas, b: IntBuffer, from: Int, n: Int, dx: Float, dy: Float, into: android.graphics.RenderNode? = null, reuseGroups: Boolean = false, fallback: RectF? = null) {
         val sx = shiftX; val sy = shiftY
         shiftX = sx + dx; shiftY = sy + dy
-        try { replay(canvas, b, from, n, reuseGroups = reuseGroups, into = into) } finally { shiftX = sx; shiftY = sy }
+        try { replay(canvas, b, from, n, reuseGroups = reuseGroups, into = into, fallback = fallback) } finally { shiftX = sx; shiftY = sy }
     }
 
     /** Record one group's body in page coordinates, matching its placement in a full replay. */
@@ -948,7 +959,9 @@ internal class Player(private val fonts: Map<Int, Font>) {
         }
     }
 
-    fun replay(canvas: Canvas, b: IntBuffer, from: Int, n: Int, reuseGroups: Boolean = false, into: android.graphics.RenderNode? = null, inGroup: Boolean = false) {
+    fun replay(canvas: Canvas, b: IntBuffer, from: Int, n: Int, reuseGroups: Boolean = false, into: android.graphics.RenderNode? = null, inGroup: Boolean = false, fallback: RectF? = if (into == null && !inGroup) window else null) {
+        val prevFallback = layerFallback
+        layerFallback = fallback
         val placements = origins?.let { ArrayList<PaintedOrigins.Placement>() }
         var children = placements
         tint = 1f; tintEnd = -1
@@ -961,6 +974,7 @@ internal class Player(private val fonts: Map<Int, Font>) {
         current.reset(); canvas.setMatrix(current)
         var c: Canvas = canvas
         val openGroups = ArrayList<OpenGroup>(2)
+        try {
         // Each edge carries the enclosing canvas clip in its recording's coordinates.
         // Inside a scroll group, derive rectangular clips from the stream stack rather than
         // RecordingCanvas.clipBounds, which clamps to the group's nominal viewport size.
@@ -1295,21 +1309,23 @@ internal class Player(private val fonts: Map<Int, Font>) {
                             i = walker.end(b, i)
                         }
                         if (i < n && b.get(i) == 21) {
-                            openGroups.add(OpenGroup(id, g, c, children, matrixDepth, true, shiftX, shiftY))
+                            openGroups.add(OpenGroup(id, g, c, children, matrixDepth, true, shiftX, shiftY, layerFallback))
                         }
                     } else {
                         onGroupRecorded?.invoke(id)
                         g.setPosition(0, 0, width, height)
                         val outerCanvas = c
                         val outerShiftX = shiftX; val outerShiftY = shiftY
+                        val outerFallback = layerFallback
                         shiftX = 0f; shiftY = 0f
+                        layerFallback = null
                         saveMatrix()
                         val clipBase = matrixDepth
                         c = g.beginRecording()
                         val parentChildren = children
                         children = origins?.let { ArrayList<PaintedOrigins.Placement>() }
                         current.reset(); c.setMatrix(current)
-                        openGroups.add(OpenGroup(id, g, outerCanvas, parentChildren, clipBase, false, outerShiftX, outerShiftY))
+                        openGroups.add(OpenGroup(id, g, outerCanvas, parentChildren, clipBase, false, outerShiftX, outerShiftY, outerFallback))
                     }
                 }
                 21 -> {
@@ -1322,6 +1338,7 @@ internal class Player(private val fonts: Map<Int, Font>) {
                             c = og.outer
                             restoreMatrix()
                             shiftX = og.shiftX; shiftY = og.shiftY
+                            layerFallback = og.fallback
                         }
                         val portBase = openGroups.lastOrNull()?.clipBase ?: matrixBase
                         val box = scrollPort(b, portBase)
@@ -1350,11 +1367,13 @@ internal class Player(private val fonts: Map<Int, Font>) {
                 c = og.outer
                 restoreMatrix()
                 shiftX = og.shiftX; shiftY = og.shiftY
+                layerFallback = og.fallback
             }
         }
         canvas.restoreToCount(base)
         matrixDepth = matrixBase
         placements?.let { origins?.record(into, it) }
+        } finally { layerFallback = prevFallback }
     }
 
     private companion object {

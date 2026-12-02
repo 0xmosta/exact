@@ -554,6 +554,65 @@ class PlayerTest {
         assertEquals(60f, pt[1], 0.5f)
     }
 
+    /** #2963: a kept row's coordinates are shifted by ROW_PAD (+138px at 460 dpi), so an opacity group holding
+     * a picture slot (op 23) or unmeasured op (op 29) must never fall back to the viewport window's bounds. */
+    @Test fun keptRowOpacityLayerWithSlotOrUnmeasuredOpIsNotClippedToViewportWindow() {
+        val rowNode = RenderNode("row").apply { setPosition(0, 0, 1356, 383); setClipToBounds(true) }
+        val boundedSlot = RenderNode("slot").apply { setPosition(0, 0, 1356, 383); setClipToBounds(true) }
+        val unboundedSlot = RenderNode("slot").apply { setPosition(0, 0, 1 shl 14, 1 shl 14); setClipToBounds(false) }
+        val drawRight = intArrayOf(2, Color.BLUE, f(1024), f(150), f(136), f(60)) + IntArray(8)
+        val withSlot = identity + intArrayOf(7, 0.9f.toRawBits(), 23, 1) + drawRight + intArrayOf(6)
+        val withLayer = identity + intArrayOf(7, 0.9f.toRawBits(), 29, 1) + drawRight + intArrayOf(6)
+
+        fun capture(ops: IntArray, slotNode: RenderNode?, into: RenderNode?, inGroup: Boolean = false): RectF? {
+            var seen: RectF? = null
+            val canvas = object : Canvas(Bitmap.createBitmap(16, 16, Bitmap.Config.ARGB_8888)) {
+                override fun saveLayerAlpha(rect: RectF?, alpha: Int): Int {
+                    seen = rect?.let(::RectF)
+                    return super.saveLayerAlpha(rect, alpha)
+                }
+                override fun drawRenderNode(node: RenderNode) {}
+            }
+            Player(emptyMap()).apply {
+                width = 1080; height = 2400; window.set(0f, 0f, 1080f, 2400f)
+                slot = { slotNode }
+            }.replay(canvas, IntBuffer.wrap(ops), 0, ops.size, into = into, inGroup = inGroup)
+            return seen
+        }
+
+        // Bounded slot in a kept row measures the slot + trailing content (1356 wide, well past window.right 1080).
+        val measured = capture(withSlot, boundedSlot, rowNode)
+        assertTrue("expected row-wide bounds, got $measured", measured != null && measured.right >= 1356f)
+
+        // Unbounded slot or animated layer ref in a kept row returns null (delegating to rowNode's own clip), never window (1081).
+        assertEquals(null, capture(withSlot, unboundedSlot, rowNode))
+        assertEquals(null, capture(withLayer, boundedSlot, rowNode))
+
+        // Inside a scroll group, an opacity group wrapping a kept row (op 17) below y=2400 measures the row itself.
+        val tallRow = RenderNode("tall").apply { setPosition(0, 0, 1080, 200) }
+        val groupOps = identity + intArrayOf(7, 0.8f.toRawBits(), 17, 1, f(0), f(3000), 6)
+        var groupBounds: RectF? = null
+        val groupCanvas = object : Canvas(Bitmap.createBitmap(16, 16, Bitmap.Config.ARGB_8888)) {
+            override fun saveLayerAlpha(rect: RectF?, alpha: Int): Int {
+                groupBounds = rect?.let(::RectF)
+                return super.saveLayerAlpha(rect, alpha)
+            }
+            override fun drawRenderNode(node: RenderNode) {}
+        }
+        Player(emptyMap()).apply {
+            width = 1080; height = 2400; window.set(0f, 0f, 1080f, 2400f)
+            row = { if (it == 1) tallRow else null }
+        }.replay(groupCanvas, IntBuffer.wrap(groupOps), 0, groupOps.size, inGroup = true)
+        assertTrue("expected scrolled row bounds, got $groupBounds", groupBounds != null && groupBounds!!.top <= 3000f && groupBounds!!.bottom >= 3200f)
+
+        // Bounds skips shared definitions (op 50/51) and bounds clipped layer/group refs by their enclosing clip.
+        val clip = intArrayOf(4, f(10), f(20), f(300), f(100)) + IntArray(8)
+        val clipped = identity + clip + intArrayOf(50, 1, 0, 29, 7, 20, 3, 29, 9, 21, 6)
+        val out = RectF()
+        assertTrue(Bounds().measure(IntBuffer.wrap(clipped), 0, clipped.size, out))
+        assertEquals(RectF(8f, 18f, 312f, 122f), out)
+    }
+
     @Test fun partialGroupRecordKeepsHostedViewBeyondNominalHeightAndRespectsClipPath() {
         val graph = PaintedOrigins().apply { tracksFrames = true }
         val groupNode = RenderNode("group").apply { setClipToBounds(false); setPosition(0, 0, 100, 100) }

@@ -127,12 +127,14 @@ internal class Structure {
     /** The RESTORE that closes the group whose content starts at [from], or -1. */
     fun layerEnd(b: IntBuffer, from: Int, n: Int): Int {
         var depth = 0
+        var groups = 0
         var i = from
         while (i < n) {
             when (b.get(i)) {
-                4, 5, 7, 45, 46 -> depth++
-                6 -> { if (depth == 0) return i; depth-- }
-                20, 21 -> return -1
+                4, 5, 7, 45, 46 -> if (groups == 0) depth++
+                6 -> if (groups == 0) { if (depth == 0) return i; depth-- }
+                20 -> groups++
+                21 -> { if (groups == 0) return -1; groups-- }
             }
             i = end(b, i)
         }

@@ -56,8 +56,8 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
     /** offscreen=0: a layer's dash is recorded each frame wherever its row is, to compare ([Layers.rowShows]). */
     private val skipOffscreen = (context as Activity).intent.getStringExtra("offscreen") != "0"
 
-    /** Each kept row's recorded height (px). */
-    private val rowTall = android.util.SparseIntArray()
+    /** Each kept row's recorded height and width (px). */
+    private val rowTall = android.util.SparseIntArray(); private val rowWide = android.util.SparseIntArray()
 
     /** Shows rows within a margin of one third of the view after pending scrolls; undrawn rows count as visible. */
     private fun rowShows(row: Int): Boolean {
@@ -99,12 +99,12 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
         // are read once. Through [relayer], as the drawing HWUI let go is recorded while [main] replays a row.
         val c = node.beginRecording()
         relayer.memo = memo; relayer.layerScale = scale
-        try { relayer.replayAt(c, IntBuffer.wrap(ops), 0, ops.size, ox, oy, node) } finally { relayer.memo = null; relayer.layerScale = 1f }
+        try { relayer.replayAt(c, IntBuffer.wrap(ops), 0, ops.size, ox, oy, node, fallback = layerFallback(layers.recordingRow, node, relayer.window)) } finally { relayer.memo = null; relayer.layerScale = 1f }
         node.endRecording()
     }) { fonts[it] }.also { it.origins = nativeOrigins; if (skipOffscreen) it.rowShows = Layers.RowShows { row -> rowShows(row) } }
     /** layerbounds=0: layers' nodes cover everything, unclipped (each move or fade damages the window), to compare. */
     private val layerBounds = (context as Activity).intent.getStringExtra("layerbounds") != "0"
-    private val bounds = Bounds().also { it.row = { id -> rows[id] } }
+    private val bounds = Bounds().also { it.row = { id -> rows[id] }; it.slot = { id -> slots.nodes[id] } }
     private val measured = RectF()
     private val placed = android.graphics.Rect()
     @Volatile internal var deviceScale = Device.scale(context) // the scale ExactActivity.window last told exact2
@@ -1014,7 +1014,7 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
             if (!it.made) { it.made = true; keepSlots(it) }
             retirement.releasePrevious(previous)
         }
-        rowTall.delete(id)
+        rowTall.delete(id); rowWide.delete(id)
         if (retirement.keepIfDrawn(id)) return false
         if (pending.containsKey(id)) cancelled.add(id)
         else { rows.remove(id)?.discardDisplayList(); tokens.remove(id) }
@@ -1170,7 +1170,7 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
                     val body = i + 6; val end = body + len - 1
                     rowW = Math.ceil(f(b, i + 3).toDouble()).toInt(); rowH = Math.ceil(f(b, i + 4).toDouble()).toInt()
                     val outerRow = ingestRow
-                    if (outerRow == 0) rowTall.put(id, rowH)
+                    if (outerRow == 0) { rowTall.put(id, rowH); rowWide.put(id, rowW) }
                     val outerOwner = slotOwner
                     ingestRow = id; slotOwner = id
                     ingest(b, body, end)
@@ -1245,7 +1245,7 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
                     layers.flat(id, flatAlpha && main.singleShape(b, body, i + 3 + len))
                     slots.refill(Slots.layer(id))
                     val c = node.beginRecording()
-                    main.replayAt(c, b, body, i + 3 + len, layers.originX(id), layers.originY(id), node)
+                    main.replayAt(c, b, body, i + 3 + len, layers.originX(id), layers.originY(id), node, fallback = layerFallback(layers.row(id), node, main.window))
                     node.endRecording()
                     i += 3 + len
                 }
@@ -1480,21 +1480,19 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
 
     internal fun picture(id: Int, w: Int, h: Int): Bitmap = owner?.made?.remove(id) ?: makePicture(id, w, h, hwbuf)
 
-    private var rowW = 0
-    private var rowH = 0
+    private var rowW = 0; private var rowH = 0
     /** The row or layer ([Slots.layer]) whose drawing [ingest] walks, innermost: the owner of the slots it draws. */
     private var slotOwner = 0
-
+    /** Fallback bounds for an unbounded animated layer: page-owned uses [win], row-owned uses its kept row's bounds (#2963). */
+    private fun layerFallback(row: Int, node: android.graphics.RenderNode, win: RectF): RectF? =
+        if (node.clipToBounds) null else if (row == 0) win else RectF(0f, 0f, rowWide.get(row, width).toFloat(), rowTall.get(row, height).toFloat())
     /** A layer's drawing, op 30 at [at] and [len] long, walked for what it defines. */
     private fun layerDefs(b: IntBuffer, at: Int, len: Int) {
-        val id = b.get(at + 1)
-        val outer = slotOwner
-        val outerRow = ingestRow
-        slotOwner = Slots.layer(id)
-        ingestRow = layers.row(id)
+        val id = b.get(at + 1); val outer = slotOwner; val outerRow = ingestRow; val outerW = rowW; val outerH = rowH
+        slotOwner = Slots.layer(id); ingestRow = layers.row(id)
+        if (ingestRow != 0) { rowW = rowWide.get(ingestRow, 0); rowH = rowTall.get(ingestRow, 0) }
         val walk = { slots.again(slotOwner) { ingest(b, at + 3 + Layers.HEADER_WORDS, at + 3 + len) } }
         natives?.layerAgain(id, walk) ?: walk()
-        slotOwner = outer
-        ingestRow = outerRow
+        slotOwner = outer; ingestRow = outerRow; rowW = outerW; rowH = outerH
     }
 }
