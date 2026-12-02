@@ -20,7 +20,7 @@ component PageLink
       row gap=4 align-items="center"
         if not end
           image "symbol:back" aria-hidden=true width="1rem" height="1rem" color="var(--color-icon-tertiary)"
-        text label text-transform="uppercase" font-family="var(--font-mono)" font-size="var(--text-xs)" font-weight=500 line-height=1 letter-spacing="-0.5px" color="var(--color-text-tertiary)"
+        text label text-transform="uppercase" font-family="var(--font-mono)" font-size="var(--text-xs)" font-weight=500 line-height=1 letter-spacing="-0.5px" color="var(--color-text-secondary)"
         if end
           image "symbol:back" aria-hidden=true width="1rem" height="1rem" color="var(--color-icon-tertiary)" transform="rotate(180deg)"
       text link.title font-size="var(--text-sm)" font-weight=500 line-height=1.4 color="var(--color-text-default)" text-align=(end ? "end" : "start")

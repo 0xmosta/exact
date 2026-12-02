@@ -156,6 +156,31 @@ test('the canonical link and og:url name the page a link opens, and the page Bac
   expect(await head()).toEqual([[`${site.origin}/`], [`${site.origin}/`]]);
 }));
 
+test('small labels have at least 4.5:1 contrast in light and dark (WCAG 1.4.3)', async () => {
+  for (const colorScheme of ['light', 'dark']) await withPage({ colorScheme }, async page => {
+    await visit(page, '/recipes/website');
+    const ratios = await page.evaluate(() => {
+      const channel = value => (value /= 255) <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+      const luminance = css => { const [r, g, b] = css.match(/[\d.]+/g).map(Number); return 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b); };
+      const backdrop = node => {
+        for (let element = node; element; element = element.parentElement) {
+          const color = getComputedStyle(element).backgroundColor;
+          if (color !== 'transparent' && !/^rgba\(.*,\s*0\)$/.test(color)) return color;
+        }
+        return 'rgb(255, 255, 255)';
+      };
+      const contrast = node => {
+        const [high, low] = [luminance(getComputedStyle(node).color), luminance(backdrop(node))].sort((a, b) => b - a);
+        return Math.round(((high + 0.05) / (low + 0.05)) * 100) / 100;
+      };
+      const leaf = (scope, text) => [...document.querySelectorAll(`${scope} *`)].find(node => !node.childElementCount && node.textContent.trim() === text);
+      return [['body', 'Previous'], ['body', 'Next'], ['body', 'Is this helpful'], ['body', 'On this page'], ['[data-testid="search-open"]', '⌘K'], ['[data-testid="sidebar-shown"]', 'Get started']]
+        .map(([scope, text]) => [text, leaf(scope, text) ? contrast(leaf(scope, text)) : 'missing']);
+    });
+    expect([colorScheme, ratios.filter(([, ratio]) => !(ratio >= 4.5))]).toEqual([colorScheme, []]);
+  });
+});
+
 test('a late Copy markdown answer copies nothing after a later copy or a page change', () => withPage({}, async page => {
   await page.addInitScript(() => {
     window.clipboardWrites = [];

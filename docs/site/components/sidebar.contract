@@ -51,7 +51,7 @@ component Sidebar
           for g in nav.groups.filter(x => x.tab == tab) key=g.id
             column gap=2 -exact-layout-transition="250ms ease"
               if nav.groups.filter(x => x.tab == g.tab).length > 1
-                text g.title text-transform="uppercase" font-family="var(--font-mono)" font-size="var(--text-xs)" font-weight=500 line-height=1 letter-spacing="-0.5px" color="var(--color-text-tertiary)" padding="8px 12px"
+                text g.title text-transform="uppercase" font-family="var(--font-mono)" font-size="var(--text-xs)" font-weight=500 line-height=1 letter-spacing="-0.5px" color="var(--color-text-secondary)" padding="8px 12px"
               for i in g.items.filter(x => x.depth == 0) key=i.id
                 if i.children > 0
                   column -exact-layout-transition="250ms ease"
