@@ -162,6 +162,19 @@ final class RuntimeCompletionTests: XCTestCase {
         for (name, reply) in replies { XCTAssertFalse(runtime.accepts(reply.lease), "retired before apply: \(name)") }
     }
 
+    /// A deferred sequence's calls run on the owner, where no host view may be
+    /// read: their caller reads the top layer for them, once.
+    func testADeferredSequenceReadsTheTopLayerOnItsCaller() {
+        let runtime = Runtime()
+        defer { runtime.destroy() }
+        var readOnMain: [Bool] = [], replies: [RuntimeCompletion] = []
+        runtime.topLayer = { readOnMain.append(Thread.isMainThread); return ([], nil, nil) }
+        runtime.later([{ $0.pump(now: 10) }, { $0.pump(now: 11) }]) { replies.append($0) }
+        Owner.shared.sync {}
+        XCTAssertEqual(replies.map(\.batch.held), [false, false], "both calls ran")
+        XCTAssertEqual(readOnMain, [true])
+    }
+
     func testADeferredSequenceChecksTheLeaseBeforeEachCall() {
         let runtime = Runtime()
         defer { runtime.destroy() }

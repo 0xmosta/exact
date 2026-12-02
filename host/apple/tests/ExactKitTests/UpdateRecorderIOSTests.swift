@@ -12,9 +12,9 @@ import XCTest
 final class UpdateRecorderIOSTests: XCTestCase {
     override func setUp() { super.setUp(); sampleFramesFromBoot() }
     /// A recording keeps each UI update as a frame, timed by its phases,
-    /// with the recorder's own time and a probe drawable presented in each,
-    /// and asks for no update or rate of its own; the simulator's Metal
-    /// reports no presentation.
+    /// with the recorder's own time, presents its probe's drawables with
+    /// them, and asks for no update or rate of its own; the simulator's
+    /// Metal reports no presentation.
     func testARecordingKeepsEachUIUpdateTimedByItsPhases() throws {
         guard #available(iOS 18.0, *) else { throw XCTSkip("n/a: UIUpdateLink is iOS 18") }
         guard hostedWindowScene() != nil else { throw missing("scene", "a UI update link observes a window scene's updates") }
@@ -29,22 +29,23 @@ final class UpdateRecorderIOSTests: XCTestCase {
         // The sampler's own display link, which a development build runs, makes updates of its own
         sampler.stop()
         let driver = updates(session.presenter.viewport)
-        until("updates are kept") { recording.records.count >= 6 }
+        waitFor("six updates are kept and the probe has presented four drawables", facts: { recordingFacts(recorder) }) {
+            recording.records.count >= 6 && (recorder.probe?.presentations ?? 0) >= 4
+        }
         driver.isEnabled = false
         let period = 1000 / Double(window.screen.maximumFramesPerSecond)
         for r in recording.records.suffix(4) {
             let u = try XCTUnwrap(r.update)
             XCTAssertEqual(r.period, (period * 100).rounded() / 100)
             // A simulator's display may run slower than the fastest rate its device has
-            let periods = (r.interval / r.period).rounded()
-            XCTAssertEqual(r.interval, periods * r.period, accuracy: 0.5, "a whole number of periods")
+            let periods = (r.interval / period).rounded()
+            XCTAssertEqual(r.interval, periods * period, accuracy: 0.5, "a whole number of periods")
             XCTAssertEqual(r.missed, Int(periods) - 1)
             XCTAssertGreaterThanOrEqual(u.work + 0.05, (r.commit ?? 0) + u.events + u.links, "its work holds its phases, each rounded to 0.01 ms")
             XCTAssertNotNil(r.main)
         }
         // Rounded to 0.01 ms, which a warm update's can be below
         XCTAssertGreaterThan(recording.records.compactMap(\.update?.own).max() ?? 0, 0)
-        XCTAssertGreaterThanOrEqual(try XCTUnwrap(recorder.probe).presentations, 4)
         #if targetEnvironment(simulator)
         XCTAssertTrue(recording.records.allSatisfy { $0.probe == .pending || $0.probe == .noDrawable }, "the simulator's Metal reports nothing")
         #endif
@@ -115,26 +116,59 @@ final class UpdateRecorderIOSTests: XCTestCase {
         defer { _ = session.sampler?.endRecording(); session.destroy(); window.isHidden = true }
         let sampler = try XCTUnwrap(session.sampler)
         XCTAssertTrue(sampler.beginRecording())
-        let recording = try XCTUnwrap(sampler.recording)
+        let recorder = try XCTUnwrap(sampler.recorder as? UpdateRecorder), recording = recorder.recording
         sampler.stop()
         let view = session.presenter.viewport
-        var stall = false
+        var stall = false, stalled: (time: Double, firstRecord: Int)?
         let ticker = Ticker {
             guard stall, let info = UIUpdateInfo.current(for: view) else { return }
             stall = false
             Thread.sleep(forTimeInterval: max(0, info.completionDeadlineTime - CACurrentMediaTime()) + 0.012)
+            let time = ((info.estimatedPresentationTime - ExactEnv.t0) * 1000 * 100).rounded() / 100
+            stalled = (time, recording.records.count)
         }
         let link = CADisplayLink(target: ticker, selector: #selector(Ticker.tick))
         link.add(to: .main, forMode: .common)
         defer { link.invalidate() }
-        until("updates are kept") { recording.records.count >= 4 }
+        waitFor("updates are kept", facts: { recordingFacts(recorder) }) { recording.records.count >= 4 }
+        guard recording.records.count >= 4 else { return }
+        // On a loaded box a stalled update can also begin later than it then works, or follow a gap longer than
+        // its commit's delay, and the report then names that instead: stall until a frame is late by its work.
+        var tried: [Int] = [], unkept = 0, matched: Int?
         stall = true
-        until("the stalled update is kept") { !stall && recording.records.contains { $0.overrun > 8 } }
-        let late = try XCTUnwrap(recording.records.first { $0.overrun > 8 })
-        XCTAssertGreaterThan(try XCTUnwrap(late.update).links, 10, "the callbacks ran long")
-        let report = FrameSampler.report(recording, identity: [:])
-        let frames = try XCTUnwrap(report["late"] as? [[String: Any]])
-        XCTAssertEqual(frames.first { ($0["overrun"] as? Double ?? 0) > 8 }?["cause"] as? String, "update")
+        waitFor("a stalled update whose late commit is its frame's largest delay, its start delay no longer than its work", facts: {
+            "stall=\(stall) stalledAt=\(stalled.map { String($0.time) } ?? "none") unkept=\(unkept) " + recordingFacts(recorder)
+                + " tried=" + tried.map { frameFacts(recording.records[$0]) }.joined(separator: " ")
+        }) {
+            if matched != nil { return true }
+            guard let attempt = stalled,
+                  let index = recording.records[attempt.firstRecord...].firstIndex(where: { $0.t >= attempt.time }) else { return false }
+            stalled = nil
+            let frame = recording.records[index]
+            // A later record can be the first one kept if the recorder heard only part of the stalled update.
+            if frame.t == attempt.time {
+                tried.append(index)
+                if let update = frame.update, update.start <= update.work,
+                   FrameSampler.commitDelay(overrun: frame.overrun, period: frame.period) >= frame.interval - frame.period {
+                    matched = index
+                    return true
+                }
+            } else {
+                unkept += 1
+            }
+            stall = true
+            return false
+        }
+        stall = false
+        for index in tried {
+            let frame = recording.records[index]
+            let facts = recordingFacts(recorder, at: index)
+            XCTAssertGreaterThan(frame.overrun, 8, "the stalled update committed past its deadline: \(facts)")
+            XCTAssertGreaterThan(frame.update?.links ?? 0, 10, "the callbacks ran long: \(facts)")
+        }
+        guard let index = matched else { return }
+        XCTAssertEqual(lateEntry(at: index, of: recording)?["cause"] as? String, "update",
+                       "the stalled update's work is its cause: \(recordingFacts(recorder, at: index))")
     }
 
     /// The motion series (LLP 1144 D8): a scroller the app moves in each
@@ -147,7 +181,7 @@ final class UpdateRecorderIOSTests: XCTestCase {
         defer { _ = session.sampler?.endRecording(); session.destroy(); window.isHidden = true }
         let sampler = try XCTUnwrap(session.sampler)
         XCTAssertTrue(sampler.beginRecording())
-        let recording = try XCTUnwrap(sampler.recording)
+        let recorder = try XCTUnwrap(sampler.recorder as? UpdateRecorder), recording = recorder.recording
         sampler.stop()
         let view = session.presenter.viewport
         let scroll = UIScrollView(frame: view.bounds)
@@ -166,12 +200,23 @@ final class UpdateRecorderIOSTests: XCTestCase {
         link.add(to: .main, forMode: .common)
         defer { link.invalidate() }
         func rows() -> [[Any]] { (FrameSampler.report(recording, identity: [:])["motion"] as? [String: Any])?["rows"] as? [[Any]] ?? [] }
-        func matched() -> [[Any]] { rows().filter { ($0[0] as? Double).flatMap { moved[$0] } != nil } }
-        until("eight updates that moved the scroller are kept") { matched().count >= 8 }
+        func matched(_ rows: [[Any]]) -> [[Any]] { rows.filter { ($0[0] as? Double).flatMap { moved[$0] } != nil } }
+        var checked = -1, matchedCount = 0
+        waitFor("eight updates that moved the scroller are kept", facts: {
+            "matched=\(matchedCount) moved=\(moved.count) " + recordingFacts(recorder)
+        }) {
+            let count = recording.records.count
+            if count != checked {
+                checked = count
+                matchedCount = matched(rows()).count
+            }
+            return matchedCount >= 8
+        }
         link.isPaused = true
-        let times = rows().compactMap { $0[0] as? Double }
+        let motion = rows()
+        let times = motion.compactMap { $0[0] as? Double }
         XCTAssertEqual(times, Array(Set(times)).sorted(), "one row an update, in order")
-        for row in matched() {
+        for row in matched(motion) {
             XCTAssertEqual(row[2] as? Double, (row[0] as? Double).flatMap { moved[$0] }, "the offset its update committed")
             XCTAssertEqual(row[3] as? String, "moving")
             XCTAssertNotNil(row[4] as? Double, "its commit's overrun, judged by its deadline")
@@ -187,52 +232,124 @@ final class UpdateRecorderIOSTests: XCTestCase {
         defer { _ = session.sampler?.endRecording(); session.destroy(); window.isHidden = true }
         let sampler = try XCTUnwrap(session.sampler)
         XCTAssertTrue(sampler.beginRecording())
-        let recording = try XCTUnwrap(sampler.recording)
+        let recorder = try XCTUnwrap(sampler.recorder as? UpdateRecorder), recording = recorder.recording
         sampler.stop()
         let driver = updates(session.presenter.viewport)
         defer { driver.isEnabled = false }
-        until("updates are kept") { recording.records.count >= 4 }
-        var blocked = false
-        DispatchQueue.main.async { Thread.sleep(forTimeInterval: 0.03); blocked = true }
-        let before = recording.records.count, last = try XCTUnwrap(recording.records.last).t
-        until("updates after the block are kept") { blocked && recording.records.count > before + 2 }
-        let report = FrameSampler.report(recording, identity: [:])
-        // Leave out a frame late before the block, as one can be while the window shows
-        let causes = try XCTUnwrap(report["late"] as? [[String: Any]]).filter { ($0["t"] as? Double ?? 0) > last }.compactMap { $0["cause"] as? String }
-        XCTAssertTrue(causes.contains("main"), "\(causes)")
-        XCTAssertFalse(causes.contains("rate"), "the main thread was busy through the gap")
+        waitFor("updates are kept", facts: { recordingFacts(recorder) }) { recording.records.count >= 4 }
+        guard recording.records.count >= 4 else { return }
+        // Three of the intervals the updates come at, 50 ms at 60 Hz. A block under two can end before the second
+        // frame time, and UIKit then runs the delayed update before its deadline with no frame missed; the third
+        // lets the update after the block begin a period late.
+        let period = 1000 / Double(window.screen.maximumFramesPerSecond)
+        let blockMs = 3 * max(period, recording.records.suffix(4).map(\.interval).min() ?? period)
+        // On a loaded box the frame after a block can be late for another reason too: the main thread slept
+        // through part of its gap, or its commit or the one before it ended past its deadline. Block until the
+        // main thread was busy through all but a period of a frame's gap and both commits were on time.
+        var tried: [Int] = [], blocking = false, after: Int?, matched: Int?, waiting = true
+        waitFor("a frame whose gap the main thread was busy through, its commits on time", facts: {
+            "blockMs=\(blockMs) blocking=\(blocking) after=\(after.map { String($0) } ?? "none") " + recordingFacts(recorder)
+                + " tried=" + tried.map { frameFacts(recording.records[$0]) }.joined(separator: " ")
+        }) {
+            if matched != nil { return true }
+            if let n = after {
+                guard recording.records.count > n else { return false }
+                after = nil
+                let frame = recording.records[n]
+                tried.append(n)
+                if frame.missed > 0 && !frame.quiet && frame.overrun == 0 && recording.records[n - 1].ownOverrun == 0
+                    && (frame.main ?? 0) >= frame.interval - frame.period {
+                    matched = n
+                    return true
+                }
+                return false
+            }
+            if !blocking {
+                blocking = true
+                DispatchQueue.main.async {
+                    guard waiting else { return }
+                    Thread.sleep(forTimeInterval: blockMs / 1000)
+                    (after, blocking) = (recording.records.count, false)
+                }
+            }
+            return false
+        }
+        waiting = false
+        for index in tried {
+            let frame = recording.records[index]
+            // Each term is rounded to 0.01 ms: judge a frame clear of the boundary
+            if frame.missed > 0, (frame.main ?? 0) > frame.interval - frame.period + 0.05 {
+                XCTAssertFalse(frame.quiet, "a gap the main thread was busy through is not quiet: \(recordingFacts(recorder, at: index))")
+            }
+        }
+        guard let index = matched else { return }
+        let facts = recordingFacts(recorder, at: index)
+        XCTAssertGreaterThanOrEqual(recording.records[index].main ?? 0, blockMs, "the gap includes the block's main-thread time: \(facts)")
+        XCTAssertEqual(lateEntry(at: index, of: recording)?["cause"] as? String, "main", "the main thread delayed the frame: \(facts)")
     }
 
     /// A gap in which nothing the recording follows moved and the main
-    /// thread was idle owed no frame: quiet, and not late.
+    /// thread was idle owed no frame: quiet, and late only when its own
+    /// commit ran past its deadline.
     func testAGapAtRestIsQuiet() throws {
         guard #available(iOS 18.0, *) else { throw XCTSkip("n/a: UIUpdateLink is iOS 18") }
         guard hostedWindowScene() != nil else { throw missing("scene", "a UI update link observes a window scene's updates") }
-        let (session, window) = try windowed()
+        let (session, window) = try windowed(plan: fixturePlan("STILL_PAGE"))
         defer { _ = session.sampler?.endRecording(); session.destroy(); window.isHidden = true }
         let sampler = try XCTUnwrap(session.sampler)
         XCTAssertTrue(sampler.beginRecording())
-        let recording = try XCTUnwrap(sampler.recording)
+        let recorder = try XCTUnwrap(sampler.recorder as? UpdateRecorder), recording = recorder.recording
         sampler.stop()
         let view = try XCTUnwrap(window.rootViewController?.view)
-        // UIKit can update at every frame for a while as a window shows: start once it is at rest
-        var kept = -1, since = Date()
-        waitFor("no update for 0.1 s") {
-            if recording.records.count != kept { (kept, since) = (recording.records.count, Date()) }
-            return Date().timeIntervalSince(since) > 0.1
+        // The agent holds this session's sampler, so each batch, the boot's and this test's, opens the sampler's
+        // display link for half a second, and UIKit updates at every frame while it runs. A still page sends none
+        // of its own after boot; the linked app's (Caltrain sends one a second) would each open the link again.
+        func atRest() -> Bool {
+            sampler.turnObservers.isEmpty && session.frames.link == nil && !session.ownerInFlight && !session.activationInFlight
+                && recorder.presented.map { CACurrentMediaTime() - $0 > 0.1 } == true
         }
-        for color in [UIColor.red, .blue, .green] {
+        // A colour set at rest makes one update after a gap. On a loaded box the main thread can be busy through
+        // that gap, or the update's commit can end past its deadline: set colours until a gap idled and committed
+        // on time.
+        var tried: [Int] = [], colours = 0, asked: (index: Int, from: Double)?, matched = false
+        let colors = [UIColor.red, .blue, .green]
+        waitFor("a gap at rest that the main thread idled through, committed on time", facts: {
+            let age = recorder.presented.map { String(format: "%.3f", CACurrentMediaTime() - $0) } ?? "none"
+            return "samplerLink=\(!sampler.turnObservers.isEmpty) sessionLink=\(session.frames.link != nil) "
+                + "ownerInFlight=\(session.ownerInFlight) activationInFlight=\(session.activationInFlight) "
+                + "presentationAgeSeconds=\(age) " + recordingFacts(recorder)
+                + " tried=" + tried.map { frameFacts(recording.records[$0]) }.joined(separator: " ")
+        }) {
+            if matched { return true }
+            if let (n, from) = asked {
+                guard recording.records.count > n else { return false }
+                asked = nil
+                let gap = recording.records[n]
+                // The colour's frame is the one whose gap began at the baseline the colour was set on: an update
+                // the recorder heard only part of takes the batch, moves the baseline and keeps no frame
+                guard abs(gap.t - gap.interval - from) < 0.5 else { return false }
+                tried.append(n)
+                matched = gap.quiet && gap.overrun == 0
+                return matched
+            }
+            guard atRest(), let presented = recorder.presented else { return false }
+            asked = (recording.records.count, (presented - ExactEnv.t0) * 1000)
             sampler.batch((1, 1), ms: 0.1)
-            view.backgroundColor = color
-            let wait = Date().addingTimeInterval(0.2)
-            while Date() < wait { RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.02)) }
+            view.backgroundColor = colors[colours % colors.count]
+            colours += 1
+            return false
         }
-        let gaps = recording.records.dropFirst(kept).filter { $0.missed > 0 && $0.overrun <= 0 }
-        XCTAssertFalse(gaps.isEmpty, "the recording sees an idle gap without a late commit")
-        XCTAssertTrue(gaps.allSatisfy(\.quiet), "an idle gap owes no frame")
-        let late = try XCTUnwrap(FrameSampler.report(recording, identity: [:])["late"] as? [[String: Any]])
-        for gap in gaps {
-            XCTAssertFalse(late.contains { $0["t"] as? Double == gap.t }, "a quiet gap alone is not a late frame")
+        for index in tried {
+            let gap = recording.records[index], facts = recordingFacts(recorder, at: index)
+            XCTAssertGreaterThan(gap.missed, 0, "the update after rest ends a gap: \(facts)")
+            XCTAssertEqual(gap.batches, 1, "the gap's frame holds the batch: \(facts)")
+            // Main-thread idle time beyond one period of the gap, in ms. Each term is rounded to 0.01 ms.
+            let idle = gap.interval - gap.period - (gap.main ?? 0)
+            if abs(idle) > 0.05 {
+                XCTAssertEqual(gap.quiet, idle > 0, "a gap at rest is quiet exactly when the main thread idled for over a period of it: \(facts)")
+            }
+            XCTAssertEqual(lateEntry(at: index, of: recording) != nil, !gap.quiet || gap.overrun > 0,
+                           "a quiet gap is late only by its commit: \(facts)")
         }
     }
 
@@ -263,7 +380,9 @@ final class UpdateRecorderIOSTests: XCTestCase {
         let view = session.presenter.viewport
         let driver = updates(view)
         defer { driver.isEnabled = false }
-        until("the recorder has a timing baseline and probe") { recorder.presented != nil && recorder.probe != nil }
+        waitFor("the recorder has a timing baseline and probe", facts: { recordingFacts(recorder) }) {
+            recorder.presented != nil && recorder.probe != nil
+        }
         let center = NotificationCenter.default
         center.post(name: UIApplication.willResignActiveNotification, object: nil)
         XCTAssertFalse(recorder.link.isEnabled)
@@ -273,7 +392,9 @@ final class UpdateRecorderIOSTests: XCTestCase {
         center.post(name: UIApplication.didBecomeActiveNotification, object: nil)
         XCTAssertTrue(recorder.link.isEnabled)
         XCTAssertNil(recorder.presented, "the first foreground update establishes a new baseline")
-        until("the resumed recording has a baseline") { recorder.presented != nil && recorder.probe != nil }
+        waitFor("the resumed recording has a baseline and probe", facts: { recordingFacts(recorder) }) {
+            recorder.presented != nil && recorder.probe != nil
+        }
         view.removeFromSuperview()
         XCTAssertFalse(recorder.link.isEnabled)
         XCTAssertNil(recorder.presented)
@@ -300,7 +421,8 @@ final class UpdateRecorderIOSTests: XCTestCase {
         sampler.stop()
         let driver = updates(session.presenter.viewport)
         defer { driver.isEnabled = false }
-        until("frames wait for their drawables' reports") { recording.awaiting.count >= 3 }
+        waitFor("frames wait for their drawables' reports", facts: { recordingFacts(recorder) }) { recording.awaiting.count >= 3 }
+        guard recording.awaiting.count >= 3 else { return }
         let probe = try XCTUnwrap(recorder.probe)
         let waits = recording.awaiting.sorted { $0.key < $1.key }.prefix(3).map { (number: $0.key, frame: $0.value.frame, expected: $0.value.expected) }
         let period = recording.records[waits[1].frame].period
@@ -308,7 +430,12 @@ final class UpdateRecorderIOSTests: XCTestCase {
         probe.heard(waits[1].number, at: waits[1].expected + 2 * period / 1000)
         probe.heard(waits[0].number, at: waits[0].expected)
         let frames = waits.map(\.frame)
-        until("the next update takes the reports in") { frames.allSatisfy { recording.records[$0].probe != .pending } }
+        waitFor("the next update takes the reports in", facts: {
+            let drawables = waits.map { "\($0.number):\(recording.records[$0.frame].probe?.rawValue ?? "none")" }
+            return "drawableProbes=\(drawables) " + recordingFacts(recorder)
+        }) {
+            frames.allSatisfy { recording.records[$0].probe != .pending }
+        }
         XCTAssertNil(recording.records[frames[0]].screenLate)
         XCTAssertEqual(try XCTUnwrap(recording.records[frames[1]].screenLate), 2 * period, accuracy: 0.01)
         XCTAssertEqual(frames.map { recording.records[$0].probe }, [.presented, .presented, .zero])
@@ -333,11 +460,15 @@ final class UpdateRecorderIOSTests: XCTestCase {
         sampler.stop()
         let driver = updates(session.presenter.viewport)
         defer { driver.isEnabled = false }
-        until("the probe presents") { (recorder.probe?.presentations ?? 0) >= 2 }
+        waitFor("the probe presents", facts: { recordingFacts(recorder) }) { (recorder.probe?.presentations ?? 0) >= 2 }
         let first = try XCTUnwrap(recorder.probe)
         recorder.recording.awaiting[Int.max] = (0, 0)
         other.rootViewController?.view.addSubview(session.presenter.viewport)
-        until("the probe is in the view's new window") { recorder.probe.map { $0 !== first && $0.isIn(other) } ?? false }
+        waitFor("the probe is in the view's new window", facts: {
+            "firstProbe=\(recorder.probe === first) inOtherWindow=\(recorder.probe?.isIn(other) == true) " + recordingFacts(recorder)
+        }) {
+            recorder.probe.map { $0 !== first && $0.isIn(other) } ?? false
+        }
         XCTAssertFalse(first.isInstalled, "and gone from the old one")
         XCTAssertNil(recorder.recording.awaiting[Int.max], "with the waits for its drawables")
     }
@@ -354,7 +485,7 @@ final class UpdateRecorderIOSTests: XCTestCase {
         defer { driver.isEnabled = false }
         XCTAssertTrue(sampler.beginRecording())
         let first = try XCTUnwrap(sampler.recorder as? UpdateRecorder)
-        until("the probe presents") { first.probe?.isInstalled == true }
+        waitFor("the probe is in its window", facts: { recordingFacts(first) }) { first.probe?.isInstalled == true }
         sampler.stop()
         XCTAssertTrue(first.probe?.isInstalled == true, "a quiet stop leaves the recording running")
         let probe = try XCTUnwrap(first.probe)
@@ -363,7 +494,7 @@ final class UpdateRecorderIOSTests: XCTestCase {
         XCTAssertFalse(probe.isInstalled, "the recording's end removes its probe")
         XCTAssertTrue(sampler.beginRecording())
         let second = try XCTUnwrap(sampler.recorder as? UpdateRecorder)
-        until("the second probe presents") { second.probe?.isInstalled == true }
+        waitFor("the second probe is in its window", facts: { recordingFacts(second) }) { second.probe?.isInstalled == true }
         let secondProbe = try XCTUnwrap(second.probe)
         session.destroy()
         XCTAssertFalse(secondProbe.isInstalled, "a destroyed session's recorder stops")
@@ -452,13 +583,15 @@ final class UpdateRecorderIOSTests: XCTestCase {
     }
 
     /// A session's viewport in a window of the hosted scene, and the window.
-    private func windowed() throws -> (ExactSession, UIWindow) {
+    private func windowed(plan: Data? = nil) throws -> (ExactSession, UIWindow) {
         let window = UIWindow(windowScene: try XCTUnwrap(hostedWindowScene()))
-        window.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+        let size = CGSize(width: 390, height: 844)
+        window.frame = CGRect(origin: .zero, size: size)
         window.rootViewController = UIViewController()
         window.makeKeyAndVisible()
         let session = ExactApp.shared.makeSession()
-        XCTAssertNil(session.boot(size: CGSize(width: 390, height: 844)).error)
+        let boot = plan.map { session.boot(plan: $0, size: size) } ?? session.boot(size: size)
+        XCTAssertNil(boot.error)
         session.presenter.viewport.frame = window.bounds
         window.rootViewController?.view.addSubview(session.presenter.viewport)
         return (session, window)
@@ -474,11 +607,32 @@ final class UpdateRecorderIOSTests: XCTestCase {
         return link
     }
 
-    /// Run the main run loop until `done`, for at most five seconds.
-    private func until(_ what: String, _ done: () -> Bool) {
-        let deadline = Date().addingTimeInterval(5)
-        while !done(), Date() < deadline { RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.02)) }
-        XCTAssertTrue(done(), what)
+    /// The report's late entry for the frame at `index`, from a report of that frame and the one before it,
+    /// whose late commit its hitch counts against: a whole recording's report keeps only its largest hitches.
+    private func lateEntry(at index: Int, of recording: FrameSampler.Recording) -> [String: Any]? {
+        let pair = FrameSampler.Recording()
+        pair.records = Array(recording.records[max(0, index - 1)...index])
+        pair.scrollers = recording.scrollers
+        let late = FrameSampler.report(pair, identity: [:])["late"] as? [[String: Any]] ?? []
+        // The entries are in the recording's order, and two updates can share a frame time: the frame's is the last
+        return late.last { $0["t"] as? Double == recording.records[index].t }
+    }
+
+    private func frameFacts(_ record: FrameSampler.Record) -> String {
+        let main = record.main.map { String($0) } ?? "none"
+        let update = record.update.map { " start=\($0.start) links=\($0.links) work=\($0.work)" } ?? ""
+        return "[t=\(record.t) interval=\(record.interval) period=\(record.period) missed=\(record.missed) main=\(main) "
+            + "overrun=\(record.overrun) ownOverrun=\(record.ownOverrun) quiet=\(record.quiet) batches=\(record.batches)\(update)]"
+    }
+
+    /// The recording's state and the last three frames, or the frame at `index` and the one before it.
+    @available(iOS 18.0, *)
+    private func recordingFacts(_ recorder: UpdateRecorder, at index: Int? = nil) -> String {
+        let records = recorder.recording.records
+        let recent = index.map { records[max(0, $0 - 1)...$0] } ?? records.suffix(3)
+        return "enabled=\(recorder.link.isEnabled) baseline=\(recorder.presented != nil) probe=\(recorder.probe != nil) "
+            + "presentations=\(recorder.probe?.presentations ?? 0) appState=\(UIApplication.shared.applicationState.rawValue) "
+            + "records=\(records.count) awaiting=\(recorder.recording.awaiting.count) " + recent.map(frameFacts).joined(separator: " ")
     }
 }
 

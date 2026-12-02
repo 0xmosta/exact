@@ -321,7 +321,10 @@ package final class Runtime {
     }
     package func on(layout: Bool = false, _ body: () -> Batch, caller: String = #function) -> Batch {
         if enter(caller, layout: layout) { return Runtime.heldBatch }
-        if Thread.isMainThread { entered &+= 1 } // (`later` calls on the owner: the spy counts main's)
+        // Host views are read on main only. A call on another thread (one of `later`'s on the owner, a headless
+        // session's turn) installs nothing: the top layer last installed stands.
+        guard Thread.isMainThread else { return Owner.shared.sync(body, busy: Runtime.busy) }
+        entered &+= 1
         let (open, modal, backdrop) = topLayer?() ?? ([], nil, nil)
         return Owner.shared.sync({
             installTopLayer(open, modal: modal, backdrop: backdrop)
@@ -767,9 +770,16 @@ package final class Runtime {
     /// Count each plan site's work for `perf` from now, if not yet (LLP 1079 D1).
     package func measureWork() { on { _ = exact_measure_work(rt) } }
     /// `calls`, in order, on the owner and not waited for: each batch goes to
-    /// `done` there (LLP 1027.007 P1).
+    /// `done` there (LLP 1027.007 P1). The caller reads the top layer here, on
+    /// the main thread where `tellSoon` runs. The read walks the host's views
+    /// and on iOS asks UIKit for the first responder, which only the main
+    /// thread may do.
     package func later(_ calls: [(Runtime) -> Batch], done: @escaping (RuntimeCompletion) -> Void) {
-        post(count: calls.count, done: done) { [self] index in calls[index](self) }
+        var top: TopLayerGeometry = ([], nil, nil)
+        post(count: calls.count, prepare: { top = topLayer?() ?? ([], nil, nil) }, done: done) { [self] index in
+            if index == 0 { installTopLayer(top.frames, modal: top.modal, backdrop: top.backdrop) }
+            return calls[index](self)
+        }
     }
     /// A frame's tick on the owner, not waited for (LLP 1072 §7.1); `frame`
     /// is the display frame it is for (LLP 1003.001 D5), and `presentOnly` as `tick`'s.
