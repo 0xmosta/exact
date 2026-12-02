@@ -387,9 +387,15 @@ pub fn android_entry(
             r#"include_str!(concat!(env!("OUT_DIR"), "/compat.json"))"#,
         )
     };
+    let admit_agent = std::fs::read_to_string(out_dir.join("compat.json"))
+        .ok()
+        .and_then(|c| serde_json::from_str::<serde_json::Value>(&c).ok())
+        .is_none_or(|c| c["embedded"]["trust"].as_str() != Some("production"));
     android_source(
         &out_dir.join("baked.rs"),
-        &format!("fn exact_plan() -> &'static [u8] {{ {plan_bytes} }}\nfn exact_compat() -> &'static str {{ {compat_text} }}\n"),
+        &format!(
+            "fn exact_plan() -> &'static [u8] {{ {plan_bytes} }}\nfn exact_compat() -> &'static str {{ {compat_text} }}\nconst ADMIT_AGENT: bool = {admit_agent};\n"
+        ),
     )?;
     let text = match watched_rust_hatches(app_root, manifest, "android")? {
         Some(rust) => format!(

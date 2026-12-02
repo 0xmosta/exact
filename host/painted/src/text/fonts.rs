@@ -83,7 +83,7 @@ impl Described {
 /// font directories and `EXACT_FONTS`. Read once; every catalog copies it.
 pub(super) struct Installed {
     #[cfg(target_os = "android")]
-    pub symbols: Arc<super::android_symbols::Families>,
+    pub symbols: super::android_symbols::LazyFamilies,
     pub collection: Collection,
     /// Each file's blob id and path, for the Canvas host (LLP 1076 §3.3).
     pub files: HashMap<u64, Arc<str>>,
@@ -137,7 +137,10 @@ pub(super) fn installed() -> &'static Installed {
         }
         Installed {
             #[cfg(target_os = "android")]
-            symbols: Arc::new(super::android_symbols::Families::system(&mut registry.collection, &registry.files)),
+            symbols: super::android_symbols::LazyFamilies::from_collection(
+                &mut registry.collection,
+                &registry.files,
+            ),
             collection: registry.collection,
             files: registry.files,
             generics,

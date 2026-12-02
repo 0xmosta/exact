@@ -1,11 +1,11 @@
 //! Rotate the completed output, leaving paint geometry in logical coordinates.
 use super::*;
-#[cfg(not(any(windows, target_arch = "wasm32")))]
+#[cfg(not(any(windows, target_os = "android", target_arch = "wasm32")))]
 use exact_ink::device::{Device, TextureDesc};
-#[cfg(not(any(windows, target_arch = "wasm32")))]
+#[cfg(not(any(windows, target_os = "android", target_arch = "wasm32")))]
 use exact_ink::instance::TextureId;
 use exact_ink::Rotation;
-#[cfg(not(any(windows, target_arch = "wasm32")))]
+#[cfg(not(any(windows, target_os = "android", target_arch = "wasm32")))]
 use exact_ink::Wgpu;
 
 #[derive(Default)]
@@ -13,11 +13,11 @@ pub(crate) struct Output {
     pub rotation: Rotation,
     #[cfg(target_os = "linux")]
     scanout: Option<(wgpu::TextureView, Rotation)>,
-    #[cfg(not(any(windows, target_arch = "wasm32")))]
+    #[cfg(not(any(windows, target_os = "android", target_arch = "wasm32")))]
     fallback: Option<Pixels>,
 }
 
-#[cfg(not(any(windows, target_arch = "wasm32")))]
+#[cfg(not(any(windows, target_os = "android", target_arch = "wasm32")))]
 struct Pixels {
     device: Wgpu,
     source: TextureId,
@@ -63,7 +63,7 @@ impl Output {
         self.rotate(&pixels).map(Some)
     }
 
-    #[cfg(not(any(windows, target_arch = "wasm32")))]
+    #[cfg(not(any(windows, target_os = "android", target_arch = "wasm32")))]
     fn rotate(&mut self, pixels: &Pixmap) -> Result<Pixmap, String> {
         let size = [pixels.width(), pixels.height()];
         let rotated = self.rotation.size(size);
@@ -94,9 +94,9 @@ impl Output {
         )
         .ok_or_else(|| "invalid rotated pixels".into())
     }
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "android"))]
     fn rotate(&mut self, pixels: &Pixmap) -> Result<Pixmap, String> {
-        // Ink rotates on its own device before readback. The other Windows painters already returned host pixels.
+        // Ink rotates on its own device before readback; Android's Canvas host never opens wgpu.
         let size = [pixels.width(), pixels.height()];
         let [width, height] = self.rotation.size(size);
         let [a, b, c, d, tx, ty] = self.rotation.affine(size);
@@ -222,7 +222,7 @@ mod tests {
                     assert_eq!(reply["w"], rw as f32 / scale);
                     assert_eq!(reply["h"], rh as f32 / scale);
                     assert_eq!(reply["rotation"], degrees);
-                    #[cfg(not(any(windows, target_arch = "wasm32")))]
+                    #[cfg(not(any(windows, target_os = "android", target_arch = "wasm32")))]
                     if matches!(choice, PainterChoice::Ink) {
                         assert!(p.brush.output.fallback.is_none());
                     }

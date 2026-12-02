@@ -831,6 +831,10 @@ internal class Scrolling(private val view: ExactView) {
             if (abs(rest) < 0.01f) { rest = 0f; break }
         }
         view.placeScrolled()
+        if (android.os.Build.VERSION.SDK_INT >= 35 && d != 0f) {
+            val pxPerSec = if (mode == FLINGING) abs(fling.currVelocity) else abs(d) * (view.display?.refreshRate ?: 60f)
+            if (pxPerSec > 0f) view.ticker?.setFrameContentVelocity(pxPerSec)
+        }
         view.tick()
         if (waits) awaitScrolled()
         return rest

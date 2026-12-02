@@ -33,29 +33,44 @@ internal data class Device(
     /** The device is a television (LLP 1115.001.003 D2): its UI mode's type, which a TV's launcher sets. */
     val tv: Boolean,
     val touchSlop: Float,
-    /** How the device writes a date and a time: what a date control shows ([dates]). */
-    val dates: String,
-    /** The device's locale with the hour cycle the person forces as its `hc` keyword ([formatLocale]); empty where
-     * none is forced, for the locale itself. */
-    val formatLocale: String,
     /** Touch exploration is a proxy for a screen reader: 0 unknown, 1 off, 2 on (LLP 1039 D10). */
     val screenReader: Int,
     val orientation: Int,
+    private val javaLocale: java.util.Locale = java.util.Locale.forLanguageTag(locale),
 ) {
+    /** How the device writes a date and a time, computed lazily off the UI thread when [tell] runs on [Owner]. */
+    val dates: String get() = cachedLocaleInfo(javaLocale, hour24).first
+    /** The device's locale with the forced hour cycle as its `hc` keyword, computed lazily alongside [dates]. */
+    val formatLocale: String get() = cachedLocaleInfo(javaLocale, hour24).second
+
     /** Tell exact2: on the thread that holds the host, or on any before it boots. */
-    fun tell() = Native.configure(night, fontScale, locale, rtl, hour24, noAnimations, boldText, highContrast, touch, tv, touchSlop, dates, formatLocale, screenReader, orientation)
+    fun tell() {
+        val (d, fl) = cachedLocaleInfo(javaLocale, hour24)
+        Native.configure(night, fontScale, locale, rtl, hour24, noAnimations, boldText, highContrast, touch, tv, touchSlop, d, fl, screenReader, orientation)
+    }
 
     companion object {
+        @Volatile private var localeCache: Triple<String, Boolean, Pair<String, String>>? = null
+
+        private fun cachedLocaleInfo(device: java.util.Locale, hour24: Boolean): Pair<String, String> {
+            val tag = device.toLanguageTag()
+            localeCache?.let { if (it.first == tag && it.second == hour24) return it.third }
+            val computed = dates(device, hour24) to formatLocale(device, hour24)
+            localeCache = Triple(tag, hour24, computed)
+            return computed
+        }
+
         fun read(context: Context): Device {
             val config = context.resources.configuration
             var contrast = false
             if (Build.VERSION.SDK_INT >= 34) contrast = (context.getSystemService(UiModeManager::class.java)?.contrast ?: 0f) > 0f
             if (Build.VERSION.SDK_INT >= 36) contrast = contrast || context.getSystemService(AccessibilityManager::class.java)?.isHighContrastTextEnabled == true
             val hour24 = android.text.format.DateFormat.is24HourFormat(context)
+            val primaryLocale = config.locales[0]
             return Device(
                 night = config.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES,
                 fontScale = config.fontScale,
-                locale = config.locales[0].toLanguageTag(),
+                locale = primaryLocale.toLanguageTag(),
                 rtl = config.layoutDirection == View.LAYOUT_DIRECTION_RTL,
                 hour24 = hour24,
                 noAnimations = !android.animation.ValueAnimator.areAnimatorsEnabled(),
@@ -65,10 +80,9 @@ internal data class Device(
                 touch = config.touchscreen == Configuration.TOUCHSCREEN_FINGER,
                 tv = tv(context),
                 touchSlop = android.view.ViewConfiguration.get(context).scaledTouchSlop / scale(context),
-                dates = dates(config.locales[0], hour24),
-                formatLocale = formatLocale(config.locales[0], hour24),
                 orientation = orientation(context),
                 screenReader = context.getSystemService(AccessibilityManager::class.java)?.let { if (it.isTouchExplorationEnabled) 2 else 1 } ?: 0,
+                javaLocale = primaryLocale,
             )
         }
 

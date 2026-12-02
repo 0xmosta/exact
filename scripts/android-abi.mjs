@@ -1,6 +1,6 @@
 // Android's APK ABIs and their NDK toolchains. Hermes overrides are target-specific.
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, resolve } from 'node:path';
 import { cargoEnvironment, hermesBundle } from './app.mjs';
@@ -144,4 +144,13 @@ export function stageSoundLibrary(jniLibs, env, target = ANDROID_TARGET) {
   const built = spawnSync(command, args, { env, stdio: 'inherit' });
   if (built.status !== 0) throw new Error('Android sound arm did not build');
   return library;
+}
+
+/** Stage `libexact_sound.so` only when development, updatable (`store != "0"`), or the plan uses `sound`. */
+export function stageOptionalSoundLibrary(receipt, jniLibs, env, target = ANDROID_TARGET) {
+  const usesPath = resolve(receipt.androidOut, 'uses.txt');
+  const uses = existsSync(usesPath) ? readFileSync(usesPath, 'utf8').split(/\r?\n/) : [];
+  const need = receipt.compat?.embedded?.trust !== 'production'
+    || receipt.compat?.inputs?.store?.L !== '0' || uses.includes('sound');
+  return need ? [stageSoundLibrary(jniLibs, env, target)] : [];
 }

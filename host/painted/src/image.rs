@@ -396,6 +396,11 @@ impl Images {
             .and_then(|v| v.parse::<f64>().ok())
             .filter(|v| *v > 0.0)
             .unwrap_or(8.0);
+        let floor = if viewports < 8.0 {
+            (floor * (viewports / 8.0)).max(12.0 * 1024.0 * 1024.0)
+        } else {
+            floor
+        };
         let cap = (192.0f64 * 1024.0 * 1024.0).max(pixels * 4.0 * viewports);
         let budget = if pixels.is_finite() && pixels > 0.0 {
             (pixels * 4.0 * viewports).clamp(floor, cap)

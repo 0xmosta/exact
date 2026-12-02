@@ -1422,11 +1422,11 @@ test('android --run --url launches the app following that dev loop, stopping a r
 
 test('Android compilers and GPU bakes use the requested x86_64 ABI', async () => {
   const { androidToolchainEnv, bakeGpuLibraries, soundLibraryCommand } = await import('./agent-android.mjs');
-  const { ANDROID_PAGE_SIZE: page, androidCargo } = await import('./cargo-check.mjs');
+  const { ANDROID_PAGE_SIZE: page, ANDROID_RELR: relr, androidCargo } = await import('./cargo-check.mjs');
   const [, intelArgs, intelOptions] = androidCargo('cargo', ['build', '--target=x86_64-linux-android'],
     { env: { CARGO_TARGET_X86_64_LINUX_ANDROID_RUSTFLAGS: '-llog' } });
-  expect(intelArgs).toContain(`build.rustflags=["${page}","-Clink-arg=-lc++abi"]`);
-  expect(intelOptions.env.CARGO_TARGET_X86_64_LINUX_ANDROID_RUSTFLAGS).toBe(`-llog ${page} -Clink-arg=-lc++abi`);
+  expect(intelArgs).toContain(`build.rustflags=["${page}","${relr}","-Clink-arg=-lc++abi"]`);
+  expect(intelOptions.env.CARGO_TARGET_X86_64_LINUX_ANDROID_RUSTFLAGS).toBe(`-llog ${page} ${relr} -Clink-arg=-lc++abi`);
   const { androidAbis, androidHermesDir } = await import('./android-abi.mjs');
   expect(androidAbis()).toEqual(['arm64-v8a']);
   expect(androidAbis('arm64-v8a,x86_64,x86_64')).toEqual(['arm64-v8a', 'x86_64']);

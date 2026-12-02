@@ -581,7 +581,12 @@ impl Backend for Recorder {
             .images
             .iter()
             .filter(|(_, (_, weak, used))| {
-                !weak.alive() || (frames - used > self.idle && !weak.shared())
+                let limit = if weak.shared() {
+                    self.idle.saturating_mul(6)
+                } else {
+                    self.idle
+                };
+                !weak.alive() || frames - used > limit
             })
             .map(|(k, (id, _, _))| (*k, *id))
             .collect();

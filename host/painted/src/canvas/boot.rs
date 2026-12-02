@@ -27,13 +27,10 @@ impl<D: DataSource + Default> CanvasHost<D> {
         let mut launch = crate::launch_marks::LaunchMarks::new();
         launch.launch_end();
         let origin_ns = monotonic_ns();
-        // Eleven viewports of decoded pictures: the reader's copy is a GPU
-        // buffer (no heap copy, no upload), a picture decoded again costs
-        // more than the memory it holds, and pictures are kept at the size
-        // they show at (`image::png_decode::DecodePlan`). Twelve until they
-        // were asked for at mount (below): heavy then ended 10 MB higher.
+        // Three viewports of decoded pictures bound Graphics/DMA-BUF PSS during
+        // long flings while keeping visible and adjacent rows decoded.
         if std::env::var_os("EXACT_IMAGE_VIEWPORTS").is_none() {
-            std::env::set_var("EXACT_IMAGE_VIEWPORTS", "11");
+            std::env::set_var("EXACT_IMAGE_VIEWPORTS", "3");
         }
         // A picture is asked for when its row is built (`presenter::images`).
         if std::env::var_os("EXACT_PICTURES_AT_MOUNT").is_none() {
@@ -86,8 +83,16 @@ impl<D: DataSource + Default> CanvasHost<D> {
         std::env::set_var("EXACT_PAINTER", "canvas");
         (config.scale, config.hatches, config.clock_started) = (scale, hatches, Some(started));
         super::present::await_present();
+        if config.entry.is_some() {
+            crate::executor::drop_launch_preloads();
+        }
         let (mut p, error) =
             crate::app::boot_presenter_with_painter::<D>(&mut config, viewport, painter)?;
+        if crate::executor::take_adopted_launch_preloads() {
+            if let Some(e) = p.pump(0.0) {
+                eprintln!("exact: {e}");
+            }
+        }
         if let Some(e) = error {
             eprintln!("exact: {e}");
         }

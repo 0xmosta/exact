@@ -48,7 +48,6 @@ macro_rules! canvas_jni {
         #[global_allocator]
         static EXACT_ALLOCATOR: $crate::canvas::jni::Allocator = $crate::canvas::jni::Allocator;
 
-        $crate::canvas_jni_tls!();
         mod exact_canvas_jni {
             #![allow(clippy::missing_safety_doc, unsafe_code)]
             use std::cell::RefCell;
@@ -61,6 +60,7 @@ macro_rules! canvas_jni {
             include!(concat!(env!("OUT_DIR"), "/baked.rs"));
             include!(concat!(env!("OUT_DIR"), "/launch.rs"));
             include!(concat!(env!("OUT_DIR"), "/transfers.rs"));
+            $crate::canvas_jni_tls!();
 
             #[no_mangle]
             pub unsafe extern "system" fn Java_dev_exact_canvas_Native_environment(
@@ -350,13 +350,14 @@ macro_rules! canvas_jni {
                 // request painted and the reader has not taken (`canvas/agent.rs`);
                 // then the host's own turn.
                 let primed = PRIMED.with(|p| p.borrow_mut().take());
-                let waiting = primed.or_else($crate::canvas::agent::next_stream);
+                let waiting = if ADMIT_AGENT { primed.or_else($crate::canvas::agent::next_stream) } else { primed };
                 // The host's own turn is the frame a scrub frame's trace waits
                 // for (EXACT_SCRUB_TRACE), its stream or none (a view of the
                 // app's own took it), never a stream queued before.
                 let own = waiting.is_none();
                 let ops = waiting.or_else(|| {
-                    $crate::canvas::agent::after_turn(with(|h| h.frame(vsync == JNI_TRUE)).flatten())
+                    let frame = with(|h| h.frame(vsync == JNI_TRUE)).flatten();
+                    if ADMIT_AGENT { $crate::canvas::agent::after_turn(frame) } else { frame }
                 });
                 if own {
                     $crate::presenter::preferences::scrub_frame_drawn();
@@ -413,7 +414,7 @@ macro_rules! canvas_jni {
             ) -> jboolean {
                 let vsync_only = vsync_only == JNI_TRUE;
                 // A stream a driver's request left is owed a turn to be taken in.
-                let waiting = !vsync_only && $crate::canvas::agent::waiting();
+                let waiting = ADMIT_AGENT && !vsync_only && $crate::canvas::agent::waiting();
                 flag(waiting || with(|h| h.animating(vsync_only)).unwrap_or(false))
             }
 
@@ -427,6 +428,9 @@ macro_rules! canvas_jni {
                 _class: jclass,
                 line: $crate::canvas::jni_sys::jbyteArray,
             ) -> $crate::canvas::jni_sys::jbyteArray {
+                if !ADMIT_AGENT {
+                    return $crate::canvas::jni::bytes(env, br#"{"error":"this launch does not carry the agent"}"#);
+                }
                 let line = $crate::canvas::jni::utf8(env, line);
                 let reply = with(|h| $crate::canvas::jni::jni_agent::run(env, h, &line));
                 let reply = reply.unwrap_or_else(|| r#"{"error":"no host on this thread"}"#.into());

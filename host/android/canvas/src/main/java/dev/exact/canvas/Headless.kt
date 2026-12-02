@@ -39,14 +39,17 @@ internal object Headless {
         Exact.live = true
         Exact.unshown = true
         Setup.environment(app)
-        Setup.nativeEnvironment()
+        val envBytes = Setup.environmentBytes()
         try { FilePicker.start(app) }
         catch (e: Exception) { android.util.Log.w("exact", "file picker: startup cleanup failed", e) }
         val owner = Owner(hwbuf = true, fast = true, android.os.Process.THREAD_PRIORITY_DEFAULT) { null }.also { Exact.owner = it }
         // Stopped from the start: no reader takes a frame.
         owner.running(false)
-        Native.trust(app)
-        Native.assets(app.assets)
+        owner.tell {
+            Native.environment(envBytes)
+            Native.trust(app)
+            Native.assets(app.assets)
+        }
         HttpNetworkWatch.start(app)
         Extensions.bind(app)
         Setup.assets(app)
@@ -95,8 +98,11 @@ internal object Setup {
         if (android.os.Build.VERSION.SDK_INT < 31) android.system.Os.setenv("EXACT_FILTERS", "0", true)
     }
 
+    /** Capture the launch environment without triggering JNI or loading the native library. */
+    fun environmentBytes(): ByteArray = android.system.Os.environ().joinToString("\u0000").toByteArray(Charsets.UTF_8)
+
     /** Called once, after the launch extras and before the library's first host thread. */
-    fun nativeEnvironment() = Native.environment(android.system.Os.environ().joinToString("\u0000").toByteArray(Charsets.UTF_8))
+    fun nativeEnvironment() = Native.environment(environmentBytes())
 
     /** Prepare `filesDir/app` for this APK install, clearing stale files from any earlier install without eagerly
      * copying APK assets on the main thread. */

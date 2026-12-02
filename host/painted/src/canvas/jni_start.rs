@@ -171,7 +171,12 @@ macro_rules! canvas_jni_start {
                     let booted = $crate::android::trace(c"exact boot", || {
                         boot((width as u32, height as u32), scale, &store).map(|mut h| {
                             h.set_borrowed(true);
-                            let first = $crate::canvas::agent::after_turn(h.frame(false));
+                            let frame = h.frame(false);
+                            let first = if ADMIT_AGENT {
+                                $crate::canvas::agent::after_turn(frame)
+                            } else {
+                                frame
+                            };
                             h.roles_here(false);
                             Booted(h, first)
                         })

@@ -225,6 +225,7 @@ impl Executor {
         if cfg!(any(target_os = "linux", target_os = "macos", windows)) {
             core.allow_processes();
         }
+        adopt_into(&core);
         Self { core, wake, note }
     }
     /// Where the app's files are, for a request whose body is one of them
@@ -340,6 +341,190 @@ fn listen_module() -> exact_executor::listen::Module {
         view: exact_listen_view,
         close: exact_listen_close,
     }
+}
+
+#[cfg(target_os = "android")]
+mod launch_preloads {
+    use super::*;
+    use exact_executor::preload::{preload_url, Definition as Preload, Preloads};
+    use std::sync::{
+        atomic::{AtomicBool, Ordering},
+        Mutex,
+    };
+
+    const EXCLUSIONS: &[&str] = &["EXACT_AGENT", "EXACT_PLAN", "EXACT_DEV_PLAN", "EXACT_TESTS"];
+    static STARTED: AtomicBool = AtomicBool::new(false);
+    static ADOPTED: AtomicBool = AtomicBool::new(false);
+    static STAGED: Mutex<Option<Preloads>> = Mutex::new(None);
+
+    pub(crate) fn begin(plan: &'static [u8], compat: &'static str) {
+        if plan.is_empty()
+            || EXCLUSIONS
+                .iter()
+                .any(|name| std::env::var_os(name).is_some())
+            || STARTED.swap(true, Ordering::AcqRel)
+        {
+            return;
+        }
+        configure_user_agent_from_compat(compat);
+        let receipt: serde_json::Value = serde_json::from_str(compat).unwrap_or_default();
+        let grants = receipt["inputs"]["grantCeiling"]
+            .as_str()
+            .unwrap_or("")
+            .to_owned();
+        let owner = Preloads::start(Vec::new(), "", portable_host);
+        let control = owner.control();
+        control.definitions_pending(true);
+        *STAGED.lock().unwrap_or_else(|e| e.into_inner()) = Some(owner);
+        let worker_control = control.clone();
+        if std::thread::Builder::new()
+            .name("exact-launch".into())
+            .spawn(move || {
+                let (declared, effective_grants) = declared_preloads(plan, &grants);
+                for def in &declared {
+                    worker_control.defined(&def.name);
+                }
+                if !declared.is_empty() {
+                    worker_control.extend(
+                        declared,
+                        &effective_grants,
+                        std::sync::Arc::new(|_, _| ()),
+                    );
+                }
+                worker_control.launch_pending(None);
+                worker_control.definitions_pending(false);
+            })
+            .is_err()
+        {
+            control.definitions_pending(false);
+        }
+    }
+
+    pub(crate) fn drop_staged() {
+        STAGED.lock().unwrap_or_else(|e| e.into_inner()).take();
+    }
+
+    pub(crate) fn adopt_into(core: &Core) {
+        if let Some(set) = STAGED.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            if core.adopt_preloads(set).is_ok() {
+                ADOPTED.store(true, Ordering::Release);
+            }
+        }
+    }
+
+    pub(crate) fn take_adopted() -> bool {
+        ADOPTED.swap(false, Ordering::AcqRel)
+    }
+
+    fn declared_preloads(plan_bytes: &[u8], grants: &str) -> (Vec<Preload>, String) {
+        let Ok(plan) = exact_plan::Plan::decode(plan_bytes) else {
+            return (Vec::new(), String::new());
+        };
+        if plan.fetches.is_empty() {
+            return (Vec::new(), String::new());
+        }
+        let mut out = Vec::new();
+        for resource in &plan.resources {
+            if out.len() >= 8 {
+                break;
+            }
+            if resource.owner.is_some()
+                || resource.late
+                || resource.gate.len != 0
+                || resource.each.len != 0
+                || resource.args.len != 0
+                || (resource.initial.len != 0 && resource.placeholder.is_none())
+            {
+                continue;
+            }
+            let name = plan.str(resource.source);
+            if out.iter().any(|d: &Preload| d.name == name) {
+                continue;
+            }
+            let Some(row) = plan.fetch_named(name) else {
+                continue;
+            };
+            if plan.str(row.method) != "GET"
+                || !plan.str(row.body).is_empty()
+                || row.params.len != 0
+            {
+                continue;
+            }
+            let url = plan.str(row.url);
+            if url.contains('{') || preload_url(url).is_none() {
+                continue;
+            }
+            let mut request = exact_runner::Request::get(url);
+            request.grants = Some(format!("net.fetch {}", plan.str(row.origin)));
+            let mut valid = true;
+            for (h_name, h_val) in plan.fetch_parts(row.headers) {
+                if h_val.contains('{') || h_val.contains(['\r', '\n', '\0']) {
+                    valid = false;
+                    break;
+                }
+                request.headers.push((h_name.to_owned(), h_val.to_owned()));
+            }
+            if !valid {
+                continue;
+            }
+            if !request
+                .headers
+                .iter()
+                .any(|(n, _)| n.eq_ignore_ascii_case("accept"))
+            {
+                request
+                    .headers
+                    .push(("Accept".into(), "application/json".into()));
+            }
+            out.push(Preload {
+                name: name.to_owned(),
+                request,
+                deadline_ms: None,
+                secrets: Vec::new(),
+            });
+        }
+        if out.is_empty() {
+            return (out, String::new());
+        }
+        let effective = exact_runner::grants::with_declared(grants, &plan);
+        (out, effective)
+    }
+}
+
+/// Begin unconditional root-component static GET preloads before boot on Android.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub(crate) fn begin_launch_preloads(plan: &'static [u8], compat: &'static str) {
+    #[cfg(target_os = "android")]
+    launch_preloads::begin(plan, compat);
+    #[cfg(not(target_os = "android"))]
+    let _ = (plan, compat);
+}
+
+/// Discard staged launch preloads when an OTA update replaces the baked plan.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub(crate) fn drop_launch_preloads() {
+    #[cfg(target_os = "android")]
+    launch_preloads::drop_staged();
+}
+
+/// Whether the session adopted staged launch preloads.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub(crate) fn take_adopted_launch_preloads() -> bool {
+    #[cfg(target_os = "android")]
+    {
+        launch_preloads::take_adopted()
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        false
+    }
+}
+
+fn adopt_into(core: &Core) {
+    #[cfg(target_os = "android")]
+    launch_preloads::adopt_into(core);
+    #[cfg(not(target_os = "android"))]
+    let _ = core;
 }
 
 #[cfg(test)]
