@@ -538,11 +538,10 @@ fn many_ranged_params_naming_a_token_build_in_moments() {
     assert!(e.message.contains("p7"), "{e:?}");
 }
 
-/// The dials' readers a batch adds never take an authored token's place: a
-/// design with tokens under the readers' first stems is checked as written
-/// (Astra's round 3 on the counts).
+/// The dials' readers a probe adds never take an authored token's place: a
+/// design with tokens under the readers' first stems is checked as written.
 #[test]
-fn a_batchs_dial_readers_take_no_authored_name() {
+fn a_probes_dial_readers_take_no_authored_name() {
     let src = r##"component App
   params
     p0: number = "0.5"  range="0..1"
@@ -563,12 +562,11 @@ fn a_batchs_dial_readers_take_no_authored_name() {
     assert!(e.message.contains("p1"), "{e:?}");
 }
 
-/// An icon's name is taken too: the readers' stem skips it, so the batch
-/// folds and a range error in a `when` value reading the dial is still found
-/// (Astra's narrow re-check: a reader named as the icon failed the batch,
-/// and the value alone left the dial inert, so the error went unseen).
+/// An icon's name is taken too: the readers' stem skips it, so the probes
+/// fold and `p0`'s value outside its range is found (a reader named as the
+/// icon fails every probe, and a value whose probe fails is not checked).
 #[test]
-fn a_batchs_dial_readers_take_no_icons_name() {
+fn a_probes_dial_readers_take_no_icons_name() {
     let src = r##"component App
   params
     p0: number = "0.5"  range="0..1"
@@ -586,6 +584,89 @@ fn a_batchs_dial_readers_take_no_icons_name() {
     let e = contract::compile_path(&path).unwrap_err();
     assert_eq!(e.id, "forma-param-range", "{e:?}");
     assert!(e.message.contains("p0"), "{e:?}");
+}
+
+/// A ranged line's values are checked where one of its `when` lines is a
+/// dial's only reader: folding a value alone clears the line's `when` lines,
+/// and a dial that moves no token refuses the fold, so the check reads each
+/// dial beside the value.
+#[test]
+fn a_ranged_line_is_checked_where_its_when_line_is_a_dials_only_reader() {
+    let src = r##"component App
+  params
+    p0: number = "0.5"  range="0..1"
+    p1: number = "0.5"  range="0..1"
+    wide: number = "0.5"  range="0..5"
+  view
+    column opacity="param.p0"
+      column opacity="param.p1"
+        column opacity="param.wide"
+          text "x"
+"##;
+    // The cases' theme lines: a token reading the dial, and one reading the
+    // param `wide`.
+    let half = "  half: number = d\n";
+    let wide = contract_lower::params::token_name("app.contract#App", "wide");
+    let via = format!("  via: number = {wide}\n");
+    // Each design's theme line and `params` lines (from line 13, or 14 under
+    // a theme line), and the line refused, or none where every value is in
+    // range.
+    let cases: [(&str, &str, &str, Option<u32>); 8] = [
+        ("lone", "", "  App.p0 = 2\n    when tone=b: d\n", Some(13)),
+        // (the dial read by a theme token too)
+        ("read", half, "  App.p0 = 2\n    when tone=b: d\n", Some(14)),
+        ("when", "", "  App.p0 = d\n    when tone=b: 2\n", Some(14)),
+        // (the second values fold as a batch of one line)
+        (
+            "uneven",
+            "",
+            "  App.p0 = 0.5\n  App.p1 = d\n    when tone=b: 2\n",
+            Some(15),
+        ),
+        // (a value reading a param, here through `via`, folds alone)
+        (
+            "alone",
+            &via,
+            "  App.wide = 3\n  App.p0 = via\n    when tone=b: d\n",
+            Some(15),
+        ),
+        ("inside", "", "  App.p0 = 0.5\n    when tone=b: d\n", None),
+        (
+            "inside-read",
+            half,
+            "  App.p0 = 0.5\n    when tone=b: d\n",
+            None,
+        ),
+        (
+            "inside-when",
+            "",
+            "  App.p0 = d\n    when tone=b: 1\n",
+            None,
+        ),
+    ];
+    for (name, theme, params, refused) in cases {
+        let design = format!("forma t\n\naxes\n  tone = a | b\n\ndials\n  d: number = 0.3  in 0..1\n\ntheme\n  accent.fill = #0a7aff\n{theme}\nparams\n{params}");
+        let path = app(
+            &format!("range-dial-{name}"),
+            &[("app.contract", src), ("app.forma", &design)],
+        );
+        let built = contract::compile_path_all(&path, false);
+        // Each refusal as `file:line id`, or none where the app builds.
+        let said = built.as_ref().err().map(|errors| {
+            let at = |e: &contract::CompileError| {
+                let file = e.file.as_deref().and_then(|f| f.file_name());
+                format!(
+                    "{}:{} {}",
+                    file.unwrap().to_string_lossy(),
+                    e.span.line,
+                    e.id
+                )
+            };
+            errors.iter().map(at).collect::<Vec<_>>()
+        });
+        let expected = refused.map(|line| vec![format!("app.forma:{line} forma-param-range")]);
+        assert_eq!(said, expected, "{name}: {:?}", built.as_ref().err());
+    }
 }
 
 /// A design read again unchanged through `fold_with` (what `describe` and

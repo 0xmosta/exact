@@ -630,27 +630,26 @@ pub fn written_ranges(
             probe.params[*index].value = (*v).clone();
             probe.params[*index].whens.clear();
         }
-        // Each dial read once beside them, so a probe that clears the `when`
-        // lines reading one doesn't leave it moving no token (Astra's round
-        // 2: `forma-dial-inert` failed the batch, and each value folded
-        // alone again).
-        if at.len() > 1 {
-            for (k, d) in design.dials.iter().enumerate() {
-                // (under a stem no name of the design starts with: a reader
-                // never takes an authored token's place, Astra's round 3)
-                let at = |value: String| exact_forma::At {
-                    value,
-                    line: u32::MAX - k as u32,
-                    col: 1,
-                };
-                probe.tokens.push(exact_forma::Token {
-                    name: at(format!("{stem}.dial{k}")),
-                    kind: None,
-                    value: at(d.name.value.clone()),
-                    whens: Vec::new(),
-                    meta: Vec::new(),
-                });
-            }
+        // Each dial read once beside them: a `when` line the probe clears
+        // may be a dial's only reader, and a dial moving no token fails the
+        // fold (`forma-dial-inert`), which leaves the value unchecked.
+        for (k, d) in design.dials.iter().enumerate() {
+            // A reader's name is under a stem no name of the design starts
+            // with, so it never takes an authored token's place. Its kind is
+            // written: an untyped token reading a colour dial named `inset`
+            // is refused as a shadow.
+            let at = |value: String| exact_forma::At {
+                value,
+                line: u32::MAX - k as u32,
+                col: 1,
+            };
+            probe.tokens.push(exact_forma::Token {
+                name: at(format!("{stem}.dial{k}")),
+                kind: Some(d.kind.name().to_string()),
+                value: at(d.name.value.clone()),
+                whens: Vec::new(),
+                meta: Vec::new(),
+            });
         }
         probe = exact_forma::params::laid(&probe, &folds);
         crate::theme::stand_in_profiles(&mut probe);
@@ -758,11 +757,12 @@ pub fn written_ranges(
                 at.iter()
                     .for_each(|(_, t, v)| out.extend(errors(t, v, &folding)))
             }
-            // One of them does not fold: each alone, as written (a value
-            // that does not fold is the fold's to say).
-            None => at
+            // One of several does not fold: each alone, as written (a
+            // value that does not fold is the fold's to say).
+            None if at.len() > 1 => at
                 .iter()
                 .for_each(|(index, t, v)| out.extend(one(*index, t, v))),
+            None => {}
         }
     }
     // In the lines' order, each line's values in order, as before.

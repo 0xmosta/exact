@@ -526,6 +526,51 @@ fn a_param_may_read_a_dial_only_params_read() {
     assert!(out["ok"].is_object(), "{out}");
 }
 
+/// A set whose line keeps a `when` line that is a dial's only reader is
+/// range-checked as the build checks it, at the same line. The check reads
+/// every dial of the design, so one is a colour dial named as a shadow's
+/// keyword, which only a token of a written kind may read.
+#[test]
+fn a_param_set_out_of_range_is_refused_where_its_when_line_is_a_dials_only_reader() {
+    let dir = app("dial-when");
+    let design = |value: &str| {
+        format!("forma t\n\naxes\n  density = regular | compact\n\ndials\n  pad: length = 8px  in 0px..32px\n  inset: color = #1083fe\n\ntheme\n  radius.md = 12px\n  duration.fast = 150ms\n  accent.fill: color = inset\n\nparams\n  PostButton.radius = {value}\n    when density=compact: pad\n")
+    };
+    std::fs::write(dir.join("app.forma"), design("8px")).unwrap();
+    let mut s = Serve::start(&dir);
+    let set = |s: &mut Serve, value: &str| {
+        s.write(
+            &dir,
+            json!([{"op": "set-param", "name": "PostButton.radius", "value": value}]),
+        )
+    };
+    let out = set(&mut s, "80px");
+    let all = out["error"]["diagnostics"].as_array().expect("refused");
+    assert_eq!(all.len(), 1, "{out}");
+    let d = &all[0];
+    assert_eq!(d["id"], "forma-param-range", "{out}");
+    assert_eq!(
+        (&d["file"], &d["line"]),
+        (&json!("app.forma"), &json!(16)),
+        "{out}"
+    );
+    let read = || std::fs::read_to_string(dir.join("app.forma")).unwrap();
+    assert_eq!(read(), design("8px"), "a refused set writes nothing");
+    // A value in range is written.
+    let out = set(&mut s, "20px");
+    assert!(out["ok"].is_object(), "{out}");
+    assert_eq!(read(), design("20px"));
+    // The build refuses the same line, written by hand.
+    drop(s);
+    std::fs::write(dir.join("app.forma"), design("80px")).unwrap();
+    let e = contract::compile_path(&dir.join("app.contract")).unwrap_err();
+    assert_eq!(
+        (e.id.as_str(), e.span.line),
+        ("forma-param-range", 16),
+        "{e:?}"
+    );
+}
+
 #[test]
 fn round_two_a_dominated_token_an_ambiguous_line_branch_pins_and_an_icon_file() {
     // A `when` naming a token out of range, though no tuple picks it: at
