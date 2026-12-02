@@ -794,22 +794,23 @@ fn a_payload_length_near_u32_max_is_refused() {
     assert_eq!(k.live_count(), 0);
 }
 
+struct ParagraphMeasurer;
+impl TextMeasurer for ParagraphMeasurer {
+    fn measure(&mut self, request: &TextMeasureRequest<'_>) -> TextMetrics {
+        let text: String = request.runs.iter().map(|run| &*run.text).collect();
+        TextMetrics {
+            width: 80.0,
+            height: 20.0 * text.lines().count().max(1) as f32,
+            pending: false,
+            first_baseline: Some(16.0),
+        }
+    }
+}
+
 #[test]
 fn content_sized_textarea_keeps_the_caret_line_after_return() {
     // CoreText omits a paragraph's terminal empty line. The field must still
     // grow for its caret; an ordinary paragraph keeps the shaper's behavior.
-    struct ParagraphMeasurer;
-    impl TextMeasurer for ParagraphMeasurer {
-        fn measure(&mut self, request: &TextMeasureRequest<'_>) -> TextMetrics {
-            let text: String = request.runs.iter().map(|run| &*run.text).collect();
-            TextMetrics {
-                width: 80.0,
-                height: 20.0 * text.lines().count().max(1) as f32,
-                pending: false,
-                first_baseline: Some(16.0),
-            }
-        }
-    }
     for (node_type, semantic) in [(NodeType::TextInput, "textarea"), (NodeType::Text, "")] {
         let mut kernel = Kernel::new(Box::new(ParagraphMeasurer));
         let mut style = StyleProps::default();
@@ -876,6 +877,103 @@ fn content_sized_textarea_keeps_the_caret_line_after_return() {
             );
             assert_eq!(kernel.node(1).unwrap().props.str(prop), Some(text));
         }
+    }
+}
+
+#[test]
+fn content_sized_input_measures_its_value_without_line_breaks() {
+    for (tag, kind, height) in [
+        ("input", None, 20.0),
+        ("input", Some("search"), 20.0),
+        ("input", Some("password"), 20.0),
+        ("textarea", None, 60.0),
+    ] {
+        let mut kernel = Kernel::new(Box::new(ParagraphMeasurer));
+        let mut style = StyleProps::default();
+        style.field_sizing = exact_kernel::FieldSizing::Content;
+        style.mask.set(StyleId::FieldSizing);
+        let mut ops = vec![
+            Op::CreateView {
+                id: 1,
+                node_type: NodeType::TextInput,
+            },
+            Op::SetStyle {
+                id: 1,
+                patch: Box::new(style),
+            },
+            Op::SetProp {
+                id: 1,
+                prop: PropId::SemanticTag,
+                value: tag.into(),
+            },
+            Op::SetProp {
+                id: 1,
+                prop: PropId::Value,
+                value: "a\nb\r\nc".into(),
+            },
+        ];
+        if let Some(kind) = kind {
+            ops.push(Op::SetProp {
+                id: 1,
+                prop: PropId::Type,
+                value: kind.into(),
+            });
+        }
+        ops.push(Op::AttachRoot { id: 1 });
+        kernel.apply(0, 1, &ops).unwrap();
+        kernel
+            .compute_layout(1, Offer::definite(300.0, 200.0))
+            .unwrap();
+        assert_eq!(
+            kernel.node(1).unwrap().frame.height,
+            height,
+            "{tag} {kind:?}"
+        );
+    }
+}
+
+#[test]
+fn content_sized_input_remeasures_when_its_type_changes() {
+    let mut kernel = Kernel::new(Box::new(ParagraphMeasurer));
+    let mut style = StyleProps::default();
+    style.field_sizing = exact_kernel::FieldSizing::Content;
+    style.mask.set(StyleId::FieldSizing);
+    let mut ops = vec![
+        Op::CreateView {
+            id: 1,
+            node_type: NodeType::TextInput,
+        },
+        Op::SetStyle {
+            id: 1,
+            patch: Box::new(style),
+        },
+        Op::SetProp {
+            id: 1,
+            prop: PropId::SemanticTag,
+            value: "input".into(),
+        },
+        Op::SetProp {
+            id: 1,
+            prop: PropId::Value,
+            value: "a\nb".into(),
+        },
+        Op::AttachRoot { id: 1 },
+    ];
+    for (index, (kind, height)) in [("number", 40.0), ("text", 20.0), ("number", 40.0)]
+        .into_iter()
+        .enumerate()
+    {
+        ops.push(Op::SetProp {
+            id: 1,
+            prop: PropId::Type,
+            value: kind.into(),
+        });
+        kernel.apply(0, index as u64 + 1, &ops).unwrap();
+        ops.clear();
+        kernel
+            .compute_layout(1, Offer::definite(300.0, 200.0))
+            .unwrap();
+        assert_eq!(kernel.node(1).unwrap().frame.height, height, "{kind}");
     }
 }
 

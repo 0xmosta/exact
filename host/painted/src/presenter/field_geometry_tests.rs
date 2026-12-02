@@ -959,6 +959,33 @@ fn field_native_content_box_places_the_caret() {
 }
 
 #[test]
+fn content_sized_input_measures_and_paints_its_value_on_one_line() {
+    let (mut p, input) = boot_source(
+        r#"component Fields
+  view
+    column align-items="start"
+      input testId="field" appearance="none" field-sizing="content" value="a\nb\nc"
+      input testId="plain" appearance="none" field-sizing="content" value="abc"
+      textarea testId="area" appearance="none" field-sizing="content" value="a\nb\nc"
+"#,
+    );
+    let kernel = p.host.kernel();
+    let id = |name| {
+        kernel
+            .node_by_key(kernel.find_by_test_id(name)[0])
+            .unwrap()
+            .id
+    };
+    let (plain, area) = (id("plain"), id("area"));
+    let (_, _, width, height) = p.rect_of(input).unwrap();
+    let (_, _, plain_width, plain_height) = p.rect_of(plain).unwrap();
+    assert_eq!((width, height), (plain_width, plain_height));
+    assert_eq!(p.field_text(input), "abc");
+    assert_eq!(p.paragraph(input).unwrap().layout_runs().count(), 1);
+    assert!(p.rect_of(area).unwrap().3 > height);
+}
+
+#[test]
 fn field_caret_after_a_final_break_and_in_an_empty_input_is_visible() {
     for (tag, value, at, y) in [
         ("textarea", "abc\\n", 4, 38.),

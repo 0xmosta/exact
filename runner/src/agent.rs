@@ -542,7 +542,8 @@ pub fn shown_value<'a>(props: &exact_kernel::PropList, value: &'a str) -> &'a st
 
 /// `state`'s reply with every string a live password field holds shown as
 /// [`MASKED`], as the tree shows the field: the slot it writes, and a derive
-/// or answer that copies it, are the same secret (LLP 1156.001 D6). A value
+/// or answer that copies it, are the same secret (LLP 1156.001 D6). So is the
+/// value the field shows, its bound value without line breaks. A value
 /// is matched whole, as a JSON string, so a longer string that contains it
 /// is left as it is. `expect state` asks `"reveal":true` to compare, and prints
 /// nothing it read.
@@ -556,9 +557,17 @@ fn masked<D: DataSource>(runner: &Runner<D>, mut s: String) -> String {
             continue;
         };
         if shown_value(node.props, value) == MASKED {
-            let mut secret = String::new();
-            quote(value, &mut secret);
-            s = s.replace(&secret, "\"•••\"");
+            let mut mask = |held: &str| {
+                let mut secret = String::new();
+                quote(held, &mut secret);
+                s = s.replace(&secret, "\"•••\"");
+            };
+            mask(value);
+            // A value of line breaks alone shows nothing, and `""` is no secret.
+            match exact_kernel::control::bound_field_value(node.props) {
+                std::borrow::Cow::Owned(shown) if !shown.is_empty() => mask(&shown),
+                _ => {}
+            }
         }
     }
     s

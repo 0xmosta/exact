@@ -939,6 +939,15 @@ pub(super) fn props_for(node: &NodeRef<'_>) -> exact_kernel::SortedMap<&'static 
         out.remove(PropId::ScrollFollowEnd.name());
     }
     if node.node_type == NodeType::TextInput {
+        // An input is sent the value it shows. A textarea is sent its value
+        // as written: the Markdown editor keeps its source's CR (LLP 1045).
+        if node.props.str(PropId::SemanticTag) != Some("textarea") {
+            if let std::borrow::Cow::Owned(shown) =
+                exact_kernel::control::bound_field_value(node.props)
+            {
+                out.insert(PropId::Value.name(), shown);
+            }
+        }
         out.remove("spellcheck");
         if let Some(value) = node.spellcheck() {
             out.insert("spellcheck", value.to_string());

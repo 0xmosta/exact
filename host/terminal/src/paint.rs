@@ -900,7 +900,7 @@ fn field(
     clip: CellRect,
     current: ColorValue,
 ) {
-    let value = n.props.str(PropId::Value).unwrap_or("");
+    let value = exact_kernel::control::bound_field_value(n.props);
     let focused = scene.focus == Some(n.id);
     let multiline = n.props.str(PropId::SemanticTag) == Some("textarea");
     let mut style = base_style(scene, n, current);
@@ -910,12 +910,12 @@ fn field(
         clusters(n.props.str(PropId::Placeholder).unwrap_or(""))
     } else if n.props.str(PropId::Type) == Some("password") {
         // A password field shows a bullet per character, never the text.
-        clusters(value)
+        clusters(&value)
             .into_iter()
             .map(|_| ("•".to_string(), 1))
             .collect()
     } else {
-        clusters(value)
+        clusters(&value)
     };
     let inner = clip.intersect(content);
     let width = content.w.max(1) as usize;

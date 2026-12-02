@@ -154,8 +154,10 @@ fn tree_rows<D: DataSource>(
     s
 }
 
-/// Props and SVG geometry by their schema names, with password values masked.
+/// Props and SVG geometry by their schema names: a text field's `value` as
+/// the field shows it, a password's masked.
 pub(super) fn props_json(node: &NodeRef<'_>, s: &mut String) {
+    use exact_kernel::{NodeType, PropId};
     for (i, (id, value)) in node.props.iter().enumerate() {
         if i > 0 {
             s.push(',');
@@ -163,9 +165,11 @@ pub(super) fn props_json(node: &NodeRef<'_>, s: &mut String) {
         quote(id.name(), s);
         s.push(':');
         match value {
-            PropValue::Str(t) if id == exact_kernel::PropId::Value => {
-                quote(shown_value(node.props, t), s)
+            PropValue::Str(_) if id == PropId::Value && node.node_type == NodeType::TextInput => {
+                let shown = exact_kernel::control::bound_field_value(node.props);
+                quote(shown_value(node.props, &shown), s);
             }
+            PropValue::Str(t) if id == PropId::Value => quote(shown_value(node.props, t), s),
             PropValue::Str(t) => quote(t, s),
             PropValue::Bool(b) => s.push_str(if *b { "true" } else { "false" }),
             PropValue::Int(i) => {
@@ -179,7 +183,6 @@ pub(super) fn props_json(node: &NodeRef<'_>, s: &mut String) {
 
     // SVG 2 geometry lives in style rows, unlike the other SVG attributes.
     // Expose it beside those attributes on every host using the runner's tree.
-    use exact_kernel::NodeType;
     let geometry: &[StyleId] = match node.node_type {
         NodeType::SvgCircle => &[StyleId::Cx, StyleId::Cy, StyleId::R],
         NodeType::SvgEllipse => &[StyleId::Cx, StyleId::Cy, StyleId::Rx, StyleId::Ry],

@@ -330,10 +330,7 @@ impl<D: DataSource> Runner<D> {
         }
         let node = self.kernel.node(edit.view)?;
         if node.node_type != exact_kernel::NodeType::TextInput
-            || !matches!(
-                node.props.str(PropId::Type).unwrap_or("text"),
-                "text" | "search" | "email" | "tel" | "url" | "password"
-            )
+            || !exact_kernel::control::is_text_input_type(node.props)
         {
             return None;
         }

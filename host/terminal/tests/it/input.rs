@@ -726,6 +726,52 @@ fn rejected_keys_and_a_filtered_paste_keep_the_terminal_cursor_at_the_edit() {
 }
 
 #[test]
+fn bound_input_paints_without_line_breaks_and_the_caret_crosses_two_cells() {
+    use exact_terminal::host::{Host, Key, Mode};
+    let plan = contract::compile_terminal(
+        r#"component App
+  state value = "a\nb"
+  view
+    input value=value autofocus=true
+"#,
+    )
+    .unwrap();
+    let mut host = Host::boot(plan, (), Mode::Fullscreen, 30, 4).unwrap();
+    host.arm = false;
+    let frame = host.frame();
+    assert_eq!(frame.grid.text().lines().next().unwrap().trim(), "ab");
+    let (end, row) = frame.grid.cursor.unwrap();
+    for offset in 1..=2 {
+        host.key(Key::Named("ArrowLeft"));
+        assert_eq!(host.frame().grid.cursor, Some((end - offset, row)));
+    }
+}
+
+#[test]
+fn a_bound_input_edit_keeps_the_caret_after_the_inserted_character() {
+    use exact_terminal::host::{Host, Key, Mode};
+    let plan = contract::compile_terminal(
+        r#"component App
+  state value = "acZ"
+  action edit(v: string)
+    value = "\n" + v
+  view
+    input value=value input=edit autofocus=true
+"#,
+    )
+    .unwrap();
+    let mut host = Host::boot(plan, (), Mode::Fullscreen, 30, 4).unwrap();
+    host.arm = false;
+    host.key(Key::Named("Home"));
+    let (start, row) = host.frame().grid.cursor.unwrap();
+    host.key(Key::Named("ArrowRight"));
+    host.key(Key::Char('b'));
+    let frame = host.frame();
+    assert_eq!(frame.grid.text().lines().next().unwrap().trim(), "abcZ");
+    assert_eq!(frame.grid.cursor, Some((start + 2, row)));
+}
+
+#[test]
 fn a_filtered_caret_uses_the_nearest_grapheme_stop() {
     use exact_terminal::host::{Host, Key, Mode};
     let plan = contract::compile_terminal(

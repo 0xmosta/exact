@@ -274,12 +274,9 @@ impl<D: DataSource> Presenter<D> {
 
     fn after_field_input(&mut self, id: ViewId) -> Option<String> {
         let outer = self.filtering_field;
-        if self.host.kernel().node(id).is_some_and(|n| {
-            matches!(
-                n.props.str(PropId::Type).unwrap_or("text"),
-                "text" | "search" | "url" | "tel" | "email" | "password"
-            )
-        }) {
+        if (self.host.kernel().node(id))
+            .is_some_and(|n| exact_kernel::control::is_text_input_type(n.props))
+        {
             self.filtering_field = Some(id);
         }
         let error = self.after_commit();

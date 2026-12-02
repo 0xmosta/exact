@@ -118,6 +118,25 @@ fn boot_source(
         },
     )
 }
+
+#[test]
+fn created_inputs_receive_display_values_and_textareas_keep_line_endings() {
+    let (host, batch) = boot_source(
+        r#"component Fields
+  view
+    column
+      input testId="field" value="a\nb"
+      textarea testId="area" value="a\u{000d}\nb"
+"#,
+        CachedChrome::default(),
+    )
+    .unwrap();
+    for (name, value) in [("field", "ab"), ("area", "a\r\nb")] {
+        let ops = ops_of(&batch, "create", field(&host, name));
+        assert_eq!(ops[0]["props"]["value"], value, "{name}");
+    }
+}
+
 #[test]
 fn control_fonts_and_chrome_are_final_before_the_first_batch_and_survive_insets() {
     let (mut host, batch) = boot(CachedChrome::default()).unwrap();

@@ -403,7 +403,8 @@
     {
       "id": 15,
       "name": "type",
-      "kind": "str"
+      "kind": "str",
+      "measure": true
     },
     {
       "id": 16,

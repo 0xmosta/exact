@@ -972,7 +972,7 @@ impl<D: DataSource> Host<D> {
     pub(crate) fn value(&self, id: ViewId) -> String {
         self.kernel()
             .node(id)
-            .and_then(|n| n.props.str(PropId::Value).map(str::to_string))
+            .map(|n| exact_kernel::control::bound_field_value(n.props).into_owned())
             .unwrap_or_default()
     }
 
