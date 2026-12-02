@@ -136,12 +136,10 @@ final class FieldChromeCache: @unchecked Sendable {
 }
 
 extension TextEngine {
-    func registerControlFont(_ font: NSFont) -> UInt16 {
-        let id = platformControlID ?? UInt16((catalog.keys.max() ?? 7) + 1)
-        platformControlID = id; platformControlFont = font
+    func registerControlFont(_ font: NSFont, family: UInt16) {
+        platformControlID = family; platformControlFont = font
         platformControlName = (font.familyName ?? font.fontName).data(using: .utf8)! as NSData
         clearFonts()
-        return id
     }
     func controlFont(size: CGFloat, weight: Int, family: Int, italic: Bool) -> NSFont? {
         guard family == platformControlID.map(Int.init), let base = platformControlFont else { return nil }
@@ -163,7 +161,7 @@ extension TextEngine {
         let weight = traits?[.weight] as? CGFloat ?? 0
         return weight >= NSFont.Weight.bold.rawValue ? 700 : weight >= NSFont.Weight.semibold.rawValue ? 600 : 400
     }
-    static let controlText: ExactControlTextFn = { ctx, kind in
+    static let controlText: ExactControlTextFn = { ctx, kind, family in
         // The toolbar hosts no readout: no bar item font (kind 5).
         guard let ctx, kind <= 4 else { return ExactControlFont() }
         let engine = Unmanaged<TextEngine>.fromOpaque(ctx).takeUnretainedValue()
@@ -173,14 +171,14 @@ extension TextEngine {
             let sizes: [NSControl.ControlSize] = [.mini, .small, .regular, .large]
             return NSFont.systemFont(ofSize: NSFont.systemFontSize(for: sizes[Int(kind) - 1]))
         }
-        let id = kind == 0 ? engine.registerControlFont(font) : engine.platformControlID ?? engine.registerControlFont(font)
+        if kind == 0 || engine.platformControlID == nil { engine.registerControlFont(font, family: family) }
         let weight = UInt16(controlWeight(font)), italic = font.fontDescriptor.symbolicTraits.contains(.italic)
         if kind == 0 { Owner.shared.callMain {
-            if let painter = engine.painter { _ = painter.registerControlFont(font) }
-            cache.prefill(family: id, font: font, weight: weight, italic: italic)
+            engine.painter?.registerControlFont(font, family: family)
+            cache.prefill(family: family, font: font, weight: weight, italic: italic)
         } }
         return ExactControlFont(family: engine.platformControlName.bytes.assumingMemoryBound(to: UInt8.self), family_len: engine.platformControlName.length,
-                                family_id: id, size: Float(font.pointSize), weight: weight, italic: italic ? 1 : 0)
+                                size: Float(font.pointSize), weight: weight, italic: italic ? 1 : 0)
     }
     static let fieldChromeMeasure: ExactFieldChromeFn = { ctx, request in
         guard let ctx, let request = request?.pointee else { return ExactFieldChrome() }

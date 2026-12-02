@@ -1,0 +1,13 @@
+// A field beside text whose font-family a press names at run time: the
+// runtime font stack and the platform control font have ids of their own
+// (ControlFontFamilyTests; host/apple/src/control_text_tests.rs). Compiled
+// by build.mjs --test.
+component ControlFontFamily
+  state family = ""
+  action pick
+    family = "Courier New"
+  view
+    column
+      input testId="field" value="Field"
+      text "Sample" testId="sample" font-family=family
+      button "Pick" testId="pick" press=pick

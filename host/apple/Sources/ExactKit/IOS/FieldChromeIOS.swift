@@ -181,14 +181,10 @@ extension TextEngine {
         FieldChromeCache.barItemFont(traits).pointSize
     }
 
-    // Register the platform descriptor alongside declared families. Its id is
-    // picked after the plan catalog, so no Contract stack can collide with it.
-    func registerControlFont(_ font: UIFont) -> UInt16 {
-        let id = platformControlID ?? UInt16((catalog.keys.max() ?? 7) + 1)
-        platformControlID = id; platformControlFont = font
+    func registerControlFont(_ font: UIFont, family: UInt16) {
+        platformControlID = family; platformControlFont = font
         platformControlName = font.familyName.data(using: .utf8)! as NSData
         clearFonts()
-        return id
     }
     func controlFont(size: CGFloat, weight: Int, family: Int, italic: Bool) -> UIFont? {
         guard family == platformControlID.map(Int.init), let base = platformControlFont else { return nil }
@@ -212,7 +208,7 @@ extension TextEngine {
         let weight = traits?[.weight] as? CGFloat ?? 0
         return weight >= UIFont.Weight.bold.rawValue ? 700 : weight >= UIFont.Weight.semibold.rawValue ? 600 : 400
     }
-    static let controlText: ExactControlTextFn = { ctx, kind in
+    static let controlText: ExactControlTextFn = { ctx, kind, family in
         guard let ctx else { return ExactControlFont() }
         let engine = Unmanaged<TextEngine>.fromOpaque(ctx).takeUnretainedValue()
         guard let cache = engine.fieldChrome else { return ExactControlFont() }
@@ -221,11 +217,11 @@ extension TextEngine {
             if kind == 5 { return cache.barItem }
             return engine.buttonMeasurements?.font(kind) ?? cache.body
         }
-        let id = kind == 0 ? engine.registerControlFont(font) : engine.platformControlID ?? engine.registerControlFont(font)
+        if kind == 0 || engine.platformControlID == nil { engine.registerControlFont(font, family: family) }
         let weight = UInt16(controlWeight(font)), italic = font.fontDescriptor.symbolicTraits.contains(.traitItalic)
-        if kind == 0 { Owner.shared.callMain { if let painter = engine.painter { _ = painter.registerControlFont(font) } } }
+        if kind == 0 { Owner.shared.callMain { engine.painter?.registerControlFont(font, family: family) } }
         return ExactControlFont(family: engine.platformControlName.bytes.assumingMemoryBound(to: UInt8.self), family_len: engine.platformControlName.length,
-                                family_id: id, size: Float(font.pointSize), weight: weight, italic: italic ? 1 : 0)
+                                size: Float(font.pointSize), weight: weight, italic: italic ? 1 : 0)
     }
     static let fieldChromeMeasure: ExactFieldChromeFn = { ctx, request in
         guard let ctx, let request = request?.pointee else { return ExactFieldChrome() }

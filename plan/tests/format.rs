@@ -6,7 +6,7 @@ use exact_plan::builder::{Face, PlanBuilder};
 use exact_plan::bytes::Reader;
 use exact_plan::{
     BindingKind, BindingsRow, Code, CodeError, EventKind, Opcode, Plan, PlanError, RegionKind,
-    StackMemberKind, Stdlib, TypeKind, Value, FORMAT_DIGEST,
+    StackMemberKind, Stdlib, TypeKind, Value, FORMAT_DIGEST, HOST_FONT_STACK,
 };
 
 /// A small but complete plan: a counter slot, a derive, a resource, an
@@ -75,6 +75,17 @@ fn a_plan_round_trips_and_its_bytes_are_canonical() {
     assert_eq!(decoded, plan);
     assert_eq!(decoded.encode(), bytes, "re-encoding is byte-identical");
     assert_eq!(sample().encode(), bytes, "building twice is byte-identical");
+}
+
+#[test]
+fn plan_stacks_stop_before_the_host_font_stack() {
+    let mut plan = sample();
+    let stack = plan.stacks[0].clone();
+    let limit = usize::from(HOST_FONT_STACK);
+    plan.stacks.resize(limit, stack.clone());
+    plan.validate().unwrap();
+    plan.stacks.push(stack);
+    assert_eq!(plan.validate(), Err(PlanError::TooManyStacks(limit + 1)));
 }
 
 #[test]

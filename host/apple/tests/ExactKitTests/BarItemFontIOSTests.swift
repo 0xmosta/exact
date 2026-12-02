@@ -31,6 +31,7 @@ final class BarItemFontIOSTests: XCTestCase {
     private func bolder(_ weight: Int) -> Int { [100: 200, 200: 300, 300: 400, 400: 600, 500: 700, 600: 800][weight] ?? 900 }
 
     func testTheBarItemFontDrawsAsUIKitsOwnTitle() throws {
+        let controlID: UInt16 = 9
         let sizes: [UIContentSizeCategory] = [.extraSmall, .small, .medium, .large, .extraLarge, .extraExtraLarge,
                                               .extraExtraExtraLarge, .accessibilityMedium, .accessibilityExtraExtraExtraLarge]
         let cache = FieldChromeCache(), engine = TextEngine.pair(resolve: { _ in nil })
@@ -56,10 +57,11 @@ final class BarItemFontIOSTests: XCTestCase {
                 // As a session does: the window's traits configure the cache, the body font registers the
                 // platform family, and the bar item's font is told in it
                 cache.configure(nav.traitCollection)
-                _ = Owner.shared.sync { TextEngine.controlText(engine.measuring.opaque, 0) }
-                let told = Owner.shared.sync { TextEngine.controlText(engine.measuring.opaque, 5) }
+                _ = Owner.shared.sync { TextEngine.controlText(engine.measuring.opaque, 0, controlID) }
+                let told = Owner.shared.sync { TextEngine.controlText(engine.measuring.opaque, 5, controlID) }
+                XCTAssertEqual(Owner.shared.sync { engine.measuring.platformControlID }, controlID)
                 let weight = bold ? bolder(Int(told.weight)) : Int(told.weight)
-                let font = engine.font(size: CGFloat(told.size), weight: weight, family: Int(told.family_id), italic: told.italic != 0)
+                let font = engine.font(size: CGFloat(told.size), weight: weight, family: Int(controlID), italic: told.italic != 0)
                 let labels = words.enumerated().map { i, text in
                     let label = UILabel()
                     (label.font, label.text, label.textColor, label.backgroundColor) = (font, text, .black, .white)

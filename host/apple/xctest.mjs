@@ -187,6 +187,7 @@ export function compileFixtures(root, run, env, dir, prefix, appId) {
     ['pushed-title', 'PUSHED_TITLE'],
     ['inline-frame', 'INLINE_FRAME'],
     ['fieldless', 'FIELDLESS'],
+    ['control-font-family', 'CONTROL_FONT_FAMILY'],
     ['web-documents', 'WEB_DOCUMENTS'],
     ['iframe-post-messages', 'IFRAME_POST_MESSAGES'],
     ['iframe-partition', 'IFRAME_PARTITION'],

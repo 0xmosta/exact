@@ -55,7 +55,9 @@ final class FormRowsMacTests: XCTestCase {
         let cache = FieldChromeCache()
         cache.configure(NSAppearance(named: .aqua)!, scale: 2)
         let engine = TextEngine(resolve: { _ in nil })
-        let family = engine.registerControlFont(cache.body), weight = UInt16(TextEngine.controlWeight(cache.body))
+        let family: UInt16 = 9
+        let weight = UInt16(TextEngine.controlWeight(cache.body))
+        engine.registerControlFont(cache.body, family: family)
         cache.prefill(family: family, font: cache.body, weight: weight, italic: false)
         func chrome(_ kind: UInt8) -> ExactFieldChrome {
             cache.answer(ExactFieldChromeRequest(kind: kind, family_id: family, size: Float(cache.body.pointSize), weight: weight, italic: 0), font: cache.body)

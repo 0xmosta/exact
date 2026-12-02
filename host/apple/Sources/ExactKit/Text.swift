@@ -37,7 +37,7 @@ final class PresentedText: TextPresentation {
         #if os(macOS)
         readerParagraphs.removeAll()
         #endif
-        platformControlID = nil
+        // Installing a catalog keeps the control font registered.
     }
     func checkpoint() -> () -> Void {
         let id = platformControlID, font = platformControlFont, name = platformControlName

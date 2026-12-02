@@ -32,7 +32,7 @@
 #include <stdint.h>
 
 /* The ABI's version: part of the compatibility id (LLP 1030 D3a). */
-#define EXACT_ABI_VERSION 21
+#define EXACT_ABI_VERSION 22
 
 #ifdef __cplusplus
 extern "C" {
@@ -180,7 +180,7 @@ typedef struct ExactTextRun {
     size_t len;            /* bytes */
     float font_size;       /* points */
     uint16_t font_weight;  /* CSS 100–900 */
-    uint16_t font_family;  /* plan stack id */
+    uint16_t font_family;  /* font stack id, or the control font's */
     uint8_t italic;        /* 1 for italic */
     uint8_t has_line_height; /* 0 normal, 1 explicit used length */
     float line_height;     /* points; zero is a real length */
@@ -418,14 +418,16 @@ typedef void (*ExactWakeFn)(void *ctx);
 /* Lifecycle. */
 ExactRuntime exact_create(void);
 void exact_destroy(ExactRuntime rt);
-/* LLP 1104: UIKit's body font, installed in the host registry before layout. */
+/* LLP 1104: the platform control font, registered by the host before layout. */
 typedef struct {
     const uint8_t *family; size_t family_len;
-    uint16_t family_id; float size; uint16_t weight; uint8_t italic;
+    float size; uint16_t weight; uint8_t italic;
 } ExactControlFont;
 /* kind: 0 field/textarea, 1 mini, 2 small, 3 medium/default, 4 large button,
- * 5 a plain bar item's title (LLP 1141.004 D3; size 0 where the host has none). */
-typedef ExactControlFont (*ExactControlTextFn)(void *ctx, uint8_t kind);
+ * 5 a plain bar item's title (LLP 1141.004 D3; size 0 where the host has none).
+ * family_id: the font id kernel text carries for the control font; the host
+ * binds it to its kind 0 font. */
+typedef ExactControlFont (*ExactControlTextFn)(void *ctx, uint8_t kind, uint16_t family_id);
 /* kind: 0 field, 1 secure, 2 search, 3 textarea; plus 4 for a field in a
  * grouped list's row (LLP 1116.005 D2), borderless in its cell on iOS. */
 typedef struct {

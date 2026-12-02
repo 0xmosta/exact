@@ -1,4 +1,5 @@
 //! Native field environment and silent chrome settlement before publication.
+use crate::control_text::CControlFont;
 use crate::Host;
 use exact_kernel::{
     ControlFont, ControlTextStyles, FieldChrome, FieldChromeRequest, FieldKind, FontStyle,
@@ -368,11 +369,10 @@ fn resolved_button_geometry_has_one_measurement_and_presentation_payload() {
 
 #[test]
 fn control_size_fonts_feed_em_resolution_and_the_shared_face_payload() {
-    extern "C" fn font(_: *mut std::ffi::c_void, kind: u8) -> crate::control_text::CControlFont {
-        crate::control_text::CControlFont {
+    extern "C" fn font(_: *mut std::ffi::c_void, kind: u8, _: u16) -> CControlFont {
+        CControlFont {
             family: std::ptr::null(),
             family_len: 0,
-            family_id: 42,
             size: 17. + 10. * f32::from(kind),
             weight: 400,
             italic: 0,
@@ -438,6 +438,88 @@ fn control_size_fonts_feed_em_resolution_and_the_shared_face_payload() {
     assert_eq!(json["rows"]["title"]["font_size"], 57.);
 }
 
+extern "C" fn platform_font(_: *mut std::ffi::c_void, _: u8, _: u16) -> CControlFont {
+    CControlFont {
+        family: std::ptr::null(),
+        family_len: 0,
+        size: 17.0,
+        weight: 400,
+        italic: 0,
+    }
+}
+
+#[test]
+fn control_font_stack_is_not_in_the_runtime_catalog() {
+    use crate::abi::{Bridge, Hooks};
+    use crate::measure::CFontCatalog;
+    use exact_plan::HOST_FONT_STACK;
+    use serde_json::Value;
+    use std::{cell::RefCell, ffi::c_void};
+
+    #[allow(unsafe_code)] // The catalog and context are borrowed for this synchronous call.
+    extern "C" fn record_stacks(ctx: *mut c_void, catalog: *const CFontCatalog) {
+        let (stacks, catalog) = unsafe { (&*ctx.cast::<RefCell<Vec<u16>>>(), &*catalog) };
+        let faces = unsafe { std::slice::from_raw_parts(catalog.faces, catalog.count) };
+        stacks
+            .borrow_mut()
+            .extend(faces.iter().map(|face| face.stack));
+    }
+
+    thread_local! {
+        static ASKED: RefCell<Vec<(u8, u16)>> = const { RefCell::new(Vec::new()) };
+    }
+    extern "C" fn record_asks(ctx: *mut c_void, kind: u8, family: u16) -> CControlFont {
+        ASKED.with_borrow_mut(|asked| asked.push((kind, family)));
+        platform_font(ctx, kind, family)
+    }
+
+    let plan = contract::compile(include_str!(
+        "../../../scripts/fixtures/control-font-family.contract"
+    ))
+    .unwrap();
+    let stacks = RefCell::new(Vec::<u16>::new());
+    let mut bridge = Bridge::new();
+    bridge.set_fonts(
+        Some(record_stacks),
+        std::ptr::from_ref(&stacks).cast_mut().cast(),
+    );
+    bridge.set_control_text(Some(record_asks), None);
+    let len = bridge.boot(&plan.encode(), NoData, Hooks::none(), 400., 800.);
+    let batch: Value = serde_json::from_slice(bridge.output_bytes(len as usize)).unwrap();
+    assert!(batch["error"].is_null(), "{batch}");
+    let mut asked = ASKED.take();
+    asked.sort_unstable();
+    asked.dedup();
+    assert_eq!(
+        asked,
+        [0, 1, 2, 3, 4, 5].map(|kind| (kind, HOST_FONT_STACK))
+    );
+    let view = |test_id: &str| {
+        batch["ops"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|op| op["op"] == "create" && op["props"]["testId"] == test_id)
+            .unwrap()["id"]
+            .as_u64()
+            .unwrap() as u32
+    };
+    let len = bridge.dispatch(view("pick"), 0, 0, 0.);
+    let pressed: Value = serde_json::from_slice(bridge.output_bytes(len as usize)).unwrap();
+    assert!(pressed["error"].is_null(), "{pressed}");
+    let mut family = |test_id| {
+        let len = bridge.input_write(format!(r#"{{"id":{}}}"#, view(test_id)).as_bytes());
+        let len = bridge.node(len);
+        let node: Value = serde_json::from_slice(bridge.output_bytes(len as usize)).unwrap();
+        node["style"][exact_kernel::StyleId::FontFamily.name()]["value"].as_u64()
+    };
+    let sample = u16::try_from(plan.stacks.len()).unwrap();
+    assert_eq!(family("field"), Some(HOST_FONT_STACK.into()));
+    assert_eq!(family("sample"), Some(sample.into()));
+    assert!(stacks.borrow().contains(&sample));
+    assert!(!stacks.borrow().contains(&HOST_FONT_STACK));
+}
+
 #[test]
 fn trait_notification_remeasures_buttons_when_control_fonts_are_unchanged() {
     use std::cell::Cell;
@@ -453,16 +535,6 @@ fn trait_notification_remeasures_buttons_when_control_fonts_are_unchanged() {
             width: 50.0,
             height: 17.0,
             baseline: 14.0,
-        }
-    }
-    extern "C" fn font(_: *mut std::ffi::c_void, _: u8) -> crate::control_text::CControlFont {
-        crate::control_text::CControlFont {
-            family: std::ptr::null(),
-            family_len: 0,
-            family_id: 0,
-            size: 17.0,
-            weight: 400,
-            italic: 0,
         }
     }
     extern "C" fn button(
@@ -487,7 +559,7 @@ fn trait_notification_remeasures_buttons_when_control_fonts_are_unchanged() {
         ..crate::abi::Hooks::none()
     };
     let mut bridge = crate::abi::Bridge::new();
-    bridge.set_control_text(Some(font), None);
+    bridge.set_control_text(Some(platform_font), None);
     bridge.set_button_measure(Some(button));
     SCALE.set(1.0);
     let n = bridge.boot(&plan, NoData, hooks, 400.0, 800.0);

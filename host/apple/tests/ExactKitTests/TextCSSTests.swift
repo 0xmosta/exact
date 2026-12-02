@@ -56,7 +56,9 @@ final class TextCSSTests: XCTestCase {
     func testFontCacheBoundsPlatformControlVariants() {
         let engine = TextEngine(resolve: { _ in nil })
         let base = engine.font(size: 16, weight: 400, family: 0, italic: false)
-        let family = Int(engine.registerControlFont(base))
+        let controlID: UInt16 = 9
+        engine.registerControlFont(base, family: controlID)
+        let family = Int(controlID)
         var peak = 0
         for i in 0..<1024 {
             autoreleasepool {

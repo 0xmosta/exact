@@ -87,6 +87,10 @@ pub mod generated {
 
 pub use generated::*;
 
+/// The stack id a host binds to its own font (the control font on Apple).
+/// No plan or runtime font stack has this id.
+pub const HOST_FONT_STACK: u16 = u16::MAX;
+
 impl ParamsRow {
     /// An action call appends `@c` and a serial to the caller's parameter to keep
     /// it distinct from the callee's bindings (LLP 1089 D8). Tool schemas and
@@ -348,7 +352,7 @@ pub enum PlanError {
     },
     /// The eight generic stacks at ids 0–7 are missing or out of order.
     GenericStacks,
-    /// A `u16` kernel row cannot carry this many stack ids.
+    /// The plan's stacks reach the reserved host font stack id.
     TooManyStacks(usize),
     /// A node or region nests deeper than [`MAX_SITE_DEPTH`], or its parents
     /// form a cycle; realization recurses once per level.
@@ -757,7 +761,7 @@ impl Plan {
                 coordinates.push(coordinate);
             }
         }
-        if self.stacks.len() > u16::MAX as usize + 1 {
+        if self.stacks.len() > usize::from(HOST_FONT_STACK) {
             return Err(PlanError::TooManyStacks(self.stacks.len()));
         }
         for (i, stack) in self.stacks.iter().enumerate() {

@@ -8,7 +8,7 @@
 //! kernel's own generated `StyleProps::set_dynamic`. Nothing is redeclared.
 
 use exact_kernel::{PropId, PropValue, StyleId, StyleProps, StyleValue, StyleValueError};
-use exact_plan::Value;
+use exact_plan::{Value, HOST_FONT_STACK};
 use std::collections::HashMap;
 
 /// Session-scoped CSS family lists, indexed after the plan's compiled stacks.
@@ -28,6 +28,9 @@ impl RuntimeFonts {
             return None;
         }
         let id = u16::try_from(compiled.checked_add(self.names.len())?).ok()?;
+        if id == HOST_FONT_STACK {
+            return None;
+        }
         self.names.push(name.to_string());
         self.ids.insert(name.to_string(), id);
         Some(id)
@@ -1078,6 +1081,17 @@ mod tests {
         ] {
             assert!(fonts.intern(value, 8).is_some(), "{value}");
         }
+    }
+
+    #[test]
+    fn runtime_lists_stop_before_the_host_font_stack() {
+        let mut fonts = RuntimeFonts::default();
+        let last = HOST_FONT_STACK - 1;
+        let compiled = usize::from(last);
+        assert_eq!(fonts.intern("Arial", compiled), Some(last));
+        assert_eq!(fonts.intern("Courier New", compiled), None);
+        assert_eq!(fonts.intern("Arial", compiled), Some(last));
+        assert_eq!(fonts.names(), ["Arial"]);
     }
 
     /// CSS-wide keywords: `initial` is the row's initial value, the

@@ -2,9 +2,10 @@
 use exact_kernel::{
     ControlFont, ControlTextStyles, FieldChrome, FieldChromeRequest, FieldKind, FontStyle,
 };
+use exact_plan::HOST_FONT_STACK;
 use std::ffi::c_void;
 
-/// The registered platform body font, returned after the plan catalog is installed.
+/// A platform control font, the host's answer to [`ControlTextFn`].
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct CControlFont {
@@ -12,8 +13,6 @@ pub struct CControlFont {
     pub family: *const u8,
     /// Byte length of `family`.
     pub family_len: usize,
-    /// Font registry id carried by computed text runs.
-    pub family_id: u16,
     /// Logical points.
     pub size: f32,
     /// CSS font weight.
@@ -21,8 +20,10 @@ pub struct CControlFont {
     /// Nonzero for italic.
     pub italic: u8,
 }
-/// Ask the host for its registered control font before layout.
-pub type ControlTextFn = extern "C" fn(*mut c_void, u8) -> CControlFont;
+/// Ask the host for a control font before layout. The third argument is the
+/// font id kernel text carries for the control font. The host binds it to its
+/// kind 0 font.
+pub type ControlTextFn = extern "C" fn(*mut c_void, u8, u16) -> CControlFont;
 
 /// The kernel's resolved field chrome request.
 #[repr(C)]
@@ -61,11 +62,10 @@ pub struct CFieldChrome {
 /// provisional answer is laid out again before the batch is presented.
 pub type FieldChromeFn = extern "C" fn(*mut c_void, *const CFieldChromeRequest) -> CFieldChrome;
 
-pub(crate) fn text_styles(f: ControlTextFn, ctx: *mut c_void) -> ControlTextStyles {
-    let f = f(ctx, 0);
-    let font = ControlFont {
+fn control_font(f: CControlFont) -> ControlFont {
+    ControlFont {
         family: crate::app_module::text(f.family, f.family_len),
-        family_id: f.family_id,
+        family_id: HOST_FONT_STACK,
         size: f.size,
         weight: f.weight,
         style: if f.italic == 0 {
@@ -73,7 +73,11 @@ pub(crate) fn text_styles(f: ControlTextFn, ctx: *mut c_void) -> ControlTextStyl
         } else {
             FontStyle::Italic
         },
-    };
+    }
+}
+
+pub(crate) fn text_styles(f: ControlTextFn, ctx: *mut c_void) -> ControlTextStyles {
+    let font = control_font(f(ctx, 0, HOST_FONT_STACK));
     ControlTextStyles {
         field: font.clone(),
         textarea: font.clone(),
@@ -83,34 +87,11 @@ pub(crate) fn text_styles(f: ControlTextFn, ctx: *mut c_void) -> ControlTextStyl
 /// A plain bar item title's font (kind 5), which a readout the bar hosts takes
 /// for what it leaves unsaid (LLP 1141.004 D3); `None` where the host has none.
 pub(crate) fn bar_item_font(f: ControlTextFn, ctx: *mut c_void) -> Option<ControlFont> {
-    let f = f(ctx, 5);
-    (f.size.is_finite() && f.size > 0.0).then(|| ControlFont {
-        family: crate::app_module::text(f.family, f.family_len),
-        family_id: f.family_id,
-        size: f.size,
-        weight: f.weight,
-        style: if f.italic == 0 {
-            FontStyle::Normal
-        } else {
-            FontStyle::Italic
-        },
-    })
+    let f = f(ctx, 5, HOST_FONT_STACK);
+    (f.size.is_finite() && f.size > 0.0).then(|| control_font(f))
 }
 pub(crate) fn button_fonts(f: ControlTextFn, ctx: *mut c_void) -> exact_kernel::ButtonFonts {
-    let font = |size| {
-        let f = f(ctx, size);
-        Some(ControlFont {
-            family: crate::app_module::text(f.family, f.family_len),
-            family_id: f.family_id,
-            size: f.size,
-            weight: f.weight,
-            style: if f.italic == 0 {
-                FontStyle::Normal
-            } else {
-                FontStyle::Italic
-            },
-        })
-    };
+    let font = |kind| Some(control_font(f(ctx, kind, HOST_FONT_STACK)));
     exact_kernel::ButtonFonts {
         mini: font(1),
         small: font(2),

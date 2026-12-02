@@ -164,7 +164,8 @@ final class NativeFieldsMacTests: XCTestCase {
         let cache = FieldChromeCache()
         cache.configure(NSAppearance(named: .aqua)!, scale: 2)
         let engine = TextEngine(resolve: { _ in nil })
-        let id = engine.registerControlFont(cache.body)
+        let id: UInt16 = 9
+        engine.registerControlFont(cache.body, family: id)
         cache.prefill(family: id, font: cache.body, weight: UInt16(TextEngine.controlWeight(cache.body)), italic: false)
         for size in [11, 13, 26, 34] {
             for family in [Int(id), 4] {
@@ -214,17 +215,22 @@ final class NativeFieldsMacTests: XCTestCase {
         cache.presented(true)
         XCTAssertEqual(cache.presentedProvisional, 1)
     }
-    func testRegisteredFontMatchesTheSystemControlFont() {
+    func testRegisteredFontMatchesTheSystemControlFont() throws {
         let engine = TextEngine.pair(resolve: { _ in nil })
         let cache = FieldChromeCache()
         engine.fieldChrome = cache
         Owner.shared.sync { engine.measuring.fieldChrome = cache }
-        let answer = Owner.shared.sync { TextEngine.controlText(engine.measuring.opaque, 0) }
+        let controlID: UInt16 = 9
+        let answer = Owner.shared.sync { TextEngine.controlText(engine.measuring.opaque, 0, controlID) }
         let standard = NSFont.systemFont(ofSize: NSFont.systemFontSize(for: .regular))
         XCTAssertEqual(answer.size, Float(standard.pointSize))
-        XCTAssertEqual(engine.font(size: CGFloat(answer.size), weight: Int(answer.weight), family: Int(answer.family_id), italic: answer.italic != 0), standard)
-        XCTAssertEqual(engine.measuring.platformControlID, engine.platformControlID)
-        let request = ExactFieldChromeRequest(kind: 0, family_id: answer.family_id, size: answer.size, weight: answer.weight, italic: answer.italic)
+        let id = try XCTUnwrap(Owner.shared.sync { engine.measuring.platformControlID })
+        XCTAssertEqual(id, controlID)
+        XCTAssertEqual(engine.platformControlID, id)
+        XCTAssertEqual(engine.font(size: CGFloat(answer.size), weight: Int(answer.weight), family: Int(id), italic: answer.italic != 0), standard)
+        XCTAssertEqual(engine.platformControlFont, standard)
+        XCTAssertEqual(Owner.shared.sync { engine.measuring.platformControlFont }, standard)
+        let request = ExactFieldChromeRequest(kind: 0, family_id: id, size: answer.size, weight: answer.weight, italic: answer.italic)
         XCTAssertEqual(cache.answer(request, font: standard).provisional, 0, "default kinds prefilled before layout")
     }
     func testD3MappingsAndEditingUseThePublishedContentRect() throws {

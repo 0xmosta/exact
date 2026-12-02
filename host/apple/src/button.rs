@@ -333,11 +333,14 @@ mod tests {
         )
         .unwrap();
         let mut env = host.runner().kernel().env();
-        extern "C" fn font(_: *mut std::ffi::c_void, _: u8) -> crate::control_text::CControlFont {
+        extern "C" fn font(
+            _: *mut std::ffi::c_void,
+            _: u8,
+            _: u16,
+        ) -> crate::control_text::CControlFont {
             crate::control_text::CControlFont {
                 family: std::ptr::null(),
                 family_len: 0,
-                family_id: 42,
                 size: 34.,
                 weight: 400,
                 italic: 0,
