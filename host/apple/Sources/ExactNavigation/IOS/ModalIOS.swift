@@ -470,7 +470,14 @@ final class ModalHost: NSObject, UIAdaptivePresentationControllerDelegate {
     /// nor in a `dialog`'s sheet or confirmation, which UIKit presents over it (HTML modal dialogs).
     func inertBehind(_ view: UIView) -> Bool {
         guard let boundary else { return false }
-        let live = layers[boundary...].contains { $0.controller.viewIfLoaded.map(view.isDescendant(of:)) ?? false }
+        // A route covered inside its presentation's own stack is detached from the window by UIKit,
+        // not inert behind the presentation (#2802).
+        let live = layers[boundary...].contains { layer in
+            if layer.controller.viewIfLoaded.map(view.isDescendant(of:)) == true { return true }
+            return (layer.navigation as? UINavigationController)?.viewControllers.contains {
+                $0.viewIfLoaded.map(view.isDescendant(of:)) == true
+            } == true
+        }
         return !live && !presenter.dialogs.shows(view) && !presenter.menus.confirmationShows(view)
     }
     var owner: UIViewController? { layers.last?.controller }
