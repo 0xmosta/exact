@@ -93,6 +93,14 @@ export const checkoutLine = (exact2) => {
   return `Exact checkout: ${exact2}${commit ? ` at ${commit}` : ''}`;
 };
 
+/** Advisory stderr warning when the checkout's HEAD differs from the Exact commit recorded in `exact.mjs` (#2695). */
+export function commitMismatchWarning(recorded, exact2) {
+  if (typeof recorded !== 'string' || !/^[0-9a-f]{40}$/.test(recorded)) return null;
+  const actual = spawnSync('git', ['-C', exact2, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).stdout?.trim();
+  if (!actual || !/^[0-9a-f]{40}$/.test(actual) || actual === recorded) return null;
+  return `exact: exact.mjs records Exact commit ${recorded.slice(0, 9)}, but ${exact2} is at ${actual.slice(0, 9)} (run \`bun exact.mjs update\` to record ${actual.slice(0, 9)}, or \`git -C ${exact2} checkout --detach ${recorded}\`)`;
+}
+
 /** `lines` with each failed build script Cargo reports said as one entry, which `said` holds: Cargo's line (`error:
  * failed to run custom build command for …`), then what the script wrote to stdout, less its directives to Cargo, and
  * to stderr, which is its reason (a bake's refusal, a panic) whatever it says. Cargo indents the script's output two
@@ -325,7 +333,7 @@ export async function run(options) {
   return said && !status ? 0 : status || 1;
 }
 
-async function verbRun({ dir, name, game = false, exact2, args }, reply) {
+async function verbRun({ dir, name, game = false, commit = null, exact2, args }, reply) {
   if (args[0] === 'tamber') { console.error('exact: rename the tamber verb to forma: use `bun exact.mjs forma`'); return 2; }
   // Before any process starts: which settings Bun loaded from this directory's `.env` files (LLP 1153 D4).
   noteBunLoaded();
@@ -479,6 +487,10 @@ async function verbRun({ dir, name, game = false, exact2, args }, reply) {
   // A long build says which Exact it builds with: a worktree's launcher can resolve the main tree's checkout, and a
   // fix tested against another one is not in the build (LLP 1156.006.000 D12).
   if (['ios', 'mac', 'linux', 'windows', 'android', 'share', 'web-build'].includes(verb)) console.error(`exact: ${checkoutLine(exact2)}`);
+  if (['ios', 'mac', 'linux', 'windows', 'android', 'share', 'web-build', 'verify', 'deploy', 'push'].includes(verb) && !helpFlag) {
+    const mismatch = commitMismatchWarning(commit, exact2);
+    if (mismatch) console.error(mismatch);
+  }
   // A native verb names its platform in app.json the first time, after that platform's setup rows, and keeps the
   // generated workspace current unless the app authored one (LLP 1153 D1.2; scripts/app-shells.mjs). A drive's
   // host counts (`test ios`). Absent from a checkout that lacks the module (the scaffold's test SDK), it is skipped.

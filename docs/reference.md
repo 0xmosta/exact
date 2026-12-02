@@ -2184,8 +2184,10 @@ EAS CLI reads it from the app's `node_modules` on the machine that runs
 `eas build`, so run `bun install` there first: without it, `eas build -p ios`
 fails in its entitlements step, before anything is sent to EAS.
 Exact does not need Expo or React Native at run time. Pin EAS CLI in the app's
-dev dependencies too (`bun add --dev --exact eas-cli`). This `eas.json` uses file secrets for signing; set
-`EXACT_REF` to the immutable Exact commit used by the app:
+dev dependencies too (`bun add --dev --exact eas-cli`). `exact new` and
+`bun exact.mjs update` record the Exact commit in `exact.mjs` as
+`const commit = "<40-hex>";`, so `.ci/prepare-native.sh` reads it directly
+unless `EXACT_REF` overrides it. This `eas.json` uses file secrets for signing:
 
 ```json
 {
@@ -2197,7 +2199,7 @@ dev dependencies too (`bun add --dev --exact eas-cli`). This `eas.json` uses fil
       "withoutCredentials": true,
       "autoIncrement": true,
       "bun": "1.4.2",
-      "env": { "EXACT_REF": "FULL-EXACT-COMMIT", "EXACT_VERSION": "1.0.0" },
+      "env": { "EXACT_VERSION": "1.0.0" },
       "ios": { "config": "eas-ios.yml", "image": "macos-tahoe-26.6-xcode-27.2" },
       "android": { "config": "eas-android.yml", "image": "ubuntu-26.04-jdk-17-ndk-r27b-sdk-58" }
     }
@@ -2225,6 +2227,7 @@ selected image. For a clean local worker, install Bun
 ```sh
 #!/bin/sh
 set -eu
+EXACT_REF="${EXACT_REF:-$(bun -e 'const m=/^const commit = "([0-9a-f]{40})";$/m.exec(await Bun.file("exact.mjs").text()); if (!m) { console.error("exact.mjs has no recorded commit; run bun exact.mjs update or set EXACT_REF"); process.exit(1); } console.log(m[1])')}"
 export EXACT="$PWD/../exact"
 git clone https://github.com/expo/exact.git "$EXACT"
 git -C "$EXACT" checkout --detach "$EXACT_REF"

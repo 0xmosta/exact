@@ -387,3 +387,31 @@ test('a native verb refuses before writing when its platform\'s setup is missing
 
 // LLP 1153 D1.4, D2.1: the app's files say whether it authored a workspace; a workspace above it owns it only when its
 // members list the app or one of its crates, as Cargo reads them.
+
+test('exact.mjs records the Exact commit, hints checkout when missing, and warns on mismatch (#2695)', async () => {
+  const { commitMismatchWarning } = await import('../scripts/app-cli.mjs');
+  const root = realpathSync(resolve(import.meta.dir, '..'));
+  const head = spawnSync('git', ['-C', root, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).stdout.trim();
+  const parent = realpathSync(mkdtempSync(resolve(tmpdir(), 'exact-commit-')));
+  try {
+    const app = resolve(parent, 'pinned');
+    createApp(app);
+    const launcher = readFileSync(resolve(app, 'exact.mjs'), 'utf8');
+    const recorded = /^const commit = "([0-9a-f]{40})";$/m.exec(launcher)?.[1];
+    assert.equal(recorded, head);
+    // Matching commit produces no warning; a different 40-hex commit produces an advisory warning.
+    assert.equal(commitMismatchWarning(head, root), null);
+    assert.equal(commitMismatchWarning(null, root), null);
+    const other = '0'.repeat(40);
+    const warn = commitMismatchWarning(other, root);
+    assert.ok(warn && warn.includes(other.slice(0, 9)) && warn.includes(head.slice(0, 9)) && warn.includes(`git -C ${root} checkout --detach ${other}`), warn);
+    // Missing checkout prints the recorded commit and reproducible checkout command on line 2.
+    rmSync(resolve(app, '.exact/checkout'), { force: true });
+    const missing = spawnSync(process.execPath, [resolve(app, 'exact.mjs'), '--help'], {
+      cwd: app, env: { ...process.env, EXACT: resolve(parent, 'missing'), EXACT_FEEDBACK: '0' }, encoding: 'utf8',
+    });
+    assert.equal(missing.status, 1);
+    assert.ok(missing.stderr.includes(`recorded Exact commit: ${head}`), missing.stderr);
+    assert.ok(missing.stderr.includes(`git -C <dir> checkout --detach ${head}`), missing.stderr);
+  } finally { rmSync(parent, { recursive: true, force: true }); }
+});

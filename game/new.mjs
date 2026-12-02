@@ -1114,6 +1114,8 @@ function commandsFor(dir, name, {game = false} = {}) {
   const pinned = `.bun-${JSON.parse(readFileSync(resolve(ROOT, 'package.json'), 'utf8')).packageManager.replace('bun@', '')}/bin/bun`;
   const old = existsSync(resolve(dir, 'exact.mjs')) ? readFileSync(resolve(dir, 'exact.mjs'), 'utf8') : '';
   const seed = /const seed = ("(?:\\.|[^"\\])*");/.exec(old)?.[1] ?? JSON.stringify(checkoutSeed(dir));
+  const head = spawnSync('git', ['-C', ROOT, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).stdout?.trim();
+  const commit = /^[0-9a-f]{40}$/.test(head ?? '') ? head : null;
   return `#!/bin/sh
 ':' //; if [ -n "$BUN" ]; then exec "$BUN" "$0" "$@"; elif [ -x "$HOME/${pinned}" ]; then exec "$HOME/${pinned}" "$0" "$@"; elif command -v bun >/dev/null 2>&1; then exec bun "$0" "$@"; elif [ -x "$HOME/.bun/bin/bun" ]; then exec "$HOME/.bun/bin/bun" "$0" "$@"; else exec bun "$0" "$@"; fi
 // ${name}'s commands: \`bun exact.mjs --help\` lists the verbs. The seed only discovers the local checkout.
@@ -1122,11 +1124,12 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { basename, dirname, relative, resolve } from 'node:path';
 const seed = ${seed};
+const commit = ${JSON.stringify(commit)};
 ${worktreePaths.toString()}
 ${checkoutLocation.toString()}
 ${linkCheckout.toString()}
 let checkout;
-try { checkout = linkCheckout(import.meta.dir, seed); }
+try { checkout = linkCheckout(import.meta.dir, seed, undefined, commit); }
 catch (error) { console.error(error.message); process.exit(1); }
 const EXACT = checkout.physical;
 if (checkout.retargeted) process.env.EXACT_REFRESH_FILE_DEPENDENCIES = EXACT;
@@ -1142,7 +1145,7 @@ if (process.env.EXACT_REFRESH_FILE_DEPENDENCIES === EXACT) {
   installedFileDependencies(import.meta.dir);
 }
 const { run } = await import(resolve(EXACT, 'scripts/app-cli.mjs'));
-process.exit(await run({ dir: import.meta.dir, name: ${JSON.stringify(name)},${game ? ' game: true,' : ''} exact2: EXACT, args: process.argv.slice(2) }));
+process.exit(await run({ dir: import.meta.dir, name: ${JSON.stringify(name)},${game ? ' game: true,' : ''} commit, exact2: EXACT, args: process.argv.slice(2) }));
 `;
 }
 

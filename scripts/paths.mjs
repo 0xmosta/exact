@@ -264,16 +264,19 @@ export function checkoutSeed(app, checkout = CHECKOUT) {
 }
 
 /** Checkout discovery is embedded verbatim in dependency-free launchers. */
-export function checkoutLocation(app, seed, override) {
+export function checkoutLocation(app, seed, override, commit) {
   app = realpathSync(app);
   const link = resolve(app, '.exact/checkout');
   const valid = path => existsSync(resolve(path, 'scripts/app-cli.mjs'));
+  const hint = typeof commit === 'string' && /^[0-9a-f]{40}$/.test(commit)
+    ? `\n  recorded Exact commit: ${commit} (git clone https://github.com/expo/exact.git <dir> && git -C <dir> checkout --detach ${commit})`
+    : '';
   const { top, main: mainRoot } = worktreePaths(app);
   const main = mainRoot ? resolve(mainRoot, relative(top, app)) : null;
   let checkout;
   if (override !== undefined) {
     checkout = resolve(app, override);
-    if (!valid(checkout)) throw new Error(`no Exact checkout at ${checkout} (no scripts/app-cli.mjs): set EXACT= to the checkout`);
+    if (!valid(checkout)) throw new Error(`no Exact checkout at ${checkout} (no scripts/app-cli.mjs): set EXACT= to the checkout${hint}`);
   } else if (valid(link)) checkout = link;
   else {
     checkout = (seed === undefined ? [] : [resolve(app, seed), ...(main ? [resolve(main, seed)] : [])]).find(valid);
@@ -287,7 +290,7 @@ export function checkoutLocation(app, seed, override) {
           if (valid(path)) candidates.set(realpathSync(path), path);
         }
       }
-      if (candidates.size !== 1) throw new Error(`no unambiguous Exact checkout for ${app}: set EXACT= to the checkout${candidates.size ? ' (' + [...candidates.values()].join(', ') + ')' : ''}`);
+      if (candidates.size !== 1) throw new Error(`no unambiguous Exact checkout for ${app}: set EXACT= to the checkout${candidates.size ? ' (' + [...candidates.values()].join(', ') + ')' : ''}${hint}`);
       checkout = [...candidates.values()][0];
     }
   }
@@ -309,10 +312,10 @@ export function checkoutOf(appDir, env = process.env) {
 }
 
 /** Bootstrap the app-local link before importing any checkout code. */
-export function linkCheckout(app, seed, override = process.env.EXACT ?? process.env.EXACT2) {
+export function linkCheckout(app, seed, override = process.env.EXACT ?? process.env.EXACT2, commit) {
   app = realpathSync(app);
   const link = resolve(app, '.exact/checkout');
-  const checkout = checkoutLocation(app, seed, override);
+  const checkout = checkoutLocation(app, seed, override, commit);
   const physical = realpathSync(checkout);
   let previous;
   try { previous = realpathSync(link); } catch { /* A fresh working tree or a broken link. */ }
