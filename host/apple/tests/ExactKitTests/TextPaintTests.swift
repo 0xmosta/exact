@@ -876,4 +876,60 @@ final class TextPaintTests: XCTestCase {
         XCTAssertTrue(try raster([255, 0, 0, 255]).isDrawn, "plain glyph values remain reusable")
         #endif
     }
+
+    func testTransparentNestedInlineBackgroundPreservesParentBackground() throws {
+        #if os(macOS)
+        _ = NSApplication.shared
+        #endif
+        let session = ExactApp.shared.makeSession(label: "transparent-nested-bg")
+        defer { session.destroy() }
+        let green: [Double] = [159, 230, 160, 255]
+        let clear: [Double] = [0, 0, 0, 0]
+        let red: [Double] = [255, 0, 0, 255]
+        func greenCount(_ runs: [[String: Any]]) throws -> Int {
+            session.presenter.apply(wireBatch([
+                ["op": "create", "id": 1, "kind": "text", "style": ["font_size": 20, "line_height": 2]],
+                ["op": "frame", "id": 1, "x": 0, "y": 0, "w": 320, "h": 80],
+                ["op": "paragraph", "id": 1, "runs": runs],
+            ]))
+            let node = try XCTUnwrap(session.presenter.views[1])
+            let spec = node.paragraphSpec()
+            let shot = paint(engine.paragraph(spec, width: 320), spec, size: CGSize(width: 320, height: 80))
+            let bytes = shot.bytes
+            var count = 0
+            for i in stride(from: 0, to: bytes.count, by: 4) {
+                let r = Int(bytes[i]), g = Int(bytes[i + 1]), b = Int(bytes[i + 2]), a = Int(bytes[i + 3])
+                if abs(r - 159) <= 6 && abs(g - 230) <= 6 && abs(b - 160) <= 6 && a > 200 { count += 1 }
+            }
+            return count
+        }
+        let plain = try greenCount([
+            ["id": 2, "parent": 1, "paint": false, "props": [:], "style": ["font_size": 20, "background_color": green]],
+            ["id": 3, "parent": 2, "paint": true, "props": ["text": "sample "], "style": ["font_size": 20]],
+            ["id": 4, "parent": 2, "paint": true, "props": ["text": "children"], "style": ["font_size": 20]],
+        ])
+        let transparent = try greenCount([
+            ["id": 2, "parent": 1, "paint": false, "props": [:], "style": ["font_size": 20, "background_color": green]],
+            ["id": 3, "parent": 2, "paint": true, "props": ["text": "sample "], "style": ["font_size": 20, "background_color": clear]],
+            ["id": 4, "parent": 2, "paint": true, "props": ["text": "children"], "style": ["font_size": 20, "background_color": clear]],
+        ])
+        let nestedTransparent = try greenCount([
+            ["id": 2, "parent": 1, "paint": false, "props": [:], "style": ["font_size": 20, "background_color": green]],
+            ["id": 5, "parent": 2, "paint": false, "props": [:], "style": ["font_size": 20, "background_color": clear]],
+            ["id": 3, "parent": 5, "paint": true, "props": ["text": "sample "], "style": ["font_size": 20, "background_color": clear]],
+            ["id": 4, "parent": 5, "paint": true, "props": ["text": "children"], "style": ["font_size": 20, "background_color": clear]],
+        ])
+        XCTAssertGreaterThan(plain, 200)
+        XCTAssertEqual(transparent, plain)
+        XCTAssertEqual(nestedTransparent, plain)
+
+        // A transparent child with its own border still paints the parent's background underneath.
+        let bordered = try greenCount([
+            ["id": 2, "parent": 1, "paint": false, "props": [:], "style": ["font_size": 20, "background_color": green]],
+            ["id": 3, "parent": 2, "paint": true, "props": ["text": "sample children", "inlineBorder": "2 2 2 2"],
+             "style": ["font_size": 20, "background_color": clear,
+                       "border_top_color": red, "border_right_color": red, "border_bottom_color": red, "border_left_color": red]],
+        ])
+        XCTAssertGreaterThan(bordered, 100)
+    }
 }

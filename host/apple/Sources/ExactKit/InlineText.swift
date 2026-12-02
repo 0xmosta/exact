@@ -9,6 +9,10 @@ extension InlineText {
     var namesTint: Bool {
         colorRef?.namesTint == true || backgroundRef?.namesTint == true || paint.namesTint || borderColors.contains { $0?.namesTint == true }
     }
+    /// Whether resolved colour channels (`[r,g,b,a]` or wide 9-element) have non-zero alpha.
+    private static func hasVisibleAlpha(_ c: [Double]) -> Bool {
+        (c.count == 9 ? c[8] : c.count >= 4 ? c[3] : 0) > 0
+    }
     /// The run in its paragraph owner's traits: `contrast` and `elevated`
     /// as `BatchValue.channels` takes them (LLP 1095 D5).
     func run(dark: Bool, contrast: Bool? = nil, elevated: Bool = false, tint: PlatformColor? = nil) -> Run {
@@ -18,6 +22,7 @@ extension InlineText {
         if let colorRef { value.color = colorRef.channels(dark: dark, contrast: contrast, elevated: elevated, tint: tint) }
         value.fixedInk = fixedInk
         if let backgroundRef { value.background = backgroundRef.channels(dark: dark, contrast: contrast, elevated: elevated, tint: tint) }
+        if let bg = value.background, !Self.hasVisibleAlpha(bg) { value.background = nil }
         if value.border != nil {
             let current = value.color ?? SystemColor.canvasTextChannels(dark: dark, contrast: contrast)
             value.border?.colors = borderColors.map { $0?.channels(dark: dark, contrast: contrast, elevated: elevated, tint: tint) ?? current }

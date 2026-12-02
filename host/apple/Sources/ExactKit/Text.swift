@@ -87,7 +87,7 @@ final class PresentedText: TextPresentation {
             if !r.decoration.contains("line-through"), let c = r.strikeColor { a[.strikethroughColor] = TextEngine.color(c) }
         }
         let fill = r.background.map { TextEngine.color($0).cgColor }.flatMap { $0.alpha > 0 ? $0 : nil }
-        if !r.hidden, fill != nil || r.border != nil {
+        if !r.hidden, fill != nil || r.border != nil || !r.outerBackgrounds.isEmpty {
             let f = a[.font] as! PlatformFont
             let (ascent, descent) = CSSLineBox.content(f as CTFont, scale: scale)
             let outer = r.outerBackgrounds.map {
@@ -121,6 +121,7 @@ final class PresentedText: TextPresentation {
         @discardableResult func add(_ inner: InlineBackground, _ range: NSRange) -> [Int] {
             var added: [Int] = []
             for (depth, fill) in ([inner] + inner.outer).reversed().enumerated() {
+                guard fill.color.alpha > 0 || fill.border != nil else { continue }
                 tabled = tabled || !fill.radii.isEmpty || fill.reach != (0, 0, 0, 0) || fill.border != nil || !inner.outer.isEmpty
                 if let i = at[fill.box] {
                     if range.length > 0 { boxes[i].extent = NSUnionRange(boxes[i].extent, range) }
@@ -258,7 +259,7 @@ extension TextEngine {
             // A background's block padding paints past its line's ink, by as
             // much as any box's (`Run.backgroundAbove`).
             var above: CGFloat = 0, below: CGFloat = 0
-            for run in spec.runs where run.background != nil || run.border != nil {
+            for run in spec.runs where run.background != nil || run.border != nil || !run.outerBackgrounds.isEmpty {
                 above = run.outerBackgrounds.reduce(max(above, run.backgroundAbove)) { max($0, $1.above) }
                 below = run.outerBackgrounds.reduce(max(below, run.backgroundBelow)) { max($0, $1.below) }
             }

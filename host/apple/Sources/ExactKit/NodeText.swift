@@ -360,8 +360,8 @@ extension NodeView {
             // So is one that reaches past its text (its padding), or stands in
             // another's, or beside a box's room, which no background covers
             // but its own boxes', or has a border, sliced at its ends.
-            if !runs.contains(where: { $0.border != nil || $0.background != nil && ($0.backgroundRadii.contains { !$0.isZero } || $0.backgroundBefore != 0 || $0.backgroundAfter != 0
-                                                                   || $0.backgroundAbove != 0 || $0.backgroundBelow != 0 || !$0.outerBackgrounds.isEmpty) })
+            if !runs.contains(where: { $0.border != nil || !$0.outerBackgrounds.isEmpty || $0.background != nil && ($0.backgroundRadii.contains { !$0.isZero } || $0.backgroundBefore != 0 || $0.backgroundAfter != 0
+                                                                   || $0.backgroundAbove != 0 || $0.backgroundBelow != 0) })
                 && !runs.contains(where: { $0.inlineStart != 0 || $0.inlineEnd != 0 }) {
                 for i in runs.indices { runs[i].backgroundBox = 0; runs[i].backgroundRadii = []; runs[i].outerBackgrounds = [] }
             }
