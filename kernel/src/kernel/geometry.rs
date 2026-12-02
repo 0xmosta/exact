@@ -67,12 +67,17 @@ impl Kernel {
     /// lay out, the browser's), is in no root's layout or was under
     /// `display: none` when last laid out.
     pub fn laid_out_frame(&self, key: NodeKey) -> Option<(Frame, bool)> {
+        let slot = self.laid_out_slot(key)?;
+        Some((self.arena.frame(slot), self.unsettled(slot)))
+    }
+
+    pub(super) fn laid_out_slot(&self, key: NodeKey) -> Option<u32> {
         let slot = self.arena.resolve(key)?;
         if self.arena.is_inline_run(slot) || self.arena.flags(slot).has(NodeFlags::CREATED) {
             return None;
         }
         self.root_above(slot)?;
-        Some((self.arena.frame(slot), self.unsettled(slot)))
+        Some(slot)
     }
 
     /// A node's border box as if its `height` were `auto`, with presented

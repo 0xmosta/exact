@@ -18,20 +18,37 @@ extension NodeView {
     /// A box that does not scroll drawn past its laid-out frame by `reach` (`setReach`).
     func reachBox(_ reach: UIEdgeInsets) {
         guard reach != self.reach || !reachGiven else { return }
+        let hadReach = self.reach != .zero
         more.reachGiven = true
         more.reach = reach
         guard let place = grid else { return }
         moveOrPlace {
             let r = reached(place)
-            guard r != nil || bounds.origin != .zero else { return }
+            guard r != nil || hadReach || bounds.origin != .zero else { return }
             let t = transform
             transform = .identity
-            frame = r?.frame ?? place.drawn
+            frame = r?.frame ?? unreachedFrame(at: place)
             bounds.origin = r?.origin ?? .zero
             transform = t
             placeExtension()
             web?.frame = bounds
+            fitArrangement()
         }
+    }
+
+    /// The frame of a box drawn without reach. A grouped list's cell places the row it carries.
+    func unreachedFrame(at place: GridPlace) -> CGRect {
+        let lists = presenter?.groupedLists
+        return lists?.carriesRows == true ? lists?.cellFrame(of: self, at: place) ?? place.drawn : place.drawn
+    }
+
+    /// Lays the arrangement UIKit holds in the box over its bounds, which reach outsets and shifts (LLP 1123 D13,
+    /// "A box that holds an owner"): UIKit resizes a subview with its superview's size and leaves it where it was
+    /// as the bounds' origin moves.
+    func fitArrangement() {
+        #if os(iOS)
+        if #available(iOS 27.1, *), presenter?.session?.ownerLayout == true { presenter?.arrangements.fitReachedBox(self) }
+        #endif
     }
 
     /// LLP 1123 D15: tell an iframe's guest how much of its web view lies in the unsafe area of its
@@ -65,7 +82,7 @@ extension NodeView {
 extension Presenter {
     /// Gives the box `id` its reach (LLP 1123 D13), each edge's distance past its laid-out border box: a
     /// scroller's grows its scroll view, another's its own view, a flat box first taking a view to be
-    /// drawn past its box. Under the owner layout the runtime's `reach` ops supply it, and a
+    /// drawn past its box. Under the owner layout the runtime's `reach` and `holderReach` ops supply it, and a
     /// scroller's comes with its terms (`OwnerBlocks.applyReach`); tests set it directly.
     package func setReach(_ id: UInt32, _ reach: UIEdgeInsets) {
         if flats.isFlat(id), reach != .zero {

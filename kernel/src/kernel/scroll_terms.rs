@@ -113,6 +113,26 @@ impl Kernel {
             .collect()
     }
 
+    /// Each box, no scroller, that is the parent of a content owner's root, a bar's item aside,
+    /// which lies in the bar: the boxes a host could mount an owner's native container in, of
+    /// which it asks [`Self::holder_reach`].
+    pub fn owner_holders(&self) -> Vec<NodeKey> {
+        let arena = &self.arena;
+        let mut holders = Vec::new();
+        for root in arena.blocks.roots() {
+            if !block::owns(arena, root) || arena.blocks.held(root).is_some_and(|b| b.bar_item) {
+                continue;
+            }
+            if let Some(parent) = arena.parent(root).filter(|&p| !area::scroll_view(arena, p)) {
+                let key = arena.key(parent);
+                if !holders.contains(&key) {
+                    holders.push(key);
+                }
+            }
+        }
+        holders
+    }
+
     /// How far the box `key`, no scroller, reaches past its laid-out border box on each edge, top
     /// right bottom left, in points in its layout's space (D13): on each edge
     /// `-exact-safe-area-reach` names, or under `auto` where it paints a plain colour fill, to the
@@ -121,21 +141,40 @@ impl Kernel {
     /// its observations and its geometry keep its laid-out box. `None` for a scroller, whose
     /// terms carry its reach, and for a box not live, not laid out or where the kernel is not told.
     pub fn box_reach(&self, key: NodeKey) -> Option<[f32; 4]> {
+        self.reach_of(key, false)
+    }
+
+    /// [`Self::box_reach`] for the box `key` as the box its host mounts a content owner's native
+    /// container in, as UIKit's arrangement of two panes is mounted in the box it arranges (D13,
+    /// "A box that holds an owner"). Under `auto` it reaches on every edge, as a scroller does, so
+    /// that the container runs to the allocation's edge and the owner inside is handed the band
+    /// and clears it once (D2, "Nested owners clear once"); but on an edge where Exact reserves for
+    /// it (an ancestor's safe-area padding or additional insets, a bar's slot) it reaches nothing,
+    /// since the platform hands the owner inside its band and nothing of what Exact reserves, and
+    /// a container run through the reservation would put that owner's content in it. `none` and
+    /// named edges are its author's, as on any box. Only the host knows which of
+    /// [`Self::owner_holders`] it mounts a container in, and it applies this reach there alone.
+    pub fn holder_reach(&self, key: NodeKey) -> Option<[f32; 4]> {
+        self.reach_of(key, true)
+    }
+
+    /// [`Self::box_reach`], or [`Self::holder_reach`] where `holder`.
+    fn reach_of(&self, key: NodeKey, holder: bool) -> Option<[f32; 4]> {
         let arena = &self.arena;
-        let slot = arena.resolve(key)?;
+        let slot = self.laid_out_slot(key)?;
         if area::scroll_view(arena, slot) {
             return None;
         }
-        self.laid_out_frame(key)?;
         let space = area::band_at(self, slot);
         if !space.placed() {
             return None;
         }
-        let mut named = box_reached(arena, slot);
         // Where the session's canvas paints the document's ground, the first root paints no colour
         // and takes no reach for it (D13, "The session's margins")
         let canvas = space.owner.is_none() && space.margins.iter().any(|&m| m > 0.0);
-        if canvas
+        let mut named = box_reached(arena, slot, holder);
+        if !holder
+            && canvas
             && arena.roots().first() == Some(&slot)
             && arena.style(slot).rare.safe_area_reach == SafeAreaReach::Auto
         {
@@ -144,8 +183,11 @@ impl Kernel {
         let Some(band) = space.band.filter(|_| named.contains(&true)) else {
             return Some([0.0; 4]);
         };
-        let sides = sides(arena, slot, &space, band, None).0;
-        Some(reach_on(arena, slot, &space, &sides, named))
+        let (edges, reserving, _, _) = sides(arena, slot, &space, band, None);
+        if holder && arena.style(slot).rare.safe_area_reach == SafeAreaReach::Auto {
+            named = std::array::from_fn(|e| named[e] && !reserving[e]);
+        }
+        Some(reach_on(arena, slot, &space, &edges, named))
     }
 
     /// The edges, top right bottom left, the box `key` names to mirror its picture on (D13's
@@ -505,10 +547,10 @@ fn drawn_through(style: &StyleProps) -> bool {
 }
 
 /// The edges a non-scrolling box reaches on (D13): those `-exact-safe-area-reach` names, or under
-/// `auto` every edge where it paints a plain fill. None for a box whose edge is its host's drawing
-/// (a text, a replaced box, a control), one that clips its overflow or one drawn through what stops
-/// reach, which show no strip of an extension either.
-fn box_reached(arena: &NodeArena, slot: u32) -> [bool; 4] {
+/// `auto` every edge where it paints a plain fill, or holds an owner (`holder`). None for a box
+/// whose edge is its host's drawing (a text, a replaced box, a control), one that clips its
+/// overflow or one drawn through what stops reach, which show no strip of an extension either.
+fn box_reached(arena: &NodeArena, slot: u32, holder: bool) -> [bool; 4] {
     let (x, y) = area::overflow(arena, slot);
     let style = arena.style(slot);
     if arena.node_type(slot) != crate::NodeType::View
@@ -521,7 +563,7 @@ fn box_reached(arena: &NodeArena, slot: u32) -> [bool; 4] {
     // An edge it extends on has its strip drawn by the extension's mirror (D13)
     let extended = extended(arena, slot);
     let named = match style.rare.safe_area_reach == SafeAreaReach::Auto {
-        true => [plain_fill(arena, slot); 4],
+        true => [holder || plain_fill(arena, slot); 4],
         false => reached(arena, slot),
     };
     std::array::from_fn(|e| named[e] && !extended[e])

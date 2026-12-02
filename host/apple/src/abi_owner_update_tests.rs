@@ -655,6 +655,64 @@ fn under_the_owner_layout_a_batch_carries_the_terms_the_reach_and_the_placement_
 }
 
 #[test]
+fn a_batch_carries_styled_and_holder_reach_separately_until_the_childs_block_is_withdrawn() {
+    let plan = contract::compile(
+        r##"component Page
+  view
+    column
+      column testId="route" width=390 height="100%"
+        box -exact-safe-area-bar="top" height=50
+        box testId="holder" flex-grow=1 background-color="#336699"
+          box testId="pane"
+"##,
+    )
+    .unwrap()
+    .encode();
+    let mut bridge = Bridge::new();
+    bridge.set_launch_modes(2);
+    bridge.boot(&plan, StorageModule::default(), Hooks::none(), 390.0, 844.0);
+    let k = bridge.host.as_ref().unwrap().runner().kernel();
+    let id = |test: &str| k.node_by_key(k.find_by_test_id(test)[0]).unwrap().id;
+    let [route, holder, pane] = ["route", "holder", "pane"].map(id);
+    let band = OwnerUpdate {
+        band: Some([47.0, 0.0, 34.0, 0.0]),
+        ..OwnerUpdate::default()
+    };
+    let reaches = |batch: &str| -> Vec<serde_json::Value> {
+        let batch: serde_json::Value = serde_json::from_str(batch).unwrap();
+        assert!(batch["error"].is_null(), "{batch}");
+        batch["ops"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|op| (op["op"] == "reach" || op["op"] == "holderReach") && op["id"] == holder)
+            .cloned()
+            .collect()
+    };
+    let initial = [
+        block(route, 390.0),
+        record(route, &band.encode()),
+        block(pane, 390.0),
+    ]
+    .concat();
+    assert_eq!(
+        reaches(&covers(&mut bridge, &initial)),
+        [
+            serde_json::json!({"op": "reach", "id": holder, "reach": [97, 0, 34, 0]}),
+            serde_json::json!({"op": "holderReach", "id": holder, "reach": [0, 0, 34, 0]}),
+        ]
+    );
+    let forget: Vec<u8> = [pane, 5, 0, 0, 0, 0]
+        .into_iter()
+        .flat_map(u32::to_le_bytes)
+        .collect();
+    assert_eq!(
+        reaches(&covers(&mut bridge, &forget)),
+        [serde_json::json!({"op": "holderReach", "id": holder})]
+    );
+}
+
+#[test]
 fn under_the_owner_layout_a_batch_carries_the_scrollers_each_owner_registers() {
     // The route's scroller meets its top band and nothing scrolls at its bottom: the batch carries
     // the scroller on the top and none on the bottom, the same update again carries nothing, and

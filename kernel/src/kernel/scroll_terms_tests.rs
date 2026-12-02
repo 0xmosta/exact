@@ -607,6 +607,84 @@ fn the_scrollers_and_the_boxes_that_can_reach_follow_their_type_and_style() {
 }
 
 #[test]
+fn a_holder_reaches_only_the_edges_it_touches() {
+    let band = [47.0, 18.0, 34.0, 12.0];
+    let mut k = owner_with(
+        Some(band),
+        &[],
+        &[(3, vec![(StyleId::Height, "0")]), (4, column(&[]))],
+        &[],
+        &[],
+        None,
+    );
+    let holder = k.arena.key(slot(&k, 4));
+    assert_eq!(k.holder_reach(holder), Some(band));
+    assert_eq!(frame(&k, 4), (12.0, 47.0, 360.0, 763.0));
+
+    k.apply(0, 2, &[style(3, vec![], &[(StyleId::Height, "10")])])
+        .unwrap();
+    lay_out(&mut k);
+    assert_eq!(
+        k.holder_reach(holder),
+        Some([0.0, band[1], band[2], band[3]])
+    );
+}
+
+#[test]
+fn a_holder_obeys_named_edges_and_clipping() {
+    for (rows, reach) in [
+        (reach("none").to_vec(), [0.0; 4]),
+        (reach("bottom").to_vec(), [0.0, 0.0, BAND[2], 0.0]),
+        (
+            vec![(StyleId::OverflowX, "clip"), (StyleId::OverflowY, "clip")],
+            [0.0; 4],
+        ),
+    ] {
+        let k = holding(&[(4, column(&rows))], None);
+        assert_eq!(k.holder_reach(k.arena.key(slot(&k, 4))), Some(reach));
+    }
+}
+
+#[test]
+fn a_holder_stays_inside_ancestor_padding_on_the_reserved_edge() {
+    let band = [47.0, 18.0, 34.0, 12.0];
+    let mut k = owner_with(
+        Some(band),
+        &[],
+        &[(3, column(&[(StyleId::SafeAreaPaddingTop, "12")]))],
+        &[(3, 4, column(&[]))],
+        &[],
+        None,
+    );
+    assert_eq!(frame(&k, 4), (12.0, 59.0, 360.0, 751.0));
+    let holder = k.arena.key(slot(&k, 4));
+    assert_eq!(
+        k.holder_reach(holder),
+        Some([0.0, band[1], band[2], band[3]])
+    );
+
+    k.apply(0, 2, &[style(4, vec![], &reach("top"))]).unwrap();
+    lay_out(&mut k);
+    assert_eq!(k.holder_reach(holder), Some([59.0, 0.0, 0.0, 0.0]));
+    assert_eq!(k.holder_reach(holder), k.box_reach(holder));
+}
+
+#[test]
+fn a_holder_with_a_fill_stays_inside_a_reserved_bar_slot() {
+    let k = holding(
+        &[
+            (3, bar("top", "50")),
+            (4, column(&[(StyleId::BackgroundColor, "#336699")])),
+        ],
+        None,
+    );
+    let holder = k.arena.key(slot(&k, 4));
+    assert_eq!(frame(&k, 4), (0.0, 97.0, 390.0, 713.0));
+    assert_eq!(k.box_reach(holder), Some([97.0, 0.0, BAND[2], 0.0]));
+    assert_eq!(k.holder_reach(holder), Some([0.0, 0.0, BAND[2], 0.0]));
+}
+
+#[test]
 fn an_owners_root_that_scrolls_reaches_under_the_keys_with_its_padding_on_them() {
     // Unpadded, it reaches through the keyboard and takes it
     let k = owner_with(

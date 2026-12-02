@@ -62,6 +62,21 @@ final class BoxReachIOSTests: XCTestCase {
         XCTAssertEqual(box.bounds.origin, .zero)
     }
 
+    func testWithdrawingBottomOrRightReachRestoresTheLaidOutFrame() throws {
+        guard let scene = hostedWindowScene() else { throw missing("scene", "reach is drawn in a window") }
+        let p = presenter(in: scene), box = try view(p, 2)
+        let laidOut = box.frame
+        for reach in [UIEdgeInsets(top: 0, left: 0, bottom: 34, right: 0),
+                      UIEdgeInsets(top: 0, left: 0, bottom: 0, right: 18)] {
+            p.setReach(box.id, reach)
+            XCTAssertEqual(box.frame, CGRect(x: laidOut.minX, y: laidOut.minY,
+                                             width: laidOut.width + reach.right, height: laidOut.height + reach.bottom))
+            XCTAssertEqual(box.bounds.origin, .zero)
+            p.setReach(box.id, .zero)
+            XCTAssertEqual(box.frame, laidOut)
+        }
+    }
+
     /// A text area that reaches keeps its text where layout put it (LLP 1123 D15): its text view fills
     /// the reached frame, and its text container's inset grows by the reach, so the first line stays put.
     func testATextAreaThatReachesKeepsItsTextWhereLayoutPutIt() throws {

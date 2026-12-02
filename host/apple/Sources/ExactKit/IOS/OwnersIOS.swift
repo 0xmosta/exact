@@ -259,6 +259,20 @@ package final class OwnerBlocks {
     /// The scroller each owner registers on its top and bottom, by the owner's root, as the kernel's solve gives them
     /// (`edgeScrollers` ops; LLP 1123, the insets model's rule 4).
     package private(set) var edgeScrollers: [UInt32: (top: UInt32?, bottom: UInt32?)] = [:]
+    #if os(iOS)
+    /// What the kernel last sent for each box that does not scroll: its own reach (`reach` ops) and the reach it takes as
+    /// the box an owner's native container is mounted in (`holderReach` ops; LLP 1123 D13, "A box that holds an owner").
+    private var boxReach: [UInt32: UIEdgeInsets] = [:], holderReach: [UInt32: UIEdgeInsets] = [:]
+
+    /// Gives box `id` the reach that applies now: a holder's, where the kernel sent one, while UIKit's arrangement is
+    /// mounted in it (`ArrangementHost.entries`), which the arrangement asks for again as it mounts and retires one,
+    /// else the box's own. `holderOnly`: a holder's reach arrived, which a box with no arrangement leaves alone.
+    func applyBoxReach(_ id: UInt32, holderOnly: Bool = false) {
+        let mounted = if #available(iOS 27.1, *) { presenter.arrangements.entries[id] != nil } else { false }
+        if holderOnly, !mounted { return }
+        presenter.setReach(id, (mounted ? holderReach[id] ?? boxReach[id] : boxReach[id]) ?? .zero)
+    }
+    #endif
     /// Where the owner whose root `id` is laid out at `laid` lies by its own placement, in the same coordinates: its block
     /// set in by its own insets, margins and size with nothing cleared, which a change of its clearance cannot move;
     /// `laid` without the owner layout
@@ -313,8 +327,17 @@ package final class OwnerBlocks {
     init(_ presenter: Presenter) { self.presenter = presenter }
 
     /// The batch's `block` op, one with no size taking the block away, and under the owner layout its `rootOffset`,
-    /// `edgeScrollers`, `reach` and `scrollTerms` ops (`applyReach`).
+    /// `edgeScrollers`, `reach`, `holderReach` and `scrollTerms` ops (`applyReach`).
     func applied(_ op: BatchOp) {
+        if op.op == .destroy {
+            rootOffsets[op.id] = nil
+            edgeScrollers[op.id] = nil
+            #if os(iOS)
+            boxReach[op.id] = nil
+            holderReach[op.id] = nil
+            #endif
+            return
+        }
         let name = op.payload["op"] as? String
         if name == "block" { blockRects[op.id] = op.blockRect }
         if name == "rootOffset" {
@@ -326,7 +349,7 @@ package final class OwnerBlocks {
             edgeScrollers[op.id] = edges.flatMap { $0.count == 2 ? ($0[0], $0[1]) : nil }
         }
         #if os(iOS) || os(tvOS)
-        if name == "reach" || name == "scrollTerms" { applyReach(op, terms: name == "scrollTerms") }
+        if let name, name == "reach" || name == "holderReach" || name == "scrollTerms" { applyReach(op, name: name) }
         #endif
     }
 
@@ -362,15 +385,22 @@ package final class OwnerBlocks {
     }
 
     #if os(iOS) || os(tvOS)
-    /// LLP 1123 D13, D14: the kernel's reach for a box that does not scroll (a `reach` op), or its terms for a
-    /// scroller (`terms`, a `scrollTerms` op), as the runtime sends them when they change (the Apple host's
-    /// `emit_reach`). A box's reach is applied at once. A scroller's terms are kept on its node and written, reach and
+    /// LLP 1123 D13, D14: the kernel's reach for a box that does not scroll (a `reach` op, or a `holderReach` op for the
+    /// box an owner's container may be mounted in), or its terms for a scroller (a `scrollTerms` op), as the runtime
+    /// sends them when they change (the Apple host's `emit_reach`). A box's reach is applied at once
+    /// (`applyBoxReach`). A scroller's terms are kept on its node and written, reach and
     /// then insets, once the batch's frames stand and its scroll view is mounted (`writeScrollers`); withdrawn, the
     /// scroller reaches nothing and the writer lets it go (`NodeView.writeTerms`).
-    private func applyReach(_ op: BatchOp, terms: Bool) {
-        guard terms else {
+    private func applyReach(_ op: BatchOp, name: String) {
+        guard name == "scrollTerms" else {
             let r = (op.payload["reach"] as? [Any])?.compactMap { ($0 as? NSNumber).map { CGFloat($0.doubleValue) } }
-            presenter.setReach(op.id, r?.count == 4 ? ScrollInsetsIOS.edgeInsets(r ?? []) : .zero)
+            let reach = r.flatMap { $0.count == 4 ? ScrollInsetsIOS.edgeInsets($0) : nil }
+            #if os(iOS)
+            if name == "holderReach" { holderReach[op.id] = reach } else { boxReach[op.id] = reach }
+            applyBoxReach(op.id, holderOnly: name == "holderReach")
+            #else
+            if name == "reach" { presenter.setReach(op.id, reach ?? .zero) }
+            #endif
             return
         }
         guard let v = presenter.views[op.id] else { return }
@@ -780,6 +810,10 @@ package final class OwnerBlocks {
         blockRects = [:]
         rootOffsets = [:]
         edgeScrollers = [:]
+        #if os(iOS)
+        boxReach = [:]
+        holderReach = [:]
+        #endif
         #if os(iOS) || os(tvOS)
         toldUpdates = [:]
         pending = [:]

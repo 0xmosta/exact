@@ -172,7 +172,7 @@ extension Presenter {
         v.transform = .identity
         // A box that does not scroll is drawn past its frame by its reach (LLP 1123 D13)
         let reached = v.reached(place)
-        let framed = reached?.frame ?? (groupedLists?.carriesRows == true ? groupedLists?.cellFrame(of: v, at: place) ?? place.drawn : place.drawn)
+        let framed = reached?.frame ?? v.unreachedFrame(at: place)
         if v.kind == "native", framed.size != v.frame.size, UIView.inheritedAnimationDuration > 0, let natives = session?.natives {
             natives.resize(v) { v.frame = framed }
         } else if v.frame != framed {
@@ -194,6 +194,7 @@ extension Presenter {
         v.overlay?.frame = v.bounds
         v.placeExtension()
         v.web?.frame = v.bounds
+        if v.reach != .zero || reached != nil { v.fitArrangement() }
         v.fitScroll()
         v.applyTransform()
         if v.surface != nil { v.applySurface() } // its size is the laid-out one plus `layoutResize`

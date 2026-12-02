@@ -706,10 +706,10 @@ final class ContentOwnersIOSTests: XCTestCase {
     /// A fixture booted in a window of the test host's scene, `size` large:
     /// UIKit presents a sheet only from a window a scene holds. The native
     /// fixture unless `plan` names another of the plans the test run builds.
-    private func fixture(_ label: String, _ size: CGSize, plan key: String = "EXACT_FIXTURE_PLAN") throws -> ExactSession {
+    func fixture(_ label: String, _ size: CGSize, plan key: String = "EXACT_FIXTURE_PLAN", ownerLayout: Bool = false) throws -> ExactSession {
         let env = ProcessInfo.processInfo.environment
         let plan = try Data(contentsOf: URL(fileURLWithPath: try XCTUnwrap(env[key], "build.mjs --test --ios compiles \(key)")))
-        let session = ExactApp.shared.makeSession(label: label)
+        let session = ExactApp.shared.makeSession(label: label, ownerLayout: ownerLayout)
         sessions.append(session)
         let view = ExactView(session: session)
         let host = UIViewController()
