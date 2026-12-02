@@ -126,29 +126,33 @@ function select(from, to) {
     if (typeof from.selectionStart === 'number') to.setSelectionRange(from.selectionStart, from.selectionEnd, from.selectionDirection);
   } catch {}
 }
-// What names an element of a rendered row (LLP 1048.001 D5): its tag and its identifying attributes.
-const NAMES = ['data-exact-on', 'id', 'data-testid', 'href', 'type', 'name', 'role', 'aria-label'];
-const named = e => JSON.stringify([e.localName, NAMES.map(k => e.getAttribute(k))]),
-  text = e => (e.matches('input, textarea, select') ? '' : e.textContent);
-/** Before the waiting row `old` adopts, where its `nodes` are: each element from the row's own down to the node by
- * its name and its place among its parent's children, and the node's text. Adoption writes the plan's attributes over
- * the rendered ones before it finds that the row is not the plan's, so the names are the rendered row's only now.
- * Answers what finds them in the row built afresh, `first` if it is one element: a node's element there is the one at
- * the same place under the same names with the same text, and null where any differs, so nothing reaches a control
- * that took another's place (issues/closed/20261112-review-boot-events-replay-on-unrelated-controls.md). The focus the
- * row held moves to its element. */
+// What names a control of a rendered row (LLP 1048.001 D5): its tag, the attributes that say which control it is
+// (`IDS`) and those that say what kind (`KINDS`). One that no attribute identifies is told from another in its place by
+// its text, unless the reader edits it.
+const IDS = ['id', 'data-testid', 'href', 'name', 'aria-label'],
+  KINDS = ['data-exact-on', 'type', 'role'];
+const named = e => JSON.stringify([e.localName, [...IDS, ...KINDS].map(k => e.getAttribute(k)),
+  IDS.some(k => e.hasAttribute(k)) || e.matches('input, textarea, select') ? '' : e.textContent]);
+/** Before the waiting row `old` adopts, where its `nodes` are: each one's name, and its place among its parent's
+ * children at each step down from the row's element. Adoption writes the plan's attributes over the rendered ones
+ * before it finds that the row is not the plan's, so the names are the rendered row's only now. Answers what finds them
+ * in the row built afresh, `first` if it is one element: a node's element there is the one at the same place with the
+ * same name, and null where there is none, so nothing reaches a control that took another's place
+ * (issues/closed/20261112-review-boot-events-replay-on-unrelated-controls.md). The elements above the control are not
+ * compared: one of them differing, the row's own tag most often, is why the row was built afresh. The focus the row
+ * held moves to its element. */
 function keep(old, nodes) {
   const active = document.activeElement;
   const places = nodes.map(node => {
     const path = [];
-    for (let e = node; e !== old; e = e.parentElement) path.unshift([[...e.parentNode.children].indexOf(e), named(e)]);
-    return [node, path, text(node)];
-  }), row = named(old);
+    for (let e = node; e !== old; e = e.parentElement) path.unshift([...e.parentNode.children].indexOf(e));
+    return [node, path, named(node)];
+  });
   return first => {
-    const now = new Map(places.map(([node, path, was]) => {
-      let to = first && named(first) === row ? first : null;
-      for (const [i, name] of path) to = to?.children[i] && named(to.children[i]) === name ? to.children[i] : null;
-      return [node, to && text(to) === was ? to : null];
+    const now = new Map(places.map(([node, path, name]) => {
+      let to = first;
+      for (const i of path) to = to?.children[i];
+      return [node, to && named(to) === name ? to : null];
     }));
     const to = now.get(active);
     if (to) {
@@ -164,16 +168,16 @@ function keep(old, nodes) {
 // once its target has left the document, and a key or an edit goes only to the element that held the focus when it
 // began. A finger's touch is its own first sign, and its click goes to the element under it as it lifts. The acts
 // adopt too, for one that no sign came before (a script's, an assistive tool's, a press with no pointer move before
-// it): on a row built afresh that act is lost, as its target has left the document, and the journal says so.
+// it): on a row built afresh that act is lost, as its target has left the document. The journal says so, nothing
+// above the row hears it, and the browser does nothing more with it: it would follow a link that has left the document.
 const SIGNS = ['pointerover', 'focusin', 'pointerdown', 'mousedown', 'touchstart', 'click', 'keydown', 'beforeinput', 'input', 'change'],
-  LOST = new Set(['click', 'keydown', 'beforeinput', 'input', 'change']),
-  // A waiting row must never make the page's touches wait for script.
-  HEARD = { capture: true, passive: true };
+  LOST = new Set(['click', 'keydown', 'beforeinput', 'input', 'change']);
 let Rows = null;
 /** Adopt the waiting `rows` under `root` as the reader reaches them; with no rows, stop. */
 function hear(root, rows) {
   Rows = rows;
-  for (const t of SIGNS) root?.[rows ? 'addEventListener' : 'removeEventListener'](t, reach, HEARD);
+  // A waiting row must never make the page's touches wait for script: only an act that may be lost is cancelable here.
+  for (const t of SIGNS) root?.[rows ? 'addEventListener' : 'removeEventListener'](t, reach, { capture: true, passive: !LOST.has(t) });
 }
 function reach(ev) {
   const x = Rows.at(ev.target);
@@ -181,10 +185,10 @@ function reach(ev) {
   const afresh = Rows.adopt(x);
   Rows.done();
   if (!afresh) return;
-  // The focus moved with its row (`keep`), whose control heard its own arrive. No ancestor takes for its own an act
-  // that a control of the row would have kept: the row has left the document, so `closest` looks no further than it.
+  // The focus moved with its row (`keep`), whose control heard its own arrive.
   const focus = ev.type === 'focusin';
-  if (!focus && !(LOST.has(ev.type) && ev.target.closest?.('[data-exact-on]'))) return;
+  if (!focus && !LOST.has(ev.type)) return;
   ev.stopImmediatePropagation();
+  if (!focus) ev.preventDefault();
   if (!(focus && afresh.get(ev.target))) say(`document: ${ev.type === 'input' ? 'an' : 'a'} ${ev.type} was dropped (its row was built afresh)`);
 }

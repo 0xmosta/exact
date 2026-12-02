@@ -259,6 +259,8 @@ test('a list that changes adopts its own waiting rows and leaves the other lists
 // than the plan builds it, so adopting it builds it afresh. Whether a press ends in a click, and where it lands, is
 // the browser's, so the browser's own input is what these drive.
 const engineTest = await engineTests(['chromium', 'webkit']);
+// WebKit's Tab stops at fields only; with Option it stops at a button too.
+const TAB = { chromium: 'Tab', webkit: 'Alt+Tab' };
 for (const engine of ['chromium', 'webkit']) engineTest[engine](`a press, a key or an edit on a waiting row built afresh reaches the new row's control on ${engine}`, () => fixture(async (page, browser) => {
   const render = () => {
     const root = document.getElementById('exact-root');
@@ -277,6 +279,13 @@ for (const engine of ['chromium', 'webkit']) engineTest[engine](`a press, a key 
       `<section><input type="range" data-exact-on="input" data-testid="range-6"></section>`,
       `<div>${field(7)}<i></i></div>`,
       stale(8), stale(9), stale(10), stale(11), stale(12),
+      // The same button under another row element, and under another label.
+      stale(13),
+      `<div><button data-exact-on="press" data-testid="pick-14">Choose</button>${field(14)}<i></i></div>`,
+      stale(15),
+      `<div><button data-exact-on="press" data-testid="pick-16">Choose</button><i></i></div>`,
+      // A link with no handler of its own.
+      `<section><a href="#seventeen" data-testid="link-17">Seventeen</a></section>`,
     ].join('') + '</div>';
     for (const e of root.firstChild.children) e.dataset.rendered = '';
     // What the reader typed and selected before the runtime ran.
@@ -285,16 +294,17 @@ for (const engine of ['chromium', 'webkit']) engineTest[engine](`a press, a key 
     typed.focus();
     typed.setSelectionRange(1, 3);
   };
-  const mount = async () => {
+  const mount = async (early = [['click', 'archive-2'], ['click', 'pick-3'], ['input', 'field-3']]) => {
     await import('/host/web-js/page-checkpoint.js');
     const rt = await import('/host/web-js/rt.js');
     const root = document.getElementById('exact-root'), at = name => root.querySelector(`[data-testid=${name}]`);
     // What capture.js kept of the reader's acts before the runtime ran.
-    globalThis.exact = { taps: () => [{ type: 'click', target: at('archive-2') }, { type: 'click', target: at('pick-3') }, { type: 'input', target: at('field-3') }] };
+    globalThis.exact = { taps: () => early.map(([type, name]) => ({ type, target: at(name) })) };
     rt.checkpoint().kept = new Map();
     const heard = [];
     root.addEventListener('focusin', ev => ev.target.dataset.testid === 'field-7' && heard.push('focusin field-7'));
     root.addEventListener('beforeinput', ev => heard.push(`beforeinput ${ev.target.dataset.testid} ${ev.data}`));
+    root.addEventListener('click', ev => ev.target.localName === 'a' && heard.push(`click ${ev.target.dataset.testid}`));
     globalThis.state = () => ({
       heard: heard.splice(0),
       afresh: [...root.firstChild.children].flatMap((e, i) => 'rendered' in e.dataset ? [] : [i]),
@@ -307,15 +317,16 @@ for (const engine of ['chromium', 'webkit']) engineTest[engine](`a press, a key 
     performance.now = () => elapsed += 100;
     Object.defineProperty(globalThis, 'scheduler', { value: { postTask: () => new Promise(() => {}) }, configurable: true });
     try {
-      rt.mount(() => rt.each(rt.h(root, 'div', 0, 0, 0), () => [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12], item => item(), (p, item) => {
+      rt.mount(() => rt.each(rt.h(root, 'div', 0, 0, 0), () => [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17], item => item(), (p, item) => {
         const i = item(), row = rt.h(p, 'div', 0, 0, 0);
+        if (i === 17) return rt.h(row, 'a', 0, { href: '#seventeen', 'data-testid': 'link-17' }, 'Seventeen');
         const value = (type, kind, name) => rt.on(rt.h(row, 'input', 0, { ...(type ? { type } : {}), 'data-exact-on': kind, 'data-testid': `${name}-${i}` }, 0), kind, value => heard.push(`${name} ${i} ${value}`), rt.onValue);
         if (i === 5) return value('checkbox', 'change', 'check');
         if (i === 6) return value('range', 'input', 'range');
         if (i !== 7) rt.on(rt.h(row, 'button', 0, { 'data-exact-on': 'press', 'data-testid': i === 2 ? 'delete-2' : `pick-${i}` }, i === 2 ? 'Apply' : `Pick ${i}`), 'press',
           ([shift, , , , x]) => heard.push(`${i === 2 ? 'delete' : 'pick'} ${i}${shift ? ' shift' : ''}${x > 0 ? ' at' : ''}`), rt.onPress);
-        value(0, 'input', 'field');
-        if (i === 3 || i === 7) rt.h(row, 'b', 0, 0, 0);
+        if (i !== 16) value(0, 'input', 'field');
+        if ([3, 7, 14, 16].includes(i)) rt.h(row, 'b', 0, 0, 0);
       }, 1));
     } finally {
       performance.now = now;
@@ -375,8 +386,27 @@ for (const engine of ['chromium', 'webkit']) engineTest[engine](`a press, a key 
   // An act with no pointer or focus before it is lost on a row built afresh, and the journal says so.
   await page.getByTestId('pick-9').evaluate(e => e.click());
   await page.getByTestId('field-12').evaluate(e => e.dispatchEvent(new Event('input', { bubbles: true })));
-  expect(await state()).toMatchObject({ heard: [], afresh: [2, 3, 4, 5, 6, 7, 9, 10, 11, 12], dropped: ['document: an early click was dropped (its element is gone)',
-    'document: a click was dropped (its row was built afresh)', 'document: an input was dropped (its row was built afresh)'] });
+  await page.getByTestId('link-17').evaluate(e => e.click());
+  expect(await state()).toMatchObject({ heard: [], afresh: [2, 3, 4, 5, 6, 7, 9, 10, 11, 12, 17], dropped: ['document: an early click was dropped (its element is gone)',
+    'document: a click was dropped (its row was built afresh)', 'document: an input was dropped (its row was built afresh)', 'document: a click was dropped (its row was built afresh)'] });
+  expect(new URL(page.url()).hash).toBe('');
+  // A button is the same control under another row element or another label: an early press reaches it, and so does
+  // the key that follows the focus into its row.
+  const keys = await browser.newPage();
+  await keys.goto(page.url());
+  await keys.evaluate(render);
+  await keys.evaluate(mount, [['click', 'pick-13'], ['click', 'pick-14']]);
+  expect(await state(keys)).toEqual({ heard: ['pick 13', 'pick 14'], afresh: [3, 13, 14], dropped: [], focus: 'field-3' });
+  await keys.getByTestId('field-14').focus();
+  for (const i of [15, 16]) {
+    await keys.keyboard.press(TAB[engine]);
+    expect(await state(keys)).toMatchObject({ heard: [], focus: `pick-${i}` });
+    await keys.keyboard.press('Enter');
+    // WebKit puts a key's click at the button's centre.
+    expect(await state(keys)).toMatchObject({ heard: [`pick ${i}${engine === 'webkit' ? ' at' : ''}`], focus: `pick-${i}` });
+    if (i === 15) await keys.keyboard.press(TAB[engine]);
+  }
+  expect((await state(keys)).afresh).toEqual([3, 13, 14, 15, 16]);
   // A finger's tap is the new button's.
   const touch = await browser.newPage({ hasTouch: true });
   await touch.goto(page.url());
