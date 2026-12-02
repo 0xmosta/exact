@@ -141,11 +141,13 @@ fn a_module_formats_in_locales_other_than_english() {
     );
 }
 
-/// A formatter that names no locale formats in the page's language in a render: the plan's base strings table,
-/// or en-US with no table, and `localeCompare` collates so. In any other module it is the platform's, the machine's
-/// locale. The assertions run in a child of this test whose machine is Swedish, by `LANG` on Linux and by the
-/// argument Foundation reads on a Mac. The module that renders nothing answers first: Linux's ICU has one default
-/// locale for the process, which the first render sets.
+/// A formatter that names no locale, or an empty list of them, formats in the page's language in a render: the
+/// plan's base strings table, or en-US with no table. So does one a module builds as it loads, in the order a
+/// render binds and loads its module. `localeCompare` collates so on a Mac; on Linux, where one collator serves the
+/// process, as en-US for every page, which orders these two letters as German does. In any other module a formatter
+/// is the platform's, the machine's locale. The assertions run in a child of this test whose machine is Swedish, by
+/// `LANG` on Linux and by the argument Foundation reads on a Mac. The module that renders nothing answers first:
+/// Linux's ICU has one default locale for the process, which the first render sets.
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 #[test]
 fn a_render_formats_in_the_pages_language_on_any_machine() {
@@ -199,9 +201,9 @@ fn a_render_formats_in_the_pages_language_on_any_machine() {
         if render {
             module.render_web();
         }
-        module.load().unwrap();
-        // After the load, as a realm made ahead of its render is bound.
+        // Bound, then loaded, as a runner's module is and a realm a render server makes ahead.
         module.bind(plan);
+        module.load().unwrap();
         // A host's first formatter loads its locale data, which is not this test's.
         module.set_budget_ms(f64::INFINITY);
         module
@@ -217,7 +219,7 @@ fn a_render_formats_in_the_pages_language_on_any_machine() {
     let mut machine = module(false, &german);
     assert_eq!(
         asked(&mut machine, "unnamedFormats"),
-        r#"["sv-SE","1 234,5","50 %","1 234,5","6 oktober 2026","6 oktober 2026","1 234,50 €"]"#
+        r#"["sv-SE","1 234,5","50 %","1 234,5","6 oktober 2026","6 oktober 2026","1 234,50 €","1 234,5","1 234,5","0"]"#
     );
     // Linux's Hermes makes the process's one collator at the first `localeCompare`, which is a render's here.
     #[cfg(target_os = "macos")]
@@ -225,11 +227,11 @@ fn a_render_formats_in_the_pages_language_on_any_machine() {
     for (plan, formats) in [
         (
             &german,
-            r#"["de","1.234,5","50 %","1.234,5","6. Oktober 2026","6. Oktober 2026","1 234,50 €"]"#,
+            r#"["de","1.234,5","50 %","1.234,5","6. Oktober 2026","6. Oktober 2026","1 234,50 €","1.234,5","1.234,5","0"]"#,
         ),
         (
             &plain,
-            r#"["en-US","1,234.5","50%","1,234.5","October 6, 2026","October 6, 2026","1 234,50 €"]"#,
+            r#"["en-US","1,234.5","50%","1,234.5","October 6, 2026","October 6, 2026","1 234,50 €","1,234.5","1,234.5","0"]"#,
         ),
     ] {
         let mut render = module(true, plan);

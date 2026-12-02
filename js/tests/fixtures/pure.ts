@@ -98,6 +98,9 @@ function lockedIntrinsics(): string {
   }));
 }
 
+// Built as the module loads, with no locale named.
+const unnamedAtLoad = new Intl.NumberFormat();
+
 export function exercise(source: string): string {
   if (source === 'lockedIntrinsics') return lockedIntrinsics();
   if (source === 'shadowIntrinsics') return shadowIntrinsics();
@@ -123,6 +126,11 @@ export function exercise(source: string): string {
       new Intl.DateTimeFormat(undefined, date).format(day),
       day.toLocaleDateString(undefined, date),
       new Intl.NumberFormat('fr', { style: 'currency', currency: 'EUR' }).format(1234.5),
+      // An empty list names no locale either (ECMA-402 ResolveLocale).
+      new Intl.NumberFormat([]).format(1234.5),
+      unnamedAtLoad.format(1234.5),
+      // Asked of no locales, none is supported.
+      String(Intl.NumberFormat.supportedLocalesOf().length + Intl.DateTimeFormat.supportedLocalesOf().length),
     ].map(text => text.replace(/\s/g, ' ')));
   }
   if (source === 'unnamedOrder') return ['z', 'ä'].sort((a, b) => a.localeCompare(b)).join('');

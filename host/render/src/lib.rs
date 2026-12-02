@@ -816,12 +816,16 @@ pub(crate) fn shutdown_render_thread() {
 /// on the thread that will use it (an engine never crosses a thread), and
 /// every realm made is one a render would have made, so the CPU is moved
 /// off the request's path, not added. A source that cannot load now is
-/// left for the render to make, and to report.
-pub(crate) fn make_realm<D: DataSource + 'static>(data: fn() -> D) {
+/// left for the render to make, and to report. It is bound to `plan`, the
+/// server's, before it loads, as a render's own source is: what a module
+/// reads of the plan while it initializes (the page's language, for a
+/// formatter it builds then) is what its render will read.
+pub(crate) fn make_realm<D: DataSource + 'static>(data: fn() -> D, plan: &Plan) {
     if warm_realms() || MADE.with(|m| m.borrow().is_some()) {
         return;
     }
     let mut source = Anonymous::new(data());
+    source.bind(plan);
     if matches!(source.preload(), Ok(true)) && source.activate().is_ok() {
         MADE.with(|m| *m.borrow_mut() = Some(Box::new(source)));
     }
@@ -1063,14 +1067,24 @@ mod realm_tests {
 
     static MADE_SOURCES: AtomicUsize = AtomicUsize::new(0);
 
-    /// A source that names itself: its number, in the order made.
-    struct Counted(usize);
+    /// The sources that loaded before they were bound to a plan.
+    static LOADED_UNBOUND: AtomicUsize = AtomicUsize::new(0);
+
+    /// A source that names itself: its number, in the order made, and whether it is bound.
+    struct Counted(usize, bool);
 
     fn counted() -> Counted {
-        Counted(MADE_SOURCES.fetch_add(1, Ordering::SeqCst))
+        Counted(MADE_SOURCES.fetch_add(1, Ordering::SeqCst), false)
     }
 
     impl DataSource for Counted {
+        fn bind(&mut self, _: &Plan) {
+            self.1 = true;
+        }
+        fn activate(&mut self) -> Result<(), DataError> {
+            LOADED_UNBOUND.fetch_add(usize::from(!self.1), Ordering::SeqCst);
+            Ok(())
+        }
         fn query(&mut self, source: &str, _: &[Value]) -> Result<Value, DataError> {
             Err(DataError::UnknownSource(source.into()))
         }
@@ -1094,7 +1108,8 @@ mod realm_tests {
 
     use exact_plan::Value;
 
-    /// D10: a realm made ahead serves the next render, and only that one.
+    /// D10: a realm made ahead serves the next render, and only that one. It loads bound to the plan, as a
+    /// render's own does.
     #[test]
     fn a_realm_made_ahead_serves_one_render() {
         let src = std::fs::read_to_string(
@@ -1120,13 +1135,14 @@ mod realm_tests {
             .document
             .root
         };
-        make_realm(counted);
+        make_realm(counted, &plan);
         let made = MADE_SOURCES.load(Ordering::SeqCst) - 1;
         let first = render();
         assert!(first.contains(&format!(">source-{made}<")), "{first}");
         let second = render();
         assert!(!second.contains(&format!(">source-{made}<")), "{second}");
         assert!(MADE.with(|m| m.borrow().is_none()));
+        assert_eq!(LOADED_UNBOUND.load(Ordering::SeqCst), 0);
         retire_renders();
         assert!(RETIRED.with(|r| r.borrow().is_empty()));
     }

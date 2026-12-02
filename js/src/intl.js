@@ -484,13 +484,15 @@
   // A render's default locale: the page's language, so a page
   // is the same on every server, where an engine's own default is its
   // machine's. Each `Intl` constructor and each method that takes `locales`
-  // is given it where the app names none, with `en-US` behind it: a language
-  // the engine has no data for would otherwise resolve to the machine's too.
-  // A locale the app names is passed as it is.
+  // is given it where the app names none, by `undefined` or an empty list
+  // (ECMA-402 ResolveLocale), with `en-US` behind it: a language the engine
+  // has no data for would otherwise resolve to the machine's too. A locale
+  // the app names is passed as it is.
   if (!renderLocale) return;
   var apply = Reflect.apply, construct = Reflect.construct, canonical = global.Intl.getCanonicalLocales, tag, list;
   function located(args, at) {
-    if (args[at] !== undefined) return args;
+    var named = args[at];
+    if (named !== undefined && !(Array.isArray(named) && named.length === 0)) return args;
     var read = renderLocale();
     if (read !== tag) {
       tag = read;

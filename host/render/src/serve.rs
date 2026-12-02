@@ -303,7 +303,7 @@ impl Server {
                 let (state, ready) = &*waiting;
                 let mut answered = None;
                 // Its first render's realm, before any request.
-                crate::make_realm(data);
+                crate::make_realm(data, &shared.plan);
                 loop {
                     // Free for the next request, and the last one's
                     // connection handed off to close, under one lock: a
@@ -347,7 +347,7 @@ impl Server {
                         // now, and the next one made while nothing waits.
                         crate::retire_renders();
                         if state.lock().unwrap().0.is_empty() {
-                            crate::make_realm(data);
+                            crate::make_realm(data, &shared.plan);
                         }
                         if !keep || !crate::stream::idle(&stream, state, &stop) {
                             break Some(stream);
