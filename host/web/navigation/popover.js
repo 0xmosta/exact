@@ -160,7 +160,7 @@ function insetAt(p, open) {
       v ? p.style.setProperty(`--exact-inset-${axis}`, v) : p.style.removeProperty(`--exact-inset-${axis}`);
     }
   }, has = (v) => !!v && v !== "auto", area = p.style.getPropertyValue("position-area"), hasArea = !!area && area !== "none";
-  /* open, an anchored box's computed insets are where it was placed, so its author's are read from its own style; closed, the computed ones are what was written, the sheet's `inset: auto` among them */
+  /* open, an anchored box's computed insets are where it was placed, so its author's are read from its own style; closed, the computed ones are what was written, the sheet's `inset: auto` among them, unless its sheet lays it out before it opens: CSSOM resolves a positioned box's insets to used values (https://drafts.csswg.org/cssom/#resolved-values), so those too are read from its own style */
   if (open) {
     if (!p.exactInsetOn && !p.exactInsetAuthor) {
       return;
@@ -173,7 +173,9 @@ function insetAt(p, open) {
     p.toggleAttribute("data-exact-inset-author", edge);
     return;
   }
-  const { left, top, right, bottom } = getComputedStyle(p);
+  const computed = getComputedStyle(p), own = (side) => p.style[side] || "auto";
+  const { left, top, right, bottom } = computed.position !== "static" && p.checkVisibility()
+    ? { left: own("left"), top: own("top"), right: own("right"), bottom: own("bottom") } : computed;
   const uaZero = left === "0px" && top === "0px" && right === "0px" && bottom === "0px"
     && !has(p.style.left) && !has(p.style.top) && !has(p.style.right) && !has(p.style.bottom);
   p.exactInsetAuthor = !uaZero && (right !== "auto" || bottom !== "auto") && !hasArea;
