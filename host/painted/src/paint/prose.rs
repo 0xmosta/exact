@@ -2,6 +2,27 @@
 
 use super::*;
 
+/// The marker `item`'s list gives it. `markers` caches each list's labels
+/// for the kernel's current epoch.
+pub(super) fn marker<'a>(
+    markers: &'a mut HashMap<ViewId, HashMap<ViewId, String>>,
+    kernel: &Kernel,
+    item: &NodeRef<'_>,
+) -> Option<&'a str> {
+    if item.props.str(PropId::SemanticTag) != Some("li") {
+        return None;
+    }
+    let list = kernel.node(item.parent?)?;
+    let markers = markers.entry(list.id).or_insert_with(|| {
+        list.list_markers()
+            .into_iter()
+            .flatten()
+            .filter_map(|(item, text)| text.map(|t| (item.id, t)))
+            .collect()
+    });
+    markers.get(&item.id).map(String::as_str)
+}
+
 impl Painter {
     pub(super) fn prose_marker(
         &mut self,
@@ -10,20 +31,7 @@ impl Painter {
         rect: Rect4,
         ts: Transform,
     ) {
-        if item.props.str(PropId::SemanticTag) != Some("li") {
-            return;
-        }
-        let Some(list) = item.parent.and_then(|id| walk.scene.kernel.node(id)) else {
-            return;
-        };
-        let markers = self.markers.entry(list.id).or_insert_with(|| {
-            list.list_markers()
-                .into_iter()
-                .flatten()
-                .filter_map(|(item, text)| text.map(|t| (item.id, t)))
-                .collect()
-        });
-        let Some(label) = markers.get(&item.id) else {
+        let Some(label) = marker(&mut self.markers, walk.scene.kernel, item) else {
             return;
         };
         let style = item.computed_style(StyleMask::INHERITED);

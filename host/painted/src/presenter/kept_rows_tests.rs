@@ -8,6 +8,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use tiny_skia::Transform;
 
+mod markers;
 mod measurement;
 
 #[test]
@@ -139,8 +140,8 @@ component App
 }
 
 /// What the backend heard: each row begun, with the row it was said to
-/// have been, each row freed, each kept row drawn, and each drawn through a
-/// transform.
+/// have been, each row freed, each kept row drawn, each drawn through a
+/// transform, and each paragraph's text.
 #[derive(Default)]
 pub(super) struct Heard {
     geometry_without_drawing: bool,
@@ -149,6 +150,7 @@ pub(super) struct Heard {
     freed: Vec<u32>,
     drawn: Vec<u32>,
     through: Vec<(u32, Transform)>,
+    pub(super) text: Vec<String>,
     bounds: Vec<Rect4>,
     group_depth: u32,
     max_group_depth: u32,
@@ -199,11 +201,13 @@ impl Backend for Keeps {
     fn text(
         &mut self,
         _: &mut TextEngine,
-        _: &Paragraph,
+        p: &Paragraph,
         _: &[RunPaint],
         _: (f32, f32),
         _: Transform,
     ) {
+        let text = p.runs().iter().map(|run| run.text.as_str()).collect();
+        self.heard.borrow_mut().text.push(text);
     }
     fn push_clip(&mut self, _: &Shape, _: Transform) {}
     fn pop_clip(&mut self) {}
@@ -694,7 +698,6 @@ fn a_list_with_a_sticky_item_is_one_row() {
         row: 0,
     }));
     p.frame();
-    // An item's number counts its siblings, which its own row would not see.
     assert_eq!(heard.borrow().begun.len(), 2, "the box and the list");
 }
 

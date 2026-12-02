@@ -152,6 +152,9 @@ struct Row {
     /// What its subtree lets escape into its list's painting, while nothing
     /// in it changed ([`Painter::refresh_ranks`]).
     order: Option<exact_kernel::paint_order::Potentials>,
+    /// The marker its list gave it ([`prose::marker`]), and the kernel epoch
+    /// it was last read in.
+    marker: (Option<String>, u64),
 }
 
 impl Row {
@@ -1104,6 +1107,15 @@ impl Painter {
             }
             return;
         }
+        // An item's number counts its siblings: one entering or leaving the
+        // numbering changes no node in the rows after it.
+        let kernel = walk.scene.kernel;
+        let kept = self.rows.kept.get_mut(&node.key);
+        if let Some(row) = kept.filter(|row| row.marker.1 != kernel.epoch()) {
+            let marker = prose::marker(&mut self.markers, kernel, &node);
+            row.stale |= row.marker.0.as_deref() != marker;
+            row.marker.1 = kernel.epoch();
+        }
         let drawn = self.drawn(&node);
         let r = self.drawn_rect(&node, offset);
         let origin = (ts.sx * r.0 + ts.tx, ts.sy * r.1 + ts.ty);
@@ -1371,6 +1383,10 @@ impl Painter {
                 seen: frame,
                 stale: false,
                 order,
+                marker: (
+                    prose::marker(&mut self.markers, kernel, &node).map(str::to_owned),
+                    kernel.epoch(),
+                ),
             },
         );
     }
