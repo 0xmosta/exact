@@ -410,6 +410,7 @@ impl Painter {
                     alerts: Rc::clone(&walk.alerts),
                     dialog: walk.dialog,
                     fixed: fixed::FixedWalk::default(),
+                    native_passes: std::mem::take(&mut walk.native_passes),
                 };
                 self.without_grid(true, |painter| {
                     painter.node_at(
@@ -446,7 +447,7 @@ impl Painter {
         painter.pixel_grid = self.pixel_grid;
         painter.grid_suspended = true;
         painter.flatten = Some(node.id);
-        painter.capture_boxless_audio(walk.scene.kernel);
+        painter.boxless_native = self.boxless_capture(walk.scene.kernel);
         // An offscreen subtree includes the same outgoing drawings as the
         // live walk, under this plane's current placement and compositing.
         painter.stage = std::mem::take(&mut self.stage);
@@ -477,6 +478,7 @@ impl Painter {
             alerts: Rc::clone(&walk.alerts),
             dialog: walk.dialog,
             fixed: fixed::FixedWalk::default(),
+            native_passes: std::mem::take(&mut walk.native_passes),
         };
         painter.node_at(
             &mut child_walk,
@@ -487,7 +489,7 @@ impl Painter {
         );
         self.stage = std::mem::take(&mut painter.stage);
         self.kept = std::mem::take(&mut painter.kept);
-        self.emit_boxless_audio(walk.scene.kernel, painter.boxless_audio.take());
+        self.emit_boxless_native(walk.scene.kernel, painter.boxless_native.take());
         let planes = [[0., 0., 1.]; 2];
         if let Ok(source) = painter.backend.finish() {
             if let Some((pixels, rect)) =
@@ -513,6 +515,7 @@ fn project(
     hit_inv: [f32; 9],
     hit_clip: Option<Rect4>,
 ) {
+    walk.native_passes = child_walk.native_passes;
     walk.text.extend(child_walk.text);
     walk.fields.extend(child_walk.fields);
     walk.inline.extend(child_walk.inline);

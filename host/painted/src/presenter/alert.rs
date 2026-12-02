@@ -443,6 +443,9 @@ impl<D: DataSource> Presenter<D> {
                 self.host.log(e);
             }
         }
+        if !reopened && self.brush.has_native_output() {
+            self.host.row_dirty.node(key);
+        }
         // A new opening triggered during pointer cancel owns its own paint and focus.
         if self.surface_mark() != mark_before_cancel {
             return;
@@ -736,6 +739,10 @@ impl<D: DataSource> Presenter<D> {
             *existing = picture;
         } else {
             self.brush.alerts.push(picture);
+            // The row it is authored in stops naming its players, though none of its boxes moved.
+            if self.brush.has_native_output() {
+                self.host.row_dirty.node(key);
+            }
         }
         // Keep painter pictures in the exact top-layer open order of `self.alerts`.
         let order: Vec<NodeKey> = self.alerts.iter().map(|a| a.key).collect();

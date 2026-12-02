@@ -288,6 +288,12 @@ pub(super) struct Rows {
 }
 
 impl Rows {
+    pub(super) fn pinned(&self) -> impl Iterator<Item = u32> + '_ {
+        self.pins
+            .iter()
+            .filter_map(|(&id, pin)| (pin.strong_count() > 0).then_some(id))
+    }
+
     /// Whether the last walk kept rows.
     pub(super) fn active(&self) -> bool {
         self.active

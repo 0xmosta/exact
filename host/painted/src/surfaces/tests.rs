@@ -146,7 +146,7 @@ fn deferred_restore_keeps_bytes_until_commit_and_late_refusal_is_once() {
     }
 }
 /// A compiled probe module, its directory removed when dropped.
-pub(super) struct Probe(PathBuf);
+pub(crate) struct Probe(PathBuf);
 
 impl Drop for Probe {
     fn drop(&mut self) {
@@ -222,7 +222,10 @@ uint32_t gpu_recover(void) { return 0; }
 uint32_t gpu_child_view(void) { return 0; }
 uint32_t gpu_children_count(void) { return 0; }
 uint32_t gpu_children_mode(void) { return 3; }
+static uint32_t hidden_child = UINT32_MAX;
+void test_hide_child(uint32_t index) { hidden_child = index; }
 uint32_t gpu_placement(uint32_t id, uint32_t index, float *h, size_t len) {
+  if (index == hidden_child) return 2;
   if (len<16) return 0;
   for(int i=0;i<16;i++) h[i]=0;
   h[0]=h[4]=h[8]=h[12]=h[15]=1; h[9]=(float)index;
@@ -316,6 +319,39 @@ const unsigned char* gpu_out_ptr(void) { return (const unsigned char*)(output ? 
             "name":path.file_name().unwrap().to_str().unwrap(),"sha256":digest,
             "app":"test.app","cohort":"cohort","trust":"production"}}});
     (Probe(path), compat)
+}
+
+pub(crate) fn placement_fixture(p: &mut Presenter<()>, canvas: u32, hidden_child: u32) -> Probe {
+    let (probe, compat) = fixture();
+    let abi = Abi::open_path(&probe, &compat, "").unwrap();
+    p.surfaces.abis.insert(String::new(), abi);
+    hide_placement_child(p, hidden_child);
+    p.surfaces.canvases.insert(
+        canvas,
+        Canvas {
+            id: 1,
+            name: "probe".into(),
+            artifact: String::new(),
+            owner: true,
+            performance: false,
+            since: 0,
+            held: Default::default(),
+            restored_controls: None,
+            restore_error: None,
+            restore_input: false,
+            restore_bytes: None,
+            restore_logged: false,
+            uploaded: None,
+        },
+    );
+    probe
+}
+
+pub(crate) fn hide_placement_child(p: &Presenter<()>, index: u32) {
+    let abi = &p.surfaces.abis[""];
+    unsafe {
+        abi.symbol::<unsafe extern "C" fn(u32)>(b"test_hide_child")(index);
+    }
 }
 #[test]
 fn module_identity_refuses_stale_foreign_and_missing_bakes_before_loading() {

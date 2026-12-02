@@ -330,6 +330,10 @@ pub trait Backend {
     fn window_overlay_rows(&self) -> Option<(u32, u32)> {
         None
     }
+    /// Whether this backend's reader hosts native elements.
+    fn hosts_native_elements(&self) -> bool {
+        false
+    }
     /// A platform element (`paint/native.rs`) in `shape`; `props` is JSON.
     fn native(
         &mut self,
@@ -341,11 +345,10 @@ pub trait Backend {
         _direct: bool,
     ) {
     }
-    /// An element alive and shown nowhere: a video in a hidden `portal`
-    /// mover (LLP 1013.002 D5), whose player a reader that hosts players
-    /// keeps, or a module view that paints nothing (`Painter::unpainted`).
+    /// Keep an unpainted module view or a hidden `portal` mover's video alive
+    /// with an empty box (LLP 1013.002 D5 for the mover).
     fn held(&mut self, _id: ViewId, _kind: NativeKind, _props: &str) {}
-    /// An audio player whose element has no visible controls to place.
+    /// Keep an audio player alive with an empty box.
     fn boxless_audio(&mut self, id: ViewId, props: &str) {
         self.native(
             id,
@@ -450,6 +453,10 @@ pub trait Backend {
     /// Whether a retained recording remains usable at this viewport origin.
     fn row_reusable(&self, _id: u32, _origin: (f32, f32)) -> bool {
         true
+    }
+    /// Whether a retained row's recording already names this native element.
+    fn row_names_native(&self, _row: u32, _id: ViewId) -> bool {
+        false
     }
     /// Whether an existing recording may stay in cache while fully clipped,
     /// even when it would have to be recorded again to draw at this origin.

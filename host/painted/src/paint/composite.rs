@@ -32,17 +32,17 @@ impl Painter {
         painter.overlays = self.overlays.clone();
         painter.composites.canvases = self.composites.canvases.clone();
         painter.viewport = (width, height);
-        painter.capture_boxless_audio(kernel);
+        painter.boxless_native = self.boxless_capture(kernel);
         painter.backend.begin(width, height, self.scale);
         painter
     }
 
-    /// Carry a subtree's pictures and audio records back to the enclosing painter.
+    /// Carry a subtree's pictures and boxless native records to the enclosing painter.
     pub(super) fn gather(&mut self, kernel: &Kernel, apart: &mut Painter) {
         self.composites
             .pictures
             .append(&mut apart.composites.pictures);
-        self.emit_boxless_audio(kernel, apart.boxless_audio.take());
+        self.emit_boxless_native(kernel, apart.boxless_native.take());
     }
 
     /// Paint `canvas`'s `children`, in paint order, apart: its surface
@@ -81,6 +81,7 @@ impl Painter {
             alerts: Rc::clone(&walk.alerts),
             dialog: walk.dialog,
             fixed: fixed::FixedWalk::default(),
+            native_passes: Default::default(),
         };
         // Kernel frames are the page's: the canvas's own origin is the picture's.
         for child in children {

@@ -360,7 +360,7 @@ pub struct Painter {
     pub(crate) window_canvas: Option<ViewId>,
     pub(crate) gpu_canvases: std::collections::BTreeMap<ViewId, bool>,
     pub(crate) media: native::Media,
-    boxless_audio: Option<Vec<ViewId>>,
+    boxless_native: Option<Vec<ViewId>>,
     pub(crate) alerts: Vec<alert::Picture>,
     markers: HashMap<ViewId, HashMap<ViewId, String>>,
     /// Shared with the kernel measurer.
@@ -496,6 +496,7 @@ struct Walk<'a, 'b> {
     alerts: Rc<[exact_kernel::NodeKey]>,
     dialog: Option<ViewId>,
     fixed: fixed::FixedWalk,
+    native_passes: native::Passes,
 }
 
 impl Painter {
@@ -526,7 +527,7 @@ impl Painter {
             window_canvas: None,
             gpu_canvases: Default::default(),
             media: Default::default(),
-            boxless_audio: None,
+            boxless_native: None,
             markers: HashMap::new(),
             text,
             scale,
@@ -597,37 +598,6 @@ impl Painter {
     /// The active backend's name.
     pub fn backend(&self) -> &'static str {
         self.backend.name()
-    }
-
-    pub(crate) fn recycle_frame(&mut self, pixels: Arc<Pixmap>) {
-        if let Ok(pixels) = Arc::try_unwrap(pixels) {
-            self.backend.recycle_frame(pixels);
-        }
-    }
-
-    #[cfg(windows)]
-    pub(crate) fn recycle_window_layers(
-        &mut self,
-        below: Pixmap,
-        above: Arc<Pixmap>,
-        rows: (u32, u32),
-    ) {
-        // Damage snapshots contain only the overlay after a split, not a
-        // complete CPU picture. A window repaint rebuilds both layers.
-        self.damage.pixels = None;
-        self.damage.next.clear();
-        self.backend
-            .recycle_window_layers(below, Arc::try_unwrap(above).ok(), Some(rows));
-    }
-
-    #[cfg(windows)]
-    pub(crate) fn take_window_underlay(&mut self) -> Option<WindowLayer> {
-        self.backend.take_window_underlay()
-    }
-
-    #[cfg(windows)]
-    pub(crate) fn window_overlay_rows(&self) -> Option<(u32, u32)> {
-        self.backend.window_overlay_rows()
     }
 
     /// Another backend from here on (the CPU's, once the GPU's failed a frame).
@@ -810,6 +780,7 @@ impl Painter {
             alerts: self.alerts.iter().map(|a| a.key).collect(),
             dialog: None,
             fixed: Default::default(),
+            native_passes: Default::default(),
         };
         walk.fixed.push_viewport();
         let old_bars = std::mem::take(&mut self.scrollbars.bars);
@@ -829,6 +800,7 @@ impl Painter {
         self.paint_sheets(&mut walk);
         self.paint_ghost(&mut walk);
         self.paint_alert(&mut walk);
+        self.finish_native_passes(&mut walk);
         self.window_fade(&mut walk, page, last, target != FrameTarget::Geometry);
         self.rows_end();
         if let Some(menu) = &scene.menu {
@@ -914,16 +886,10 @@ impl Painter {
         if walk.skip == Some(node.key) || node.node_type.is_svg_element() {
             return;
         }
-        if (walk.scene.hidden)(id) || walk.draws_alert_elsewhere(&node) || node.is_inline_run() {
+        if walk.draws_alert_elsewhere(&node) || node.is_inline_run() {
             return;
         }
-        if node.style.display == Display::None
-            || (node.props.str(PropId::SemanticTag) == Some("dialog") && walk.dialog != Some(id))
-        {
-            self.unpainted(walk, &node);
-            return;
-        }
-        if self.paint_fixed_enter(walk, &node) {
+        if self.unpainted_if_hidden(walk, &node) || self.paint_fixed_enter(walk, &node) {
             return;
         }
         // The roles drawn in the accent read the nearest authored accent color.
@@ -1069,7 +1035,9 @@ impl Painter {
             clip_rect,
             walk.hit_space,
         );
-        if !hidden {
+        if hidden {
+            self.unpainted(walk, &node);
+        } else {
             self.without_grid(transformed, |painter| {
                 painter.box_content(walk, &node, rect, ts, offset, clip_rect, &p);
             });

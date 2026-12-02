@@ -4,7 +4,7 @@
 //! values the reader moves it from. A layer no kept row or frame draws any
 //! more is freed (`LAYER_FREE`); its keyframes (`TRACKS`) come from the host
 //! after the paint.
-use super::{Recorder, RESTORE};
+use super::{Recorder, ViewId, NATIVE, RESTORE};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use tiny_skia::Transform;
@@ -73,6 +73,25 @@ struct Open {
 }
 
 impl Layers {
+    pub(super) fn names_native(&self, mut ops: &[u32], id: ViewId) -> bool {
+        while let Some(next) = super::stream::end(ops, 0) {
+            match ops[0] {
+                NATIVE if ops[1] == id => return true,
+                LAYER_REF
+                    if self
+                        .sent
+                        .get(&ops[1])
+                        .is_some_and(|layer| self.names_native(&layer[HEADER_WORDS..], id)) =>
+                {
+                    return true
+                }
+                _ => {}
+            }
+            ops = &ops[next..];
+        }
+        false
+    }
+
     pub(super) fn shared_ancestors(&self) -> Vec<u32> {
         self.open.iter().map(|layer| layer.id).collect()
     }

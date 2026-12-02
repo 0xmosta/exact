@@ -25,6 +25,14 @@ impl Painter {
         Some(clip.map_or(rect, |c| intersect(c, rect)))
     }
 
+    pub(super) fn has_separate_pass(&self, id: ViewId) -> bool {
+        self.staged(id)
+            || self
+                .split
+                .as_ref()
+                .is_some_and(|s| s.placeholder == Some(id))
+    }
+
     pub(super) fn node(
         &mut self,
         walk: &mut Walk<'_, '_>,
@@ -33,19 +41,29 @@ impl Painter {
         offset: PaintOffset,
         clip: Option<Rect4>,
     ) {
-        if self.staged(id) {
+        if self.has_separate_pass(id) {
+            self.row_refuse();
+            self.note_native_pass(walk, id, false);
             return;
         }
         let Some(s) = self.split.as_ref() else {
             return self.route_node(walk, id, ts, offset, clip, None);
         };
-        if s.chevrons.contains(&id) || s.placeholder == Some(id) {
+        if s.chevrons.contains(&id) {
+            if self.has_native_output() {
+                if let Some(node) = walk.scene.kernel.node(id) {
+                    self.unpainted(walk, &node);
+                }
+            }
             return;
         }
         if id != s.root && !s.routes.contains(&id) {
             return self.route_node(walk, id, ts, offset, clip, None);
         }
         if (walk.scene.hidden)(id) {
+            if let Some(node) = walk.scene.kernel.node(id) {
+                self.unpainted(walk, &node);
+            }
             return;
         }
         let s = s.clone();
@@ -79,6 +97,7 @@ impl Painter {
             self.backend
                 .fill(&Shape::rect(pane), page_color(self.dark), ts);
             if let Some(placeholder) = s.placeholder {
+                self.note_native_pass(walk, placeholder, true);
                 self.node_at(
                     walk,
                     placeholder,

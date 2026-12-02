@@ -585,6 +585,7 @@ impl Painter {
         self.row_refuse();
         let rect = self.node_rect(&node, offset, &(walk.scene.presented)(id));
         let ts = Transform::from_translate(-rect.0, -rect.1);
+        self.unpainted(walk, &node);
         let source = self.record_layer(|painter| painter.node_content(walk, id, ts, offset, None));
         self.stage.lifted = Some(Rc::new(source));
         true
@@ -896,6 +897,7 @@ impl Painter {
         let Some(node) = walk.scene.kernel.node(id) else {
             return;
         };
+        self.note_native_pass(walk, id, true);
         let leaves = grid::leaves_grid(&node, &(walk.scene.presented)(id));
         let suspend = |ts| grid::changes_axes(ts) || leaves;
         let frame = (node.frame.x, node.frame.y);
@@ -949,6 +951,8 @@ impl Painter {
     ) -> Tape {
         let recorder = Recorder::portable(&*self.backend);
         let real = std::mem::replace(&mut self.backend, Box::new(recorder.clone()));
+        // Only the live walk collects boxless records for the enclosing stream.
+        let boxless_native = self.boxless_native.take();
         let rows = self.rows_pause(refer.then(|| (recorder.clone(), (1.0, 1.0))));
         let boxes = walk.boxes.len();
         let texts = std::mem::take(&mut walk.text);
@@ -970,6 +974,7 @@ impl Painter {
         (walk.text, walk.fields, walk.inline) = (texts, fields, inline);
         walk.boxes.truncate(boxes);
         self.rows_resume(rows);
+        self.boxless_native = boxless_native;
         self.backend = real;
         recorder.tape()
     }
@@ -984,6 +989,7 @@ impl Painter {
     pub(super) fn record_layer(&mut self, draw: impl FnOnce(&mut Self)) -> Tape {
         let recorder = Recorder::portable(&*self.backend);
         let real = std::mem::replace(&mut self.backend, Box::new(recorder.clone()));
+        let boxless_native = self.boxless_native.take();
         let parent = self.kept.recording.replace(recorder.clone());
         let refer = self.rows.refer.take();
         self.rows.refer = refer.as_ref().map(|(_, scale)| (recorder.clone(), *scale));
@@ -991,6 +997,7 @@ impl Painter {
         self.rows.refer = refer;
         self.kept.recording = parent;
         self.backend = real;
+        self.boxless_native = boxless_native;
         recorder.tape()
     }
 

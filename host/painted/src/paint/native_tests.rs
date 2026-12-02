@@ -7,12 +7,15 @@ use tiny_skia::Pixmap;
 
 /// A backend that keeps the shape each platform element is shown in, and
 /// the elements held, shown nowhere.
-struct Natives(Rc<RefCell<Vec<Shape>>>, Rc<RefCell<Vec<ViewId>>>);
+struct Natives(Rc<RefCell<Vec<Shape>>>, Rc<RefCell<Vec<ViewId>>>, bool);
 
 impl Backend for Natives {
     crate::paints_nothing!();
     fn name(&self) -> &'static str {
         "natives"
+    }
+    fn hosts_native_elements(&self) -> bool {
+        self.2
     }
     fn begin(&mut self, _: f32, _: f32, _: f32) {}
     fn fill(&mut self, _: &Shape, _: [u8; 4], _: Transform) {}
@@ -99,7 +102,7 @@ fn a_bordered_video_is_clipped_on_its_content_edge() {
     let mut painter = Painter::new(
         p.text().clone(),
         1.0,
-        Box::new(Natives(shown.clone(), Rc::default())),
+        Box::new(Natives(shown.clone(), Rc::default(), true)),
     );
     painter.paint(&scene, (100.0, 100.0)).unwrap();
     let shown = shown.borrow();
@@ -158,7 +161,7 @@ fn a_radius_reads_its_routes_inset() {
     let mut painter = Painter::new(
         p.text().clone(),
         1.0,
-        Box::new(Natives(shown.clone(), Rc::default())),
+        Box::new(Natives(shown.clone(), Rc::default(), true)),
     );
     painter.paint(&scene, (100.0, 100.0)).unwrap();
     let shown = shown.borrow();
@@ -210,7 +213,7 @@ fn a_module_view_is_named_whatever_its_box() {
         menu: None,
     };
     let (shown, held) = (Rc::new(RefCell::new(Vec::new())), Rc::default());
-    let natives = Natives(shown.clone(), Rc::clone(&held));
+    let natives = Natives(shown.clone(), Rc::clone(&held), true);
     let mut painter = Painter::new(p.text().clone(), 1.0, Box::new(natives));
     painter.paint(&scene, (100.0, 100.0)).unwrap();
     let rects: Vec<_> = shown.borrow().iter().map(|s| s.rect).collect();
@@ -222,4 +225,16 @@ fn a_module_view_is_named_whatever_its_box() {
             .id
     };
     assert_eq!(*held.borrow(), [id("none"), id("hidden")]);
+
+    let ignored = Rc::default();
+    let mut painter = Painter::new(
+        p.text().clone(),
+        1.0,
+        Box::new(Natives(Rc::default(), Rc::clone(&ignored), false)),
+    );
+    painter.paint(&scene, (100.0, 100.0)).unwrap();
+    assert!(
+        ignored.borrow().is_empty(),
+        "a non-hosting backend receives no held records"
+    );
 }

@@ -551,6 +551,10 @@ impl Backend for Recorder {
         "canvas"
     }
 
+    fn hosts_native_elements(&self) -> bool {
+        true
+    }
+
     fn begin(&mut self, width: f32, height: f32, scale: f32) {
         self.direct = stream::Direct {
             size: (width, height),
@@ -1007,6 +1011,12 @@ impl Backend for Recorder {
     }
     fn row_reusable(&self, id: u32, _: (f32, f32)) -> bool {
         self.shared_row_reusable(id)
+    }
+
+    fn row_names_native(&self, row: u32, id: ViewId) -> bool {
+        self.kept
+            .get(&row)
+            .is_some_and(|(ops, _)| self.layers.names_native(&ops[3..], id))
     }
 
     fn row_culled(&self, bounds: Rect4) -> bool {

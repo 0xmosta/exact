@@ -19,6 +19,37 @@ impl<P> Frame<P> {
 }
 
 impl Painter {
+    pub(crate) fn recycle_frame(&mut self, pixels: Arc<Pixmap>) {
+        if let Ok(pixels) = Arc::try_unwrap(pixels) {
+            self.backend.recycle_frame(pixels);
+        }
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn recycle_window_layers(
+        &mut self,
+        below: Pixmap,
+        above: Arc<Pixmap>,
+        rows: (u32, u32),
+    ) {
+        // Damage snapshots contain only the overlay after a split, not a
+        // complete CPU picture. A window repaint rebuilds both layers.
+        self.damage.pixels = None;
+        self.damage.next.clear();
+        self.backend
+            .recycle_window_layers(below, Arc::try_unwrap(above).ok(), Some(rows));
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn take_window_underlay(&mut self) -> Option<WindowLayer> {
+        self.backend.take_window_underlay()
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn window_overlay_rows(&self) -> Option<(u32, u32)> {
+        self.backend.window_overlay_rows()
+    }
+
     pub(crate) fn replaced(&mut self) {
         self.native_session = native::new_session();
         // A new runner's frames have issued no command; the reader runs what a session's props carry.

@@ -22,6 +22,9 @@ impl Painter {
         let Some(p) = self.placements.get(&id).copied() else {
             return false;
         };
+        let Some(node) = walk.scene.kernel.node(id) else {
+            return true;
+        };
         let Placement::Visible {
             h,
             canvas,
@@ -30,12 +33,11 @@ impl Painter {
             ..
         } = p
         else {
-            return true;
-        };
-        let Some(node) = walk.scene.kernel.node(id) else {
+            self.unpainted(walk, &node);
             return true;
         };
         let Some(parent) = walk.scene.kernel.node(canvas) else {
+            self.unpainted(walk, &node);
             return true;
         };
         let (hit_ts, hit_clip) = walk.hit_space.unwrap_or((ts, clip));
@@ -43,10 +45,12 @@ impl Painter {
         let hit_h = placement::compose(h, hit_ts, x, y);
         let h = placement::compose(h, ts, x, y);
         let Some(inv) = placement::inverse(h) else {
+            self.unpainted(walk, &node);
             return true;
         };
         let f = node.frame;
         if f.width <= 0. || f.height <= 0. {
+            self.unpainted(walk, &node);
             return true;
         }
         let mut painter = self.apart(walk.scene.kernel, f.width, f.height);
@@ -67,6 +71,7 @@ impl Painter {
             alerts: Rc::clone(&walk.alerts),
             dialog: walk.dialog,
             fixed: fixed::FixedWalk::default(),
+            native_passes: Default::default(),
         };
         painter.node(
             &mut child_walk,

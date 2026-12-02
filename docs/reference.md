@@ -5517,8 +5517,9 @@ and timed sequence haptics on Android remain unavailable.
 On Android, `"audio_session": "playback"` lets an audible `audio` element
 keep playing when the user goes Home or locks the device. Android's foreground
 media service shows the playback notification and supplies a system pause
-control. An audio element with empty bounds can play, including inside
-a closed dialog or a canvas that composites its children. `exactPage().frozen`
+control. A mounted audio element can play with empty bounds, including in
+a covered route, a closed popover or dialog, a canvas that composites its
+children, or a canvas child without a visible placement. `exactPage().frozen`
 stays false while the playback service is in the foreground. After audio has started, pausing releases audio focus and keeps the
 system card available for Play for ten minutes of uptime. Deep sleep suspends
 that timer. Replacing a paused source, removing the element, or reaching the

@@ -1485,6 +1485,8 @@ impl<D: DataSource> Presenter<D> {
 mod control_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+pub(crate) use tests::{hide_placement_child, placement_fixture};
 
 mod retire;
 mod tier;
