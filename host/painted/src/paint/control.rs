@@ -532,10 +532,13 @@ pub(super) fn paint(
     }
     let switch = node.props.str(PropId::AccessibilityRole) == Some("switch");
     let radio = node.props.str(PropId::Type) == Some("radio");
-    if look::material() && !switch {
-        return match radio {
-            true => super::material::radio(backend, node, content, ts, dark, on, scale),
-            false => super::material::checkbox(backend, node, content, ts, dark, on, scale),
+    if look::material() {
+        return if switch {
+            super::material::switch(backend, node, content, ts, dark, on, scale)
+        } else if radio {
+            super::material::radio(backend, node, content, ts, dark, on, scale)
+        } else {
+            super::material::checkbox(backend, node, content, ts, dark, on, scale)
         };
     }
     let disabled = node.props.bool(PropId::Disabled) == Some(true);

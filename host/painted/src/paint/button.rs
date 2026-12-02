@@ -15,7 +15,7 @@ use tiny_skia::Transform;
 #[path = "icon_button.rs"]
 mod icon_button;
 #[path = "segment.rs"]
-mod segment;
+pub(super) mod segment;
 #[path = "text_button.rs"]
 mod text_button;
 use icon_button::material_icon;

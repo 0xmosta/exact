@@ -605,7 +605,7 @@ draws them beside Compose's as the `filled-button`, `outlined-button`, `tonal-bu
 with a disabled filled and tonal one, and `filled-button-icon` and `text-button-icon` with a symbol.
 
 **A press is Material's ripple** (D9; `host/painted/src/paint/ripple.rs`): on a button, a segment, a field that opens
-something, a checkbox and a radio (in the 40 dp circle round the mark, from its middle), a list's row and any other
+something, a checkbox, a radio and a switch (in the 40 dp circle round the mark or thumb, from its middle), a list's row and any other
 node that presses (a `press` or a link's `href`) with no pressed look of its own (`:active`, `-exact-press-scale`,
 `pointerdown`). In what scrolls it waits the platform's tap timeout, 100 ms, so a touch a scroller takes sooner shows
 none. It is the framework `RippleDrawable`'s wave, which Compose

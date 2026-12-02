@@ -386,12 +386,13 @@ impl Painter {
         self.backend.fill(shape, layer, ts);
     }
 
-    /// A checkbox's or a radio's press under the Material look: from the
-    /// middle of the 40 dp circle round its mark, its state layer's
-    /// (`CheckboxTokens`, `RadioButtonTokens.StateLayerSize`), as Compose's
-    /// unbounded ripple there starts, `primary` while it is on and
-    /// `onSurface` while off. `held`: a contact's toggle not yet committed.
-    /// A key's focus (`focused`) is the state layer on that circle.
+    /// A checkbox's, radio's or switch's press under the Material look: from
+    /// the middle of the 40 dp circle round its mark (or thumb for a switch),
+    /// its state layer's (`CheckboxTokens`, `RadioButtonTokens`,
+    /// `SwitchTokens.StateLayerSize`), as Compose's unbounded ripple there
+    /// starts, `primary` while it is on and `onSurface` while off. `held`: a
+    /// contact's toggle not yet committed. A key's focus (`focused`) is the
+    /// state layer on that circle.
     pub(super) fn mark_ripple(
         &mut self,
         node: &NodeRef<'_>,
@@ -400,8 +401,7 @@ impl Painter {
         focused: bool,
         ts: Transform,
     ) {
-        let switch = node.props.str(exact_kernel::PropId::AccessibilityRole) == Some("switch");
-        if switch || !super::look::material() {
+        if !super::look::material() {
             return;
         }
         let on = (node.props.bool(exact_kernel::PropId::Checked))
@@ -411,8 +411,13 @@ impl Painter {
             true => super::look::accents(super::control::accent(node, self.dark), self.dark).0,
             false => super::look::role("CanvasText", self.dark),
         };
-        let (x, y, w, h) = content;
-        let (cx, cy) = (x + w / 2.0, y + h / 2.0);
+        let (cx, cy) = if node.props.str(exact_kernel::PropId::AccessibilityRole) == Some("switch")
+        {
+            super::material::switch_thumb_center(node, content, on)
+        } else {
+            let (x, y, w, h) = content;
+            (x + w / 2.0, y + h / 2.0)
+        };
         let r = MARK_LAYER / 2.0;
         let circle = Shape::new((cx - r, cy - r, 2.0 * r, 2.0 * r), [r; 4]);
         if focused && !self.unringed(node) {
