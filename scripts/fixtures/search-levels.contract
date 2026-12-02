@@ -29,6 +29,7 @@ component App
   state repeatResult = false
   state backMode = ""
   state widget = "resizes-content"
+  state keysOverSidebar = false
   derive target = mode == "ordinary" ? "" : (mode == "alternate" ? "alternate" : "found")
   derive resultsShown = mode == "suggestions" or (query.trim() != "" and mode != "hidden")
   action follow(url: string)
@@ -64,6 +65,8 @@ component App
       widget = "overlays-content"
     else if url == "/visual"
       widget = "resizes-visual"
+    else if url == "/keys-over-sidebar"
+      keysOverSidebar = true
     else if url == "/layout"
       widget = "resizes-content"
       noAvoidance = false
@@ -116,7 +119,7 @@ component App
       for e in stack(nav) key=e.id
         if e.name == "library"
           for owner in [ownerVariant] key=owner
-            column navigationKey=`${e.id}` navigationScroll="books" navigationSplit=(splits ? "split" : "none") position="absolute" inset=0 display="flex" flex-direction="column" testId="library" pointerdown=resultPointer
+            column navigationKey=`${e.id}` navigationScroll="books" navigationSplit=(splits ? "split" : "none") position="absolute" inset=0 display="flex" flex-direction="column" testId="library" pointerdown=resultPointer -exact-safe-area-ignore=(keysOverSidebar ? "keyboard" : "none")
               header
                 text (coverSearch ? "" : "Library") role="heading" aria-level=(coverSearch ? 2 : 1)
                 if detailSearch
