@@ -214,8 +214,11 @@ struct Closing {
     x: f32,
     width: f32,
     top: Glide,
-    /// The top edge it started from: the scrim fades from there.
+    /// The top edge it started from.
     from: f32,
+    /// The height its scrim fades over: what showed of the sheet at `from`, or its shortest
+    /// detent where less did, so the scrim starts as dark as the open sheet's was.
+    fade: f32,
     /// What a predictive Back had shrunk it to.
     scale: f32,
     scheme: Option<bool>,
@@ -1284,7 +1287,7 @@ impl<D: DataSource> Presenter<D> {
         }
         for closing in &self.stage.closing {
             let top = closing.top.at(now);
-            let left = ((h - top) / (h - closing.from).max(1.0)).clamp(0.0, 1.0) * SCRIM;
+            let left = ((closing.top.to - top) / closing.fade).clamp(0.0, 1.0) * SCRIM;
             stage.sheets.push(Item::Fill(
                 Shape::rect(whole),
                 [0, 0, 0, (left * 255.0).round() as u8],

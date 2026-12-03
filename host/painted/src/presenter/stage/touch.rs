@@ -616,18 +616,38 @@ impl<D: DataSource> Presenter<D> {
     }
 
     /// A sheet let go at `top` moving at `velocity`: it rests on a detent,
-    /// or, past its lowest toward the window's edge, goes Back.
+    /// or, past its lowest toward the window's edge, goes Back. A sheet its
+    /// route then keeps comes back from `top` to its nearest detent.
     fn settle_sheet(&mut self, modal: NodeKey, top: f32, velocity: f32, now: f64) {
-        let h = self.viewport.1;
-        let still = self.motion_off();
         let closes = (self.host.kernel().node_by_key(modal))
             .is_some_and(|n| n.props.str(PropId::Closedby) != Some("none"));
+        if self.rest_sheet(modal, top, velocity, closes, now) {
+            self.dismiss_sheet(modal, now);
+            // From the time the Backs' dispatches left the clock at, as the exit is taken.
+            self.rest_sheet(modal, top, 0.0, false, now.max(self.host.now()));
+        }
+    }
+
+    /// Glide the sheet from `top` to the rest its `velocity` carries it to.
+    /// A sheet that `leaves` has one more rest past its lowest detent, the
+    /// window's edge: bound there, it waits at `top` and this returns true.
+    /// Nothing happens to a sheet that has closed.
+    fn rest_sheet(
+        &mut self,
+        modal: NodeKey,
+        top: f32,
+        velocity: f32,
+        leaves: bool,
+        now: f64,
+    ) -> bool {
+        let h = self.viewport.1;
+        let still = self.motion_off();
         let Some(sheet) = self.stage.sheets.iter_mut().find(|s| s.modal == modal) else {
-            return;
+            return false;
         };
         sheet.reader_dragging = false;
         let mut rests: Vec<f32> = sheet.heights.iter().map(|d| h - d).collect();
-        if closes {
+        if leaves {
             rests.push(h);
         }
         rests.sort_by(f32::total_cmp);
@@ -649,10 +669,9 @@ impl<D: DataSource> Presenter<D> {
         } else {
             nearest()
         };
-        if closes && target >= h - 0.5 {
+        if leaves && target >= h - 0.5 {
             sheet.top = Glide::still(top);
-            self.dismiss_sheet(modal, now);
-            return;
+            return true;
         }
         let ms = if still { 0.0 } else { SETTLE_MS };
         sheet.top = Glide::new(top, target, now, ms, Curve::Decelerate);
@@ -664,6 +683,7 @@ impl<D: DataSource> Presenter<D> {
             sheet.at = i;
         }
         self.dirty = true;
+        false
     }
 
     /// Whether a finger moves the stage: a sheet dragged past the slop, or
@@ -691,6 +711,7 @@ impl<D: DataSource> Presenter<D> {
             width,
             top: Glide::new(from, self.viewport.1, now, EXIT_MS, Curve::Accelerate),
             from,
+            fade: (self.viewport.1 - from).max(sheet.heights[0]),
             scale: (self.stage.preview.as_ref()).map_or(1.0, |p| p.sheet_scale(sheet.modal)),
             scheme: sheet.scheme,
             // Its bar where the sheet's last picture is of the route it closes with
@@ -703,10 +724,12 @@ impl<D: DataSource> Presenter<D> {
 
     /// The person dismissed the sheet `modal` opened (a press on its scrim,
     /// a drag out of the window): it closes whole, with what was pushed
-    /// inside it, as a sheet swiped down on iOS does. A root that hears
-    /// `navigate` is sent to the location beneath the sheet; else Back goes
-    /// once for each route the sheet holds, each in Back's order (D6).
-    /// Either way it slides out as it was, showing the route it showed.
+    /// inside it, as a sheet swiped down on iOS does. Where it holds several
+    /// routes and the root hears `navigate`, the root is sent to the location
+    /// beneath the sheet; else Back goes once for each route the sheet holds,
+    /// each in Back's order (D6), until one keeps its route: a discard
+    /// confirmation is not sent the Back meant for the route beneath it. A
+    /// sheet that closes slides out as it was, showing the route it showed.
     fn dismiss_sheet(&mut self, modal: NodeKey, now: f64) {
         let kernel = self.host.kernel();
         let visit = (kernel.node_by_key(modal))
@@ -738,10 +761,24 @@ impl<D: DataSource> Presenter<D> {
         if let Some(i) = self.stage.sheets.iter().position(|s| s.modal == modal) {
             self.stage.sheets[i].dismissed = Some(self.sheet_exit(&self.stage.sheets[i], at));
         }
-        for _ in 0..routes.max(1) {
-            if !self.stage.seen.contains(&modal) || !self.system_back(now) {
+        // A Back that left the same visit selected, or the sheet as many routes, was kept.
+        let selected = |p: &Self| {
+            let root = p.host.kernel().node(root?)?;
+            Some(root.props.str(PropId::NavigationKey)?.to_owned())
+        };
+        let mut left = routes;
+        while left > 0 {
+            let before = selected(self);
+            if !self.system_back(now) {
                 break;
             }
+            let held = (self.stage.seen.iter())
+                .skip_while(|key| **key != modal)
+                .count();
+            if held >= left || selected(self) == before {
+                break;
+            }
+            left = held;
         }
         // A sheet a Back handler kept shows the route now on top.
         if let Some(sheet) = self.stage.sheets.iter_mut().find(|s| s.modal == modal) {

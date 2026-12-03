@@ -532,3 +532,151 @@ fn a_sheet_kept_by_back_closes_later_with_its_current_route() {
     };
     assert_eq!(closing.shown, shown);
 }
+
+/// The stage tests' source with a third route in the sheet, whose Back control counts its
+/// presses and stays, in another column once asked. `asked-once` shows while exactly one
+/// Back has been counted.
+fn asking() -> String {
+    super::APP
+        .replace(
+            "  action back",
+            "  state asked = 0\n  action ask\n    asked = asked + 1\n  action back",
+        )
+        .replace(
+            r#"      settings "/info/settings""#,
+            "      settings \"/info/settings\"\n        advanced \"/info/settings/advanced\"",
+        )
+        .replace(
+            r#"            text "The page under the sheet" testId="home-body""#,
+            r#"            text "The page under the sheet" testId="home-body"
+            if asked == 1
+              text "Asked once" testId="asked-once""#,
+        )
+        .replace(
+            r#"        if e.name == "form""#,
+            r#"            button press=open("/info/settings/advanced") testId="open-advanced" height=40
+              text "Advanced"
+        if e.name == "advanced" && asked == 0
+          column navigationKey=`${e.id}` testId="route-advanced" position="absolute" inset=0
+            button id="back" press=ask height=40
+              text "Cancel"
+        if e.name == "advanced" && asked > 0
+          column navigationKey=`${e.id}` testId="route-advanced" position="absolute" inset=0
+            button id="back" press=ask height=40
+              text "Discard"
+        if e.name == "form""#,
+        )
+}
+
+/// A dismissal stops at the route that keeps Back: that route hears one Back, not those
+/// meant for the routes beneath it, though its handler takes one of them out of the stack.
+/// A sheet dragged out of the window then comes back from the finger to a detent: its
+/// shortest, or the one its own route has where that route is the one that keeps Back.
+#[test]
+fn a_dismissal_a_route_keeps_sends_it_one_back_and_rests_the_sheet() {
+    let leaving = asking().replace(
+        r#"if e.name == "settings""#,
+        r#"if e.name == "settings" && asked == 0"#,
+    );
+    // The top route's Back control pops it, and the sheet's own route keeps Back.
+    let taller = asking()
+        .replace("press=ask", "press=back")
+        .replace(
+            r#"            button press=back testId="info-close""#,
+            r#"            button id="back" press=ask height=40
+              text "Discard?"
+            button press=back testId="info-close""#,
+        )
+        .replace(
+            r#"navigationDetent="medium large" testId="route-info""#,
+            r#"navigationDetent=(top(nav).name == "info" ? "large" : "medium") testId="route-info""#,
+        );
+    let cases = [
+        ("scrim", asking(), false, "route-advanced"),
+        (
+            "scrim, a route beneath leaves",
+            leaving,
+            false,
+            "route-advanced",
+        ),
+        ("drag", asking(), true, "route-advanced"),
+        ("drag, a detent by route", taller, true, "route-info"),
+    ];
+    let run = |(case, source, drag, kept): (&str, String, bool, &str)| {
+        let mut p = phone_source(&source);
+        for open in ["open-info", "open-settings", "open-advanced"] {
+            tap(&mut p, open);
+            after(&mut p, 1000.);
+        }
+        let rest = p.top_sheet().unwrap().1 .1;
+        let now = p.host().now();
+        if drag {
+            let y = rest + 10.;
+            p.pointer_down(206., y, now).unwrap();
+            p.pointer_move(206., y + 10., now + 10.).unwrap();
+            p.pointer_move(206., y + 600., now + 60.).unwrap();
+            assert!(near(p.top_sheet().unwrap().1 .1, H), "{case}");
+            p.pointer_up(206., y + 600., now + 70.).unwrap();
+        } else {
+            p.pointer_down(206., rest - 20., now).unwrap();
+            p.pointer_up(206., rest - 20., now + 16.).unwrap();
+        }
+        p.run_commands(|| ());
+        assert_eq!(p.top_sheet().unwrap().0, id(&p, kept), "{case}");
+        assert!(has(&p, "asked-once"), "{case}");
+        assert!(p.stage.closing.is_empty(), "{case}");
+        let sheet = &p.stage.sheets[0];
+        let detent = H - sheet.heights[sheet.at];
+        assert_eq!(detent < rest - 1., kept == "route-info", "{case}");
+        if drag {
+            after(&mut p, 150.);
+            let rising = p.top_sheet().unwrap().1 .1;
+            assert!(p.stage_moving(), "{case}");
+            assert!(detent < rising && rising < H, "{case}: {rising}");
+        }
+        after(&mut p, 1000.);
+        assert!(!p.stage_moving(), "{case}");
+        let top = p.top_sheet().unwrap().1 .1;
+        assert!(near(top, detent), "{case}: {top} {detent}");
+    };
+    std::thread::scope(|scope| {
+        for case in cases {
+            scope.spawn(move || run(case));
+        }
+    });
+}
+
+/// A sheet let go below its shortest detent leaves under the scrim it had: the page above it
+/// is no darker in the frame its exit starts, and brightens as the sheet goes.
+#[test]
+fn a_dragged_sheet_starts_its_exit_under_the_scrim_it_had() {
+    let mut p = phone();
+    tap(&mut p, "open-info");
+    after(&mut p, 1000.);
+    let rest = p.top_sheet().unwrap().1 .1;
+    let resting = red(&mut p, 206, 300);
+    let now = p.host().now();
+    let y = rest + 10.;
+    // More than half of its shortest detent is out of the window.
+    let down = (H - rest) * 0.6;
+    p.pointer_down(206., y, now).unwrap();
+    p.pointer_move(206., y + 10., now + 10.).unwrap();
+    p.pointer_move(206., y + down, now + 60.).unwrap();
+    let dragged = red(&mut p, 206, 300);
+    assert!(
+        resting + 20 < dragged && dragged < 255,
+        "{resting} {dragged}"
+    );
+    p.pointer_up(206., y + down, now + 70.).unwrap();
+    p.run_commands(|| ());
+    assert_eq!(p.stage.closing.len(), 1);
+    let mut fade = vec![red(&mut p, 206, 300)];
+    for _ in 0..5 {
+        after(&mut p, 40.);
+        fade.push(red(&mut p, 206, 300));
+    }
+    assert!(fade[0].abs_diff(dragged) <= 1, "{dragged} {fade:?}");
+    assert!(fade.is_sorted(), "{fade:?}");
+    assert!(dragged < fade[3] && fade[3] < 255, "{dragged} {fade:?}");
+    assert_eq!(fade[5], 255);
+}
