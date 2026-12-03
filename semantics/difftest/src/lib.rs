@@ -630,13 +630,92 @@ pub(crate) fn fold_due(lines: &[String]) -> Vec<String> {
     out
 }
 
-/// Check a corpus case's `expect` lines against the runner's observation.
+/// Check a corpus case's `expect` lines against the runner's live tree and observation.
 pub fn expectations(s: &Scripted) -> Result<(), String> {
     let plan = compile(&s.case)?;
     let oracle = oracle::Oracle::for_case(&plan, &s.case);
-    let (rust, _) = observe::run(plan.clone(), oracle, &s.case.events);
-    expectations_on(s, &plan, &rust)?;
+    let (rust, _, result) = run_with_expectations(s, &plan, oracle);
+    result?;
     property_corpus::check(&s.case, &rust, true)
+}
+
+/// Run `s` on one [`observe::Driver`], returning its canonical observation lines,
+/// its oracle transcript, and the result of checking `s.items`'s `expect` lines
+/// against the live runner tree (for `expect text` / `expect tree`, matching
+/// `scripts/agent-test.mjs` `textOf` / `targetNode`; #3019) and canonical
+/// state lines (for `expect state`).
+pub fn run_with_expectations(
+    s: &Scripted,
+    plan: &exact_plan::Plan,
+    oracle: oracle::Oracle,
+) -> (Vec<String>, oracle::Oracle, Result<(), String>) {
+    let (mut driver, mut out) = observe::Driver::new(plan.clone(), oracle);
+    if s.items.is_empty() && !s.case.events.is_empty() {
+        for e in &s.case.events {
+            out.extend(driver.step(e));
+        }
+        return (out, driver.into_oracle(), Ok(()));
+    }
+    let mut step_range = 0..out.len();
+    let mut k = 0usize;
+    let mut first_err: Option<String> = None;
+    for item in &s.items {
+        match item {
+            Item::Event(e) => {
+                let start = out.len();
+                out.extend(driver.step(e));
+                k += 1;
+                step_range = if out.len() > start {
+                    // When a step emits `== due` followed by the event's own block,
+                    // expectations read the event's own block (as `event_steps` does).
+                    let rel = out[start..]
+                        .iter()
+                        .rposition(|l| l.starts_with("== "))
+                        .unwrap_or(0);
+                    (start + rel)..out.len()
+                } else {
+                    out.len()..out.len()
+                };
+            }
+            Item::Observe(_) => {}
+            Item::Settle { .. } | Item::Until { .. } => {
+                if first_err.is_none() {
+                    first_err = Some("clock step was not expanded".into());
+                }
+            }
+            Item::Expect(e, span) => {
+                if first_err.is_some() {
+                    continue;
+                }
+                let step = &out[step_range.clone()];
+                let ok = match e {
+                    Expect::State(name, comparison, values) => script::state_holds(
+                        crate::state_path::value(plan, step, name),
+                        *comparison,
+                        values,
+                    ),
+                    Expect::Text(id, v) => driver.text_of(id).as_deref() == Some(v.as_str()),
+                    Expect::Tree(id, present) => driver.has_target(id) == *present,
+                };
+                if !ok {
+                    let detail = match e {
+                        Expect::Text(id, _) => match driver.text_of(id) {
+                            Some(got) => format!(" (got {})", observe::quote(&got)),
+                            None => " (absent)".into(),
+                        },
+                        _ => String::new(),
+                    };
+                    first_err = Some(format!(
+                        "line {}:{} after step {k}: {e:?} does not hold{detail}; the runner shows:\n  {}",
+                        span.line,
+                        span.col,
+                        step.join("\n  ")
+                    ));
+                }
+            }
+        }
+    }
+    (out, driver.into_oracle(), first_err.map_or(Ok(()), Err))
 }
 
 /// Check expectations against either evaluator's observation using the compiled shapes.

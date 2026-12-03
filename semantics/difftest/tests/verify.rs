@@ -101,3 +101,67 @@ fn verify_prints_the_same_search_on_one_thread_and_on_four() {
     assert!(!one.1.contains("; 0 findings; "), "{}", one.1);
     assert_eq!(one, four);
 }
+
+/// Issue #3019: `verify` checks `expect text` on field values and row child
+/// text using the same live-tree text rule as `bun exact.mjs test` when the
+/// test supplies `answer source`.
+#[test]
+fn verify_expect_text_handles_field_values_and_row_children_with_answer_source() {
+    let app = r#"shape Item
+  id: string
+  name: string
+
+component App
+  state draft = ""
+  resource items = loadItems() as shape Item[] else empty()
+  action edit(v: string)
+    draft = v
+  view
+    column
+      input value=draft input=edit testId="draft"
+      for item in items key=item.id
+        row testId=`row-${item.id}`
+          text item.name
+"#;
+    let pass_tests = r#"test "field value and row child text"
+  answer source loadItems with [{"id":"1","name":"Milk"}]
+  type "draft" "oat"
+  expect text "draft" == "oat"
+  expect text "row-1" == "Milk"
+"#;
+    let dir = std::env::temp_dir().join(format!("difftest-verify-3019-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("app.contract"), app).unwrap();
+    std::fs::write(dir.join("app.test.contract"), pass_tests).unwrap();
+    let run = || {
+        Command::new(env!("CARGO_BIN_EXE_difftest"))
+            .arg("verify")
+            .arg(dir.join("app.contract"))
+            .args(["--runner-only", "--walks", "0"])
+            .env("CARGO_TARGET_DIR", dir.join("target"))
+            .output()
+            .unwrap()
+    };
+    let ok_out = run();
+    let stdout = String::from_utf8_lossy(&ok_out.stdout);
+    let stderr = String::from_utf8_lossy(&ok_out.stderr);
+    assert!(
+        ok_out.status.success(),
+        "stdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+    assert!(!stdout.contains("FAIL "), "stdout:\n{stdout}");
+
+    let fail_tests = r#"test "wrong row text fails"
+  answer source loadItems with [{"id":"1","name":"Milk"}]
+  expect text "row-1" == "Bread"
+"#;
+    std::fs::write(dir.join("app.test.contract"), fail_tests).unwrap();
+    let bad_out = run();
+    let bad_stdout = String::from_utf8_lossy(&bad_out.stdout);
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(!bad_out.status.success(), "expected FAIL:\n{bad_stdout}");
+    assert!(
+        bad_stdout.contains("FAIL ") && bad_stdout.contains("(got \"Milk\")"),
+        "stdout:\n{bad_stdout}"
+    );
+}

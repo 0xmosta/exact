@@ -142,6 +142,76 @@ fn find(r: &Runner<Oracle>, test_id: &str) -> Option<ViewId> {
     })
 }
 
+/// The node `expect text` / `expect tree` addresses: first active match in
+/// preorder, falling back to the first match when every match is covered
+/// (`scripts/agent-test.mjs` `targetNode`).
+fn target_node(r: &Runner<Oracle>, test_id: &str) -> Option<ViewId> {
+    let mut first = None;
+    for id in preorder(r) {
+        if r.kernel()
+            .node(id)
+            .is_some_and(|n| n.props.str(PropId::TestId) == Some(test_id))
+        {
+            if !r.inactive(id) {
+                return Some(id);
+            }
+            first.get_or_insert(id);
+        }
+    }
+    first
+}
+
+/// Format a node's string `PropId::Value` as the runner's `tree` JSON emits it
+/// (`runner/src/agent/tree.rs` `props_json`).
+fn shown_node_value(node: &exact_kernel::NodeRef<'_>) -> Option<String> {
+    use exact_kernel::NodeType;
+    let raw = node.props.str(PropId::Value)?;
+    if node.node_type == NodeType::TextInput {
+        let bound = exact_kernel::control::bound_field_value(node.props);
+        Some(exact_runner::agent::shown_value(node.props, &bound).to_string())
+    } else {
+        Some(exact_runner::agent::shown_value(node.props, raw).to_string())
+    }
+}
+
+/// Precedence matching `scripts/agent-test.mjs` `textOf(nodes, node)`.
+fn node_text(r: &Runner<Oracle>, id: ViewId) -> Option<String> {
+    use exact_kernel::NodeType;
+    let node = r.kernel().node(id)?;
+    if let Some(t) = node.props.str(PropId::Text) {
+        return Some(t.to_string());
+    }
+    if node.node_type == NodeType::Control {
+        if let Some(checked) = node.props.bool(PropId::Checked) {
+            return Some(if checked { "true" } else { "false" }.to_string());
+        }
+        if let Some(val) = shown_node_value(&node) {
+            return Some(val);
+        }
+    }
+    fn collect_descendant_text(r: &Runner<Oracle>, id: ViewId, out: &mut String, any: &mut bool) {
+        let Some(node) = r.kernel().node(id) else {
+            return;
+        };
+        for child in node.children() {
+            if let Some(c) = r.kernel().node(child) {
+                if let Some(t) = c.props.str(PropId::Text) {
+                    *any = true;
+                    out.push_str(t);
+                }
+            }
+            collect_descendant_text(r, child, out, any);
+        }
+    }
+    let mut joined = String::new();
+    let mut any = false;
+    collect_descendant_text(r, id, &mut joined, &mut any);
+    if any {
+        return Some(joined);
+    }
+    shown_node_value(&node)
+}
+
 /// Boot `plan` against `oracle`, on the device store the oracle holds,
 /// building every tab panel then when the host would (a prerendered page).
 pub(crate) fn boot(
@@ -351,8 +421,32 @@ impl Driver {
         &self.oracle
     }
 
+    /// Consume the driver and return the oracle with its recorded transcript.
+    pub fn into_oracle(self) -> Oracle {
+        self.oracle
+    }
+
     pub fn live(&self) -> bool {
         self.runner.as_ref().is_some_and(|r| !r.is_poisoned())
+    }
+
+    /// Whether any live node carries `test_id`, matching `agent-test.mjs` `treeExpectation`.
+    pub fn has_target(&self, test_id: &str) -> bool {
+        self.runner
+            .as_ref()
+            .filter(|_| self.live())
+            .and_then(|r| target_node(r, test_id))
+            .is_some()
+    }
+
+    /// The text `expect text <test_id> == <value>` reads, matching `scripts/agent-test.mjs`
+    /// `textOf` and `runner/src/agent/tree.rs` `props_json` (#3019):
+    /// own `text`, else a control's `checked` (`"true"`/`"false"`) or `value`,
+    /// else descendants' `text` concatenated in preorder, else own `value`.
+    pub fn text_of(&self, test_id: &str) -> Option<String> {
+        let r = self.runner.as_ref().filter(|_| self.live())?;
+        let id = target_node(r, test_id)?;
+        node_text(r, id)
     }
 
     /// Deliver one event; a refused boot or poisoned runner returns no further blocks.

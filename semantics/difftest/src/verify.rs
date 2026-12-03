@@ -222,18 +222,26 @@ pub fn run(file: &Path, options: &Options) -> Result<bool, String> {
     let record = |case: &Case, data: &oracle::Oracle| {
         options.js.then(|| crate::js::record(&plan, case, data))
     };
-    let (mut recorded, mut observations): (Vec<_>, Vec<_>) =
+    let (mut recorded, mut observations, expect_results): (Vec<_>, Vec<_>, Vec<_>) =
         crate::side_by_side(located.len(), jobs, |i| {
-            let case = &located[i].scripted.case;
-            let (lines, data) = crate::observe::run(
-                plan.clone(),
-                oracle::Oracle::for_case(&plan, case),
-                &case.events,
+            let scripted = &located[i].scripted;
+            let (lines, data, expect) = crate::run_with_expectations(
+                scripted,
+                &plan,
+                oracle::Oracle::for_case(&plan, &scripted.case),
             );
-            (record(case, &data.expect("the oracle comes back")), lines)
+            (record(&scripted.case, &data), lines, expect)
         })
         .into_iter()
-        .unzip();
+        .fold(
+            (Vec::new(), Vec::new(), Vec::new()),
+            |(mut rec, mut obs, mut exp), (r, o, e)| {
+                rec.push(r);
+                obs.push(o);
+                exp.push(e);
+                (rec, obs, exp)
+            },
+        );
     let mut rendered = BTreeSet::new();
     let mut walk_census = crate::census::Census::default();
     // Every walk's seed, drawn in walk order before any walk runs.
@@ -288,7 +296,11 @@ pub fn run(file: &Path, options: &Options) -> Result<bool, String> {
     let mut found = Vec::new();
     let mut candidates = 0;
     for (i, (l, rust)) in located.iter().zip(&observations).enumerate() {
-        if let Err(e) = expectations_on(&l.scripted, &plan, rust) {
+        let expect = expect_results
+            .get(i)
+            .cloned()
+            .unwrap_or_else(|| expectations_on(&l.scripted, &plan, rust));
+        if let Err(e) = expect {
             let case = &l.scripted.case;
             let supplied = !case.answers.is_empty()
                 || case.events.iter().any(|e| matches!(e, Event::Answer(..)));
