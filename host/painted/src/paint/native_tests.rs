@@ -31,8 +31,17 @@ impl Backend for Natives {
         _: exact_kernel::ImageRendering,
     ) {
     }
-    fn native(&mut self, _: ViewId, _: NativeKind, shape: &Shape, _: Transform, _: &str, _: bool) {
+    fn native(
+        &mut self,
+        _: ViewId,
+        _: NativeKind,
+        shape: &Shape,
+        _: Transform,
+        _: &str,
+        _: bool,
+    ) -> bool {
         self.0.borrow_mut().push(*shape);
+        false
     }
     fn held(&mut self, id: ViewId, _: NativeKind, _: &str) {
         self.1.borrow_mut().push(id);

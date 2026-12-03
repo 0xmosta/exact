@@ -118,15 +118,16 @@ impl Recorder {
         ts: Transform,
         props: &str,
         direct: bool,
-    ) {
+    ) -> bool {
         let bounds = self.on_page(shape.rect, ts);
         if self.culled(bounds) {
-            // A module view clipped out (an empty box is always) lives on,
-            // held, as iOS keeps a view outside its clip.
-            if kind == crate::paint::NativeKind::Module {
+            // A module view clipped out lives on, held, as iOS keeps a view
+            // outside its clip.
+            let module = kind == crate::paint::NativeKind::Module;
+            if module {
                 self.record_held(id, kind, props);
             }
-            return;
+            return !module;
         }
         self.need(bounds);
         self.transform(ts);
@@ -155,6 +156,7 @@ impl Recorder {
             }
         }
         self.record_native(id, kind, shape, props);
+        false
     }
 
     /// An element alive and shown nowhere: op 28 at an empty box, flagged

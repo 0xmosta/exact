@@ -403,10 +403,11 @@ impl Backend for Recorder {
         ts: Transform,
         _props: &str,
         _direct: bool,
-    ) {
+    ) -> bool {
         if kind == NativeKind::Surface {
             self.push(Op::Surface(id, *shape, ts));
         }
+        false
     }
     fn text(
         &mut self,
@@ -637,14 +638,16 @@ impl Tape {
                 Op::Canvas(pixels, update, dst, clips, ts) => {
                     b.canvas_frame(pixels, *update, *dst, clips, t(*ts))
                 }
-                Op::Surface(id, shape, ts) => b.native(
-                    *id,
-                    NativeKind::Surface,
-                    shape,
-                    t(*ts),
-                    "{\"taped\":true}",
-                    false,
-                ),
+                Op::Surface(id, shape, ts) => {
+                    b.native(
+                        *id,
+                        NativeKind::Surface,
+                        shape,
+                        t(*ts),
+                        "{\"taped\":true}",
+                        false,
+                    );
+                }
                 Op::Text(p, palette, origin, ts) => b.text(text, p, palette, *origin, t(*ts)),
                 Op::Svg(s, ts) => {
                     let paint = SvgPaint {

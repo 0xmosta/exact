@@ -466,6 +466,54 @@ fn boxless_audio_plays_from_a_closed_popover_until_removed() {
     );
 }
 
+/// Each control lies below its `overflow="hidden"` box's clip: one box is collapsed, the other 10 px tall.
+#[test]
+fn a_culled_audio_control_plays_boxless() {
+    let mut frames = MediaFrames::default();
+    let mut p = boot(
+        r#"component App
+  state paused = true
+  state open = false
+  action play
+    paused = false
+  action toggle
+    open = !open
+  view
+    column
+      button "Play" press=play testId="play"
+      button "Toggle" press=toggle testId="toggle"
+      column height=(open ? 100 : 0) overflow="hidden"
+        box height=20 flex-shrink=0
+        audio "assets/collapsed.mp3" controls=true width=60 height=40 flex-shrink=0 paused=paused testId="collapsed"
+        video "assets/collapsed.mp4" width=60 height=40 flex-shrink=0
+      column height=(open ? 100 : 10) overflow="hidden"
+        box height=20 flex-shrink=0
+        audio "assets/below.mp3" controls=true width=60 height=40 flex-shrink=0 paused=paused testId="below"
+        video "assets/below.mp4" width=60 height=40 flex-shrink=0
+"#,
+        PainterChoice::Canvas,
+    );
+    let audios = [id(&p, "collapsed"), id(&p, "below")];
+    let culled = |records: &[NativeRecord], paused| {
+        assert_eq!(records.len(), 2, "a culled video is released: {records:?}");
+        for audio in audios {
+            boxless(once(records, audio), paused);
+        }
+    };
+    culled(&frames.frame(&mut p), true);
+    tap(&mut p, "play");
+    culled(&frames.frame(&mut p), false);
+    tap(&mut p, "toggle");
+    let shown = frames.frame(&mut p);
+    assert_eq!(shown.len(), 4, "{shown:?}");
+    assert!(shown.iter().all(|r| r.size == (60., 40.)), "{shown:?}");
+    for audio in audios {
+        assert_eq!(once(&shown, audio).props["paused"], false);
+    }
+    tap(&mut p, "toggle");
+    culled(&frames.frame(&mut p), false);
+}
+
 #[test]
 fn boxless_audio_plays_from_hidden_and_sizeless_each_placements() {
     let mut frames = MediaFrames::default();

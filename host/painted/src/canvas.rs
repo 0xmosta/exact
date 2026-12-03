@@ -744,8 +744,8 @@ impl Backend for Recorder {
         ts: Transform,
         props: &str,
         direct: bool,
-    ) {
-        self.native_element(id, kind, shape, ts, props, direct);
+    ) -> bool {
+        self.native_element(id, kind, shape, ts, props, direct)
     }
 
     fn boxless_audio(&mut self, id: ViewId, props: &str) {

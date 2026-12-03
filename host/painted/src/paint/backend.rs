@@ -335,6 +335,8 @@ pub trait Backend {
         false
     }
     /// A platform element (`paint/native.rs`) in `shape`; `props` is JSON.
+    /// True when the backend's clips cull the element and the frame does
+    /// not name it.
     fn native(
         &mut self,
         _id: ViewId,
@@ -343,7 +345,8 @@ pub trait Backend {
         _ts: Transform,
         _props: &str,
         _direct: bool,
-    ) {
+    ) -> bool {
+        false
     }
     /// Keep an unpainted module view or a hidden `portal` mover's video alive
     /// with an empty box (LLP 1013.002 D5 for the mover).
