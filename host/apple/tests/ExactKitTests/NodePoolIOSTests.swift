@@ -211,6 +211,25 @@ final class NodePoolIOSTests: XCTestCase {
         }
     }
 
+    /// A recycled row's material is the next row's: the views of a plain row gain the blur of a row with a
+    /// `backdrop-filter`, and lose it when that row is parked.
+    func testARecycledRowTakesTheNextRowsBackdropFilterAndParksWithout() throws {
+        let p = fixture()
+        let row = try XCTUnwrap(p.views[10])
+        XCTAssertNil(row.materialView)
+        var blurred = rowOps(20, y: 0, label: "Save 20")
+        blurred[0]["style"] = ["backdrop_filter": [["blur": 12.0]]]
+        p.apply(wireBatch([collections([(20, 20)])] + destroy([10, 11, 12]) + blurred + [["op": "children", "id": 1, "ids": [20]]]))
+        XCTAssertTrue(p.views[20] === row, "the same view")
+        XCTAssertTrue(row.materialView is BackdropEffectView, "the blurred row's blur")
+        // The next row has another shape, so the blurred one stays parked
+        p.apply(wireBatch([collections([(30, 30)])] + destroy([20, 21, 22])
+            + [["op": "create", "id": 30, "kind": "view"], ["op": "children", "id": 1, "ids": [30]],
+               ["op": "frame", "id": 30, "x": 0.0, "y": 0.0, "w": 300.0, "h": 44.0]]))
+        XCTAssertTrue(p.pool.isParked(row))
+        XCTAssertNil(row.materialView, "a parked row keeps no blur")
+    }
+
     func testAPropTheNewRowLacksIsGoneAndAnotherSymbolIsSet() throws {
         let p = fixture()
         let glyph = try XCTUnwrap(p.views[11])

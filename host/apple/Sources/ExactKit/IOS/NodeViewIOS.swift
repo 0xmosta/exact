@@ -1158,7 +1158,7 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
         }
         applyBoxMask()
         applyFilter()
-        if materialView != nil || storedProps["backgroundMaterial"] != nil || storedProps["defaultSurface"] != nil { updateMaterial() }
+        syncMaterial()
         syncVibrancy()
         presenter?.accent.restyled(self)
         syncScroll()

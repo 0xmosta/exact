@@ -4,7 +4,7 @@ import UIKit
 extension NodeView {
     func applyProps(set: [String: String], clear: [String]) {
         if set.isEmpty && clear.isEmpty && storedProps.isEmpty {
-            if materialView != nil { updateMaterial() }
+            syncMaterial()
             if textArea != nil { applyTextArea() }
             if let f = field { applyField(f, set: set, clear: clear) }
             if a11yTouched {
@@ -122,7 +122,7 @@ extension NodeView {
             if super.accessibilityElementsHidden != hidesAccessibility { a11yTouched = true; super.accessibilityElementsHidden = hidesAccessibility }
         }
         if kbDismissTouched { presenter?.keyboardDismissalCommitted(self) }
-        if materialTouched || materialView != nil { updateMaterial() }
+        syncMaterial(always: materialTouched)
         if kind == "textarea" || textArea != nil { applyTextArea() }
         if let f = field { applyField(f, set: set, clear: clear) }
         #if os(iOS)
