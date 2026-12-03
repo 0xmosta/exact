@@ -334,47 +334,189 @@ struct Gradient: BoxGradient {
         }
     }
 
-    /// A conic gradient as wedges about its centre, each the colour at its
-    /// middle angle: Core Graphics has no conic gradient. A wedge a fifth of
-    /// a degree wide is under a device pixel at the edge of any box a phone
-    /// shows; they overlap by half a wedge and are not antialiased, so no
-    /// seam shows, and the clip's own edge stays smooth. Each replaces what
-    /// it overlaps (a translucent colour would otherwise be laid twice), in
-    /// a layer of their own over what was drawn before.
+    /// One non-empty angular interval `[t0, t1]` (in turns `0...1`) of a conic
+    /// gradient, with RGBA components in the gradient's own color space.
+    struct ConicSegment: Equatable {
+        let t0: CGFloat
+        let t1: CGFloat
+        let r0: CGFloat, g0: CGFloat, b0: CGFloat, a0: CGFloat
+        let r1: CGFloat, g1: CGFloat, b1: CGFloat, a1: CGFloat
+        var isConstant: Bool { r0 == r1 && g0 == g1 && b0 == b1 && a0 == a1 }
+    }
+
+    /// Non-empty conic stop intervals covering `[0, 1]`, with adjacent equal
+    /// constant slices merged (LLP 1077 D5, #3017).
+    func conicSegments(dark isDark: Bool) -> [ConicSegment] {
+        if css != nil {
+            return resolved(in: CGRect(x: 0, y: 0, width: 100, height: 100), dark: isDark)?
+                .conicSegments(dark: isDark) ?? []
+        }
+        let raw = isDark ? dark ?? light : light
+        let count = raw.count / 5
+        guard count > 0 else { return [] }
+        let inv: CGFloat = linear(dark: isDark) ? 1 : (1 / 255)
+        func stop(_ i: Int) -> (t: CGFloat, r: CGFloat, g: CGFloat, b: CGFloat, a: CGFloat) {
+            let k = i * 5
+            return (raw[k], raw[k + 1] * inv, raw[k + 2] * inv, raw[k + 3] * inv, raw[k + 4] * inv)
+        }
+        var segments: [ConicSegment] = []
+        let first = stop(0)
+        if first.t > 0 {
+            let end = min(first.t, 1)
+            if end > 0 {
+                segments.append(ConicSegment(
+                    t0: 0, t1: end,
+                    r0: first.r, g0: first.g, b0: first.b, a0: first.a,
+                    r1: first.r, g1: first.g, b1: first.b, a1: first.a
+                ))
+            }
+        }
+        for i in 0..<(count - 1) {
+            let p0 = stop(i), p1 = stop(i + 1)
+            let t0 = max(0, min(1, p0.t)), t1 = max(0, min(1, p1.t))
+            guard t1 > t0 else { continue }
+            let span = p1.t - p0.t
+            let u0 = span > 0 ? (t0 - p0.t) / span : 0
+            let u1 = span > 0 ? (t1 - p0.t) / span : 1
+            segments.append(ConicSegment(
+                t0: t0, t1: t1,
+                r0: p0.r + (p1.r - p0.r) * u0, g0: p0.g + (p1.g - p0.g) * u0,
+                b0: p0.b + (p1.b - p0.b) * u0, a0: p0.a + (p1.a - p0.a) * u0,
+                r1: p0.r + (p1.r - p0.r) * u1, g1: p0.g + (p1.g - p0.g) * u1,
+                b1: p0.b + (p1.b - p0.b) * u1, a1: p0.a + (p1.a - p0.a) * u1
+            ))
+        }
+        let last = stop(count - 1)
+        if last.t < 1 {
+            let start = max(last.t, 0)
+            if start < 1 {
+                segments.append(ConicSegment(
+                    t0: start, t1: 1,
+                    r0: last.r, g0: last.g, b0: last.b, a0: last.a,
+                    r1: last.r, g1: last.g, b1: last.b, a1: last.a
+                ))
+            }
+        }
+        if segments.isEmpty {
+            segments.append(ConicSegment(
+                t0: 0, t1: 1,
+                r0: last.r, g0: last.g, b0: last.b, a0: last.a,
+                r1: last.r, g1: last.g, b1: last.b, a1: last.a
+            ))
+        }
+        var merged: [ConicSegment] = []
+        merged.reserveCapacity(segments.count)
+        for seg in segments {
+            if let prev = merged.last, prev.isConstant, seg.isConstant,
+               prev.r0 == seg.r0, prev.g0 == seg.g0, prev.b0 == seg.b0, prev.a0 == seg.a0 {
+                merged[merged.count - 1] = ConicSegment(
+                    t0: prev.t0, t1: seg.t1,
+                    r0: prev.r0, g0: prev.g0, b0: prev.b0, a0: prev.a0,
+                    r1: prev.r1, g1: prev.g1, b1: prev.b1, a1: prev.a1
+                )
+            } else {
+                merged.append(seg)
+            }
+        }
+        return merged
+    }
+
+    /// Paint a conic gradient by stop intervals: solid conics fill directly,
+    /// constant hard-stop slices draw one circular sector each, and smooth
+    /// intervals subdivide adaptively to sub-pixel width at the farthest
+    /// corner (`#3017`). Non-antialiased `.copy` inside a transparency layer
+    /// avoids internal seams and translucent double-blending while keeping the
+    /// outer clip smooth.
     private func paintConic(_ ctx: CGContext, center c: CGPoint, from: CGFloat, reach: CGRect, dark: Bool) {
-        let corners = [CGPoint(x: reach.minX, y: reach.minY), CGPoint(x: reach.maxX, y: reach.minY),
-                       CGPoint(x: reach.minX, y: reach.maxY), CGPoint(x: reach.maxX, y: reach.maxY)]
-        let r = corners.map { hypot($0.x - c.x, $0.y - c.y) }.max()! + 2
-        let (locations, colors) = stops(dark: dark, dense: true)
-        let wedges = 1800
+        guard !reach.isNull, !reach.isEmpty, reach.width > 0, reach.height > 0 else { return }
+        let segments = conicSegments(dark: dark)
+        guard let lastSeg = segments.last else { return }
+        let isLinear = linear(dark: dark)
+        guard let space = CGColorSpace(name: isLinear ? CGColorSpace.extendedLinearSRGB : CGColorSpace.sRGB) else { return }
+        let tagHDR = isLinear && segments.contains {
+            max($0.r0, $0.g0, $0.b0, $0.r1, $0.g1, $0.b1) > 1
+                || min($0.r0, $0.g0, $0.b0, $0.r1, $0.g1, $0.b1) < 0
+        }
+        func setFill(_ r: CGFloat, _ g: CGFloat, _ b: CGFloat, _ a: CGFloat) {
+            if tagHDR {
+                let color = ColorRange.tagged(
+                    CGColor(colorSpace: space, components: [r, g, b, a]) ?? CGColor(gray: 0, alpha: 0)
+                )
+                ctx.setFillColor(color)
+            } else {
+                var comps = (r, g, b, a)
+                withUnsafePointer(to: &comps) {
+                    $0.withMemoryRebound(to: CGFloat.self, capacity: 4) { ctx.setFillColor($0) }
+                }
+            }
+        }
+        if segments.count == 1, lastSeg.isConstant {
+            if !tagHDR { ctx.setFillColorSpace(space) }
+            setFill(lastSeg.r0, lastSeg.g0, lastSeg.b0, lastSeg.a0)
+            ctx.fill(reach)
+            return
+        }
+        let rReach = max(
+            max(hypot(reach.minX - c.x, reach.minY - c.y), hypot(reach.maxX - c.x, reach.minY - c.y)),
+            max(hypot(reach.minX - c.x, reach.maxY - c.y), hypot(reach.maxX - c.x, reach.maxY - c.y))
+        )
+        let ctm = ctx.userSpaceToDeviceSpaceTransform
+        let scale = max(hypot(ctm.a, ctm.b), hypot(ctm.c, ctm.d), 1)
+        let fullWedges = min(1800, max(64, Int(ceil(2 * .pi * rReach * scale))))
+        // Margin covers both rounding and chord sagitta (`1 / cos(pi / 64) ≈ 1.0012`).
+        let r = rReach * 1.01 + 2
         ctx.beginTransparencyLayer(auxiliaryInfo: nil)
         ctx.setShouldAntialias(false)
         ctx.setBlendMode(.copy)
+        if !tagHDR { ctx.setFillColorSpace(space) }
         defer { ctx.setBlendMode(.normal); ctx.setShouldAntialias(true); ctx.endTransparencyLayer() }
+        // Base-fill with the last non-empty segment's end color so no rounding crack
+        // shows at the center or 0°/360° seam.
+        setFill(lastSeg.r1, lastSeg.g1, lastSeg.b1, lastSeg.a1)
+        ctx.fill(reach)
+        let maxEnd = (from + 360) * .pi / 180 - .pi / 2
+        let slicePad = min(0.5 / max(rReach * scale, 1), 0.001)
         func point(_ t: CGFloat) -> CGPoint {
             let a = (from + 360 * t) * .pi / 180
             return CGPoint(x: c.x + r * Foundation.sin(a), y: c.y - r * Foundation.cos(a))
         }
-        var k = 0
-        for i in 0..<wedges {
-            let t0 = CGFloat(i) / CGFloat(wedges), t1 = CGFloat(i + 1) / CGFloat(wedges), mid = (t0 + t1) / 2
-            while k + 1 < locations.count - 1 && locations[k + 1] < mid { k += 1 }
-            let a = locations[k], b = locations[min(k + 1, locations.count - 1)]
-            let f = b > a ? min(max((mid - a) / (b - a), 0), 1) : 0
-            ctx.setFillColor(Gradient.mix(colors[k], colors[min(k + 1, colors.count - 1)], f))
-            ctx.move(to: c)
-            ctx.addLine(to: point(max(t0 - 0.5 / CGFloat(wedges), 0)))
-            ctx.addLine(to: point(min(t1 + 0.5 / CGFloat(wedges), 1)))
-            ctx.closePath(); ctx.fillPath()
+        for (index, seg) in segments.enumerated() {
+            let isLast = index == segments.count - 1
+            if seg.isConstant {
+                let a0 = (from + 360 * seg.t0) * .pi / 180 - .pi / 2
+                let a1 = (from + 360 * seg.t1) * .pi / 180 - .pi / 2
+                let endAngle = isLast ? a1 : min(a1 + slicePad, maxEnd)
+                setFill(seg.r0, seg.g0, seg.b0, seg.a0)
+                ctx.move(to: c)
+                ctx.addArc(center: c, radius: r, startAngle: a0, endAngle: endAngle, clockwise: false)
+                ctx.closePath()
+                ctx.fillPath()
+            } else {
+                let span = seg.t1 - seg.t0
+                let steps = max(1, Int(ceil(span * CGFloat(fullWedges))))
+                let half = 0.5 * span / CGFloat(steps)
+                for i in 0..<steps {
+                    let u0 = CGFloat(i) / CGFloat(steps)
+                    let u1 = CGFloat(i + 1) / CGFloat(steps)
+                    let mid = (u0 + u1) * 0.5
+                    setFill(
+                        seg.r0 + (seg.r1 - seg.r0) * mid,
+                        seg.g0 + (seg.g1 - seg.g0) * mid,
+                        seg.b0 + (seg.b1 - seg.b0) * mid,
+                        seg.a0 + (seg.a1 - seg.a0) * mid
+                    )
+                    let wt0 = seg.t0 + span * u0
+                    let wt1 = seg.t0 + span * u1
+                    let s0 = i == 0 ? seg.t0 : max(seg.t0, wt0 - half)
+                    let s1 = (isLast && i == steps - 1) ? seg.t1 : min(1, wt1 + half)
+                    ctx.move(to: c)
+                    ctx.addLine(to: point(s0))
+                    ctx.addLine(to: point(s1))
+                    ctx.closePath()
+                    ctx.fillPath()
+                }
+            }
         }
-    }
-
-    /// Straight mixing in the stops' own space, as the stops are already
-    /// laid out to look as CSS's premultiplied mix does.
-    private static func mix(_ a: CGColor, _ b: CGColor, _ t: CGFloat) -> CGColor {
-        let x = a.components ?? [0, 0, 0, 0], y = b.components ?? [0, 0, 0, 0]
-        guard x.count == 4, y.count == 4, let space = a.colorSpace else { return t < 0.5 ? a : b }
-        return CGColor(colorSpace: space, components: (0..<4).map { x[$0] + (y[$0] - x[$0]) * t }) ?? a
     }
 
     /// A gradient layer covering `bounds`, placed in `box` (same space).
