@@ -199,6 +199,17 @@ test("an answer's lease inside its own is refused, and another answer's waits fo
   }
 });
 
+// What an answer kept across a refused commit is checked by (resources.js `unheard`).
+test("the source facade keeps each name it reads, sets or forgets, and only a read marks it read", () => {
+  const backing = new Map(), grant = { version: 1, entries: [[1, "secret.keep token", ["secret-keep", "token"], null]], error: null, seal: "b22a759eedfe6bc2" };
+  const used = ['get', 'locked', 'set', 'forget'].map(op => {
+    const store = createSecretFacade({ get: k => backing.get(k), set: (k, v) => backing.set(k, v) }, grant, () => null);
+    store[op]('token', 'kept');
+    return [op, store.read, [...store.names]];
+  });
+  expect(used).toEqual([['get', true, ['token']], ['locked', true, ['token']], ['set', false, ['token']], ['forget', false, ['token']]]);
+});
+
 // The grant set is the Rust parser's normalized `secret.keep token`.
 test("a render's source facade reads no secret and refuses writes before calling its backing store", async () => {
   const saved = Object.getOwnPropertyDescriptor(globalThis, '__exactRender');
@@ -217,7 +228,7 @@ test("a render's source facade reads no secret and refuses writes before calling
     for (const write of [() => store.exclusive('token', () => { throw new Error('work ran'); }), () => store.keepKey('token', {})]) {
       expect(await write().catch(e => e.message)).toBe("a render's store is empty and refuses writes");
     }
-    expect({ reads, writes, keys, read: store.read, names: [...store.names] }).toEqual({ reads: 0, writes: 0, keys: 0, read: true, names: ['token'] });
+    expect({ reads, writes, keys, read: store.read }).toEqual({ reads: 0, writes: 0, keys: 0, read: true });
   } finally {
     if (saved) Object.defineProperty(globalThis, '__exactRender', saved); else delete globalThis.__exactRender;
   }

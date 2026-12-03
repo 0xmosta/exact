@@ -392,7 +392,7 @@ export function createSecretFacade(store, admitted, keys, writeCause = null) {
   };
   const seen = {
     read: false,
-    // the names read, for an answer kept across a refused commit (resources.js `unheard`)
+    // the names read or written, for an answer kept across a refused commit (resources.js `unheard`)
     names: new Set(),
     get(name) {
       effect('store.get()'); name = String(name);
@@ -431,11 +431,11 @@ export function createSecretFacade(store, admitted, keys, writeCause = null) {
       name = String(name); value = String(value);
       allowed(name);
       if (mustLock(admitted, name)) throw unsupported(name);
-      store.set(name, value, writeCause?.()); keeping(store).delete(name);
+      seen.names.add(name); store.set(name, value, writeCause?.()); keeping(store).delete(name);
     },
     forget(name) {
       effect('store.forget()'); name = String(name); allowed(name);
-      store.set(name, null, writeCause?.()); keeping(store).delete(name);
+      seen.names.add(name); store.set(name, null, writeCause?.()); keeping(store).delete(name);
     },
     // The name holds the new handle only once the key service has the pair, so a refused write leaves the key it
     // held; a later keepKey, set or forget of the name while the pair is written supersedes it.

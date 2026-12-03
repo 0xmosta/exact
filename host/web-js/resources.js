@@ -199,25 +199,25 @@ function ask(source, args, name, mutation, forced, owner = mutation) {
  * the refusal took back, are not kept. A TypeScript answer's own effect (`flight`, ts-data.js) sends nothing: it tells
  * the call whether the commit that asked it stood, and is told again by the commit that hears the answer.
  *
- * A refused commit puts the store back too (rt.js `Store.restore`), so the ask after it calls the source of an answer
- * that wrote the store, or that read a name the commit had written. The names an answer read are its call's (`seen`:
- * the module's store, admission.js; a declared fetch's header, fetches.js); one that records none may have read any.
- * `writes`: the store's writes so far when the source was called. */
+ * A refused commit puts the store back too (rt.js `Store.restore`), and the commit that follows may write it before it
+ * asks. So an answer is heard only while each store name its source read or wrote holds the value it held as the source
+ * answered; the names are its call's (`seen`: the module's store, admission.js; a declared fetch's header, fetches.js).
+ * One that used the store and kept no names is not kept. `writes`: the store's writes so far when the source was
+ * called. */
 function unheard(r, a, ans, writes) {
   if (!ans.promise || ans.stream || ans.upload || ans.effects?.some(effect => !effect.flight)) return;
-  if (Store.writes.length > writes) return;
-  const of = r.family ?? r, kept = [a, ans], log = Store.writes.slice();
+  const seen = ans.call?.seen;
+  if (!seen?.names && (ans.store || seen?.read || Store.writes.length > writes)) return;
+  const of = r.family ?? r, kept = [a, ans, [...(seen?.names ?? [])].map(k => [k, Store.get(k)])];
   const refused = () => {
-    // `log` past the store's length now: the writes before the answer that the refusal took back
-    const read = ans.call?.seen;
-    if ((ans.store || read?.read) && log.slice(Store.writes.length).some(([k]) => !read?.names || read.names.has(k))) return;
     (of.unheard ??= []).push(kept);
     queueMicrotask(() => (of.unheard = of.unheard.filter(k => k !== kept)));
   };
   stood(Object.assign(() => {}, { refused }));
 }
 function heard(r, a) {
-  const of = r.family ?? r, k = of.unheard?.findIndex(([b]) => equal(a, b)) ?? -1;
+  const of = r.family ?? r,
+    k = of.unheard?.findIndex(([b, , held]) => equal(a, b) && held.every(([k, v]) => Store.get(k) === v)) ?? -1;
   return k < 0 ? null : of.unheard.splice(k, 1)[0][1];
 }
 /** The reply to ticket `t` while its target `held()` it: a commit in which `f` takes the source's answer (a TypeScript
