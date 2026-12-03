@@ -119,7 +119,8 @@ final class SegmentedSizeIOSTests: XCTestCase {
     /// The kernel asks for UIKit's control's height before the layout that places it (`SegmentedMeasureCache`):
     /// the boot's first batch has each group at its final height, the control's where its tabs are shorter (words,
     /// small pictures, a large radio group), its tabs' where they are taller (native buttons' symbols), and the
-    /// reports of the controls' sizes, a turn later, lay nothing out.
+    /// reports of the controls' sizes, a turn later, lay nothing out. Once the boot's layouts are counted one more
+    /// follows, in whichever turn it lands: the commit of the data's activation, which waits for the first draw.
     func testASegmentedControlsTablistHasItsHeightInTheFirstLayout() throws {
         let session = try boot()
         var first: [String: CGFloat] = [:]
@@ -133,9 +134,11 @@ final class SegmentedSizeIOSTests: XCTestCase {
         }
         XCTAssertEqual(first["large"] ?? 0, (first["choices"] ?? 0) + 17, accuracy: 0.5, "SwiftUI's large picker's height")
         let booted = try kernelLayouts(session)
-        until("the controls' sizes reported") { !session.presenter.controls.owesSizes && session.presenter.intrinsicSizes.isEmpty }
+        until("the data's activation and the controls' sizes reported") {
+            session.dataActivated && !session.presenter.controls.owesSizes && session.presenter.intrinsicSizes.isEmpty
+        }
         waitForMainQueue("the reports applied")
-        XCTAssertEqual(try kernelLayouts(session), booted, "the reports lay nothing out")
+        XCTAssertEqual(try kernelLayouts(session), booted + 1, "the data's activation lays out once, and the reports lay nothing out")
         for (id, height) in first {
             XCTAssertEqual(try node(session, id).bounds.height, height, accuracy: 0.5, "\(id) keeps its first height")
         }

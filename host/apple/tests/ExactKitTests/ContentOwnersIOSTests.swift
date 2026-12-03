@@ -1493,8 +1493,8 @@ final class ContentOwnersIOSTests: XCTestCase {
         until("the route has its block") { p.owners.told[home.id] != nil }
         p.apply(wireBatch([["op": "props", "id": Int(root.id), "set": [String: String](), "clear": ["navigationBack"]]]))
         until("the stack is down") { p.navigationHost.primaryOwner == nil }
-        XCTAssertTrue(p.owners.told.isEmpty, "every block given back: \(p.owners.told.keys.sorted())")
         XCTAssertTrue(home.isDescendant(of: root), "the route is its parent's again")
+        until("every block given back: \(p.owners.told.keys.sorted())") { p.owners.told.isEmpty }
     }
 }
 #endif
