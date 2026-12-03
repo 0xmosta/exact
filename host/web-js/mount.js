@@ -620,8 +620,8 @@ export function mount(f) {
   }
   let built = false;
   // A document whose page links no reader (page-checkpoint.js: its plan renders none) is built afresh, as one
-  // rendered at another location.
-  if (checkpoint().elsewhere || (!Documents && document.querySelector('script[type="application/vnd.exact.checkpoint"]')))
+  // rendered at another location or without its named answers.
+  if (checkpoint().afresh || (!Documents && document.querySelector('script[type="application/vnd.exact.checkpoint"]')))
     root.textContent = '';
   Adopt = !!(checkpoint().kept && root.firstElementChild);
   // Elapsed time continues from where a render's clock stopped.

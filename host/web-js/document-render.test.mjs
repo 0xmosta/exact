@@ -1376,10 +1376,12 @@ export const answer: Answer = async (_source, [name]): Promise<Result<'note'>> =
 const RSA = 'MIIBVAIBADANBgkqhkiG9w0BAQEFAASCAT4wggE6AgEAAkEAx0Mg1whnO3050UXzx0W1yxTY3DdA8Q4l3edP2kRTt9aMCQQWvrZO8vigE9OZ/dymeJBXY4NXaP6yji7Nc4y7tQIDAQABAkAApnZK7VjGWT2sve0DxfVTmDE6+UjSYI6UE8FjormJNrgg2AsM4dFG13tCMA25xb8wgUBB+ZfBUtXZMTzNRqrRAiEA+0qgqd/KEjPkR0JFSXbetIac9lDUSSC4+cKMnbtqJ+0CIQDK/u5oHiR4diH+IcOFyRQwppwCLuJOiDRuYjFKzKFZ6QIhANS03L4uMeuqhQZUcDW5KtYARAizbp3f1vOC3Gf/ZeIZAiAfoLa+jCu8hRNoyBPxrVGy/tKB2JI0EC6zICNz9wwQuQIgK+TAG/sa+A1eV+ol6HqlyOSniwccAUoHdesq778edEM=';
 
 // LLP 1048.007 D10: a request route's page that waits for the reader names its answers past 1 KB rather than holding
-// them; the capture script fetches them with the runtime, and the page adopts. Answers no longer kept build it afresh.
+// them; the capture script fetches them with the runtime, and the page adopts. Answers that do not come build it afresh.
 chromeTest('a waiting page names its answers past 1 KB, adopts once they come, and builds afresh without them', async () => {
-  const api = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => Response.json(
-    Array.from({ length: 80 }, (_, i) => ({ name: `Item number ${i}` })), { headers: { 'cache-control': 'no-store', 'access-control-allow-origin': '*' } }) });
+  // A page's own ask is counted and held (a render's is not), so a page built afresh is read before its items come again.
+  let held = null, asks = 0;
+  const api = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: async req => (req.headers.has('origin') && (asks++, await held?.promise), Response.json(
+    Array.from({ length: 80 }, (_, i) => ({ name: `Item number ${i}` })), { headers: { 'cache-control': 'no-store', 'access-control-allow-origin': '*' } })) });
   try {
     const origin = `http://127.0.0.1:${api.port}`;
     await renderedPages(`shape Item
@@ -1402,30 +1404,36 @@ component App
 `, async (_, html, dist) => {
       const { pageServer, deferredAnswers, deferredPath } = await import('./render.mjs');
       const page = pageServer(dist, undefined, () => {});
-      let keep = true;
+      // How the answers do not come: no longer kept (404), or in a body that cannot be read (it is not the gzip it claims).
+      let lost = null;
       const server = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(req) {
         const path = new URL(req.url).pathname, hash = deferredPath(path);
-        if (hash) { const body = keep ? deferredAnswers(hash) : undefined; return new Response(body ?? 'gone', { status: body ? 200 : 404 }); }
+        if (hash) return lost === 'gone' ? new Response('gone', { status: 404 }) : new Response(deferredAnswers(hash), { headers: lost === 'unread' ? { 'content-encoding': 'gzip' } : {} });
         if (path === '/') { const r = await page('/', name => req.headers.get(name) ?? undefined); return new Response(r.body, { status: r.status, headers: r.headers }); }
         return new Response(Bun.file(resolve(dist, path.slice(1))));
       } });
       const browser = await suiteBrowser();
       try {
-        for (const kept of [true, false]) {
-          keep = kept;
+        for (lost of [null, 'gone', 'unread']) {
+          const kept = !lost, errors = [];
+          [held, asks] = [kept ? null : Promise.withResolvers(), 0];
           const tab = await browser.newPage({ viewport: { width: 390, height: 800 } });
+          tab.on('pageerror', error => errors.push(String(error)));
           await tab.goto(server.url.href);
           const named = await tab.evaluate(() => { const c = document.querySelector('script[type="application/vnd.exact.checkpoint"]'); return [/^\/\.exact\/checkpoint\/[0-9a-f]{32}\.json$/.test(c.dataset.src), c.textContent, !!globalThis.exact?.ready]; });
-          expect([kept, named]).toEqual([kept, [true, '', false]]);
+          expect([lost, named]).toEqual([lost, [true, '', false]]);
           await tab.evaluate(() => { document.querySelector('[data-testid="item-Item number 3"]').$mark = true; });
           await tab.click('[data-testid="more"]');
-          await tab.waitForFunction(() => document.querySelector('[data-testid="more"]')?.textContent === 'pressed 1', null, { timeout: 10000 });
-          // Adopted, its elements are the rendered ones; built afresh, they are new, and show the answers asked again.
-          const after = await tab.evaluate(() => { const e = document.querySelector('[data-testid="item-Item number 3"]'); return [!!e, !!e?.$mark]; });
-          expect([kept, after]).toEqual([kept, [true, kept]]);
+          // Adopted, its items are the rendered elements and it asks for none. Built afresh, it keeps none, shows its own once its answers come, and leaves no failure unhandled.
+          const items = () => tab.evaluate(() => [document.querySelectorAll('[data-testid^="item-"]').length, !!document.querySelector('[data-testid="item-Item number 3"]')?.$mark]);
+          await tab.waitForFunction(kept => kept ? document.querySelector('[data-testid="more"]')?.textContent === 'pressed 1' : globalThis.exact?.journal?.some(line => line.includes(' boot: ')), kept, { timeout: 10000 });
+          expect([lost, await items()]).toEqual([lost, kept ? [80, true] : [0, false]]);
+          held?.resolve();
+          await tab.waitForFunction(() => document.querySelector('[data-testid^="item-"]'), null, { timeout: 10000 });
+          expect([lost, await items(), asks > 0, errors]).toEqual([lost, [80, kept], !kept, []]);
           await tab.close();
         }
-      } finally { await browser.close(); server.stop(true); }
+      } finally { held?.resolve(); await browser.close(); server.stop(true); }
     }, { 'app.ts': `import type { Answer, Result } from './app.contract.d.ts';
 export const appId = 'test.heads';
 const API = '${origin}';

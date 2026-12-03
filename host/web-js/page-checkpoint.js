@@ -11,10 +11,18 @@ import { clock, agentMode } from './clock.js';
 documents({ read, early, hear, keep });
 
 /** The checkpoint keeps the render time and each resource's source and answers. List elements look first at `next`.
- * Owned answers are indexed by instance path. A page rendered at another location keeps nothing. */
+ * Owned answers are indexed by instance path. A page rendered at another location, or whose named answers did not
+ * come, keeps nothing and is built afresh (`afresh`). */
 function read() {
   const el = typeof document !== 'undefined' && document.querySelector('script[type="application/vnd.exact.checkpoint"]');
   if (!el) return { kept: null };
+  // A named checkpoint (LLP 1048.007 D10) is empty when its answers did not come (build.mjs). The document shows what
+  // those answers were, and a source asked again may answer later or otherwise, so none of it is adopted: a list with
+  // no items yet would leave its rendered rows beside the ones its answer brings.
+  if (el.dataset.src && !el.textContent) {
+    say('document: named answers did not come; rendering fresh');
+    return { kept: null, afresh: true };
+  }
   const cp = JSON.parse(el.textContent);
   // Render fresh, seeding nothing, where the browser's path is not the page's once both are canonical, the query aside
   // (D6): a page a static host serves at another path, its `404.html` or its fallback to `/`, is another location's
@@ -24,7 +32,7 @@ function read() {
   const at = canonical(cp.location).split('?')[0], one = path => path.split('/').filter(Boolean).join('/');
   if (one(canonical(location.pathname)) !== one(at)) {
     say(`document: rendered at ${cp.location}, not ${location.pathname}; rendering fresh`);
-    return { kept: null, elsewhere: true };
+    return { kept: null, afresh: true };
   }
   // Boot at the rendered path. The first router commit tries to put it in the address bar.
   const alias = location.pathname === at ? null : { from: location.pathname, to: at };

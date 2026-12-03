@@ -93,12 +93,12 @@ component App
       const tab = await browser.newPage({ viewport: { width: 390, height: 800 } });
       await tab.goto(server.url);
       const named = await tab.evaluate(() => {
-        const c = document.querySelector('script[type="application/vnd.exact.checkpoint"]');
-        document.querySelector('[data-testid^="item-"]').$mark = true;
-        return [c.dataset.src, c.textContent, !!globalThis.exact?.ready];
+        const c = document.querySelector('script[type="application/vnd.exact.checkpoint"]'), items = [...document.querySelectorAll('[data-testid^="item-"]')];
+        for (const item of items) item.$mark = true;
+        return [c.dataset.src, c.textContent, !!globalThis.exact?.ready, items.map(item => item.dataset.testid)];
       });
       expect(named[0]).toMatch(/^\/\.exact\/checkpoint\/[0-9a-f]{32}\.json$/);
-      expect(named.slice(1)).toEqual(['', false]);
+      expect(named.slice(1, 3)).toEqual(['', false]);
       if (!kept) {
         for (let i = 0; i < 513; i++) await get(`/fill/${i}`);
         const gone = await fetch(new URL(named[0], server.url));
@@ -106,13 +106,14 @@ component App
           .toEqual([404, 'no-store', 'These answers are no longer kept; the page builds itself afresh.\n']);
       }
       await tab.click('[data-testid="more"]');
-      await tab.waitForFunction(() => document.querySelector('[data-testid="more"]')?.textContent === 'pressed 1', null, { timeout: 10000 });
-      // This source answers synchronously, so recomputing after eviction can still adopt the same document.
+      // Kept, the answers fill the checkpoint and the page adopts its document. Evicted, the page is built afresh and
+      // asks its source again: each item is there once, in a new element.
+      await tab.waitForFunction(kept => kept ? document.querySelector('[data-testid="more"]')?.textContent === 'pressed 1'
+        : globalThis.exact?.journal?.some(line => line.includes(' boot: ')) && document.querySelector('[data-testid^="item-"]'), kept, { timeout: 10000 });
       expect(await tab.evaluate(() => {
-        const item = document.querySelector('[data-testid^="item-"]');
-        return [!!item, !!item?.$mark];
-      })).toEqual([true, true]);
-      expect(await tab.evaluate(() => JSON.parse(document.querySelector('script[type="application/vnd.exact.checkpoint"]').textContent).answers.length > 0)).toBe(kept);
+        const items = [...document.querySelectorAll('[data-testid^="item-"]')];
+        return [items.map(item => item.dataset.testid), items.filter(item => item.$mark).length, document.querySelector('script[type="application/vnd.exact.checkpoint"]').textContent !== ''];
+      })).toEqual([named[3], kept ? named[3].length : 0, kept]);
       await tab.close();
     }
   } finally {
