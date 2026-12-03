@@ -23,7 +23,7 @@ the table's `select` is the closed button, as a person first sees it.
 
 **Where (2026-10-18):**
 
-- `ios`: iOS 27.0 simulator (iPhone 17 Pro, 24A434).
+- `ios`: iOS 27.0 simulator (iPhone 17 Pro, 24A434). The segmented group's row was measured on 2026-12-03 on the same simulator.
 - `macos`: macOS 27.0, the agent's capture in a key window (`EXACT_AGENT_ACTIVATE=1`, which `measure-controls` sets for this run only). The accent rows were remeasured on 2026-11-25 on macOS 27.2.1 (26B131) at 2×.
 - `web`: Chrome 155.0.8059.84 on macOS 27.0.
 - `linux`: the Linux host's painter (caltrain-linux, host-dev), headless on macOS 27.0.
@@ -36,7 +36,7 @@ the table's `select` is the closed button, as a person first sees it.
 
 - `measured`: the run above gave it.
 - `inferred: same painter, not measured`: Windows draws with Linux's painter (`host/windows` and `host/linux` both depend on `exact-painted`); Linux's row, until a Windows box exists.
-- `inferred from presenter, not measured`: for this title-only group, iOS leaves the selected fill at UIKit’s default in `SegmentsIOS.swift`. The web CSS in `host/web/neutral.css` and the Linux neutral painter in `host/painted/src/paint/segment.rs` use the page ground in light mode and the fill role in dark mode. The Android branch in that painter uses the Material selected container.
+- `inferred from presenter, not measured`: the title-only segmented group on the web, Linux and Android. The web CSS in `host/web/neutral.css` and the Linux neutral painter in `host/painted/src/paint/segment.rs` use the page ground in light mode and the fill role in dark mode. The Android branch in that painter uses the Material selected container.
 - A `none` whose why says the host does not read a role yet is Exact's gap, not the platform's: each has a QUEUE line, and fixing the host flips the cell after a re-measure.
 - `none by construction`: the terminal draws no colour and no control but progress as text.
 - `measured, key window via EXACT_AGENT_ACTIVATE`: the Mac's accent cells. An agent's Mac app is never activated by design (an accessory app, so a drive takes no focus), and AppKit draws an inactive app's controls grey; `measure-controls` activates the one run (stage 9 F2, 2026-10-18).
@@ -99,7 +99,7 @@ the table's `select` is the closed button, as a person first sees it.
 | range:disabled | accent-color | windows | best-effort | - | - | inferred: same painter, not measured |
 | range:disabled | accent-color | terminal | none | - | - | none by construction |
 | range:disabled | accent-color | android | best-effort | 7.7 | 7587 | measured |
-| segmented-group | accent-color | ios | none | - | - | inferred from presenter, not measured |
+| segmented-group | accent-color | ios | none | 28 | 0 | measured |
 | segmented-group | accent-color | macos | exact | 0.7 | 16054 | measured, key window via EXACT_AGENT_ACTIVATE |
 | segmented-group | accent-color | web | none | - | - | inferred from presenter, not measured |
 | segmented-group | accent-color | linux | none | - | - | inferred from presenter, not measured |
@@ -183,6 +183,10 @@ the table's `select` is the closed button, as a person first sees it.
 | textarea | placeholder | windows | exact | - | - | inferred: same painter, not measured |
 | textarea | placeholder | terminal | none | - | - | none by construction |
 | textarea | placeholder | android | exact | 0 | 1633 | measured |
+
+On iOS a tablist or radio group projected to `UISegmentedControl` keeps UIKit's selected segment, which is neutral under any tint, as on a hand-built screen under a tinted window: in the page, white in light mode and grey in dark (iOS 27.0).
+Exact leaves `selectedSegmentTintColor` unset, so the cell's `none` is the platform's look and not a gap (LLP 1069.001 D6).
+A header's tablist of text tabs, the navigation item's title view, is the same control and keeps UIKit's selected segment under an accent too.
 
 On macOS a tablist or radio group projected to an inline `NSSegmentedControl` uses the group’s accent for `selectedSegmentBezelColor`. The fixture measures a title-only group.
 The toolbar has a separate projection on macOS.
