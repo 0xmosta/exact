@@ -7,7 +7,7 @@
 // use); `openAuthSession` is auth.js.
 // The runtime's bindings load before the app's module and what it imports, so ts-fetch.js takes the page's own
 // functions before any app code runs.
-import { activeCall, answering, dropTimers, files as bodyFiles, Promise as AnswerPromise, SOCKET_AND_FETCH, useFetch } from './ts-fetch.js';
+import { activeCall, answering, dropTimers, files as bodyFiles, letGo, Promise as AnswerPromise, SOCKET_AND_FETCH, useFetch } from './ts-fetch.js';
 // The sources' `fetch`: ts-fetch.js's, or ts-fetch-refused.js's where no source holds a network grant (the build names it).
 import { fetch as sourceFetch } from '__FETCH_MODULE__';
 import * as source from '__APP_TS__';
@@ -264,18 +264,50 @@ const FILE_WRITES = /^(writeFile|atomicWriteFile|appendFile|mkdir|rm|rename|copy
 // Its source's readers are the answers' that read it last: each answer's own
 // reads replace the last's, as the runner's `watching` does.
 const moduleWatched = new Map(); // module key -> sources
+// An answer's package calls go one at a time, in the order made: each starts when the one before it has replied or
+// failed (LLP 1162 D2). Only a call's start waits: its arguments, its cause and whether input started its answer are
+// read as it is made. One whose turn comes after its answer was let go or given up (`call.abandoned`) is never made,
+// as the native prelude withdraws a request it has not handed over (js/src/prelude.js `__exact_forget`).
+const moduleQueues = new WeakMap(); // an answer's call with a package call out -> the turns of its calls that wait
+// A waiting call's arguments: copied whole, or their own fields alone where a value in them cannot be copied.
+const argumentsNow = args => { try { return structuredClone(args); } catch { return { ...args }; } };
+function nextModuleCall(owner) {
+  const waiting = moduleQueues.get(owner);
+  if (owner.abandoned || (!owner.settled && letGo(owner))) for (const turn of waiting.splice(0)) turn(false);
+  if (waiting.length) waiting.shift()(true); else moduleQueues.delete(owner);
+}
 // Whether the answer that made the call still wants its reply is its call's `wanted`, its ticket's `held` (rt.js
 // `reply`), which a registration's reply reads (LLP 1133.011 D11).
 globalThis.__exact_module = body => {
   const key = `${body.extension}.${body.source}${body.owner ? `#${body.owner}` : ''}`, call = activeCall(), before = answering.call;
   if (body.source && watching) (moduleWatched.get(key) ?? moduleWatched.set(key, new Set()).get(key)).add(watching);
-  const owner = answering.call ?? answering.promiseCall;
+  // Background work's context has no name and is no answer (ts-fetch.js `backgroundCall`).
+  const context = answering.call ?? answering.promiseCall, owner = context?.name === undefined ? null : context;
   const live = c => !!c && !c.settled && (c.turn || (c.wanted ? c.wanted() : true));
-  const startedByInput = owner?.input === true && live(owner);
+  const startedByInput = context?.input === true && live(context);
   const sent = !rt.Origin.dataCause && live(call) ? { ...body, origin: call.origin } : body;
+  const start = sent => {
+    const before = answering.call;
+    answering.call = call;
+    try {
+      const reply = rt.Origin.callData?.(sent, () => call?.wanted?.() ?? true, startedByInput, tsGrantSet) ?? Promise.resolve({ error: 'NotSupportedError' });
+      if (owner) { const next = () => nextModuleCall(owner); Promise.resolve(reply).then(next, next); }
+      return reply;
+    } catch (e) { if (owner) nextModuleCall(owner); throw e; }
+    finally { answering.call = before; }
+  };
   answering.call = call;
-  try { return ordinary(() => rt.Origin.callData?.(sent, () => call?.wanted?.() ?? true, startedByInput, tsGrantSet) ?? Promise.resolve({ error: 'NotSupportedError' })); }
-  finally { answering.call = before; }
+  try {
+    // Counted from when it is made, its wait included.
+    return ordinary(() => {
+      const waiting = owner && moduleQueues.get(owner);
+      if (!waiting) { if (owner) moduleQueues.set(owner, []); return start(sent); }
+      // What `callData` reads as a call starts, read now: its arguments, and its cause, since the answer or handler
+      // that made it may have ended by then. The start folds that cause with the ones in flight.
+      const later = { ...sent, args: argumentsNow(sent.args), cause: rt.Origin.dataCause?.(sent.cause ?? sent.origin) };
+      return new Promise(resolve => waiting.push(mine => resolve(mine ? new Promise(started => started(start(later))) : { error: 'AbortError', message: 'the call was let go' })));
+    });
+  } finally { answering.call = before; }
 };
 (globalThis.exact ??= {}).announceModule = topic => announce(topic, 'module');
 // The readers whose data code read module source `key`, of `among`: the release scan passes only the awake ones.
@@ -715,8 +747,9 @@ export function install(data, rustSources = null, modules = null) {
       pendingAnswers++;
       call.seen = seen; // a read after an `await` makes a store reader too: rt.js looks when the answer lands (LLP 1146 §2.3)
       // Once: an answer let go while its timers were armed never settles, and ends here (ts-fetch.js `dropTimers`).
-      const settle = () => { if (call.settled) return; call.settled = true; dropTimers(call); answering.untraced.delete(call); pendingAnswers--; if (!pendingAnswers && owed) { owed = false; leftOpen(); } };
-      call.abandon = settle;
+      // `abandoned`: it ended without answering, let go or given up, so a package call it left waiting is not made.
+      const settle = abandoned => { if (call.settled) return; call.abandoned = abandoned === true || letGo(call); call.settled = true; dropTimers(call); answering.untraced.delete(call); pendingAnswers--; if (!pendingAnswers && owed) { owed = false; leftOpen(); } };
+      call.abandon = () => settle(true);
       // A stream opened in a later turn (ts-fetch.js `stream`) is the answer, as one opened by its source is: its ticket
       // opens it (request-send.js `late`), and what the async function goes on to return is not the answer. An upload's
       // identity is read first: what it refuses (a `ReadableStream` body) rejects the `fetch` and leaves the answer as it

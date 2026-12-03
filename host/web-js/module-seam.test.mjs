@@ -5,6 +5,7 @@ import { extname, join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { open } from '../../scripts/agent.mjs';
 import { suiteBrowser } from '../../scripts/agent-launch.mjs';
+import { engineTests } from '../../scripts/coverage.mjs';
 import { hostFixtureFile } from '../web/tests/glue-fixture.mjs';
 
 // The module seam's general pieces on the JS target (LLP 1133.002 D14; LLP
@@ -16,14 +17,14 @@ import { hostFixtureFile } from '../web/tests/glue-fixture.mjs';
 
 const root = resolve(import.meta.dir, '../..');
 
-function moduleServer() {
+function moduleServer(source = `export const appId = 'test.owned';
+  export const answer = () => __exact_module({ extension: 'sensor', owner: '@fixture/sensor/own', source: 'reading', args: { track: 'a' } });`) {
   return Bun.serve({ hostname: '127.0.0.1', port: 0, fetch(request) {
     const path = new URL(request.url).pathname;
     if (path === '/') return new Response('<div id="exact-root"></div>', { headers: { 'content-type': 'text/html' } });
     if (path.endsWith('/names.js')) return new Response('export const sourceTypes = {};', { headers: { 'content-type': 'text/javascript' } });
     if (path.endsWith('/admission-data.js')) return new Response("import { createGrantSet } from './admission.js'; export const tsGrantSet = createGrantSet(null);", { headers: { 'content-type': 'text/javascript' } });
-    if (path === '/fixture-source.js') return new Response(`export const appId = 'test.owned';
-      export const answer = () => __exact_module({ extension: 'sensor', owner: '@fixture/sensor/own', source: 'reading', args: { track: 'a' } });`, { headers: { 'content-type': 'text/javascript' } });
+    if (path === '/fixture-source.js') return new Response(source, { headers: { 'content-type': 'text/javascript' } });
     if (path.endsWith('/ts-data.js')) return new Response(readFileSync(resolve(root, 'host/web-js/ts-data.js'), 'utf8')
       .replace('__APP_TS__', '/fixture-source.js').replace('__AUTH_IMPORT__', '').replace('__AUTH_INSTALL__', '').replace('__FETCH_MODULE__', './ts-fetch.js'), { headers: { 'content-type': 'text/javascript' } });
     const local = resolve(root, '.' + path);
@@ -253,6 +254,124 @@ test.each([false, true])('implementation live readers refresh and share their pr
     expect(await page.evaluate(() => fixture.releases.filter(r => r.length === 1))).toEqual([['reading']]);
   } finally { await browser.close(); server.stop(true); }
 });
+
+// LLP 1162 D2. Answer `a` makes `first`, which is held, then `second`; `other` is another answer's call, made after.
+(await engineTests(['chromium'])).chromium.each([
+  ['wait for the reply before them in their answer, and for no other answer', 'pair'],
+  ['go on after one that fails', 'reject'],
+  ['made in a later promise reaction wait for every call before them', 'continuation'],
+  ['left waiting by an answer that is asked again are not made', 'replace'],
+  ['left waiting by a let-go answer that then returns are not made', 'late'],
+  ['left waiting by an answer that is given up are not made', 'abandon'],
+  ['left by an answer that has returned are made in order', 'settled'],
+  ['left by a tool handler that has returned wait their turn and keep its origin', 'tool'],
+])('package calls %s', async (_name, mode) => {
+  const server = moduleServer(`
+    import { Promise } from '/host/web-js/ts-fetch.js';
+    const send = (name, track) => __exact_module({ extension: 'sensor', send: name, args: { track } });
+    // The second call's arguments change after it is made; \`whole\`: every value in them can be copied.
+    const pair = (track, whole = true) => {
+      const args = whole ? { at: { track } } : { track, uncopied() {} };
+      const calls = [send('first', track).catch(error => error.message), __exact_module({ extension: 'sensor', send: 'second', args })];
+      (whole ? args.at : args).track = 'changed after the call';
+      return calls;
+    };
+    export const tools = { pair() { fixture.tool = pair('t')[1]; return 'done'; } };
+    export function answer(name, [track]) {
+      if (name === 'separate') return send('other', track);
+      const calls = pair(track, name !== 'reject');
+      if (name === 'continuation') calls.push(Promise.resolve().then(() => {
+        const third = send('third', track);
+        fixture.madeThird = true;
+        return third;
+      }));
+      const replies = Promise.all(calls).then(values => {
+        fixture.replies[track] = values;
+        return values.join(',');
+      });
+      if (name === 'late' && track === 'a') return Promise.race([replies, fixture.early.promise]);
+      return name === 'settled' ? Promise.resolve('early') : replies;
+    }
+  `);
+  let browser;
+  try {
+    browser = await suiteBrowser();
+    const page = await browser.newPage();
+    await page.goto(server.url.href);
+    await page.evaluate(async mode => {
+      const rt = await import('/host/web-js/rt.js');
+      const { install } = await import('/host/web-js/ts-link.js').then(() => import('/host/web-js/ts-data.js'));
+      const { modules } = await import('/host/web-js/modules.js');
+      rt.clock.agent = true;
+      install(rt.data);
+      const gates = { a: Promise.withResolvers(), t: Promise.withResolvers(), second: Promise.withResolvers() };
+      const started = [], origins = {}, track = rt.sig('a'), values = { first: 1, second: 2, third: 3, other: 4 }, methods = Object.keys(values);
+      // Held: the first call of `a` and of the tool handler, and in `continuation` the second of `a`.
+      const held = (name, track) => name === 'first' ? gates[track] : name === 'second' && track === 'a' && mode === 'continuation' ? gates.second : null;
+      modules(Object.fromEntries(methods.map(name => [name, [`sensor.${name}`, true, { implementation: true }, 'n']])), {
+        sensor: async () => ({ implementation: () => Object.fromEntries(methods.map(name => [name, ({ at, track = at.track }, { origin }) => {
+          started.push(`${track}:${name}`);
+          origins[`${track}:${name}`] = origin;
+          const gate = held(name, track);
+          return gate ? gate.promise.then(() => values[name]) : values[name];
+        }])) }),
+      });
+      const f = globalThis.fixture = { rt, gates, started, origins, track, replies: {}, early: Promise.withResolvers() };
+      rt.mount(() => rt.scope(() => {
+        f.pair = rt.res('pair', mode, () => [track()], undefined, undefined, 's', '');
+        rt.effect(() => f.pair());
+        f.other = rt.res('other', 'separate', () => ['a'], undefined, undefined, 'n', 0);
+        rt.effect(() => f.other());
+      }));
+      f.original = f.pair.r.ticket?.call;
+    }, mode);
+    // The other answer's call has replied, so a call of `a` that did not wait would have started by now.
+    await page.waitForFunction(() => fixture.other() === 4);
+    if (mode === 'continuation') await page.waitForFunction(() => fixture.madeThird);
+    expect(await page.evaluate(() => fixture.started)).toEqual(['a:first', 'a:other']);
+    // A waiting call counts on its answer, which the agent's settle reads.
+    if (mode === 'pair') expect(await page.evaluate(() => fixture.original.plain)).toBe(2);
+    if (mode === 'settled') await page.waitForFunction(() => fixture.pair() === 'early');
+    if (mode === 'replace' || mode === 'late') {
+      await page.evaluate(() => fixture.rt.commit(() => fixture.rt.W(fixture.track, 'b')));
+      await page.waitForFunction(() => fixture.pair() === '1,2');
+    }
+    if (mode === 'late') await page.evaluate(() => fixture.early.resolve('late'));
+    // As auth.js gives up an answer whose session a newer one replaced.
+    if (mode === 'abandon') await page.evaluate(() => fixture.original.abandon());
+    if (mode === 'late' || mode === 'abandon') await page.waitForFunction(() => fixture.original.settled);
+    // The handler's second call waits though the handler has returned, and starts while an app answer is still out.
+    if (mode === 'tool') expect(await page.evaluate(async () => {
+      const returned = await fixture.rt.data.tool('pair', {}, new Map(), 'tool');
+      await exact.extensions.call({ extension: 'sensor', send: 'other', args: { track: 'j' } });
+      const waited = !fixture.started.includes('t:second');
+      fixture.gates.t.resolve();
+      return [returned, waited, await fixture.tool, fixture.origins['t:first'], fixture.origins['t:second']];
+    })).toEqual(['done', true, 2, 'tool', 'tool']);
+    await page.evaluate(mode => mode === 'reject' ? fixture.gates.a.reject(new Error('sensor failed')) : fixture.gates.a.resolve(), mode);
+    if (mode === 'continuation') {
+      await page.waitForFunction(() => fixture.started.includes('a:second'));
+      // A call made now has replied, so a third that waited for the first alone would have started by now.
+      await page.evaluate(() => exact.extensions.call({ extension: 'sensor', send: 'other', args: { track: 'j' } }));
+      expect(await page.evaluate(() => fixture.started)).toEqual(['a:first', 'a:other', 'a:second', 'j:other']);
+      await page.evaluate(() => fixture.gates.second.resolve());
+    }
+    await page.waitForFunction(() => fixture.replies.a);
+    const { started, replies } = await page.evaluate(() => ({ started: fixture.started, replies: fixture.replies }));
+    if (['replace', 'late', 'abandon'].includes(mode)) {
+      expect(started).toEqual(['a:first', 'a:other', ...(mode === 'abandon' ? [] : ['b:first', 'b:second'])]);
+      expect(replies.a).toEqual([1, { error: 'AbortError', message: 'the call was let go' }]);
+      return;
+    }
+    const values = [mode === 'reject' ? 'sensor failed' : 1, 2, ...(mode === 'continuation' ? [3] : [])];
+    expect(started).toEqual({
+      continuation: ['a:first', 'a:other', 'a:second', 'j:other', 'a:third'],
+      tool: ['a:first', 'a:other', 't:first', 'j:other', 't:second', 'a:second'],
+    }[mode] ?? ['a:first', 'a:other', 'a:second']);
+    expect(replies.a).toEqual(values);
+    if (mode !== 'settled') await page.waitForFunction(expected => fixture.pair() === expected, values.join(','));
+  } finally { await browser?.close(); server.stop(true); }
+}, 40000);
 
 test.each([false, true])('implementation names keep their defaults and refuse off-target sends (agent: %p)', async agent => {
   const server = moduleServer();

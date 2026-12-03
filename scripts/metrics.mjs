@@ -170,10 +170,13 @@ if (process.argv.includes('--stress-url')) {
 // Caltrain's links too): the video player's two were raised by 91 and 87 B, Caltrain's by 23 and 31 B and RealWorld's
 // eager closure by 16 B, and the starter's two lowered by 35 and 33 B. RealWorld's entry has none of the code and does
 // not move, and hello links none. These seven moved by the two changes' own difference.
+// An answer's package calls go one at a time on the JS target (LLP 1162 D2; ts-data.js `__exact_module`, which a plan
+// with a TypeScript data module links): the starter's two were raised by 234 and 231 B and RealWorld's by 273 and
+// 257 B. Hello, the video player and Caltrain link none. These four moved by that change's own difference.
 const JS_TARGET_BYTES = {
   hello: { target: 14 * 1024, entry: 10754, eager: 10754 },
-  starter: { target: 45 * 1024, entry: 58259, eager: 72181 },
-  realworld: { target: 45 * 1024, entry: 78688, eager: 101726 },
+  starter: { target: 45 * 1024, entry: 58493, eager: 72412 },
+  realworld: { target: 45 * 1024, entry: 78961, eager: 101983 },
   'video-player': { target: 17 * 1024, entry: 35195, eager: 44027 },
   caltrain: { target: 25 * 1024, entry: 73673, eager: 111414 },
 };
