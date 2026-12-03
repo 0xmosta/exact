@@ -137,7 +137,7 @@ final class StagedApplyMacTests: XCTestCase {
         XCTAssertFalse(row.acceptsFirstResponder, "Tab cannot reach it")
         XCTAssertFalse(row.isAccessibilityElement())
         let live = try XCTUnwrap(p.views[9001])
-        XCTAssertEqual(live.accessibleText, "old", "its parent's name reads the old words only")
+        XCTAssertEqual(live.spokenContent, "old", "its parent's name reads the old words only")
         XCTAssertEqual(plan.afterReveal.count, 1, "the hatch's build waits with the stage")
         p.apply(wireBatch([["op": "present", "id": 9005, "property": "opacity", "x": 0.5, "y": 0.0, "w": 0.0, "h": 0.0]]))
         XCTAssertEqual(plan.afterReveal.count, 1, "a batch that passes leaves it waiting")
@@ -157,8 +157,8 @@ final class StagedApplyMacTests: XCTestCase {
         XCTAssertEqual(p.views[9004]?.props["title"], "new")
         XCTAssertFalse(row.held)
         XCTAssertTrue(row.acceptsFirstResponder)
-        XCTAssertTrue(live.accessibleText.hasPrefix("row 0 row 1"))
-        XCTAssertFalse(live.accessibleText.contains("old"), "the old words, still in the window until taken down, name nothing")
+        XCTAssertTrue(live.spokenContent.hasPrefix("row 0 row 1"))
+        XCTAssertFalse(live.spokenContent.contains("old"), "the old words, still in the window until taken down, name nothing")
         XCTAssertTrue(plan.afterReveal.isEmpty && p.afterBatchWork.isEmpty, "the hatch's build ran with the reveal")
     }
 

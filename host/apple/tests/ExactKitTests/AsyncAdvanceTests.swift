@@ -180,17 +180,17 @@ final class AsyncAdvanceTests: XCTestCase {
         session.presenter.onPress?(try XCTUnwrap(id(session, "show-time")))
         session.drainFill()
         let label = try XCTUnwrap(session.presenter.views.values.first { $0.props["testId"] as? String == "elapsed" })
-        let before = label.accessibleText
+        let before = label.drawnContent
         let due = try XCTUnwrap(session.timerDue)
         // Let the label fall due while this main-thread turn still owns the screen.
         Thread.sleep(forTimeInterval: max(0, due + 1 - session.now()) / 1000)
         session.applyUnlessEmpty(Batch(ops: [], timers: true, motion: false, clock: nil, error: nil, timerDueMs: due))
         XCTAssertTrue(session.advanceInFlight, "the batch posted the clock advance")
-        XCTAssertEqual(label.accessibleText, before)
+        XCTAssertEqual(label.drawnContent, before)
         session.frames.submitMotionTick(now: session.now(), frame: session.now())
         XCTAssertTrue(session.tickInFlight, "a display callback posts its tick behind the advance")
         session.drainFill()
-        XCTAssertNotEqual(label.accessibleText, before, "the owner's update reached the label")
+        XCTAssertNotEqual(label.drawnContent, before, "the owner's update reached the label")
     }
 
     /// A task's native wake is posted to the owner; it does not run while main

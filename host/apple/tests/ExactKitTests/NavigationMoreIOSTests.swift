@@ -38,7 +38,7 @@ final class NavigationMoreIOSTests: XCTestCase {
         let tabs = try XCTUnwrap(navigation.tabController)
         try tapNode(session, "redirect")
         let redirect = try node(session, "redirect")
-        waitFor("Redirect is on") { redirect.accessibleText.contains("Redirecting") }
+        waitFor("Redirect is on") { redirect.drawnContent.contains("Redirecting") }
         tapTab(tabs, 3)
         XCTAssertEqual(navigation.routerTab, 2, "Four's press selected Three")
         let three = try XCTUnwrap(tabs.tabControllers?[2])

@@ -219,6 +219,20 @@ final class DataTableMacTests: XCTestCase {
         }
     }
 
+    func testANativeColumnTitleKeepsTheHiddenRun() throws {
+        try withWindow(TableFixture.plan(Self.people)) { p, _, people in
+            let head = try XCTUnwrap(p.views.values.first { $0.props["testId"] == "name" })
+            let words = try XCTUnwrap(head.childNodes.first)
+            p.apply(wireBatch([
+                ["op": "props", "id": words.id, "clear": ["text"]],
+                paragraphWithHiddenRun(Int(words.id), before: "Name", hidden: " (full)", after: ""),
+            ]))
+            let native = try XCTUnwrap(p.dataTables.native(people))
+            let column = try XCTUnwrap(native.tableColumns.first)
+            XCTAssertEqual(column.title, "Name (full)")
+        }
+    }
+
     func testReversingColumnsKeepsEachNativeHeaderOverItsCells() throws {
         let plan = try TableFixture.plan(Self.people.replacingOccurrences(of: "table testId=", with: "table direction=\"rtl\" testId="))
         try withWindow(plan) { p, _, people in

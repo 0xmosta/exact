@@ -129,7 +129,7 @@ extension NodeView {
     }
 
     func inlineName(_ run: InlineText, text: NSString) -> String {
-        referencedLabel(run.props["accessibilityLabelledBy"]) ?? run.props["accessibilityLabel"].flatMap { $0.isEmpty ? nil : $0 } ?? visibleInlineText(in: run.range, source: text)
+        referencedLabel(run.props["accessibilityLabelledBy"]) ?? run.props["accessibilityLabel"].flatMap { $0.isEmpty ? nil : $0 } ?? spokenInlineText(in: run.range, source: text)
     }
 
     func hasReferencedAction(from run: UInt32? = nil) -> Bool {

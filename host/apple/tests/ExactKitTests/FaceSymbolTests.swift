@@ -249,6 +249,18 @@ final class FaceSymbolTests: XCTestCase {
         XCTAssertEqual(try IconPathTests.inked(try XCTUnwrap(FaceSymbol.pathImage(plain, points: 24)), at: [4, 12]), [true, true], "nonzero fills it")
     }
 
+    func testABadgeFaceKeepsTheHiddenRun() throws {
+        let p = Presenter()
+        p.apply(wireBatch([
+            ["op": "create", "id": 1, "kind": "view", "style": ["background_color": [0, 0, 255, 255]]],
+            ["op": "create", "id": 2, "kind": "text"],
+            ["op": "children", "id": 1, "ids": [2]], ["op": "roots", "ids": [1]],
+            paragraphWithHiddenRun(2, before: "New", hidden: "!", after: ""),
+        ]))
+        let face = try XCTUnwrap(BadgeFace(box: try XCTUnwrap(p.views[1])))
+        XCTAssertEqual(face.text, "New!")
+    }
+
     #if os(macOS)
     private var window: NSWindow?
     private var session: ExactSession?

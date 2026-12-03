@@ -40,7 +40,7 @@ package struct TabFace: Equatable {
         for child in tab.childNodes {
             if child.kind == "image", let name = child.faceSymbol { symbol = name }
             else if child.kind == "image", let source = child.props["imageSource"], Self.isLocalRaster(source) { raster = source }
-            else if child.isParagraph, !child.accessibleText.isEmpty { label = child.accessibleText }
+            else if child.isParagraph, !child.drawnContent.isEmpty { label = child.drawnContent }
             else if let text = Self.badgeText(child) { badges.append(text) }
         }
         // One badge box, or none: two are not a badge.
@@ -92,8 +92,8 @@ package struct TabFace: Equatable {
               let fill = box.channels("background_color"), fill[3] > 0, !box.holdsFlatLeaves else { return nil }
         let children = box.childNodes
         guard children.count == 1, let text = children.first, text.isParagraph, shown(text),
-              !text.accessibleText.isEmpty else { return nil }
-        return text.accessibleText
+              !text.drawnContent.isEmpty else { return nil }
+        return text.drawnContent
     }
 }
 

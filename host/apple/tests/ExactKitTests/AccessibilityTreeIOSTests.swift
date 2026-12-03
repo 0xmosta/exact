@@ -468,7 +468,7 @@ final class AccessibilityTreeIOSTests: XCTestCase {
         let row = try XCTUnwrap(p.views[40])
         XCTAssertEqual(row.accessibilityLabel, "Signal WhatsApp Ada")
         XCTAssertEqual(element(p.axElements(roots: [p.viewport]), "row")?["name"] as? String, "Signal WhatsApp Ada", "`tree --ax` reads the same name")
-        XCTAssertEqual(row.accessibleText, "Ada", "its words are the text it shows")
+        XCTAssertEqual(row.drawnContent, "Ada", "its words are the text it shows")
     }
 
     func testElementsAreUIKitsAnswersJoinedToTheirViews() throws {

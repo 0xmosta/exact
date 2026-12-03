@@ -114,7 +114,7 @@ final class NavigationScrollerIOSTests: XCTestCase {
             XCTAssertTrue(UIApplication.shared.sendAction(try XCTUnwrap(item.action), to: item.target, from: item, for: nil))
         }
         let counts = try node(session, "counts")
-        waitFor("both toolbar actions reach the route") { counts.accessibleText == "Favorites 1, additions 1" && route.toolbarItems?.last?.isEnabled == false && route.toolbarItems?.first?.menu != nil }
+        waitFor("both toolbar actions reach the route") { counts.drawnContent == "Favorites 1, additions 1" && route.toolbarItems?.last?.isEnabled == false && route.toolbarItems?.first?.menu != nil }
         XCTAssertTrue(try node(session, "tools").isHidden)
         XCTAssertTrue(try XCTUnwrap(route.toolbarItems?.last).accessibilityTraits.contains(.notEnabled))
         let scroll = try XCTUnwrap(try node(session, "content").scrollView)

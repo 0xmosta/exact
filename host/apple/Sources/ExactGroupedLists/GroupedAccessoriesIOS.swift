@@ -176,7 +176,7 @@ extension GroupedListView {
     /// (`NodeView.spokenValue`). A standard row's texts show its cell's strings.
     private func words(_ node: NodeView, _ row: GroupedListModel.Row) -> String {
         let parts = texts(node, less: row.accessoryView)
-        var shown = parts.map(\.accessibleText)
+        var shown = parts.map(\.spokenContent)
         if !row.custom {
             let cell = [row.title, row.secondary].compactMap { $0 }.filter { !$0.isEmpty }
             if cell.count != parts.count { return cell.joined(separator: ", ") }

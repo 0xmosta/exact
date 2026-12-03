@@ -120,7 +120,7 @@ final class BarBandIOSTests: XCTestCase {
         // Its tap is the app's.
         _ = Agent(session: session).tap(["id": Int(try node("persona-grace").id)])
         spin(0.5)
-        let me = try node("me").accessibleText
+        let me = try node("me").drawnContent
         XCTAssertTrue(me.contains("Grace"), "the switcher acts: \(me)")
 
         // The list scrolls under the switcher; the bar and the switcher stay.

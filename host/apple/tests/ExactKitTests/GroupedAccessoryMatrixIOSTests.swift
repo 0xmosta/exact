@@ -287,7 +287,7 @@ final class GroupedAccessoryMatrixIOSTests: XCTestCase {
         let standard = try node("projection-none-false"), owner = try list(standard).owner
         let section = try XCTUnwrap(sequence(first: standard as UIView, next: \.superview).first { $0.superview === owner.container } as? NodeView)
         XCTAssertTrue(section.isHidden)
-        XCTAssertTrue(owner.accessibleText.contains("A bold word in a list row"))
+        XCTAssertTrue(owner.drawnContent.contains("A bold word in a list row"))
 
         // A text with a link or a press of its own, or an image with a press of its own where the accessory
         // would be, keeps each part of its row an element.

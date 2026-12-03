@@ -325,7 +325,7 @@ final class TableListMacTests: XCTestCase {
         f.table.selectRowIndexes([3], byExtendingSelection: false)
         XCTAssertTrue(f.feed.pressRow(3))
         f.settle()
-        XCTAssertEqual(try f.node("detail").accessibleText, "Item 3", "pressing the row followed its link")
+        XCTAssertEqual(try f.node("detail").drawnContent, "Item 3", "pressing the row followed its link")
         XCTAssertTrue(f.feed.keyTarget === link, "and the keys of the selected row are its link's")
         // No disclosure chevron on a table's row: its glyph is not drawn in the cell, and is in the painted list.
         f.presenter.press(try f.node("back").id)
@@ -380,7 +380,7 @@ extension TableListMacTests {
         hit.mouseDown(with: event(.leftMouseDown))
         hit.mouseUp(with: event(.leftMouseUp))
         f.settle()
-        XCTAssertEqual(try f.node("status").accessibleText, "removed 3", "the swipe's action was pressed")
+        XCTAssertEqual(try f.node("status").drawnContent, "removed 3", "the swipe's action was pressed")
         XCTAssertEqual(f.table.selectedRow, -1, "and its row was not selected")
         // The leading margin holds nothing of this row's: a click there is the table's, as before.
         let lead = NSPoint(x: inWindow(swipe).minX + 4, y: button.midY)

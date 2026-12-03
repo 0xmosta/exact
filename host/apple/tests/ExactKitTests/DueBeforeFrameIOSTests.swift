@@ -40,7 +40,7 @@ final class DueBeforeFrameIOSTests: XCTestCase {
         let views = session.presenter.views.values
         let arm = try XCTUnwrap(views.first { $0.props["testId"] == "arm" })
         let state = try XCTUnwrap(views.first { $0.props["testId"] == "state" })
-        let shown = { state.accessibleText }
+        let shown = { state.drawnContent }
         XCTAssertEqual(shown(), "Waiting")
         // A slow press batch can outlast the fixture's 50 ms deadline.
         // Arm with time stopped so its same-turn due check cannot fire it.

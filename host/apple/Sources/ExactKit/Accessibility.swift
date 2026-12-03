@@ -16,7 +16,7 @@ extension NodeView {
     package override var accessibilityLabel: String? {
         get {
             let said = super.accessibilityLabel
-            if said?.isEmpty ?? true, isTableCellElement { return accessibleText }
+            if said?.isEmpty ?? true, isTableCellElement { return spokenContent }
             guard said?.isEmpty ?? true, actsAsButton || isReorderAccessibilityButton, !isNativeButton, authoredLabel == nil else { return said }
             return onlySymbol?.image?.accessibilityLabel ?? said
         }
@@ -59,80 +59,6 @@ extension NodeView {
     }
     #endif
 
-    /// Its words: the text it shows, its descendants' joined.
-    package var accessibleText: String { contentText(naming: false) }
-    /// Its words as VoiceOver finds them: none `visibility` hides, no `aria-hidden` run, nothing under a node or run `excluding` names.
-    package func exposedContent(naming: Bool, excluding: Set<UInt32> = []) -> String {
-        contentText(naming: naming, exposedOnly: true, excluding: excluding)
-    }
-    /// `naming`: accname's name from content (step 2F), in which a
-    /// descendant's own label stands for its content, so a labelled image
-    /// inside a link counts in the link's name, as on the web.
-    /// `unshown`: the words of a subtree CSS or `aria-hidden` hides are read
-    /// too, which only an explicit reference to it asks for (`labelledBy`).
-    private func contentText(naming: Bool, unshown: Bool = false, exposedOnly: Bool = false, excluding: Set<UInt32> = [], staying: Bool = false) -> String {
-        if !exposedOnly || accessibilityExposed {
-            // A Markdown text reads as the words it draws, its syntax hidden (LLP 1045,
-            // "Accessibility"), each inline atom its accessible name (LLP 1045.000 D8).
-            if let text = props["text"], props["markup"] == "markdown", let plain = MarkdownLink.installed?.plain(text, range: nil, atoms: props["atoms"] ?? "", faces: props["atomFaces"] ?? "", spoken: true) { return plain }
-            if let text = props["text"] { return text }
-            // A native button's children are its face, not views (LLP 1069.011 D5),
-            // read from the kernel, current on its first batch (LLP 1069.011.000 D1).
-            if isNativeButton { return face?.title ?? "" }
-            if isParagraph { return exposedOnly ? exposedParagraphText(excluding: excluding) : visibleParagraphText }
-        }
-        // accname step 2A: a child that is not rendered, or is `aria-hidden`, names
-        // nothing (habits F16: a tab's icon glyph). One the host hides still
-        // names: a native control draws its words (a grouped list's sections,
-        // a segmented control's tabs).
-        let children = (staying ? stayingChildNodes : childNodes).filter { (unshown || !$0.leftOut) && !excluding.contains($0.id) }
-        return children.compactMap { child in
-            let words: String
-            if naming, !exposedOnly || child.accessibilityExposed, let label = child.authoredLabel {
-                words = label
-            } else {
-                words = child.contentText(naming: naming, unshown: unshown, exposedOnly: exposedOnly, excluding: excluding, staying: staying)
-            }
-            return words.isEmpty ? nil : words
-        }.joined(separator: " ")
-    }
-    /// Not rendered (`display: none`) or left out of the accessibility tree (`aria-hidden`).
-    var leftOut: Bool { style["display"]?.string == "none" || props["accessibilityElementsHidden"] == "true" }
-    /// HTML ID references split at the five ASCII whitespace bytes, even before a combining mark.
-    package static func idRefs(_ names: String) -> [String] {
-        names.utf8.split { $0 == 0x20 || $0 == 0x09 || $0 == 0x0a || $0 == 0x0c || $0 == 0x0d }
-            .map { String(decoding: $0, as: UTF8.self) }
-    }
-    /// Its `aria-labelledby` text, else its `aria-label`, unless empty
-    /// (accname: an empty label names nothing).
-    package var authoredLabel: String? { labelledBy ?? props["accessibilityLabel"].flatMap { $0.isEmpty ? nil : $0 } }
-    /// accname's step 2B (ledger2 Rough 3): the text of the elements
-    /// `aria-labelledby` names, in order — each by its own label or content,
-    /// never its own `aria-labelledby`, as accname does not recurse. An
-    /// element that is itself hidden, or is inside a hidden one, still names:
-    /// all its words are read, shown or not (step 2A's exception for a hidden
-    /// node the relation references directly). Hidden by CSS or `aria-hidden`,
-    /// never by a host that draws the element some other way.
-    var labelledBy: String? { referencedLabel(props["accessibilityLabelledBy"]) }
-    func referencedLabel(_ refs: String?) -> String? {
-        guard let refs, let presenter else { return nil }
-        let text = Self.idRefs(refs).compactMap { ref -> String? in
-            guard let id = presenter.chrome.accessibilityID(ref), let named = presenter.textHost(id) else { return nil }
-            let run = presenter.inlineText(id)
-            if let label = (run?.props ?? named.props)["accessibilityLabel"], !label.isEmpty { return label }
-            let hidden = sequence(first: named as PlatformView, next: \.superview).contains { ($0 as? NodeView)?.leftOut == true }
-            if let run {
-                let source = named.inlineText.lazy.filter(\.paints).map(\.text).joined() as NSString
-                if hidden || run.hidden || presenter.inlineHiddenFromAccessibility(run) { return source.substring(with: run.range) }
-                return named.visibleInlineText(in: run.range, source: source)
-            }
-            return named.contentText(naming: false, unshown: hidden)
-        }.filter { !$0.isEmpty }.joined(separator: " ")
-        return text.isEmpty ? nil : text
-    }
-    package var accessibleName: String { authoredLabel ?? contentText(naming: true) }
-    /// Its accessible name read from the children that stay (`stayingChildNodes`), as a segment shows it (`segmentFace`).
-    package var segmentName: String { authoredLabel ?? contentText(naming: true, staying: true) }
     #if !os(macOS)
     /// Referenced labels can arrive or disappear without an image props update.
     func updateImageAccessibility() {
@@ -828,11 +754,11 @@ extension NodeView {
         }
         // A child leaving keeps its place for its exit, but shows in no segment
         let children = stayingChildNodes
-        // An `aria-hidden` child (an icon glyph) is drawn but not named: no
-        // segment shows one thing and is named another (habits F16).
+        // An `aria-hidden` child (an icon glyph) is drawn and not named, and a title read from
+        // the tab's texts leaves it out: the authored rendering stays (habits F16).
         if children.contains(where: { $0.props["accessibilityElementsHidden"] == "true" }) { return nil }
         if children.count == 1, children[0].kind == "image" { return .image(children[0]) }
-        let text = contentText(naming: false, staying: true)
+        let text = drawnContent(staying: true)
         guard !children.isEmpty, !text.isEmpty, children.allSatisfy(\.isParagraph) else { return nil }
         return .title(text)
     }
@@ -945,7 +871,7 @@ extension Presenter {
                 #endif
             }
             if let live = node.livePoliteness {
-                let text = node.accessibleText
+                let text = node.spokenContent
                 if node.liveSpeaks(text, launching: launchAutofocusPending) {
                     #if os(macOS)
                     NSAccessibility.post(element: node.liveAnnouncementView ?? node.paragraphOwner, notification: .announcementRequested,

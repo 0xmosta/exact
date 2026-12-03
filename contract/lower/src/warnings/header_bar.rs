@@ -1200,7 +1200,7 @@ fn mac_button(button: Visit<'_>, lowered: &TextStyles) -> bool {
 }
 
 /// `MacBarFace` needs a sized dot or text with an authored font and a
-/// nonempty `accessibleText`.
+/// nonempty `drawnContent`.
 fn mac_painted(node: Visit<'_>, inherited_font: bool) -> Option<bool> {
     fn writes_font(attrs: &[Attr]) -> bool {
         ["font", "font-family", "font-size", "font-weight", "class"]
@@ -1224,7 +1224,7 @@ fn mac_painted(node: Visit<'_>, inherited_font: bool) -> Option<bool> {
     })
 }
 
-/// A paragraph's `accessibleText` joins the `spoken` strings of its shown runs.
+/// A paragraph's `drawnContent` joins the `readingText` of its shown runs.
 fn has_spoken_text(node: Visit<'_>) -> bool {
     let Some((tag, positional, attrs)) = node.element() else {
         return true;

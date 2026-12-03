@@ -92,7 +92,7 @@ final class NavigationBasicsIOSTests: XCTestCase {
     private func journal(_ session: ExactSession) -> String { session.agent(#"{"op":"logs","since":0}"#) }
 
     func text(_ session: ExactSession, _ testId: String) -> String? {
-        (try? node(session, testId))?.accessibleText
+        (try? node(session, testId))?.drawnContent
     }
 
     func testNativeNavigationKeepsItsViewportWhileThePageScrolls() throws {
@@ -440,6 +440,20 @@ final class NavigationBasicsIOSTests: XCTestCase {
             }
         }
         until("the title pressed its group") { self.text(session, "title-presses") == "title presses 1" }
+        let heading = Int(try node(session, "title-chat").id)
+        let subtitle = Int(try node(session, "subtitle-chat").id)
+        let p = session.presenter
+        p.apply(wireBatch([
+            ["op": "props", "id": heading, "clear": ["text"]],
+            ["op": "props", "id": subtitle, "clear": ["text"]],
+            paragraphWithHiddenRun(heading, before: "Chat", hidden: " (local)", after: "", ariaHidden: false),
+            paragraphWithHiddenRun(subtitle, before: "Online", hidden: " (local)", after: "", ariaHidden: false),
+        ]))
+        p.apply(wireBatch([
+            paragraphWithHiddenRun(heading, before: "Chat", hidden: " (local)", after: ""),
+            paragraphWithHiddenRun(subtitle, before: "Online", hidden: " (local)", after: ""),
+        ]))
+        XCTAssertEqual([view.accessibilityLabel, view.accessibilityValue], ["Chat", "Online"])
         // The subtitle follows the Contract, in the same view.
         try tapNode(session, "toggle-subtitle")
         until("the subtitle left") { view.subtitle.isHidden }
@@ -562,7 +576,7 @@ final class NavigationBasicsIOSTests: XCTestCase {
         XCTAssertNil(tap["error"], "\(tap)")
         XCTAssertNil(tap["pressed"] as? Int, "\(tap)")
         try tapNode(session, "compose-plain")
-        until("the readout follows the count") { words.accessibleText == "1 sent" }
+        until("the readout follows the count") { words.drawnContent == "1 sent" }
         XCTAssertTrue(plain.navigationItem.rightBarButtonItems?.first === item, "the same item")
         XCTAssertTrue(item.customView === view && view.node === readout, "the same view")
         XCTAssertEqual(readout.accessibilityLabel, "1 composed")

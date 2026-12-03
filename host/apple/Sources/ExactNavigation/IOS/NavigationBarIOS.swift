@@ -890,7 +890,7 @@ extension NavigationHost {
         // otherwise its label (LLP 1116 D6), as in the content's segments.
         let titles = tabs.map { tab in
             if case .title(let words)? = tab.segmentFace { return words }
-            return tab.accessibleName
+            return tab.drawnName
         }
         if control.numberOfSegments != titles.count {
             control.removeAllSegments()
@@ -905,7 +905,9 @@ extension NavigationHost {
         if control.selectedSegmentIndex != selected, !pending { control.selectedSegmentIndex = selected }
         if control.selectedSegmentIndex == selected { segments.press.settled = selected }
         control.accessibilityIdentifier = list?.props["testId"]
-        control.segmentLabels = tabs.map(LabelledSegmentedControl.segmentLabel)
+        control.segmentLabels = zip(tabs, titles).map { tab, title in
+            LabelledSegmentedControl.segmentLabel(tab, fallbackTitle: title)
+        }
         control.segmentIDs = tabs.map { $0.props["testId"] }
         control.segmentOwners = tabs.map(\.id)
         control.segmentUnavailable = tabs.map { $0.disabled || $0.ariaUnavailable }

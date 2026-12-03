@@ -29,6 +29,31 @@ final class SegmentsMacTests: XCTestCase {
         return (p, w, try XCTUnwrap(p.segments.control(of: 10)))
     }
 
+    func testASegmentDrawsTheRunAndOmitsItFromItsName() throws {
+        let (p, _, control) = try tablist()
+        p.apply(wireBatch([
+            ["op": "props", "id": 13, "clear": ["text"]],
+            paragraphWithHiddenRun(13, before: "One", hidden: " (new)", after: ""),
+        ]))
+        XCTAssertEqual(control.label(forSegment: 0), "One (new)")
+        let segment = try XCTUnwrap(control.accessibilityChildren()?.first as? NSAccessibilityElement)
+        XCTAssertEqual(segment.accessibilityLabel(), "One")
+    }
+
+    func testSegmentFallbackTitlesUseChildLabelsAndKeepAriaHiddenRuns() throws {
+        let (p, _, control) = try tablist()
+        p.apply(wireBatch([
+            ["op": "create", "id": 15, "kind": "view", "props": ["accessibilityLabel": "Inbox"]],
+            ["op": "create", "id": 16, "kind": "view"],
+            ["op": "children", "id": 11, "ids": [15]], ["op": "children", "id": 15, "ids": [13]],
+            ["op": "children", "id": 12, "ids": [16]], ["op": "children", "id": 16, "ids": [14]],
+            ["op": "props", "id": 14, "clear": ["text"]],
+            paragraphWithHiddenRun(14, before: "Sent", hidden: " (local)", after: ""),
+        ]))
+        XCTAssertEqual(control.label(forSegment: 0), "Inbox")
+        XCTAssertEqual(control.label(forSegment: 1), "Sent (local)")
+    }
+
     func testARIAUnavailableTabStaysOperableInNativeSegments() throws {
         let (p, _, control) = try tablist()
         XCTAssertTrue(control.isEnabled(forSegment: 0), "ARIA does not suppress the native action")

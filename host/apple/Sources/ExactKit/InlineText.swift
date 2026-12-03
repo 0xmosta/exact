@@ -4,7 +4,9 @@ import CoreText
 
 extension InlineText {
     /// What it reads as: its text, or an image's `aria-label` (LLP 1011.002 D4).
-    var spoken: String { lightRun.box == nil ? text : boxShown ? props["accessibilityLabel"] ?? "" : "" }
+    var readingText: String { lightRun.box == nil ? text : props["accessibilityLabel"] ?? "" }
+    /// Whether it is shown: an image by its box, since an image's run is always `hidden`.
+    var isVisibleForReading: Bool { lightRun.box == nil ? !hidden : boxShown }
     /// Whether a colour here is the view's tint (LLP 1095 D8).
     var namesTint: Bool {
         colorRef?.namesTint == true || backgroundRef?.namesTint == true || paint.namesTint || borderColors.contains { $0?.namesTint == true }

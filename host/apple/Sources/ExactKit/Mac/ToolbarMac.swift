@@ -712,7 +712,7 @@ package final class WindowToolbarHost: NSObject, NSToolbarItemValidation {
                 view.setAccessibilityRole(.group)
                 view.setAccessibilitySubrole(.init(rawValue: "AXApplicationStatus"))
                 view.setAccessibilityIdentifier(node.props["testId"])
-                view.setAccessibilityLabel(node.authoredLabel ?? text(node))
+                view.setAccessibilityLabel(node.authoredLabel ?? node.spokenContent)
                 item.label = node.authoredLabel ?? text(node)
                 item.view = view; item.target = nil; item.action = nil; item.autovalidates = false
                 items[node.id] = item
@@ -854,7 +854,7 @@ package final class WindowToolbarHost: NSObject, NSToolbarItemValidation {
         // Shown as it will answer, without waiting for AppKit's next validation.
         if back, backItem.isEnabled != navigation.canGoBack { backItem.isEnabled = navigation.canGoBack }
         if back, showsHistory { historyItem.isEnabled = syncHistory(installing: true) }
-        appliedSubtitle = header?.subtitle?.accessibleText ?? ""
+        appliedSubtitle = header?.subtitle?.drawnContent ?? ""
         if window.subtitle != appliedSubtitle { window.subtitle = appliedSubtitle }
         appliedTitle = title(over: savedTitle)
         if window.title != appliedTitle { window.title = appliedTitle }

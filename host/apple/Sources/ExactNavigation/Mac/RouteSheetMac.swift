@@ -73,7 +73,7 @@ struct SheetHeader: SheetHeading {
 
     /// The words on a button: its title, else its name (a close symbol's `aria-label`).
     static func words(of button: NodeView) -> String {
-        let shown = button.isNativeButton ? button.face?.title ?? "" : button.accessibleText
+        let shown = button.isNativeButton ? button.face?.title ?? "" : button.drawnContent
         return shown.isEmpty ? button.authoredLabel ?? "" : shown
     }
 
@@ -121,7 +121,7 @@ struct SheetHeader: SheetHeading {
                 return !groups || others(in: child)
             }
         }
-        return .shown(SheetHeader(header: rule.header, heading: rule.heading, title: rule.heading?.accessibleText ?? "",
+        return .shown(SheetHeader(header: rule.header, heading: rule.heading, title: rule.heading?.drawnContent ?? "",
                                   cancel: cancel, confirm: confirm, whole: !others(in: rule.header)))
     }
 }

@@ -77,7 +77,7 @@ final class RowReuseMacTests: XCTestCase {
             line += " image \(v.imageSource ?? "-") symbol \(v.hasSymbolLeaf) raster \(v.raster != nil)"
             line += " symbolStyle \(v.symbolView?.cell?.backgroundStyle.rawValue ?? -1) emphasized \(v.inEmphasizedRow)"
             line += " scrolled \(v.scroll?.contentView.bounds.origin ?? .zero)"
-            line += " label \(v.accessibilityLabel() ?? "-") text \(v.accessibleText)"
+            line += " label \(v.accessibilityLabel() ?? "-") text \(v.drawnContent)"
             line += " animations \(layer?.animationKeys()?.filter { !$0.hasPrefix("exact-press") }.sorted() ?? [])"
             line += " hoverPath \(f.presenter.hoveredNodes.contains { $0 === v }) looked \(f.presenter.lookHovered.contains { $0.view === v })"
             out.append(line)

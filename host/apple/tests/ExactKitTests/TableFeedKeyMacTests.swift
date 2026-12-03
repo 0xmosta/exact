@@ -329,7 +329,7 @@ final class TableFeedKeyMacTests: XCTestCase {
         typing("row 2", in: f)
         let found = try XCTUnwrap(f.cells[f.table.selectedRow]?.row, "typing selected a mounted row (\(f.table.selectedRow))")
         XCTAssertEqual(f.table.selectedRow, 20, "the next row after the selected one whose text begins \"Row 2\"")
-        XCTAssertTrue(try f.node("title-\(f.item(found))").accessibleText.hasPrefix("Row 2"))
+        XCTAssertTrue(try f.node("title-\(f.item(found))").drawnContent.hasPrefix("Row 2"))
         XCTAssertTrue(f.status.hasPrefix("opened 5 presses 1 "), "typing selects and presses nothing: \(f.status)")
         // A row that is not mounted is not found: a stock table, which has
         // every row's text, would select row 9,999.
@@ -421,7 +421,7 @@ final class TableFeedKeyMacTests: XCTestCase {
         let f = try keyed(count: 160, source: Self.pushing(count: 160))
         // A click on a row pushes its route when the mouse comes up.
         click(try f.node("title-7"), in: f)
-        XCTAssertEqual(try f.node("detail").accessibleText, "Item 7")
+        XCTAssertEqual(try f.node("detail").drawnContent, "Item 7")
         XCTAssertNotNil(f.presenter.navigationHost.pushedRoute, "the row's press pushed a route")
         XCTAssertEqual(f.table.selectedRow, 7, "under the pushed route the row is still selected")
         let row = try XCTUnwrap(f.cells[7]?.row)
@@ -454,7 +454,7 @@ final class TableFeedKeyMacTests: XCTestCase {
     func testAnArrowKeyPushesTheNavigationRowItReaches() throws {
         let f = try keyed(count: 160, source: Self.pushing(count: 160, links: true))
         click(try f.node("title-7"), in: f)
-        XCTAssertEqual(try f.node("detail").accessibleText, "Item 7", "a click on a link row follows it")
+        XCTAssertEqual(try f.node("detail").drawnContent, "Item 7", "a click on a link row follows it")
         XCTAssertEqual(f.table.selectedRow, 7)
         f.presenter.press(try f.node("back").id)
         f.settle()
@@ -465,7 +465,7 @@ final class TableFeedKeyMacTests: XCTestCase {
         // Through the application's queue, as a person's key arrives.
         queued(125, "\u{F701}", [.function, .numericPad], in: f)
         XCTAssertEqual(f.table.selectedRow, 8)
-        XCTAssertEqual(try f.node("detail").accessibleText, "Item 8", "Down selected the next row and pushed its route")
+        XCTAssertEqual(try f.node("detail").drawnContent, "Item 8", "Down selected the next row and pushed its route")
         f.presenter.press(try f.node("back").id)
         f.settle()
         pump(0.6) { false }

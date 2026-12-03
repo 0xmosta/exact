@@ -993,7 +993,7 @@ package final class TableFeed: NSObject, NSTableViewDataSource, NSTableViewDeleg
     /// A mounted row's text, for the table's type-select. A row that is not
     /// mounted has none here: the runner has its item, not the host.
     package func tableView(_ tableView: NSTableView, typeSelectStringFor tableColumn: NSTableColumn?, row: Int) -> String? {
-        self.row(at: row).map(\.node.accessibleName).flatMap { $0.isEmpty ? nil : $0 }
+        self.row(at: row).map(\.node.drawnName).flatMap { $0.isEmpty ? nil : $0 }
     }
     private func remember(_ row: Row?) {
         selectedOffset = row?.offsetInSection ?? 0

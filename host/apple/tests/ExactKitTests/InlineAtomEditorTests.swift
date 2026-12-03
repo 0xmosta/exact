@@ -1252,7 +1252,7 @@ final class InlineAtomReaderTests: XCTestCase {
         XCTAssertEqual(drawn.first { $0.href.hasPrefix(MarkupRuns.atomScheme) }?.text, "\u{202F}\u{2066}A\u{00A0}quote\u{00A0}40%\u{2069}\u{202F}")
         let node = NodeView(id: 2, kind: "text", presenter: Presenter())
         node.props = ["text": source, "markup": "markdown", "atoms": kinds, "atomFaces": named]
-        XCTAssertEqual(node.accessibleText, "Ask Image attachment, quote now")
+        XCTAssertEqual(node.spokenContent, "Ask Image attachment, quote now")
         node.updateTextAccessibility()
         #if os(macOS)
         XCTAssertEqual(node.accessibilityLabel(), "Ask Image attachment, quote now", "its element reads it so, not its source")
@@ -1260,7 +1260,7 @@ final class InlineAtomReaderTests: XCTestCase {
         XCTAssertEqual(node.accessibilityLabel, "Ask Image attachment, quote now", "its element reads it so, not its source")
         #endif
         node.props["atomFaces"] = faces
-        XCTAssertEqual(node.accessibleText, "Ask A quote now", "without one, its label")
+        XCTAssertEqual(node.spokenContent, "Ask A quote now", "without one, its label")
     }
 
     /// A face's paint is drawn over its kind's, for the appearance drawn in;

@@ -127,7 +127,7 @@ struct BarItemBadge: Equatable {
             label = nil; fgValue = nil
         } else if kids.count == 1, let child = kids.first, child.isParagraph,
                   !child.isHidden, child.style["display"]?.string != "none", child.alpha > 0 {
-            let trimmed = child.accessibleText.trimmingCharacters(in: .whitespacesAndNewlines)
+            let trimmed = child.drawnContent.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmed.isEmpty else { return nil }
             label = trimmed
             if child.wrote("text_color") { fgValue = child.style["text_color"] }

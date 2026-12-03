@@ -371,6 +371,15 @@ func wireBatch(_ ops: [[String: Any]]) -> Batch {
     return batch
 }
 
+func paragraphWithHiddenRun(_ owner: Int, before: String, hidden: String, after: String, ariaHidden: Bool = true) -> [String: Any] {
+    ["op": "paragraph", "id": owner, "runs": [
+        ["id": owner * 10 + 1, "parent": owner, "paint": true, "props": ["text": before], "style": [:]],
+        ["id": owner * 10 + 2, "parent": owner, "paint": true,
+         "props": ["text": hidden, "accessibilityElementsHidden": ariaHidden ? "true" : "false"], "style": [:]],
+        ["id": owner * 10 + 3, "parent": owner, "paint": true, "props": ["text": after], "style": [:]],
+    ]]
+}
+
 /// A batch of `ops` with what the kernel decides UIKit draws for each group in `segments` (`Batch.segmentGroups`),
 /// as the Apple adapter writes it: `segmented`, `tabBar` or `authored`.
 func wireBatch(_ ops: [[String: Any]], segments: [[String: Any]]) -> Batch {

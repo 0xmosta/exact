@@ -159,7 +159,7 @@ extension HeaderSearch {
         }
         scopeList = list
         scopeTabs = tabs.map(\.id)
-        let titles = tabs.map { tab in if case .title(let words)? = tab.segmentFace { return words }; return tab.accessibleName }
+        let titles = tabs.map { tab in if case .title(let words)? = tab.segmentFace { return words }; return tab.drawnName }
         if bar.scopeButtonTitles != titles { bar.scopeButtonTitles = titles; scopeSettled = nil }
         showScopes()
         let selected = tabs.firstIndex { $0.props["accessibilitySelected"] == "true" } ?? 0
@@ -290,7 +290,7 @@ final class SubtitleSegments: NSObject {
         self.list = list
         let members = list.container.subviews.compactMap { $0 as? NodeView }.filter { $0.style["display"]?.string != "none" }
         tabs = members.map(\.id)
-        let titles = members.map { tab in if case .title(let words)? = tab.segmentFace { return words }; return tab.accessibleName }
+        let titles = members.map { tab in if case .title(let words)? = tab.segmentFace { return words }; return tab.drawnName }
         let selected = members.firstIndex { $0.props["accessibilitySelected"] == "true" } ?? UISegmentedControl.noSegment
         // A finger on either, or a choice UIKit has not reported yet, stays (`SegmentHost.sync`).
         let pending = [large, inline].contains { $0.isTracking || $0.selectedSegmentIndex != settled }

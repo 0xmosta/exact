@@ -84,7 +84,8 @@ private extension UITabBarItem { var madeWith: String? { (self as? TabBarItem)?.
 private struct TabBarFace: Equatable {
     let symbol: String
     let title: String
-    /// Its accessible name: the tab's explicit label, else its title.
+    /// Its accessible name: the tab's `aria-label`, else its words as they are spoken, else its
+    /// title; a tab with no face is named by its `segmentName`.
     let label: String
     /// The selected item's colour when the author gave one; nil leaves the
     /// bar UIKit's tint (LLP 1115 D4).
@@ -93,7 +94,7 @@ private struct TabBarFace: Equatable {
     /// `tab`'s face, which the kernel found a symbol over its words (`NodeArena::apple_group`); its words alone
     /// where its views say otherwise.
     static func of(_ tab: NodeView) -> TabBarFace {
-        TabBarFace(tab) ?? TabBarFace(symbol: "", title: tab.segmentName, label: tab.segmentName, tint: nil)
+        TabBarFace(tab) ?? TabBarFace(symbol: "", title: tab.drawnName(staying: true), label: tab.segmentName, tint: nil)
     }
 
     private init(symbol: String, title: String, label: String, tint: UIColor?) {
@@ -115,11 +116,13 @@ private struct TabBarFace: Equatable {
         guard children.count == 2,
               let image = children.first(where: { $0.kind == "image" }),
               image.props["imageSource"]?.hasPrefix("symbol:") == true,
-              let label = children.first(where: { $0 !== image }), label.isParagraph,
-              !label.accessibleText.isEmpty else { return nil }
+              let paragraph = children.first(where: { $0 !== image }), paragraph.isParagraph else { return nil }
+        let title = paragraph.drawnContent
+        guard !title.isEmpty else { return nil }
+        let spoken = paragraph.spokenContent
         self.symbol = image.faceSymbol ?? ""
-        title = label.accessibleText
-        self.label = tab.props["accessibilityLabel"] ?? title
+        self.title = title
+        label = tab.props["accessibilityLabel"] ?? (spoken.isEmpty ? title : spoken)
         tint = image.ownColor("text_color") == nil ? nil : image.ownTintColor("text_color")
     }
 }
@@ -580,7 +583,7 @@ final class SegmentHost: NSObject, UIGestureRecognizerDelegate, UITabBarDelegate
             }
         }
         control.accessibilityIdentifier = owner.props["testId"]
-        control.segmentLabels = tabs.map(LabelledSegmentedControl.segmentLabel)
+        control.segmentLabels = tabs.map { LabelledSegmentedControl.segmentLabel($0) }
         control.segmentIDs = tabs.map { $0.props["testId"] }
         control.segmentOwners = tabs.map(\.id)
         control.segmentUnavailable = tabs.map { $0.disabled || $0.ariaUnavailable }

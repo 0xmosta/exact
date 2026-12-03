@@ -590,7 +590,7 @@ final class NavigationTabsIOSTests: XCTestCase {
         control.selectedSegmentIndex = 1
         control.sendActions(for: .valueChanged)
         until("the native segment presses its authored action") {
-            (try? self.node(session, "chosen-first").accessibleText) == "Two"
+            (try? self.node(session, "chosen-first").drawnContent) == "Two"
         }
         try tapNode(session, "tab-second")
         let second = try node(session, "choice-second")
@@ -601,7 +601,7 @@ final class NavigationTabsIOSTests: XCTestCase {
         next.selectedSegmentIndex = 0
         next.sendActions(for: .valueChanged)
         until("the other route also takes native input") {
-            (try? self.node(session, "chosen-second").accessibleText) == "One"
+            (try? self.node(session, "chosen-second").drawnContent) == "One"
         }
         try tapNode(session, "tab-first")
         XCTAssertTrue(p.segments.control(of: first.id) === control, "the route retains its control")
@@ -787,7 +787,7 @@ final class NavigationTabsIOSTests: XCTestCase {
         XCTAssertEqual(tabs.selectedIndex, 0, "Home selected")
         XCTAssertEqual(home.tabBarItem.badgeValue, "hatch", "the hatch's badge stays")
         XCTAssertEqual(home.topViewController?.navigationItem.title, "Detail", "the pushed screen survived")
-        XCTAssertTrue(try node(session, "counts").accessibleText.contains("count 1"), "the hidden tab's update shows")
+        XCTAssertTrue(try node(session, "counts").drawnContent.contains("count 1"), "the hidden tab's update shows")
         tapTab(tabs, 1)
         XCTAssertEqual(tabs.selectedIndex, 1, "Second selected again")
         XCTAssertEqual(css(), scrolled, accuracy: 0.5, "the scroll offset survived")
@@ -895,7 +895,7 @@ final class NavigationTabsIOSTests: XCTestCase {
         session.presenter.buttonFace = { reads[$0, default: 0] += 1; return read($0) }
         let syncs = navigation.syncCalls
         session.presenter.press(try node(session, "bump").id)
-        until("the bump shows") { (try? node(session, "bumps"))?.accessibleText == "Bumped 1" }
+        until("the bump shows") { (try? node(session, "bumps"))?.drawnContent == "Bumped 1" }
         until("and is projected") { navigation.syncCalls > syncs }
         XCTAssertEqual(tabNodes.map { reads[$0.id] ?? 0 }, [0, 0], "no tab's face is read for a text no tab shows")
         session.presenter.press(try node(session, "rename").id)
@@ -1301,7 +1301,7 @@ final class NavigationTabsIOSTests: XCTestCase {
         let session = try fixture("tabs-ended", module: true)
         defer { NativeViews.uninstallTable() }
         let log = { session.agent(#"{"op":"logs","since":0}"#) }
-        let composed = { (try? self.node(session, "composed"))?.accessibleText ?? "" }
+        let composed = { (try? self.node(session, "composed"))?.drawnContent ?? "" }
         until("hatches replayed") { log().contains("hatch route 0: built") }
         let navigation = session.presenter.navigationHost
         let home = try XCTUnwrap(navigation.tabStack(0)?.stackRoutes.first)

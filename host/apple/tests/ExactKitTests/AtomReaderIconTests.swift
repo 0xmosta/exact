@@ -563,7 +563,7 @@ final class AtomReaderIconTests: XCTestCase {
         XCTAssertEqual(node.copiedText(shown, from: 0), expected)
         let placeholder = (shown as NSString).range(of: "\u{FFFC}")
         XCTAssertEqual(node.copiedText("\u{FFFC}", from: placeholder.location), "")
-        XCTAssertEqual(node.accessibleText, "Before Completed books after")
+        XCTAssertEqual(node.spokenContent, "Before Completed books after")
         XCTAssertEqual(MarkdownLink.installed?.plain(source, range: nil, atoms: kinds, faces: node.props["atomFaces"]!, spoken: false), "Before Ab after")
         #if os(macOS)
         session.presenter.selection.selectAll()

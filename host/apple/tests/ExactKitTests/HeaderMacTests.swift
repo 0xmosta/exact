@@ -117,12 +117,12 @@ final class HeaderMacTests: XCTestCase {
         XCTAssertTrue(header.isHidden, "the toolbar still stands for the header")
         let tap = ["id": Int(button.id)]
         XCTAssertEqual(agent.tap(tap)["error"] as? String, "bar item #\(button.id) is hidden by `visibility`: its bar shows no item to tap")
-        XCTAssertEqual(try named("added").accessibleText, "added 0")
+        XCTAssertEqual(try named("added").drawnContent, "added 0")
 
         session.apply(session.runtime.press(toggle, now: session.now()))
         XCTAssertTrue(identifiers().contains(item))
         XCTAssertEqual(agent.tap(tap)["native"] as? String, "NSToolbarItem")
-        XCTAssertEqual(try named("added").accessibleText, "added 1")
+        XCTAssertEqual(try named("added").drawnContent, "added 1")
     }
 
     func testAuthoredClearInkReachesToolbarAndAbsenceRestoresAppKit() throws {
@@ -131,6 +131,11 @@ final class HeaderMacTests: XCTestCase {
         XCTAssertTrue(p.toolbar.attach(to: window))
         let button = try XCTUnwrap(p.toolbar.items[13]?.view as? NSButton)
         XCTAssertEqual(button.contentTintColor?.alphaComponent, 0)
+        p.apply(wireBatch(view(131, "text") + [
+            children(13, [130, 131]), ["op": "props", "id": 13, "clear": ["accessibilityLabel"]],
+            paragraphWithHiddenRun(131, before: "Add Book", hidden: " (local)", after: ""),
+        ]))
+        XCTAssertEqual((p.toolbar.items[13]?.view as? NSButton)?.accessibilityLabel(), "Add Book")
         p.apply(wireBatch([
             ["op": "style", "id": 13, "style": ["text_color": [255, 0, 0, 255]]]]))
         p.toolbar.sync()
@@ -441,11 +446,16 @@ final class HeaderMacTests: XCTestCase {
         XCTAssertEqual(pressed, 17)
         p.apply(wireBatch([["op": "props", "id": 16, "set": ["text": "4 books"]]]))
         XCTAssertEqual(window.subtitle, "4 books")
+        p.apply(wireBatch([
+            ["op": "props", "id": 16, "clear": ["text"]],
+            paragraphWithHiddenRun(16, before: "4 books", hidden: " (local)", after: ""),
+        ]))
+        XCTAssertEqual(window.subtitle, "4 books (local)")
         select("b", in: p)
         XCTAssertEqual(window.subtitle, "")
         XCTAssertNil(p.toolbar.items[17])
         select("a", in: p)
-        XCTAssertEqual(window.subtitle, "4 books")
+        XCTAssertEqual(window.subtitle, "4 books (local)")
         p.toolbar.detach()
         XCTAssertEqual(window.subtitle, "Original subtitle")
     }
@@ -610,7 +620,11 @@ final class HeaderMacTests: XCTestCase {
     /// cancelling button, and what the sheet has no row for (Share) still
     /// in the header.
     func testAModalRouteIsASheetAndTheWindowKeepsTheRouteBeneath() throws {
-        let p = fixture(extra: [["op": "props", "id": 3, "set": ["navigationPresentation": "modal"]]])
+        let p = fixture(extra: [
+            ["op": "props", "id": 3, "set": ["navigationPresentation": "modal"]],
+            ["op": "props", "id": 22, "clear": ["text"]],
+            paragraphWithHiddenRun(22, before: "Detail", hidden: " (local)", after: ""),
+        ])
         var pressed: [UInt32] = []
         p.onPress = { pressed.append($0) }
         XCTAssertTrue(p.toolbar.attach(to: window))
@@ -621,7 +635,7 @@ final class HeaderMacTests: XCTestCase {
         XCTAssertTrue(try node(p, 10).isHidden)
         let sheet = try XCTUnwrap(window.attachedSheet), chrome = try XCTUnwrap(sheet.contentView as? RouteChrome)
         XCTAssertTrue(try node(p, 3).window === sheet, "the route is in its sheet")
-        XCTAssertEqual(chrome.title.stringValue, "Detail")
+        XCTAssertEqual(chrome.title.stringValue, "Detail (local)")
         XCTAssertEqual([chrome.cancel.isHidden, chrome.confirm.isHidden], [false, true], "Back cancels; nothing in it confirms")
         XCTAssertEqual(chrome.cancel.title, "Back", "a symbol's button says its name")
         XCTAssertFalse(try node(p, 20).isHidden, "what the sheet has no row for stays in the header")
@@ -1020,6 +1034,11 @@ final class HeaderMacTests: XCTestCase {
         XCTAssertEqual(toolbar.centeredItemIdentifiers, [renamed.itemIdentifier])
         XCTAssertFalse(identifiers().contains(group.itemIdentifier.rawValue))
         XCTAssertEqual(renamed.selectedIndex, 1)
+        p.apply(wireBatch([
+            ["op": "props", "id": 1720, "clear": ["text"]],
+            paragraphWithHiddenRun(1720, before: "New", hidden: " (local)", after: ""),
+        ]))
+        XCTAssertEqual(p.toolbar.segments.item?.subitems.map(\.title), ["All", "New (local)", "Flagged"])
 
         // A tab that shows a symbol is no segment of a toolbar's group: the header stays painted, whole.
         p.apply(wireBatch(view(1721, "image", ["symbolName": "tray"]) + [children(172, [1721, 1720])], segments: [authored(17)]))
@@ -1327,7 +1346,7 @@ final class HeaderMacTests: XCTestCase {
 
         XCTAssertEqual(add.label, "Add Book")
         XCTAssertTrue(NSApp.sendAction(try XCTUnwrap(add.action), to: add.target, from: add))
-        XCTAssertEqual(try named("added").accessibleText, "added 1")
+        XCTAssertEqual(try named("added").drawnContent, "added 1")
 
         // Pushed: the book's title, one Back, and the bar's Back goes back by the authored control.
         session.apply(session.runtime.press(try named("open").id, now: session.now()))

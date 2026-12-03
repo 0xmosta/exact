@@ -70,6 +70,27 @@ final class BarReadsMacTests: XCTestCase {
     private func wireBatchOf(_ op: BatchOp) -> Batch { var b = wireBatch([]); b.ops = [op]; return b }
     private func ids() -> [String] { window.toolbar?.items.map(\.itemIdentifier.rawValue) ?? [] }
 
+    func testTheWindowHeaderTitleKeepsAnAriaHiddenRun() throws {
+        let p = try fixture()
+        p.apply(wireBatch([
+            ["op": "props", "id": 12, "clear": ["text"]],
+            paragraphWithHiddenRun(12, before: "Library", hidden: " (local)", after: ""),
+        ]))
+        XCTAssertEqual(window.title, "Library (local)")
+    }
+
+    func testAToolbarReadoutDrawsTheRunAndOmitsItFromItsLabel() throws {
+        let p = try fixture(header: [16], extra: view(16, "text", ["accessibilityRole": "status"])
+            + [paragraphWithHiddenRun(16, before: "Total ", hidden: "(approx.)", after: "12", ariaHidden: false)])
+        let item = try XCTUnwrap(p.toolbar.items[16])
+        let image = try XCTUnwrap(item.view as? NSImageView)
+        let unhidden = try XCTUnwrap(image.image).size
+        p.apply(wireBatch([paragraphWithHiddenRun(16, before: "Total ", hidden: "(approx.)", after: "12")]))
+        XCTAssertEqual(image.image?.size, unhidden, "the bar face keeps all the glyphs")
+        XCTAssertEqual(item.label, "Total (approx.)12")
+        XCTAssertEqual(image.accessibilityLabel(), "Total 12")
+    }
+
     /// (a) A declared toolbar made inside a row is the window's bar, and a
     /// change to its button, still in the row, reaches its item.
     func testADeclaredToolbarMadeInARowIsTheBarAndFollowsItsButton() throws {

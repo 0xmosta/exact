@@ -146,7 +146,7 @@ struct WindowHeader {
         // The toolbar's items are the buttons and the readouts (LLP 1141.004 D1); the subtitle is
         // no item of its own.
         let barred = { (node: NodeView) in shown(node) && (items.contains(ObjectIdentifier(node)) || rule.readouts.contains { $0 === node }) }
-        var read = WindowHeader(route: route, header: rule.header, heading: rule.heading, title: rule.heading?.accessibleText ?? "",
+        var read = WindowHeader(route: route, header: rule.header, heading: rule.heading, title: rule.heading?.drawnContent ?? "",
                                 leading: rule.leading.filter(barred), trailing: rule.trailing.filter(barred), backs: backs, unseen: rule.unseen)
         read.subtitle = subtitle
         if let list = rule.segments, shown(list), let tabs = titleTabs(of: list) { (read.segments, read.tabs) = (list, tabs) }
@@ -162,7 +162,7 @@ struct WindowHeader {
         func textOnly(_ node: NodeView) -> Bool { node.kind == "text" && children(node).allSatisfy(textOnly) }
         let tabs = children(list).filter { $0.style["display"]?.string != "none" }
         let titled = { (tab: NodeView) -> Bool in
-            guard tab.isButton, tab.props["accessibilityRole"] == "tab", tab.handlers.contains("press"), !tab.accessibleText.isEmpty else { return false }
+            guard tab.isButton, tab.props["accessibilityRole"] == "tab", tab.handlers.contains("press"), !tab.drawnContent.isEmpty else { return false }
             return tab.isNativeButton ? tab.face?.symbol == nil : children(tab).allSatisfy(textOnly)
         }
         return tabs.count >= 2 && tabs.allSatisfy(titled) ? tabs : nil
@@ -217,7 +217,7 @@ final class HeaderSegments: NSObject {
             return nil
         }
         for tab in header.tabs { tab.rejectNativeActiveProperties(on: "NSToolbarItemGroup segment") }
-        let ids = header.tabs.map(\.id), names = header.tabs.map(\.accessibleText)
+        let ids = header.tabs.map(\.id), names = header.tabs.map(\.drawnContent)
         if item == nil || tablist != list.id || ids != tabs || names != titles {
             generation += 1
             let group = NSToolbarItemGroup(itemIdentifier: .init("exact.segments.\(list.id).\(generation)"), titles: names,

@@ -131,7 +131,7 @@ extension Presenter {
             .sorted { a, b in a.rank != b.rank ? a.rank > b.rank : a.order < b.order }
         for item in ranked {
             let node = item.node
-            let name = node.accessibleName
+            let name = node.drawnName
             for chord in chords(node) {
                 if autoFloor > 0 && chord.key == "Escape" && chord.held.isEmpty && item.rank < autoFloor { continue }
                 guard let input = chord.input, seen.insert(chord.held + input).inserted else { continue }

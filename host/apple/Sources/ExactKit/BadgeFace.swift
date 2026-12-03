@@ -55,7 +55,7 @@ package struct BadgeFace: Equatable {
                 && !(child.isParagraph ? !child.accessibilityExposed : child.kind == "image" && child.cssVisibilityHidden) {
                 if child.kind == "image", let name = child.faceSymbol { symbol = symbol ?? name; ink = ink ?? child }
                 else if child.kind == "image", child.imageSource != nil { pictured = pictured ?? child }
-                else if child.isParagraph, text.isEmpty { text = child.accessibleText; ink = ink ?? child }
+                else if child.isParagraph, text.isEmpty { text = child.drawnContent; ink = ink ?? child }
                 else { walk(child) }
             }
         }

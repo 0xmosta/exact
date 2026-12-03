@@ -105,7 +105,7 @@ struct HeaderShape: Equatable {
                         if child.kind == "image", !child.cssVisibilityHidden, let name = child.faceSymbol {
                             if symbol == nil { symbol = name; ink = (child, "text_color") }
                         } else if child.isParagraph, child.accessibilityExposed, text.isEmpty {
-                            text = child.accessibleText; ink = ink ?? (child, "text_color")
+                            text = child.drawnContent; ink = ink ?? (child, "text_color")
                         }
                         else { walk(child, skip: nil) }
                     }
@@ -326,7 +326,7 @@ struct HeaderShape: Equatable {
         self.family = family
         // A heading of only white space names nothing (accname trims it);
         // UIKit would take it as a title and show a pair of quotes
-        let text = heading?.accessibleText ?? ""
+        let text = heading?.drawnContent ?? ""
         title = text.unicodeScalars.allSatisfy(\.properties.isWhitespace) ? "" : text
         level = titleProjects ? rule.level : 0
         // The title decides first, with the buttons, readouts, search field

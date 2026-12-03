@@ -141,7 +141,7 @@ final class TableFixture {
         list.scroll!.reflectScrolledClipView(clip)
         settle()
     }
-    var status: String { (try? node("status").accessibleText) ?? "" }
+    var status: String { (try? node("status").drawnContent) ?? "" }
     /// The mounted rows by item index, as the runner's last snapshot has them.
     var mounted: [Int: NodeView] {
         var out: [Int: NodeView] = [:]

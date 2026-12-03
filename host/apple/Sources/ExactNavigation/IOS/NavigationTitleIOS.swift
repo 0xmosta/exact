@@ -21,7 +21,7 @@ import ExactKit
 struct HeaderTitle: Equatable {
     let id: UInt32, testId: String?
     let heading: NodeView
-    let authoredLabel: String?
+    let titleLabel: String?
     /// The projected font for equality; the view resolves unsaid metrics
     /// again in its own traits when Dynamic Type changes.
     let font: UIFont?
@@ -46,7 +46,8 @@ struct HeaderTitle: Equatable {
         var source: String { "\(name)/\(before)/\(light ?? [])/\(dark ?? [])" }
     }
     /// What VoiceOver reads for the subtitle: the glyph line's `aria-label`
-    /// when it has one (a timer's "1w" means little alone), else its texts.
+    /// when it has one (a timer's "1w" means little alone), else its spoken
+    /// words, else the words it draws.
     let spoken: String
     /// The glyph line's authored direction is right to left.
     let rtl: Bool
@@ -87,7 +88,7 @@ struct HeaderTitle: Equatable {
         // a hatch's tint replaces; one below it is the title's own. The header is the route's first
         // child (`HeaderRule`).
         let barOwner = header.authoredLine.first { $0 !== header } ?? header
-        var avatar: BadgeFace?, avatarNode: NodeView?, subtitle = "", subtitleNode: NodeView?, glyphs: [Glyph] = [], passed = false, spoken: String?, rtl = false
+        var avatar: BadgeFace?, avatarNode: NodeView?, subtitle = "", subtitleNode: NodeView?, glyphs: [Glyph] = [], passed = false, spoken = "", rtl = false
         var placed: [NodeView] = []
         // A hosted element the bar lifted is read at its place: the title may take it.
         func shown(_ node: NodeView) -> [NodeView] {
@@ -100,7 +101,7 @@ struct HeaderTitle: Equatable {
         }
         func words(_ node: NodeView) -> String? {
             guard node.isParagraph else { return nil }
-            let text = node.accessibleText
+            let text = node.drawnContent
             return text.unicodeScalars.allSatisfy(\.properties.isWhitespace) ? nil : text
         }
         var titleGlyphs: [TitleGlyph] = [], headingImages: [NodeView] = []
@@ -123,10 +124,10 @@ struct HeaderTitle: Equatable {
         /// A passive box of symbol images and texts only, one of each at
         /// least: a glyph line. A symbol with no name or an empty text adds
         /// nothing and costs the line nothing; any other child is not one.
-        /// With the line, the children it is drawn from.
-        func line(_ node: NodeView) -> (glyphs: [Glyph], drawn: [NodeView])? {
+        /// With the line, the children it is drawn from and the words it says.
+        func line(_ node: NodeView) -> (glyphs: [Glyph], drawn: [NodeView], spoken: String)? {
             guard !node.isParagraph, passive(node) else { return nil }
-            var out: [Glyph] = [], drawn: [NodeView] = [], symbols = false
+            var out: [Glyph] = [], drawn: [NodeView] = [], spokenWords: [String] = [], symbols = false
             for child in shown(node) {
                 // A readout beside the glyphs is its own item.
                 if apart.contains(where: { $0 === child }) { continue }
@@ -138,17 +139,22 @@ struct HeaderTitle: Equatable {
                     symbols = true
                     if let name = child.faceSymbol { out.append(Glyph(symbol: name, text: "")) }
                 } else if child.isParagraph {
-                    if let text = words(child) { out.append(Glyph(symbol: nil, text: text)) }
+                    if let text = words(child) {
+                        out.append(Glyph(symbol: nil, text: text))
+                        let spoken = child.spokenContent
+                        if !spoken.isEmpty { spokenWords.append(spoken) }
+                    }
                 } else { return nil }
             }
-            return symbols && out.contains { $0.symbol == nil } ? (out, drawn) : nil
+            guard symbols, out.contains(where: { $0.symbol == nil }) else { return nil }
+            return (out, drawn, spokenWords.joined(separator: "  "))
         }
         /// A control or a link is its own (a bar item), not the title's to
         /// read, unless it holds the heading (the pressable group).
         func control(_ node: NodeView) -> Bool {
             (node.isButton || node.actsAsButton || node.handlers.contains("press")) && !heading.isDescendant(of: node)
         }
-        func take(_ child: NodeView, _ line: (glyphs: [Glyph], drawn: [NodeView])) {
+        func take(_ child: NodeView, _ line: (glyphs: [Glyph], drawn: [NodeView], spoken: String)) {
             let pieces = line.glyphs
             glyphs = pieces
             subtitleNode = child
@@ -156,8 +162,7 @@ struct HeaderTitle: Equatable {
             // what the title draws of it, which the bar hides, and not the rest.
             if kept.contains(where: { inside($0, child) }) { placed += line.drawn } else { placed.append(child) }
             subtitle = pieces.compactMap { $0.symbol == nil ? $0.text : nil }.joined(separator: "  ")
-            // What it says, as the author named it, else its texts.
-            spoken = child.authoredLabel ?? subtitle
+            spoken = child.authoredLabel ?? line.spoken
             rtl = child.style["direction"]?.string == "rtl"
         }
         func walk(_ node: NodeView) {
@@ -178,7 +183,13 @@ struct HeaderTitle: Equatable {
                    let face = BadgeFace(box: child, authored: true, barOwner: barOwner) {
                     avatar = face; avatarNode = child; placed.append(child); continue
                 }
-                if passed, subtitle.isEmpty, let text = words(child) { subtitle = text; subtitleNode = child; placed.append(child); continue }
+                if passed, subtitle.isEmpty, let text = words(child) {
+                    subtitle = text
+                    spoken = child.authoredLabel ?? child.spokenContent
+                    subtitleNode = child
+                    placed.append(child)
+                    continue
+                }
                 if passed, subtitle.isEmpty, let pieces = line(child) { take(child, pieces); continue }
                 // After the heading, a filled box (a pill, a badge) keeps its
                 // own look: nothing in it is the subtitle.
@@ -221,7 +232,8 @@ struct HeaderTitle: Equatable {
         testId = group.props["testId"]
         self.family = family
         self.heading = heading
-        authoredLabel = heading.authoredLabel
+        let spokenHeading = heading.spokenContent
+        titleLabel = heading.authoredLabel ?? (spokenHeading.isEmpty ? nil : spokenHeading)
         font = heading.authoredTitleFont(over: .preferredFont(forTextStyle: .headline, compatibleWith: heading.traitCollection))
         accent = heading.ownColor("text_color")?.tintAlpha == nil ? nil : heading.accent(below: barOwner)
         self.avatar = avatar
@@ -229,7 +241,7 @@ struct HeaderTitle: Equatable {
         self.placed = placed
         self.glyphs = glyphs
         self.titleGlyphs = titleGlyphs
-        self.spoken = spoken ?? subtitle
+        self.spoken = spoken.isEmpty ? subtitle : spoken
         self.rtl = rtl
         self.tap = tap?.id
         accessibilityDisabled = tap?.ariaUnavailable == true
@@ -250,10 +262,10 @@ struct HeaderTitle: Equatable {
         return avatar != nil || tap != nil || !glyphs.isEmpty || !titleGlyphs.isEmpty || tracksOpacity || !subtitled
     }
 
-    /// Everything the title is drawn from but `accent`: what a route's projection compares.
+    /// Everything the title is drawn and named from but `accent`: what a route's projection compares.
     var source: String {
         let typography = font.map { "\($0.fontName)/\($0.pointSize)/\(TextEngine.controlWeight($0))" } ?? ""
-        return "\(id):\(avatar?.source ?? ""):\(authoredLabel ?? ""):\(subtitle):\(spoken):\(rtl):\(glyphs.map { "\($0.symbol ?? "")/\($0.text)" }.joined(separator: "\u{1F}")):\(tap ?? 0):\(accessibilityDisabled):\(titleGlyphs.map(\.source).joined(separator: "\u{1F}")):\(typography):\(tracksOpacity)"
+        return "\(id):\(avatar?.source ?? ""):\(titleLabel ?? ""):\(subtitle):\(spoken):\(rtl):\(glyphs.map { "\($0.symbol ?? "")/\($0.text)" }.joined(separator: "\u{1F}")):\(tap ?? 0):\(accessibilityDisabled):\(titleGlyphs.map(\.source).joined(separator: "\u{1F}")):\(typography):\(tracksOpacity)"
     }
     static func == (a: HeaderTitle, b: HeaderTitle) -> Bool {
         a.source == b.source && a.font == b.font && a.family == b.family && a.accent === b.accent
@@ -557,7 +569,7 @@ final class HeaderTitleView: UIControl {
         texts.isHidden = text.isEmpty && group.titleGlyphs.isEmpty && group.subtitle.isEmpty
         texts.alignment = group.avatar == nil ? .center : .leading
         isEnabled = group.tap != nil
-        accessibilityLabel = group.authoredLabel ?? text
+        accessibilityLabel = group.titleLabel ?? text
         accessibilityValue = group.subtitle.isEmpty ? nil : group.spoken
         accessibilityTraits = group.tap == nil ? .header : group.accessibilityDisabled ? [.button, .notEnabled] : .button
         accessibilityIdentifier = group.testId

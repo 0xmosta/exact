@@ -314,7 +314,7 @@ private final class DataTableFeed: NSObject, NSTableViewDataSource, NSTableViewD
         var titleCounts = [String: Int]()
         for (index, head) in headers.enumerated() {
             let key = String(head.id)
-            let title = head.accessibleText
+            let title = head.drawnContent
             let occurrence = titleCounts[title, default: 0]
             titleCounts[title] = occurrence + 1
             let columnKey = (head.props["id"] ?? head.props["testId"]).map { "id:" + $0 } ?? "title:" + String(occurrence) + ":" + title

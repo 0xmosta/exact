@@ -302,7 +302,7 @@ final class SegmentHost: SegmentHosting {
                     Self.set(.title(words), at: index, in: control)
                 case nil:
                     // One segment as the kernel reads it: its name where its views say otherwise
-                    Self.set(.title(tab.segmentName), at: index, in: control)
+                    Self.set(.title(tab.drawnName(staying: true)), at: index, in: control)
                 }
                 control.setEnabled(!tab.disabled && !tab.inert, forSegment: index)
             }

@@ -144,11 +144,11 @@ final class LocalInsetsIOSTests: XCTestCase {
         waitFor("the window is in front") { Agent.frontRefusal(window) == nil }
         CATransaction.flush()
         waitForMainQueue()
-        XCTAssertEqual(taps.accessibleText, "0")
+        XCTAssertEqual(taps.drawnContent, "0")
         var request = try TouchRunner.aim(first.convert(CGPoint(x: first.bounds.midX, y: first.bounds.midY), to: window), in: window)
         request["op"] = "tap"
         XCTAssertEqual(try touch.ask(request)["done"] as? Bool, true)
-        waitFor("the touch pressed the first row") { taps.accessibleText == "1" }
+        waitFor("the touch pressed the first row") { taps.drawnContent == "1" }
     }
 
     /// The fixture at rest, its boxes over the routes checked; the padded box's first row.

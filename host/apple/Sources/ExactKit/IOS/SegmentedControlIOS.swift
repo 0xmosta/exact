@@ -149,10 +149,18 @@ extension UISegmentedControl {
 
 extension LabelledSegmentedControl {
     /// A title segment's accessibility label: its tab's name where that is
-    /// not its words (an image segment's is its image's, `content`).
-    package static func segmentLabel(_ tab: NodeView) -> String? {
-        guard case .title(let title)? = tab.segmentFace, tab.accessibleName != title else { return nil }
-        return tab.accessibleName
+    /// not the title it draws (an image segment's is its image's, `content`).
+    /// `fallbackTitle`: what the bar draws for a tab with no face.
+    package static func segmentLabel(_ tab: NodeView, fallbackTitle: String? = nil) -> String? {
+        let title: String?
+        switch tab.segmentFace {
+        case .title(let words)?: title = words
+        case nil: title = fallbackTitle
+        default: return nil
+        }
+        guard let title else { return nil }
+        let name = tab.accessibleName
+        return name == title ? nil : name
     }
 }
 #endif

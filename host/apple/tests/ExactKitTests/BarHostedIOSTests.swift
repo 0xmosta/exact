@@ -58,6 +58,15 @@ final class BarHostedIOSTests: XCTestCase {
     private func progress(_ id: Int) -> [String: Any] { ["op": "create", "id": id, "kind": "control", "props": ["type": "progress"]] }
     private func bar(_ p: Presenter) throws -> HeaderShape { try XCTUnwrap(HeaderShape(route: try XCTUnwrap(p.views[1]), back: nil, projected: true)) }
 
+    func testTheNavigationBarTitleKeepsTheHiddenRun() throws {
+        let p = route([], kids: [])
+        p.apply(wireBatch([
+            ["op": "props", "id": 3, "clear": ["text"]],
+            paragraphWithHiddenRun(3, before: "Log", hidden: " (local)", after: ""),
+        ]))
+        XCTAssertEqual(try bar(p).title, "Log (local)")
+    }
+
     /// A readout hidden as authored, by a box around it, is no item.
     func testAReadoutInABoxHiddenAsAuthoredShowsNothing() throws {
         let p = route([["op": "create", "id": 4, "kind": "view", "style": ["display": "none"]], text(5, "Saved", ["accessibilityRole": "status"])],
@@ -162,6 +171,12 @@ final class BarHostedIOSTests: XCTestCase {
         XCTAssertEqual(shape.hosted.map(\.id), [19])
         let controller = RouteController(try XCTUnwrap(p.views[1]))
         XCTAssertEqual(NavigationHost.cover(of: try XCTUnwrap(p.views[19]), in: controller), .bar)
+        p.apply(wireBatch([
+            ["op": "create", "id": 21, "kind": "text"],
+            ["op": "children", "id": 14, "ids": [21]],
+            paragraphWithHiddenRun(21, before: "New", hidden: "!", after: ""),
+        ]))
+        XCTAssertEqual(try bar(p).trailing.first { $0.id == 13 }?.itemBadge?.text, "New!")
         // A row holding a button is walked: the button an item, the text
         // after the subtitle none.
         let button: [String: Any] = ["op": "create", "id": 7, "kind": "button", "handlers": ["press"], "props": ["accessibilityLabel": "Retry"]]
@@ -490,10 +505,14 @@ final class BarHostedIOSTests: XCTestCase {
             ["op": "children", "id": 4, "ids": [5]], ["op": "children", "id": 6, "ids": [7]],
             ["op": "children", "id": 7, "ids": [8]], ["op": "children", "id": 9, "ids": [10, 11, 12, 13]],
         ])
+        p.apply(wireBatch([
+            ["op": "props", "id": 5, "clear": ["text"]],
+            paragraphWithHiddenRun(5, before: "2 minutes ago", hidden: " (local)", after: ""),
+        ]))
         let controller = RouteController(try XCTUnwrap(p.views[1]))
         let shape = try bar(p)
         let items = p.navigationHost.barItems(shape.trailing, controller)
-        XCTAssertEqual(items.first?.title, "2 minutes ago")
+        XCTAssertEqual(items.first?.title, "2 minutes ago (local)")
         let badge = try XCTUnwrap(shape.trailing.first { $0.id == 6 }?.badge)
         XCTAssertEqual(badge.text, "0:42")
         XCTAssertNotNil(items.dropFirst().first?.image)
@@ -633,9 +652,9 @@ final class BarHostedIOSTests: XCTestCase {
         }
         CATransaction.flush()
         waitForMainQueue()
-        XCTAssertEqual(presses.accessibleText, "0")
+        XCTAssertEqual(presses.drawnContent, "0")
         try tap(center(), with: touch)
-        waitFor("the hosted readout's tap pressed the header", cap: 5) { presses.accessibleText == "1" }
+        waitFor("the hosted readout's tap pressed the header", cap: 5) { presses.drawnContent == "1" }
 
         let start = CGPoint(x: 2, y: words.bounds.midY), finish = CGPoint(x: -2, y: words.bounds.midY)
         XCTAssertFalse(words.bounds.contains(finish))
@@ -647,7 +666,7 @@ final class BarHostedIOSTests: XCTestCase {
         request.merge(["op": "drag", "to": end["point"]!, "screenTo": end["screen"]!,
                        "press": 0.02, "hold": 0.0, "velocity": 25]) { _, new in new }
         XCTAssertEqual(try touch.ask(request)["done"] as? Bool, true)
-        waitFor("a release in the row's padding pressed the header", cap: 5) { presses.accessibleText == "2" }
+        waitFor("a release in the row's padding pressed the header", cap: 5) { presses.drawnContent == "2" }
     }
 
     private func stops(in object: NSObject) -> [NSObject] {

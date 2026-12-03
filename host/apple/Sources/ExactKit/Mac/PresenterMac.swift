@@ -69,7 +69,7 @@ package final class Presenter {
     func settleTips() {
         for id in pendingTips {
             guard let view = views[id] else { continue }
-            let tip = view.props["title"] ?? (view.accessibleText.isEmpty ? view.authoredLabel : nil)
+            let tip = view.props["title"] ?? (view.drawnContent.isEmpty ? view.authoredLabel : nil)
             view.setToolTip(tip)
         }
         pendingTips.removeAll()

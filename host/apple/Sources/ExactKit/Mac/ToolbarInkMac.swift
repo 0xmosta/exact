@@ -27,7 +27,12 @@ final class ToolbarInkMac {
         button.attributedTitle = NSAttributedString(string: button.title,
             attributes: titleInk.map { [.foregroundColor: $0] } ?? [:])
         button.isEnabled = enabled
-        button.setAccessibilityLabel(item.label)
+        if let label = node.props["accessibilityLabel"] ?? face?.title {
+            button.setAccessibilityLabel(label)
+        } else {
+            let spoken = node.spokenContent
+            button.setAccessibilityLabel(spoken.isEmpty ? item.label : spoken)
+        }
         button.sizeToFit()
         item.view = button
     }

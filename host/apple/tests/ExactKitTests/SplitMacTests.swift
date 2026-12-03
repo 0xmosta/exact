@@ -199,7 +199,7 @@ final class SplitMacTests: XCTestCase {
             let card = try node("half-a"), clip = session.presenter.viewport.contentView
             XCTAssertTrue(card.isDescendant(of: columns.detailPane))
             let shown = clip.convert(card.bounds, from: card).offsetBy(dx: -clip.bounds.minX, dy: -clip.bounds.minY)
-            let words = try node("geometry-result").accessibleText.split(separator: " ")
+            let words = try node("geometry-result").drawnContent.split(separator: " ")
             let frame = try XCTUnwrap(words.first).split(separator: ",").compactMap { Double($0) }
             XCTAssertEqual(frame.count, 3)
             guard frame.count == 3 else { return }
@@ -1484,11 +1484,11 @@ final class SplitMacTests: XCTestCase {
         let reply = agent.tap(["id": Int(box.id), "hover": true])
         XCTAssertNil(reply["error"], "\(reply)")
         XCTAssertTrue(session.presenter.hoveredNodes.contains { $0 === box })
-        XCTAssertEqual(try node("hot").accessibleText, "hot")
+        XCTAssertEqual(try node("hot").drawnContent, "hot")
         // Over the list: the box is left.
         XCTAssertNil(agent.tap(["id": Int(try node("row-b").id), "hover": true])["error"])
         XCTAssertFalse(session.presenter.hoveredNodes.contains { $0 === box })
-        XCTAssertEqual(try node("hot").accessibleText, "cold")
+        XCTAssertEqual(try node("hot").drawnContent, "cold")
     }
 }
 

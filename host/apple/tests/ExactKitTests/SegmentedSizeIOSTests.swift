@@ -14,6 +14,25 @@ final class SegmentedSizeIOSTests: XCTestCase {
         super.tearDown()
     }
 
+    func testASegmentDrawsTheRunAndOmitsItFromItsName() throws {
+        let p = Presenter()
+        p.apply(wireBatch([
+            ["op": "create", "id": 1, "kind": "view", "props": ["accessibilityRole": "tablist"]],
+            ["op": "create", "id": 2, "kind": "button", "handlers": ["press"], "props": ["accessibilityRole": "tab"]],
+            ["op": "create", "id": 3, "kind": "button", "handlers": ["press"], "props": ["accessibilityRole": "tab"]],
+            ["op": "create", "id": 4, "kind": "text"],
+            ["op": "create", "id": 5, "kind": "text", "props": ["text": "Two"]],
+            ["op": "children", "id": 1, "ids": [2, 3]],
+            ["op": "children", "id": 2, "ids": [4]], ["op": "children", "id": 3, "ids": [5]],
+            ["op": "roots", "ids": [1]],
+            ["op": "frame", "id": 1, "x": 0, "y": 0, "w": 300, "h": 40],
+            paragraphWithHiddenRun(4, before: "One", hidden: " (new)", after: ""),
+        ], segments: [segmented(1, [2, 3])]))
+        let control = try XCTUnwrap(p.segments.control(of: 1) as? LabelledSegmentedControl)
+        XCTAssertEqual(control.titleForSegment(at: 0), "One (new)")
+        XCTAssertEqual(control.segmentLabels, ["One", nil])
+    }
+
     func testALargeSegmentedControlIsSwiftUIsLargePickersHeight() throws {
         let p = Presenter()
         window = hostedWindowScene().map { UIWindow(windowScene: $0) } ?? UIWindow(frame: CGRect(x: 0, y: 0, width: 400, height: 400))
@@ -97,6 +116,18 @@ final class SegmentedSizeIOSTests: XCTestCase {
         let height = bar.sizeThatFits(CGSize(width: 400, height: 0)).height
         XCTAssertEqual(bar.frame.height, 70, "the box's whole height")
         XCTAssertEqual(try XCTUnwrap(reports.last ?? nil).height, height - 10, accuracy: 0.5, "its content box's least")
+
+        p.apply(wireBatch([
+            ["op": "props", "id": 6, "clear": ["text"]],
+            paragraphWithHiddenRun(6, before: "New", hidden: " (local)", after: ""),
+        ]))
+        XCTAssertEqual(bar.items?.first?.title, "New (local)")
+        XCTAssertEqual(bar.items?.first?.accessibilityLabel, "New")
+
+        // The text-only fallback names the item from the tab's content.
+        p.apply(wireBatch([["op": "children", "id": 3, "ids": [6]]], segments: [tabBar(2, [3, 4])]))
+        XCTAssertEqual(bar.items?.first?.title, "New (local)")
+        XCTAssertEqual(bar.items?.first?.accessibilityLabel, "New")
     }
 
     /// UIKit's heights are measured once for each set of traits (`SegmentedMeasureCache.configure`): the same traits

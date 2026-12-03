@@ -32,7 +32,7 @@ final class UntitledBarIOSTests: XCTestCase {
     }
 
     private func text(_ session: ExactSession, _ testId: String) -> String? {
-        (try? node(session, testId))?.accessibleText
+        (try? node(session, testId))?.drawnContent
     }
 
     func testAHeaderOfAButtonAloneIsTheBarWithNoTitle() throws {

@@ -25,7 +25,7 @@ struct MacBarFace {
             let fonted = fonted || ["font_family", "font_size", "font_weight"].contains(where: child.wrote)
             let inked = inked || child.wrote("text_color")
             if child.isParagraph {
-                let text = child.accessibleText
+                let text = child.drawnContent
                 guard !text.isEmpty else { return }
                 typed = typed || fonted
                 var font = fonted ? child.text?.font(size: child.number("font_size", PageFacts.defaultRootFontSize),
