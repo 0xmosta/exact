@@ -8,7 +8,9 @@
 //! mapper call's batch ([`exact_runner::SocketSend`]) is checked whole,
 //! then sent in order.
 use super::super::{complete, failed, has_ready, wake, Completed, Core, Quiet, Shared};
-use exact_runner::{FailureKind, Message, Outcome, SocketOp, SocketSend};
+use exact_runner::{
+    FailureKind, Message, Outcome, SocketBuffer, SocketOp, SocketPublished, SocketSend,
+};
 use ibex2::stdlib::{
     abort::AbortController,
     websocket::{Event, MessageSender, MessageSource},
@@ -28,8 +30,108 @@ const SEND_FRAMES: usize = 256;
 /// An open socket's sending half, while its reader runs.
 pub(crate) struct Socket {
     sender: Arc<dyn MessageSender>,
-    /// A close was sent: nothing more is.
+    abort: AbortController,
+    /// A close or forced failure was sent: nothing more is accepted.
     closing: bool,
+    /// Terminal error latched when accepted data frames were discarded (#3003).
+    forced_error: Option<(FailureKind, String)>,
+    /// Armed one-shot `notifyWhenLow(threshold)` bytes ceiling (#3003).
+    low_water: Option<u32>,
+    /// Negotiated subprotocol, echoed on `bufferedamountlow` messages.
+    protocol: String,
+}
+
+fn fail_socket_locked(
+    sockets: &mut std::collections::HashMap<u64, Socket>,
+    ticket: u64,
+    kind: FailureKind,
+    message: String,
+) -> Option<(Arc<dyn MessageSender>, AbortController)> {
+    let socket = sockets.get_mut(&ticket)?;
+    if socket.closing {
+        return None;
+    }
+    socket.closing = true;
+    socket.low_water = None;
+    socket.forced_error = Some((kind, message));
+    Some((Arc::clone(&socket.sender), socket.abort.clone()))
+}
+
+fn finish_failed_socket(target: Option<(Arc<dyn MessageSender>, AbortController)>) {
+    if let Some((sender, abort)) = target {
+        let _ = sender.close(Some(1000), "");
+        abort.abort();
+    }
+}
+
+fn check_low_water(shared: &Shared, ticket: u64, bytes: usize, messages: usize) {
+    let fire = {
+        let mut sockets = shared.sockets.lock().unwrap();
+        let Some(socket) = sockets.get_mut(&ticket) else {
+            return;
+        };
+        if socket.closing {
+            return;
+        }
+        let Some(threshold) = socket.low_water else {
+            return;
+        };
+        if bytes > threshold as usize || messages >= SEND_FRAMES {
+            return;
+        }
+        socket.low_water = None;
+        socket.protocol.clone()
+    };
+    queue_low_water(shared, ticket, bytes, fire);
+}
+
+/// Queue a coalesced `bufferedamountlow` notification outside the 256-frame
+/// receive ceiling and without resetting `exactIdleTimeout` (#3003).
+fn queue_low_water(shared: &Shared, ticket: u64, bytes: usize, protocol: String) {
+    let mut state = shared.state.lock().unwrap();
+    if state.retired {
+        return;
+    }
+    let Some(run) = state.running.iter().find(|run| run.ticket == ticket) else {
+        return;
+    };
+    if run.forgotten {
+        return;
+    }
+    let lane = run.lane;
+    let elapsed_ms = run.started.elapsed().as_millis().min(u128::from(u64::MAX)) as u64;
+    let payload = bytes.to_string();
+    for done in state.completed[lane].iter_mut() {
+        if done.ticket == ticket && done.message {
+            if let Outcome::Message(m) = &mut done.outcome {
+                if m.event == "bufferedamountlow" {
+                    m.data = payload;
+                    return;
+                }
+            }
+        }
+    }
+    state.completed[lane].push_back(Completed {
+        cached: false,
+        finished_at: std::time::Instant::now(),
+        elapsed_ms,
+        ticket,
+        outcome: Outcome::Message(Message {
+            event: "bufferedamountlow".into(),
+            data: payload,
+            protocol: protocol.into(),
+            ..Message::default()
+        }),
+        bytes: 0,
+        message: true,
+        stream: Some(crate::StreamKind::Network),
+        light: false,
+        again: false,
+        reply: false,
+    });
+    if has_ready(&state) {
+        wake(&mut state);
+    }
 }
 
 /// Close the sockets of `tickets` (every one, for `None`) with 1000 before
@@ -122,19 +224,28 @@ enum Frame {
 /// Read the open socket `ticket` to its end. Its sender is registered for
 /// batches until then.
 pub(super) fn read(
-    shared: &Shared,
+    shared: &Arc<Shared>,
     ticket: u64,
     mut socket: Box<dyn MessageSource>,
     limit: usize,
     abort: AbortController,
     quiet: Option<Quiet>,
 ) {
-    if let Some(sender) = socket.sender() {
-        let socket = Socket {
+    let registered_sender = socket.sender();
+    if let Some(sender) = registered_sender.clone() {
+        let cb_shared = Arc::clone(shared);
+        sender.set_drain_callback(Some(Arc::new(move |bytes, messages| {
+            check_low_water(&cb_shared, ticket, bytes, messages);
+        })));
+        let entry = Socket {
             sender,
+            abort: abort.clone(),
             closing: false,
+            forced_error: None,
+            low_water: None,
+            protocol: socket.protocol().into(),
         };
-        shared.sockets.lock().unwrap().insert(ticket, socket);
+        shared.sockets.lock().unwrap().insert(ticket, entry);
     }
     let gone = || failed(FailureKind::Aborted, "the stream was let go");
     let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -163,15 +274,32 @@ pub(super) fn read(
                     reason,
                     was_clean,
                 }) => {
+                    let mut sockets = shared.sockets.lock().unwrap();
+                    if let Some(s) = sockets.get_mut(&ticket) {
+                        if let Some((kind, msg)) = s.forced_error.take() {
+                            return failed(kind, msg);
+                        }
+                        s.closing = true;
+                        s.low_water = None;
+                    }
                     return Outcome::Closed {
                         code,
                         reason,
                         was_clean,
-                    }
+                    };
                 }
                 Ok(Event::Open { .. } | Event::Error(_)) => continue,
                 Err(_) if abort.signal().aborted() => {
-                    return failed(FailureKind::Aborted, "native request aborted")
+                    let forced = shared
+                        .sockets
+                        .lock()
+                        .unwrap()
+                        .get_mut(&ticket)
+                        .and_then(|s| s.forced_error.take());
+                    return match forced {
+                        Some((kind, msg)) => failed(kind, msg),
+                        None => failed(FailureKind::Aborted, "native request aborted"),
+                    };
                 }
                 // Both transports word a frame over the ceiling so (ibex2
                 // `MessageSource::next_event`); the frames before it are queued.
@@ -181,7 +309,18 @@ pub(super) fn read(
                         "a message exceeds the response ceiling",
                     )
                 }
-                Err(e) => return failed(FailureKind::Network, e.to_string()),
+                Err(e) => {
+                    let forced = shared
+                        .sockets
+                        .lock()
+                        .unwrap()
+                        .get_mut(&ticket)
+                        .and_then(|s| s.forced_error.take());
+                    return match forced {
+                        Some((kind, msg)) => failed(kind, msg),
+                        None => failed(FailureKind::Network, e.to_string()),
+                    };
+                }
             };
             if let Some(quiet) = &quiet {
                 quiet.heard();
@@ -204,8 +343,16 @@ pub(super) fn read(
     }))
     .unwrap_or_else(|_| failed(FailureKind::Aborted, "the stream reader panicked"));
     // Its end is settled before the socket is taken down, which may take a while.
+    let removed = shared.sockets.lock().unwrap().remove(&ticket);
+    if let Some(sender) = registered_sender {
+        sender.set_drain_callback(None);
+    }
+    let run = match (&run, removed.and_then(|s| s.forced_error)) {
+        (Outcome::Closed { .. }, _) => run,
+        (_, Some((kind, msg))) => failed(kind, msg),
+        _ => run,
+    };
     let run = Quiet::finish(quiet.as_ref(), run);
-    shared.sockets.lock().unwrap().remove(&ticket);
     drop(socket);
     complete(shared, ticket, run);
 }
@@ -237,8 +384,10 @@ fn frame(shared: &Shared, ticket: u64, message: Message, limit: usize) -> Frame 
         .iter()
         .filter(|done| done.ticket == ticket && done.message)
         .fold((0, 0usize), |(n, bytes), done| match &done.outcome {
-            // `open` is no protocol frame: only those count against the bound.
-            Outcome::Message(m) if m.event != "open" => (n + 1, bytes.saturating_add(size(m))),
+            // `open` and `bufferedamountlow` are not protocol frames.
+            Outcome::Message(m) if m.event != "open" && m.event != "bufferedamountlow" => {
+                (n + 1, bytes.saturating_add(size(m)))
+            }
             _ => (n, bytes),
         });
     if frames >= RECEIVE_FRAMES
@@ -273,99 +422,226 @@ impl Core {
         super::listen::reader(self.shared.clone())
     }
 
-    /// Each open socket's buffered bytes, by its stream ticket, read live
-    /// from its transport: the runner's snapshot at each turn's start.
+    /// Each open socket's buffered bytes and outbound data-frame count, by
+    /// stream ticket, read live from its transport: the runner's snapshot at
+    /// each turn's start.
     pub fn socket_reader(&self) -> exact_runner::SocketReader {
         let shared = self.shared.clone();
         std::sync::Arc::new(move |ticket| {
             let sockets = shared.sockets.lock().unwrap();
             (sockets.get(&ticket))
-                .map(|socket| socket.sender.buffered_amount() as u64)
+                .map(|socket| SocketBuffer {
+                    bytes: socket.sender.buffered_amount() as u64,
+                    messages: socket.sender.buffered_messages().min(u32::MAX as usize) as u32,
+                })
                 // A child's stdin queue (LLP 1133.007 D2).
-                .or_else(|| super::super::process::queued(&shared, ticket))
+                .or_else(|| {
+                    super::super::process::queued(&shared, ticket)
+                        .map(|bytes| SocketBuffer { bytes, messages: 0 })
+                })
         })
     }
 
-    /// Send one mutation's or mapper call's socket batch, whose commit
-    /// stood: every socket it names must still be open and wanted, and each
-    /// must take its share without its buffer passing 1 MiB or 256 frames,
-    /// or nothing is sent. For each socket, the frames it accepted and the
-    /// bytes it now buffers.
-    pub fn socket(&self, batch: &SocketSend) -> Result<Vec<(u64, u64, u64)>, String> {
+    /// Close and fail open socket `ticket` with terminal `Outcome::Failed`
+    /// because accepted data frames were discarded (e.g. a refused commit;
+    /// LLP 1016.000 D7, #3003). Preserves a pre-existing peer or app close.
+    pub fn fail_socket(&self, ticket: u64, kind: FailureKind, message: String) {
+        let target = {
+            let mut sockets = self.shared.sockets.lock().unwrap();
+            fail_socket_locked(&mut sockets, ticket, kind, message)
+        };
+        finish_failed_socket(target);
+    }
+
+    /// Send one mutation's, mapper's, or answer's socket batch whose commit
+    /// stood (LLP 1016.000 D7, #3003). Each socket in a multi-socket batch is
+    /// validated and published independently: a full, closed, or errored socket
+    /// is latched closed and fails with a terminal `error` event while healthy
+    /// sibling sockets still send.
+    pub fn socket(&self, batch: &SocketSend) -> SocketPublished {
         // A listener's, by connection (LLP 1133.005 D6).
         if batch.ops.iter().any(|(_, _, op)| op.connection().is_some()) {
-            return super::listen::send(&self.shared, batch);
+            return match super::listen::send(&self.shared, batch) {
+                Ok(sent) => SocketPublished::ok(sent),
+                Err(why) => {
+                    let mut tickets = Vec::new();
+                    for (t, ..) in &batch.ops {
+                        if !tickets.contains(t) {
+                            tickets.push(*t);
+                        }
+                    }
+                    SocketPublished {
+                        sent: Vec::new(),
+                        refused: tickets.into_iter().map(|t| (t, why.clone())).collect(),
+                    }
+                }
+            };
         }
         let not_open = || "InvalidStateError: the socket is not open".to_string();
-        {
-            let state = self.shared.state.lock().unwrap();
-            let wanted =
-                |t: u64| (state.running.iter()).any(|run| run.ticket == t && !run.forgotten);
-            if state.retired || !batch.ops.iter().all(|(t, ..)| wanted(*t)) {
-                return Err(not_open());
-            }
-        }
-        // A child's operations are its supervisor's (LLP 1133.007 D2); the
-        // batch is checked whole before any of either kind goes.
+        let mut published = SocketPublished::default();
         let (children, ops): (Vec<_>, Vec<_>) = (batch.ops.iter())
             .map(|(ticket, _, op)| (*ticket, op))
             .partition(|(_, op)| matches!(op, SocketOp::Process { .. }));
-        super::super::process::check(&self.shared, &children)?;
-        let mut sockets = self.shared.sockets.lock().unwrap();
-        let mut totals: Vec<(u64, usize, u64)> = Vec::new();
-        for (ticket, op) in &ops {
-            let socket = sockets.get(ticket).filter(|s| !s.closing);
-            socket.ok_or_else(not_open)?;
-            match totals.iter_mut().find(|(t, ..)| t == ticket) {
-                Some(total) => total.1 += op.size(),
-                None => totals.push((*ticket, op.size(), 0)),
-            }
-        }
-        for (ticket, bytes, _) in &totals {
-            let sender = &sockets[ticket].sender;
-            if sender.buffered_amount() + bytes > SEND_BYTES {
-                return Err("QuotaExceededError: socket buffer exceeds 1 MiB".into());
-            }
-            let frames = (ops.iter())
-                .filter(|(t, op)| t == ticket && !matches!(op, SocketOp::Close { .. }))
-                .count();
-            if sender.buffered_messages() + frames > SEND_FRAMES {
-                return Err("QuotaExceededError: socket buffer exceeds 256 frames".into());
-            }
-        }
-        for (done, (ticket, op)) in ops.iter().enumerate() {
-            let socket = sockets.get_mut(ticket).ok_or_else(not_open)?;
-            let sent = match op {
-                SocketOp::Text(text) => socket.sender.send_text(text),
-                SocketOp::Binary(bytes) => socket.sender.send_binary(bytes),
-                SocketOp::Close { code, reason } => {
-                    socket.closing = true;
-                    socket.sender.close(Some(*code), reason)
+        if !children.is_empty() {
+            let mut tickets = Vec::new();
+            for &(t, _) in &children {
+                if !tickets.contains(&t) {
+                    tickets.push(t);
                 }
-                // A listener's: no socket of this ticket takes them.
-                SocketOp::Line { .. } | SocketOp::End { .. } => return Err(not_open()),
-                SocketOp::Process { .. } => continue,
+            }
+            let children_wanted = {
+                let state = self.shared.state.lock().unwrap();
+                !state.retired
+                    && tickets
+                        .iter()
+                        .all(|t| state.running.iter().any(|r| r.ticket == *t && !r.forgotten))
             };
-            // The transport failed partway: what it took is gone, and the
-            // journal says how much.
-            sent.map_err(|e| format!("{e} (after {done} of {} operations)", ops.len()))?;
-            if !matches!(op, SocketOp::Close { .. }) {
-                let total = totals.iter_mut().find(|(t, ..)| t == ticket);
-                total.expect("totalled above").2 += 1;
+            if !children_wanted {
+                for t in tickets {
+                    published.refused.push((t, not_open()));
+                }
+            } else if let Err(why) = super::super::process::check(&self.shared, &children) {
+                for t in tickets {
+                    published.refused.push((t, why.clone()));
+                }
+            } else {
+                published
+                    .sent
+                    .extend(super::super::process::send(&self.shared, &children));
             }
         }
-        let mut sent: Vec<(u64, u64, u64)> = totals
-            .into_iter()
-            .map(|(ticket, _, sent)| {
-                let buffered = sockets
-                    .get(&ticket)
-                    .map_or(0, |s| s.sender.buffered_amount());
-                (ticket, sent, buffered as u64)
-            })
-            .collect();
-        drop(sockets);
-        sent.extend(super::super::process::send(&self.shared, &children));
-        Ok(sent)
+        if ops.is_empty() {
+            return published;
+        }
+        // Group WebSocket ops by ticket in first-appearance order for per-socket isolation.
+        let mut groups: Vec<(u64, Vec<&SocketOp>)> = Vec::new();
+        for (ticket, op) in ops {
+            if let Some((_, list)) = groups.iter_mut().find(|(t, _)| *t == ticket) {
+                list.push(op);
+            } else {
+                groups.push((ticket, vec![op]));
+            }
+        }
+        let wanted: Vec<bool> = {
+            let state = self.shared.state.lock().unwrap();
+            groups
+                .iter()
+                .map(|(t, _)| {
+                    !state.retired
+                        && state
+                            .running
+                            .iter()
+                            .any(|run| run.ticket == *t && !run.forgotten)
+                })
+                .collect()
+        };
+        let mut to_fail = Vec::new();
+        let mut low_water_ready = Vec::new();
+        {
+            let mut sockets = self.shared.sockets.lock().unwrap();
+            for ((ticket, ticket_ops), is_wanted) in groups.into_iter().zip(wanted) {
+                if !is_wanted {
+                    published.refused.push((ticket, not_open()));
+                    continue;
+                }
+                let Some(socket) = sockets.get(&ticket).filter(|s| !s.closing) else {
+                    published.refused.push((ticket, not_open()));
+                    continue;
+                };
+                let data_bytes: usize = ticket_ops
+                    .iter()
+                    .filter(|op| op.is_data_frame())
+                    .map(|op| op.size())
+                    .sum();
+                let data_frames = ticket_ops.iter().filter(|op| op.is_data_frame()).count();
+                if data_frames > 0 {
+                    let over = if socket.sender.buffered_amount() + data_bytes > SEND_BYTES {
+                        Some("QuotaExceededError: socket buffer exceeds 1 MiB".to_string())
+                    } else if socket.sender.buffered_messages() + data_frames > SEND_FRAMES {
+                        Some("QuotaExceededError: socket buffer exceeds 256 frames".to_string())
+                    } else {
+                        None
+                    };
+                    if let Some(why) = over {
+                        published.refused.push((ticket, why.clone()));
+                        if let Some(target) =
+                            fail_socket_locked(&mut sockets, ticket, FailureKind::Refused, why)
+                        {
+                            to_fail.push(target);
+                        }
+                        continue;
+                    }
+                }
+                let mut sent_frames: u64 = 0;
+                let mut failed_why: Option<(FailureKind, String)> = None;
+                for (done, op) in ticket_ops.iter().enumerate() {
+                    let Some(socket) = sockets.get_mut(&ticket) else {
+                        failed_why = Some((FailureKind::Refused, not_open()));
+                        break;
+                    };
+                    let sent = match op {
+                        SocketOp::Text(text) => socket.sender.send_text(text),
+                        SocketOp::Binary(bytes) => socket.sender.send_binary(bytes),
+                        SocketOp::Close { code, reason } => {
+                            socket.closing = true;
+                            socket.low_water = None;
+                            socket.sender.close(Some(*code), reason)
+                        }
+                        SocketOp::NotifyWhenLow(threshold) => {
+                            if !socket.closing {
+                                socket.low_water = Some(
+                                    socket
+                                        .low_water
+                                        .map_or(*threshold, |cur| cur.max(*threshold)),
+                                );
+                            }
+                            Ok(())
+                        }
+                        SocketOp::Line { .. } | SocketOp::End { .. } => {
+                            failed_why = Some((FailureKind::Refused, not_open()));
+                            break;
+                        }
+                        SocketOp::Process { .. } => Ok(()),
+                    };
+                    if let Err(e) = sent {
+                        let why = format!("{e} (after {done} of {} operations)", ticket_ops.len());
+                        failed_why = Some((FailureKind::Network, why));
+                        break;
+                    }
+                    if op.is_data_frame() {
+                        sent_frames += 1;
+                    }
+                }
+                if let Some((kind, why)) = failed_why {
+                    published.refused.push((ticket, why.clone()));
+                    if let Some(target) = fail_socket_locked(&mut sockets, ticket, kind, why) {
+                        to_fail.push(target);
+                    }
+                    continue;
+                }
+                if let Some(socket) = sockets.get_mut(&ticket) {
+                    let buffered = socket.sender.buffered_amount();
+                    published.sent.push((ticket, sent_frames, buffered as u64));
+                    if !socket.closing {
+                        if let Some(threshold) = socket.low_water {
+                            if buffered <= threshold as usize
+                                && socket.sender.buffered_messages() < SEND_FRAMES
+                            {
+                                socket.low_water = None;
+                                low_water_ready.push((ticket, buffered, socket.protocol.clone()));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        for target in to_fail {
+            finish_failed_socket(Some(target));
+        }
+        for (ticket, bytes, protocol) in low_water_ready {
+            queue_low_water(&self.shared, ticket, bytes, protocol);
+        }
+        published
     }
 }
 

@@ -690,17 +690,20 @@ export function install(data, rustSources = null, modules = null) {
     // answers with a promise) whatever it then answers, a refused commit saying so (LLP 1016.000 D7, amended 2026-10-18).
     const effectsOf = answer => {
       const said = why => rt.journal.push(`t=${rt.clock.now} ${answer ? 'answer' : 'send'} ${target_} failed: ${why}; socket frames were refused`);
-      return call.effects?.map(effect => Object.assign(() => { try { effect(); } catch (e) { said(e?.message ?? e); } }, answer ? { refused: said } : {}));
+      return call.effects?.map(effect => Object.assign(() => effect(said), {
+        refused: why => { said(why); answering.discardSocketOps?.(call.socketOps, why); },
+      }));
     };
     let r;
     thrown = null;
-    try { r = source.answer(name, args.map((a, i) => named(a, params[i])), seen, globalThis.__exactRender ? renderStorage(call) : storage, modules ? native : null); } catch (e) { call.settled = true; threwClock = !!call.clockRead || answering.moduleClock; threwWatches = call.watches; if (!mutation) thrown = effectsOf(true); throw e; } finally { call.turn = false; asking = ''; watching = null; answering.call = null; }
+    try { r = source.answer(name, args.map((a, i) => named(a, params[i])), seen, globalThis.__exactRender ? renderStorage(call) : storage, modules ? native : null); } catch (e) { call.settled = true; threwClock = !!call.clockRead || answering.moduleClock; threwWatches = call.watches; if (!mutation) thrown = effectsOf(true); else answering.discardSocketOps?.(call.socketOps, e?.message ?? e); throw e; } finally { call.turn = false; asking = ''; watching = null; answering.call = null; }
     const shaped = types ? v => checked(name, v, result) : v => v;
     // A stream's answer has replied once it returns (LLP 1016.000): what runs on is background work.
     // Socket operations go out only with a value given now: not with a
     // promise, a stream answer or any other fetch (LLP 1016.000 D7).
     if (call.socketConflict || call.effects?.length && call.fetched) {
       call.socketConflict = true; Promise.resolve(r).catch(() => {}); call.settled = true;
+      answering.discardSocketOps?.(call.socketOps, SOCKET_AND_FETCH);
       throw new Error(SOCKET_AND_FETCH);
     }
     const effects = effectsOf(!mutation || !!(r && typeof r.then === 'function'));
@@ -733,7 +736,9 @@ export function install(data, rustSources = null, modules = null) {
       return { promise: r.then(v => (settle(), conv(shaped(v), result, target_)), e => { settle(); leftOpen(); throw e; }), store: seen.read, clock: clocked, effects: [...(effects ?? []), stood], call, watches: call.watches, madeBy: call };
     }
     call.settled = true; dropTimers(call); answering.untraced.delete(call);
-    return { v: conv(shaped(r), result, target_), store: seen.read, clock: clocked, effects, watches: call.watches, madeBy: call };
+    let value;
+    try { value = conv(shaped(r), result, target_); } catch (e) { answering.discardSocketOps?.(call.socketOps, e?.message ?? e); throw e; }
+    return { v: value, store: seen.read, clock: clocked, effects, watches: call.watches, madeBy: call };
   };
   // Beside a Rust source (LLP 1027.002, LLP 1153.003 D2): a source the crate's RUST_SOURCES lists is the Rust
   // module's, not ready until it loads (rust-data.js), and this module answers every other, as `exact_data::Mixed`

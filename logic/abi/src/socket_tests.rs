@@ -39,7 +39,16 @@ impl DataSource for Feed {
                 for _ in 0..257 {
                     let _ = socket.send_binary(store, &[0]);
                 }
+                socket.notify_when_low(store, 4096)?;
                 "flooded".into()
+            }
+            Outcome::Message(m) if m.data == "check-msgs" => {
+                let socket = socket.expect("the mapper's handle crosses");
+                match socket.send_text(store, "one-more") {
+                    Ok(()) => "sent".into(),
+                    Err(DataError::Unavailable(why)) => why,
+                    Err(other) => format!("{other:?}"),
+                }
             }
             Outcome::Message(m) => format!("{:?} {:?}", m.data, m.binary),
             Outcome::Closed {
@@ -105,17 +114,32 @@ fn the_mapper_s_turn_crosses_in_and_its_frames_come_back_staged() {
 }
 
 #[test]
-fn a_mapper_s_overload_crosses_and_fails_its_frame() {
+fn a_mapper_catching_overload_keeps_staged_frames_and_crosses_notify_when_low() {
     let mut store = mapper_turn();
     let flood = Outcome::Message(Message {
         data: "flood".into(),
         ..Message::default()
     });
     assert_eq!(said(call(&mut store, "feed", Some(flood))), "flooded");
-    assert_eq!(store.staged_sockets().len(), 256);
-    let failed = store.end_socket_call(Ok(())).unwrap_err();
-    assert!(format!("{failed:?}")
-        .contains("QuotaExceededError: socket mapper call exceeds 256 operations"));
+    assert_eq!(store.staged_sockets().len(), 257);
+    assert_eq!(
+        store.staged_sockets()[256],
+        (0, SocketOp::NotifyWhenLow(4096))
+    );
+    assert!(store.end_socket_call(Ok(())).is_ok());
+
+    // Live buffered_messages crosses the ABI turn and enforces the 256-frame cap at staging.
+    let mut full = mapper_turn();
+    full.set_socket_buffered_messages(vec![(0, 256)]);
+    let check = Outcome::Message(Message {
+        data: "check-msgs".into(),
+        ..Message::default()
+    });
+    assert_eq!(
+        said(call(&mut full, "feed", Some(check))),
+        "QuotaExceededError: socket buffer exceeds 256 frames"
+    );
+    assert!(full.staged_sockets().is_empty());
 }
 
 #[test]

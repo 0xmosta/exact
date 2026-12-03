@@ -343,7 +343,8 @@ impl<D: DataSource> Bridge<D> {
                 x.notify();
             }
             presenter.presences(h.runner_mut().take_presence_asks_json());
-            h.runner_mut().publish_sockets(|batch| x.socket(batch)); // LLP 1016.000 D7
+            h.runner_mut()
+                .publish_sockets(|batch| x.socket(batch), |t, k, m| x.fail_socket(t, k, m)); // LLP 1016.000 D7
             presenter.prepend_to(s);
         }
     }

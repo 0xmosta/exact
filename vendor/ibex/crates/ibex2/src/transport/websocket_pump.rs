@@ -60,9 +60,19 @@ pub(super) fn finish_data(
         buffered.fetch_sub(data.accounted, Ordering::AcqRel);
     }
     command_count.fetch_sub(1, Ordering::AcqRel);
-    let mut state = state.lock().expect("WebSocket sender poisoned");
-    state.queued_bytes = state.queued_bytes.saturating_sub(data.accounted);
-    state.queued_messages = state.queued_messages.saturating_sub(1);
+    let (cb, bytes, messages) = {
+        let mut state = state.lock().expect("WebSocket sender poisoned");
+        state.queued_bytes = state.queued_bytes.saturating_sub(data.accounted);
+        state.queued_messages = state.queued_messages.saturating_sub(1);
+        (
+            state.drain_cb.clone(),
+            state.queued_bytes,
+            state.queued_messages,
+        )
+    };
+    if let Some(cb) = cb {
+        cb(bytes, messages);
+    }
 }
 
 pub(super) fn latch_terminal(

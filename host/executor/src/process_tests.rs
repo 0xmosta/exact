@@ -219,30 +219,37 @@ fn stdin_queues_and_drain_follows_once_it_is_empty() {
             },
         )])
     };
-    let sent = core.socket(&write(100_000)).unwrap();
+    let sent = core.socket(&write(100_000)).into_result().unwrap();
     assert_eq!(sent, vec![(1, 1, 100_000)]);
     assert_eq!(
-        core.socket_reader()(1),
+        core.socket_reader()(1).map(|b| b.bytes),
         Some(100_000),
         "writableLength's start"
     );
     // Past 1 MiB is refused whole.
-    let over = core.socket(&write(1 << 20)).unwrap_err();
+    let over = core.socket(&write(1 << 20)).into_result().unwrap_err();
     assert!(over.contains("QuotaExceededError"), "{over}");
     // 30,000 bytes left: below 64 KiB, and no drain until it is empty (Node's).
     clock.advance(10.0);
     assert!(events(&taken(&core)).is_empty());
-    assert_eq!(core.socket_reader()(1), Some(30_000));
+    assert_eq!(core.socket_reader()(1).map(|b| b.bytes), Some(30_000));
     clock.advance(20.0);
     assert_eq!(events(&taken(&core)), ["drain"]);
-    assert_eq!(core.socket_reader()(1), Some(0));
+    assert_eq!(core.socket_reader()(1).map(|b| b.bytes), Some(0));
     // Stale incarnation, then end and a write after it.
     assert!(core
         .socket(&ops(vec![(2, ProcessOp::End)]))
+        .into_result()
         .unwrap_err()
         .contains("incarnation"));
-    core.socket(&ops(vec![(1, ProcessOp::End)])).unwrap();
-    assert!(core.socket(&write(1)).unwrap_err().contains("ended"));
+    core.socket(&ops(vec![(1, ProcessOp::End)]))
+        .into_result()
+        .unwrap();
+    assert!(core
+        .socket(&write(1))
+        .into_result()
+        .unwrap_err()
+        .contains("ended"));
     clock.advance(30.0);
     let seen = events(&taken(&core));
     assert!(seen.contains(&"exit 0 null".to_string()), "{seen:?}");
@@ -272,12 +279,12 @@ fn only_a_write_that_answered_false_hears_drain() {
             },
         )])
     };
-    core.socket(&write(1000, false)).unwrap();
+    core.socket(&write(1000, false)).into_result().unwrap();
     // The supervisor sees the write on its next turn: move the clock by nothing.
     clock.advance(1.0);
     clock.advance(10.0);
     assert!(events(&taken(&core)).is_empty(), "it answered true");
-    core.socket(&write(70_000, true)).unwrap();
+    core.socket(&write(70_000, true)).into_result().unwrap();
     clock.advance(11.0);
     clock.advance(20.0);
     assert_eq!(events(&taken(&core)), ["drain"]);
@@ -496,7 +503,7 @@ fn on_failure_restarts_no_child_the_app_signalled() {
         let mut seen = events(&taken(&core));
         if kill {
             let sigint = ProcessOp::Kill("SIGINT".into());
-            core.socket(&ops(vec![(1, sigint)])).unwrap();
+            core.socket(&ops(vec![(1, sigint)])).into_result().unwrap();
         }
         for t in [1.0, 10.0, 110.0, 111.0] {
             clock.advance(t);
@@ -581,7 +588,7 @@ fn an_operation_for_an_ended_incarnation_reaches_no_later_one() {
     ];
     let sent = super::send(&core.shared, &[(1, &stale[0]), (1, &stale[1])]);
     assert!(sent.is_empty(), "{sent:?}");
-    assert_eq!(core.socket_reader()(1), Some(0));
+    assert_eq!(core.socket_reader()(1).map(|b| b.bytes), Some(0));
     // The second's stdin is open, and counts what it was sent until read.
     let write = |n: usize| {
         ops(vec![(
@@ -592,16 +599,16 @@ fn an_operation_for_an_ended_incarnation_reaches_no_later_one() {
             },
         )])
     };
-    core.socket(&write(100_000)).unwrap();
+    core.socket(&write(100_000)).into_result().unwrap();
     for t in [101.0, 102.0, 103.0] {
         clock.advance(t);
-        assert_eq!(core.socket_reader()(1), Some(100_000));
+        assert_eq!(core.socket_reader()(1).map(|b| b.bytes), Some(100_000));
     }
-    core.socket(&write(50_000)).unwrap();
-    assert_eq!(core.socket_reader()(1), Some(150_000));
+    core.socket(&write(50_000)).into_result().unwrap();
+    assert_eq!(core.socket_reader()(1).map(|b| b.bytes), Some(150_000));
     clock.advance(110.0);
     let deadline = Instant::now() + BOUND;
-    while core.socket_reader()(1) != Some(80_000) {
+    while core.socket_reader()(1).map(|b| b.bytes) != Some(80_000) {
         assert!(Instant::now() < deadline, "{:?}", core.socket_reader()(1));
         std::thread::sleep(Duration::from_millis(2));
     }

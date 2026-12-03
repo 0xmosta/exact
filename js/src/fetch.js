@@ -100,7 +100,6 @@
         host(16, String(call.tickets[i]), "");
       }
       call.tickets = [];
-      call.socketOps = null;
     }
     // A fetch made while an error event's listener is dispatched (LLP 1175 D3): one round of plain HTTP requests
     // that no answer waits for, each sent as a report under the authority of the turn the dispatch interrupted

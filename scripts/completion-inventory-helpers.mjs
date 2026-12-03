@@ -56,9 +56,8 @@ export function helperClassifications(group) {
     ["runner:runner/src/request_socket.rs", "Request::check_protocols Request::protocols Request::protocols_refusal"],
     ["runner:runner/src/request.rs", "Answer::stream Outcome::messages Request::listen Request::listen_refusal Request::long_poll Request::long_poll_refusal Request::socket"],
     ["runner:runner/src/store/socket.rs",
-      "Socket::buffered_amount Socket::close Socket::is_open Socket::new Socket::resource Socket::send Socket::send_binary Socket::send_text Socket::ticket " +
-      "Store::end_socket_call Store::note_socket_overload Store::set_socket_call Store::set_socket_open Store::socket Store::socket_call Store::socket_open " +
-      "Store::socket_overload"],
+      "Socket::buffered_amount Socket::buffered_messages Socket::close Socket::is_open Socket::new Socket::notify_when_low Socket::resource Socket::send Socket::send_binary Socket::send_text Socket::ticket " +
+      "Store::end_socket_call Store::set_socket_call Store::set_socket_open Store::socket Store::socket_call Store::socket_open"],
   ]),
   group("module announcements", ["subscription"], "bound source/module and its active readers in this session", "UI-owned",
     "The named public runner-crate source is the module announcements API or its value/admission helper. runner/src/runner/time.rs changed/apply_announced settle source watches; modules/events.rs raises events into the live module bindings. No durable outcome record is provided.", [
@@ -104,7 +103,7 @@ export function helperClassifications(group) {
     ["runner:runner/src/store.rs",
       "Store::check_exclusive Store::copied_bytes Store::forget Store::forget_durable Store::get Store::granted Store::module_mirror Store::names Store::new " +
       "Store::new_linked Store::observe_external_read Store::observe_topic Store::read Store::reads Store::runner_owned Store::set Store::set_durable " +
-      "Store::set_socket_buffered Store::snapshot Store::socket_buffered Store::stage_answer_socket Store::stage_socket Store::staged_sockets " +
+      "Store::set_socket_buffered Store::set_socket_buffered_messages Store::set_socket_closed Store::snapshot Store::socket_buffered Store::socket_buffered_messages Store::socket_closed Store::stage_answer_socket Store::stage_socket Store::staged_sockets " +
       "Store::take_answer_sockets Store::take_sockets Store::take_topics Store::take_writes Store::unparsed Store::with_grants"],
   ]),
   group("wakes", ["durable operation"], "app action/wake invocation until expiration or end", "durable",

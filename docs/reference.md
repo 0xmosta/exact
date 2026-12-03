@@ -4403,9 +4403,12 @@ What a mapper call stages is sent once the commit that settles that frame's
 snapshot stands, in arrival order and ahead of later mutations' frames. A
 throw, a wrong-shaped snapshot or a refused commit sends none of it, and
 `logs` say `mapper <resource> failed: …; socket frames were refused`. Each
-call has a mutation's bounds below; overload throws `QuotaExceededError` and
-fails that frame's snapshot even if the mapper catches it. On `close` and
-`error` the handle is already closed and refuses; so do another socket's
+call has a mutation's bounds below; overload throws `QuotaExceededError` before
+staging the overflowing frame, so earlier staged frames remain staged and a
+mapper that catches `QuotaExceededError` commits its snapshot normally (an
+uncaught throw still rolls back the frame). `close()` and `notifyWhenLow()` do
+not count against the 256 data-frame or 1 MiB data-buffer limits. On `close`
+and `error` the handle is already closed and refuses; so do another socket's
 handle and a `fetch` in the call. A continuation the mapper schedules is not
 the call's: it runs in a later turn (below).
 
@@ -4475,15 +4478,29 @@ answer's own `close` of that socket. A batch the host refuses is said in
 `bufferedAmount` counts the transport's bytes as the turn began, what
 this turn has sent, and what earlier turns sent that has not left yet.
 
-A mutation or mapper call stages at most 256 operations and 1 MiB, including
-bytes already buffered by the browser. Overflow throws `QuotaExceededError`; a stale or
+A mutation or mapper call stages at most 256 data frames and 1 MiB, including
+bytes (and natively frames) already buffered or staged earlier in the same
+commit. Overflow throws `QuotaExceededError` before staging; a stale or
 not-yet-open handle throws `InvalidStateError` (also after close, a deliberate
-difference from the browser's silent discard). A change before publication
-can still refuse transport admission, reported in `logs`: acceptance is not
-server acknowledgement. The receive queue is bounded by 256 frames and
-1 MiB plus the per-message response ceiling; overflow maps accepted queued
-frames in order before ending with a `Refused` error.
-`state.streams` adds `readyState`, `bufferedAmount` and `sent` for these sockets.
+difference from the browser's silent discard). `close()` and
+`notifyWhenLow(threshold = 0)` are exempt from the data-frame and data-buffer
+limits. Multi-socket batches validate and publish per socket. Whenever accepted
+data frames (`send()` returned normally) are nonetheless discarded — by a
+publish-time refusal, a mid-batch transport error, a refused commit, or an
+uncaught post-send failure — the host synchronously latches that socket closed
+(`readyState === 3`), closes its transport, and delivers one terminal `error`
+event to the mapper (preserving a real peer `close` if already closing), so no
+later frame can overtake a dropped one. To wait for backpressure to clear
+without an app timer, call `socket.notifyWhenLow(threshold = 0)` (integer
+`0..=1_048_576`, Rust `socket.notify_when_low(store, threshold)`): once
+`bufferedBytes <= threshold` and (natively) queued frames `< 256`, the host
+disarms and delivers one `{ type: "bufferedamountlow", bufferedAmount }` event
+to the mapper with send permission on its own socket, without resetting
+`exactIdleTimeout` or counting against the 256-frame receive queue. The receive
+queue is bounded by 256 frames and 1 MiB plus the per-message response ceiling;
+overflow maps accepted queued frames in order before ending with a `Refused`
+error. `state.streams` adds `readyState`, `bufferedAmount` and `sent` for these
+sockets.
 
 Natively `readyState` follows the events the mapper has seen, and
 publication also bounds the transport's buffer at 256 frames; LLP 1016.000

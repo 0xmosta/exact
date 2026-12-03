@@ -304,8 +304,12 @@ impl Executor {
     }
     /// Send a mutation's or mapper call's socket batch whose commit stood
     /// (LLP 1016.000 D7).
-    pub fn socket(&self, batch: &exact_runner::SocketSend) -> Result<Vec<(u64, u64, u64)>, String> {
+    pub fn socket(&self, batch: &exact_runner::SocketSend) -> exact_runner::SocketPublished {
         self.core.socket(batch)
+    }
+    /// Close and fail an open socket whose accepted data frames were discarded.
+    pub fn fail_socket(&self, ticket: u64, kind: exact_runner::FailureKind, message: String) {
+        self.core.fail_socket(ticket, kind, message);
     }
     /// Each open socket's buffered bytes, by its stream ticket, live.
     pub fn socket_reader(&self) -> exact_runner::SocketReader {

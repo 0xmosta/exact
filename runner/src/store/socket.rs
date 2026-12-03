@@ -76,25 +76,45 @@ impl Socket {
         self.send(store, SocketOp::Close { code, reason })
     }
 
-    /// Stage `op`, a text or binary frame or a close, for the commit of the
-    /// call being made; refused, and nothing staged, when the call may not
-    /// send on this socket, the socket is not open (or this call closed it),
-    /// or the call would pass D7's bounds. A mapper call that passes them
-    /// fails its frame even when it ignores the error.
+    /// Stage a one-shot `bufferedamountlow` arm: delivered once buffered bytes
+    /// are at most `threshold` (`0..=1_048_576`) and queued outbound frames are
+    /// below 256 (LLP 1016.000 D7, #3003).
+    pub fn notify_when_low(self, store: &mut Store, threshold: u32) -> Result<(), DataError> {
+        self.send(store, SocketOp::NotifyWhenLow(threshold))
+    }
+
+    /// Stage `op`, a text or binary frame, a close, or a `notify_when_low` arm,
+    /// for the commit of the call being made; refused, and nothing staged, when
+    /// the call may not send on this socket, the socket is not open (or this
+    /// call closed it), or a data frame would pass D7's bounds. `Close` and
+    /// `NotifyWhenLow` do not count against the 256 data-frame or 1 MiB data
+    /// buffer limits.
     pub fn send(self, store: &mut Store, op: SocketOp) -> Result<(), DataError> {
-        if let SocketOp::Close { code, reason } = &op {
-            if *code != 1000 && !(3000..=4999).contains(code) {
-                let why = "InvalidAccessError: invalid socket close code";
-                return Err(DataError::Unavailable(why.into()));
+        match &op {
+            SocketOp::Close { code, reason } => {
+                if *code != 1000 && !(3000..=4999).contains(code) {
+                    let why = "InvalidAccessError: invalid socket close code";
+                    return Err(DataError::Unavailable(why.into()));
+                }
+                if reason.len() > 123 {
+                    let why = "SyntaxError: socket close reason exceeds 123 UTF-8 bytes";
+                    return Err(DataError::Unavailable(why.into()));
+                }
             }
-            if reason.len() > 123 {
-                let why = "SyntaxError: socket close reason exceeds 123 UTF-8 bytes";
-                return Err(DataError::Unavailable(why.into()));
+            SocketOp::NotifyWhenLow(threshold) => {
+                if *threshold as usize > BYTES {
+                    return Err(DataError::BadArguments(
+                        "RangeError: socket notifyWhenLow threshold must be an integer from 0 to 1048576"
+                            .into(),
+                    ));
+                }
             }
-        } else if !matches!(op, SocketOp::Text(_) | SocketOp::Binary(_)) {
-            return Err(DataError::Unavailable(
-                "a socket handle sends text, binary or a close".into(),
-            ));
+            SocketOp::Text(_) | SocketOp::Binary(_) => {}
+            _ => {
+                return Err(DataError::Unavailable(
+                    "a socket handle sends text, binary, a close or notifyWhenLow".into(),
+                ));
+            }
         }
         let kind = match store.socket_call {
             SocketCall::Mutation => "mutation",
@@ -111,22 +131,39 @@ impl Socket {
         if !self.is_open(store) || closed {
             return Err(invalid("the socket is not open"));
         }
-        let staged: usize = store.sockets.iter().map(|(_, op)| op.size()).sum();
-        let over = if store.sockets.len() >= OPS {
-            Some(format!("socket {kind} exceeds 256 operations"))
-        } else if staged + op.size() > BYTES {
-            Some(format!("socket {kind} exceeds 1 MiB"))
-        } else if self.buffered_amount(store) + op.size() as u64 > BYTES as u64 {
-            Some("socket buffer exceeds 1 MiB".into())
-        } else {
-            None
-        };
-        if let Some(what) = over {
-            let why = format!("QuotaExceededError: {what}");
-            if let SocketCall::Mapper(_) = store.socket_call {
-                store.socket_overload = Some(why.clone());
+        if let SocketOp::NotifyWhenLow(threshold) = op {
+            if let Some((_, SocketOp::NotifyWhenLow(cur))) = store
+                .sockets
+                .iter_mut()
+                .find(|(i, op)| *i == self.resource && matches!(op, SocketOp::NotifyWhenLow(_)))
+            {
+                *cur = (*cur).max(threshold);
+            } else {
+                store.sockets.push((self.resource, op));
             }
-            return Err(DataError::Unavailable(why));
+            return Ok(());
+        }
+        if op.counts_as_frame() {
+            let frames = (store.sockets.iter())
+                .filter(|(_, op)| op.counts_as_frame())
+                .count();
+            let staged: usize = store.sockets.iter().map(|(_, op)| op.size()).sum();
+            let over = if frames >= OPS {
+                Some(format!("socket {kind} exceeds 256 operations"))
+            } else if staged + op.size() > BYTES {
+                Some(format!("socket {kind} exceeds 1 MiB"))
+            } else if self.buffered_amount(store) + op.size() as u64 > BYTES as u64 {
+                Some("socket buffer exceeds 1 MiB".into())
+            } else if self.buffered_messages(store) as usize >= OPS {
+                Some("socket buffer exceeds 256 frames".into())
+            } else {
+                None
+            };
+            if let Some(what) = over {
+                return Err(DataError::Unavailable(format!(
+                    "QuotaExceededError: {what}"
+                )));
+            }
         }
         store.sockets.push((self.resource, op));
         Ok(())
@@ -151,6 +188,22 @@ impl Socket {
             .map(|(_, op)| op.size() as u64);
         transport + staged.sum::<u64>()
     }
+
+    /// Queued outbound data frames as the turn began, plus what this call
+    /// staged on this socket; 0 when it is not open.
+    pub fn buffered_messages(self, store: &Store) -> u32 {
+        if !self.is_open(store) {
+            return 0;
+        }
+        let transport = (store.socket_buffered_messages.iter())
+            .find(|(i, _)| *i == self.resource)
+            .map_or(0, |(_, n)| *n);
+        let staged = (store.sockets.iter())
+            .filter(|(i, op)| *i == self.resource && op.is_data_frame())
+            .count()
+            .min(u32::MAX as usize) as u32;
+        transport.saturating_add(staged)
+    }
 }
 
 impl Store {
@@ -172,27 +225,12 @@ impl Store {
     /// Name the call about to be made ([`SocketCall`]).
     pub fn set_socket_call(&mut self, call: SocketCall) {
         self.socket_call = call;
-        self.socket_overload = None;
     }
 
-    /// The call is over: no call is named, and a mapper call that passed
-    /// D7's bounds fails, whatever it answered.
+    /// The call is over: no call is named.
     pub fn end_socket_call<T>(&mut self, result: Result<T, DataError>) -> Result<T, DataError> {
         self.socket_call = SocketCall::None;
-        match self.socket_overload.take() {
-            Some(why) => Err(DataError::Unavailable(why)),
-            None => result,
-        }
-    }
-
-    /// The mapper call's overload, for the module seam to carry back.
-    pub fn socket_overload(&self) -> Option<&str> {
-        self.socket_overload.as_deref()
-    }
-
-    /// A mapper call's overload that a Rust module's own store recorded.
-    pub fn note_socket_overload(&mut self, why: String) {
-        self.socket_overload = Some(why);
+        result
     }
 
     /// Set the turn's open sockets: each one's resource index and stream

@@ -598,6 +598,7 @@ impl TcpSocketTransport {
             terminal: None,
             graceful_teardown: false,
             close_flushed: Arc::default(),
+            drain_cb: None,
             #[cfg(test)]
             history: Vec::new(),
         }));
@@ -940,6 +941,7 @@ struct SendState {
     /// half-closing) and owns a graceful TCP teardown from here on.
     graceful_teardown: bool,
     close_flushed: Arc<(Mutex<bool>, std::sync::Condvar)>,
+    drain_cb: Option<Arc<dyn Fn(usize, usize) + Send + Sync>>,
     #[cfg(test)]
     history: Vec<TerminalStep>,
 }
@@ -1134,6 +1136,13 @@ impl MessageSender for TcpSender {
             .lock()
             .expect("WebSocket sender poisoned")
             .queued_messages
+    }
+
+    fn set_drain_callback(&self, cb: Option<Arc<dyn Fn(usize, usize) + Send + Sync>>) {
+        self.state
+            .lock()
+            .expect("WebSocket sender poisoned")
+            .drain_cb = cb;
     }
 }
 

@@ -43,6 +43,12 @@ extern "C" {
     fn ibex2_darwin_ws_close(handle: *mut c_void, code: c_int, reason: *const u8, len: usize);
     fn ibex2_darwin_ws_buffered_amount(handle: *mut c_void) -> usize;
     fn ibex2_darwin_ws_buffered_messages(handle: *mut c_void) -> usize;
+    fn ibex2_darwin_ws_set_drain_callback(
+        handle: *mut c_void,
+        cb: extern "C" fn(*mut c_void, usize, usize),
+        ctx: *mut c_void,
+        drop_ctx: extern "C" fn(*mut c_void),
+    );
     fn ibex2_darwin_ws_release(handle: *mut c_void);
     fn ibex2_darwin_ws_free(value: *mut c_void);
     #[cfg(test)]
@@ -118,8 +124,33 @@ struct DarwinSocket {
     protocol: String,
 }
 
+type DrainCallback = Arc<dyn Fn(usize, usize) + Send + Sync>;
+type DrainSlot = std::sync::Mutex<Option<DrainCallback>>;
+
+extern "C" fn darwin_drain_trampoline(ctx: *mut c_void, bytes: usize, messages: usize) {
+    if ctx.is_null() {
+        return;
+    }
+    // SAFETY: `ctx` is an `Arc<DrainSlot>` kept alive until `Ibex2Socket.dealloc`
+    // calls `darwin_drain_drop`, and the completion handler holds a strong `Ibex2Socket`.
+    let slot = unsafe { &*(ctx as *const DrainSlot) };
+    let cb = slot.lock().ok().and_then(|guard| guard.clone());
+    if let Some(cb) = cb {
+        cb(bytes, messages);
+    }
+}
+
+extern "C" fn darwin_drain_drop(ctx: *mut c_void) {
+    if ctx.is_null() {
+        return;
+    }
+    // SAFETY: matches the `Arc::into_raw` installed once when opening the socket.
+    unsafe { drop(Arc::from_raw(ctx as *const DrainSlot)) };
+}
+
 struct DarwinSender {
     handle: Arc<Handle>,
+    drain: Arc<DrainSlot>,
 }
 
 impl MessageSender for DarwinSender {
@@ -164,6 +195,12 @@ impl MessageSender for DarwinSender {
     fn buffered_messages(&self) -> usize {
         // SAFETY: a retained native socket; the count is read under its lock.
         unsafe { ibex2_darwin_ws_buffered_messages(self.handle.pointer()) }
+    }
+
+    fn set_drain_callback(&self, cb: Option<DrainCallback>) {
+        if let Ok(mut guard) = self.drain.lock() {
+            *guard = cb;
+        }
     }
 }
 
@@ -214,8 +251,20 @@ impl DarwinSocketTransport {
             let why = String::from_utf8_lossy(&error.unwrap_or_default()).into_owned();
             return Err(HostError::Failed(format!("the socket did not open: {why}")));
         }
+        let drain = Arc::new(std::sync::Mutex::new(None));
+        let drain_ctx = Arc::into_raw(Arc::clone(&drain)) as *mut c_void;
+        // SAFETY: installed once before any send; `Ibex2Socket.dealloc` runs `darwin_drain_drop`.
+        unsafe {
+            ibex2_darwin_ws_set_drain_callback(
+                handle.pointer(),
+                darwin_drain_trampoline,
+                drain_ctx,
+                darwin_drain_drop,
+            );
+        }
         let sender = Arc::new(DarwinSender {
             handle: Arc::clone(&handle),
+            drain,
         });
         Ok(DarwinSocket {
             handle,

@@ -268,24 +268,16 @@ fn the_mapper_replies_on_its_own_socket_during_open_and_each_message() {
     assert_eq!(sends(&mut r), [mapper(vec![close])]);
 }
 
-/// What a mapper call may not do sends nothing: a throw, a snapshot
-/// outside its shape, overload (which fails the snapshot even when the
-/// mapper catches it); another socket's handle and a fetch are refused,
-/// and a continuation is not the call's. Each frame that fails ends the
-/// stream, so each case boots afresh.
+/// What a mapper call may not do sends nothing: an uncaught throw or a
+/// snapshot outside its shape ends the stream; a caught QuotaExceededError
+/// keeps earlier frames staged and commits cleanly (#3003); another socket's
+/// handle and a fetch are refused, and a continuation is not the call's.
 #[test]
 fn what_a_mapper_may_not_do() {
-    // Whether the call had staged frames before it failed: the journal
-    // says they were refused.
+    // Uncaught throw and misshapen snapshot fail the frame and refuse staged ops.
     for (data, why, staged) in [
         ("mapper throws", "the mapper threw", true),
         ("mapper misshapen", "outside its shape", true),
-        (
-            "mapper too many",
-            "socket mapper call exceeds 256 operations",
-            true,
-        ),
-        ("mapper too big", "socket mapper call exceeds 1 MiB", false),
     ] {
         let (mut r, ticket) = boot();
         open(&mut r, ticket);
@@ -307,6 +299,65 @@ fn what_a_mapper_may_not_do() {
             refused.is_some_and(|l| l.contains(why) && l.ends_with("; socket frames were refused")),
             staged,
             "{data}: {journal}"
+        );
+    }
+    // Caught QuotaExceededError in a mapper keeps earlier frames staged, commits
+    // its snapshot, and still allows close(1000) past frame #256 (#3003).
+    {
+        let (mut r, ticket) = boot();
+        open(&mut r, ticket);
+        let shown = frame(&mut r, ticket, "mapper too many");
+        assert!(r.holds(ticket), "caught overload does not kill the stream");
+        assert!(
+            shown.contains("socket mapper call exceeds 256 operations"),
+            "{shown}"
+        );
+        let batches = sends(&mut r);
+        assert_eq!(batches.len(), 1);
+        assert_eq!(
+            batches[0].1.len(),
+            256,
+            "the 256 frames before overload stand"
+        );
+        let big = frame(&mut r, ticket, "mapper too big");
+        assert!(big.contains("socket mapper call exceeds 1 MiB"), "{big}");
+        assert!(sends(&mut r).is_empty());
+        let closed = frame(&mut r, ticket, "mapper too many close");
+        assert!(
+            closed.contains("socket mapper call exceeds 256 operations"),
+            "{closed}"
+        );
+        let batches = sends(&mut r);
+        assert_eq!(batches.len(), 1);
+        assert_eq!(batches[0].1.len(), 257, "256 data frames + exempt close");
+        assert_eq!(
+            batches[0].1[256],
+            SocketOp::Close {
+                code: 1000,
+                reason: "full".into(),
+            }
+        );
+    }
+    // notifyWhenLow stages coalesced threshold, and bufferedamountlow gives mapper send capability (#3003).
+    {
+        let (mut r, ticket) = boot();
+        open(&mut r, ticket);
+        frame(&mut r, ticket, "mapper low");
+        assert_eq!(
+            sends(&mut r),
+            [mapper(vec![SocketOp::NotifyWhenLow(4096)])],
+            "coalesced to max(1024, 4096)"
+        );
+        let low = Message {
+            event: "bufferedamountlow".into(),
+            data: "512".into(),
+            ..Message::default()
+        };
+        let shown = deliver(&mut r, ticket, low);
+        assert_eq!(shown, "low 512 1");
+        assert_eq!(
+            sends(&mut r),
+            [mapper(vec![SocketOp::Text("flushed:512".into())])]
         );
     }
     let (mut r, ticket, side) = boot_both();
@@ -359,26 +410,62 @@ fn what_the_handle_refuses_sends_nothing_it_refused() {
     let (said, ops) = say(&mut r, "too big");
     assert_eq!(said, "QuotaExceededError: socket mutation exceeds 1 MiB");
     assert!(ops.is_empty());
+    assert_eq!(
+        say(&mut r, "low"),
+        ("armed".into(), vec![SocketOp::NotifyWhenLow(2048)])
+    );
+    assert_eq!(
+        say(&mut r, "low bad"),
+        (
+            "RangeError: socket.notifyWhenLow threshold must be an integer from 0 to 1048576"
+                .into(),
+            vec![]
+        )
+    );
+    // Throwing after an accepted send discards the frame and synchronously latches
+    // the socket closed so no later frame can overtake the dropped one (#3003).
     assert_eq!(say(&mut r, "throws").1, vec![]);
     let journal = journal(&r);
     assert!(journal.contains("the source threw"), "{journal}");
+    assert_eq!(say(&mut r, "state").0, "state:3");
+    assert_eq!(
+        say(&mut r, "after-throw"),
+        ("InvalidStateError: the socket is not open".into(), vec![])
+    );
+    let failed = r.take_failed_sockets();
+    assert_eq!(failed.len(), 1);
+    assert_eq!(failed[0].0, ticket);
+    assert_eq!(failed[0].1, exact_runner::FailureKind::Refused);
+    assert!(failed[0].2.contains("the source threw"), "{failed:?}");
 }
 
 /// `bufferedAmount` is the transport's count as the turn began plus what
-/// the turn stages; a turn that sends nothing still reads a drained buffer.
+/// the turn stages; live `buffered_messages` enforces the 256-frame ceiling
+/// at staging time (#3003).
 #[test]
 fn buffered_amount_is_the_turn_s_snapshot_plus_what_it_stages() {
     let (mut r, ticket) = boot();
     open(&mut r, ticket);
-    use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+    use std::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
     let transport = std::sync::Arc::new(AtomicU64::new(0));
+    let messages = std::sync::Arc::new(AtomicU32::new(0));
     let reads = transport.clone();
+    let msg_reads = messages.clone();
     r.set_socket_reader(std::sync::Arc::new(move |t| {
-        (t == ticket).then(|| reads.load(Relaxed))
+        (t == ticket).then(|| exact_runner::SocketBuffer {
+            bytes: reads.load(Relaxed),
+            messages: msg_reads.load(Relaxed),
+        })
     }));
     let (said, ops) = say(&mut r, "probe");
     assert_eq!(said, "0:3");
     assert_eq!(ops, vec![SocketOp::Text("abc".into())]);
+    // Transport already buffers 256 frames: staging rejects before commit (#3003).
+    messages.store(256, Relaxed);
+    let (said, ops) = say(&mut r, "probe");
+    assert_eq!(said, "QuotaExceededError: socket buffer exceeds 256 frames");
+    assert!(ops.is_empty());
+    messages.store(0, Relaxed);
     // The transport is backed up: this turn reads it, and its frame would
     // pass 1 MiB with it.
     transport.store(900_000, Relaxed);
@@ -402,31 +489,45 @@ fn buffered_amount_is_the_turn_s_snapshot_plus_what_it_stages() {
 
 /// A mutation that sends and fetches is refused before either effect,
 /// whichever it does first: no frame is staged and no request handed out.
+/// When a data frame was already accepted before the conflict, the socket is
+/// synchronously latched closed so no later turn overtakes the dropped frame (#3003).
 #[test]
 fn a_mutation_cannot_both_send_and_fetch() {
-    let (mut r, ticket) = boot();
-    open(&mut r, ticket);
-    // A source that answers with a promise is held to it too, and its
-    // continuation's fetch is refused with it.
+    // `fetch then send` refuses before staging any frame, so the socket stays open.
+    {
+        let (mut r, ticket) = boot();
+        open(&mut r, ticket);
+        let (said, ops) = say(&mut r, "fetch then send");
+        assert_eq!((said.as_str(), ops), ("", vec![]));
+        assert!(r.take_requests().is_empty(), "no fetch goes out");
+        assert!(r.take_failed_sockets().is_empty(), "no frame was accepted");
+        assert!(journal(&r)
+            .contains("send said failed: a mutation cannot both send on a socket and fetch"));
+        assert_eq!(say(&mut r, "x").1.len(), 2, "the socket stays open");
+    }
+    // Post-send conflicts (sync, microtask, or promise-returning) discard an
+    // accepted data frame, so each synchronously latches the socket closed (#3003).
     for what in [
         "send then fetch",
-        "fetch then send",
         "send then fetch later",
         "send, fetch, await",
     ] {
+        let (mut r, ticket) = boot();
+        open(&mut r, ticket);
         let (said, ops) = say(&mut r, what);
         assert_eq!((said.as_str(), ops), ("", vec![]), "{what}");
         assert!(r.take_requests().is_empty(), "{what}: no fetch goes out");
+        let journal = journal(&r);
+        assert!(
+            journal.contains("send said failed: a mutation cannot both send on a socket and fetch"),
+            "{what}: {journal}"
+        );
+        let failed = r.take_failed_sockets();
+        assert_eq!(failed.len(), 1, "{what}: {failed:?}");
+        assert_eq!(failed[0].0, ticket, "{what}");
+        assert_eq!(failed[0].1, exact_runner::FailureKind::Refused, "{what}");
+        assert_eq!(say(&mut r, "state").0, "state:3", "{what}");
     }
-    let journal = journal(&r);
-    assert_eq!(
-        journal
-            .matches("send said failed: a mutation cannot both send on a socket and fetch")
-            .count(),
-        4,
-        "{journal}"
-    );
-    assert_eq!(say(&mut r, "x").1.len(), 2, "the module goes on");
 }
 
 #[test]
@@ -595,7 +696,10 @@ fn an_answer_s_buffered_amount_counts_what_is_not_yet_sent() {
     let transport = std::sync::Arc::new(AtomicU64::new(900_000));
     let reads = transport.clone();
     r.set_socket_reader(std::sync::Arc::new(move |t| {
-        (t == ticket).then(|| reads.load(Relaxed))
+        (t == ticket).then(|| exact_runner::SocketBuffer {
+            bytes: reads.load(Relaxed),
+            messages: 0,
+        })
     }));
     ask(&mut r, "big 3");
     assert_eq!(reply(&r), "QuotaExceededError: socket buffer exceeds 1 MiB");

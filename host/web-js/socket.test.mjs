@@ -90,11 +90,23 @@ test('JS target socket mutations, mapper replies and answers echo ordered frames
     after(30, askNext)
   action askNext
     q = "now 11"
+  action refreshFeed
+    refresh feed
+  action refreshOther
+    refresh other
   view
     column
       text feed testId="feed"
       text other testId="other"
       text denied testId="denied"
+      button press=refreshFeed testId="refresh-feed"
+        text "refresh feed"
+      button press=refreshOther testId="refresh-other"
+        text "refresh other"
+      button press=write("caught-overflow-close") testId="caught-overflow-close"
+        text "caught overflow close"
+      button press=write("low-water") testId="low-water"
+        text "low water"
       button press=write("cancel") testId="cancel"
         text "cancel"
       button press=write("burst") testId="burst"
@@ -258,6 +270,7 @@ export function answer(name: string, args: any): any {
       }
       if (event.type === 'close') return event.code + ':' + event.reason + ':' + event.wasClean;
       if (event.type === 'error') return event.kind + ':' + event.message;
+      if (event.type === 'bufferedamountlow') { socket.send('low:' + event.bufferedAmount); return 'low:' + event.bufferedAmount; }
       log += (typeof event.data === 'string' ? event.data : [...new Uint8Array(event.data)].join(',')) + '|';
       return log;
     }});
@@ -268,6 +281,17 @@ export function answer(name: string, args: any): any {
   if (mode === 'release-drop') { waiters.get('drop')?.('released'); return 'released'; }
   if (mode === 'drop-calls') return dropCalls.join(',');
   const counter = ${JSON.stringify(`http://127.0.0.1:${peer.port}/count`)};
+  if (mode === 'caught-overflow-close') {
+    let caught = '';
+    for (let i = 0; i < 257; i++) { try { s.send('ov' + i); } catch (e: any) { caught = e.name; break; } }
+    s.close(1000, 'full');
+    return caught;
+  }
+  if (mode === 'low-water') {
+    s.send('x'.repeat(200000));
+    s.notifyWhenLow(0);
+    return 'armed';
+  }
   if (mode === 'probe') { const before = t.bufferedAmount; t.send('abc'); return before + ':' + t.bufferedAmount; }
   if (mode === 'read') return 'read:' + t.bufferedAmount;
   if (mode === 'big') { t.send('x'.repeat(900000)); return 'big'; }
@@ -376,7 +400,6 @@ export function answer(name: string, args: any): any {
     await until(s => JSON.stringify(s.slots.sent).includes('InvalidStateError: socket.send: the answer has given its value or was let go'));
     await browser.tap('ask-many');
     expect((await until(s => s.resources.asked !== 'got 1')).resources.asked).toBe('socket answer exceeds 256 operations');
-    await browser.tap('ask-refuse');
     await browser.tap('ask-probe');
     expect((await until(s => s.resources.asked === '0:3')).resources.asked).toBe('0:3');
     await until(() => asked.includes('abc'));
@@ -384,6 +407,10 @@ export function answer(name: string, args: any): any {
     await browser.tap('ask-throw');
     await until(s => s.failed?.asked?.includes('the answer threw'));
     await until(() => asked.includes('request 6'));
+    // A refused commit discards accepted data frames and latches the socket closed with terminal error (#3003).
+    await browser.tap('ask-refuse');
+    const answersFailed = await until(s => s.resources.answers === 'error' && !s.streams.some(x => x.name === 'answers'));
+    expect(answersFailed.resources.answers).toBe('error');
     expect(asked).toEqual(['request 1', 'request 2', 'request 7', 'thanks 7', 'tick 8', 'tick 10', 'request 11', 'request 1', ...Array(256).fill('many'), 'abc', 'request 6']);
     const answerLogs = (await browser.logs()).lines.join('\n');
     expect(answerLogs).toMatch(/answer asked failed: .*deliberate commit refusal; socket frames were refused/);
@@ -399,7 +426,7 @@ export function answer(name: string, args: any): any {
     await browser.tap('cancel');
     const cancelled = await until(s => !s.streams.some(x => ['cancelSocket', 'cancelEvents'].includes(x.name)));
     expect([cancelled.resources.cancelSocket, cancelled.resources.cancelEvents]).toEqual(['error:Aborted', 'error:Aborted']);
-    expect(cancelled.streams.filter(s => s.readyState === 1).map(s => s.name)).toEqual(['feed', 'other', 'answers']);
+    expect(cancelled.streams.filter(s => s.readyState === 1).map(s => s.name)).toEqual(['feed', 'other']);
     const oracle = JSON.parse(await browser.carrier.evaluate(`new Promise((resolve, reject) => {
       const ws = new WebSocket(${JSON.stringify(url)}), messages = [];
       ws.binaryType = 'arraybuffer';
@@ -418,7 +445,7 @@ export function answer(name: string, args: any): any {
     received.length = 0;
     // A mutation that answers with a promise is an answer: what its source sent goes once its commit stands.
     oracle.messages.unshift('async');
-    for (const mode of ['throw', 'async', 'shape', 'overflow', 'rollback']) await browser.tap(mode);
+    await browser.tap('async');
     await browser.tap('burst');
     const echoed = await until(s => s.resources.feed === 'async|subscribe|Ack|Ping|8,9|');
     expect(received).toEqual(oracle.messages);
@@ -434,21 +461,51 @@ export function answer(name: string, args: any): any {
     await browser.tap('stale');
     await browser.tap('close');
     const closed = await until(s => s.resources.feed === '4001:finished:true');
-    expect(closed.streams.map(s => s.name)).toEqual(['other', 'answers']);
+    expect(closed.streams.map(s => s.name)).toEqual(['other']);
     expect(received).toEqual(oracle.messages);
+    // Discarding accepted data frames (throw, shape error, uncaught overflow,
+    // refused commit) never transmits them and latches the socket closed with
+    // terminal error (#3003).
+    for (const mode of ['throw', 'shape', 'overflow', 'rollback']) {
+      await browser.tap('refresh-feed');
+      await until(s => s.resources.feed === 'open' && s.streams.some(x => x.name === 'feed' && x.readyState === 1));
+      const countBefore = received.length;
+      await browser.tap(mode);
+      await until(s => s.resources.feed.startsWith('Refused:') && !s.streams.some(x => x.name === 'feed'));
+      expect(received.length).toBe(countBefore);
+    }
     const logs = (await browser.logs()).lines.join('\n');
     expect(logs).toContain('deliberate commit refusal');
     expect(logs).toContain('socket send:');
     expect(logs).toContain('socket close: 4001 finished');
     expect(logs).toContain('socket mutation exceeds 256');
     expect(logs).toContain('the socket is not open');
-    // A refused commit takes back what a promise-answering mutation's source sent, and says so.
+    // Caught QuotaExceededError keeps the 256 accepted frames and still allows close(1000) (#3003).
+    await browser.tap('refresh-feed');
+    await until(s => s.resources.feed === 'open' && s.streams.some(x => x.name === 'feed' && x.readyState === 1));
+    const beforeCaught = received.length;
+    await browser.tap('caught-overflow-close');
+    await until(s => s.resources.feed === '1000:full:true' && !s.streams.some(x => x.name === 'feed'));
+    expect(received.slice(beforeCaught)).toEqual(Array.from({ length: 256 }, (_, i) => 'ov' + i));
+    // notifyWhenLow delivers bufferedamountlow once drained, with send capability (#3003).
+    await browser.tap('refresh-feed');
+    await until(s => s.resources.feed === 'open' && s.streams.some(x => x.name === 'feed' && x.readyState === 1));
+    await browser.tap('low-water');
+    await until(s => s.resources.feed === 'low:0|' && received.includes('low:0'));
+    await browser.tap('close');
+    await until(s => s.resources.feed === '4001:finished:true');
+    // A refused commit takes back what a promise-answering mutation's source sent,
+    // logs why, and latches the socket closed with terminal error (#3003).
     const sentBefore = received.length;
     await browser.tap('rollback-async');
+    await until(s => s.resources.other.startsWith('Refused:') && !s.streams.some(x => x.name === 'other'));
     await browser.tap('later');
     await until(s => JSON.stringify(s.slots.sent).includes("later: socket.send is only available in an answer's own turns (its source, its code after an \`await\` in an async function, its timer), or its socket's own mapper"));
     expect(received.length).toBe(sentBefore);
     expect((await browser.logs()).lines.join('\n')).toMatch(/answer sent failed: .*deliberate commit refusal; socket frames were refused/);
+    // Reopen `other` to test healthy send/buffer/fetch-conflict flows.
+    await browser.tap('refresh-other');
+    await until(s => s.resources.other === 'open' && s.streams.some(x => x.name === 'other' && x.readyState === 1));
     // bufferedAmount counts what the mutation has staged.
     await browser.tap('probe');
     await until(s => JSON.stringify(s.slots.sent).includes('0:3') && s.resources.other === 'abc|');
@@ -464,15 +521,21 @@ export function answer(name: string, args: any): any {
     }
     expect(read).toBe('read:0');
     // A mutation cannot both send and fetch, in either order: no frame, no request.
+    // `fetchsend` throws before staging a frame (socket stays open); `sendfetch`
+    // discards a staged frame so it latches the socket closed (#3003).
     const before = received.length;
-    await browser.tap('sendfetch');
     await browser.tap('fetchsend');
+    await browser.tap('sendfetch');
+    await until(s => s.resources.other.startsWith('Refused:') && !s.streams.some(x => x.name === 'other'));
     await browser.clock('settle');
     await new Promise(r => setTimeout(r, 300));
     expect(received.length).toBe(before);
     expect(counted).toBe(0);
     const refused = (await browser.logs()).lines.join('\n');
     expect(refused.match(/a mutation cannot both send on a socket and fetch/g)?.length).toBe(2);
+    // Reopen `other` for the remaining healthy tests.
+    await browser.tap('refresh-other');
+    await until(s => s.resources.other === 'open' && s.streams.some(x => x.name === 'other' && x.readyState === 1));
     // A mutation's fetch sends the request as it was when fetch was called.
     await browser.tap('captured');
     await until(s => JSON.stringify(s.slots.sent).includes('body:was=original'));

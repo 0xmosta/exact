@@ -1098,10 +1098,10 @@ impl<D: DataSource> Presenter<D> {
             }
         }
         // Socket frames of the commits that stood (LLP 1016.000 D7).
-        let executor = &self.executor;
+        let ex = &self.executor;
         self.host
             .runner_mut()
-            .publish_sockets(|batch| executor.socket(batch));
+            .publish_sockets(|b| ex.socket(b), |t, k, m| ex.fail_socket(t, k, m));
         let commands = self.host.take_commands();
         self.view_transition(&commands, top);
         if let Some(op) = self.host.router_op() {

@@ -208,7 +208,10 @@ fn the_mapper_answers_its_connection_by_id() {
             (ticket, SocketOp::End { connection: 3 }),
         ]
     );
-    r.socket_published(&sends[0], Ok(vec![(ticket, 1, 0)]));
+    r.socket_published(
+        &sends[0],
+        exact_runner::SocketPublished::ok(vec![(ticket, 1, 0)]),
+    );
     assert!(logged(&r, "listen send: 16 bytes (control, connection 3)"));
     assert!(logged(&r, "listen end (control, connection 3)"));
     assert!(

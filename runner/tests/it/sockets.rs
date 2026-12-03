@@ -320,7 +320,10 @@ fn a_send_before_open_is_refused_and_after_open_goes_out_once_the_commit_stands(
     assert_eq!(ops, [(said(), text("hi")), (said(), text("again"))]);
     // The host sent them: the counts and journal lines follow.
     for batch in &sends {
-        r.socket_published(batch, Ok(vec![(ticket, 1, 3)]));
+        r.socket_published(
+            batch,
+            exact_runner::SocketPublished::ok(vec![(ticket, 1, 3)]),
+        );
     }
     let state = exact_runner::agent::state(&r);
     assert!(
@@ -333,7 +336,10 @@ fn a_send_before_open_is_refused_and_after_open_goes_out_once_the_commit_stands(
     assert!(journal(&r).contains("socket send: 2 bytes (feed)"));
     r.socket_published(
         &sends[0],
-        Err("QuotaExceededError: socket buffer exceeds 1 MiB".into()),
+        exact_runner::SocketPublished::refused(
+            ticket,
+            "QuotaExceededError: socket buffer exceeds 1 MiB",
+        ),
     );
     assert!(journal(&r).contains(
         "send said failed: QuotaExceededError: socket buffer exceeds 1 MiB; socket frames were refused"
@@ -349,6 +355,21 @@ fn a_refused_commit_takes_its_frames_back() {
         r.take_socket_sends().is_empty(),
         "nothing of a refused commit"
     );
+    // Discarding an accepted data frame latches the socket closed (#3003) so
+    // subsequent turns cannot silently send past a gap.
+    let failed = r.take_failed_sockets();
+    assert_eq!(failed.len(), 1);
+    assert_eq!(failed[0].0, ticket);
+    assert_eq!(failed[0].1, exact_runner::FailureKind::Refused);
+    said(&mut r, "blocked");
+    assert!(
+        r.take_socket_sends().is_empty(),
+        "latched socket refuses further sends"
+    );
+    // Reopening a fresh socket resumes sending cleanly.
+    r.act("switch", vec![]).unwrap();
+    let fresh = r.take_requests()[0].ticket;
+    opened(&mut r, fresh);
     said(&mut r, "kept");
     assert_eq!(r.take_socket_sends().len(), 1);
 }
@@ -416,7 +437,10 @@ fn a_mapper_s_replies_go_out_after_each_frame_s_commit_in_arrival_order() {
     // The host refused a batch at publication: the journal names the mapper.
     r.socket_published(
         &sends[0],
-        Err("QuotaExceededError: socket buffer exceeds 1 MiB".into()),
+        exact_runner::SocketPublished::refused(
+            ticket,
+            "QuotaExceededError: socket buffer exceeds 1 MiB",
+        ),
     );
     assert!(journal(&r).contains(
         "mapper feed failed: QuotaExceededError: socket buffer exceeds 1 MiB; socket frames were refused"
@@ -516,7 +540,10 @@ fn an_answer_s_sends_go_out_as_each_of_its_turns_ends() {
     // The host refused a batch at publication: the journal names the answer.
     r.socket_published(
         &sends[0],
-        Err("QuotaExceededError: socket buffer exceeds 1 MiB".into()),
+        exact_runner::SocketPublished::refused(
+            ticket,
+            "QuotaExceededError: socket buffer exceeds 1 MiB",
+        ),
     );
     assert!(journal(&r).contains(
         "answer reply failed: QuotaExceededError: socket buffer exceeds 1 MiB; socket frames were refused"
@@ -563,7 +590,12 @@ fn an_answer_s_batch_on_a_socket_not_open_is_refused() {
 fn an_ask_s_snapshot_counts_the_batches_not_yet_taken() {
     let (mut r, ticket) = boot();
     opened(&mut r, ticket);
-    r.set_socket_reader(std::sync::Arc::new(move |t| (t == ticket).then_some(5)));
+    r.set_socket_reader(std::sync::Arc::new(move |t| {
+        (t == ticket).then_some(exact_runner::SocketBuffer {
+            bytes: 5,
+            messages: 0,
+        })
+    }));
     r.act("askAndSay", vec![Value::str("hello")]).unwrap();
     assert_eq!(r.data().seen.last(), Some(&vec![(0, 10)]));
     r.take_socket_sends();

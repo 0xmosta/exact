@@ -35,6 +35,13 @@ pub(crate) fn op_from_json(text: &str) -> Result<SocketOp, String> {
                 .unwrap_or("")
                 .to_string(),
         }),
+        Some("notifyWhenLow") => Ok(SocketOp::NotifyWhenLow(
+            j.get("threshold")
+                .and_then(Json::as_u64)
+                .and_then(|n| u32::try_from(n).ok())
+                .filter(|&n| n <= (1 << 20))
+                .ok_or("socket: a notifyWhenLow threshold that is not an integer in 0..=1048576")?,
+        )),
         // A child's (LLP 1133.007 D2; js/src/process.js), by incarnation.
         Some(op @ ("write" | "end" | "kill")) if j.get("incarnation").is_some() => {
             let incarnation = (j.get("incarnation").and_then(Json::as_u64))
@@ -75,15 +82,29 @@ pub(crate) fn op_from_json(text: &str) -> Result<SocketOp, String> {
 }
 
 /// The turn's socket snapshot, from the runner's by resource to the
-/// prelude's by stream ticket: what each handle's `bufferedAmount` starts
-/// from (op 15).
-pub(crate) fn snapshot(streams: &[(Key, Parked)], store: &Store) -> Vec<(u64, u64)> {
+/// prelude's by stream ticket: open tickets with buffered bytes and queued
+/// outbound data-frame counts (op 15).
+pub(crate) fn snapshot(streams: &[(Key, Parked)], store: &Store) -> Vec<(u64, u64, u32)> {
     (store.socket_buffered().iter())
         .filter_map(|&(resource, buffered)| {
             let ticket = streams.iter().find_map(|(key, parked)| {
                 (key.0 == Some(Target::Resource(resource))).then_some(parked.ticket)
             })?;
-            Some((ticket, buffered))
+            let messages = (store.socket_buffered_messages().iter())
+                .find(|(r, _)| *r == resource)
+                .map_or(0, |(_, n)| *n);
+            Some((ticket, buffered, messages))
+        })
+        .collect()
+}
+
+/// Prelude tickets whose active socket the runner synchronously latched closed (#3003).
+pub(crate) fn closed_snapshot(streams: &[(Key, Parked)], store: &Store) -> Vec<u64> {
+    (store.socket_closed().iter())
+        .filter_map(|&resource| {
+            streams.iter().find_map(|(key, parked)| {
+                (key.0 == Some(Target::Resource(resource))).then_some(parked.ticket)
+            })
         })
         .collect()
 }

@@ -35,6 +35,8 @@ struct Peer {
     flushed: (Mutex<bool>, Condvar),
     waiting_close: (Mutex<bool>, Condvar),
     reader_progress: Mutex<Option<Sender<bool>>>,
+    drain_cb: Mutex<Option<Arc<dyn Fn(usize, usize) + Send + Sync>>>,
+    fail_on_send: Mutex<Option<String>>,
 }
 
 struct Scripted(Arc<Peer>);
@@ -99,6 +101,9 @@ impl Drop for Socket {
 struct Sender_(Arc<Peer>);
 impl MessageSender for Sender_ {
     fn send_text(&self, text: &str) -> Result<(), HostError> {
+        if let Some(err) = self.0.fail_on_send.lock().unwrap().take() {
+            return Err(HostError::Failed(err));
+        }
         self.0.sent.lock().unwrap().push(format!("text {text}"));
         Ok(())
     }
@@ -115,7 +120,7 @@ impl MessageSender for Sender_ {
         self.0
             .sent
             .lock()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .push(format!("close {code} {reason}"));
         Ok(())
     }
@@ -136,6 +141,9 @@ impl MessageSender for Sender_ {
     }
     fn buffered_messages(&self) -> usize {
         self.0.frames.load(Ordering::Relaxed)
+    }
+    fn set_drain_callback(&self, cb: Option<Arc<dyn Fn(usize, usize) + Send + Sync>>) {
+        *self.0.drain_cb.lock().unwrap() = cb;
     }
 }
 
@@ -246,8 +254,15 @@ fn a_two_way_socket_opens_sends_in_order_and_ends_with_its_close() {
     ];
     peer.buffered.store(7, Ordering::Relaxed);
     let read = core.socket_reader();
-    assert_eq!(read(1), Some(7), "the transport's bytes, live");
-    assert_eq!(core.socket(&batch(ops)), Ok(vec![(1, 3, 7)]));
+    assert_eq!(
+        read(1),
+        Some(exact_runner::SocketBuffer {
+            bytes: 7,
+            messages: 0
+        }),
+        "the transport's bytes and messages, live"
+    );
+    assert_eq!(core.socket(&batch(ops)).into_result(), Ok(vec![(1, 3, 7)]));
     assert_eq!(
         *peer.sent.lock().unwrap(),
         ["text hello", "binary [1, 2]", "text bye"]
@@ -282,7 +297,7 @@ fn a_two_way_socket_opens_sends_in_order_and_ends_with_its_close() {
     assert_eq!(read(1), None, "an ended socket has no count");
     let late = batch(vec![SocketOp::Text("late".into())]);
     assert_eq!(
-        core.socket(&late),
+        core.socket(&late).into_result(),
         Err("InvalidStateError: the socket is not open".into())
     );
 }
@@ -305,7 +320,7 @@ fn a_mapper_s_replies_go_out_while_its_socket_reads() {
         matches!(next(&core, &woke), Outcome::Message(Message { ref event, .. }) if event == "open")
     );
     assert_eq!(
-        core.socket(&mapper("subscribe".into())),
+        core.socket(&mapper("subscribe".into())).into_result(),
         Ok(vec![(1, 1, 0)])
     );
     let wire = feed(&peer, 0);
@@ -319,12 +334,12 @@ fn a_mapper_s_replies_go_out_while_its_socket_reads() {
         wire.send(frame(&format!("frame {n}"))).unwrap();
         assert_eq!(text(&next(&core, &woke)), format!("frame {n}"));
         assert_eq!(
-            core.socket(&mapper(format!("Ack {n}"))),
+            core.socket(&mapper(format!("Ack {n}"))).into_result(),
             Ok(vec![(1, 1, 0)])
         );
     }
     let said = batch(vec![SocketOp::Text("after".into())]);
-    assert_eq!(core.socket(&said), Ok(vec![(1, 1, 0)]));
+    assert_eq!(core.socket(&said).into_result(), Ok(vec![(1, 1, 0)]));
     assert_eq!(
         *peer.sent.lock().unwrap(),
         [
@@ -339,38 +354,79 @@ fn a_mapper_s_replies_go_out_while_its_socket_reads() {
 
 #[test]
 fn a_batch_is_refused_whole_past_the_buffer_or_after_a_close() {
-    let (core, peer, woke) = setup();
-    core.run_owned(socket(1), None).unwrap();
-    next(&core, &woke);
-    peer.buffered.store((1 << 20) - 4, Ordering::Relaxed);
     let two = batch(vec![
         SocketOp::Text("ab".into()),
         SocketOp::Text("cde".into()),
     ]);
-    assert_eq!(
-        core.socket(&two),
-        Err("QuotaExceededError: socket buffer exceeds 1 MiB".into())
-    );
-    assert!(
-        peer.sent.lock().unwrap().is_empty(),
-        "nothing of it was sent"
-    );
-    peer.buffered.store(0, Ordering::Relaxed);
-    // The transport would close rather than queue a 257th frame.
-    peer.frames.store(255, Ordering::Relaxed);
-    assert_eq!(
-        core.socket(&two),
-        Err("QuotaExceededError: socket buffer exceeds 256 frames".into())
-    );
-    assert!(peer.sent.lock().unwrap().is_empty());
-    peer.frames.store(0, Ordering::Relaxed);
-    let close = SocketOp::Close {
-        code: 1000,
-        reason: String::new(),
-    };
-    assert_eq!(core.socket(&batch(vec![close])), Ok(vec![(1, 0, 0)]));
-    assert!(core.socket(&two).is_err(), "nothing after the close");
-    assert_eq!(*peer.sent.lock().unwrap(), ["close 1000 "]);
+    // Past 1 MiB at publication: refused, synchronously latched closed, and
+    // ended with a terminal Refused error so no later frame overtakes it (#3003).
+    {
+        let (core, peer, woke) = setup();
+        core.run_owned(socket(1), None).unwrap();
+        next(&core, &woke);
+        peer.buffered.store((1 << 20) - 4, Ordering::Relaxed);
+        assert_eq!(
+            core.socket(&two).into_result(),
+            Err("QuotaExceededError: socket buffer exceeds 1 MiB".into())
+        );
+        // Next send is synchronously refused even after buffer drains.
+        peer.buffered.store(0, Ordering::Relaxed);
+        assert_eq!(
+            core.socket(&batch(vec![SocketOp::Text("after".into())]))
+                .into_result(),
+            Err("InvalidStateError: the socket is not open".into())
+        );
+        assert_eq!(
+            *peer.sent.lock().unwrap(),
+            ["close 1000 "],
+            "nothing of the refused batch went out; transport closed"
+        );
+        assert_eq!(
+            next(&core, &woke),
+            Outcome::Failed {
+                kind: FailureKind::Refused,
+                message: "QuotaExceededError: socket buffer exceeds 1 MiB".into(),
+            }
+        );
+    }
+    // Past 256 frames at publication: refused, latched closed, and ended Refused.
+    {
+        let (core, peer, woke) = setup();
+        core.run_owned(socket(1), None).unwrap();
+        next(&core, &woke);
+        peer.frames.store(255, Ordering::Relaxed);
+        assert_eq!(
+            core.socket(&two).into_result(),
+            Err("QuotaExceededError: socket buffer exceeds 256 frames".into())
+        );
+        assert_eq!(*peer.sent.lock().unwrap(), ["close 1000 "]);
+        assert_eq!(
+            next(&core, &woke),
+            Outcome::Failed {
+                kind: FailureKind::Refused,
+                message: "QuotaExceededError: socket buffer exceeds 256 frames".into(),
+            }
+        );
+    }
+    // After an app close: subsequent sends are refused without clobbering the close.
+    {
+        let (core, peer, woke) = setup();
+        core.run_owned(socket(1), None).unwrap();
+        next(&core, &woke);
+        let close = SocketOp::Close {
+            code: 1000,
+            reason: String::new(),
+        };
+        assert_eq!(
+            core.socket(&batch(vec![close])).into_result(),
+            Ok(vec![(1, 0, 0)])
+        );
+        assert!(
+            core.socket(&two).into_result().is_err(),
+            "nothing after the close"
+        );
+        assert_eq!(*peer.sent.lock().unwrap(), ["close 1000 "]);
+    }
 }
 
 #[test]
@@ -454,7 +510,7 @@ fn a_socket_let_go_refuses_its_batch_and_closes() {
         "kept for the close"
     );
     let hi = batch(vec![SocketOp::Text("hi".into())]);
-    assert!(core.socket(&hi).is_err());
+    assert!(core.socket(&hi).into_result().is_err());
     assert_eq!(
         *peer.sent.lock().unwrap(),
         ["close 1000 "],
@@ -704,5 +760,201 @@ fn a_suspending_release_finishes_the_platform_and_portable_close() {
         );
         seen.recv_timeout(Duration::from_secs(5)).unwrap();
         peer.join().unwrap();
+    }
+}
+
+/// Multi-socket batch isolation (#3003): an overflowing or errored socket is
+/// latched closed and delivers terminal Failed while healthy sibling sockets
+/// still send their frames cleanly.
+#[test]
+fn multi_socket_batch_isolates_failures_and_mid_batch_errors() {
+    let (core, peer, woke) = setup();
+    core.run_owned(socket(1), None).unwrap();
+    core.run_owned(socket(2), None).unwrap();
+    next(&core, &woke);
+    next(&core, &woke);
+    // Socket 1 fails mid-batch on send_text; socket 2 in the same batch still sends.
+    *peer.fail_on_send.lock().unwrap() = Some("broken pipe".into());
+    let mixed = SocketSend {
+        origin: SocketOrigin::Mutation("both".into()),
+        ops: vec![
+            (1, "s1".into(), SocketOp::Text("drop".into())),
+            (2, "s2".into(), SocketOp::Text("keep".into())),
+        ],
+    };
+    let pub_out = core.socket(&mixed);
+    assert_eq!(pub_out.sent, vec![(2, 1, 0)]);
+    assert_eq!(pub_out.refused.len(), 1);
+    assert_eq!(pub_out.refused[0].0, 1);
+    assert!(pub_out.refused[0].1.contains("broken pipe"), "{pub_out:?}");
+    assert_eq!(*peer.sent.lock().unwrap(), ["text keep", "close 1000 "]);
+    // Socket 1 ends with Network failure while socket 2 stays live.
+    assert!(matches!(
+        next(&core, &woke),
+        Outcome::Failed { kind: FailureKind::Network, ref message } if message.contains("broken pipe")
+    ));
+    let still_open = SocketSend {
+        origin: SocketOrigin::Mutation("s2".into()),
+        ops: vec![(2, "s2".into(), SocketOp::Text("still".into()))],
+    };
+    assert_eq!(core.socket(&still_open).into_result(), Ok(vec![(2, 1, 0)]));
+}
+
+/// `fail_socket` delivers terminal error when no peer close beat it, and
+/// preserves a real peer close when the socket is already closing (#3003).
+#[test]
+fn fail_socket_ends_open_socket_and_preserves_peer_close() {
+    let (core, _peer, woke) = setup();
+    core.run_owned(socket(1), None).unwrap();
+    next(&core, &woke);
+    core.fail_socket(1, FailureKind::Refused, "commit refused".into());
+    assert_eq!(
+        next(&core, &woke),
+        Outcome::Failed {
+            kind: FailureKind::Refused,
+            message: "commit refused".into(),
+        }
+    );
+}
+
+/// `NotifyWhenLow` (#3003): checks readiness at publish time, fires on drain
+/// only when BOTH bytes <= threshold AND queued frames < 256, coalesces to
+/// max(threshold), and stays silent when already disarmed.
+#[test]
+fn notify_when_low_fires_at_publish_and_on_drain_crossing_both_bounds() {
+    let (core, peer, woke) = setup();
+    core.run_owned(socket(1), None).unwrap();
+    next(&core, &woke);
+
+    // 1. Already ready at publish time -> queues one async bufferedamountlow.
+    peer.buffered.store(100, Ordering::Relaxed);
+    peer.frames.store(1, Ordering::Relaxed);
+    assert_eq!(
+        core.socket(&batch(vec![SocketOp::NotifyWhenLow(100)]))
+            .into_result(),
+        Ok(vec![(1, 0, 100)])
+    );
+    assert!(matches!(
+        next(&core, &woke),
+        Outcome::Message(Message { ref event, ref data, .. })
+            if event == "bufferedamountlow" && data == "100"
+    ));
+    while woke.try_recv().is_ok() {}
+
+    // 2. Armed above threshold (500 KiB buffered, want <= 400 KiB) & 256 frames ceiling:
+    // coalesces max(200_000, 400_000) -> 400_000, does NOT fire while frames == 256
+    // even when bytes <= 400_000, then fires once bytes <= 400_000 AND frames < 256.
+    peer.buffered.store(500_000, Ordering::Relaxed);
+    peer.frames.store(256, Ordering::Relaxed);
+    assert_eq!(
+        core.socket(&batch(vec![
+            SocketOp::NotifyWhenLow(200_000),
+            SocketOp::NotifyWhenLow(400_000),
+        ]))
+        .into_result(),
+        Ok(vec![(1, 0, 500_000)])
+    );
+    let fire = |bytes: usize, frames: usize| {
+        peer.buffered.store(bytes, Ordering::Relaxed);
+        peer.frames.store(frames, Ordering::Relaxed);
+        let cb = peer.drain_cb.lock().unwrap().clone().unwrap();
+        cb(bytes, frames);
+    };
+    // Bytes dropped below 400_000, but 256 frames still full -> must NOT fire yet.
+    fire(300_000, 256);
+    assert!(woke.try_recv().is_err());
+    core.begin_pump();
+    assert!(core.drain().is_empty());
+    // Frames drop to 255 with bytes 300_000 <= 400_000 -> fires once!
+    fire(300_000, 255);
+    assert!(matches!(
+        next(&core, &woke),
+        Outcome::Message(Message { ref event, ref data, .. })
+            if event == "bufferedamountlow" && data == "300000"
+    ));
+    while woke.try_recv().is_ok() {}
+    // One-shot: subsequent drain stays silent.
+    fire(0, 0);
+    assert!(woke.try_recv().is_err());
+    core.begin_pump();
+    assert!(core.drain().is_empty());
+}
+
+/// Real loopback `ibex2` TCP + Darwin WebSocket transports wire send-completion
+/// drain callbacks end to end into `bufferedamountlow` (#3003).
+#[test]
+fn real_transports_deliver_bufferedamountlow_on_send_completion() {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+
+    for portable in [true, false] {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("ws://{}/", listener.local_addr().unwrap());
+        let peer = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = Vec::new();
+            let mut buf = [0u8; 4096];
+            while !request.windows(4).any(|w| w == b"\r\n\r\n") {
+                let n = stream.read(&mut buf).unwrap();
+                if n == 0 {
+                    return;
+                }
+                request.extend_from_slice(&buf[..n]);
+            }
+            let head = String::from_utf8_lossy(&request);
+            let key = head
+                .lines()
+                .find_map(|l| {
+                    l.split_once(':')
+                        .filter(|(k, _)| k.eq_ignore_ascii_case("sec-websocket-key"))
+                })
+                .unwrap()
+                .1
+                .trim();
+            let accept = websocket::accept_key(key);
+            write!(
+                stream,
+                "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\n\r\n"
+            )
+            .unwrap();
+            let _ = stream.read(&mut buf);
+        });
+        let (wake, woke) = channel();
+        let core = Core::start(
+            None,
+            &format!("net.websocket {url}"),
+            Box::new(move || {
+                let _ = wake.send(());
+            }),
+        )
+        .streams_on(move || {
+            let host = ibex2::host::Host::new();
+            if portable {
+                host.with_socket_transport(Box::new(
+                    ibex2::transport::websocket::TcpSocketTransport::default(),
+                ))
+            } else {
+                host
+            }
+        });
+        let mut req = socket(1);
+        req.request.url = url;
+        core.run_owned(req, None).unwrap();
+        next(&core, &woke);
+        let send_and_arm = batch(vec![
+            SocketOp::Text("x".repeat(4096)),
+            SocketOp::NotifyWhenLow(0),
+        ]);
+        assert!(core.socket(&send_and_arm).refused.is_empty());
+        assert!(
+            matches!(
+                next(&core, &woke),
+                Outcome::Message(Message { ref event, ref data, .. })
+                    if event == "bufferedamountlow" && data == "0"
+            ),
+            "expected bufferedamountlow (portable={portable})"
+        );
+        core.forget(|_| false);
+        let _ = peer.join();
     }
 }

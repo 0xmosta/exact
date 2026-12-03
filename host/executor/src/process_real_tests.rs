@@ -138,7 +138,7 @@ fn write(core: &Core, op: ProcessOp) {
         origin: SocketOrigin::Mutation("send".into()),
         ops: vec![(1, "server".into(), SocketOp::Process { incarnation: 1, op })],
     };
-    core.socket(&batch).unwrap();
+    core.socket(&batch).into_result().unwrap();
 }
 
 fn sh(script: &str) -> serde_json::Value {
@@ -884,7 +884,7 @@ fn writes_to_a_child_that_closed_its_stdin_are_dropped_and_drain() {
                 },
             )],
         };
-        let queued = core.socket(&batch);
+        let queued = core.socket(&batch).into_result();
         assert!(queued.is_ok(), "write {i}: {queued:?}");
         let seen: Vec<String> = collect(&core, &woke, |o| !o.is_empty())
             .iter()

@@ -106,6 +106,7 @@ export function convex(address: string, functions: ConvexFunctions, options: Con
       exactStream(event: StreamEvent, given?: Socket): ConvexLive {
         if (mine !== epoch) return snapshot();
         if (event.type === 'open') { socket = given; send(sync.opened()); }
+        else if (event.type === 'bufferedamountlow') return snapshot();
         else if (event.type === 'message') {
           try { if (typeof event.data === 'string') send(sync.frame(event.data)); }
           catch (e) {
@@ -116,8 +117,10 @@ export function convex(address: string, functions: ConvexFunctions, options: Con
           }
         } else {
           socket = undefined;
-          // A refusal (a frame over the ceiling, an origin outside the grants) would meet a new connection too.
-          const refused = event.type === 'error' && event.kind === 'Refused';
+          // Refusals before opening (grants/URL) or a server frame over the ceiling would meet a new connection too;
+          // once open, buffer/queue/commit-refusal discards end as `closed` so the app can reconnect (#3003).
+          const refused = event.type === 'error' && event.kind === 'Refused'
+            && (sync.status === 'connecting' || /ceiling|configured limit|grant/i.test(event.message ?? ''));
           const over = refused && /ceiling/.test(event.message ?? '') ? ': raise maxMessageBytes in convex()\'s options, or ask for less' : '';
           sync.closed(event.type === 'close' ? `the socket closed (${event.code ?? 1006})${event.reason ? `: ${event.reason}` : ''}` : `${event.message ?? 'the socket failed'}${over}`, refused);
         }

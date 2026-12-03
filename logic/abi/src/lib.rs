@@ -18,7 +18,7 @@ mod random;
 pub mod sources;
 
 /// Seam version, independent of the plan format version.
-pub const ABI: u32 = 12;
+pub const ABI: u32 = 13;
 /// Maximum request or response bytes, enforced on both sides.
 pub const MAX_MESSAGE: usize = exact_runner::MAX_HOST_WORK_BYTES;
 
@@ -156,7 +156,7 @@ pub fn call_request(
 }
 
 /// The call's socket turn (LLP 1016.003 D5): which sockets it may send on,
-/// and each open socket's resource, ticket and buffered bytes.
+/// and each open socket's resource, ticket, buffered bytes and buffered messages.
 fn encode_socket_turn(w: &mut Writer, store: &Store) {
     match store.socket_call() {
         SocketCall::None => w.u8(0),
@@ -173,9 +173,13 @@ fn encode_socket_turn(w: &mut Writer, store: &Store) {
         let buffered = (store.socket_buffered().iter())
             .find(|(i, _)| *i == resource)
             .map_or(0, |(_, n)| *n);
+        let messages = (store.socket_buffered_messages().iter())
+            .find(|(i, _)| *i == resource)
+            .map_or(0, |(_, n)| *n);
         w.u32(resource as u32);
         w.u64(ticket);
         w.u64(buffered);
+        w.u32(messages);
     }
 }
 fn read_socket_turn(r: &mut Reader<'_>, store: &mut Store) -> Result<(), String> {
@@ -189,33 +193,39 @@ fn read_socket_turn(r: &mut Reader<'_>, store: &mut Store) -> Result<(), String>
         _ => return Err("invalid socket call".into()),
     };
     let n = r.count().map_err(error)?;
-    let (mut open, mut buffered) = (Vec::with_capacity(n), Vec::with_capacity(n));
+    let (mut open, mut buffered, mut messages) = (
+        Vec::with_capacity(n),
+        Vec::with_capacity(n),
+        Vec::with_capacity(n),
+    );
     for _ in 0..n {
         let resource = r.u32().map_err(error)? as usize;
         open.push((resource, r.u64().map_err(error)?));
         buffered.push((resource, r.u64().map_err(error)?));
+        messages.push((resource, r.u32().map_err(error)?));
     }
     store.set_socket_call(call);
     store.set_socket_open(open);
     store.set_socket_buffered(buffered);
+    store.set_socket_buffered_messages(messages);
     Ok(())
 }
 
-/// What a call staged on sockets, by resource, and a mapper's overload.
+/// What a call staged on sockets, by resource, plus any invalid-op refusal.
 fn encode_socket_ops(w: &mut Writer, store: &mut Store) {
     // A socket handle stages nothing else (`Socket::send`); an operation a
     // source staged itself on the store's lower door fails the call.
     let (ops, other): (Vec<_>, Vec<_>) = (store.take_sockets().into_iter()).partition(|(_, op)| {
         matches!(
             op,
-            SocketOp::Text(_) | SocketOp::Binary(_) | SocketOp::Close { .. }
+            SocketOp::Text(_)
+                | SocketOp::Binary(_)
+                | SocketOp::Close { .. }
+                | SocketOp::NotifyWhenLow(_)
         )
     });
-    if !other.is_empty() {
-        store.note_socket_overload(
-            "a Rust module's socket operation is text, binary or a close".into(),
-        );
-    }
+    let invalid = (!other.is_empty())
+        .then_some("a Rust module's socket operation is text, binary, a close or notifyWhenLow");
     w.u32(ops.len() as u32);
     for (resource, op) in ops {
         w.u32(resource as u32);
@@ -233,11 +243,15 @@ fn encode_socket_ops(w: &mut Writer, store: &mut Store) {
                 w.u16(code);
                 w.string(&reason);
             }
+            SocketOp::NotifyWhenLow(threshold) => {
+                w.u8(3);
+                w.u32(threshold);
+            }
             _ => unreachable!("partitioned above"),
         }
     }
-    w.u8(u8::from(store.socket_overload().is_some()));
-    w.string(store.socket_overload().unwrap_or(""));
+    w.u8(u8::from(invalid.is_some()));
+    w.string(invalid.unwrap_or(""));
 }
 #[allow(clippy::type_complexity)]
 fn read_socket_ops(r: &mut Reader<'_>) -> Result<(Vec<(usize, SocketOp)>, Option<String>), String> {
@@ -252,16 +266,17 @@ fn read_socket_ops(r: &mut Reader<'_>) -> Result<(Vec<(usize, SocketOp)>, Option
                 code: r.u16().map_err(error)?,
                 reason: r.string().map_err(error)?,
             },
+            3 => SocketOp::NotifyWhenLow(r.u32().map_err(error)?),
             _ => return Err("invalid socket operation".into()),
         };
         ops.push((resource, op));
     }
-    let overload = match (r.u8().map_err(error)?, r.string().map_err(error)?) {
+    let invalid = match (r.u8().map_err(error)?, r.string().map_err(error)?) {
         (0, _) => None,
         (1, why) => Some(why),
-        _ => return Err("invalid socket overload".into()),
+        _ => return Err("invalid socket error".into()),
     };
-    Ok((ops, overload))
+    Ok((ops, invalid))
 }
 
 /// Encode an overlay operation (additive, as later outcome tags were): the
@@ -1022,7 +1037,7 @@ pub fn call_reply(data: &[u8], store: &mut Store) -> Result<Answer, DataError> {
         Socket::new(resource, ticket).send(store, op)?;
     }
     if let Some(why) = overload {
-        store.note_socket_overload(why);
+        return Err(DataError::Unavailable(why));
     }
     result
 }

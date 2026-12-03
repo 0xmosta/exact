@@ -502,7 +502,10 @@ export function readSocket(url, limit, message, controller, protocol, idleMs, pr
   const encoder = new TextEncoder(), MAX_BYTES = 1048576, MAX_FRAMES = protocol ? 256 : 4096;
   const failed = (kind, text) => ({ kind, status: 0, headers: '', body: encoder.encode(text) });
   return new Promise((resolve) => {
-    let socket, opened = false, ended = false, timer = null, queue = [], stamps = [], bytes = 0, sent = 0, quiet = null;
+    let socket, opened = false, ended = false, failedLatch = false, forcedOutcome = null;
+    let timer = null, queue = [], stamps = [], bytes = 0, sent = 0, quiet = null;
+    let lowWater = null, lowTimer = null, lowDelay = 4;
+    const clearLow = () => { lowWater = null; if (lowTimer !== null) { clearTimeout(lowTimer); lowTimer = null; } lowDelay = 4; };
     // A two-way socket's frames commit one by one (D7); a receive-only one's waiting messages, as one batch.
     const flush = () => {
       clearTimeout(timer); timer = null;
@@ -514,10 +517,10 @@ export function readSocket(url, limit, message, controller, protocol, idleMs, pr
     };
     const end = (outcome) => {
       if (ended) return;
-      ended = true; clearTimeout(timer); clearTimeout(quiet); queue = []; stamps = []; bytes = 0;
+      ended = true; clearTimeout(timer); clearTimeout(quiet); clearLow(); queue = []; stamps = []; bytes = 0;
       controller.signal.removeEventListener('abort', abort);
       try { socket?.close(1000); } catch {}
-      resolve(outcome);
+      resolve(forcedOutcome ?? outcome);
     };
     const abort = () => end(failed(4, 'request aborted'));
     // What it had accepted is delivered first; the timeout then ends it, before the close this end sends is answered.
@@ -528,13 +531,26 @@ export function readSocket(url, limit, message, controller, protocol, idleMs, pr
     controller.signal.addEventListener('abort', abort);
     heard();
     const check = size => {
-      if (ended || socket.readyState !== 1) throw new DOMException('the socket is not open', 'InvalidStateError');
+      if (ended || failedLatch || socket.readyState !== 1) throw new DOMException('the socket is not open', 'InvalidStateError');
       if (!protocol.admit()) throw new Error("outside the app's grants (net.websocket)");
-      if (socket.bufferedAmount + size > MAX_BYTES) throw new DOMException('socket buffer exceeds 1 MiB', 'QuotaExceededError');
+      if (size > 0 && socket.bufferedAmount + size > MAX_BYTES) throw new DOMException('socket buffer exceeds 1 MiB', 'QuotaExceededError');
+    };
+    // Host-internal timer outside the app's virtual clock, active only while armed above threshold (#3003).
+    const pollLow = () => {
+      lowTimer = null;
+      if (ended || failedLatch || socket.readyState !== 1 || lowWater === null) return clearLow();
+      if (socket.bufferedAmount <= lowWater) {
+        const amount = socket.bufferedAmount;
+        clearLow();
+        message({ event: 'bufferedamountlow', id: '', data: '', bufferedAmount: amount, coalesced: 0, protocol: socket.protocol });
+        return;
+      }
+      lowDelay = Math.min(lowDelay * 2, 16);
+      lowTimer = setTimeout(pollLow, lowDelay);
     };
     protocol?.socket(Object.freeze({
-      get readyState() { return ended ? 3 : socket.readyState; },
-      get bufferedAmount() { return ended ? 0 : socket.bufferedAmount; },
+      get readyState() { return ended || failedLatch ? 3 : socket.readyState; },
+      get bufferedAmount() { return ended || failedLatch ? 0 : socket.bufferedAmount; },
       get sent() { return sent; },
       check,
       send(data) {
@@ -545,7 +561,22 @@ export function readSocket(url, limit, message, controller, protocol, idleMs, pr
         check(0);
         if (code !== 1000 && (!Number.isInteger(code) || code < 3000 || code > 4999)) throw new DOMException('invalid socket close code', 'InvalidAccessError');
         if (typeof reason !== 'string' || encoder.encode(reason).length > 123) throw new SyntaxError('socket close reason exceeds 123 UTF-8 bytes');
+        clearLow();
         socket.close(code, reason);
+      },
+      notifyWhenLow(threshold = 0) {
+        check(0);
+        lowWater = lowWater === null ? threshold : Math.max(lowWater, threshold);
+        lowDelay = 4;
+        if (lowTimer === null) lowTimer = setTimeout(pollLow, socket.bufferedAmount <= lowWater ? 0 : lowDelay);
+      },
+      // Synchronously latch closed and schedule one terminal `error` event when accepted frames are discarded (#3003).
+      fail(kind, why) {
+        if (ended || failedLatch || socket.readyState >= 2) return;
+        failedLatch = true;
+        forcedOutcome = failed(kind, why);
+        clearLow();
+        setTimeout(() => { flush(); end(forcedOutcome); }, 0);
       },
     }));
     socket.onopen = () => {

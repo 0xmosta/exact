@@ -266,7 +266,10 @@ fn the_mapper_subscribes_on_open_answers_frames_and_a_mutation_sends() {
         (sends[0].origin.clone(), sends[0].ops[0].2.clone()),
         (said(), SocketOp::Text("hi".into()))
     );
-    r.socket_published(&sends[0], Ok(vec![(feed, 1, 2)]));
+    r.socket_published(
+        &sends[0],
+        exact_runner::SocketPublished::ok(vec![(feed, 1, 2)]),
+    );
     let state = exact_runner::agent::state(&r);
     assert!(
         state.contains(r#""readyState":1,"bufferedAmount":2,"sent":1"#),
@@ -277,10 +280,12 @@ fn the_mapper_subscribes_on_open_answers_frames_and_a_mutation_sends() {
 
 #[test]
 fn a_frame_or_mutation_that_fails_sends_nothing_it_staged() {
-    let (mut r, feed, _) = boot();
+    let (mut r, feed, side) = boot();
     open(&mut r, feed);
+    open(&mut r, side);
     r.take_socket_sends();
-    // A mutation that sends must answer now: one that fetches too is refused.
+    // A mutation that sends must answer now: one that fetches too is refused
+    // and latches the affected socket closed (#3003) without harming siblings.
     act(&mut r, "sayThenFetch", &[]);
     assert!(r.take_socket_sends().is_empty());
     assert!(r
@@ -288,14 +293,21 @@ fn a_frame_or_mutation_that_fails_sends_nothing_it_staged() {
         .iter()
         .all(|o| !o.request.url.ends_with("/fetch")));
     assert!(journal(&r).contains("a socket mutation must answer synchronously"));
-    // A frame whose value is outside the shape fails, and ends the stream.
-    let _ = r.fulfill(feed, message("", "misshapen"));
+    let failed = r.take_failed_sockets();
+    assert_eq!(failed.len(), 1);
+    assert_eq!(failed[0].0, feed);
+    // A frame on the still-open sibling whose value is outside the shape fails,
+    // discards its staged frame, and latches that socket closed too.
+    let _ = r.fulfill(side, message("", "misshapen"));
     assert!(r.take_socket_sends().is_empty());
     assert!(
-        journal(&r).contains("mapper feed failed:"),
+        journal(&r).contains("mapper side failed:"),
         "{}",
         journal(&r)
     );
+    let failed = r.take_failed_sockets();
+    assert_eq!(failed.len(), 1);
+    assert_eq!(failed[0].0, side);
 }
 
 #[test]
@@ -352,7 +364,7 @@ fn a_handle_from_before_a_refresh_is_stale() {
 }
 
 #[test]
-fn a_mapper_past_the_bounds_fails_its_frame_even_when_it_ignores_the_error() {
+fn a_mapper_catching_quota_exceeded_keeps_earlier_frames_and_commits() {
     let (mut r, feed, _) = boot();
     open(&mut r, feed);
     r.take_socket_sends();
@@ -365,15 +377,24 @@ fn a_mapper_past_the_bounds_fails_its_frame_even_when_it_ignores_the_error() {
         r.data().refused,
         ["QuotaExceededError: socket mutation exceeds 256 operations"]
     );
-    let _ = r.fulfill(feed, message("", "flood"));
-    assert!(r.take_socket_sends().is_empty());
-    assert!(journal(&r).contains("QuotaExceededError: socket mapper call exceeds 256 operations"));
+    // A mapper that ignores/catches QuotaExceededError keeps the 256 frames
+    // staged before the refusal and commits its snapshot cleanly (#3003).
+    r.fulfill(feed, message("", "flood")).unwrap();
+    let mapper_sends = r.take_socket_sends();
+    assert_eq!(mapper_sends.len(), 1);
+    assert_eq!(mapper_sends[0].ops.len(), 256);
+    assert_eq!(r.resource("feed"), Some(&Value::str("message flood")));
 }
 
 #[test]
 fn the_transport_s_buffer_bounds_a_send() {
     let (mut r, feed, _) = boot();
-    r.set_socket_reader(std::sync::Arc::new(|_| Some((1 << 20) - 1)));
+    r.set_socket_reader(std::sync::Arc::new(|_| {
+        Some(exact_runner::SocketBuffer {
+            bytes: (1 << 20) - 1,
+            messages: 0,
+        })
+    }));
     open(&mut r, feed);
     assert!(
         r.take_socket_sends().is_empty(),

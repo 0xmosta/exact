@@ -132,3 +132,76 @@ test('protocols on a non-socket request are refused before fetching', async () =
     expect(hits).toBe(0);
   } finally { globalThis.fetch = original; }
 });
+
+test('owned socket fail() latches closed synchronously, delivers terminal error, and preserves pre-existing peer close (#3003)', async () => {
+  let done, handle;
+  const messages = [], controller = new AbortController();
+  fakeSocket(wire => {
+    done = readSocket('ws://example.test', 1024, m => messages.push(m), controller,
+      { socket: h => { handle = h; }, admit: () => true });
+    wire().readyState = 1; wire().onopen();
+    // close() is exempt from MAX_BYTES check when buffer is already at 1 MiB.
+    wire().bufferedAmount = 1048576;
+    expect(() => handle.send('over')).toThrow('buffer');
+    // fail() synchronously latches readyState = 3 and blocks subsequent send().
+    handle.fail(2, 'QuotaExceededError: socket buffer exceeds 1 MiB');
+    expect(handle.readyState).toBe(3);
+    expect(() => handle.send('after-fail')).toThrow('not open');
+  });
+  const outcome = await done;
+  expect(outcome.kind).toBe(2);
+  expect(new TextDecoder().decode(outcome.body)).toContain('QuotaExceededError');
+
+  // If peer already closed, fail() preserves the real peer close code/reason.
+  let peerDone, peerHandle;
+  fakeSocket(wire => {
+    peerDone = readSocket('ws://example.test', 1024, () => {}, new AbortController(),
+      { socket: h => { peerHandle = h; }, admit: () => true });
+    wire().readyState = 1; wire().onopen();
+    wire().readyState = 3; wire().onclose({ code: 4002, reason: 'peer-bye', wasClean: true });
+    peerHandle.fail(2, 'late refusal');
+  });
+  expect((await peerDone).close).toEqual({ code: 4002, reason: 'peer-bye', wasClean: true });
+});
+
+test('owned socket notifyWhenLow fires asynchronously on publish-time ready and drain crossing, coalesces, and disarms on close (#3003)', async () => {
+  let done, handle, raw;
+  const messages = [], controller = new AbortController();
+  fakeSocket(wire => {
+    done = readSocket('ws://example.test', 1024, m => messages.push(m), controller,
+      { socket: h => { handle = h; }, admit: () => true });
+    raw = wire();
+    raw.readyState = 1; raw.onopen();
+    // 1. Already <= threshold at arm time: fires asynchronously (not synchronously), one-shot.
+    raw.bufferedAmount = 128;
+    handle.notifyWhenLow(256);
+    expect(messages.map(m => m.event)).toEqual(['open']);
+  });
+  await new Promise(r => setTimeout(r, 20));
+  expect(messages.map(m => [m.event, m.bufferedAmount])).toEqual([['open', undefined], ['bufferedamountlow', 128]]);
+
+  // 2. Armed above threshold (500 KiB buffered, coalescing max(100 KiB, 400 KiB) = 400 KiB):
+  // stays silent while > 400 KiB, fires once when dropping to 350 KiB.
+  raw.bufferedAmount = 500_000;
+  handle.notifyWhenLow(100_000);
+  handle.notifyWhenLow(400_000);
+  await new Promise(r => setTimeout(r, 25));
+  expect(messages.length).toBe(2);
+  raw.bufferedAmount = 350_000;
+  await new Promise(r => setTimeout(r, 40));
+  expect(messages.at(-1)).toMatchObject({ event: 'bufferedamountlow', bufferedAmount: 350_000 });
+  // One-shot: stays silent on further drain.
+  raw.bufferedAmount = 0;
+  await new Promise(r => setTimeout(r, 30));
+  expect(messages.length).toBe(3);
+
+  // 3. close() disarms an armed notifyWhenLow cleanly even at 1 MiB buffered.
+  raw.bufferedAmount = 1048576;
+  handle.notifyWhenLow(0);
+  handle.close(1000, 'full');
+  raw.bufferedAmount = 0;
+  await new Promise(r => setTimeout(r, 30));
+  expect(messages.length).toBe(3);
+  controller.abort();
+  await done;
+});

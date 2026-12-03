@@ -325,6 +325,32 @@
         return 0;
       }
     }
+    function bufferedMessages(owner) {
+      if (owner.listen || owner.event) return 0;
+      try {
+        return Number(host(15, String(owner.ticket), "messages")) || 0;
+      } catch (e) {
+        return 0;
+      }
+    }
+    function isOpen(owner, byMutation) {
+      if (owner.state !== 1) return false;
+      if (!owner.listen && !owner.event && !byMutation) {
+        try {
+          if (host(15, String(owner.ticket), "open") === "0") {
+            owner.state = 3;
+            return false;
+          }
+        } catch (e) {}
+      }
+      return true;
+    }
+    function isDataFrame(op) {
+      return op.op === "text" || op.op === "binary";
+    }
+    function countsAsFrame(op) {
+      return op.op !== "close" && op.op !== "notifyWhenLow";
+    }
     function turn(owner) {
       var m = env.mapping();
       return m && m.owner === owner ? m : env.current();
@@ -354,32 +380,47 @@
             (owner.listen ? "listener" : "socket") +
             "'s own mapper or an answer in flight"
         );
-      if (owner.state !== 1 || target.state !== 1 || (answer && byMutation)) throw closed(what);
+      if (!isOpen(owner, byMutation) || target.state !== 1 || (answer && byMutation)) throw closed(what);
       if (mapper && owner.listen && mapping.connection !== target) throw closed(what);
       if (answer) return sendNow(owner, target, call, op);
       if (!mapper && call.tickets.length) {
         call.socketConflict = true;
         throw new Error(env.conflict);
       }
-      // Fails a mapper's snapshot, caught or not.
-      var over = function (what) {
-        var e = quota(what);
-        if (mapper) call.overload = e;
-        return e;
-      };
       var ops = call.socketOps || (call.socketOps = []),
         bytes = op.size,
         mine = op.size,
+        frames = 0,
+        mineFrames = 0,
         kind = mapper ? "mapper call" : "mutation";
-      if (ops.length >= SOCKET_OPS) throw over("socket " + kind + " exceeds 256 operations");
       for (var i = 0; i < ops.length; i++) {
         if (ops[i].target === target && ops[i].ends) throw closed(what);
+        if (countsAsFrame(ops[i])) frames++;
         bytes += ops[i].size;
-        if (ops[i].owner === owner) mine += ops[i].size;
+        if (ops[i].owner === owner) {
+          mine += ops[i].size;
+          if (isDataFrame(ops[i])) mineFrames++;
+        }
       }
-      // The turn's payload as a whole; this socket's buffer with what it stages on it.
-      if (bytes > SOCKET_BYTES) throw over("socket " + kind + " exceeds 1 MiB");
-      if (buffered(owner) + mine > SOCKET_BYTES) throw over("socket buffer exceeds 1 MiB");
+      if (op.op === "notifyWhenLow") {
+        for (var j = 0; j < ops.length; j++) {
+          if (ops[j].owner === owner && ops[j].op === "notifyWhenLow") {
+            ops[j].threshold = Math.max(ops[j].threshold, op.threshold);
+            return;
+          }
+        }
+        op.owner = owner;
+        op.target = target;
+        ops.push(op);
+        return;
+      }
+      if (countsAsFrame(op)) {
+        if (frames >= SOCKET_OPS) throw quota("socket " + kind + " exceeds 256 operations");
+        if (bytes > SOCKET_BYTES) throw quota("socket " + kind + " exceeds 1 MiB");
+        if (buffered(owner) + mine > SOCKET_BYTES) throw quota("socket buffer exceeds 1 MiB");
+        if (isDataFrame(op) && bufferedMessages(owner) + mineFrames >= SOCKET_OPS)
+          throw quota("socket buffer exceeds 256 frames");
+      }
       op.owner = owner;
       op.target = target;
       ops.push(op);
@@ -388,18 +429,29 @@
     function sendNow(owner, target, call, op) {
       var sent = call.socketSent || (call.socketSent = { ops: 0, bytes: 0, closed: [] });
       if (sent.closed.indexOf(target) >= 0) throw closed(owner.listen ? "connection" : "socket");
-      if (sent.ops >= SOCKET_OPS) throw quota("socket answer exceeds 256 operations");
-      if (sent.bytes + op.size > SOCKET_BYTES) throw quota("socket answer exceeds 1 MiB");
-      if (buffered(owner) + op.size > SOCKET_BYTES) throw quota("socket buffer exceeds 1 MiB");
-      sent.ops++;
-      sent.bytes += op.size;
+      if (countsAsFrame(op)) {
+        if (sent.ops >= SOCKET_OPS) throw quota("socket answer exceeds 256 operations");
+        if (sent.bytes + op.size > SOCKET_BYTES) throw quota("socket answer exceeds 1 MiB");
+        if (buffered(owner) + op.size > SOCKET_BYTES) throw quota("socket buffer exceeds 1 MiB");
+        if (isDataFrame(op) && bufferedMessages(owner) >= SOCKET_OPS)
+          throw quota("socket buffer exceeds 256 frames");
+        sent.ops++;
+        sent.bytes += op.size;
+      }
       if (op.ends) sent.closed.push(target);
       host(17, String(owner.ticket), wire(op));
     }
     // `op.wire`: a child's operation as js/src/process.js spells it.
     function wire(op) {
       return JSON.stringify(
-        op.wire || { op: op.op, data: op.data, code: op.code, reason: op.reason, connection: op.connection }
+        op.wire || {
+          op: op.op,
+          data: op.data,
+          code: op.code,
+          reason: op.reason,
+          connection: op.connection,
+          threshold: op.threshold,
+        }
       );
     }
     function socketOwner(ticket, byMutation) {
@@ -418,7 +470,7 @@
       owner.amount = amount;
       owner.handle = Object.freeze({
         get readyState() {
-          return owner.state;
+          return isOpen(owner, byMutation) ? 1 : owner.state;
         },
         get bufferedAmount() {
           return amount();
@@ -439,6 +491,12 @@
           if (typeof reason !== "string" || utf8Length(reason) > 123)
             throw new SyntaxError("socket close reason exceeds 123 UTF-8 bytes");
           stage(owner, owner, { op: "close", code: code, reason: reason, size: 0, ends: true }, byMutation);
+        },
+        notifyWhenLow: function (threshold) {
+          if (threshold === undefined) threshold = 0;
+          if (typeof threshold !== "number" || !Number.isInteger(threshold) || threshold < 0 || threshold > SOCKET_BYTES)
+            throw new RangeError("socket.notifyWhenLow threshold must be an integer from 0 to 1048576");
+          stage(owner, owner, { op: "notifyWhenLow", threshold: threshold, size: 0 }, byMutation);
         },
       });
       return owner;
@@ -1252,6 +1310,24 @@
     toBase64: toBase64,
     utf8Length: utf8Length,
     messageData: messageData,
+    messageEvent: function (m) {
+      if (m.event === "bufferedamountlow")
+        return {
+          type: "bufferedamountlow",
+          data: "",
+          lastEventId: "",
+          coalesced: 0,
+          protocol: m.protocol,
+          bufferedAmount: Number(m.data) || 0,
+        };
+      return {
+        type: m.event || "message",
+        data: messageData(m),
+        lastEventId: m.id,
+        coalesced: m.coalesced,
+        protocol: m.protocol,
+      };
+    },
     gateDecode: door ? gateDecode : undefined,
     longPollOf: longPollOf,
     uploadOf: uploadOf,

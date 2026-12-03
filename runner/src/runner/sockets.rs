@@ -14,9 +14,56 @@ use crate::request::{SocketOp, SocketOrigin, SocketSend};
 #[path = "listen.rs"]
 mod listen;
 
-/// The host's live count of the bytes a socket's transport buffers, by the
-/// socket's stream ticket; `None` for a ticket it holds no socket for.
-pub type SocketReader = std::sync::Arc<dyn Fn(u64) -> Option<u64> + Send + Sync>;
+/// A socket transport's live outbound buffer counts: queued bytes and queued
+/// outbound data frames (LLP 1016.000 D7, #3003).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SocketBuffer {
+    /// Queued outbound bytes.
+    pub bytes: u64,
+    /// Queued outbound data frames.
+    pub messages: u32,
+}
+
+/// The host's live view of a socket transport's outbound buffer, by stream
+/// ticket; `None` for a ticket it holds no socket for.
+pub type SocketReader = std::sync::Arc<dyn Fn(u64) -> Option<SocketBuffer> + Send + Sync>;
+
+/// Per-socket outcome of publishing one [`SocketSend`] batch (LLP 1016.000 D7,
+/// #3003): healthy sockets succeed independently while any refused or errored
+/// socket is reported by ticket and latched closed.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SocketPublished {
+    /// `(ticket, frames_sent, buffered_bytes)` for each socket whose operations went out.
+    pub sent: Vec<(u64, u64, u64)>,
+    /// `(ticket, reason)` for each socket whose operations were refused or failed.
+    pub refused: Vec<(u64, String)>,
+}
+
+impl SocketPublished {
+    /// Convenience constructor when every socket in a batch succeeded.
+    pub fn ok(sent: Vec<(u64, u64, u64)>) -> Self {
+        Self {
+            sent,
+            refused: Vec::new(),
+        }
+    }
+
+    /// Convenience constructor when one socket in a batch was refused.
+    pub fn refused(ticket: u64, why: impl Into<String>) -> Self {
+        Self {
+            sent: Vec::new(),
+            refused: vec![(ticket, why.into())],
+        }
+    }
+
+    /// Collapse into a single-batch `Result`, returning the first refusal if any.
+    pub fn into_result(self) -> Result<Vec<(u64, u64, u64)>, String> {
+        match self.refused.into_iter().next() {
+            Some((_, why)) => Err(why),
+            None => Ok(self.sent),
+        }
+    }
+}
 
 /// The host's live views of its sockets and listeners, when it has them.
 #[derive(Clone, Default)]
@@ -29,52 +76,65 @@ pub(super) struct Readers {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct SocketState {
     /// The WebSocket `readyState` as the runner knows it: 0 until the
-    /// socket's `open` is delivered (a listener's `listening`), then 1. Its
-    /// end takes the stream away.
+    /// socket's `open` is delivered (a listener's `listening`), then 1; 3 when
+    /// latched closed after accepted data frames were discarded. Its end takes
+    /// the stream away.
     pub ready_state: u8,
     /// Frames the host has accepted for sending.
     pub sent: u64,
     /// The transport's buffered bytes as of the last turn or publication.
     pub buffered: u64,
+    /// The transport's buffered outbound data frames as of the last turn.
+    pub buffered_messages: u32,
     /// A local listener's address, where it stands (LLP 1133.005 D2).
     pub listen: Option<crate::listen::Standing>,
 }
 
 impl<D: DataSource> Runner<D> {
-    /// Read each socket's buffered bytes from the host's transport with
-    /// `reader`, at the start of every turn that may read a handle.
+    /// Read each socket's buffered bytes and frames from the host's transport
+    /// with `reader`, at the start of every turn that may read a handle.
     pub fn set_socket_reader(&mut self, reader: SocketReader) {
         self.socket_reader.buffered = Some(reader);
     }
 
     /// Before every turn that may read a handle (a mutation's, a mapper's,
-    /// an answer's): each open socket's buffered bytes, fresh from the
-    /// transport, as its handle's `bufferedAmount` reads them for the whole
-    /// turn (WHATWG's count at the task's start, plus what the turn itself
-    /// stages), with the batches of earlier turns the host has not taken.
-    /// Without a reader, the count the last publication left.
+    /// an answer's): each open socket's buffered bytes and outbound data-frame
+    /// count, fresh from the transport, plus earlier turns' batches the host
+    /// has not taken. Without a reader, the counts the last turn/publication left.
     pub(super) fn snapshot_sockets(&mut self) {
-        let (mut snapshot, mut open) = (Vec::new(), Vec::new());
+        let (mut snapshot, mut messages, mut open, mut closed) =
+            (Vec::new(), Vec::new(), Vec::new(), Vec::new());
         for p in &mut self.pending {
             let (Target::Resource(i), Some(socket)) =
                 (p.target, p.stream.as_mut().and_then(|s| s.socket.as_mut()))
             else {
                 continue;
             };
-            if socket.ready_state == 1 {
+            if socket.ready_state == 3 && socket.listen.is_none() {
+                closed.push(i);
+            } else if socket.ready_state == 1 {
                 let reader = self.socket_reader.buffered.as_ref();
-                if let Some(buffered) = reader.and_then(|r| r(p.ticket)) {
-                    socket.buffered = buffered;
+                if let Some(buf) = reader.and_then(|r| r(p.ticket)) {
+                    socket.buffered = buf.bytes;
+                    socket.buffered_messages = buf.messages;
                 }
-                let held = (self.sockets.iter().flat_map(|b| &b.ops))
+                let held_bytes: u64 = (self.sockets.iter().flat_map(|b| &b.ops))
                     .filter(|(t, ..)| *t == p.ticket)
-                    .map(|(.., op)| op.size() as u64);
-                snapshot.push((i, socket.buffered + held.sum::<u64>()));
+                    .map(|(.., op)| op.size() as u64)
+                    .sum();
+                let held_msgs = (self.sockets.iter().flat_map(|b| &b.ops))
+                    .filter(|(t, _, op)| *t == p.ticket && op.is_data_frame())
+                    .count()
+                    .min(u32::MAX as usize) as u32;
+                snapshot.push((i, socket.buffered.saturating_add(held_bytes)));
+                messages.push((i, socket.buffered_messages.saturating_add(held_msgs)));
                 open.push((i, p.ticket));
             }
         }
         self.store.set_socket_buffered(snapshot);
+        self.store.set_socket_buffered_messages(messages);
         self.store.set_socket_open(open);
+        self.store.set_socket_closed(closed);
     }
 
     /// The answer to a mutation's send (`target`), which may send on its module's open sockets
@@ -149,7 +209,7 @@ impl<D: DataSource> Runner<D> {
     pub fn socket_buffered(&self, ticket: u64, last: u64) -> u64 {
         (self.socket_reader.buffered.as_ref())
             .and_then(|read| read(ticket))
-            .unwrap_or(last)
+            .map_or(last, |buf| buf.bytes)
     }
 
     /// Address the operations mutation `m`'s answer staged to the open
@@ -159,7 +219,7 @@ impl<D: DataSource> Runner<D> {
     pub(super) fn stage_sockets(
         &mut self,
         m: usize,
-        staged: Vec<(usize, SocketOp)>,
+        staged: &[(usize, SocketOp)],
     ) -> Result<(), String> {
         if staged.is_empty() {
             return Ok(());
@@ -176,12 +236,12 @@ impl<D: DataSource> Runner<D> {
     #[allow(clippy::type_complexity)]
     fn address(
         &self,
-        staged: Vec<(usize, SocketOp)>,
+        staged: &[(usize, SocketOp)],
     ) -> Result<Vec<(u64, String, SocketOp)>, String> {
         let mut ops = Vec::with_capacity(staged.len());
         for (i, op) in staged {
             let open = self.pending.iter().find(|p| {
-                p.target == Target::Resource(i)
+                p.target == Target::Resource(*i)
                     && p.stream
                         .and_then(|s| s.socket)
                         .is_some_and(|s| s.ready_state == 1)
@@ -189,7 +249,7 @@ impl<D: DataSource> Runner<D> {
             let Some(p) = open else {
                 return Err("InvalidStateError: the socket is not open".into());
             };
-            ops.push((p.ticket, self.target_name(p.target), op));
+            ops.push((p.ticket, self.target_name(p.target), op.clone()));
         }
         Ok(ops)
     }
@@ -197,31 +257,125 @@ impl<D: DataSource> Runner<D> {
     /// Address what `target`'s answer sent in the turn just run, one batch
     /// in the order it made them, behind the batches of earlier turns. It
     /// goes out once the commit that ran the turn stands, whatever the
-    /// turn's answer was ([`Runner::refuse_batches`]); a batch with an
-    /// operation on a socket that is not open is refused whole, and said.
+    /// turn's answer was ([`Runner::refuse_batches`]); operations on any
+    /// socket that is not open are refused while healthy sockets still go.
     pub(super) fn stage_answer(&mut self, target: Target) {
         let staged = self.store.take_answer_sockets();
         if staged.is_empty() {
             return;
         }
         let origin = SocketOrigin::Answer(self.target_name(target));
-        match self.address(staged) {
+        match self.address(&staged) {
             Ok(ops) => self.push_batch(SocketSend { origin, ops }),
-            Err(why) => self.log(refused(&origin, &why)),
+            Err(why) => {
+                self.discard_staged_sockets(&staged, &why);
+                self.log(refused(&origin, &why));
+            }
         }
+    }
+
+    /// Synchronously latch open socket `ticket` closed and queue a terminal
+    /// host error because accepted data frames were discarded (LLP 1016.000 D7,
+    /// #3003). Idempotent per ticket.
+    pub(super) fn latch_failed_socket(
+        &mut self,
+        ticket: u64,
+        kind: crate::FailureKind,
+        why: String,
+    ) {
+        let Some(p) = self.pending.iter_mut().find(|p| p.ticket == ticket) else {
+            return;
+        };
+        let Some(socket) = p
+            .stream
+            .as_mut()
+            .and_then(|s| s.socket.as_mut())
+            .filter(|s| s.listen.is_none())
+        else {
+            return;
+        };
+        if socket.ready_state != 1 {
+            return;
+        }
+        socket.ready_state = 3;
+        if !self.failed_sockets.iter().any(|(t, ..)| *t == ticket) {
+            self.failed_sockets.push((ticket, kind, why));
+        }
+    }
+
+    /// Latch every open socket in `staged` whose accepted data frames (`Text`
+    /// or `Binary`) are being discarded without reaching the transport.
+    pub(super) fn discard_staged_sockets(&mut self, staged: &[(usize, SocketOp)], why: &str) {
+        let mut resources = Vec::new();
+        for (resource, op) in staged {
+            if op.is_data_frame() && !resources.contains(resource) {
+                resources.push(*resource);
+            }
+        }
+        let tickets: Vec<u64> = resources
+            .into_iter()
+            .filter_map(|i| {
+                self.pending.iter().find_map(|p| {
+                    (p.target == Target::Resource(i)
+                        && p.stream
+                            .and_then(|s| s.socket)
+                            .is_some_and(|s| s.ready_state == 1 && s.listen.is_none()))
+                    .then_some(p.ticket)
+                })
+            })
+            .collect();
+        for ticket in tickets {
+            self.latch_failed_socket(ticket, crate::FailureKind::Refused, why.to_string());
+        }
+    }
+
+    /// Re-apply latched socket closures onto `self.pending` after a refused
+    /// commit restores its checkpointed `pending` vector.
+    pub(super) fn apply_failed_sockets(&mut self) {
+        for &(ticket, ..) in &self.failed_sockets {
+            if let Some(socket) = self
+                .pending
+                .iter_mut()
+                .find(|p| p.ticket == ticket)
+                .and_then(|p| p.stream.as_mut()?.socket.as_mut())
+            {
+                if socket.ready_state == 1 {
+                    socket.ready_state = 3;
+                }
+            }
+        }
+    }
+
+    /// Sockets whose accepted data frames were discarded by a refused commit
+    /// or post-send failure, waiting for the host executor to close and fail
+    /// them.
+    pub fn take_failed_sockets(&mut self) -> Vec<(u64, crate::FailureKind, String)> {
+        std::mem::take(&mut self.failed_sockets)
     }
 
     /// A refused commit takes back the batches its turns staged after
     /// `from`, as it takes back their fetches: the answers whose turns sent
-    /// them are let go with it. An answer's are said, since its code went
-    /// on as if they were sent (a mapper's are said by [`Runner::message`]).
+    /// them are let go with it. Any open socket whose accepted data frames
+    /// were taken back is synchronously latched closed and queued for a
+    /// terminal `error` event (LLP 1016.000 D7, #3003).
     pub(super) fn refuse_batches(&mut self, from: usize, why: &str) {
         let taken = self.sockets.split_off(from.min(self.sockets.len()));
-        for batch in taken
-            .iter()
-            .filter(|b| matches!(b.origin, SocketOrigin::Answer(_)))
-        {
-            self.log(refused(&batch.origin, why));
+        let mut failed = Vec::new();
+        for batch in &taken {
+            if matches!(
+                batch.origin,
+                SocketOrigin::Answer(_) | SocketOrigin::Mutation(_)
+            ) {
+                self.log(refused(&batch.origin, why));
+            }
+            for (ticket, _, op) in &batch.ops {
+                if op.is_data_frame() && !failed.contains(ticket) {
+                    failed.push(*ticket);
+                }
+            }
+        }
+        for ticket in failed {
+            self.latch_failed_socket(ticket, crate::FailureKind::Refused, why.to_string());
         }
     }
 
@@ -292,43 +446,47 @@ impl<D: DataSource> Runner<D> {
     }
 
     /// Hand each batch of the commits that stood to `send`, the host's
-    /// executor, and record what it made of it ([`Runner::socket_published`]).
+    /// executor, and deliver any runner-latched discard failures to `fail`.
     /// A host calls it after it has let go of the tickets the runner released.
     pub fn publish_sockets(
         &mut self,
-        mut send: impl FnMut(&SocketSend) -> Result<Vec<(u64, u64, u64)>, String>,
+        mut send: impl FnMut(&SocketSend) -> SocketPublished,
+        mut fail: impl FnMut(u64, crate::FailureKind, String),
     ) {
+        for (ticket, kind, why) in self.take_failed_sockets() {
+            fail(ticket, kind, why);
+        }
         for batch in self.take_socket_sends() {
             let result = send(&batch);
             self.socket_published(&batch, result);
         }
     }
 
-    /// What the host made of a batch [`Runner::take_socket_sends`] gave it:
-    /// for each socket, the frames it accepted and the bytes its transport
-    /// buffers now; or why it refused the whole batch, which sent nothing
-    /// (D7: the commit stood, and acceptance is not server acknowledgement).
-    pub fn socket_published(
-        &mut self,
-        batch: &SocketSend,
-        result: Result<Vec<(u64, u64, u64)>, String>,
-    ) {
-        let sockets = match result {
-            Ok(sockets) => sockets,
-            Err(why) => return self.log(refused(&batch.origin, &why)),
-        };
-        for (_, name, op) in &batch.ops {
+    /// Record the per-socket outcome of a batch [`Runner::take_socket_sends`]
+    /// handed to the host: healthy sockets update their `sent` and `buffered`
+    /// counters; any refused or errored socket is logged and latched closed.
+    pub fn socket_published(&mut self, batch: &SocketSend, result: SocketPublished) {
+        for (ticket, name, op) in &batch.ops {
+            if result.refused.iter().any(|(t, _)| t == ticket) {
+                continue;
+            }
+            if matches!(op, SocketOp::NotifyWhenLow(_)) {
+                continue;
+            }
             self.log(match op.connection() {
                 Some(c) => listen::sent(name, c, op),
                 None => exact_num::text!("socket {}: {} bytes ({})", op.name(), op.size(), name),
             });
         }
         for (ticket, _, op) in &batch.ops {
+            if result.refused.iter().any(|(t, _)| t == ticket) {
+                continue;
+            }
             if let SocketOp::Process { op, .. } = op {
                 self.note_child_sent(*ticket, op.size() as u64);
             }
         }
-        for (ticket, sent, buffered) in sockets {
+        for (ticket, sent, buffered) in result.sent {
             let socket = self
                 .pending
                 .iter_mut()
@@ -337,6 +495,25 @@ impl<D: DataSource> Runner<D> {
             if let Some(socket) = socket {
                 socket.sent += sent;
                 socket.buffered = buffered;
+            }
+        }
+        for (ticket, why) in result.refused {
+            self.log(refused(&batch.origin, &why));
+            let has_data = batch
+                .ops
+                .iter()
+                .any(|(t, _, op)| *t == ticket && op.is_data_frame());
+            if has_data {
+                if let Some(socket) = self
+                    .pending
+                    .iter_mut()
+                    .find(|p| p.ticket == ticket)
+                    .and_then(|p| p.stream.as_mut()?.socket.as_mut())
+                {
+                    if socket.ready_state == 1 && socket.listen.is_none() {
+                        socket.ready_state = 3;
+                    }
+                }
             }
         }
     }

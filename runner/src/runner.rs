@@ -146,7 +146,7 @@ mod revalidation;
 mod settlement;
 pub(crate) use settlement::zero;
 mod sockets;
-pub use sockets::{SocketReader, SocketState};
+pub use sockets::{SocketBuffer, SocketPublished, SocketReader, SocketState};
 mod activities;
 mod apply;
 mod live_time;
@@ -522,13 +522,14 @@ pub struct Runner<D: DataSource> {
     requests: Vec<RequestOut>,
     /// Socket operations of commits that stood, since the last take (D7).
     sockets: Vec<crate::SocketSend>,
+    /// Open sockets whose accepted data frames were discarded (#3003); survives rollback.
+    failed_sockets: Vec<(u64, crate::FailureKind, String)>,
     /// The host's live views of its sockets (D7) and listeners (LLP 1133.005).
     socket_reader: sockets::Readers,
     /// The host's live view of its long polls' backoff waits (D8), if it has one.
     retry_reader: Option<crate::RetryReader>,
     sent_log: queue::SentLog,
-    /// Resources an action asked to re-request; consumed by the next settle
-    /// that can ask them (LLP 1054.000.000 D2).
+    /// Resources an action asked to re-request (LLP 1054.000.000 D2).
     refresh_next: Vec<usize>,
     /// The `late` slots are initialized: a `late` resource settles from now
     /// on (LLP 1035.005.004 D2).
@@ -975,6 +976,7 @@ impl<D: DataSource> Runner<D> {
             held_edges: Vec::new(),
             requests: Vec::new(),
             sockets: Vec::new(),
+            failed_sockets: Vec::new(),
             socket_reader: Default::default(),
             retry_reader: None,
             sent_log: Default::default(),

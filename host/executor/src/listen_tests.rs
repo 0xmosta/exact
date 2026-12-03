@@ -117,7 +117,7 @@ fn a_listener_queues_its_events_and_sends_by_connection() {
         origin: SocketOrigin::Mapper("control".into()),
         ops,
     };
-    let sent = core.socket(&batch).unwrap();
+    let sent = core.socket(&batch).into_result().unwrap();
     assert_eq!(sent[0].1, 1, "one line taken");
     let mut reply = String::new();
     BufReader::new(&client).read_line(&mut reply).unwrap();

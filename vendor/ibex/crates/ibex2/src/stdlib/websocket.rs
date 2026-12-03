@@ -78,6 +78,9 @@ pub trait MessageSender: Send + Sync {
     fn buffered_messages(&self) -> usize {
         0
     }
+    /// Register a callback invoked after an outbound data frame completes with
+    /// the updated `(buffered_bytes, buffered_messages)` counts (LLP 1016.000 D7).
+    fn set_drain_callback(&self, _cb: Option<Arc<dyn Fn(usize, usize) + Send + Sync>>) {}
 }
 
 /// An open socket. Dropping it closes the connection.

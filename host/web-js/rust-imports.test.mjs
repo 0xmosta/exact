@@ -10,7 +10,7 @@ import { usesWasmGetrandom } from '../../scripts/cargo-dep-info.mjs';
 import { rustRuntime } from '../web/rust-glue.js';
 
 const ROOT = resolve(import.meta.dir, '../..');
-const ABI = 12;
+const ABI = 13;
 
 // Minimal Wasm binary encoder for focused import-table tests (no external wat binary required).
 const leb = n => { const out = []; do { let b = n & 0x7f; n >>>= 7; if (n) b |= 0x80; out.push(b); } while (n); return out; };

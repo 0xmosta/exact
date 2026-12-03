@@ -280,9 +280,11 @@ struct HostState {
     /// The socket operations a turn of an answer sent as it made them (op
     /// 17; the amendment of 2026-10-18), by the same ticket.
     answer_ops: Vec<(u64, exact_runner::SocketOp)>,
-    /// Each open socket's buffered bytes at the start of this turn, by the
-    /// prelude's ticket for its stream (op 15).
-    socket_buffered: Vec<(u64, u64)>,
+    /// Each open socket's buffered bytes and outbound data-frame count at the
+    /// start of this turn, by the prelude's ticket for its stream (op 15).
+    socket_buffered: Vec<(u64, u64, u32)>,
+    /// Prelude stream tickets whose socket was synchronously latched closed (#3003).
+    socket_closed: Vec<u64>,
     /// The binary message being mapped (a socket's frame, a byte stream's
     /// bytes), which the prelude copies into an ArrayBuffer of its own
     /// through bytes door op 9 rather than decoding base64.
@@ -925,6 +927,7 @@ impl Module {
         self.host.socket_ops.clear();
         self.host.answer_ops.clear();
         self.host.socket_buffered.clear();
+        self.host.socket_closed.clear();
         self.host.store = None;
         self.host.canvas = None;
         self.host.between_answers = false;
@@ -1095,6 +1098,7 @@ impl Module {
         self.host.answer_ops.clear();
         if let Some(store) = store.as_deref() {
             self.host.socket_buffered = socket::snapshot(&self.streams, store);
+            self.host.socket_closed = socket::closed_snapshot(&self.streams, store);
         }
         // A mutation's synchronous source may send on a socket (D7), and so
         // may a resource's answer and a mutation's after its source (the
@@ -1189,6 +1193,19 @@ impl Module {
                         String::new(),
                     )))),
                 }
+            }
+            (result, Some(store)) if !socket_ops.is_empty() => {
+                // Stage discarded post-send ops so Runner::ask_send sees any
+                // accepted data frames and synchronously latches the socket closed (#3003).
+                for (ticket, op) in socket_ops {
+                    if let Some(owner) = self.streams.iter().find_map(|(key, parked)| match key.0 {
+                        Some(Target::Resource(i)) if parked.ticket == ticket => Some(i),
+                        _ => None,
+                    }) {
+                        store.stage_socket(owner, op);
+                    }
+                }
+                result
             }
             (result, _) => result,
         };

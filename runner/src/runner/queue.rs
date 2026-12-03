@@ -660,6 +660,7 @@ impl<D: DataSource> Runner<D> {
         self.take_data_logs();
         if let Err(error @ (DataError::Failed(..) | DataError::Overrun(_))) = &answer {
             let failure = crate::failure::Failure::from_data(error);
+            self.discard_staged_sockets(&staged, &failure.message);
             let name = name(&self.plan);
             let overrun = failure.is_overrun();
             let line = if overrun {
@@ -677,16 +678,27 @@ impl<D: DataSource> Runner<D> {
             self.end_write(target, write);
             return Ok(Asked::Failed);
         }
-        let answer = answer.map_err(|error| RunnerError::Data {
-            resource: name(&self.plan),
-            error,
-        })?;
+        let answer = match answer {
+            Ok(answer) => answer,
+            Err(error) => {
+                let why = crate::failure::Failure::from_data(&error).message;
+                self.discard_staged_sockets(&staged, &why);
+                return Err(RunnerError::Data {
+                    resource: name(&self.plan),
+                    error,
+                });
+            }
+        };
         match answer {
             Answer::Now(v) => {
                 if !self.conforms(&v, ty) {
-                    return Err(self.shape(name(&self.plan), &v, ty));
+                    let err = self.shape(name(&self.plan), &v, ty);
+                    let why = crate::failure::Failure::of(&err).message;
+                    self.discard_staged_sockets(&staged, &why);
+                    return Err(err);
                 }
-                if let Err(why) = self.stage_sockets(m, staged) {
+                if let Err(why) = self.stage_sockets(m, &staged) {
+                    self.discard_staged_sockets(&staged, &why);
                     self.alert(super::lines::send_failed_now(&name(&self.plan), &why));
                     self.end_write(target, write);
                     return Ok(Asked::Failed);
@@ -698,6 +710,7 @@ impl<D: DataSource> Runner<D> {
             }
             Answer::Later(_) if !staged.is_empty() => {
                 let why = "a socket mutation must answer synchronously";
+                self.discard_staged_sockets(&staged, why);
                 self.alert(super::lines::send_failed_now(&name(&self.plan), why));
                 self.end_write(target, write);
                 Ok(Asked::Failed)

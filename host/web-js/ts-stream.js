@@ -75,21 +75,76 @@ function longPollOf(poll, method, url) {
     throw new TypeError('exactLongPoll.sameCursor is "heartbeat" (the default) or "event"');
   return { cursor: poll.cursor, from: poll.from, sameCursorEvent: poll.sameCursor === 'event' };
 }
-// A turn's operations, sent once its commit stands. The whole batch is
-// checked again before any frame: an earlier batch in the same commit may
-// have filled the browser's buffer or closed the socket.
-const publish = (operations, call) => () => {
-  // Sent or refused, they are no longer the call's to count (`bufferedAmount`, the buffer's bound).
-  if (call?.unsent) call.unsent = call.unsent.filter(x => !operations.includes(x));
-  const totals = new Map();
-  for (const x of operations) {
-    if (x.owner.signal.aborted || x.owner.active?.() === false) throw new DOMException('the socket is not open', 'InvalidStateError');
-    totals.set(x.transport, (totals.get(x.transport) ?? 0) + x.size);
+// Unpublished staged data bytes per socket transport across all calls in the
+// current commit (#3003), so concurrent calls share the 1 MiB staging budget.
+const stagedBySocket = new WeakMap();
+const stagedBytes = transport => stagedBySocket.get(transport) ?? 0;
+const addStaged = op => { if (op.size) stagedBySocket.set(op.transport, stagedBytes(op.transport) + op.size); };
+const releaseStaged = ops => {
+  for (const x of ops) {
+    if (x.released) continue;
+    x.released = true;
+    if (x.size) stagedBySocket.set(x.transport, Math.max(0, stagedBytes(x.transport) - x.size));
   }
-  for (const [socket, count] of totals) socket.check(count);
+};
+// Release unpublished byte reservations and synchronously latch/fail every
+// socket whose accepted data frames (`send`) were discarded (#3003).
+export function discardSocketOps(ops, why, kind = 2) {
+  if (!ops?.length) return;
+  releaseStaged(ops);
+  const failed = new Set();
+  for (const x of ops) {
+    if (x.op === 'send' && !failed.has(x.transport)) {
+      failed.add(x.transport);
+      x.transport.fail?.(kind, String(why ?? 'socket frames were refused'));
+    }
+  }
+}
+// A turn's operations, sent once its commit stands. Each socket in a batch is
+// validated and published independently: a full, closed, or errored socket is
+// latched closed with a terminal `error` event while healthy sibling sockets send (#3003).
+const publish = (operations, call) => onRefused => {
+  releaseStaged(operations);
+  if (call?.unsent) call.unsent = call.unsent.filter(x => !operations.includes(x));
+  const groups = new Map();
   for (const x of operations) {
-    x.transport[x.op](x.data, x.reason);
-    journal.push(`t=${clock.now} socket ${x.op}: ${x.size} bytes (${x.owner.streamName})`);
+    let g = groups.get(x.transport);
+    if (!g) groups.set(x.transport, g = []);
+    g.push(x);
+  }
+  const report = e => {
+    const why = e?.message ?? String(e);
+    if (onRefused) onRefused(why); else throw e;
+  };
+  for (const [transport, group] of groups) {
+    const owner = group[0].owner;
+    const hasData = group.some(x => x.op === 'send');
+    if (owner.signal.aborted || owner.active?.() === false || transport.readyState !== 1) {
+      report(new DOMException('the socket is not open', 'InvalidStateError'));
+      continue;
+    }
+    const bytes = group.reduce((n, x) => x.op === 'send' ? n + x.size : n, 0);
+    if (bytes > 0) {
+      try { transport.check(bytes); } catch (e) {
+        transport.fail?.(2, e?.message ?? String(e));
+        report(e);
+        continue;
+      }
+    }
+    for (const x of group) {
+      try {
+        if (x.op === 'notifyWhenLow') {
+          transport.notifyWhenLow?.(x.data);
+        } else {
+          transport[x.op](x.data, x.reason);
+          journal.push(`t=${clock.now} socket ${x.op}: ${x.size} bytes (${x.owner.streamName})`);
+        }
+      } catch (e) {
+        if (hasData) transport.fail?.(e?.name === 'QuotaExceededError' || e?.name === 'InvalidStateError' ? 2 : 1, e?.message ?? String(e));
+        report(e);
+        break;
+      }
+    }
   }
 };
 // What an answer in flight sent in a later turn (its code after an `await` in an async function, or its
@@ -104,13 +159,18 @@ function later(call) {
   call.laterOps = null;
   const go = publish(batch, call);
   const said = why => journal.push(`t=${clock.now} answer ${call.name} failed: ${why}; socket frames were refused`);
-  const refused = why => { call.unsent = call.unsent.filter(x => !batch.includes(x)); said(why); };
+  const refused = why => {
+    if (call.unsent) call.unsent = call.unsent.filter(x => !batch.includes(x));
+    discardSocketOps(batch, why);
+    said(why);
+  };
   // Let go since it staged these, it sends nothing more. Its ticket is its owner's until its reply lands, which
   // rt.js wires after the commit that asked it stands, so an answer that gave its value still sends what waited.
-  const run = Object.assign(() => { if (letGo(call)) return refused('the answer was let go'); try { go(); } catch (e) { said(e?.message ?? e); } }, { refused });
+  const run = Object.assign(() => { if (letGo(call)) return refused('the answer was let go'); go(said); }, { refused });
   if (call.stood) run(); else if (call.stood === false) refused('the commit that asked it was refused'); else (call.waiting ??= []).push(run);
 }
 answering.later = later;
+answering.discardSocketOps = discardSocketOps;
 // The module never sees the browser socket. Operations belong to the current
 // mutation's answer, to the socket's own mapper while it answers `open` or a
 // `message` (`answering.mapper`), or to an answer in flight: while its source
@@ -130,32 +190,37 @@ function handle(transport, owner) {
     // A later turn: only of an answer still in flight. One that gave its value, failed or was let go has none.
     const resumed = !mapper && !call.turn;
     if (resumed && (!call.flight || !answers(call) || call.stood === false)) throw new DOMException(`socket.${op}: the answer has given its value or was let go`, 'InvalidStateError');
-    if (owner.signal.aborted || owner.active?.() === false || (answer || resumed) && !owner.resource) throw new DOMException('the socket is not open', 'InvalidStateError');
+    if (owner.signal.aborted || owner.active?.() === false || transport.readyState !== 1 || (answer || resumed) && !owner.resource) throw new DOMException('the socket is not open', 'InvalidStateError');
     // A mutation's synchronous source may not both send and fetch; an answer in flight's later turns may.
     if (!mapper && !answer && !resumed && call.fetched) { call.socketConflict = true; throw new Error(SOCKET_AND_FETCH); }
-    // Overload fails a mapper's snapshot, caught or not.
-    const over = e => { if (mapper && e.name === 'QuotaExceededError') call.overload = e; return e; };
     const kind = mapper ? 'mapper call' : answer || resumed ? 'answer' : 'mutation';
-    // The call's bounds are over all its turns; its buffer's, over what it has staged and not yet sent.
-    const all = call.socketAll ??= [], unsent = call.unsent ??= [];
-    if (all.length >= 256) throw over(new DOMException(`socket ${kind} exceeds 256 operations`, 'QuotaExceededError'));
     if (call.closed?.has(transport)) throw new DOMException('the socket is not open', 'InvalidStateError');
-    if (all.reduce((n, x) => n + x.size, 0) + size > 1048576) throw over(new DOMException(`socket ${kind} exceeds 1 MiB`, 'QuotaExceededError'));
-    try { transport.check(unsent.reduce((n, x) => x.transport === transport ? n + x.size : n, 0) + size); } catch (e) { throw over(e); }
+    const all = call.socketAll ??= [], unsent = call.unsent ??= [];
+    const counts = op === 'send';
+    if (counts) {
+      if (all.length >= 256) throw new DOMException(`socket ${kind} exceeds 256 operations`, 'QuotaExceededError');
+      if (all.reduce((n, x) => n + x.size, 0) + size > 1048576) throw new DOMException(`socket ${kind} exceeds 1 MiB`, 'QuotaExceededError');
+      transport.check(stagedBytes(transport) + size);
+    }
     const operations = resumed ? (call.laterOps ??= []) : (call.socketOps ??= []);
+    if (op === 'notifyWhenLow') {
+      const existing = operations.find(x => x.transport === transport && x.op === 'notifyWhenLow');
+      if (existing) { existing.data = Math.max(existing.data, data); return; }
+    }
     if (resumed) { if (!operations.length) queueMicrotask(() => later(call)); }
     else if (!mapper && !operations.length) (call.effects ??= []).push(publish(operations, call));
-    const staged = { transport, owner, op, data, reason, size };
-    operations.push(staged); all.push({ size }); unsent.push(staged);
+    const staged = { transport, owner, op, data, reason, size, released: false };
+    operations.push(staged);
+    if (counts) all.push({ size });
+    unsent.push(staged);
+    addStaged(staged);
     if (op === 'close') (call.closed ??= new Set()).add(transport);
   };
   return Object.freeze({
     get readyState() { return owner.signal.aborted ? 3 : transport.readyState; },
-    // The browser's count (WHATWG: as of the task's start, plus its sends)
-    // and what this turn has staged on the socket.
+    // The browser's count plus all unpublished bytes staged on this socket in the current commit.
     get bufferedAmount() {
-      const staged = turn()?.unsent ?? [];
-      return transport.bufferedAmount + staged.reduce((n, x) => x.transport === transport ? n + x.size : n, 0);
+      return owner.signal.aborted || transport.readyState !== 1 ? 0 : transport.bufferedAmount + stagedBytes(transport);
     },
     send(data) {
       let copy, size;
@@ -170,6 +235,11 @@ function handle(transport, owner) {
       if (code !== 1000 && (!Number.isInteger(code) || code < 3000 || code > 4999)) throw new DOMException('invalid socket close code', 'InvalidAccessError');
       if (typeof reason !== 'string' || encoder.encode(reason).length > 123) throw new SyntaxError('socket close reason exceeds 123 UTF-8 bytes');
       stage('close', code, reason);
+    },
+    notifyWhenLow(threshold = 0) {
+      if (typeof threshold !== 'number' || !Number.isInteger(threshold) || threshold < 0 || threshold > 1048576)
+        throw new RangeError('socket.notifyWhenLow threshold must be an integer from 0 to 1048576');
+      stage('notifyWhenLow', threshold, undefined, 0);
     },
   });
 }
@@ -202,12 +272,16 @@ export function open({ input, init, redirect, protocols, origin }, conv, grantSe
   // staged before its first `await` go now, as natively they go with the
   // frame's first commit, and after it, it cannot send.
   const failed = (e, turn) => {
-    if (turn?.socketOps?.length) refused(e?.message ?? e);
+    if (turn?.socketOps?.length) {
+      const why = e?.message ?? e;
+      refused(why);
+      discardSocketOps(turn.socketOps, why);
+    }
     return { error: String(e?.message ?? e), code: failureCode(e), reason: failureReason(e) };
   };
   const value = (event, frame) => {
     if (controller.active?.() === false) return { error: 'the stream was let go', code: 'error' };
-    const turn = socket && frame ? answering.mapper = { owner: controller, socketOps: null, overload: null } : null;
+    const turn = socket && frame ? answering.mapper = { owner: controller, socketOps: null } : null;
     // The call is the mapper's in every turn, and no answer's (ts-fetch.js `answering.mapperCall`).
     const outer = { call: answering.call, mapperCall: answering.mapperCall };
     answering.call = null;
@@ -216,10 +290,10 @@ export function open({ input, init, redirect, protocols, origin }, conv, grantSe
     const call = answering.mapperCall = { get settled() { return ended || frame && controller.dropped || controller.active?.() === false; } };
     try {
       const v = map(event, socket);
-      if (turn?.overload) throw turn.overload;
       // A socket no resource owns (a mutation's stream) takes none, as natively.
       if (turn?.socketOps?.length && !controller.resource) throw new DOMException('the socket is not open', 'InvalidStateError');
-      const ops = turn?.socketOps, effects = ops?.length ? [Object.assign(() => { try { publish(ops)(); } catch (e) { refused(e?.message ?? e); } }, { refused })] : null;
+      const ops = turn?.socketOps;
+      const effects = ops?.length ? [Object.assign(() => publish(ops)(refused), { refused: why => { refused(why); discardSocketOps(ops, why); } })] : null;
       if (!v || typeof v.then !== 'function') { ended = true; return effects ? { v: conv(v), effects } : { v: conv(v) }; }
       effects?.[0]();
       return Promise.resolve(v).then(v => controller.active?.() === false ? { error: 'the stream was let go', code: 'error' } : { v: conv(v) }).catch(e => failed(e)).finally(() => { ended = true; });
@@ -238,6 +312,7 @@ export function open({ input, init, redirect, protocols, origin }, conv, grantSe
   // (`exact:sending`), which, as any bytes sent, says it reached the network (rt.js); its bytes sent are a `progress`
   // event, as XMLHttpRequest's.
   const event = m => m.head ? { type: 'open', status: m.status, headers: m.headers, data: '', lastEventId: '', coalesced: 0 }
+    : m.event === 'bufferedamountlow' ? { type: 'bufferedamountlow', data: '', lastEventId: '', coalesced: 0, protocol: m.protocol, bufferedAmount: m.bufferedAmount ?? (Number(m.data) || 0) }
     : req.upload && m.event === 'exact:progress' ? { type: 'progress', ...JSON.parse(m.data), lengthComputable: true, data: '', lastEventId: '', coalesced: m.coalesced }
     : { type: m.event || 'message', data: m.data, lastEventId: m.id, coalesced: m.coalesced, protocol: m.protocol };
   // Messages that arrive together (`more`, http-body.js) are mapped one by one, each after the last one's promise,

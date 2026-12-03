@@ -83,13 +83,17 @@ pub struct Store {
     /// Each open socket's buffered bytes at the start of the turn, by its
     /// resource's index: what its handle's `bufferedAmount` starts from.
     socket_buffered: Vec<(usize, u64)>,
+    /// Each open socket's queued outbound data frames at the start of the turn
+    /// (transport + unpublished batches), by its resource's index.
+    socket_buffered_messages: Vec<(usize, u32)>,
     /// Each open socket's stream ticket at the start of the turn, by its
     /// resource's index: a Rust handle on another ticket is stale.
     socket_open: Vec<(usize, u64)>,
-    /// Which sockets the call being made may send on (LLP 1016.003 D4), and
-    /// a mapper call's overload, which fails its frame.
+    /// Resource indices whose active socket was synchronously latched closed
+    /// after accepted data frames were discarded (#3003).
+    socket_closed: Vec<usize>,
+    /// Which sockets the call being made may send on (LLP 1016.003 D4).
     socket_call: SocketCall,
-    socket_overload: Option<String>,
     /// The runner's clock as the call being made started, ms: when a timer
     /// a TypeScript answer arms now is due (LLP 1027.000 D1). The runner
     /// sets it before each call into its data source.
@@ -355,9 +359,10 @@ impl Store {
             sockets: Vec::new(),
             answer_sockets: Vec::new(),
             socket_buffered: Vec::new(),
+            socket_buffered_messages: Vec::new(),
             socket_open: Vec::new(),
+            socket_closed: Vec::new(),
             socket_call: SocketCall::None,
-            socket_overload: None,
             clock_ms: 0.0,
             epoch_at_zero: 0.0,
             undo: Vec::new(),
@@ -911,6 +916,26 @@ impl Store {
     /// index of the resource that owns it.
     pub fn socket_buffered(&self) -> &[(usize, u64)] {
         &self.socket_buffered
+    }
+
+    /// Set the turn's queued outbound data-frame snapshot (see `socket_buffered_messages`).
+    pub fn set_socket_buffered_messages(&mut self, snapshot: Vec<(usize, u32)>) {
+        self.socket_buffered_messages = snapshot;
+    }
+
+    /// Each open socket's queued outbound data frames at the start of this turn.
+    pub fn socket_buffered_messages(&self) -> &[(usize, u32)] {
+        &self.socket_buffered_messages
+    }
+
+    /// Set the resources whose active socket was latched closed (#3003).
+    pub fn set_socket_closed(&mut self, closed: Vec<usize>) {
+        self.socket_closed = closed;
+    }
+
+    /// Resources whose active socket was latched closed (#3003).
+    pub fn socket_closed(&self) -> &[usize] {
+        &self.socket_closed
     }
 
     /// Set the runner's clock for the call about to be made ([`Store::clock_ms`]).

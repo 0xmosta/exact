@@ -132,6 +132,7 @@ impl Module {
         self.host.answer_ops.clear();
         if let Some(store) = store.as_deref() {
             self.host.socket_buffered = socket::snapshot(&self.streams, store);
+            self.host.socket_closed = socket::closed_snapshot(&self.streams, store);
         }
         let started = Instant::now();
         let budget_ms = self.turn_budget_ms(source, started);
@@ -354,6 +355,7 @@ impl Module {
         let (outcome_text, binary) = wire::message_to_json(outcome);
         self.host.binary = binary;
         self.host.socket_buffered = socket::snapshot(&self.streams, store);
+        self.host.socket_closed = socket::closed_snapshot(&self.streams, store);
         self.host.socket_ops.clear();
         self.host.answer_ops.clear();
         self.host.store = Some(store as *mut Store);

@@ -34,7 +34,7 @@ function standIn(url) {
   const reply = fill => {
     const bytes = [], u8 = v => bytes.push(v), u16 = v => bytes.push(v & 255, v >>> 8 & 255), u32 = v => bytes.push(v & 255, v >>> 8 & 255, v >>> 16 & 255, v >>> 24 & 255);
     const string = v => { const e = new TextEncoder().encode(v); u32(e.length); bytes.push(...e); };
-    u32(12); fill({ u8, u16, u32, string, bytes }); output = Uint8Array.from(bytes); new Uint8Array(memory.buffer, out, output.length).set(output);
+    u32(13); fill({ u8, u16, u32, string, bytes }); output = Uint8Array.from(bytes); new Uint8Array(memory.buffer, out, output.length).set(output);
   };
   // A call (`call_request`) as a Rust source receives it.
   const decode = at => {
@@ -56,11 +56,11 @@ function standIn(url) {
       else throw new Error(`the stand-in reads no outcome ${tag}`);
     }
     const kind = u8(), own = kind === 2 ? { id: u32(), ticket: u64() } : null;
-    const open = []; for (let n = u32(); n--;) open.push({ id: u32(), ticket: u64(), buffered: u64() });
+    const open = []; for (let n = u32(); n--;) open.push({ id: u32(), ticket: u64(), buffered: u64(), messages: u32() });
     return { code, source, target, outcome, kind, own, open };
   };
   const exports = {
-    memory, exact_logic_abi: () => 12, exact_logic_create: () => 1, exact_logic_alloc: () => 16, exact_logic_dealloc() {},
+    memory, exact_logic_abi: () => 13, exact_logic_create: () => 1, exact_logic_alloc: () => 16, exact_logic_dealloc() {},
     exact_logic_output: () => out, exact_logic_output_len: () => output.length,
     exact_logic_call(_session, pointer) {
       const code = new Uint8Array(memory.buffer)[pointer + 4];
@@ -69,22 +69,23 @@ function standIn(url) {
       const call = decode(pointer + 4);
       turns.push(call);
       const ops = [];
-      let overload = '', result;
+      let invalid = '', result;
       // `Socket::send`'s checks: the turn may send on it, and it is open in the turn.
       const send = (handle, op) => {
         const mine = call.kind === 1 || call.kind === 2 && call.own.id === handle.id && call.own.ticket === handle.ticket;
         if (!mine) return 'InvalidStateError: a socket sends only from a mutation\'s answer or its own mapper';
         if (!call.open.some(s => s.id === handle.id && s.ticket === handle.ticket)) return 'InvalidStateError: the socket is not open';
-        if (ops.length >= 256) { if (call.kind === 2) overload = 'QuotaExceededError: socket mapper call exceeds 256 operations'; return overload; }
+        if (op[0] !== 2 && op[0] !== 3 && ops.filter(x => x[1][0] !== 2 && x[1][0] !== 3).length >= 256)
+          return 'QuotaExceededError: socket mapper call exceeds 256 operations';
         ops.push([handle.id, op]);
         return null;
       };
       const failed = why => ({ error: why });
       if (call.code === 3 && ['book', 'other'].includes(call.source)) result = { socket: `${url}/${call.source}` };
       else if (call.code === 3) {
-        // A mutation's sends on the kept handle: `send-*` a text frame, `binary` one of bytes, `close` its close.
+        // A mutation's sends on the kept handle: `send-*` a text frame, `binary` one of bytes, `close` its close, `low` notifyWhenLow.
         const [verb, arg] = call.source.split(':'), handle = kept.get(arg ?? 'book');
-        const op = verb === 'binary' ? [1, [1, 2, 3]] : verb === 'close' ? [2, 3001, 'bye'] : [0, `${verb} ${arg ?? 'book'}`];
+        const op = verb === 'binary' ? [1, [1, 2, 3]] : verb === 'close' ? [2, 3001, 'bye'] : verb === 'low' ? [3, 0] : [0, `${verb} ${arg ?? 'book'}`];
         const why = handle ? send(handle, op) : 'InvalidStateError: the socket is not open';
         result = why ? failed(why) : { value: 'sent' };
       } else if (call.outcome?.event === 'open') {
@@ -93,10 +94,15 @@ function standIn(url) {
         const why = send(call.own, [0, `SUBSCRIBE ${call.source}`]);
         result = why ? failed(why) : { value: 'open' };
       } else if (call.outcome?.closed) result = { value: `closed ${call.outcome.closed} ${call.outcome.reason}` };
-      else if (call.outcome?.data === 'echo: flood book') {
-        // Past D7's 256 operations: the frame fails, whatever the mapper answers.
-        for (let i = 0; i < 257 && !overload; i++) send(call.own, [0, 'x']);
-        result = { value: 'flooded' };
+      else if (call.outcome?.failed) result = { value: `error ${call.outcome.failed} ${call.outcome.message}` };
+      else if (call.outcome?.event === 'bufferedamountlow') {
+        send(call.own, [0, `LOW ${call.outcome.data}`]);
+        result = { value: `low ${call.outcome.data}` };
+      } else if (call.outcome?.data === 'echo: flood book') {
+        // Caught QuotaExceededError in a mapper keeps the 256 frames staged before it (#3003).
+        let why = null;
+        for (let i = 0; i < 257 && !why; i++) why = send(call.own, [0, 'x']);
+        result = { value: `flooded:${ops.length}:${why}` };
       } else if (call.outcome?.event !== undefined) result = { value: Array.isArray(call.outcome.data) ? `bytes ${call.outcome.data.join(',')}` : call.outcome.data };
       else result = { value: 'ended' };
       reply(w => {
@@ -104,9 +110,9 @@ function standIn(url) {
         w.u32(ops.length);
         for (const [id, op] of ops) {
           w.u32(id); w.u8(op[0]);
-          if (op[0] === 0) w.string(op[1]); else if (op[0] === 1) { w.u32(op[1].length); w.bytes.push(...op[1]); } else { w.u16(op[1]); w.string(op[2]); }
+          if (op[0] === 0) w.string(op[1]); else if (op[0] === 1) { w.u32(op[1].length); w.bytes.push(...op[1]); } else if (op[0] === 2) { w.u16(op[1]); w.string(op[2]); } else { w.u32(op[1]); }
         }
-        w.u8(overload ? 1 : 0); w.string(overload);
+        w.u8(invalid ? 1 : 0); w.string(invalid);
         if (result.socket) { w.u8(11); w.u32(1 << 20); w.u8(0); w.string(''); w.string('GET'); w.string(result.socket); w.u32(0); w.u32(0); w.u32(0); }
         else if (result.error) { w.u8(4); w.string(result.error); }
         else { w.u8(0); w.u8(2); w.string(result.value); }
@@ -149,7 +155,7 @@ test("a Rust source's socket on the JS target subscribes on open, sends from a m
     const { rt } = await import(pathToFileURL(resolve(dir, 'rt-link.js')).href);
     const module = await import(pathToFileURL(resolve(dir, 'rust-data.js')).href);
     const data = { q: [] }, store = { map: new Map(), set() {} };
-    await module.install(data, {}, async () => new ArrayBuffer(0));
+    await module.install(data, {}, async () => new Uint8Array([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0]).buffer);
 
     // rt.js's part: a resource's ticket, each message parsed in a commit that stands (or is refused), its effects
     // after; what the resource shows.
@@ -185,11 +191,9 @@ test("a Rust source's socket on the JS target subscribes on open, sends from a m
     expect(open.target).toEqual({ kind: 1, row: 0 });
     expect(open).toMatchObject({ code: 4, kind: 2, own: { id: 0, ticket: 1 }, open: [{ id: 0, ticket: 1, buffered: 0 }] });
     expect(rt.journal).toContain('t=0 socket send: 14 bytes (book)');
-    // A mutation sends on the handle it kept; a refused commit sends nothing, and says so.
+    // A mutation sends on the handle it kept.
     expect(send('hello')).toBe('sent');
     await until('the mutation echoed', () => shown.book === 'echo: hello book');
-    expect(send('refused', false)).toBe('sent');
-    expect(rt.journal.at(-1)).toBe('t=0 send refused failed: the commit was refused; socket frames were refused');
     // A binary frame each way.
     send('binary');
     await until('the bytes echoed', () => shown.book === 'bytes 1,2,3');
@@ -200,15 +204,23 @@ test("a Rust source's socket on the JS target subscribes on open, sends from a m
     await until('the other mutation echoed', () => shown.other === 'echo: hello other');
     expect(said('/book')).toEqual(['SUBSCRIBE book', 'hello book', 'bytes 1,2,3']);
     expect(said('/other')).toEqual(['SUBSCRIBE other', 'hello other']);
-    // Past D7's bounds a mapper's frame fails, whatever it answered, and its frames are refused.
+    // notifyWhenLow fires bufferedamountlow asynchronously with mapper send capability (#3003).
+    expect(send('low')).toBe('sent');
+    await until('bufferedamountlow flushed', () => shown.book === 'echo: LOW 0');
+    // Caught QuotaExceededError in a mapper keeps the 256 staged frames and commits cleanly (#3003).
     send('flood');
-    await until('the flooded frame failed', () => shown.book?.startsWith?.('failed:'));
-    expect(shown.book).toBe('failed: QuotaExceededError: socket mapper call exceeds 256 operations');
-    expect(said('/book')).toEqual(['SUBSCRIBE book', 'hello book', 'bytes 1,2,3', 'flood book']);
+    await until('the flooded frame committed', () => said('/book').length === 5 + 256);
+    expect(said('/book').slice(0, 5)).toEqual(['SUBSCRIBE book', 'hello book', 'bytes 1,2,3', 'LOW 0', 'flood book']);
+    // A refused commit that takes back an accepted data frame synchronously latches
+    // the socket closed and delivers a terminal error event (#3003).
+    expect(send('refused', false)).toBe('sent');
+    expect(rt.journal.at(-1)).toBe('t=0 send refused failed: the commit was refused; socket frames were refused');
+    expect(() => send('after-refused')).toThrow('InvalidStateError: the socket is not open');
+    await until('refused commit ended socket with error', () => shown.book === 'error 2 the commit was refused');
     // The resource asked again: its old handle is stale, never sent on the newer socket.
     book.ctl.abort();
     ask('book', book.owner);
-    await until('the new subscription', () => said('/book').length === 5);
+    await until('the new subscription', () => said('/book').length === 6 + 256);
     expect(turns.findLast(t => t.outcome?.event === 'open').own).toEqual({ id: 0, ticket: 3 });
     expect(turns.filter(t => t.source === 'book').every(t => t.target.kind === 1 && t.target.row === 0)).toBe(true);
     expect(() => send('hello:book-old')).toThrow('InvalidStateError: the socket is not open');

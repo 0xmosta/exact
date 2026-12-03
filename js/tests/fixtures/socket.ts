@@ -7,10 +7,11 @@ type Socket = {
   readonly bufferedAmount: number;
   send(data: string | ArrayBuffer | ArrayBufferView): void;
   close(code?: number, reason?: string): void;
+  notifyWhenLow(threshold?: number): void;
 };
 type Event = {
   type: string; data: string | ArrayBuffer; code?: number; reason?: string;
-  wasClean?: boolean; kind?: string; message?: string;
+  wasClean?: boolean; kind?: string; message?: string; bufferedAmount?: number;
 };
 
 const sockets = new Map<string, Socket>();
@@ -31,6 +32,10 @@ function reply(socket: Socket, type: string, data: string): string {
       case "mapper later": Promise.resolve().then(() => socket.send("never")).catch(refused); return "";
       case "mapper fetch": fetch("https://echo.test/x").catch(refused); return "";
       case "mapper too many": for (let i = 0; i <= 256; i++) socket.send("x"); return "";
+      case "mapper too many close":
+        try { for (let i = 0; i <= 256; i++) socket.send("x"); } catch (e) { socket.close(1000, "full"); return ` (${(e as Error).message})`; }
+        return "";
+      case "mapper low": socket.notifyWhenLow(1024); socket.notifyWhenLow(4096); return "";
       case "mapper too big": socket.send("x".repeat(1048577)); return "";
       case "mapper throws": socket.send("never"); throw new Error("the mapper threw");
       case "report": return " " + refusals.join("; ");
@@ -56,6 +61,7 @@ function feed(id: string): unknown {
       if (e.type === "close" || e.type === "error") try { socket?.send("late"); } catch (x) { late = ` (${(x as Error).message})`; }
       if (e.type === "close") return `close ${e.code} ${e.reason} ${e.wasClean}${late}`;
       if (e.type === "error") return `error ${e.kind}: ${e.message}${late}`;
+      if (e.type === "bufferedamountlow") { socket?.send(`flushed:${e.bufferedAmount}`); return `low ${e.bufferedAmount} ${socket?.readyState}`; }
       const data = typeof e.data === "string" ? e.data : "bytes " + Array.from(new Uint8Array(e.data)).join(",");
       // A server's reply to an answer's request, settled by `deliver`'s turn, or (`direct`) by this mapper.
       if (data.startsWith("reply ")) { const [, n, ...rest] = data.split(" "); queue.push(() => waiters.get(n)?.(rest.join(" "))); }
@@ -91,6 +97,9 @@ function say(id: string, what: string): unknown {
       case "after close": socket.close(); socket.send("x"); return "sent";
       case "bad code": socket.close(1001); return "closed";
       case "too many": for (let i = 0; i <= 256; i++) socket.send("x"); return "sent";
+      case "low": socket.notifyWhenLow(2048); return "armed";
+      case "low bad": socket.notifyWhenLow(1048577); return "armed";
+      case "state": return `state:${socket.readyState}`;
       case "too big": socket.send("x".repeat(1048577)); return "sent";
       case "throws": socket.send("never"); throw new Error("the source threw");
       case "async": socket.send("early"); return Promise.resolve("later");

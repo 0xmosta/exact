@@ -300,18 +300,35 @@ pub(crate) unsafe extern "C" fn host_door(
             (Err(_), _) => Err("socket: a ticket that is not a number".into()),
             (_, Err(e)) => Err(e),
         },
-        // The bytes the socket of stream ticket `a` buffered as this turn
-        // began (D7), with what an answer has sent on it in this turn: the
-        // start of its handle's `bufferedAmount`.
+        // Turn-start socket snapshot for stream ticket `a` (D7, #3003):
+        // `b == ""` -> buffered bytes (+ this turn's answer ops);
+        // `b == "messages"` -> buffered outbound data frames (+ this turn's answer ops);
+        // `b == "open"` -> `"1"` if the runner still holds `ticket` open (`ready_state == 1`), else `"0"`.
         15 => Ok(Some({
             let ticket = a.parse::<u64>().ok();
-            let start = (state.socket_buffered.iter())
-                .find(|(s, _)| Some(*s) == ticket)
-                .map_or(0, |(_, buffered)| *buffered);
-            let handed = (state.answer_ops.iter())
-                .filter(|(t, _)| Some(*t) == ticket)
-                .map(|(_, op)| op.size() as u64);
-            (start + handed.sum::<u64>()).to_string()
+            let entry = state
+                .socket_buffered
+                .iter()
+                .find(|(s, ..)| Some(*s) == ticket);
+            if b == "open" {
+                if ticket.is_some_and(|t| state.socket_closed.contains(&t)) {
+                    "0".to_string()
+                } else {
+                    "1".to_string()
+                }
+            } else if b == "messages" {
+                let start = entry.map_or(0, |(.., msgs)| *msgs as u64);
+                let handed = (state.answer_ops.iter())
+                    .filter(|(t, op)| Some(*t) == ticket && op.is_data_frame())
+                    .count() as u64;
+                start.saturating_add(handed).to_string()
+            } else {
+                let start = entry.map_or(0, |(_, buffered, _)| *buffered);
+                let handed = (state.answer_ops.iter())
+                    .filter(|(t, _)| Some(*t) == ticket)
+                    .map(|(_, op)| op.size() as u64);
+                (start + handed.sum::<u64>()).to_string()
+            }
         })),
         // A fetch the module withdrew before it was handed out (D7: a
         // mutation that also sent on a socket; or one the app aborted).

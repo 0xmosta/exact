@@ -1038,55 +1038,63 @@ pub enum SocketOp {
     Text(String),
     /// A binary frame.
     Binary(Vec<u8>),
-    /// The closing handshake: 1000 or 3000–4999, and at most 123 bytes of reason.
+    /// Closing handshake: 1000 or 3000–4999, reason ≤ 123 UTF-8 bytes.
     Close {
-        /// The close code.
+        /// Close code.
         code: u16,
-        /// The close reason.
+        /// Close reason.
         reason: String,
     },
-    /// A listener's line to one connection, sent with a `\n` (LLP 1133.005 D6).
+    /// One-shot `bufferedamountlow` arm (LLP 1016.000 D7, #3003): threshold ≤ 1 MiB.
+    NotifyWhenLow(u32),
+    /// Listener line to one connection, sent with `\n` (LLP 1133.005 D6).
     Line {
-        /// The connection's id.
+        /// Connection id.
         connection: u64,
-        /// The line, without its terminator.
+        /// Line without terminator.
         text: String,
     },
-    /// A listener's end of one connection, once what was sent before it
-    /// has been written (LLP 1133.005 D6).
+    /// Listener end of one connection after prior writes (LLP 1133.005 D6).
     End {
-        /// The connection's id.
+        /// Connection id.
         connection: u64,
     },
-    /// An operation on a resource's child process (LLP 1133.007 D2),
-    /// addressed to the incarnation whose handle made it: a host refuses it
-    /// once that incarnation has ended.
+    /// Child process op (LLP 1133.007 D2), addressed to its incarnation.
     Process {
-        /// The incarnation, from 1.
+        /// Incarnation, from 1.
         incarnation: u32,
-        /// What it does.
+        /// Child operation.
         op: crate::process::ProcessOp,
     },
 }
 
 impl SocketOp {
-    /// The payload bytes it puts on the wire (a close's are its reason's).
+    /// Wire payload bytes (`Close`, `End`, and `NotifyWhenLow` carry 0 data bytes).
     pub fn size(&self) -> usize {
         match self {
             SocketOp::Text(text) => text.len(),
             SocketOp::Binary(bytes) => bytes.len(),
-            // Its terminator is on the wire too.
             SocketOp::Line { text, .. } => text.len() + 1,
-            SocketOp::Close { .. } | SocketOp::End { .. } => 0,
+            SocketOp::Close { .. } | SocketOp::End { .. } | SocketOp::NotifyWhenLow(_) => 0,
             SocketOp::Process { op, .. } => op.size(),
         }
     }
 
-    /// Its name in the journal: `send`, `close` or `end`, or a child's
-    /// `write`, `end` or `kill`.
+    /// True for outbound WebSocket data frames whose discard desynchronizes protocols.
+    pub fn is_data_frame(&self) -> bool {
+        matches!(self, SocketOp::Text(_) | SocketOp::Binary(_))
+    }
+
+    /// True for operations counted against the 256-frame per-call / transport bound.
+    pub fn counts_as_frame(&self) -> bool {
+        !matches!(self, SocketOp::Close { .. } | SocketOp::NotifyWhenLow(_))
+    }
+
+    /// Journal verb (`send`, `close`, `notifyWhenLow`, `end`, or child op).
     pub fn name(&self) -> &'static str {
         match self {
             SocketOp::Close { .. } => "close",
+            SocketOp::NotifyWhenLow(_) => "notifyWhenLow",
             SocketOp::End { .. } => "end",
             SocketOp::Process { op, .. } => op.name(),
             _ => "send",
@@ -1105,20 +1113,16 @@ impl SocketOp {
 /// What staged a batch of socket operations (LLP 1016.000 D7).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SocketOrigin {
-    /// A mutation's synchronous source, by the mutation's name.
+    /// Mutation's synchronous source, by mutation name.
     Mutation(String),
-    /// A resource's mapper answering a frame of its own socket (its `open`
-    /// or a `message`), by the resource's name.
+    /// Resource's mapper answering a frame of its own socket, by resource name.
     Mapper(String),
-    /// One turn of an answer in flight, by its resource's or mutation's
-    /// name (the amendment of 2026-10-18): sent once the commit that ran
-    /// the turn stands, whatever becomes of the answer.
+    /// Turn of an answer in flight (2026-10-18 amendment), by resource or mutation name.
     Answer(String),
 }
 
 impl SocketOrigin {
-    /// Its words in the journal: `send <mutation>`, `mapper <resource>` or
-    /// `answer <resource>`.
+    /// Journal words: `send <mutation>`, `mapper <resource>`, or `answer <resource>`.
     pub fn words(&self) -> (&'static str, &str) {
         match self {
             SocketOrigin::Mutation(name) => ("send", name),
@@ -1128,17 +1132,13 @@ impl SocketOrigin {
     }
 }
 
-/// One mutation's, one mapper call's or one answer turn's socket
-/// operations, in the order its code made them, each addressed to the
-/// stream ticket of the resource that owns the socket. Taken by
-/// [`crate::Runner::take_socket_sends`] after the commit that staged them
-/// stands (an answer turn's, after the commit that ran the turn); the
-/// host checks the whole batch, then sends it.
+/// One mutation's, mapper call's, or answer turn's socket operations, addressed
+/// to the owning resource's stream ticket ([`crate::Runner::take_socket_sends`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SocketSend {
     /// What staged them.
     pub origin: SocketOrigin,
-    /// (stream ticket, resource name, operation), in order.
+    /// `(stream ticket, resource name, operation)`, in order.
     pub ops: Vec<(u64, String, SocketOp)>,
 }
 

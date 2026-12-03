@@ -163,6 +163,7 @@ impl<D: DataSource> Runner<D> {
                 self.samples_refused();
                 self.restore_store_refused(c.store);
                 self.refuse_batches(c.sockets, &crate::failure::Failure::of(e).message);
+                self.apply_failed_sockets();
             }
             Err(e) => {
                 self.samples_refused();
@@ -221,6 +222,7 @@ impl<D: DataSource> Runner<D> {
                     }
                 }
                 self.pending = c.pending;
+                self.apply_failed_sockets();
                 self.retired_fetches = c.retired_fetches;
                 self.letting_restored(c.letting);
                 self.origins_restore(c.origins);
