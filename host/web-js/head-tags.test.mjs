@@ -30,6 +30,32 @@ test('the wasm host\'s document glue gives the same tags where the app has no mo
   for (const row of unmounted) expect(said(twin, row), row.join(' | ')).toEqual(row.slice(9));
 });
 
+// A head a server rewrote may keep the mark on the view's tags and not their order. `documentHead` is the twin of
+// document.js `writeTags`, which the moved page below covers.
+engineTest.chromium('the wasm host\'s document glue finds the served tags by name, in whatever order a server left them', async () => {
+  const glue = glueDeclarations(readFileSync(new URL('../web/document-glue.js', import.meta.url), 'utf8'), ['headTags', 'documentHead']);
+  const fields = { description: 'd', canonical: '/c', image: '/i.png' }, origin = 'https://heads.example';
+  const tag = ([key, name, v]) => key === 'rel' ? `<link rel="canonical" href="${v}" data-exact-head>` : `<meta ${key}="${name}" content="${v}" data-exact-head>`;
+  const [description, canonical, ...rest] = headTags(fields, 'T', 'App', '/c', origin, null).map(tag);
+  const browser = await suiteBrowser();
+  try {
+    const page = await browser.newPage();
+    await page.setContent(`<!doctype html><head><title>T</title><meta name="viewport" content="width=device-width">${[...rest, canonical, description].join('')}</head>`);
+    const written = await page.evaluate(([glue, fields, origin]) => {
+      const head = new Function('headSaid', 'ORIGIN', `${glue}\nreturn documentHead;`)(fields, origin);
+      const names = () => [...document.head.querySelectorAll('[data-exact-head]')].map(e => e.getAttribute('property') ?? e.getAttribute('name') ?? e.rel);
+      const served = names(), observer = new MutationObserver(() => {});
+      observer.observe(document.head, { subtree: true, childList: true, attributes: true });
+      const writes = () => observer.takeRecords().map(r => r.type === 'attributes' ? `${r.target.getAttribute('property') ?? r.target.name}=${r.target.content}` : r.type);
+      head(['T', 'App', '/c']);
+      const same = writes();
+      head(['Other', 'App', '/c']);
+      return { same, retitled: writes(), reordered: names().join() !== served.join() };
+    }, [glue, fields, origin]);
+    expect(written).toEqual({ same: [], retitled: ['og:title=Other', 'twitter:title=Other'], reordered: false });
+  } finally { await browser.close(); }
+});
+
 test('each tag names its attribute: a property for Open Graph, a name otherwise, and the canonical link\'s rel', () => {
   const tags = headTags({ description: 'd', robots: 'noindex', canonical: '/c', image: '/i.png' }, 'T', 'App', '/c', 'https://example.com', null);
   expect(tags.map(([key, name]) => `${key} ${name}`)).toEqual(['name description', 'name robots', 'rel canonical', 'property og:type', 'property og:site_name',
@@ -61,12 +87,17 @@ const VIEW_TAGS = 'meta[name="description"], meta[name="robots"], link[rel="cano
 const viewTags = selector => [...document.head.querySelectorAll(selector)].map(e => [e.getAttribute('property') ?? e.getAttribute('name') ?? e.rel, e.getAttribute('content') ?? e.getAttribute('href')]);
 // A page with a server's own robots tag, which no view's head sets.
 const served = html => html.replace('<title>', '<meta name="robots" content="noarchive"><title>');
+// A server that rewrote the head and kept the marks: the view's canonical link after the view's last tag.
+const CANONICAL = /<link rel="canonical"[^>]*>/, LAST = /<meta name="twitter:image"[^>]*>/;
+const reordered = html => html.replace(CANONICAL, '').replace(LAST, last => last + CANONICAL.exec(html)[0]);
 
 engineTest.chromium('a moved page\'s head is the head a render of its view has, and a server\'s tags stay', () => renderedPages(MOVES, async (_, html, dist) => {
   const server = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(req) {
     const path = new URL(req.url).pathname, page = !/\.\w+$/.test(path);
     const file = Bun.file(resolve(dist, page ? `.${path}/index.html` : path.slice(1)));
-    return page ? new Response(served(await file.text()), { headers: { 'content-type': 'text/html; charset=utf-8' } }) : new Response(file);
+    if (!page) return new Response(file);
+    const html = served(await file.text());
+    return new Response(new URL(req.url).search === '?reordered' ? reordered(html) : html, { headers: { 'content-type': 'text/html; charset=utf-8' } });
   } });
   const browser = await suiteBrowser();
   try {
@@ -117,6 +148,15 @@ engineTest.chromium('a moved page\'s head is the head a render of its view has, 
     expect(await at('/')).toEqual(rendered['']);
     // The app's own tag (`host.web.head`) is no view's either.
     expect(await page.evaluate(() => document.head.querySelector('meta[name="google-site-verification"]')?.content)).toBe('kept');
+
+    // The view's tags are found by name, so a head whose tags a server reordered is not written either.
+    await page.goto(new URL('/?reordered', server.url).href);
+    await page.waitForFunction(() => globalThis.exact?.journal?.some(l => l.endsWith('adopted the document')), null, { timeout: 10000 });
+    const canonical = rendered[''].find(([name]) => name === 'canonical');
+    expect(await at('/')).toEqual([...rendered[''].filter(tag => tag !== canonical), canonical]);
+    expect(await page.evaluate(() => headWrites)).toBe(0);
+    await page.click('[data-testid="settings"]');
+    expect(await at('/settings')).toEqual(rendered.settings);
   } finally { await browser.close(); server.stop(true); }
 }, {}, { app: { id: 'test.heads', name: 'Head Render Test', origin: 'https://heads.example' },
   host: { web: { head: [{ meta: { name: 'google-site-verification', content: 'kept' } }] } } }), 180000);

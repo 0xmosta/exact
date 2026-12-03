@@ -354,15 +354,17 @@ function syncThemeColor(headColor) {
 }
 // The tags of the active head (`op`, the last `head` op's fields), the page's title, the app's name and the page's
 // address (navigation.js `pageSaid`). The document's are those a renderer or this wrote, each `data-exact-head`: any
-// other tag is a server's or the app's (`host.web.head`), and stays. A tag whose value alone differs is rewritten in
-// place, so a head that still says what the page was served with is not written at all.
+// other tag is a server's or the app's (`host.web.head`), and stays. Each is found by its name, wherever a server that
+// rewrote the head left it, and a tag whose value alone differs is rewritten in place, so a head that still says what
+// the page was served with is not written at all.
 let headSaid = {};
 function documentHead([title, name, address], op) {
   if (op) { headSaid = op; syncThemeColor(op.themeColor ?? null); }
   const tags = headTags(headSaid, title, name, address, ORIGIN), value = key => key === "rel" ? "href" : "content";
   const head = document.head, own = [...head.querySelectorAll("[data-exact-head]")];
-  if (own.length === tags.length && tags.every(([key, name], i) => own[i].getAttribute(key) === name)) {
-    tags.forEach(([key, , v], i) => { if (own[i].getAttribute(value(key)) !== v) own[i].setAttribute(value(key), v); });
+  const at = tags.map(([key, name]) => own.find(e => e.getAttribute(key) === name));
+  if (own.length === tags.length && own.every(e => at.includes(e))) {
+    tags.forEach(([key, , v], i) => { if (at[i].getAttribute(value(key)) !== v) at[i].setAttribute(value(key), v); });
     return;
   }
   const next = own.length ? own.at(-1).nextSibling : head.querySelector('meta[name="viewport"]')?.nextSibling ?? null;

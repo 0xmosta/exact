@@ -56,7 +56,7 @@ test('the production starter stays within its entry ceiling and its header butto
       [constants.BROTLI_PARAM_QUALITY]: 11, [constants.BROTLI_PARAM_SIZE_HINT]: entry.length,
     } }).length;
     // scripts/metrics.mjs JS_TARGET_BYTES `starter.entry`: the production artifact, compressed as it ships.
-    expect(bytes).toBeLessThanOrEqual(56744);
+    expect(bytes).toBeLessThanOrEqual(56766);
     expect(entry.toString()).not.toContain('focus window');
     expect(entry.toString()).not.toContain('clipboard');
     expect(entry.toString()).not.toContain('vibrate');
