@@ -137,11 +137,48 @@ impl Queues {
 }
 
 impl<D: DataSource> Runner<D> {
+    /// Whether a send to `source` can be asked now: the source can answer,
+    /// and the host does not hold the module it is addressed to.
+    pub(super) fn send_source_ready(&self, source: &str) -> bool {
+        !self.waits_for_module(source)
+            && (self.source_ready(source) || exact_plan::runner_owned_source(source))
+    }
+
+    /// Whether a `queue` mutation has a send waiting for its source, its
+    /// module or its turn. One behind a request in flight is `has_pending`'s
+    /// to count, which leaves a held request out; a stalled queue waits for
+    /// a change that may never come.
+    pub(super) fn has_waiting_queue_heads(&self) -> bool {
+        self.queues.waiting.iter().enumerate().any(|(m, queue)| {
+            !queue.is_empty()
+                && self.queues.stalled[m].is_none()
+                && !self.queue_request_in_flight(m)
+        })
+    }
+
+    fn queue_request_in_flight(&self, m: usize) -> bool {
+        self.pending.iter().any(|p| p.target == Target::Mutation(m))
+    }
+
+    /// A head armed before the host said it holds its modules waits for
+    /// them: the scan after the hold arms it again (`arm_next`).
+    pub(super) fn disarm_queues_waiting_for_modules(&mut self) {
+        for (m, queue) in self.queues.waiting.iter().enumerate() {
+            if self.queues.next_due[m].is_finite()
+                && queue
+                    .front()
+                    .is_some_and(|w| self.waits_for_module(&w.source))
+            {
+                self.queues.next_due[m] = f64::INFINITY;
+            }
+        }
+    }
+
     /// Whether `m` is free (D3): no request of it in flight, neither its
     /// `then` nor its `next` armed, and not stalled. Checked from state,
     /// never from the kind of commit.
     fn idle(&self, m: usize) -> bool {
-        !self.pending.iter().any(|p| p.target == Target::Mutation(m))
+        !self.queue_request_in_flight(m)
             && !self.then_due[m].is_finite()
             && !self.queues.next_due[m].is_finite()
             && self.queues.stalled[m].is_none()
@@ -253,11 +290,11 @@ impl<D: DataSource> Runner<D> {
             }
             // A head made before the source could answer waits for it, as
             // an unqueued send does (`unsent`); `data_ready` scans again.
-            let ready = self.data_source_ready()
-                || self.queues.waiting[m].front().is_some_and(|w| {
-                    exact_plan::runner_owned_source(&w.source) || self.source_ready(&w.source)
-                });
-            if self.queues.waits(m) && self.idle(m) && ready {
+            if self.queues.waiting[m]
+                .front()
+                .is_some_and(|w| self.send_source_ready(&w.source))
+                && self.idle(m)
+            {
                 self.queues.next_due[m] = self.armed_at();
             }
         }

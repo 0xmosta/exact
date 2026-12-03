@@ -74,6 +74,12 @@ pub(in crate::runner) struct Declared {
     app: Option<AppState>,
     /// Effects held on a permission ticket.
     held: Vec<HeldEffect>,
+    /// The host binds its modules after first pixel and has not yet
+    /// ([`Runner::hold_modules`]).
+    pub(super) modules_held: bool,
+    /// The statements stated while the modules are held, in order, each
+    /// with its commit's cause: made when the hold ends.
+    pub(super) statements_waiting_for_binding: Vec<(ModulesRow, Vec<Value>, Cause)>,
     /// Native statements still awaiting the platform, counted by invocation.
     pub(super) statements: Arc<Mutex<BTreeMap<u64, usize>>>,
     /// What a bound implementation's refusals said, for the journal.
@@ -173,11 +179,42 @@ impl<D: DataSource> Runner<D> {
     pub(super) fn run_module_effects_linked(&mut self, effects: Vec<(ModulesRow, Vec<Value>)>) {
         let cause = self.cause();
         for (row, args) in effects {
-            let mut args = self.args_json(&row, &args);
-            self.clamp_bounds(&row, &mut args);
-            self.resolve_of(&row, &mut args);
-            let _ = self.module_effect(&row, args, None, cause);
+            if self.extensions.declared.modules_held && self.waits_for_binding(&row) {
+                self.log(super::super::lines::unsent(
+                    self.plan.str(row.declared),
+                    true,
+                ));
+                self.extensions
+                    .declared
+                    .statements_waiting_for_binding
+                    .push((row, args, cause));
+            } else {
+                self.run_module_effect(&row, &args, cause);
+            }
         }
+    }
+
+    /// Whether a bind can change what answers `row`: it has an
+    /// implementation on this target, and the runner does not keep its list.
+    pub(super) fn waits_for_binding(&self, row: &ModulesRow) -> bool {
+        self.implementation_here(row) && !self.kept_by_runner(row)
+    }
+
+    /// End the hold and make the statements that waited, each under the
+    /// cause of the commit that stated it.
+    pub(super) fn release_modules_linked(&mut self) {
+        let declared = &mut self.extensions.declared;
+        declared.modules_held = false;
+        for (row, args, cause) in std::mem::take(&mut declared.statements_waiting_for_binding) {
+            self.as_cause(cause, |r| r.run_module_effect(&row, &args, cause));
+        }
+    }
+
+    fn run_module_effect(&mut self, row: &ModulesRow, args: &[Value], cause: Cause) {
+        let mut args = self.args_json(row, args);
+        self.clamp_bounds(row, &mut args);
+        self.resolve_of(row, &mut args);
+        let _ = self.module_effect(row, args, None, cause);
     }
 
     /// One call of a send that answers nothing, from Contract (`reply`

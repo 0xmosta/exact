@@ -197,7 +197,7 @@ impl<D: DataSource> Presenter<D> {
         let Some(module) = module else {
             return Ok(admitted);
         };
-        if !let_go && self.host.runner().has_pending() {
+        if !let_go && self.replacement_blocked() {
             return Err(HostError::RequestsPending);
         }
         let data = module
@@ -347,7 +347,7 @@ impl<D: DataSource> Presenter<D> {
                 .update_checks
                 .as_ref()
                 .is_none_or(|c| c.activation_allowed()))
-            && !(hold == Some("requests") && self.host.runner().has_pending())
+            && !(hold == Some("requests") && self.replacement_blocked())
     }
 
     /// Wake an idle display while an executable image is loading off-thread.
@@ -523,7 +523,7 @@ impl<D: DataSource> Presenter<D> {
                 &self.compat,
             )
             .map_err(HostError::Unlinked)?;
-            if pair.is_some() && self.host.runner().has_pending() {
+            if pair.is_some() && self.replacement_blocked() {
                 return Err(HostError::RequestsPending);
             }
             (candidate.verify_assets)().map_err(HostError::Asset)?;

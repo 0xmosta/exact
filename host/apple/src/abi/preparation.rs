@@ -1,12 +1,35 @@
 //! A candidate may commit only while its carried state and launch geometry are current.
 use super::*;
 impl<D: DataSource> Bridge<D> {
+    /// Whether the live runner holds a module replacement back
+    /// (`Runner::holds_replacement`). After a failed activation its waiting
+    /// sends would wait for the session, and a replacement is what can
+    /// recover it: only requests in flight hold then.
+    pub(super) fn replacement_blocked(&self) -> bool {
+        self.host.as_ref().is_some_and(|host| {
+            let runner = host.runner();
+            if host.activation_failed {
+                runner.has_pending()
+            } else {
+                runner.holds_replacement()
+            }
+        })
+    }
+
+    /// What holds a module replacement back answers `requests`: ask again.
+    /// A dev generation lets it go (`let_go`) after its window (LLP 1007 §6).
+    pub(super) fn refuse_pending(&mut self) -> u32 {
+        self.prepared = None;
+        let refusal = self.refusal(
+            "Rust/module replacement waits for pending requests and waiting sends; retry after they settle",
+        );
+        self.output = format!("{{\"requests\":true,{}", &refusal[1..]).into_bytes();
+        self.output.len() as u32
+    }
+
     pub(super) fn preparation_refusal(&mut self) -> Option<u32> {
         let candidate = self.prepared.as_ref()?;
-        if candidate.module
-            && !candidate.let_go
-            && self.host.as_ref().is_some_and(|h| h.runner().has_pending())
-        {
+        if candidate.module && !candidate.let_go && self.replacement_blocked() {
             return Some(self.refuse_pending());
         }
         let current = self.host.as_ref().map(Host::carry);

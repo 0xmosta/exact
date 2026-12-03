@@ -704,7 +704,7 @@ impl<D: DataSource> Runner<D> {
     }
 
     /// Whether invocation `id` owns work in flight: a request, an armed
-    /// `then`, a native statement, a held call or a queued send stamped with it.
+    /// `then`, a module statement, a held call or a queued send stamped with it.
     pub(in crate::runner) fn invocation_owns(&self, id: u64) -> bool {
         !self.invocation_tickets(id).is_empty()
             || (self.origins.thens.iter())
@@ -1321,5 +1321,55 @@ mod tests {
         let cause = r.ticket_cause(again[0].ticket);
         assert_eq!((cause.origin, cause.id), (CallOrigin::Tool, 7));
         assert!(!r.invocation_owns(7), "a re-ask is no invocation's work");
+    }
+
+    fn runner_holding_modules() -> Runner<()> {
+        let path = std::path::Path::new(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../apps/module-fixture/app.contract"
+        ));
+        let source = "use requestReview from \"@exact/store-review\"\ncomponent App\n  action ask\n    requestReview()\n  view\n    text \"Review\"\n";
+        let plan = contract::compile_path_source(path, source).unwrap();
+        let mut r =
+            Runner::boot(plan, (), Kernel::with_monospace(), Default::default(), "/").unwrap();
+        r.set_module_target("ios");
+        r.hold_modules();
+        r
+    }
+
+    #[test]
+    fn waiting_module_statements_are_dropped_on_poison() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+
+        let mut r = runner_holding_modules();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let seen = calls.clone();
+        r.native_slot().host(Some(Arc::new(move |_, _| {
+            seen.fetch_add(1, Ordering::Relaxed);
+        })));
+        r.act("ask", vec![]).unwrap();
+        assert!(r.holds_replacement());
+
+        r.poison();
+        assert!(!r.holds_replacement());
+        r.bind_extensions(&["store-review"], &[]);
+        assert_eq!(calls.load(Ordering::Relaxed), 0);
+    }
+
+    #[test]
+    fn waiting_module_statements_belong_to_their_invocation() {
+        let mut r = runner_holding_modules();
+        for id in [7, 8] {
+            r.as_cause(super::Cause::call(true, id), |r| r.act_named("ask", vec![]))
+                .unwrap();
+            assert!(r.invocation_owns(id));
+        }
+
+        r.drop_statements_of(7);
+        assert!(!r.invocation_owns(7));
+        assert!(r.invocation_owns(8));
+        r.drop_statements_of(8);
+        assert!(!r.holds_replacement());
     }
 }

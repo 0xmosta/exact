@@ -351,6 +351,9 @@ pub struct Host<D: DataSource> {
     data_activated: bool,
     /// The source's activation, run ahead of `activate_data` by `prepare_data`.
     source_prepared: Option<Result<(), String>>,
+    /// The data source's last activation failed: nothing activates it again
+    /// for this runner.
+    pub(crate) activation_failed: bool,
     store_refresh_pending: bool,
     store_activation_pending: bool,
     store_retry_names: Vec<String>,
@@ -748,6 +751,7 @@ impl<D: DataSource> Host<D> {
             now_ms: 0.0,
             data_activated: false,
             source_prepared: None,
+            activation_failed: false,
             store_refresh_pending,
             store_activation_pending: false,
             store_retry_names: Vec::new(),

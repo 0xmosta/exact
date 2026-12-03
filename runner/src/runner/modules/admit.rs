@@ -43,12 +43,19 @@ pub(in crate::runner) enum Route {
 }
 
 impl<D: DataSource> Runner<D> {
-    /// Whether invocation `id` owns module work: a native statement or a
-    /// held call stamped with it ([`Self::invocation_owns`]).
+    /// Whether invocation `id` owns module work: a native statement, a
+    /// statement waiting for its module or a held call stamped with it
+    /// ([`Self::invocation_owns`]).
     pub(super) fn modules_own_linked(&self, id: u64) -> bool {
-        (self.extensions.declared.statements.lock())
+        let declared = &self.extensions.declared;
+        (declared.statements.lock())
             .unwrap_or_else(|e| e.into_inner())
             .contains_key(&id)
+            || (id != 0
+                && declared
+                    .statements_waiting_for_binding
+                    .iter()
+                    .any(|(_, _, cause)| cause.owner() == id))
             || (self.extensions.held.iter()).any(|h| h.cause.owner() == id)
     }
 
@@ -63,11 +70,19 @@ impl<D: DataSource> Runner<D> {
             .any(|m| self.plan.str(m.extension) == extension && self.route(m) != Route::Substitute)
     }
 
-    /// Invocation `id`'s native statements are dropped: it expired.
+    /// Invocation `id`'s statements are dropped, the native ones and those
+    /// waiting for their module: it expired.
     pub(super) fn drop_statements_of_linked(&mut self, id: u64) {
-        (self.extensions.declared.statements.lock())
+        if id == 0 {
+            return;
+        }
+        let declared = &mut self.extensions.declared;
+        (declared.statements.lock())
             .unwrap_or_else(|e| e.into_inner())
             .remove(&id);
+        declared
+            .statements_waiting_for_binding
+            .retain(|(_, _, cause)| cause.owner() != id);
     }
 
     /// Invocation `id`'s held calls end `AbortError` with `message`.

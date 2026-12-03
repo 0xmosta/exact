@@ -83,7 +83,10 @@ impl<D: DataSource> Host<D> {
                 self.preload_wake.ask(self.runner.data_ref());
                 return "{\"ops\":[],\"pending\":true}".into();
             }
-            Err(error) => return self.commit(&[], Some(format!("prepare data: {error:?}"))),
+            Err(error) => {
+                self.activation_failed = true;
+                return self.commit(&[], Some(format!("prepare data: {error:?}")));
+            }
             Ok(true) => {}
         }
         let activated = match self.source_prepared.take() {
@@ -91,8 +94,10 @@ impl<D: DataSource> Host<D> {
             None => Self::activate_source(self.runner.data()).map_err(|e| format!("{e:?}")),
         };
         if let Err(error) = activated {
+            self.activation_failed = true;
             return self.commit(&[], Some(format!("activate data: {error}")));
         }
+        self.activation_failed = false;
         self.data_activated = true;
         self.store_activation_pending = true;
         let mut changed = exact_runner::StoreChange::default();

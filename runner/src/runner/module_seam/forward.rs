@@ -41,10 +41,59 @@ impl<D: DataSource> Runner<D> {
     /// `agent`, told they run under the agent, answer an interface that is
     /// its own substitute: their names' readers are asked again, of the
     /// module now, and each `agent` implementation is given the preferred
-    /// values the agent set.
+    /// values the agent set. It ends a hold on the modules
+    /// ([`Self::hold_modules`]).
     pub fn bind_extensions(&mut self, real: &[&str], agent: &[&str]) {
         let m = self.seams.modules;
-        m.bind_extensions(self, real, agent)
+        m.bind_extensions(self, real, agent);
+        self.release_modules();
+    }
+
+    /// The host binds its modules' implementations after first pixel, so
+    /// what is addressed to one waits until then: a statement that answers
+    /// nothing is kept and made once the hold ends, and a `send` waits as
+    /// one made before the data source is ready does (`unsent`, or its
+    /// queue) and goes out with `data_ready`. A name with no implementation
+    /// on this target, or one whose list the runner keeps, is the
+    /// substitute's either way and does not wait. Apple loads the app's
+    /// native module and binds its extensions in the main-thread turn after
+    /// first pixel (`prepareAppModule`, LLP 1067.000 D8). The hold ends at
+    /// the first of `bind_extensions`, `release_modules` and `data_ready`.
+    pub fn hold_modules(&mut self) {
+        let m = self.seams.modules;
+        m.hold_modules(self);
+        if self.modules_held() {
+            self.disarm_queues_waiting_for_modules();
+        }
+    }
+
+    /// The host has prepared its modules and bound what it will: the hold
+    /// ends, and the statements that waited are made, in order, of the
+    /// implementation bound or else the substitute. For a host that reaches
+    /// neither `bind_extensions` (its module bound nothing) nor `data_ready`
+    /// (its data source is still loading, or failed to activate).
+    pub fn release_modules(&mut self) {
+        let m = self.seams.modules;
+        m.release_modules(self);
+    }
+
+    pub(in crate::runner) fn drop_waiting_statements(&mut self) {
+        let m = self.seams.modules;
+        m.drop_waiting_statements(self);
+    }
+
+    /// Whether the host holds its modules ([`Self::hold_modules`]).
+    pub fn modules_held(&self) -> bool {
+        self.seams.modules.modules_held(self)
+    }
+
+    pub(in crate::runner) fn waits_for_module(&self, source: &str) -> bool {
+        self.seams.modules.waits_for_module(self, source)
+    }
+
+    /// The statements waiting for their module, by declared name.
+    pub(in crate::runner) fn waiting_statements(&self) -> Vec<String> {
+        self.seams.modules.waiting_statements(self)
     }
 
     /// Whether the host bound its own implementation of `extension`.
@@ -122,7 +171,7 @@ impl<D: DataSource> Runner<D> {
         m.dispose_dropped(self)
     }
 
-    /// Invocation `id`'s native statements are dropped: it expired.
+    /// Drop invocation `id`'s statements when it expires.
     pub(in crate::runner) fn drop_statements_of(&mut self, id: u64) {
         let m = self.seams.modules;
         m.drop_statements_of(self, id)
@@ -394,8 +443,7 @@ impl<D: DataSource> Runner<D> {
         self.seams.modules.module_topic(self, body)
     }
 
-    /// Whether invocation `id` owns module work: a native statement or a
-    /// held call stamped with it ([`Self::invocation_owns`]).
+    /// Whether invocation `id` owns a module statement or a held call.
     pub(in crate::runner) fn modules_own(&self, id: u64) -> bool {
         self.seams.modules.modules_own(self, id)
     }

@@ -202,6 +202,25 @@ impl<D: DataSource> Runner<D> {
             })
     }
 
+    /// Whether a module replacement waits: for a request in flight
+    /// ([`Self::has_pending`]), a send made before its source or its module
+    /// could answer, a `queue` mutation's send waiting for its turn with no
+    /// request of that queue in flight, or a statement waiting for its
+    /// module ([`Self::hold_modules`]). They hold the replacement back and
+    /// are not carried across it: a waiting send is the runner's that
+    /// accepted it (its mutation row, its optimistic write, its cause), and
+    /// the wait ends at activation, soon after first pixel. `let_go` drops
+    /// them as it drops requests in flight, and the new runner says what was
+    /// let go (`Carried::forgot_waiting`). A host whose activation failed
+    /// asks [`Self::has_pending`] instead: its waiting sends would hold for
+    /// the rest of the session.
+    pub fn holds_replacement(&self) -> bool {
+        self.has_pending()
+            || !self.unsent.is_empty()
+            || self.has_waiting_queue_heads()
+            || !self.waiting_statements().is_empty()
+    }
+
     /// Whether one-shot work is armed (LLP 1101.003 D2): an `after` timer
     /// not yet fired (a spent one is set to infinity), a mutation's `then`,
     /// or a queued mutation's next send. A repeating timer is not: an

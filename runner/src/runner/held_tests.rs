@@ -125,6 +125,35 @@ fn a_held_request_is_pending_but_no_clock_waits_on_it() {
 }
 
 #[test]
+fn a_queued_send_behind_a_held_request_does_not_hold_replacement() {
+    let plan = contract::compile(
+        r#"component App
+  mutation changes as shape number queue
+  action poll
+    send changes = changes(1)
+  view
+    text "Changes"
+"#,
+    )
+    .unwrap();
+    let mut r = Runner::boot(
+        plan,
+        Polls,
+        Kernel::with_monospace(),
+        Default::default(),
+        "/",
+    )
+    .unwrap();
+    r.act("poll", vec![]).unwrap();
+    let (_, request) = one_request(&mut r);
+    assert!(request.is_held());
+    r.act("poll", vec![]).unwrap();
+    assert_eq!(r.queued(), [(String::from("changes"), 1)]);
+    assert!(!r.has_pending());
+    assert!(!r.holds_replacement());
+}
+
+#[test]
 fn the_work_a_held_reply_starts_is_waited_on() {
     let mut r = boot();
     let (ticket, _) = one_request(&mut r);

@@ -163,7 +163,7 @@ pub(crate) struct Poller {
     pub link: Option<crate::build_channel::Link>,
     channel: Option<std::sync::mpsc::Receiver<crate::build_channel::Answer>>,
     channel_due: std::time::Instant,
-    /// Since when the generation it fetched has waited on requests in flight.
+    /// When the generation began waiting for requests and sends to settle.
     pub held_since: Option<std::time::Instant>,
     /// Woken when a worker's answer lands (the executor's waker), for a
     /// host that turns only when woken (the Android reader's canvas host).

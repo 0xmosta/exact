@@ -5,7 +5,8 @@
 //!
 //! - **Waits** while a wake or another call runs, up to [`WAIT`] on the
 //!   session's clock, then is refused `busy`; and while the data source is
-//!   not ready, as a cold call is delivered after the data module loads.
+//!   not ready or the host holds its modules, as a cold call is delivered
+//!   after the data module loads.
 //! - **Validate:** the tool exists and is available, the door is one its
 //!   face names (any door is the agent's), the face's digest matches, the
 //!   arguments are its action's (`crate::tools`), and neither `returns` nor
@@ -168,7 +169,7 @@ impl<D: DataSource> Runner<D> {
     }
 
     /// Refuse `busy` each waiting call whose [`WAIT`] has run out, whether
-    /// a wake, another call or the data source held it.
+    /// a wake, another call, the data source or the modules held it.
     fn expire_waiting_calls(&mut self) {
         let now = self.now_ms;
         let waiting = |r: &mut Self| r.calls.waiting.pop_front_if(|c| now >= c.arrived + WAIT);
@@ -614,8 +615,9 @@ impl<D: DataSource> Tools<D> for LinkedTools {
         r.calls.current.is_some()
     }
 
-    /// Run what is due of the calls: the next once nothing else runs, and
-    /// the end of the one running once it owns nothing or its time is up.
+    /// Run what is due of the calls: the next once nothing else runs, the
+    /// data source is ready and the host holds no modules, and the end of
+    /// the one running once it owns nothing or its time is up.
     fn step_calls(&self, r: &mut Runner<D>) -> (Vec<CommitReceipt>, Option<RunnerError>) {
         let mut receipts = Vec::new();
         loop {
@@ -631,7 +633,13 @@ impl<D: DataSource> Tools<D> for LinkedTools {
                 }
                 continue;
             }
-            if r.calls.waiting.is_empty() || r.wake_running() || !r.data_source_ready() {
+            // A package send made while the host holds its modules would
+            // wait past the call's end, so the call waits for them too.
+            if r.calls.waiting.is_empty()
+                || r.wake_running()
+                || !r.data_source_ready()
+                || r.modules_held()
+            {
                 break;
             }
             let call = r.calls.waiting.pop_front().expect("front");
@@ -689,10 +697,12 @@ impl<D: DataSource> Tools<D> for LinkedTools {
             return Some(waited.map_or(due, |w| due.min(w)));
         }
         let waited = waited?;
-        Some(match r.wake_running() || !r.data_source_ready() {
-            true => waited,
-            false => r.now_ms,
-        })
+        Some(
+            match r.wake_running() || !r.data_source_ready() || r.modules_held() {
+                true => waited,
+                false => r.now_ms,
+            },
+        )
     }
 
     /// Call `id`'s caller cancelled it (module doc): `{call, state}`, the

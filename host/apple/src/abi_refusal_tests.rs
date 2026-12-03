@@ -27,7 +27,7 @@ impl DataSource for Dot {
     }
 }
 
-fn output(bridge: &Bridge<Dot>, len: u32) -> Json {
+fn output<D: DataSource>(bridge: &Bridge<D>, len: u32) -> Json {
     serde_json::from_slice(bridge.output_bytes(len as usize)).unwrap()
 }
 
@@ -832,4 +832,150 @@ fn module_validation_keeps_the_live_sequence_and_root_drop_report() {
     );
     assert_eq!(runner.generation(), 2);
     assert!(runner.kernel().epoch() > epoch);
+}
+
+#[test]
+fn a_send_waiting_for_activation_holds_module_replacement() {
+    #[derive(Default)]
+    struct Saving {
+        image_pending: bool,
+        activation_fails: bool,
+        ready: bool,
+        saves: usize,
+    }
+
+    impl DataSource for Saving {
+        fn query(&mut self, name: &str, _: &[Value]) -> Result<Value, DataError> {
+            assert_eq!(name, "save");
+            self.saves += 1;
+            Ok(Value::Bool(true))
+        }
+
+        fn ready(&self) -> bool {
+            self.ready
+        }
+
+        fn preload(&self) -> Result<bool, DataError> {
+            Ok(!self.image_pending)
+        }
+
+        fn activate(&mut self) -> Result<(), DataError> {
+            if self.activation_fails {
+                return Err(DataError::Unavailable("save module could not load".into()));
+            }
+            self.ready = true;
+            Ok(())
+        }
+
+        fn replacement(&self, _: &[u8], _: &str, _: Vec<u8>) -> Result<Self, DataError> {
+            Ok(Self::default())
+        }
+    }
+
+    let plan = contract::compile(
+        "component App\n  mutation saved as shape bool\n  action saveNow\n    send saved = save()\n  view\n    button \"Save\" press=saveNow testId=\"save\"\n",
+    )
+    .unwrap()
+    .encode();
+    let press_save = |bridge: &mut Bridge<Saving>| {
+        let k = bridge.host.as_ref().unwrap().runner().kernel();
+        let view = k.node_by_key(k.find_by_test_id("save")[0]).unwrap().id;
+        bridge.dispatch(view, 0, 0, 0.);
+    };
+    let prepare = |bridge: &mut Bridge<Saving>, let_go| {
+        bridge.input_write(&plan);
+        if let_go {
+            bridge.prepare_module_with_delivery(
+                [plan.len(), 0, 0],
+                Saving::default(),
+                Hooks::none(),
+                390.,
+                844.,
+                None,
+                true,
+            )
+        } else {
+            bridge.prepare_module(
+                [plan.len(), 0, 0],
+                Saving::default(),
+                Hooks::none(),
+                390.,
+                844.,
+            )
+        }
+    };
+
+    let mut bridge = Bridge::new();
+    bridge.boot(
+        &plan,
+        Saving {
+            image_pending: true,
+            ..Saving::default()
+        },
+        Hooks::none(),
+        390.,
+        844.,
+    );
+    prepare(&mut bridge, false);
+    assert!(bridge.prepared.is_some());
+    press_save(&mut bridge);
+    let runner = bridge.host.as_ref().unwrap().runner();
+    assert!(!runner.has_pending());
+    assert_eq!(runner.data_ref().saves, 0);
+    assert!(runner
+        .journal()
+        .any(|line| line.contains("send saved: waits until the data source is ready")));
+    let len = bridge.commit_plan();
+    assert_eq!(output(&bridge, len)["requests"], true);
+    let len = bridge.data_ready();
+    assert_eq!(output(&bridge, len)["pending"], true);
+    let len = prepare(&mut bridge, false);
+    assert_eq!(output(&bridge, len)["requests"], true);
+    assert!(bridge.prepared.is_none());
+    prepare(&mut bridge, true);
+    assert!(bridge.prepared.is_some());
+
+    bridge
+        .host
+        .as_mut()
+        .unwrap()
+        .runner_mut()
+        .data()
+        .image_pending = false;
+    bridge.data_ready();
+    let runner = bridge.host.as_ref().unwrap().runner();
+    assert_eq!(runner.data_ref().saves, 1);
+    assert_eq!(runner.slot("saved"), Some(&Value::some(Value::Bool(true))));
+    prepare(&mut bridge, false);
+    assert!(bridge.prepared.is_some());
+
+    let mut bridge = Bridge::new();
+    bridge.boot(
+        &plan,
+        Saving {
+            activation_fails: true,
+            ..Saving::default()
+        },
+        Hooks::none(),
+        390.,
+        844.,
+    );
+    press_save(&mut bridge);
+    let len = bridge.data_ready();
+    let failed = output(&bridge, len);
+    assert!(
+        failed["error"]
+            .as_str()
+            .is_some_and(|error| error.contains("activate data:")),
+        "{failed}"
+    );
+    assert!(bridge.host.as_ref().unwrap().runner().holds_replacement());
+    let len = prepare(&mut bridge, false);
+    assert!(bridge.prepared.is_some(), "{}", output(&bridge, len));
+    bridge.commit_plan();
+    let runner = bridge.host.as_ref().unwrap().runner();
+    assert_eq!(runner.generation(), 2);
+    assert!(runner
+        .journal()
+        .any(|line| line.ends_with(" forgot 1 waiting send (saved)")));
 }

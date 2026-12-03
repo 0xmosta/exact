@@ -570,7 +570,7 @@ export const classifications = [
     ["runner:runner/src/runner/device_links.rs", "Runner::device_links Runner::set_device_links"],
     ["runner:runner/src/runner/kept.rs", "Runner::hold_source"],
     ["runner:runner/src/runner/module_seam/forward.rs", "Runner::extension_agent Runner::extensions_json"],
-    ["runner:runner/src/runner/module_seam/forward.rs", "Runner::bind_extensions"],
+    ["runner:runner/src/runner/module_seam/forward.rs", "Runner::bind_extensions Runner::hold_modules Runner::modules_held Runner::release_modules"],
     ["runner:runner/src/runner/module_seam/forward.rs", "Runner::admit_picture Runner::check_picture Runner::picture_schemes Runner::set_module_target"],
     ["runner:runner/src/runner/module_seam/forward.rs", "Runner::polls_asking"],
     ["runner:runner/src/runner/module_seam/forward.rs", "Runner::report_views Runner::observe_view_bindings"],
@@ -713,7 +713,7 @@ export const classifications = [
     ["runner:runner/src/runner/commit.rs", "Runner::dispatch_work Runner::native_slot Runner::native_work Runner::release_work Runner::take_requests"],
     ["runner:runner/src/runner/in_flight.rs",
       "Runner::effects_in_flight Runner::has_pending Runner::held_replies Runner::held_requests Runner::in_flight Runner::is_open_stream Runner::must_finish " +
-      "Runner::one_shot_armed Runner::pending Runner::stream_grant Runner::streams"],
+      "Runner::holds_replacement Runner::one_shot_armed Runner::pending Runner::stream_grant Runner::streams"],
     ["runner:runner/src/runner/outstanding.rs", "Runner::outstanding"],
     ["runner:runner/src/runner/queue.rs", "Runner::mutation_requests Runner::queued Queues::restore#next_due:1"],
     ["runner:runner/src/runner/reply.rs", "Runner::holds"],
@@ -737,7 +737,7 @@ export const classifications = [
     ["painted:host/painted/src/presenter.rs", "Presenter::host_mut"],
     ["painted:host/painted/src/presenter/replacement.rs",
       "Presenter::reload Presenter::reload_hold Presenter::reload_module Presenter::reload_now Presenter::reload_with_outcome " +
-      "Presenter::replacement_pending Presenter::resume_reload Presenter::tell_replacement_pending"],
+      "Presenter::replacement_blocked Presenter::replacement_pending Presenter::resume_reload Presenter::tell_replacement_pending"],
     ["painted:host/painted/src/presenter/device.rs", "Presenter::reader_replaced"],
     ["painted:host/painted/src/presenter/painter.rs", "Presenter::boot Presenter::boot_with"],
     ["painted:host/painted/src/presenter/window.rs", "Presenter::window"],

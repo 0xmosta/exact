@@ -69,6 +69,8 @@ pub struct Bridge<D: DataSource> {
     binding_target: Option<(usize, usize)>,
     /// The extensions the app's module binds (`bind_extensions`), as given.
     bound: Option<String>,
+    /// `data_ready` was called: the presenter has prepared the app's module.
+    data_ready_called: bool,
     /// The pan contact's velocity samples (LLP 1057 §10.6; `crate::pan_velocity`).
     pub(crate) pan: crate::pan_velocity::PanVelocity,
     /// Canvas draws in a turn of their own (LLP 1072 §8.5), in each host booted.
@@ -135,6 +137,7 @@ impl<D: DataSource> Bridge<D> {
             binding_observer: None,
             binding_target: None,
             bound: None,
+            data_ready_called: false,
             pan: crate::pan_velocity::PanVelocity::new(),
             canvas_deferred: false,
             preferences: exact_runner::Preferences::NONE,
@@ -551,14 +554,19 @@ impl<D: DataSource> Bridge<D> {
         self.host.as_mut().expect("checked").prepare_data();
     }
 
-    /// The presenter has painted this session; deferred logic can now load.
+    /// The presenter has painted this session and prepared its app module
+    /// (`prepareAppModule` precedes every activation): a hold on the modules
+    /// ends, whatever the activation then answers, and deferred logic can load.
     pub fn data_ready(&mut self) -> u32 {
         if self.host.is_none() {
             return self.emit(not_booted());
         }
+        self.data_ready_called = true;
         self.painted = true;
         self.adopt_app_module();
-        let out = self.host.as_mut().expect("checked").activate_data();
+        let host = self.host.as_mut().expect("checked");
+        host.runner_mut().release_modules();
+        let out = host.activate_data();
         self.emit(out)
     }
 
@@ -603,7 +611,7 @@ impl<D: DataSource> Bridge<D> {
             preloads.select_update();
         }
         self.discard_plan();
-        if !let_go && self.host.as_ref().is_some_and(|h| h.runner().has_pending()) {
+        if !let_go && self.replacement_blocked() {
             return self.refuse_pending();
         }
         let [plan_len, receipt_len, module_len] = lengths;
@@ -842,16 +850,6 @@ impl<D: DataSource> Bridge<D> {
     pub fn refuse_preparation(&mut self, reason: &str) -> u32 {
         self.prepared = None;
         self.prepare_error(reason)
-    }
-
-    /// Requests in flight hold a module replacement back; `requests` says ask
-    /// again, and a dev generation lets them go (`let_go`) after its window (LLP 1007 §6).
-    fn refuse_pending(&mut self) -> u32 {
-        self.prepared = None;
-        let refusal = self
-            .refusal("Rust/module replacement waits for pending requests; retry after they settle");
-        self.output = format!("{{\"requests\":true,{}", &refusal[1..]).into_bytes();
-        self.output.len() as u32
     }
 
     fn prepare_error(&mut self, reason: &str) -> u32 {

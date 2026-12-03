@@ -307,9 +307,21 @@ impl<D: DataSource> Presenter<D> {
         }
     }
 
-    /// The interaction hold, then today's rules for a module pair: its
-    /// module still preparing, or requests in flight until the dev loop lets
-    /// them go.
+    /// Whether the runner holds a module replacement back
+    /// (`Runner::holds_replacement`). After a failed activation its waiting
+    /// sends would wait for the session, and a replacement is what can
+    /// recover it: only requests in flight hold then.
+    pub(super) fn replacement_blocked(&self) -> bool {
+        let runner = self.host.runner();
+        if self.activation_failed.is_some() {
+            runner.has_pending()
+        } else {
+            runner.holds_replacement()
+        }
+    }
+
+    /// Hold a replacement during interaction, module preparation, or until
+    /// requests and waiting sends settle or the dev loop lets them go.
     fn reload_hold(
         &self,
         candidate: &mut Candidate<D>,
@@ -334,7 +346,7 @@ impl<D: DataSource> Presenter<D> {
                 return Ok(Some("module"));
             }
         }
-        if !let_go && self.host.runner().has_pending() {
+        if !let_go && self.replacement_blocked() {
             candidate.requests_since.get_or_insert_with(Instant::now);
             return Ok(Some("requests"));
         }
@@ -516,7 +528,10 @@ mod tests {
     impl exact_runner::HostWork for TestWork {}
 
     #[derive(Clone)]
-    struct Loading(Rc<Cell<bool>>);
+    struct Loading {
+        preloaded: Rc<Cell<bool>>,
+        activation_fails: bool,
+    }
     impl DataSource for Loading {
         fn query(&mut self, name: &str, _: &[Value]) -> Result<Value, DataError> {
             Err(DataError::UnknownSource(name.into()))
@@ -527,7 +542,16 @@ mod tests {
             ))
         }
         fn preload(&self) -> Result<bool, DataError> {
-            Ok(self.0.get())
+            Ok(self.preloaded.get())
+        }
+        fn ready(&self) -> bool {
+            !self.activation_fails
+        }
+        fn activate(&mut self) -> Result<(), DataError> {
+            if self.activation_fails {
+                return Err(DataError::Unavailable("save module could not load".into()));
+            }
+            Ok(())
         }
         fn replacement(&self, _: &[u8], _: &str, _: Vec<u8>) -> Result<Self, DataError> {
             Ok(self.clone())
@@ -549,9 +573,13 @@ mod tests {
         );
         for interaction in [true, false] {
             let ready = Rc::new(Cell::new(true));
+            let data = Loading {
+                preloaded: ready.clone(),
+                activation_fails: false,
+            };
             let (mut p, error) = Presenter::boot_with(
                 &plan,
-                Loading(ready.clone()),
+                data.clone(),
                 (200., 200.),
                 1.,
                 PathBuf::new(),
@@ -571,8 +599,7 @@ mod tests {
                 bytes: Vec::new(),
             });
             assert_eq!(
-                p.reload_module(&plan, Loading(ready.clone()), module, false)
-                    .unwrap(),
+                p.reload_module(&plan, data, module, false).unwrap(),
                 ReloadResult::Held(if interaction { "pointer" } else { "module" }),
             );
             let before_release = Instant::now();
@@ -592,6 +619,56 @@ mod tests {
             assert_eq!(p.replacement_pending(), None);
         }
     }
+
+    #[test]
+    fn a_send_waiting_for_its_source_holds_reload() {
+        let plan = crate::test_plan(
+            "component App\n  mutation saved as shape bool\n  action saveNow\n    send saved = save()\n  view\n    button \"Save\" press=saveNow testId=\"save\"\n",
+        );
+        let data = Loading {
+            preloaded: Rc::new(Cell::new(true)),
+            activation_fails: false,
+        };
+        let (mut p, error) = Presenter::boot_with(
+            &plan,
+            Loading {
+                activation_fails: true,
+                ..data.clone()
+            },
+            (200., 200.),
+            1.,
+            PathBuf::new(),
+            PainterChoice::Cpu,
+        )
+        .unwrap();
+        assert!(error.is_none(), "{error:?}");
+        let k = p.host.kernel();
+        let view = k.node_by_key(k.find_by_test_id("save")[0]).unwrap().id;
+        p.tap(view).unwrap();
+        assert!(!p.host.runner().has_pending());
+        let module = Some(crate::delivery::Module {
+            receipt: String::new(),
+            bytes: Vec::new(),
+        });
+        assert_eq!(
+            p.reload_module(&plan, data.clone(), module.clone(), false)
+                .unwrap(),
+            ReloadResult::Held("requests"),
+        );
+
+        p.executor.begin_pump();
+        p.activate_first_pixel();
+        assert!(p.executor.take_wake(), "activation wakes the held reload");
+        assert!(p
+            .activation_error()
+            .is_some_and(|error| error.contains("save module could not load")));
+        assert!(p.host.runner().holds_replacement());
+        assert_eq!(
+            p.reload_module(&plan, data, module, false).unwrap(),
+            ReloadResult::Applied(None),
+        );
+    }
+
     /// A candidate whose module is refused before anything holds it was
     /// never the presenter's: the error is its whole answer.
     #[test]

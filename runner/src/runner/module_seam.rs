@@ -122,6 +122,31 @@ pub trait Modules<D: DataSource> {
         r.native_slot().sync(BTreeMap::new());
     }
 
+    /// The host binds its implementations after first pixel: what is
+    /// addressed to one waits ([`Runner::hold_modules`]).
+    fn hold_modules(&self, r: &mut Runner<D>) {}
+
+    /// End the hold and make the statements that waited, in order.
+    fn release_modules(&self, r: &mut Runner<D>) {}
+
+    /// Drop the statements waiting for their module: the runner is poisoned.
+    fn drop_waiting_statements(&self, r: &mut Runner<D>) {}
+
+    /// Whether the host holds its modules.
+    fn modules_held(&self, r: &Runner<D>) -> bool {
+        false
+    }
+
+    /// Whether a send to `source` waits for the host to bind its module.
+    fn waits_for_module(&self, r: &Runner<D>, source: &str) -> bool {
+        false
+    }
+
+    /// The statements waiting for their module, by declared name, in order.
+    fn waiting_statements(&self, r: &Runner<D>) -> Vec<String> {
+        Vec::new()
+    }
+
     /// Whether the host bound its own implementation of `extension`.
     fn bound_here(&self, r: &Runner<D>, extension: &str) -> bool {
         false
@@ -183,7 +208,7 @@ pub trait Modules<D: DataSource> {
     /// forgotten.
     fn dispose_dropped(&self, r: &mut Runner<D>) {}
 
-    /// Invocation `id`'s native statements are dropped: it expired.
+    /// Drop invocation `id`'s statements when it expires.
     fn drop_statements_of(&self, r: &mut Runner<D>, id: u64) {}
 
     /// The agent's `prefer extension` and `prefer permission` (LLP 1124 D7,
@@ -564,8 +589,7 @@ pub trait Modules<D: DataSource> {
         None
     }
 
-    /// Whether invocation `id` owns module work: a native statement or a
-    /// held call stamped with it ([`Self::invocation_owns`]).
+    /// Whether invocation `id` owns a module statement or a held call.
     fn modules_own(&self, r: &Runner<D>, id: u64) -> bool {
         false
     }

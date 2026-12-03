@@ -880,6 +880,48 @@ mod tests {
     }
 
     #[test]
+    fn calls_wait_for_modules_even_with_a_ready_source() {
+        let mut plan = contract::compile(
+            r#"component App
+  state n = 0
+  tool bump writes "Count up." = bump
+  action bump
+    n = n + 1
+  view
+    text "Count"
+"#,
+        )
+        .unwrap();
+        plan.add_view("words", ("words", "@fixture/words"), false, &[], "{}");
+        let mut r = Runner::boot(
+            plan,
+            Empty,
+            Kernel::with_monospace(),
+            Default::default(),
+            "/",
+        )
+        .unwrap();
+        assert!(r.data_source_ready());
+        r.hold_modules();
+        let agent = CallHow {
+            door: "agent".into(),
+            ..CallHow::default()
+        };
+        let id = r.call_tool("bump", "{}", agent).unwrap();
+        r.advance(r.now_ms()).unwrap();
+        assert!(r.call_answer(id).unwrap().contains("\"state\":\"waiting\""));
+        assert_eq!(r.slot("n"), Some(&Value::Number(0.)));
+        assert!(r.call_due().is_some_and(|due| due > r.now_ms()));
+
+        r.bind_extensions(&["words"], &[]);
+        r.data_ready().unwrap();
+        assert_eq!(r.call_due(), Some(r.now_ms()));
+        assert!(r.apply_announced().1.is_none());
+        assert!(r.call_answer(id).unwrap().contains("\"outcome\":\"ok\""));
+        assert_eq!(r.slot("n"), Some(&Value::Number(1.)));
+    }
+
+    #[test]
     fn a_plan_with_no_presence_name_refuses_a_store_call_without_the_presence_seam() {
         let source = "component App\n  view\n    text \"hello\"\n";
         let plan = contract::compile(source).unwrap();

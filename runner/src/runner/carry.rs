@@ -76,7 +76,9 @@ pub struct Carried {
     pub now_ms: f64,
     /// The store's kept values (LLP 1018): what the host has persisted.
     pub store: Vec<(String, Vec<u8>)>,
-    /// Each queue's waiting sends, by mutation name: never carried, only
+    /// What waited and is let go: each queue's waiting sends and each send
+    /// made before its source could answer, by mutation name, and each
+    /// statement waiting for its module, by its name. Never carried, only
     /// said once the new runner boots (LLP 1092 D4).
     pub forgot_waiting: Vec<(String, usize)>,
     /// The driver's fetch faults as they are (LLP 1103 D3, `Faults::spec`),
@@ -287,11 +289,25 @@ impl<D: super::DataSource> super::Runner<D> {
             epoch_at_zero: self.time.epoch_at_zero,
             now_ms: self.now_ms,
             store: self.store.snapshot(),
-            forgot_waiting: self.queued(),
+            forgot_waiting: self.forgot_waiting(),
             faults: (!self.faults.is_empty()).then(|| self.faults.spec()),
             modes: self.modes(),
             uploads: self.carried_uploads(),
         }
+    }
+
+    /// [`Carried::forgot_waiting`], one entry a name.
+    fn forgot_waiting(&self) -> Vec<(String, usize)> {
+        let mut forgot = self.queued();
+        let unsent = (self.unsent.iter().filter_map(|u| u.0.mutation()))
+            .map(|m| self.mutation_name(m).to_string());
+        for name in unsent.chain(self.waiting_statements()) {
+            match forgot.iter_mut().find(|(n, _)| *n == name) {
+                Some((_, n)) => *n += 1,
+                None => forgot.push((name, 1)),
+            }
+        }
+        forgot
     }
 
     /// Restore carried share tokens and claim counters onto the router before

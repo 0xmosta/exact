@@ -40,7 +40,14 @@ impl<D: DataSource> Bridge<D> {
         }
     }
 
-    pub(super) fn replace_host(&mut self, host: crate::host::Host<D>, batch: String) -> String {
+    pub(super) fn replace_host(&mut self, mut host: crate::host::Host<D>, batch: String) -> String {
+        // As the session stands now: the app's module may have been prepared
+        // while this candidate waited to commit.
+        if self.should_hold_modules() {
+            host.runner_mut().hold_modules();
+        } else {
+            host.runner_mut().release_modules();
+        }
         self.clear_view_bindings();
         let batch = crate::host::Host::ending(self.host.replace(host), batch);
         self.rebind();

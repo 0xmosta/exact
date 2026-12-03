@@ -288,8 +288,13 @@ pub(super) fn dropped(ticket: u64, summary: &str) -> String {
     )
 }
 
-pub(super) fn unsent(name: &str) -> String {
-    text!("send {}: waits until the data source is ready", name)
+pub(super) fn unsent(name: &str, module: bool) -> String {
+    let until = if module {
+        "its module is bound"
+    } else {
+        "the data source is ready"
+    };
+    text!("send {}: waits until {}", name, until)
 }
 
 pub(super) fn unsent_refused(name: &str, error: &str) -> String {

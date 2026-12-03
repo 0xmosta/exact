@@ -82,6 +82,35 @@ impl<D: DataSource> Modules<D> for LinkedModules {
         r.bind_extensions_linked(real, agent)
     }
 
+    fn hold_modules(&self, r: &mut Runner<D>) {
+        r.extensions.declared.modules_held = true;
+    }
+
+    fn release_modules(&self, r: &mut Runner<D>) {
+        r.release_modules_linked();
+    }
+
+    fn drop_waiting_statements(&self, r: &mut Runner<D>) {
+        r.extensions.declared.statements_waiting_for_binding.clear();
+    }
+
+    fn modules_held(&self, r: &Runner<D>) -> bool {
+        r.extensions.declared.modules_held
+    }
+
+    fn waits_for_module(&self, r: &Runner<D>, source: &str) -> bool {
+        r.extensions.declared.modules_held
+            && r.plan
+                .module_named(source)
+                .is_some_and(|row| r.waits_for_binding(row))
+    }
+
+    fn waiting_statements(&self, r: &Runner<D>) -> Vec<String> {
+        (r.extensions.declared.statements_waiting_for_binding.iter())
+            .map(|(row, ..)| r.plan.str(row.declared).to_owned())
+            .collect()
+    }
+
     fn bound_here(&self, r: &Runner<D>, extension: &str) -> bool {
         r.bound_here_linked(extension)
     }

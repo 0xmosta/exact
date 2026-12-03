@@ -281,6 +281,163 @@ fn a_held_source_sends_and_loads_home_once_at_activation() {
     assert_eq!(sent(&calls, "openBrowser"), 1, "{}", logs(&r));
 }
 
+const REVIEW: Fixture = Fixture {
+    package: "@fixture/review",
+    grants: "",
+    interface: r#"{
+      "kind": "interface",
+      "name": "@fixture/review",
+      "version": "1.0.0",
+      "names": [
+        { "send": "requestReview", "request": true, "origin": "app", "foreground": true,
+          "answers": null, "substitute": { "implementationTargets": ["ios"],
+          "played": { "state": "reviews" } } },
+        { "send": "saveReview", "origin": "app", "answers": "bool",
+          "substitute": { "default": false } }
+      ]
+    }"#,
+    app: r#"use requestReview, saveReview from "@fixture/review"
+
+component App
+  mutation saved as shape bool
+  mutation queued as shape bool queue
+  action ask
+    requestReview()
+  action save
+    send saved = saveReview()
+  action queueSave
+    send queued = saveReview()
+  view
+    column
+      button "Ask" press=ask testId="ask"
+      button "Save" press=save testId="save"
+      button "Queue" press=queueSave testId="queue"
+      if pending(saved) or pending(queued)
+        text "Saving" testId="saving"
+"#,
+};
+
+fn press(r: &mut Runner<Source>, id: &str) {
+    let k = r.kernel();
+    let view = k.node_by_key(k.find_by_test_id(id)[0]).unwrap().id;
+    r.dispatch(view, Event::Press).unwrap();
+}
+
+fn reviews(r: &Runner<Source>) -> Json {
+    let state: Json = serde_json::from_str(&r.extensions_json().unwrap()).unwrap();
+    state["review"]["reviews"].clone()
+}
+
+#[test]
+fn a_statement_waits_and_reaches_the_bound_module_once() {
+    let (_app, mut r, calls) = boot_with("held-statement", &REVIEW, REVIEW.grants);
+    r.set_module_target("ios");
+    r.hold_modules();
+    press(&mut r, "ask");
+    pump(&mut r, &mut Vec::new());
+    assert_eq!(sent(&calls, "requestReview"), 0);
+    assert_eq!(reviews(&r), Json::Null);
+    assert!(r.holds_replacement());
+    assert!(!r.has_pending());
+    let waiting = "send requestReview: waits until its module is bound";
+    assert_eq!(logs(&r).matches(waiting).count(), 1);
+
+    r.bind_extensions(&["review"], &[]);
+    pump(&mut r, &mut Vec::new());
+    assert_eq!(sent(&calls, "requestReview"), 1, "{}", logs(&r));
+    assert!(!r.holds_replacement());
+    r.data_ready().unwrap();
+    pump(&mut r, &mut Vec::new());
+    assert_eq!(sent(&calls, "requestReview"), 1);
+    assert_eq!(reviews(&r), Json::Null);
+}
+
+#[test]
+fn releasing_an_unbound_module_plays_its_statement_once() {
+    let (_app, mut r, calls) = boot_with("unbound-statement", &REVIEW, REVIEW.grants);
+    r.set_module_target("ios");
+    r.hold_modules();
+    press(&mut r, "ask");
+    assert!(r.holds_replacement());
+    assert_eq!(reviews(&r), Json::Null);
+    press(&mut r, "save");
+    assert_eq!(r.mutation_requests(), 0);
+
+    r.data_ready().unwrap();
+    pump(&mut r, &mut Vec::new());
+    assert_eq!(reviews(&r), json!([{ "origin": "app" }]));
+    assert_eq!(r.slot("saved"), Some(&Value::some(Value::Bool(false))));
+    assert!(!r.holds_replacement());
+
+    r.release_modules();
+    assert_eq!(reviews(&r), json!([{ "origin": "app" }]));
+    assert_eq!(r.mutation_requests(), 1);
+    assert_eq!(sent(&calls, "requestReview"), 0);
+}
+
+#[test]
+fn a_statement_with_no_implementation_here_uses_its_substitute_immediately() {
+    let (_app, mut r, calls) = boot_with("unsupported-statement", &REVIEW, REVIEW.grants);
+    r.set_module_target("web");
+    r.hold_modules();
+    press(&mut r, "ask");
+    assert!(logs(&r).contains("requestReview: refused: NotSupportedError"));
+    assert!(!r.holds_replacement());
+    r.bind_extensions(&["review"], &[]);
+    assert_eq!(sent(&calls, "requestReview"), 0);
+    assert_eq!(
+        logs(&r)
+            .matches("requestReview: refused: NotSupportedError")
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn sends_wait_for_their_module_or_data_source_until_activation() {
+    for (button, slot) in [("save", "saved"), ("queue", "queued")] {
+        for module in [true, false] {
+            let (_app, mut r, calls) = boot_with(button, &REVIEW, REVIEW.grants);
+            let until = if module {
+                r.hold_modules();
+                "its module is bound"
+            } else {
+                r.bind_extensions(&["review"], &[]);
+                r.hold_source();
+                "the data source is ready"
+            };
+            press(&mut r, button);
+            r.advance(1.).unwrap();
+            assert!(r.take_requests().is_empty());
+            assert_eq!(sent(&calls, "saveReview"), 0);
+            assert_eq!(r.kernel().find_by_test_id("saving").len(), 1);
+            assert!(r.holds_replacement());
+            assert!(!r.has_pending());
+            // A queued send waiting for the data source has no journal line.
+            if module || button == "save" {
+                assert!(logs(&r).contains(&format!("send {slot}: waits until {until}")));
+            }
+
+            if module {
+                r.bind_extensions(&["review"], &[]);
+                assert!(r.take_requests().is_empty());
+            }
+            r.data_ready().unwrap();
+            if button == "queue" {
+                assert!(r.holds_replacement());
+                assert!(!r.has_pending());
+            }
+            r.advance(2.).unwrap();
+            pump(&mut r, &mut Vec::new());
+            assert_eq!(sent(&calls, "saveReview"), 1, "{}", logs(&r));
+            assert_eq!(r.slot(slot), Some(&Value::some(Value::Bool(true))));
+            assert!(r.kernel().find_by_test_id("saving").is_empty());
+            assert!(!r.holds_replacement());
+            assert!(!r.has_pending());
+        }
+    }
+}
+
 struct App(PathBuf);
 impl App {
     fn new(name: &str, fixture: &Fixture) -> Self {
@@ -557,6 +714,7 @@ fn boot_with(name: &str, fixture: &Fixture, grants: &'static str) -> (App, Runne
                 (Some("level"), _) => {
                     json!({ "id": v["args"]["track"], "level": 0.5, "muted": false })
                 }
+                (_, Some("saveReview")) => json!(true),
                 (_, Some(_)) => json!({ "id": "t1", "level": 0, "muted": false }),
                 _ => json!({}),
             };

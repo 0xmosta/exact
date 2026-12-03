@@ -873,7 +873,8 @@ impl<D: DataSource> Runner<D> {
     /// source is still not ready. Hosts call it once, so a stand-in's
     /// resource is asked here or not at all: that ask never refuses the
     /// commit, and a refusal fails the resource, which `refresh` asks again,
-    /// as after a failed reply.
+    /// as after a failed reply. It ends a hold on the modules
+    /// (`hold_modules`): a host that activates its data has prepared them.
     pub fn data_ready(&mut self) -> Result<Option<CommitReceipt>, RunnerError> {
         self.data_ready_after_store(crate::StoreChange::default())
     }
@@ -883,6 +884,7 @@ impl<D: DataSource> Runner<D> {
         &mut self,
         change: crate::StoreChange,
     ) -> Result<Option<CommitReceipt>, RunnerError> {
+        self.release_modules();
         let result = self.activate(change);
         self.launch.clear();
         result

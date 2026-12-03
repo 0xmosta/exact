@@ -564,6 +564,7 @@ impl<D: DataSource> Runner<D> {
         // queue instead, every send in order, its head asked once the source
         // is ready (LLP 1092 D2).
         let mut unsent: Vec<Unsent> = Vec::new();
+        let mut queued_for_module = Vec::new();
         for (m, source, sargs) in &outcome.sends {
             // A child's send goes to its instance's row (LLP 1035.005.004 D6).
             let m = match self.send_row(*m as usize, frames) {
@@ -585,11 +586,14 @@ impl<D: DataSource> Runner<D> {
                 }
             }
             let target = self.send_target(m);
-            let early = !self.source_ready(source) && !exact_plan::runner_owned_source(source);
+            let early = !self.send_source_ready(source);
             if queue && (early || asked.contains(&m) || !self.asks_now(m)) {
                 if let Err(e) = self.wait_turn(m, source, sargs) {
                     self.discard_later(&later);
                     return Err(e);
+                }
+                if early && self.waits_for_module(source) {
+                    queued_for_module.push(m);
                 }
                 continue;
             }
@@ -853,12 +857,14 @@ impl<D: DataSource> Runner<D> {
                 self.forget(target);
             }
         }
-        for m in unsent
-            .iter()
-            .map(|u| of(u.0))
-            .filter(|m| !assigned.contains(m))
-        {
-            self.log(super::lines::unsent(self.mutation_name(m)));
+        for u in unsent.iter().filter(|u| !assigned.contains(&of(u.0))) {
+            self.log(super::lines::unsent(
+                self.mutation_name(of(u.0)),
+                self.waits_for_module(&u.1),
+            ));
+        }
+        for m in queued_for_module {
+            self.log(super::lines::unsent(self.mutation_name(m), true));
         }
         self.take_set_modes(first_command);
         // A module's sends that answer nothing (LLP 1133.004 D5): the
@@ -1005,6 +1011,7 @@ impl<D: DataSource> Runner<D> {
         self.pending.clear();
         self.unsent.clear();
         self.forget_waiting();
+        self.drop_waiting_statements();
         self.sync_pending_flags();
     }
 

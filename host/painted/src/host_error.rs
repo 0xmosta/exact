@@ -11,16 +11,16 @@ pub enum HostError {
     Layout(String),
     Asset(String),
     PreparingModule,
-    /// A module replacement refused while requests are in flight; a dev
-    /// generation asks again, and after [`LET_GO_AFTER`] lets them go
-    /// (`reload_module`'s `let_go`), as the web's dev loop does (LLP 1007 §6).
+    /// A module replacement is held while requests and waiting sends settle.
+    /// A dev generation retries, then lets them go after [`LET_GO_AFTER`]
+    /// (`reload_module`'s `let_go`, LLP 1007 §6).
     RequestsPending,
     /// A delivered generation needs what this binary was not composed with
     /// (LLP 1030.006 D4a): a new binary, never this update.
     Unlinked(String),
 }
 
-/// How long a dev generation waits for requests in flight.
+/// How long a dev generation waits for requests and waiting sends to settle.
 pub const LET_GO_AFTER: std::time::Duration = std::time::Duration::from_secs(1);
 
 impl std::fmt::Display for HostError {

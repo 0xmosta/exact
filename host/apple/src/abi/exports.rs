@@ -560,7 +560,7 @@ macro_rules! host {
         }
 
         /// Prepare an admitted module generation, optionally carrying a delivery token;
-        /// `let_go`: the dev loop's, with requests in flight too (LLP 1007 §6).
+        /// `let_go`: the dev loop's, with requests in flight or sends waiting too (LLP 1007 §6).
         #[no_mangle]
         pub extern "C" fn exact_prepare_module(rt: u32, token: u64, plan: usize, receipt: usize, module: usize, width: f32, height: f32, let_go: u32) -> u32 {
             $crate::abi::with_runtime(&EXACT_RUNTIMES, rt, false, |b, hooks| {
