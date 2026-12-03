@@ -299,12 +299,13 @@ extension Agent {
         if let flat = flatLayout(node) { reply["node"] = flat; return reply }
         MainActor.assumeIsolated { if let held = HeldState.rows(for: UInt32(id), in: presenter) { node["held"] = held } } // what is held on it (LLP 1122 D8)
         if let leaf, let parent = presenter.flats.host(of: leaf.id), let frame = presenter.flats.frameInHost(leaf.id) {
-            let b = box(parent, region: frame)
+            let holder = parent.container, b = box(parent, region: parent.convert(frame, from: holder))
             node["radii"] = BorderPaint.reduced(BorderPaint.radii(leaf.style, in: CGRect(origin: .zero, size: leaf.frame.size)),
                                                   in: CGRect(origin: .zero, size: leaf.frame.size)).map { [Double($0.width), Double($0.height)] }
             node["space"] = ["viewport": ["x": Agent.r2(b.minX), "y": Agent.r2(b.minY), "w": Agent.r2(b.width), "h": Agent.r2(b.height)],
                              "local": ["w": Agent.r2(leaf.frame.width), "h": Agent.r2(leaf.frame.height)]]
-            node["visible"] = ["hidden": leaf.layer.isHidden || leaf.opacity == 0, "inert": false, "inViewport": b.intersects(presenter.reach(of: parent)), "clipped": b.isEmpty]
+            node.merge(visibility(of: holder, region: frame, box: b, inside: true, placed: holder === parent && parent.placement != nil,
+                                  hiddenBy: presenter.flats.hiddenBox(of: leaf.id).map { "#\($0)" }).facts) { _, new in new }
             node["native"] = ["view": "CALayer", "flatLeaf": true, "parent": "#\(parent.id)", "sheet": presenter.modals.active]
             node["observed"] = ["clock": session.now(), "wall": Date().timeIntervalSince1970 * 1000]
             reply["node"] = node

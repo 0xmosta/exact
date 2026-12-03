@@ -289,7 +289,7 @@ extension Agent {
         for (id, leaf) in presenter.flats.leaves.sorted(by: { $0.key < $1.key }) {
             guard let host = presenter.flats.host(of: id), host.window != nil,
                   let frame = presenter.flats.frameInHost(id) else { continue }
-            let r = box(host, region: frame)
+            let r = box(host, region: host.convert(frame, from: host.container))
             let local = CGRect(origin: .zero, size: leaf.frame.size)
             let corners = BorderPaint.reduced(BorderPaint.radii(leaf.style, in: local), in: local)
             nodes.append(["id": Int(id), "x": Agent.r2(r.minX), "y": Agent.r2(r.minY),

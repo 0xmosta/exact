@@ -1,0 +1,19 @@
+// AgentLeafVisibilityIOSTests: flat leaves (boxes with only a fill and a size) in a box that
+// shows, in a box inside one at `opacity: 0`, in one `display: none` removes, in a flat box,
+// and beside a view in a clipped blur, which draws its children in its effect's content view.
+component App
+  view
+    main testId="root" width=400 height=400 background-color="#ffffff"
+      box testId="shown" width=40 height=40
+        box width=20 height=20 background-color="#00ff00"
+      box testId="clear" width=40 height=40 opacity=0
+        box testId="inside" width=30 height=30
+          box width=20 height=20 background-color="#00ff00"
+      box testId="gone" width=40 height=40 display="none"
+        box width=20 height=20 background-color="#00ff00"
+      box testId="strip" width=40 height=40
+        box width=30 height=30 background-color="#0000ff"
+          box width=20 height=20 background-color="#00ff00"
+      box testId="blurred" width=40 height=40 overflow="hidden" backgroundMaterial="material"
+        box width=20 height=20 background-color="#00ff00"
+        box testId="beside" width=20 height=20

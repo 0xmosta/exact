@@ -58,11 +58,12 @@ extension Agent {
                    hidden: hidden || !host.accessibilityExposed, placed: host.placement != nil)
     }
 
-    func visibility(of host: UIView, region: CGRect, box b: CGRect, inside: Bool = false, hidden: Bool = false, placed: Bool = false)
-        -> (facts: [String: Any], canvas: NodeView?) {
+    /// `flat` names what hides a region nearer than `host` does: a flat leaf, or a flat box it is drawn in.
+    func visibility(of host: UIView, region: CGRect, box b: CGRect, inside: Bool = false, hidden: Bool = false, placed: Bool = false,
+                    hiddenBy flat: String? = nil) -> (facts: [String: Any], canvas: NodeView?) {
         let vp = presenter.viewport
         let describe = { (view: UIView) -> String in (view as? NodeView).map { "#\($0.id)" } ?? String(describing: Swift.type(of: view)) }
-        var hiddenBy: String? = host.isHidden || (host.alpha == 0 && !placed) ? describe(host) : nil
+        var hiddenBy: String? = flat ?? (host.isHidden || (host.alpha == 0 && !placed) ? describe(host) : nil)
         var inertBy: String? = host.isUserInteractionEnabled ? nil : describe(host)
         var clipped = b.isEmpty
         var chain: [[String: Any]] = []
@@ -79,7 +80,7 @@ extension Agent {
                 continue
             }
             if hiddenBy == nil, s.isHidden || (s.alpha == 0 && (s as? NodeView)?.placement == nil) { hiddenBy = describe(s) }
-            if inertBy == nil, !s.isUserInteractionEnabled { inertBy = describe(s) }
+            if inertBy == nil, !s.isUserInteractionEnabled, !handsTouchesOn(s) { inertBy = describe(s) }
             if let sv = s as? ScrollView, let route = sv.superview?.next as? any RouteSurface, route.contentViewport === sv {
                 let port = box(sv, region: sv.bounds.inset(by: sv.adjustedContentInset))
                 chain.append(["route": Int(route.node.id), "port": [port.minX, port.minY, port.width, port.height].map(Agent.r2)]
@@ -119,6 +120,12 @@ extension Agent {
         if let inertBy { visible["inertBy"] = inertBy }
         facts["visible"] = visible
         return (facts, canvas)
+    }
+
+    /// Whether `view` is a clipped blur's effect view: it takes no touches, and its node hands them to the
+    /// children drawn in it (`NodeView.hitTest`).
+    private func handsTouchesOn(_ view: UIView) -> Bool {
+        Agent.enclosing(view).first.map { $0.blurHostsChildren && $0.materialView === view } ?? false
     }
 
     func logicalContains(_ ancestor: UInt32, _ descendant: UInt32) -> Bool {

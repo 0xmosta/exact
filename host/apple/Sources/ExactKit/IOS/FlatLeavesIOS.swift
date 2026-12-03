@@ -136,9 +136,15 @@ package final class FlatLeaves {
     }
     /// The view a flat leaf is drawn in.
     func host(of id: UInt32) -> NodeView? { hostID(of: id).flatMap { presenter.views[$0] } }
+    /// The nearest of a leaf and the flat boxes it is drawn in that is hidden or at `opacity: 0`.
+    func hiddenBox(of id: UInt32) -> UInt32? {
+        var at = leaves[id]
+        while let leaf = at, !leaf.layer.isHidden, leaf.opacity != 0 { at = leaf.parent.flatMap { leaves[$0] } }
+        return at?.id
+    }
     /// `id`, a view or a flat box, as the view it is drawn in.
     private func drawing(_ id: UInt32) -> NodeView? { leaves[id] != nil ? host(of: id) : presenter.views[id] }
-    /// A leaf's drawn frame in its host view's coordinates.
+    /// A leaf's drawn frame in the view its layer is in: its host view's `container`.
     func frameInHost(_ id: UInt32) -> CGRect? {
         guard var leaf = leaves[id] else { return nil }
         var r = leaf.frame
