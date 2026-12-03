@@ -242,7 +242,9 @@ final class GesturePrecedenceIOSTests: XCTestCase {
     }
 
     /// A clip (1) holding the photo (2) and its handle (3), with `touchAction`
-    /// on the handle and the clip above it.
+    /// on the handle and the clip above it. The handle has no press, so its
+    /// pan and pinch are on the window and take only a touch that begins in
+    /// the handle (PassingHandleIOS.swift).
     private func photo(handle: String, clip: String = "auto") -> (Presenter, NodeView) {
         let p = host([
             ["op": "create", "id": 1, "kind": "view", "style": ["touch_action": clip]],
@@ -268,14 +270,14 @@ final class GesturePrecedenceIOSTests: XCTestCase {
         let first = LiftedTouch(), second = LiftedTouch(), next = LiftedTouch()
         XCTAssertNil(contact.panDown, "no touch received")
         first.at = CGPoint(x: 201, y: 100)
-        XCTAssertTrue(handle.gestureRecognizer(pan, shouldReceive: first))
+        XCTAssertTrue(handle.gestureRecognizer(pan, shouldReceive: first), "the pan takes a finger in the handle")
         XCTAssertEqual(contact.panDown, CGPoint(x: 201, y: 100), "one finger")
-        second.at = CGPoint(x: 201, y: 300)
-        XCTAssertTrue(handle.gestureRecognizer(pan, shouldReceive: second))
+        second.at = CGPoint(x: 201, y: 180)
+        XCTAssertTrue(handle.gestureRecognizer(pan, shouldReceive: second), "the pan takes a second finger in the handle")
         XCTAssertNil(contact.panDown, "a second finger while the first is down")
         (first.lifted, second.lifted) = (true, true)
         next.at = CGPoint(x: 180, y: 120)
-        XCTAssertTrue(handle.gestureRecognizer(pan, shouldReceive: next))
+        XCTAssertTrue(handle.gestureRecognizer(pan, shouldReceive: next), "the pan takes the next finger in the handle")
         XCTAssertEqual(contact.panDown, CGPoint(x: 180, y: 120), "the next contact")
         withExtendedLifetime(p) {}
     }
@@ -287,10 +289,11 @@ final class GesturePrecedenceIOSTests: XCTestCase {
         let pan = try XCTUnwrap(handle.transformRecognizer)
         let pinch = try XCTUnwrap(handle.contact?.pinch)
         XCTAssertEqual(pan.maximumNumberOfTouches, 2)
-        XCTAssertTrue(handle.gestureRecognizers?.contains(pinch) == true)
-        XCTAssertTrue(handle.gestureRecognizer(pan, shouldRecognizeSimultaneouslyWith: pinch))
-        XCTAssertTrue(handle.gestureRecognizer(pinch, shouldRecognizeSimultaneouslyWith: pan))
-        XCTAssertFalse(handle.gestureRecognizer(pinch, shouldRecognizeSimultaneouslyWith: UIPanGestureRecognizer()))
+        XCTAssertTrue(pan.view === window && pinch.view === window,
+                      "both are on the handle's window: the pan on \(String(describing: pan.view)), the pinch on \(String(describing: pinch.view))")
+        XCTAssertTrue(handle.gestureRecognizer(pan, shouldRecognizeSimultaneouslyWith: pinch), "the pan with the pinch")
+        XCTAssertTrue(handle.gestureRecognizer(pinch, shouldRecognizeSimultaneouslyWith: pan), "the pinch with the pan")
+        XCTAssertFalse(handle.gestureRecognizer(pinch, shouldRecognizeSimultaneouslyWith: UIPanGestureRecognizer()), "the pinch with another pan")
         XCTAssertEqual(handle.transformShouldBegin(pinch), true, "touch-action none: the app pinches")
         XCTAssertNil(handle.transformShouldBegin(UIPinchGestureRecognizer()), "not the binding's")
         withExtendedLifetime(p) {
@@ -299,7 +302,8 @@ final class GesturePrecedenceIOSTests: XCTestCase {
         }
         XCTAssertNil(handle.transformRecognizer)
         XCTAssertNil(handle.contact)
-        XCTAssertFalse(handle.gestureRecognizers?.contains(pinch) == true)
+        XCTAssertTrue(pan.view == nil && pinch.view == nil,
+                      "neither is on a view once unbound: the pan on \(String(describing: pan.view)), the pinch on \(String(describing: pinch.view))")
     }
 
     /// `pinch-zoom` is the platform's zoom (§2): where every node up allows it,

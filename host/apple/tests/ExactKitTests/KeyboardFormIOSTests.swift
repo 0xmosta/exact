@@ -479,9 +479,9 @@ final class KeyboardFormIOSTests: XCTestCase {
         let safe = p.insets
         XCTAssertGreaterThan(safe.bottom, 0)
         let window = session.screenSize ?? p.viewportSize
-        if #available(iOS 27.1, *) {
-            waitFor("UIKit reports the device's fold") { p.hingeReported }
-        }
+        waitFor("UIKit reports the simulator's hinge") { foldKnown(p) }
+        // The hinge's report asks for the layout that reads the fold's regions
+        view.layoutIfNeeded()
         if p.hasFold {
             let fold = p.fold
             for policy in ["resizes-content", "resizes-visual", "overlays-content"] {

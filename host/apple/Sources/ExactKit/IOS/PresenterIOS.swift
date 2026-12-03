@@ -263,8 +263,8 @@ package final class Presenter {
     /// or a hinge — in which case `prefer posture`/`segments` is refused:
     /// the device decides (LLP 1078 D7).
     var hasFold = false
-    /// Whether `UIHingeInteraction` has reported once (a hinge or none):
-    /// before that, a 27.1 device's fold is unknown (LLP 1078 D7).
+    /// Whether `UIHingeInteraction` has reported: before that, a 27.1 device's fold is
+    /// unknown (LLP 1078 D7). On a device with no hinge UIKit never reports.
     var hingeReported = false
     /// The keyboard's overlap with the viewport before avoidance, derived by `ExactView.fit`.
     package var keyboardInset: CGFloat = 0

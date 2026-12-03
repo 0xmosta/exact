@@ -58,8 +58,7 @@ final class FoldRouteIOSTests: XCTestCase {
         view.layoutIfNeeded()
         let p = session.presenter
         waitFor("the route is shown") { p.navigationHost.activeRoute?.node.props["testId"] == "route" }
-        // Whether the device folds is known once UIKit 27.1 has reported its hinge, or that it has none
-        if #available(iOS 27.1, *) { waitFor("the device's fold is known", cap: 5) { p.hingeReported } }
+        waitFor("UIKit reports the simulator's hinge", cap: 5) { foldKnown(p) }
         guard !p.hasFold else { throw XCTSkip("this device's own fold divides it; the test folds a device that has none") }
         let safe = view.safeAreaInsets, end = window.bounds.maxY
         guard safe.top > 0, safe.bottom > 0 else { throw XCTSkip("this screen has no top and bottom inset as it is held: \(safe)") }

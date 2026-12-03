@@ -87,5 +87,11 @@ extension XCTestCase {
             return connected()
         }
     }
+
+    /// Whether `p.hasFold` is the simulator's answer: at once, except on a simulator `iosTestRuns` says has a
+    /// hinge (EXACT_HAS_HINGE=1), where it is once UIKit has reported the hinge.
+    func foldKnown(_ p: Presenter) -> Bool {
+        ProcessInfo.processInfo.environment["EXACT_HAS_HINGE"] != "1" || p.hingeReported && p.hasFold
+    }
 }
 #endif

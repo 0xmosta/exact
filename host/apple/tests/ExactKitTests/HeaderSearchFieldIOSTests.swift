@@ -41,8 +41,7 @@ final class HeaderSearchFieldIOSTests: XCTestCase {
         waitFor("the window receives touches") { Agent.frontRefusal(window) == nil }
         XCTAssertFalse(p.editsInBar(of: surface), "no search edits yet")
         let baseline = surface.safeAreaInsets.bottom, frame = surface.frame
-        // Whether the device folds is known once UIKit 27.1 has reported its hinge, or that it has none
-        if #available(iOS 27.1, *) { waitFor("the device's fold is known", cap: 5) { p.hingeReported } }
+        waitFor("UIKit reports the simulator's hinge", cap: 5) { foldKnown(p) }
         let folded = p.hasFold && window.bounds.width < 600
         let barSearch = try XCTUnwrap(controller.search)
         let before: UITextField = search.searchBar.searchTextField

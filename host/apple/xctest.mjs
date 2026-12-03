@@ -552,7 +552,10 @@ export async function iosTestRuns({ pkg, derived, destination, udid, deviceType,
   const touchOnly = hostedTests(testDir, 'touch').filter(selected);
   const appOnly = hostedTests(testDir).filter(selected).filter(t => !touchOnly.includes(t));
   const { hasSimulatorHinge, hingeHelper } = await import('../../scripts/duo/hinge.mjs');
-  const hingeOnly = hasSimulatorHinge({ type: deviceType }) ? hostedTests(testDir, 'hinge').filter(t => appOnly.includes(t)) : [];
+  const hinged = hasSimulatorHinge({ type: deviceType });
+  // Tests wait for UIKit's hinge report only on a simulator that has a hinge (Coverage.swift `foldKnown`)
+  env = { ...env, TEST_RUNNER_EXACT_HAS_HINGE: hinged ? '1' : '0' };
+  const hingeOnly = hinged ? hostedTests(testDir, 'hinge').filter(t => appOnly.includes(t)) : [];
   const hostedOnly = appOnly.filter(t => !hingeOnly.includes(t));
   // A touch test that says missing("process", …) runs in a hosted process of its own, before the touch tests that share one
   const ownProcess = hostedTests(testDir, 'process').filter(selected);

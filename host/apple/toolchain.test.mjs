@@ -637,7 +637,7 @@ for (const [name, deviceType, only, failure, expected] of [
   });
   let reported;
   try {
-    await iosTestRuns({ ...options, only, deviceType, hingeFactory: udid => {
+    await iosTestRuns({ ...options, env: { TEST_RUNNER_EXACT_HAS_HINGE: 'inherited' }, only, deviceType, hingeFactory: udid => {
       expect(udid).toBe(options.udid);
       return (command, degrees) => {
         expect(command).toBe('fold');
@@ -657,6 +657,7 @@ for (const [name, deviceType, only, failure, expected] of [
       if (args[0] !== 'test-without-building') return;
       const named = args.filter(a => a.startsWith('-only-testing:')).map(a => a.slice('-only-testing:'.length));
       const parallel = args[args.indexOf('-parallel-testing-enabled') + 1];
+      expect(env.TEST_RUNNER_EXACT_HAS_HINGE, 'every run is told whether the simulator has a hinge').toBe(deviceType === 'iPhone-Duo' ? '1' : '0');
       if (args[2].endsWith('/exact-tests-hosted.xctestrun')) {
         if (env.TEST_RUNNER_EXACT_HINGE !== undefined) {
           events.push('hinge');

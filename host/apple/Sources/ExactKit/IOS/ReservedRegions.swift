@@ -54,8 +54,8 @@ package enum ReservedRegions {
     }
 
     /// Add a `UIHingeInteraction` whose updates report the hinge angle in radians and its status
-    /// (0 unknown, 1 closed, 2 partially open, 3 fully open). Both are nil without a hinge. Returns false
-    /// before iOS 27.1.
+    /// (0 unknown, 1 closed, 2 partially open, 3 fully open). Both are nil once `view` leaves a hierarchy
+    /// that has a hinge; on a device with none UIKit sends no update. Returns false before iOS 27.1.
     @discardableResult
     static func observeHinge(on view: UIView, changed: @escaping (Int?, CGFloat?) -> Void) -> Bool {
         #if os(iOS)
