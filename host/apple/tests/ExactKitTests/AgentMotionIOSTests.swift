@@ -151,6 +151,80 @@ final class AgentMotionIOSTests: XCTestCase {
         first.removeFromSuperview()
     }
 
+    func testOnlyAKeyboardFrameChangeWaitsForItsPostedEnd() {
+        let center = NotificationCenter(), motion = KeyboardMotion(center: center)
+        func post(_ name: Notification.Name, lasting duration: Double = 0) {
+            center.post(name: name, object: nil, userInfo: [UIResponder.keyboardAnimationDurationUserInfoKey: duration])
+        }
+        post(UIResponder.keyboardWillShowNotification)
+        XCTAssertFalse(motion.inFlight(at: Date(timeIntervalSinceNow: 0.8)), "a show alone awaits no frame change")
+
+        // Times are taken on the side of each post that makes the assertion hold however long the post takes.
+        let announced = Date()
+        post(UIResponder.keyboardWillChangeFrameNotification)
+        XCTAssertTrue(motion.inFlight(at: announced.addingTimeInterval(0.8)), "the announced duration passed and the frame change awaits its end")
+        XCTAssertFalse(motion.inFlight(at: Date(timeIntervalSinceNow: 2)), "the wait expires without a posted end")
+        post(UIResponder.keyboardDidChangeFrameNotification)
+        XCTAssertFalse(motion.inFlight(at: Date(timeIntervalSinceNow: 0.5)), "the posted end clears the wait")
+
+        post(UIResponder.keyboardWillChangeFrameNotification)
+        post(UIResponder.keyboardWillShowNotification, lasting: 1.5)
+        XCTAssertFalse(motion.inFlight(at: Date(timeIntervalSinceNow: 2)), "a show after it does not renew the wait for its end")
+    }
+
+    func testAnEarlierFrameChangesPostedEndLeavesALaterOneAwaited() {
+        let center = NotificationCenter(), motion = KeyboardMotion(center: center)
+        func post(_ name: Notification.Name, endingAt top: CGFloat) {
+            center.post(name: name, object: nil, userInfo: [
+                UIResponder.keyboardAnimationDurationUserInfoKey: 0.0,
+                UIResponder.keyboardFrameEndUserInfoKey: CGRect(x: 0, y: top, width: 400, height: 300),
+            ])
+        }
+        let announced = Date()
+        post(UIResponder.keyboardWillChangeFrameNotification, endingAt: 800)
+        post(UIResponder.keyboardWillChangeFrameNotification, endingAt: 500)
+        post(UIResponder.keyboardDidChangeFrameNotification, endingAt: 800)
+        XCTAssertTrue(motion.inFlight(at: announced.addingTimeInterval(0.8)), "the earlier change's end is not the later one's")
+        post(UIResponder.keyboardDidChangeFrameNotification, endingAt: 500)
+        XCTAssertFalse(motion.inFlight(at: Date(timeIntervalSinceNow: 0.5)), "its own end clears the wait")
+    }
+
+    func testAPressWaitsForTheKeyboardsPostedEnd() {
+        let center = NotificationCenter(), motion = KeyboardMotion(center: center)
+        let session = ExactApp.shared.makeSession(label: "press-waits-for-keyboard")
+        defer { session.destroy() }
+        let agent = Agent(session: session)
+        let did = UIResponder.keyboardDidChangeFrameNotification
+        var ended = false
+        let observer = center.addObserver(forName: did, object: nil, queue: nil) { _ in ended = true }
+        defer { center.removeObserver(observer) }
+
+        DispatchQueue.main.async { center.post(name: did, object: nil) }
+        center.post(name: UIResponder.keyboardWillChangeFrameNotification, object: nil,
+                    userInfo: [UIResponder.keyboardAnimationDurationUserInfoKey: 0.0])
+        agent.settleForPress(motion: motion)
+        XCTAssertTrue(ended, "the observer of the posted end ran before settlement returned")
+    }
+
+    func testAPressWaitsForThePresentersOwedReveal() {
+        let session = ExactApp.shared.makeSession(label: "press-waits-for-reveal")
+        defer { session.destroy() }
+        let agent = Agent(session: session), owners = session.presenter.owners
+        Owner.shared.sync {
+            Owner.shared.callMain { owners.revealOnceTold() }
+        }
+        XCTAssertTrue(owners.revealOwed, "the owner defers publication from a served callback")
+        agent.settleForPress(motion: KeyboardMotion(center: NotificationCenter()))
+        XCTAssertFalse(owners.revealOwed, "publication paid the owed reveal before settlement returned")
+    }
+
+    func testTheKeyboardSamplerDoesNotCountAsAnAppOverlay() {
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 400, height: 800))
+        KeyboardSampleIOS.install(in: window)
+        XCTAssertEqual(window.subviews.count, 2)
+        for probe in window.subviews { XCTAssertFalse(Agent.appOverlay(probe)) }
+    }
+
     /// Contract motion held at speed 0 (a lowered `@keyframes`, filled both
     /// ways and kept) is the agent clock's to seek: never motion in flight.
     func testContractMotionHeldAtSpeedZeroIsNotInFlight() throws {

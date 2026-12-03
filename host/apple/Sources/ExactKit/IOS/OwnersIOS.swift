@@ -253,7 +253,9 @@ package final class OwnerBlocks {
     /// What the runtime had been told before the last take that found something to tell, put back where the runtime
     /// refuses the call carrying that take's records (`callRefused`).
     private var beforeTake: Told?
-    private var resetting = false, revealOwed = false
+    private var resetting = false
+    /// The reveal of the field being edited waits for the next telling (`revealOnceTold`).
+    private(set) var revealOwed = false
     /// The native changes whose sample the next telling brings (`ExactSession.nativeChange`).
     private var awaiting: [PersonAct] = []
     private var viewChanges = 0

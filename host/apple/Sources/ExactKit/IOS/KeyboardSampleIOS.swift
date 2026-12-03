@@ -24,6 +24,9 @@ package final class KeyboardSampleIOS {
         objc_getAssociatedObject(window, &key) as? KeyboardSampleIOS
     }
 
+    /// Whether `view` is one of the two probes this sampler put in its window.
+    package func isProbe(_ view: UIView) -> Bool { view === following || view === docked }
+
     /// `window`'s sampler, made and put behind its other views on first use.
     @discardableResult
     package static func install(in window: UIWindow) -> KeyboardSampleIOS {

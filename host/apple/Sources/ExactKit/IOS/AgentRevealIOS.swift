@@ -202,33 +202,63 @@ extension Agent {
         return out.filter { $0.window === sv.window && !$0.isHidden && $0.alpha > 0.01 }
     }
 
-    /// Wait before measuring a press so keyboard motion cannot make its target
-    /// read as covered, and settle the pump so newly inserted rows have final boxes.
-    func settleForPress() {
-        let until = min(KeyboardMotion.shared.until, Date(timeIntervalSinceNow: 1))
-        while Date() < until { RunLoop.main.run(until: min(until, Date(timeIntervalSinceNow: 0.01))) }
+    /// Wait for the keyboard's motion and the reveal the presenter owes, then settle the pump so newly inserted rows
+    /// have final boxes.
+    func settleForPress(motion: KeyboardMotion = .shared) {
+        let deadline = Date(timeIntervalSinceNow: 2)
+        var now = Date()
+        while now < deadline, motion.inFlight(at: now) || presenter.owners.revealOwed {
+            RunLoop.main.run(mode: .default, before: min(deadline, now.addingTimeInterval(0.01)))
+            now = Date()
+        }
         presenter.settlePump()
     }
 }
 
-/// When the software keyboard's last announced show, hide or resize ends:
-/// its notification's time plus its animation's duration.
+/// The software keyboard's last announced show, hide or resize.
 final class KeyboardMotion: NSObject {
     static let shared = KeyboardMotion()
-    private(set) var until = Date.distantPast
-    override init() {
+    /// Its announced end: its notification's time plus its animation's duration.
+    private var until = Date.distantPast
+    /// When the wait for an announced frame change's posted end gives up, a second past its announced end; nil once
+    /// UIKit has posted it.
+    private var endAwaitedUntil: Date?
+    /// The frame that change ends at, which its posted end names again.
+    private var endAwaited: CGRect?
+
+    init(center c: NotificationCenter = .default) {
         super.init()
         #if !os(tvOS)
-        let c = NotificationCenter.default
         for name in [UIResponder.keyboardWillChangeFrameNotification, UIResponder.keyboardWillHideNotification, UIResponder.keyboardWillShowNotification] {
             c.addObserver(self, selector: #selector(moved(_:)), name: name, object: nil)
         }
+        c.addObserver(self, selector: #selector(ended(_:)), name: UIResponder.keyboardDidChangeFrameNotification, object: nil)
         #endif
     }
+
+    /// Whether it is under way at `now`: for its announced duration and, for a frame change, until UIKit posts
+    /// `keyboardDidChangeFrameNotification` for its frame. UIKit posts that from the animation's completion; on
+    /// iOS 27.0 it was observed after the announced duration.
+    func inFlight(at now: Date) -> Bool { now < until || endAwaitedUntil.map { now < $0 } == true }
+
     @objc private func moved(_ n: Notification) {
         #if !os(tvOS)
         let duration = n.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double ?? 0
-        until = max(until, Date(timeIntervalSinceNow: max(0, duration)))
+        let end = Date(timeIntervalSinceNow: max(0, duration))
+        until = max(until, end)
+        if n.name == UIResponder.keyboardWillChangeFrameNotification {
+            endAwaitedUntil = end.addingTimeInterval(1)
+            endAwaited = n.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect
+        }
+        #endif
+    }
+
+    /// The end of an earlier frame change, posted after a later one was announced, names another frame and leaves
+    /// the later one awaited.
+    @objc private func ended(_ n: Notification) {
+        #if !os(tvOS)
+        if let awaited = endAwaited, let posted = n.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect, posted != awaited { return }
+        endAwaitedUntil = nil
         #endif
     }
 }
