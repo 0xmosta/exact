@@ -92,6 +92,38 @@ fn an_unbounded_maximum_is_none_and_a_px_text_is_pixels() {
 }
 
 #[test]
+fn the_document_declares_every_owner_env_property() {
+    use exact_kernel::style::env::{owner_name, Edge, Region, SegmentVar, ENV_NAMES};
+    use std::collections::BTreeSet;
+
+    let sheet = include_str!("../../index.html");
+    let declared: BTreeSet<_> = sheet
+        .split(":root")
+        .skip(1)
+        .filter_map(|rule| rule.trim_start().strip_prefix('{'))
+        .filter_map(|rule| rule.split_once('}'))
+        .flat_map(|(rows, _)| rows.split(';'))
+        .filter_map(|row| row.split_once(':'))
+        .map(|(name, _)| name.trim())
+        .collect();
+    let insets = Edge::ALL.map(|edge| format!("{}{}", ENV_NAMES[0].0, edge.name()));
+    let regions = Region::ALL
+        .into_iter()
+        .flat_map(|region| Edge::ALL.map(|edge| format!("{}{}", region.prefix(), edge.name())));
+    let segments = SegmentVar::ALL.map(|var| format!("{}{} 0 0", ENV_NAMES[1].0, var.name()));
+    let owners: Vec<_> = insets
+        .into_iter()
+        .chain(regions)
+        .chain(segments)
+        .filter_map(|name| owner_name(&name))
+        .collect();
+    assert!(!owners.is_empty());
+    for name in owners {
+        assert!(declared.contains(name.as_str()), "missing {name} on :root");
+    }
+}
+
+#[test]
 fn autocomplete_is_the_fields_attribute() {
     let src = "component App\n  view\n    column\n      input type=\"password\" autocomplete=\"section-a new-password\"\n      textarea autocomplete=\"off\"\n";
     let plan = contract::compile(src).unwrap();

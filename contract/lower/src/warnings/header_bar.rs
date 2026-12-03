@@ -401,6 +401,22 @@ pub(super) fn route_header(
     }
 }
 
+/// Each `header` of `route` that the platform's bar replaces whole, for
+/// certain: the bar is made of it with nothing in doubt, and nothing in it
+/// may be kept in the page (`appearance="none"`), which keeps the header
+/// there as well.
+pub(super) fn projected_headers(route: Visit<'_>, styles: &[StyleDecl]) -> BTreeSet<Site> {
+    route_headers(route.regions()[0], styles)
+        .into_iter()
+        .filter(|(header, _)| {
+            let kept = |node| opted_out(node) || node_may_hide_or_keep(node, styles);
+            let (bar, is_bar) = read_bar(*header, styles);
+            is_bar && !bar.doubt && !header.regions()[0].walk().any(kept)
+        })
+        .map(|(header, _)| header.site())
+        .collect()
+}
+
 /// A statically blank projected heading, or a route with no projected heading.
 pub(super) fn blank_heading(route: Structure<'_>) -> bool {
     let Some(first) = route.roots().next() else {

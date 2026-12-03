@@ -347,6 +347,18 @@ This list holds what the [agent guide](contract-for-agents.md)'s rules don't mak
   `box-sizing="border-box"`, placed just before the edge it marks, and given
   `role="separator"` where it replaces an `hr`). An `hr` is a top border on the web, so it
   may vanish there the same way where it starts half a point down.
+- **A row that reads a layout region or a segment through `var()` loses its value.**
+  `padding-left="max(calc(var(--exact-safe-area-corners-inset-left) + 16px), 20px)"` compiles,
+  and the box has no left padding at all; `width="var(--exact-viewport-segment-width-0-0, 123px)"`
+  is 123 points on a folded Duo. Cause: `var(--exact-<region>-inset-*)` and
+  `var(--exact-viewport-segment-*)` are a box's own observations (LLP 1123 D10, D16), which a
+  native host does not give yet and the web leaves unavailable (D17). An unavailable value
+  takes its fallback, and with none the whole declaration is invalid. Fix: read the window's
+  `env()`: `env(-exact-safe-area-corners-inset-left)` here, and a segment where
+  `exactViewport()` reports two, as the [foldables recipe](recipes/foldables.md) does. Of the
+  owner's names for what `env()` reads, only `var(--exact-safe-area-inset-*)` is defined on
+  every host. **Candidate diagnostic.** (Duo Lab's `ReadingBody` and a probe on an iPhone Duo
+  simulator, iOS 27.1, and its `Head` in Chromium, 2026-12-02.)
 
 ## Lists and scrolling
 

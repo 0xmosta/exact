@@ -314,7 +314,7 @@ pub(crate) fn with_text_styles(
                         unnamed.push(route_untitled::warning(span));
                     }
                 }
-                owner_env::env_in_owner(visit, &checked.file.styles, &mut owned, &mut out);
+                owner_env::env_in_owner(visit, no_bar, &checked.file.styles, &mut owned, &mut out);
             }
             // @ref LLP 1123 D4 — a side's clearance turned off, and its inset read nowhere.
             if fresh && has(attrs, "-exact-safe-area") {
