@@ -239,7 +239,15 @@ final class RouteSheetMacTests: XCTestCase {
         XCTAssertNil(f.window.attachedSheet)
     }
 
-    func testPushesStayInTheirModalSegmentAndBackReturnsWithinTheSheet() throws {
+    func testPushesStayInTheirModalSegmentAndBackReturnsWithinTheSheet() throws { try pushThenGoBack(hidden: false) }
+
+    /// The sheet's rows stand for the stack's Back control whatever its `visibility`, as the window's Back does.
+    func testBackControlsVisibilityHidesStillReturnWithinAndCloseTheSheet() throws { try pushThenGoBack(hidden: true) }
+
+    private func pushThenGoBack(hidden: Bool) throws {
+        // A row says its control's words, and a hidden text has none: hidden, each control names itself.
+        let cancelHidden = hidden ? #" visibility="hidden" aria-label="Cancel""# : ""
+        let backHidden = hidden ? #" visibility="hidden" aria-label="Back""# : ""
         let f = try SheetFixture(page: """
         component Proof
           state screen = "home"
@@ -254,14 +262,14 @@ final class RouteSheetMacTests: XCTestCase {
                 column navigationKey="modal" navigationPresentation="modal" testId="modal" width=400
                   header
                     text "Modal" role="heading"
-                    button id="back" press=open("home")
+                    button id="back" press=open("home")\(cancelHidden)
                       text "Cancel"
                   button testId="push" press=open("detail")
                     text "Push"
               if screen == "detail"
                 column navigationKey="detail" testId="detail" width=400
                   header
-                    button id="back" press=open("modal") testId="detail-back"
+                    button id="back" press=open("modal") testId="detail-back"\(backHidden)
                       text "Back"
                     text "Detail" role="heading"
                   input testId="detail-field" value="Edit" autofocus=true
@@ -281,7 +289,9 @@ final class RouteSheetMacTests: XCTestCase {
         XCTAssertTrue(try sheet(f).window === first)
         XCTAssertEqual(try sheet(f).chrome.title.stringValue, "Modal")
         XCTAssertFalse(try f.node("modal").isHidden)
-        try sheet(f).chrome.cancel.performClick(nil); f.settle()
+        let cancel = try sheet(f).chrome.cancel
+        XCTAssertFalse(cancel.isHidden)
+        cancel.performClick(nil); f.settle()
         XCTAssertNil(f.window.attachedSheet)
     }
 

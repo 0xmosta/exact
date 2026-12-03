@@ -118,6 +118,7 @@ fn a_header_is_a_bar_with_its_heading_its_buttons_and_its_search_field() {
             leading: vec![],
             trailing: vec![13],
             items: vec![13],
+            unseen: vec![],
             search: Some(14),
             segments: None,
             tap: None,
@@ -261,6 +262,7 @@ fn a_header_of_buttons_alone_is_a_bar_with_no_title() {
             leading: vec![22],
             trailing: vec![13, 70],
             items: vec![22, 13],
+            unseen: vec![],
             search: None,
             segments: None,
             tap: None,
@@ -286,7 +288,7 @@ fn a_header_of_buttons_alone_is_a_bar_with_no_title() {
     ];
     assert_eq!(
         bars::header_shape_words(&words, 0),
-        Some(vec![1, 0, 0, 0, 0, 0, 0, 2, 2, 2, 4, 2, 4])
+        Some(vec![1, 0, 0, 0, 0, 0, 0, 2, 2, 0, 2, 4, 2, 4])
     );
     // A mirror that does not say a box is one: what it holds may show.
     let unsaid = [
@@ -446,7 +448,7 @@ fn a_readout_is_an_item_that_is_no_button() {
     // Two trailing items, the button and the readout; one button.
     assert_eq!(
         bars::header_shape_words(&words, 0),
-        Some(vec![1, 3, 2, 0, 0, 0, 0, 2, 1, 3, 4, 3])
+        Some(vec![1, 3, 2, 0, 0, 0, 0, 2, 1, 0, 3, 4, 3])
     );
 }
 
@@ -557,7 +559,7 @@ fn an_element_the_bar_has_no_object_for_is_no_item() {
     // No item: the image is none, the idle button none.
     assert_eq!(
         bars::header_shape_words(&words, 0),
-        Some(vec![1, 3, 2, 0, 0, 0, 0, 0, 0])
+        Some(vec![1, 3, 2, 0, 0, 0, 0, 0, 0, 0])
     );
 }
 
@@ -932,12 +934,12 @@ fn a_hosts_own_mirror_of_the_tree_reads_the_same_rule() {
     // one leading, one trailing, two items.
     assert_eq!(
         bars::header_shape_words(&words, 0),
-        Some(vec![1, 4, 1, 0, 7, 0, 1, 1, 2, 2, 4, 2, 4])
+        Some(vec![1, 4, 1, 0, 7, 0, 1, 1, 2, 0, 2, 4, 2, 4])
     );
     // Pushed: the Back control is the platform's, in neither list.
     assert_eq!(
         bars::header_shape_words(&words, bars::BACK_IS_PLATFORMS),
-        Some(vec![1, 4, 1, 0, 7, 0, 0, 1, 2, 4, 2, 4])
+        Some(vec![1, 4, 1, 0, 7, 0, 0, 1, 2, 0, 4, 2, 4])
     );
     // The projection: a hidden header, or a route that says no bar, has none,
     // and the shape alone is still read.
@@ -985,7 +987,7 @@ fn a_headers_hidden_children_are_left_out_of_the_rule() {
     // One leading item and one button: Back.
     assert_eq!(
         bars::header_shape_words(&button, 0),
-        Some(vec![1, 4, 1, 0, 0, 0, 1, 0, 1, 2, 2])
+        Some(vec![1, 4, 1, 0, 0, 0, 1, 0, 1, 0, 2, 2])
     );
     // route > header > [heading, hidden box > [button, heading]]
     let boxed = [
@@ -1004,7 +1006,7 @@ fn a_headers_hidden_children_are_left_out_of_the_rule() {
     ];
     assert_eq!(
         bars::header_shape_words(&boxed, 0),
-        Some(vec![1, 3, 1, 0, 0, 0, 0, 0, 0])
+        Some(vec![1, 3, 1, 0, 0, 0, 0, 0, 0, 0])
     );
     // route > header > [heading, hidden heading]: one heading shown.
     let headings = [
@@ -1019,7 +1021,7 @@ fn a_headers_hidden_children_are_left_out_of_the_rule() {
     ];
     assert_eq!(
         bars::header_shape_words(&headings, 0),
-        Some(vec![1, 3, 1, 0, 0, 0, 0, 0, 0])
+        Some(vec![1, 3, 1, 0, 0, 0, 0, 0, 0, 0])
     );
     // A pressable around a hidden heading is an item, not the title's tap.
     // route > header > [heading, button > hidden heading]
@@ -1037,7 +1039,7 @@ fn a_headers_hidden_children_are_left_out_of_the_rule() {
     ];
     assert_eq!(
         bars::header_shape_words(&tap, 0),
-        Some(vec![1, 3, 1, 0, 0, 0, 0, 1, 1, 3, 3])
+        Some(vec![1, 3, 1, 0, 0, 0, 0, 1, 1, 0, 3, 3])
     );
 }
 

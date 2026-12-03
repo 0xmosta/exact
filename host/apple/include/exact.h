@@ -32,7 +32,7 @@
 #include <stdint.h>
 
 /* The ABI's version: part of the compatibility id (LLP 1030 D3a). */
-#define EXACT_ABI_VERSION 23
+#define EXACT_ABI_VERSION 24
 
 #ifdef __cplusplus
 extern "C" {
@@ -808,14 +808,16 @@ double exact_gesture_constant(uint32_t which);
  * its children. Facts: 1 a heading (a text whose role is heading), 2 an
  * input type="search", 4 a tablist, 8 it hears press, 16 a button that opens a
  * popover, 32 its id is the stack's Back control's, 64 a header, 128
- * display: none, 256 a route that says navigationBar="none"; a heading's
+ * display: none, 256 a route that says navigationBar="none", 1 << 21 CSS
+ * visibility hides the node and its contents; a heading's
  * aria-level (1 to 6, else 0) shifted left 16. flags: 1 the platform's own Back
  * stands for the Back control on this route, 2 the header as the bar is
  * projected from it (none for a route that says no bar, or a hidden header).
- * Writes to out, naming nodes by their place in words: the header, the heading,
- * its level, one more than the pressable around the heading, the search field
- * and the tablist (0: none), the counts of leading items, trailing items and
- * all items, then those three lists. Returns the count written; 0 for a route
+ * Writes to out, naming nodes by their place in words: the header, one more
+ * than the heading (0: none), its level, one more than the pressable around
+ * the heading, the search field and the tablist (0: none), then the counts of
+ * leading items, trailing items, buttons and unseen buttons. The four lists
+ * follow those ten words in order. Returns the count written; 0 for a route
  * that is not header-shaped, or an answer longer than cap. No runtime. */
 uint32_t exact_header_shape(const uint32_t *words, size_t count, uint32_t flags, uint32_t *out, size_t cap);
 /* What a route shows of the platform's bar (LLP 1115.000 D5.2): 0 its header,

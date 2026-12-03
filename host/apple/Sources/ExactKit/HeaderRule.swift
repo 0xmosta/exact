@@ -18,13 +18,13 @@ import UIKit
 /// A route's header as the shared rule reads it: its heading and level (none
 /// for a header of buttons alone, whose bar has no title), its
 /// items before and after the heading (buttons and readouts, LLP 1141.004
-/// D1),
-/// its buttons with the stack's Back control, its search field, its tablist
+/// D1), its buttons with the stack's Back control, those `visibility` hides
+/// whole apart from them (`unseen`), its search field, its tablist
 /// and the pressable around the heading. Each platform's bar is made from it.
 package struct HeaderRule {
     package let header: NodeView, heading: NodeView?
     package let level: Int
-    package let leading: [NodeView], trailing: [NodeView], items: [NodeView]
+    package let leading: [NodeView], trailing: [NodeView], items: [NodeView], unseen: [NodeView]
     package let search: NodeView?, segments: NodeView?, tap: NodeView?
 
     /// The hosted elements among the leading and trailing items, which
@@ -73,6 +73,8 @@ package struct HeaderRule {
         // A plain box, which shows nothing of its own (`fact::BOX`).
         if node.kind == "view" { facts |= 32768 }
         if node.style["display"]?.string == "none" { facts |= 128 }
+        // A button `visibility` hides with all it holds (`fact::UNSEEN`): no item in the bar.
+        if (button || facts & (8 | 16) != 0), facts & 128 == 0, node.hiddenWhole { facts |= 1 << 21 }
         // Written, never implied (LLP 1075.003 §9.10): a header that says it keeps its authored bar.
         if node.wrote("appearance"), node.style["appearance"]?.string == "none" { facts |= 512 }
         return facts
@@ -102,10 +104,10 @@ package struct HeaderRule {
             for child in children { add(child) }
         }
         add(first)
-        var out = [UInt32](repeating: 0, count: 9 + 2 * nodes.count)
+        var out = [UInt32](repeating: 0, count: 10 + 2 * nodes.count)
         let flags: UInt32 = (backIsPlatforms ? 1 : 0) | (projected ? 2 : 0)
         let count = Int(exact_header_shape(words, words.count, flags, &out, out.count))
-        guard count >= 9 else { return nil }
+        guard count >= 10 else { return nil }
         let node = { (place: UInt32) in nodes[Int(place)] }
         let optional = { (place: UInt32) in place == 0 ? nil : nodes[Int(place) - 1] }
         header = node(out[0])
@@ -114,10 +116,13 @@ package struct HeaderRule {
         tap = optional(out[3])
         search = optional(out[4])
         segments = optional(out[5])
-        let before = Int(out[6]), after = Int(out[7]), all = Int(out[8])
-        leading = out[9..<9 + before].map(node)
-        trailing = out[9 + before..<9 + before + after].map(node)
-        items = out[9 + before + after..<9 + before + after + all].map(node)
+        let trailingStart = 10 + Int(out[6])
+        let itemsStart = trailingStart + Int(out[7])
+        let unseenStart = itemsStart + Int(out[8])
+        leading = out[10..<trailingStart].map(node)
+        trailing = out[trailingStart..<itemsStart].map(node)
+        items = out[itemsStart..<unseenStart].map(node)
+        unseen = out[unseenStart..<unseenStart + Int(out[9])].map(node)
     }
 }
 

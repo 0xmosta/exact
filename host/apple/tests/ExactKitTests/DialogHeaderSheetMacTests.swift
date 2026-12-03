@@ -87,6 +87,33 @@ final class DialogHeaderSheetMacTests: XCTestCase {
         XCTAssertFalse(try f.node("filtered-field").isHidden)
     }
 
+    func testButtonsVisibilityHidesWholeAreNotSheetActions() throws {
+        let page = Self.page
+            .replacingOccurrences(of: #"testId="invite-cancel""#, with: #"testId="invite-cancel" visibility="hidden""#)
+            .replacingOccurrences(of: #"testId="invite-go""#, with: #"testId="invite-go" visibility="hidden""#)
+        let f = try SheetFixture(page: page)
+        fixture = f
+        try f.press("open")
+        let window = try XCTUnwrap(f.presenter.sheets(on: f.window).last)
+        let chrome = try XCTUnwrap(window.contentView as? RouteChrome)
+        XCTAssertEqual(chrome.title.stringValue, "Invite people")
+        XCTAssertTrue(chrome.cancel.isHidden)
+        XCTAssertTrue(chrome.confirm.isHidden)
+        XCTAssertEqual(f.presenter.covers.delivered[try f.node("invite-header").id], .whole)
+    }
+
+    func testAnUnseenButtonItsAuthorKeepsStaysInTheDialogWithItsHeader() throws {
+        let go = #"button testId="invite-go" buttonStyle="filled" press=invite"#
+        let kept = "button testId=\"invite-more\" press=invite visibility=\"hidden\" appearance=\"none\" height=40\n            text \"More\"\n          "
+        let f = try SheetFixture(page: Self.page.replacingOccurrences(of: go, with: kept + go))
+        fixture = f
+        try f.press("open")
+        let chrome = try XCTUnwrap(f.presenter.sheets(on: f.window).last?.contentView as? RouteChrome)
+        XCTAssertEqual([chrome.cancel.title, chrome.confirm.title], ["Cancel", "Invite"])
+        XCTAssertFalse(try f.node("invite-header").isHidden, "the header keeps the button its author keeps")
+        XCTAssertEqual(try f.node("invite-more").frame.height, 40, "with its box")
+    }
+
     func testADialogThatPaintsItsOwnSurfaceKeepsItsHeader() throws {
         let page = Self.page.replacingOccurrences(of: "width=360 testId=\"invite\"", with: "width=360 testId=\"invite\" background-color=\"#FFFFFF\"")
         let f = try SheetFixture(page: page)

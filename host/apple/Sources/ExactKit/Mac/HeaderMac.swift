@@ -58,6 +58,8 @@ struct WindowHeader {
     /// The stack's Back control in the header, where the bar's own Back
     /// stands for it: no item of its own.
     let backs: [NodeView]
+    /// The header's buttons `visibility` hides whole: no items, and the agent's tap on one is refused.
+    let unseen: [NodeView]
     var buttons: [NodeView] { leading + trailing }
     /// The header's tablist of text tabs and those tabs: the bar's centred
     /// segmented group, each segment pressing its tab.
@@ -89,14 +91,17 @@ struct WindowHeader {
         guard let rule = HeaderRule(route: route, back: back, backIsPlatforms: pushed, projected: true) else { return .none }
         let children = { (node: NodeView) in node.childNodes }
         let items = Set(rule.items.map(ObjectIdentifier.init))
+        let unseen = Set(rule.unseen.map(ObjectIdentifier.init))
         let backs = rule.items.filter { item in !rule.leading.contains { $0 === item } && !rule.trailing.contains { $0 === item } }
         var passedHeading = false
         var subtitle: NodeView?
         // Everything the header shows has a place in the bar, or none of it goes.
         func refusal(in node: NodeView) -> String? {
             for child in children(node) where child.style["display"]?.string != "none" {
+                let id = ObjectIdentifier(child)
+                let isUnseen = unseen.contains(id)
                 if child === rule.heading { passedHeading = true; continue }
-                if passedHeading, subtitle == nil, child.isParagraph, !items.contains(ObjectIdentifier(child)),
+                if passedHeading, subtitle == nil, child.isParagraph, !isUnseen, !items.contains(id),
                    !rule.readouts.contains(where: { $0 === child }) { subtitle = child; continue }
                 if child === rule.tap { return "its heading is inside a pressable (#\(child.id)), and a window's title is not pressed" }
                 if rule.readouts.contains(where: { $0 === child }) {
@@ -112,7 +117,7 @@ struct WindowHeader {
                     if titleTabs(of: child) == nil { return "its tablist (#\(child.id)) is not two or more tabs that each show a title alone, which is all a toolbar's segments show" }
                     continue
                 }
-                if items.contains(ObjectIdentifier(child)) {
+                if isUnseen || items.contains(id) {
                     // The stack's Back control: the bar's own Back is its face.
                     if backs.contains(where: { $0 === child }) { continue }
                     // One its author keeps (LLP 1075.003 §9.10): the window's
@@ -120,6 +125,7 @@ struct WindowHeader {
                     if child.wrote("appearance"), child.style["appearance"]?.string == "none" {
                         return "button #\(child.id) writes `appearance: none`, and the window's bar shows a header whole or not at all"
                     }
+                    if isUnseen { continue }
                     // Native popovers anchor to the toolbar item. Authored
                     // fallback placement still needs the button's page box.
                     if child.presenter?.invocation(of: child)?.opensPopover == true, !opensFromTheBar(child) {
@@ -141,7 +147,7 @@ struct WindowHeader {
         // no item of its own.
         let barred = { (node: NodeView) in shown(node) && (items.contains(ObjectIdentifier(node)) || rule.readouts.contains { $0 === node }) }
         var read = WindowHeader(route: route, header: rule.header, heading: rule.heading, title: rule.heading?.accessibleText ?? "",
-                                leading: rule.leading.filter(barred), trailing: rule.trailing.filter(barred), backs: backs)
+                                leading: rule.leading.filter(barred), trailing: rule.trailing.filter(barred), backs: backs, unseen: rule.unseen)
         read.subtitle = subtitle
         if let list = rule.segments, shown(list), let tabs = titleTabs(of: list) { (read.segments, read.tabs) = (list, tabs) }
         if let input = rule.search, shown(input) { read.search = input }

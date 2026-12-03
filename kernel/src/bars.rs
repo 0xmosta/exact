@@ -13,6 +13,10 @@
 //! pressable around the heading is the title itself, tapped. The stack's
 //! Back control is the platform's own Back where the platform has one for
 //! that route, and an item like the others where it has not.
+//! A button or link that CSS `visibility` hides whole is no item and takes
+//! no room in the bar, though it keeps its box in the page. A descendant
+//! that computes `visible` still shows (CSS 2.2 §11.2). The platform's own
+//! Back is unaffected.
 //!
 //! **A readout** (an element whose role is `status`, a "● Clock", LLP
 //! 1075.003 §9.15) is an item too, placed as a button is, which nothing
@@ -59,14 +63,19 @@ pub fn blank_history_label(text: &str) -> bool {
 include!(concat!(env!("OUT_DIR"), "/blank_history.rs"));
 
 use crate::generated::{
-    Appearance, Display, FlexDirection, NodeType, PositionType, PropId, StyleId,
+    Appearance, Display, FlexDirection, NodeType, PositionType, PropId, StyleId, Visibility,
 };
 use crate::id::ViewId;
 use crate::kernel::{Kernel, NodeRef};
-use crate::props::PropValue;
+use crate::props::{PropList, PropValue};
 
 mod subtitle;
 mod symbols;
+
+/// A `popover` or a `dialog`: its content is the top layer's ([`fact::LAYER`]).
+fn is_layer(props: &PropList) -> bool {
+    props.str(PropId::Popover).is_some() || props.str(PropId::SemanticTag) == Some("dialog")
+}
 
 // Paint predicates are broader than the projection rules below.
 impl NodeRef<'_> {
@@ -141,6 +150,9 @@ pub mod fact {
     /// `role="link"` alone, or an `href` cleared to nothing, follows nothing
     /// (LLP 1115 §3).
     pub const HREF: u32 = 1 << 20;
+    /// The host mirror's bit for a button `visibility` hides whole
+    /// (CSS 2.2 §11.2). The bar shows no item for it.
+    pub const UNSEEN: u32 = 1 << 21;
     /// A site's `nav`, including one inside a menu.
     pub const NAV: u32 = 1 << 13;
     /// An `href` or `role="link"`.
@@ -180,11 +192,7 @@ pub mod fact {
                 LINK,
             ),
             (props.link().is_some(), HREF),
-            (
-                props.str(PropId::Popover).is_some()
-                    || props.str(PropId::SemanticTag) == Some("dialog"),
-                LAYER,
-            ),
+            (super::is_layer(props), LAYER),
             (press, PRESS),
             (commands, COMMANDS),
             (back.is_some() && props.str(PropId::Id) == back, BACK),
@@ -226,6 +234,13 @@ pub trait Tree {
     type Node: Copy + PartialEq;
     /// The node's facts ([`fact`]).
     fn facts(&self, node: Self::Node) -> u32;
+    /// Whether CSS `visibility` hides this button and all it holds
+    /// ([`fact::UNSEEN`]), asked only of a button due an item. Which header
+    /// is the bar's does not turn on it, so a tree read only for that keeps
+    /// the default.
+    fn unseen(&self, _node: Self::Node) -> bool {
+        false
+    }
     /// Its children, in order.
     fn children(&self, node: Self::Node) -> Vec<Self::Node>;
 }
@@ -262,10 +277,12 @@ pub struct HeaderShape<N> {
     pub leading: Vec<N>,
     /// The items after it, in order.
     pub trailing: Vec<N>,
-    /// Every button of the header, the stack's Back control among them
-    /// (which is in neither list where the platform's own Back stands for
-    /// it). A readout is not one: nothing presses it as a whole.
+    /// The header's buttons, except those in `unseen`. The stack's Back
+    /// control is included, but is in neither list where the platform's
+    /// own Back stands for it. A readout is not a button.
     pub items: Vec<N>,
+    /// The header's buttons that `visibility` hides whole, in tree order.
+    pub unseen: Vec<N>,
     /// Its `input type="search"`, the first.
     pub search: Option<N>,
     /// Its `tablist`, the first: the title's segments.
@@ -313,7 +330,8 @@ impl Bar {
 
 /// What the walk leaves out with all it holds: a `popover` or `dialog`
 /// written in the header, whose content is the top layer's, and a node
-/// that is `display: none`, which the web does not show.
+/// that is `display: none`, which the web does not show. `UNSEEN` only
+/// removes a button's own item, not any other bar part.
 const UNSHOWN: u32 = fact::LAYER | fact::HIDDEN;
 
 /// Whether any node under `node` has one of `facts`, leaving out what
@@ -363,6 +381,7 @@ struct Walk<N> {
     leading: Vec<N>,
     trailing: Vec<N>,
     items: Vec<N>,
+    unseen: Vec<N>,
     search: Option<N>,
     segments: Option<N>,
     tap: Option<N>,
@@ -409,11 +428,14 @@ impl<N: Copy + PartialEq> Walk<N> {
                     self.walk(tree, child, back_is_platforms, true);
                     continue;
                 }
-                self.items.push(child);
                 if back_is_platforms && facts & fact::BACK != 0 {
-                    continue;
+                    self.items.push(child);
+                } else if tree.unseen(child) {
+                    self.unseen.push(child);
+                } else {
+                    self.items.push(child);
+                    self.place(child);
                 }
-                self.place(child);
             } else if facts & fact::STATUS != 0 && !holds_heading(tree, child) {
                 // A readout: an item, placed as a button is, whatever it holds.
                 self.place(child);
@@ -452,6 +474,7 @@ pub fn header_shape<T: Tree>(
         leading: Vec::new(),
         trailing: Vec::new(),
         items: Vec::new(),
+        unseen: Vec::new(),
         search: None,
         segments: None,
         tap: None,
@@ -464,6 +487,7 @@ pub fn header_shape<T: Tree>(
         },
         [] if !walk.unplaced
             && (!walk.items.is_empty()
+                || !walk.unseen.is_empty()
                 || !walk.leading.is_empty()
                 || walk.search.is_some()
                 || walk.segments.is_some()) =>
@@ -486,6 +510,7 @@ pub fn header_shape<T: Tree>(
         leading: walk.leading,
         trailing: walk.trailing,
         items: walk.items,
+        unseen: walk.unseen,
         search: walk.search,
         segments: walk.segments,
         tap: walk.tap,
@@ -560,6 +585,9 @@ impl Tree for Words {
     fn facts(&self, node: u32) -> u32 {
         self.facts[node as usize]
     }
+    fn unseen(&self, node: u32) -> bool {
+        self.facts(node) & fact::UNSEEN != 0
+    }
     fn children(&self, node: u32) -> Vec<u32> {
         self.children[node as usize].clone()
     }
@@ -578,10 +606,10 @@ pub const PROJECTED: u32 = 2;
 /// count). The answer names nodes by their place in that order: the
 /// header, then one more than the heading (0: none), its level, one more
 /// than the pressable around the heading, the search field and the
-/// tablist (0: none), the
-/// counts of leading items, trailing items (readouts among them) and
-/// buttons, and those three lists. `None` for a route that is not header-shaped, or words that are
-/// not one tree.
+/// tablist (0: none), then the counts of leading items, trailing items,
+/// buttons and unseen buttons. The four lists follow these ten words in
+/// that order. `None` for a route that is not header-shaped or words that
+/// are not one tree.
 pub fn header_shape_words(words: &[u32], flags: u32) -> Option<Vec<u32>> {
     let tree = Words::read(words)?;
     let back_is_platforms = flags & BACK_IS_PLATFORMS != 0;
@@ -600,10 +628,12 @@ pub fn header_shape_words(words: &[u32], flags: u32) -> Option<Vec<u32>> {
         shape.leading.len() as u32,
         shape.trailing.len() as u32,
         shape.items.len() as u32,
+        shape.unseen.len() as u32,
     ];
     out.extend(shape.leading);
     out.extend(shape.trailing);
     out.extend(shape.items);
+    out.extend(shape.unseen);
     Some(out)
 }
 
@@ -615,6 +645,59 @@ struct Live<'a> {
     pressed: &'a dyn Fn(ViewId) -> bool,
 }
 
+impl Live<'_> {
+    /// Whether `node` can be part of a button's face: displayed, and no top layer.
+    fn in_face(node: &NodeRef<'_>) -> bool {
+        node.style.display != Display::None && !is_layer(node.props)
+    }
+
+    /// `node`'s computed `visibility` under a parent that computes `inherited`: its own row where it sets one.
+    fn visible(node: &NodeRef<'_>, inherited: bool) -> bool {
+        if node.style.mask.has(StyleId::Visibility) {
+            node.style.visibility == Visibility::Visible
+        } else {
+            inherited
+        }
+    }
+
+    /// Whether a run of a hidden paragraph computes `visible`: one of the
+    /// leaves the paragraph makes runs of (`NodeArena::text_leaves`), which
+    /// leaves out `display: none` alone. A run that says `popover` stays in
+    /// its paragraph's text.
+    fn inline_shows(node: &NodeRef<'_>, inherited: bool) -> bool {
+        if node.style.display == Display::None {
+            return false;
+        }
+        let visible = Self::visible(node, inherited);
+        match node.node_type {
+            NodeType::Text if node.props.str(PropId::Text).is_some() => visible,
+            NodeType::Text => node
+                .child_nodes()
+                .any(|run| Self::inline_shows(&run, visible)),
+            NodeType::Image => node.is_inline_image() && visible,
+            _ => false,
+        }
+    }
+
+    /// Whether anything inside `node`, which computes hidden, computes `visible`.
+    fn contents_show(node: &NodeRef<'_>) -> bool {
+        match node.node_type {
+            // A visible shape in a hidden SVG does not count because the Apple hosts have no view for it.
+            NodeType::Svg | NodeType::Control => false,
+            NodeType::Text => {
+                node.props.str(PropId::Text).is_none()
+                    && node
+                        .child_nodes()
+                        .any(|run| Self::inline_shows(&run, false))
+            }
+            _ => node.child_nodes().any(|child| {
+                Self::in_face(&child)
+                    && (Self::visible(&child, false) || Self::contents_show(&child))
+            }),
+        }
+    }
+}
+
 impl Tree for Live<'_> {
     type Node = ViewId;
     fn facts(&self, id: ViewId) -> u32 {
@@ -624,6 +707,12 @@ impl Tree for Live<'_> {
         let commands = crate::Invocation::of(self.kernel, &node)
             .is_some_and(|i| i.opens() || i.action == crate::invocation::Action::Close);
         fact::of(&node.facts(), (self.pressed)(id), commands, self.back)
+    }
+    fn unseen(&self, id: ViewId) -> bool {
+        self.kernel.node(id).is_some_and(|node| {
+            node.computed_row(StyleId::Visibility, |s| s.visibility) != Visibility::Visible
+                && !Self::contents_show(&node)
+        })
     }
     fn children(&self, id: ViewId) -> Vec<ViewId> {
         self.kernel

@@ -759,7 +759,8 @@ macro_rules! host {
         /// A route's header as its bar shows it (LLP 1115.001 D11): the
         /// kernel's rule (`exact_kernel::bars`) over the host's own mirror
         /// of the route, `count` words at `words`. Writes the answer to
-        /// `out` and returns its length; 0 for a route that is not
+        /// `out`: ten fixed words, then the leading items, trailing items,
+        /// buttons and unseen buttons. Returns its length; 0 for a route that is not
         /// header-shaped, or an answer longer than `cap`. No runtime: the
         /// rule reads only what it is handed.
         ///

@@ -97,7 +97,8 @@ struct SheetHeader: SheetHeading {
     }
 
     private static func read(_ node: NodeView, back: String?, cancel: (HeaderRule, (NodeView) -> Bool) -> NodeView?) -> Read {
-        guard let rule = HeaderRule(route: node, back: back, backIsPlatforms: false, projected: true) else { return .none }
+        // The sheet's row stands for the stack's Back control even when CSS hides the authored button.
+        guard let rule = HeaderRule(route: node, back: back, backIsPlatforms: true, projected: true) else { return .none }
         if let tap = rule.tap { return .kept("its heading is inside a pressable (#\(tap.id)), and a sheet's title is not pressed") }
         let children = { (node: NodeView) in node.childNodes }
         // A push button says words and presses: one that opens a menu, shows no word or is not shown is not one.
@@ -108,9 +109,13 @@ struct SheetHeader: SheetHeading {
         let cancel = cancel(rule, button)
         let accented = rule.items.filter { $0 !== cancel && prominent.contains($0.face?.style ?? "") && $0.props["destructive"] != "true" }
         let confirm = accented.count == 1 && button(accented[0]) ? accented[0] : nil
+        // An unseen button shows nothing, so the rows stand for a header that holds one; one its author keeps
+        // (`appearance: none`, LLP 1075.003 §9.10) stays in the page with its box.
+        let unseen = Set(rule.unseen.filter { !($0.wrote("appearance") && $0.style["appearance"]?.string == "none") }.map(ObjectIdentifier.init))
         func others(in node: NodeView) -> Bool {
             children(node).contains { child in
-                if child.style["display"]?.string == "none" || child === rule.heading || child === cancel || child === confirm { return false }
+                if child.style["display"]?.string == "none" || child === rule.heading || child === cancel || child === confirm
+                    || unseen.contains(ObjectIdentifier(child)) { return false }
                 // A box that only groups shows nothing itself; what it holds decides.
                 let groups = child.kind == "view" && !child.pressable && child.props["popover"] == nil && child.props["semanticTag"] != "dialog"
                 return !groups || others(in: child)

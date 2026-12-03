@@ -663,6 +663,10 @@ extension Agent {
             return activated ? ["tapped": id, "delivery": "host-activation", "native": "NSAlert"] : ["error": "alert button #\(id) is unavailable"]
         }
         if let node = view(req), presenter.dialogs.blocks(node) { return ["error": "view \(node.id) is inert under the open modal dialog"] }
+        if req["phase"] == nil || req["phase"] as? String == "down",
+           let node = view(req), let button = presenter.toolbar.unseenButton(containing: node) {
+            return ["error": "bar item #\(button.id) is hidden by `visibility`: its bar shows no item to tap"]
+        }
         // A status item and the menu its tap opened are AppKit's (LLP 1133.025 §11).
         if !attached, req["phase"] == nil, req["wheel"] == nil, let node = view(req),
            let clicked = presenter.statusItems.agentClick(node) ?? presenter.statusItems.agentChoose(node) { return clicked }

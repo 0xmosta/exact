@@ -28,6 +28,30 @@ extension NodeView {
     /// a hidden paragraph still computes `visible` (the web keeps that span).
     package var accessibilityExposed: Bool { !cssVisibilityHidden || paintsVisibleInlineRun }
 
+    /// CSS `visibility` hides this node and all it holds (CSS 2.2 §11.2).
+    /// A native button's face is part of its control and hides with it.
+    package var hiddenWhole: Bool {
+        guard !accessibilityExposed else { return false }
+        guard !isNativeButton, let presenter else { return true }
+        #if os(iOS) || os(tvOS)
+        let children = presenter.flats.children(of: id) ?? childNodes.map(\.id)
+        #else
+        let children = childNodes.map(\.id)
+        #endif
+        return children.allSatisfy { id in
+            if let child = presenter.views[id] {
+                return child.style["display"]?.string == "none" || child.props["popover"] != nil
+                    || child.semanticTag == "dialog" || child.hiddenWhole
+            }
+            #if os(iOS) || os(tvOS)
+            if let style = presenter.flats.leaves[id]?.style {
+                return style["display"]?.string == "none" || cssVisibilityHides(style)
+            }
+            #endif
+            return true
+        }
+    }
+
     /// This node's own platform content. Child node views keep their own
     /// computed visibility, and so does a scroll or clip that holds them.
     func applyCssVisibility() {

@@ -9,6 +9,9 @@ use exact_runner::{DataError, Value};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
+#[path = "bars_visibility_tests.rs"]
+mod visibility;
+
 /// Shelf's data, as much as its screens read: a library of two books, no
 /// works for a subject, no book for an ISBN, and the clock. The fixture below asks for none.
 #[derive(Default)]

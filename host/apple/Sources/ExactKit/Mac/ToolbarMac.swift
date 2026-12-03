@@ -462,13 +462,20 @@ package final class WindowToolbarHost: NSObject, NSToolbarItemValidation {
 
     func contains(_ node: NodeView) -> Bool {
         toolbar != nil && (items[node.id] != nil || node === owner || node === heading || (projected && header?.places(node) == true)
-            || besideParts.contains { $0.node === node })
+            || (besideParts.contains { $0.node === node } && beside?.unseen.contains { $0 === node } != true))
     }
 
     func suppresses(_ node: NodeView) -> Bool {
         if besideParts.contains(where: { node === $0.node || node.isDescendant(of: $0.node) }) { return true }
         guard projected, let owner else { return false }
         return node === owner || node.isDescendant(of: owner)
+    }
+
+    /// The button of a header the bar shows that `visibility` hides whole and that is `node` or holds
+    /// it: the bar has no item for it (`WindowHeader.unseen`).
+    func unseenButton(containing node: NodeView) -> NodeView? {
+        guard toolbar != nil else { return nil }
+        return headers.lazy.flatMap(\.unseen).first { node === $0 || node.isDescendant(of: $0) }
     }
 
     /// Whether what the bar shows of `node` can be used now: the toolbar is
@@ -865,7 +872,7 @@ package final class WindowToolbarHost: NSObject, NSToolbarItemValidation {
         // Of the header beside the window's, what the bar shows or stands
         // for leaves the page; its heading and the rest stay in its pane.
         if let beside {
-            let taken = beside.buttons.filter { items[$0.id] != nil } + beside.backs
+            let taken = beside.buttons.filter { items[$0.id] != nil } + beside.backs + beside.unseen
                 + (grouped?.header === beside.header && group != nil ? [beside.segments].compactMap { $0 } : [])
                 + (searched?.header === beside.header && field != nil ? [beside.search].compactMap { $0 } : [])
             for node in taken {
