@@ -640,6 +640,11 @@ impl Em<'_> {
                 let name = crate::presence::route_part_property(id);
                 one(name, Some(crate::presence::declaration_map(&values, &format!("{view}({e})"), &say, &name[2..])))
             }
+            // @ref LLP 1123 D17 — a form the browser has no counterpart for writes nothing, and the build says so
+            id if style::owner_rows::unwritten(id) => {
+                self.warnings.extend(style::owner_rows::warning(i as usize, id));
+                vec![]
+            }
             // A side is the author's when they wrote it or the other of its
             // pair (css.rs `unsaid_side`): only a side the sheet alone sets mirrors.
             _ => style::style_writes(b.id, timeline, b.written || style::other_side(id).and_then(binding).is_some_and(|o| o.written))

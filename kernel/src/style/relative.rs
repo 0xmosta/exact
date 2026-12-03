@@ -258,6 +258,11 @@ pub enum LengthSpec {
 }
 
 impl LengthSpec {
+    /// Whether it is 0 whatever it is relative to (`0em`).
+    pub fn is_zero(&self) -> bool {
+        matches!(self, LengthSpec::Scaled(_, n) if *n == 0.0)
+    }
+
     /// Whether it reads a container unit (`cqw`..`cqmax`, LLP 1123 D16).
     pub fn is_container(&self) -> bool {
         match self {

@@ -2,6 +2,7 @@
 // scroll ranges `layout` reports, and the glides `clock settle` waits for. Loaded only where the agent drives the
 // page (glue.js `agentInputReady`, the JS target's agent.js); the input glue keeps what a person's input needs.
 import { backButton } from "./input-glue.js";
+import { withOpenPopovers } from "./navigation.js";
 // A same-origin guest joins `tree` as a compact, bounded outline. Access to
 // a sandboxed or cross-origin document is simply absent (@ref LLP 1020 D4).
 export function guestOutline(frame) {
@@ -146,7 +147,7 @@ function clear(el, middle) {
   const [x, y] = middle(), root = el.getRootNode() ?? document, hit = root.elementFromPoint(x, y);
   if (!hit || el === hit || el.contains(hit)) return null;
   // (Anything of the top layer over it, a popover or a modal, is no scroll's to clear, whatever holds it.)
-  const above = a => a.closest(":popover-open, dialog[open], :modal");
+  const above = a => a.closest(withOpenPopovers("dialog[open], :modal"));
   if (above(hit)) return null;
   const pinned = a => { const p = getComputedStyle(a).position; return p === "sticky" || p === "fixed"; };
   // The sticky or fixed box a hit at a point is in, or null.

@@ -6,7 +6,7 @@
 // the viewport's sides. Read from the page, never a second model; the
 // background a text stands on is the nearest fill painted under it (LLP
 // 1116.006 D5), else the driver's, from the pixels.
-import { inertAncestor, viewChildren } from './navigation.js';
+import { inertAncestor, knowsPopoverOpen, viewChildren } from './navigation.js';
 const CONTROL = 'button, a[href], input:not([type="hidden"]), select, textarea, [role="button"], [role="link"], [role="tab"], [role="switch"], [role="checkbox"], [role="radio"], [role="menuitem"], [data-exact-on~="press"]';
 // A user agent's own control at its own size (WCAG 2.5.8's exception), unless the author sized it.
 const AGENT_SIZED = 'input[type="checkbox"], input[type="radio"], input[type="range"], input[type="color"], input[type="date"], input[type="time"], input[type="datetime-local"], select, progress';
@@ -308,7 +308,7 @@ export function observe(views, inactive = () => false) {
     const b = box(el), scroller = el.dataset.scroll === 'true';
     if (!shown(el, b, scroller)) continue;
     const cs = getComputedStyle(el), item = { id: ids.get(el), x: r2(b.x), y: r2(b.y), w: r2(b.width), h: r2(b.height) };
-    const pop = el.closest('[popover]:popover-open');
+    const pop = knowsPopoverOpen() ? el.closest('[popover]:popover-open') : null;
     if (pop) item.layer = viewOf(pop) ?? 'popover';
     if (scroller) {
       observeScroll(el, cs, b, item);

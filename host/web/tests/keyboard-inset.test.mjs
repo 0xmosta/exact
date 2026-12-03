@@ -5,7 +5,7 @@
 import { expect, test } from 'bun:test';
 import { resolve } from 'node:path';
 import { suiteBrowser } from '../../../scripts/agent-launch.mjs';
-import { keyboardInset, keyboardPolicy } from '../navigation/environment.js';
+import { keyboardInset, keyboardPolicy, onKeyboard } from '../navigation/environment.js';
 
 // An 800-point layout viewport and a visual viewport `height` tall at `scale`, panned down by `offsetTop`
 const page = (height, scale, offsetTop = 0) => ({ innerHeight: 800, visualViewport: { height, scale, offsetTop } });
@@ -22,6 +22,42 @@ test('a pinch zoom reads no keyboard; keys read the layout height they cover', (
   expect(keyboardInset({ innerHeight: 1600, document: { documentElement: { clientHeight: 800 } }, visualViewport: { height: 800, scale: 1, offsetTop: 0 } })).toBe(0);
   // The VirtualKeyboard API's own rect, where the page overlays the keys
   expect(keyboardInset({ ...page(800, 1), navigator: { virtualKeyboard: { boundingRect: { height: 280 } } } })).toBe(280);
+});
+
+test('a pan that changes what the keys cover tells the page; one that does not, and a resize, do not', () => {
+  const listeners = {};
+  const target = (name) => ({ addEventListener: (type, f) => { listeners[`${name}:${type}`] = f; } });
+  const platform = { ...target('window'), innerHeight: 800, visualViewport: { ...target('vv'), height: 500, scale: 1, offsetTop: 0 } };
+  let told = 0;
+  onKeyboard(() => told++, platform);
+  platform.visualViewport.offsetTop = 100;
+  listeners['vv:scroll']();
+  expect(told).toBe(1);
+  listeners['vv:scroll']();
+  expect(told).toBe(1);
+  // A resize's own listeners tell of it; the pan after it is compared with what the resize left
+  platform.visualViewport.height = 600;
+  listeners['vv:resize']();
+  expect(told).toBe(1);
+  platform.visualViewport.offsetTop = 0;
+  listeners['vv:scroll']();
+  expect(told).toBe(2);
+});
+
+test('a pan after the VirtualKeyboard API moved the keys is compared with what it moved them to', () => {
+  const listeners = {};
+  const target = (name) => ({ addEventListener: (type, f) => { listeners[`${name}:${type}`] = f; } });
+  const virtualKeyboard = { ...target('keys'), boundingRect: { height: 0 } };
+  const platform = { ...target('window'), innerHeight: 800, navigator: { virtualKeyboard }, visualViewport: { ...target('vv'), height: 800, scale: 1, offsetTop: 0 } };
+  let told = 0;
+  onKeyboard(() => told++, platform);
+  virtualKeyboard.boundingRect = { height: 280 };
+  listeners['keys:geometrychange']();
+  expect(told).toBe(1);
+  // The rectangle still 280, a pan changes nothing the page reads
+  platform.visualViewport.offsetTop = 40;
+  listeners['vv:scroll']();
+  expect(told).toBe(1);
 });
 
 test("the keyboard policy is the viewport meta's, overlaid where the VirtualKeyboard API says so", () => {

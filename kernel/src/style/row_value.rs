@@ -91,3 +91,11 @@ pub enum RowValue<'a> {
     /// The `animation` row (LLP 1055 D5).
     Animations(&'a Animations),
 }
+
+impl RowValue<'_> {
+    /// Whether it is the same value as `other` wherever it is read: a zero viewport length is zero points.
+    pub fn same(&self, other: &RowValue<'_>) -> bool {
+        let zero = |v: &RowValue<'_>| matches!(v, RowValue::Dimension(Dimension::Points(n) | Dimension::Viewport(_, n)) if *n == 0.0);
+        self == other || zero(self) && zero(other)
+    }
+}

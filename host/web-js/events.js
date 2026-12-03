@@ -620,7 +620,8 @@ export function cp(e) {
     contextAt(ev, () => {
       if (!e.isConnected || e.matches(':disabled') || inertAncestor(e)) return;
       const p = liveById(e.getAttribute('contextpopover') ?? '');
-      if (p && !p.matches(':popover-open')) return [p, e];
+      // An engine that does not know `:popover-open` has no popover open
+      if (p && !((globalThis.CSS?.supports?.("selector(:popover-open)") ?? true) && p.matches(':popover-open'))) return [p, e];
     });
   });
 }

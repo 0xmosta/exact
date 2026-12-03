@@ -54,8 +54,9 @@ impl Document {
         out.push_str("</title>");
         // `syncViewportFit`, from the first root's policy.
         let mut viewport = String::from("width=device-width, initial-scale=1");
-        if self.viewport_fit.as_deref() == Some("cover") {
-            viewport.push_str(", viewport-fit=cover");
+        // Any fit but the default, `cover` or `contain`, as the JS shell writes it
+        if let Some(fit) = self.viewport_fit.as_deref().filter(|f| *f != "auto") {
+            let _ = write!(viewport, ", viewport-fit={fit}");
         }
         if let Some(widget) = &self.interactive_widget {
             let _ = write!(viewport, ", interactive-widget={widget}");

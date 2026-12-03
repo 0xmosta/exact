@@ -818,7 +818,7 @@ fn svg_children_emit_basic_clip_css_on_both_web_targets() {
 
 #[test]
 fn llp_1123_rows_write_nothing_on_the_js_target() {
-    // @ref LLP 1123 D17 — not CSS, and not written until the web's owners, as on the web host
+    // @ref LLP 1123 D17 — the forms the browser has no counterpart for, as on the web host
     let prefixes = [
         "SafeAreaIgnore",
         "AdditionalSafeArea",

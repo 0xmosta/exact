@@ -404,15 +404,13 @@
      (element.rs `material_css`). It wins over an authored backdrop-filter on the same node, as the native hosts do. */
   [backgroundMaterial] { backdrop-filter: blur(var(--exact-material-blur)) saturate(var(--exact-material-saturate)) !important; background-color: light-dark(var(--exact-material-light), var(--exact-material-dark)); }
   [backgroundMaterial^="glass"] { box-shadow: 0 8px 24px #0000000d, inset 0 0 1px light-dark(#ffffffcc, #ffffff33); background-color: var(--exact-glass-tint, light-dark(var(--exact-material-light), var(--exact-material-dark))); }
-  /* LLP 1123 D9: a content owner's local insets, which a length reads as `var(--exact-safe-area-inset-*)`, each
-     registered so it computes to a length and inherits. The document's are the browser's `env()`; a sheet the
-     look draws says its own (neutral.css). */
+  /* LLP 1123 D17: an owner's band, which a length reads as `var(--exact-safe-area-inset-*)`, inherited by what the
+     owner holds. The document's are the browser's `env()`; the host's sheets, the top layer and the box above the tab
+     bar declare their own, and what follows a route's transparent bar that band plus the bar (neutral.css, routes.js). The keyboard's is the browser's report, which
+     only a browser that has `keyboard-inset-height` gives: elsewhere the name is invalid, so a reader's fallback
+     applies. Unregistered, as every observation name is (D10). */
   :root { --exact-bar-inset-start: 0px; --exact-bar-inset-end: 0px; }
-  @property --exact-safe-area-inset-top { syntax: "<length>"; inherits: true; initial-value: 0px; }
-  @property --exact-safe-area-inset-right { syntax: "<length>"; inherits: true; initial-value: 0px; }
-  @property --exact-safe-area-inset-bottom { syntax: "<length>"; inherits: true; initial-value: 0px; }
-  @property --exact-safe-area-inset-left { syntax: "<length>"; inherits: true; initial-value: 0px; }
-  :root { --exact-safe-area-inset-top: env(safe-area-inset-top, 0px); --exact-safe-area-inset-right: env(safe-area-inset-right, 0px); --exact-safe-area-inset-bottom: env(safe-area-inset-bottom, 0px); --exact-safe-area-inset-left: env(safe-area-inset-left, 0px); }
+  :root { --exact-safe-area-inset-top: env(safe-area-inset-top, 0px); --exact-safe-area-inset-right: env(safe-area-inset-right, 0px); --exact-safe-area-inset-bottom: env(safe-area-inset-bottom, 0px); --exact-safe-area-inset-left: env(safe-area-inset-left, 0px); --exact-keyboard-inset-bottom: env(keyboard-inset-height); }
   /* `-exact-glass-tint`: the glass's own, never a glass box's below it. */
   @property --exact-glass-tint { syntax: "*"; inherits: false; }
   /* These mirror non-inherited replaced-element properties, including on bound-source images. */

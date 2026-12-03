@@ -46,7 +46,7 @@ export function viewportFacts(geometry = false) {
     pointer: p & 64 ? "none" : p & 32 ? "coarse" : "fine", hover: p & 128 ? "none" : "hover",
     screenReader: reporter()?.read()["screen-reader"] ?? "unknown",
     accessibilityTextSize: false, // a browser has no accessibility text sizes (runner/src/runner/root_font.rs)
-    keyboardHeight: keyboardInset(), // @ref LLP 1039 D9: `env(keyboard-inset-height)`
+    keyboardHeight: keyboardInset(), // @ref LLP 1039 D9: what the keys cover of the layout viewport
     gpuTier: reporter()?.read()["gpu-tier"] ?? "high" }; // @ref LLP 1139.003 D2: the page facts' tier; this target has no GPU module, so the screen's class, or the agent's
 }
 export function viewport(readers) {
@@ -156,7 +156,7 @@ const geometryAbsent = { available: false, generation: 0, size: null, frame: nul
  * draws it, the document's outside every owner, the viewport's for `"window"` and a node's border box's for `"node"`,
  * `none` there where that node or an ancestor of it is transformed, since a bounding rectangle does not recover its
  * own coordinates; unavailable where the element is gone or has no box. The quantities only a native host has, and the observations and
- * margins until the web's owners report them (D17), are `none`. An answer the layout moves is answered again in a
+ * margins, which reach the web's boxes through CSS (D17), are `none`. An answer the layout moves is answered again in a
  * commit of its own, its `generation` the number of the layout it reads, and so is one a scroll moves, compared once a
  * frame after it. At D6's bound of eight such commits in a row the answers hold until a layout with another cause: a
  * commit, a resize of the window, a scroll or the person's input. What continues a correction's chain instead is

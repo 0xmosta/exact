@@ -1,4 +1,5 @@
 import { inertAncestor } from "./layers.js";
+import { withOpenPopovers } from "./facts.js";
 import { PAGE } from "./page-scroll.js";
 
 // The eager scrollFollowEnd projection also belongs to this DOM controller.
@@ -157,7 +158,7 @@ export const isDocumentScrollLocked = () => scrollLocked;
 
 const openModals = () =>
   typeof globalThis.document?.querySelectorAll === "function"
-    ? [...document.querySelectorAll('dialog:modal, [role="alertdialog"]:popover-open')]
+    ? [...document.querySelectorAll(withOpenPopovers("dialog:modal", '[role="alertdialog"]:popover-open'))]
     : [];
 
 function canScrollInDirection(node, oy, ox, dx, dy) {

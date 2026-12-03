@@ -194,7 +194,7 @@ function apply(batch) {
           }
           applyProps(el, op.props, [], !!adopted);
           const css = op.css + (el.hasAttribute("data-action") ? ";touch-action:none" : "");
-          // An adopted element may hold the executor's declarations already, which the write carries (inputs.js)
+          // An adopted element may hold the glue's owned declarations already, which the write carries (inputs.js)
           if ((el.getAttribute("style") ?? "") !== css) {
             el.style.cssText = adopted ? carry(el, css) : css;
           }

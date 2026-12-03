@@ -13,7 +13,7 @@
 // dialog, a menu or a popover (host/web-js/build.mjs `dialogs.flag`). A page
 // rendered ahead loads either when it activates, so a menu may already be
 // open.
-import { inertAncestor, popoverSource } from "./navigation.js";
+import { inertAncestor, knowsPopoverOpen, openPopover, popoverSource } from "./navigation.js";
 
 /** HTML's popover commands, and what each does. */
 const POPOVER_COMMANDS = new Map([["show-popover", "show"], ["hide-popover", "hide"], ["toggle-popover", "toggle"]]);
@@ -52,7 +52,7 @@ function act(row, menu, clicked) {
     // target is a popover, and there, is read after it.
     if (command !== null && typeof CommandEvent === "function" && !target.dispatchEvent(new CommandEvent("command", { command, source: row, cancelable: true }))) return;
     if (!target.isConnected || !target.hasAttribute("popover")) return;
-    const open = target.matches(":popover-open");
+    const open = openPopover(target);
     if (action === "hide" || action === "toggle" && open) { if (open) target.hidePopover(); return; }
     if (open) return;
     const nested = target === menu || target.getAttribute("role") === "menu"; // a submenu, nested as HTML nests it
@@ -103,7 +103,7 @@ function menuRows() {
     // retargeting a row between a popover and anything else acts on what it named at the click).
     // And one that would close its popover (a hide, a toggle of an open one) nests nothing: HTML's too.
     const clicked = menu ? invoked(row) : null;
-    if (!clicked || clicked.action === "hide" || clicked.action === "toggle" && clicked.target.matches(":popover-open")) return;
+    if (!clicked || clicked.action === "hide" || clicked.action === "toggle" && openPopover(clicked.target)) return;
     // HTML would act on what the row names before its own press; this acts after it, on the popover it names then.
     e.preventDefault();
     setTimeout(() => act(row, menu, clicked));
@@ -170,7 +170,7 @@ function menuRows() {
   let sweeping = false;
   const sweep = () => {
     for (const [pop, source] of opened) {
-      if (!pop.isConnected || !pop.matches(":popover-open")) {
+      if (!pop.isConnected || !openPopover(pop)) {
         const state = focus.get(pop);
         // Removal resets activeElement to body before the sweep can read it.
         if (state) state.restore ??= pop.contains(focused);
@@ -193,7 +193,7 @@ function menuRows() {
   // A page rendered ahead opens a popover before its runtime, and so this, has loaded (opening a menu starts the
   // runtime: capture.js, document-glue.js): its events went unheard. Its source is the focused control that names it,
   // and a menu takes the focus now if it is still where the menu opened.
-  for (const pop of document.querySelectorAll("[popover]:popover-open")) {
+  for (const pop of knowsPopoverOpen() ? document.querySelectorAll("[popover]:popover-open") : []) {
     const at = document.activeElement ?? document.body;
     const source = popoverSource(pop) ?? (pop.id && [at.getAttribute("popovertarget"), at.getAttribute("commandfor")].includes(pop.id) ? at : null);
     if (pop.matches('[role="menu"]') && (at === document.body || at === source)) focus.set(pop, { before: at, source });

@@ -152,6 +152,23 @@ check('a pushed route draws Back at its app bar\'s leading edge, and goes back a
   expect(await evaluate(`select('12'); press('t3'); calls.splice(0)`)).toEqual(['pressed t3']);
 }), 60000);
 
+// A browser without `:popover-open` (Safari 16, Firefox 124) throws on a selector that names it and presents a popover
+// route as a sheet; Escape still closes a sheet there (LLP 1123 D17)
+const unknownPopoverOpen = `<script>
+  for (const proto of [Document.prototype, Element.prototype]) for (const name of ['querySelector', 'querySelectorAll']) {
+    const own = proto[name];
+    proto[name] = function (selector) { if (String(selector).includes(':popover-open')) throw new DOMException(selector, 'SyntaxError'); return own.call(this, selector); };
+  }
+  const supports = CSS.supports.bind(CSS);
+  CSS.supports = (...args) => String(args[0]).includes(':popover-open') ? false : supports(...args);
+</script>`;
+check('Escape closes a sheet in a browser that does not know :popover-open', () => inChrome(async (evaluate, call) => {
+  await evaluate(`document.querySelector('#r4 #back').addEventListener('click', () => calls.push('pressed r4')); select('4'); calls.splice(0)`);
+  await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+  await call('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+  expect(await evaluate('calls.splice(0)')).toEqual(['pressed r4']);
+}, page.replace('<script type="module">', unknownPopoverOpen + '<script type="module">')), 60000);
+
 check('Escape closes a sheet as its Cancel does; with no Cancel the root names, as the app bar\'s Back does', () => inChrome(async (evaluate, call) => {
   const escape = async () => {
     await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
@@ -537,6 +554,33 @@ for (const narrow of [true, false]) {
   }, clear), 60000);
 }
 
+// The bar reads its route's band and what follows it the band plus the bar's height (LLP 1123 D17), so a bar that pads
+// by its top inset keeps its height frame after frame; a popover in the top layer reads the window's band, which is 0
+// in a desktop browser, not the bar's.
+check('a transparent bar reads its route\'s band, and the top layer the window\'s', () => inChrome(async evaluate => {
+  const measured = `new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r(look()))))`;
+  await evaluate(`document.querySelector('#photo > header').style.paddingTop = 'calc(var(--exact-safe-area-inset-top) + 10px)';
+    document.getElementById('scroller').insertAdjacentHTML('beforeend', '<div id="pop" popover><span id="pop-top" style="position:absolute;top:var(--exact-safe-area-inset-top)"></span></div>');
+    project()`);
+  const first = await evaluate(measured), again = await evaluate(`project(); ${measured}`);
+  expect([again.header, again.below]).toEqual([first.header, first.header]);
+  expect(await evaluate(`document.getElementById('pop').showPopover(); parseFloat(getComputedStyle(document.getElementById('pop-top')).top)`)).toBe(0);
+}, clear), 60000);
+
+// With a band of 30 coming in, the route, its bar and a sibling before the bar that is leaving read 30, and what
+// follows the bar reads 30 plus the bar's height (LLP 1123 D17).
+check('a transparent bar composes its band only for what follows it', () => inChrome(async evaluate => {
+  const measured = `new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r(look()))))`;
+  await evaluate(`document.getElementById('nav').style.setProperty('--exact-safe-area-inset-top', '30px');
+    document.querySelector('#photo > header').insertAdjacentHTML('beforebegin', '<span id="before" data-exiting style="position:absolute"></span>');
+    project()`);
+  const look = await evaluate(measured);
+  const top = (el) => `parseFloat(getComputedStyle(${el}).getPropertyValue('--exact-safe-area-inset-top'))`;
+  // What follows the bar reads the sum as an unresolved `calc()`, so its probe's resolved `top` stands for it
+  expect([...await evaluate(`[${top("document.getElementById('photo')")}, ${top("document.querySelector('#photo > header')")}, ${top("document.getElementById('before')")}]`), look.below])
+    .toEqual([30, 30, 30, 30 + look.header]);
+}, clear), 60000);
+
 check('a transparent bar lies clear over its route until the content scrolls under it', () => inChrome(async (evaluate, call, cdp) => {
   const measured = `new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r(look()))))`;
   const none = 'rgba(0, 0, 0, 0)', top = await evaluate(measured);
@@ -562,8 +606,8 @@ check('a transparent bar lies clear over its route until the content scrolls und
     await evaluate(`document.getElementById('photo').setAttribute('data-navigationbar', 'transparent'); document.querySelector('#photo > header').removeAttribute('data-exact-said'); project()`);
     await evaluate(measured);
   }
-  // A bar shown again is measured once, and its inset written once with its height: the observer's first report of
-  // the header finds that height written.
+  // A bar shown again is measured once, and its height written once: the observer's first report of the header finds
+  // that height written.
   expect(await evaluate(`(async () => {
     let writes = 0;
     const photo = document.getElementById('photo'), seen = new MutationObserver(records => { writes += records.length; });
@@ -572,7 +616,7 @@ check('a transparent bar lies clear over its route until the content scrolls und
     photo.setAttribute('data-navigationbar', 'transparent'); project();
     await ${measured};
     return writes + seen.takeRecords().length;
-  })()`)).toBe(2);
+  })()`)).toBe(1);
   // An inline header in a block route has a height in layout, and none a ResizeObserver reports.
   await evaluate(`document.getElementById('photo').style.display = 'block'; document.querySelector('#photo > header').style.cssText = 'display:inline'; project()`);
   const inline = await evaluate(measured);

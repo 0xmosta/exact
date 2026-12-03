@@ -5,6 +5,10 @@ use super::{property, StyleId};
 /// value, or report an unsupported row. Those rows are not CSS properties.
 pub(super) fn push(out: &mut String, id: StyleId, press: bool) -> bool {
     use StyleId::*;
+    // @ref LLP 1123 D17 — a form the browser has no counterpart for clears nothing, as it writes nothing
+    if super::browserless_form(id).is_some() {
+        return false;
+    }
     match id {
         ObjectPosition => out.push_str("--exact-object-position:50% 50%;object-position:50% 50%;"),
         ObjectFit => out.push_str("object-fit:unset;--exact-tint-size:100% 100%;"),
@@ -25,53 +29,9 @@ pub(super) fn push(out: &mut String, id: StyleId, press: bool) -> bool {
         // A clear is unsaid, as `auto` is (selection.rs): no declaration, so the
         // page's sheet decides.
         UserSelect => {}
-        // Their values write nothing (css.rs, LLP 1123 D4, D8, D11 to D14), so neither does a clear.
-        ScrollContentInsetTop
-        | ScrollContentInsetRight
-        | ScrollContentInsetBottom
-        | ScrollContentInsetLeft
-        | ScrollVerticalIndicatorInsetsTop
-        | ScrollVerticalIndicatorInsetsRight
-        | ScrollVerticalIndicatorInsetsBottom
-        | ScrollVerticalIndicatorInsetsLeft
-        | ScrollHorizontalIndicatorInsetsTop
-        | ScrollHorizontalIndicatorInsetsRight
-        | ScrollHorizontalIndicatorInsetsBottom
-        | ScrollHorizontalIndicatorInsetsLeft
-        | SafeAreaExtendBoundsTop
-        | SafeAreaExtendBoundsRight
-        | SafeAreaExtendBoundsBottom
-        | SafeAreaExtendBoundsLeft
-        | ScrollInsetAdjustment
-        | ScrollIndicatorAdjustment
-        | SafeAreaTrack
-        | SafeAreaAspectFit
-        | ScrollEdgeEffectSoft
-        | ScrollEdgeEffectHard
-        | ScrollEdgeEffectHidden
-        | SafeAreaReach
-        | SafeAreaReachEdges
-        | SafeAreaExtend
-        | SafeAreaIgnore
-        | SafeAreaIgnoreAlign
-        | SafeAreaBar
-        | LayoutMarginTop
-        | LayoutMarginRight
-        | LayoutMarginBottom
-        | LayoutMarginLeft
-        | LayoutMarginLeading
-        | LayoutMarginTrailing
-        | LayoutMarginsPreserved
-        | LayoutMarginsFromSafeArea
-        | LayoutMarginsMinimum
-        | AdditionalSafeAreaTop
-        | AdditionalSafeAreaRight
-        | AdditionalSafeAreaBottom
-        | AdditionalSafeAreaLeft
-        | SafeAreaPaddingTop
-        | SafeAreaPaddingRight
-        | SafeAreaPaddingBottom
-        | SafeAreaPaddingLeft => {}
+        // The route clearance opt-out writes nothing (css.rs), as the web clears no route (LLP 1123 D17), so neither
+        // does a clear
+        SafeArea => {}
         // The absent part uses the shell's platform placeholder fallback.
         PlaceholderColor => out.push_str("--exact-placeholder-color:initial;"),
         // And the platform's dim beneath a dialog.

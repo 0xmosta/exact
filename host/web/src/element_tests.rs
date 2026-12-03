@@ -726,8 +726,8 @@ fn custom_properties_reach_the_browser_as_declarations() {
     );
 }
 
-/// A content owner's local inset (LLP 1123 D9) reaches the browser as the
-/// registered custom property it reads, alone or in a calculation.
+/// An owner's inset (LLP 1123 D9, D17) reaches the browser as the custom
+/// property it reads, alone or in a calculation.
 #[test]
 fn a_local_inset_is_the_browsers_custom_property() {
     use exact_kernel::{StyleId, StyleValue};
@@ -753,8 +753,9 @@ fn a_local_inset_is_the_browsers_custom_property() {
         assert!(out.contains(css), "{text}: {out}");
     }
     // An author's own value is the custom property on the element, which
-    // its subtree inherits (D9); the opt-out of a clearance the browser
-    // never makes writes nothing, and is no row skipped (D4).
+    // its subtree inherits (D17); main's opt-out of a route clearance the web
+    // never makes writes nothing and is no row skipped, and D4's ignore, which
+    // the browser has no counterpart for, writes nothing and is skipped.
     let mut style = StyleProps::default();
     let own = StyleValue::Text("calc(var(--exact-safe-area-inset-top) + 8px)".into());
     style.set_dynamic(StyleId::LocalInsetBottom, &own).unwrap();
@@ -766,7 +767,7 @@ fn a_local_inset_is_the_browsers_custom_property() {
     style
         .set_dynamic(StyleId::SafeAreaIgnoreAlign, &align)
         .unwrap();
-    // Nor does a reservation yet (D11)
+    // Nor does a reservation (D11)
     let reserved = [
         StyleId::AdditionalSafeAreaTop,
         StyleId::AdditionalSafeAreaRight,
@@ -780,7 +781,7 @@ fn a_local_inset_is_the_browsers_custom_property() {
     for row in reserved {
         style.set_dynamic(row, &StyleValue::Number(20.0)).unwrap();
     }
-    // Nor do reach, extension and a scroller's insets and edge effects yet (D13, D14)
+    // Nor do reach, extension and a scroller's insets and edge effects (D13, D14)
     let scroll_lengths = [
         StyleId::ScrollContentInsetTop,
         StyleId::ScrollContentInsetRight,
@@ -822,7 +823,19 @@ fn a_local_inset_is_the_browsers_custom_property() {
     let (out, skipped) = crate::css::css_text(&style, &[]);
     let own = "--exact-safe-area-inset-bottom:calc(8px + var(--exact-safe-area-inset-top));";
     assert_eq!(out, own);
-    assert!(skipped.is_empty(), "{skipped:?}");
+    let browserless = [StyleId::SafeAreaIgnore, StyleId::SafeAreaIgnoreAlign]
+        .into_iter()
+        .chain(reserved)
+        .chain(scroll_lengths)
+        .chain(scroll_words.map(|(row, _)| row));
+    let mut expected: Vec<_> = browserless.collect();
+    let mut rows: Vec<_> = skipped.iter().map(|s| s.row).collect();
+    expected.sort_by_key(|row| *row as u16);
+    rows.sort_by_key(|row| *row as u16);
+    assert_eq!(rows, expected);
+    assert!(skipped
+        .iter()
+        .all(|s| s.reason == crate::css::NO_BROWSER_FORM));
     // A clear of the ignore, row 256, past a `u8` style id, writes nothing
     // too, nor does a reservation's
     let ignore = [StyleId::SafeAreaIgnore, StyleId::SafeAreaIgnoreAlign];

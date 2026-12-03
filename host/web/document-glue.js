@@ -148,7 +148,7 @@ function documentBoot(options) {
   // and the menu's focus and arrows wait for the runtime (alert-message.js, menu-rows.js, input-glue.js)
   const wakes = el => el.matches?.('[popover][role="menu"]') || el.querySelector?.(':scope > [data-alertpart="message"]');
   root.addEventListener("beforetoggle", event => { if (holding && event.newState === "open" && wakes(event.target)) start(); }, true);
-  if (root.querySelector('dialog[open] > [data-alertpart="message"], [popover][role="menu"]:popover-open')) start(); // one opened before this loaded
+  if (root.querySelector('dialog[open] > [data-alertpart="message"]' + ((globalThis.CSS?.supports?.("selector(:popover-open)") ?? true) ? ', [popover][role="menu"]:popover-open' : ''))) start(); // one opened before this loaded
   for (const event of options.early?.splice(0) ?? []) record(event);
   if (!interaction) {
     // Beside the wasm: now, when its download began at the first paint;

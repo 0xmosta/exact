@@ -708,3 +708,22 @@ fn a_token_in_a_math_function_is_its_var_where_the_page_declares_it() {
         "{release}\n{dev}"
     );
 }
+
+/// @ref LLP 1123 D17 — a form the browser has no counterpart for, set through a length token, writes nothing and is
+/// warned for, not refused for want of a declaration; one whose value is its initial one in a mode is warned for too
+#[test]
+fn a_browserless_form_set_through_a_token_is_warned_for() {
+    let design = "forma t\n\naxes\n  density = regular | compact\n\ntheme\n  space.row = 12px\n    when density=compact: 0.5rem\n  space.none = 0px\n    when density=compact: 4px\n";
+    let warned = |tag: &str, value: &str| {
+        let view = format!("component App\n  view\n    column overflow-y=\"scroll\" -exact-keyboard-dismiss-padding=\"{value}\"\n");
+        let out = crate::emit::emit(&plan(tag, design, &view), false, false).unwrap();
+        assert!(!out.css.contains("keyboard-dismiss"), "{}", out.css);
+        (out.warnings.iter())
+            .filter(|w| w.contains(exact_web::css::NO_BROWSER_FORM))
+            .count()
+    };
+    assert_eq!(warned("calc", "calc(space.row + 4px)"), 1);
+    assert_eq!(warned("zero", "space.none"), 1);
+    // 0 in the default mode and 4 points in the compact one, which a token that is very large resolves to 0 too
+    assert_eq!(warned("max", "max(0px, calc(12px - space.row))"), 1);
+}

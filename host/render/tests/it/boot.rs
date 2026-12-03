@@ -25,7 +25,7 @@ routes nav
 component Cards
   resource cards = cards(params(nav, "speed")) as shape string[]
   view
-    column
+    column viewport-fit="contain"
       head title="Cards"
       image "assets/hero.png" alt="Hero" crossorigin="anonymous"
       if cards.length == 0
@@ -176,6 +176,8 @@ fn a_boot_document_goes_before_the_answers_and_the_settled_page_replaces_it() {
     // Nothing of the head lands in the body: one title, one viewport meta.
     assert_eq!(page.matches("<title>").count(), 1, "{page}");
     assert_eq!(page.matches("<meta name=\"viewport\"").count(), 1, "{page}");
+    // The root's fit goes into the viewport meta whatever its value, `contain` as well as `cover`
+    assert!(page.contains("viewport-fit=contain"), "{page}");
     // The settled root holds no placeholder.
     let settled = &page[page.find("<div id=\"exact-root\">").unwrap()..];
     assert!(!settled.contains(">Loading cards<"), "{settled}");

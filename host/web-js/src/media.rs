@@ -115,7 +115,12 @@ pub(crate) fn populate(plan: &Plan, node_idx: usize, parts: &mut Parts) -> Resul
             let v = crate::style::literal(plan, plan.code(row.expr))
                 .ok_or_else(|| format!("node {node_idx}: `@media` row must be literal"))?;
             if bridge::unsets(row.id, &v) {
-                if let Some(style) = StyleId::from_bit(row.id as u32) {
+                // A form the browser has no counterpart for clears nothing, nor does the route clearance opt-out
+                // the web has no use for (LLP 1123 D17)
+                let style = StyleId::from_bit(row.id as u32);
+                if let Some(style) = style.filter(|s| {
+                    exact_web::css::browserless_form(*s).is_none() && *s != StyleId::SafeArea
+                }) {
                     let kw = v.as_str().unwrap_or("unset");
                     let _ = write!(clears, "{}:{kw};", crate::style::css_property(style));
                 }
@@ -126,7 +131,13 @@ pub(crate) fn populate(plan: &Plan, node_idx: usize, parts: &mut Parts) -> Resul
         }
         let _ = keyframes.resolve(&mut patch.animation);
         let _ = keyframes.resolve(&mut patch.rare.exit_animation);
-        let mut css = exact_web::css::css_text_relative(&patch, &fonts).0;
+        let (mut css, skipped) = exact_web::css::css_text_relative(&patch, &fonts);
+        // A rule's forms with no browser counterpart are warned for with the node's own (LLP 1123 D17)
+        (parts.skipped).extend(
+            (skipped.into_iter())
+                .filter(|s| s.reason == exact_web::css::NO_BROWSER_FORM)
+                .map(|s| (s.row.name().to_string(), s.reason)),
+        );
         css.push_str(&clears);
         parts.media.push((m.to_css(), css));
     }

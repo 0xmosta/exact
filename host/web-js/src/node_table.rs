@@ -38,8 +38,8 @@ impl Table {
 #[cfg(test)]
 mod tests {
     /// A node's entry holds what `h` gives its element: the class of its static rows and its `data-` attributes, the
-    /// safe-area mark of those rows and the look set among them; a development build says its elements name their
-    /// nodes; a node with neither a class nor a mark has no entry.
+    /// look set among them; a development build says its elements name their nodes; a node with neither a class nor a
+    /// mark has no entry.
     #[test]
     fn the_table_holds_each_nodes_class_and_marks() {
         let plan = contract::compile(
@@ -60,7 +60,6 @@ mod tests {
                 .find(|pair| pair[0] == name)
                 .map(|pair| pair[1].as_str().unwrap())
         };
-        assert_eq!(attr("data-exact-safe-area"), Some("scroller"), "{column}");
         assert_eq!(attr("data-exact-looks"), Some("1"), "{column}");
         assert_eq!(attr("data-testid"), Some("scroller"), "{column}");
         assert!(

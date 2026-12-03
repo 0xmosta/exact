@@ -507,53 +507,105 @@ fn a_none_and_a_blank_arm_lower() {
     assert!(js.contains("[[null,4],[700,\"\"],[700,4]]"), "{js}");
 }
 
-/// @ref LLP 1123 D17 — a node whose rows the classes hold, not its inline style, is marked for the safe-area executor
-/// where they let an axis scroll or read an observation: an arm set that writes `overflow-y`, a static scroller and a
-/// static reader each, a node with neither not at all, and a static reader with scrolling arms both.
+/// @ref LLP 1123 D17 — a safe-area form the browser has no counterpart for writes nothing on the web, and the build
+/// warns once for it, declared alone or bound, on one node or several; one at its initial value, which every box has
+/// unsaid, is no warning, nor is a form with a browser counterpart, as a runtime custom property.
 #[test]
-fn class_held_scrollers_and_readers_are_marked_for_the_safe_area_executor() {
-    let (arm, why) = refusals("column overflow-y=(s == \"a\" ? \"auto\" : \"visible\")");
-    assert!(why.is_empty(), "{why:?}");
-    let arm = arm.js;
+fn a_safe_area_form_without_a_browser_counterpart_is_warned_for_once() {
+    let warned = |node: &str| {
+        let (out, _) = refusals(node);
+        (out.warnings.iter())
+            .filter(|w| w.contains(exact_web::css::NO_BROWSER_FORM))
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    // The ignore sets its alignment's row too, and the inset each edge's: one form each
+    let ignore = warned("column -exact-safe-area-ignore=\"container bottom\"");
+    assert_eq!(ignore.len(), 1, "{ignore:?}");
     assert!(
-        arm.contains("setAttribute(\"data-exact-safe-area\",\"scroller\")"),
-        "{arm}"
+        ignore[0].starts_with("`-exact-safe-area-ignore` on 1 node"),
+        "{ignore:?}"
     );
-    let (scroller, _) = refusals("column overflow-y=\"auto\"");
+    assert_eq!(
+        warned("column overflow-y=\"scroll\" -exact-scroll-content-inset=\"10 0 30 0\"").len(),
+        1
+    );
+    assert_eq!(
+        warned("column -exact-safe-area-ignore=(on ? \"bottom\" : \"none\")").len(),
+        1
+    );
+    // A relative length is set, though it resolves to the initial 0 under a 0 font size
+    assert_eq!(
+        warned("column overflow-y=\"scroll\" font-size=0 -exact-keyboard-dismiss-padding=\"1em\"")
+            .len(),
+        1
+    );
+
+    // A zero relative length is the initial 0 at every size, a nonzero viewport length is not
+    for zero in ["0em", "0vw"] {
+        let tree =
+            format!("column overflow-y=\"scroll\" -exact-keyboard-dismiss-padding=\"{zero}\"");
+        assert!(warned(&tree).is_empty(), "{zero}");
+    }
+    assert_eq!(
+        warned("column overflow-y=\"scroll\" -exact-keyboard-dismiss-padding=\"1vw\"").len(),
+        1
+    );
+    let two = warned(
+        "column -exact-safe-area-reach=\"top\"\n      column -exact-safe-area-reach=\"bottom\"",
+    );
+    assert_eq!(two.len(), 1, "{two:?}");
+    // A node that binds a form comes before one that sets it literally, whose use the build collects first
+    let first = |w: &str| {
+        w.split(", node ")
+            .nth(1)
+            .and_then(|r| r.split(' ').next())
+            .map(str::to_owned)
+    };
+    let alone = warned("column -exact-safe-area-ignore=(on ? \"bottom\" : \"none\")");
+    let both = warned(
+        "column -exact-safe-area-ignore=(on ? \"bottom\" : \"none\")\n      column -exact-safe-area-ignore=\"top\"",
+    );
+    assert_eq!(both.len(), 1, "{both:?}");
+    assert_eq!(first(&both[0]), first(&alone[0]), "{both:?} {alone:?}");
     assert!(
-        scroller.js.contains("data-exact-safe-area") && scroller.js.contains("scroller"),
-        "{}",
-        scroller.js
+        two[0].starts_with("`-exact-safe-area-reach` on 2 nodes"),
+        "{two:?}"
     );
-    let (reader, _) = refusals("column padding-top=\"var(--exact-safe-area-inset-top)\"");
-    assert!(
-        reader.js.contains("data-exact-safe-area") && reader.js.contains("reader"),
-        "{}",
-        reader.js
+    assert_eq!(
+        warned("column -exact-safe-area-track=\"live\""),
+        Vec::<String>::new()
     );
-    let (plain, _) = refusals("column padding-top=\"8px\"");
-    assert!(!plain.js.contains("data-exact-safe-area"), "{}", plain.js);
-    // A static reader whose arms switch `overflow-y`: the arms' one write keeps the class's `reader`
-    let (both, why) = refusals(
-        "column padding-top=\"var(--exact-safe-area-inset-top)\" overflow-y=(s == \"a\" ? \"auto\" : \"visible\")",
+    // Both margin forms, which share the top and bottom rows, on two nodes; and a form in an `@media` rule
+    let margins = warned("column -exact-layout-margins=\"8 12\"\n      column -exact-directional-layout-margins=\"8 12\"");
+    assert_eq!(margins.len(), 1, "{margins:?}");
+    let named =
+        "`-exact-layout-margins or -exact-directional-layout-margins` on 2 nodes, node 1 first";
+    assert!(margins[0].starts_with(named), "{margins:?}");
+    let media = warned(
+        "column\n        @media (min-width: 600px)\n          -exact-safe-area-reach=\"top\"",
     );
-    assert!(why.is_empty(), "{why:?}");
-    assert!(
-        both.js
-            .contains("setAttribute(\"data-exact-safe-area\",\"reader scroller\")"),
-        "{}",
-        both.js
+    assert_eq!(media.len(), 1, "{media:?}");
+    assert_eq!(
+        warned("column padding-top=\"var(--exact-safe-area-inset-top)\""),
+        Vec::<String>::new()
     );
 }
 
+/// @ref LLP 1123 D17 — the JS target writes the viewport meta once, from the first root's literal values, so it refuses
+/// a policy the first root binds and builds one it writes
 #[test]
-fn safe_area_marks_read_the_style_text() {
-    use crate::safe_area::{reads, scrolls};
+fn a_viewport_policy_bound_on_the_first_root_is_refused() {
+    let built = |root: &str| {
+        let source = format!("component App\n  state on = false\n  view\n    column {root}\n");
+        crate::emit::emit(&contract::compile(&source).unwrap(), false, false).map(|_| ())
+    };
+    let refused =
+        built("interactive-widget=(on ? \"overlays-content\" : \"resizes-visual\")").unwrap_err();
     assert!(
-        scrolls("overflow-y:auto;height:10px")
-            && scrolls("overflow:hidden scroll")
-            && scrolls("overflow-x:hidden")
+        refused.contains("`interactive-widget` is bound on the first root"),
+        "{refused}"
     );
-    assert!(!scrolls("overflow:clip") && !scrolls("overflow:visible") && !scrolls("color:red"));
-    assert!(reads("padding-top:var(--exact-keyboard-inset-bottom,0px)") && !reads("color:red"));
+    assert!(built("viewport-fit=(on ? \"cover\" : \"auto\")").is_err());
+    assert!(built("viewport-fit=\"cover\" interactive-widget=\"resizes-content\"").is_ok());
 }

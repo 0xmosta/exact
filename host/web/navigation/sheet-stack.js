@@ -4,6 +4,7 @@
 // again. routes.js `sheetFrame` and `sheetLeaves` call it, for a plan that can present a sheet. A sheet that leaves
 // slides down here (`slideAway`), and a sheet arriving in its stack ends the slides still leaving it (`slidesEnd`).
 import { unwrapListItem, viewChildren, viewParent } from "./lists.js";
+import { knowsPopoverOpen } from "./facts.js";
 
 const mark = (route, name, value) => {
   if ((route.getAttribute(name) ?? null) !== value) {
@@ -358,7 +359,7 @@ export function inspectorColumn(routes, selected, presented, over, splitDetail) 
 
 const leavingSheets = new Set();
 export function slideAway(el) {
-  if (typeof matchMedia !== "function" || typeof HTMLTextAreaElement !== "function" || el.nodeType !== 1 || !["modal", "popover"].includes(el.getAttribute("navigationPresentation")) || el.hasAttribute("data-exact-route-popover") || el.getAttribute("data-exact-split") === "inspector" || el.hasAttribute("data-exiting") || !el.isConnected || el.querySelector("audio, video, dialog[open], :popover-open") || "createValueRange" in HTMLTextAreaElement.prototype && el.querySelector("textarea[data-decorations]") || getComputedStyle(el).position !== "fixed" || matchMedia("(prefers-reduced-motion: reduce)").matches) {
+  if (typeof matchMedia !== "function" || typeof HTMLTextAreaElement !== "function" || el.nodeType !== 1 || !["modal", "popover"].includes(el.getAttribute("navigationPresentation")) || el.hasAttribute("data-exact-route-popover") || el.getAttribute("data-exact-split") === "inspector" || el.hasAttribute("data-exiting") || !el.isConnected || el.querySelector(knowsPopoverOpen() ? "audio, video, dialog[open], :popover-open" : "audio, video, dialog[open]") || "createValueRange" in HTMLTextAreaElement.prototype && el.querySelector("textarea[data-decorations]") || getComputedStyle(el).position !== "fixed" || matchMedia("(prefers-reduced-motion: reduce)").matches) {
     return false;
   }
   if (el.parentElement?.hasAttribute("data-exact-list-item")) {
@@ -448,7 +449,7 @@ export const forgetDetent = (route) => sheetDetents.delete(route);
 export function watchSheetDismiss(root, api) {
   let pending = null;
   const hasTopLayer = () => !!document.querySelector("dialog:modal")
-    || [...document.querySelectorAll(":popover-open")].some((p) => p.popover === "auto" || p.popover === "hint");
+    || (knowsPopoverOpen() ? [...document.querySelectorAll(":popover-open")] : []).some((p) => p.popover === "auto" || p.popover === "hint");
   const inScope = (target) => target instanceof Node
     && (root.contains(target) || target === document.body || target === document.documentElement);
   const inside = (event, route) => {

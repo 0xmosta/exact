@@ -5,6 +5,8 @@
 // hidden, or inside the presentation), and while another presentation covers it, the route is the web's sheet, as
 // `routes.js` draws every presentation it does not present here.
 
+import { openPopover } from "./facts.js";
+
 // The popover each navigation root shows: its route's element and the presentation it is
 const shown = new WeakMap();
 // Routes a close left shown, which a Back did not take away: the sheet from then on, never opened again
@@ -85,7 +87,7 @@ function end(nav, record) {
   if (shown.get(nav) === record) {
     shown.delete(nav);
   }
-  if (record.content.matches(":popover-open")) {
+  if (openPopover(record.content)) {
     record.content.hidePopover();
   }
   clear(record.content, record);

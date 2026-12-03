@@ -1,4 +1,4 @@
-import { navigation, clickFromInput, suppressPointerClick, focusStack, viewChildren, viewParent } from './navigation.js';
+import { navigation, clickFromInput, suppressPointerClick, focusStack, viewChildren, viewParent, knowsPopoverOpen, withOpenPopovers } from './navigation.js';
 import { dragEvent } from './drag-in.js';
 import { performShortcut } from './shortcut-keys.js';
 // Input-only glue: loaded after the baked first pixel, independently of data readiness.
@@ -81,7 +81,7 @@ const MENUS = '[role="menu"], [data-exact-chooser]', ROVES = `[role="tablist"], 
 const roversOf = group => [...group.querySelectorAll(group.matches(MENUS) ? 'button, a[href], [role^="menuitem"]' : '[role="tab"]')].filter(el => el.closest(ROVES) === group);
 // The open menu on top: the last to open (navigation.js stamps `exactOpened`), which is the top layer's order and not
 // the document's (a chooser a menu's row opens stands over the menu, wherever each is written).
-const topMenu = root => [...root.querySelectorAll(`:is(${MENUS}):popover-open`)].sort((a, b) => (a.exactOpened ?? 0) - (b.exactOpened ?? 0)).at(-1);
+const topMenu = root => (knowsPopoverOpen() ? [...root.querySelectorAll(`:is(${MENUS}):popover-open`)] : []).sort((a, b) => (a.exactOpened ?? 0) - (b.exactOpened ?? 0)).at(-1);
 function tabStops(root) {
   for (const list of root.querySelectorAll('[role="tablist"]')) {
     const all = roversOf(list), live = all.filter(t => radioUsable(t) && roveAllowed(t)), at = document.activeElement;
@@ -1182,7 +1182,7 @@ export function createInputHandlers({ root, views, retiredViews, ready, inertAnc
       to.tabIndex = -1;
       const blurred = e => {
         // A top-layer overlay can restore the previous focus only if it remains focusable.
-        const overlay = e.relatedTarget?.closest?.("dialog:modal, :popover-open");
+        const overlay = e.relatedTarget?.closest?.(withOpenPopovers("dialog:modal"));
         if (overlay && !overlay.contains(to)) return;
         if (to.exactAuthoredTabIndex == null && to.getAttribute("tabindex") === "-1") to.removeAttribute("tabindex");
         to.removeEventListener("blur", blurred);

@@ -2,11 +2,14 @@
 //! fit to the visual viewport.
 
 use super::Em;
+use exact_kernel::PropId;
+use exact_plan::{BindingKind, NodesId, Plan};
 use exact_web::host::template::Parts;
 use std::fmt::Write as _;
 
 /// Fits the root to the visual viewport from before the first layout under
-/// `resizes-content`, which Safari ignores (`fitViewport`, document.js).
+/// `resizes-content`, which Safari before iOS 27.3 ignores (`fitViewport`,
+/// document.js).
 /// Emitted ahead of every statement that adds a `resize` listener, so a commit
 /// that answers one finds the root fitted (`onVisualViewport`).
 pub(super) fn fit(em: &mut Em<'_>, root: usize, body: &mut String) {
@@ -16,6 +19,24 @@ pub(super) fn fit(em: &mut Em<'_>, root: usize, body: &mut String) {
     if widget.is_some_and(|w| w == "resizes-content") {
         let _ = write!(body, "{}();", em.uses.rt("fitViewport"));
     }
+}
+
+/// The refusal of a viewport policy the first root, `root`, binds: the JS target writes the meta once, from the root's
+/// literal values, in the page it builds and in a page a server renders, so a bound value would reach the browser from
+/// one and not the other (LLP 1123 D17).
+pub(super) fn bound(plan: &Plan, root: u32) -> Result<(), String> {
+    let row = plan.node(NodesId(root));
+    let policies = [
+        (PropId::ViewportFit, "viewport-fit"),
+        (PropId::InteractiveWidget, "interactive-widget"),
+    ];
+    (row.bindings.iter().map(|b| plan.binding(b)))
+        .filter(|b| b.kind == BindingKind::Prop)
+        .filter(|b| crate::style::literal(plan, plan.code(b.expr)).is_none())
+        .filter_map(|b| policies.iter().find(|(p, _)| *p as u16 == b.id))
+        .map(|(_, name)| Err(format!("`{name}` is bound on the first root: the JS target writes the viewport meta once, from the root's literal values, so a bound value never reaches the browser; write `{name}` as a literal")))
+        .next()
+        .unwrap_or(Ok(()))
 }
 
 /// The `<meta name="viewport">` content, where the root says any of it.

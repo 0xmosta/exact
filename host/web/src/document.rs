@@ -35,9 +35,6 @@ mod assets;
 pub use assets::nodes::{plan_digest, NodeMarks};
 pub use assets::{rewrite_media_asset, NodeTables};
 
-#[path = "document_safe_area.rs"]
-pub mod safe_area;
-
 #[path = "document_url.rs"]
 mod document_url;
 pub use document_url::{frame_app_source, frame_navigable, navigable};

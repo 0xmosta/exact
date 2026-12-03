@@ -1,6 +1,7 @@
 import { pop, liveById, root } from "./routes.js";
 import { syncDocumentScrollLock } from "./scroll.js";
 import { drop, own } from "./inputs.js";
+import { knowsPopoverOpen, openPopover } from "./facts.js";
 /** A context menu's popover, opened for the `contextmenu` event `e` (LLP 1021 §5.1): `find` answers `[popover, source]` when there is still one to open. It opens once the press that asked is over: a Mac's `contextmenu` comes with the button still down, and Firefox and WebKit take the release that follows, outside a popover just opened, for its light dismiss, so the menu never showed there. And it opens at the pointer (LLP 1115.000 D4.7): where the press was is left on the popover (`--exact-context-x`, `-y`) until it closes, for the page's sheet to place it by (neutral.css; the shell's own reads neither), and `data-exact-context-point` with it, which that sheet finds the popover by: a selector on `style` text is matched again at every inline style change. A menu key has no point, and its menu opens at its row. */
 export function contextAt(e, find) {
   const open = () => {
@@ -134,7 +135,7 @@ export function modalCommand(element, id, method, say) {
     if (method === "close") {
       element.hidePopover();
       syncDocumentScrollLock();
-    } else if (!element.matches(":popover-open")) {
+    } else if (!openPopover(element)) {
       element.showPopover();
       syncDocumentScrollLock();
     }
@@ -199,7 +200,7 @@ function insetAt(p, open) {
       p.removeAttribute("data-exact-inset-author");
     }
   }), new MutationObserver(() => {
-    if (p.matches(":popover-open")) {
+    if (openPopover(p)) {
       insetAt(p, true);
     }
   }).observe(p, {
@@ -245,7 +246,7 @@ export function placePopovers() {
 function popoverObservation(root) {
   const modal = [...root.querySelectorAll("dialog:modal")].sort((a, b) => (a.exactOpened ?? 0) - (b.exactOpened ?? 0)).at(-1);
   const alert = modal?.getAttribute("role") === "alertdialog";
-  const pop = alert ? modal : [...root.querySelectorAll("[popover]:popover-open")].at(-1), source = pop && popoverSources.get(pop);
+  const pop = alert ? modal : (knowsPopoverOpen() ? [...root.querySelectorAll("[popover]:popover-open")] : []).at(-1), source = pop && popoverSources.get(pop);
   const id = (el) => globalThis.exact?.viewId?.(el) ?? Number(el.dataset.view);
   return pop ? {
     ...(alert ? { kind: "confirmation" } : {}),

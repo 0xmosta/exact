@@ -17,7 +17,7 @@ use exact_runner::vm::instructions;
 use exact_web::host::template::{self, Parts};
 
 mod bound;
-mod owner_rows;
+pub(crate) mod owner_rows;
 pub use bound::bound_tokens;
 
 /// A canvas's literal bitmap size (LLP 1056 D6 r3) and getContext settings
@@ -401,9 +401,10 @@ pub fn project(
                 .insert("data-exact-hidden".into(), String::new());
         }
         for (row, reason) in &parts.skipped {
-            warnings.push(format!(
-                "node {i}: style row {row} skipped by the web host: {reason}"
-            ));
+            let form = StyleId::from_name(row).and_then(|id| owner_rows::warning(i, id));
+            warnings.push(form.unwrap_or_else(|| {
+                format!("node {i}: style row {row} skipped by the web host: {reason}")
+            }));
         }
         out.push(Some(parts));
     }
@@ -1090,7 +1091,7 @@ pub fn style_writes(id: u16, timeline: bool, written: bool) -> Result<Vec<Write>
         // @ref LLP 1123 §"What it replaces" — main's route clearance opt-out, not CSS, as
         // css.rs has it: the web host executes no route clearance for it to turn off.
         StyleId::SafeArea => vec![],
-        // @ref LLP 1123 — not CSS, and not written yet, as on the web host (`owner_rows`)
+        // @ref LLP 1123 D17 — no browser counterpart, as on the web host (`owner_rows`); rows.rs warns
         id if owner_rows::unwritten(id) => vec![],
         // @ref LLP 1055 D13 — tree.js `css` gives the list's hold rule this value as an attribute.
         StyleId::AnimationTrigger => vec![with(

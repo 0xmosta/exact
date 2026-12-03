@@ -4,6 +4,7 @@
 //! new schema rows need no mapping unless their name or unit differs.
 //! Unsupported rows are reported in [`Skipped`].
 
+mod browserless;
 mod clears;
 pub mod control_size;
 mod decorations;
@@ -11,6 +12,7 @@ mod fonts;
 mod press;
 mod selection;
 pub mod text_style;
+pub use browserless::{browserless_form, NO_BROWSER_FORM};
 pub use decorations::{atom_faces, decoration_styles};
 pub use fonts::{font_alias, font_family_names, runtime_font_family};
 pub use press::PRESS_ROWS;
@@ -625,59 +627,21 @@ pub(crate) fn css_text_in(
             // boundary's tuple (LLP 1121 D7): nothing to write, none skipped (F30).
             (StyleId::RotateAxis | StyleId::TranslateZ | StyleId::TranslatePercent, _) => {}
             (StyleId::Mode, _) => {}
-            // @ref LLP 1123 D4 — no host chrome covers a page the browser
-            // lays out: nothing is cleared, so there is nothing to turn off.
-            (StyleId::SafeArea | StyleId::SafeAreaIgnore | StyleId::SafeAreaIgnoreAlign, _) => {}
-            // @ref LLP 1123 D8, D11 to D14 — not CSS, and not written yet: a page's
-            // margins, reservations, bars, reach and scroll insets wait for the
-            // web's owners (D17)
-            (
-                StyleId::ScrollContentInsetTop
-                | StyleId::ScrollContentInsetRight
-                | StyleId::ScrollContentInsetBottom
-                | StyleId::ScrollContentInsetLeft
-                | StyleId::ScrollVerticalIndicatorInsetsTop
-                | StyleId::ScrollVerticalIndicatorInsetsRight
-                | StyleId::ScrollVerticalIndicatorInsetsBottom
-                | StyleId::ScrollVerticalIndicatorInsetsLeft
-                | StyleId::ScrollHorizontalIndicatorInsetsTop
-                | StyleId::ScrollHorizontalIndicatorInsetsRight
-                | StyleId::ScrollHorizontalIndicatorInsetsBottom
-                | StyleId::ScrollHorizontalIndicatorInsetsLeft
-                | StyleId::SafeAreaExtendBoundsTop
-                | StyleId::SafeAreaExtendBoundsRight
-                | StyleId::SafeAreaExtendBoundsBottom
-                | StyleId::SafeAreaExtendBoundsLeft
-                | StyleId::ScrollInsetAdjustment
-                | StyleId::ScrollIndicatorAdjustment
-                | StyleId::SafeAreaTrack
-                | StyleId::SafeAreaAspectFit
-                | StyleId::ScrollEdgeEffectSoft
-                | StyleId::ScrollEdgeEffectHard
-                | StyleId::ScrollEdgeEffectHidden
-                | StyleId::SafeAreaReach
-                | StyleId::SafeAreaReachEdges
-                | StyleId::SafeAreaExtend
-                | StyleId::SafeAreaBar
-                | StyleId::LayoutMarginTop
-                | StyleId::LayoutMarginRight
-                | StyleId::LayoutMarginBottom
-                | StyleId::LayoutMarginLeft
-                | StyleId::LayoutMarginLeading
-                | StyleId::LayoutMarginTrailing
-                | StyleId::LayoutMarginsPreserved
-                | StyleId::LayoutMarginsFromSafeArea
-                | StyleId::LayoutMarginsMinimum
-                | StyleId::AdditionalSafeAreaTop
-                | StyleId::AdditionalSafeAreaRight
-                | StyleId::AdditionalSafeAreaBottom
-                | StyleId::AdditionalSafeAreaLeft
-                | StyleId::SafeAreaPaddingTop
-                | StyleId::SafeAreaPaddingRight
-                | StyleId::SafeAreaPaddingBottom
-                | StyleId::SafeAreaPaddingLeft,
-                _,
-            ) => {}
+            // @ref LLP 1123 §"What it replaces" — main's route clearance
+            // opt-out: the web clears no route for it to turn off.
+            (StyleId::SafeArea, _) => {}
+            // @ref LLP 1123 D17 — a form the browser has no counterpart for: nothing is
+            // written, and the build warns for one set to anything but its initial value,
+            // which every box has unsaid; a relative length but `0em` is set whatever it is
+            (id, value) if browserless_form(id).is_some() => {
+                let relative = style.relative.get_spec(id).is_some_and(|s| !s.is_zero());
+                if style.mask.has(id) && (relative || !value.same(&StyleProps::default().get(id))) {
+                    skipped.push(Skipped {
+                        row: id,
+                        reason: NO_BROWSER_FORM,
+                    });
+                }
+            }
             // Where a grouped row's separator starts (index.html), and which
             // way a leading symbol moves it, inherited as the direction is.
             (StyleId::Direction, RowValue::Enum(dir)) => {
@@ -1026,8 +990,8 @@ fn spell_property(out: &mut String, id: StyleId) {
         // runtime's zoom module reads from the element's own style.
         StyleId::MinZoom => return out.push_str("--exact-min-zoom"),
         StyleId::MaxZoom => return out.push_str("--exact-max-zoom"),
-        // @ref LLP 1123 D9 — the safe area where a box is, as an author
-        // sets it: index.html registers each as an inherited length.
+        // @ref LLP 1123 D17 — an owner's band, as an author sets it for
+        // what the box holds: a custom property its subtree inherits.
         StyleId::LocalInsetTop => return out.push_str("--exact-safe-area-inset-top"),
         StyleId::LocalInsetRight => return out.push_str("--exact-safe-area-inset-right"),
         StyleId::LocalInsetBottom => return out.push_str("--exact-safe-area-inset-bottom"),

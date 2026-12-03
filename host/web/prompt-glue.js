@@ -27,7 +27,7 @@ addEventListener("keydown", ev => {
     field.removeEventListener("keydown", run, true);
     field.removeEventListener("beforeinput", run, true);
     if (ev.defaultPrevented || commit?.defaultPrevented) return;
-    if (!dialog.isConnected || !(dialog.open || dialog.matches(":popover-open")) || !dialog.contains(field)) return;
+    if (!dialog.isConnected || !(dialog.open || ((globalThis.CSS?.supports?.("selector(:popover-open)") ?? true) && dialog.matches(":popover-open"))) || !dialog.contains(field)) return;
     const action = [...dialog.querySelectorAll("button")].find(b => b.matches('[data-exact-on~="press"]:not([data-destructive="true"])'));
     if (action && !action.disabled) action.click();
   };
