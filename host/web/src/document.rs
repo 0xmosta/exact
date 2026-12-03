@@ -762,8 +762,7 @@ impl<S: Source> Walk<'_, '_, S> {
         if node.node_type.is_metadata() {
             // The page's `<head>`, never an element (as the live host). The JavaScript runtime keeps its place
             // in the tree with an empty `template` (mount.js `hd`), which its document carries.
-            let place = "<template></template>";
-            self.out += self.anchors.as_ref().map_or("", |_| place);
+            self.out += ["", "<template></template>"][usize::from(self.anchors.is_some())];
             return Ok(());
         }
         let refuse = |reason: &str| DocumentError {
@@ -776,7 +775,8 @@ impl<S: Source> Walk<'_, '_, S> {
             "button" if self.buttons > 0 => return Err(refuse("a button inside a button")),
             _ => {}
         }
-        let resolve = |from: ViewId, target: &str| src.resolve(from, target);
+        let own = |v| NodeTables::binds_id(self.tables, (self.site_of)(v), src.facts(v).as_ref());
+        let resolve = |from: ViewId, target: &str| src.resolve(from, target).filter(|to| !own(*to));
         let mut props = props_of(&node);
         let symbol_style = symbol_style.at(&node, tag, &props);
         // A decoration's and an atom kind's paint rows as CSS text by name (LLP 1114.007, 1045.000 D3).
@@ -787,7 +787,7 @@ impl<S: Source> Walk<'_, '_, S> {
             }
         }
         super::element::router_press(&mut props, self.presses.get(&id).copied());
-        svg_props_of(&resolve, &node, &mut props);
+        svg_props_of(&resolve, &node, &mut props, !own(id));
         // A page scroller in a route `navigation.project` hides is off the
         // page (`markDocument`): an inner scroller, not the document's.
         let route_hidden = self.routes.get(&id).is_some_and(|r| r.hidden);

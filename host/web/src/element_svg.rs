@@ -25,19 +25,26 @@ pub fn attribute_rows(t: NodeType) -> &'static [(exact_kernel::StyleId, &'static
 /// its `id` rewritten to its DOM id, `href` to its target's, and the rows
 /// of [`attribute_rows`] as attributes.
 pub(crate) fn svg_props(kernel: &Kernel, node: &NodeRef<'_>, out: &mut SortedMap<String, String>) {
-    svg_props_of(&|from, id| kernel.resolve_id(from, id), &node.facts(), out)
+    svg_props_of(
+        &|from, id| kernel.resolve_id(from, id),
+        &node.facts(),
+        out,
+        true,
+    )
 }
 
-/// [`svg_props`], from a node's facts and its tree's references.
+/// [`svg_props`], from a node's facts and its tree's references. Without `own_id` the `id` stays the one the
+/// node holds, as a document for the JavaScript runtime has a bound one (`NodeTables::binds_id`).
 pub fn svg_props_of(
     resolve: Resolve<'_>,
     node: &NodeFacts<'_>,
     out: &mut SortedMap<String, String>,
+    own_id: bool,
 ) {
     if !node.node_type.is_svg_element() {
         return;
     }
-    if node.props.str(PropId::Id).is_some() {
+    if own_id && node.props.str(PropId::Id).is_some() {
         out.insert("id".into(), dom_id(node.id));
     }
     if let Some(target) = node

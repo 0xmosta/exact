@@ -174,7 +174,8 @@ for (const how of ['js', 'rust']) chromeTest(`adopting a page ${how === 'js' ? "
 // `template` served at its place, a lowered style its inline rows and a bound `rotate` of `none` its zero angle; a
 // bound row's paint fact is no attribute, and a box's bound `gap` writes no row of a native button's face. What the
 // runtime writes beside a bound row is served with it: the property a bound font size keeps its text style's leading
-// in while the line height is bound too, a bound top border's mark, and the sizing mark of a picture.
+// in while the line height is bound too, a bound top border's mark, and the sizing mark of a picture. An SVG element's
+// bound `id` is the id it is served with, and a reference to it its author's.
 const BOUND = `routes nav
   home "/" render=build activate=idle
 
@@ -187,6 +188,7 @@ component Page
   state lead = 2
   state edge = 1
   state ar = 2
+  state gid = "shade"
   action press
     s = "b"
     turn = "45deg"
@@ -205,6 +207,13 @@ component Page
       column border-top-width=edge border-top-style="solid"
         text "edged"
       image "assets/caltrain.png" width=32 aspect-ratio=ar
+      svg viewBox="0 0 24 24" width=16 height=16
+        defs
+          linearGradient id=gid testId="shade"
+            stop offset=0 stop-color="#000000"
+            stop offset=1 stop-color="#ffffff"
+          linearGradient id="again" href="#shade" testId="again"
+        path d="M0 0H24V24H0Z" fill="url(#shade)" testId="shaded"
 `;
 
 for (const how of ['js', 'rust']) chromeTest(`adopting a link, a head and bound rows ${how === 'js' ? "Bun's renderer" : 'the render host'} served writes nothing`, async () => {
@@ -223,6 +232,12 @@ for (const how of ['js', 'rust']) chromeTest(`adopting a link, a head and bound 
       await page.waitForFunction(() => !!globalThis.exact?.ready, null, { timeout: 10000 });
       await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
       expect([how, await page.evaluate(() => __writes)]).toEqual([how, {}]);
+      // A paint and an `href` that name the bound id reach its element.
+      const named = await page.evaluate(() => {
+        const to = url => document.getElementById(/#([^"')]+)/.exec(url)?.[1])?.dataset.testid;
+        return [to(getComputedStyle(document.querySelector('[data-testid="shaded"]')).fill), to(document.querySelector('[data-testid="again"]').getAttribute('href'))];
+      });
+      expect([how, named]).toEqual([how, ['shade', 'shade']]);
       // The adopted head and rows follow their state: the served `template` is the head's, the lowered rows give
       // way to their arm's class, and the angle is the bound one.
       await page.getByTestId('press').click();

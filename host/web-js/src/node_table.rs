@@ -123,6 +123,36 @@ mod tests {
         );
     }
 
+    /// An SVG element's bound `id` is served as the runtime writes it, its value, and a paint or an `href` that
+    /// names it as its author wrote it. A literal `id` stays the element's own, and a reference to it that one.
+    #[test]
+    fn a_served_svg_element_has_its_bound_id_and_a_reference_names_it() {
+        let plan = contract::compile(
+            "component App\n  state gid = \"shade\"\n  view\n    svg viewBox=\"0 0 24 24\"\n      defs\n        linearGradient id=gid\n          stop offset=0 stop-color=\"#000000\"\n        linearGradient id=\"again\" href=\"#shade\"\n      path d=\"M0 0H24V24H0Z\" fill=\"url(#shade)\"\n      path d=\"M0 0H24V24H0Z\" fill=\"url(#again)\"\n",
+        )
+        .unwrap();
+        let out = crate::emit::emit(&plan, false, false).unwrap();
+        let tables = exact_web::document::NodeTables::parse(out.nodes.as_bytes()).unwrap();
+        exact_web::link(exact_web_capabilities::ALL);
+        let (host, _) = exact_web::Host::boot(&plan.encode(), (), Default::default(), "/").unwrap();
+        let root = exact_web::document::project_for_js_with(host.runner(), Some(&tables))
+            .unwrap()
+            .root;
+        let again = root.split(" data-exact-id=\"again\"").next().unwrap();
+        let again = &again[again.rfind(" id=\"").unwrap() + 5..again.len() - 1];
+        assert!(again.starts_with('x'), "{root}");
+        for written in [" id=\"shade\"", " href=\"#shade\"", "fill:url(#shade)"] {
+            assert_eq!(root.matches(written).count(), 1, "{written}: {root}");
+        }
+        assert!(root.contains(&format!("fill:url(#{again})")), "{root}");
+        // The wasm runtime's document names every element by its DOM id.
+        let bare = host.document().unwrap().root;
+        assert!(
+            !bare.contains("shade") && bare.contains("fill:url(#x"),
+            "{bare}"
+        );
+    }
+
     /// A table is its plan's alone. An edit that only styles a node keeps every node where it was and numbers the
     /// classes anew, so the table from before it would put another element's class on each: it is not the edited
     /// plan's, nor is a table that marks nothing. A plan read back from its bytes, as a render host has it, is the

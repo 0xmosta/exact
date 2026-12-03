@@ -121,6 +121,26 @@ impl NodeTables {
         }
     }
 
+    /// Whether `node`, the element of plan node `site`, is an SVG element whose `id` its author bound. The
+    /// JavaScript runtime gives that element the id's value (tree.js `P`), where a literal `id` is the element's
+    /// own DOM id beside `data-exact-id`, the name its author wrote (host/web-js `rows.rs` `exact_id`). So the
+    /// document writes a bound id as it is held, and a reference that names it (`url(#…)`, `href="#…"`) as its
+    /// author wrote it: no element has the DOM id it would be rewritten to. False without a table.
+    pub fn binds_id(
+        tables: Option<&Self>,
+        site: Option<exact_plan::NodesId>,
+        node: Option<&exact_kernel::NodeFacts<'_>>,
+    ) -> bool {
+        let (Some(tables), Some(site), Some(node)) = (tables, site, node) else {
+            return false;
+        };
+        let literal =
+            |marks: &NodeMarks| marks.attrs.iter().any(|(name, _)| name == "data-exact-id");
+        node.node_type.is_svg_element()
+            && node.props.str(exact_kernel::PropId::Id).is_some()
+            && !tables.nodes.get(&site.0).is_some_and(literal)
+    }
+
     /// [`NodeTables::mark`], and then what the runtime writes on the element beside its bound style rows
     /// (host/web-js `rows.rs` `style_row`), as `node` holds them. A mark is there while its row is declared,
     /// a clear included, and `data-exact-hidden` while the display is `none`; rows that share a mark each
