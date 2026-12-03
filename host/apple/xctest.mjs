@@ -454,6 +454,59 @@ export function compileFixtures(root, run, env, dir, prefix, appId) {
   }
 }
 
+/** Into `dir`, made anew, which `MenuBarAdapterMacTests` launches from: the standalone Mac adapter with
+ *  `tests/DocumentWindowMenuChecks.swift` in place of its `app.run()`, linked against the test build's products in
+ *  `bin` as `MenuFocus.app`, and the two plans the checks boot, a root that removes Enter Full Screen and one that
+ *  does not. Throws with the failing tool's output. */
+async function buildMenuAdapter(pkg, dir, bin, env) {
+  rmSync(dir, { recursive: true, force: true });
+  mkdirSync(dir, { recursive: true });
+  // Loaded here: `scripts/affected.mjs` imports this file, and `intents.mjs` loads `scripts/app.mjs`, which changes
+  // `PATH` as it loads.
+  const { swiftPMImports } = await import('./intents.mjs');
+  const run = (command, args) => {
+    const result = read(command, args, { env });
+    if (result.status !== 0) {
+      throw new Error([`${command} ${args[0]} failed`, result.error?.message, result.stdout, result.stderr].filter(Boolean).join('\n'));
+    }
+  };
+  for (const [name, removal] of [['removed', ' -exact-menu-remove="enter-full-screen"'], ['plain', '']]) {
+    const source = resolve(dir, `${name}.contract`);
+    writeFileSync(source, `component App
+  state count = 0
+  action check
+    count = count + 1
+  view
+    column${removal}
+      button "Check for Updates…" -exact-menu="app" press=check testId="updates"
+      button "Documentation" -exact-menu="help" press=check
+      text "Ready"
+`);
+    run(env.EXACT_CONTRACT, ['build', source, '-o', resolve(dir, `${name}.plan`)]);
+  }
+  const source = resolve(pkg, 'Sources/ExactMac/main.swift');
+  const main = readFileSync(source, 'utf8'), ending = 'app.run()\n';
+  if (!main.endsWith(ending)) throw new Error(`The menu adapter expects ${source} to end with app.run() and a newline`);
+  const checks = readFileSync(resolve(pkg, 'tests/DocumentWindowMenuChecks.swift'), 'utf8');
+  const entry = resolve(dir, 'main.swift');
+  writeFileSync(entry, main.slice(0, -ending.length).replace('import ExactKit', '@testable import ExactKit') + checks);
+
+  const bundle = resolve(dir, 'MenuFocus.app/Contents');
+  mkdirSync(resolve(bundle, 'MacOS'), { recursive: true });
+  writeFileSync(resolve(bundle, 'Info.plist'), plistFile({
+    CFBundleExecutable: 'ExactMac', CFBundleIdentifier: 'com.exact.menu-focus-test', CFBundleName: 'Menu Focus',
+    CFBundlePackageType: 'APPL', ExactLaunchMode: 'navigate-new',
+  }));
+  // Every module's object as one archive: the linker loads the modules the adapter reaches and leaves out those
+  // only the test bundle links.
+  const modules = resolve(dir, 'modules.a');
+  const objects = readdirSync(bin).filter(name => name.endsWith('.o')).map(name => resolve(bin, name));
+  run('xcrun', ['libtool', '-static', '-o', modules, ...objects]);
+  run('xcrun', ['swiftc', ...swiftPMImports({ pkg, binDir: bin, sdkName: 'macosx' }),
+    '-L', env.EXACT_LIB_DIR, `-l${env.EXACT_LIB}`, '-lc++', '-lsqlite3', entry, modules, '-o', resolve(bundle, 'MacOS/ExactMac')]);
+  rmSync(modules);
+}
+
 /** The Swift host tests on this Mac, built under `scratch`: each test class
  *  in an `xctest` process of its own, as many at once as there are cores, so
  *  a crash ends its class and not the run. The classes whose files use what
@@ -465,7 +518,11 @@ export function compileFixtures(root, run, env, dir, prefix, appId) {
  *  `addObserver(forName:)`, runs after all of them, alone, in a process of its
  *  own: beside another test process its menu can close before the test reads
  *  it, and in the shared process it reads the menu items other classes
- *  left. The Canvas 2D GPU module (`canvasGpu`) is loaded only in its own
+ *  left. `MenuBarAdapterMacTests` runs last of all: it launches the
+ *  standalone adapter, which becomes the active app and opens Help. The
+ *  adapter is built here just before it (`buildMenuAdapter`); when that
+ *  fails the class still runs and fails, so the failure has its name.
+ *  The Canvas 2D GPU module (`canvasGpu`) is loaded only in its own
  *  tests' process: loaded, every canvas draws on the GPU. `only`, when
  *  given, names the classes to run. */
 export async function macTests(pkg, scratch, env, canvasGpu, only = null) {
@@ -474,6 +531,7 @@ export async function macTests(pkg, scratch, env, canvasGpu, only = null) {
   const classes = chosen([...new Set(listed.stdout.match(/^ExactKitTests\.\w+(?=\/)/gm) ?? [])], only, 'macOS');
   const macWide = /NSPasteboard\.general|\bactivate\(|NSEvent\.mouseLocation|CGWindowListCreateImage/;
   const tracksMenu = /addObserver\(forName: NSMenu\.didBeginTrackingNotification/;
+  const menuAdapterClass = 'ExactKitTests.MenuBarAdapterMacTests';
   const shared = new Set(), solo = new Set();
   for (const file of readdirSync(resolve(pkg, 'tests/ExactKitTests')).filter(f => f.endsWith('.swift'))) {
     const source = readFileSync(resolve(pkg, 'tests/ExactKitTests', file), 'utf8');
@@ -482,17 +540,18 @@ export async function macTests(pkg, scratch, env, canvasGpu, only = null) {
   }
   const gpuClass = 'ExactKitTests.Canvas2DGpuStressTests';
   shared.delete(gpuClass);
-  const groups = [classes.filter(c => shared.has(c)), ...classes.filter(c => !shared.has(c) && !solo.has(c)).map(c => [c])].filter(g => g.length);
-  const alone = classes.filter(c => solo.has(c)).map(c => [c]);
+  const others = classes.filter(c => c !== menuAdapterClass);
+  const groups = [others.filter(c => shared.has(c)), ...others.filter(c => !shared.has(c) && !solo.has(c)).map(c => [c])].filter(g => g.length);
+  const alone = others.filter(c => solo.has(c)).map(c => [c]);
   // SwiftPM names the test bundle after the test target up to Swift 6.2 and after the package from 6.3 on.
   const bin = read('swift', ['build', '--show-bin-path', '--scratch-path', scratch], { cwd: pkg, env }).stdout.trim();
   const bundle = ['ExactKitTests.xctest', 'ExactPackageTests.xctest'].map(name => resolve(bin, name)).find(existsSync) ?? resolve(bin, 'ExactKitTests.xctest');
   const failed = [];
-  const one = (group) => new Promise((done) => {
+  const one = (group, own = {}) => new Promise((done) => {
     const gpu = group.includes(gpuClass) ? { EXACT_CANVAS_GPU_DYLIB: canvasGpu } : {};
     const liveStore = group.some(c => c === 'ExactKitTests.LiveStoreObservationTests' || c === 'ExactKitTests.LiveScratchStoreObservationTests') ? { EXACT_AGENT: 'live', EXACT_STORE: 'real', EXACT_AGENT_STORAGE: group.includes('ExactKitTests.LiveScratchStoreObservationTests') ? 'agent2-live' : '' } : {};
     const behindWeb = group.includes('ExactKitTests.AgentWebWindowMacTests') ? { EXACT_AGENT: '1', EXACT_AGENT_TIMING: 'agent' } : {};
-    const testEnv = { ...env, ...gpu, ...liveStore, ...behindWeb };
+    const testEnv = { ...env, ...gpu, ...liveStore, ...behindWeb, ...own };
     if (group.includes('ExactKitTests.LiveStoreObservationTests')) delete testEnv.EXACT_AGENT_STORAGE;
     const child = spawn('xcrun', ['xctest', '-XCTest', group.join(','), bundle], { cwd: pkg, env: testEnv, stdio: ['ignore', 'pipe', 'pipe'] });
     let out = '';
@@ -510,6 +569,14 @@ export async function macTests(pkg, scratch, env, canvasGpu, only = null) {
   const taker = async () => { while (next < groups.length) await one(groups[next++]); };
   await Promise.all(Array.from({ length: Math.min(groups.length, availableParallelism()) }, taker));
   for (const group of alone) await one(group);
+  if (classes.includes(menuAdapterClass)) {
+    const adapter = resolve(scratch, 'menu-adapter');
+    try { await buildMenuAdapter(pkg, adapter, bin, env); } catch (error) { console.error(`host/apple: the menu adapter did not build\n${error.message}`); }
+    alone.push([menuAdapterClass]);
+    // The directory is `one`'s argument and not a variable it closes over: assigned here, such a variable read
+    // undefined in `one` in every whole run on Bun 1.4.2 (not with `BUN_JSC_useDFGJIT=0`).
+    await one([menuAdapterClass], { EXACT_MENU_ADAPTER: adapter });
+  }
   console.log(`host/apple: ${classes.length} test classes in ${groups.length + alone.length} processes (${alone.length} alone after the rest), ${failed.length} failed`);
   if (failed.length) throw new Error(`swift tests failed:\n  ${failed.join('\n  ')}`);
 }
@@ -785,7 +852,7 @@ export function hostedIn(products, xctestrun, app) {
  *  platform compiles out, fails before the build. */
 export function onlyClasses(args, dir, platform) {
   const value = args[args.indexOf('--only') + 1] ?? '';
-  const only = value.startsWith('-') ? [] : value.split(',').map(c => c.trim().replace(/^ExactKitTests\./, '')).filter(Boolean);
+  const only = value.startsWith('-') ? [] : [...new Set(value.split(',').map(c => c.trim().replace(/^ExactKitTests\./, '')).filter(Boolean))];
   if (!only.length) throw new Error('--only names no test class. Name one or more, separated by commas: --only FrameHealthMetricsTests,FrameHealthIOSTests');
   chosen(testClasses(dir, platform).map(c => `ExactKitTests.${c}`), only, platform);
   return only;
