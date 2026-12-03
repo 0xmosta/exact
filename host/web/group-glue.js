@@ -199,8 +199,8 @@ export function groupController({ views, collections, request, applyBatch, now, 
     if (r?.phase === 'settling' || r?.phase === 'cancelling') land(d, r);
   }
   // The ending (D8): the ghost springs onto the row wherever it is (landed,
-  // timeout, cancel), or fades (gone); then the session finishes, which
-  // shows the row and releases the pin.
+  // timeout, cancel), or fades (gone, or its list left); then the session
+  // finishes, which shows the row and releases the pin.
   function land(d, r) {
     if (cur !== d || d.phase === 'landing') return;
     d.phase = 'landing'; stopPump();
@@ -350,15 +350,16 @@ export function groupController({ views, collections, request, applyBatch, now, 
       if (b.tabbed) b.el.removeAttribute('tabindex');
       if (b.roled) b.el.removeAttribute('role');
     },
-    /** A batch's `reorder-state`: the hold's ending, or the runner's own
-     * cancel (the grip went), reaches the ghost here, after the batch. */
+    /** A batch's `reorder-state`: the hold's ending, the runner's own cancel
+     * (the grip went) or its letting the session go (`finished`: the list
+     * left) reaches the ghost here, after the batch. */
     state(op) {
       const d = cur;
       if (!d || op.token !== String(d.token)) return;
       if (op.target != null) d.target = op.target;
       // At once, in the commit that ended the hold, so the agent's clock
       // registers the ghost's return with the commit's own animations.
-      if (op.phase === 'settling' || op.phase === 'cancelling') land(d, op);
+      if (['settling', 'cancelling', 'finished'].includes(op.phase)) land(d, op);
     },
     cancel(id) { if (cur && views.get(cur.b.list)?.id === id) cancel(cur); },
     commit() { if (cur?.phase === 'active' && cur.ghost) edges(cur); },

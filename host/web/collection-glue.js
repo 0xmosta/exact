@@ -589,7 +589,19 @@ export function collectionController({ root, views, report, settled=()=>{}, agen
     reorderMapping(view,y) {
       const s=states.get(view); if(!s?.valid||s.axis!=='y'||portOf(s.el,s.axis)!==s.port)return null;
       if(readScroll(s))enqueue(s,true);
-      enqueue(s);if(!delivering)flush(true);
+      enqueue(s);
+      if (!delivering) {
+        flush(true);
+        // The keys lift in the task that made their contact, so the contact's pin is reported here: each release
+        // it waits for, then the pin, none counted among the frame's shared reports. A pass that sends nothing
+        // ends it, as the pass after a refused release does.
+        for (let n = 0; n < 3; n++) {
+          const pin = desired(s)[1], sent = reported;
+          if (pin == null || s.lastFacts?.interaction_view === pin) break;
+          flush(true, [...states.values()].find(retiring) ?? s, true);
+          if (reported === sent) break;
+        }
+      }
       const g=geometry(s),f=s.lastFacts,p=viewport(s.port,AXES.y);
       if(!g||!f||f.offset!==Math.max(-g.padding[0],g.raw)||f.port_cross!==g.portCross||f.port_main!==g.portMain
         ||f.cross!==g.cross||BigInt(f.scroll_sequence)!==s.sequence)return undefined;

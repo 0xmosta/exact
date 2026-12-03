@@ -71,7 +71,8 @@ export function arrangeDrags({ w, views, viewId, api, lower, ops, now, applyBatc
     if (op === 'reorder-cancel') { L().cancelGroup(active.token); return groupReply(false, false); }
     if (op === 'reorder-finish') {
       const tk = active.token;
-      if (!L().finish(tk)) return stale();
+      // The collection keeps no session whose list left: nothing is left to finish, and the drag ends here.
+      if (!L().finish(tk) && L().grouped(tk)) return stale();
       active = null;
       return { accepted: true, batch: ops(lower()) };
     }

@@ -200,8 +200,11 @@ impl<D: DataSource> Host<D> {
                     .collect(),
             ),
             20 => {
-                let receipt = self.runner.finish_reorder(token.unwrap()).map_err(failed)?;
-                if receipt.is_none() {
+                let token = token.unwrap();
+                let receipt = self.runner.finish_reorder(token).map_err(failed)?;
+                // The runner keeps no session whose list left: nothing is left
+                // to finish, and the drag ends here.
+                if receipt.is_none() && self.runner.reorder_frame(token).is_some() {
                     return Ok(stale());
                 }
                 self.reorder_drags.active = None;

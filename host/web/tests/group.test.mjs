@@ -150,7 +150,11 @@ const keyed = `<!doctype html>
   const collections = { reorderMapping: () => mapping(), retainInteraction: () => 1, releaseRetainedInteraction() {}, releaseInteraction() {}, reorderContact() {} };
   // A drop holds until its move shows (LLP 1094 D8); a cancel ends at once.
   const phase = { 'reorder-cancel': 'cancelling', 'reorder-terminal': 'holding' };
-  const ctrl = window.ctrl = groupController({ views, collections, request: r => ({ accepted: true, token: 1, phase: phase[r.op] ?? 'active' }), applyBatch() {},
+  window.requests = [];
+  const ctrl = window.ctrl = groupController({ views, collections, request: r => {
+    requests.push(r.op);
+    return { accepted: true, token: 1, phase: phase[r.op] ?? 'active' };
+  }, applyBatch() {},
     now: () => performance.now(), ready: () => true, inert: () => false, root: document.getElementById('exact-root'), gripOf: () => grip });
   ctrl.bind({ el: grip, row: wrap, list: 2, runtime: 0, handleKey: 4, listKey: 2, wrapperKey: 3, rootKey: 1, rowEpoch: 1 }, { group: 'g', keys: true });
   grip.focus();
@@ -191,6 +195,17 @@ check('a row the keys lifted holds a replacement until it drops or cancels', asy
       expect(await evaluate('woken')).toBeGreaterThan(before);
       await evaluate(`ctrl.state({ token: '1', phase: 'settling' })`); // the held drop's move showed
     }
+    await key(' ', 'Space', 32);
+    expect(await evaluate('held()')).toBe('gesture');
+    await evaluate(`ctrl.state({ token: '1', phase: 'finished' })`); // the list left, and the runner let the session go
+    expect(await evaluate('held()')).toBeNull();
+    expect(await evaluate('requests.at(-1)')).toBe('reorder-finish');
+    await key(' ', 'Space', 32);
+    expect(await evaluate('held()')).toBe('gesture');
+    expect(await evaluate('requests.at(-1)')).toBe('reorder-begin');
+    await key('ArrowDown', 'ArrowDown', 40);
+    await key('Enter', 'Enter', 13);
+    expect(await evaluate('requests.slice(-2)')).toEqual(['reorder-step', 'reorder-terminal']);
   } finally {
     await suite.close();
     server.close();

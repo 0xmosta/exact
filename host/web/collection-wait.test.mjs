@@ -39,16 +39,20 @@ afterAll(async () => {
 function fixture({ accepted = () => true } = {}) {
   globalThis.wf?.controller.dispose();
   const root = document.getElementById('root');
-  root.innerHTML = `<div data-view="1" style="height:180px;width:320px;overflow:auto"><div data-view="2" style="height:40px"></div><div data-view="4" style="height:60px"></div><div style="height:5000px"></div></div>`;
+  root.innerHTML = `<div data-view="1" style="height:180px;width:320px;overflow:auto">
+    <div data-view="2" style="height:40px"><button data-view="3">First</button></div>
+    <div data-view="4" style="height:60px"><button data-view="5">Second</button></div>
+    <div style="height:5000px"></div></div>`;
   const views = new Map([...root.querySelectorAll('[data-view]')].map(el => [+el.dataset.view, el]));
   const list = views.get(1), frames = [], timers = new Map(), seen = [];
   let timer = 0, clock = 0;
   const controller = createController({ root, views,
     requestFrame(fn) { frames.push(fn); return frames.length; }, cancelFrame() {},
     setTimer(fn, ms) { timers.set(++timer, { fn, at: clock + ms }); return timer; }, clearTimer(id) { timers.delete(id); }, now: () => clock,
-    report(bytes) {
+    report(bytes, facts) {
       const d = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength), flags = d.getUint32(92, true);
-      seen.push({ top: d.getFloat64(24, true), scrolling: !!(flags & 32), gesture: !!(flags & 64), animating: !!(flags & 128) });
+      seen.push({ top: d.getFloat64(24, true), scrolling: !!(flags & 32), gesture: !!(flags & 64), animating: !!(flags & 128),
+        pins: [facts.focus_view, facts.interaction_view] });
       return accepted();
     } });
   const snapshot = (revision, extra = {}) => ({ view: 1, revision, scrollSequence: '0', totalExtent: 5100, count: 100,
@@ -75,9 +79,68 @@ function fixture({ accepted = () => true } = {}) {
   // An input in a later task than the commit before it, as a reader's is: the page's clock counts in steps, and an
   // input stamped with the request's own time is not after it
   const later = () => new Promise(r => setTimeout(r, 2));
-  globalThis.wf = { controller, list, seen, snapshot, report, fire, timers, scroll, touch, later };
+  globalThis.wf = { controller, views, list, seen, snapshot, report, fire, timers, scroll, touch, later };
   return wf;
 }
+
+test('a key lift takes its pin in the task of its contact once the old pin\'s release is accepted, and none when it is refused', async () => {
+  // The later cases first spend the frame's shared reports: down to the one the release takes, then all of them.
+  const result = await evaluate(`(() => [[true, 0], [false, 0], [true, 2], [false, 2], [true, 3], [false, 3]].map(([acceptRelease, jumps]) => {
+    let accepted = true;
+    const f = (${fixture.toString()})({ accepted: () => accepted });
+    f.views.get(3).focus({ preventScroll: true });
+    const before = f.report().pins;
+    for (let n = 1; n <= jumps; n++) f.controller.jump(1, n * 10);
+    const start = f.seen.length;
+    accepted = acceptRelease;
+    const grip = f.views.get(5);
+    grip.focus({ preventScroll: true });
+    f.controller.reorderContact(grip, -1);
+    f.controller.reorderMapping(1, grip.getBoundingClientRect().top);
+    const lease = f.controller.retainInteraction(grip, -1);
+    return { before, reports: f.seen.slice(start).map(r => r.pins), lease: lease?.view ?? null };
+  }))()`);
+  expect(result).toEqual([
+    { before: [3, null], reports: [[null, null], [5, 5]], lease: 5 },
+    { before: [3, null], reports: [[null, null]], lease: null },
+    { before: [3, null], reports: [[null, null], [5, 5]], lease: 5 },
+    { before: [3, null], reports: [[null, null]], lease: null },
+    { before: [3, null], reports: [[null, null], [5, 5]], lease: 5 },
+    { before: [3, null], reports: [[null, null]], lease: null },
+  ]);
+});
+
+test('a key lift with none of the frame\'s reports left takes its pin after the release another list owes, or none when that is refused', async () => {
+  const result = await evaluate(`(() => [true, false].map(acceptRelease => {
+    globalThis.wf?.controller.dispose();
+    const root = document.getElementById('root');
+    root.innerHTML = [1, 11].map(v => '<div data-view="' + v + '" style="height:100px;overflow:auto"><div data-view="' + (v + 1)
+      + '" style="height:40px"><button data-view="' + (v + 2) + '">grip</button></div><div style="height:500px"></div></div>').join('');
+    const views = new Map([...root.querySelectorAll('[data-view]')].map(el => [+el.dataset.view, el]));
+    const frames = [], seen = [];
+    let accepted = true;
+    const controller = createController({ root, views, requestFrame(fn) { frames.push(fn); return frames.length; }, cancelFrame() {},
+      report(bytes, facts) { seen.push([facts.view, facts.focus_view, facts.interaction_view]); return accepted; } });
+    globalThis.wf = { controller };
+    const run = () => { for (let n = 0; n < 4 && frames.length; n++) frames.splice(0).forEach(fn => fn()); };
+    controller.commit([1, 11].map(view => ({ view, revision: '1', scrollSequence: '0', totalExtent: 540, count: 1,
+      rows: [{ view: view + 1, root: view + 1, index: 0, start: 0, size: 40, epoch: '1' }], correction: null })));
+    run();
+    views.get(3).focus({ preventScroll: true });
+    run();
+    for (const at of [10, 20, 30]) controller.jump(11, at); // with the focus report, the frame's four
+    const start = seen.length, grip = views.get(13);
+    accepted = acceptRelease;
+    grip.focus({ preventScroll: true });
+    controller.reorderContact(grip, -1);
+    controller.reorderMapping(11, 0);
+    return { reports: seen.slice(start), lease: controller.retainInteraction(grip, -1)?.view ?? null };
+  }))()`);
+  expect(result).toEqual([
+    { reports: [[1, null, null], [11, 13, 13]], lease: 13 },
+    { reports: [[1, null, null]], lease: null },
+  ]);
+});
 
 test('scroll admission waits for an accepted ended report and the programmatic scroll event', async () => {
   const result = await evaluate(`(() => {

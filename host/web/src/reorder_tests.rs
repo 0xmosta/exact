@@ -479,19 +479,22 @@ component App
         for c in cards.filter(k => k.col == "b") key=c.id
           column reorderFor="b" testId=`grip-${c.id}` height=20
 "#;
-#[test]
-fn op_21_moves_the_gap_into_another_grouped_list_and_drops_there() {
+fn board_host(source: &str) -> Host<Board> {
     crate::link::link_for_tests();
     let cards = [("a1", "a"), ("a2", "a"), ("b1", "b")]
         .map(|(i, c)| (i.to_owned(), c.to_owned()))
         .to_vec();
-    let (mut h, _) = Host::boot(
-        &contract::compile(BOARD).unwrap().encode(),
+    let (h, _) = Host::boot(
+        &contract::compile(source).unwrap().encode(),
         Board(cards),
         Default::default(),
         "/",
     )
     .unwrap();
+    h
+}
+
+fn measure_board(h: &mut Host<Board>) -> ReorderBinding {
     let handle = h.runner.kernel().find_by_test_id("grip-a1")[0];
     let pin = h.runner.kernel().node_by_key(handle).unwrap().id;
     for _ in 0..3 {
@@ -520,72 +523,89 @@ fn op_21_moves_the_gap_into_another_grouped_list_and_drops_there() {
             h.collection_feedback(&f.encode().unwrap());
         }
     }
-    let b = h.runner.reorder_binding(handle).unwrap();
-    let target = h.runner.kernel().find_by_test_id("b")[0];
-    let view = h.runner.kernel().node_by_key(target).unwrap().id;
-    let wire = |h: &Host<Board>, op: u32, flags: u32, list: NodeKey, record: bool, y: f64| {
-        let g = h.runner.reorder_geometry(list).unwrap();
-        let token = h
-            .reorder_drags
-            .active
-            .as_ref()
-            .map_or(0, |a| a.token.serial());
-        let mut v = Vec::new();
-        for n in [3u32, op] {
-            v.extend(n.to_le_bytes());
-        }
-        for n in [
-            h.reorder_drags.runtime,
-            motion_node(b.handle),
-            motion_node(b.list),
-            motion_node(b.wrapper),
-            motion_node(b.root),
-            b.row_epoch,
-            token,
+    h.runner.reorder_binding(handle).unwrap()
+}
+
+fn board_packet(
+    h: &Host<Board>,
+    b: ReorderBinding,
+    op: u32,
+    flags: u32,
+    target: Option<NodeKey>,
+    y: f64,
+    now: f64,
+) -> Vec<u8> {
+    let (revision, sequence, geometry) = if op == 20 {
+        (0, 0, [0.; 5])
+    } else {
+        let g = h.runner.reorder_geometry(target.unwrap_or(b.list)).unwrap();
+        (
             g.revision,
             g.scroll_sequence,
-        ] {
-            v.extend(n.to_le_bytes());
-        }
-        for n in [u32::from(record), flags] {
-            v.extend(n.to_le_bytes());
-        }
-        for n in [
-            g.scroll_top,
-            g.port_width,
-            g.port_height,
-            g.row_width,
-            g.total_extent,
-            y,
-            0.,
-            0.,
-            0.,
-            0.,
-            100.,
-        ] {
-            v.extend(n.to_le_bytes());
-        }
-        if record {
-            v.extend(u64::from(view).to_le_bytes());
-            v.extend(0u64.to_le_bytes());
-            v.extend(0f64.to_le_bytes());
-            v.extend(0f64.to_le_bytes());
-        }
-        v
+            [
+                g.scroll_top,
+                g.port_width,
+                g.port_height,
+                g.row_width,
+                g.total_extent,
+            ],
+        )
     };
-    let r = h.reorder_motion(&wire(&h, 15, 1, b.list, false, 0.));
+    let token = h
+        .reorder_drags
+        .active
+        .as_ref()
+        .map_or(0, |a| a.token.serial());
+    let mut v = Vec::new();
+    for n in [3u32, op] {
+        v.extend(n.to_le_bytes());
+    }
+    for n in [
+        h.reorder_drags.runtime,
+        motion_node(b.handle),
+        motion_node(b.list),
+        motion_node(b.wrapper),
+        motion_node(b.root),
+        b.row_epoch,
+        token,
+        revision,
+        sequence,
+    ] {
+        v.extend(n.to_le_bytes());
+    }
+    for n in [u32::from(target.is_some()), flags] {
+        v.extend(n.to_le_bytes());
+    }
+    for n in geometry.into_iter().chain([y, 0., 0., 0., 0., now]) {
+        v.extend(n.to_le_bytes());
+    }
+    if let Some(target) = target {
+        let view = h.runner.kernel().node_by_key(target).unwrap().id;
+        v.extend(u64::from(view).to_le_bytes());
+        v.extend([0; 24]);
+    }
+    v
+}
+
+#[test]
+fn op_21_moves_the_gap_into_another_grouped_list_and_drops_there() {
+    let mut h = board_host(BOARD);
+    let b = measure_board(&mut h);
+    let target = h.runner.kernel().find_by_test_id("b")[0];
+    let view = h.runner.kernel().node_by_key(target).unwrap().id;
+    let r = h.reorder_motion(&board_packet(&h, b, 15, 1, None, 0., 100.));
     assert!(r.contains("\"phase\":\"active\""), "{r}");
     // A step that names none of the four is refused, and the session stays.
     for flags in [0, 5] {
-        let r = h.reorder_motion(&wire(&h, 22, flags, b.list, false, 0.));
+        let r = h.reorder_motion(&board_packet(&h, b, 22, flags, None, 0., 100.));
         assert!(r.contains("error"), "{r}");
     }
     assert!(h.reorder_drags.active.is_some());
     // Op 21 is refused without its record; with it, b certifies its gap.
     assert!(h
-        .reorder_motion(&wire(&h, 21, 0, target, false, 5.))
+        .reorder_motion(&board_packet(&h, b, 21, 0, None, 5., 100.))
         .contains("error"));
-    let r = h.reorder_motion(&wire(&h, 21, 0, target, true, 5.));
+    let r = h.reorder_motion(&board_packet(&h, b, 21, 0, Some(target), 5., 100.));
     assert!(
         r.contains("\"certified\":true") && r.contains(&format!("\"target\":{view}")),
         "{r}"
@@ -594,8 +614,7 @@ fn op_21_moves_the_gap_into_another_grouped_list_and_drops_there() {
         r.contains("\"at\":100"),
         "preview must use the packet clock: {r}"
     );
-    let mut drop = wire(&h, 17, 0, target, true, 5.);
-    drop[168..176].copy_from_slice(&20_000f64.to_le_bytes());
+    let drop = board_packet(&h, b, 17, 0, Some(target), 5., 20_000.);
     let r = h.reorder_motion(&drop);
     assert!(
         r.contains("\"dispatched\":true") && r.contains("\"ending\":\"landed\""),
@@ -603,15 +622,13 @@ fn op_21_moves_the_gap_into_another_grouped_list_and_drops_there() {
     );
     assert_eq!(h.runner.slot("log"), Some(&DataValue::str("a1 a>b")));
     assert_eq!(h.runner.now_ms(), 20_000.);
-    let mut finish = wire(&h, 20, 0, b.list, false, 0.);
-    finish[168..176].copy_from_slice(&20_010f64.to_le_bytes());
+    let finish = board_packet(&h, b, 20, 0, None, 0., 20_010.);
     accepted(&h.reorder_motion(&finish));
     assert!(h.reorder_drags.active.is_none());
 }
 
 #[test]
 fn refused_group_drop_publishes_timer_receipts() {
-    crate::link::link_for_tests();
     let source = BOARD.replace(
         "  state log = \"\"",
         "  state log = \"\"\n  state notice = \"Undo\"\n  task expire mount\n    after(1000, clearNotice)\n  action clearNotice\n    notice = \"\"",
@@ -620,100 +637,12 @@ fn refused_group_drop_publishes_timer_receipts() {
         .replace("\n      list id=", "\n        list id=")
         .replace("\n        for c in", "\n          for c in")
         .replace("\n          column reorderFor", "\n            column reorderFor");
-    let cards = [("a1", "a"), ("a2", "a"), ("b1", "b")]
-        .map(|(i, c)| (i.to_owned(), c.to_owned()))
-        .to_vec();
-    let (mut h, _) = Host::boot(
-        &contract::compile(&source).unwrap().encode(),
-        Board(cards),
-        Default::default(),
-        "/",
-    )
-    .unwrap();
-    let handle = h.runner.kernel().find_by_test_id("grip-a1")[0];
-    let pin = h.runner.kernel().node_by_key(handle).unwrap().id;
-    for _ in 0..3 {
-        for c in h.runner.collections() {
-            let f = CollectionFeedback {
-                view: c.view,
-                revision: c.revision,
-                scroll_sequence: c.scroll_sequence + 1,
-                offset: 0.,
-                port_cross: 100.,
-                port_main: 100.,
-                cross: 100.,
-                padding: [0.; 2],
-                focus_view: None,
-                interaction_view: c.rows.iter().any(|r| r.root == pin).then_some(pin),
-                measurements: c
-                    .rows
-                    .iter()
-                    .map(|r| RowMeasurement {
-                        view: r.view,
-                        epoch: r.epoch,
-                        size: 20.,
-                    })
-                    .collect(),
-            };
-            h.collection_feedback(&f.encode().unwrap());
-        }
-    }
-    let b = h.runner.reorder_binding(handle).unwrap();
+    let mut h = board_host(&source);
+    let b = measure_board(&mut h);
     let target = h.runner.kernel().find_by_test_id("b")[0];
-    let view = h.runner.kernel().node_by_key(target).unwrap().id;
-    let wire = |h: &Host<Board>, op: u32, list: NodeKey, record: bool, now: f64| {
-        let g = h.runner.reorder_geometry(list).unwrap();
-        let token = h
-            .reorder_drags
-            .active
-            .as_ref()
-            .map_or(0, |a| a.token.serial());
-        let mut v = Vec::new();
-        for n in [3u32, op] {
-            v.extend(n.to_le_bytes());
-        }
-        for n in [
-            h.reorder_drags.runtime,
-            motion_node(b.handle),
-            motion_node(b.list),
-            motion_node(b.wrapper),
-            motion_node(b.root),
-            b.row_epoch,
-            token,
-            g.revision,
-            g.scroll_sequence,
-        ] {
-            v.extend(n.to_le_bytes());
-        }
-        for n in [u32::from(record), u32::from(op == 15)] {
-            v.extend(n.to_le_bytes());
-        }
-        for n in [
-            g.scroll_top,
-            g.port_width,
-            g.port_height,
-            g.row_width,
-            g.total_extent,
-            5.,
-            0.,
-            0.,
-            0.,
-            0.,
-            now,
-        ] {
-            v.extend(n.to_le_bytes());
-        }
-        if record {
-            v.extend(u64::from(view).to_le_bytes());
-            v.extend(0u64.to_le_bytes());
-            v.extend(0f64.to_le_bytes());
-            v.extend(0f64.to_le_bytes());
-        }
-        v
-    };
-    accepted(&h.reorder_motion(&wire(&h, 15, b.list, false, 100.)));
-    accepted(&h.reorder_motion(&wire(&h, 21, target, true, 120.)));
-    let reply = h.reorder_motion(&wire(&h, 17, target, true, 2_000.));
+    accepted(&h.reorder_motion(&board_packet(&h, b, 15, 1, None, 5., 100.)));
+    accepted(&h.reorder_motion(&board_packet(&h, b, 21, 0, Some(target), 5., 120.)));
+    let reply = h.reorder_motion(&board_packet(&h, b, 17, 0, Some(target), 5., 2_000.));
     assert!(reply.contains("\"accepted\":false"), "{reply}");
     assert_eq!(h.runner.slot("notice"), Some(&DataValue::str("")));
     assert!(
@@ -723,8 +652,48 @@ fn refused_group_drop_publishes_timer_receipts() {
     // The refused action ended the hold: the batch's `reorder-state` says
     // the session settles, so the page lands the ghost and finishes it.
     assert!(reply.contains("\"phase\":\"settling\""), "{reply}");
-    accepted(&h.reorder_motion(&wire(&h, 20, b.list, false, 2_010.)));
+    accepted(&h.reorder_motion(&board_packet(&h, b, 20, 0, None, 5., 2_010.)));
     assert!(h.reorder_drags.active.is_none());
+}
+
+#[test]
+fn a_grouped_key_lift_can_finish_after_its_source_list_leaves() {
+    let source = BOARD
+        .replace("  state log = \"\"", "  state log = \"\"\n  state shown = true")
+        .replace(
+            "  view\n    row\n      list id=\"a\"",
+            "  action toggle\n    shown = !shown\n  view\n    row\n      button \"Toggle list\" press=toggle testId=\"toggle\"\n      if shown\n        list id=\"a\"",
+        )
+        .replace("        for c in cards.filter(k => k.col == \"a\")", "          for c in cards.filter(k => k.col == \"a\")")
+        .replace("          column reorderFor=\"a\"", "            column reorderFor=\"a\"");
+    let mut h = board_host(&source);
+    let b = measure_board(&mut h);
+    accepted(&h.reorder_motion(&board_packet(&h, b, 15, 2, None, 0., 100.)));
+    let premature = board_packet(&h, b, 20, 0, None, 0., 110.);
+    assert_eq!(h.reorder_motion(&premature), stale());
+
+    let toggle = h.runner.kernel().find_by_test_id("toggle")[0];
+    let view = h.runner.kernel().node_by_key(toggle).unwrap().id;
+    let removed = h.dispatch_at(view, exact_runner::Event::Press, 120.);
+    let batch: serde_json::Value = serde_json::from_str(&removed).unwrap();
+    assert!(
+        batch["ops"].as_array().unwrap().iter().any(|op| {
+            op["op"] == "reorder-state" && op["grouped"] == true && op["phase"] == "finished"
+        }),
+        "{removed}"
+    );
+    let finish = board_packet(&h, b, 20, 0, None, 0., 130.);
+    accepted(&h.reorder_motion(&finish));
+    assert!(h.reorder_drags.active.is_none());
+
+    h.dispatch_at(view, exact_runner::Event::Press, 140.);
+    let restored = measure_board(&mut h);
+    accepted(&h.reorder_motion(&board_packet(&h, restored, 15, 2, None, 0., 150.)));
+    // The keys carry on: a step later, and the drop reaches the list's action.
+    accepted(&h.reorder_motion(&board_packet(&h, restored, 22, 2, None, 0., 160.)));
+    let dropped = h.reorder_motion(&board_packet(&h, restored, 17, 0, None, 0., 170.));
+    assert!(dropped.contains("\"dispatched\":true"), "{dropped}");
+    assert_eq!(h.runner.slot("log"), Some(&DataValue::str("a1 a>a")));
 }
 
 /// A row's first measurement at its estimate, after the list's first report,
