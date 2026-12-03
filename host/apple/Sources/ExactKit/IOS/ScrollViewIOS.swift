@@ -7,7 +7,13 @@ import UIKit
 /// hit-test refuses below 0.01 — and transparent to a hit on nothing, so
 /// the touch reaches what holds it (the canvas, the viewport).
 package final class PlainView: UIView {
-    package override func didAddSubview(_ subview: UIView) { super.didAddSubview(subview); FocusSearch.joined(subview) }
+    package override func didAddSubview(_ subview: UIView) { super.didAddSubview(subview); settleAlone(); FocusSearch.joined(subview) }
+    // Give a child left alone at depth 0 its depth back once a sublayer joins (`PaintOrder`): Core Animation lays a
+    // layer out whenever its sublayers change, before the next update (CALayer.h `setNeedsLayout`)
+    package override func layoutSubviews() {
+        super.layoutSubviews()
+        settleAlone()
+    }
     package override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
         // The document takes the page's bands too, where its edge scrollers reach (LLP 1130 D3).
         let m = (superview as? Viewport)?.pageMargins ?? .zero

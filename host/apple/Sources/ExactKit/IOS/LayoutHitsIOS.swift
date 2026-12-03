@@ -54,6 +54,9 @@ extension UIView {
             for (_, _, token) in old?.boxes ?? [] where newValue?.boxes.contains(where: { $0.2 === token }) != true {
                 token.retire(from: old?.owner)
             }
+            // Rank the children again as boxes come or go: a box hits at depth 0 by its place among the layers, where a
+            // child left alone at depth 0 would tie with it (`PaintOrder`)
+            if (old == nil) != (newValue == nil), let holder = (newValue ?? old)?.owner?.container { PaintOrder.changed(holder) }
         }
     }
 }

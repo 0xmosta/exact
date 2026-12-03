@@ -14,6 +14,8 @@ private final class DensePaintRanks {
     var positions: [Int64: CGFloat] = [0: 0]
     /// The highest depth a child was placed at.
     var top: CGFloat = 0
+    /// The one child's layer, left at depth 0 though its rank's is above it (`alone`)
+    weak var alone: CALayer?
     static func existing(_ parent: PaintView) -> DensePaintRanks? {
         objc_getAssociatedObject(parent, &paintRanksKey) as? DensePaintRanks
     }
@@ -191,6 +193,12 @@ extension NodeView {
             for k in depths.indices where k > j && depths[k] == under { depths[k] = under + 2 * step }
             for i in lifted { depths[i] = under + step }
         }
+        // Leave a container's only sublayer at the origin when its rank would raise it: no sibling is there for a
+        // depth to order, and a layer at another depth costs the render server more for its whole subtree
+        // (LLP 1083.000 D4)
+        let alone = depths.count == 1 && depths[0] > 0 && alone(children[0], in: parent)
+        if alone { depths = [0] }
+        dense?.alone = alone ? children[0].layer : nil
         #endif
         var top: CGFloat = 0
         for (child, z) in zip(children, depths) {
@@ -202,6 +210,14 @@ extension NodeView {
         if parent.scrollHolder != nil || parent is PresentationMount { parent.keepPlatformViewsOver() }
         #endif
     }
+
+    #if os(iOS) || os(tvOS)
+    /// Whether `child` may stand at depth 0 in `parent`: a container of Exact's, which gives it its rank's depth back
+    /// once that no longer holds (`settleAlone`), where it is the only sublayer.
+    private static func alone(_ child: PaintView, in parent: PaintView) -> Bool {
+        (parent is NodeView || parent is PlainView) && parent.holdsAlone(child.layer)
+    }
+    #endif
 
     /// Live children may reorder around an exit, but the ghost keeps its
     /// existing slot rather than being moved to the end of the native tree.
@@ -246,6 +262,22 @@ extension NodeView {
 }
 
 extension PaintView {
+    #if os(iOS) || os(tvOS)
+    /// Gives the child its last ranking left at depth 0 its rank's depth back once it is no longer alone. A view
+    /// joins through `didAddSubview`, a box layer as the node displays, and any sublayer marks the layer for layout,
+    /// which comes before the next update (CALayer.h `setNeedsLayout`); layout boxes rank the children again as they
+    /// come (`layoutHits`); a reader that orders sublayers before then reads them settled (`settledSublayers`).
+    func settleAlone() {
+        if let child = DensePaintRanks.existing(self)?.alone, !holdsAlone(child) { NodeView.rankChildren(of: self) }
+    }
+
+    /// Whether `child` is the only sublayer, with no layout box to tie with it for a touch at depth 0
+    fileprivate func holdsAlone(_ child: CALayer) -> Bool {
+        guard let sublayers = layer.sublayers, sublayers.count == 1, sublayers[0] === child else { return false }
+        return LayoutHits.at(self) == nil
+    }
+    #endif
+
     fileprivate var paintForeground: Bool { paintPlane != nil }
     private var paintPlane: Int64? { objc_getAssociatedObject(self, &paintForegroundKey) as? Int64 }
     /// A flight's clip ranks as the view it holds (LLP 1013.000 D4.4).
@@ -298,6 +330,17 @@ extension PaintView {
         #if os(macOS)
         if let stand = (self as? NodeView)?.shadowStand, stand.zPosition != value { stand.zPosition = value }
         #endif
+    }
+}
+
+extension CALayer {
+    /// The sublayers, for a reader that orders them by `zPosition` as Core Animation does: on iOS a node's child
+    /// that stood alone at depth 0 has its depth back first (`settleAlone`)
+    var settledSublayers: [CALayer]? {
+        #if os(iOS) || os(tvOS)
+        (delegate as? UIView)?.settleAlone()
+        #endif
+        return sublayers
     }
 }
 
@@ -376,7 +419,7 @@ extension NodeView {
             if let visit { return visit(view) }
             return view.hitTest(holder.convert(point, to: view), with: event)
         }
-        let layers = holder.layer.sublayers ?? []
+        let layers = holder.layer.settledSublayers ?? []
         let layoutHits = LayoutHits.at(holder)
         guard layoutHits != nil || layers.contains(where: { $0.flatHit != nil }) else {
             for view in hitOrder(views) { if let found = hit(view) { return found } }

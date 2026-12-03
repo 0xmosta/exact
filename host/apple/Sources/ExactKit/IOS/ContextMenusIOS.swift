@@ -1084,7 +1084,7 @@ final class ContextMenuHost: NSObject, UIContextMenuInteractionDelegate, UIEditM
             if inside {
                 if past { over = replica(of: layer, paragraph: paragraph) } else { under = replica(of: layer, paragraph: paragraph) }
             }
-            guard layer !== paragraph, let sublayers = layer.sublayers, !sublayers.isEmpty, inside || !layer.masksToBounds else { return (under, over) }
+            guard layer !== paragraph, let sublayers = layer.settledSublayers, !sublayers.isEmpty, inside || !layer.masksToBounds else { return (under, over) }
             let local = space.convert(area, to: layer)
             for sublayer in composited(sublayers) {
                 let held = walk(sublayer, around: local)
@@ -1224,7 +1224,7 @@ final class ContextMenuHost: NSObject, UIContextMenuInteractionDelegate, UIEditM
                 paint(layer, opacity: alpha)
             }
             if layer === paragraph { return true }
-            guard let sublayers = layer.sublayers, !sublayers.isEmpty, inside || !layer.masksToBounds else { return true }
+            guard let sublayers = layer.settledSublayers, !sublayers.isEmpty, inside || !layer.masksToBounds else { return true }
             let local = space.convert(area, to: layer)
             return composited(sublayers).allSatisfy { visit($0, around: local, opacity: alpha) }
         }

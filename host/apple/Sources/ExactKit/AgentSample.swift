@@ -288,7 +288,7 @@ extension Agent {
         func order(_ parent: CALayer) {
             guard !parent.isHidden, parent.opacity > 0 else { return }
             if let mask = parent.mask { order(mask) }
-            guard let children = parent.sublayers else { return }
+            guard let children = parent.settledSublayers else { return }
             if zip(children, children.dropFirst()).contains(where: { $0.zPosition > $1.zPosition }) {
                 parent.sublayers = children.enumerated().sorted {
                     ($0.element.zPosition, $0.offset) < ($1.element.zPosition, $1.offset)

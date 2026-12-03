@@ -392,7 +392,7 @@ final class FlatLeavesIOSTests: XCTestCase {
         let strip = try XCTUnwrap(p.views[1]), row = try XCTUnwrap(p.views[5]), cell = try XCTUnwrap(p.views[2])
         XCTAssertTrue(row.superview === strip.container && cell.superview === row.container)
         XCTAssertEqual(cell.frame, CGRect(x: 10, y: 0, width: 20, height: 22))
-        XCTAssertEqual(cell.paintZPosition, 0.001, "its rank goes with it")
+        XCTAssertEqual(cell.paintRank, 1, "its rank goes with it")
         XCTAssertNotNil(p.views[4], "positioned: it cannot be drawn straight in the cell's view")
         XCTAssertTrue(p.flats.isFlat(3), "the dot stays a layer in the cell's view")
         XCTAssertEqual(p.views[6]?.superview, cell.container)

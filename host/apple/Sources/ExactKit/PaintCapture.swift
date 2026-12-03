@@ -123,7 +123,7 @@ extension Capture {
             // Flat leaves have no UIView: merge their tree slots with the
             // view branches before sorting, so they cover negative ranks.
             let viewLayers = Set((owner?.subviews ?? []).map { ObjectIdentifier($0.layer) })
-            let children = (source.sublayers ?? []).enumerated().filter {
+            let children = (source.settledSublayers ?? []).enumerated().filter {
                 viewLayers.contains(ObjectIdentifier($0.element)) || $0.element.flatHit != nil
             }.sorted {
                 let a = $0.element.zPosition, b = $1.element.zPosition

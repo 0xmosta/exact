@@ -88,6 +88,8 @@ final class NodeLayer: CALayer {
     var displayGeneration: UInt64 = 0
     override func display() {
         guard let node = delegate as? NodeView else { super.display(); displayGeneration &+= 1; return }
+        // Give a child left alone at depth 0 its depth back once a box layer joins, after Core Animation's layout
+        defer { node.settleAlone() }
         node.applyBoxLayer()
         node.applyImageLayer()
         node.applyGradientLayer()

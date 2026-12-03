@@ -680,8 +680,8 @@ final class LayoutOnlyIOSTests: XCTestCase {
                 let point = row.convert(CGPoint(x: 60, y: 20), to: nil)
                 XCTAssertTrue(row.hitTest(row.convert(point, from: nil), with: nil) === last)
                 if changed {
-                    XCTAssertGreaterThan(first.layer.zPosition, 0)
-                    XCTAssertGreaterThan(last.nodeSuperview?.layer.zPosition ?? 0, 0)
+                    XCTAssertGreaterThan(first.paintRank, 0)
+                    XCTAssertGreaterThan(last.nodeSuperview?.paintRank ?? 0, 0)
                     XCTAssertTrue(first.nodeSuperview === row || first.nodeSuperview?.nodeSuperview === row)
                 }
                 // A capture of the row must be blue in the overlap in either projection.

@@ -352,4 +352,193 @@ final class PaintOrderIOSTests: XCTestCase {
         lift.setLifted(false)
         XCTAssertEqual(lift.paintZPosition, 0)
     }
+
+    #if os(iOS)
+    /// A node with one ranked child, its only sublayer
+    private func lone(rank: Int64) throws -> (Presenter, NodeView, NodeView) {
+        let p = Presenter()
+        p.apply(wireBatch([["op": "create", "id": 1, "kind": "view", "props": [:]], ["op": "create", "id": 2, "kind": "view", "props": [:]],
+                           ["op": "children", "id": 1, "ids": [2]], ["op": "roots", "ids": [1]],
+                           ["op": "frame", "id": 1, "x": 0, "y": 0, "w": 100, "h": 100], ["op": "frame", "id": 2, "x": 0, "y": 0, "w": 100, "h": 100],
+                           ["op": "rank", "id": 2, "rank": rank]]))
+        let parent = try XCTUnwrap(p.views[1]), child = try XCTUnwrap(p.views[2])
+        XCTAssertTrue(parent.layer.sublayers?.count == 1 && parent.layer.sublayers?.first === child.layer)
+        return (p, parent, child)
+    }
+
+    /// Core Animation's order, back to front: by `zPosition`, then place among the sublayers
+    private func backToFront(_ layer: CALayer) -> [CALayer] {
+        (layer.sublayers ?? []).enumerated().sorted { ($0.element.zPosition, $0.offset) < ($1.element.zPosition, $1.offset) }.map(\.element)
+    }
+
+    /// A ranked child that is its parent node's only sublayer stands at depth 0, where Core Animation does not
+    /// prepare its subtree again each frame an ancestor moves, and has its rank's depth back once a second sublayer
+    /// joins: a view as UIKit adds it; a layer as Core Animation lays the parent out, which it asks for whenever the
+    /// sublayers change, or as a reader orders the sublayers before that. The new sublayer then paints where the
+    /// child's rank puts it.
+    func testANodesOnlySublayerStaysAtTheOriginUntilASiblingJoins() throws {
+        let (_, parent, child) = try lone(rank: 1)
+        XCTAssertEqual(child.paintZPosition, 0)
+        XCTAssertEqual(child.paintRank, 1)
+        let joins: [(String, (CALayer) -> Void)] = [
+            ("appended", { parent.layer.addSublayer($0) }),
+            ("inserted first", { parent.layer.insertSublayer($0, at: 0) }),
+            ("inserted below", { parent.layer.insertSublayer($0, below: child.layer) }),
+            ("inserted above", { parent.layer.insertSublayer($0, above: child.layer) }),
+            ("set as the list", { parent.layer.sublayers = [child.layer, $0] }),
+        ]
+        for (way, join) in joins {
+            for settle in ["layout", "a reader"] {
+                child.setRank(0)
+                child.setRank(1)
+                XCTAssertEqual(child.paintZPosition, 0, way)
+                parent.layer.layoutIfNeeded()
+                join(CALayer())
+                if settle == "layout" {
+                    XCTAssertTrue(parent.layer.needsLayout(), "\(way): Core Animation lays the parent out before the next update")
+                    parent.layer.layoutIfNeeded()
+                } else {
+                    _ = parent.layer.settledSublayers
+                }
+                XCTAssertEqual(child.paintZPosition, 0.001, "\(way), \(settle)")
+                XCTAssertTrue(backToFront(parent.layer).last === child.layer, "\(way), \(settle): the ranked child paints over the new sublayer")
+                for layer in parent.layer.sublayers ?? [] where layer !== child.layer { layer.removeFromSuperlayer() }
+                parent.layer.layoutIfNeeded()
+            }
+        }
+        child.setRank(0)
+        child.setRank(1)
+        let view = UIView(frame: .zero)
+        parent.addSubview(view)
+        XCTAssertEqual(child.paintZPosition, 0.001, "a view's depth is right as UIKit adds it")
+        view.removeFromSuperview()
+        // Below the origin the child keeps its depth, so a layer inserted under the children, as a box layer is,
+        // paints over it with no ranking
+        child.setRank(-2)
+        XCTAssertEqual(child.paintZPosition, -0.001)
+        let first = CALayer()
+        parent.layer.insertSublayer(first, at: 0)
+        XCTAssertTrue(backToFront(parent.layer).last === first)
+        first.removeFromSuperlayer()
+        // A plain container, as the document's holder is, leaves its only child at the origin too
+        child.setRank(0)
+        parent.setRank(1)
+        let holder = PlainView(frame: parent.frame)
+        holder.addSubview(parent)
+        XCTAssertEqual(parent.paintZPosition, 0)
+        holder.addSubview(UIView(frame: .zero))
+        XCTAssertEqual(parent.paintZPosition, 0.001)
+    }
+
+    /// The box layer a node's display adds under its children arrives as Core Animation commits, past any batch.
+    func testADisplayThatAddsABoxLayerGivesTheLoneChildItsDepthBack() throws {
+        let (p, parent, child) = try lone(rank: 1)
+        p.apply(wireBatch([["op": "style", "id": 1, "style": ["box_shadow": [["o": [0, 2], "b": 8, "c": [0, 0, 0, 255]]]]]]))
+        XCTAssertEqual(parent.layer.sublayers?.count, 1, "the shadow's layer comes with the display")
+        XCTAssertEqual(child.paintZPosition, 0)
+        parent.layer.displayIfNeeded()
+        XCTAssertGreaterThan(parent.layer.sublayers?.count ?? 0, 1)
+        XCTAssertEqual(child.paintZPosition, 0.001)
+        XCTAssertTrue(backToFront(parent.layer).last === child.layer)
+    }
+
+    /// A layout box after the child hits at depth 0 by its place, so the child alone keeps its rank's depth
+    /// beside one and wins the touch, as its rank says.
+    func testALoneChildBesideALayoutBoxKeepsItsDepth() throws {
+        let (p, parent, child) = try lone(rank: 1)
+        XCTAssertEqual(child.paintZPosition, 0)
+        // The presenter's batch ranks the boxes' holder before it returns, inside another batch too
+        do {
+            PaintOrder.begin()
+            defer { PaintOrder.end() }
+            p.apply(wireBatch([["op": "layoutHits", "id": 1, "boxes": [[NSNull(), [0, 0, 100, 100], 9]]]]))
+            XCTAssertEqual(child.paintZPosition, 0.001)
+        }
+        let boxes = try XCTUnwrap(parent.layoutHits)
+        XCTAssertTrue(NodeView.hitChildren(in: parent, at: CGPoint(x: 50, y: 50), with: nil) === child)
+        p.apply(wireBatch([["op": "layoutHits", "id": 1, "boxes": []]]))
+        XCTAssertNil(parent.layoutHits)
+        XCTAssertEqual(child.paintZPosition, 0)
+        // Inside a batch that has not ended, a hit reads the child's depth back before it orders the boxes
+        PaintOrder.begin()
+        defer { PaintOrder.end() }
+        parent.layoutHits = boxes
+        XCTAssertEqual(child.paintZPosition, 0, "the batch's ranking waits for its end")
+        XCTAssertTrue(NodeView.hitChildren(in: parent, at: CGPoint(x: 50, y: 50), with: nil) === child)
+        XCTAssertEqual(child.paintZPosition, 0.001)
+    }
+
+    /// A layer that joins a container after its lone child, as a flat leaf after it does, paints under the child in
+    /// the next frame the render server draws, and in a capture taken before Core Animation lays the container out:
+    /// a node, and a plain container, the document's holder.
+    func testALayerJoiningALoneChildPaintsUnderItInTheFrameAndTheCapture() throws {
+        guard let scene = hostedWindowScene() else { throw missing("scene", "the frame is the render server's, which needs a scene's window") }
+        let p = Presenter()
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 100, height: 100)
+        p.viewport.frame = window.bounds
+        window.addSubview(p.viewport); window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        p.apply(wireBatch([
+            ["op": "create", "id": 1, "kind": "view", "props": [:]],
+            ["op": "create", "id": 2, "kind": "view", "style": ["background_color": [255, 0, 0, 255]]],
+            ["op": "children", "id": 1, "ids": [2]], ["op": "roots", "ids": [1]],
+            ["op": "rank", "id": 1, "rank": 1], ["op": "rank", "id": 2, "rank": 1],
+        ] + (1...2).map { ["op": "frame", "id": $0, "x": 0, "y": 0, "w": 100, "h": 50] }))
+        let root = try XCTUnwrap(p.views[1]), child = try XCTUnwrap(p.views[2])
+        let document = try XCTUnwrap(root.superview as? PlainView)
+        // The screen's colour space moves the channels a little: a pixel is the colour its strongest channel says
+        func colour(_ pixel: [UInt8]) -> String {
+            pixel[0] > 200 && pixel[2] < 60 ? "red" : pixel[2] > 200 && pixel[0] < 60 ? "blue" : "\(pixel)"
+        }
+        // A blue layer over the container's whole area, after the lone child, which the child's red covers at the top
+        func join(_ container: UIView, after alone: NodeView, asLeaf: Bool = false) -> CALayer {
+            alone.setRank(0)
+            alone.setRank(1)
+            XCTAssertEqual(alone.paintZPosition, 0)
+            let layer = CALayer()
+            layer.frame = CGRect(x: 0, y: 0, width: 100, height: 100)
+            layer.backgroundColor = UIColor.blue.cgColor
+            if asLeaf { layer.flatHit = FlatHit(owner: root, frames: [layer.frame]) }
+            container.layer.addSublayer(layer)
+            XCTAssertEqual(alone.paintZPosition, 0, "nothing has laid the container out yet")
+            return layer
+        }
+        // The colours at the middle of the child and below it in the next frame the render server draws: drawing waits
+        // for the screen's update
+        func shown() throws -> (child: String, below: String) {
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 1
+            format.preferredRange = .standard
+            var drawn = false
+            let frame = try XCTUnwrap(UIGraphicsImageRenderer(bounds: window.bounds, format: format).image { _ in
+                drawn = window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+            }.cgImage)
+            XCTAssertTrue(drawn)
+            func at(_ y: Int) throws -> String {
+                let pixel = try XCTUnwrap(frame.cropping(to: CGRect(x: 50, y: y, width: 1, height: 1)))
+                let context = try XCTUnwrap(CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                                                      space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+                context.draw(pixel, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+                return colour(Array(UnsafeBufferPointer(start: try XCTUnwrap(context.data).assumingMemoryBound(to: UInt8.self), count: 4)))
+            }
+            return (try at(25), try at(75))
+        }
+        // A frame first, so the containers have displayed and only their layout is left to give the child its depth back
+        XCTAssertEqual(try shown().child, "red")
+        for (container, alone) in [(root as UIView, child), (document, root)] {
+            let layer = join(container, after: alone)
+            let frame = try shown()
+            XCTAssertEqual(frame.child, "red", "\(type(of: container)): the next frame paints the ranked child over the layer")
+            XCTAssertEqual(frame.below, "blue", "\(type(of: container)): and the layer where the child is not")
+            layer.removeFromSuperlayer()
+        }
+        _ = join(root, after: child, asLeaf: true)
+        let bitmap = try XCTUnwrap(Bitmap.blank(width: 100, height: 100))
+        Capture.draw(root, scale: 1, into: bitmap)
+        let bytes = try XCTUnwrap(bitmap.bytes).assumingMemoryBound(to: UInt8.self)
+        XCTAssertEqual(colour(Array(UnsafeBufferPointer(start: bytes + (25 * 100 + 50) * 4, count: 4))), "red",
+                       "the capture paints the ranked child over the leaf")
+    }
+    #endif
 }
