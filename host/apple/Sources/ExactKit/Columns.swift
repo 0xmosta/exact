@@ -166,7 +166,9 @@ extension NodeView {
     /// A multi-column container's `column-rule`: a layer under its children
     /// holding one rectangle per gap between two columns that both hold a
     /// box, as tall as the columns (D7). A rule wider than its gap moves no
-    /// column.
+    /// column. The layer has no size and sits at the origin of this view's
+    /// layer's coordinates, so a rule's frame is in those coordinates even
+    /// when a reach (LLP 1123 D13) moves the view's bounds.
     func layoutColumnRules() {
         #if os(macOS)
         guard let host = layer else { return }
@@ -181,7 +183,6 @@ extension NodeView {
               style["column_rule_style"]?.string == "solid" else { old?.removeFromSuperlayer(); return }
         let rules = old ?? CALayer()
         if old == nil { rules.name = "exact-column-rules"; host.insertSublayer(rules, at: 0) }
-        rules.frame = host.bounds
         let c = channels("column_rule_color") ?? channels("text_color") ?? [0, 0, 0, 255]
         // The records are where the kernel puts the columns' boxes; AppKit
         // draws those boxes `kernelDocumentOrigin` to the left of that (its
@@ -196,10 +197,16 @@ extension NodeView {
             guard a.holds && b.holds else { return nil }
             // The gap's middle, whichever side the next column is on.
             let (left, right) = b.rect.minX >= a.rect.minX ? (a.rect.maxX, b.rect.minX) : (b.rect.maxX, a.rect.minX)
-            let h = max(a.rect.height, b.rect.height)
-            let y = rules.contentsAreFlipped() ? a.rect.minY : host.bounds.height - a.rect.minY - h
+            // In this view's coordinates, whose origin is its border box's corner.
+            let box = CGRect(x: (left + right - width) / 2 - dx, y: a.rect.minY, width: width, height: max(a.rect.height, b.rect.height))
             let rule = CALayer()
-            rule.frame = CGRect(x: (left + right - width) / 2 - dx, y: y, width: width, height: h)
+            #if os(macOS)
+            // The view says which way its layer's y runs, in a window's layer tree or not.
+            // `contentsAreFlipped()` counts the layer's flipped ancestors, and out of the tree it has none.
+            rule.frame = convertToLayer(box)
+            #else
+            rule.frame = box
+            #endif
             rule.backgroundColor = TextEngine.color(c).cgColor
             return rule
         }

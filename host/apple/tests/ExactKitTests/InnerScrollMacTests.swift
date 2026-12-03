@@ -179,5 +179,51 @@ final class InnerScrollMacTests: XCTestCase {
             XCTAssertEqual(rule.frame.midX, (b.maxX + a.minX) / 2, accuracy: snap, "\(style): the rule is in the gap")
         }
     }
+
+    /// A column rule is drawn from its columns' top to their bottom in either
+    /// direction: beside three 20-point rows a column in an 80-point scroller,
+    /// and beside two where a 40-point scroller makes a third column. Overlay
+    /// scrollers, so that third column's overflow takes no gutter from the 40
+    /// points.
+    func testColumnRulesAreDrawnBesideTheirColumns() throws {
+        let restore = try forceScrollerStyle()
+        defer { restore() }
+        let cases = [("ltr", 80), ("rtl", 80), ("ltr", 40), ("rtl", 40)]
+        let plan = try compile("component App\n  view\n    column gap=20\n" + cases.map { direction, height in
+            "      view width=390 height=\(height) overflow=\"auto\" direction=\"\(direction)\" column-count=2 column-rule=\"4px solid\" testId=\"\(direction)-\(height)\"\n"
+                + (0..<6).map { "        view height=20 testId=\"\(direction)-\(height)-\($0)\"\n" }.joined()
+        }.joined() + "\n")
+        let session = ExactApp.shared.makeSession(label: "column-rules-beside-columns")
+        defer { session.destroy() }
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 400), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let view = ExactView(session: session)
+        window.contentView = view
+        XCTAssertNil(session.boot(plan: plan, size: NSSize(width: 400, height: 400)).error)
+        window.orderFrontRegardless()
+        view.layoutSubtreeIfNeeded()
+        let capture = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+        view.cacheDisplay(in: view.bounds, to: capture)
+        let scale = CGFloat(capture.pixelsWide) / view.bounds.width
+        let p = session.presenter
+        func node(_ name: String) throws -> NodeView { try XCTUnwrap(p.views.values.first { $0.props["testId"] == name }) }
+        for (direction, height) in cases {
+            let name = "\(direction)-\(height)", parent = try node(name)
+            let rows = try (0..<6).map { try node("\(name)-\($0)") }.map { $0.convert($0.bounds, to: parent) }
+            let top = try XCTUnwrap(rows.map(\.minY).min()), bottom = try XCTUnwrap(rows.map(\.maxY).max())
+            XCTAssertEqual(bottom - top, CGFloat(min(height, 60)), "\(name): the columns' height")
+            // The capture's rows run down from the view's top. The first gap is 187 to 203 across: a row
+            // of it holds the rule where its middle is not the colour of the column beside it. The 20
+            // rows under the scroller, the way to the next, hold none.
+            let box = parent.convert(parent.bounds, to: view)
+            let ruled = try (0..<height + 20).filter { row in
+                let y = Int((view.bounds.height - box.maxY + CGFloat(row) + 0.5) * scale)
+                func color(_ x: CGFloat) throws -> NSColor { try XCTUnwrap(capture.colorAt(x: Int((box.minX + x) * scale), y: y)) }
+                return try color(195) != color(100)
+            }
+            XCTAssertEqual(ruled, Array(Int(top)..<Int(bottom)), "\(name): the rows of the capture that hold the rule")
+        }
+    }
 }
 #endif
