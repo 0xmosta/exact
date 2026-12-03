@@ -269,8 +269,9 @@ class Element extends Node {
       const drawn = this.getAttribute('data-symbol-path') && !source.startsWith('symbol:icon||');
       this.setAttribute('src', symbolPlaceholder(...symbolSize(box, font * (drawn ? this.fonts?.symbolScale ?? 1 : 1), source)));
     }
-    // A head is the page's <head>, never an element in the root (as document.rs).
-    if (this.localName === 'template') return '';
+    // A head's fields are the page's <head>; its place in the root is the empty `template` the runtime keeps there
+    // (mount.js `hd`), as document.rs writes it.
+    if (this.localName === 'template') return '<template></template>';
     let out = `<${this.localName}`;
     const style = this.style.cssText;
     for (const [k, v] of this.attrs) out += attr(k, v);

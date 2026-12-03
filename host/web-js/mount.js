@@ -86,9 +86,12 @@ export function adoptRow(w, f) {
  * element in the tree, and its fields, the page's while it is the innermost
  * active head (document.js, as runner/src/head.rs). */
 export function hd(p, fields) {
-  const t = document.createElement('template');
+  // Adopting, the head's node is the `template` the page serves in its place; a page without one gets it here.
+  const served = Adopt && at(p)?.localName === 'template' ? at(p) : null,
+    t = served ?? document.createElement('template');
   t.$exactTree = true;
-  if (Adopt) p.insertBefore(t, at(p));
+  if (served) p.$n = t.nextSibling;
+  else if (Adopt) p.insertBefore(t, at(p));
   else p.append(t);
   onEnd(head(t, fields, effect, After));
 }

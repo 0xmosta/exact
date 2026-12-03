@@ -756,7 +756,10 @@ impl<S: Source> Walk<'_, '_, S> {
         let node = src.facts(id).expect("the runner's tree names live views");
         let above = up.and_then(|u| src.facts(u));
         if node.node_type.is_metadata() {
-            // The page's `<head>`, never an element (as the live host).
+            // The page's `<head>`, never an element (as the live host). The JavaScript runtime keeps its place
+            // in the tree with an empty `template` (mount.js `hd`), which its document carries.
+            let place = "<template></template>";
+            self.out += self.anchors.as_ref().map_or("", |_| place);
             return Ok(());
         }
         let refuse = |reason: &str| DocumentError {

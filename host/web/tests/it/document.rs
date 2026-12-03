@@ -526,6 +526,17 @@ fn a_mark_the_node_table_and_the_document_both_give_is_written_once() {
     }
 }
 
+/// A head is no element. The JavaScript runtime keeps its place among its parent's children with an empty
+/// `template` (mount.js `hd`), which its document carries where the head is; the wasm glue's document has none.
+#[test]
+fn a_javascript_document_carries_a_heads_template() {
+    let src = "component App\n  view\n    column\n      text \"a\"\n      head title=\"T\"\n      text \"b\"\n";
+    let root = javascript_root(src);
+    assert_eq!(shape(&root), "e(e()e()e())", "{root}");
+    assert!(root.contains("</div><template></template><div"), "{root}");
+    assert!(!document(src).contains("<template"), "{}", document(src));
+}
+
 /// The root of `src`'s document as the JavaScript runtime's renderer writes it.
 fn javascript_root(src: &str) -> String {
     let host = host(src, Says(""), "/");
