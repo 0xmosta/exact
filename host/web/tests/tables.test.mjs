@@ -1,9 +1,9 @@
 import {test, expect} from 'bun:test';
 import {readFileSync, writeFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, statSync, utimesSync} from 'node:fs';
-import {resolve} from 'node:path';
+import {basename, join, resolve} from 'node:path';
 import {createHash} from 'node:crypto';
 import {spawn, spawnSync} from 'node:child_process';
-import {loadavg} from 'node:os';
+import {loadavg, tmpdir} from 'node:os';
 import {tableOperation, watchTables} from '../../../game/app/tables.mjs';
 import {filesystem} from '../../../scripts/filesystem.mjs';
 import {devGenerationDigest} from '../serve.mjs';
@@ -307,9 +307,13 @@ test('no-table game carries its world across Rust edits after cold start and pro
     }
     passed=true;
   } finally {
-    await stop();
-    writeFileSync(resolve(root,'dev.log'),log);
-    if(oldApp===undefined)delete process.env.EXACT_APP_DIR;else process.env.EXACT_APP_DIR=oldApp;
-    if(passed)rmSync(root,{recursive:true,force:true});else console.error(`dev carry evidence: ${root}`);
+    try { await stop(); }
+    finally {
+      if(oldApp===undefined)delete process.env.EXACT_APP_DIR;else process.env.EXACT_APP_DIR=oldApp;
+      // A failed run keeps only its log, outside the checkout: left here, the game's Cargo target is 6 GB that every
+      // source capture (scripts/deploy.mjs) reads.
+      try { if(!passed){const kept=join(tmpdir(),`exact-${basename(root)}.log`);writeFileSync(kept,log);console.error(`dev carry log: ${kept}`);} }
+      finally { rmSync(root,{recursive:true,force:true}); }
+    }
   }
 }, 3_000_000);

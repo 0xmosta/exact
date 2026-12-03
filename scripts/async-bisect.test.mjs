@@ -193,8 +193,8 @@ test('an unavailable or incomplete default-member run keeps earlier failures', (
 });
 test('bisection runs the failing affected suites and their prerequisite builds', () => {
   const selection = { ...nothing(), full: true, cargo: ['one', 'two'], glue: ['./a.test.mjs', './b.test.mjs'], ios: true };
-  const wanted = ['test: -p one --lib fails', 'glue: bad', 'ios: ExactKitTests.ATests bad failed'];
-  const owners = { [wanted[0]]: ['cargo:one'], [wanted[1]]: ['bun:a.test.mjs'], [wanted[2]]: ['xctest:ios:ATests'] };
+  const wanted = ['test: -p one --lib fails', 'glue: bad', 'ios: ExactKitTests.ATests bad failed', 'glue: worse'];
+  const owners = { [wanted[0]]: ['cargo:one'], [wanted[1]]: ['bun:a.test.mjs'], [wanted[2]]: ['xctest:ios:ATests'], [wanted[3]]: ['bun:a.test.mjs'] };
   const narrowed = failureSelection(selection, wanted, owners);
   expect(narrowed.cargo).toEqual(['one']);
   expect(narrowed.glue).toEqual(['./a.test.mjs']);

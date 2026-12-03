@@ -350,7 +350,9 @@ test("async's changed paths name both of a rename's", () => {
 });
 
 test('async names the suites of each failure its log attributes', () => {
-  const glue = ['bun test v1.4.2 (744846f84) 2x PARALLEL', 'host/web/a.test.mjs:', '(fail) a fails [0.44ms]', './scripts/b.test.mjs:', '(fail) group > b fails [1.20ms]', '(fail) a fails [3ms]', ' 3 fail'].join('\n');
+  const glue = ['bun test v1.4.2 (744846f84) 2x PARALLEL', 'host/web/a.test.mjs:', '(fail) a fails [0.44ms]', './scripts/b.test.mjs:', '(fail) group > b fails [1.20ms]', '(fail) a fails [3ms]', 'host/web/c.test.mjs:', '(pass) c passes [1ms]',
+    // The closing list names no file, so the last file above owns none of it
+    '', '3 tests failed:', '(fail) a fails [0.44ms]', '(fail) group > b fails [1.20ms]', '(fail) a fails [3ms]', '', ' 1 pass', ' 3 fail'].join('\n');
   expect(owners('glue', glue, ['glue: a fails', 'glue: group > b fails'])).toEqual({'glue: a fails': ['bun:host/web/a.test.mjs', 'bun:scripts/b.test.mjs'], 'glue: group > b fails': ['bun:scripts/b.test.mjs']});
   expect(owners('test', '', ['test: -p exact-painted --lib a::b', 'test: exact-web (lib test) does not compile'])).toEqual({'test: -p exact-painted --lib a::b': ['cargo:exact-painted'], 'test: exact-web (lib test) does not compile': ['cargo:exact-web']});
   // Name and own a build script that failed, a binary that failed with no failing test (it crashed) and a Bun file

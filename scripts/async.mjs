@@ -509,6 +509,8 @@ export function owners(name, log, found, args = []) {
   for (const line of log.split('\n')) {
     const header = /^(?:\.\/)?(\S+\.test\.\w+):$/.exec(line);
     if (header) { file = header[1]; continue; }
+    // Bun's closing list of failures repeats them under no file's name
+    if (/^\d+ tests? failed:$/.test(line)) { file = null; continue; }
     const fail = /^\(fail\) (.+?) \[[\d.]+m?s\]$/.exec(line);
     if (fail && file && found.includes(`${name}: ${fail[1]}`)) own(`${name}: ${fail[1]}`, `bun:${file}`);
   }
@@ -720,10 +722,11 @@ function file(result, fresh, since, lastFull) {
     '--slug', `async${TIER === 2 ? '2' : ''}-${short}`, '--author', 'async lane (scripts/async.mjs)', '--body', body, '--quiet'], ROOT);
 }
 
-/** The failing suites, found by affected.mjs on the complete hourly range, stay fixed across probes. */
+/** The failing suites, found by affected.mjs on the complete hourly range, stay fixed across probes. Each is named
+ * once: `bun test --parallel` runs a file as many times as its command names it. */
 export function failureSelection(selection, wanted, owners) {
   const named = name => wanted.filter(f => f.startsWith(`${name}: `));
-  const ids = name => named(name).flatMap(f => owners[f] ?? []);
+  const ids = name => [...new Set(named(name).flatMap(f => owners[f] ?? []))];
   const allOwned = name => named(name).length && named(name).every(f => owners[f]?.length);
   const out = { ...selection };
   if (allOwned('test') && !named('lane').length || allOwned('lane') && !named('test').length
