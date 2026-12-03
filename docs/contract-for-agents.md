@@ -9073,6 +9073,12 @@ tokens (`margin-top="calc(var(--space-2) * -1)"`, or `calc(space-2 * -1)`):
 each token is read where the row is drawn, so a `rem` token stays `rem` and
 one that varies by mode follows it. A value computed from state or data
 names a token only whole.
+A component's argument may hold a token among other words
+(`Card(shadow="0 1px 3px var(--ink)")`, where `Card` writes
+`box-shadow=shadow`): the row reads it as the same value written in the row,
+and a text that shows `shadow` shows it as written. The build reads a `var()`
+only where it finds the row: one among other words that a state or a `fn`
+carries there is not read.
 A package that is `"private": true` and ships a design is a library (LLP
 1139): each component its entry declares or re-exports is held to its rules.
 Its spacing, corner and colour rows (a shorthand's each side; `border`'s

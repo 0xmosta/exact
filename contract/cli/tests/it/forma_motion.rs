@@ -171,7 +171,7 @@ fn an_undotted_name_is_refused_and_a_profile_keeps_substitution() {
 fn uses_finds_a_motion_tokens_sites_from_the_loader() {
     let design = format!("{DESIGN}  duration.quick = duration.fast\n");
     let view = format!(
-        "use Spinner from \"./lib/ui.contract\"\n{VIEW}      // transition=\"opacity duration.fast\"\n      Card(t=\"opacity duration.quick\")\n      Spinner()\n\ncomponent Card\n  props\n    t: string\n  view\n    column transition=t\n      text \"c\"\n"
+        "use Spinner from \"./lib/ui.contract\"\n{VIEW}      // transition=\"opacity duration.fast\"\n      Card(t=\"opacity duration.quick\")\n      Card(t=\"opacity var(--duration.quick)\")\n      Spinner()\n\ncomponent Card\n  props\n    t: string\n  view\n    column transition=t\n      text \"c\"\n"
     );
     let path = app("uses", &[("app.forma", &design), ("app.contract", &view)]);
     std::fs::create_dir_all(path.with_file_name("lib")).unwrap();
@@ -186,13 +186,15 @@ fn uses_finds_a_motion_tokens_sites_from_the_loader() {
         .iter()
         .map(|s| format!("{} {} {}", s["file"], s["row"], s["via"]))
         .collect();
-    assert_eq!(sites.len(), 4, "{rows:?}");
+    assert_eq!(sites.len(), 5, "{rows:?}");
     assert_eq!(sites[0]["row"], "transition", "{rows:?}");
     assert_eq!(sites[1]["row"], "animation", "{rows:?}");
     assert_eq!(sites[2]["argument"]["component"], "Card", "{rows:?}");
     assert_eq!(sites[2]["via"]["token"], "duration.quick", "{rows:?}");
+    assert_eq!(sites[3]["argument"], sites[2]["argument"], "{rows:?}");
+    assert_eq!(sites[3]["via"], sites[2]["via"], "{rows:?}");
     // The loader's path, which the server's reply names from the app (`shown`).
-    let file = std::path::Path::new(sites[3]["file"].as_str().unwrap());
+    let file = std::path::Path::new(sites[4]["file"].as_str().unwrap());
     let dir = path.parent().unwrap();
     assert_eq!(
         contract::forma_uses::shown(file, dir),

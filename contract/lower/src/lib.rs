@@ -199,7 +199,7 @@ pub(crate) struct Lowerer<'a> {
     source_places: Option<&'a contract_syntax::Expanded>,
     /// The app's theme, resolved (LLP 1095 D4).
     pub theme: Vec<theme::ThemeEntry>,
-    var_tokens: var_tokens::FileTokens<'a>,
+    var_tokens: &'a var_tokens::FileTokens<'a>,
     sites: Option<Sites>,
     text_styles: Option<&'a mut warnings::TextStyles>,
     pub types: &'a Types,
@@ -345,7 +345,7 @@ pub fn lower(
 /// appearance decisions. Every row's grammar is linked (LLP 1053.000 §2).
 pub fn lower_all(
     checked: &Checked<'_>,
-    analysis: &Analysis,
+    _analysis: &Analysis,
     asset_root: Option<&Path>,
     output: impl Into<SourceOutput>,
     profile: Profile,
@@ -360,6 +360,9 @@ pub fn lower_all(
             span: checked.expanded.root.span,
         }]);
     }
+    let mut var_tokens = var_tokens::FileTokens::new(checked.file);
+    let (carried, fallbacks) = var_tokens::carry(checked, &mut var_tokens);
+    let checked = carried.as_ref().unwrap_or(checked);
     let pruned = prune::prune_checked(checked);
     let lifted = panels::lift_checked(checked, pruned);
     let checked = lifted.as_ref().unwrap_or(checked);
@@ -374,7 +377,7 @@ pub fn lower_all(
     let mut text_styles = warnings::TextStyles::new();
     let result = lower_with_sites(
         checked,
-        analysis,
+        &var_tokens,
         asset_root,
         output,
         profile,
@@ -382,9 +385,11 @@ pub fn lower_all(
     );
     asset_errors.extend(routes::placed(checked, &mut notes));
     if let Some((selection, out)) = warned {
+        notes.extend(var_tokens::fallback_warning(&fallbacks));
         // Lowering's refusals hold the placement warning (`warnings::with_text_styles`)
         out.extend(warnings::with_text_styles(
             checked,
+            &var_tokens,
             &text_styles,
             result.is_err(),
             notes,
@@ -409,7 +414,7 @@ pub fn lower_all(
 
 fn lower_with_sites(
     checked: &Checked<'_>,
-    _analysis: &Analysis,
+    var_tokens: &var_tokens::FileTokens<'_>,
     asset_root: Option<&Path>,
     output: SourceOutput,
     profile: Profile,
@@ -434,7 +439,7 @@ fn lower_with_sites(
         b: nodes::builder(source_places),
         source_places,
         theme: Vec::new(),
-        var_tokens: var_tokens::FileTokens::new(file),
+        var_tokens,
         sites: (output == SourceOutput::Mapped).then(|| Sites::declared(ex)),
         text_styles,
         types,
@@ -1136,7 +1141,7 @@ impl<'a> Lowerer<'a> {
         if matches!(target, tags::AttrTarget::Styles([])) {
             return Ok(());
         }
-        crate::var_tokens::carried(a, &self.var_tokens)?;
+        crate::var_tokens::carried(a, self.var_tokens)?;
         // @ref LLP 1021 §5.3, LLP 1133.025 D11 item 4 — stable menu ids,
         // never localized titles.
         if a.name == "-exact-menu" {

@@ -3,9 +3,11 @@
 //! family, a box and a text shadow, a duration and an easing; a name the
 //! design lacks is refused naming the tokens the row could take, fallback or
 //! not, in a row or where a component's argument carries it to one (a
-//! `fn`'s result and a `derive`'s value name a token as an argument does); a
-//! `var()` whose name data completes is the name it makes; a fallback is
-//! warned once; a token of another kind is refused as its name is.
+//! `fn`'s result and a `derive`'s value name a token as an argument does);
+//! one among other words of an argument is its token where a style row reads
+//! the argument, and as written where a text does; a `var()` whose name data
+//! completes is the name it makes; a fallback is warned once; a token of
+//! another kind is refused as its name is.
 
 use crate::scratch::Scratch;
 
@@ -71,6 +73,257 @@ fn a_var_compiles_to_the_plan_its_name_does() {
     assert!(
         inline("brand") == inline("VAR( --brand )"),
         "the inline plans differ"
+    );
+}
+
+/// A `var()` among other words of an argument is written where a style row
+/// reads the argument, given whole or forwarded through a second component.
+#[test]
+fn composite_arguments_compile_to_the_plan_their_token_names_do() {
+    let plan = |label, token: &dyn Fn(&str) -> String| {
+        let view = format!(
+            r#"component App
+  view
+    column --gap="8px"
+      Card(edge="1px solid {ink}")
+      Outer(edge="1px solid {ink}")
+      Styles(pad="0 {row}", margin="calc({row} * 2)", move="opacity {fast} {ease}", shadow="0 1px 3px {ink}", mixed="var(--gap) {min}")
+
+component Card
+  props
+    edge: string
+  view
+    text "card" border=edge
+
+component Outer
+  props
+    edge: string
+  view
+    Card(edge=edge)
+
+component Styles
+  props
+    pad: string
+    margin: string
+    move: string
+    shadow: string
+    mixed: string
+  view
+    column padding=pad margin-top=margin transition=move box-shadow=shadow
+      text "mixed" padding=mixed
+"#,
+            ink = token("ink"),
+            row = token("space.row"),
+            fast = token("duration.fast"),
+            ease = token("easing.standard"),
+            min = token("card.min"),
+        );
+        let path = app(label, &[("app.forma", DESIGN), ("app.contract", &view)]);
+        contract::compile_path(&path)
+            .unwrap_or_else(|e| panic!("{label}: {e}"))
+            .encode()
+    };
+    assert!(
+        plan("composite-var", &|n| format!("var(--{n})"))
+            == plan("composite-named", &str::to_owned),
+        "the plans differ"
+    );
+}
+
+/// An argument that is a choice or a template lowers as the same value
+/// written in the component's own row does.
+#[test]
+fn a_computed_composite_argument_compiles_to_the_plan_its_row_does() {
+    const CHOICE: &str = r#"on ? "0 1px 3px var(--ink)" : "none""#;
+    const SIZED: &str = "`${w}px var(--space.row)`";
+    const BLUR: &str = "`0 ${w}px 3px var(--ink)`";
+    let plan = |label, args: &str, props: &str, rows: [&str; 3]| {
+        let [choice, sized, blur] = rows;
+        let view = format!("component App\n  state on = true\n  state w = 12\n  view\n    Styles({args})\n\ncomponent Styles\n  props\n{props}  view\n    column\n      text \"choice\" box-shadow={choice}\n      text \"sized\" padding={sized}\n      text \"blur\" box-shadow={blur}\n");
+        let path = app(label, &[("app.forma", DESIGN), ("app.contract", &view)]);
+        contract::compile_path(&path)
+            .unwrap_or_else(|e| panic!("{label}: {e}"))
+            .encode()
+    };
+    let carried = plan(
+        "computed-argument",
+        &format!("choice={CHOICE}, sized={SIZED}, blur={BLUR}"),
+        "    choice: string\n    sized: string\n    blur: string\n",
+        ["choice", "sized", "blur"],
+    );
+    let written = plan(
+        "computed-row",
+        "on=on, w=w",
+        "    on: bool\n    w: number\n",
+        [CHOICE, SIZED, BLUR],
+    );
+    assert!(carried == written, "the plans differ");
+}
+
+/// A child's `derive` read twice is bound once, and a comparison may read
+/// it: its `var()` stays as written, so the comparison holds.
+#[test]
+fn a_shared_derive_keeps_its_text_in_a_style_condition() {
+    let view = r#"component App
+  view
+    Badge()
+
+component Badge
+  derive word = "x var(--ink)"
+  derive tint = (word + word == "x var(--ink)x var(--ink)") ? "paper" : "ink"
+  view
+    text "badge" color=tint testId="badge"
+"#;
+    let path = app(
+        "derive-var",
+        &[("app.forma", DESIGN), ("app.contract", view)],
+    );
+    let plan = contract::compile_path(&path).unwrap_or_else(|e| panic!("{e}"));
+    let runner = super::forma::booted(plan);
+    assert_eq!(
+        super::forma::row(&runner, "badge", exact_kernel::StyleId::TextColor),
+        super::forma::parsed("#ffffff")
+    );
+}
+
+/// CSS reads no `var()` inside a string, which a template's text, or an
+/// argument in an earlier hole, may open around a hole.
+#[test]
+fn a_quoted_font_family_hole_keeps_its_text() {
+    for (i, family) in ["`'${name}', serif`", "`${q}${name}', serif`"]
+        .into_iter()
+        .enumerate()
+    {
+        let view = format!("component App\n  view\n    Face(q=\"'\", name=\"UI var(--ink)\")\n\ncomponent Face\n  props\n    q: string\n    name: string\n  view\n    text q font-family={family}\n");
+        let path = app(
+            &format!("quoted-hole-{i}"),
+            &[("app.forma", DESIGN), ("app.contract", &view)],
+        );
+        let plan = contract::compile_path(&path).unwrap_or_else(|e| panic!("{family}: {e}"));
+        let names: Vec<_> = plan.families.iter().map(|f| plan.str(f.name)).collect();
+        assert!(names.contains(&"UI var(--ink)"), "{family}: {names:?}");
+    }
+}
+
+/// An enum's member may spell a `var()` among other words: the type admits
+/// the argument as written, and the row reads the token, as it reads a
+/// string prop's argument that names it.
+#[test]
+fn a_composite_enum_argument_compiles_to_the_plan_its_token_name_does() {
+    let plan = |label, shadow: &str, ty: &str| {
+        let view = format!("component App\n  view\n    Card(sh=\"{shadow}\")\n\ncomponent Card\n  props\n    sh: {ty}\n  view\n    text \"card\" box-shadow=sh\n");
+        let path = app(label, &[("app.forma", DESIGN), ("app.contract", &view)]);
+        contract::compile_path(&path)
+            .unwrap_or_else(|e| panic!("{label}: {e}"))
+            .encode()
+    };
+    let var = "0 1px 3px var(--ink)";
+    assert!(
+        plan("enum-var", var, &format!("enum<\"{var}\", \"none\">"))
+            == plan("enum-name", "0 1px 3px ink", "string"),
+        "the plans differ"
+    );
+}
+
+/// A declaration an argument gives keeps its token's call, which lowering
+/// writes as the token's value, as it does for one written in the row.
+#[test]
+fn a_custom_property_argument_lowers_the_token_to_its_value() {
+    let view = r#"component App
+  view
+    Card(gap="calc(var(--card.min, 4px) * 2)")
+
+component Card
+  props
+    gap: string
+  view
+    text "card" --gap=gap
+"#;
+    let path = app("declared", &[("app.forma", DESIGN), ("app.contract", view)]);
+    let (result, warnings) = contract::compile_path_all_warned(&path, false);
+    let (plan, _) = result.unwrap_or_else(|e| panic!("{e:#?}"));
+    assert!(
+        plan.strings
+            .iter()
+            .any(|s| s == "--gap: calc(9.5rem * 2); "),
+        "{:?}",
+        plan.strings
+    );
+    let said: Vec<_> = warnings
+        .iter()
+        .filter(|w| w.id == "forma-var-fallback")
+        .collect();
+    assert_eq!(said.len(), 1, "{warnings:#?}");
+    assert!(
+        said[0].message.starts_with("`var(--card.min, 4px)`: "),
+        "{said:#?}"
+    );
+}
+
+/// An argument a style row and a text both read: the row reads the token,
+/// as the same value written in the row does, and the text shows the
+/// argument as written, as an argument no style row reads is shown.
+#[test]
+fn a_row_reads_the_token_and_a_text_shows_the_argument_as_written() {
+    let plan = |label, border: &str| {
+        let view = format!("component App\n  state w = 12\n  view\n    column\n      Card(edge=\"1px solid var(--ink)\")\n      Shadow(sh=`0 ${{w}}px 3px var(--ink)`)\n      Label(words=\"see var(--ink)\", tip=\"tip var(--ink)\")\n\ncomponent Card\n  props\n    edge: string\n  view\n    text edge border={border}\n\ncomponent Shadow\n  props\n    sh: string\n  view\n    text sh box-shadow=sh\n\ncomponent Label\n  props\n    words: string\n    tip: string\n  view\n    text words title=tip\n");
+        let path = app(label, &[("app.forma", DESIGN), ("app.contract", &view)]);
+        contract::compile_path(&path).unwrap_or_else(|e| panic!("{label}: {e}"))
+    };
+    let carried = plan("row-and-text", "edge");
+    let written = plan("row-and-text-written", r#""1px solid var(--ink)""#);
+    assert!(carried.encode() == written.encode(), "the plans differ");
+    // The template's text as the text shows it, and as the row reads it.
+    for text in [
+        "1px solid var(--ink)",
+        "px 3px var(--ink)",
+        "px 3px ink",
+        "see var(--ink)",
+        "tip var(--ink)",
+    ] {
+        assert!(carried.strings.iter().any(|s| s == text), "{text}");
+    }
+}
+
+/// An argument that is one `var()` is its token before the types and the
+/// expansion read it: where a state carries it to the row, and where the
+/// prop's type lists the token's name.
+#[test]
+fn a_whole_var_names_its_token_in_a_state_and_in_an_enum_prop() {
+    let plan = |label, tint| {
+        let view = format!(
+            r#"enum Tint
+  "ink"
+  "paper"
+
+component App
+  view
+    column
+      Stateful(tint="{tint}")
+      Typed(tint="{tint}")
+
+component Stateful
+  props
+    tint: string
+  state selected = tint
+  view
+    text "state" color=selected
+
+component Typed
+  props
+    tint: Tint
+  view
+    text "enum" color=tint
+"#
+        );
+        let path = app(label, &[("app.forma", DESIGN), ("app.contract", &view)]);
+        contract::compile_path(&path)
+            .unwrap_or_else(|e| panic!("{label}: {e}"))
+            .encode()
+    };
+    assert!(
+        plan("whole-var", "var(--ink)") == plan("whole-named", "ink"),
+        "the plans differ"
     );
 }
 
@@ -153,14 +406,25 @@ fn a_name_the_design_lacks_is_refused_naming_the_tokens_of_its_kind() {
 
 #[test]
 fn a_name_the_design_lacks_is_refused_where_an_argument_carries_it_to_a_row() {
-    for tint in ["var(--missing, #000)", "var(--missing)"] {
-        let view = format!("component App\n  view\n    column\n      Badge(tint=\"{tint}\")\n\ncomponent Badge\n  props\n    tint: string\n  view\n    text \"c\" color=tint\n");
+    for (row, value, name, kinds) in [
+        ("color", "var(--missing, #000)", "missing", "colour"),
+        ("color", "var(--missing)", "missing", "colour"),
+        (
+            "border",
+            "1px solid var(--line)",
+            "line",
+            "colour or length",
+        ),
+    ] {
+        let view = format!("component App\n  view\n    Badge(value=\"{value}\")\n\ncomponent Badge\n  props\n    value: string\n  view\n    text \"c\" {row}=value\n");
         let path = app("carried", &[("app.forma", DESIGN), ("app.contract", &view)]);
         let e = contract::compile_path(&path).unwrap_err();
-        assert_eq!(e.id, "forma-unknown-token", "{tint}: {e}");
+        assert_eq!(e.id, "forma-unknown-token", "{value}: {e}");
         assert!(
-            e.message.contains("its colour tokens are `ink`, `paper`"),
-            "{tint}: {}",
+            e.message.starts_with(&format!(
+                "`{row}=\"{value}\"`: `--{name}` is no token of this app's design; its {kinds} tokens are `ink`, `paper`"
+            )),
+            "{}",
             e.message
         );
     }
@@ -168,6 +432,51 @@ fn a_name_the_design_lacks_is_refused_where_an_argument_carries_it_to_a_row() {
     let view = "component App\n  view\n    column\n      Label(words=\"var(--missing)\")\n\ncomponent Label\n  props\n    words: string\n  view\n    text words\n";
     let path = app("text", &[("app.forma", DESIGN), ("app.contract", view)]);
     contract::compile_path(&path).unwrap_or_else(|e| panic!("{e}"));
+}
+
+#[test]
+fn a_composite_arguments_fallback_is_ignored_and_warned_once() {
+    let view = |ink| {
+        format!("component App\n  view\n    Card(edge=\"1px solid {ink}\")\n\ncomponent Card\n  props\n    edge: string\n  view\n    column border=edge\n      text \"card\" border=edge\n")
+    };
+    let path = app(
+        "argument-fallback",
+        &[
+            ("app.forma", DESIGN),
+            ("app.contract", &view("var(--ink, #000)")),
+        ],
+    );
+    let named = app(
+        "argument-fallback-named",
+        &[("app.forma", DESIGN), ("app.contract", &view("ink"))],
+    );
+    let (result, warnings) = contract::compile_path_all_warned(&path, false);
+    let (plan, _) = result.unwrap_or_else(|e| panic!("{e:#?}"));
+    let named = contract::compile_path(&named).unwrap_or_else(|e| panic!("{e}"));
+    assert!(plan.encode() == named.encode(), "the plans differ");
+    let said: Vec<_> = warnings
+        .iter()
+        .filter(|w| w.id == "forma-var-fallback")
+        .collect();
+    assert_eq!(said.len(), 1, "{warnings:#?}");
+    assert!(
+        said[0].message.starts_with("`var(--ink, #000)`: ")
+            && !said[0].message.contains("other `var()"),
+        "{said:#?}"
+    );
+    // Two calls of one argument are two, though two rows read them.
+    let twice = "component App\n  view\n    Card(pad=\"var(--space.row, 4px) var(--space.row, 4px)\")\n\ncomponent Card\n  props\n    pad: string\n  view\n    column padding=pad\n      text \"card\" padding=pad\n";
+    let path = app(
+        "argument-fallbacks",
+        &[("app.forma", DESIGN), ("app.contract", twice)],
+    );
+    let (result, warnings) = contract::compile_path_all_warned(&path, false);
+    result.unwrap_or_else(|e| panic!("{e:#?}"));
+    let said = warnings.iter().find(|w| w.id == "forma-var-fallback");
+    assert!(
+        said.is_some_and(|w| w.message.contains("; one other `var()` in this app")),
+        "{warnings:#?}"
+    );
 }
 
 #[test]

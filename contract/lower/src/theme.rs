@@ -328,6 +328,7 @@ impl Lowerer<'_> {
             &declared,
             &typing,
             &self.declaration_arms,
+            self.var_tokens.carried_rows(),
         );
         // D7's retention, left for the design server before the design is
         // folded, as it does not depend on the fold.

@@ -414,6 +414,31 @@ fn a_motion_argument_alias_moved_reuses_the_program_and_answers_as_fresh() {
     );
 }
 
+#[test]
+fn adding_a_token_named_by_a_composite_argument_answers_as_fresh() {
+    let setup = |mode: &str| {
+        let dir = super::forma_serve::app(
+            &format!("ret-composite-arg-{mode}"),
+            "forma t\n\ntheme\n  ink = #111111\n",
+        );
+        std::fs::write(
+            dir.join("app.contract"),
+            "component App\n  view\n    Card(paint=\"color-mix(in srgb, var(--pick) 50%, white)\")\n\ncomponent Card\n  props\n    paint: string\n  view\n    text \"card\" background-color=paint\n",
+        )
+        .unwrap();
+        dir
+    };
+    primed_as_fresh(
+        &setup,
+        Edit::Write(
+            "app.forma",
+            "forma t\n\ntheme\n  ink = #111111\n  pick = #222222\n",
+        ),
+        &["ink", "pick"],
+        &["built", "built reused"],
+    );
+}
+
 /// A build that stops before the design (a Contract type error): it says
 /// no retention, nothing is cached or kept, every propose builds again and
 /// is answered `rebuild`, as on main.

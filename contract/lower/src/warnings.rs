@@ -9,7 +9,7 @@
 
 use crate::controls::{guard_survives, ruled_out};
 use crate::tags::AttrTarget;
-use crate::LowerError;
+use crate::{var_tokens::FileTokens, LowerError};
 use contract_checking::{Checking, Structure, Visit};
 use contract_syntax::{
     Attr, BinOp, Binding, Binds, Expr, FnDecl, Span, Stmt, StyleDecl, TemplatePart, UnOp,
@@ -99,7 +99,14 @@ pub fn warnings(checked: &Checked<'_>, selection: &WarningSelection) -> Vec<Lowe
     let checked = lifted.as_ref().unwrap_or(checked);
     crate::control_roles::unlowered();
     crate::icons::clear(None);
-    with_text_styles(checked, &TextStyles::new(), true, Vec::new(), selection)
+    with_text_styles(
+        checked,
+        &FileTokens::new(checked.file),
+        &TextStyles::new(),
+        true,
+        Vec::new(),
+        selection,
+    )
 }
 
 pub(crate) use text_styles::{TextStyle, TextStyles};
@@ -162,6 +169,7 @@ fn warning_regions<'a>(
 
 pub(crate) fn with_text_styles(
     checked: &Checked<'_>,
+    var_tokens: &FileTokens<'_>,
     lowered: &TextStyles,
     refused: bool,
     mut out: Vec<LowerError>,
@@ -192,12 +200,11 @@ pub(crate) fn with_text_styles(
     let mut owned = BTreeSet::new();
     let mut seen_alert_font = BTreeSet::new();
     let mut role_cache = crate::alert_role::RoleCache::default();
-    let (var_tokens, mut undeclared) =
-        (crate::var_tokens::FileTokens::new(checked.file), Vec::new());
+    let mut undeclared = Vec::new();
     for (visit, (in_root, back, guards, view_bindings)) in visits {
         if let Some((tag, positional, attrs)) = visit.element() {
             // @ref LLP 1123 D5 — an argument's `var()` that only its fallback answers, where a row reads it.
-            crate::var_tokens::carried_undeclared(attrs, &var_tokens, &mut undeclared);
+            crate::var_tokens::carried_undeclared(attrs, var_tokens, &mut undeclared);
             // A component used twice is inlined twice: one line for its source.
             let span = visit.span();
             let at = (span.source_id, span.line, span.col, span.end_col);

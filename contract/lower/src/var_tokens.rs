@@ -8,7 +8,7 @@
 //!   the row (scoping, the types, the design's retention): by the loader for
 //!   a file, and by `contract::compile` for a source text. It lowers exactly
 //!   as the name does: folded, or on the web the token's `var(--x-name)`
-//!   where it varies. A fallback is never used, and the app is warned once
+//!   where it varies. A fallback is never used, and the app is warned
 //!   (`forma-var-fallback`).
 //! - In a length row or a declaration, a runtime custom property some node
 //!   of the app declares (`--gap="8px"`), which the kernel reads at run
@@ -24,12 +24,21 @@
 //! A component's argument, a `fn`'s result and a `derive`'s value that is
 //! one `var()` naming a token is that token, as a row reads it once the
 //! component is expanded or the call made. Any other argument is left as
-//! written, since it may be text; where it reaches a style row, a `var()` in
-//! it naming no token is refused there ([`carried`]), and one only its
-//! fallback answers is warned at the argument ([`carried_undeclared`]).
+//! written in the source, since it may be text. Where expansion puts it, or
+//! a child's `derive`, in a style row, lowering reads its `var()`s as the
+//! row's own: one naming a token is written before anything of lowering
+//! reads the row ([`carry`]), any other is refused ([`carried`]) or, when
+//! only its fallback answers, warned of at the argument
+//! ([`carried_undeclared`]). A text beside that row shows the argument as
+//! written. A `var()` among other words that a row reads only at run time
+//! (through a state, a `fn`'s result or the root's `derive`), or that a
+//! `let` binds (a child's `derive` read twice), stays as written.
 
 use crate::{tags, LowerError};
-use contract_syntax::{Attr, DesignSource, Expr, File, Node, Span, TemplatePart, ThemeDecl};
+use contract_syntax::{
+    Attr, DesignSource, Expr, File, Node, Rewrite, Span, TemplatePart, ThemeDecl,
+};
+use contract_types::Checked;
 use exact_forma as forma;
 use exact_kernel::style::safe_area_properties::is_author_name;
 use exact_kernel::StyleId;
@@ -178,16 +187,25 @@ fn view_names(tree_nodes: &[Node], declared_names: &mut std::collections::BTreeS
     }
 }
 
-/// Each attribute `view`'s elements write, added to `out`.
-fn view_attrs<'a>(tree_nodes: &'a [Node], element_attrs: &mut Vec<&'a Attr>) {
-    for n in Node::walk(tree_nodes) {
-        if let Node::Element {
-            attrs: own_attrs, ..
-        } = n
-        {
-            element_attrs.extend(own_attrs);
+/// Each attribute `tree_nodes`' elements write.
+fn view_attrs(tree_nodes: &[Node]) -> impl Iterator<Item = &Attr> {
+    Node::walk(tree_nodes).flat_map(|node| match node {
+        Node::Element { attrs, .. } => attrs.as_slice(),
+        _ => &[],
+    })
+}
+
+/// `tree_nodes` with each element's attributes passed through `write_attrs`.
+fn rewrite_element_attrs(
+    tree_nodes: Vec<Node>,
+    mut write_attrs: impl FnMut(&mut [Attr]),
+) -> Vec<Node> {
+    Node::rewrite_tree(tree_nodes, |mut view_node| {
+        if let Node::Element { attrs, .. } = &mut view_node {
+            write_attrs(attrs.as_mut_slice());
         }
-    }
+        Rewrite::Keep(view_node)
+    })
 }
 
 /// Each custom property `list` declares, after its `--`, added to `out`.
@@ -258,6 +276,8 @@ pub(crate) struct FileTokens<'a> {
     file: &'a File,
     tokens: std::cell::OnceCell<Tokens>,
     own: std::cell::OnceCell<std::collections::BTreeSet<Span>>,
+    /// The rows [`carry`] wrote, as written.
+    carried_rows: Vec<Attr>,
 }
 
 impl<'a> FileTokens<'a> {
@@ -266,20 +286,27 @@ impl<'a> FileTokens<'a> {
             file,
             tokens: std::cell::OnceCell::new(),
             own: std::cell::OnceCell::new(),
+            carried_rows: Vec::new(),
         }
     }
 
-    /// Where each literal of a style row the file's views write is, which
-    /// [`rewrite`] has read: a literal an expanded row holds elsewhere is a
-    /// component's argument.
+    /// The rows [`carry`] wrote by this design's token names, which a scan
+    /// of the expansion kept from another design may not hold.
+    pub(crate) fn carried_rows(&self) -> &[Attr] {
+        &self.carried_rows
+    }
+
+    /// The spans of style row literals [`rewrite`] has read in the file's
+    /// views. Expansion can also bring in literals from component arguments
+    /// and child derives.
     fn own_literals(&self) -> &std::collections::BTreeSet<Span> {
         self.own.get_or_init(|| {
-            let mut attrs = Vec::new();
-            for c in self.file.components.iter().chain(&self.file.members) {
-                view_attrs(&c.view, &mut attrs);
-            }
             let literal = |e: &&Expr| matches!(e, Expr::Str(..) | Expr::Template(..));
-            (attrs.into_iter())
+            self.file
+                .components
+                .iter()
+                .chain(&self.file.members)
+                .flat_map(|c| view_attrs(&c.view))
                 .filter(|a| tags::style(&a.name))
                 .flat_map(|a| a.value.walk().filter(literal).map(Expr::span))
                 .collect()
@@ -298,11 +325,66 @@ impl<'a> FileTokens<'a> {
     }
 }
 
-/// A style row's `var()` that reached it through a component's argument,
-/// which the loader writes only when the argument is one `var()` naming a
-/// token: one the row cannot read is refused as the loader refuses it in a
-/// row. A `var()` among other words of an argument, naming a token, is left
-/// for the row's own check.
+/// `checked` with each `var()` that expansion carried into a style row and
+/// that names a token written as the name, when any is, and the fallbacks
+/// ignored. A row stays as written when [`carried`] refuses it, for the
+/// refusal's words, or when a `let` binds a carried `var()`, which its body
+/// may read as text. Lowering reports these fallbacks in its own
+/// `forma-var-fallback` warning, so an app with a fallback in a source row
+/// too is warned twice, as it is of [undeclared names][carried_undeclared].
+pub(crate) fn carry<'a>(
+    checked: &Checked<'a>,
+    file: &mut FileTokens<'_>,
+) -> (Option<Checked<'a>>, Vec<(Span, String)>) {
+    let foreign = |span| !file.own_literals().contains(&span);
+    let candidate = |a: &Attr| {
+        tags::style(&a.name)
+            && mentions(&a.value, &foreign)
+            && !a
+                .value
+                .walk()
+                .any(|e| matches!(e, Expr::Let { value, .. } if mentions(value, &foreign)))
+    };
+    if !view_attrs(&checked.expanded.root.view).any(candidate) {
+        return (None, Vec::new());
+    }
+    let mut next = Checked {
+        file: checked.file,
+        types: checked.types.clone(),
+        expanded: checked.expanded.clone(),
+    };
+    let (mut carried_rows, mut fallbacks) = (Vec::new(), Vec::new());
+    let mut said: Vec<Span> = Vec::new();
+    let (tokens, own) = (file.get(), file.own_literals());
+    let view = std::mem::take(&mut next.expanded.root.view);
+    next.expanded.root.view = rewrite_element_attrs(view, |attrs| {
+        for a in attrs.iter_mut().filter(|a| candidate(a)) {
+            let mut written = a.value.clone();
+            let (mut out, mut refused) = (Rewritten::default(), None);
+            value(&mut written, tokens, row_mode(a), &mut out, &mut refused);
+            if refused.is_some() {
+                continue;
+            }
+            if written != a.value {
+                a.value = written;
+                carried_rows.push(a.clone());
+            }
+            // A literal's fallbacks are said once, whatever rows read it; the
+            // loader said those of a template's own text beside it
+            let fresh: Vec<_> = (out.fallbacks.into_iter())
+                .filter(|(span, _)| !own.contains(span) && !said.contains(span))
+                .collect();
+            said.extend(fresh.iter().map(|(span, _)| *span));
+            fallbacks.extend(fresh);
+        }
+    });
+    let changed = !carried_rows.is_empty();
+    file.carried_rows = carried_rows;
+    (changed.then_some(next), fallbacks)
+}
+
+/// A style row's `var()` that reached it through a component's argument and
+/// that the row cannot read, refused as the loader refuses it in a row.
 pub(crate) fn carried(a: &Attr, file: &FileTokens<'_>) -> Result<(), LowerError> {
     match read_in_row(a, file) {
         Some((_, Some((why, literal, span)))) => Err(refusal(a, why, &literal, span, file.get())),
@@ -334,29 +416,38 @@ pub(crate) fn carried_undeclared(
     }
 }
 
+/// Whether a literal `e` may give as its value, among those `at` admits by
+/// their span, mentions `var(`.
+fn mentions(e: &Expr, at: &impl Fn(Span) -> bool) -> bool {
+    let named = |s: &str, span| {
+        s.as_bytes()
+            .windows(4)
+            .any(|w| w.eq_ignore_ascii_case(b"var("))
+            && at(span)
+    };
+    match e {
+        Expr::Str(s, span) => named(s, *span),
+        Expr::Template(parts, span) => parts.iter().any(|p| match p {
+            TemplatePart::Text(t) => named(t, *span),
+            TemplatePart::Expr(e) => mentions(e, at),
+        }),
+        Expr::Ternary(_, l, r, _)
+        | Expr::Match {
+            some: l, none: r, ..
+        }
+        | Expr::Let {
+            value: l, body: r, ..
+        } => mentions(l, at) || mentions(r, at),
+        Expr::Binary(contract_syntax::BinOp::Add, l, r, _) => mentions(l, at) || mentions(r, at),
+        Expr::Typed(inner, ..) => mentions(inner, at),
+        _ => false,
+    }
+}
+
 /// How `a`'s row reads its value's `var()`s once expanded, and its first
 /// refusal; `None` when it is no style row or names no `var()`.
 fn read_in_row(a: &Attr, file: &FileTokens<'_>) -> Option<(Rewritten, Refused)> {
-    fn mentions(e: &Expr) -> bool {
-        let named = |s: &str| {
-            s.as_bytes()
-                .windows(4)
-                .any(|w| w.eq_ignore_ascii_case(b"var("))
-        };
-        match e {
-            Expr::Str(s, _) => named(s),
-            Expr::Template(parts, _) => parts.iter().any(|p| match p {
-                TemplatePart::Text(t) => named(t),
-                TemplatePart::Expr(e) => mentions(e),
-            }),
-            Expr::Ternary(_, yes, no, _) => mentions(yes) || mentions(no),
-            Expr::Match { some, none, .. } => mentions(some) || mentions(none),
-            Expr::Let { value, body, .. } => mentions(value) || mentions(body),
-            Expr::Binary(contract_syntax::BinOp::Add, l, r, _) => mentions(l) || mentions(r),
-            _ => false,
-        }
-    }
-    if !tags::style(&a.name) || !mentions(&a.value) {
+    if !tags::style(&a.name) || !mentions(&a.value, &|_| true) {
         return None;
     }
     let (mut out, mut refused) = (Rewritten::default(), None);
@@ -510,8 +601,20 @@ fn local_inset(row: StyleId) -> bool {
 /// The first refusal in a value: why, the literal's text, where.
 type Refused = Option<(Why, String, Span)>;
 
-/// Rewrite a value's literals in place, through `?:`, `match`, `let`, `+`
-/// and a template's text.
+/// `e` as a style row reads it: each `var()` naming a token written as the
+/// name, but in a literal the row would refuse.
+pub(crate) fn write_names(e: &mut Expr, tokens: &Tokens) {
+    value(
+        e,
+        tokens,
+        Mode::Row(true),
+        &mut Rewritten::default(),
+        &mut None,
+    );
+}
+
+/// Rewrite a value's literals in place, through `?:`, `match`, `let`, `+`,
+/// a type's ascription, and a template's text and holes outside a CSS string.
 fn value(e: &mut Expr, tokens: &Tokens, mode: Mode, out: &mut Rewritten, refused: &mut Refused) {
     if let Expr::Template(parts, _) = e {
         if completed(parts, tokens) {
@@ -552,30 +655,33 @@ fn value(e: &mut Expr, tokens: &Tokens, mode: Mode, out: &mut Rewritten, refused
             let n = parts.len();
             for i in 0..n {
                 let hole = i + 1 < n && matches!(parts[i + 1], TemplatePart::Expr(_));
-                match &mut parts[i] {
-                    TemplatePart::Text(s) => match text(
-                        s,
-                        tokens,
-                        hole,
-                        &mut quote,
-                        runtime(mode),
-                        mode == Mode::Declaration,
-                    ) {
-                        Ok(Some((next, fallbacks, undeclared))) => {
-                            out.fallbacks
-                                .extend(fallbacks.into_iter().map(|f| (*span, f)));
-                            out.undeclared
-                                .extend(undeclared.into_iter().map(|f| (*span, f)));
-                            *s = next;
+                // A literal in a hole (an argument, once expanded) is more of
+                // the template's CSS: a string it opens or closes is the
+                // template's. Any other hole inside a string is its text.
+                let (s, at) = match &mut parts[i] {
+                    TemplatePart::Text(s) => (s, *span),
+                    TemplatePart::Expr(Expr::Str(s, own)) => (s, *own),
+                    TemplatePart::Expr(e) => {
+                        if quote.is_none() {
+                            value(e, tokens, mode, out, refused);
                         }
-                        Ok(None) => {}
-                        Err(why) => {
-                            if refused.is_none() {
-                                *refused = Some((why, s.clone(), *span));
-                            }
+                        continue;
+                    }
+                };
+                let keep = mode == Mode::Declaration;
+                match text(s, tokens, hole, &mut quote, runtime(mode), keep) {
+                    Ok(Some((next, fallbacks, undeclared))) => {
+                        out.fallbacks.extend(fallbacks.into_iter().map(|f| (at, f)));
+                        out.undeclared
+                            .extend(undeclared.into_iter().map(|f| (at, f)));
+                        *s = next;
+                    }
+                    Ok(None) => {}
+                    Err(why) => {
+                        if refused.is_none() {
+                            *refused = Some((why, s.clone(), at));
                         }
-                    },
-                    TemplatePart::Expr(e) => value(e, tokens, mode, out, refused),
+                    }
                 }
             }
         }
@@ -594,6 +700,14 @@ fn value(e: &mut Expr, tokens: &Tokens, mode: Mode, out: &mut Rewritten, refused
         Expr::Binary(contract_syntax::BinOp::Add, left, right, _) => {
             value(std::sync::Arc::make_mut(left), tokens, mode, out, refused);
             value(std::sync::Arc::make_mut(right), tokens, mode, out, refused);
+        }
+        Expr::Typed(inner, ..) => {
+            let authored = inner.clone();
+            value(inner, tokens, mode, out, refused);
+            if *inner != authored {
+                // Its type admitted the argument as written, which the row no longer holds
+                *e = (**inner).clone();
+            }
         }
         _ => {}
     }
@@ -1114,6 +1228,28 @@ mod tests {
             );
             assert_eq!(TOKEN_BUILDS.get(), builds);
         }
+    }
+
+    #[test]
+    fn a_composite_argument_reads_the_design_once() {
+        let mut file = contract_syntax::parse(
+            "component App\n  view\n    Card(edge=\"1px solid var(--ink)\")\n\ncomponent Card\n  props\n    edge: string\n  view\n    text \"card\" border=edge\n",
+        )
+        .unwrap();
+        file.design = Some(DesignSource {
+            path: "app.forma".into(),
+            home: "app.forma".into(),
+            text: "forma t\n\ntheme\n  ink = #123456\n".into(),
+            source_id: 1,
+            bindable: false,
+            package: None,
+            root: None,
+        });
+        let checked = contract_types::check(&file, tags::style).unwrap();
+        let analysis = contract_analyze::check(&checked).unwrap();
+        TOKEN_BUILDS.set(0);
+        crate::lower(&checked, &analysis, None).unwrap();
+        assert_eq!(TOKEN_BUILDS.get(), 1);
     }
 
     #[test]
