@@ -477,9 +477,13 @@ impl<D: DataSource> Presenter<D> {
         // `focus()` on one does: the key goes to whatever holds the focus,
         // or to the page's shortcuts when nothing does (pomodoro F5). A
         // surface that refused the key above keeps it refused. Tab, which
-        // no surface is offered, goes on to the first root's `key` handler
-        // and its default.
-        if !self.focusable(id) && self.input_surface(id).is_some() && !self.root_hears_key(id) {
+        // no surface is offered, goes on to its `key` handlers and its
+        // default.
+        if code != "Tab"
+            && !self.focusable(id)
+            && self.input_surface(id).is_some()
+            && !self.root_hears_key(id)
+        {
             return Err(format!("view {id} cannot take focus"));
         }
         // A release goes where its press left the focus: a radio's arrow
@@ -792,8 +796,10 @@ impl<D: DataSource> Presenter<D> {
             if prevented || self.focus.is_some() {
                 return;
             }
-            // Then its `copy`, `cut` or `paste` handler hears the chord.
-            if self.root_clipboard_key(self.chord_key(name, code), now_ms) {
+            // Then the chord's clipboard event: a selection's `copy` goes
+            // from its content (`copy_reader_key`), any other to the root.
+            let chord = self.chord_key(name, code);
+            if self.copy_reader_key(chord) || self.root_clipboard_key(chord, now_ms) {
                 return;
             }
             self.key_default(name, code, repeat, now_ms);

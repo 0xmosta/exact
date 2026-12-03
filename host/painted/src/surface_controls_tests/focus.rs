@@ -281,12 +281,16 @@ fn a_root_canvas_with_no_key_handler_reports_the_keys_refusal() {
     }
 }
 
-/// Tab with nothing focused, at a first root that is a world's canvas with a
-/// `key` handler: the handler hears it, and unless it prevents the key Tab
-/// takes the first stop.
+/// Tab with nothing focused, at a first root that is a world's canvas: its
+/// `key` handler, when it has one, hears it, and unless that prevents the key
+/// Tab takes the first stop.
 #[test]
 fn tab_at_an_unfocused_root_canvas_reaches_its_key_handler_and_the_first_stop() {
-    for (prevent, stop) in [("", Some("hud")), ("preventDefault()", None)] {
+    for (handler, prevent, heard, stop) in [
+        ("key=key", "", "Tab", Some("hud")),
+        ("key=key", "preventDefault()", "Tab", None),
+        ("", "", "", Some("hud")),
+    ] {
         let source = format!(
             r#"component Keys
   state heard = ""
@@ -296,19 +300,20 @@ fn tab_at_an_unfocused_root_canvas_reaches_its_key_handler_and_the_first_stop() 
   action press
     heard = heard
   view
-    canvas testId="world" key=key width=100 height=100
+    canvas testId="world" {handler} width=100 height=100
       button testId="hud" press=press width=100 height=30
 "#
         );
         let (mut p, path) = boot(&source, &["world"]);
         p.hardware_key("Tab", "Tab", true, false);
         p.hardware_key("Tab", "Tab", false, false);
+        let case = format!("{handler} {prevent}");
         assert_eq!(
             p.host.runner().slot("heard"),
-            Some(&exact_runner::Value::str("Tab")),
-            "{prevent}"
+            Some(&exact_runner::Value::str(heard)),
+            "{case}"
         );
-        assert_eq!(p.focus, stop.map(|name| find(&p, name)), "{prevent}");
+        assert_eq!(p.focus, stop.map(|name| find(&p, name)), "{case}");
         done(p, path);
     }
 }
