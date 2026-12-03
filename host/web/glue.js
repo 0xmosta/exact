@@ -79,6 +79,8 @@ export const pieces = afterPaintPieces(loadAfterPaint, {
   root,
   views,
   applyBatch,
+  appURL: (path) => picker().then((m) => m.appURL(path)),
+  track,
   agent: () => agentMode,
   inert: inertAncestor,
   now: () => now(),

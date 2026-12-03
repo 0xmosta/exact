@@ -69,9 +69,16 @@ export function packageServices() {
 }
 
 export function packageFiles(fileStore) {
+  // A 2D canvas that draws a written file decodes it again (canvas2d-glue.js `fileChanged`).
+  const fileChanged = path => globalThis.exact?.canvas2dHost?.fileChanged?.(path);
   return {
     // A file's first write makes its directory, as a recorder's writer needs it.
-    write: (path, bytes) => fileStore("fs.write", path).then(async s => { await s.mkdir(path.slice(0, path.lastIndexOf("/"))); return s.writeFile(path, bytes); }),
+    write: (path, bytes) => fileStore("fs.write", path).then(async s => {
+      await s.mkdir(path.slice(0, path.lastIndexOf("/")));
+      const result = await s.writeFile(path, bytes);
+      fileChanged(path);
+      return result;
+    }),
     append: (path, bytes) => fileStore("fs.write", path).then(s => s.appendFile(path, bytes)),
     read: path => fileStore("fs.read", path).then(s => s.readFile(path)),
     // A directory a handle fills (LLP 1133.012 D12 item 7): emptied, made, and listed.
@@ -79,10 +86,17 @@ export function packageFiles(fileStore) {
     mkdir: path => fileStore("fs.write", path).then(s => s.mkdir(path)),
     // A Blob made the file's entry by reference, as a picked file is (LLP 1133.008.000 D2): the page reads none of it.
     // `refusal` is asked inside the store's transaction, and what it returns stops the write.
-    put: (path, blob, refusal) => fileStore("fs.write", path).then(async s => { await s.mkdir(path.slice(0, path.lastIndexOf("/"))); return s.putBlob(path, blob, refusal); }),
+    put: (path, blob, refusal) => fileStore("fs.write", path).then(async s => {
+      await s.mkdir(path.slice(0, path.lastIndexOf("/")));
+      const result = await s.putBlob(path, blob, refusal);
+      fileChanged(path);
+      return result;
+    }),
     putAll: (entries, refusal) => fileStore("fs.write", ...entries.map(e => e.path)).then(async s => {
       await Promise.all([...new Set(entries.map(e => e.path.slice(0, e.path.lastIndexOf("/"))))].map(path => s.mkdir(path)));
-      return s.putBlobs(entries, refusal);
+      const result = await s.putBlobs(entries, refusal);
+      for (const { path } of entries) fileChanged(path);
+      return result;
     }),
     list: path => fileStore("fs.read", path).then(s => s.readdir(path)).catch(error => {
       if (error.code === "grant-missing") throw error;

@@ -55,7 +55,9 @@ function fontCss(k, count) {
   return `${style === 1 ? "italic " : style === 2 ? "oblique " : ""}${weight} ${size}px ${families(textOf(k, 9, count))}`;
 }
 
-// The page's decoded image handles (LLP 1056 D9): src -> { el, w, h, ok, subscribers }.
+// The page's image handles (LLP 1056 D9): src -> { el, ok, subscribers, settle }. `el` is undefined until the
+// first answer, then the decoded Image, or null for an `app:/` file with no URL. `subscribers` are the canvases
+// whose page-side draws asked for it since its last answer.
 const images = new Map();
 
 /** One canvas: the element, its context, and what the replayer keeps. */
@@ -284,19 +286,53 @@ globalThis.exact.canvas2dGlue = function canvas2dGlue(o) {
   }
   // Image handles (LLP 1056 D9): loaded as an `image` node's src resolves,
   // then the runner is told, and the canvases that asked draw again.
+  function answer(src, entry, el, ok) {
+    const w = el?.naturalWidth ?? 0, h = el?.naturalHeight ?? 0;
+    entry.el = el;
+    entry.ok = ok && w > 0 && h > 0;
+    const payload = [src, w, h, entry.ok ? 1 : 0, JSON.stringify([...entry.subscribers])].join("\0");
+    entry.subscribers.clear();
+    exact.send(exact.wasm.exact_canvas_image(exact.writeIn(payload)));
+  }
+  function decode(url, finish) {
+    const el = new Image();
+    el.onload = () => (el.decode ? el.decode().then(() => finish(el, true), () => finish(el, false)) : finish(el, true));
+    el.onerror = () => finish(el, false);
+    el.src = url;
+  }
+  // An `app:/` handle is the app's file as an `image` shows it: the object URL `o.appURL` answers, '' when there
+  // is none. Asked again after `fileChanged`, a URL other than the one last answered is decoded and answered, and
+  // the last picture stays drawable until then. A newer lookup settles the one in flight, whose result is dropped.
+  // Each lookup is in flight (`o.track`) until it has answered or been settled.
+  function loadApp(src, entry) {
+    entry.settle?.();
+    o.track(new Promise(resolve => {
+      entry.settle = resolve;
+      Promise.resolve().then(() => o.appURL(src)).catch(() => "").then(url => {
+        if (entry.settle !== resolve) return;
+        const unchanged = url === (entry.el === null ? "" : entry.el?.src);
+        const finish = (el, ok) => {
+          if (entry.settle !== resolve) return;
+          entry.settle = null;
+          resolve();
+          if (!unchanged) answer(src, entry, el, ok);
+        };
+        if (url && !unchanged) decode(url, finish);
+        else finish(null, false);
+      });
+    }));
+  }
   function load(src, subscriber) {
+    const app = src.startsWith("app:/");
     let entry = images.get(src);
-    if (entry) { if (subscriber !== undefined && !entry.done) entry.subscribers.add(subscriber); return entry; }
-    entry = { el: new Image(), ok: false, done: false, subscribers: new Set(subscriber === undefined ? [] : [subscriber]) };
+    if (entry) {
+      if (subscriber !== undefined && (app || entry.el === undefined)) entry.subscribers.add(subscriber);
+      return entry;
+    }
+    entry = { subscribers: new Set(subscriber === undefined ? [] : [subscriber]) };
     images.set(src, entry);
-    const finish = (ok) => {
-      entry.done = true; entry.ok = ok && entry.el.naturalWidth > 0 && entry.el.naturalHeight > 0;
-      const payload = [src, entry.el.naturalWidth, entry.el.naturalHeight, entry.ok ? 1 : 0, JSON.stringify([...entry.subscribers])].join("\0");
-      exact.send(exact.wasm.exact_canvas_image(exact.writeIn(payload)));
-    };
-    entry.el.onload = () => (entry.el.decode ? entry.el.decode().then(() => finish(true), () => finish(false)) : finish(true));
-    entry.el.onerror = () => finish(false);
-    entry.el.src = exact.assetURL ? exact.assetURL(src) : src;
+    if (app) loadApp(src, entry);
+    else decode(exact.assetURL ? exact.assetURL(src) : src, (el, ok) => answer(src, entry, el, ok));
     return entry;
   }
   // Text is measured on the page, whose document has the app's faces (LLP
@@ -320,7 +356,12 @@ globalThis.exact.canvas2dGlue = function canvas2dGlue(o) {
     const r = JSON.parse(json), entry = load(r.src, r.canvas);
     return entry.ok ? JSON.stringify([entry.el.naturalWidth, entry.el.naturalHeight]) : "";
   }
-  exact.canvas2dHost = { measure, image };
+  /** A write replaced `src` (package-session.js `packageFiles`): its handle, if a canvas asked for one, loads again. */
+  function fileChanged(src) {
+    const entry = images.get(src);
+    if (entry && src.startsWith("app:/")) loadApp(src, entry);
+  }
+  exact.canvas2dHost = { measure, image, fileChanged };
   document.fonts?.addEventListener("loadingdone", () => exact.send(exact.wasm.exact_canvas_fonts()));
   return {
     op(op) {

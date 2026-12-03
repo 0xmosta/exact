@@ -180,8 +180,8 @@ export function afterPaintPieces(load, o) {
       c2d = make({
         views: o.views,
         now: o.now,
-        applyBatch: o.applyBatch,
-        generation: o.generation
+        appURL: o.appURL,
+        track: o.track
       });
       for (const q of c2dQueue.splice(0)) {
         c2d.op(q);
