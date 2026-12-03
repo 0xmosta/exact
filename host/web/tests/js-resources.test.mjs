@@ -125,8 +125,14 @@ test.each([
   ['asks again a source that wrote the store', ['write'], false, ['unread', 'unread'], 'mark'],
   ['asks again a source that read what the refused commit wrote', ['read'], true, ['mark', 'none'], undefined],
   ['hears a source that read a store the refused commit did not write', ['read'], false, ['none'], undefined],
+  ['asks again a declared fetch whose header took what the refused commit wrote', ['declared'], true, ['mark', 'none'], undefined],
 ])('the boot after a refused adoption %s', async (_, does, written, calls, kept) => {
   const rt = await freshRuntime(`store-${does.join('-')}${written}`), asked = [];
+  // A declared fetch whose header takes a kept secret marks its call, not its answer (fetches.js).
+  if (does.includes('declared')) rt.data.reserved = { items: () => {
+    asked.push(rt.Store.get('seen') ?? 'none');
+    return Object.assign(new Promise(() => {}), { call: { seen: { read: true } } });
+  } };
   rt.data.answer = (_source, _args, store) => {
     const read = does.includes('read');
     asked.push(read ? store.get('seen') ?? 'none' : 'unread');

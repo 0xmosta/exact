@@ -207,7 +207,8 @@ function unheard(r, a, ans, writes) {
   if (Store.writes.length > writes) return;
   const of = r.family ?? r, kept = [a, ans];
   const refused = () => {
-    if (ans.store && Store.writes.length < writes) return;
+    // (a declared fetch's read, for a header, is its call's: fetches.js)
+    if ((ans.store || ans.call?.seen?.read) && Store.writes.length < writes) return;
     (of.unheard ??= []).push(kept);
     queueMicrotask(() => (of.unheard = of.unheard.filter(k => k !== kept)));
   };

@@ -144,12 +144,16 @@ if (process.argv.includes('--stress-url')) {
 // Caltrain's by 15 and 2 B, and the starter's lowered by 24 and 13 B. Hello links neither. These eight moved by the
 // two changes' own difference. RealWorld's entry is the same length before compression: the 20 B are in its symbols
 // chunk, and its entry differs in the 64 characters of the chunk names' hashes, which brotli took 122 B more for.
+// The ask after a refused commit also calls again a declared fetch whose header took a store value the refusal put back
+// (follows expo/exact#3010; one condition in resources.js `unheard`): the video player's two were raised by 4 and 11 B
+// and Caltrain's by 106 and 123 B, and the starter's lowered by 4 and 14 B and RealWorld's by 57 and 63 B. Hello does
+// not link it. These eight moved by that change's own difference, most of it the chunk names' hashes (QUEUE.md).
 const JS_TARGET_BYTES = {
   hello: { target: 14 * 1024, entry: 10753, eager: 10753 },
-  starter: { target: 45 * 1024, entry: 57930, eager: 71824 },
-  realworld: { target: 45 * 1024, entry: 78465, eager: 101492 },
-  'video-player': { target: 17 * 1024, entry: 35124, eager: 43936 },
-  caltrain: { target: 25 * 1024, entry: 73789, eager: 111451 },
+  starter: { target: 45 * 1024, entry: 57926, eager: 71810 },
+  realworld: { target: 45 * 1024, entry: 78408, eager: 101429 },
+  'video-player': { target: 17 * 1024, entry: 35128, eager: 43947 },
+  caltrain: { target: 25 * 1024, entry: 73895, eager: 111574 },
 };
 
 const brotli = (b) => brotliCompressSync(b, { params: { [constants.BROTLI_PARAM_QUALITY]: 11, [constants.BROTLI_PARAM_SIZE_HINT]: b.length } }).length;
