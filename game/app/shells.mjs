@@ -7,7 +7,7 @@ import { basename, dirname, isAbsolute, relative, resolve, sep } from 'node:path
 import { fileURLToPath } from 'node:url';
 import { pathWithin } from '../../scripts/paths.mjs';
 import { parseManifest, shaderFiles } from '../../scripts/app.mjs';
-import { lockBlocks, lockChanges, memberRefusal, mergeLockBlocks, outsideSdkLock, series, seriesId, staleLock, takenFromExact2 } from '../../scripts/app-shells.mjs';
+import { lockBlocks, lockChanges, memberRefusal, mergeLockBlocks, outsideSdkLock, seedLock, series, staleLock, takenFromExact2 } from '../../scripts/app-shells.mjs';
 
 // Resolve authored keys in memory before writing the resolved manifest.
 const merge = (base, overrides) => {
@@ -451,43 +451,6 @@ export function withRootPins(sdk, root = rootLock(gameRoot)) {
   return seedLock(sdk, root);
 }
 
-/** `lock` with the registry and path packages of the lock `from` in a semver series `lock` lacks. Cargo prefers
- * every version a lock holds, whether or not anything depends on it yet, so a package new to `lock` resolves at
- * `from`'s version and `lock` keeps its own. A new major of a package `lock` holds is seeded too; a compatible
- * version is not. A series is a name and its semver series whatever the source: a path or git package `lock`
- * holds stands for a registry package of that name and series too, which Cargo then resolves unseeded. An edge
- * `lock` did not have, a held crate's new dependency, is Cargo's to resolve among the versions the merged lock
- * holds: a requirement that admits two of their series may take either. */
-export function seedLock(lock, from) {
-  // Cargo writes a lock with LF; a checkout may have converted the game's.
-  lock = lock.replaceAll('\r\n', '\n');
-  const packages = Bun.TOML.parse(lock).package ?? [];
-  const held = new Set(packages.map(pkg => `${pkg.name} ${series(pkg.version)}`));
-  const pins = lockBlocks(from)
-    .filter(block => (/^source = "registry\+/m.test(block) || !/^source = /m.test(block)) && !held.has(seriesId(block)));
-  if (!pins.length) return lock;
-  // A lock names a dependency by its bare name while it holds one version. A
-  // second version of that name makes the bare edge ambiguous, and Cargo then
-  // resolves it afresh: codespan-reporting's `>=0.1, <0.3` took the root's
-  // unicode-width 0.1.14 over the SDK's 0.2.2. Cargo also resolves afresh an
-  // edge that names a version the merged lock lacks. Each edge therefore names
-  // its version where the merged lock holds two: `lock`'s own on its edges, and
-  // on an added package's edges the merged lock's version in the series `from` chose.
-  const versions = list => list.reduce((map, [name, version]) => map.set(name, (map.get(name) ?? new Set()).add(version)), new Map());
-  const mine = packages.map(pkg => [pkg.name, pkg.version]), theirs = versions((Bun.TOML.parse(from).package ?? []).map(pkg => [pkg.name, pkg.version]));
-  const added = pins.map(block => [/^name = "([^"]+)"/m.exec(block)[1], /^version = "([^"]+)"/m.exec(block)[1]]);
-  const named = (text, edge, to) => edge === to ? text : text.replaceAll(`\n "${edge}",\n`, `\n "${to}",\n`);
-  let seeded = lock, seeds = `\n${pins.join('\n\n')}\n`;
-  for (const [name, all] of versions([...mine, ...added])) {
-    const kept = mine.filter(([own]) => own === name), chose = theirs.get(name) ?? [];
-    if (all.size > 1 && kept.length === 1) seeded = named(seeded, name, `${name} ${kept[0][1]}`);
-    for (const seed of chose) {
-      const merged = [...all].filter(version => series(version) === series(seed));
-      if (merged.length === 1) seeds = named(seeds, chose.size === 1 ? name : `${name} ${seed}`, all.size > 1 ? `${name} ${merged[0]}` : name);
-    }
-  }
-  return `${seeded.trimEnd()}\n${seeds}`;
-}
 const cargoMetadata = (cwd, flags, env) => spawnSync('cargo', ['metadata', ...flags, '--format-version', '1'], {cwd, env, encoding:'utf8', maxBuffer:64 * 1024 * 1024});
 // A lock's versions by package name.
 const lockVersions = text => (text ? Bun.TOML.parse(text).package ?? [] : [])

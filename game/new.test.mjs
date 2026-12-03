@@ -7,6 +7,7 @@ import { cpSync, existsSync, readFileSync, readdirSync, realpathSync, rmSync, mk
 import { resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { createGame } from './new.mjs';
+import { directoryRegistry } from '../scripts/test-workspace.mjs';
 
 // Exercise the copied files unchanged, including their manifests and shared bake.
 test('a newly generated game builds, reports empty pins and captures without editing', async () => {
@@ -631,8 +632,8 @@ test('lockDrift names what exact2 added and moved under a captured lock, never w
 });
 
 test('a captured lock exact2 moved past is named at a build, at generation and at update, left alone, and refreshed at exact2\'s versions', async () => {
-  const {prepareGame,gameDefaults,capturedLockDrift,seedLock,withRootPins}=await import('./app/shells.mjs');
-  const {outsideSdkLock}=await import('../scripts/app-shells.mjs');
+  const {prepareGame,gameDefaults,capturedLockDrift,withRootPins}=await import('./app/shells.mjs');
+  const {outsideSdkLock,seedLock}=await import('../scripts/app-shells.mjs');
   const {createApp}=await import('./new.mjs');
   const root=realpathSync(mkdtempSync(resolve(tmpdir(),'lock-drift-'))), name='drift-game', dir=resolve(root,name);
   const lock=resolve(dir,'Cargo.lock');
@@ -1005,28 +1006,8 @@ if (args[0] === 'test') appendFileSync(process.env.TARGETS_CALLS, JSON.stringify
   } finally { rmSync(root, {recursive:true, force:true}); }
 });
 
-// A Cargo home whose crates.io is a directory of the crates a test publishes, so a resolution needs no network
-// and sees only those versions.
-function directoryRegistry(root) {
-  const manifest = (name, version) => `[package]\nname = "${name}"\nversion = "${version}"\nedition = "2021"\n[lib]\npath = "lib.rs"\n`;
-  const home = resolve(root, 'cargo-home'), vendor = resolve(root, 'registry');
-  const env = {...process.env, CARGO_HOME:home, CARGO_NET_OFFLINE:'true'};
-  const publish = (name, version, dependencies = '') => {
-    const dir = resolve(vendor, name + '-' + version);
-    const toml = manifest(name, version) + '[dependencies]\n' + dependencies;
-    mkdirSync(dir, {recursive:true});
-    writeFileSync(resolve(dir, 'lib.rs'), '');
-    writeFileSync(resolve(dir, 'Cargo.toml'), toml);
-    writeFileSync(resolve(dir, '.cargo-checksum.json'), JSON.stringify({files:{}, package:createHash('sha256').update(toml).digest('hex')}));
-  };
-  mkdirSync(home);
-  writeFileSync(resolve(home, 'config.toml'), `[source.crates-io]\nreplace-with = "fixture"\n[source.fixture]\ndirectory = ${JSON.stringify(vendor)}\n`);
-  cpSync(resolve(import.meta.dir, '../rust-toolchain.toml'), resolve(root, 'rust-toolchain.toml'));
-  return {env, manifest, publish};
-}
-
 test('a seeded lock keeps its versions and resolves a dependency new to it at the seed\'s version, not the newest', async () => {
-  const {seedLock} = await import('./app/shells.mjs');
+  const {seedLock} = await import('../scripts/app-shells.mjs');
   const root = mkdtempSync(resolve(tmpdir(), 'seed-game-lock-'));
   try {
     const {env, manifest, publish} = directoryRegistry(root);

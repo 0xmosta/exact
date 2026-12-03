@@ -782,8 +782,8 @@ ${patchLines(gpu, pathWithin).join('\n')}
 /** Each package a lock holds from a registry or git that `sdk` (exact2's lock) does not hold at that version and
  * checksum: what an app's own crates added (LLP 1153.003 D1.4). Path packages are exact2's or the app's own. */
 export function outsideExact2(lock, sdk) {
-  const paths = new Set((Bun.TOML.parse(lock).package ?? []).filter(pkg => !pkg.source).map(pkg => pkg.name));
-  return outsideSdkLock(lock, sdk, paths);
+  // A path package's identity is its name and version alone; one from a registry or git names its source too.
+  return outsideSdkLock(lock, sdk, new Set()).filter(id => id.split(' ').length > 2);
 }
 const listed = (items, most = 6) => items.length > most ? `${items.slice(0, most).join(', ')}, … (${items.length} in all)` : items.join(', ');
 
@@ -1137,13 +1137,15 @@ export function settleLock(dir, workspace, captured = resolve(dir, 'Cargo.lock')
   return JSON.parse(result.stdout);
 }
 
-/** `bun exact.mjs lock` for a generated workspace (LLP 1153.003 D1.4): resolve from the captured lock when present,
- * otherwise from exact2's, fetching what the graph lacks. Capture the result when it leaves exact2's lock or a
- * lock was captured before. What it did, as a line. */
+/** `bun exact.mjs lock` for a generated workspace (LLP 1153.003 D1.4, D5.1): Cargo starts from the captured lock
+ * seeded with exact2's (`seedLock`), so a package new to it resolves at exact2's version, or from exact2's lock when
+ * the app has captured none, and fetches what the graph lacks. The result is captured when it leaves exact2's lock
+ * or a lock was captured before. What it did, as a line. */
 export function lockShells(dir, workspace, captured = resolve(dir, 'Cargo.lock')) {
   const shell = resolve(workspace, 'Cargo.lock'), sdk = readFileSync(resolve(ROOT, 'Cargo.lock'), 'utf8');
   const before = existsSync(captured) ? readFileSync(captured, 'utf8') : null;
-  writeFileSync(shell, before ?? sdk);
+  const current = before?.replaceAll('\r\n', '\n'), start = before === null ? sdk : seedLock(before, sdk);
+  writeFileSync(shell, start);
   const options = { cwd: workspace, env: cargoEnvironment(), stdio: ['ignore', 'ignore', 'pipe'], encoding: 'utf8' };
   let result = spawnSync('cargo', ['metadata', '--offline', '--format-version', '1'], options);
   if (result.status !== 0) {
@@ -1152,11 +1154,21 @@ export function lockShells(dir, workspace, captured = resolve(dir, 'Cargo.lock')
   }
   if (result.status !== 0) {
     if (before !== null) writeFileSync(shell, before);
-    throw new Error(`could not resolve ${captured}: ${result.stderr || result.error?.message}`);
+    // Cargo holds a seeded version as it does a captured one, and refuses a manifest that asks of it what it lacks.
+    const whose = before === null ? "exact2's" : `${basename(captured)}'s or, for a package new to it, exact2's`;
+    const locked = /\(locked to /.test(result.stderr ?? '') ? `\nThe version Cargo says a package is locked to is ${whose}. Where that version lacks what a manifest asks of it (a feature, say), require a version that has it.` : '';
+    throw new Error(`could not resolve ${captured}: ${result.stderr || result.error?.message}${locked}`);
   }
   const after = readFileSync(shell, 'utf8');
+  // Cargo prunes the lock it started from to the workspace's graph. One left as written, with packages the capture
+  // lacks, was not the lock Cargo resolved.
+  if (after === start && start !== current) {
+    if (before !== null) writeFileSync(shell, before);
+    throw new Error(`could not resolve ${captured}: Cargo resolved ${workspace} and left its Cargo.lock as it was, so Cargo's configuration keeps the lock elsewhere (\`resolver.lockfile-path\`, CARGO_RESOLVER_LOCKFILE_PATH). The app's lock is the workspace's: run this without that setting.`);
+  }
   if (before === null && !outsideExact2(after, sdk).length) return `${workspace} resolves against exact2's lock; the app's crates there add nothing, so it commits no ${basename(captured)} of its own`;
-  writeChanged(captured, after);
+  // Cargo rewrites the seeded lock with LF: a capture that differs only by a checkout's CRLF stays as it is.
+  if (current !== after) writeChanged(captured, after);
   const changes = lockChanges(before, after);
   return before === null ? `${captured}: captured (${(Bun.TOML.parse(after).package ?? []).length} packages); commit it`
     : `${captured}: ${changes.length ? `resolved\n${changes.join('\n')}` : 'current; no changes'}`;
@@ -1198,8 +1210,73 @@ export async function bringPlatform(dir, platform, { report = null, os = process
 
 // Cargo's compatible semver series: 1.x, 0.37.x, 0.0.3.
 export const series = version => { const [major, minor, patch] = String(version).split('.'); return major !== '0' ? major : minor !== '0' ? `0.${minor}` : `0.0.${patch}`; };
-export const seriesId = block => `${/^name = "([^"]+)"/m.exec(block)?.[1]} ${series(/^version = "([^"]+)"/m.exec(block)?.[1])}`;
-export const lockBlocks = text => text.split(/\n(?=\[\[package\]\]\n)/).slice(1).map(block => block.trimEnd());
+const seriesId = block => `${/^name = "([^"]+)"/m.exec(block)?.[1]} ${series(/^version = "([^"]+)"/m.exec(block)?.[1])}`;
+/** A lock's `[[package]]` tables in the file's order, without what precedes or follows them (the header, `[[patch.unused]]`). */
+export const lockBlocks = text => (text.match(/^\[\[package\]\]\n(?:(?!\[).*\n?)*/gm) ?? []).map(block => block.trimEnd());
+
+// A git source without its revision: one repository and reference, as a dependency entry writes it.
+const lockSource = pkg => (pkg.source ?? '').split('#', 1)[0];
+
+// A lock's dependency entry, read and written as Cargo does (`lookup_id` and `encodable_package_id` in
+// cargo/src/cargo/core/resolver/encode.rs): the bare name while the lock holds one package of that name, with
+// the version while it holds one of that name and version, and otherwise with the source, which a path package lacks.
+function lockDependency(dep, byName) {
+  const [, name, version, source] = /^(\S+)(?: ([^\s(]+))?(?: \((.*)\))?$/.exec(dep) ?? [];
+  const packages = byName.get(name);
+  if (!packages) return;
+  let matches = packages.filter(pkg => pkg.version === (version ?? packages[0].version));
+  if (!version && matches.length !== packages.length) return;
+  if (source) matches = matches.filter(pkg => lockSource(pkg) === source.split('#', 1)[0]);
+  if (matches.length === 1) return matches[0];
+  const paths = source ? [] : matches.filter(pkg => !pkg.source);
+  if (paths.length === 1) return paths[0];
+}
+
+function encodeLockDependency(pkg, byName) {
+  const packages = byName.get(pkg.name);
+  if (packages.length === 1) return pkg.name;
+  const versioned = `${pkg.name} ${pkg.version}`;
+  if (!pkg.source || packages.filter(other => other.version === pkg.version).length === 1) return versioned;
+  return `${versioned} (${lockSource(pkg)})`;
+}
+
+/** `lock` with the packages of the lock `from` whose name, semver series and source it does not hold. Cargo holds
+ * a dependency new to a lock to a version the lock has, whether or not anything depended on it before, so a
+ * package new to `lock` resolves at `from`'s version and `lock` keeps its own. A new major of a package `lock`
+ * holds is seeded too, and so is a registry package `lock` holds only from a path or git source; a compatible
+ * version from the same source is not. Cargo resolves afresh a dependency entry that is ambiguous or names a
+ * package the lock lacks, so each is written for the merged lock: `lock`'s entries keep their packages, and an
+ * added package's name the package `lock` holds at that version, else in that series and source, else the
+ * added one. An edge `lock` did not have, a held crate's new dependency, is Cargo's to resolve among the
+ * versions the merged lock holds: a requirement that admits two of their series may take either. */
+export function seedLock(lock, from) {
+  // Cargo writes a lock with LF; a checkout may have converted one.
+  lock = lock.replaceAll('\r\n', '\n');
+  from = from.replaceAll('\r\n', '\n');
+  const own = Bun.TOML.parse(lock).package ?? [], incoming = Bun.TOML.parse(from).package ?? [];
+  const key = pkg => `${pkg.name} ${series(pkg.version)} ${lockSource(pkg)}`;
+  const id = pkg => `${pkg.name} ${pkg.version} ${lockSource(pkg)}`;
+  const held = new Map(own.map(pkg => [key(pkg), pkg])), same = new Map(own.map(pkg => [id(pkg), pkg]));
+  const added = new Set(incoming.filter(pkg => !held.has(key(pkg))));
+  if (!added.size) return lock;
+
+  const ownByName = Map.groupBy(own, pkg => pkg.name);
+  const incomingByName = Map.groupBy(incoming, pkg => pkg.name);
+  const mergedByName = Map.groupBy([...own, ...added], pkg => pkg.name);
+  const rewrite = (text, byName, remap) => text.replace(/^dependencies[ \t]*=[ \t]*\[(?:[^"\]]|"[^"\n]*")*\]/gm, list =>
+    list.replace(/"([^"\n]+)"/g, (edge, dep) => {
+      const target = lockDependency(dep, byName);
+      const pkg = target && remap(target);
+      return pkg ? `"${encodeLockDependency(pkg, mergedByName)}"` : edge;
+    }));
+  const pins = lockBlocks(from).flatMap((block, index) => added.has(incoming[index])
+    ? [rewrite(block, incomingByName, pkg => added.has(pkg) ? pkg : same.get(id(pkg)) ?? held.get(key(pkg)))]
+    : []);
+  // The added packages go where Cargo writes packages, ahead of `[[patch.unused]]`, so a seeded lock can seed another.
+  const seeded = rewrite(lock, ownByName, pkg => pkg), tables = seeded.search(/\n\[(?!\[package\]\]\n)/);
+  const end = tables < 0 ? seeded.length : tables;
+  return `${seeded.slice(0, end).trimEnd()}\n\n${pins.join('\n\n')}\n${seeded.slice(end)}`;
+}
 
 // Git revisions belong to one source, as Cargo's update of a locked git dependency does.
 const lockSeriesSource = block => `${seriesId(block)} ${/^source = "([^"#]*)/m.exec(block)?.[1] ?? ''}`;

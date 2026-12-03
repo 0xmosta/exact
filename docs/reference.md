@@ -7660,6 +7660,9 @@ the starter's source (the view's shapes are generated into it by `contract rust`
 beside app.json, listed in `.gitignore`, so they use exact2's compiler and the app's `target/`. The
 workspace resolves against exact2's `Cargo.lock` until the crate needs a version that lock lacks; a build
 then stops and says to run `bun exact.mjs lock`, which captures `Cargo.lock` beside app.json. Commit it.
+Run it again when a dependency changes: the lock keeps the versions it holds and takes exact2's for each
+package new to it. Cargo treats both as locked: to use a feature such a version lacks, require a version
+that has it.
 
 An app that `exact new --rust` made with `apple/` and `web/` crates and a root `Cargo.toml`, or one that
 copied the generated workspace up only for a data or GPU crate, moves by hand:
