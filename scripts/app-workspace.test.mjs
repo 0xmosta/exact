@@ -425,7 +425,7 @@ test('ordinary GPU ownership requires its own manifest and matching metadata dir
   assert.equal(app().hasGpu,false);
   // A gpu/ crate of another name is not skipped in silence: the build names the package it must be.
   write('game/ordinary/foo/gpu/Cargo.toml','[package]\nname="some-other-gpu"\nversion="0.1.0"\n');
-  assert.throws(() => app().hasGpu, /gpu\/Cargo\.toml names the package some-other-gpu; the app's GPU module must be named foo-gpu/);
+  assert.throws(() => app().hasGpu, /gpu[/\\]Cargo\.toml: \[package\] name is "some-other-gpu"; it must be "<prefix>-gpu" \(here "foo-gpu"\), the app's resolved crate prefix followed by "-gpu", because the module's library is found by that name$/);
 }), 60_000);
 
 test('missing game entry refuses by key at resolve time', () => fixture(({app, dir, write}) => {
@@ -1166,7 +1166,7 @@ test('a gpu/ crate that is not the app\'s GPU module is named, not skipped', asy
       return resolveApp();
     };
     assert.equal(app('field-log-gpu', ['data', 'gpu']).hasGpu, true);
-    assert.throws(() => app('my-app-gpu', ['data', 'gpu']).hasGpu, /gpu\/Cargo\.toml names the package my-app-gpu; the app's GPU module must be named field-log-gpu$/);
+    assert.throws(() => app('my-app-gpu', ['data', 'gpu']).hasGpu, /gpu[/\\]Cargo\.toml: \[package\] name is "my-app-gpu"; it must be "<prefix>-gpu" \(here "field-log-gpu"\), the app's resolved crate prefix followed by "-gpu", because the module's library is found by that name$/);
     assert.throws(() => app('field-log-gpu', ['data']).hasGpu, /gpu\/Cargo\.toml \(field-log-gpu\) is not a member of the app's Cargo workspace: add "gpu" to its members$/);
   } finally {
     if (was === undefined) delete process.env.EXACT_APP_DIR; else process.env.EXACT_APP_DIR = was;

@@ -1,19 +1,24 @@
 # Recipe: a GPU module (a canvas drawn in Rust)
 
-For WGSL alone, see [fragment shaders](gpu-shader.md). See also [device requirements](../reference.md#gpu-device-requirements).
+WGSL alone: [fragment shaders](gpu-shader.md). [Device requirements](../reference.md#gpu-device-requirements).
 
-A `canvas surface=name(…)` that no data module draws uses `gpu/` beside `app.json`,
-loaded after first pixel. Implement `exact_gpu::Surface`; see `apps/caltrain/gpu`.
-`exact_gpu::wgpu` is wgpu 30; `gpu/README.md` covers its use.
+A `canvas surface=name(…)` no data module draws loads `gpu/` beside `app.json` after
+first pixel (`exact_gpu::Surface`, `apps/caltrain/gpu`; `exact_gpu::wgpu` is wgpu 30,
+`gpu/README.md`).
 
-Name the crate after the app plus `-gpu`. Use the workspace versions for all
-three web dependencies that `module!` exports through.
+Set `[package] name` to `<prefix>-gpu` (Exact finds the library by name): `<prefix>` is
+an authored host crate prefix, else `package.json` `name` (or folder name) as a lowercase
+hyphenated slug, with `app-` before a leading digit and `-app` on an SDK crate collision
+(`"@acme/field-log"` -> `acme-field-log-gpu`, `"exact"` -> `exact-app-gpu`). Omit
+`[lib] name` or match `[package] name` with hyphens as underscores (`field_log_gpu`). If
+renaming the app's package changes `<prefix>`, rename the GPU crate (and `[lib] name` if
+set), run `bun exact.mjs lock`, and commit any lock file it writes.
 
-1. Create `gpu/Cargo.toml` as below. Exact generates its workspace at
-   `.exact/gpu/` (LLP 1153.003 D5.1). The app needs no root `Cargo.toml`.
-2. Add the canvas and run `bun exact.mjs web-build` or `bun exact.mjs mac`.
-3. The workspace uses Exact's lockfile. If a dependency needs another version
-   or crate, run `bun exact.mjs lock` and commit the resulting `Cargo.gpu.lock` beside `app.json`.
+1. Add `gpu/Cargo.toml` (workspace versions: `exact-gpu`, wasm32 deps). Exact generates
+   `.exact/gpu/` (LLP 1153.003 D5.1); no root `Cargo.toml`.
+2. Add the canvas; run `bun exact.mjs web-build` or `bun exact.mjs mac`.
+3. Uses Exact's lockfile; for other crates/versions, run `bun exact.mjs lock` and commit
+   `Cargo.gpu.lock` if written.
 
 ```toml
 [package]
@@ -36,36 +41,26 @@ wasm-bindgen-futures.workspace = true
 web-sys.workspace = true
 ```
 
-`gpu/src/lib.rs`, one surface that clears its canvas:
+`gpu/src/lib.rs`:
 
 ```rust
 use exact_gpu::{wgpu, Frame, Registry, Surface, SurfaceError, Value};
-
 struct Clear;
-
 impl Surface for Clear {
-    fn bind(&mut self, _inputs: &[Value], _at_ms: Option<f64>) -> Result<(), SurfaceError> {
-        Ok(())
-    }
-    fn render(&mut self, _frame: &Frame, _device: &wgpu::Device, _queue: &wgpu::Queue,
-        encoder: &mut wgpu::CommandEncoder, target: &wgpu::TextureView, _format: wgpu::TextureFormat) -> bool {
-        encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: target, depth_slice: None, resolve_target: None,
-                ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLUE), store: wgpu::StoreOp::Store },
-            })],
-            ..Default::default()
+    fn bind(&mut self, _: &[Value], _: Option<f64>) -> Result<(), SurfaceError> { Ok(()) }
+    fn render(&mut self, _: &Frame, _: &wgpu::Device, _: &wgpu::Queue,
+        enc: &mut wgpu::CommandEncoder, view: &wgpu::TextureView, _: wgpu::TextureFormat) -> bool {
+        use wgpu::*;
+        enc.begin_render_pass(&RenderPassDescriptor {
+            color_attachments: &[Some(RenderPassColorAttachment {
+                view, depth_slice: None, resolve_target: None,
+                ops: Operations { load: LoadOp::Clear(Color::BLUE), store: StoreOp::Store },
+            })], ..Default::default()
         });
         false
     }
 }
-
-fn clear() -> Box<dyn Surface> {
-    Box::new(Clear)
-}
-
-pub static REGISTRY: Registry = Registry { surfaces: &[("clear", 0, clear)], shaders: &[] };
-
+pub static REGISTRY: Registry = Registry { surfaces: &[("clear", 0, || Box::new(Clear))], shaders: &[] };
 exact_gpu::module!(REGISTRY);
 ```
 
@@ -73,14 +68,8 @@ exact_gpu::module!(REGISTRY);
 canvas surface=clear() width=200 height=120 testId="sky"
 ```
 
-Register the positional limit. It must match any fields declared by
-`Surface::arguments()`. A short positional call fills trailing fields with
-their defaults.
-
-Return `true` from `Surface::wants_input` for raw events in `Surface::input`.
-On macOS, Contract's `pointerdown` runs before the surface receives the press.
-`pointermove`, `pointerup`, `wheel` and `contextmenu` handlers also run.
-Update a camera in one handler so each gesture moves it once.
-
-Native surfaces get file paths through [`Surface::storage`](../reference.md#gpu-storage).
-On the web, use browser storage APIs.
+Register the positional limit; match any `Surface::arguments()` fields (short calls fill
+trailing defaults). Return `true` from `wants_input` for `Surface::input`. On macOS,
+Contract's `pointerdown` (before the surface), `pointermove`, `pointerup`, `wheel` and
+`contextmenu` also run; update a camera in one handler. Native paths:
+[`Surface::storage`](../reference.md#gpu-storage); web: browser storage APIs.

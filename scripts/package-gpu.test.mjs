@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, resolve } from 'node:path';
-import { ensurePackageGpu, findLinuxBin, gpuModules, gpuVersionMatches, gpuView, gpuWorkspaceInputs, joinMetadata, outsideExact2, packageGpuLock, packageGpuManifest, SDK_CRATES, settlePackageGpu, settlePackageGpuLock, unregisteredSurfaces } from './app-shells.mjs';
+import { appCrateName, ensurePackageGpu, findLinuxBin, gpuModules, gpuVersionMatches, gpuView, gpuWorkspaceInputs, joinMetadata, joinsGpu, outsideExact2, packageGpuLock, packageGpuManifest, SDK_CRATES, settlePackageGpu, settlePackageGpuLock, unregisteredSurfaces } from './app-shells.mjs';
 import { fresh } from '../host/web-js/module.mjs';
 import { withoutExtensions } from '../host/apple/extensions.mjs';
 import { bakeTarget, HOST_DEV, linuxBinary, linuxBuild, patchLines } from './app.mjs';
@@ -626,3 +626,28 @@ test('a package resolves with an empty Cargo cache before enforcing its shipped 
     rmSync(dir, { recursive: true, force: true });
   }
 }, 60000);
+
+test('joinsGpu refuses a generated-workspace GPU crate whose package name does not match the app', () => {
+  const dir = mkdtempSync(resolve(tmpdir(), 'exact-gpu-joins-'));
+  try {
+    mkdirSync(resolve(dir, 'gpu'), { recursive: true });
+    writeFileSync(resolve(dir, 'gpu/Cargo.toml'), '[package]\nname = "soma-demo-gpu"\nworkspace = "../.exact/gpu"\n');
+    assert.throws(
+      () => joinsGpu(dir, 'exact-build-seed-gpu'),
+      /gpu[/\\]Cargo\.toml: \[package\] name is "soma-demo-gpu"; it must be "<prefix>-gpu" \(here "exact-build-seed-gpu"\), the app's resolved crate prefix followed by "-gpu", because the module's library is found by that name$/,
+    );
+    writeFileSync(resolve(dir, 'gpu/Cargo.toml'), '[package]\nworkspace = "../.exact/gpu"\n');
+    assert.throws(
+      () => joinsGpu(dir, 'exact-build-seed-gpu'),
+      /gpu[/\\]Cargo\.toml: \[package\] name is missing; it must be "<prefix>-gpu" \(here "exact-build-seed-gpu"\), the app's resolved crate prefix followed by "-gpu", because the module's library is found by that name$/,
+    );
+    writeFileSync(resolve(dir, 'package.json'), JSON.stringify({ name: 'exact' }));
+    writeFileSync(resolve(dir, 'gpu/Cargo.toml'), '[package]\nname = "exact-gpu"\nworkspace = "../.exact/gpu"\n');
+    assert.throws(
+      () => joinsGpu(dir, `${appCrateName(dir)}-gpu`),
+      /gpu[/\\]Cargo\.toml: \[package\] name is "exact-gpu"; it must be "<prefix>-gpu" \(here "exact-app-gpu"\), the app's resolved crate prefix followed by "-gpu", because the module's library is found by that name$/,
+    );
+    writeFileSync(resolve(dir, 'gpu/Cargo.toml'), '[package]\nname = "exact-build-seed-gpu"\nworkspace = "../.exact/gpu"\n');
+    assert.equal(joinsGpu(dir, 'exact-build-seed-gpu'), true);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});

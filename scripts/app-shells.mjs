@@ -802,11 +802,17 @@ export function settleShells(dir, manifest, name) {
   return gpu;
 }
 
+/** Refusal text for a `gpu/Cargo.toml` whose `[package] name` does not match `expected`. */
+export function gpuCrateNameRefusal(manifest, found, expected) {
+  const actual = found != null ? JSON.stringify(found) : 'missing';
+  return `${manifest}: [package] name is ${actual}; it must be "<prefix>-gpu" (here ${JSON.stringify(expected)}), the app's resolved crate prefix followed by "-gpu", because the module's library is found by that name`;
+}
+
 /** Whether `gpu/` beside app.json joins the generated GPU workspace; one there not named `crate` is refused. */
 export function joinsGpu(dir, crate) {
   const member = appCrates(dir).find(c => c.dir === resolve(dir, 'gpu'));
   if (member?.joins !== 'gpu') return false;
-  if (member.name !== crate) throw new Error(`${member.manifest} names the package ${member.name ?? 'nothing'}; the app's GPU module must be named ${crate}`);
+  if (member.name !== crate) throw new Error(gpuCrateNameRefusal(member.manifest, member.name, crate));
   return true;
 }
 
