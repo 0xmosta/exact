@@ -11,7 +11,7 @@ import { basename, delimiter, dirname, relative, resolve } from 'node:path';
 import { appleArtifacts, appleRunBinary } from '../host/apple/build.mjs';
 import { notBuildInput, receiptChanges, refuseBinaryBackend } from './agent-launch.mjs';
 import { directoryInputSnapshot } from './cargo-dep-info.mjs';
-import { buildArgs, buildFirst, buildReason, childFailure, failureSummary, linuxRebuild, lockHolder, logged, nativeBuild, overrideDir, planOverride, planSource, planSources, ownVerb, prebuild, rebuildCommand, refuseBuild } from './agent-build.mjs';
+import { buildArgs, buildFirst, buildReason, childFailure, failureSummary, linuxRebuild, lockHolder, logged, nativeBuild, overrideDir, planOverride, planSource, planSources, ownVerb, prebuild, rebuildCommand, refuseBuild, waitForBuild } from './agent-build.mjs';
 import { openStdio } from './agent-stdio.mjs';
 import { bakeOutput, hermesBundle, hermesTarget, linuxBinary, resolveApp, windowsFile, PINNED_RUST } from './app.mjs';
 import { recordBuiltSettings } from '../js/bake/src/__exact_env.mjs';
@@ -758,13 +758,12 @@ test('a build already running ends before the check: the drive neither races it 
     process.env.EXACT_APP_DIR = dir;
     const app = resolveApp('busy-log'), lock = appleArtifacts(app).lock;
     mkdirSync(dirname(lock), { recursive: true });
-    // This process holds the claim, as a background `bun exact.mjs ios` would, and lets it go in a moment.
+    // This process holds the claim, as a background `bun exact.mjs ios` would, through the wait's first pause and lets it go in the second. A pause ends on a later turn of the event loop, so a build begun without awaiting the wait finds the claim held.
     writeFileSync(lock, JSON.stringify({ pid: process.pid, app: app.id, source: dir, started: new Date().toISOString() }) + '\n');
-    setTimeout(() => rmSync(lock), 400);
-    const said = [], started = Date.now();
-    const code = await buildFirst('ios', app, { say: line => said.push(line), build: async () => ({ code: 0, output: '' }) });
+    const said = [], pauses = [], began = [], pause = () => new Promise(done => setImmediate(() => { if (pauses.push(existsSync(lock)) === 2) rmSync(lock); done(); }));
+    const code = await buildFirst('ios', app, { say: line => said.push(line), wait: (it, say) => waitForBuild(it, say, pause), build: async () => (began.push(existsSync(lock)), { code: 0, output: '' }) });
     assert.equal(code, 0);
-    assert.ok(Date.now() - started >= 350, 'it waited for the claim');
+    assert.deepEqual([pauses, began], [[true, true], [false]], 'it read the claim until it was let go, and built then');
     assert.deepEqual(said.map(l => l.split(':')[0]), ['waiting for the Apple build of busy-log already running', 'building for iOS']);
   } finally {
     if (previous === undefined) delete process.env.EXACT_APP_DIR; else process.env.EXACT_APP_DIR = previous;
@@ -1107,15 +1106,16 @@ test('an Apple bake says the web-only symbol warnings in one line', async () => 
 test('a long build says how long it has run and its last step, then a lock it waits on', async () => {
   const dir = mkdtempSync(resolve(tmpdir(), 'exact-logged-')), said = [];
   try {
-    const script = 'console.log("   Compiling exact-kernel v0.1.0"); await Bun.sleep(400); console.error("    Blocking waiting for file lock on package cache"); await Bun.sleep(400);';
-    const { code } = await logged(process.execPath, ['-e', script], resolve(dir, 'build.log'), { say: line => said.push(line), every: 100 });
-    assert.equal(code, 0);
-    // A tick may come before the child has said anything (a loaded machine starts Bun slowly); a later one quotes its step.
+    // The build prints its next line only after a note has quoted the last: `say` leaves a file named for the line, and the build waits for it. A note before its first line quotes none.
+    const script = 'const end = Date.now() + 20_000, heard = async word => { for (; !await Bun.file(word).exists(); await Bun.sleep(50)) if (Date.now() > end) { console.error(`no note quoted ${word}`); process.exit(1); } }; console.log("   Compiling exact-kernel v0.1.0"); await heard("Compiling"); console.error("    Blocking waiting for file lock on package cache"); await heard("Blocking");';
+    const say = line => { said.push(line); const word = /Compiling|Blocking/.exec(line)?.[0]; if (word) writeFileSync(resolve(dir, word), ''); };
+    const { code, output } = await logged(process.execPath, ['-e', script], resolve(dir, 'build.log'), { cwd: dir, say, every: 100, holder: line => line.endsWith('package cache') && 'held by: 4242 cargo' });
+    assert.equal(code, 0, output);
     assert.ok(said.some(line => /^ {2}still building \(\d+ s\): Compiling exact-kernel v0\.1\.0$/.test(line)), said.join('\n'));
-    assert.ok(said.some(line => /Blocking waiting for file lock on package cache, (held by|cargo running|its holder)/.test(line)), said.join('\n'));
+    assert.ok(said.some(line => /^ {2}still building \(\d+ s\): Blocking waiting for file lock on package cache, held by: 4242 cargo$/.test(line)), said.join('\n'));
     assert.match(readFileSync(resolve(dir, 'build.log'), 'utf8'), /Compiling exact-kernel/);
   } finally { rmSync(dir, { recursive: true, force: true }); }
-}, 30_000); // Naming the lock's holder runs `lsof`, which takes seconds on a Mac running many processes.
+}, 30_000); // Longer than the 20 s the build waits for its notes, so a missing note fails the case by name.
 
 test("a package-cache lock's holder is named by the process that has the file open", () => {
   const calls = [];
