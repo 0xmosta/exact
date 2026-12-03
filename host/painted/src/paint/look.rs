@@ -140,6 +140,16 @@ pub(crate) fn luminance(color: [u8; 4]) -> f32 {
     0.2126 * linear(color[0]) + 0.7152 * linear(color[1]) + 0.0722 * linear(color[2])
 }
 
+/// A straight-alpha fill over an opaque base.
+pub(crate) fn over(fill: [u8; 4], base: [u8; 4]) -> [u8; 4] {
+    let a = u32::from(fill[3]);
+    let mut result = [255; 4];
+    for i in 0..3 {
+        result[i] = ((u32::from(fill[i]) * a + u32::from(base[i]) * (255 - a) + 127) / 255) as u8;
+    }
+    result
+}
+
 /// The ink that reads on `fill`: white, until the fill is light enough that
 /// black reads better (CIE lightness above 49, the sheet's own threshold).
 pub(crate) fn ink_on(fill: [u8; 4]) -> [u8; 4] {
@@ -156,16 +166,14 @@ pub(crate) fn ink_on(fill: [u8; 4]) -> [u8; 4] {
     }
 }
 
-/// The accent a control paints in and the ink that reads on it: the node's
-/// `accent-color` where it sets one, else the `AccentColor` role.
-pub(crate) fn accents(authored: Option<[u8; 4]>, dark: bool) -> ([u8; 4], [u8; 4]) {
-    let accent = authored.unwrap_or_else(|| role("AccentColor", dark));
-    let ink = if authored.is_none() {
-        contrast().map_or_else(|| ink_on(accent), |p| p.highlighted_text)
+/// The ink that reads on `fill` as it shows over `ground`, which is read
+/// only for a translucent fill.
+pub(super) fn ink_over(fill: [u8; 4], ground: impl FnOnce() -> [u8; 4]) -> [u8; 4] {
+    if fill[3] == 255 {
+        ink_on(fill)
     } else {
-        ink_on(accent)
-    };
-    (accent, ink)
+        ink_on(over(fill, ground()))
+    }
 }
 
 /// The page's own colour under a scheme: the `-exact-background` role (LLP

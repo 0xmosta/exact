@@ -1,7 +1,7 @@
 //! Material 3's icon buttons (`IconButton.kt`, `IconButtonDefaults.kt`,
 //! Compose Material 3 1.4): what a button holding only a symbol is under the
 //! Material look (LLP 1115.001 D9).
-use super::super::{look, Painter, Shape};
+use super::super::{control::Accent, look, Painter, Shape, Walk};
 use super::{material_dp, material_number};
 use crate::presenter::Material;
 use exact_kernel::generated::metric;
@@ -51,17 +51,17 @@ impl Painter {
     /// `onSurface` at the `icon-button-disabled` rows' opacities. The standard
     /// and outlined buttons draw in `LocalContentColor`, which on a surface is
     /// `onSurface` (not the tokens' `onSurfaceVariant`, which only the
-    /// `*VibrantColors` take). `accent` and
-    /// `on_accent` are `primary` and `onPrimary` unless the author wrote an
-    /// accent. Held, an authored press background over it.
+    /// `*VibrantColors` take). `accent` is `primary`, with `onPrimary` its
+    /// ink, unless the author wrote an accent. Held, an authored press
+    /// background over it.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn material_icon_button(
         &mut self,
         node: &NodeRef<'_>,
         shape: &Shape,
         kind: IconButton,
-        accent: [u8; 4],
-        on_accent: [u8; 4],
+        accent: Accent,
+        walk: &Walk<'_, '_>,
         pressed_background: super::PressBackground,
         ts: Transform,
     ) -> [u8; 4] {
@@ -76,7 +76,7 @@ impl Painter {
         let variant = role(Material::OnSurfaceVariant, "-exact-secondary-label", dark);
         // (container, content, outline) enabled.
         let (container, content, outline) = match kind {
-            IconButton::Standard => (None, if checked { accent } else { on_surface }, false),
+            IconButton::Standard => (None, if checked { accent.color } else { on_surface }, false),
             IconButton::Tonal if checked => (
                 Some(role(Material::Secondary, "AccentColor", dark)),
                 role(Material::OnSecondary, "AccentColorText", dark),
@@ -96,7 +96,13 @@ impl Painter {
                 variant,
                 false,
             ),
-            IconButton::Filled => (Some(accent), on_accent, false),
+            // Disabled, both colours are replaced below: no ground is read.
+            IconButton::Filled if disabled => (Some(accent.color), on_surface, false),
+            IconButton::Filled => (
+                Some(accent.color),
+                accent.ink(|| self.ink_ground(walk, node.id)),
+                false,
+            ),
             IconButton::Outlined if checked => (
                 Some(role(Material::InverseSurface, "-exact-label", dark)),
                 role(Material::InverseOnSurface, "Canvas", dark),

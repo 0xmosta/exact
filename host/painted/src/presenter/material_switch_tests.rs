@@ -53,6 +53,14 @@ fn pixel(p: &mut Presenter<()>, x: f32, y: f32) -> [u8; 4] {
 }
 
 #[test]
+fn material_translucent_accent_takes_the_ink_that_reads_over_its_ground() {
+    if material_process() {
+        super::accent_tests::assert_accent_ink(true);
+        super::accent_tests::assert_designed_accent_ink(Some(&baseline_palette()));
+    }
+}
+
+#[test]
 fn materials_switch_draws_outlined_off_track_and_m3_geometry() {
     if !material_process() {
         return;

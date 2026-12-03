@@ -135,9 +135,9 @@ pub(crate) struct Stage {
     pub(crate) rest: Vec<ViewId>,
     /// Their ancestors below the navigation root, kept as complete branches.
     around: Vec<ViewId>,
-    /// The routes drawn on a sheet's own ground: a background their author
-    /// did not write is not painted.
-    pub(crate) bare: Vec<ViewId>,
+    /// The routes drawn on a sheet's own ground, each with the container
+    /// fill under it: a background their author did not write is not painted.
+    pub(crate) bare: Vec<(ViewId, [u8; 4])>,
     pub(crate) items: Vec<Item>,
     /// The open and closing sheets over their scrims, drawn after the page.
     pub(crate) sheets: Vec<Item>,
@@ -154,6 +154,23 @@ pub(crate) struct Stage {
     /// The top bars' transforms as drawn this frame.
     #[cfg(test)]
     pub(crate) bars: Vec<Transform>,
+}
+
+impl Stage {
+    /// The container fill under `id`, where it is a route drawn on a
+    /// sheet's ground; `[0; 4]` where the sheet's own route paints it.
+    pub(super) fn sheet_ground(&self, id: ViewId) -> Option<[u8; 4]> {
+        self.bare
+            .iter()
+            .find(|(route, _)| *route == id)
+            .map(|(_, fill)| *fill)
+    }
+
+    /// Whether `node` stands on a sheet's ground, with no background unless
+    /// its author wrote one.
+    pub(super) fn bare(&self, node: &NodeRef<'_>) -> bool {
+        self.sheet_ground(node.id).is_some() && !node.style.written.has(StyleId::BackgroundColor)
+    }
 }
 
 /// A removed crossing node's kept drawing, at its place in paint order.
@@ -919,12 +936,6 @@ impl Painter {
                 painter.keep_route(walk, id, ts, at, None, in_block);
             }
         });
-    }
-
-    /// Whether `id` stands on a sheet's ground, with no background unless
-    /// its author wrote one.
-    pub(super) fn bare(&self, node: &NodeRef<'_>) -> bool {
-        self.stage.bare.contains(&node.id) && !node.style.written.has(StyleId::BackgroundColor)
     }
 
     /// Record a subtree without changing the live walk's published geometry.

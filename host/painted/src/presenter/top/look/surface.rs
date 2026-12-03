@@ -1,8 +1,7 @@
 //! Authored menu container overrides and WCAG-legible ink resolution for
 //! Android's projected Material 3 dropdown menus (LLP 1115.001 D10, #1956).
 use super::Role;
-use crate::paint::look::{ink_on, luminance};
-use crate::presenter::bars::look::ink::over;
+use crate::paint::look::{ink_on, luminance, over};
 use crate::presenter::top::shape::MenuSurface;
 
 const TEXT_CONTRAST: f32 = 4.5;

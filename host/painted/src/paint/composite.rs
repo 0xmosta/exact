@@ -20,6 +20,8 @@ impl Walk<'_, '_> {
     pub(super) fn apart(&mut self) -> Self {
         Self {
             scene: self.scene,
+            frame_dark: self.frame_dark,
+            frame_background: self.frame_background,
             scrollbar_cover: self.scrollbar_cover,
             scroll_grids: self.scroll_grids.clone(),
             hit_space: None,

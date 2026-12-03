@@ -65,6 +65,7 @@ fn stroke(
 /// on the field's ground, 4 px corners or round; checked, the accent under
 /// the ink that reads on it, a check or a dot. `hovered` darkens an
 /// unchecked one's line to the label's ink.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn mark(
     backend: &mut dyn Backend,
     node: &NodeRef<'_>,
@@ -73,6 +74,7 @@ pub(super) fn mark(
     dark: bool,
     on: bool,
     hovered: bool,
+    ground: impl FnOnce() -> [u8; 4],
 ) {
     let em = em(node);
     let radio = node.props.str(PropId::Type) == Some("radio");
@@ -89,8 +91,9 @@ pub(super) fn mark(
         backend.push_opacity(look::number(metric::MARK_DISABLED_ALPHA));
     }
     if on {
-        let (accent, ink) = look::accents(super::control::accent(node, dark), dark);
-        backend.fill(&shape, accent, ts);
+        let accent = super::control::accents(super::control::accent(node, dark), dark);
+        let ink = accent.ink(ground);
+        backend.fill(&shape, accent.color, ts);
         // The mark is drawn in the box inside the line, as the sheet's is.
         let (ix, iy, side) = (x + line, y + line, (w.min(h) - 2.0 * line).max(0.0));
         if radio {
@@ -139,7 +142,7 @@ pub(super) fn switch(
         backend.push_opacity(look::number(metric::MARK_DISABLED_ALPHA));
     }
     let track = if on {
-        look::accents(super::control::accent(node, dark), dark).0
+        super::control::accents(super::control::accent(node, dark), dark).color
     } else {
         look::line(dark)
     };
@@ -178,7 +181,7 @@ pub(super) fn range(
     let track = Shape::new((x, cy - t / 2.0, w, t), [t / 2.0; 4]);
     backend.fill(&track, look::line(dark), ts);
     let thumb = Shape::new((x + (w - d) * along, cy - d / 2.0, d, d), [d / 2.0; 4]);
-    let (accent, _) = look::accents(super::control::accent(node, dark), dark);
+    let accent = super::control::accents(super::control::accent(node, dark), dark).color;
     backend.fill(
         &thumb,
         role("-exact-secondary-grouped-background", dark),
@@ -255,7 +258,7 @@ pub(super) fn progress_bar(
     backend.fill(&bar(x, w), role("-exact-fill", dark), ts);
     if filled > 0.0 {
         let from = if rtl(node) { x + w - filled } else { x };
-        let (accent, _) = look::accents(super::control::accent(node, dark), dark);
+        let accent = super::control::accents(super::control::accent(node, dark), dark).color;
         backend.fill(&bar(from, filled), accent, ts);
     }
 }

@@ -2,6 +2,7 @@
 //! its routes out in.
 
 use super::*;
+use crate::paint::look::over;
 use exact_kernel::PropId;
 
 /// The room a sheet's drag handle takes at its top, points: Material's
@@ -541,13 +542,13 @@ impl<D: DataSource> Presenter<D> {
         };
         let modal_fill = match paint_of(modal) {
             Some(paint) if paint[3] == 255 => paint,
-            Some(paint) => super::super::bars::look::ink::over(paint, self.window_background()),
+            Some(paint) => over(paint, self.window_background()),
             None => base,
         };
         let surface = if shown != modal {
             match paint_of(shown) {
                 Some(paint) if paint[3] == 255 => paint,
-                Some(paint) => super::super::bars::look::ink::over(paint, modal_fill),
+                Some(paint) => over(paint, modal_fill),
                 None => modal_fill,
             }
         } else {

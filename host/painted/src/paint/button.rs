@@ -671,6 +671,7 @@ impl Painter {
         menu_row: bool,
         segment: bool,
         press: super::Presented,
+        walk: &super::Walk<'_, '_>,
         ts: Transform,
     ) -> [u8; 4] {
         use look::{fade, number, role};
@@ -680,7 +681,7 @@ impl Painter {
         let authored = control::accent(node, dark);
         let accent = match authored {
             None if destructive => role("-exact-system-red", dark),
-            _ => look::accents(authored, dark).0,
+            _ => control::accents(authored, dark).color,
         };
         let hover = !disabled && self.feedback.0 == Some(node.id);
         let background = PressBackground::new(node, dark, press.press_background);
@@ -754,7 +755,7 @@ impl Painter {
             return if disabled {
                 role("GrayText", dark)
             } else if node.props.bool(PropId::AccessibilitySelected) == Some(true) {
-                look::accents(authored, dark).0
+                control::accents(authored, dark).color
             } else if hover {
                 label
             } else {
@@ -778,7 +779,7 @@ impl Painter {
         let (fill, edge, wash, ink) = match style {
             "fill" if disabled => (Some(role("-exact-tertiary-fill", dark)), None, None, label),
             "fill" => {
-                let ink = look::ink_on(accent);
+                let ink = look::ink_over(accent, || self.ink_ground(walk, node.id));
                 let alpha = number(metric::BUTTON_PRESSED_ALPHA);
                 let wash = mix_wash(
                     fade(ink, number(metric::BUTTON_HOVER_FILLED)),
@@ -895,7 +896,8 @@ impl Painter {
             c
         };
         let authored_accent = control::accent(node, dark);
-        let (accent, on_accent) = control::accents(authored_accent, dark);
+        let accents = control::accents(authored_accent, dark);
+        let accent = accents.color;
         let accent_paint = |c| if authored_accent.is_some() { c } else { dim(c) };
         let soft = |a| [accent[0], accent[1], accent[2], a];
         let label = if dark { [255; 4] } else { [0, 0, 0, 255] };
@@ -993,7 +995,7 @@ impl Painter {
             }
             _ if icon.is_some() => {
                 let kind = icon.expect("an icon button");
-                self.material_icon_button(node, &shape, kind, accent, on_accent, background, ts)
+                self.material_icon_button(node, &shape, kind, accents, walk, background, ts)
             }
             _ if material.is_some() && !filled => {
                 let kind = material.expect("a Material button");
@@ -1014,7 +1016,7 @@ impl Painter {
             }
             _ if filled => {
                 self.backend.fill(&shape, ground(accent), ts);
-                on_accent
+                accents.ink(|| self.ink_ground(walk, node.id))
             }
             "glass" | "glass-fill" if neutral && disabled => {
                 // The look merges clear and ordinary glass; the authored name
@@ -1042,6 +1044,7 @@ impl Painter {
                     menu_row,
                     segment,
                     press,
+                    walk,
                     ts,
                 )
             }
@@ -1058,7 +1061,7 @@ impl Painter {
             }
             "fill" | "glass-fill" => {
                 self.backend.fill(&shape, ground(accent_paint(accent)), ts);
-                on_accent
+                accents.ink(|| self.ink_ground(walk, node.id))
             }
             "glass" => {
                 self.backend.fill(

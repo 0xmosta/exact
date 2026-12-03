@@ -1,6 +1,6 @@
 //! Accent ink placed directly on an authored bar fill (LLP 1115.001 D11).
 use super::{opaque, told, Inputs, Role};
-use crate::paint::look::{ink_on, luminance};
+use crate::paint::look::{ink_on, luminance, over};
 use crate::presenter::palette::{BarSwatches, Material, Palette};
 use material_colors::{
     color::Rgb,
@@ -9,15 +9,6 @@ use material_colors::{
 
 pub(super) const TEXT: f32 = 4.5;
 pub(super) const SYMBOL: f32 = 3.0;
-
-pub(in crate::presenter) fn over(fill: [u8; 4], base: [u8; 4]) -> [u8; 4] {
-    let a = u32::from(fill[3]);
-    let mut result = [255; 4];
-    for i in 0..3 {
-        result[i] = ((u32::from(fill[i]) * a + u32::from(base[i]) * (255 - a) + 127) / 255) as u8;
-    }
-    result
-}
 
 fn rgb([r, g, b, _]: [u8; 4]) -> Rgb {
     Rgb::new(r, g, b)

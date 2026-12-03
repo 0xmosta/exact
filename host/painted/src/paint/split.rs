@@ -150,18 +150,6 @@ impl Painter {
         );
     }
 
-    pub(super) fn split_row(&self, node: &NodeRef<'_>, paint: &mut BoxPaint) {
-        if self.split.as_ref().and_then(|s| s.row) == Some(node.id)
-            && !node
-                .style
-                .mask
-                .union(node.style.written)
-                .has(StyleId::BackgroundColor)
-        {
-            paint.background = look::role("-exact-tertiary-fill", self.dark);
-        }
-    }
-
     pub(super) fn split_hides_symbol(&self, node: &NodeRef<'_>) -> bool {
         self.split
             .as_ref()
@@ -190,4 +178,18 @@ impl Painter {
         }
         rect
     }
+}
+
+pub(super) fn row_background(
+    split: Option<&crate::presenter::split::Split>,
+    node: &NodeRef<'_>,
+    dark: bool,
+) -> Option<[u8; 4]> {
+    (split.and_then(|s| s.row) == Some(node.id)
+        && !node
+            .style
+            .mask
+            .union(node.style.written)
+            .has(StyleId::BackgroundColor))
+    .then(|| look::role("-exact-tertiary-fill", dark))
 }

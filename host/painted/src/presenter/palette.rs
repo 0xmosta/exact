@@ -382,10 +382,10 @@ impl Palette {
 /// (LLP 1115.001 D4, "one accent"), and what is drawn on it: the
 /// `AccentColor` and `AccentColorText` roles as the host reported them. A
 /// design that replaces `AccentColor` gives the accent, with its own
-/// `AccentColorText` or else the ink that reads on it, as an authored
-/// `accent-color` has. `None` on a host that reports nothing, whose painter
-/// keeps its own.
-pub(crate) fn reported_accent(dark: bool) -> Option<([u8; 4], [u8; 4])> {
+/// `AccentColorText` or else no ink: the painter chooses the one that reads
+/// on it, as on an authored `accent-color`. `None` on a host that reports
+/// nothing, whose painter keeps its own.
+pub(crate) fn reported_accent(dark: bool) -> Option<([u8; 4], Option<[u8; 4]>)> {
     static TINT: std::sync::LazyLock<Option<(u8, u8)>> = std::sync::LazyLock::new(|| {
         Some((roles::role("AccentColor")?, roles::role("AccentColorText")?))
     });
@@ -393,15 +393,11 @@ pub(crate) fn reported_accent(dark: bool) -> Option<([u8; 4], [u8; 4])> {
     let reported = roles::reported(ColorValue::Role(accent), dark)?;
     let on_color = || crate::paint::rgba(ColorValue::Role(on).resolve(dark));
     Some(match roles::painted_override(ColorValue::Role(accent)) {
-        None => (crate::paint::rgba(reported), on_color()),
-        Some(design) => {
-            let design = crate::paint::rgba(design.resolve(dark));
-            let ink = match roles::overridden(on) {
-                Some(_) => on_color(),
-                None => crate::paint::look::ink_on(design),
-            };
-            (design, ink)
-        }
+        None => (crate::paint::rgba(reported), Some(on_color())),
+        Some(design) => (
+            crate::paint::rgba(design.resolve(dark)),
+            roles::overridden(on).map(|_| on_color()),
+        ),
     })
 }
 

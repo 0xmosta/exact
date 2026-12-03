@@ -61,6 +61,7 @@ mod visibility;
 pub(crate) use visibility::paints;
 #[cfg(test)]
 pub(crate) use visibility::revealed;
+mod ground;
 pub(crate) mod look;
 pub use look::page_color;
 pub(crate) mod material;
@@ -471,6 +472,10 @@ pub struct Painter {
 
 struct Walk<'a, 'b> {
     scene: &'b Scene<'a>,
+    /// The scheme this walk starts in and the page colour under its roots
+    /// (`ground.rs`).
+    frame_dark: bool,
+    frame_background: [u8; 4],
     /// Offscreen boxes can cover the frame's scrollbars too.
     scrollbar_cover: bool,
     scroll_grids: Vec<(ViewId, Option<f32>)>,
@@ -724,7 +729,8 @@ impl Painter {
         let _trace = exact_ink::device::apple::Trace::new(c"paint walk");
         let started = std::time::Instant::now();
         self.viewport = viewport;
-        self.backend.page(page_color(self.dark));
+        let frame_background = page_color(self.dark);
+        self.backend.page(frame_background);
         let partial = if let Some(previous) = self.damage.pixels.as_ref().filter(|_| {
             self.output.rotation == exact_ink::Rotation::R0
                 && !self.damage.next.is_empty()
@@ -765,6 +771,8 @@ impl Painter {
         self.backend.shared_frame(&self.shared);
         let mut walk = Walk {
             scene,
+            frame_dark: self.dark,
+            frame_background,
             scrollbar_cover: self.scrollbars.enabled,
             scroll_grids: grid::page_scroll_grid(self.grid()),
             hit_space: None,
@@ -1110,8 +1118,10 @@ impl Painter {
             .presented(&shown.colors)
             .states(node, shown, self.dark)
             .grouped(walk, node.id, self.dark);
-        self.split_row(node, &mut paint);
-        if self.bare(node) {
+        if let Some(color) = split::row_background(self.split.as_ref(), node, self.dark) {
+            paint.background = color;
+        }
+        if self.stage.bare(node) {
             paint.background = [0; 4];
         }
         self.clipped = Some((node.id, paint.background));
@@ -1323,16 +1333,7 @@ impl Painter {
             {
                 self.file_control(node, content, ts);
             }
-            NodeType::Control => {
-                let held = walk.scene.controls.get(&node.id).copied();
-                let hovered = self.feedback.0 == Some(node.id);
-                let backend = self.backend.as_mut();
-                control::paint(
-                    backend, node, content, ts, self.dark, held, hovered, self.scale,
-                );
-                let focused = walk.scene.focus == Some(node.id);
-                self.mark_ripple(node, content, held, focused, ts);
-            }
+            NodeType::Control => self.mark_control(walk, node, content, ts),
             _ => {}
         }
         if walk.scrollbar_cover {

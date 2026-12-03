@@ -1029,3 +1029,7 @@ mod material_touch_tests;
 #[cfg(test)]
 #[path = "material_switch_tests.rs"]
 mod material_switch_tests;
+
+#[cfg(test)]
+#[path = "accent_tests.rs"]
+mod accent_tests;

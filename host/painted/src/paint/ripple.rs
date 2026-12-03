@@ -408,7 +408,8 @@ impl Painter {
             .or(held)
             .unwrap_or(false);
         let ink = match on {
-            true => super::look::accents(super::control::accent(node, self.dark), self.dark).0,
+            true => super::control::accent(node, self.dark)
+                .unwrap_or_else(|| super::look::role("AccentColor", self.dark)),
             false => super::look::role("CanvasText", self.dark),
         };
         let (cx, cy) = if node.props.str(exact_kernel::PropId::AccessibilityRole) == Some("switch")

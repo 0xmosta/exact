@@ -30,6 +30,7 @@
 //! names each one's symbol).
 use super::badge::DrawnBadge;
 pub use super::badge::{Badge, BadgePicture};
+use crate::paint::look::over;
 use crate::paint::{paint_symbol, Backend, Rect4, Shape};
 use crate::presenter::palette::{material, Material};
 use crate::presenter::top::look::{
@@ -960,7 +961,7 @@ impl Layout {
                 // A translucent ButtonFace exposes the authored bar through the indicator.
                 let pill_ground = bar_ground
                     .filter(|_| indicator[3] < 255)
-                    .map(|bar| ink::over(indicator, bar));
+                    .map(|bar| over(indicator, bar));
                 let symbol = inputs.accent_ink(
                     accent.as_ref(),
                     Accent::OnSecondaryContainer,

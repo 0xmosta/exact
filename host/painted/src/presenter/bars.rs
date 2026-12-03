@@ -36,6 +36,7 @@
 use super::top::shape;
 use super::top::SurfacePainter;
 use super::*;
+use crate::paint::look::over;
 
 mod badge;
 pub(super) mod look;
@@ -305,7 +306,7 @@ impl<D: DataSource> Presenter<D> {
             let ground = if paint[3] == 255 {
                 paint
             } else {
-                look::ink::over(paint, self.window_background())
+                over(paint, self.window_background())
             };
             look::BarFill { paint, ground }
         });

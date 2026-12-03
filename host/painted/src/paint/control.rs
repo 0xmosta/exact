@@ -20,20 +20,39 @@ use tiny_skia::Transform;
 /// colours (desktop Linux, which has no platform accent to read; LLP 1104 D7).
 const ACCENT: [u8; 4] = [0x00, 0x75, 0xff, 0xff];
 
-/// The accent a control, a focus ring or a filled button paints in, and
-/// what is drawn on it (a check, a switch's thumb, a filled button's
-/// title). One accent (LLP 1115.001 D4): the node's `accent-color` where it
-/// sets one (`authored`), with the ink that reads on it; else the platform's
-/// `AccentColor` with its `AccentColorText`, where the host reported the
-/// device's colours; else this painter's own blue, with white.
-pub(crate) fn accents(authored: Option<[u8; 4]>, dark: bool) -> ([u8; 4], [u8; 4]) {
-    if look::neutral() {
-        return look::accents(authored, dark);
+/// The accent a control, a focus ring or a filled button paints in, with
+/// the ink its platform or its design gives what is drawn on it (a check, a
+/// switch's thumb, a filled button's title).
+pub(crate) struct Accent {
+    pub color: [u8; 4],
+    ink: Option<[u8; 4]>,
+}
+
+impl Accent {
+    /// What is drawn on the accent: the ink given with it, else the one that
+    /// reads on it as it shows over `ground` ([`look::ink_over`]).
+    pub(super) fn ink(&self, ground: impl FnOnce() -> [u8; 4]) -> [u8; 4] {
+        self.ink
+            .unwrap_or_else(|| look::ink_over(self.color, ground))
     }
-    match authored {
-        Some(accent) => (accent, look::ink_on(accent)),
-        None => crate::presenter::reported_accent(dark).unwrap_or((ACCENT, [0xff; 4])),
-    }
+}
+
+/// One accent (LLP 1115.001 D4): the node's `accent-color` where it sets one
+/// (`authored`), with no ink of its own. Else, under the neutral look, the
+/// `AccentColor` role, with the contrast palette's ink where one is on;
+/// elsewhere the platform's `AccentColor` with its `AccentColorText`, where
+/// the host reported the device's colours, else this painter's own blue,
+/// with white.
+pub(crate) fn accents(authored: Option<[u8; 4]>, dark: bool) -> Accent {
+    let (color, ink) = match authored {
+        Some(color) => (color, None),
+        None if look::neutral() => (
+            look::role("AccentColor", dark),
+            look::contrast().map(|palette| palette.highlighted_text),
+        ),
+        None => crate::presenter::reported_accent(dark).unwrap_or((ACCENT, Some([0xff; 4]))),
+    };
+    Accent { color, ink }
 }
 
 // The existing system-ui stack selects the host's installed sans-serif face.
@@ -221,7 +240,7 @@ pub(crate) fn ring(node: &NodeRef<'_>, dark: bool) -> [u8; 4] {
     {
         return look::role("-exact-system-red", dark);
     }
-    accents(accent(node, dark), dark).0
+    accents(accent(node, dark), dark).color
 }
 
 /// A select's open menu (LLP 1069.001 D7): its panel in viewport points,
@@ -440,7 +459,7 @@ impl super::Painter {
             [0x78, 0x78, 0x80, 0x33]
         };
         self.backend.fill(&track(x, x + w), alpha(rest), ts);
-        let (accent, _) = accents(accent(node, dark), dark);
+        let accent = accents(accent(node, dark), dark).color;
         // The fill runs from the minimum to the thumb.
         let filled = match mirrored {
             true => track(tx + d / 2.0, x + w),
@@ -475,7 +494,7 @@ impl super::Painter {
             [0xff, 0xff, 0xff, 0xff]
         };
         self.backend.fill(&panel.inset(1.0), bg, ts);
-        let (accent, on_accent) = accents(menu.accent, dark);
+        let accent = accents(menu.accent, dark);
         let (x, y, w, h) = menu.rect;
         self.backend.push_clip(&panel, ts);
         for (i, (label, disabled)) in menu.rows.iter().enumerate() {
@@ -486,10 +505,10 @@ impl super::Painter {
             let chosen = menu.chosen == Some(i);
             if chosen {
                 let row = Shape::new((x + 4.0, top, w - 8.0, menu.row), [4.0; 4]);
-                self.backend.fill(&row, accent, ts);
+                self.backend.fill(&row, accent.color, ts);
             }
             let mut ink = if chosen {
-                on_accent
+                accent.ink(|| bg)
             } else if dark {
                 [0xff, 0xff, 0xff, 0xff]
             } else {
@@ -514,12 +533,41 @@ impl super::Painter {
     }
 }
 
+impl super::Painter {
+    /// A checkbox, a radio or a switch in its content box, and its ripple.
+    pub(super) fn mark_control(
+        &mut self,
+        walk: &super::Walk<'_, '_>,
+        node: &NodeRef<'_>,
+        content: Rect4,
+        ts: Transform,
+    ) {
+        let held = walk.scene.controls.get(&node.id).copied();
+        let hovered = self.feedback.0 == Some(node.id);
+        let mut read = false;
+        let ground = || {
+            read = true;
+            super::ground::read(walk, node.id, &self.stage, self.split.as_ref())
+        };
+        let backend = self.backend.as_mut();
+        paint(
+            backend, node, content, ts, self.dark, held, hovered, self.scale, ground,
+        );
+        // A row cannot keep an ink chosen over the ground (`ink_ground`).
+        if read {
+            self.row_refuse();
+        }
+        let focused = walk.scene.focus == Some(node.id);
+        self.mark_ripple(node, content, held, focused, ts);
+    }
+}
+
 /// Paint `node`'s control in its content box; `held` is an unbound
 /// checkbox's own state, which the host keeps as a browser does, and
 /// `hovered` whether a pointer that hovers is over it. `scale` is device
 /// pixels a point.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn paint(
+fn paint(
     backend: &mut dyn Backend,
     node: &NodeRef<'_>,
     content: Rect4,
@@ -528,6 +576,7 @@ pub(super) fn paint(
     held: Option<bool>,
     hovered: bool,
     scale: f32,
+    ground: impl FnOnce() -> [u8; 4],
 ) {
     if node.style.appearance == Appearance::None {
         return;
@@ -537,7 +586,7 @@ pub(super) fn paint(
         if node.props.str(PropId::AccessibilityRole) == Some("switch") {
             neutral::switch(backend, node, content, ts, dark, on);
         } else {
-            neutral::mark(backend, node, content, ts, dark, on, hovered);
+            neutral::mark(backend, node, content, ts, dark, on, hovered, ground);
         }
         return;
     }
@@ -545,15 +594,15 @@ pub(super) fn paint(
     let radio = node.props.str(PropId::Type) == Some("radio");
     if look::material() {
         return if switch {
-            super::material::switch(backend, node, content, ts, dark, on, scale)
+            super::material::switch(backend, node, content, ts, dark, on, scale, ground)
         } else if radio {
             super::material::radio(backend, node, content, ts, dark, on, scale)
         } else {
-            super::material::checkbox(backend, node, content, ts, dark, on, scale)
+            super::material::checkbox(backend, node, content, ts, dark, on, scale, ground)
         };
     }
     let disabled = node.props.bool(PropId::Disabled) == Some(true);
-    let (accent, on_accent) = accents(accent(node, dark), dark);
+    let accent = accents(accent(node, dark), dark);
     let dim = |mut c: [u8; 4]| {
         if disabled {
             c[3] /= 2;
@@ -570,13 +619,14 @@ pub(super) fn paint(
         } else {
             [0x78, 0x78, 0x80, 0x33]
         };
-        backend.fill(&track, dim(if on { accent } else { off }), ts);
+        backend.fill(&track, dim(if on { accent.color } else { off }), ts);
         let d = (h - 4.0).max(0.0);
         let rtl = node.computed_row(exact_kernel::StyleId::Direction, |s| s.direction)
             == exact_kernel::Direction::Rtl;
         let tx = if on != rtl { x + w - 2.0 - d } else { x + 2.0 };
         let thumb = Shape::new((tx, y + 2.0, d, d), [d / 2.0; 4]);
-        backend.fill(&thumb, dim(if on { on_accent } else { [0xff; 4] }), ts);
+        let ink = if on { accent.ink(ground) } else { [255; 4] };
+        backend.fill(&thumb, dim(ink), ts);
         return;
     }
     let (border, fill) = if dark {
@@ -588,21 +638,21 @@ pub(super) fn paint(
     // ring around the field's own fill and an accent dot a fifth in.
     if node.props.str(PropId::Type) == Some("radio") {
         let circle = Shape::new(content, [w.min(h) / 2.0; 4]);
-        backend.fill(&circle, dim(if on { accent } else { border }), ts);
+        backend.fill(&circle, dim(if on { accent.color } else { border }), ts);
         backend.fill(&circle.inset(1.0), dim(fill), ts);
         if on {
-            backend.fill(&circle.inset(w.min(h) * 0.2), dim(accent), ts);
+            backend.fill(&circle.inset(w.min(h) * 0.2), dim(accent.color), ts);
         }
         return;
     }
     let square = Shape::new(content, [2.0; 4]);
     if on {
-        backend.fill(&square, dim(accent), ts);
+        backend.fill(&square, dim(accent.color), ts);
         // The check: two strokes, as rotated bars about their joint.
         let s = w.min(h);
         let (cx, cy) = (x + w * 0.42, y + h * 0.7);
         let bar = (s * 0.14).max(1.5);
-        let check = dim(on_accent);
+        let check = dim(accent.ink(ground));
         let short = Transform::from_rotate_at(45.0, cx, cy);
         backend.fill(
             &Shape::rect((cx - s * 0.3, cy - bar / 2.0, s * 0.3 + bar / 2.0, bar)),
@@ -650,7 +700,7 @@ pub(super) fn progress(
     let ink = if node.style.written.has(exact_kernel::StyleId::TextColor) {
         rgba(node.text_color().resolve(dark))
     } else {
-        accents(authored_accent(node, dark), dark).0
+        accents(authored_accent(node, dark), dark).color
     };
     if look::material() {
         return material_spinner(backend, node.key, (cx, cy, s), ink, ts);
@@ -748,7 +798,7 @@ pub(super) fn progress_bar(
     backend.fill(&bar(x, w), rest, ts);
     if filled > 0.0 {
         let from = if rtl { x + w - filled } else { x };
-        let (accent, _) = accents(accent(node, dark), dark);
+        let accent = accents(accent(node, dark), dark).color;
         backend.fill(&bar(from, filled), accent, ts);
     }
 }

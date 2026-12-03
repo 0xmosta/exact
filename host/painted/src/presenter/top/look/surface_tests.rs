@@ -1,9 +1,8 @@
 //! Tests for Android projected dropdown menu container styling and sibling
 //! leading-column alignment (LLP 1115.001 D10, #1956).
 use super::*;
-use crate::paint::look::luminance;
+use crate::paint::look::{luminance, over};
 use crate::presenter::access::flag;
-use crate::presenter::bars::look::ink::over;
 use crate::presenter::top::SurfacePainter;
 use crate::presenter::{PainterChoice, Presenter};
 use std::cell::RefCell;

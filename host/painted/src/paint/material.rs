@@ -517,6 +517,7 @@ pub(super) fn on_grid(v: f32, ts: Transform, vertical: bool, scale: f32) -> f32 
 /// three points. An authored size draws it across the whole box, and a
 /// disabled one keeps an authored accent at 38 %. Its 48 dp touch size is
 /// [`touch_box`]'s, not drawn.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn checkbox(
     backend: &mut dyn super::Backend,
     node: &NodeRef<'_>,
@@ -525,6 +526,7 @@ pub(super) fn checkbox(
     dark: bool,
     on: bool,
     scale: f32,
+    ground: impl FnOnce() -> [u8; 4],
 ) {
     let Some((left, top, w, h)) = centred(content, drawn(node, metric::CHECKBOX_SIZE), ts, scale)
     else {
@@ -536,7 +538,6 @@ pub(super) fn checkbox(
         c[3] = (f32::from(c[3]) * opacity(metric::CHECKBOX_DISABLED_OPACITY)).round() as u8;
         c
     };
-    let (accent, on_accent) = super::control::accents(super::control::accent(node, dark), dark);
     let stroke = |backend: &mut dyn super::Backend, d: String, color: [u8; 4], cap: u8| {
         let path = exact_kernel::svg::parse_d(&d);
         let paint = super::SvgPaint {
@@ -590,7 +591,10 @@ pub(super) fn checkbox(
             faded(look::role("CanvasText", dark)),
             look::role("Canvas", dark),
         ),
-        (false, _) => (accent, on_accent),
+        (false, _) => {
+            let accent = super::control::accents(authored, dark);
+            (accent.color, accent.ink(ground))
+        }
     };
     backend.fill(&whole, fill, ts);
     let at = |fx: f32, fy: f32| (left + w * fx, top + h * fy);
@@ -653,7 +657,7 @@ pub(super) fn radio(
             c[3] = (f32::from(c[3]) * opacity(metric::RADIO_DISABLED_OPACITY)).round() as u8;
             c
         }
-        (false, true) => super::control::accents(authored, dark).0,
+        (false, true) => super::control::accents(authored, dark).color,
         (false, false) => look::role("-exact-secondary-label", dark),
     };
     let circle = |radius: f32| {
@@ -728,6 +732,7 @@ pub(super) fn switch_thumb_center(node: &NodeRef<'_>, content: Rect4, on: bool) 
 /// `switch-disabled-track` 12 % and `switch-disabled-thumb` 38 % opacities),
 /// keeping an authored accent faded when checked. Its 48 dp touch size is
 /// [`touch_box`]'s, not drawn.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn switch(
     backend: &mut dyn super::Backend,
     node: &NodeRef<'_>,
@@ -736,6 +741,7 @@ pub(super) fn switch(
     dark: bool,
     on: bool,
     scale: f32,
+    ground: impl FnOnce() -> [u8; 4],
 ) {
     let (x, y, w, h) = content;
     if w <= 0.0 || h <= 0.0 {
@@ -754,12 +760,14 @@ pub(super) fn switch(
     let surface = look::role("Canvas", dark);
     let on_surface = look::role("CanvasText", dark);
     let authored = super::control::accent(node, dark);
-    let (accent, on_accent) = super::control::accents(authored, dark);
     let outline = crate::presenter::material(crate::presenter::Material::Outline, dark)
         .unwrap_or_else(|| look::role("-exact-secondary-label", dark));
     let container = look::role("Field", dark);
     let (track_fill, border, thumb_fill) = match (off, on) {
-        (false, true) => (accent, None, on_accent),
+        (false, true) => {
+            let accent = super::control::accents(authored, dark);
+            (accent.color, None, accent.ink(ground))
+        }
         (false, false) => (container, Some(outline), outline),
         (true, true) => (
             composite_over(

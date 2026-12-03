@@ -488,7 +488,7 @@ impl<D: DataSource> Presenter<D> {
                 .unwrap_or([0x75, 0x75, 0x75, 0xff]),
         };
         let authored = crate::paint::control::accent(&node, dark);
-        let accent = crate::paint::control::accents(authored, dark).0;
+        let accent = crate::paint::control::accents(authored, dark).color;
         let caret = style.caret_color.map_or(accent, |c| rgba(c.resolve(dark)));
         // The selection is the accent, thinned: the `Highlight` role where
         // the accent is the platform's, as Material's is `primary` at 40%.
