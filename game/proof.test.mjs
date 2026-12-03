@@ -2,15 +2,16 @@ import {cdpBrowser} from '../scripts/agent-launch.mjs';
 import { runFocusCommands } from '../host/web/navigation/focus.js';
 import { hostFixtureFile } from '../host/web/tests/glue-fixture.mjs';
 import { parseSync } from 'rolldown/utils';
-import {captureWorld, diffWorlds, formatWorldDiff} from './proof.mjs';
 import {spawnSync} from 'node:child_process';
 import {checkSteadyResidency} from './render/tests/residency.mjs';
-import {test, expect} from 'bun:test';
-import {mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync, readdirSync, symlinkSync} from 'node:fs';
+import {test, expect, onTestFinished} from 'bun:test';
+import {mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync, readdirSync, symlinkSync, cpSync, existsSync} from 'node:fs';
 import {resolve, dirname} from 'node:path';
 import {tmpdir} from 'node:os';
 import {agreePins, nativeProofHost, webUnavailable, pinRecorder, proofStatus, facilityReport, artifactDigest, closeSessions, equal, paranoidRuns, buildInputHash, ensureBuildReceipt, proofInputFiles} from './proof.mjs';
-import {assertNoLiveEdits, proofCommand, worldObservations, pinRevision} from './proof.mjs';
+import {assertNoLiveEdits, proofCommand, worldObservations, pinRevision, captureWorld, diffWorlds, formatWorldDiff} from './proof.mjs';
+import {removePrivateTree} from '../scripts/filesystem.mjs';
+import {alive} from '../scripts/processes.mjs';
 import {comparePlacement} from './games/placement-fixture/proof.mjs';
 import {typeArguments, typeFor, browserKey, nativeKey, render, worldView, tapRefusal, assertWebDistApp, clockSpan, main} from '../scripts/agent.mjs';
 test('external app sources and assets include every extension while outputs stay excluded', () => {
@@ -1069,58 +1070,65 @@ test('E10 browser buttons retain UA keyboard focus and hover feedback', async ()
   }
 },60000);
 
-test('E10 Beacons and skinned Linux proof hashes match release under the fast profile', async () => {
-  const {cpSync, existsSync} = await import('node:fs');
-  const root=mkdtempSync(resolve(tmpdir(),'e10-profiles-'));
+test.serial('E10 Beacons and skinned Linux proof hashes match release under the fast profile', async () => {
+  // At a test's limit Bun waits for no `finally` and signals only the process the test spawned, which a proof in a
+  // build outlives. It does run this hook, which it allows in a serial test only. Each proof leads a process group
+  // with a watcher that kills the group once this process's pipe to it closes: at the proof's exit, in the hook, or
+  // when this process is killed.
+  const dirs=[]; let proof, over=false;
+  onTestFinished(async () => {
+    over=true; await proof?.stdin.end(); await proof?.exited;
+    // The watcher's kill reached every member at once. The bound is for a member nobody reaps, which keeps the group's id.
+    for(const end=Date.now()+30000; proof && alive(-proof.pid) && Date.now()<end;) await Bun.sleep(50);
+    dirs.forEach(dir => removePrivateTree(dir));
+  },120000);
+  const root=mkdtempSync(resolve(tmpdir(),'e10-profiles-')); dirs.push(root);
   // The shared filesystem helper builds below this excluded output container.
   mkdirSync(resolve(import.meta.dir,'../target'),{recursive:true});
-  try {
-    for(const name of ['beacons','skinned-fixture']) {
-      const rows=[];
-      for(const profile of ['gpu-dev','release']) {
-        // Keep relative proof imports working while giving each profile fresh,
-        // private outputs. Never remove a developer's assets or compiler cache.
-        const app=mkdtempSync(resolve(import.meta.dir,'games',`e10-${name}-`));
-        const source=resolve(import.meta.dir,'games',name);
-        try {
-          for(const entry of readdirSync(source)) {
-            if(['target','artifacts','.shells','dist','dist.previous','dist-windows','assets','.baked-assets.json'].includes(entry)) continue;
-            cpSync(resolve(source,entry),resolve(app,entry),{recursive:true});
-          }
-          const receipt=resolve(app,'artifacts',profile==='gpu-dev'?'build-linux-gpu.sha256':'build-linux.sha256');
-          let stable;
-          for(const phase of ['fresh','stable','cached']) {
-            const out=resolve(root,`${name}-${profile}-${phase}`);mkdirSync(out,{recursive:true});
-            const child=Bun.spawn([process.execPath,resolve(app,'proof.mjs'),'linux'],{
-              cwd:resolve(import.meta.dir,'..'),
-              env:{...process.env,CARGO_TARGET_DIR:resolve(app,'target'),EXACT_PROOF_OUT:out,EXACT_GAME_PROOF_PROFILE:profile},
-              stdout:Bun.file(resolve(out,'run.log')),stderr:Bun.file(resolve(out,'build.log')),
-            });
-            const code=await child.exited, log=readFileSync(resolve(out,'run.log'),'utf8');
-            if(code !== 0) throw new Error(`${name} ${profile} ${phase}: ${log.slice(-4000)}\n${readFileSync(resolve(out,'build.log'),'utf8').slice(-2000)}`);
-            const row=JSON.parse(readFileSync(resolve(out,'summary.json'),'utf8'));
-            expect(log).not.toContain('changed during build');
-            if(phase==='fresh') {
-              expect(row.status).toBe('PASS'); expect(existsSync(receipt)).toBe(true);
-            } else {
-              expect(row.status).toBe('PASS'); expect(existsSync(receipt)).toBe(true);
-              if(phase==='stable') { stable=row; rows.push(row); }
-              else if(phase==='cached') {
-                expect(log).toContain('BUILD cached');
-                expect(row.worlds).toEqual(stable.worlds); expect(row.pins).toEqual(stable.pins);
-              }
-            }
-            console.log(`E10 ${name} ${profile} ${phase}: ${row.status}`);
-          }
-        } finally {rmSync(app,{recursive:true,force:true});}
+  for(const name of ['beacons','skinned-fixture']) {
+    const rows=[];
+    for(const profile of ['gpu-dev','release']) {
+      // Keep relative proof imports working while giving each profile fresh,
+      // private outputs. Never remove a developer's assets or compiler cache.
+      const app=mkdtempSync(resolve(import.meta.dir,'games',`e10-${name}-`)); dirs.push(app);
+      const source=resolve(import.meta.dir,'games',name);
+      for(const entry of readdirSync(source)) {
+        if(['target','artifacts','.shells','dist','dist.previous','dist-windows','assets','.baked-assets.json'].includes(entry)) continue;
+        cpSync(resolve(source,entry),resolve(app,entry),{recursive:true});
       }
-      expect(rows[0].worlds).toEqual(rows[1].worlds);
-      expect(rows[0].pins).toEqual(rows[1].pins);
+      const receipt=resolve(app,'artifacts',profile==='gpu-dev'?'build-linux-gpu.sha256':'build-linux.sha256');
+      let stable;
+      for(const phase of ['fresh','stable','cached']) {
+        const out=resolve(root,`${name}-${profile}-${phase}`);mkdirSync(out,{recursive:true});
+        proof=Bun.spawn(['/bin/sh','-c','exec 3<&0; (cat <&3 >/dev/null; kill -9 0) & exec "$@" 3<&- </dev/null','sh',process.execPath,resolve(app,'proof.mjs'),'linux'],{
+          cwd:resolve(import.meta.dir,'..'),detached:true,stdin:'pipe',
+          // The host keeps a proof's stores under the cache home.
+          env:{...process.env,CARGO_TARGET_DIR:resolve(app,'target'),EXACT_PROOF_OUT:out,EXACT_GAME_PROOF_PROFILE:profile,XDG_CACHE_HOME:resolve(root,'cache')},
+          stdout:Bun.file(resolve(out,'run.log')),stderr:Bun.file(resolve(out,'build.log')),
+        });
+        const code=await proof.exited;
+        if(over) return; // The test timed out, and the hook stops this proof.
+        const log=readFileSync(resolve(out,'run.log'),'utf8');
+        if(code !== 0) throw new Error(`${name} ${profile} ${phase}: ${log.slice(-4000)}\n${readFileSync(resolve(out,'build.log'),'utf8').slice(-2000)}`);
+        const row=JSON.parse(readFileSync(resolve(out,'summary.json'),'utf8'));
+        expect(log).not.toContain('changed during build');
+        expect(row.status).toBe('PASS'); expect(existsSync(receipt)).toBe(true);
+        if(phase==='stable') { stable=row; rows.push(row); }
+        else if(phase==='cached') {
+          expect(log).toContain('BUILD cached');
+          expect(row.worlds).toEqual(stable.worlds); expect(row.pins).toEqual(stable.pins);
+        }
+        console.log(`E10 ${name} ${profile} ${phase}: ${row.status}`);
+      }
+      removePrivateTree(app); // The next build needs the disk.
     }
-  } finally {rmSync(root,{recursive:true,force:true});}
+    expect(rows[0].worlds).toEqual(rows[1].worlds);
+    expect(rows[0].pins).toEqual(rows[1].pins);
+  }
 // Four fresh-output builds, then a stable run and a cache hit. This checks
-// hash equivalence and receipt policy, not build latency.
-},1200000);
+// hash equivalence and receipt policy, not build latency. The test takes 21 to 24 minutes
+// on a shared 96-core Linux machine; the rest of its limit is room for a busier one.
+},3600000);
 
 
 test('proof commands quote the actual script and every argument', async () => {
