@@ -197,11 +197,17 @@ function ask(source, args, name, mutation, forced, owner = mutation) {
  * refused adoption (mount.js). A refresh calls the source, and so does an ask in a later turn: by then the answer has
  * run on with its ticket let go (ts-fetch.js `letGo`). A stream, an upload and an answer that sent on a socket, which
  * the refusal took back, are not kept. A TypeScript answer's own effect (`flight`, ts-data.js) sends nothing: it tells
- * the call whether the commit that asked it stood, and is told again by the commit that hears the answer. */
-function unheard(r, a, ans) {
+ * the call whether the commit that asked it stood, and is told again by the commit that hears the answer.
+ *
+ * A refused commit puts the store back too (rt.js `Store.restore`), so the ask after it calls the source of an answer
+ * that wrote the store, or that read it after the commit wrote it. `writes`: the store's writes so far when the source
+ * was called. */
+function unheard(r, a, ans, writes) {
   if (!ans.promise || ans.stream || ans.upload || ans.effects?.some(effect => !effect.flight)) return;
+  if (Store.writes.length > writes) return;
   const of = r.family ?? r, kept = [a, ans];
   const refused = () => {
+    if (ans.store && Store.writes.length < writes) return;
     (of.unheard ??= []).push(kept);
     queueMicrotask(() => (of.unheard = of.unheard.filter(k => k !== kept)));
   };
@@ -574,6 +580,7 @@ export function res(
           baseCause = ownCurrent;
         }
         const cause = Origin.noInput(pendingCause ? Origin.join(pendingCause, baseCause) : baseCause);
+        const writes = Store.writes.length;
         try {
           ans = Origin.as(cause, () => (!forced && !rev && heard(r, a)) || ask(source, a, name, false, refresh, r));
           // what its source sent on a socket goes once this commit stands (LLP 1016.000 D7, amended 2026-10-18)
@@ -678,7 +685,7 @@ export function res(
           r.ticket = t;
           flag(pend, true);
           send(t, land(t));
-          unheard(r, a, ans);
+          unheard(r, a, ans, writes);
           return r.value;
         }
         // Not ready (Rust loads after first paint): the bake's answer stands, not pending, asked at `ready` as at

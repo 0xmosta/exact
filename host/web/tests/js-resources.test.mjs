@@ -117,6 +117,32 @@ test('the boot after a refused adoption asks again an answer that sent on a sock
   expect([asked, read()]).toEqual([['x', 'x'], 'x #2']);
 });
 
+// A refused commit puts the store back (rt.js `Store.restore`). An answer made after a write the refusal took back is
+// not the boot's where its source wrote the store or read it: the boot calls the source, which reads the store that
+// stands and writes it again. `asked` holds what each call read; a write asks the store's readers once more.
+test.each([
+  ['asks again a source that read the store and wrote it', ['read', 'write'], false, ['none', 'none', 'mark'], 'mark'],
+  ['asks again a source that wrote the store', ['write'], false, ['unread', 'unread'], 'mark'],
+  ['asks again a source that read what the refused commit wrote', ['read'], true, ['mark', 'none'], undefined],
+  ['hears a source that read a store the refused commit did not write', ['read'], false, ['none'], undefined],
+])('the boot after a refused adoption %s', async (_, does, written, calls, kept) => {
+  const rt = await freshRuntime(`store-${does.join('-')}${written}`), asked = [];
+  rt.data.answer = (_source, _args, store) => {
+    const read = does.includes('read');
+    asked.push(read ? store.get('seen') ?? 'none' : 'unread');
+    if (does.includes('write')) store.set('seen', 'mark');
+    return { promise: new Promise(() => {}), store: read };
+  };
+  const read = items('x')(rt);
+  expect(rt.commit(() => {
+    if (written) rt.Store.set('seen', 'mark');
+    read();
+    throw new rt.Refusal('adoption: expected <div>, found nothing');
+  }, 'adopt')).toBe(false);
+  expect(rt.commit(() => read(), 'boot')).toBe(true);
+  expect([asked, rt.Store.map.get('seen')]).toEqual([calls, kept]);
+});
+
 const rows = ({ resEach, sig }) => resEach('rows', 'row', (rows.ids = sig(['a', 'b'], '[s')), x => x, x => [x], '[s', 's', '');
 
 test.each([
