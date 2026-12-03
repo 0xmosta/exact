@@ -88,6 +88,18 @@ struct HeaderShape: Equatable {
             if #available(iOS 26.0, *), LinkedDesign.liquidGlass { return .systemFont(ofSize: size, weight: bold ? .bold : .medium) }
             return .systemFont(ofSize: size, weight: bold ? .semibold : .regular)
         }
+        #if os(iOS)
+        /// `font` for the face of `button`: a bar item's, and UIKit's Back title's for the named Back control.
+        static func authoredTitleFont(_ face: ButtonFace?, of button: NodeView) -> UIFont? {
+            guard let rows = face?.rows.title, rows["font_size"] != nil || rows["font_weight"] != nil else { return nil }
+            // At the page's traits, as the kernel's control text is (`controlTextChanged`): the batch a text size
+            // change sends is applied before UIKit gives the button its new traits, and a covered route's button is
+            // in no window to be given them
+            let traits = button.presenter?.session?.view?.traitCollection ?? button.traitCollection
+            return ButtonConfigurationIOS.font(titleFont(traits), rows: rows)
+        }
+        #endif
+
         init(_ button: NodeView, hosted: Bool = false) {
             var symbol: String?, text = "", ink: (NodeView, String)?
             // A native button's children are its face, not views (LLP 1069.011.000 D1).
@@ -172,13 +184,7 @@ struct HeaderShape: Equatable {
             // tvOS's bar title font is not measured: its own stays.
             font = nil
             #else
-            let rows = face?.rows.title ?? [:]
-            // At the page's traits, as the kernel's control text is (`controlTextChanged`): the batch a text size
-            // change sends is applied before UIKit gives the button its new traits, and a covered route's button is
-            // in no window to be given them
-            let traits = button.presenter?.session?.view?.traitCollection ?? button.traitCollection
-            font = rows["font_size"] != nil || rows["font_weight"] != nil
-                ? ButtonConfigurationIOS.font(Self.titleFont(traits), rows: rows) : nil
+            font = Self.authoredTitleFont(face, of: button)
             #endif
             // The platform's tint unless the author said otherwise (LLP
             // 1115.000 D2): a `color` written on the symbol, else on the title's

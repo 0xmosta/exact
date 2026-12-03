@@ -4,10 +4,13 @@ import ExactKit
 
 /// Item appearances keep an authored title colour and font local to its route.
 final class NavigationTitleInk {
-    /// The fonts a heading's authored typography gives the bar's inline and
-    /// large titles; nil where it gives that title none (`fonts(of:level:traits:)`).
+    /// The fonts authored typography gives the bar's inline and large titles (the heading's) and its Back title
+    /// (the named Back control's); nil where it gives that one none.
     struct Fonts: Equatable {
         var title: UIFont?, large: UIFont?
+        #if os(iOS)
+        var back: UIFont?
+        #endif
     }
 
     private var saved: [UINavigationBarAppearance?]?
@@ -30,17 +33,19 @@ final class NavigationTitleInk {
         return (UIFont.preferredFont(forTextStyle: .headline, compatibleWith: traits), bold)
     }
 
-    /// What `heading`'s authored typography gives the bar's titles. Its size
+    /// What the authored typography gives the bar's titles. The heading's size
     /// is the title's it is shown as: the large title's for a level-1 heading
     /// (its collapsed inline title keeps UIKit's size), else the inline one's.
-    /// Nil when its author wrote none of it, which leaves UIKit's fonts.
-    static func fonts(of heading: NodeView?, level: Int, traits: UITraitCollection) -> Fonts? {
+    /// Nil when neither the heading nor Back gives the bar a font.
+    static func fonts(of heading: NodeView?, level: Int, traits: UITraitCollection, back: UIFont? = nil) -> Fonts? {
         // Read on every projection: most headings write none, and are answered before UIKit's fonts are made.
-        guard let heading, ["font_family", "font_weight", "font_style", "font_size"].contains(where: heading.wrote) else { return nil }
+        guard let heading, ["font_family", "font_weight", "font_style", "font_size"].contains(where: heading.wrote) else {
+            return back.map { Fonts(back: $0) }
+        }
         let platform = platformFonts(traits)
         let fonts = Fonts(title: heading.authoredTitleFont(over: platform.title, sized: level != 1),
-                          large: heading.authoredTitleFont(over: platform.large, sized: level == 1))
-        return fonts.title == nil && fonts.large == nil ? nil : fonts
+                          large: heading.authoredTitleFont(over: platform.large, sized: level == 1), back: back)
+        return fonts.title == nil && fonts.large == nil && back == nil ? nil : fonts
     }
     #endif
 
@@ -54,12 +59,33 @@ final class NavigationTitleInk {
         if saved == nil, styled || transparent { saved = current }
         guard let saved else { return }
         let next = appearances(saved, color: color, fonts: fonts, bar: bar, transparent: transparent)
+        apply(next, over: current, to: item, bar: bar)
+        projected = next
+        if !styled, !transparent { self.saved = nil }
+    }
+
+    /// Writes the item's appearances. UIKit can go on drawing an attached Back title in its old font (iOS 27.2; iOS 26.5
+    /// under a header's family), so a changed one hides and restores Back, which makes UIKit read the item again,
+    /// once any transition of its bar has ended.
+    private func apply(_ next: [UINavigationBarAppearance?], over current: [UINavigationBarAppearance?], to item: UINavigationItem, bar: UINavigationBar?) {
         item.standardAppearance = next[0]
         item.compactAppearance = next[1]
         item.scrollEdgeAppearance = next[2]
         item.compactScrollEdgeAppearance = next[3]
-        projected = next
-        if !styled, !transparent { self.saved = nil }
+        #if os(iOS)
+        let shown = { [weak item, weak bar] in bar?.topItem === item && item?.hidesBackButton == false }
+        guard shown(), HeaderFamily.backAttributes.contains(where: { state in
+            zip(current, next).contains { $0?[keyPath: state][.font] as? UIFont != $1?[keyPath: state][.font] as? UIFont }
+        }) else { return }
+        let reread = { [weak item] in
+            guard shown() else { return }
+            item?.setHidesBackButton(true, animated: false)
+            item?.setHidesBackButton(false, animated: false)
+        }
+        let transition = (bar?.delegate as? UINavigationController)?.transitionCoordinator
+        // A transition already completing takes no more blocks.
+        if transition?.animate(alongsideTransition: nil, completion: { _ in reread() }) != true { reread() }
+        #endif
     }
 
     private func appearances(_ saved: [UINavigationBarAppearance?], color: UIColor?, fonts: Fonts?,
@@ -74,6 +100,11 @@ final class NavigationTitleInk {
             #if !os(tvOS)
             if let color { copy.largeTitleTextAttributes[.foregroundColor] = color }
             if let font = fonts?.large { copy.largeTitleTextAttributes[.font] = font }
+            #endif
+            #if os(iOS)
+            if let font = fonts?.back {
+                for path in HeaderFamily.backAttributes { copy[keyPath: path][.font] = font }
+            }
             #endif
             return copy
         }
@@ -122,7 +153,7 @@ final class NavigationTitleInk {
         if let family {
             for i in next.indices {
                 guard let base = next[i] ?? defaults[i] else { continue }
-                let branded = family.appearance(over: base, heading: fonts, ownTitle: shape?.heading?.authoredFontFamily != nil,
+                let branded = family.appearance(over: base, fonts: fonts, ownTitle: shape?.heading?.authoredFontFamily != nil,
                                                 traits: bar?.traitCollection ?? route.traitCollection)
                 if branded != base {
                     bases[i] = base.copy()
@@ -133,10 +164,7 @@ final class NavigationTitleInk {
         }
         HeaderFamily.applyItems(in: route, shape: shape, family: family)
         if next != current {
-            item.standardAppearance = next[0]
-            item.compactAppearance = next[1]
-            item.scrollEdgeAppearance = next[2]
-            item.compactScrollEdgeAppearance = next[3]
+            apply(next, over: current, to: item, bar: bar)
             if #available(iOS 26, *), bar?.topItem === item, zip(current, next).contains(where: {
                 $0?.buttonAppearance != $1?.buttonAppearance || $0?.doneButtonAppearance != $1?.doneButtonAppearance
             }) {

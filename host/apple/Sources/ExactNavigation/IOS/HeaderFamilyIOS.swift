@@ -14,19 +14,21 @@ struct HeaderFamily {
     }
 
     typealias Appearance = UINavigationBarAppearance
-    private typealias Attributes = ReferenceWritableKeyPath<Appearance, [NSAttributedString.Key: Any]>
+    typealias Attributes = ReferenceWritableKeyPath<Appearance, [NSAttributedString.Key: Any]>
+    static let backAttributes: [Attributes] = [
+        \.backButtonAppearance.normal.titleTextAttributes, \.backButtonAppearance.highlighted.titleTextAttributes,
+        \.backButtonAppearance.disabled.titleTextAttributes, \.backButtonAppearance.focused.titleTextAttributes
+    ]
     private static let itemAttributes: [Attributes] = [
         \.buttonAppearance.normal.titleTextAttributes, \.buttonAppearance.highlighted.titleTextAttributes,
         \.buttonAppearance.disabled.titleTextAttributes, \.buttonAppearance.focused.titleTextAttributes,
         \.doneButtonAppearance.normal.titleTextAttributes, \.doneButtonAppearance.highlighted.titleTextAttributes,
-        \.doneButtonAppearance.disabled.titleTextAttributes, \.doneButtonAppearance.focused.titleTextAttributes,
-        \.backButtonAppearance.normal.titleTextAttributes, \.backButtonAppearance.highlighted.titleTextAttributes,
-        \.backButtonAppearance.disabled.titleTextAttributes, \.backButtonAppearance.focused.titleTextAttributes
-    ]
+        \.doneButtonAppearance.disabled.titleTextAttributes, \.doneButtonAppearance.focused.titleTextAttributes
+    ] + backAttributes
     private static let titleAttributes: [Attributes] = [\.titleTextAttributes, \.largeTitleTextAttributes]
     private static let stock = Appearance()
 
-    func appearance(over base: Appearance, heading: NavigationTitleInk.Fonts?, ownTitle: Bool, traits: UITraitCollection) -> Appearance {
+    func appearance(over base: Appearance, fonts: NavigationTitleInk.Fonts?, ownTitle: Bool, traits: UITraitCollection) -> Appearance {
         let copy = base.copy()
         let inlineSize = TextEngine.inlineBarPointSize(traits)
         let largeSize = UIFont.preferredFont(forTextStyle: .largeTitle, compatibleWith: traits).pointSize
@@ -34,8 +36,12 @@ struct HeaderFamily {
         for path in Self.titleAttributes + Self.itemAttributes {
             let large = path == \Appearance.largeTitleTextAttributes
             let title = large || path == \Appearance.titleTextAttributes
-            if title, let authored = large ? heading?.large : heading?.title {
+            if title, let authored = large ? fonts?.large : fonts?.title {
                 copy[keyPath: path][.font] = ownTitle ? authored : font(authored)
+                continue
+            }
+            if let back = fonts?.back, Self.backAttributes.contains(path) {
+                copy[keyPath: path][.font] = font(back)
                 continue
             }
             let stock = Self.stock[keyPath: path][.font] as? UIFont
@@ -148,6 +154,17 @@ struct HeaderFamily {
 }
 
 extension NavigationHost {
+    /// The fonts `route`'s bar takes from what its author wrote: its heading's, and its named Back control's size
+    /// and weight where UIKit's back button shows that control's title (LLP 1069.011.001 D4).
+    func barFonts(of shape: HeaderShape?, in route: RouteController) -> NavigationTitleInk.Fonts? {
+        var back: UIFont?
+        if route.pushed, !route.navigationItem.hidesBackButton, let control = namedBackControl(in: route), control.isNativeButton,
+           let face = control.face, face.title?.isEmpty == false {
+            back = HeaderShape.Item.authoredTitleFont(face, of: control)
+        }
+        return NavigationTitleInk.fonts(of: shape?.heading, level: shape?.level ?? 0, traits: route.traitCollection, back: back)
+    }
+
     func observeHeaderTypography(in nav: UINavigationController) {
         guard let stack = stacks[ObjectIdentifier(nav)], !stack.observesHeaderFonts else { return }
         stack.observesHeaderFonts = true
@@ -156,7 +173,7 @@ extension NavigationHost {
             for case let route as RouteController in nav.stackRoutes where route.titleInk.hasHeaderFamily && controllers[route.node.id] === route {
                 guard let shape = HeaderShape.bar(of: route.node, back: container?.props["navigationBack"], backIsUIKits: route.pushed),
                       let family = HeaderFamily(shape) else { continue }
-                let fonts = NavigationTitleInk.fonts(of: shape.heading, level: shape.level, traits: route.traitCollection)
+                let fonts = barFonts(of: shape, in: route)
                 route.titleInk.updateFamily(family, shape: shape, route: route, bar: nav.navigationBar,
                                             color: shape.heading?.ownUIColor("text_color"), fonts: fonts, transparent: RouteGeometry.transparentBar(route.node))
             }

@@ -1,0 +1,64 @@
+// NavigationBackIOSTests: the stack's named Back control with a size and weight written on it or
+// unsaid, in a header with no family (`detail`) and in one with a family (`branded`), and with a
+// weight alone (`weighted`). xctest.mjs also compiles it with `home` as a split's list.
+routes nav
+  home "/"
+    detail "/detail"
+    branded "/branded"
+    weighted "/weighted"
+
+component BackFont
+  state size = 0
+  action open(url: string, sized: number)
+    size = sized
+    nav = push(nav, url)
+  action back
+    nav = back(nav)
+  action resize(next: number)
+    size = next
+  view
+    main navigationKey=`${top(nav).id}` navigationBack="back" width="100%" height="100%"
+      for e in stack(nav) key=e.id
+        if e.name == "home"
+          column navigationKey=`${e.id}` testId="home" position="absolute" inset=0
+            header
+              text "Library" role="heading" aria-level=2
+            button press=open("/detail", 0) testId="open-detail"
+              text "Detail"
+            button press=open("/detail", 28) testId="open-sized"
+              text "Sized"
+            button press=open("/branded", 0) testId="open-branded"
+              text "Branded"
+            button press=open("/weighted", 0) testId="open-weighted"
+              text "Weighted"
+        else
+          column navigationKey=`${e.id}` position="absolute" inset=0
+            if e.name == "detail"
+              header
+                if size == 0
+                  button id="back" press=back testId="back"
+                    text "Shelf"
+                else
+                  button id="back" press=back font-size=size font-weight=700 testId="back"
+                    text "Shelf"
+                text "Notes" role="heading" aria-level=2
+            else if e.name == "weighted"
+              header
+                button id="back" press=back font-weight=700 testId="back"
+                  text "Shelf"
+                text "Notes" role="heading" aria-level=2
+            else
+              header font-family="Georgia"
+                if size == 0
+                  button id="back" press=back testId="back"
+                    text "Shelf"
+                else
+                  button id="back" press=back font-size=size testId="back"
+                    text "Shelf"
+                text "Notes" role="heading" aria-level=2
+            button press=resize(28) testId="size-28"
+              text "28"
+            button press=resize(22) testId="size-22"
+              text "22"
+            button press=resize(0) testId="size-unsaid"
+              text "Unsaid"

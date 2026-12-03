@@ -27,14 +27,16 @@ struct BackHistory {
 }
 
 extension NavigationHost {
+    /// The control `navigationBack` names in `route`, which UIKit's back button stands for on a pushed route.
+    func namedBackControl(in route: RouteController) -> NodeView? {
+        guard let name = container?.props["navigationBack"] else { return nil }
+        return presenter.carrying("id").first { $0.props["id"] == name && presenter.authored($0, inside: route.node) }
+    }
+
     @discardableResult
     func projectBack(_ route: RouteController, before successor: RouteController?, heading: String?, in nav: UINavigationController) -> Bool {
         guard controllers[route.node.id] === route, presenter.views[route.node.id] === route.node else { return false }
-        let control = successor.flatMap { next in
-            barShows(nav) ? container?.props["navigationBack"].flatMap { name in
-                presenter.carrying("id").first { $0.props["id"] == name && presenter.authored($0, inside: next.node) }
-            } : nil
-        }
+        let control = barShows(nav) ? successor.flatMap { namedBackControl(in: $0) } : nil
         control?.rejectNativeActiveProperties(on: "UIKit back button")
         let vertical = route.inVerticalBar || nav.traitCollection.placesVerticalBar
             || (tabController?.tabBar.traitCollection.placesVerticalBar ?? false)

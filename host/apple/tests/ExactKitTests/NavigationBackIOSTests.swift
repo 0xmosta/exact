@@ -4,8 +4,8 @@ import XCTest
 @testable import ExactKit
 @testable import ExactNavigation
 
-/// Tests for UIKit navigation-bar Back projection (`UINavigationItem.backAction`) and
-/// agent Back button aiming across inline-title shifts and mixed `appearance: none` headers.
+/// Tests for UIKit navigation-bar Back projection (`UINavigationItem.backAction`, the font the named
+/// control writes) and agent Back button aiming across inline-title shifts and mixed `appearance: none` headers.
 final class NavigationBackIOSTests: XCTestCase {
     private var window: UIWindow?
     private var session: ExactSession?
@@ -36,14 +36,15 @@ final class NavigationBackIOSTests: XCTestCase {
         return values[name] as? Int
     }
 
-    private func fixture(_ scene: UIWindowScene) throws -> (ExactSession, UITabBarController, UINavigationController) {
-        let plan = try fixturePlan("NAV_BACK_GUARD")
-        let session = ExactApp.shared.makeSession(label: "nav-back-guard")
+    private func boot(_ fixture: String, in scene: UIWindowScene, compact: Bool = false) throws -> ExactSession {
+        let plan = try fixturePlan(fixture)
+        let session = ExactApp.shared.makeSession(label: fixture)
         self.session = session
         let view = ExactView(session: session)
         let host = UIViewController()
         let window = UIWindow(windowScene: scene)
-        window.frame = CGRect(x: 0, y: 0, width: 393, height: 852)
+        window.frame = compact ? CGRect(x: 0, y: 0, width: 402, height: 874) : CGRect(x: 0, y: 0, width: 393, height: 852)
+        if compact { window.traitOverrides.horizontalSizeClass = .compact }
         window.rootViewController = host
         window.makeKeyAndVisible()
         host.view.addSubview(view)
@@ -52,6 +53,11 @@ final class NavigationBackIOSTests: XCTestCase {
         view.frame = host.view.bounds
         view.layoutIfNeeded()
         if session.firstDrawMs == nil { session.firstDrawMs = ExactEnv.wall() }
+        return session
+    }
+
+    private func fixture(_ scene: UIWindowScene) throws -> (ExactSession, UITabBarController, UINavigationController) {
+        let session = try boot("NAV_BACK_GUARD", in: scene)
         let tabs = try XCTUnwrap(session.presenter.navigationHost.tabController)
         session.presenter.press(try XCTUnwrap(node("tab-sessions")).id)
         until("sessions tab selected") { tabs.selectedIndex == 1 && session.presenter.navigationHost.primaryNavigation != nil }
@@ -229,24 +235,140 @@ final class NavigationBackIOSTests: XCTestCase {
         }
     }
 
+    private func drawnBackFont(_ title: String, in bar: UINavigationBar) -> UIFont? {
+        func find(in view: UIView) -> UIFont? {
+            guard !view.isHidden, view.alpha > 0 else { return nil }
+            if let label = view as? UILabel, label.text == title, !label.bounds.isEmpty, bar.bounds.intersects(label.convert(label.bounds, to: bar)) {
+                return label.font
+            }
+            return view.subviews.lazy.compactMap { find(in: $0) }.first
+        }
+        bar.layoutIfNeeded()
+        return find(in: bar)
+    }
+
+    private func appearances(_ item: UINavigationItem) -> [UINavigationBarAppearance?] {
+        [item.standardAppearance, item.compactAppearance, item.scrollEdgeAppearance, item.compactScrollEdgeAppearance]
+    }
+
+    /// Back's title font in every state of each of `appearances`, and the one UIKit draws.
+    private func assertBackFonts(in appearances: [UINavigationBarAppearance?], drawn: UIFont?, size: CGFloat, weight: Int? = nil, family: String? = nil,
+                                 file: StaticString = #filePath, line: UInt = #line) throws {
+        var fonts = [("drawn", try XCTUnwrap(drawn, "UIKit draws the Back title", file: file, line: line))]
+        for (slot, appearance) in appearances.enumerated() {
+            let back = try XCTUnwrap(appearance, "appearance \(slot)", file: file, line: line).backButtonAppearance
+            for (state, attributes) in [("normal", back.normal), ("highlighted", back.highlighted), ("disabled", back.disabled), ("focused", back.focused)] {
+                let what = "appearance \(slot), \(state)"
+                fonts.append((what, try XCTUnwrap(attributes.titleTextAttributes[.font] as? UIFont, what, file: file, line: line)))
+            }
+        }
+        for (what, font) in fonts {
+            XCTAssertEqual(font.pointSize, size, what, file: file, line: line)
+            if let weight { XCTAssertEqual(TextEngine.controlWeight(font), weight, what, file: file, line: line) }
+            if let family { XCTAssertEqual(font.familyName, family, what, file: file, line: line) }
+        }
+    }
+
+    /// Back's title on a route with no header family, as its control's size is written, changed in place and
+    /// taken away: `drawn` reads the font UIKit draws it in. Returns UIKit's own font.
+    private func walkBackSizes(of item: UINavigationItem, drawn: () -> UIFont?) throws -> UIFont {
+        until("UIKit draws Back's title") { drawn() != nil }
+        let stock = try XCTUnwrap(drawn())
+        XCTAssertTrue(appearances(item).allSatisfy { $0 == nil })
+
+        try press("size-28")
+        until("UIKit draws the 28 pt Back title") { drawn()?.pointSize == 28 }
+        try assertBackFonts(in: appearances(item), drawn: drawn(), size: 28, weight: 700)
+        let sized = try XCTUnwrap(node("back"))
+
+        try press("size-22")
+        until("UIKit draws the 22 pt Back title") { drawn()?.pointSize == 22 }
+        XCTAssertIdentical(node("back"), sized, "the size changed on the control in place")
+        try assertBackFonts(in: appearances(item), drawn: drawn(), size: 22, weight: 700)
+
+        try press("size-unsaid")
+        until("UIKit draws its own Back title again") { drawn() == stock }
+        XCTAssertTrue(appearances(item).allSatisfy { $0 == nil }, "an unsaid font leaves the item's appearances alone")
+        return stock
+    }
+
+    private func press(_ testId: String) throws { session?.presenter.press(try XCTUnwrap(node(testId)).id) }
+
+    /// LLP 1115, "what the author writes wins", and LLP 1069.011.001 D4: the size and weight written on the stack's
+    /// named Back control are UIKit's Back title's, in the header's family where it writes one (LLP 1141.004 D1).
+    func testANamedBackControlsWrittenFontIsUIKitsBackTitles() throws {
+        guard let scene = hostedWindowScene() else { throw missing("scene", "UIKit draws the bar's Back title in a hosted window scene") }
+        let session = try boot("BACK_FONT", in: scene)
+        until("home shown") { session.presenter.navigationHost.primaryNavigation?.topViewController?.viewIfLoaded?.window != nil }
+        let nav = try XCTUnwrap(session.presenter.navigationHost.primaryNavigation)
+        func drawn() -> UIFont? { drawnBackFont("Shelf", in: nav.navigationBar) }
+        func home() throws {
+            try pressRenderedBackControl(on: nav)
+            until("home is visible again") {
+                nav.viewControllers.count == 1 && nav.transitionCoordinator == nil && !session.presenter.navigationHost.transitioning
+            }
+        }
+        try pushRoute("open-detail", in: nav)
+        let stock = try walkBackSizes(of: try XCTUnwrap(nav.topViewController).navigationItem, drawn: drawn)
+
+        try home()
+        try pushRoute("open-branded", in: nav)
+        let branded = try XCTUnwrap(nav.topViewController?.navigationItem)
+        until("UIKit draws Back's title in the header's family") { drawn()?.familyName == "Georgia" }
+        // A family alone brands the appearances the bar has; a written size makes all four the item's own.
+        let inherited = appearances(branded).map { $0 == nil }
+        XCTAssertEqual(inherited.first, false)
+        try assertBackFonts(in: appearances(branded).filter { $0 != nil }, drawn: drawn(), size: stock.pointSize, family: "Georgia")
+
+        try press("size-28")
+        until("UIKit draws the 28 pt Back title in the family") { drawn()?.pointSize == 28 }
+        try assertBackFonts(in: appearances(branded), drawn: drawn(), size: 28, family: "Georgia")
+        let window = try XCTUnwrap(self.window)
+        func titleSize() -> CGFloat? { (branded.standardAppearance?.titleTextAttributes[.font] as? UIFont)?.pointSize }
+        window.traitOverrides.preferredContentSizeCategory = .accessibilityExtraExtraExtraLarge
+        until("Dynamic Type scales the header's family to UIKit's inline limit, and Back keeps its size") { titleSize() == 21 && drawn()?.pointSize == 28 }
+        try assertBackFonts(in: appearances(branded), drawn: drawn(), size: 28, family: "Georgia")
+        window.traitOverrides.preferredContentSizeCategory = .large
+        until("the header's family returns to the default size") { titleSize() == 17 && drawn()?.pointSize == 28 }
+
+        try press("size-unsaid")
+        until("UIKit draws the family at its own Back size again") { drawn()?.pointSize == stock.pointSize }
+        XCTAssertEqual(appearances(branded).map { $0 == nil }, inherited, "the appearances the size made the item's own are the bar's again")
+        try assertBackFonts(in: appearances(branded).filter { $0 != nil }, drawn: drawn(), size: stock.pointSize, family: "Georgia")
+
+        try home()
+        try pushRoute("open-sized", in: nav)
+        until("a size written before the push is Back's title's as the route arrives") { drawn()?.pointSize == 28 }
+        try assertBackFonts(in: appearances(try XCTUnwrap(nav.topViewController).navigationItem), drawn: drawn(), size: 28, weight: 700)
+
+        try home()
+        try pushRoute("open-weighted", in: nav)
+        let weighted = try XCTUnwrap(nav.topViewController).navigationItem
+        until("a weight alone keeps UIKit's Back size") { drawn().map(TextEngine.controlWeight) == 700 }
+        try assertBackFonts(in: appearances(weighted), drawn: drawn(), size: stock.pointSize, weight: 700)
+        window.traitOverrides.preferredContentSizeCategory = .accessibilityExtraExtraExtraLarge
+        until("and takes UIKit's size for a text size that changes while the route shows") { drawn()?.pointSize == 21 }
+        try assertBackFonts(in: appearances(weighted), drawn: drawn(), size: 21, weight: 700)
+    }
+
+    /// A collapsed split's list bar shows the detail column's first route, with its Back.
+    func testANamedBackControlsWrittenFontIsUIKitsBackTitlesInACollapsedSplit() throws {
+        guard let scene = hostedWindowScene() else { throw missing("scene", "UIKit draws the bar's Back title in a hosted window scene") }
+        let session = try boot("BACK_FONT_SPLIT", in: scene, compact: true)
+        let navHost = session.presenter.navigationHost
+        until("collapsed split installed") { navHost.split?.controller.isCollapsed == true && !navHost.transitioning }
+        let columns = try XCTUnwrap(navHost.split)
+        try press("open-detail")
+        until("detail pushed in collapsed split") {
+            columns.detailRoutes.count == 1 && columns.nested && columns.list.transitionCoordinator == nil
+                && columns.detail.transitionCoordinator == nil && !navHost.transitioning
+        }
+        _ = try walkBackSizes(of: try XCTUnwrap(columns.detailRoutes.first).navigationItem) { drawnBackFont("Shelf", in: columns.list.navigationBar) }
+    }
+
     func testCollapsedSplitDetailBackRunsNavigationBackWithoutDisturbingBarItems() throws {
         guard let scene = hostedWindowScene() else { throw missing("scene", "collapsed split bar requires a hosted window scene") }
-        let plan = try fixturePlan("SPLIT_BACK_GUARD")
-        let session = ExactApp.shared.makeSession(label: "split-back-guard")
-        self.session = session
-        let view = ExactView(session: session)
-        let host = UIViewController()
-        let window = UIWindow(windowScene: scene)
-        window.frame = CGRect(x: 0, y: 0, width: 402, height: 874)
-        window.traitOverrides.horizontalSizeClass = .compact
-        window.rootViewController = host
-        window.makeKeyAndVisible()
-        host.view.addSubview(view)
-        self.window = window
-        XCTAssertNil(session.boot(plan: plan, size: window.bounds.size).error)
-        view.frame = host.view.bounds
-        view.layoutIfNeeded()
-        if session.firstDrawMs == nil { session.firstDrawMs = ExactEnv.wall() }
+        let session = try boot("SPLIT_BACK_GUARD", in: scene, compact: true)
 
         let navHost = session.presenter.navigationHost
         until("collapsed split installed") {
@@ -263,7 +385,7 @@ final class NavigationBackIOSTests: XCTestCase {
             columns.detailRoutes.count == 1 && columns.nested && columns.list.transitionCoordinator == nil
                 && columns.detail.transitionCoordinator == nil && !navHost.transitioning
         }
-        window.layoutIfNeeded()
+        window?.layoutIfNeeded()
 
         let detail = try XCTUnwrap(columns.detailRoutes.first)
         XCTAssertEqual(listRoot.navigationItem.backButtonDisplayMode, .default)
