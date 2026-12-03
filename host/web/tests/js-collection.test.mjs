@@ -5,6 +5,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { imports } from './stand-ins.mjs';
+import { underflowSlack, syncSlack } from '../../web-js/list-slack.js';
 
 const webJs = name => resolve(fileURLToPath(new URL(`../../web-js/${name}`, import.meta.url)));
 
@@ -17,7 +18,7 @@ function collectionRuntime() {
   const viewId = el => { const id = ++next; Views.set(id, el); return id; };
   const source = readFileSync(webJs('list.js'), 'utf8').replace(/^import .*;\n/gm, '').replace(/^export /gm, '');
   // Every name list.js imports is bound: these as given, the rest as functions that do nothing.
-  const given = { viewId, Views, write() {}, writeItem() {}, Refusal: Error, Hosts: {}, Before: [], After: [], settled() {},
+  const given = { viewId, Views, write() {}, writeItem() {}, Refusal: Error, Hosts: {}, Before: [], After: [], settled() {}, underflowSlack, syncSlack,
     Map: class extends Map { constructor(...args) { super(...args); mapCount++; } } };
   const names = [...new Set([...imports('list.js').flatMap(i => i.local ?? []), ...Object.keys(given)])];
   const { Collection, report, Lists, HeightPreview, SizeIndex } = Function(...names, `${source}; return { Collection, report, Lists, HeightPreview, SizeIndex };`)(

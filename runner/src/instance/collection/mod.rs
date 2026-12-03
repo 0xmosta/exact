@@ -48,6 +48,7 @@ pub(super) struct DataUpdate<'a> {
     pub frames: &'a [Frame],
     pub follow: bool,
     pub smooth: bool,
+    pub align_end: bool,
     pub keep: Option<&'a Value>,
     pub sizing: [Option<&'a Value>; 2],
     pub children: &'a [Child],
@@ -63,16 +64,22 @@ pub(super) fn update_collection(
         frames,
         follow,
         smooth,
+        align_end,
         keep,
         sizing,
         children,
     } = data;
     c.fixed_children(u, children)?;
     c.smooth = smooth;
+    let align_changed = c.set_align_end(align_end);
     c.follow_end(follow);
     c.resize(u, frames, sizing[0], sizing[1])?;
     let remount = c.keep_mounted(keep);
-    c.update_data(u, frames, false, remount)
+    c.update_data(u, frames, false, remount)?;
+    if align_changed {
+        c.emit_children(u)?;
+    }
+    Ok(())
 }
 
 /// Travel the window leads by, past its viewport of overscan.
@@ -167,6 +174,7 @@ pub(crate) struct Collection {
     string_keys: bool,
     mounted: Vec<Mounted>,
     any_awaiting: bool,
+    slack_spacer: Option<(ViewId, f64)>,
     spacers: Vec<(ViewId, f64)>,
     children: Vec<ViewId>,
     revision: u64,
@@ -191,6 +199,9 @@ pub(crate) struct Collection {
     /// Whether the list's current `scroll-behavior` asks the host to animate
     /// its end-follow corrections (LLP 1070.000 §11).
     smooth: bool,
+    /// `align-content: end | flex-end` on a vertical list: realized via safe
+    /// underflow slack outside [`SizeIndex`].
+    align_end: bool,
     edge_handlers: [bool; 2],
     reorderable: bool,
     edge_armed: [bool; 2],
@@ -1247,6 +1258,7 @@ impl Collection {
             self.lose_preview_pin(u)?;
         }
         let previous = self.snapshot();
+        let prev_slack = self.slack_spacer.map_or(0.0, |(_, h)| h);
         self.scrolling = fill.scrolling;
         self.follow_into_view(fill);
         // A request that waited lands in the report that ends its wait (§2.6)
@@ -1337,7 +1349,8 @@ impl Collection {
         // Receiving a newer sequence without changing rows/extent/correction is
         // a fact update, not a new frame (avoids post-layout feedback loops).
         now.scroll_sequence = previous.scroll_sequence;
-        let changed = padding_changed || previous != now;
+        let slack_changed = (self.slack_spacer.map_or(0.0, |(_, h)| h) - prev_slack).abs() > 0.01;
+        let changed = padding_changed || slack_changed || previous != now;
         if changed {
             let same_coordinates = fill.create_only
                 && !had_measurements

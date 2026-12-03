@@ -235,6 +235,11 @@ impl Em<'_> {
         });
         let id = StyleId::from_bit(b.id as u32).ok_or("unknown style row")?;
         let kind = NodeType::from_wire(row.node_type).ok_or("unknown node type")?;
+        // Safe end alignment on virtualized lists is owned by list.js underflow
+        // slack, never raw CSS `align-content`.
+        if kind == NodeType::List && id == StyleId::AlignContent && self.virtualized(i)? {
+            return Ok(());
+        }
         let leading = (id == StyleId::LineHeight).then(|| {
             let read = self.uses.rt("lineHeight");
             format!("()=>{read}({e},({f})())")

@@ -32,6 +32,12 @@ pub fn tab_stop(tag: &str, first_root: bool, hears: &[EventKind]) -> bool {
 pub(super) fn browser_row(node: &NodeFacts<'_>) -> Option<StyleId> {
     if exact_kernel::control::is_option_node(node.node_type, node.props) {
         Some(StyleId::Display)
+    } else if node.node_type == exact_kernel::NodeType::List
+        && node.props.bool(PropId::Virtualized) == Some(true)
+    {
+        // Safe end alignment on virtualized lists is realized by underflow
+        // slack, never raw CSS `align-content` (which is unsafe on overflow).
+        Some(StyleId::AlignContent)
     } else if (node.props.str(PropId::SemanticTag) == Some("dialog")
         || node.props.str(PropId::Popover).is_some())
         && node.style.mask.has(StyleId::PositionType)

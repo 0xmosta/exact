@@ -303,7 +303,17 @@ impl Kernel {
     }
 }
 
+/// Dataset JSON marking a vertical virtualized list's leading underflow slack
+/// spacer (`align-content="end"` / `"flex-end"`), distinct from row spacers.
+pub const LIST_SLACK_DATASET: &str = r#"{"exact-list-slack":""}"#;
+
 impl Kernel {
+    /// Whether `id` is a virtualized list's leading underflow slack spacer.
+    pub fn is_collection_slack(&self, id: ViewId) -> bool {
+        self.node(id)
+            .is_some_and(|n| n.props.str(crate::PropId::Dataset) == Some(LIST_SLACK_DATASET))
+    }
+
     /// Occupied lead and trail extents in a vertical collection. Authored
     /// children stay in their formatting context; no measuring wrapper is
     /// inserted. The window's first/last physical child delimit its flow,
@@ -317,7 +327,7 @@ impl Kernel {
         let node = self.node(list)?;
         let (_, padding, _, _) = self.resolved_padding(node.key)?;
         let (_, border, _, _) = self.resolved_border(node.key)?;
-        let origin = f64::from(node.frame.y + padding + border);
+        let mut origin = f64::from(node.frame.y + padding + border);
         let bounds = |id: ViewId| {
             self.node(id)
                 .filter(|n| {
@@ -331,10 +341,19 @@ impl Kernel {
                     )
                 })
         };
+        if let Some((_, slack_end)) = node
+            .children()
+            .first()
+            .copied()
+            .filter(|&v| self.is_collection_slack(v))
+            .and_then(bounds)
+        {
+            origin = origin.max(slack_end);
+        }
         let middle: Vec<_> = node
             .children()
             .iter()
-            .filter(|v| !lead.contains(v) && !trail.contains(v))
+            .filter(|v| !self.is_collection_slack(**v) && !lead.contains(v) && !trail.contains(v))
             .filter_map(|v| bounds(*v))
             .collect();
         let bottom = lead
@@ -395,5 +414,67 @@ mod collection_tests {
         k.apply(0, 1, &ops).unwrap();
         k.compute_layout(1, Offer::definite(300., 200.)).unwrap();
         assert_eq!(k.collection_fixed_sizes(1, &[2], &[4, 6]), Some([0., 40.]));
+    }
+
+    #[test]
+    fn fixed_sizes_skip_leading_underflow_slack_spacer() {
+        let mut k = Kernel::with_monospace();
+        let mut ops = Vec::new();
+        for (id, height) in [(1, 400.), (10, 220.), (2, 30.), (3, 50.), (4, 20.)] {
+            ops.push(Op::CreateView {
+                id,
+                node_type: if id == 1 {
+                    NodeType::List
+                } else {
+                    NodeType::View
+                },
+            });
+            let mut patch = StyleProps::default();
+            patch
+                .set_dynamic(StyleId::Height, &StyleValue::Number(height))
+                .unwrap();
+            if id == 1 {
+                patch
+                    .set_dynamic(StyleId::PaddingTop, &StyleValue::Number(10.))
+                    .unwrap();
+                patch
+                    .set_dynamic(StyleId::PaddingBottom, &StyleValue::Number(10.))
+                    .unwrap();
+                patch
+                    .set_dynamic(StyleId::AlignContent, &StyleValue::Text("end".into()))
+                    .unwrap();
+                ops.push(Op::SetProp {
+                    id,
+                    prop: crate::PropId::Virtualized,
+                    value: crate::PropValue::Bool(true),
+                });
+            }
+            if id == 10 {
+                ops.push(Op::SetProp {
+                    id,
+                    prop: crate::PropId::Dataset,
+                    value: crate::PropValue::Str(super::LIST_SLACK_DATASET.into()),
+                });
+            }
+            ops.push(Op::SetStyle {
+                id,
+                patch: Box::new(patch),
+            });
+        }
+        ops.push(Op::SetChildren {
+            id: 1,
+            children: vec![10, 2, 3, 4],
+        });
+        ops.push(Op::AttachRoot { id: 1 });
+        k.apply(0, 1, &ops).unwrap();
+        k.compute_layout(1, Offer::definite(300., 400.)).unwrap();
+        // Raw Taffy align-content is suppressed on virtualized lists so children
+        // never double-shift; slack (220) sits at y=10..230, lead at 230..260.
+        assert_eq!(k.node(10).unwrap().frame.y, 10.);
+        assert_eq!(k.node(2).unwrap().frame.y, 230.);
+        assert_eq!(k.node(3).unwrap().frame.y, 260.);
+        assert_eq!(k.node(4).unwrap().frame.y, 310.);
+        assert!(k.is_collection_slack(10));
+        assert_eq!(k.collection_fixed_sizes(1, &[2], &[4]), Some([30., 20.]));
     }
 }

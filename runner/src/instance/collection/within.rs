@@ -145,6 +145,7 @@ impl Collection {
             || self.incoming.is_some()
             || self.hidden.is_some()
             || self.correction.is_some()
+            || (self.slack_spacer.map_or(0.0, |(_, h)| h) - self.underflow_slack()).abs() > 0.01
             || (
                 g.port_cross,
                 g.port_main,

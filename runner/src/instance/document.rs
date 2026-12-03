@@ -348,6 +348,7 @@ impl Build<'_> {
                 .map(|child| match child {
                     ListChild::Fixed(view, _)
                     | ListChild::Spacer(view, _)
+                    | ListChild::SlackSpacer(view, _)
                     | ListChild::Row(view, ..) => *view,
                 })
                 .collect(),
@@ -412,6 +413,18 @@ impl Build<'_> {
                     props.set(
                         exact_kernel::PropId::Dataset,
                         exact_kernel::PropValue::Str(r#"{"exact-list-spacer":""}"#.into()),
+                    );
+                    props.set(
+                        exact_kernel::PropId::AccessibilityElementsHidden,
+                        exact_kernel::PropValue::Bool(true),
+                    );
+                    (view, style, props, None)
+                }
+                ListChild::SlackSpacer(view, style) => {
+                    let mut props = PropList::new();
+                    props.set(
+                        exact_kernel::PropId::Dataset,
+                        exact_kernel::PropValue::Str(exact_kernel::rows::LIST_SLACK_DATASET.into()),
                     );
                     props.set(
                         exact_kernel::PropId::AccessibilityElementsHidden,
@@ -624,6 +637,8 @@ impl Build<'_> {
 pub(in crate::instance) enum ListChild<'a> {
     /// A spacer: its view and style (its props are fixed: hidden).
     Spacer(ViewId, StyleProps),
+    /// A leading underflow slack spacer (`align-content="end"`).
+    SlackSpacer(ViewId, StyleProps),
     /// An authored fixed root, emitted by the owning node's ordinary children.
     Fixed(ViewId, bool),
     /// A mounted row: its wrapper, the wrapper's style and props, and the

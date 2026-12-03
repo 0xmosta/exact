@@ -168,6 +168,14 @@ fn spacer_rows(axis: ListAxis, size: f64) -> Vec<(&'static str, Value)> {
     }
 }
 fn spacer(u: &mut Update<'_>, axis: ListAxis, size: f64) -> Result<ViewId, InstanceError> {
+    spacer_with(u, axis, size, r#"{"exact-list-spacer":""}"#)
+}
+fn spacer_with(
+    u: &mut Update<'_>,
+    axis: ListAxis,
+    size: f64,
+    dataset: &str,
+) -> Result<ViewId, InstanceError> {
     let view = u.ids.fresh()?;
     u.ops.push(Op::CreateView {
         id: view,
@@ -181,16 +189,61 @@ fn spacer(u: &mut Update<'_>, axis: ListAxis, size: f64) -> Result<ViewId, Insta
     u.ops.push(Op::SetProp {
         id: view,
         prop: PropId::Dataset,
-        value: PropValue::Str(r#"{"exact-list-spacer":""}"#.into()),
+        value: PropValue::Str(dataset.into()),
     });
     style(u, view, &spacer_rows(axis, size))?;
     Ok(view)
 }
 impl Collection {
+    pub(super) fn set_align_end(&mut self, align_end: bool) -> bool {
+        let next = self.axis == ListAxis::Vertical && align_end;
+        if self.align_end == next {
+            return false;
+        }
+        self.align_end = next;
+        true
+    }
+    /// Leading safe-end underflow slack, kept outside [`SizeIndex`] so scroll
+    /// extent, anchoring, end-follow and edge detection stay loop-free.
+    pub(super) fn underflow_slack(&self) -> f64 {
+        if !self.align_end
+            || self.axis != ListAxis::Vertical
+            || (self.index.len() == 0 && self.fixed.is_none())
+        {
+            return 0.0;
+        }
+        let Some(g) = &self.geometry else {
+            return 0.0;
+        };
+        let inner = g.port_main - g.padding[0] - g.padding[1];
+        let slack = (inner - self.index.total_height()).max(0.0);
+        if slack > 0.01 {
+            slack
+        } else {
+            0.0
+        }
+    }
     pub(super) fn emit_children(&mut self, u: &mut Update<'_>) -> Result<(), InstanceError> {
         self.sync_undisplayed(u)?;
         self.fixed_accessibility(u);
-        let mut children = Vec::with_capacity(self.mounted.len() + 4);
+        let mut children = Vec::with_capacity(self.mounted.len() + 5);
+        let slack = self.underflow_slack();
+        if slack > 0.0 {
+            if let Some((view, old)) = &mut self.slack_spacer {
+                if (*old - slack).abs() > 0.01 {
+                    style(u, *view, &[(main_size(self.axis), Value::Number(slack))])?;
+                    *old = slack;
+                }
+                children.push(*view);
+            } else {
+                let view =
+                    spacer_with(u, self.axis, slack, exact_kernel::rows::LIST_SLACK_DATASET)?;
+                self.slack_spacer = Some((view, slack));
+                children.push(view);
+            }
+        } else if let Some((view, _)) = self.slack_spacer.take() {
+            u.ops.push(Op::DestroyView { id: view });
+        }
         if let Some(fixed) = &self.fixed {
             children.extend_from_slice(&fixed.roots[0]);
         }
@@ -257,6 +310,13 @@ impl Collection {
                     .as_ref()
                     .is_some_and(|f| f.trail_hidden && f.roots[1].contains(view));
                 out.push(ListChild::Fixed(*view, hidden));
+                continue;
+            }
+            if let Some((v, size)) = self.slack_spacer.filter(|(v, _)| v == view) {
+                out.push(ListChild::SlackSpacer(
+                    v,
+                    spacer_style(plan, self.axis, size)?,
+                ));
                 continue;
             }
             if let Some((_, size)) = self.spacers.iter().find(|(v, _)| v == view) {

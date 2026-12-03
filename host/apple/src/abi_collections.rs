@@ -10,14 +10,19 @@ impl<D: DataSource> Bridge<D> {
             let kernel = self.host.as_ref()?.runner().kernel();
             let node = kernel.node(view)?;
             let children = node.children();
+            let skip = usize::from(
+                children
+                    .first()
+                    .is_some_and(|&id| kernel.is_collection_slack(id)),
+            );
             let (lead, trail) = (lead as usize, trail as usize);
-            if lead.checked_add(trail)? > children.len() {
+            if skip.checked_add(lead)?.checked_add(trail)? > children.len() {
                 return None;
             }
             kernel
                 .collection_fixed_sizes(
                     view,
-                    &children[..lead],
+                    &children[skip..skip + lead],
                     &children[children.len() - trail..],
                 )?
                 .get(side as usize)

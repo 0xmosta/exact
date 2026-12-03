@@ -15,6 +15,24 @@ fn string(a: &Attr) -> Option<&str> {
         _ => None,
     }
 }
+fn attr_style_name(name: &str) -> &str {
+    contract_syntax::state::state_of(name)
+        .map(|(_, row)| row)
+        .or_else(|| contract_syntax::media::media_of(name).map(|(_, row)| row))
+        .unwrap_or(name)
+}
+fn valid_align_content(expr: &Expr, row: bool) -> bool {
+    match expr {
+        Expr::None(_) => true,
+        Expr::Str(s, _) if row => s == "normal",
+        Expr::Str(s, _) => matches!(
+            s.as_str(),
+            "normal" | "start" | "flex-start" | "end" | "flex-end"
+        ),
+        Expr::Ternary(_, t, f, _) => valid_align_content(t, row) && valid_align_content(f, row),
+        _ => false,
+    }
+}
 
 /// Whether a virtualized list's attributes make it a row list: `display:
 /// flex`, whose `flex-direction` is CSS's default `row`. Only literals
@@ -549,15 +567,36 @@ impl Lowerer<'_> {
             }
         }
         if !row {
+            for a in attrs {
+                let base = attr_style_name(&a.name);
+                if base == "justify-content" && !matches!(a.value, Expr::None(_)) {
+                    return err(
+                        "lower-collection-flow",
+                        "`justify-content` on a vertical virtualized list: it is a block, where CSS ignores `justify-content`; use `align-content=\"end\"` to bottom-align a short vertical list",
+                        a.span,
+                    );
+                }
+                if base == "align-content"
+                    && (a.name != "align-content" || !valid_align_content(&a.value, false))
+                {
+                    return err(
+                        "lower-collection-flow",
+                        "`align-content` on a vertical virtualized list accepts only `normal`, `start`, `flex-start`, `end` or `flex-end` (as a literal)",
+                        a.span,
+                    );
+                }
+            }
             return Ok(());
         }
         if !literal(attrs, "height").is_some_and(|a| self.points(&a.value, scope, true)) {
             return err("lower-collection-cross", "a virtualized row list needs a `height` in points, a literal or a computed number: an auto height would be its tallest mounted item, which changes as items mount", span);
         }
         for a in attrs {
-            let refusal = match a.name.as_str() {
+            let base = attr_style_name(&a.name);
+            let refusal = match base {
                 "flex-wrap" if string(a) != Some("nowrap") => Some("a wrapping virtualized list is a grid, which is not windowed"),
                 "justify-content" if !matches!(string(a), Some("flex-start" | "normal")) => Some("main-axis alignment would move the items' starts; space items with a margin on the row root"),
+                "align-content" if !valid_align_content(&a.value, true) => Some("a single-line flex row ignores `align-content`; align items across the row with `align-items`"),
                 "direction" if string(a) == Some("rtl") => Some("a right-to-left virtualized row list is not windowed yet; its `scrollLeft` counts from the right edge"),
                 _ => None,
             };

@@ -40,6 +40,7 @@ impl ListState for Collection {
             .fixed
             .as_ref()
             .map_or([0, 0], |f| [f.roots[0].len(), f.roots[1].len()]);
+        let lead = lead + usize::from(self.slack_spacer.is_some());
         let window = self.children.len().saturating_sub(trail);
         self.children[..window].get(lead).copied()
     }

@@ -229,7 +229,8 @@ export function collectionController({ root, views, report, settled=()=>{}, agen
       for (let p = el.offsetParent; p; p = p.offsetParent) at += p.offsetTop + p.clientTop;
       return at;
     };
-    const origin = top(s.el) + s.el.clientTop + g.padding[0];
+    const slack = s.el.firstElementChild?.hasAttribute('data-exact-list-slack') ? s.el.firstElementChild : null;
+    const origin = top(s.el) + s.el.clientTop + g.padding[0] + (slack ? slack.offsetHeight : 0);
     const roots = fixed.map(item => item.roots.map(id => {
       const el = views.get(id), shell = el?.parentElement;
       return shell?.hasAttribute('data-exact-list-item') ? shell : el;
@@ -245,7 +246,7 @@ export function collectionController({ root, views, report, settled=()=>{}, agen
       const at = top(el);
       return [at - number(css.marginTop), at + el.offsetHeight + number(css.marginBottom)];
     };
-    const middle = [...s.el.children].filter(el => !roots.some(group => group.includes(el))).map(bounds).filter(Boolean);
+    const middle = [...s.el.children].filter(el => el !== slack && !roots.some(group => group.includes(el))).map(bounds).filter(Boolean);
     const bottom = Math.max(origin, ...roots.flat().map(bounds).filter(Boolean).map(b => b[1]));
     const start = middle[0]?.[0] ?? roots[1].map(bounds).find(Boolean)?.[0] ?? bottom;
     const end = middle.at(-1)?.[1] ?? start;
@@ -592,9 +593,10 @@ export function collectionController({ root, views, report, settled=()=>{}, agen
       const g=geometry(s),f=s.lastFacts,p=viewport(s.port,AXES.y);
       if(!g||!f||f.offset!==Math.max(-g.padding[0],g.raw)||f.port_cross!==g.portCross||f.port_main!==g.portMain
         ||f.cross!==g.cross||BigInt(f.scroll_sequence)!==s.sequence)return undefined;
+      const slack = s.el.firstElementChild?.hasAttribute('data-exact-list-slack') ? s.el.firstElementChild.offsetHeight : 0;
       return {revision:s.snapshot.revision,scrollSequence:String(s.sequence),scrollTop:f.offset,
         portWidth:g.portCross,portHeight:g.portMain,rowWidth:g.cross,totalExtent:s.snapshot.totalExtent,
-        contentY:y-p.start+g.raw,raw:g.raw,port:s.port,portTop:p.start};
+        contentY:y-p.start+g.raw-slack,raw:g.raw,port:s.port,portTop:p.start};
     },
     retainInteraction(element, pointer) {
       if (interaction?.lease || interaction?.pointer !== pointer) return null;

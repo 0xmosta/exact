@@ -432,3 +432,94 @@ fn a_claimed_list_reveals_a_row_in_its_clear_region() {
     settle(&mut p);
     assert_eq!(p.scroll_of(view).1, 240.);
 }
+
+#[test]
+fn align_content_end_underflow_aligns_rects_hit_testing_access_and_overflow_follow() {
+    struct Chat(usize);
+    impl DataSource for Chat {
+        fn query(
+            &mut self,
+            _: &str,
+            _: &[exact_runner::Value],
+        ) -> Result<exact_runner::Value, exact_runner::DataError> {
+            Ok(exact_runner::Value::list(
+                (0..self.0)
+                    .map(|i| exact_runner::Value::Number(i as f64))
+                    .collect(),
+            ))
+        }
+    }
+    let source = r#"component Chat
+  state rev = 0
+  state tapped = ""
+  resource rows = rows(rev) as shape number[]
+  action bump
+    rev = rev + 1
+  action pick(i: number)
+    tapped = `row-${i}`
+  view
+    column width="100%" height="100%"
+      button "Grow" press=bump testId="grow" height=20
+      list virtualized=true align-content="end" scroll-start="end" scrollFollowEnd=true flex=1 min-height=0 width=300 testId="feed"
+        for x in rows key=x
+          button `msg ${x}` press=pick(x) height=40 testId=`msg-${x}`
+"#;
+    let (mut p, error) = Presenter::boot_with_fixture_fonts(
+        &crate::test_plan(source),
+        Chat(2),
+        (300., 320.),
+        1.,
+        std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../apps/caltrain")),
+        PainterChoice::Cpu,
+    )
+    .unwrap();
+    assert!(error.is_none(), "{error:?}");
+    let settle = |p: &mut Presenter<Chat>| {
+        for _ in 0..16 {
+            assert!(p.pump(p.host.now()).is_none());
+            if p.dirty() {
+                let _ = p.frame();
+            }
+        }
+    };
+    settle(&mut p);
+    let view_of = |p: &Presenter<Chat>, tid: &str| {
+        let k = p.host.kernel();
+        k.node_by_key(k.find_by_test_id(tid)[0]).unwrap().id
+    };
+    let feed = view_of(&p, "feed");
+    let m0 = view_of(&p, "msg-0");
+    let m1 = view_of(&p, "msg-1");
+    assert_eq!(p.scroll_of(feed).1, 0.);
+    // Button is y=0..20, list is y=20..320 (300px). 2 rows x 40 -> slack 220, rows at y=240..280 and y=280..320.
+    let r0 = p.rect_of(m0).unwrap();
+    let r1 = p.rect_of(m1).unwrap();
+    assert_eq!(r0.1, 240.);
+    assert_eq!(r1.1, 280.);
+    // Hit-testing lands at the bottom-aligned rect, not at the empty slack band.
+    assert_ne!(p.hit(50., 40.), Some(m0));
+    assert_eq!(p.hit(50., 260.), Some(m0));
+    p.press_at(50., 300., 1.);
+    settle(&mut p);
+    assert_eq!(
+        p.host.runner().slot("tapped"),
+        Some(&exact_runner::Value::str("row-1"))
+    );
+    // Viewport resize (keyboard) shrinks list from 300 to 180: slack shrinks from 220 to 100.
+    p.resize(300., 200.);
+    settle(&mut p);
+    assert_eq!(p.rect_of(m0).unwrap().1, 120.);
+    assert_eq!(p.rect_of(m1).unwrap().1, 160.);
+    // Growing past overflow drops the slack spacer and follows the end (400 - 180 = 220).
+    p.host.runner_mut().data().0 = 10;
+    p.tap(view_of(&p, "grow")).unwrap();
+    settle(&mut p);
+    assert_eq!(p.scroll_of(feed).1, 220.);
+    let children = p.host.kernel().node(feed).unwrap().children();
+    assert!(
+        !children
+            .iter()
+            .any(|&v| p.host.kernel().is_collection_slack(v)),
+        "slack spacer removed on overflow"
+    );
+}

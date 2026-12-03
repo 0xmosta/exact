@@ -1285,6 +1285,14 @@ pub(crate) fn style_in_block(
     let mut s = style.to_taffy(arena.node_type(slot), &env);
     arena.alert_layout(slot, &mut s);
     arena.bar_symbol_layout(slot, &mut s);
+    // Safe bottom alignment on a vertical virtualized list is realized by the
+    // collection engine's underflow slack spacer, never raw Taffy align-content
+    // (which is unsafe and shifts overflowing children into negative y).
+    if arena.node_type(slot) == crate::NodeType::List
+        && arena.props(slot).bool(crate::PropId::Virtualized) == Some(true)
+    {
+        s.align_content = taffy::style::AlignContent::NORMAL;
+    }
     // HTML buttons shrink to fit. A block button safely centres its anonymous
     // flow-root on the block axis regardless of align-content (LLP 1001 §1).
     if arena.is_button(slot) {

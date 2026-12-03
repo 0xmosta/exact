@@ -276,3 +276,96 @@ fn a_row_list_anchors_first_measurements_and_lets_a_remeasured_card_move_the_str
         }
     }
 }
+
+#[test]
+fn virtualized_list_alignment_refuses_ignored_values_and_admits_safe_end() {
+    for list in [
+        "list virtualized=true height=300 align-content=\"normal\"",
+        "list virtualized=true height=300 align-content=\"start\"",
+        "list virtualized=true height=300 align-content=\"flex-start\"",
+        "list virtualized=true height=300 align-content=\"end\"",
+        "list virtualized=true height=300 align-content=\"flex-end\"",
+        "list virtualized=true height=300 align-content=\"end\" scroll-start=\"end\" scrollFollowEnd=true",
+        "list virtualized=true display=\"flex\" height=132 align-content=\"normal\"",
+    ] {
+        contract::compile(&source(list)).unwrap_or_else(|e| panic!("{list}: {e}"));
+    }
+
+    // Class-supplied and ternary valid `align-content` compile.
+    let classed_ok = r#"style Bottom
+  align-content="end"
+component App
+  state pin = true
+  resource rows = rows() as shape number[]
+  view
+    list virtualized=true height=300 class=Bottom
+      for x in rows key=x
+        text `${x}`
+"#;
+    contract::compile(classed_ok).unwrap();
+    let ternary_ok = r#"component App
+  state pin = true
+  resource rows = rows() as shape number[]
+  view
+    list virtualized=true height=300 align-content=(pin ? "end" : "start")
+      for x in rows key=x
+        text `${x}`
+"#;
+    contract::compile(ternary_ok).unwrap();
+
+    // Vertical virtualized lists refuse `justify-content` (pointing to `align-content="end"`)
+    // and unsupported `align-content` values; horizontal lists refuse non-normal `align-content`.
+    for (list, needle) in [
+        (
+            "list virtualized=true height=300 justify-content=\"flex-end\"",
+            "align-content=\"end\"",
+        ),
+        (
+            "list virtualized=true height=300 justify-content=\"center\"",
+            "align-content=\"end\"",
+        ),
+        (
+            "list virtualized=true height=300 align-content=\"center\"",
+            "lower-collection-flow",
+        ),
+        (
+            "list virtualized=true height=300 align-content=\"space-between\"",
+            "lower-collection-flow",
+        ),
+        (
+            "list virtualized=true height=300 align-content=\"stretch\"",
+            "lower-collection-flow",
+        ),
+        (
+            "list virtualized=true display=\"flex\" height=132 align-content=\"end\"",
+            "align-items",
+        ),
+    ] {
+        let err = contract::compile(&source(list)).unwrap_err().to_string();
+        assert!(err.contains(needle), "{list}: {err}: expected {needle}");
+    }
+
+    // Class-supplied `justify-content` and unsupported `align-content` are refused too.
+    let classed_justify = r#"style Bad
+  justify-content="flex-end"
+component App
+  resource rows = rows() as shape number[]
+  view
+    list virtualized=true height=300 class=Bad
+      for x in rows key=x
+        text `${x}`
+"#;
+    let err = contract::compile(classed_justify).unwrap_err().to_string();
+    assert!(err.contains("align-content=\"end\""), "{err}");
+
+    let dynamic_align = r#"component App
+  state mode = "end"
+  resource rows = rows() as shape number[]
+  view
+    list virtualized=true height=300 align-content=mode
+      for x in rows key=x
+        text `${x}`
+"#;
+    let err = contract::compile(dynamic_align).unwrap_err().to_string();
+    assert!(err.contains("lower-collection-flow"), "{err}");
+}

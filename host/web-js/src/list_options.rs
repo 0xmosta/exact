@@ -188,6 +188,7 @@ impl Em<'_> {
         let mut reach = "void 0".to_string();
         let mut keep = "void 0".to_string();
         let mut gap = "void 0".to_string();
+        let mut align_end = "!1".to_string();
         let bindings = plan.node(NodesId(i)).bindings;
         for b in bindings.iter().map(|b| plan.binding(b)) {
             let value = match style::literal(plan, plan.code(b.expr)) {
@@ -230,6 +231,20 @@ impl Em<'_> {
                 BindingKind::Style if b.id == StyleId::Display as u16 => {
                     x = format!("({value})===\"flex\"")
                 }
+                BindingKind::Style if b.id == StyleId::AlignContent as u16 => {
+                    align_end = match style::literal(plan, plan.code(b.expr)) {
+                        Some(v) => {
+                            if matches!(v.as_str(), Some("end" | "flex-end")) {
+                                "!0".to_string()
+                            } else {
+                                "!1".to_string()
+                            }
+                        }
+                        None => {
+                            format!("()=>{{const v={value};return v===\"end\"||v===\"flex-end\"}}")
+                        }
+                    };
+                }
                 BindingKind::Prop
                     if b.id == PropId::EstimatedItemHeight as u16
                         || b.id == PropId::EstimatedItemWidth as u16 =>
@@ -260,12 +275,43 @@ impl Em<'_> {
         }
         let site = scope.operand(format!("\"{i}\""));
         Ok(format!(
-            "{{x:{x},ph:[{}],pw:[{}],est:{est},gap:{gap},init:{init},atEnd:{at_end},follow:{follow},manual:{manual},reach:{reach},keep:{keep},start:{},end:{},site:{site},animations:{}}}",
+            "{{x:{x},ph:[{}],pw:[{}],est:{est},gap:{gap},init:{init},atEnd:{at_end},follow:{follow},alignEnd:{align_end},manual:{manual},reach:{reach},keep:{keep},start:{},end:{},site:{site},animations:{}}}",
             ph.join(","),
             pw.join(","),
             edges[0],
             edges[1],
             !plan.keyframes.is_empty()
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn align_content_emits_list_option_without_raw_css_or_dynamic_style() {
+        let source = r#"component App
+  state pin = true
+  view
+    column
+      list virtualized=true align-content="end" height=200
+        for x in [1, 2] key=x
+          text `${x}`
+      list virtualized=true align-content=(pin ? "flex-end" : "start") height=200
+        for x in [1, 2] key=x
+          text `${x}`
+"#;
+        let out = crate::emit::emit(&contract::compile(source).unwrap(), false, false).unwrap();
+        assert!(out.js.contains("alignEnd:!0"), "{}", out.js);
+        assert!(
+            out.js
+                .contains("alignEnd:()=>{const v=(s_0()?\"flex-end\":\"start\");return v===\"end\"||v===\"flex-end\"}"),
+            "{}",
+            out.js
+        );
+        assert!(
+            !out.js.contains("align-content"),
+            "virtualized list must not emit raw or dynamic align-content CSS: {}",
+            out.js
+        );
     }
 }

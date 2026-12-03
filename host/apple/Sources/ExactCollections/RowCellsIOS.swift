@@ -298,6 +298,7 @@ final class RowCells: RowCellsHosting {
     }
 
     private func isSpacer(_ row: NodeView) -> Bool { row.props["accessibilityElementsHidden"] == "true" }
+    private func isSlackSpacer(_ row: NodeView) -> Bool { row.props["dataset"] == #"{"exact-list-slack":""}"# }
     private func wroteBottom(_ row: NodeView) -> Bool { row.authoredRow.map { $0.wrote("border_width_bottom") || $0.wrote("border_style_bottom") } ?? false }
     private func wroteTop(_ row: NodeView) -> Bool { row.authoredRow.map { $0.wrote("border_width_top") || $0.wrote("border_style_top") } ?? false }
     /// The list's rows as they stand, in order: its children that show. A
@@ -336,8 +337,10 @@ final class RowCells: RowCellsHosting {
             let from = max(0, min(lead, bounds.width)), to = bounds.width - inset[1]
             func line(at y: CGFloat) { if to > from { path.addRect(CGRect(x: from, y: y, width: to - from, height: Self.thickness)) } }
             // The first row has one above it too, in its own top point: the
-            // first of the list, so not after a windowed list's spacer.
-            if index == 0, !isSpacer(row), !wroteTop(row), row !== lit { line(at: 0) }
+            // first of the list, so not after a scrolled window spacer (an
+            // underflow slack spacer still precedes row 0).
+            let firstRow = index == 0 || (index == 1 && isSlackSpacer(rows[0]))
+            if firstRow, !isSpacer(row), !wroteTop(row), row !== lit { line(at: 0) }
             // A highlighted or selected row hides the one above it and its own.
             if separated(row, next: next), row !== lit, next == nil || next !== lit { line(at: bounds.height - Self.thickness) }
             let key = ObjectIdentifier(row)

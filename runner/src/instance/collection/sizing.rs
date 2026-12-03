@@ -137,6 +137,7 @@ impl Collection {
         let mut enabled = false;
         let mut follow_end = false;
         let mut smooth = false;
+        let mut align_end = false;
         let mut at_end = false;
         let mut reach = reach::Margin::default();
         let mut keep = Vec::new();
@@ -177,6 +178,15 @@ impl Collection {
                 && u.eval_list(&binding, frames, view, node)?.as_str() == Some("smooth")
             {
                 smooth = true;
+            }
+            if binding.kind == BindingKind::Style
+                && binding.id == exact_kernel::StyleId::AlignContent as u16
+                && matches!(
+                    u.eval_list(&binding, frames, view, node)?.as_str(),
+                    Some("end" | "flex-end")
+                )
+            {
+                align_end = true;
             }
             if binding.kind == BindingKind::Prop && binding.id == PropId::Virtualized as u16 {
                 enabled = u.eval_list(&binding, frames, view, node)? == Value::Bool(true);
@@ -300,6 +310,7 @@ impl Collection {
             string_keys: true,
             mounted: Vec::new(),
             any_awaiting: false,
+            slack_spacer: None,
             spacers: Vec::new(),
             children: Vec::new(),
             revision: 0,
@@ -312,6 +323,7 @@ impl Collection {
             correction: None,
             follow_end,
             smooth,
+            align_end: axis == ListAxis::Vertical && align_end,
             edge_handlers: [EventKind::Reachstart, EventKind::Reachend].map(|event| {
                 descriptor
                     .handlers

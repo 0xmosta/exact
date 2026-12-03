@@ -309,3 +309,138 @@ fn window_changes_equal_a_fresh_layout() {
     settle(&mut r, &mut sequence, 600_000.0, true);
     settle(&mut r, &mut sequence, 1_000.0, true);
 }
+
+#[test]
+fn align_content_end_underflow_slack_resizes_and_transitions_cleanly_to_overflow() {
+    struct ChatData {
+        count: usize,
+    }
+    impl DataSource for ChatData {
+        fn query(&mut self, _: &str, _: &[Value]) -> Result<Value, DataError> {
+            Ok(Value::list(
+                (0..self.count).map(|i| Value::Number(i as f64)).collect(),
+            ))
+        }
+    }
+    const CHAT: &str = r#"component Chat
+  state rev = 0
+  resource items = items(rev) as shape number[]
+  action bump
+    rev = rev + 1
+  view
+    column width=300 height=300
+      list virtualized=true appearance="none" align-content="end" scroll-start="end" scrollFollowEnd=true padding-top=10 padding-bottom=10 height=300 width=300 testId="feed"
+        box height=20 testId="lead"
+        for x in items key=x
+          box height=40 testId=`row-${x}`
+        box height=10 testId="trail"
+"#;
+    let plan = contract::compile(CHAT).unwrap();
+    let mut r = Runner::boot(
+        plan,
+        ChatData { count: 2 },
+        Kernel::with_monospace(),
+        Default::default(),
+        "/",
+    )
+    .unwrap();
+    let feed = r.collections()[0].view;
+    let mut seq = 0u64;
+    let mut step = |r: &mut Runner<ChatData>, port: f64, offset: f64| -> bool {
+        let root = r.roots()[0];
+        r.kernel_mut()
+            .compute_layout(root, Offer::definite(300.0, port as f32))
+            .unwrap();
+        let snap = r.collections().pop().unwrap();
+        let mut measurements: Vec<RowMeasurement> = snap
+            .rows
+            .iter()
+            .map(|row| RowMeasurement {
+                view: row.view,
+                epoch: row.epoch,
+                size: f64::from(r.kernel().node(row.view).unwrap().frame.height),
+            })
+            .collect();
+        let fixed = r
+            .kernel()
+            .collection_fixed_sizes(feed, &snap.fixed[0].roots, &snap.fixed[1].roots)
+            .unwrap();
+        for (side, item) in snap.fixed.iter().enumerate() {
+            measurements.push(RowMeasurement {
+                view: item.view,
+                epoch: 1,
+                size: fixed[side],
+            });
+        }
+        let rev_before = snap.revision;
+        seq += 1;
+        r.collection_feedback(CollectionFeedback {
+            view: feed,
+            revision: snap.revision,
+            scroll_sequence: seq,
+            offset,
+            port_main: port,
+            port_cross: 300.0,
+            cross: 300.0,
+            padding: [10.0, 10.0],
+            measurements,
+            focus_view: None,
+            interaction_view: None,
+        })
+        .unwrap();
+        let changed = r.collections()[0].revision != rev_before;
+        r.kernel_mut()
+            .compute_layout(root, Offer::definite(300.0, port as f32))
+            .unwrap();
+        changed
+    };
+
+    // Settle underflow: 2 rows (80) + lead (20) + trail (10) = 110 in inner 280 -> slack = 170.
+    for _ in 0..4 {
+        step(&mut r, 300.0, -10.0);
+    }
+    assert!(
+        !step(&mut r, 300.0, -10.0),
+        "underflow with fixed content must settle without a feedback loop"
+    );
+    let snap = r.collections().pop().unwrap();
+    assert_eq!(snap.total_extent, 110.0, "slack stays outside SizeIndex");
+    let frame_of = |r: &Runner<ChatData>, id: &str| {
+        let k = r.kernel();
+        k.node_by_key(k.find_by_test_id(id)[0]).unwrap().frame
+    };
+    assert_eq!(frame_of(&r, "lead").y, 180.0);
+    assert_eq!(frame_of(&r, "row-0").y, 200.0);
+    assert_eq!(frame_of(&r, "row-1").y, 240.0);
+    assert_eq!(frame_of(&r, "trail").y, 280.0);
+
+    // Keyboard shrinks port from 300 to 200 (inner 180): slack shrinks from 170 to 70.
+    step(&mut r, 200.0, -10.0);
+    assert!(!step(&mut r, 200.0, -10.0));
+    assert_eq!(frame_of(&r, "lead").y, 80.0);
+    assert_eq!(frame_of(&r, "trail").y, 180.0);
+
+    // Grow past overflow: 10 rows (400) + fixed (30) = 430 > 280 -> slack removed, no negative y!
+    r.data().count = 10;
+    r.act("bump", vec![]).unwrap();
+    let mut offset = 0.0;
+    for _ in 0..4 {
+        step(&mut r, 300.0, offset);
+        if let Some(c) = r.collections()[0].correction {
+            offset = c.offset;
+        }
+    }
+    let children = r.kernel().node(feed).unwrap().children();
+    assert!(
+        !children.iter().any(|&v| r.kernel().is_collection_slack(v)),
+        "slack spacer is removed once content overflows"
+    );
+    assert_eq!(
+        frame_of(&r, "lead").y,
+        10.0,
+        "overflowing list never shifts into negative coordinates"
+    );
+    // Logical offset counts from below padding-top (10): total(430) + padBottom(10) - port(300) = 140
+    // (which corresponds to physical scrollTop = 150).
+    assert_eq!(offset, 140.0, "scrollFollowEnd lands at exact bottom");
+}

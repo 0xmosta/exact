@@ -1182,6 +1182,10 @@ impl NodeInst {
             && self
                 .bound_style(plan, u.sites, exact_kernel::StyleId::ScrollBehavior)
                 .is_some_and(|value| value.as_str() == Some("smooth"));
+        let align_end = self.list().is_some()
+            && self
+                .bound_style(plan, u.sites, exact_kernel::StyleId::AlignContent)
+                .is_some_and(|value| matches!(value.as_str(), Some("end" | "flex-end")));
         // Its estimate and its gap, read again as they change (`sizing.rs`).
         use exact_kernel::PropId::{EstimatedItemHeight, EstimatedItemWidth};
         let estimate = (self
@@ -1201,6 +1205,7 @@ impl NodeInst {
                     frames,
                     follow,
                     smooth,
+                    align_end,
                     keep: keep.as_ref(),
                     sizing: [estimate.as_ref(), gap.as_ref()],
                     children: &self.children,

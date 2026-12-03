@@ -346,3 +346,48 @@ component App
         String::from_utf8_lossy(&output.stderr)
     );
 }
+
+#[test]
+fn virtualized_list_suppresses_raw_css_align_content_while_plain_scroll_keeps_it() {
+    exact_web::link(exact_web_capabilities::ALL);
+    let source = r#"shape Row
+  index: number
+component App
+  resource rows = rows(2) as shape Row[]
+  view
+    column width=300 height=400
+      list virtualized=true align-content="end" height=200 testId="vlist"
+        for x in rows key=x.index
+          text `${x.index}` height=32
+      scroll align-content="end" height=200 testId="plain"
+        text "hello"
+"#;
+    let encoded = contract::compile(source).unwrap().encode();
+    let (host, first) = Host::boot(&encoded, NoData, Default::default(), "/").unwrap();
+    let k = host.runner().kernel();
+    let id_of = |tid: &str| k.node_by_key(k.find_by_test_id(tid)[0]).unwrap().id;
+    let vlist = id_of("vlist");
+    let plain = id_of("plain");
+    let batch: serde_json::Value = serde_json::from_str(&first).unwrap();
+    let css_of = |target: u32| -> String {
+        batch["ops"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|op| {
+                matches!(op["op"].as_str(), Some("create" | "style")) && op["id"] == target
+            })
+            .filter_map(|op| op["css"].as_str())
+            .collect()
+    };
+    let vlist_css = css_of(vlist);
+    let plain_css = css_of(plain);
+    assert!(
+        !vlist_css.contains("align-content"),
+        "virtualized list must not emit unsafe raw CSS align-content: {vlist_css}"
+    );
+    assert!(
+        plain_css.contains("align-content:end"),
+        "plain scroll keeps CSS align-content: {plain_css}"
+    );
+}
