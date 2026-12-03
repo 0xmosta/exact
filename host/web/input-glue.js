@@ -93,18 +93,20 @@ function roveArrow(root, event) {
   const el = event.target, key = event.key, within = el?.closest?.(ROVES);
   if (!el || !(root.contains(el) || el === document.body)) return false;
   const top = /^(Arrow(Up|Down)|Home|End)$/.test(key) && !el?.matches?.("input, textarea, select, [contenteditable]") ? topMenu(root) : null;
-  const open = top && !top.contains(el) && (within ? within.matches(MENUS) : /^Arrow/.test(key)) ? top : null; // from a menu beneath it, or by an arrow from outside
+  const open = top && (top.contains(el) ? top.hasAttribute("data-exact-quiet") : within ? within.matches(MENUS) : /^Arrow/.test(key)) ? top : null; // in it with no highlight yet (menu-rows.js), or into it from a menu beneath it or by an arrow from outside
   const group = open ?? within;
   if (!group || !root.contains(group)) return false;
-  // An arrow steps from the focused member whatever its state; Home and End go to the first and last usable one.
+  // An arrow steps from the focused member whatever its state; Home and End go to the first and last usable one, as
+  // Down and Up do into a menu.
   const menu = group.matches(MENUS), all = roversOf(group), usable = all.filter(radioUsable), live = all.filter(item => item === el || usable.includes(item));
   if (!open && !all.includes(el)) return false;
   const vertical = menu || group.getAttribute("aria-orientation") === "vertical" || group.hasAttribute("data-exact-sidebar-tabs"), rtl = getComputedStyle(group).direction === "rtl";
   const step = (vertical ? { ArrowDown: 1, ArrowUp: -1 } : { ArrowRight: rtl ? -1 : 1, ArrowLeft: rtl ? 1 : -1 })[key];
-  const next = open ? live.at(key === "ArrowDown" || key === "Home" ? 0 : -1) : step ? live[(live.indexOf(el) + step + live.length) % live.length] : key === "Home" ? usable[0] ?? el : key === "End" ? usable.at(-1) ?? el : null;
+  const next = open ? usable.at(key === "ArrowDown" || key === "Home" ? 0 : -1) : step ? live[(live.indexOf(el) + step + live.length) % live.length] : key === "Home" ? usable[0] ?? el : key === "End" ? usable.at(-1) ?? el : null;
   if (!next) return false;
   event.preventDefault();
   if (next !== el) { if (!menu) rove(all, next); next.focus(); }
+  if (menu && document.activeElement === next) group.removeAttribute("data-exact-quiet");
   return true;
 }
 /** A printable key in a menu moves the focus to the next of its items whose label starts with what was typed in the
@@ -118,14 +120,17 @@ function typeAhead(root, event) {
   if (!menu || !root.contains(menu) || [...key].length !== 1 || el.matches("input, textarea, select, [contenteditable]") || event.timeStamp - typedAt > 500 && key === " ") return false;
   typed = (event.timeStamp - typedAt > 500 ? "" : typed) + key.toLocaleLowerCase();
   typedAt = event.timeStamp;
-  const items = [...menu.querySelectorAll('[role^="menuitem"]')].filter(item => item.closest('[role="menu"]') === menu && (item === el || radioUsable(item)));
-  // One letter, or the same one again, steps on from the focused item; more letters refine the match from it.
-  const again = [...typed].every(c => c === typed[0]), prefix = again ? typed[0] : typed, at = items.indexOf(el) + (again ? 1 : 0);
+  // One letter, or the same one again, steps on from the focused item; more letters refine the match from it. A menu
+  // with no highlight yet has no item to step from: the search starts at its top, over its usable items.
+  const quiet = menu.hasAttribute("data-exact-quiet"), again = [...typed].every(c => c === typed[0]);
+  const items = [...menu.querySelectorAll('[role^="menuitem"]')].filter(item => item.closest('[role="menu"]') === menu && (item === el && !quiet || radioUsable(item)));
+  const prefix = again ? typed[0] : typed, at = quiet ? 0 : items.indexOf(el) + (again ? 1 : 0);
   const label = item => (item.getAttribute("aria-label") ?? item.textContent).trim().toLocaleLowerCase();
-  const next = [...items.slice(at), ...items.slice(0, at)].find(item => !(again && item === el) && label(item).startsWith(prefix));
+  const next = [...items.slice(at), ...items.slice(0, at)].find(item => (quiet || !again || item !== el) && label(item).startsWith(prefix));
   if (!next) return false;
   event.preventDefault();
   next.focus();
+  if (document.activeElement === next) menu.removeAttribute("data-exact-quiet");
   return true;
 }
 /** The draggable element around `target` whose mark decides a drag, an SVG element's mark skipped as drag-out.js skips
@@ -897,8 +902,9 @@ export function createInputHandlers({ root, views, retiredViews, ready, inertAnc
     root.addEventListener("focusin", e => { const menu = e.target.closest?.(MENUS); if (menu && !menu.contains(e.relatedTarget)) focusBefore = e.relatedTarget; }, true);
     root.addEventListener("pointerover", e => {
       const row = e.pointerType !== "touch" && elementOf(e.target)?.closest(ROW), menu = row && row.closest(ROVES);
-      if (!menu || menu !== topMenu(root) || !radioUsable(row) || document.activeElement === row) return;
-      row.focus({ preventScroll: true, focusVisible: false });
+      if (!menu || menu !== topMenu(root) || !radioUsable(row)) return;
+      menu.removeAttribute("data-exact-quiet");
+      if (document.activeElement !== row) row.focus({ preventScroll: true, focusVisible: false });
     }, true);
     root.addEventListener("pointerout", e => {
       const row = e.pointerType !== "touch" && elementOf(e.target)?.closest(ROW), menu = row && row.closest(MENUS);

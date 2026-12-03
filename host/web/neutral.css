@@ -592,9 +592,11 @@
   #exact-root :is([role="menu"], [data-exact-chooser]) button[data-button-style]:focus-visible { outline-offset: -2px; }
   /* A menu has one highlight, as NSMenu has: the focused row's wash, which the pointer moves by moving the focus
      (input-glue.js). Hover adds no wash of its own, not even a row's button style's, and the focused row draws no
-     ring, except under forced colors, where the system draws its own. */
-  #exact-root :is([role="menu"], [data-exact-chooser]) button[data-button-style]:enabled:focus { background-color: transparent; background-image: linear-gradient(var(--exact-tertiary-fill) 0 0); }
-  #exact-root :is([role="menu"], [data-exact-chooser]) button[data-button-style]:enabled:hover:not(:focus, [data-pressed]) { background-color: transparent; background-image: none; }
+     ring, except under forced colors, where the system draws its own. A menu a pointer opened has no highlight until
+     the pointer or a key moves it, as NSMenu and UIMenu: no row inside a menu marked `data-exact-quiet` (menu-rows.js)
+     shows the wash, whatever menu that one is written in, and its focused row takes no hover wash either. */
+  #exact-root :is([role="menu"], [data-exact-chooser]) button[data-button-style]:enabled:focus:where(:not([data-exact-quiet] *)) { background-color: transparent; background-image: linear-gradient(var(--exact-tertiary-fill) 0 0); }
+  #exact-root :is([role="menu"], [data-exact-chooser]) button[data-button-style]:enabled:hover:not(:focus, [data-pressed]), #exact-root [data-exact-quiet] button[data-button-style]:enabled:hover:not([data-pressed]) { background-color: transparent; background-image: none; }
   /* Held, a row's press wins over its highlight: as specific, and later. The hover rule above, more specific, leaves a
      pressed row alone (a tap in Safari hovers a row without focusing it). */
   #exact-root :is([role="menu"], [data-exact-chooser]) button[data-button-style]:enabled[data-pressed] { background-color: transparent; background-image: linear-gradient(var(--exact-fill) 0 0); }

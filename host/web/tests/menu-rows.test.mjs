@@ -138,6 +138,33 @@ check('menu focus follows opening and dismissal, while authored focus and light 
   expect(await evaluate(`document.getElementById('menu').getAttribute('tabindex')`)).toBe(null);
 }), 60000);
 
+check('a menu a press opens waits with no highlight, and one a key opens, or whose row has no wash to hold back, does not', () => inChrome(async (evaluate, press, until, enter, call) => {
+  const waits = `[document.activeElement.id, document.getElementById('menu').hasAttribute('data-exact-quiet')]`, hide = `document.getElementById('menu').hidePopover()`;
+  // A row with no button style has no wash: its highlight is the browser's ring.
+  await press('opener');
+  await until(waits, ['react', false]);
+  await evaluate(`{ ${hide}; document.getElementById('react').setAttribute('data-button-style', 'plain'); }`);
+  await press('opener');
+  await until(waits, ['react', true]);
+  await evaluate(hide);
+  await until(waits, ['opener', false]);
+  await enter('opener');
+  await until(waits, ['react', false]);
+  await evaluate(hide);
+  // A click the browser makes with no pointer is a key's, as assistive technology's is: here Space's, after a
+  // script's pointer event.
+  const space = type => call('Input.dispatchKeyEvent', { type, key: ' ', code: 'Space', windowsVirtualKeyCode: 32, ...(type === 'keyDown' ? { text: ' ' } : {}) });
+  await evaluate(`document.getElementById('opener').focus()`);
+  await space('keyDown');
+  await evaluate(`dispatchEvent(new PointerEvent('pointerdown'))`);
+  await space('keyUp');
+  await until(waits, ['react', false]);
+  await evaluate(hide);
+  await call('Emulation.setEmulatedMedia', { features: [{ name: 'forced-colors', value: 'active' }] });
+  await press('opener');
+  await until(waits, ['react', false]);
+}), 60000);
+
 check('removing an open menu restores its focusable source or prior focus, unless focus moved elsewhere', () => inChrome(async (evaluate, press, until) => {
   const focused = 'document.activeElement.id';
   for (const source of ['opener', null, 'plain']) {

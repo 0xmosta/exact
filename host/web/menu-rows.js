@@ -115,20 +115,39 @@ function menuRows() {
   // removed while open is dismissed there too, since HTML's removing steps hide it with no `toggle`.
   const opened = new Map(); // popover -> the control that opened it
   const focus = new WeakMap();
-  let focused = document.activeElement;
-  addEventListener("focusin", e => { focused = e.target; }, true);
+  // A menu a pointer opens shows no highlight until the pointer or a key moves it, as NSMenu and UIMenu (LLP 1115):
+  // the row it focuses waits under the menu's `data-exact-quiet`, which holds the wash back (neutral.css) and has
+  // the keys start from no row (input-glue.js, which lifts it as the pointer or a key shows the highlight); it also
+  // goes when the focus moves or the menu closes. A focus its author set as the menu opened keeps its highlight.
+  // Whether the keyboard opened it is the heuristic under `:focus-visible`: the last of a key and a pointer to go
+  // down, a click the browser made with no pointer (assistive technology's: its `detail` is 0) counting as a key;
+  // with none heard yet (a menu open before this loaded, below), the focused control's own `:focus-visible`.
+  // Only a wash is held back, so a row the sheet does not wash (one with no button style, any row under forced
+  // colors) never waits: its highlight is the browser's ring, which Firefox does not turn on for a key that moves
+  // no focus.
+  let focused = document.activeElement, keyboard;
+  addEventListener("keydown", () => { keyboard = true; }, true);
+  addEventListener("pointerdown", () => { keyboard = false; }, true);
+  addEventListener("click", e => { if (e.isTrusted && e.detail === 0) keyboard = true; }, true);
+  const quietOpening = () => !(keyboard ?? document.activeElement?.matches(":focus-visible")) && !matchMedia("(forced-colors: active)").matches;
+  addEventListener("focusin", e => {
+    if (e.target === focused) return; // the window coming back focuses the same element again
+    focused = e.target;
+    for (const pop of opened.keys()) pop.removeAttribute("data-exact-quiet");
+  }, true);
   const usable = el => el?.isConnected && !el.matches(':disabled, [aria-disabled="true"]')
     && !inertAncestor(el) && el.checkVisibility({ visibilityProperty: true });
   addEventListener("beforetoggle", e => {
     const menu = e.target;
     if (!menu.matches('[popover][role="menu"]')) return;
-    if (e.newState === "open") focus.set(menu, { before: document.activeElement, source: e.source });
+    if (e.newState === "open") focus.set(menu, { before: document.activeElement, source: e.source, quiet: quietOpening() });
     else {
       const state = focus.get(menu);
       if (state) state.restore = menu.contains(document.activeElement);
     }
   }, true);
   const menuFocus = (menu, open) => {
+    if (!open) menu.removeAttribute("data-exact-quiet");
     const state = focus.get(menu);
     if (!state) return;
     const at = document.activeElement;
@@ -137,8 +156,10 @@ function menuRows() {
       if (menu.contains(at) || ![document.body, state.before, state.source].includes(at)) return;
       const first = [...menu.querySelectorAll('button, a[href], [role^="menuitem"]')]
         .find(el => el.closest('[role="menu"]') === menu && usable(el));
-      if (first) first.focus({ preventScroll: true });
-      else {
+      if (first) {
+        first.focus({ preventScroll: true });
+        menu.toggleAttribute("data-exact-quiet", state.quiet && document.activeElement === first && first.matches("button[data-button-style]"));
+      } else {
         state.tabindex = menu.getAttribute("tabindex");
         if (state.tabindex === null) menu.tabIndex = -1;
         menu.focus({ preventScroll: true });
@@ -196,7 +217,7 @@ function menuRows() {
   for (const pop of knowsPopoverOpen() ? document.querySelectorAll("[popover]:popover-open") : []) {
     const at = document.activeElement ?? document.body;
     const source = popoverSource(pop) ?? (pop.id && [at.getAttribute("popovertarget"), at.getAttribute("commandfor")].includes(pop.id) ? at : null);
-    if (pop.matches('[role="menu"]') && (at === document.body || at === source)) focus.set(pop, { before: at, source });
+    if (pop.matches('[role="menu"]') && (at === document.body || at === source)) focus.set(pop, { before: at, source, quiet: quietOpening() });
     toggled(pop, true, source);
   }
 }

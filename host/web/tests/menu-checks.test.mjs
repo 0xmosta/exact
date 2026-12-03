@@ -4,6 +4,8 @@
 // runtimes write as the face's grid template (button_css.rs, the JS target's style rows), changed while the page runs.
 // A raster face, which its author lays out, takes the column after the padding its author wrote, bound or not, and
 // not an ancestor's, and keeps its authored borders.
+// The same drive holds the menu's highlight as it opens: no row's after a click, until the pointer or a key moves it,
+// and the first row's after Space or Enter.
 // host/web/tests/neutral-look.test.mjs holds the sheet's rules over hand-written rows (nesting, a List, forced colours).
 import { test, expect } from 'bun:test';
 import { spawnSync } from 'node:child_process';
@@ -70,6 +72,11 @@ component App
               button role="menuitemradio" aria-checked=true direction="rtl" display="flex" align-items="center" gap=8 height=44 padding-left=4 padding-right=12 testId="raster-rtl"
                 image "assets/maps.png" width=24 height=24
                 text "Apple"
+              button popovertarget="sub" testId="more"
+                text "More"
+              column id="sub" popover="auto" role="menu"
+                button testId="deep"
+                  text "Deep"
           // A row in a button is no native one, so this menu is apart: its one raster row is all it checks.
           button appearance="none" padding-left=32 testId="holder"
             column id="menu2" popover="auto" role="menu"
@@ -80,8 +87,8 @@ component App
 const ROWS = ['title', 'off', 'box', 'leading', 'trailing', 'turning', 'wide', 'long', 'raster', 'raster-off', 'raster-bound', 'raster-rtl'];
 const RASTERS = ['raster', 'raster-off', 'raster-bound', 'raster-rtl'];
 
-// Each row's mark as painted: the page is shot with every face hidden and no row's wash (a menu focuses its first
-// row as it opens, which washes it), so the only ink in a row is its mark's (a
+// Each row's mark as painted: the page is shot with every face hidden and no row's wash (a menu the keyboard opened
+// washes its first row), so the only ink in a row is its mark's (a
 // pixel nearer the mark's colour than the menu's ground, the check's antialiased edges included). `painted`: some ink with ground among it, no larger than the em square (a check, not a block); `before`: the
 // ink ends before the face's first box starts, in the row's direction; `centred`: its middle is within a pixel of the face's.
 async function marks(s, png) {
@@ -144,8 +151,50 @@ for (const [runtime, webDist] of Object.entries({ wasm: process.env.EXACT_WEB_DI
       for (const browser of await drivable(['chrome', 'firefox', 'webkit'])) {
         const s = await open({ host: 'web', browser, size: '420x700', ...options });
         try {
-          await s.tap('open');
+          // The focused row, and the rows on screen that show a wash.
+          const highlight = async (step) => [browser, step, ...await s.carrier.evaluate(`[document.activeElement.dataset.testid,
+            [...document.querySelectorAll('#menu button')].filter((row) => row.checkVisibility() && getComputedStyle(row).backgroundImage !== 'none').map((row) => row.dataset.testid)]`)];
+          const click = async (step) => { await s.tap('open'); await s.clock('settle'); expect(await highlight(step)).toEqual([browser, step, 'title', []]); };
+          // A click opens the menu with its first row focused and no highlight, nor a ring in its place, and the window
+          // coming back, which focuses that row again, shows none; the pointer coming onto the row shows it.
+          await click('click');
+          expect([browser, 'ring', await s.carrier.evaluate('getComputedStyle(document.activeElement).outlineStyle')]).toEqual([browser, 'ring', 'none']);
+          await s.carrier.evaluate(`document.activeElement.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))`);
+          expect(await highlight('window back')).toEqual([browser, 'window back', 'title', []]);
+          await s.tap('title', { hover: true });
+          expect(await highlight('pointer')).toEqual([browser, 'pointer', 'title', ['title']]);
+          // A menu that opens under a pointer at rest may hear nothing of it (WebKit): its focused row, marked as it
+          // would be then, takes no hover wash either.
+          await s.carrier.evaluate(`document.getElementById('menu').setAttribute('data-exact-quiet', '')`);
+          expect(await highlight('pointer at rest')).toEqual([browser, 'pointer at rest', 'title', []]);
+          // The first Down highlights the focused row, and the next one moves on.
+          await s.type('title', { key: 'Escape' });
+          await click('click again');
+          await s.type('title', { key: 'ArrowDown' });
+          expect(await highlight('down')).toEqual([browser, 'down', 'title', ['title']]);
+          await s.type('title', { key: 'ArrowDown' });
+          expect(await highlight('down twice')).toEqual([browser, 'down twice', 'off', ['off']]);
+          // A letter finds its first row from the top: "All", the focused one, not "Active" after it.
+          await s.type('off', { key: 'Escape' });
+          await click('click a third time');
+          await s.type('title', { key: 'a' });
+          expect(await highlight('letter')).toEqual([browser, 'letter', 'title', ['title']]);
+          // A submenu written inside the menu, which a click on its row opens, has no highlight either.
+          await s.tap('more');
           await s.clock('settle');
+          expect(await highlight('submenu')).toEqual([browser, 'submenu', 'deep', []]);
+          await s.type('deep', { key: 'Escape' });
+          await s.type('more', { key: 'Escape' });
+          // Space or Enter on the button, the pointer back on it and off the rows, opens the menu with its first row
+          // highlighted.
+          await s.tap('open', { hover: true });
+          await s.type('open', { key: ' ' });
+          await s.clock('settle');
+          expect(await highlight('space')).toEqual([browser, 'space', 'title', ['title']]);
+          await s.type('title', { key: 'Escape' });
+          await s.type('open', { key: 'Enter' });
+          await s.clock('settle');
+          expect(await highlight('enter')).toEqual([browser, 'enter', 'title', ['title']]);
           expect([browser, 'row', await marks(s, resolve(dir, `${browser}-row.png`))]).toEqual([browser, 'row', expected]);
           expect([browser, 'rasters', (await rasters(s, resolve(dir, `${browser}-rasters.png`))).map((r, i) => [1, 2].includes(i) ? r : r.slice(0, 1))])
             .toEqual([browser, 'rasters', [[2.125], [1.75, ...line], [1.75, ...line], [2.25]]]);
