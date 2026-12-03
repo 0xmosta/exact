@@ -163,12 +163,19 @@ if (process.argv.includes('--stress-url')) {
 // compares them, 73 to 126 B in each entry before compression and none outside it. The starter's two were raised by 59
 // and 62 B, RealWorld's by 22 and 9 B, the video player's by 110 and 106 B and Caltrain's by 34 and 46 B. Hello does
 // not link it. These eight moved by that change's own difference.
+// A key's press waits for the frame and the first symbol's pass takes no frame the rasters' asked for (refs
+// expo/exact#3006; image-pass.js `framed`, `watch`: 57 B before compression in the starter's entry, 53 B in
+// RealWorld's symbols chunk), and a fitted root's write no longer precedes the boot's viewport reading
+// (follows expo/exact#3007; facts.js `viewportAhead`, which the video player's entry calls, and `viewport`, which
+// Caltrain's links too): the video player's two were raised by 91 and 87 B, Caltrain's by 23 and 31 B and RealWorld's
+// eager closure by 16 B, and the starter's two lowered by 35 and 33 B. RealWorld's entry has none of the code and does
+// not move, and hello links none. These seven moved by the two changes' own difference.
 const JS_TARGET_BYTES = {
   hello: { target: 14 * 1024, entry: 10754, eager: 10754 },
-  starter: { target: 45 * 1024, entry: 58294, eager: 72214 },
-  realworld: { target: 45 * 1024, entry: 78688, eager: 101710 },
-  'video-player': { target: 17 * 1024, entry: 35104, eager: 43940 },
-  caltrain: { target: 25 * 1024, entry: 73650, eager: 111383 },
+  starter: { target: 45 * 1024, entry: 58259, eager: 72181 },
+  realworld: { target: 45 * 1024, entry: 78688, eager: 101726 },
+  'video-player': { target: 17 * 1024, entry: 35195, eager: 44027 },
+  caltrain: { target: 25 * 1024, entry: 73673, eager: 111414 },
 };
 
 const brotli = (b) => brotliCompressSync(b, { params: { [constants.BROTLI_PARAM_QUALITY]: 11, [constants.BROTLI_PARAM_SIZE_HINT]: b.length } }).length;
