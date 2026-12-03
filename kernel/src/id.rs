@@ -25,8 +25,16 @@ impl Hasher for IdHasher {
         self.0
     }
     fn write(&mut self, bytes: &[u8]) {
-        for byte in bytes {
-            self.write_u64(u64::from(*byte));
+        let (chunks, rest) = bytes.as_chunks::<8>();
+        for chunk in chunks {
+            self.write_u64(u64::from_le_bytes(*chunk));
+        }
+        if !rest.is_empty() {
+            let mut tail = 0u64;
+            for (i, &byte) in rest.iter().enumerate() {
+                tail |= u64::from(byte) << (i * 8);
+            }
+            self.write_u64(tail | ((rest.len() as u64) << 56));
         }
     }
     fn write_u32(&mut self, value: u32) {

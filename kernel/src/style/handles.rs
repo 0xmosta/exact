@@ -27,42 +27,59 @@ static HANDLES: LazyLock<Mutex<Table<Key, Option<Comparison>>>> =
     LazyLock::new(|| Mutex::new(Table::new()));
 
 thread_local! {
-    static LOWERING: RefCell<Vec<Vec<Arc<Calculation>>>> = const { RefCell::new(Vec::new()) };
+    static LOWERING: RefCell<(usize, Vec<Arc<Calculation>>)> = const { RefCell::new((0, Vec::new())) };
 }
 
 /// Collect the owners while constructing a style, including grid tracks.
 /// Nested scopes keep independent owners; unwinding releases unfinished work.
-pub(super) struct Lowering;
+pub(super) struct Lowering {
+    start: usize,
+    finished: bool,
+}
 impl Lowering {
     pub(super) fn new() -> Self {
-        LOWERING.with(|stack| stack.borrow_mut().push(Vec::new()));
-        Self
+        let start = LOWERING.with(|cell| {
+            let mut state = cell.borrow_mut();
+            state.0 += 1;
+            state.1.len()
+        });
+        Self {
+            start,
+            finished: false,
+        }
     }
-    pub(super) fn finish(self, style: &mut taffy::Style) {
-        LOWERING.with(|stack| {
-            for owner in stack.borrow_mut().last_mut().unwrap().drain(..) {
-                style.rare.keep_calc(owner);
+    pub(super) fn finish(mut self, style: &mut taffy::Style) {
+        self.finished = true;
+        LOWERING.with(|cell| {
+            let mut state = cell.borrow_mut();
+            state.0 -= 1;
+            if state.1.len() > self.start {
+                for owner in state.1.drain(self.start..) {
+                    style.rare.keep_calc(owner);
+                }
             }
         });
     }
 }
 impl Drop for Lowering {
     fn drop(&mut self) {
-        LOWERING.with(|stack| {
-            stack.borrow_mut().pop();
-        });
+        if !self.finished {
+            LOWERING.with(|cell| {
+                let mut state = cell.borrow_mut();
+                state.0 -= 1;
+                state.1.truncate(self.start);
+            });
+        }
     }
 }
 
 fn intern(key: Key, tree: Option<Comparison>) -> CalcHandle {
     let value = Table::intern(&HANDLES, key, tree);
     let handle = CalcHandle::from_bits((value.id as u64) << 3);
-    LOWERING.with(|stack| {
-        stack
-            .borrow_mut()
-            .last_mut()
-            .expect("calculation lowering scope")
-            .push(value);
+    LOWERING.with(|cell| {
+        let mut state = cell.borrow_mut();
+        assert!(state.0 > 0, "calculation lowering scope");
+        state.1.push(value);
     });
     handle
 }
@@ -163,8 +180,18 @@ impl Drop for LayoutEnv {
 /// does where a percentage stands at a leaf (`Comparison::has_percent`). A
 /// released or unknown handle holds none.
 pub(crate) fn calc_has_percent(handle: CalcHandle) -> bool {
-    let table = HANDLES.lock().unwrap_or_else(|e| e.into_inner());
-    let Some(calc) = table.get((handle.to_bits() >> 3) as usize) else {
+    let id = (handle.to_bits() >> 3) as usize;
+    let calc = {
+        let table = HANDLES.lock().unwrap_or_else(|e| e.into_inner());
+        if table
+            .get_key_if(id, |k| matches!(k, Key::Pair { .. }))
+            .is_some()
+        {
+            return true;
+        }
+        table.get(id)
+    };
+    let Some(calc) = calc else {
         return false;
     };
     match calc.key {
@@ -175,37 +202,57 @@ pub(crate) fn calc_has_percent(handle: CalcHandle) -> bool {
 
 /// Resolve a live handle; a released or unknown handle fails closed.
 pub(crate) fn resolve_calc(handle: CalcHandle, basis: f32) -> f32 {
-    let Some(calc) = HANDLES
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .get((handle.to_bits() >> 3) as usize)
-    else {
-        return 0.0;
+    let id = (handle.to_bits() >> 3) as usize;
+    let pair = {
+        let table = HANDLES.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(key) = table.get_key_if(id, |k| matches!(k, Key::Pair { .. })) {
+            Ok(key)
+        } else if let Some(calc) = table.get(id) {
+            Err(calc)
+        } else {
+            return 0.0;
+        }
     };
     let basis = f64::from(basis);
-    let (value, floor, added, clamp) = match calc.key {
-        Key::Tree {
-            floor,
-            added,
-            clamp,
-            ..
-        } => {
-            let value =
-                LAYOUT_ENV.with(|e| calc.value.as_ref().unwrap().wide(&e.borrow(), Some(basis)));
-            (value.unwrap_or(0.0), floor, added, clamp)
-        }
-        Key::Pair {
+    let (value, floor, added, clamp) = match pair {
+        Ok(Key::Pair {
             percent,
             points,
             floor,
             added,
             clamp,
-        } => (
+        }) => (
             basis * f64::from(f32::from_bits(percent)) / 100.0 + f64::from(f32::from_bits(points)),
             floor,
             added,
             clamp,
         ),
+        Ok(Key::Tree { .. }) => unreachable!(),
+        Err(calc) => match calc.key {
+            Key::Tree {
+                floor,
+                added,
+                clamp,
+                ..
+            } => {
+                let value = LAYOUT_ENV
+                    .with(|e| calc.value.as_ref().unwrap().wide(&e.borrow(), Some(basis)));
+                (value.unwrap_or(0.0), floor, added, clamp)
+            }
+            Key::Pair {
+                percent,
+                points,
+                floor,
+                added,
+                clamp,
+            } => (
+                basis * f64::from(f32::from_bits(percent)) / 100.0
+                    + f64::from(f32::from_bits(points)),
+                floor,
+                added,
+                clamp,
+            ),
+        },
     };
     let value = if value.is_nan() { 0.0 } else { value };
     let value = (if floor { value.max(0.0) } else { value }) + f64::from(f32::from_bits(added));

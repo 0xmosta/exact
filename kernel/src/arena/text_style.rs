@@ -138,7 +138,7 @@ impl NodeArena {
     /// shorthand named it.
     pub(crate) fn named_text_style(&self, slot: u32) -> Option<(u8, bool)> {
         let own = self.style(slot);
-        if !own.mask.has(StyleId::FontSize) {
+        if !own.mask.has(StyleId::FontSize) || own.relative.is_empty() {
             return None;
         }
         match own.relative.get(StyleId::FontSize) {
@@ -264,6 +264,9 @@ impl NodeArena {
     /// Whether Bold Text weights `slot`'s text in stack `family`
     /// ([`Self::emboldened`]).
     fn takes_bold_text(&self, slot: u32, family: u16) -> bool {
+        if !self.bold_text {
+            return false;
+        }
         let uikit = metrics::column() == metrics::Column::Ios;
         let fonted = |s: u32| {
             let own = self.style(s);
@@ -272,8 +275,7 @@ impl NodeArena {
         let uikit_font = |button: u32| {
             uikit && self.is_native_button(button) && !fonted(button) && !fonted(slot)
         };
-        self.bold_text
-            && self.system_family(family)
+        self.system_family(family)
             && !uikit_font(slot)
             && !self.parents[slot as usize].is_some_and(uikit_font)
             && !self.platform_control_weight(slot)
@@ -323,7 +325,7 @@ impl NodeArena {
                 let own = self.style(s);
                 if own.mask.has(id)
                     || self
-                        .style_starts(s)
+                        .style_starts_for(s, [false, true, true, true])
                         .any(|start| start.mask.has(id) && !own.written.has(id))
                 {
                     said.set(id);

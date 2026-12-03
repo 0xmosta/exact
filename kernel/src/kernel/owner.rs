@@ -44,11 +44,47 @@ pub(crate) const OVERRIDES: [StyleId; 4] = [
     StyleId::LocalInsetLeft,
 ];
 
+/// Style rows whose `RowValue` can carry a `Dimension` or `ObjectPosition`
+/// (`calc::in_row` and `calc::reads_plain_container`), excluding `OVERRIDES`.
+pub(crate) fn calc_rows() -> StyleMask {
+    static MASK: std::sync::LazyLock<StyleMask> = std::sync::LazyLock::new(|| {
+        let default = StyleProps::default();
+        let mut mask = StyleMask::EMPTY;
+        for id in StyleId::ALL {
+            if OVERRIDES.contains(&id) {
+                continue;
+            }
+            if matches!(
+                default.get(id),
+                RowValue::Dimension(_) | RowValue::ObjectPosition(_)
+            ) {
+                mask.set(id);
+            }
+        }
+        mask
+    });
+    *MASK
+}
+
 /// Whether a style's lengths read what only the node's own environment
 /// has: a local inset, an author's custom property, an observation or a
 /// container unit (LLP 1123 D5, D9, D16).
 pub(crate) fn reads_node(style: &StyleProps) -> bool {
-    !node_rows(style).is_empty()
+    for id in style.mask.intersect(calc_rows()).iter() {
+        let row = style.get(id);
+        if calc::reads_plain_container(&row)
+            || calc::in_row(row).any(|c| {
+                c.reads_local()
+                    || c.reads_custom()
+                    || c.reads_observed()
+                    || c.reads_container()
+                    || c.reads_segment()
+            })
+        {
+            return true;
+        }
+    }
+    false
 }
 
 /// The width and height of the query containers from `slot` outward (LLP
@@ -114,7 +150,7 @@ pub(crate) fn segments_differ(arena: &NodeArena) -> bool {
 /// D16).
 fn node_rows(style: &StyleProps) -> StyleMask {
     let mut rows = StyleMask::EMPTY;
-    for id in style.mask.iter().filter(|id| !OVERRIDES.contains(id)) {
+    for id in style.mask.intersect(calc_rows()).iter() {
         let row = style.get(id);
         if calc::reads_plain_container(&row)
             || calc::in_row(row).any(|c| {

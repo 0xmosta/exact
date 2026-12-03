@@ -11,16 +11,35 @@ use crate::{
     PlanError,
 };
 use members::{Encoder, Members, QUALIFIED};
-use std::borrow::Cow;
+
+#[derive(Clone)]
+enum Storage {
+    /// Static plan bytes: literal entries slice directly into the static plan without copying or re-validating UTF-8.
+    Lent {
+        base: &'static [u8],
+        entries: Vec<Option<&'static str>>,
+        qualified: Box<[(u32, u32, u32)]>,
+    },
+    /// Dynamically loaded plan: validated literal strings packed into one contiguous `String`, indexed by `(start, len)` or `(name, QUALIFIED | owner)`.
+    Owned {
+        text: String,
+        entries: Vec<(u32, u32)>,
+    },
+}
+
+impl Default for Storage {
+    fn default() -> Self {
+        Storage::Owned {
+            text: String::new(),
+            entries: Vec::new(),
+        }
+    }
+}
 
 /// A plan's strings by id: the pool its bytes decoded to, then those interned since.
 #[derive(Clone, Default)]
 pub struct Strings {
-    /// The encoded string records, each validated
-    /// when decoded and never written after.
-    pool: Cow<'static, [u8]>,
-    /// Each record's offset into `pool`.
-    at: Vec<u32>,
+    storage: Storage,
     members: Option<Box<Members>>,
     /// Strings interned after the decode; their ids follow the pool's.
     extra: Vec<String>,
@@ -46,42 +65,86 @@ impl Strings {
     ) -> Result<Self, PlanError> {
         let n = r.count()?;
         let start = whole.len() - r.remaining();
-        let mut at = Vec::with_capacity(r.reserve(n, 4));
         let mut members = None;
-        for index in 0..n {
-            let offset = r.position() - start;
-            at.push(u32::try_from(offset).map_err(|_| PlanError::BadCount(u32::MAX))?);
-            let tag = r.u32()?;
-            if tag & QUALIFIED != 0 {
-                members.get_or_insert_with(Box::<Members>::default).read(
-                    (tag - QUALIFIED) as usize,
-                    index as u32,
-                    r,
-                )?;
-            } else {
-                let len = tag as usize;
-                if len > MAX_COUNT || len > r.remaining() {
-                    return Err(PlanError::BadCount(tag));
+        let storage = match lent {
+            Some(lent) => {
+                let mut entries = Vec::with_capacity(r.reserve(n, 4));
+                let mut qualified = Vec::new();
+                for index in 0..n {
+                    let tag = r.u32()?;
+                    if tag & QUALIFIED != 0 {
+                        let name = members.get_or_insert_with(Box::<Members>::default).read(
+                            (tag - QUALIFIED) as usize,
+                            index as u32,
+                            r,
+                        )?;
+                        qualified.push((index as u32, name, tag - QUALIFIED));
+                        entries.push(None);
+                    } else {
+                        let len = tag as usize;
+                        if len > MAX_COUNT || len > r.remaining() {
+                            return Err(PlanError::BadCount(tag));
+                        }
+                        let pos = whole.len() - r.remaining();
+                        let _ = r.bytes(len)?;
+                        let text = std::str::from_utf8(&lent[pos..pos + len])
+                            .map_err(|_| PlanError::BadUtf8)?;
+                        entries.push(Some(text));
+                    }
                 }
-                std::str::from_utf8(r.bytes(len)?).map_err(|_| PlanError::BadUtf8)?;
+                let end = whole.len() - r.remaining();
+                Storage::Lent {
+                    base: &lent[start..end],
+                    entries,
+                    qualified: qualified.into_boxed_slice(),
+                }
             }
-        }
-        let end = whole.len() - r.remaining();
-        let pool = match lent {
-            Some(lent) => Cow::Borrowed(&lent[start..end]),
-            None => Cow::Owned(whole[start..end].to_vec()),
+            None => {
+                let mut entries = Vec::with_capacity(r.reserve(n, 4));
+                let mut text = String::new();
+                for index in 0..n {
+                    let tag = r.u32()?;
+                    if tag & QUALIFIED != 0 {
+                        let name = members.get_or_insert_with(Box::<Members>::default).read(
+                            (tag - QUALIFIED) as usize,
+                            index as u32,
+                            r,
+                        )?;
+                        entries.push((name, tag));
+                    } else {
+                        let len = tag as usize;
+                        if len > MAX_COUNT || len > r.remaining() {
+                            return Err(PlanError::BadCount(tag));
+                        }
+                        let s =
+                            std::str::from_utf8(r.bytes(len)?).map_err(|_| PlanError::BadUtf8)?;
+                        let offset =
+                            u32::try_from(text.len()).map_err(|_| PlanError::BadCount(u32::MAX))?;
+                        text.push_str(s);
+                        entries.push((offset, tag));
+                    }
+                }
+                text.shrink_to_fit();
+                Storage::Owned { text, entries }
+            }
         };
         Ok(Strings {
-            pool,
-            at,
+            storage,
             members,
             extra: Vec::new(),
         })
     }
 
+    fn pooled_len(&self) -> usize {
+        match &self.storage {
+            Storage::Lent { entries, .. } => entries.len(),
+            Storage::Owned { entries, .. } => entries.len(),
+        }
+    }
+
     /// How many strings have ids.
     pub fn len(&self) -> usize {
-        self.at.len() + self.extra.len()
+        self.pooled_len() + self.extra.len()
     }
 
     /// Whether none has.
@@ -91,22 +154,35 @@ impl Strings {
 
     /// The string with id `id`, if there is one.
     pub fn get(&self, id: usize) -> Option<&str> {
-        match self.at.get(id) {
-            Some(&at) => {
-                let at = at as usize;
-                let tag = u32::from_le_bytes(self.pool.get(at..at + 4)?.try_into().ok()?);
-                if tag & QUALIFIED != 0 {
-                    let name = u32::from_le_bytes(self.pool.get(at + 4..at + 8)?.try_into().ok()?);
-                    return Some(
-                        self.members
-                            .as_ref()?
-                            .get(name as usize, (tag - QUALIFIED) as usize),
-                    );
+        match &self.storage {
+            Storage::Owned { text, entries } => match entries.get(id) {
+                Some(&(a, b)) => {
+                    if b & QUALIFIED != 0 {
+                        Some(
+                            self.members
+                                .as_ref()?
+                                .get(a as usize, (b - QUALIFIED) as usize),
+                        )
+                    } else {
+                        let start = a as usize;
+                        text.get(start..start + b as usize)
+                    }
                 }
-                let text = at + 4;
-                std::str::from_utf8(self.pool.get(text..text + tag as usize)?).ok()
-            }
-            None => self.extra.get(id - self.at.len()).map(String::as_str),
+                None => self.extra.get(id - entries.len()).map(String::as_str),
+            },
+            Storage::Lent {
+                entries, qualified, ..
+            } => match entries.get(id) {
+                Some(Some(s)) => Some(*s),
+                Some(None) => {
+                    let pos = qualified
+                        .binary_search_by_key(&(id as u32), |&(idx, _, _)| idx)
+                        .ok()?;
+                    let (_, name, owner) = qualified[pos];
+                    Some(self.members.as_ref()?.get(name as usize, owner as usize))
+                }
+                None => self.extra.get(id - entries.len()).map(String::as_str),
+            },
         }
     }
 
@@ -127,24 +203,30 @@ impl Strings {
 
     /// Replace the string with id `id`.
     pub fn set(&mut self, id: usize, s: impl Into<String>) {
-        if id < self.at.len() {
+        if id < self.pooled_len() {
             // A pooled string moves out of the pool: the ids after it stay.
             let pooled: Vec<String> = self.iter().map(str::to_owned).collect();
-            self.pool = Cow::Borrowed(&[]);
-            self.at = Vec::new();
+            self.storage = Storage::default();
             self.members = None;
             self.extra = pooled;
         }
-        self.extra[id - self.at.len()] = s.into();
+        let pooled = self.pooled_len();
+        self.extra[id - pooled] = s.into();
     }
 
     /// Which plan's strings these are, for a cache keyed by the plan: the
     /// address of the buffer that holds them.
     pub fn identity(&self) -> usize {
-        if self.at.is_empty() {
-            self.extra.as_ptr() as usize
-        } else {
-            self.pool.as_ptr() as usize
+        match &self.storage {
+            Storage::Lent { base, entries, .. } if !entries.is_empty() => base.as_ptr() as usize,
+            Storage::Owned { text, entries } if !entries.is_empty() => {
+                if !text.is_empty() {
+                    text.as_ptr() as usize
+                } else {
+                    entries.as_ptr() as usize
+                }
+            }
+            _ => self.extra.as_ptr() as usize,
         }
     }
 }
@@ -231,7 +313,7 @@ mod tests {
             range.contains(&text.as_ptr()),
             "the text is read from the static bytes"
         );
-        assert!(matches!(strings.pool, Cow::Borrowed(_)));
+        assert!(matches!(strings.storage, Storage::Lent { .. }));
     }
 
     #[test]

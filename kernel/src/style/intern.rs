@@ -1,19 +1,19 @@
 //! Weak indexes: only returned values own entries; their last drop removes both keys.
-use std::collections::HashMap;
+use crate::id::IdMap;
 use std::hash::Hash;
 use std::sync::{Arc, Mutex, Weak};
 
 pub(super) struct Table<K: Clone + Eq + Hash + 'static, V: 'static> {
-    keys: HashMap<K, Weak<Value<K, V>>>,
-    ids: HashMap<usize, Weak<Value<K, V>>>,
+    keys: IdMap<K, Weak<Value<K, V>>>,
+    ids: IdMap<usize, (Weak<Value<K, V>>, K)>,
     next: usize,
 }
 
 impl<K: Clone + Eq + Hash, V> Table<K, V> {
     pub(super) fn new() -> Self {
         Self {
-            keys: HashMap::new(),
-            ids: HashMap::new(),
+            keys: IdMap::default(),
+            ids: IdMap::default(),
             next: 0,
         }
     }
@@ -32,13 +32,25 @@ impl<K: Clone + Eq + Hash, V> Table<K, V> {
             value,
             table,
         });
-        t.keys.insert(key, Arc::downgrade(&value));
-        t.ids.insert(value.id, Arc::downgrade(&value));
+        t.keys.insert(key.clone(), Arc::downgrade(&value));
+        t.ids.insert(value.id, (Arc::downgrade(&value), key));
         value
     }
 
     pub(super) fn get(&self, id: usize) -> Option<Arc<Value<K, V>>> {
-        self.ids.get(&id).and_then(Weak::upgrade)
+        self.ids.get(&id).and_then(|(w, _)| w.upgrade())
+    }
+
+    /// Return the live entry's key copy without upgrading `Weak` when `accept` holds.
+    pub(super) fn get_key_if(&self, id: usize, accept: impl FnOnce(&K) -> bool) -> Option<K>
+    where
+        K: Copy,
+    {
+        let (weak, key) = self.ids.get(&id)?;
+        if weak.strong_count() == 0 || !accept(key) {
+            return None;
+        }
+        Some(*key)
     }
 
     #[cfg(test)]

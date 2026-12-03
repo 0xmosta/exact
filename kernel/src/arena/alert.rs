@@ -352,15 +352,29 @@ impl NodeArena {
             && self.parent(slot).is_some_and(|p| self.neutral_alert(p))
     }
     pub(crate) fn alert_context(&self, slot: u32) -> u8 {
-        if metrics::column() == metrics::Column::Mac {
-            let props = self.props(slot);
-            let menu = props.str(PropId::Popover).is_some()
-                && props.str(PropId::AccessibilityRole) == Some("menu");
-            return if menu { 18 } else { 0 };
+        match metrics::column() {
+            metrics::Column::Mac => {
+                if !self.has_prop(PropId::Popover) {
+                    return 0;
+                }
+                let props = self.props(slot);
+                let menu = !props.is_empty()
+                    && props.str(PropId::Popover).is_some()
+                    && props.str(PropId::AccessibilityRole) == Some("menu");
+                return if menu { 18 } else { 0 };
+            }
+            metrics::Column::Neutral => {}
+            _ => return 0,
         }
-        if metrics::column() == metrics::Column::Neutral {
-            let props = self.props(slot);
-            if props.str(PropId::Popover).is_some()
+        let has_popover = self.has_prop(PropId::Popover);
+        let has_semantic = self.has_prop(PropId::SemanticTag);
+        if !has_popover && !has_semantic {
+            return 0;
+        }
+        let props = self.props(slot);
+        if !props.is_empty() {
+            if has_popover
+                && props.str(PropId::Popover).is_some()
                 && props.str(PropId::AccessibilityRole) != Some("menu")
             {
                 // A retained popover must relayout when its role changes its padding.
@@ -374,14 +388,15 @@ impl NodeArena {
                     (true, true) => 17,
                 };
             }
-            if props.str(PropId::SemanticTag) == Some("dialog")
-                && props.str(PropId::AccessibilityRole) != Some("alertdialog")
-            {
-                return 13;
+            if has_semantic && props.str(PropId::SemanticTag) == Some("dialog") {
+                if props.str(PropId::AccessibilityRole) != Some("alertdialog") {
+                    return 13;
+                }
+                return if self.grouped_alert(slot) { 5 } else { 1 };
             }
         }
-        if self.neutral_alert(slot) {
-            return if self.grouped_alert(slot) { 5 } else { 1 };
+        if !has_semantic {
+            return 0;
         }
         let Some(parent) = self.parent(slot) else {
             return 0;

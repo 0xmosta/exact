@@ -258,9 +258,11 @@ impl PropList {
         match self.position(id) {
             Ok(i) => Some(std::mem::replace(&mut self.entries[i].1, value)),
             Err(i) => {
-                // A node sets a few props, once: room for exactly them, not
-                // the four a growing vector starts with.
-                self.entries.reserve_exact(1);
+                // Grow 0 -> 1 -> 2 -> 4 -> 8 so one-prop nodes stay exact while multi-prop nodes avoid linear reallocations
+                let len = self.entries.len();
+                if len == self.entries.capacity() {
+                    self.entries.reserve_exact(len.max(1));
+                }
                 self.entries.insert(i, (id, value));
                 None
             }
@@ -293,6 +295,15 @@ impl PropList {
     /// Remove every prop.
     pub fn clear(&mut self) {
         self.entries.clear();
+    }
+
+    /// Remove every prop, dropping oversized backing storage.
+    pub(crate) fn clear_reusable(&mut self, max_capacity: usize) {
+        if self.entries.capacity() > max_capacity {
+            self.entries = Vec::new();
+        } else {
+            self.entries.clear();
+        }
     }
 }
 

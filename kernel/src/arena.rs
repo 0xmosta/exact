@@ -855,10 +855,18 @@ impl NodeArena {
     }
 
     pub(crate) fn free_slot(&mut self, slot: u32) {
-        self.bar_symbols.retain(|(s, _)| *s != slot);
-        self.field_content.remove(&slot);
-        self.mark_reports.remove(&slot);
-        self.table_column_widths.remove(&slot);
+        if !self.bar_symbols.is_empty() {
+            self.bar_symbols.retain(|(s, _)| *s != slot);
+        }
+        if !self.field_content.is_empty() {
+            self.field_content.remove(&slot);
+        }
+        if !self.mark_reports.is_empty() {
+            self.mark_reports.remove(&slot);
+        }
+        if !self.table_column_widths.is_empty() {
+            self.table_column_widths.remove(&slot);
+        }
         self.exclusion_slots.remove(slot);
         self.reserving.remove(slot);
         self.ignoring.remove(slot);
@@ -870,16 +878,24 @@ impl NodeArena {
         self.measured_symbols.remove(slot);
         self.forget_segments(slot);
         self.presses.remove(slot);
-        self.button_bases.remove(&slot);
-        self.looks.remove(&slot);
-        self.fit_scales.remove(&slot);
+        if !self.button_bases.is_empty() {
+            self.button_bases.remove(&slot);
+        }
+        if !self.looks.is_empty() {
+            self.looks.remove(&slot);
+        }
+        if !self.fit_scales.is_empty() {
+            self.fit_scales.remove(&slot);
+        }
         self.scaled.remove(slot);
         self.sticky_slots.remove(slot);
         self.reach_slots.0.remove(slot);
         self.reach_slots.1.remove(slot);
         self.top_layer_slots.remove(slot);
         self.layout_dirty.remove(slot);
-        self.flow.remove(&slot);
+        if !self.flow.is_empty() {
+            self.flow.remove(&slot);
+        }
         let s = slot as usize;
         debug_assert!(self.live[s], "free of a dead slot");
         self.by_local.remove(&self.local_ids[s]);
@@ -888,18 +904,30 @@ impl NodeArena {
         self.uncount_props(slot);
         self.text_revisions[s] = TextRevisions::default();
         self.parents[s] = None;
-        self.children[s] = Vec::new();
+        if self.children[s].capacity() > 16 {
+            self.children[s] = Vec::new();
+        } else {
+            self.children[s].clear();
+        }
         self.styles[s] = self.shared.release(slot);
-        self.props[s] = PropList::new();
+        self.props[s].clear_reusable(8);
         self.flags[s] = NodeFlags::default();
         self.layout_passes[s] = 0;
         self.frames[s] = Frame::default();
         self.contents[s] = Default::default();
         self.set_inset(slot, None);
-        self.intrinsic.remove(&slot);
-        self.covers.retain(|(s, _)| *s != slot);
-        self.grouped_margins.retain(|(s, _)| *s != slot);
-        self.list_margins.retain(|(s, _)| *s != slot);
+        if !self.intrinsic.is_empty() {
+            self.intrinsic.remove(&slot);
+        }
+        if !self.covers.is_empty() {
+            self.covers.retain(|(s, _)| *s != slot);
+        }
+        if !self.grouped_margins.is_empty() {
+            self.grouped_margins.retain(|(s, _)| *s != slot);
+        }
+        if !self.list_margins.is_empty() {
+            self.list_margins.retain(|(s, _)| *s != slot);
+        }
         self.alert_state.remove(slot);
         self.blocks.remove(slot);
         self.taffy[s] = None;

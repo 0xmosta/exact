@@ -27,16 +27,64 @@ use std::sync::{Arc, Weak};
 
 use crate::generated::{
     AnimationDeclaration, Cold, ColdRows, Ordinary, OrdinaryRows, Rare, RareRows, StyleMask,
-    StyleProps,
+    StyleProps, STYLE_MASK_WORDS,
 };
 use crate::id::IdHasher;
 use crate::wire::codec::Writer;
+
+/// Byte length of the leading `mask` and `written` pair in `StyleProps::encode_overlaid`.
+const MASK_PREFIX: usize = STYLE_MASK_WORDS * 16;
+
+#[derive(Debug, Clone)]
+enum Bucket<E> {
+    One(E),
+    Many(Vec<E>),
+}
+
+impl<E> Bucket<E> {
+    fn as_slice(&self) -> &[E] {
+        match self {
+            Bucket::One(entry) => std::slice::from_ref(entry),
+            Bucket::Many(entries) => entries.as_slice(),
+        }
+    }
+
+    fn len(&self) -> usize {
+        match self {
+            Bucket::One(_) => 1,
+            Bucket::Many(entries) => entries.len(),
+        }
+    }
+
+    fn push(&mut self, entry: E) {
+        match self {
+            Bucket::One(_) => {
+                let placeholder = Bucket::Many(Vec::new());
+                let Bucket::One(first) = std::mem::replace(self, placeholder) else {
+                    unreachable!()
+                };
+                *self = Bucket::Many(vec![first, entry]);
+            }
+            Bucket::Many(entries) => entries.push(entry),
+        }
+    }
+
+    fn retain(&mut self, mut keep: impl FnMut(&E) -> bool) -> bool {
+        match self {
+            Bucket::One(entry) => keep(entry),
+            Bucket::Many(entries) => {
+                entries.retain(|entry| keep(entry));
+                !entries.is_empty()
+            }
+        }
+    }
+}
 
 /// Values by a hash of their content. A value no one else holds is
 /// forgotten at the next sweep.
 #[derive(Debug, Clone)]
 pub(crate) struct Interner<T> {
-    table: HashMap<u64, Vec<Rc<T>>, BuildHasherDefault<IdHasher>>,
+    table: HashMap<u64, Bucket<Rc<T>>, BuildHasherDefault<IdHasher>>,
     entries: usize,
     /// Entries after the last sweep; the next sweep comes at twice this.
     swept: usize,
@@ -56,13 +104,20 @@ impl<T> Interner<T> {
     /// The held value `same` accepts under `hash`.
     pub(crate) fn get(&self, hash: u64, mut same: impl FnMut(&T) -> bool) -> Option<Rc<T>> {
         let bucket = self.table.get(&hash)?;
-        bucket.iter().find(|v| same(v)).map(Rc::clone)
+        bucket.as_slice().iter().find(|v| same(v)).map(Rc::clone)
     }
 
     /// Hold `value` under `hash`.
     pub(crate) fn insert(&mut self, hash: u64, value: T) -> Rc<T> {
         let shared = Rc::new(value);
-        self.table.entry(hash).or_default().push(Rc::clone(&shared));
+        match self.table.entry(hash) {
+            std::collections::hash_map::Entry::Vacant(slot) => {
+                slot.insert(Bucket::One(Rc::clone(&shared)));
+            }
+            std::collections::hash_map::Entry::Occupied(mut slot) => {
+                slot.get_mut().push(Rc::clone(&shared));
+            }
+        }
         self.entries += 1;
         if self.entries > 2 * self.swept + 64 {
             self.sweep();
@@ -72,11 +127,9 @@ impl<T> Interner<T> {
 
     /// Forget the values no one else holds.
     pub(crate) fn sweep(&mut self) {
-        self.table.retain(|_, bucket| {
-            bucket.retain(|v| Rc::strong_count(v) > 1);
-            !bucket.is_empty()
-        });
-        self.entries = self.table.values().map(Vec::len).sum();
+        self.table
+            .retain(|_, bucket| bucket.retain(|v| Rc::strong_count(v) > 1));
+        self.entries = self.table.values().map(Bucket::len).sum();
         self.swept = self.entries;
     }
 
@@ -88,10 +141,74 @@ impl<T> Interner<T> {
             self.table.shrink_to_fit();
         }
     }
+}
 
-    /// Distinct values held.
-    pub(crate) fn len(&self) -> usize {
+/// Authored styles by content hash, caching each style's encoded value payload
+/// past its mask prefix so hits compare bytes without re-encoding.
+#[derive(Debug, Clone, Default)]
+struct StyleTable {
+    table: HashMap<u64, Bucket<(Rc<StyleProps>, Box<[u8]>)>, BuildHasherDefault<IdHasher>>,
+    entries: usize,
+    swept: usize,
+}
+
+impl StyleTable {
+    fn get(
+        &self,
+        hash: u64,
+        mask: StyleMask,
+        written: StyleMask,
+        payload: &[u8],
+    ) -> Option<Rc<StyleProps>> {
+        let bucket = self.table.get(&hash)?;
+        bucket
+            .as_slice()
+            .iter()
+            .find(|(held, bytes)| {
+                held.mask == mask && held.written == written && bytes.as_ref() == payload
+            })
+            .map(|(held, _)| Rc::clone(held))
+    }
+
+    fn insert(&mut self, hash: u64, value: StyleProps, payload: Box<[u8]>) -> Rc<StyleProps> {
+        let shared = Rc::new(value);
+        match self.table.entry(hash) {
+            std::collections::hash_map::Entry::Vacant(slot) => {
+                slot.insert(Bucket::One((Rc::clone(&shared), payload)));
+            }
+            std::collections::hash_map::Entry::Occupied(mut slot) => {
+                slot.get_mut().push((Rc::clone(&shared), payload));
+            }
+        }
+        self.entries += 1;
+        if self.entries > 2 * self.swept + 64 {
+            self.sweep();
+        }
+        shared
+    }
+
+    fn sweep(&mut self) {
+        self.table
+            .retain(|_, bucket| bucket.retain(|(v, _)| Rc::strong_count(v) > 1));
+        self.entries = self.table.values().map(Bucket::len).sum();
+        self.swept = self.entries;
+    }
+
+    fn trim(&mut self) {
+        self.sweep();
+        if self.table.capacity() > 2 * self.table.len().max(64) {
+            self.table.shrink_to_fit();
+        }
+    }
+
+    fn len(&self) -> usize {
         self.entries
+    }
+
+    fn rcs(&self) -> impl Iterator<Item = &Rc<StyleProps>> {
+        self.table
+            .values()
+            .flat_map(|bucket| bucket.as_slice().iter().map(|(v, _)| v))
     }
 }
 
@@ -110,11 +227,13 @@ pub(crate) fn hash_bytes(bytes: &[u8]) -> u64 {
 #[derive(Debug, Clone)]
 pub(crate) struct SharedStyles {
     default: Rc<StyleProps>,
-    table: Interner<StyleProps>,
+    table: StyleTable,
     /// The key being looked up.
     scratch: Writer,
-    /// A held style's key, made again to compare with `scratch`.
+    /// Scratch buffer for comparing held effect groups during `Groups::share`.
     probe: Writer,
+    /// Scratch buffer reused for encoding relative length tails without allocating.
+    relative_buf: Vec<u8>,
     groups: Groups,
     /// Each held style's wide colour slots, by its allocation, visited once:
     /// a style is never changed in place, and a dead one's entry no longer
@@ -134,9 +253,10 @@ impl Default for SharedStyles {
     fn default() -> Self {
         SharedStyles {
             default: Rc::new(StyleProps::default()),
-            table: Interner::default(),
+            table: StyleTable::default(),
             scratch: Writer::new(),
             probe: Writer::new(),
+            relative_buf: Vec::new(),
             groups: Groups::default(),
             wide: HashMap::new(),
             wide_all: Default::default(),
@@ -149,17 +269,21 @@ impl Default for SharedStyles {
 /// A style's key: its set rows encoded, then what was written in `rem`/`em`,
 /// which tells two styles apart even when their pixels agree (LLP 1069.000
 /// D3).
-fn key(style: &StyleProps, w: &mut Writer) {
+fn key(style: &StyleProps, w: &mut Writer, relative_buf: &mut Vec<u8>) {
     w.clear();
     style.encode_patch(w);
-    relative_key(&style.relative, w);
+    relative_key(&style.relative, w, relative_buf);
 }
 
-fn relative_key(relative: &crate::style::relative::Relative, w: &mut Writer) {
+fn relative_key(
+    relative: &crate::style::relative::Relative,
+    w: &mut Writer,
+    relative_buf: &mut Vec<u8>,
+) {
     if !relative.is_empty() {
-        let mut tail = Vec::new();
-        relative.encode(&mut tail);
-        w.bytes(&tail);
+        relative_buf.clear();
+        relative.encode(relative_buf);
+        w.bytes(relative_buf);
     }
 }
 
@@ -175,21 +299,19 @@ impl SharedStyles {
         Rc::clone(&self.default)
     }
 
-    /// The held style whose key is `scratch`'s.
-    fn find(&mut self, hash: u64) -> Option<Rc<StyleProps>> {
-        let (bytes, probe) = (self.scratch.as_slice(), &mut self.probe);
-        self.table.get(hash, |held| {
-            key(held, probe);
-            probe.as_slice() == bytes
-        })
+    /// The held style whose key matches `mask`, `written`, and `scratch`'s payload.
+    fn find(&self, hash: u64, mask: StyleMask, written: StyleMask) -> Option<Rc<StyleProps>> {
+        let payload = &self.scratch.as_slice()[MASK_PREFIX..];
+        self.table.get(hash, mask, written, payload)
     }
 
     /// Hold `style` under `hash`, its groups shared.
     fn hold(&mut self, hash: u64, mut style: StyleProps) -> Rc<StyleProps> {
+        let payload: Box<[u8]> = self.scratch.as_slice()[MASK_PREFIX..].into();
         self.groups
             .share(&mut style, &mut self.scratch, &mut self.probe);
         let held = self.table.len();
-        let style = self.table.insert(hash, style);
+        let style = self.table.insert(hash, style, payload);
         self.noted(&style, held);
         style
     }
@@ -203,9 +325,9 @@ impl SharedStyles {
             );
             return self.default_style();
         }
-        key(&style, &mut self.scratch);
+        key(&style, &mut self.scratch, &mut self.relative_buf);
         let hash = hash_bytes(self.scratch.as_slice());
-        if let Some(found) = self.find(hash) {
+        if let Some(found) = self.find(hash, style.mask, style.written) {
             debug_assert!(*found == style, "an unset row holds its initial value");
             return found;
         }
@@ -223,13 +345,27 @@ impl SharedStyles {
         }
         self.scratch.clear();
         base.encode_overlaid(mask, written, patch, &mut self.scratch);
-        if !base.relative.is_empty() || !patch.relative.is_empty() {
+        if base.relative.is_empty() {
+            if !patch.relative.is_empty() {
+                if patch.relative.iter_specs().all(|(id, _)| affected.has(id)) {
+                    relative_key(&patch.relative, &mut self.scratch, &mut self.relative_buf);
+                } else {
+                    let mut relative = crate::style::relative::Relative::default();
+                    relative.copy(&patch.relative, affected);
+                    relative_key(&relative, &mut self.scratch, &mut self.relative_buf);
+                }
+            }
+        } else if patch.relative.is_empty()
+            && !base.relative.iter_specs().any(|(id, _)| affected.has(id))
+        {
+            relative_key(&base.relative, &mut self.scratch, &mut self.relative_buf);
+        } else {
             let mut relative = base.relative.clone();
             relative.copy(&patch.relative, affected);
-            relative_key(&relative, &mut self.scratch);
+            relative_key(&relative, &mut self.scratch, &mut self.relative_buf);
         }
         let hash = hash_bytes(self.scratch.as_slice());
-        if let Some(found) = self.find(hash) {
+        if let Some(found) = self.find(hash, mask, written) {
             return found;
         }
         let mut next = base.clone();
@@ -255,12 +391,16 @@ impl SharedStyles {
         self.scratch.clear();
         base.encode_overlaid(mask, written, base, &mut self.scratch);
         if !base.relative.is_empty() {
-            let mut relative = base.relative.clone();
-            relative.copy(&self.default.relative, cleared);
-            relative_key(&relative, &mut self.scratch);
+            if !base.relative.iter_specs().any(|(id, _)| cleared.has(id)) {
+                relative_key(&base.relative, &mut self.scratch, &mut self.relative_buf);
+            } else {
+                let mut relative = base.relative.clone();
+                relative.copy(&self.default.relative, cleared);
+                relative_key(&relative, &mut self.scratch, &mut self.relative_buf);
+            }
         }
         let hash = hash_bytes(self.scratch.as_slice());
-        if let Some(found) = self.find(hash) {
+        if let Some(found) = self.find(hash, mask, written) {
             return found;
         }
         let mut next = base.clone();
@@ -426,13 +566,6 @@ impl Groups {
         self.cold.retain(|_, rows| rows.strong_count() > 0);
         self.animation.retain(|_, rows| rows.strong_count() > 0);
         self.swept = self.ordinary.len() + self.rare.len() + self.cold.len() + self.animation.len();
-    }
-}
-
-impl<T> Interner<T> {
-    /// Every value held, whoever else holds it.
-    pub(crate) fn rcs(&self) -> impl Iterator<Item = &Rc<T>> {
-        self.table.values().flatten()
     }
 }
 

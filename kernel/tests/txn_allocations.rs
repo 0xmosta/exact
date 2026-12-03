@@ -158,18 +158,12 @@ fn create_move_destroy_churn_allocations() {
         );
         measurements.push((mirrored, total));
     }
-    // Without reservations: 536,507 / 545,519 allocations, 191,308,872 /
-    // 199,982,068 requested bytes, and 172,484 / 246,788 peak live bytes,
-    // with a four-word style mask. Each further word (the fifth for style rows
-    // past 256, the sixth past 320) adds 8 bytes to each mask: 2,064,000
-    // requested bytes here, and 2,080 / 2,048 peak live bytes. The unitless line-height
-    // row holds an f64 so a platform pitch survives multiplication by the font
-    // size. Keep the allocation-count caps and bound the extra storage for that row.
+    // Bound transaction churn allocations and peak live memory
     for (mirrored, total) in measurements {
         let (calls, bytes, peak) = if mirrored {
-            (540_000, 202_500_000, 254_000)
+            (55_000, 115_000_000, 250_000)
         } else {
-            (531_000, 194_000_000, 179_000)
+            (45_000, 106_000_000, 175_000)
         };
         assert!(total.calls < calls, "{total:?}");
         assert!(total.bytes < bytes, "{total:?}");

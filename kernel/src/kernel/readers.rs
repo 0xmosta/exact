@@ -90,12 +90,7 @@ impl Readers {
         }
         let (mut local, mut properties, mut container, mut observes) = (false, false, false, 0);
         let (mut targets, mut segments, mut logical) = (Vec::new(), false, false);
-        for id in style.mask.iter() {
-            // Skip the inset overrides: `local_at` resolves them for the subtree,
-            // whose readers are indexed
-            if OVERRIDES.contains(&id) {
-                continue;
-            }
+        for id in style.mask.intersect(owner::calc_rows()).iter() {
             let row = style.get(id);
             container |= calc::reads_plain_container(&row);
             for c in calc::in_row(row) {
@@ -109,35 +104,56 @@ impl Readers {
             }
         }
         // A relative row's container unit reads the box's query containers too (LLP 1123 D16)
-        container |= style
-            .relative
-            .iter_specs()
-            .any(|(_, spec)| spec.is_container());
-        let own = owner::declarations(style);
-        // A capture of a native target's insets reads them where it is declared
-        targets.extend(own.iter().flat_map(|(_, value)| capture_targets(value)));
-        segments |= own.iter().any(|(_, value)| reads_segment(value));
-        put(&mut self.segments, slot, segments);
-        logical |= own.iter().any(|(_, value)| reads_logical(value));
-        put(&mut self.logical, slot, logical);
-        let captures = own.iter().any(|(_, value)| reads_local(value));
-        let capture_components = own
-            .iter()
-            .fold(0, |c, (_, value)| c | observed_components(value));
+        if !style.relative.is_empty() {
+            container |= style
+                .relative
+                .iter_specs()
+                .any(|(_, spec)| spec.is_container());
+        }
+        let (declaring, captures, capture_components) =
+            if style.mask.has(StyleId::SafeAreaProperties) {
+                let own = owner::declarations(style);
+                // A capture of a native target's insets reads them where it is declared
+                targets.extend(own.iter().flat_map(|(_, value)| capture_targets(value)));
+                segments |= own.iter().any(|(_, value)| reads_segment(value));
+                logical |= own.iter().any(|(_, value)| reads_logical(value));
+                let captures = own.iter().any(|(_, value)| reads_local(value));
+                let capture_components = own
+                    .iter()
+                    .fold(0, |c, (_, value)| c | observed_components(value));
+                let declaring = own.iter().next().is_some();
+                (declaring, captures, capture_components)
+            } else {
+                (false, false, 0)
+            };
         observes |= capture_components;
+        put(&mut self.segments, slot, segments);
+        put(&mut self.logical, slot, logical);
         put(&mut self.local, slot, local);
         put(&mut self.properties, slot, properties);
         put(&mut self.container, slot, container);
         put(&mut self.observers, slot, observes != 0);
         match observes {
-            0 => self.observed.remove(&slot),
-            components => self.observed.insert(slot, components),
+            0 => {
+                if !self.observed.is_empty() {
+                    self.observed.remove(&slot);
+                }
+            }
+            components => {
+                self.observed.insert(slot, components);
+            }
         };
         match targets.is_empty() {
-            true => self.targets.remove(&slot),
-            false => self.targets.insert(slot, merged(targets)),
+            true => {
+                if !self.targets.is_empty() {
+                    self.targets.remove(&slot);
+                }
+            }
+            false => {
+                self.targets.insert(slot, merged(targets));
+            }
         };
-        put(&mut self.declaring, slot, own.iter().next().is_some());
+        put(&mut self.declaring, slot, declaring);
         put(&mut self.captures, slot, captures);
         put(&mut self.observing, slot, capture_components != 0);
         let overrides = OVERRIDES.iter().any(|&id| style.mask.has(id));
@@ -159,8 +175,12 @@ impl Readers {
         ] {
             set.remove(slot);
         }
-        self.observed.remove(&slot);
-        self.targets.remove(&slot);
+        if !self.observed.is_empty() {
+            self.observed.remove(&slot);
+        }
+        if !self.targets.is_empty() {
+            self.targets.remove(&slot);
+        }
     }
 
     pub(crate) fn clear(&mut self) {

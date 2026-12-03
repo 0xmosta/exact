@@ -1,7 +1,8 @@
 //! Sparse absolute-frame publication. Child indices are maintained on topology
 //! writes, so a dirty path never searches its parent's unrelated child list.
 use super::*;
-use std::collections::BTreeSet;
+use crate::id::IdSet;
+use crate::sorted::SlotSet;
 
 /// Natural scrollable overflow extent `(width, height)` from Taffy's layout.
 /// On a normal axis this is the physical end edge from the client start; on a
@@ -59,33 +60,41 @@ pub(super) fn publish(
             arena.layout_dirty.insert(slot);
         }
     }
-    let mut paths: IdMap<u32, BTreeSet<(usize, u32)>> = IdMap::default();
+    let mut paths: IdMap<u32, Vec<(usize, u32)>> = IdMap::default();
+    let mut seen = SlotSet::default();
     let mut has_sources = false;
     let mut detached = Vec::new();
+    let mut path = Vec::new();
     for slot in arena.layout_dirty.iter() {
+        path.clear();
         let mut at = slot;
-        let mut path = Vec::new();
         // A subtree a host gave a containing block is another layout's: the
         // pass that starts at it publishes it (LLP 1115.002 D8.2).
-        while at != root && !arena.blocks.holds(at) {
+        while at != root && !seen.contains(at) && !arena.blocks.holds(at) {
             let Some(parent) = arena.parent(at) else {
                 break;
             };
             path.push((parent, at));
             at = parent;
         }
-        if at != root {
+        if at != root && !seen.contains(at) {
             if !arena.is_root(at) && !arena.blocks.holds(at) {
                 detached.push(slot);
             }
             continue;
         }
         has_sources = true;
-        for (parent, child) in path {
+        for &(parent, child) in &path {
             paths
                 .entry(parent)
                 .or_default()
-                .insert((arena.child_index(child), child));
+                .push((arena.child_index(child), child));
+            seen.insert(child);
+        }
+    }
+    for children in paths.values_mut() {
+        if children.len() > 1 {
+            children.sort_unstable_by_key(|&(index, _)| index);
         }
     }
     // Detached nodes keep their flags, but need no repeated search. Attaching
@@ -171,11 +180,20 @@ pub(super) fn publish(
         // Publish the padding and border with the frame for readers that
         // must not reach into a tree a content region's nodes are not in
         let ignores = arena.ignoring.contains(slot);
-        let inset = arena.taffy(slot).map(|node| {
-            let (l, item) = if in_control {
-                (taffy::tree::Layout::default(), None)
+        let taffy_node = arena.taffy(slot);
+        let node_layout = taffy_node.map(|node| {
+            if in_control {
+                taffy::tree::Layout::default()
             } else {
-                (tree.layout(node), tree.text_item(node))
+                tree.layout(node)
+            }
+        });
+        let inset = taffy_node.map(|node| {
+            let l = node_layout.unwrap();
+            let item = if in_control {
+                None
+            } else {
+                tree.text_item(node)
             };
             let inset = crate::id::BoxInset::of(arena, slot, l, item);
             match ignores && !in_control {
@@ -184,7 +202,7 @@ pub(super) fn publish(
             }
         });
         // A box that ignores keeps its margins, which say where it touches
-        if let Some(node) = arena.taffy(slot).filter(|_| ignores && !in_control) {
+        if let Some(node) = taffy_node.filter(|_| ignores && !in_control) {
             arena.observations.set_margins(slot, tree.margins(node));
         }
         let inset_changed = arena.inset(slot) != inset;
@@ -195,7 +213,7 @@ pub(super) fn publish(
             arena.field_content.remove(&slot);
             if in_control {
                 arena.button_bases.remove(&slot);
-                if let Some(node) = arena.taffy(slot) {
+                if let Some(node) = taffy_node {
                     tree.clear_button_parent_width(node);
                 }
             }
@@ -210,7 +228,7 @@ pub(super) fn publish(
             // subtree moved here (LLP 1208.000 D1.3).
             arena.field_content.remove(&slot);
             arena.button_bases.remove(&slot);
-            if let Some(node) = arena.taffy(slot) {
+            if let Some(node) = taffy_node {
                 tree.clear_button_parent_width(node);
             }
             arena.set_content(slot, (0.0, 0.0), [false; 2]);
@@ -227,10 +245,9 @@ pub(super) fn publish(
         } else if inline {
             Frame::default()
         } else {
-            let Some(node) = arena.taffy(slot) else {
+            let Some(l) = node_layout else {
                 continue;
             };
-            let l = tree.layout(node);
             if let Some(content) = tree.field_content_rect_for(arena, slot, l) {
                 arena.field_content.insert(slot, content);
             } else {
@@ -267,11 +284,8 @@ pub(super) fn publish(
         let (fx, fy) = if in_control && !hidden && !inline {
             (ox, oy)
         } else {
-            match arena.taffy(slot).filter(|_| !hidden && !inline) {
-                Some(node) => {
-                    let l = tree.layout(node);
-                    (ox + l.location.x, oy + l.location.y)
-                }
+            match node_layout.filter(|_| !hidden && !inline) {
+                Some(l) => (ox + l.location.x, oy + l.location.y),
                 None => (frame.x, frame.y),
             }
         };
@@ -355,8 +369,7 @@ pub(super) fn publish(
             changed.push(arena.key(slot));
         }
         if !hidden && !inline && !in_control && arena.node_type(slot) == NodeType::Text {
-            if let Some(node) = arena.taffy(slot) {
-                let l = tree.layout(node);
+            if let Some(l) = node_layout {
                 super::inline_images::place(
                     arena,
                     measurer,
@@ -526,9 +539,18 @@ pub fn compute(
     tree.publish_button_widths(arena);
     let refitted = fit::settle(arena, tree);
     let mut receipt = publish(arena, tree, measurer, root_slot);
-    for key in refitted {
-        if !receipt.updated.contains(&key) {
-            receipt.updated.push(key);
+    if refitted.len() > 1 && receipt.updated.len() > 16 {
+        let mut updated_set: IdSet<crate::id::NodeKey> = receipt.updated.iter().copied().collect();
+        for key in refitted {
+            if updated_set.insert(key) {
+                receipt.updated.push(key);
+            }
+        }
+    } else {
+        for key in refitted {
+            if !receipt.updated.contains(&key) {
+                receipt.updated.push(key);
+            }
         }
     }
     receipt.flow_passes = flow_passes;

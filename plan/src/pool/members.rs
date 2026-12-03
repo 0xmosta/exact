@@ -58,7 +58,7 @@ pub(super) struct Members {
 }
 
 impl Members {
-    pub fn read(&mut self, owner: usize, index: u32, r: &mut Reader<'_>) -> Result<(), PlanError> {
+    pub fn read(&mut self, owner: usize, index: u32, r: &mut Reader<'_>) -> Result<u32, PlanError> {
         let name = r.u32()? as usize;
         if name > self.names.len() || owner > self.owners.len() {
             return Err(PlanError::BadReference {
@@ -80,7 +80,7 @@ impl Members {
         }
         self.expanded += size;
         self.texts.entry((name, owner)).or_default();
-        Ok(())
+        Ok(name as u32)
     }
 
     pub fn get(&self, name: usize, owner: usize) -> &str {

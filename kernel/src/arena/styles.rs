@@ -66,6 +66,9 @@ impl NodeArena {
 
     /// Patch a slot without copying a style another node already holds.
     pub(crate) fn patch_style(&mut self, slot: u32, patch: &StyleProps) {
+        if patch.mask.is_empty() && patch.written.is_empty() {
+            return;
+        }
         // A patch that only changes the values of rows the style already sets
         // writes the style in place, copied once when another node holds it,
         // instead of interning a new one on every animation frame.
@@ -106,6 +109,9 @@ impl NodeArena {
     }
 
     fn set_shared_style(&mut self, slot: u32, style: Rc<StyleProps>) {
+        if Rc::ptr_eq(&self.styles[slot as usize], &style) && !self.ignoring.contains(slot) {
+            return;
+        }
         self.relative.update(slot, !style.relative.is_empty());
         if style.scale.x != 1. || style.scale.y != 1. {
             self.scaled.insert(slot);
