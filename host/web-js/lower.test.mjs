@@ -149,17 +149,21 @@ test('the build stamps the arms sheet with a digest of the runtime, lower.js\'s 
   expect(withRuntimeStamp(text, RUNTIME_FILES)).toContain('RUNTIME !== "exact-runtime-unstamped"');
 });
 
-test('adoption sets the class before it removes the renderer\'s inline rows', async () => {
+test('adoption keeps the rows its page served, and the arm\'s first change sets the class before it removes them', async () => {
   page();
   const { Pc } = await import('./lower.js?adopt');
   const e = element('c3'), order = [];
   e.style.setProperty('color', '#000');
+  e.style.setProperty('font-weight', '400');
   const remove = e.style.removeProperty;
   e.style.removeProperty = p => { order.push([p, e.className]); return remove(p); };
+  let k = 0;
   Adopting = true;
-  try { Pc(e, () => 0, 'c3 ', 'xafive', [['#000', 400]], ['color', 'font-weight'], recipe); } finally { Adopting = false; }
-  expect(order).toEqual([['color', 'c3 xafive-0'], ['font-weight', 'c3 xafive-0']]);
-  expect(e.style.getPropertyValue('color')).toBe('');
+  try { Pc(e, () => k, 'c3 ', 'xafive', [['#000', 400], ['#00f', 600]], ['color', 'font-weight'], recipe); } finally { Adopting = false; }
+  expect([e.className, order, [...e.style.map]]).toEqual(['c3', [], [['color', '#000'], ['font-weight', '400']]]);
+  k = 1; effects.at(-1)();
+  expect(order).toEqual([['color', 'c3 xafive-1'], ['font-weight', 'c3 xafive-1']]);
+  expect([...e.style.map]).toEqual([]);
 });
 
 test('a render writes the rows inline as S does, the last write of a property winning', async () => {

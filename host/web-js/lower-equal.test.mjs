@@ -205,7 +205,7 @@ test('a scheme flip and a mode change mid-session repaint a lowered node as the 
   } finally { await suite.close(); }
 }, 600000);
 
-test('adoption swaps a server page\'s inline rows for the arm class with no moment showing neither (condition 9)', async () => {
+test('adoption keeps a server page\'s inline rows, and an arm\'s first change swaps them for its class with no moment showing neither (condition 9)', async () => {
   const source = 'routes nav\n  home "/" render=build\n\n' + edges;
   const dist = await build('b5-adopt', source, true, { render: 'js' }), inlineDist = await build('b5-adopt', source, false, { render: 'js' });
   // The server page is the inline build's, its lowered nodes' rows inline, byte for byte.
@@ -214,28 +214,41 @@ test('adoption swaps a server page\'s inline rows for the arm class with no mome
   expect(rendered(dist)).toBe(rendered(inlineDist));
   const suite = await suiteBrowser();
   try {
-    const page = await (await suite.newContext({ viewport: { width: 420, height: 900 } })).newPage();
-    await page.addInitScript(() => {
-      // Each removal of an inline row on a lowered node: the computed value before and after it, and the class then.
+    const open = async (d, init) => {
+      const page = await (await suite.newContext({ viewport: { width: 420, height: 900 } })).newPage();
+      if (init) await page.addInitScript(init);
+      // The page has only press handlers, so it waits for the reader (LLP 1048.007 D1); `?agent=` starts it at once.
+      await page.goto(serve(d) + '?agent=1');
+      await page.waitForFunction(() => globalThis.exact?.journal?.some(l => l.endsWith('adopted the document')), null, { timeout: 30000 });
+      return page;
+    };
+    const low = await open(dist, () => {
+      // Each removal of a lowered node's inline row (lower.js `$lowered`), and the node's class then.
       window.__swaps = [];
       const remove = CSSStyleDeclaration.prototype.removeProperty;
       CSSStyleDeclaration.prototype.removeProperty = function (prop) {
         const el = window.__lowered?.find(e => e.style === this);
-        if (!el) return remove.call(this, prop);
-        const before = getComputedStyle(el).getPropertyValue(prop), out = remove.call(this, prop);
-        window.__swaps.push([prop, el.className, before, getComputedStyle(el).getPropertyValue(prop)]);
-        return out;
+        if (el?.$lowered?.includes(prop)) window.__swaps.push([prop, el.className]);
+        return remove.call(this, prop);
       };
       new MutationObserver(() => { window.__lowered = [...document.querySelectorAll('[data-exact-text] > span, [data-testid]')]; }).observe(document, { subtree: true, childList: true });
     });
-    // The page has only press handlers, so it waits for the reader (LLP 1048.007 D1); `?agent=` starts it at once.
-    await page.goto(serve(dist) + '?agent=1');
-    await page.waitForFunction(() => globalThis.exact?.journal?.some(l => l.endsWith('adopted the document')), null, { timeout: 30000 });
-    const swaps = await page.evaluate(() => window.__swaps);
+    const inline = await open(inlineDist);
+    // Adoption leaves a lowered node as its page drew it: no row removed, no arm class on.
+    expect(await low.evaluate(() => [window.__swaps, document.querySelectorAll('[class*="xa"]').length])).toEqual([[], 0]);
+    await same(low, inline, 'adopted');
+    // Each arm's first change, and the changes after it, show what the inline build shows.
+    for (const step of ['to-b', 'to-c', 'to-a']) {
+      await Promise.all([low, inline].map(async p => { await p.click(`[data-testid="${step}"]`); await p.mouse.move(0, 0); }));
+      await Promise.all([low, inline].map(settled));
+      await same(low, inline, step);
+    }
+    // A served row goes with its arm's class already on, in the same task: no frame shows neither.
+    const swaps = await low.evaluate(() => window.__swaps);
     expect(swaps.length).toBeGreaterThan(0);
-    for (const [prop, cls, before, after] of swaps) expect({ prop, cls: /\bxa\w+-\d+\b/.test(cls), same: before === after }).toEqual({ prop, cls: true, same: true });
-    // Nothing of the renderer's rows is left inline on a lowered node.
-    expect(await page.evaluate(() => [...document.querySelectorAll('[class*="xa"]')].map(e => e.getAttribute('style') ?? '').filter(Boolean))).toEqual([]);
+    for (const [prop, cls] of swaps) expect({ prop, cls: /\bxa\w+-\d+\b/.test(cls) }).toEqual({ prop, cls: true });
+    // Nothing of the renderer's rows is left inline on a node whose arm changed.
+    expect(await low.evaluate(() => [...document.querySelectorAll('[class*="xa"]')].map(e => e.getAttribute('style') ?? '').filter(Boolean))).toEqual([]);
   } finally { await suite.close(); }
 }, 600000);
 

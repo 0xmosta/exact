@@ -45,12 +45,14 @@ export function Pc(e, key, statics, name, values, props, recipe) {
   effect(() => {
     const k = key();
     if (k === last) return;
+    const served = rendered && last === undefined;
     last = k;
-    // A render writes the rows inline, as `S` does, and the page it makes is as before; adoption swaps them.
-    if (globalThis.__exactRender) {
+    // A render writes the rows inline, as `S` does, and the page it makes is as before. Adoption leaves the rows its
+    // page served, writing only one this arm has otherwise, and swaps them for the class when the arm first changes.
+    if (globalThis.__exactRender || served) {
       const now = new Map();
       recipe((_, prop, unit, f) => now.set(prop, [unit, f()]), values[k]);
-      for (const p of props) { const w = now.get(p); css(e, p, w ? w[0] : "", w ? w[1] : null); }
+      for (const p of props) { const w = now.get(p); css(e, p, w ? w[0] : "", w ? w[1] : null, served); }
       return;
     }
     rule(`${name}-${k}`, recipe, values[k], e);
@@ -58,7 +60,7 @@ export function Pc(e, key, statics, name, values, props, recipe) {
     placement?.beforeStyle(e);
     e.className = `${statics}${name}-${k}`;
     // The renderer's inline rows go after the class is on, in the same task: no frame shows neither (theme2 condition 9).
-    if (rendered) for (const p of props) e.style.removeProperty(p);
+    if (rendered) for (const p of props) { e.style.removeProperty(p); delete e.$css?.[p]; }
     rendered = false;
     placement?.afterStyle(e);
   });
