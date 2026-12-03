@@ -17,14 +17,23 @@ import CoreGraphics
 import QuartzCore
 
 package enum BorderPaint {
+    private static let cornerKeys = [
+        "border_radius_top_left",
+        "border_radius_top_right",
+        "border_radius_bottom_right",
+        "border_radius_bottom_left",
+    ]
+
     /// Percentages use the border box's width and height independently.
     package static func radii(_ style: NodeStyle, in rect: CGRect, inset: CGFloat = 0) -> [CGSize] {
-        ["top_left", "top_right", "bottom_right", "bottom_left"].map { name in
-            let value = style["border_radius_" + name] ?? style["border_radius"]
-            func length(_ basis: CGFloat) -> CGFloat {
-                max(0, (value?.length(basis: basis) ?? 0) - inset)
-            }
-            return CGSize(width: length(rect.width + 2 * inset), height: length(rect.height + 2 * inset))
+        let fallback = style["border_radius"]
+        let wBasis = rect.width + 2 * inset
+        let hBasis = rect.height + 2 * inset
+        return cornerKeys.map { key in
+            let value = style[key] ?? fallback
+            let w = max(0, (value?.length(basis: wBasis) ?? 0) - inset)
+            let h = max(0, (value?.length(basis: hBasis) ?? 0) - inset)
+            return CGSize(width: w, height: h)
         }
     }
 
@@ -70,11 +79,17 @@ package enum BorderPaint {
     /// keeps two neighbours from overlapping an edge. `radii` are top-left,
     /// top-right, bottom-right, bottom-left, as (horizontal, vertical).
     package static func reduced(_ radii: [CGSize], in rect: CGRect) -> [CGSize] {
-        let sums = [radii[0].width + radii[1].width, radii[3].width + radii[2].width,
-                    radii[0].height + radii[3].height, radii[1].height + radii[2].height]
-        let edges = [rect.width, rect.width, rect.height, rect.height]
+        let rw = max(0, rect.width)
+        let rh = max(0, rect.height)
         var factor: CGFloat = 1
-        for i in 0..<4 where sums[i] > 0 { factor = min(factor, max(0, edges[i]) / sums[i]) }
+        let s0 = radii[0].width + radii[1].width
+        if s0 > 0 { factor = min(factor, rw / s0) }
+        let s1 = radii[3].width + radii[2].width
+        if s1 > 0 { factor = min(factor, rw / s1) }
+        let s2 = radii[0].height + radii[3].height
+        if s2 > 0 { factor = min(factor, rh / s2) }
+        let s3 = radii[1].height + radii[2].height
+        if s3 > 0 { factor = min(factor, rh / s3) }
         return radii.map { CGSize(width: max(0, $0.width * factor), height: max(0, $0.height * factor)) }
     }
 

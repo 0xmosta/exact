@@ -16,9 +16,16 @@ package struct CollectionSnapshot {
         }
         package func owesEdge(offset: Double, port: Double, velocity: Double) -> Bool {
             let extra = min(abs(velocity) * leadSeconds, maxLead)
-            let reached = [max(0, offset) - margin[0] - (velocity < 0 ? extra : 0) < edges[0],
-                max(0, offset) + port + margin[1] + (velocity > 0 ? extra : 0) > edges[1]]
-            return (0..<2).contains { mask & (1 << $0) != 0 && reached[$0] == (mask & (4 << $0) != 0) }
+            let clamped = max(0, offset)
+            if mask & 1 != 0 {
+                let reachedStart = clamped - margin[0] - (velocity < 0 ? extra : 0) < edges[0]
+                if reachedStart == (mask & 4 != 0) { return true }
+            }
+            if mask & 2 != 0 {
+                let reachedEnd = clamped + port + margin[1] + (velocity > 0 ? extra : 0) > edges[1]
+                if reachedEnd == (mask & 8 != 0) { return true }
+            }
+            return false
         }
         package func owesReveal(offset: Double, port: Double, extent: Double) -> Bool {
             max(0, offset) < reveal[0] || min(extent, max(0, offset) + port) > reveal[1]

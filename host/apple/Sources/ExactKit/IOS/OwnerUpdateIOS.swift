@@ -152,6 +152,8 @@ package struct OwnerUpdateIOS: Equatable {
         return update
     }
 
+    private static let plainLayoutMargins: UIEdgeInsets = UIView().layoutMargins
+
     private static func read(controller: UIViewController, view: UIView, session: UIView?) -> OwnerUpdateIOS {
         var update = OwnerUpdateIOS()
         if let ledger = ContributionsIOS.existing(on: controller) {
@@ -177,7 +179,7 @@ package struct OwnerUpdateIOS: Equatable {
         let root = UIEdgeInsets(top: max(0, given.top - effect.top), left: max(0, given.left - effect.left),
                                 bottom: max(0, given.bottom - effect.bottom), right: max(0, given.right - effect.right))
         update.margins = Margins(
-            root: root, plain: UIView().layoutMargins,
+            root: root, plain: Self.plainLayoutMargins,
             minimum: UIEdgeInsets(top: minimum.top, left: rtl ? minimum.trailing : minimum.leading,
                                   bottom: minimum.bottom, right: rtl ? minimum.leading : minimum.trailing),
             readableWidth: ReadableWidthIOS.of(in: session.flatMap { $0.window === view.window ? $0 : nil } ?? view))

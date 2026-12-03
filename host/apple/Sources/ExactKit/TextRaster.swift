@@ -16,10 +16,12 @@ struct TextRasterKey: Hashable {
     /// view's bounds.
     var room: CGRect? = nil
     func hash(into h: inout Hasher) {
-        h.combine(spec); h.combine(size.width); h.combine(size.height)
-        for v in [box.minX, box.minY, box.width, box.height, scale] { h.combine(v) }
-        if let clip { for v in [clip.minX, clip.minY, clip.width, clip.height] { h.combine(v) } }
-        if let room { for v in [room.minX, room.minY, room.width, room.height] { h.combine(v) } }
+        h.combine(spec)
+        h.combine(size.width); h.combine(size.height)
+        h.combine(box.minX); h.combine(box.minY); h.combine(box.width); h.combine(box.height)
+        h.combine(scale)
+        if let clip { h.combine(clip.minX); h.combine(clip.minY); h.combine(clip.width); h.combine(clip.height) }
+        if let room { h.combine(room.minX); h.combine(room.minY); h.combine(room.width); h.combine(room.height) }
     }
 
     /// This key whatever its room: the kept-pixel cache's (`TextRasterizer.keep`).

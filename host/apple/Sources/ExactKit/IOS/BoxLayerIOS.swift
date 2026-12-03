@@ -207,19 +207,22 @@ extension NodeView {
         var corners: CACornerMask = []
         let fits: Bool
         if hasRadius {
-            let radii = cornerRadii(in: bounds)
-            radius = radii.max() ?? 0
-            let oneRadius = cornerSizes(in: bounds).allSatisfy { abs($0.width - $0.height) < 0.01 } && radii.allSatisfy { $0 == 0 || abs($0 - radius) < 0.01 }
+            let sizes = cornerSizes(in: bounds)
+            let r0 = sizes[0].width, r1 = sizes[1].width, r2 = sizes[2].width, r3 = sizes[3].width
+            radius = max(max(r0, r1), max(r2, r3))
+            let oneRadius = sizes.allSatisfy { abs($0.width - $0.height) < 0.01 }
+                && (r0 == 0 || abs(r0 - radius) < 0.01) && (r1 == 0 || abs(r1 - radius) < 0.01)
+                && (r2 == 0 || abs(r2 - radius) < 0.01) && (r3 == 0 || abs(r3 - radius) < 0.01)
                 && radius <= min(bounds.width, bounds.height) / 2 + 0.01
             let shape = CornerShape(style["corner_shape"])
             let box = laidOutBox
             let entire = abs(content.minX - box.minX) < 0.01 && abs(content.minY - box.minY) < 0.01
                 && abs(content.maxX - box.maxX) < 0.01 && abs(content.maxY - box.maxY) < 0.01
             fits = radius == 0 || (oneRadius && entire && (shape == nil || shape?.isAppleContinuous == true))
-            if radii[0] > 0 { corners.insert(.layerMinXMinYCorner) }
-            if radii[1] > 0 { corners.insert(.layerMaxXMinYCorner) }
-            if radii[2] > 0 { corners.insert(.layerMaxXMaxYCorner) }
-            if radii[3] > 0 { corners.insert(.layerMinXMaxYCorner) }
+            if r0 > 0 { corners.insert(.layerMinXMinYCorner) }
+            if r1 > 0 { corners.insert(.layerMaxXMinYCorner) }
+            if r2 > 0 { corners.insert(.layerMaxXMaxYCorner) }
+            if r3 > 0 { corners.insert(.layerMinXMaxYCorner) }
         } else {
             fits = true
         }
@@ -537,10 +540,10 @@ extension NodeView {
         let r0: CGFloat, r1: CGFloat, r2: CGFloat, r3: CGFloat
         let radius: CGFloat, oneRadius: Bool
         if hasRadius {
-            let radii = cornerRadii(in: bounds)
-            r0 = radii[0]; r1 = radii[1]; r2 = radii[2]; r3 = radii[3]
+            let sizes = cornerSizes(in: bounds)
+            r0 = sizes[0].width; r1 = sizes[1].width; r2 = sizes[2].width; r3 = sizes[3].width
             radius = max(max(r0, r1), max(r2, r3))
-            oneRadius = cornerSizes(in: bounds).allSatisfy { abs($0.width - $0.height) < 0.01 }
+            oneRadius = sizes.allSatisfy { abs($0.width - $0.height) < 0.01 }
                 && (r0 == 0 || abs(r0 - radius) < 0.01) && (r1 == 0 || abs(r1 - radius) < 0.01)
                 && (r2 == 0 || abs(r2 - radius) < 0.01) && (r3 == 0 || abs(r3 - radius) < 0.01)
                 && radius <= min(bounds.width, bounds.height) / 2 + 0.01

@@ -50,7 +50,14 @@ package enum TextStyle {
         let fit = props["fitScale"].flatMap(Float.init) ?? 1
         if fit != 1 { runs = runs.map { $0.scaled(fit) } }
         runs = resolveRuns(runs)
-        let whiteSpace = ["pre-wrap": 1, "nowrap": 2, "pre-line": 3, "pre": 4][style["white_space"]?.string ?? ""] ?? 0
+        let whiteSpace: Int
+        switch style["white_space"]?.string {
+        case "pre-wrap": whiteSpace = 1
+        case "nowrap": whiteSpace = 2
+        case "pre-line": whiteSpace = 3
+        case "pre": whiteSpace = 4
+        default: whiteSpace = 0
+        }
         // CSS collapses white space before shaping, as the measurer does in
         // Rust with the same function (LLP 1053 G5); Markdown keeps its lines.
         let source = whiteSpace == 1 || whiteSpace == 4 || props["markup"] == "markdown" ? SourceMap() : SourceMap.collapse(&runs, whiteSpace: whiteSpace)
@@ -64,8 +71,17 @@ package enum TextStyle {
         spec.natural = isNatural(style) && props["markup"] != "markdown" // its source is not what it shows, as the kernel measures it
         spec.source = source
         spec.textIndent = CGFloat(Float(number("text_indent")))
-        spec.hyphens = ["none": 1, "auto": 2][style["hyphens"]?.string ?? ""] ?? 0
-        spec.textBoxTrim = ["trim-start": 1, "trim-end": 2, "trim-both": 3][style["text_box_trim"]?.string ?? ""] ?? 0
+        switch style["hyphens"]?.string {
+        case "none": spec.hyphens = 1
+        case "auto": spec.hyphens = 2
+        default: spec.hyphens = 0
+        }
+        switch style["text_box_trim"]?.string {
+        case "trim-start": spec.textBoxTrim = 1
+        case "trim-end": spec.textBoxTrim = 2
+        case "trim-both": spec.textBoxTrim = 3
+        default: spec.textBoxTrim = 0
+        }
         let edge = style["text_box_edge"]?.string ?? "auto"
         spec.textBoxOver = edge.hasPrefix("cap") ? 1 : edge.hasPrefix("ex") ? 2 : 0
         spec.textBoxUnder = edge.hasSuffix("alphabetic") ? 1 : 0

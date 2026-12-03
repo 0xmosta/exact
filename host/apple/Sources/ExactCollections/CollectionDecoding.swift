@@ -14,7 +14,12 @@ extension BatchReader {
               let margin = o["margin"]?.numbers, margin.count == 2,
               let flags = o["mask"]?.number, let mask = Int(exactly: flags), (0...15).contains(mask),
               let seconds = o["leadSeconds"]?.number, let maximum = o["maxLead"]?.number,
-              (built + retire + reveal + edges + margin + [seconds, maximum]).allSatisfy({ $0.isFinite }),
+              built[0].isFinite, built[1].isFinite,
+              retire[0].isFinite, retire[1].isFinite,
+              reveal[0].isFinite, reveal[1].isFinite,
+              edges[0].isFinite, edges[1].isFinite,
+              margin[0].isFinite, margin[1].isFinite,
+              seconds.isFinite, maximum.isFinite,
               built[0] <= built[1], seconds >= 0, maximum >= 0 else { return nil }
         return .init(built: built, retire: retire, reveal: reveal, edges: edges, margin: margin, mask: mask,
                      leadSeconds: seconds, maxLead: maximum)
@@ -58,8 +63,14 @@ extension BatchReader {
                 r.whitespace()
                 guard r.byte == 91 else { try r.skip(); rows = nil; return }
                 let items = try r.array { try $0.collectionRow() }
-                let decoded = items.compactMap { $0 }
-                rows = decoded.count == items.count && Set(decoded.map(\.view)).count == decoded.count ? decoded : nil
+                var decoded: [CollectionSnapshot.Row] = []
+                decoded.reserveCapacity(items.count)
+                var complete = true
+                for item in items {
+                    guard let row = item else { complete = false; break }
+                    decoded.append(row)
+                }
+                rows = complete ? decoded : nil
             case "fixed":
                 r.whitespace()
                 guard r.byte == 91 else { try r.skip(); valid = false; return }
@@ -74,8 +85,14 @@ extension BatchReader {
             }
         }
         guard valid, let view, let revision, let sequence, let extent, let rows,
-              fixed.isEmpty || !horizontal,
-              Set(rows.map(\.view) + fixed.map(\.view)).count == rows.count + fixed.count else { return nil }
+              fixed.isEmpty || !horizontal else { return nil }
+        var seen = Set<UInt32>(minimumCapacity: rows.count + fixed.count)
+        for row in rows {
+            guard seen.insert(row.view).inserted else { return nil }
+        }
+        for item in fixed {
+            guard seen.insert(item.view).inserted else { return nil }
+        }
         var snapshot = CollectionSnapshot(view: view, horizontal: horizontal, parent: parent, revision: revision,
             sequence: sequence, extent: extent, rows: rows, fixed: fixed, correction: correction,
             count: count.map { Int(clamping: $0) } ?? rows.count, pending: pending, seeking: seeking,
@@ -149,6 +166,16 @@ extension BatchReader {
         if byte == 34 { return UInt64(try string()) }
         guard byte == 45 || (48...57).contains(byte) else { try skip(); return nil }
         let span = try numberSpan()
+        if span.lowerBound < span.upperBound && bytes[span.lowerBound] != 45 && span.upperBound - span.lowerBound <= 19 {
+            var value: UInt64 = 0
+            var allDigits = true
+            for i in span.lowerBound..<span.upperBound {
+                let b = bytes[i]
+                if b < 48 || b > 57 { allDigits = false; break }
+                value = value &* 10 &+ UInt64(b &- 48)
+            }
+            if allDigits { return value }
+        }
         if let integer = UInt64(String(decoding: bytes[span], as: UTF8.self)) { return integer }
         return UInt64(exactly: try number(span))
     }

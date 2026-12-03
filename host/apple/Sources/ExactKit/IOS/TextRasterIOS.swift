@@ -281,20 +281,22 @@ final class TextRasterizer {
         if firstPixels, urgentBatch != nil {
             urgentBatch?.append(UrgentPaint(node: node, key: key, job: job, namespace: engine.namespace))
         } else if firstPixels {
-            let post = Presenter.signposts.beginInterval("text-raster-urgent"), phase = HostPhases.shared.begin(.text)
+            let signpostsOn = Presenter.signpostLog.signpostsEnabled
+            let post = signpostsOn ? Presenter.signposts.beginInterval("text-raster-urgent") : nil
+            let phase = HostPhases.shared.begin(.text)
             defer { HostPhases.shared.end(phase) }
             let image = job.renderDiagnosed(node: node.id)
             node.showTextRaster(image, for: key)
             if key.clip == nil { keep(image, for: key, namespace: engine.namespace) }
-            Presenter.signposts.endInterval("text-raster-urgent", post)
+            if let post { Presenter.signposts.endInterval("text-raster-urgent", post) }
         } else {
             let work = Work(node, key: key, namespace: engine.namespace)
             working.append(work)
             work.group.notify(queue: .main) { [weak self] in self?.publish(work) }
             let operation = BlockOperation {
                 work.perform {
-                    let post = Presenter.signposts.beginInterval("text-raster-worker")
-                    defer { Presenter.signposts.endInterval("text-raster-worker", post) }
+                    let post = Presenter.signpostLog.signpostsEnabled ? Presenter.signposts.beginInterval("text-raster-worker") : nil
+                    defer { if let post { Presenter.signposts.endInterval("text-raster-worker", post) } }
                     return job.renderPrepared(node: work.diagnosticNode)
                 }
             }
@@ -306,6 +308,8 @@ final class TextRasterizer {
         }
         return true
     }
+    private static let emptyAttributed = NSAttributedString()
+
     /// The job that paints `key`'s pixels of `node`'s paragraph. For a band,
     /// it lays out only the band's lines: laying out all of a long paragraph's
     /// lines would make each band cost as much as the whole paragraph.
@@ -313,17 +317,32 @@ final class TextRasterizer {
         let measured = engine.measuredBreaks(key.spec, width: key.box.width)
         let paragraph = measured == nil ? node.paragraphLayout() : nil
         guard let geometry = measured ?? paragraph.map(LineGeometry.init) else { return nil }
-        let source = paragraph?.shape?.attributed ?? engine.attributed(key.spec)
         let glyphs = engine.measuredGlyphs(key.spec, width: key.box.width)
+        let justifies = key.spec.align == 3
+        let shadow = key.spec.hdrShadow.map(TextRunShadow.init)
+        let measuredColor = TextEngine.color(key.spec.color).cgColor
+        // Skip building and copying NSAttributedString and LineInsets when render() takes the MeasuredGlyphs fast path
+        let fastGlyphs = glyphs != nil && !key.spec.ellipsis && geometry.clamped == nil
+            && !justifies && shadow == nil && ColorRange.headroom(measuredColor) <= 1
+        let copiedSource: NSAttributedString
+        let insets: LineInsets
+        if fastGlyphs {
+            copiedSource = Self.emptyAttributed
+            insets = LineInsets()
+        } else {
+            let source = paragraph?.shape?.attributed ?? engine.attributed(key.spec)
+            copiedSource = source.copy() as! NSAttributedString
+            insets = paragraph?.insets ?? LineInsets(key.spec, source: source)
+        }
         // The measured glyphs' fast path pairs each of its lines with a baseline, so it takes them all
         let lines = glyphs == nil ? Self.lines(geometry, in: key) : (geometry.ranges, geometry.baselines)
-        return TextRasterJob(source: source.copy() as! NSAttributedString, ranges: lines.0, baselines: lines.1,
-            flush: key.spec.align == 1 ? 0.5 : key.spec.align == 2 ? 1 : 0, whiteSpace: key.spec.whiteSpace, justifies: key.spec.align == 3, insets: paragraph?.insets ?? LineInsets(key.spec, source: source),
+        return TextRasterJob(source: copiedSource, ranges: lines.0, baselines: lines.1,
+            flush: key.spec.align == 1 ? 0.5 : key.spec.align == 2 ? 1 : 0, whiteSpace: key.spec.whiteSpace, justifies: justifies, insets: insets,
             box: key.box, size: key.size, scale: key.scale, clip: key.clip, room: key.room,
-            ellipsis: key.spec.ellipsis, crop: true, clamped: geometry.clamped, shadow: key.spec.hdrShadow.map(TextRunShadow.init),
+            ellipsis: key.spec.ellipsis, crop: true, clamped: geometry.clamped, shadow: shadow,
             antialiased: key.spec.antialiased,
             measuredGlyphs: glyphs,
-            measuredColor: TextEngine.color(key.spec.color).cgColor)
+            measuredColor: measuredColor)
     }
 
     /// A band's lines: those whose baselines lie within reach of its rows.
@@ -372,8 +391,12 @@ final class TextRasterizer {
         let batch = urgentBatch ?? []
         urgentBatch = nil
         guard !batch.isEmpty else { return }
-        let post = Presenter.signposts.beginInterval("text-raster-urgent"), phase = HostPhases.shared.begin(.text)
-        defer { Presenter.signposts.endInterval("text-raster-urgent", post); HostPhases.shared.end(phase) }
+        let post = Presenter.signpostLog.signpostsEnabled ? Presenter.signposts.beginInterval("text-raster-urgent") : nil
+        let phase = HostPhases.shared.begin(.text)
+        defer {
+            if let post { Presenter.signposts.endInterval("text-raster-urgent", post) }
+            HostPhases.shared.end(phase)
+        }
         var images = [TextRasterImage?](repeating: nil, count: batch.count)
         images.withUnsafeMutableBufferPointer { slots in
             let start = CACurrentMediaTime()
@@ -406,11 +429,11 @@ final class TextRasterizer {
         guard !work.wasAbandoned else { return false }
         if work.group.wait(timeout: .now()) != .success {
             if work.abandon() { return false }
-            let post = Presenter.signposts.beginInterval("text-raster-wait")
+            let post = Presenter.signpostLog.signpostsEnabled ? Presenter.signposts.beginInterval("text-raster-wait") : nil
             let diagnostic = TextRenderMetrics.shared.begin()
             let done = work.group.wait(timeout: .now() + .milliseconds(8)) == .success
             TextRenderMetrics.shared.end(diagnostic, kind: .workerWait, node: work.diagnosticNode, detail: done ? 1 : 0)
-            Presenter.signposts.endInterval("text-raster-wait", post)
+            if let post { Presenter.signposts.endInterval("text-raster-wait", post) }
             guard done else { return false }
         }
         publish(work)
