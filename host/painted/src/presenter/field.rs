@@ -6,7 +6,9 @@
 //! field's `select` fires as the person or a command makes one.
 use super::*;
 use crate::text::field::Cursor;
+use exact_kernel::control::{field_value, textarea_value};
 use exact_runner::{ControlValue, FieldSelection, InputDetails, SelectionDirection};
+use std::borrow::Cow;
 use std::rc::Rc;
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -34,6 +36,24 @@ pub(crate) struct FieldMark {
 /// A string's length in UTF-16 code units, the DOM's offsets' unit.
 pub(super) fn utf16_len(text: &str) -> u32 {
     text.encode_utf16().count().try_into().unwrap_or(u32::MAX)
+}
+
+/// What a field takes of text a person types or pastes, before `maxlength`
+/// cuts it. A textarea takes each CRLF and lone CR as one LF. An input, of
+/// any type, drops the line breaks that end the text and takes each other
+/// one as a space (Blink's `TextFieldInputType::HandleBeforeTextInsertedEvent`).
+/// Where this is read, a number field takes `number::insertion`'s choice of
+/// the text instead.
+pub(super) fn insertion(textarea: bool, text: &str) -> Cow<'_, str> {
+    if textarea {
+        return textarea_value(text);
+    }
+    let text = text.trim_end_matches(['\r', '\n']);
+    if text.contains(['\r', '\n']) {
+        textarea_value(text).replace('\n', " ").into()
+    } else {
+        text.into()
+    }
 }
 
 /// `text` cut to the room `maxlength` leaves for it in `value` with
@@ -772,16 +792,12 @@ impl<D: DataSource> Presenter<D> {
                 _ => return Err("invalid selectionMode"),
             };
             let next = String::from_utf16_lossy(&[&value[..start], &units, &value[end..]].concat());
-            let next = if textarea {
-                exact_kernel::control::textarea_value(&next).into_owned()
-            } else {
-                next.replace(['\r', '\n'], "")
-            };
+            let next = field_value(node.props, &next);
             let next = if !textarea && node.props.str(PropId::Type) == Some("url") {
                 next.trim_matches([' ', '\t', '\n', '\r', '\u{c}'])
                     .to_owned()
             } else {
-                next
+                next.into_owned()
             };
             let selection = FieldSelection::clamped(
                 f64::from(a),
@@ -1067,6 +1083,7 @@ impl<D: DataSource> Presenter<D> {
             return;
         }
         let word = self.modifiers().ctrl && !self.modifiers().alt && !self.modifiers().meta;
+        let mut inserted = None;
         let (next, after) = match name {
             "Enter" if !textarea => {
                 if let Some(Some(e)) = self.commit_text(id, now_ms) {
@@ -1117,7 +1134,15 @@ impl<D: DataSource> Presenter<D> {
                         }
                         replace(&value, selection, &taken)
                     }
-                    None => replace(&value, selection, s),
+                    None => {
+                        let taken = insertion(textarea, s);
+                        if taken.is_empty() {
+                            return;
+                        }
+                        let edit = replace(&value, selection, &taken);
+                        inserted = Some(taken.into_owned());
+                        edit
+                    }
                 }
             }
             _ => return,
@@ -1135,7 +1160,10 @@ impl<D: DataSource> Presenter<D> {
             "Backspace" => ("deleteContentBackward", None),
             "Delete" => ("deleteContentForward", None),
             "Enter" => ("insertLineBreak", None),
-            _ => ("insertText", Some(typed.unwrap_or_else(|| name.to_owned()))),
+            _ => (
+                "insertText",
+                Some(inserted.or(typed).unwrap_or_else(|| name.to_owned())),
+            ),
         };
         if let Some(e) = self.edit_field(
             id,
@@ -1155,9 +1183,11 @@ impl<D: DataSource> Presenter<D> {
 
     /// A paste's default action at an editable text field: the text in at
     /// its selection (a field's own paste still inserts, beside any `paste`
-    /// handler), within its `maxlength`.
+    /// handler), within its `maxlength`. `beforeinput` carries the
+    /// clipboard's text; `input` carries what went in, or no data when
+    /// nothing did (Chrome 159).
     pub(crate) fn paste_field(&mut self, id: ViewId, text: &str, now_ms: f64) {
-        let (limit, number) = {
+        let (textarea, limit, number) = {
             let Some(node) = self.host.kernel().node(id) else {
                 return;
             };
@@ -1168,6 +1198,7 @@ impl<D: DataSource> Presenter<D> {
                 return;
             }
             (
+                node.props.str(PropId::SemanticTag) == Some("textarea"),
                 exact_kernel::control::text_maxlength(node.props),
                 number::Number::of(node.props).is_some(),
             )
@@ -1175,36 +1206,46 @@ impl<D: DataSource> Presenter<D> {
         self.forget_replaced_choices();
         let value = self.field_text(id);
         let selection = self.field_selection(id);
-        let numeric;
-        let text = match number {
-            true => {
-                let (start, end) = (
-                    byte_at(&value, selection.start),
-                    byte_at(&value, selection.end),
-                );
-                numeric = number::insertion(text, &value, start, end);
-                // Nothing a number takes leaves the field as it was.
-                if numeric.is_empty() && !text.is_empty() {
-                    return;
-                }
-                &numeric
+        let inserted = if number {
+            let (start, end) = (
+                byte_at(&value, selection.start),
+                byte_at(&value, selection.end),
+            );
+            let numeric = number::insertion(text, &value, start, end);
+            // Nothing a number takes leaves the field as it was.
+            if numeric.is_empty() && !text.is_empty() {
+                return;
             }
-            false => text,
+            Cow::Owned(numeric)
+        } else {
+            insertion(textarea, text)
         };
-        let text = fit(text, &value, selection, limit).to_owned();
-        let (next, after) = replace(&value, selection, &text);
-        if let Some(e) = self.edit_field(
-            id,
-            next,
-            EditSelection::Presenter(after),
-            now_ms,
-            InputDetails {
-                input_type: "insertFromPaste".into(),
-                data: Some(text),
-                cancelable: true,
-                is_composing: false,
-            },
-        ) {
+        let fitted = fit(&inserted, &value, selection, limit);
+        let (next, after) = replace(&value, selection, fitted);
+        let bound = self.bound_text(id);
+        let mut edit = InputDetails {
+            input_type: "insertFromPaste".into(),
+            data: Some(text.to_owned()),
+            cancelable: true,
+            is_composing: false,
+        };
+        let error = match self.before_input(id, &edit, now_ms) {
+            Err(e) => Some(e),
+            Ok(false) => None,
+            Ok(true) => {
+                edit.data = (!fitted.is_empty()).then(|| fitted.to_owned());
+                edit.cancelable = false;
+                self.apply_field_edit(
+                    id,
+                    next,
+                    EditSelection::Presenter(after),
+                    bound,
+                    now_ms,
+                    edit,
+                )
+            }
+        };
+        if let Some(e) = error {
             eprintln!("exact: {e}");
         }
     }
@@ -1213,3 +1254,7 @@ impl<D: DataSource> Presenter<D> {
 #[cfg(test)]
 #[path = "field_geometry_tests.rs"]
 mod field_geometry_tests;
+
+#[cfg(test)]
+#[path = "field_line_break_tests.rs"]
+mod field_line_break_tests;

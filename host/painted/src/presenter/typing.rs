@@ -131,18 +131,14 @@ impl<D: DataSource> Presenter<D> {
         } else {
             (self.field_text(target), self.field_selection(target))
         };
-        let limit = self
-            .host
-            .kernel()
-            .node(target)
-            .and_then(|n| exact_kernel::control::text_maxlength(n.props));
+        let props = self.host.kernel().node(target).unwrap().props;
+        let limit = exact_kernel::control::text_maxlength(props);
         // A number field keeps what its editor takes (`number.rs`); text
         // with nothing it takes leaves the field as it was.
         let typed = text;
         let numeric;
-        let text = match (self.host.kernel().node(target))
-            .is_some_and(|n| number::Number::of(n.props).is_some())
-        {
+        let number = number::Number::of(props).is_some();
+        let text = match number {
             true => {
                 let (start, end) = (
                     field::byte_at(&value, selection.start),
@@ -154,9 +150,18 @@ impl<D: DataSource> Presenter<D> {
             false => text,
         };
         let refused = text.is_empty() && !typed.is_empty();
+        // A lone LF is a paragraph break to Blink's commit, which an input
+        // does not take: nothing is removed or inserted.
+        let textarea = props.str(PropId::SemanticTag) == Some("textarea");
+        let paragraph = text == "\n" && !textarea;
         // `beforeinput` carries the whole text; what is inserted, and what
-        // `input` carries, is cut to the room left. An empty insertion still
-        // deletes a selected range (Chrome's insertText).
+        // `input` carries, is what the field takes of it, cut to the room
+        // left. An empty insertion still deletes a selected range (Chrome's
+        // insertText).
+        let inserted = match number {
+            true => text.into(),
+            false => field::insertion(textarea, text),
+        };
         let bound = self.bound_text(target);
         let mut edit = InputDetails {
             input_type: "insertText".into(),
@@ -182,19 +187,24 @@ impl<D: DataSource> Presenter<D> {
                 end: boundary(selection.end),
                 ..selection
             };
-            let fitted = field::fit(text, &value, selection, limit);
+            let fitted = field::fit(&inserted, &value, selection, limit);
             let removes =
                 field::byte_at(&value, selection.start) != field::byte_at(&value, selection.end);
-            let (next, _) = field::replace(&value, selection, fitted);
-            // Even a rejected insertion advances by the original text's
-            // UTF-16 length, clamped to the remaining value.
+            let edited = !paragraph && (!fitted.is_empty() || text.is_empty() || removes);
+            let next = if edited {
+                field::replace(&value, selection, fitted).0
+            } else {
+                value
+            };
+            // Even an insertion the field cut or took nothing of advances
+            // by the original text's UTF-16 length, clamped to the value.
             let caret = FieldSelection::caret(
                 selection
                     .start
                     .saturating_add(field::utf16_len(text))
                     .min(field::utf16_len(&next)),
             );
-            if !fitted.is_empty() || text.is_empty() || removes {
+            if edited {
                 edit.data = Some(fitted.to_owned());
                 edit.cancelable = false;
                 if let Some(e) = self.apply_field_edit(
@@ -208,7 +218,7 @@ impl<D: DataSource> Presenter<D> {
                     return Err(e);
                 }
             } else if caret != self.field_selection(target) {
-                self.mark_field(target, &value, caret, false);
+                self.mark_field(target, &next, caret, false);
                 self.hosted_commanded(target, caret);
             }
         }
@@ -988,11 +998,12 @@ impl<D: DataSource> Presenter<D> {
     pub(crate) fn finish_field_edit(&mut self, id: ViewId) {
         self.dirty = true;
         self.forget_replaced_choices();
-        if self
-            .chosen
-            .get(&id)
-            .is_some_and(|(typed, bound)| typed == bound)
-        {
+        // Typed text that is what the field shows of its bound value is no
+        // draft.
+        let kept = self.chosen.get(&id).zip(self.host.kernel().node(id));
+        if kept.is_some_and(|((typed, bound), node)| {
+            *typed == exact_kernel::control::field_value(node.props, bound)
+        }) {
             self.host.values.watch(id, None);
             self.chosen.remove(&id);
         }

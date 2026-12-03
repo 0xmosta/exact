@@ -86,6 +86,18 @@ pub(crate) fn field_chrome(font_size: f32, labelled: bool) -> FieldChrome {
     }
 }
 
+/// Whether `node`'s bound value is still `at`, the one a typed text or a
+/// choice was kept against. A text field compares what it shows of the two,
+/// as the web build does (`fieldValue`, `host/web-js/tree.js`), so a binding
+/// that changes without changing what the field shows replaces nothing.
+pub(crate) fn bound_at(node: &NodeRef<'_>, at: &str) -> bool {
+    use exact_kernel::control::field_value;
+    let bound = node.props.str(PropId::Value).unwrap_or("");
+    at == bound
+        || node.node_type == NodeType::TextInput
+            && field_value(node.props, at) == field_value(node.props, bound)
+}
+
 /// A control's choice while its bound value is the one it had when the
 /// person chose, as the web build writes an input's `value` only when the
 /// bound value changes (LLP 1069.001 D4, amended 2026-10-04; kanban2 #5).
@@ -93,9 +105,8 @@ pub(crate) fn choice<'a>(
     node: &NodeRef<'_>,
     chosen: Option<&'a (String, String)>,
 ) -> Option<&'a str> {
-    let bound = node.props.str(PropId::Value).unwrap_or("");
     chosen
-        .filter(|(_, at)| at == bound)
+        .filter(|(_, at)| bound_at(node, at))
         .map(|(c, _)| c.as_str())
 }
 

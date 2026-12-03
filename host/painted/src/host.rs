@@ -1262,7 +1262,7 @@ impl<D: DataSource> Host<D> {
                 if let Some(id) = self.keys.remove(key) {
                     self.presented.remove(&id);
                     self.scaled_presented.remove(&id);
-                    self.values.committed(id, None);
+                    self.values.committed(id, |_| false);
                 }
             }
             for node in r
@@ -1270,8 +1270,8 @@ impl<D: DataSource> Host<D> {
                 .iter()
                 .filter_map(|k| self.runner.kernel().node_by_key(*k))
             {
-                let value = node.props.str(exact_kernel::PropId::Value).unwrap_or("");
-                self.values.committed(node.id, Some(value));
+                self.values
+                    .committed(node.id, |at| crate::paint::control::bound_at(&node, at));
             }
             for key in &r.created {
                 if let Some(node) = self.runner.kernel().node_by_key(*key) {
@@ -1287,7 +1287,7 @@ impl<D: DataSource> Host<D> {
                     self.scaled_presented.remove(&id);
                     self.renewed.push(id);
                     self.scroll_anchors.renewed(id, *key);
-                    self.values.committed(id, None);
+                    self.values.committed(id, |_| false);
                 }
             }
             self.media_mounts.commit(self.runner.kernel(), r);

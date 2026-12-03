@@ -97,7 +97,6 @@ impl<D: DataSource> Presenter<D> {
         if kind == EventKind::Paste && text.is_none() && files.is_empty() {
             return None;
         }
-        let text = text.map(|text| text.replace("\r\n", "\n").replace('\r', "\n"));
         let from = self.commands.len();
         if let Some(view) = listener {
             let error = self.host.dispatch_at(
@@ -145,7 +144,6 @@ impl<D: DataSource> Presenter<D> {
         };
         let readonly = node.props.bool(PropId::Editable) == Some(false);
         let password = node.props.str(PropId::Type) == Some("password");
-        let multiline = node.props.str(PropId::SemanticTag) == Some("textarea");
         if (readonly && key != "c") || (password && key != "v") {
             return true;
         }
@@ -170,11 +168,6 @@ impl<D: DataSource> Presenter<D> {
         }
         if kind == EventKind::Paste {
             if let Some(text) = text {
-                let text = if multiline {
-                    text
-                } else {
-                    text.replace('\n', "")
-                };
                 self.paste_field(id, &text, now);
             }
             return true;

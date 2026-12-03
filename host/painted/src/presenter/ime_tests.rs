@@ -181,8 +181,45 @@ fn ime_requires_an_editable_target_and_commits_with_field_limits() {
     );
     let (mut p, editor) = boot("component App\n  view\n    input testId=\"editor\" value=\"\"\n");
     p.ime_begin(p.ime_target().unwrap());
+    p.ime_preedit("A\r\nB\rC", Some((4, 4)));
+    assert_eq!(
+        (p.field_text(editor).as_str(), p.field_selection(editor)),
+        ("ABC", FieldSelection::caret(2)),
+        "an input's composing text holds no line break"
+    );
     p.ime_commit("A\r\nB\rC");
-    assert_eq!(p.field_text(editor), "ABC");
+    assert_eq!(p.field_text(editor), "A B C");
+    let (mut p, editor) =
+        boot("component App\n  view\n    textarea testId=\"editor\" value=\"\"\n");
+    p.ime_begin(p.ime_target().unwrap());
+    p.ime_preedit("A\r\nB\rC", Some((4, 4)));
+    assert_eq!(
+        (p.field_text(editor).as_str(), p.field_selection(editor)),
+        ("A\nB\nC", FieldSelection::caret(3)),
+        "a textarea's composing text holds one line feed for each line break"
+    );
+    let (mut p, editor) =
+        boot("component App\n  view\n    input testId=\"editor\" type=\"number\" value=\"\"\n");
+    p.ime_begin(p.ime_target().unwrap());
+    p.ime_commit("１\r\n2 x");
+    assert_eq!(
+        p.field_text(editor),
+        "12",
+        "a number takes its editor's choice"
+    );
+    let first = FieldSelection {
+        start: 0,
+        end: 1,
+        direction: SelectionDirection::Forward,
+    };
+    p.mark_field(editor, "12", first, false);
+    p.ime_begin(p.ime_target().unwrap());
+    p.ime_commit("x");
+    assert_eq!(
+        (p.field_text(editor).as_str(), p.field_selection(editor)),
+        ("12", first),
+        "a commit a number takes nothing of leaves it as it was"
+    );
 }
 
 #[test]

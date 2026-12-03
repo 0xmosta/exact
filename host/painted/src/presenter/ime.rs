@@ -135,15 +135,25 @@ impl<D: DataSource> Presenter<D> {
             self.dirty = true;
             return;
         }
+        // Composing text holds its line breaks as Chrome 159 holds them: an
+        // input none until the commit, a textarea one LF for each CRLF and
+        // lone CR.
+        let textarea = (self.host.kernel().node(id))
+            .is_some_and(|n| n.props.str(PropId::SemanticTag) == Some("textarea"));
+        let held = |part: &str| match textarea {
+            true => exact_kernel::control::textarea_value(part).into_owned(),
+            false => part.replace(['\r', '\n'], ""),
+        };
+        let composing = held(text);
         let composition = self.ime.as_ref().unwrap();
-        let (next, end) = field::replace(&composition.before, composition.selection, text);
-        let start = end.start - field::utf16_len(text);
+        let (next, end) = field::replace(&composition.before, composition.selection, &composing);
+        let start = end.start - field::utf16_len(&composing);
         let offset = |mut byte: usize| {
             byte = byte.min(text.len());
             while !text.is_char_boundary(byte) {
                 byte -= 1;
             }
-            start + field::utf16_len(&text[..byte])
+            start + field::utf16_len(&held(&text[..byte]))
         };
         let selection = cursor.map_or(end, |(a, b)| {
             FieldSelection::clamped(
@@ -165,7 +175,7 @@ impl<D: DataSource> Presenter<D> {
         };
         paint.cursor = cursor.is_some();
         paint.unconverted.clear();
-        self.ime_edit(id, next, selection, text, true);
+        self.ime_edit(id, next, selection, &composing, true);
     }
 
     /// Mark unconverted preedit ranges for dotted underlines, in relative UTF-16 offsets.
@@ -205,13 +215,24 @@ impl<D: DataSource> Presenter<D> {
         };
         let node = self.host.kernel().node(id).unwrap();
         let limit = exact_kernel::control::text_maxlength(node.props);
-        let text = text.replace("\r\n", "\n").replace('\r', "\n");
-        let text = if node.props.str(PropId::SemanticTag) == Some("textarea") {
-            text
-        } else {
-            text.replace('\n', "")
-        };
+        let textarea = node.props.str(PropId::SemanticTag) == Some("textarea");
         let composition = self.ime.as_ref().unwrap();
+        let text = match number::Number::of(node.props) {
+            Some(_) => {
+                let taken = number::insertion(
+                    text,
+                    &composition.before,
+                    field::byte_at(&composition.before, composition.selection.start),
+                    field::byte_at(&composition.before, composition.selection.end),
+                );
+                // Nothing a number takes leaves the field as it was.
+                if taken.is_empty() && !text.is_empty() {
+                    return self.ime_end();
+                }
+                taken.into()
+            }
+            None => field::insertion(textarea, text),
+        };
         let text = field::fit(&text, &composition.before, composition.selection, limit);
         let (next, selection) = field::replace(&composition.before, composition.selection, text);
         self.ime_edit(id, next, selection, text, false);

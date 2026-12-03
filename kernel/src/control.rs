@@ -1002,15 +1002,20 @@ pub fn is_text_input_type(props: &PropList) -> bool {
     )
 }
 
-/// The value a text field shows when its binding supplies its text: a
-/// textarea's API value, and a text input's value without U+000A and U+000D,
-/// as HTML's [value sanitization algorithm] strips them. A number field
-/// shows its value as written. The result borrows the prop where the field
-/// shows it as written, so an owned one differs from it.
+/// The value a text field shows when its binding supplies its text: its
+/// [`field_value`].
+pub fn bound_field_value(props: &PropList) -> std::borrow::Cow<'_, str> {
+    field_value(props, props.str(PropId::Value).unwrap_or(""))
+}
+
+/// `value` as a field holds it: a textarea's API value, and a text input's
+/// value without U+000A and U+000D, as HTML's [value sanitization algorithm]
+/// strips them. A number field holds its value as written. The result
+/// borrows `value` where the field holds it as written, so an owned one
+/// differs from it.
 ///
 /// [value sanitization algorithm]: https://html.spec.whatwg.org/multipage/input.html#value-sanitization-algorithm
-pub fn bound_field_value(props: &PropList) -> std::borrow::Cow<'_, str> {
-    let value = props.str(PropId::Value).unwrap_or("");
+pub fn field_value<'a>(props: &PropList, value: &'a str) -> std::borrow::Cow<'a, str> {
     if props.str(PropId::SemanticTag) == Some("textarea") {
         textarea_value(value)
     } else if is_text_input_type(props) && value.contains(['\n', '\r']) {

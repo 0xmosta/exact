@@ -536,13 +536,17 @@ impl<D: DataSource> Presenter<D> {
             }
             ActKind::Input => {
                 let text = act.text.unwrap_or_default();
-                let value = match self.host.kernel().node(id) {
-                    Some(n) => exact_kernel::control::limit_text(n.props, &text).to_owned(),
-                    None => return,
+                let Some(node) = self.host.kernel().node(id) else {
+                    return;
                 };
+                // Cut to `maxlength`, then without the line breaks HTML's value
+                // sanitization takes from a written value, as the web hatch's
+                // write leaves it.
+                let limited = exact_kernel::control::limit_text(node.props, &text);
+                let value = exact_kernel::control::field_value(node.props, limited).into_owned();
                 let said = match protected {
                     true => "protected".to_owned(),
-                    false => format!("{} chars", value.chars().count()),
+                    false => format!("{} chars", limited.chars().count()),
                 };
                 self.host
                     .log(format!("{what}: input ({said}, delivery: hatch)"));
