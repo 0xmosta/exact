@@ -566,6 +566,8 @@ export const answer: Answer = (_source, _args, _store, _storage, native) => {
 };
 `,
   'modules/web/index.js': `globalThis.loaded = performance.now();
+// A listener the module adds as it loads, before \`connect\`: it clicks a second button as it hears a copy.
+if (globalThis.clicksAgain) addEventListener('click', event => event.isTrusted || event.target.dataset.testid === 'again' || document.querySelector('[data-testid=again]').click(), true);
 export function connect({ changed, agent, now, replayed }) {
   if (globalThis.refuse) { globalThis.refuse = 0; globalThis.refused = (globalThis.refused ?? 0) + 1; throw new Error('refused'); }
   globalThis.connected = (globalThis.connected ?? 0) + 1;
@@ -645,6 +647,16 @@ test('a rendered page connects its page module once after first paint, and its r
             await page.evaluate(() => addEventListener('click', event => event.isTrusted || event.target.dataset.testid === 'again' || document.querySelector('[data-testid=again]').click(), true));
             await page.getByRole('button', { name: 'Count 0' }).click();
             expect(await heard('Count 2')).toEqual([engine, 'Count 2', ['click false false', 'click true true', 'click false true']]);
+            // The same from a listener added before the module connected, which hears the copy first: the click it
+            // makes is heard before the copy, and is no copy.
+            const before = await browser.newPage();
+            await before.addInitScript(() => { globalThis.clicksAgain = true; });
+            await before.goto(server.url.href);
+            await before.waitForFunction(() => globalThis.connected === 1, null, { timeout: 5000 });
+            await before.getByRole('button', { name: 'Count 0' }).click();
+            await before.getByText('Count 2').waitFor({ timeout: 5000 });
+            expect([engine, await before.evaluate(() => globalThis.heard)]).toEqual([engine, ['click false false', 'click false true', 'click true true']]);
+            await before.close();
             // An edit is copied as the event the module heard. The runtime waits for its sheet while the reader types.
             let sheet = hold('sheet');
             await page.goto(server.url.href);

@@ -87,8 +87,9 @@ function capturedPress({ type, event, target }) {
 // (build.mjs), and such a plan links no `replay`.
 const PAGE_MODULE = true;
 /** The copy of the early act `t` on `to`, as `early` dispatches any, for an act the page module heard: its
- * `replayed()` (capture.js) is true while this one is dispatched. The capture script's listener, ahead of the
- * module's, puts the copy's event in place of `true` as the dispatch begins, for `replayed(event)`. */
+ * `replayed()` (capture.js) is true while this one is dispatched. The capture script's listener, added as that script
+ * starts and so ahead of any the module adds, as it loads or in `connect`, puts the copy's event in place of `true` as
+ * the dispatch begins, for `replayed(event)`. */
 function replay(t, to) {
   globalThis.exact.nativeReplay = true;
   try {
