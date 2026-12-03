@@ -676,10 +676,8 @@ await step('boot', () => {
   out._browser_s = (Date.now() - t) / 1000;
 }
 
-// 5. The dev loop: edit app.contract → the page shows it, through the
-// resident driver (host/web/dev.mjs; no cargo build in the loop). The budget
-// row "Dev restart, request to present" measured end to end: file saved →
-// first frame of the new plan in the DOM.
+// 5. The dev loop: from saving app.contract to a frame rendered with the edit on the JS target.
+// The resident loop measures the changed DOM and reports the next frame opportunity separately.
 {
   const t = Date.now();
   const { executable: chrome, unavailable } = chromium({ needs: ['gpu', 'perf'] });
@@ -727,12 +725,16 @@ await step('boot', () => {
         if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description ?? r.exceptionDetails.text);
         return r.result.value;
       };
-      const connected = until(/^page connected/, 20000);
-      await call('Page.enable');
-      await call('Page.navigate', { url: `http://127.0.0.1:${port}/` });
-      if (!await connected) throw new Error('the page did not subscribe to the dev stream');
       // The JS target's loop (LLP 1071) rebuilds and reloads the page per edit.
       const js = lines.some(l => /^JS target: /.test(l));
+      const connected = until(/^page connected/, 20000);
+      await call('Page.enable');
+      if (js) {
+        await call('Runtime.enable');
+        await call('Runtime.addBinding', { name: '__exactEditFrame' });
+      }
+      await call('Page.navigate', { url: `http://127.0.0.1:${port}/` });
+      if (!await connected) throw new Error('the page did not subscribe to the dev stream');
       await evaluate(`new Promise((resolve, reject) => {
         const start = performance.now();
         const check = () => {
@@ -753,9 +755,71 @@ await step('boot', () => {
         const marker = `exact-metrics-${Date.now()}-${index}`;
         const replacement = match[0].replace(match[1], JSON.stringify(`${JSON.parse(match[1])} ${marker}`));
         const edited = original.slice(0, match.index) + replacement + original.slice(match.index + match[0].length);
+        if (js) {
+          const { identifier } = await call('Page.addScriptToEvaluateOnNewDocument', { source: `(${function observeEdit(marker) {
+            if (window !== window.top) return;
+            let seq = null, dom, awaitingFrame = false;
+            const hasMarker = () => {
+              const root = document.getElementById('exact-root');
+              return root?.textContent.includes(marker) && root.innerText.includes(marker);
+            };
+            const observer = new MutationObserver(() => {
+              seq ??= document.querySelector('script[type="application/vnd.exact.dev-checkpoint"]')?.dataset.seq ?? null;
+              if (awaitingFrame || !hasMarker()) return;
+              dom ??= Date.now();
+              awaitingFrame = true;
+              // The task follows HTML's rendering step: the time is of a frame rendered after the edit reached
+              // the layout, text scrolled out of view included. Headless Chrome has no display to present it on.
+              // https://html.spec.whatwg.org/multipage/webappapis.html#update-the-rendering
+              requestAnimationFrame(() => {
+                const { port1, port2 } = new MessageChannel();
+                port1.onmessage = () => {
+                  const frame = Date.now();
+                  port1.close(); port2.close();
+                  awaitingFrame = false;
+                  if (!hasMarker()) return;
+                  observer.disconnect();
+                  globalThis.__exactEditFrame(JSON.stringify({ marker, seq, dom, frame }));
+                };
+                port2.postMessage(null);
+              });
+            });
+            observer.observe(document, { subtree: true, childList: true, characterData: true, attributes: true });
+          }.toString()})(${JSON.stringify(marker)})` });
+          let listener, timer;
+          const rendered = new Promise(ok => {
+            listener = msg => {
+              if (msg.sessionId !== sessionId || msg.method !== 'Runtime.bindingCalled' || msg.params.name !== '__exactEditFrame') return;
+              let payload;
+              try { payload = JSON.parse(msg.params.payload); } catch { return; }
+              if (payload?.marker === marker) ok(payload);
+            };
+            cdp.listeners.push(listener);
+            timer = setTimeout(() => ok(null), 30_000);
+            exited.then(() => ok(null));
+          });
+          try {
+            const start = lines.length, saved = Date.now();
+            writeFileSync(source, edited);
+            const result = await rendered;
+            if (!result) throw new Error('edited text did not reach a rendered frame');
+            const { seq, dom, frame } = result;
+            if (!/^\d+$/.test(seq)) throw new Error('the edited page carried no reload checkpoint, so it has no dev loop timing line');
+            const phases = await until(new RegExp(`^reloaded seq=${seq} total_ms=-?\\d+ seen_at=(\\d+) published_at=(\\d+)$`), 30_000, start);
+            if (!phases) throw new Error(`the dev loop did not report timings for reload ${seq}`);
+            const seen = Number(phases[1]), published = Number(phases[2]);
+            samples.push({ frame_ms: frame - saved, dom_ms: dom - saved,
+              watch_ms: seen - saved, build_ms: published - seen, page_ms: frame - published });
+          } finally {
+            clearTimeout(timer);
+            cdp.listeners.splice(cdp.listeners.indexOf(listener), 1);
+            await call('Page.removeScriptToEvaluateOnNewDocument', { identifier }).catch(() => {}); // a browser that is gone has no script to remove
+          }
+          continue;
+        }
         // Observe before saving; the timestamp includes filesystem notification,
         // producer work, publication and the browser's actual changed content.
-        if (!js) await evaluate(`globalThis.__exactReloadMetric = new Promise((resolve, reject) => {
+        await evaluate(`globalThis.__exactReloadMetric = new Promise((resolve, reject) => {
           const observer = new MutationObserver(() => {
             if (!exact.root.innerText.includes(${JSON.stringify(marker)})) return;
             const dom = Date.now(); observer.disconnect();
@@ -767,15 +831,7 @@ await step('boot', () => {
         const planReady = until(/^(?:(?:edit → plan ready|module generation ready in) (\d+) ms|Rust generation \w+ ready)/, 10000);
         const saved = Date.now();
         writeFileSync(source, edited);
-        let result = null;
-        if (js) {
-          // Across the reload: the new page's root holds the edited text.
-          const until = Date.now() + 30000;
-          let dom = 0;
-          while (!dom && Date.now() < until) dom = await evaluate(`document.getElementById('exact-root')?.innerText.includes(${JSON.stringify(marker)}) ? Date.now() : 0`).catch(() => 0) || (await sleep(5), 0);
-          if (!dom) throw new Error('edited text did not arrive');
-          result = { dom, frame: await evaluate('new Promise(r => requestAnimationFrame(() => r(Date.now())))') };
-        } else result = await evaluate('__exactReloadMetric');
+        const result = await evaluate('__exactReloadMetric');
         const ready = await planReady;
         samples.push({ dom_ms: result.dom - saved, frame_opportunity_ms: result.frame - saved,
           producer_and_publish_ms: ready?.[1] ? Number(ready[1]) : null });
@@ -788,12 +844,18 @@ await step('boot', () => {
           : values[Math.ceil(values.length * fraction) - 1];
       };
       out.reload_samples = samples;
-      out.reload_ms = percentile('dom_ms', .5);
-      out.reload_p95_ms = percentile('dom_ms', .95);
-      out.reload_frame_opportunity_ms = percentile('frame_opportunity_ms', .5);
-      out.reload_plan_ms = percentile('producer_and_publish_ms', .5);
+      out.reload_ms = percentile(js ? 'frame_ms' : 'dom_ms', .5);
+      out.reload_p95_ms = percentile(js ? 'frame_ms' : 'dom_ms', .95);
+      if (js) {
+        out.reload_watch_ms = percentile('watch_ms', .5);
+        out.reload_build_ms = percentile('build_ms', .5);
+        out.reload_page_ms = percentile('page_ms', .5);
+      } else {
+        out.reload_frame_opportunity_ms = percentile('frame_opportunity_ms', .5);
+        out.reload_plan_ms = percentile('producer_and_publish_ms', .5);
+      }
       out.reload_verified = true;
-      out.reload_note = js ? `${edits} distinct Contract edits on the JS target: a rebuild and a page reload each; save-to-visible-DOM p50/p95`
+      out.reload_note = js ? `${edits} distinct Contract edits on the JS target, from the save to a frame rendered with the edit in the layout; the watcher is save to its event, the rebuild its event to the reload's publication, the reload publication to that frame`
         : '20 distinct Contract edits; save-to-visible-DOM p50/p95, next frame opportunity reported separately; includes module producer for TypeScript apps';
     } else {
       out.reload_ms = NaN;
@@ -1233,7 +1295,9 @@ const rows = [
   ['browser: → contentful paint', ms(out.browser_contentful_paint_ms), 'browser content, not application readiness'],
   ['browser: click → changed DOM', ms(out.browser_first_interaction?.changed_dom_ms - out.browser_first_interaction?.input_ms), out.browser_first_interaction?.target ?? out.browser_interaction_note ?? out.browser_note ?? 'unmeasured'],
   ['boot modules before first pixel', `${out.boot_modules}`, `${out.boot.javascript_bytes} B source JS; ${out.boot_ok ? 'allowed paths' : 'VIOLATION'}; not a content/work proof`],
-  [out.web_target === 'js' ? 'edit → DOM (JS target: rebuild, reload)' : 'edit → DOM (resident dev loop)', ms(out.reload_ms), Number.isFinite(out.reload_ms) ? `p50; p95 ${ms(out.reload_p95_ms)}; next frame ${ms(out.reload_frame_opportunity_ms)}; budget ${budget('Dev restart')}` : out.reload_note ?? ''],
+  out.web_target === 'js'
+    ? ['edit → frame (JS target dev loop)', ms(out.reload_ms), Number.isFinite(out.reload_ms) ? `p50; p95 ${ms(out.reload_p95_ms)}; the watcher ${ms(out.reload_watch_ms)}, the rebuild ${ms(out.reload_build_ms)}, the reload to the frame ${ms(out.reload_page_ms)} (p50 each); budget ${budget('Dev restart')}` : out.reload_note ?? '']
+    : ['edit → DOM (resident dev loop)', ms(out.reload_ms), Number.isFinite(out.reload_ms) ? `p50; p95 ${ms(out.reload_p95_ms)}; next frame ${ms(out.reload_frame_opportunity_ms)}; budget ${budget('Dev restart')}` : out.reload_note ?? ''],
   ['macOS: exec → first paint (raw)', ms(out.macos_total_ms), Number.isFinite(out.macos_paint_ms) ? `${out.macos_views} views; empty AppKit main → draw ${ms(out.floor_draw_ms)}; a development build (host-dev, no LTO: ~5% slower than release)` : out.macos_note ?? ''],
 ];
 if (Number.isFinite(out.macos_paint_ms)) rows.push(

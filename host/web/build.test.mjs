@@ -1,6 +1,6 @@
-import { test, expect } from 'bun:test';
+import { test, expect, setSystemTime } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, relative, resolve } from 'node:path';
 import { chromium, webChanges, webInputDigests } from '../../scripts/agent-launch.mjs';
@@ -112,6 +112,44 @@ test.each([false, true].flatMap(game => [null, WEB_TOOLCHAIN].map(toolchain => [
     }
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }, 60_000); // Each case builds its fixture with Cargo, cold.
+
+test('web source discovery follows added, rewritten and removed Cargo records', () => {
+  const dir = mkdtempSync(resolve(root, 'target/web-dep-inputs-'));
+  const target = resolve(dir, 'target'), app = { dir, target, manifest: {} };
+  const sourceNames = ['old', 'new', 'added', 'nested', 'removed', 'dropped', 'before', 'change'];
+  const dep = (subdir, source) => write(dir, `target/${subdir}/exact_web_js.d`,
+    `exact_web_js: host/web-js/src/main.rs ${relative(root, resolve(dir, `${source}.rs`)).replaceAll(' ', '\\ ')}\n`);
+  const inputs = () => webSourceRoots(app, false).map(entry => entry.file).filter(file => file?.startsWith(dir) && file.endsWith('.rs'));
+  try {
+    // A stamp is kept only once it is two seconds old: with the clock ahead, the first call keeps what it reads.
+    const now = Date.now();
+    setSystemTime(new Date(now + 5000));
+    const sources = Object.fromEntries(sourceNames.map(name => [name, write(dir, `${name}.rs`, '')]));
+    dep('rewrite', 'old');
+    dep('gone/remove', 'removed');
+    const dropped = dep('drop', 'dropped');
+    const retimed = dep('retime', 'before');
+    for (const subdir of ['add', 'nest']) mkdirSync(resolve(target, subdir));
+    // Use a whole-second mtime so that utimes can restore it exactly.
+    const second = Math.ceil(now / 1000);
+    utimesSync(retimed, second, second);
+    const { mtimeMs, size } = statSync(retimed);
+    expect(new Set(inputs())).toEqual(new Set([sources.old, sources.removed, sources.dropped, sources.before]));
+
+    dep('add', 'added');
+    dep('rewrite', 'new');
+    dep('nest/child', 'nested');
+    dep('retime', 'change');
+    utimesSync(retimed, mtimeMs / 1000, mtimeMs / 1000);
+    expect(statSync(retimed)).toMatchObject({ mtimeMs, size });
+    // Only directories below the fixture's target change, so its own listing is the kept one.
+    rmSync(resolve(target, 'gone/remove'), { recursive: true });
+    rmSync(dropped);
+    const updated = inputs();
+    for (const name of ['added', 'new', 'nested', 'change']) expect(updated, name).toContain(sources[name]);
+    for (const name of ['old', 'removed', 'dropped', 'before']) expect(updated, name).not.toContain(sources[name]);
+  } finally { setSystemTime(); rmSync(dir, { recursive: true, force: true }); }
+});
 
 test('a relocated warm proof refreshes roots and digests together', async () => {
   const dir = mkdtempSync(resolve(root, 'target/web-relocated-'));

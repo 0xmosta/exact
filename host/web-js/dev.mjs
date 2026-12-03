@@ -584,13 +584,13 @@ export async function devJs({ app, dist, port, host, origins, gate, lan, allowHo
   // be a value-only edit.
   const edited = new Set(), appeared = new Set();
   // `seq` counts the builds published: none while the first has failed.
-  let seq = error ? 0 : 1, saved = 0, again = false, timer = null, since = t0;
+  let seq = error ? 0 : 1, saved = 0, written = 0, again = false, timer = null, since = t0;
   // `.exact/backend-origin`'s bytes when the last build began (null: none).
   const backendOf = () => { try { return readFileSync(resolve(app.dir, '.exact/backend-origin'), 'utf8'); } catch { return null; } };
   let backendSeen = backendOf();
   const pageEpoch = randomBytes(12).toString('hex');
   let publishedGeneration = !error && generationOf(dist);
-  const pending = new Map(); // seq -> the save it answers
+  const pending = new Map(); // the last reloads published, by seq: when the edit was written (a ctime since the last build began, else when seen), seen and published
   // The variant gallery (dev-gallery.mjs), started by its first page: told of each publication after it is out.
   const previewOptions = { app, root, appDist: dist, channel: () => forma?.channel, design: () => design?.digest ?? null, idleMs: Number(process.env.EXACT_DEV_GALLERY_IDLE_MS) || undefined,
     // (The reader's binary while it is fresh, asked without building it or the reader again; else no table yet.)
@@ -609,7 +609,7 @@ export async function devJs({ app, dist, port, host, origins, gate, lan, allowHo
   const rebuild = async ({ force = false } = {}) => {
     // A burst a build already took (its timer still armed) is no edit.
     if (stopping || (!force && !edited.size)) return;
-    const at = saved, t = Date.now();
+    const t = Date.now(), at = edited.size ? saved : t, wrote = edited.size ? written : t;
     // A path that existed during the save and is gone by now (an editor's
     // or sed's temporary file) edited nothing; one already gone when its
     // event came (a deleted asset) is an edit.
@@ -782,9 +782,9 @@ export async function devJs({ app, dist, port, host, origins, gate, lan, allowHo
       const changedTokens = shaped ? next.tokens.filter((tk, i) => !same(tk, from.tokens[i])) : [];
       if (changedTokens.length) forma?.channel.broadcast(framed({ kind: 'forma-batch', structure: next.shape, base: from.digest, design: next.digest, tokens: changedTokens }));
       logicRevision = built.logic;
-      pending.set(++seq, at); publishedGeneration = generationOf(dist);
+      publishedGeneration = generationOf(dist);
       sayReady(`edit → plan ready ${Date.now() - at} ms (rebuilt in ${Date.now() - t} ms) · ${clients.size} page${clients.size === 1 ? '' : 's'} reloading`);
-      warn(built.warnings);
+      warn(built.warnings); pending.set(++seq, { written: wrote, seen: at, published: Date.now() }); while (pending.size > 8) pending.delete(pending.keys().next().value);
       push({ reload: seq, revision: logicRevision }); gallery.appChanged(); // after the app's reload is published
     }
     if (again) { again = false; rebuild(); }
@@ -840,7 +840,7 @@ export async function devJs({ app, dist, port, host, origins, gate, lan, allowHo
     // A package's events are all edits: a link replaced by one to an older file is newer than nothing.
     if (fresh && name && !backendMoved && !movedSince(path, since)) return;
     if (isFrameOnly(name, path)) { if (name !== 'frames') frames.changed([path]); return; }
-    if (!timer) saved = Date.now();
+    if (!timer) written = saved = Date.now();
     edited.add(path);
     // A resident start that failed is tried again at the next request after
     // an edit: any, once it has exited; one to the app, which it builds
@@ -851,7 +851,8 @@ export async function devJs({ app, dist, port, host, origins, gate, lan, allowHo
     stopYoungBuild();
     // Made since the last build began (a temporary), not an input it had:
     // only such a file gone again edited nothing.
-    try { if (statSync(path).birthtimeMs >= since) appeared.add(path); } catch { /* gone */ }
+    try { const info = statSync(path); if (info.ctimeMs >= since) written = Math.min(written, info.ctimeMs);
+      if (info.birthtimeMs >= since) appeared.add(path); } catch { /* gone */ }
     clearTimeout(timer);
     // An editor's save is one burst of events, well inside 5 ms; an event
     // after the build starts builds again (`again`).
@@ -1269,11 +1270,12 @@ for(;;){
       return;
     }
     if (url.pathname === '/__dev/reloaded') {
-      const n = Number(url.searchParams.get('seq')), at = pending.get(n);
-      if (at) {
-        const total = Number(url.searchParams.get('at')) - at;
-        console.log(`  → page: runtime up ${url.searchParams.get('boot')} ms after its script; edit → first frame in the DOM ${total} ms (budget ${budget}: a rebuild and a reload)`);
-        console.log(`reloaded seq=${n} total_ms=${total}`);
+      const n = Number(url.searchParams.get('seq')), edit = pending.get(n), at = Number(url.searchParams.get('at'));
+      if (edit?.seen && at) {
+        const total = Math.round(at - edit.written), watch = Math.round(edit.seen - edit.written);
+        const build = edit.published - edit.seen, reload = at - edit.published;
+        console.log(`  → page: runtime up ${url.searchParams.get('boot')} ms after its script; edit → first frame in the DOM ${total} ms: the watcher ${watch} ms, the rebuild ${build} ms, the reload ${reload} ms (budget ${budget})`);
+        console.log(`reloaded seq=${n} total_ms=${total} seen_at=${edit.seen} published_at=${edit.published}`);
       }
       res.writeHead(204); res.end(); return;
     }

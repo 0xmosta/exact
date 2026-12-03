@@ -61,6 +61,55 @@ import { captureWebProducts, contractReadReceipt, recordLinkedSources } from '..
 
 const SDK_ROOT = fileURLToPath(new URL('../..', import.meta.url));
 const metadataCache = new Map();
+// The dev loop asks for sources after each build. A directory's listing and a record's text are used again
+// while the object's stamp is the one read, taken on both sides of the read. They are kept only if mtime and
+// ctime were both over two seconds old at the read: a coarse clock gives a change in the same tick the same
+// time. A call's scans replace the state of the call before.
+const scanCache = new Map();
+const scanStat = path => { try { return statSync(path, { bigint: true, throwIfNoEntry: false }); } catch { /* inaccessible */ } };
+const scanStamp = ({ dev, ino, mtimeNs, ctimeNs, size }) => ({ dev, ino, mtimeNs, ctimeNs, size });
+const sameScanStamp = (a, b) => a && b && a.ino !== 0n && a.dev === b.dev && a.ino === b.ino
+  && a.mtimeNs === b.mtimeNs && a.ctimeNs === b.ctimeNs && a.size === b.size;
+const oldScanStamp = ({ mtimeNs, ctimeNs }, at) => BigInt(at) * 1_000_000n - (mtimeNs > ctimeNs ? mtimeNs : ctimeNs) > 2_000_000_000n;
+
+function scanKind(entry, kept) {
+  const { name } = entry;
+  if (entry.isDirectory()) return /^(\..*|incremental|node_modules|artifacts)$/.test(name) ? null : 'directory';
+  if (name.endsWith('.d')) return 'dep-info';
+  if (name === 'output' || name === 'stdout') return 'build-output';
+  if (kept && name.endsWith('.json')) return 'kept';
+}
+
+function scanEntries(dir, previous, directories) {
+  const info = scanStat(dir);
+  if (!info) return [];
+  const cached = previous?.get(dir);
+  if (sameScanStamp(info, cached?.stamp)) {
+    directories.set(dir, cached);
+    return cached.entries;
+  }
+  const at = Date.now(), kept = basename(dir) === 'kept';
+  const entries = [];
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const kind = scanKind(entry, kept);
+    if (kind) entries.push({ name: entry.name, kind });
+  }
+  if (oldScanStamp(info, at) && sameScanStamp(scanStat(dir), info)) directories.set(dir, { stamp: scanStamp(info), entries });
+  return entries;
+}
+
+function scanText(path, previous, records) {
+  const info = statSync(path, { bigint: true });
+  const cached = previous?.get(path);
+  if (sameScanStamp(info, cached?.stamp)) {
+    records.set(path, cached);
+    return cached.text;
+  }
+  const at = Date.now(), text = readFileSync(path, 'utf8');
+  if (info.isFile() && oldScanStamp(info, at) && sameScanStamp(scanStat(path), info)) records.set(path, { stamp: scanStamp(info), text });
+  return text;
+}
+
 const digest = path => { try { return createHash('sha256').update(readFileSync(path)).digest('hex'); } catch { return null; } };
 function webMetadata(workspace) {
   const cached = metadataCache.get(workspace);
@@ -149,7 +198,11 @@ export function webSourceRoots(app, js, render = 'rust') {
   const under = (dir, path) => path === dir || path.startsWith(dir + sep);
   const generated = path => targets.some(target => under(target, path) && !sourceBases.some(base => base.length > target.length && under(base, path)))
     || path.startsWith(resolve(app.dir, '.shells') + sep);
+  // A call reads each path once: without `watch`, with it, or with it alone, which covers both.
+  const added = [new Set(), new Set()];
   const add = (path, watch = false) => {
+    if (added[1].has(path) || (!watch && added[0].has(path))) return;
+    added[Number(watch)].add(path);
     if (generated(path)) return;
     const info = statSync(path, { throwIfNoEntry: false }), directory = info?.isDirectory();
     if (directory || (watch && !info)) roots.add(path);
@@ -189,14 +242,14 @@ export function webSourceRoots(app, js, render = 'rust') {
   // rest of a large target directory is never read.
   const crates = new Set(targetsOf.map(target => target.name.replace(/-/g, '_')));
   const ours = file => { const stem = file.slice(0, -2).replace(/-[0-9a-f]{16}$/, ''); return crates.has(stem) || (stem.startsWith('lib') && crates.has(stem.slice(3))); };
-  const scan = dir => {
-    for (const entry of existsSync(dir) ? readdirSync(dir, { withFileTypes: true }) : []) {
-      const path = resolve(dir, entry.name);
-      if (entry.isDirectory()) {
-        if (!/^(\..*|incremental|node_modules|artifacts)$/.test(entry.name)) scan(path);
-      } else if (entry.name.endsWith('.d')) {
-        if (!ours(entry.name)) continue;
-        const text = readFileSync(path, 'utf8');
+  const scan = (dir, previous, next) => {
+    for (const { name, kind } of scanEntries(dir, previous?.directories, next.directories)) {
+      const path = resolve(dir, name);
+      if (kind === 'directory') {
+        scan(path, previous, next);
+      } else if (kind === 'dep-info') {
+        if (!ours(name)) continue;
+        const text = scanText(path, previous?.records, next.records);
         if (!text.includes(': ')) continue;
         for (const { metadata } of workspaces) {
           const paths = compilerPaths(text, metadata.workspace_root);
@@ -205,18 +258,19 @@ export function webSourceRoots(app, js, render = 'rust') {
           for (const input of paths) if (!/[/\\](registry|git)[/\\](src|checkouts)[/\\]/.test(input)) add(input);
           break;
         }
-      } else if ((entry.name === 'output' && basename(dirname(dir)) === 'build')
-        || (entry.name === 'stdout' && basename(dir) === 'run' && basename(dirname(dirname(dirname(dir)))) === 'build')) {
-        const name = entry.name === 'output' ? basename(dir).replace(/-[a-f0-9]+$/, '') : basename(dirname(dirname(dir)));
+      } else if (kind === 'build-output') {
+        const output = name === 'output';
+        if (output ? basename(dirname(dir)) !== 'build' : basename(dir) !== 'run' || basename(dirname(dirname(dirname(dir)))) !== 'build') continue;
+        const packageName = output ? basename(dir).replace(/-[a-f0-9]+$/, '') : basename(dirname(dirname(dir)));
         for (const { packages } of workspaces) {
-          const pkg = packages.find(pkg => pkg.name === name);
+          const pkg = packages.find(pkg => pkg.name === packageName);
           if (pkg) {
-            const stdout = readFileSync(path, 'utf8');
+            const stdout = scanText(path, previous?.records, next.records);
             for (const input of [...cargoInputPaths(stdout, dirname(pkg.manifest_path)), ...rustBindingInputs(stdout)]) add(input, true);
           }
         }
-      } else if (entry.name.endsWith('.json') && basename(dir) === 'kept') {
-        const kept = JSON.parse(readFileSync(path, 'utf8'));
+      } else if (kind === 'kept') {
+        const kept = JSON.parse(scanText(path, previous?.records, next.records));
         if (kept.entry && existsSync(resolve(kept.entry, 'inputs.json'))) {
           const record = JSON.parse(readFileSync(resolve(kept.entry, 'inputs.json'), 'utf8'));
           for (const [input] of record.files) add(resolve(SDK_ROOT, input), true);
@@ -224,7 +278,12 @@ export function webSourceRoots(app, js, render = 'rust') {
       }
     }
   };
-  for (const target of targets) scan(target);
+  for (const target of scanCache.keys()) if (!targets.includes(target)) scanCache.delete(target);
+  for (const target of targets) {
+    const next = { directories: new Map(), records: new Map() };
+    try { scan(target, scanCache.get(target), next); }
+    finally { scanCache.set(target, next); }
+  }
   const packageGpu = packageGpuRoot(app.dir), source = path => !under(packageGpu, path);
   return [...[...roots].filter(source), ...[...files].filter(source).map(file => ({ file })), ...[...excluded].filter(source).map(exclude => ({ exclude }))];
 }

@@ -428,7 +428,7 @@ test('Cargo watchers ignore reads and observe edits through installed source lin
   };
   new Function('env', `const {${Object.keys(env).join(',')}} = env;
     const watchers = [], stopping = false, since = 50_000, movedSinceBuild = new Set(), appeared = new Set();
-    let timer = null, saved, inputs = 0, residentChild = null; const starting = {};
+    let timer = null, saved, written, inputs = 0, residentChild = null; const starting = {};
     ${times}\n${changed}\n${watches}\nwatchPackages(built.packages);
   `)(env);
   expect(handlers.has(crate)).toBe(true);
@@ -476,7 +476,7 @@ test('a Cargo watcher sees an edit made at a linked file: package\'s declared di
       stopYoungBuild() {}, rebuild() {}, setTimeout: () => 1, clearTimeout() {} };
     new Function('env', `const {${Object.keys(env).join(',')}} = env;
       const stopping = false, since = Date.now() + 1, movedSinceBuild = new Set(), appeared = new Set();
-      let timer = null, saved, inputs = 0, residentChild = null; const starting = {};
+      let timer = null, saved, written, inputs = 0, residentChild = null; const starting = {};
       ${times}\n${changed}\n${watches}\nwatchPackages(built.packages);
     `)(env);
     await until(() => { writeFileSync(resolve(pkg, 'rust/src/probe'), ''); return ready; }, () => 'the declared directory\'s watcher');
