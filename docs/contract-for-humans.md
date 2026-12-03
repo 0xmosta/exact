@@ -1790,7 +1790,9 @@ component Finished
 Prefer responsive branches driven by dimensions and actual capabilities to
 inventing platform-specific Contract files. Safe-area lengths use CSS `env()`;
 viewport metadata uses the root element's `viewport-fit` and `interactive-widget`
-attributes. `exactViewport` also carries `prefersReducedMotion`,
+attributes. On the web JS target the two are literals: the page's HTML fixes the
+viewport policy before the app runs, so the build refuses a computed value.
+`exactViewport` also carries `prefersReducedMotion`,
 `prefersReducedTransparency`, `prefersContrast` and `prefersColorScheme`: facts
 for the app to honor, not automatic engine policy. `displayMode: string` reads
 CSS's current `display-mode`: the browser's media query on the web (in Chrome,
