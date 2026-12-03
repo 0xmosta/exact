@@ -151,6 +151,14 @@ test('a fragment scrolls for a navigation a landed commit assigns the router, on
     rt.commit(() => rt.end(region));
     await turn();
     expect(asked).toEqual([['arm', 'moves', 9], ['scroll', 'moves', 9]]);
+
+    // A verb judges its location without `_exact_share`, as the runner's verb judges its sanitized argument
+    // (runner/src/runner/router_context.rs): to the fragment shown, it is the same visit, and scrolls again.
+    const shown = rt.x_top(nav()).slice(0, 3);
+    asked.length = 0;
+    rt.commit(() => rt.W(nav, rt.x_go(nav(), '/item/7?_exact_share=forged#moves')));
+    await turn();
+    expect([rt.x_top(nav()).slice(0, 3), asked]).toEqual([shown, [['arm', 'moves', 10], ['scroll', 'moves', 10]]]);
   } finally { if (page === undefined) delete globalThis.document; else globalThis.document = page; }
 });
 
@@ -220,6 +228,9 @@ test('router.js enforces route external=none and fallback= on cold launch and na
   // External cold launch to disallowed or unknown route redirects to fallback.
   expect(topUrl(rt.launch('/transfer?amount=99', []))).toBe('/notifications/unknown');
   expect(topUrl(rt.launch('/bogus', []))).toBe('/notifications/unknown');
+  // A query of `_exact_share` alone makes `/` an external launch, as the web host's boot judges the location given
+  // (host/web/src/abi.rs), so home redirects to its fallback.
+  expect(topUrl(rt.launch('/?_exact_share=forged', []))).toBe('/notifications/unknown');
   // External cold launch to disallowed route without fallback boots cleanly at `/`.
   expect(topUrl(rt.launch('/secret', []))).toBe('/');
   // Internal verbs still reach `external=none` routes.
@@ -232,4 +243,20 @@ test('router.js enforces route external=none and fallback= on cold launch and na
   expect(rt.navigateRoot('/transfer')).toBe(true);
   expect(rt.navigateRoot('/secret')).toBe(false);
   expect(heard).toEqual(['/notifications/item/7', '/notifications/unknown']);
+  // A handler hears an admitted location as the runner's `resolve_external` hands it on (runner/src/runner/router.rs):
+  // without the reserved `_exact_share` where the plan has a router, which strips it (LLP 1133.024 D3), and as given
+  // where it has none.
+  expect(rt.navigateRoot('/notifications/item/7?src=push&_exact_share=forged#top')).toBe(true);
+  expect(heard.slice(2)).toEqual(['/notifications/item/7?src=push#top']);
+  const bare = await import(resolve(dir, 'document.js') + '?no-router'), given = [];
+  bare.navigateTo(loc => given.push(loc));
+  expect(bare.navigateRoot('/item?_exact_share=forged')).toBe(true);
+  expect(given).toEqual(['/item?_exact_share=forged']);
+  // A launch's visits and a refused launch's journal line are without `_exact_share`, as the runner's `launch`
+  // leaves them.
+  rt.routes([['home', '/', -1, 0, 0], ['about', '/about', 0, 0, 0]]);
+  const urls = r => r[1].flatMap(t => t[1].map(e => e[2]));
+  expect(urls(rt.launch('/about?_exact_share=forged', ['/?a=1&_exact_share=forged']))).toEqual(['/?a=1', '/about']);
+  expect(urls(rt.launch('/missing?_exact_share=forged', []))).toEqual(['/']);
+  expect(rt.journal.at(-1)).toEndWith('router launch refused: no route matches /missing');
 });

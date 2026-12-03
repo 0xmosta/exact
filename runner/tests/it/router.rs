@@ -179,6 +179,17 @@ fn a_fragment_rides_on_the_visit_and_asks_one_scroll_per_activation() {
     assert_eq!((cleared.fragment.as_str(), cleared.scroll), ("", true));
     assert_eq!(fragment_scrolls(&mut r), [scroll(&visit, "", 5)]);
     assert_eq!(r.derive("fragment"), Some(&Value::str("")));
+
+    // A verb judges its location without an `_exact_share` no claim admits (LLP 1133.024 D3):
+    // to the fragment shown, it is the same visit and a new activation.
+    act(&mut r, "go", "/t/7#stats");
+    fragment_scrolls(&mut r);
+    let stripped = act(&mut r, "go", "/t/7?_exact_share=forged#stats").unwrap();
+    assert_eq!(
+        (stripped.top, stripped.url.as_str(), stripped.activation),
+        (launched.top, "/t/7", 7)
+    );
+    assert_eq!(fragment_scrolls(&mut r), [scroll(&visit, "stats", 7)]);
 }
 
 /// @ref LLP 1153 D5.1 — the same visit at another path is a new page: its
@@ -321,14 +332,15 @@ fn a_launch_after_earlier_visits_has_them_beneath_and_back_pops_to_each() {
 #[test]
 fn launch_fallback_is_journaled_and_notfound_preserves_the_location() {
     let mut table = table();
-    let mut r = boot(fixture::plan(&table), "/absent");
+    let mut r = boot(fixture::plan(&table), "/absent?_exact_share=forged");
     assert_eq!(nav(&r), Router::launch(&table, "/").0);
     assert_eq!(r.take_router_change().unwrap().url, "/");
+    // The refusal names the location without an `_exact_share` no claim admits (LLP 1133.024 D3).
     assert_eq!(
         r.journal()
             .filter(|l| l.contains("router launch refused"))
-            .count(),
-        1
+            .collect::<Vec<_>>(),
+        ["t=0 router launch refused: no route matches /absent"]
     );
     table.routes.push(Route {
         name: "notfound".into(),
@@ -1334,6 +1346,22 @@ component App
             .resolve_external("/notifications/item/42?src=push")
             .unwrap(),
         "/notifications/item/42?src=push"
+    );
+    // An admitted location is handed on without an `_exact_share` no claim admits
+    // (LLP 1133.024 D3). A plan with no router has nothing to strip it and hands the location
+    // on as given.
+    assert_eq!(
+        normal
+            .resolve_external("/notifications/item/42?src=push&_exact_share=forged#top")
+            .unwrap(),
+        "/notifications/item/42?src=push#top"
+    );
+    let no_router = contract::compile("component App\n  view\n    text \"hi\"\n").unwrap();
+    assert_eq!(
+        boot(no_router, "/")
+            .resolve_external("/item?_exact_share=forged")
+            .unwrap(),
+        "/item?_exact_share=forged"
     );
     assert_eq!(
         normal.resolve_external("/transfer").unwrap(),

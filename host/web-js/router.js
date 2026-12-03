@@ -92,8 +92,10 @@ const copy = r => [r[0], r[1].map(t => [t[0], t[1].slice()]), r[2]];
  * address bar. After a reload the page's earlier visits (`before`), which Back returns to, are beneath it, as the
  * runner's own `go` to each in turn leaves them; the browser's Back then pops to the visit beneath. */
 export function launch(location, before = launchVisits()) {
-  if (location && location !== "/") {
-    const ext = checkExternal(stripShareIdParam(location));
+  const external = location && location !== "/"; // of the location as given, as the web host's boot judges it (host/web/src/abi.rs)
+  location = stripShareIdParam(location); before = before.map(stripShareIdParam);
+  if (external) {
+    const ext = checkExternal(location);
     if (ext.err) { say(`router external launch refused: ${ext.err}`); location = "/"; before = []; }
     else if (ext.why) { say(`router external launch refused: ${ext.why}`); location = ext.ok; before = []; }
   }
@@ -106,7 +108,8 @@ export function carryRouter(old, location) { const tabs = roots().map(i => Route
 const SHARE_ID_PARAM = "_exact_share";
 /** Strip the reserved `_exact_share` launch token on non-claim navigations (LLP 1133.024 D3).
  * Normalizes leading/trailing control characters and removes literal `\t`/`\n`/`\r` first
- * (matching `route-pattern.js::clean`) so normalization can never reassemble `_exact_share`. */
+ * (matching `route-pattern.js::clean`) so normalization can never reassemble `_exact_share`. `launch`, `navigating`
+ * and `navigateExternal` strip; the verbs beneath them take a stripped location. */
 function stripShareIdParam(location) {
   const cleaned = location.replace(/^[\0- ]+|[\0- ]+$/g, "").replace(/[\t\n\r]/g, "");
   const hashAt = cleaned.indexOf("#");
@@ -129,7 +132,6 @@ function stripShareIdParam(location) {
   return kept.length ? `${base}?${kept.join("&")}${fragment}` : `${base}${fragment}`;
 }
 function open_(r, location) {
-  location = stripShareIdParam(location);
   const c = chain(location);
   if (!c.length) return refuse(r, `no route matches ${canonical(location)}`);
   const out = copy(r);
@@ -144,7 +146,6 @@ function open_(r, location) {
 }
 function dest(r, location) { const url = canonical(location), m = matchRoute(url); return m && { name: Routes[m[0]].name, params: m[1], url, tab: r[0] }; }
 function push_(r, location) {
-  location = stripShareIdParam(location);
   if (!r[1].length) return open_(r, location);
   const d = dest(r, location), i = sel(r);
   if (!d) return refuse(r, `no route matches ${canonical(location)}`);
@@ -157,7 +158,6 @@ function push_(r, location) {
   const out = copy(r); out[1][i][1].push(mint(out, d, fragment)); return out;
 }
 function replace_(r, location) {
-  location = stripShareIdParam(location);
   if (!r[1].length) return open_(r, location);
   const d = dest(r, location), i = sel(r);
   if (!d) return refuse(r, `no route matches ${canonical(location)}`);
@@ -171,7 +171,6 @@ function select_(r, name) {
   const out = copy(r); if (r[0] === name) out[1][i][1].length = 1; out[0] = name; return out;
 }
 function go_(r, location) {
-  location = stripShareIdParam(location);
   const url = canonical(location), fragment = fragmentOf(location);
   if (!matchRoute(url)) return refuse(r, `no route matches ${url}`);
   const s = stack_(r), at = s.map(e => e[2]).lastIndexOf(url);
@@ -237,6 +236,7 @@ let Navigations = [], Due = null, Scheduled = null, Activations = 0;
 const fragments = () => loadOnce(loads, "Fragments", () => import("./fragment.js"));
 const pageRoot = () => document.getElementById("exact-root");
 function navigating(f, r, location) {
+  location = stripShareIdParam(location);
   let next = f(r, location); const fragment = fragmentOf(location), t = top_(next);
   // A new value even where nothing changed, so that assigning it is told from assigning the router itself (`assigned`).
   if (fragment && t[2] === canonical(location) && t[5] === fragment) { if (next === r) next = copy(r); Navigations.push([next, t[0], fragment]); }
@@ -367,8 +367,8 @@ export function goTo(location) {
 function navigateExternal(location) {
   const ext = checkExternal(stripShareIdParam(location));
   if (ext.err) { say(`router external refused: ${ext.err}`); return false; }
-  if (ext.why) { say(`router external refused: ${ext.why}`); location = ext.ok; }
-  return dispatchNavigation(location);
+  if (ext.why) say(`router external refused: ${ext.why}`);
+  return dispatchNavigation(ext.ok);
 }
 export const routeAt = location => matchRoute(canonical(location))?.[0] ?? -1;
 /** Whether `location` names a declared route, never only the notfound fallback: the runner's `route_matches`. */
