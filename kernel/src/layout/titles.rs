@@ -105,6 +105,7 @@ impl LayoutTree {
                             text: "M".into(),
                             style: text,
                             edges: Default::default(),
+                            clone_edges: Default::default(),
                             inline: None,
                         };
                         let mut paragraph =

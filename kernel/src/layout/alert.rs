@@ -43,6 +43,7 @@ pub(super) fn measure(
             text: shown,
             style: crate::TextStyle::from_style(&title),
             edges: Default::default(),
+            clone_edges: Default::default(),
             inline: None,
         };
         let request = TextMeasureRequest {

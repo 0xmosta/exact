@@ -105,6 +105,7 @@ pub const STYLE_NAMES: &[(&str, &str, AttrTarget)] = &[
     ("break-before", "css CSS Fragmentation 3", AttrTarget::Styles(&[StyleId::BreakBefore])),
     ("break-after", "css CSS Fragmentation 3", AttrTarget::Styles(&[StyleId::BreakAfter])),
     ("break-inside", "css CSS Fragmentation 3", AttrTarget::Styles(&[StyleId::BreakInside])),
+    ("box-decoration-break", "css CSS Fragmentation 3", AttrTarget::Styles(&[StyleId::BoxDecorationBreak])),
     ("resize", "css CSS UI 4", AttrTarget::Styles(&[StyleId::Resize])),
     ("user-select", "css CSS UI 4", AttrTarget::Styles(&[StyleId::UserSelect])),
     // @ref LLP 1021 §5 — on a popover, its implicit anchor the invoker.

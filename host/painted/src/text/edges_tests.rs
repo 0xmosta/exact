@@ -142,3 +142,79 @@ fn a_start_after_a_character_that_is_no_space_moves_with_its_text() {
         "{g:?} {bare:?}"
     );
 }
+
+/// `box-decoration-break: clone` (CSS Fragmentation 3 §5.1, LLP 1093 §5):
+/// wrapped fragments reserve cloned start and end room on every line, in
+/// `min-content`, and across explicit hard breaks (`\n`).
+#[test]
+fn cloned_edges_reserve_room_on_every_wrapped_fragment_and_hard_break() {
+    let mut e = engine();
+    let alpha_w = e
+        .measure(&spec(&[("alpha", 0.0, 0.0)]), AxisOffer::MaxContent)
+        .width;
+    let gamma_w = e
+        .measure(&spec(&[("gamma", 0.0, 0.0)]), AxisOffer::MaxContent)
+        .width;
+    let ab_w = e
+        .measure(&spec(&[("alpha beta", 0.0, 0.0)]), AxisOffer::MaxContent)
+        .width;
+    let mut cloned = spec(&[("alpha beta gamma", 14.0, 14.0)]);
+    cloned.runs[0].clone_edges = exact_kernel::InlineCloneEdges {
+        start: 14.0,
+        end: 14.0,
+        join_start: 0.0,
+        join_end: 0.0,
+    };
+    // Min-content includes BOTH cloned start and cloned end around the widest word.
+    let widest = alpha_w.max(gamma_w);
+    let min = e.measure(&cloned, AxisOffer::MinContent).width;
+    assert!(
+        (min - (widest + 28.0)).abs() < 0.5,
+        "min={min} expected={}",
+        widest + 28.0
+    );
+    // Offer narrower than `14 + alpha beta + 14` but wider than `14 + alpha beta`:
+    // clone wraps after "alpha" so line 0 + cloned end fits without overflow.
+    let offer = ab_w + 20.0;
+    let p = e.paragraph(&cloned, Some(offer));
+    let lines: Vec<_> = p.layout_runs().collect();
+    assert_eq!(lines.len(), 3, "should wrap to 3 lines at offer={offer}");
+    assert!(
+        p.width <= offer + 0.5,
+        "paragraph overflowed: {} > {offer}",
+        p.width
+    );
+    for (i, line) in lines.iter().enumerate() {
+        // Every fragment's first glyph starts at x = 14 (cloned start room).
+        let first_x = line.glyphs.first().unwrap().x;
+        assert!(
+            (first_x - 14.0).abs() < 0.5,
+            "line {i} first glyph x={first_x}, expected 14"
+        );
+        // Every fragment has both start and end rooms of width 14.
+        assert_eq!(line.rooms.len(), 2, "line {i} rooms={:?}", line.rooms);
+    }
+    // Explicit hard break (`\n`) inside a cloned span also reserves both ends
+    // on both hard lines.
+    let mut hard = spec(&[("alpha\nbeta", 10.0, 12.0)]);
+    hard.white_space = WhiteSpace::PreWrap;
+    hard.runs[0].clone_edges = exact_kernel::InlineCloneEdges {
+        start: 10.0,
+        end: 12.0,
+        join_start: 0.0,
+        join_end: 0.0,
+    };
+    let hp = e.paragraph(&hard, None);
+    let hlines: Vec<_> = hp.layout_runs().collect();
+    assert_eq!(hlines.len(), 2);
+    assert!(
+        (hp.width - (alpha_w + 22.0)).abs() < 0.5,
+        "hard paragraph w={} expected={}",
+        hp.width,
+        alpha_w + 22.0
+    );
+    assert!(
+        (hlines[1].glyphs.first().unwrap().x - 10.0).abs() < 0.5,
+        "hard line 1 starts at cloned start=10"
+    );
+}

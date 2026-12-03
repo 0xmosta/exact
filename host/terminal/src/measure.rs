@@ -388,6 +388,7 @@ pub(crate) fn button_lines(
         text: text.into(),
         style: exact_kernel::text::TextStyle::from_style(&style.title),
         edges: Default::default(),
+        clone_edges: Default::default(),
         inline: None,
     }];
     let (limit, min) = match width {
@@ -549,6 +550,7 @@ mod tests {
                 text: text.into(),
                 style: paragraph.strut,
                 edges: Default::default(),
+                clone_edges: Default::default(),
                 inline: None,
             }];
             assert_layout(&runs, &paragraph, Some(limit), false, &expected);
@@ -620,12 +622,14 @@ mod tests {
                         text: text[..split].into(),
                         style: paragraph.strut,
                         edges: Default::default(),
+                        clone_edges: Default::default(),
                         inline: None,
                     },
                     TextRun {
                         text: text[split..].into(),
                         style: second,
                         edges: Default::default(),
+                        clone_edges: Default::default(),
                         inline: None,
                     },
                 ];
@@ -650,6 +654,7 @@ mod tests {
                 text: text.into(),
                 style: paragraph.strut,
                 edges: Default::default(),
+                clone_edges: Default::default(),
                 inline: None,
             }];
             for mode in [
@@ -688,12 +693,14 @@ mod tests {
                         text: text[..split].into(),
                         style: paragraph.strut,
                         edges: Default::default(),
+                        clone_edges: Default::default(),
                         inline: None,
                     },
                     TextRun {
                         text: text[split..].into(),
                         style: second,
                         edges: Default::default(),
+                        clone_edges: Default::default(),
                         inline: None,
                     },
                 ];
@@ -732,6 +739,7 @@ mod tests {
                 text: text.into(),
                 style: paragraph.strut,
                 edges: Default::default(),
+                clone_edges: Default::default(),
                 inline: None,
             }];
             for mode in [
@@ -772,6 +780,7 @@ mod tests {
             text: "👩🏽‍💻\u{200b}é界".into(),
             style: paragraph.strut,
             edges: Default::default(),
+            clone_edges: Default::default(),
             inline: None,
         }];
         assert_layout(
@@ -790,6 +799,7 @@ mod tests {
             text: text.into(),
             style: paragraph.strut,
             edges: Default::default(),
+            clone_edges: Default::default(),
             inline: None,
         });
         for space in [
@@ -830,6 +840,7 @@ mod tests {
                 text: text.as_str().into(),
                 style: paragraph.strut,
                 edges: Default::default(),
+                clone_edges: Default::default(),
                 inline: None,
             }];
             for white_space in [WhiteSpace::Normal, WhiteSpace::Nowrap, WhiteSpace::PreLine] {
@@ -846,6 +857,7 @@ mod tests {
                     text: text.as_str().into(),
                     style: paragraph.strut,
                     edges: Default::default(),
+                    clone_edges: Default::default(),
                     inline: None,
                 }];
                 paragraph.white_space = WhiteSpace::Normal;
@@ -861,6 +873,7 @@ mod tests {
             text: "".into(),
             style: TextStyle::from_style(&style),
             edges: Default::default(),
+            clone_edges: Default::default(),
             inline: None,
         }];
         for width in [
@@ -900,6 +913,7 @@ mod tests {
                     text: text.into(),
                     style: TextStyle::from_style(&style),
                     edges: Default::default(),
+                    clone_edges: Default::default(),
                     inline: None,
                 });
                 for (space, wrapping) in [
@@ -1186,6 +1200,7 @@ mod tests {
             text: text.into(),
             style: TextStyle::from_style(&style),
             edges: Default::default(),
+            clone_edges: Default::default(),
             inline: None,
         });
         for (white_space, limit, clamp, expected) in [
@@ -1241,6 +1256,7 @@ mod tests {
                 text: text.as_str().into(),
                 style: paragraph.strut,
                 edges: Default::default(),
+                clone_edges: Default::default(),
                 inline: None,
             }];
             for white_space in [
@@ -1278,6 +1294,7 @@ mod tests {
             text: "XX\u{feff}YY".into(),
             style: paragraph.strut,
             edges: Default::default(),
+            clone_edges: Default::default(),
             inline: None,
         }];
         for white_space in [WhiteSpace::Normal, WhiteSpace::Pre, WhiteSpace::PreWrap] {
@@ -1299,6 +1316,7 @@ mod tests {
                 text: text.into(),
                 style: paragraph.strut,
                 edges: Default::default(),
+                clone_edges: Default::default(),
                 inline: None,
             }];
             let lines = wrap(&runs, &paragraph, Some(4), false);
@@ -1328,6 +1346,7 @@ mod tests {
                 text: text.into(),
                 style: paragraph.strut,
                 edges: Default::default(),
+                clone_edges: Default::default(),
                 inline: None,
             }];
             let lines = wrap(&runs, &paragraph, Some(4), false);
@@ -1353,6 +1372,7 @@ mod tests {
                 text: source.as_str().into(),
                 style: paragraph.strut,
                 edges: Default::default(),
+                clone_edges: Default::default(),
                 inline: None,
             }];
             let lines = wrap(&runs, &paragraph, Some(4), false);
@@ -1383,6 +1403,7 @@ mod tests {
             text: "A\r\nB".into(),
             style: paragraph.strut,
             edges: Default::default(),
+            clone_edges: Default::default(),
             inline: None,
         }];
         let lines = wrap(&runs, &paragraph, Some(80), false);

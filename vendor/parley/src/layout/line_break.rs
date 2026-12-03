@@ -37,6 +37,9 @@ impl LineLayout {
 #[derive(Clone, Default)]
 struct LineState {
     x: f32,
+    /// Exact patch 25: trailing collapsible whitespace advance at the end of
+    /// the line currently being built, for cloned-end fit checks.
+    trailing_ws: f32,
     items: Range<usize>,
     clusters: Range<usize>,
     num_spaces: usize,
@@ -204,6 +207,7 @@ impl BreakerState {
         self.item_idx += 1;
         self.line.items.end += 1;
         self.line.x = next_x;
+        self.line.trailing_ws = 0.0;
         self.add_line_height(box_height);
     }
 
@@ -333,12 +337,46 @@ impl<'a, B: Brush> BreakLines<'a, B> {
         }
     }
 
+    /// Exact patch 25: cloned inline-box start room when beginning a
+    /// continuation line at the current breaker position.
+    fn resolve_clone_start(&self) -> f32 {
+        if self.lines.lines.is_empty() || self.layout.data.clone_spans.is_empty() {
+            return 0.0;
+        }
+        let mut item_idx = self.state.item_idx;
+        let mut cluster_idx = self.state.cluster_idx;
+        while item_idx < self.layout.data.items.len() {
+            let item = &self.layout.data.items[item_idx];
+            match item.kind {
+                LayoutItemKind::InlineBox => {
+                    let ibox = &self.layout.data.inline_boxes[item.index];
+                    if ibox.kind == InlineBoxKind::InFlow {
+                        return self.layout.data.clone_start_for_box(ibox.id);
+                    }
+                    item_idx += 1;
+                }
+                LayoutItemKind::TextRun => {
+                    let run = &self.layout.data.runs[item.index];
+                    let start = cluster_idx.max(run.cluster_range.start);
+                    if start < run.cluster_range.end {
+                        let byte = self.layout.data.clusters[start].text_range(run).start;
+                        return self.layout.data.clone_start_at(byte);
+                    }
+                    item_idx += 1;
+                    cluster_idx = run.cluster_range.end;
+                }
+            }
+        }
+        0.0
+    }
+
     /// Reset state when a line has been committed
     fn start_new_line(
         &mut self,
         reason: BreakReason,
         max_advance: f32,
         line_indent: f32,
+        line_clone_start: f32,
     ) -> Option<YieldData> {
         // Each tab on the line advances to its stop.
         let end = self.state.line.clusters.end;
@@ -365,6 +403,7 @@ impl<'a, B: Brush> BreakLines<'a, B> {
             max_advance,
             reason,
             line_indent,
+            line_clone_start,
         );
 
         let line_height = self.state.line.running_line_height;
@@ -373,6 +412,7 @@ impl<'a, B: Brush> BreakLines<'a, B> {
         self.state.items = self.lines.line_items.len();
         self.state.lines = self.lines.lines.len();
         self.state.line.x = 0.;
+        self.state.line.trailing_ws = 0.;
         self.state.line.running_line_height = 0.;
         self.state.prev_boundary = None;
         self.state.emergency_boundary = None;
@@ -521,8 +561,10 @@ impl<'a, B: Brush> BreakLines<'a, B> {
             };
 
         let line_indent = self.resolve_indent();
+        let line_clone_start = self.resolve_clone_start();
+        let has_clone = !self.layout.data.clone_spans.is_empty();
 
-        let max_advance = max_advance - line_indent;
+        let max_advance = max_advance - line_indent - line_clone_start;
         // What fits is decided as Blink decides it: the available width and
         // the indent are LayoutUnits (1/64 px), and content fits when it ends
         // within one unit past the available width (`AvailableWidthToFit`,
@@ -531,7 +573,7 @@ impl<'a, B: Brush> BreakLines<'a, B> {
         let fit = if self.break_at.is_some() {
             f32::MAX
         } else {
-            fit_limit(max_advance, line_indent)
+            fit_limit(max_advance, line_indent + line_clone_start)
         };
 
         // dbg!(&self.layout.items);
@@ -553,7 +595,12 @@ impl<'a, B: Brush> BreakLines<'a, B> {
             match item.kind {
                 LayoutItemKind::InlineBox => {
                     if self.at_chosen_break() {
-                        return self.start_new_line(BreakReason::Regular, max_advance, line_indent);
+                        return self.start_new_line(
+                            BreakReason::Regular,
+                            max_advance,
+                            line_indent,
+                            line_clone_start,
+                        );
                     }
                     let inline_box = &self.layout.data.inline_boxes[item.index];
 
@@ -573,17 +620,25 @@ impl<'a, B: Brush> BreakLines<'a, B> {
 
                     // Compute the x position of the content being currently processed
                     let next_x = self.state.line.x + width_contribution;
+                    let box_clone_end = if has_clone {
+                        self.layout.data.clone_end_for_box(inline_box.id)
+                    } else {
+                        0.0
+                    };
 
                     // println!("BOX next_x: {}", next_x);
 
-                    let box_will_be_appended = next_x <= fit || self.state.line.x == 0.0;
+                    let box_will_be_appended =
+                        next_x + box_clone_end <= fit || self.state.line.x == 0.0;
                     if height_contribution > self.state.line_max_height && box_will_be_appended {
                         return self.max_height_break_data(height_contribution);
                     }
 
                     // If the box fits on the current line (or we are at the start of the current line)
                     // then simply move on to the next item
-                    if next_x <= fit || self.state.line.text_wrap_mode != TextWrapMode::Wrap {
+                    if next_x + box_clone_end <= fit
+                        || self.state.line.text_wrap_mode != TextWrapMode::Wrap
+                    {
                         // println!("BOX FITS");
 
                         self.state
@@ -602,7 +657,12 @@ impl<'a, B: Brush> BreakLines<'a, B> {
                             // println!("BOX BREAK");
                             BreakReason::Regular
                         };
-                        return self.start_new_line(reason, max_advance, line_indent);
+                        return self.start_new_line(
+                            reason,
+                            max_advance,
+                            line_indent,
+                            line_clone_start,
+                        );
                     }
                 }
                 LayoutItemKind::TextRun => {
@@ -622,6 +682,7 @@ impl<'a, B: Brush> BreakLines<'a, B> {
                                 BreakReason::Regular,
                                 max_advance,
                                 line_indent,
+                                line_clone_start,
                             );
                         }
                         let cluster = run.get(self.state.cluster_idx - cluster_start).unwrap();
@@ -654,14 +715,58 @@ impl<'a, B: Brush> BreakLines<'a, B> {
                                 .checked_sub(1)
                                 .and_then(|i| self.layout.data.soft_hyphen(i))
                                 .map_or(0.0, |h| h.1);
+                            let clone_fits = if has_clone && self.state.prev_boundary.is_some() {
+                                let ce = self
+                                    .layout
+                                    .data
+                                    .clone_end_before(cluster.text_range().start);
+                                ce == 0.0
+                                    || (self.state.line.x - self.state.line.trailing_ws) + ce <= fit
+                            } else {
+                                true
+                            };
                             if !is_ligature_continuation
                                 && self.state.line.x != 0.0
                                 && (hyphen == 0.0 || self.state.line.x + hyphen <= fit)
+                                && clone_fits
                             {
                                 self.state.mark_line_break_opportunity();
                                 // break_opportunity = true;
                             }
                         } else if is_newline {
+                            if has_clone && self.break_at.is_none() {
+                                let ce = self
+                                    .layout
+                                    .data
+                                    .clone_end_before(cluster.text_range().start);
+                                if ce != 0.0
+                                    && (self.state.line.x - self.state.line.trailing_ws) + ce > fit
+                                {
+                                    if let Some(prev) = self.state.prev_boundary.take() {
+                                        let at = prev.cluster_idx;
+                                        self.state.reset_to(prev);
+                                        self.tabs.retain(|t| t.0 < at);
+                                        return self.start_new_line(
+                                            BreakReason::Regular,
+                                            max_advance,
+                                            line_indent,
+                                            line_clone_start,
+                                        );
+                                    } else if let Some(prev_emergency) =
+                                        self.state.emergency_boundary.take()
+                                    {
+                                        let at = prev_emergency.cluster_idx;
+                                        self.state.reset_to(prev_emergency);
+                                        self.tabs.retain(|t| t.0 < at);
+                                        return self.start_new_line(
+                                            BreakReason::Emergency,
+                                            max_advance,
+                                            line_indent,
+                                            line_clone_start,
+                                        );
+                                    }
+                                }
+                            }
                             if max_height_exceeded {
                                 return self.max_height_break_data(line_height);
                             }
@@ -671,6 +776,7 @@ impl<'a, B: Brush> BreakLines<'a, B> {
                                 BreakReason::Explicit,
                                 max_advance,
                                 line_indent,
+                                line_clone_start,
                             );
                         } else if
                         // This text can contribute "emergency" line breaks.
@@ -679,7 +785,19 @@ impl<'a, B: Brush> BreakLines<'a, B> {
                         // If we're at the start of the line, this particular cluster will never fit, so it's not a valid emergency break opportunity.
                         && self.state.line.x != 0.0
                         {
-                            self.state.mark_emergency_break_opportunity();
+                            let clone_fits = if has_clone && self.state.emergency_boundary.is_some()
+                            {
+                                let ce = self
+                                    .layout
+                                    .data
+                                    .clone_end_before(cluster.text_range().start);
+                                ce == 0.0 || self.state.line.x + ce <= fit
+                            } else {
+                                true
+                            };
+                            if clone_fits {
+                                self.state.mark_emergency_break_opportunity();
+                            }
                         }
 
                         // If current cluster is the start of a ligature, then advance state to include
@@ -704,7 +822,7 @@ impl<'a, B: Brush> BreakLines<'a, B> {
                             if let Some((_, interval)) =
                                 self.layout.data.tab(self.state.cluster_idx)
                             {
-                                let x = self.state.line.x;
+                                let x = self.state.line.x + line_clone_start;
                                 advance = ((x / interval).floor() + 1.0) * interval - x;
                                 self.tabs.push((self.state.cluster_idx, advance));
                             }
@@ -723,6 +841,11 @@ impl<'a, B: Brush> BreakLines<'a, B> {
                                 return self.max_height_break_data(line_height);
                             }
                             self.state.append_cluster_to_line(next_x, line_height);
+                            if whitespace != Whitespace::None {
+                                self.state.line.trailing_ws += advance;
+                            } else {
+                                self.state.line.trailing_ws = 0.0;
+                            }
                             if is_space {
                                 self.state.line.num_spaces += 1;
                             }
@@ -733,16 +856,31 @@ impl<'a, B: Brush> BreakLines<'a, B> {
                         // in the line. If there is no such line-breaking opportunity (such as if wrapping is disabled), then
                         // we fall back to appending the content to the line anyway.
                         else {
+                            let space_clone_overflows = has_clone
+                                && whitespace == Whitespace::Space
+                                && (self.state.prev_boundary.is_some()
+                                    || self.state.emergency_boundary.is_some())
+                                && {
+                                    let ce = self
+                                        .layout
+                                        .data
+                                        .clone_end_before(cluster.text_range().end);
+                                    ce != 0.0
+                                        && (self.state.line.x - self.state.line.trailing_ws) + ce
+                                            > fit
+                                };
                             // Case: cluster is a space character (and wrapping is enabled)
                             //
                             // We hang any overflowing whitespace and then line-break.
                             if whitespace == Whitespace::Space
                                 && text_wrap_mode == TextWrapMode::Wrap
+                                && !space_clone_overflows
                             {
                                 if max_height_exceeded {
                                     return self.max_height_break_data(line_height);
                                 }
                                 self.state.append_cluster_to_line(next_x, line_height);
+                                self.state.line.trailing_ws += advance;
                                 // Spaces that end the text or a hard line all hang on
                                 // this line: there is nothing after them to wrap, and
                                 // starting a line here would add an empty one.
@@ -753,6 +891,7 @@ impl<'a, B: Brush> BreakLines<'a, B> {
                                     BreakReason::Regular,
                                     max_advance,
                                     line_indent,
+                                    line_clone_start,
                                 );
                             }
                             // Case: we have previously encountered a REGULAR line-breaking opportunity in the current line
@@ -767,6 +906,7 @@ impl<'a, B: Brush> BreakLines<'a, B> {
                                     BreakReason::Regular,
                                     max_advance,
                                     line_indent,
+                                    line_clone_start,
                                 );
                             }
                             // Case: we have previously encountered an EMERGENCY line-breaking opportunity in the current line
@@ -783,6 +923,7 @@ impl<'a, B: Brush> BreakLines<'a, B> {
                                     BreakReason::Emergency,
                                     max_advance,
                                     line_indent,
+                                    line_clone_start,
                                 );
                             }
                             // Case: no line-breaking opportunities available
@@ -796,6 +937,11 @@ impl<'a, B: Brush> BreakLines<'a, B> {
                                     return self.max_height_break_data(line_height);
                                 }
                                 self.state.append_cluster_to_line(next_x, line_height);
+                                if whitespace != Whitespace::None {
+                                    self.state.line.trailing_ws += advance;
+                                } else {
+                                    self.state.line.trailing_ws = 0.0;
+                                }
                             }
                         }
                     }
@@ -809,7 +955,12 @@ impl<'a, B: Brush> BreakLines<'a, B> {
             self.state.line.items.end = 1;
         }
         self.done = true;
-        self.start_new_line(BreakReason::None, max_advance, line_indent)
+        self.start_new_line(
+            BreakReason::None,
+            max_advance,
+            line_indent,
+            line_clone_start,
+        )
     }
 
     /// Computes the next line in the paragraph by character count.
@@ -849,7 +1000,7 @@ impl<'a, B: Brush> BreakLines<'a, B> {
                     // Check if adding this box would exceed the limit
                     if char_count >= max_chars && max_chars != 0 {
                         // Break before this box
-                        self.start_new_line(BreakReason::Regular, f32::MAX, line_indent);
+                        self.start_new_line(BreakReason::Regular, f32::MAX, line_indent, 0.0);
                         return Some(());
                     }
 
@@ -872,7 +1023,7 @@ impl<'a, B: Brush> BreakLines<'a, B> {
                         if break_reason == BreakReason::None {
                             self.done = true;
                         }
-                        self.start_new_line(break_reason, f32::MAX, line_indent);
+                        self.start_new_line(break_reason, f32::MAX, line_indent, 0.0);
                         return Some(());
                     }
                 }
@@ -888,7 +1039,7 @@ impl<'a, B: Brush> BreakLines<'a, B> {
 
                         // Check if we should break before this cluster
                         if char_count >= max_chars && max_chars != 0 {
-                            self.start_new_line(BreakReason::Regular, f32::MAX, line_indent);
+                            self.start_new_line(BreakReason::Regular, f32::MAX, line_indent, 0.0);
                             return Some(());
                         }
 
@@ -932,7 +1083,7 @@ impl<'a, B: Brush> BreakLines<'a, B> {
                             if break_reason == BreakReason::None {
                                 self.done = true;
                             }
-                            self.start_new_line(break_reason, f32::MAX, line_indent);
+                            self.start_new_line(break_reason, f32::MAX, line_indent, 0.0);
                             return Some(());
                         }
                     }
@@ -947,7 +1098,7 @@ impl<'a, B: Brush> BreakLines<'a, B> {
             self.state.line.items.end = 1;
         }
         self.done = true;
-        self.start_new_line(BreakReason::None, f32::MAX, line_indent);
+        self.start_new_line(BreakReason::None, f32::MAX, line_indent, 0.0);
         Some(())
     }
 
@@ -1345,6 +1496,7 @@ fn commit_line<B: Brush>(
     max_advance: f32,
     break_reason: BreakReason,
     line_indent: f32,
+    line_clone_start: f32,
 ) -> bool {
     // Ensure that the cluster and item endpoints are within range
     state.clusters.end = state.clusters.end.min(layout.data.clusters.len());
@@ -1454,14 +1606,41 @@ fn commit_line<B: Brush>(
         num_spaces = num_spaces.saturating_sub(1);
     }
 
+    let line_clone_end = if break_reason == BreakReason::None
+        || layout.data.clone_spans.is_empty()
+    {
+        0.0
+    } else if let Some(last) = lines.line_items[start_item_idx..end_item_idx].last() {
+        match last.kind {
+            LayoutItemKind::InlineBox => {
+                layout
+                    .data
+                    .clone_end_for_box(layout.data.inline_boxes[last.index].id)
+            }
+            LayoutItemKind::TextRun => {
+                if break_reason == BreakReason::Explicit && !last.cluster_range.is_empty() {
+                    let run = &layout.data.runs[last.index];
+                    let nl = &layout.data.clusters[last.cluster_range.end - 1];
+                    layout.data.clone_end_before(nl.text_range(run).start)
+                } else {
+                    layout.data.clone_end_before(last.text_range.end)
+                }
+            }
+        }
+    } else {
+        0.0
+    };
+
     lines.lines.push(LineData {
         item_range: start_item_idx..end_item_idx,
         max_advance,
         break_reason,
         num_spaces,
         indent: line_indent,
+        clone_start: line_clone_start,
+        clone_end: line_clone_end,
         metrics: LineMetrics {
-            advance: state.x,
+            advance: state.x + line_clone_start + line_clone_end,
             ..Default::default()
         },
         ..Default::default()

@@ -709,6 +709,7 @@ fn a_wrapped_markdown_heading_resolves_leading_at_its_own_size() {
             style: TextStyle::from_style(&rows),
             inline: None,
             edges: Default::default(),
+            clone_edges: Default::default(),
         }];
         let mut paragraph = Paragraph::from_style(&rows);
         paragraph.markup = Markup::Markdown;

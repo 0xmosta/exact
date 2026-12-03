@@ -9322,6 +9322,10 @@ length, or percentage of `font-size`) work on web, Apple, Linux, Windows, and
 Android. On Apple, solid `auto`-thickness decorations with `auto` offset stay on
 native CoreText attributes to preserve system skip-ink; other styles, thicknesses,
 and underline offsets paint without skip-ink, as the painted host does (LLP 1001).
+`box-decoration-break` takes `slice` (default, non-inherited) or `clone` on inline
+`text` runs (CSS Fragmentation 3 §5.1, LLP 1093 §5): `clone` applies the inline
+box's padding, border, and `border-radius` independently to every wrapped fragment
+on web, Apple, Linux, Windows, and Android.
 
 A flex shorthand's grow/shrink factors must be adjacent. `width`, `height`,
 their minimums and maximums take `min-content`, `max-content` and

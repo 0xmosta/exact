@@ -280,9 +280,13 @@ impl<D: DataSource> Host<D> {
                 continue;
             }
             let active = node.props.str(PropId::Text).is_none();
-            // Each painted run's inline edges, in the order the kernel's runs
-            // are, which is the order this walk paints them in.
-            let edges: Vec<_> = node.text_runs().iter().map(|r| r.edges).collect();
+            // Each painted run's inline edges and cloned break edges, in the
+            // order the kernel's runs are, which is the order this walk paints them in.
+            let run_edges: Vec<_> = node
+                .text_runs()
+                .iter()
+                .map(|r| (r.edges, r.clone_edges))
+                .collect();
             let mut painted = 0;
             let mut stack: Vec<_> = node
                 .children()
@@ -373,13 +377,54 @@ impl<D: DataSource> Host<D> {
                     .collect();
                 let paints = active && (inline.is_some() || run.props.str(PropId::Text).is_some());
                 if paints {
-                    let e = edges.get(painted).copied().unwrap_or_default();
+                    let (e, c) = run_edges.get(painted).copied().unwrap_or_default();
                     painted += 1;
                     if !e.is_empty() {
                         props.insert(
                             "inlineEdges",
                             format!("{} {}", style::num(e.start), style::num(e.end)),
                         );
+                    }
+                    if !c.is_empty() {
+                        props.insert(
+                            "inlineCloneEdges",
+                            format!(
+                                "{} {} {} {}",
+                                style::num(c.start),
+                                style::num(c.end),
+                                style::num(c.join_start),
+                                style::num(c.join_end)
+                            ),
+                        );
+                        // Exact per-ancestor cloned border-box reach at this leaf
+                        // (`NodeRef::inline_clone_reach_at`, LLP 1093 §5).
+                        let mut reaches = String::new();
+                        let mut cur = Some(id);
+                        while let Some(box_id) = cur {
+                            if box_id == owner {
+                                break;
+                            }
+                            let Some(box_node) = kernel.node(box_id) else {
+                                break;
+                            };
+                            let (cr, jr) = box_node.inline_clone_reach_at(id);
+                            if !cr.is_empty() || !jr.is_empty() {
+                                if !reaches.is_empty() {
+                                    reaches.push(';');
+                                }
+                                reaches.push_str(&format!(
+                                    "{box_id} {} {} {} {}",
+                                    style::num(cr.start),
+                                    style::num(cr.end),
+                                    style::num(jr.start),
+                                    style::num(jr.end)
+                                ));
+                            }
+                            cur = box_node.parent;
+                        }
+                        if !reaches.is_empty() {
+                            props.insert("inlineCloneReaches", reaches);
+                        }
                     }
                 }
                 let own = self.run_opacity(run.key);

@@ -23,6 +23,7 @@ pub(crate) mod backgrounds;
 pub(crate) mod cache;
 mod catalog;
 mod catalog_recipe;
+mod clone_edges;
 pub(crate) mod decorations;
 #[cfg(test)]
 mod edges_tests;
@@ -133,6 +134,8 @@ pub struct Run {
     /// Its inline boxes' padding, border and margin before its first glyph
     /// and after its last (`TextRun::edges`), shaped as advance beside them.
     pub edges: exact_kernel::InlineEdges,
+    /// Cloned inline-box break insets (`TextRun::clone_edges`, LLP 1093 §5).
+    pub clone_edges: exact_kernel::InlineCloneEdges,
 }
 
 #[cfg(test)]
@@ -160,6 +163,7 @@ impl Clone for Run {
             bold_text: self.bold_text,
             inline: self.inline,
             edges: self.edges,
+            clone_edges: self.clone_edges,
         }
     }
 }
@@ -190,6 +194,7 @@ impl Run {
             bold_text: style.bold_text,
             inline: None,
             edges: exact_kernel::InlineEdges::default(),
+            clone_edges: exact_kernel::InlineCloneEdges::default(),
         }
     }
 
@@ -198,6 +203,7 @@ impl Run {
         Self {
             inline: run.inline,
             edges: run.edges,
+            clone_edges: run.clone_edges,
             ..Self::from_style(&run.text, run.style)
         }
     }

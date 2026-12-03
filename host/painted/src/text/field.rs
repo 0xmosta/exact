@@ -130,7 +130,7 @@ pub(super) enum WidthUse<'a> {
 pub(super) fn text_runs(spec: &Spec) -> bool {
     spec.runs
         .iter()
-        .all(|r| r.inline.is_none() && r.edges.is_empty())
+        .all(|r| r.inline.is_none() && r.edges.is_empty() && r.clone_edges.is_empty())
 }
 
 impl<'a> WidthUse<'a> {

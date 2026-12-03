@@ -25,6 +25,12 @@ impl<'a, B: Brush> Line<'a, B> {
         &self.data.metrics
     }
 
+    /// Exact patch 25: cloned inline-box start and end room added at soft
+    /// or intra-layout breaks on this line (`box-decoration-break: clone`).
+    pub fn clone_insets(&self) -> (f32, f32) {
+        (self.data.clone_start, self.data.clone_end)
+    }
+
     pub fn break_reason(&self) -> BreakReason {
         self.data.break_reason
     }

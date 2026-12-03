@@ -39,6 +39,7 @@ impl NodeArena {
             for run in &mut out[start..] {
                 run.style = run.style.scaled(scale);
                 run.edges = run.edges.scaled(scale);
+                run.clone_edges = run.clone_edges.scaled(scale);
             }
         }
     }
@@ -122,6 +123,21 @@ impl NodeArena {
                                     out[first].edges.start += edges.start;
                                     let last = out.len() - 1;
                                     out[last].edges.end += edges.end;
+                                    if self.styles[*child as usize].rare.box_decoration_break
+                                        == crate::BoxDecorationBreak::Clone
+                                    {
+                                        for (i, run) in out[first..=last].iter_mut().enumerate() {
+                                            let at = first + i;
+                                            run.clone_edges.start += edges.start;
+                                            run.clone_edges.end += edges.end;
+                                            if at > first {
+                                                run.clone_edges.join_start += edges.start;
+                                            }
+                                            if at < last {
+                                                run.clone_edges.join_end += edges.end;
+                                            }
+                                        }
+                                    }
                                 }
                             }
                             // Its alignment reads its parent's font (CSS 2
@@ -131,6 +147,7 @@ impl NodeArena {
                                     text: boundary.inline_box(),
                                     style: rows.style(),
                                     edges: Default::default(),
+                                    clone_edges: Default::default(),
                                     inline: Some(
                                         crate::text::inline_box::inline_image(self, *child)
                                             .reserved,

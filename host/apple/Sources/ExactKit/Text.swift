@@ -144,12 +144,13 @@ final class PresentedText: TextPresentation {
             let (ascent, descent) = CSSLineBox.content(f as CTFont, scale: scale)
             let outer = r.outerBackgrounds.map {
                 InlineBackground(color: TextEngine.color($0.color).cgColor, ascent: ascent, descent: descent, box: $0.box, radii: $0.radii,
-                                 reach: ($0.before, $0.after, $0.above, $0.below), border: $0.border, opacity: $0.opacity)
+                                 reach: ($0.before, $0.after, $0.above, $0.below), border: $0.border, opacity: $0.opacity, clone: $0.clone)
             }
             a[.exactBackground] = InlineBackground(color: fill ?? CGColor(gray: 0, alpha: 0), ascent: ascent, descent: descent,
                                                    box: r.backgroundBox, radii: r.backgroundRadii,
                                                    reach: (r.backgroundBefore, r.backgroundAfter, r.backgroundAbove, r.backgroundBelow),
-                                                   border: r.border, outer: outer, opacity: r.backgroundOpacity)
+                                                   border: r.border, outer: outer, opacity: r.backgroundOpacity,
+                                                   clone: r.boxDecorationBreakClone, cloneReaches: r.cloneReaches)
         }
     }
     /// Every inline box's extent in the paragraph, once its runs are set,
@@ -168,21 +169,26 @@ final class PresentedText: TextPresentation {
         string.enumerateAttribute(.exactEdgeRoom, in: all) { value, _, stop in
             if value != nil { tabled = true; stop.pointee = true }
         }
+        if !tabled {
+            string.enumerateAttribute(.exactRoomRun, in: all) { value, _, stop in
+                if value != nil { tabled = true; stop.pointee = true }
+            }
+        }
         // Its boxes, outermost first, each as deep as the boxes around it;
         // the indices of those it adds.
         @discardableResult func add(_ inner: InlineBackground, _ range: NSRange) -> [Int] {
             var added: [Int] = []
             for (depth, fill) in ([inner] + inner.outer).reversed().enumerated() {
                 guard fill.color.alpha > 0 || fill.border != nil else { continue }
-                tabled = tabled || !fill.radii.isEmpty || fill.reach != (0, 0, 0, 0) || fill.border != nil || !inner.outer.isEmpty
+                tabled = tabled || !fill.radii.isEmpty || fill.reach != (0, 0, 0, 0) || fill.border != nil || fill.clone || !inner.cloneReaches.isEmpty || !inner.outer.isEmpty
                 if let i = at[fill.box] {
                     if range.length > 0 { boxes[i].extent = NSUnionRange(boxes[i].extent, range) }
                 } else {
                     at[fill.box] = boxes.count
                     added.append(boxes.count)
-                    boxes.append(InlineBoxes.Box(extent: range, radii: fill.radii, color: fill.color, depth: depth,
+                    boxes.append(InlineBoxes.Box(id: fill.box, extent: range, radii: fill.radii, color: fill.color, depth: depth,
                                                  before: fill.reach.before, after: fill.reach.after,
-                                                 above: fill.reach.above, below: fill.reach.below, border: fill.border, opacity: fill.opacity))
+                                                 above: fill.reach.above, below: fill.reach.below, border: fill.border, opacity: fill.opacity, clone: fill.clone))
                 }
             }
             return added
@@ -360,22 +366,25 @@ final class InlineBackground: NSObject, @unchecked Sendable {
     let outer: [InlineBackground]
     let boxes: InlineBoxes?
     let opacity: [InlineOpacity]
+    let clone: Bool
+    let cloneReaches: [InlineCloneReach]
     init(color: CGColor, ascent: CGFloat, descent: CGFloat, box: UInt32 = 0, radii: [InlineRadius] = [],
          reach: (before: CGFloat, after: CGFloat, above: CGFloat, below: CGFloat) = (0, 0, 0, 0), border: InlineBorder? = nil,
-         outer: [InlineBackground] = [], boxes: InlineBoxes? = nil, opacity: [InlineOpacity] = []) {
+         outer: [InlineBackground] = [], boxes: InlineBoxes? = nil, opacity: [InlineOpacity] = [],
+         clone: Bool = false, cloneReaches: [InlineCloneReach] = []) {
         self.opacity = opacity
         self.color = color; self.ascent = ascent; self.descent = descent
         self.box = box; self.radii = radii.contains { !$0.isZero } ? radii : []; self.reach = reach; self.border = border
-        self.outer = outer; self.boxes = boxes
+        self.outer = outer; self.boxes = boxes; self.clone = clone; self.cloneReaches = cloneReaches
     }
     func sharing(_ boxes: InlineBoxes?) -> InlineBackground {
-        InlineBackground(color: color, ascent: ascent, descent: descent, boxes: boxes, opacity: opacity)
+        InlineBackground(color: color, ascent: ascent, descent: descent, boxes: boxes, opacity: opacity, clone: clone, cloneReaches: cloneReaches)
     }
     override func isEqual(_ object: Any?) -> Bool {
         guard let other = object as? InlineBackground else { return false }
         return color == other.color && ascent == other.ascent && descent == other.descent && box == other.box
             && opacity == other.opacity && radii == other.radii && reach == other.reach && border == other.border
-            && outer == other.outer && boxes == other.boxes
+            && outer == other.outer && boxes == other.boxes && clone == other.clone && cloneReaches == other.cloneReaches
     }
     override var hash: Int { color.hashValue ^ ascent.hashValue ^ descent.hashValue ^ box.hashValue }
 }
@@ -387,10 +396,12 @@ final class InlineBackground: NSObject, @unchecked Sendable {
 /// direction, which says which side a box starts on.
 final class InlineBoxes: NSObject {
     struct Box: Equatable {
+        var id: UInt32 = 0
         var extent: NSRange; let radii: [InlineRadius]; let color: CGColor; let depth: Int
         var before: CGFloat = 0, after: CGFloat = 0, above: CGFloat = 0, below: CGFloat = 0
         var border: InlineBorder?
         var opacity: [InlineOpacity] = []
+        var clone: Bool = false
     }
     let boxes: [Box]
     let rtl: Bool
@@ -576,13 +587,31 @@ enum TextLinePaint {
             }
         }
         // The room beside a run, where the line draws it: a box covers the
-        // room of each run inside it, and at its own start and end only its
-        // padding and border (its reach), beside its text.
+        // room of each run inside it, and at its own start and end (or cloned
+        // break) only its padding and border (its reach), beside its text.
         for room in TextEngine.placedRooms(line) {
             guard let fill = fills[room.run.index], let table = fill.boxes else { continue }
             for (b, box) in table.boxes.enumerated() where NSIntersectionRange(box.extent, room.run.range).length > 0 {
-                let w = min(room.width, room.start && box.extent.location == room.run.range.location ? box.before
-                            : !room.start && NSMaxRange(box.extent) == NSMaxRange(room.run.range) ? box.after : room.width)
+                let raw: CGFloat
+                switch room.kind {
+                case .start:
+                    raw = box.extent.location == room.run.range.location ? box.before : room.width
+                case .end:
+                    raw = NSMaxRange(box.extent) == NSMaxRange(room.run.range) ? box.after : room.width
+                case .cloneStart:
+                    raw = fill.cloneReaches.first(where: { $0.box == box.id })?.start ?? (box.clone ? box.before : 0)
+                case .cloneEnd:
+                    raw = fill.cloneReaches.first(where: { $0.box == box.id })?.end ?? (box.clone ? box.after : 0)
+                case .joinStart:
+                    if box.extent.location < room.run.range.location {
+                        raw = fill.cloneReaches.first(where: { $0.box == box.id })?.joinStart ?? (box.clone ? box.before : 0)
+                    } else { raw = 0 }
+                case .joinEnd:
+                    if NSMaxRange(box.extent) > NSMaxRange(room.run.range) {
+                        raw = fill.cloneReaches.first(where: { $0.box == box.id })?.joinEnd ?? (box.clone ? box.after : 0)
+                    } else { raw = 0 }
+                }
+                let w = min(room.width, raw)
                 guard w > 0 else { continue }
                 let lo = room.textLeft ? room.x : room.x + room.width - w
                 spans.append(Piece(lo: lo, hi: lo + w, box: b, color: box.color, fill: fill))
@@ -602,8 +631,9 @@ enum TextLinePaint {
         for b in Set(merged.compactMap(\.box)) {
             let mine = merged.indices.filter { merged[$0].box == b }
             guard let rtl = merged[mine[0]].fill.boxes?.rtl, let left = mine.first, let right = mine.last else { continue }
-            if rtl ? ends.contains(b) : starts.contains(b) { kept[left][0] = true; kept[left][3] = true }
-            if rtl ? starts.contains(b) : ends.contains(b) { kept[right][1] = true; kept[right][2] = true }
+            let isClone = merged[mine[0]].fill.boxes?.boxes[b].clone == true
+            if isClone || (rtl ? ends.contains(b) : starts.contains(b)) { kept[left][0] = true; kept[left][3] = true }
+            if isClone || (rtl ? starts.contains(b) : ends.contains(b)) { kept[right][1] = true; kept[right][2] = true }
         }
         return merged.indices.map { i in
             let piece = merged[i], fill = piece.fill, box = piece.box.flatMap { fill.boxes?.boxes[$0] }

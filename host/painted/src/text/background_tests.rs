@@ -41,6 +41,9 @@ fn background(id: u32) -> Option<InlineBackground> {
         above: 0.0,
         below: 0.0,
         border: None,
+        clone: false,
+        clone_reach: exact_kernel::InlineEdges::default(),
+        join_clone_reach: exact_kernel::InlineEdges::default(),
         outer: Vec::new(),
     })
 }
@@ -763,6 +766,109 @@ fn a_wrapped_boxs_fragments_hold_its_glyphs_in_a_right_to_left_paragraph() {
             let left = if i == last { lo - 6.0 } else { lo };
             assert!((r.0 - left).abs() < 0.05, "{case}: left");
             assert!((r.0 + r.2 - right).abs() < 0.05, "{case}: right");
+        }
+    }
+}
+
+/// `box-decoration-break: clone` (CSS Fragmentation 3 §5.1, LLP 1093 §5):
+/// every wrapped fragment paints its border-radius on all four corners, all
+/// four border sides, and its padding+border reach (excluding margin), in
+/// both LTR and RTL.
+#[test]
+fn cloned_inline_background_paints_all_four_corners_and_sides_per_fragment() {
+    let mut e = engine();
+    for dir in [Direction::Ltr, Direction::Rtl] {
+        let mut s = spec(&["alpha beta gamma"]);
+        s.direction = dir;
+        // padding+border = 10, margin = 6 -> edges = 16, painted reach = 10.
+        s.runs[0].edges = exact_kernel::InlineEdges {
+            start: 16.0,
+            end: 16.0,
+        };
+        s.runs[0].clone_edges = exact_kernel::InlineCloneEdges {
+            start: 16.0,
+            end: 16.0,
+            join_start: 0.0,
+            join_end: 0.0,
+        };
+        let p = e.paragraph(&s, Some(100.0));
+        let lines: Vec<_> = p.layout_runs().collect();
+        assert!(lines.len() >= 2, "{dir:?}: must wrap");
+        let reach = exact_kernel::InlineEdges {
+            start: 10.0,
+            end: 10.0,
+        };
+        let box_ = background(1).map(|b| InlineBackground {
+            reach,
+            clone: true,
+            clone_reach: reach,
+            radii: [const { Dimension::Points(6.0) }; 4],
+            border: Some(super::backgrounds::InlineBorder {
+                widths: [2.0; 4],
+                colors: [[255, 0, 0, 255]; 4],
+                styles: [exact_kernel::BorderStyle::Solid; 4],
+            }),
+            ..b
+        });
+        let items = p.inline_backgrounds(&[box_], &Env::default());
+        let fills_out: Vec<_> = items
+            .iter()
+            .filter_map(|p| match p {
+                InlinePaint::Fill(shape, _) => Some(shape),
+                _ => None,
+            })
+            .collect();
+        let borders_out: Vec<_> = items
+            .iter()
+            .filter_map(|p| match p {
+                InlinePaint::Border(_, border) => Some(border),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(fills_out.len(), lines.len(), "{dir:?}: one fill per line");
+        assert_eq!(
+            borders_out.len(),
+            lines.len(),
+            "{dir:?}: one border per line"
+        );
+        for (i, (line, (fill, border))) in lines
+            .iter()
+            .zip(fills_out.iter().zip(borders_out.iter()))
+            .enumerate()
+        {
+            // Every fragment rounds all four corners and draws all four border sides.
+            assert!(
+                fill.radii.iter().all(|&(rx, ry)| rx > 0.0 && ry > 0.0),
+                "{dir:?} line {i}: radii={:?}",
+                fill.radii
+            );
+            assert_eq!(
+                border.widths,
+                [2.0, 2.0, 2.0, 2.0],
+                "{dir:?} line {i}: all 4 border widths cloned"
+            );
+            let ink: Vec<_> = line
+                .glyphs
+                .iter()
+                .filter(|g| g.w > 0.0 && !line.text[g.range()].trim().is_empty())
+                .collect();
+            let lo = ink.iter().map(|g| g.x).fold(f32::INFINITY, f32::min);
+            let hi = ink
+                .iter()
+                .map(|g| g.x + g.w)
+                .fold(f32::NEG_INFINITY, f32::max);
+            assert!(
+                (fill.rect.0 - (lo - 10.0)).abs() < 0.25,
+                "{dir:?} line {i}: left={} expected={}",
+                fill.rect.0,
+                lo - 10.0
+            );
+            assert!(
+                (fill.rect.0 + fill.rect.2 - (hi + 10.0)).abs() < 0.25,
+                "{dir:?} line {i}: right={} expected={}",
+                fill.rect.0 + fill.rect.2,
+                hi + 10.0
+            );
         }
     }
 }

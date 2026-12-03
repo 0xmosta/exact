@@ -104,6 +104,8 @@ package struct Run: Hashable {
     /// Its inline boxes' room before its first glyph and after its last, in the paragraph's direction
     /// (`TextRun::edges`): a metric, kerned in (`TextEngine.kernInlineEdges`).
     package var inlineStart: CGFloat = 0, inlineEnd: CGFloat = 0
+    /// Cloned break insets (metric) and per-fragment clone paint flags/reaches (`LLP 1093 §5`).
+    package var cloneEdges = InlineCloneEdges(), boxDecorationBreakClone = false, cloneReaches: [InlineCloneReach] = []
 
     package static func == (lhs: Run, rhs: Run) -> Bool {
         guard lhs.size == rhs.size, lhs.weight == rhs.weight, lhs.family == rhs.family,
@@ -117,7 +119,8 @@ package struct Run: Hashable {
               lhs.backgroundBefore == rhs.backgroundBefore, lhs.backgroundAfter == rhs.backgroundAfter,
               lhs.backgroundAbove == rhs.backgroundAbove, lhs.backgroundBelow == rhs.backgroundBelow, lhs.border == rhs.border, lhs.outerBackgrounds == rhs.outerBackgrounds,
               lhs.indent == rhs.indent, lhs.hang == rhs.hang, lhs.box == rhs.box, lhs.atomIcon == rhs.atomIcon,
-              lhs.inlineStart == rhs.inlineStart, lhs.inlineEnd == rhs.inlineEnd else { return false }
+              lhs.inlineStart == rhs.inlineStart, lhs.inlineEnd == rhs.inlineEnd, lhs.cloneEdges == rhs.cloneEdges,
+              lhs.boxDecorationBreakClone == rhs.boxDecorationBreakClone, lhs.cloneReaches == rhs.cloneReaches else { return false }
         // CoreText's ranges address the original UTF16 source. Swift String's
         // canonical equality would alias NFC/NFD paragraphs with different
         // source lengths, so both equality and hashing use the exact UTF8.
@@ -165,8 +168,8 @@ package struct Run: Hashable {
         hasher.combine(hang)
         hasher.combine(box)
         hasher.combine(atomIcon)
-        hasher.combine(inlineStart)
-        hasher.combine(inlineEnd)
+        hasher.combine(inlineStart); hasher.combine(inlineEnd)
+        hasher.combine(cloneEdges); hasher.combine(boxDecorationBreakClone); hasher.combine(cloneReaches)
     }
     package init(text: String, size: CGFloat, weight: Int, family: Int, italic: Bool, lineHeight: CGFloat?, letterSpacing: CGFloat, numeric: Int = 0, ligatures: Int = 0, stretch: CGFloat = 100, variations: [FontAxis] = [], features: [FontFeature] = [], color: [Double]? = nil, decoration: String = "", href: String = "", background: [Double]? = nil, hidden: Bool = false, fixedInk: Bool = false, shadow: [Double]? = nil, stroke: [Double]? = nil, indent: CGFloat = 0, hang: Bool = false) {
         self.text = text
@@ -1092,7 +1095,7 @@ package final class TextEngine {
         }
         func next(_ plan: inout LineBreakPlan, _ start: Int, _ room: Double) -> Int {
             plan.next(typesetter, source: shape.attributed, text: text, start: start, room: room, offerWidth: width,
-                      breakWord: spec.overflowWrap != 0, length: length)
+                      breakWord: spec.overflowWrap != 0, length: length, insets: insets)
         }
         // What a line's trailing spaces add to its width that the box's measure leaves out, in its `room`
         func removed(_ line: CTLine, _ room: CGFloat) -> CGFloat {
@@ -1305,11 +1308,13 @@ package final class TextEngine {
         }
         if spec.overflowWrap == 2 {
             let source = attributed(spec), value = source.string as NSString
+            let cloneInsets = LineInsets(spec) { _ in 0 }
             var start = 0
             while start < value.length {
                 let range = value.rangeOfComposedCharacterSequence(at: start)
                 let line = CTLineCreateWithAttributedString(source.attributedSubstring(from: range))
-                widest = max(widest, CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil)))
+                let extra = cloneInsets.cloneStart(at: range.location) + cloneInsets.cloneEnd(endingAt: NSMaxRange(range), text: value, length: value.length)
+                widest = max(widest, CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil)) + extra)
                 start = NSMaxRange(range)
             }
             residency.putMinimum(identity, width: CSSLineBox.layoutWidth(widest))
@@ -1325,7 +1330,7 @@ package final class TextEngine {
         let source = resident?.attributed ?? attributed(spec)
         let typesetter = resident?.typesetter ?? CTTypesetterCreateWithAttributedString(source)
         var indent = spec.firstLineIndent
-        let edgeStarts = LineInsets.edgeStarts(spec.runs)
+        let edgeStarts = LineInsets.edgeStarts(spec.runs), cloneInsets = LineInsets(spec) { _ in 0 }
         let text = source.string as NSString
         let emergencyEnds = Set(spec.emergencyBreaks.map { $0 + 1 })
         let boundaries = (resident?.lineBreakBoundaries ?? lineBoundaries(text, length: text.length)).filter { !emergencyEnds.contains($0) }
@@ -1334,7 +1339,8 @@ package final class TextEngine {
             var line = CTTypesetterCreateLine(typesetter, range)
             if piece.hyphenated { line = Self.inkedSoftHyphen(line, source: source, range: range) }
             let leaves = TextEngine.breakRoom(endingAt: NSMaxRange(piece.range), in: source) // the next piece's
-            widest = max(widest, CSSLineBox.layoutWidth(CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil)) - leaves) + indent + piece.indent + (edgeStarts[piece.range.location] ?? 0))
+            let cloned = cloneInsets.cloneStart(at: piece.range.location) + cloneInsets.cloneEnd(endingAt: NSMaxRange(piece.range), text: text, length: text.length)
+            widest = max(widest, CSSLineBox.layoutWidth(CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil)) - leaves + cloned) + indent + piece.indent + (edgeStarts[piece.range.location] ?? 0))
             indent = 0
         }
         residency.putMinimum(identity, width: widest)
@@ -1440,6 +1446,7 @@ package final class TextEngine {
             // An image's box draws no ink of its own (LLP 1011.002).
             if let box = InlineBox(r) { made.box = box; made.hidden = true }
             made.inlineStart = CGFloat(r.inline_start); made.inlineEnd = CGFloat(r.inline_end)
+            made.cloneEdges = InlineCloneEdges(r)
             return made
         }
         // Markdown source arrives as one run; the archive expands it the

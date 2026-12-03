@@ -270,6 +270,7 @@ pub(crate) fn reserve(
             text: shown,
             style,
             edges: Default::default(),
+            clone_edges: Default::default(),
             inline: None,
         }];
         let request = TextMeasureRequest {

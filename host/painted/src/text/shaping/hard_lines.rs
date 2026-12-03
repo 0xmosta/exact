@@ -102,7 +102,7 @@ type Boxes = Vec<(usize, usize)>;
 /// A hard line's runs with no text: (byte offset in the line, run index).
 type Empties = Vec<(usize, usize)>;
 
-pub(super) type SplitLine<'a> = (usize, Cow<'a, str>, Pieces, Boxes, Empties);
+pub(in crate::text) type SplitLine<'a> = (usize, Cow<'a, str>, Pieces, Boxes, Empties);
 
 /// The paragraph's text split into hard lines as cosmic-text split it: at
 /// each paragraph separator (`\r\n` one), the last empty piece dropped,

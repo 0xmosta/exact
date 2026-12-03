@@ -179,6 +179,44 @@ pub(crate) const EDGE_ROWS: [crate::generated::StyleId; 8] = {
     ]
 };
 
+/// Cloned inline-axis box room (`box-decoration-break: clone`, CSS
+/// Fragmentation 3 §5.1) for a run enclosed by one or more cloned inline
+/// boxes, in points along the paragraph's direction.
+///
+/// - `start` and `end`: total inline room (padding, border and margin) of all
+///   enclosing `clone` boxes when a line breaks strictly inside this run.
+/// - `join_start` and `join_end`: the subset of `start` / `end` coming from
+///   enclosing `clone` ancestors shared with the preceding or following run,
+///   applied when a line breaks at the run boundary (on top of [`crate::InlineEdges`]).
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct InlineCloneEdges {
+    /// Cloned start room when a continuation line starts inside this run.
+    pub start: f32,
+    /// Cloned end room when a line breaks inside this run.
+    pub end: f32,
+    /// Cloned start room from ancestors continuing from the preceding run.
+    pub join_start: f32,
+    /// Cloned end room from ancestors continuing into the following run.
+    pub join_end: f32,
+}
+
+impl InlineCloneEdges {
+    /// Whether this run carries no cloned inline-box edges.
+    pub fn is_empty(self) -> bool {
+        self.start == 0.0 && self.end == 0.0 && self.join_start == 0.0 && self.join_end == 0.0
+    }
+
+    /// At `scale` of its size: a fitted paragraph's (LLP 1116.001 D1.4).
+    pub fn scaled(self, scale: f32) -> Self {
+        Self {
+            start: self.start * scale,
+            end: self.end * scale,
+            join_start: self.join_start * scale,
+            join_end: self.join_end * scale,
+        }
+    }
+}
+
 /// What the inline box a `text` inside a paragraph is takes along the line
 /// beside its text (`TextRun::edges`): its padding, border and margin on
 /// each inline side. A percentage is not read, as for an image (LLP 1011.002
@@ -239,6 +277,26 @@ fn makes_run(arena: &NodeArena, slot: u32) -> bool {
     }
 }
 
+/// First (`first`) or last leaf slot that makes a run under `slot`.
+fn edge_run_slot(arena: &NodeArena, slot: u32, first: bool) -> Option<u32> {
+    match arena.node_type(slot) {
+        crate::NodeType::Text if arena.is_shown_run(slot) => {
+            if arena.props(slot).str(crate::PropId::Text).is_some() {
+                return Some(slot);
+            }
+            let children = arena.children(slot);
+            let mut order: Box<dyn Iterator<Item = &u32>> = if first {
+                Box::new(children.iter())
+            } else {
+                Box::new(children.iter().rev())
+            };
+            order.find_map(|&c| edge_run_slot(arena, c, first))
+        }
+        crate::NodeType::Image if arena.is_run_image(slot) => Some(slot),
+        _ => None,
+    }
+}
+
 /// An inline box's padding and border, and its margin, on each inline side,
 /// as its taffy style resolves them, start and end by its paragraph's
 /// direction, in which hosts lay its runs out: a box's own `direction`
@@ -295,6 +353,80 @@ impl crate::NodeRef<'_> {
             return crate::InlineEdges::default();
         }
         background_reach(self.arena, self.slot).scaled(self.arena.fit_scale(self.slot))
+    }
+
+    /// For a `text` inside a paragraph, its own inline-axis `(inside, total)`
+    /// edges at its paragraph's fit scale, without descendants: `inside` is
+    /// its own padding + border (painted by `box-decoration-break: clone`),
+    /// `total` is padding + border + margin (reserved by line layout).
+    pub fn inline_own_edges(&self) -> (crate::InlineEdges, crate::InlineEdges) {
+        if !self.arena.is_inline_run(self.slot) {
+            return (crate::InlineEdges::default(), crate::InlineEdges::default());
+        }
+        let scale = self.arena.fit_scale(self.slot);
+        let (inside, margin) = box_sides(self.arena, self.slot);
+        let total = crate::InlineEdges {
+            start: inside.start + margin.start,
+            end: inside.end + margin.end,
+        };
+        (inside.scaled(scale), total.scaled(scale))
+    }
+
+    /// How far this inline box's border box covers a cloned break room of
+    /// descendant leaf run `leaf` (`box-decoration-break: clone`, CSS
+    /// Fragmentation 3 §5.1, LLP 1093 §5): returns `(clone_reach, join_reach)`,
+    /// at its paragraph's fit scale.
+    ///
+    /// - `clone_reach` applies when a line breaks strictly inside `leaf`:
+    ///   this box's own padding+border (if it is `clone`) plus the full inline
+    ///   edges of every `clone` box strictly between `leaf` and `self`.
+    /// - `join_reach` applies at `leaf`'s run boundaries and counts only boxes
+    ///   continuing past `leaf` on that side.
+    pub fn inline_clone_reach_at(
+        &self,
+        leaf: crate::ViewId,
+    ) -> (crate::InlineEdges, crate::InlineEdges) {
+        if !self.arena.is_inline_run(self.slot) {
+            return (crate::InlineEdges::default(), crate::InlineEdges::default());
+        }
+        let Some(leaf_slot) = self.arena.slot_of(leaf) else {
+            return (crate::InlineEdges::default(), crate::InlineEdges::default());
+        };
+        let mut clone_reach = crate::InlineEdges::default();
+        let mut join_reach = crate::InlineEdges::default();
+        let mut cur = leaf_slot;
+        loop {
+            if self.arena.style(cur).rare.box_decoration_break == crate::BoxDecorationBreak::Clone {
+                let (inside, margin) = box_sides(self.arena, cur);
+                let amt = if cur == self.slot {
+                    inside
+                } else {
+                    crate::InlineEdges {
+                        start: inside.start + margin.start,
+                        end: inside.end + margin.end,
+                    }
+                };
+                clone_reach.start += amt.start;
+                clone_reach.end += amt.end;
+                if cur != leaf_slot {
+                    if edge_run_slot(self.arena, cur, true) != Some(leaf_slot) {
+                        join_reach.start += amt.start;
+                    }
+                    if edge_run_slot(self.arena, cur, false) != Some(leaf_slot) {
+                        join_reach.end += amt.end;
+                    }
+                }
+            }
+            if cur == self.slot {
+                break;
+            }
+            let Some(parent) = self.arena.parent(cur) else {
+                return (crate::InlineEdges::default(), crate::InlineEdges::default());
+            };
+            cur = parent;
+        }
+        let scale = self.arena.fit_scale(self.slot);
+        (clone_reach.scaled(scale), join_reach.scaled(scale))
     }
 
     /// For a `text` inside a paragraph, how far its padding box stands

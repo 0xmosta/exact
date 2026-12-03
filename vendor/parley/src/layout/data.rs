@@ -148,6 +148,24 @@ pub enum BreakReason {
     Emergency,
 }
 
+/// Exact patch 25: inline-box cloned break insets for one canonical run
+/// (`box-decoration-break: clone`, CSS Fragmentation 3 §5.1).
+#[derive(Clone, Debug, PartialEq)]
+pub struct CloneSpan {
+    /// Byte range in the layout's text covered by this run (empty for an inline box).
+    pub range: Range<usize>,
+    /// Extra start room when a continuation line starts strictly inside `range`.
+    pub start: f32,
+    /// Extra end room when a line breaks strictly inside `range`.
+    pub end: f32,
+    /// Extra start room from continuing cloned ancestors at `range.start` (or this box).
+    pub join_start: f32,
+    /// Extra end room from continuing cloned ancestors at `range.end` (or this box).
+    pub join_end: f32,
+    /// Inline box id when this span belongs to an in-flow `InlineBox`.
+    pub inline_box: Option<u64>,
+}
+
 #[derive(Clone, Default, Debug, PartialEq)]
 pub(crate) struct LineData {
     /// Range of the source text.
@@ -164,6 +182,10 @@ pub(crate) struct LineData {
     pub(crate) num_spaces: usize,
     /// Text indent applied to this line.
     pub(crate) indent: f32,
+    /// Exact patch 25: cloned inline-box start room added to this line.
+    pub(crate) clone_start: f32,
+    /// Exact patch 25: cloned inline-box end room added to this line.
+    pub(crate) clone_end: f32,
 }
 
 impl LineData {
@@ -307,6 +329,8 @@ pub(crate) struct LayoutData<B: Brush> {
     pub(crate) tabs: Vec<(usize, u32, f32)>,
     /// The spaces justification widened, with their own advances.
     pub(crate) justified: Vec<(usize, f32)>,
+    /// Exact patch 25: per-run cloned break insets (`box-decoration-break: clone`).
+    pub(crate) clone_spans: Vec<CloneSpan>,
 }
 
 impl<B: Brush> Default for LayoutData<B> {
@@ -340,6 +364,7 @@ impl<B: Brush> Default for LayoutData<B> {
             hyphenated: Vec::new(),
             tabs: Vec::new(),
             justified: Vec::new(),
+            clone_spans: Vec::new(),
         }
     }
 }
@@ -368,6 +393,55 @@ impl<B: Brush> LayoutData<B> {
         self.hyphenated.clear();
         self.tabs.clear();
         self.justified.clear();
+        self.clone_spans.clear();
+    }
+
+    /// Exact patch 25: cloned start room when a continuation line begins at
+    /// text byte `byte`.
+    pub(crate) fn clone_start_at(&self, byte: usize) -> f32 {
+        for span in &self.clone_spans {
+            if span.inline_box.is_none() && span.range.start <= byte && byte < span.range.end {
+                return if byte == span.range.start {
+                    span.join_start
+                } else {
+                    span.start
+                };
+            }
+        }
+        0.0
+    }
+
+    /// Exact patch 25: cloned end room when a line breaks immediately before
+    /// text byte `byte` (i.e. ends at `byte`).
+    pub(crate) fn clone_end_before(&self, byte: usize) -> f32 {
+        for span in &self.clone_spans {
+            if span.inline_box.is_none() && span.range.start < byte && byte <= span.range.end {
+                return if byte == span.range.end {
+                    span.join_end
+                } else {
+                    span.end
+                };
+            }
+        }
+        0.0
+    }
+
+    /// Exact patch 25: cloned start room when a continuation line begins at
+    /// inline box `id`.
+    pub(crate) fn clone_start_for_box(&self, id: u64) -> f32 {
+        self.clone_spans
+            .iter()
+            .find(|s| s.inline_box == Some(id))
+            .map_or(0.0, |s| s.join_start)
+    }
+
+    /// Exact patch 25: cloned end room when a line breaks immediately after
+    /// inline box `id`.
+    pub(crate) fn clone_end_for_box(&self, id: u64) -> f32 {
+        self.clone_spans
+            .iter()
+            .find(|s| s.inline_box == Some(id))
+            .map_or(0.0, |s| s.join_end)
     }
 
     /// Exact patch 18: the cluster holding text byte `index`, with its run's
@@ -728,7 +802,11 @@ impl<B: Brush> LayoutData<B> {
         // The same for the max-content line, whose tabs can stand elsewhere.
         let mut trailing_max = 0.0_f32;
         let mut text_wrap_mode = TextWrapMode::Wrap;
-        for item in &self.items {
+        let has_clone = !self.clone_spans.is_empty();
+        let mut seen_content = false;
+        let mut prev_break_byte = 0_usize;
+        let mut after_wrapped_box = false;
+        for (item_pos, item) in self.items.iter().enumerate() {
             match item.kind {
                 LayoutItemKind::TextRun => {
                     let run = &self.runs[item.index];
@@ -739,6 +817,13 @@ impl<B: Brush> LayoutData<B> {
                         let style = &self.styles[cluster.info.style_index as usize];
                         let prev_text_wrap_mode = text_wrap_mode;
                         text_wrap_mode = style.text_wrap_mode;
+                        let range = cluster.text_range(run);
+                        if after_wrapped_box {
+                            if has_clone {
+                                running_min_width += self.clone_start_at(range.start);
+                            }
+                            after_wrapped_box = false;
+                        }
                         if boundary == Boundary::Mandatory
                             || (prev_text_wrap_mode == TextWrapMode::Wrap
                                 && (boundary == Boundary::Line
@@ -750,15 +835,28 @@ impl<B: Brush> LayoutData<B> {
                                 .filter(|_| boundary == Boundary::Line)
                                 .and_then(|i| self.soft_hyphen(i))
                                 .map_or(0.0, |h| h.1);
-                            min_width =
-                                min_width.max(running_min_width - trailing_whitespace + hyphen);
+                            let clone_end = if !has_clone || !seen_content {
+                                0.0
+                            } else if boundary == Boundary::Mandatory {
+                                self.clone_end_before(prev_break_byte)
+                            } else {
+                                self.clone_end_before(range.start)
+                            };
+                            min_width = min_width
+                                .max(running_min_width - trailing_whitespace + hyphen + clone_end);
+                            let clone_start = if has_clone {
+                                self.clone_start_at(range.start)
+                            } else {
+                                0.0
+                            };
                             if boundary == Boundary::Mandatory {
-                                max_width = max_width.max(running_max_width - trailing_max);
-                                running_max_width = indent_for(opts.each_line);
-                                running_min_width = indent_for(opts.each_line);
+                                max_width =
+                                    max_width.max(running_max_width - trailing_max + clone_end);
+                                running_max_width = indent_for(opts.each_line) + clone_start;
+                                running_min_width = indent_for(opts.each_line) + clone_start;
                                 max_line_start = running_max_width;
                             } else {
-                                running_min_width = indent_for(false);
+                                running_min_width = indent_for(false) + clone_start;
                             }
                             min_line_start = running_min_width;
                         }
@@ -788,6 +886,10 @@ impl<B: Brush> LayoutData<B> {
                         };
                         running_min_width += min_advance;
                         running_max_width += max_advance;
+                        seen_content = true;
+                        if whitespace != Whitespace::Newline {
+                            prev_break_byte = range.end;
+                        }
                         if whitespace.is_space_or_nbsp() || whitespace == Whitespace::Tab {
                             trailing_whitespace += min_advance;
                             trailing_max += max_advance;
@@ -803,12 +905,40 @@ impl<B: Brush> LayoutData<B> {
                     if ibox.kind == InlineBoxKind::InFlow {
                         running_max_width += ibox.width;
                         if text_wrap_mode == TextWrapMode::Wrap {
-                            min_width = min_width.max(running_min_width - trailing_whitespace);
-                            min_width = min_width.max(ibox.width);
+                            let before_end = if has_clone && seen_content {
+                                self.clone_end_before(prev_break_byte)
+                            } else {
+                                0.0
+                            };
+                            min_width =
+                                min_width.max(running_min_width - trailing_whitespace + before_end);
+                            let box_start = if has_clone && seen_content {
+                                self.clone_start_for_box(ibox.id)
+                            } else {
+                                0.0
+                            };
+                            let has_after = self.items[item_pos + 1..].iter().any(|next| {
+                                match next.kind {
+                                    LayoutItemKind::TextRun => {
+                                        !self.runs[next.index].cluster_range.is_empty()
+                                    }
+                                    LayoutItemKind::InlineBox => {
+                                        self.inline_boxes[next.index].kind == InlineBoxKind::InFlow
+                                    }
+                                }
+                            });
+                            let box_end = if has_clone && has_after {
+                                self.clone_end_for_box(ibox.id)
+                            } else {
+                                0.0
+                            };
+                            min_width = min_width.max(box_start + ibox.width + box_end);
                             running_min_width = 0.0;
+                            after_wrapped_box = true;
                         } else {
                             running_min_width += ibox.width;
                         }
+                        seen_content = true;
                     }
                     trailing_whitespace = 0.0;
                     trailing_max = 0.0;

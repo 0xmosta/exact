@@ -1189,15 +1189,12 @@ pub fn style_writes(id: u16, timeline: bool, written: bool) -> Result<Vec<Write>
         StyleId::TextWrapStyle => one("text-wrap-style", ""),
         // @ref LLP 1019 D12 — css.rs writes Firefox's Mac spelling too.
         StyleId::FontSmoothing => vec![
-            Write {
-                name: "-webkit-font-smoothing".into(),
-                unit: String::new(),
-                map: None,
-            },
-            with(
-                "-moz-osx-font-smoothing",
-                "v=>v==null?v:v==\"antialiased\"?\"grayscale\":\"auto\"",
-            ),
+            Write { name: "-webkit-font-smoothing".into(), unit: String::new(), map: None },
+            with("-moz-osx-font-smoothing", "v=>v==null?v:v==\"antialiased\"?\"grayscale\":\"auto\""),
+        ],
+        StyleId::BoxDecorationBreak => vec![
+            Write { name: "-webkit-box-decoration-break".into(), unit: String::new(), map: None },
+            Write { name: "box-decoration-break".into(), unit: String::new(), map: None },
         ],
         // A row's word to CSS's two (host/web/src/css.rs `text_box_edge`).
         StyleId::TextBoxEdge => vec![with(

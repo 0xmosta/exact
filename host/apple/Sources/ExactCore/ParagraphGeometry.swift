@@ -238,6 +238,8 @@ package struct LineInsets {
     /// Where a later run with an inline box's start room begins, the room a
     /// line starting there takes (`TextEngine.kernInlineEdges`).
     package var edgeStarts: [Int: CGFloat] = [:]
+    /// Per-run cloned break insets (`box-decoration-break: clone`, LLP 1093 §5).
+    package var cloneSpans: [CloneSpanEntry] = []
 
     package init() {}
     /// `spec`'s; `marker` is the width of a hung run's UTF-16 range, as
@@ -245,6 +247,7 @@ package struct LineInsets {
     package init(_ spec: Spec, marker: (CFRange) -> CGFloat) {
         textIndent = spec.firstLineIndent; rtl = spec.direction == 1
         edgeStarts = Self.edgeStarts(spec.runs)
+        cloneSpans = Self.cloneSpans(spec.runs)
         if spec.natural { bases = TextEngine.naturalBases(spec.runs.map(\.text).joined(), fallback: spec.direction) }
         guard spec.runs.contains(where: { $0.indent != 0 }) else { return }
         var open: (start: Int, first: CGFloat, rest: CGFloat)?
@@ -272,7 +275,7 @@ package struct LineInsets {
     /// The inset of the line that starts at UTF-16 `location`: how far
     /// right its start moves (`left`) and how much room it gives (`width`).
     package func at(_ location: Int) -> (left: CGFloat, width: CGFloat) {
-        var width: CGFloat = location == 0 ? textIndent : edgeStarts[location] ?? 0
+        var width: CGFloat = location == 0 ? textIndent : (edgeStarts[location] ?? 0) + cloneStart(at: location)
         var lo = 0, hi = heads.count
         while lo < hi { let mid = (lo + hi) / 2; if heads[mid].start <= location { lo = mid + 1 } else { hi = mid } }
         if lo > 0, location < heads[lo - 1].end {

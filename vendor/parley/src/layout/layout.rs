@@ -181,14 +181,21 @@ impl<B: Brush> Layout<B> {
         self.data.add_advance_after(index, amount);
     }
 
-    /// Exact patch 18: `amount` more advance before the cluster holding text
-    /// byte `index` (an inline box's start padding before its text), kept
+    /// Exact patch 18: `amount` more advance before the glyphs of the cluster
+    /// holding text byte `index` (an inline box's start padding before its text), kept
     /// with that cluster where a line breaks, as Chrome keeps a `<span>`'s
     /// padding with its text. It is the cluster's, not its glyphs': a host
     /// placing glyphs itself draws them that much on. Call before breaking
     /// lines.
     pub fn add_lead(&mut self, index: usize, amount: f32) {
         self.data.add_lead(index, amount);
+    }
+
+    /// Exact patch 25: inline-box cloned break insets (`box-decoration-break:
+    /// clone`, CSS Fragmentation 3 §5.1) for spans in this layout. Call before
+    /// breaking lines or computing content widths.
+    pub fn set_clone_spans(&mut self, spans: Vec<crate::layout::CloneSpan>) {
+        self.data.clone_spans = spans;
     }
 
     /// Returns line breaker to compute lines for the layout.

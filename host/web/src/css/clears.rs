@@ -88,6 +88,9 @@ pub(super) fn push(out: &mut String, id: StyleId, press: bool) -> bool {
         FontSmoothing => {
             out.push_str("-webkit-font-smoothing:unset;-moz-osx-font-smoothing:unset;")
         }
+        BoxDecorationBreak => {
+            out.push_str("-webkit-box-decoration-break:unset;box-decoration-break:unset;")
+        }
         _ => {
             property(out, id);
             out.push_str(":unset;");
@@ -118,6 +121,17 @@ mod tests {
         let css = super::super::css_text(&style, &[]).0;
         assert!(
             css.contains("-webkit-font-smoothing:unset;-moz-osx-font-smoothing:unset;"),
+            "{css}"
+        );
+    }
+
+    #[test]
+    fn a_cleared_box_decoration_break_unsets_both_spellings() {
+        let mut style = StyleProps::default();
+        style.written.set(StyleId::BoxDecorationBreak);
+        let css = super::super::css_text(&style, &[]).0;
+        assert!(
+            css.contains("-webkit-box-decoration-break:unset;box-decoration-break:unset;"),
             "{css}"
         );
     }

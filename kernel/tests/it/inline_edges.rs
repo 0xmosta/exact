@@ -318,3 +318,143 @@ fn a_runs_padding_written_later_measures_its_paragraph_again() {
         width(&k)
     );
 }
+
+/// `box-decoration-break: clone` (CSS Fragmentation 3 §5.1, LLP 1093 §5):
+/// each run inside a cloned box carries its enclosing cloned edges, and
+/// `join_start`/`join_end` carry only the ancestors that continue across a
+/// run boundary. `inline_own_edges` separates painted padding+border from
+/// layout-reserved padding+border+margin.
+#[test]
+fn cloned_inline_edges_track_own_and_continuing_ancestors() {
+    let k = verse(
+        &[
+            (StyleId::BoxDecorationBreak, "clone"),
+            (StyleId::PaddingLeft, "10px"),
+            (StyleId::PaddingRight, "6px"),
+            (StyleId::MarginLeft, "4px"),
+            (StyleId::BorderStyleRight, "solid"),
+            (StyleId::BorderWidthRight, "2px"),
+        ],
+        &[
+            (StyleId::PaddingLeft, "3px"),
+            (StyleId::PaddingRight, "5px"),
+        ],
+    );
+    let runs = k.node(2).unwrap().text_runs();
+    // Run 0 is `"1"` inside outer(clone: start=14, end=8) > inner(slice: start=3, end=5).
+    // Run 1 is `"The"` directly inside outer(clone). Run 2 is `"."` outside both.
+    assert_eq!(
+        runs[0].clone_edges,
+        exact_kernel::InlineCloneEdges {
+            start: 14.0,
+            end: 8.0,
+            join_start: 0.0,
+            join_end: 8.0,
+        }
+    );
+    assert_eq!(
+        runs[1].clone_edges,
+        exact_kernel::InlineCloneEdges {
+            start: 14.0,
+            end: 8.0,
+            join_start: 14.0,
+            join_end: 0.0,
+        }
+    );
+    assert_eq!(runs[2].clone_edges, Default::default());
+    // Outer's own edges split painted inside (pad+border) from total (+margin).
+    assert_eq!(
+        k.node(3).unwrap().inline_own_edges(),
+        (
+            InlineEdges {
+                start: 10.0,
+                end: 8.0
+            },
+            InlineEdges {
+                start: 14.0,
+                end: 8.0
+            },
+        )
+    );
+}
+
+/// Wrapping a `box-decoration-break: clone` span reserves cloned start and
+/// end room on every fragment, including in `min-content`, and toggling the
+/// property remeasures the paragraph.
+#[test]
+fn cloned_inline_box_reserves_edges_at_line_wraps_and_min_content() {
+    use exact_kernel::{AxisOffer, MonospaceMeasurer, TextMeasureRequest, TextMeasurer};
+    let make = |body: &str, width: &str| {
+        let mut k = Kernel::with_monospace();
+        k.apply(
+            0,
+            1,
+            &[
+                create(1, NodeType::View),
+                create(2, NodeType::Text),
+                create(3, NodeType::Text),
+                text(3, body),
+                style(1, &[(StyleId::Width, width)]),
+                style(2, &[(StyleId::FontSize, "10px"), (StyleId::Width, width)]),
+                style(
+                    3,
+                    &[
+                        (StyleId::PaddingLeft, "10px"),
+                        (StyleId::PaddingRight, "10px"),
+                    ],
+                ),
+                Op::SetChildren {
+                    id: 2,
+                    children: vec![3],
+                },
+                Op::SetChildren {
+                    id: 1,
+                    children: vec![2],
+                },
+                Op::AttachRoot { id: 1 },
+            ],
+        )
+        .unwrap();
+        k.compute_layout(1, Offer::definite(400.0, 600.0)).unwrap();
+        k
+    };
+    let min_width = |k: &Kernel| {
+        let node = k.node(2).unwrap();
+        let paragraph = node.paragraph();
+        let runs = node.text_runs();
+        MonospaceMeasurer::default()
+            .measure(&TextMeasureRequest {
+                paragraph,
+                runs: &runs,
+                width: AxisOffer::MinContent,
+                height: AxisOffer::MaxContent,
+                exclusions: &[],
+                atoms: Default::default(),
+            })
+            .width
+    };
+
+    // At 10px font, glyph advance = 6px. "aaaa" = 24px, space = 6px, "bbbb" = 24px.
+    // Slice min-content: 10 + 24 = 34px.
+    let mut k = make("aaaa bbbb", "60px");
+    let slice_min = min_width(&k);
+    assert!((slice_min - 34.0).abs() < 1e-3, "slice min={slice_min}");
+
+    // Clone min-content: 10 + 24 + 10 = 44px.
+    k.apply(1, 2, &[style(3, &[(StyleId::BoxDecorationBreak, "clone")])])
+        .unwrap();
+    k.compute_layout(1, Offer::definite(400.0, 600.0)).unwrap();
+    let clone_min = min_width(&k);
+    assert!((clone_min - 44.0).abs() < 1e-3, "clone min={clone_min}");
+
+    // At 46px width with "aa bb cc": under slice, line 1 fits "aa bb"
+    // (10 + 12 + 6 + 12 = 40 <= 46) -> 2 lines; under clone, line 1 needs
+    // +10 end room (50 > 46) -> wraps earlier to 3 lines and grows height.
+    let mut k2 = make("aa bb cc", "46px");
+    let h_slice = k2.node(2).unwrap().frame.height;
+    k2.apply(1, 2, &[style(3, &[(StyleId::BoxDecorationBreak, "clone")])])
+        .unwrap();
+    k2.compute_layout(1, Offer::definite(400.0, 600.0)).unwrap();
+    let h_clone = k2.node(2).unwrap().frame.height;
+    assert!(h_clone > h_slice, "slice={h_slice} clone={h_clone}");
+}

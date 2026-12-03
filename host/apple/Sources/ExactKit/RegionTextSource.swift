@@ -33,6 +33,7 @@ package struct RegionTextRun: Sendable {
     /// Its inline boxes' room beside its text (`Run.inlineStart`, `inlineEnd`).
     package let inlineStart: CGFloat
     package let inlineEnd: CGFloat
+    package let cloneEdges: InlineCloneEdges
     package let color: CGColor
     /// `Run.fixedInk`: its colour is one its author fixed.
     package let fixedInk: Bool
@@ -109,6 +110,7 @@ package final class RegionTextSource: Sendable {
             let nativeStrikeColor = (paint[.strikethroughColor] as? PlatformColor)?.cgColor
             return RegionTextRun(text: run.text, font: font(run), lineHeight: run.lineHeight,
                                  letterSpacing: run.letterSpacing, inlineStart: run.inlineStart, inlineEnd: run.inlineEnd,
+                                 cloneEdges: run.cloneEdges,
                                  color: TextEngine.color(run.color ?? spec.color).cgColor,
                                  fixedInk: run.fixedInk && run.color != nil,
                                  underline: nativeUnderline,
@@ -156,6 +158,7 @@ package final class RegionTextSource: Sendable {
         var value = LineInsets()
         value.textIndent = textIndent; value.rtl = direction == 1; value.bases = bases
         value.edgeStarts = LineInsets.edgeStarts(runs.map { (text: $0.text, start: $0.inlineStart) })
+        value.cloneSpans = LineInsets.cloneSpans(runs.map { (text: $0.text, clone: $0.cloneEdges) })
         return value
     }
 
@@ -205,7 +208,7 @@ package final class RegionTextSource: Sendable {
             value.append(NSAttributedString(string: run.text, attributes: attributes))
         }
         let rooms = runs.map { (text: $0.text, start: $0.inlineStart, end: $0.inlineEnd) }
-        TextEngine.kernInlineEdges(value, runs: rooms, rtl: direction == 1)
+        TextEngine.kernInlineEdges(value, runs: runs.map { (text: $0.text, start: $0.inlineStart, end: $0.inlineEnd, clone: $0.cloneEdges) }, rtl: direction == 1)
         TextEngine.setBaseDirection(value, bases: bases.isEmpty ? [(start: 0, rtl: direction == 1)] : bases)
         let empties = runs.indices.compactMap { i -> EmptyRun? in
             guard runs[i].text.isEmpty, let background = runs[i].background else { return nil }

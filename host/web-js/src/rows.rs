@@ -397,6 +397,10 @@ impl Em<'_> {
                     ("user-select".into(), String::new(), unsaid()),
                 ]
             }
+            StyleId::BoxDecorationBreak => vec![
+                ("-webkit-box-decoration-break".into(), String::new(), None),
+                ("box-decoration-break".into(), String::new(), None),
+            ],
             StyleId::PressTranslate => {
                 let press = self.uses.rt("pressFeedback");
                 let _ = write!(self.out, "{press}();");

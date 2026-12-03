@@ -63,6 +63,7 @@ fn run(text: &str) -> TextRun<'_> {
         text: text.into(),
         style: exact_kernel::TextStyle::from_style(&StyleProps::default()),
         edges: Default::default(),
+        clone_edges: Default::default(),
         inline: None,
     }
 }

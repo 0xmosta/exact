@@ -258,18 +258,42 @@ impl Lines {
     }
 }
 
-/// Which of a run's rooms (`Run::edges`) a room is.
+/// Which of a run's rooms (`Run::edges` or `Run::clone_edges`) a room is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RoomKind {
     /// Its inline box's start, beside its first character.
     Start,
     /// Its end, beside its last character.
     End,
+    /// Cloned start room on a continuation line strictly inside a run.
+    CloneStart,
+    /// Cloned end room on a broken line strictly inside a run.
+    CloneEnd,
+    /// Cloned start room from continuing ancestors at a run's start.
+    JoinStart,
+    /// Cloned end room from continuing ancestors at a run's end.
+    JoinEnd,
     /// The whole box of a run with no text, before the character after it.
     Before,
     /// The whole box of a run with no text at the end of its line's text,
     /// after the character before it.
     After,
+}
+
+impl RoomKind {
+    pub(crate) fn is_start(self) -> bool {
+        matches!(
+            self,
+            RoomKind::Start | RoomKind::CloneStart | RoomKind::JoinStart
+        )
+    }
+
+    pub(crate) fn is_outer(self) -> bool {
+        matches!(
+            self,
+            RoomKind::CloneStart | RoomKind::CloneEnd | RoomKind::JoinStart | RoomKind::JoinEnd
+        )
+    }
 }
 
 /// One room in a hard line, as it is shaped: on the cluster holding byte
@@ -298,12 +322,16 @@ pub struct LayoutRoom {
     pub kind: RoomKind,
 }
 
-/// A hard line's rooms, its images' start rooms by run, and whether its
-/// paragraph, and so each inline box in it, is right to left.
+/// A hard line's rooms, its images' start rooms by run, its per-run cloned
+/// break spans, and whether its paragraph, and so each inline box in it, is
+/// right to left.
 #[derive(Clone, Copy)]
 pub(super) struct Rooms<'a> {
     pub rooms: &'a [Room],
     pub boxes: &'a [(u32, f32)],
+    pub clone_spans: &'a [super::clone_edges::HardCloneSpan],
+    pub text: &'a str,
+    pub preserves: bool,
     pub rtl: bool,
 }
 
@@ -311,6 +339,9 @@ impl Rooms<'_> {
     pub const NONE: Rooms<'static> = Rooms {
         rooms: &[],
         boxes: &[],
+        clone_spans: &[],
+        text: "",
+        preserves: false,
         rtl: false,
     };
 }
@@ -343,7 +374,7 @@ fn place(order: &[Placed], ends: &[usize], rooms: &[Room], rtl: bool) -> Vec<(us
             RoomKind::After => (k, !glyph_rtl),
             kind => {
                 let mine = |c: &Placed| c.is_some_and(|(start, _)| room.span.contains(&start));
-                let right = (kind == RoomKind::Start) == rtl;
+                let right = kind.is_start() == rtl;
                 if right {
                     let run = order[k..].iter().take_while(|c| mine(c)).count();
                     (k + run.max(1) - 1, true)
@@ -355,13 +386,19 @@ fn place(order: &[Placed], ends: &[usize], rooms: &[Room], rtl: bool) -> Vec<(us
         };
         out.push((k, right, i));
     }
-    // Logical order away from the text on a start side, towards it on an end side.
+    // Logical order away from the text on a start side, towards it on an end side;
+    // continuing cloned ancestor rooms stand outside inner run rooms.
     out.sort_by_key(|&(k, right, i)| {
-        let away = match rooms[i].kind {
-            RoomKind::Start | RoomKind::Before => right,
-            RoomKind::End | RoomKind::After => !right,
+        let kind = rooms[i].kind;
+        let away = match kind {
+            RoomKind::Start | RoomKind::CloneStart | RoomKind::JoinStart | RoomKind::Before => {
+                right
+            }
+            RoomKind::End | RoomKind::CloneEnd | RoomKind::JoinEnd | RoomKind::After => !right,
         };
-        (k, right, if away { usize::MAX - i } else { i })
+        let outer = kind.is_outer();
+        let side_order = if right { outer } else { !outer };
+        (k, right, side_order, if away { usize::MAX - i } else { i })
     });
     out
 }
@@ -388,13 +425,34 @@ pub(super) fn extract(
     let line_index = out.lines.len() as u32;
     // The rooms shaped on this line, and where each is drawn.
     let mut placed = Vec::new();
-    let mut here: &[Room] = &[];
+    let mut static_here: &[Room] = &[];
     if !rooms.rooms.is_empty() {
         let range = line.text_range();
         let from = rooms.rooms.partition_point(|r| r.at < range.start);
         let to = rooms.rooms.partition_point(|r| r.at < range.end);
-        here = &rooms.rooms[from..to];
+        static_here = &rooms.rooms[from..to];
     }
+    let (clone_start, clone_end) = line.clone_insets();
+    let mut dynamic = Vec::new();
+    if clone_start != 0.0 || clone_end != 0.0 {
+        super::clone_edges::dynamic_clone_rooms(
+            line,
+            rooms.text,
+            rooms.preserves,
+            rooms.clone_spans,
+            &mut dynamic,
+        );
+    }
+    let combined: Vec<Room>;
+    let here: &[Room] = if dynamic.is_empty() {
+        static_here
+    } else {
+        let mut all = Vec::with_capacity(static_here.len() + dynamic.len());
+        all.extend_from_slice(static_here);
+        all.extend(dynamic);
+        combined = all;
+        &combined
+    };
     if !here.is_empty() {
         let mut order: Vec<Placed> = Vec::new();
         let mut ends = Vec::new();
@@ -418,7 +476,12 @@ pub(super) fn extract(
     }
     let mut next = 0;
     let mut pen = m.offset + m.inline_min_coord + shift;
-    let mut content = 0.0f32;
+    let mut content = clone_start + clone_end;
+    // Handle cloned rooms on a line whose edge is an in-flow InlineBox (no
+    // text cluster at that edge).
+    let box_start =
+        clone_start != 0.0 && !here.iter().any(|r| r.kind.is_start() && r.kind.is_outer());
+    let box_end = clone_end != 0.0 && !here.iter().any(|r| !r.kind.is_start() && r.kind.is_outer());
     let mut k = 0usize;
     // Draw the rooms placed at visual cluster `k` on one side, moving the pen.
     let rooms_at = |k: usize, right: bool, pen: &mut f32, out: &mut Lines, next: &mut usize| {
@@ -435,6 +498,29 @@ pub(super) fn extract(
             *next += 1;
         }
     };
+    if box_start && !rooms.rtl {
+        if let Some(parley::LineItem::InlineBox(b)) = line.items_nonpositioned().next() {
+            out.rooms.push(LayoutRoom {
+                line: line_index,
+                x: pen,
+                w: clone_start,
+                run: b.id as u32,
+                kind: RoomKind::JoinStart,
+            });
+            pen += clone_start;
+        }
+    } else if box_end && rooms.rtl {
+        if let Some(parley::LineItem::InlineBox(b)) = line.items_nonpositioned().next() {
+            out.rooms.push(LayoutRoom {
+                line: line_index,
+                x: pen,
+                w: clone_end,
+                run: b.id as u32,
+                kind: RoomKind::JoinEnd,
+            });
+            pen += clone_end;
+        }
+    }
     for item in line.items_nonpositioned() {
         let run = match item {
             parley::LineItem::Run(run) => run,
@@ -477,9 +563,13 @@ pub(super) fn extract(
                     next = c.next_logical();
                 }
             }
-            // The rooms shaped with this cluster, which its advance holds.
+            // Only static rooms (`add_lead`) are folded into `cluster.advance()`.
             let start = cluster.text_range().start;
-            let room: f32 = here.iter().filter(|r| r.at == start).map(|r| r.w).sum();
+            let room: f32 = static_here
+                .iter()
+                .filter(|r| r.at == start)
+                .map(|r| r.w)
+                .sum();
             rooms_at(k, false, &mut pen, out, &mut next);
             // A single glyph Parley keeps in its cluster takes the cluster's
             // advance, room included: the room is not the glyph's.
@@ -507,6 +597,27 @@ pub(super) fn extract(
             }
             rooms_at(k, true, &mut pen, out, &mut next);
             k += 1;
+        }
+    }
+    if box_end && !rooms.rtl {
+        if let Some(parley::LineItem::InlineBox(b)) = line.items_nonpositioned().last() {
+            out.rooms.push(LayoutRoom {
+                line: line_index,
+                x: pen,
+                w: clone_end,
+                run: b.id as u32,
+                kind: RoomKind::JoinEnd,
+            });
+        }
+    } else if box_start && rooms.rtl {
+        if let Some(parley::LineItem::InlineBox(b)) = line.items_nonpositioned().last() {
+            out.rooms.push(LayoutRoom {
+                line: line_index,
+                x: pen,
+                w: clone_start,
+                run: b.id as u32,
+                kind: RoomKind::JoinStart,
+            });
         }
     }
     #[cfg(test)]

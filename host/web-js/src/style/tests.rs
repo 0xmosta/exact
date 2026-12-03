@@ -292,6 +292,18 @@ fn bound_font_smoothing_writes_the_prefixed_property() {
     assert!(writes[1].map.unwrap().contains("grayscale"));
 }
 
+/// LLP 1093 §5: bound `box-decoration-break` writes both the `-webkit-` and
+/// unprefixed CSS properties.
+#[test]
+fn bound_box_decoration_break_writes_both_spellings() {
+    let writes = style_writes(StyleId::BoxDecorationBreak as u16, false, true).unwrap();
+    assert_eq!(writes.len(), 2);
+    assert_eq!(writes[0].name, "-webkit-box-decoration-break");
+    assert_eq!(writes[0].map, None);
+    assert_eq!(writes[1].name, "box-decoration-break");
+    assert_eq!(writes[1].map, None);
+}
+
 /// The write of `property` on the node with test id `v` in `view`, a view
 /// line under `state s = ""`.
 fn bound_write(view: &str, property: &str) -> String {

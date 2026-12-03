@@ -22,10 +22,14 @@ package enum TextMetricKey {
         // An image's box (LLP 1011.002), as its request's hashes.
         if let b = r.box { h.combine(b) }
         edges(Float(r.inlineStart), Float(r.inlineEnd), &h)
+        cloneEdges(Float(r.cloneEdges.start), Float(r.cloneEdges.end), Float(r.cloneEdges.joinStart), Float(r.cloneEdges.joinEnd), &h)
     }
     /// A run's inline edges, where it has any, as a request's hash them.
     private static func edges(_ start: Float, _ end: Float, _ h: inout Hasher) {
         if start != 0 || end != 0 { h.combine(start); h.combine(end) }
+    }
+    private static func cloneEdges(_ start: Float, _ end: Float, _ joinStart: Float, _ joinEnd: Float, _ h: inout Hasher) {
+        if start != 0 || end != 0 || joinStart != 0 || joinEnd != 0 { h.combine(start); h.combine(end); h.combine(joinStart); h.combine(joinEnd) }
     }
     private static func fields(_ r: ExactTextRun, _ h: inout Hasher) {
         fields(CGFloat(r.font_size), Int(r.font_weight), Int(r.font_family), r.italic != 0,
@@ -33,6 +37,7 @@ package enum TextMetricKey {
                Int(r.font_variant_numeric), Int(r.font_variant_ligatures), CGFloat(r.font_stretch), FontAxis.of(r), FontFeature.of(r), &h)
         if let b = InlineBox(r) { h.combine(b) }
         edges(r.inline_start, r.inline_end, &h)
+        cloneEdges(r.clone_start, r.clone_end, r.join_start, r.join_end, &h)
     }
     package static func hash(_ spec: Spec) -> Int {
         var h = Hasher()
@@ -93,6 +98,7 @@ package enum TextMetricKey {
             && FontFeature.of(raw) == owned.features
             && InlineBox(raw) == owned.box
             && CGFloat(raw.inline_start) == owned.inlineStart && CGFloat(raw.inline_end) == owned.inlineEnd
+            && InlineCloneEdges(raw) == owned.cloneEdges
     }
     package static func matches(_ request: ExactMeasureRequest, _ geometry: Spec) -> Bool {
         // An expanded Markdown request has more runs than its one source run;
@@ -177,6 +183,8 @@ extension Spec {
             value.runs[i].backgroundAbove = 0
             value.runs[i].backgroundBelow = 0
             value.runs[i].border = nil
+            value.runs[i].boxDecorationBreakClone = false
+            value.runs[i].cloneReaches = []
             value.runs[i].outerBackgrounds = []
             value.runs[i].shadow = nil
             value.runs[i].stroke = nil
@@ -209,6 +217,8 @@ package struct TextPaint: Hashable {
         let backgroundRadii: [InlineRadius]
         let backgroundReach: [CGFloat]
         let border: InlineBorder?
+        let boxDecorationBreakClone: Bool
+        let cloneReaches: [InlineCloneReach]
         let outerBackgrounds: [OuterBackground]
         let shadow: [Double]?
         let stroke: [Double]?
@@ -219,6 +229,7 @@ package struct TextPaint: Hashable {
             decorationSpec = r.decorationSpec; href = r.href
             background = r.background; backgroundBox = r.backgroundBox; backgroundRadii = r.backgroundRadii
             backgroundReach = [r.backgroundBefore, r.backgroundAfter, r.backgroundAbove, r.backgroundBelow]; border = r.border
+            boxDecorationBreakClone = r.boxDecorationBreakClone; cloneReaches = r.cloneReaches
             outerBackgrounds = r.outerBackgrounds
             shadow = r.shadow; stroke = r.stroke; atomIcon = r.atomIcon
         }
@@ -229,7 +240,8 @@ package struct TextPaint: Hashable {
             run.background = background; run.backgroundBox = backgroundBox; run.backgroundRadii = backgroundRadii
             (run.backgroundBefore, run.backgroundAfter) = (backgroundReach[0], backgroundReach[1])
             (run.backgroundAbove, run.backgroundBelow) = (backgroundReach[2], backgroundReach[3])
-            run.border = border; run.outerBackgrounds = outerBackgrounds
+            run.border = border; run.boxDecorationBreakClone = boxDecorationBreakClone; run.cloneReaches = cloneReaches
+            run.outerBackgrounds = outerBackgrounds
             run.shadow = shadow; run.stroke = stroke; run.atomIcon = atomIcon
         }
     }

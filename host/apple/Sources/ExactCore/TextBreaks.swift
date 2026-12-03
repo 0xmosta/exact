@@ -77,7 +77,7 @@ package struct LineBreakPlan {
     /// The next line's length from `start` in `room`, as `suggest`, where a
     /// soft hyphen's break shows one, which must fit too (`fitSoftHyphen`).
     package mutating func next(_ typesetter: CTTypesetter, source: NSAttributedString, text: NSString, start: Int, room: Double,
-                       offerWidth: CGFloat, breakWord: Bool, length: Int) -> Int {
+                       offerWidth: CGFloat, breakWord: Bool, length: Int, insets: LineInsets = LineInsets()) -> Int {
         advance(to: start)
         let plan = self
         func suggest(_ room: Double) -> Int {
@@ -85,8 +85,10 @@ package struct LineBreakPlan {
         }
         let count = TextEngine.fitSoftHyphen(start: start, count: suggest(room), room: room, boundaries: boundaries, source: source,
                                              typesetter: typesetter, length: length, retry: suggest)
-        return TextEngine.breakBeforeRoom(typesetter, source: source, start: start, count: count, room: room, boundaries: boundaries,
-                                          hard: hardIndex < hardEnds.count ? hardEnds[hardIndex] : length)
+        let adjusted = TextEngine.breakBeforeRoom(typesetter, source: source, start: start, count: count, room: room, boundaries: boundaries,
+                                                  hard: hardIndex < hardEnds.count ? hardEnds[hardIndex] : length)
+        return TextEngine.fitCloneEnd(typesetter, source: source, text: text, start: start, count: adjusted, room: room,
+                                      offerWidth: offerWidth, breakWord: breakWord, length: length, insets: insets, retry: suggest)
     }
 
     /// CSS `text-wrap-style: balance` (LLP 1001 §6) as Blink does it
@@ -117,7 +119,8 @@ package struct LineBreakPlan {
         func taken(_ start: Int, _ count: Int, _ room: Double) -> CGFloat {
             let range = CFRangeMake(start, count)
             let own = TextEngine.inkedSoftHyphen(CTTypesetterCreateLine(typesetter, range), source: source, range: range)
-            return CGFloat(CTLineGetTypographicBounds(own, nil, nil, nil)) - removed(own, CGFloat(room))
+            let ce = insets.cloneEnd(endingAt: start + count, text: source.string as NSString, length: length)
+            return CGFloat(CTLineGetTypographicBounds(own, nil, nil, nil)) - removed(own, CGFloat(room)) + ce
         }
         // The greedy lines' lengths at `limit`, with their widths' sum, or
         // nil for more than six or one that overflows its room.
@@ -183,6 +186,7 @@ package struct LineBreakPlan {
     /// line, as in Blink.
     private func scored(_ limit: Double, lines: Int, until: Int, fontSize: CGFloat, justified: Bool, insets: LineInsets,
                         typesetter: CTTypesetter, source: NSAttributedString) -> [Int]? {
+        guard insets.cloneSpans.isEmpty else { return nil }
         let text = source.string as NSString
         guard until > 0, text.range(of: "\t", range: NSRange(location: 0, length: until)).location == NSNotFound else { return nil }
         // Each UTF-16 unit's place from the start: its glyphs' advances, in logical order.

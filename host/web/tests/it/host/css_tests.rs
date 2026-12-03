@@ -816,3 +816,23 @@ fn user_select_writes_the_webkit_name_too() {
         );
     }
 }
+
+/// WebKit and Chromium require `-webkit-box-decoration-break` alongside the
+/// standard name (CSS Fragmentation 3 §5.1, LLP 1093 §5).
+#[test]
+fn box_decoration_break_writes_the_webkit_name_too() {
+    use exact_kernel::{StyleId, StyleProps, StyleValue};
+    for value in ["slice", "clone"] {
+        let mut s = StyleProps::default();
+        s.set_dynamic(StyleId::BoxDecorationBreak, &StyleValue::Text(value.into()))
+            .unwrap();
+        let (css, skipped) = css_text(&s, &[]);
+        assert!(skipped.is_empty(), "{skipped:?}");
+        assert!(
+            css.contains(&format!(
+                "-webkit-box-decoration-break:{value};box-decoration-break:{value};"
+            )),
+            "{css}"
+        );
+    }
+}

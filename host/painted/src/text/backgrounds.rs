@@ -23,6 +23,17 @@ pub(crate) struct InlineBackground {
     pub above: f32,
     pub below: f32,
     pub border: Option<InlineBorder>,
+    /// Whether `box-decoration-break: clone` clones padding, borders and
+    /// border radii on every wrapped fragment (CSS Fragmentation 3 §5.1,
+    /// LLP 1093 §5).
+    pub clone: bool,
+    /// How far this box's border box covers a cloned break room strictly inside
+    /// its leaf run (its own padding+border if `clone`, plus inner `clone`
+    /// boxes' total edges).
+    pub clone_reach: exact_kernel::InlineEdges,
+    /// How far this box's border box covers a cloned join room at a run
+    /// boundary (only continuing `clone` ancestors past this leaf run).
+    pub join_clone_reach: exact_kernel::InlineEdges,
     /// The boxes around it with backgrounds of their own, nearest first,
     /// which paint under it.
     pub outer: Vec<InlineBackground>,
@@ -115,12 +126,20 @@ impl Paragraph {
         backgrounds: &[Option<InlineBackground>],
         env: &Env,
     ) -> Vec<InlinePaint> {
-        // The room beside a box (`Run::edges`) is no glyph's ink: only its
-        // own boxes' reach covers it, read by character.
-        let edged = self.source.spec.runs.iter().any(|r| !r.edges.is_empty());
+        // The room beside a box (`Run::edges` / `Run::clone_edges`) is no
+        // glyph's ink: only its own boxes' reach covers it, read by character.
+        let edged = self
+            .source
+            .spec
+            .runs
+            .iter()
+            .any(|r| !r.edges.is_empty() || !r.clone_edges.is_empty());
         if !edged
             && !backgrounds.iter().flatten().any(|b| {
                 !b.reach.is_empty()
+                    || b.clone
+                    || !b.clone_reach.is_empty()
+                    || !b.join_clone_reach.is_empty()
                     || b.above != 0.0
                     || b.below != 0.0
                     || b.border.is_some()
@@ -309,9 +328,10 @@ impl Paragraph {
                     }
                 }
             }
-            // The room beside a run (`Run::edges`), where the line draws it:
-            // a box covers the room of each run inside it, and at its own
-            // start and end only its reach, beside its text.
+            // The room beside a run (`Run::edges` / `Run::clone_edges`), where
+            // the line draws it: a box covers the room of each run inside it,
+            // and at its own start and end (or cloned break) only its reach,
+            // beside its text.
             for room in line.rooms {
                 let run = room.run as usize;
                 if matches!(room.kind, RoomKind::Before | RoomKind::After) {
@@ -322,19 +342,58 @@ impl Paragraph {
                 else {
                     continue;
                 };
-                let start = room.kind == RoomKind::Start;
+                let start = room.kind.is_start();
                 // A start is right of its text under `rtl`, an end left of it.
                 let text_left = start == rtl;
                 for (depth, layer) in own.layers().enumerate() {
                     let Some(extent) = boxes.get(&layer.id) else {
                         continue;
                     };
-                    let w = if start && extent.start == chars.start {
-                        layer.reach.start
-                    } else if !start && extent.end == chars.end {
-                        layer.reach.end
-                    } else {
-                        room.w
+                    let w = match room.kind {
+                        RoomKind::Start if extent.start == chars.start => layer.reach.start,
+                        RoomKind::End if extent.end == chars.end => layer.reach.end,
+                        RoomKind::Start | RoomKind::End => room.w,
+                        RoomKind::CloneStart => {
+                            if !layer.clone_reach.is_empty() {
+                                layer.clone_reach.start
+                            } else if layer.clone {
+                                layer.reach.start
+                            } else {
+                                0.0
+                            }
+                        }
+                        RoomKind::CloneEnd => {
+                            if !layer.clone_reach.is_empty() {
+                                layer.clone_reach.end
+                            } else if layer.clone {
+                                layer.reach.end
+                            } else {
+                                0.0
+                            }
+                        }
+                        RoomKind::JoinStart => {
+                            if extent.start >= chars.start {
+                                0.0
+                            } else if !layer.join_clone_reach.is_empty() {
+                                layer.join_clone_reach.start
+                            } else if layer.clone {
+                                layer.reach.start
+                            } else {
+                                0.0
+                            }
+                        }
+                        RoomKind::JoinEnd => {
+                            if extent.end <= chars.end {
+                                0.0
+                            } else if !layer.join_clone_reach.is_empty() {
+                                layer.join_clone_reach.end
+                            } else if layer.clone {
+                                layer.reach.end
+                            } else {
+                                0.0
+                            }
+                        }
+                        RoomKind::Before | RoomKind::After => 0.0,
                     }
                     .min(room.w);
                     if w <= 0.0 {
@@ -377,8 +436,16 @@ impl Paragraph {
             for (i, piece) in merged.into_iter().enumerate() {
                 let background = piece.layer;
                 let edge = &edges[&background.id];
-                let left = edge.left == Some(i) && if rtl { edge.end } else { edge.start };
-                let right = edge.right == i && if rtl { edge.start } else { edge.end };
+                let left = if background.clone {
+                    edge.left == Some(i)
+                } else {
+                    edge.left == Some(i) && if rtl { edge.end } else { edge.start }
+                };
+                let right = if background.clone {
+                    edge.right == i
+                } else {
+                    edge.right == i && if rtl { edge.start } else { edge.end }
+                };
                 let kept = [left, right, right, left];
                 let (ascent, descent, _) = metrics[piece.run];
                 let (above, below) = (ascent + background.above, descent + background.below);

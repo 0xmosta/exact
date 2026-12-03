@@ -30,23 +30,27 @@ impl Captured {
             let mut at = paint.source;
             while at != owner.id {
                 let Some(node) = kernel.node(at) else { break };
-                runs.entry(at)
-                    .and_modify(|run| run.runs.end = i + 1)
-                    .or_insert_with(|| {
-                        let style = node.computed_style(StyleMask::INHERITED);
-                        let style =
-                            exact_kernel::TextStyle::from_style(&style).scaled(owner.fit_scale());
-                        let (above, below) = node.inline_background_block_reach();
-                        InlineRun {
-                            runs: i..i + 1,
-                            metrics: paragraph.inline_metrics(style),
-                            reach: crate::text::BoxReach {
-                                sides: node.inline_background_reach(),
-                                above,
-                                below,
-                            },
-                        }
-                    });
+                let (cr, jr) = node.inline_clone_reach_at(paint.source);
+                let entry = runs.entry(at).or_insert_with(|| {
+                    let style = node.computed_style(StyleMask::INHERITED);
+                    let style =
+                        exact_kernel::TextStyle::from_style(&style).scaled(owner.fit_scale());
+                    let (above, below) = node.inline_background_block_reach();
+                    InlineRun {
+                        runs: i..i + 1,
+                        metrics: paragraph.inline_metrics(style),
+                        reach: crate::text::BoxReach {
+                            sides: node.inline_background_reach(),
+                            above,
+                            below,
+                            clone_reaches: Vec::new(),
+                        },
+                    }
+                });
+                entry.runs.end = i + 1;
+                if !cr.is_empty() || !jr.is_empty() {
+                    entry.reach.clone_reaches.push((i, cr, jr));
+                }
                 let Some(parent) = node.parent else { break };
                 at = parent;
             }
@@ -130,7 +134,7 @@ impl PaintedInline {
         let run = self.captured.runs.get(&view)?;
         let p = &self.captured.paragraph;
         let (line, rect) = p
-            .inline_rects(run.runs.clone(), run.metrics, run.reach)
+            .inline_rects(run.runs.clone(), run.metrics, &run.reach)
             .into_iter()
             .find(|(_, rect)| rect.2 > 0.)?;
         let (_, origin) = self
@@ -148,7 +152,7 @@ impl PaintedInline {
         };
         let p = &self.captured.paragraph;
         let baselines = p.baselines();
-        p.inline_rects(run.runs.clone(), run.metrics, run.reach)
+        p.inline_rects(run.runs.clone(), run.metrics, &run.reach)
             .into_iter()
             .filter_map(|(line, rect)| {
                 let (_, origin) = self

@@ -414,6 +414,7 @@ fn padded_leaves_are_measured_in_content_space_and_line_clamp_holds() {
         text: PROSE.into(),
         style: node.text_style(),
         edges: Default::default(),
+        clone_edges: Default::default(),
         inline: None,
     }];
     let metrics = MonospaceMeasurer::default().measure(&TextMeasureRequest {

@@ -25,7 +25,7 @@ pub(crate) mod data;
 pub use accessibility::LayoutAccessibility;
 pub use alignment::{Alignment, AlignmentOptions};
 pub use cluster::{Affinity, Cluster, ClusterPath, ClusterSide};
-pub use data::{BreakOpportunity, BreakReason};
+pub use data::{BreakOpportunity, BreakReason, CloneSpan};
 pub use glyph::Glyph;
 pub use layout::Layout;
 pub use line::{GlyphRun, Line, LineMetrics, PositionedInlineBox, PositionedLayoutItem};

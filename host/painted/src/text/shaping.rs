@@ -6,7 +6,8 @@
 //! Parley's re-breaking is cheap and a layout's breaking state is its own —
 //! and copies out what painting needs ([`super::lines`]). The line box is
 //! the host's: the strut plus each face's ascent, descent and gap.
-use super::lines::{self, LayoutGlyph, LayoutLine, Lines, Room, RoomKind};
+use super::clone_edges::{run_edges, Edges, HardCloneSpan};
+use super::lines::{self, LayoutGlyph, LayoutLine, Lines, Room};
 use super::*;
 use parley::{
     Alignment, AlignmentOptions, BaseDirection, IndentOptions, LineBreakContext, RangedBuilder,
@@ -224,9 +225,10 @@ pub(super) struct LineShape {
     /// The first visual line's indent as Parley applies it.
     indent: f32,
     /// The inline boxes' room beside its runs (`run_edges`), in logical
-    /// order, and before its images' boxes.
+    /// order, before its images' boxes, and per-run cloned break spans.
     rooms: Vec<Room>,
     box_leads: Vec<(u32, f32)>,
+    clone_spans: Vec<HardCloneSpan>,
 }
 
 /// A hard line's layout and the width, alignment and balancing it was last
@@ -270,113 +272,10 @@ pub(super) struct ShapeData {
 }
 
 mod hard_lines;
+pub(super) use hard_lines::SplitLine;
 #[cfg(test)]
 pub(super) use hard_lines::SPLIT_BYTES;
-use hard_lines::{hard_lines, LineEdit, SplitLine};
-
-/// A hard line's inline-box room (`Run::edges`), each room shaped as advance
-/// on one cluster, which line breaking keeps it with: a run's start on the
-/// cluster holding its first character, so that it goes to the next line
-/// with its text wherever the line breaks before it, as Chrome keeps a
-/// `<span>`'s padding with its text, and its end on the cluster holding its
-/// last; and for an image, its start before its box, by run. Where the room
-/// is drawn is the line's to decide once it is broken ([`lines::extract`]).
-#[derive(Default)]
-struct Edges {
-    rooms: Vec<Room>,
-    box_leads: Vec<(u32, f32)>,
-}
-
-fn run_edges(spec: &Spec, pieces: &[SplitLine<'_>]) -> Vec<Edges> {
-    let mut out: Vec<Edges> = (0..pieces.len()).map(|_| Edges::default()).collect();
-    if spec.runs.iter().all(|r| r.edges.is_empty()) {
-        return out;
-    }
-    // Each run's first and last place: its hard line and its byte range there.
-    let mut first: Vec<Option<(usize, usize)>> = vec![None; spec.runs.len()];
-    let mut last: Vec<Option<(usize, usize)>> = vec![None; spec.runs.len()];
-    for (h, (_, _, runs, _, empties)) in pieces.iter().enumerate() {
-        for (range, index) in runs {
-            first[*index].get_or_insert((h, range.start));
-            last[*index] = Some((h, range.end));
-        }
-        for &(at, index) in empties {
-            first[index] = Some((h, at));
-        }
-    }
-    // A run's bytes in hard line `h`: the characters its room is drawn beside.
-    let span = |h: usize, index: usize| {
-        let mut owned = pieces[h].2.iter().filter(|(_, i)| *i == index);
-        let lo = owned.next().map(|(r, _)| r.clone());
-        lo.map(|lo| {
-            let hi = owned.last().map_or(lo.end, |(r, _)| r.end);
-            lo.start..hi
-        })
-    };
-    for (index, run) in spec.runs.iter().enumerate() {
-        if run.inline.is_some() {
-            if run.edges.start != 0.0 {
-                if let Some(h) = pieces.iter().position(|p| p.3.iter().any(|b| b.1 == index)) {
-                    out[h].box_leads.push((index as u32, run.edges.start));
-                }
-            }
-            continue;
-        }
-        if run.text.is_empty() {
-            let room = run.edges.start + run.edges.end;
-            if let Some((h, at)) = first[index].filter(|_| room != 0.0) {
-                let text = &pieces[h].1;
-                let (at, kind) = if at < text.len() {
-                    (at, RoomKind::Before)
-                } else if let Some((before, _)) = text[..at].char_indices().last() {
-                    (before, RoomKind::After)
-                } else {
-                    continue;
-                };
-                out[h].rooms.push(Room {
-                    at,
-                    w: room,
-                    run: index as u32,
-                    kind,
-                    span: at..at,
-                });
-            }
-            continue;
-        }
-        if run.edges.start != 0.0 {
-            if let Some((h, start)) = first[index] {
-                if let Some(span) = span(h, index) {
-                    out[h].rooms.push(Room {
-                        at: start,
-                        w: run.edges.start,
-                        run: index as u32,
-                        kind: RoomKind::Start,
-                        span,
-                    });
-                }
-            }
-        }
-        if run.edges.end != 0.0 {
-            if let Some((h, end)) = last[index] {
-                let at = pieces[h].1[..end].char_indices().last().map(|(at, _)| at);
-                if let (Some(at), Some(span)) = (at, span(h, index)) {
-                    out[h].rooms.push(Room {
-                        at,
-                        w: run.edges.end,
-                        run: index as u32,
-                        kind: RoomKind::End,
-                        span,
-                    });
-                }
-            }
-        }
-    }
-    for edges in &mut out {
-        // In logical order: by place, then by run (a stable sort).
-        edges.rooms.sort_by_key(|r| r.at);
-    }
-    out
-}
+use hard_lines::{hard_lines, LineEdit};
 
 impl ShapedSource {
     pub(super) fn flow_box<'a>(
@@ -531,7 +430,8 @@ impl ShapedSource {
             // An inline box's room separates the characters either side of
             // it: no ligature or kerning joins them across it, as in Chrome.
             for (range, index) in &runs {
-                if !spec.runs[*index].edges.is_empty() {
+                if !spec.runs[*index].edges.is_empty() || !spec.runs[*index].clone_edges.is_empty()
+                {
                     builder.push_shaping_break(range.start);
                     builder.push_shaping_break(range.end);
                 }
@@ -559,9 +459,16 @@ impl ShapedSource {
             });
             builder.set_line_break_override(Some(CHROME));
             let mut layout = builder.build(&text);
-            let Edges { rooms, box_leads } = edges;
+            let Edges {
+                rooms,
+                box_leads,
+                clone_spans,
+            } = edges;
             for room in &rooms {
                 layout.add_lead(room.at, room.w);
+            }
+            if !clone_spans.is_empty() {
+                layout.set_clone_spans(clone_spans.iter().map(HardCloneSpan::to_parley).collect());
             }
             let inset = line_inset(&spec, &runs, &mut layout);
             // CSS `text-indent`: the paragraph's first line only.
@@ -592,6 +499,7 @@ impl ShapedSource {
                     indent,
                     rooms,
                     box_leads,
+                    clone_spans,
                 }),
             });
         }
@@ -807,6 +715,9 @@ impl ShapedSource {
                     lines::Rooms {
                         rooms: &hard.rooms,
                         boxes: &hard.box_leads,
+                        clone_spans: &hard.clone_spans,
+                        text: &hard.text,
+                        preserves,
                         rtl,
                     },
                     &mut out,
@@ -938,9 +849,10 @@ impl ShapedSource {
         // The lines to balance end at the hard line's first U+2028.
         let before = hard.text.split('\u{2028}').next().unwrap_or("");
         let tab = before.contains('\t');
+        let cloned = !hard.clone_spans.is_empty();
         let balanced = if overflows || !(2..=exact_textflow::BALANCE_MAX_LINES).contains(&count) {
             None
-        } else if let Some(ends) = (!tab).then(scored).flatten() {
+        } else if let Some(ends) = (!tab && !cloned).then(scored).flatten() {
             Some(Balanced::Breaks(ends))
         } else if !forced {
             exact_textflow::balanced_width(room, count, total, |w| {

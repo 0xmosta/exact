@@ -3,6 +3,53 @@
 // `TextRun::edges`, LLP 1001; expo/exact#389), as a `<span>`'s do.
 import Foundation
 import CoreText
+import CExact
+
+/// Cloned inline-box break insets for one run (`TextRun::clone_edges`,
+/// CSS Fragmentation 3 §5.1, LLP 1093 §5).
+package struct InlineCloneEdges: Hashable, Sendable {
+    package var start: CGFloat = 0
+    package var end: CGFloat = 0
+    package var joinStart: CGFloat = 0
+    package var joinEnd: CGFloat = 0
+    package var isEmpty: Bool { start == 0 && end == 0 && joinStart == 0 && joinEnd == 0 }
+    package init(start: CGFloat = 0, end: CGFloat = 0, joinStart: CGFloat = 0, joinEnd: CGFloat = 0) {
+        self.start = start; self.end = end; self.joinStart = joinStart; self.joinEnd = joinEnd
+    }
+    package init(_ r: ExactTextRun) {
+        start = CGFloat(r.clone_start); end = CGFloat(r.clone_end)
+        joinStart = CGFloat(r.join_start); joinEnd = CGFloat(r.join_end)
+    }
+}
+
+/// Per-run cloned border-box reach for one enclosing inline box
+/// (`NodeRef::inline_clone_reach_at`, LLP 1093 §5).
+package struct InlineCloneReach: Hashable, Sendable {
+    package var box: UInt32
+    package var start: CGFloat
+    package var end: CGFloat
+    package var joinStart: CGFloat
+    package var joinEnd: CGFloat
+    package init(box: UInt32, start: CGFloat, end: CGFloat, joinStart: CGFloat, joinEnd: CGFloat) {
+        self.box = box; self.start = start; self.end = end; self.joinStart = joinStart; self.joinEnd = joinEnd
+    }
+    package static func parse(_ prop: String?) -> [InlineCloneReach] {
+        guard let prop, !prop.isEmpty else { return [] }
+        return prop.split(separator: ";").compactMap { item in
+            let p = item.split(separator: " ")
+            guard p.count == 5, let id = UInt32(p[0]),
+                  let a = Float(p[1]), let b = Float(p[2]), let c = Float(p[3]), let d = Float(p[4]) else { return nil }
+            return InlineCloneReach(box: id, start: CGFloat(a), end: CGFloat(b), joinStart: CGFloat(c), joinEnd: CGFloat(d))
+        }
+    }
+}
+
+/// One run's UTF-16 range and cloned break insets within a paragraph.
+package struct CloneSpanEntry: Hashable, Sendable {
+    package let index: Int
+    package let range: NSRange
+    package let edges: InlineCloneEdges
+}
 
 extension NSAttributedString.Key {
     /// The inline boxes' room kerned after this character (`Run.inlineEnd`
@@ -28,13 +75,18 @@ extension TextEngine {
     /// right to left under `rtl`, for each line to place it
     /// (`placingRooms`).
     package static func kernInlineEdges(_ s: NSMutableAttributedString, runs: [Run], rtl: Bool) {
-        guard runs.contains(where: { $0.inlineStart != 0 || $0.inlineEnd != 0 }) else { return }
-        kernInlineEdges(s, runs: runs.map { (text: $0.text, start: $0.inlineStart, end: $0.inlineEnd) }, rtl: rtl)
+        guard runs.contains(where: { $0.inlineStart != 0 || $0.inlineEnd != 0 || !$0.cloneEdges.isEmpty }) else { return }
+        kernInlineEdges(s, runs: runs.map { (text: $0.text, start: $0.inlineStart, end: $0.inlineEnd, clone: $0.cloneEdges) }, rtl: rtl)
     }
 
     /// Each run's text and its room before and after it, as `Run`'s.
     package static func kernInlineEdges(_ s: NSMutableAttributedString, runs: [(text: String, start: CGFloat, end: CGFloat)], rtl: Bool) {
-        guard runs.contains(where: { $0.start != 0 || $0.end != 0 }) else { return }
+        kernInlineEdges(s, runs: runs.map { ($0.text, $0.start, $0.end, InlineCloneEdges()) }, rtl: rtl)
+    }
+
+    /// Each run's text, its edge room, and its cloned break insets.
+    package static func kernInlineEdges(_ s: NSMutableAttributedString, runs: [(text: String, start: CGFloat, end: CGFloat, clone: InlineCloneEdges)], rtl: Bool) {
+        guard runs.contains(where: { $0.start != 0 || $0.end != 0 || !$0.clone.isEmpty }) else { return }
         let text = s.string as NSString
         func add(_ room: CGFloat, before end: Int, breaks: Bool) {
             guard room != 0, end > 0 else { return }
@@ -53,9 +105,9 @@ extension TextEngine {
             let length = r.text.utf16.count
             add(r.start, before: offset, breaks: true)
             add(r.end, before: offset + length, breaks: false)
-            if length > 0, r.start != 0 || r.end != 0 {
+            if length > 0, r.start != 0 || r.end != 0 || !r.clone.isEmpty {
                 let range = NSRange(location: offset, length: length)
-                s.addAttribute(.exactRoomRun, value: InlineRoomRun(index: index, range: range, start: r.start, end: r.end, rtl: rtl), range: range)
+                s.addAttribute(.exactRoomRun, value: InlineRoomRun(index: index, range: range, start: r.start, end: r.end, rtl: rtl, clone: r.clone, sourceLength: text.length), range: range)
             }
             offset += length
         }
@@ -80,6 +132,31 @@ extension TextEngine {
         guard leaves != 0 else { return count }
         let line = CTTypesetterCreateLine(typesetter, CFRange(location: start, length: b - start))
         return CTLineGetTypographicBounds(line, nil, nil, nil) - Double(leaves) <= room ? b - start : count
+    }
+
+    /// Shrink a broken line's candidate length when closing an open
+    /// `box-decoration-break: clone` inline box makes the line exceed `room`
+    /// (CSS Fragmentation 3 §5.1, LLP 1093 §5). Guarantees at least one
+    /// unbreakable piece / cluster of forward progress.
+    package static func fitCloneEnd(_ typesetter: CTTypesetter, source: NSAttributedString, text: NSString, start: Int, count: Int,
+                                    room: Double, offerWidth: CGFloat, breakWord: Bool, length: Int,
+                                    insets: LineInsets, retry: (Double) -> Int) -> Int {
+        guard !insets.cloneSpans.isEmpty, room.isFinite, offerWidth > 0, count > 0 else { return count }
+        let end = start + count
+        let ce = Double(insets.cloneEnd(endingAt: end, text: text, length: length))
+        guard ce > 0 else { return count }
+        let line = CTTypesetterCreateLine(typesetter, CFRange(location: start, length: count))
+        let visible = CTLineGetTypographicBounds(line, nil, nil, nil)
+            - CTLineGetTrailingWhitespaceWidth(line)
+            - Double(breakRoom(endingAt: end, in: source))
+        if visible + ce <= LineBreakPlan.snapRoom(room) { return count }
+        let shrunk = retry(max(0, room - ce))
+        if shrunk > 0, shrunk < count { return shrunk }
+        if breakWord {
+            let clusters = CTTypesetterSuggestClusterBreak(typesetter, start, max(0, room - ce))
+            if clusters > 0, clusters < count { return clusters }
+        }
+        return count
     }
 }
 
@@ -140,5 +217,46 @@ extension LineInsets {
             offset += r.text.utf16.count
         }
         return out
+    }
+
+    package static func cloneSpans(_ runs: [Run]) -> [CloneSpanEntry] {
+        guard runs.contains(where: { !$0.cloneEdges.isEmpty }) else { return [] }
+        return cloneSpans(runs.map { ($0.text, $0.cloneEdges) })
+    }
+
+    package static func cloneSpans(_ runs: [(text: String, clone: InlineCloneEdges)]) -> [CloneSpanEntry] {
+        guard runs.contains(where: { !$0.clone.isEmpty }) else { return [] }
+        var out: [CloneSpanEntry] = [], offset = 0
+        for (index, r) in runs.enumerated() {
+            let len = r.text.utf16.count
+            if len > 0, !r.clone.isEmpty {
+                out.append(CloneSpanEntry(index: index, range: NSRange(location: offset, length: len), edges: r.clone))
+            }
+            offset += len
+        }
+        return out
+    }
+
+    /// Cloned start inset on a continuation line beginning at UTF-16 `location`.
+    package func cloneStart(at location: Int) -> CGFloat {
+        guard location > 0, !cloneSpans.isEmpty else { return 0 }
+        for span in cloneSpans where span.range.location <= location && location < NSMaxRange(span.range) {
+            return location == span.range.location ? span.edges.joinStart : span.edges.start
+        }
+        return 0
+    }
+
+    /// Cloned end inset on a line ending at UTF-16 `end` (`< length`, or at a
+    /// hard newline inside a cloned span).
+    package func cloneEnd(endingAt end: Int, text: NSString, length: Int) -> CGFloat {
+        guard end > 0, end < length, !cloneSpans.isEmpty else { return 0 }
+        var breakEnd = end
+        let last = text.character(at: end - 1)
+        if last == 0x0A || last == 0x0D || last == 0x2028 || last == 0x2029 { breakEnd -= 1 }
+        guard breakEnd > 0 else { return 0 }
+        for span in cloneSpans where span.range.location < breakEnd && breakEnd <= NSMaxRange(span.range) {
+            return breakEnd == NSMaxRange(span.range) ? span.edges.joinEnd : span.edges.end
+        }
+        return 0
     }
 }

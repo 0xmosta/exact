@@ -95,6 +95,10 @@ extension RegionTextSource {
             if let edges = row["edges"] as? [Double], edges.count == 2, edges.allSatisfy(\.isFinite) {
                 run.inlineStart = CGFloat(Float(edges[0])); run.inlineEnd = CGFloat(Float(edges[1]))
             }
+            if let c = row["cloneEdges"] as? [Double], c.count == 4, c.allSatisfy(\.isFinite) {
+                run.cloneEdges = InlineCloneEdges(start: CGFloat(Float(c[0])), end: CGFloat(Float(c[1])),
+                                                  joinStart: CGFloat(Float(c[2])), joinEnd: CGFloat(Float(c[3])))
+            }
             // Own decoration style, colour, thickness and inherited underline offset.
             run.decorationSpec.own = DecorationStroke(
                 style: TextDecorationStyle(row["decorationStyle"] as? String),

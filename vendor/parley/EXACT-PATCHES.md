@@ -178,6 +178,15 @@ named here pass.
     without bundling ICU4X's +4.7 MB `complex-scripts` dictionaries
     (expo/exact#2339).
 
+25. **Cloned inline-box break insets.** `Layout::set_clone_spans` registers
+    per-run `CloneSpan` entries (`start`, `end`, `join_start`, `join_end`) for
+    `box-decoration-break: clone` (CSS Fragmentation 3 §5.1, LLP 1093 §5).
+    `BreakLines` reserves cloned start room on continuation lines, accounts for
+    cloned end room when accepting break opportunities, adds both to
+    `LineMetrics::advance` (so alignment and layout widths stay exact), and
+    exposes them on `Line::clone_insets`; `calculate_content_widths` includes
+    them in `min` and across mandatory breaks in `max` (expo/exact#2904).
+
 `Cargo.toml` also carries the empty `[workspace]` boundary described below;
 retain it when updating. All remaining archive files are byte-for-byte upstream.
 The upstream test suite (not in the archive) passed with patches 1–4 applied; with 4–7, five tests

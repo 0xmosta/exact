@@ -212,7 +212,7 @@ impl Paragraph {
             && self.ink.borrow().index.is_none()
             && self.remake.is_some()
             && self.remake == old.remake
-            && matches!(spec.runs.as_slice(), [run] if run.edges.is_empty() && run.inline.is_none())
+            && matches!(spec.runs.as_slice(), [run] if run.edges.is_empty() && run.clone_edges.is_empty() && run.inline.is_none())
             && super::cache::same_style(spec, &old.source.spec)
         {
             self.ink.borrow_mut().previous = Rc::downgrade(old);

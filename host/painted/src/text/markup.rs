@@ -73,6 +73,7 @@ pub fn expand(source: &Run, line_height: LineHeight) -> Vec<Run> {
                 text: p.text,
                 inline: None,
                 edges: exact_kernel::InlineEdges::default(),
+                clone_edges: exact_kernel::InlineCloneEdges::default(),
             }
         })
         .collect()

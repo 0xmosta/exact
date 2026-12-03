@@ -490,6 +490,12 @@ pub(crate) fn css_text_in(
                 out.push_str("color-scheme:inherit;")
             }
             (StyleId::UserSelect, RowValue::Enum(v)) => selection::push(&mut out, v),
+            (StyleId::BoxDecorationBreak, RowValue::Enum(v)) => push_text!(
+                &mut out,
+                "-webkit-box-decoration-break:{};box-decoration-break:{};",
+                *v,
+                *v
+            ),
             (StyleId::ControlSize, RowValue::Enum(size)) => control_size::push(&mut out, size),
             // LLP 1069.011.001 D9: browser-owned corners.
             // A capsule's ends are half-circles, so it takes no curve (index.html).

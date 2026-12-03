@@ -268,6 +268,7 @@ impl RegionTextRequest {
                 text: (&**text).into(),
                 style: *style,
                 edges: Default::default(),
+                clone_edges: Default::default(),
                 inline: None,
             })
             .collect();

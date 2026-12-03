@@ -1069,6 +1069,10 @@ fn fingerprint(spec: &Spec) -> u64 {
         run.href.hash(&mut h);
         run.edges.start.to_bits().hash(&mut h);
         run.edges.end.to_bits().hash(&mut h);
+        run.clone_edges.start.to_bits().hash(&mut h);
+        run.clone_edges.end.to_bits().hash(&mut h);
+        run.clone_edges.join_start.to_bits().hash(&mut h);
+        run.clone_edges.join_end.to_bits().hash(&mut h);
         if let Some(b) = run.inline {
             for v in [b.width, b.height, b.shift] {
                 v.to_bits().hash(&mut h);
@@ -1126,6 +1130,7 @@ pub(super) fn same_run_style(a: &super::Run, b: &super::Run) -> bool {
         && a.bold_text == b.bold_text
         && a.inline == b.inline
         && a.edges == b.edges
+        && a.clone_edges == b.clone_edges
 }
 
 pub(super) fn capacities(paragraph: &Paragraph) -> usize {

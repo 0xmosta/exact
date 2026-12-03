@@ -51,6 +51,10 @@ package enum TextAnswerKey {
         guard start != 0 || end != 0 else { return }
         out.append(4); put(start.bitPattern, &out); put(end.bitPattern, &out)
     }
+    private static func cloneEdges(_ start: Double, _ end: Double, _ joinStart: Double, _ joinEnd: Double, _ out: inout [UInt8]) {
+        guard start != 0 || end != 0 || joinStart != 0 || joinEnd != 0 else { return }
+        out.append(5); put(start.bitPattern, &out); put(end.bitPattern, &out); put(joinStart.bitPattern, &out); put(joinEnd.bitPattern, &out)
+    }
     private static func finish(_ out: [UInt8]) -> Int {
         var h = Hasher()
         out.withUnsafeBytes { h.combine(bytes: $0) }
@@ -74,6 +78,7 @@ package enum TextAnswerKey {
             if r.indent != 0 || r.hang { out.append(r.hang ? 2 : 1); put(single(r.indent).bitPattern, &out) }
             if let b = r.box { box(single(b.width), single(b.height), b.align, single(b.shift), &out) }
             edges(single(r.inlineStart), single(r.inlineEnd), &out)
+            cloneEdges(single(r.cloneEdges.start), single(r.cloneEdges.end), single(r.cloneEdges.joinStart), single(r.cloneEdges.joinEnd), &out)
         }
         out.append(spec.strut == nil ? 0 : 1)
         if let s = spec.strut {
@@ -109,6 +114,7 @@ package enum TextAnswerKey {
             run(r)
             if r.inline_box != 0 { box(Double(r.box_width), Double(r.box_height), Int(r.box_align), Double(r.box_shift), &out) }
             edges(Double(r.inline_start), Double(r.inline_end), &out)
+            cloneEdges(Double(r.clone_start), Double(r.clone_end), Double(r.join_start), Double(r.join_end), &out)
         }
         out.append(1)
         run(request.strut)

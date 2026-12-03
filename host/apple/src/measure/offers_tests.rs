@@ -529,12 +529,14 @@ mod storage {
                 text: source.as_str().into(),
                 style,
                 edges: Default::default(),
+                clone_edges: Default::default(),
                 inline: None,
             },
             TextRun {
                 text: "".into(),
                 style: strut,
                 edges: Default::default(),
+                clone_edges: Default::default(),
                 inline: None,
             },
         ];
@@ -570,6 +572,10 @@ mod storage {
                 box_shift: 0.0,
                 inline_start: 0.0,
                 inline_end: 0.0,
+                clone_start: 0.0,
+                clone_end: 0.0,
+                join_start: 0.0,
+                join_end: 0.0,
             },
             CRun {
                 text: "".as_ptr(),
@@ -598,6 +604,10 @@ mod storage {
                 box_shift: 0.0,
                 inline_start: 0.0,
                 inline_end: 0.0,
+                clone_start: 0.0,
+                clone_end: 0.0,
+                join_start: 0.0,
+                join_end: 0.0,
             },
         ];
         let widths = [

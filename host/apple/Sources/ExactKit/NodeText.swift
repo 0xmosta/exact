@@ -364,13 +364,15 @@ extension NodeView {
                             (runs[i].backgroundBox, runs[i].backgroundRadii) = (paint.backgroundBox, paint.backgroundRadii)
                             (runs[i].backgroundBefore, runs[i].backgroundAfter) = (paint.backgroundBefore, paint.backgroundAfter)
                             (runs[i].backgroundAbove, runs[i].backgroundBelow) = (paint.backgroundAbove, paint.backgroundBelow)
+                            runs[i].boxDecorationBreakClone = paint.boxDecorationBreakClone
                             runs[i].backgroundOpacity = run.opacityGroups(in: byId)
                         } else if paint.backgroundBox != 0 {
                             runs[i].outerBackgrounds.append(OuterBackground(color: paint.background ?? [0, 0, 0, 0], box: paint.backgroundBox,
                                                                             radii: paint.backgroundRadii,
                                                                             before: paint.backgroundBefore, after: paint.backgroundAfter,
                                                                             above: paint.backgroundAbove, below: paint.backgroundBelow,
-                                                                            border: paint.border, opacity: run.opacityGroups(in: byId)))
+                                                                            border: paint.border, opacity: run.opacityGroups(in: byId),
+                                                                            clone: paint.boxDecorationBreakClone))
                         }
                     }
                 }
@@ -380,9 +382,9 @@ extension NodeView {
             // So is one that reaches past its text (its padding), or stands in
             // another's, or beside a box's room, which no background covers
             // but its own boxes', or has a border, sliced at its ends.
-            if !runs.contains(where: { $0.border != nil || !$0.outerBackgrounds.isEmpty || $0.background != nil && ($0.backgroundRadii.contains { !$0.isZero } || $0.backgroundBefore != 0 || $0.backgroundAfter != 0
+            if !runs.contains(where: { $0.border != nil || $0.boxDecorationBreakClone || !$0.outerBackgrounds.isEmpty || $0.background != nil && ($0.backgroundRadii.contains { !$0.isZero } || $0.backgroundBefore != 0 || $0.backgroundAfter != 0
                                                                    || $0.backgroundAbove != 0 || $0.backgroundBelow != 0) })
-                && !runs.contains(where: { $0.inlineStart != 0 || $0.inlineEnd != 0 }) {
+                && !runs.contains(where: { $0.inlineStart != 0 || $0.inlineEnd != 0 || !$0.cloneEdges.isEmpty }) {
                 for i in runs.indices { runs[i].backgroundBox = 0; runs[i].backgroundRadii = []; runs[i].outerBackgrounds = [] }
             }
         }

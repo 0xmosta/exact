@@ -293,10 +293,11 @@ held to Chrome. The reader app's diary is the consumer: pagination and a
 two-page spread from one flow. Unblocks book pagination without a polled
 height or a duplicated chapter. Take: LLP 1043.000 stage 5
 (`shape-outside: <image>`, the dancer's traced silhouette) moves behind
-LLP 1093 stage 2. Still out: `column-span`, regions, `@page` (page size,
-margins and page-margin boxes), `box-decoration-break: clone`, and slicing
-decorated, fixed-height, flex-row and grid boxes (LLP 1093 §5); printing an
-element is LLP 1133.024.
+LLP 1093 stage 2. Inline `box-decoration-break: clone` for wrapped runs is
+admitted (LLP 1093 §5, #2904). Still out: `column-span`, regions, `@page`
+(page size, margins and page-margin boxes), block-box multicol
+`box-decoration-break: clone`, and slicing decorated, fixed-height, flex-row
+and grid boxes (LLP 1093 §5); printing an element is LLP 1133.024.
 
 **Expanded (Charlie, 2026-10-26, "Accept all (Recommended)", waived; LLP
 1133.024 §19 question 6):** printing one element through the platform's

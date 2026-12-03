@@ -30,25 +30,36 @@ package final class InlineRoomRun: NSObject, @unchecked Sendable {
     package let end: CGFloat
     package let rtl: Bool
     package let left: CGFloat
-    package init(index: Int, range: NSRange, start: CGFloat, end: CGFloat, rtl: Bool, left: CGFloat = 0) {
+    package let clone: InlineCloneEdges
+    package let sourceLength: Int
+    package init(index: Int, range: NSRange, start: CGFloat, end: CGFloat, rtl: Bool, left: CGFloat = 0,
+                 clone: InlineCloneEdges = InlineCloneEdges(), sourceLength: Int = 0) {
         self.index = index; self.range = range; self.start = start; self.end = end; self.rtl = rtl; self.left = left
+        self.clone = clone; self.sourceLength = sourceLength
     }
     func with(left: CGFloat) -> InlineRoomRun {
-        InlineRoomRun(index: index, range: range, start: start, end: end, rtl: rtl, left: left)
+        InlineRoomRun(index: index, range: range, start: start, end: end, rtl: rtl, left: left, clone: clone, sourceLength: sourceLength)
     }
     override package func isEqual(_ object: Any?) -> Bool {
         guard let other = object as? InlineRoomRun else { return false }
         return index == other.index && range == other.range && start == other.start && end == other.end
-            && rtl == other.rtl && left == other.left
+            && rtl == other.rtl && left == other.left && clone == other.clone && sourceLength == other.sourceLength
     }
     override package var hash: Int { index }
 }
 
 /// One room as a line draws it.
 package struct PlacedRoom {
+    package enum Kind: Equatable, Sendable {
+        case start, end, cloneStart, cloneEnd, joinStart, joinEnd
+        package var isStart: Bool { self == .start || self == .cloneStart || self == .joinStart }
+        package var isClone: Bool { self == .cloneStart || self == .cloneEnd || self == .joinStart || self == .joinEnd }
+        package var isJoin: Bool { self == .joinStart || self == .joinEnd }
+    }
     package let run: InlineRoomRun
+    package let kind: Kind
     /// Its start room, else its end room.
-    package let start: Bool
+    package var start: Bool { kind.isStart }
     package let width: CGFloat
     /// Its left edge, in the line's coordinates.
     package let x: CGFloat
@@ -107,31 +118,57 @@ extension TextEngine {
         }
         let range = CTLineGetStringRange(line), lineEnd = range.location + range.length
         var out: [PlacedRoom] = []
-        func place(_ run: InlineRoomRun, start: Bool) {
-            let anchor = start ? run.range.location : NSMaxRange(run.range) - 1
-            let width = start ? run.start : run.end
+        func place(_ run: InlineRoomRun, kind: PlacedRoom.Kind, width: CGFloat, anchor: Int, inset: Bool, innerOffset: CGFloat = 0) {
             let mine = { (g: Glyph) in g.run?.index == run.index && !g.hangs }
             guard let k = glyphs.indices.filter({ mine(glyphs[$0]) && glyphs[$0].index <= anchor })
-                .max(by: { glyphs[$0].index < glyphs[$1].index }) else { return }
+                .max(by: { glyphs[$0].index < glyphs[$1].index })
+                ?? glyphs.indices.first(where: { mine(glyphs[$0]) }) else { return }
             var lo = k, hi = k
             while lo > 0, mine(glyphs[lo - 1]) { lo -= 1 }
             while hi + 1 < glyphs.count, mine(glyphs[hi + 1]) { hi += 1 }
             let group = glyphs[lo...hi]
-            let inset = start && anchor == range.location
-            if start == run.rtl {
+            if kind.isStart == run.rtl {
                 let right = group.max { $0.hi < $1.hi }!
-                out.append(PlacedRoom(run: run, start: start, width: width, x: right.hi, textLeft: true,
+                out.append(PlacedRoom(run: run, kind: kind, width: width, x: right.hi + innerOffset, textLeft: true,
                                       kernAt: inset ? nil : right.index, inset: inset))
             } else {
                 let left = group.map(\.lo).min()!
                 let before = lo > 0 && !glyphs[lo - 1].hangs ? glyphs[lo - 1].index : nil
-                out.append(PlacedRoom(run: run, start: start, width: width, x: left - width, textLeft: false,
+                out.append(PlacedRoom(run: run, kind: kind, width: width, x: left - innerOffset - width, textLeft: false,
                                       kernAt: inset ? nil : before, inset: inset))
             }
         }
         for run in runs.values.sorted(by: { $0.index < $1.index }) {
-            if run.start != 0, run.range.location >= range.location, run.range.location < lineEnd { place(run, start: true) }
-            if run.end != 0, NSMaxRange(run.range) > range.location, NSMaxRange(run.range) <= lineEnd { place(run, start: false) }
+            if run.start != 0, run.range.location >= range.location, run.range.location < lineEnd {
+                place(run, kind: .start, width: run.start, anchor: run.range.location, inset: run.range.location == range.location)
+            }
+            if run.end != 0, NSMaxRange(run.range) > range.location, NSMaxRange(run.range) <= lineEnd {
+                place(run, kind: .end, width: run.end, anchor: NSMaxRange(run.range) - 1, inset: false)
+            }
+        }
+        // Cloned start room on a continuation line (`box-decoration-break: clone`).
+        if range.location > 0,
+           let firstRun = runs.values.first(where: { $0.range.location <= range.location && range.location < NSMaxRange($0.range) }),
+           !firstRun.clone.isEmpty {
+            let isJoin = range.location == firstRun.range.location
+            let w = isJoin ? firstRun.clone.joinStart : firstRun.clone.start
+            if w != 0 {
+                place(firstRun, kind: isJoin ? .joinStart : .cloneStart, width: w, anchor: range.location,
+                      inset: true, innerOffset: isJoin ? firstRun.start : 0)
+            }
+        }
+        // Cloned end room on a broken line (`lineEnd < sourceLength`).
+        let sourceLength = runs.values.first?.sourceLength ?? 0
+        if sourceLength > 0, lineEnd < sourceLength,
+           let endRun = runs.values.first(where: { $0.range.location < lineEnd && lineEnd <= NSMaxRange($0.range) }),
+           !endRun.clone.isEmpty {
+            let ce = lineEnd == NSMaxRange(endRun.range) ? endRun.clone.joinEnd : endRun.clone.end
+            if ce != 0, let lastVis = glyphs.filter({ !$0.hangs }).max(by: { $0.index < $1.index }),
+               let visRun = lastVis.run {
+                let isJoin = NSMaxRange(visRun.range) <= lineEnd
+                place(visRun, kind: isJoin ? .joinEnd : .cloneEnd, width: ce, anchor: lastVis.index,
+                      inset: false, innerOffset: isJoin ? visRun.end : 0)
+            }
         }
         return out
     }
@@ -160,13 +197,16 @@ extension TextEngine {
             if value != nil { any = true; stop.pointee = true }
         }
         guard any else { return line }
-        // Each room the line draws elsewhere than its logical kern: the
-        // character it was kerned on, and the one that draws it (nil: left
-        // of the line's glyphs).
-        var moves: [(from: Int, to: Int?, room: PlacedRoom)] = []
+        // Each room the line draws elsewhere than its logical kern (or adds for
+        // a cloned break): `from` is nil for a dynamic cloned end room.
+        var moves: [(from: Int?, to: Int?, room: PlacedRoom)] = []
         for placed in placedRooms(line) where !placed.inset {
-            let from = placed.start ? placed.run.range.location - 1 : NSMaxRange(placed.run.range) - 1
-            if placed.kernAt != from { moves.append((from, placed.kernAt, placed)) }
+            if placed.kind.isClone {
+                moves.append((nil, placed.kernAt, placed))
+            } else {
+                let from = placed.start ? placed.run.range.location - 1 : NSMaxRange(placed.run.range) - 1
+                if placed.kernAt != from { moves.append((from, placed.kernAt, placed)) }
+            }
         }
         guard !moves.isEmpty else { return line }
         let prefix = NSMutableAttributedString(attributedString: source.attributedSubstring(from: NSRange(location: 0, length: end)))
@@ -181,7 +221,7 @@ extension TextEngine {
         }
         var left: [Int: (InlineRoomRun, CGFloat)] = [:]
         for move in moves {
-            add(-move.room.width, at: move.from)
+            if let from = move.from { add(-move.room.width, at: from) }
             if let to = move.to { add(move.room.width, at: to) } else {
                 left[move.room.run.index, default: (move.room.run, 0)].1 += move.room.width
             }

@@ -229,7 +229,8 @@ extension NodeView {
     /// end, `before` and `after` of it, beside its text. With `hangs`, the
     /// line's trailing white space hangs and has none. Pieces that touch are
     /// one.
-    static func boxSpans(_ line: CTLine, _ extent: NSRange, before: CGFloat, after: CGFloat, hangs: Bool) -> [ClosedRange<CGFloat>] {
+    static func boxSpans(_ line: CTLine, _ extent: NSRange, before: CGFloat, after: CGFloat, hangs: Bool,
+                         boxId: UInt32 = 0, boxClone: Bool = false, runs: [Run] = []) -> [ClosedRange<CGFloat>] {
         var pieces: [(CGFloat, CGFloat)] = []
         // Past the line's width under an `ltr` base, left of its pen under `rtl` (CoreText's).
         let trailing = hangs ? CGFloat(CTLineGetTrailingWhitespaceWidth(line)) : 0
@@ -255,8 +256,24 @@ extension NodeView {
             }
         }
         for room in TextEngine.placedRooms(line) where NSIntersectionRange(room.run.range, extent) == room.run.range {
-            let w = min(room.width, room.start && room.run.range.location == extent.location ? before
-                        : !room.start && NSMaxRange(room.run.range) == NSMaxRange(extent) ? after : room.width)
+            let raw: CGFloat
+            let cloneReach = runs.indices.contains(room.run.index)
+                ? runs[room.run.index].cloneReaches.first(where: { $0.box == boxId }) : nil
+            switch room.kind {
+            case .start:
+                raw = room.run.range.location == extent.location ? before : room.width
+            case .end:
+                raw = NSMaxRange(room.run.range) == NSMaxRange(extent) ? after : room.width
+            case .cloneStart:
+                raw = cloneReach?.start ?? (boxClone ? before : 0)
+            case .cloneEnd:
+                raw = cloneReach?.end ?? (boxClone ? after : 0)
+            case .joinStart:
+                raw = extent.location < room.run.range.location ? (cloneReach?.joinStart ?? (boxClone ? before : 0)) : 0
+            case .joinEnd:
+                raw = NSMaxRange(extent) > NSMaxRange(room.run.range) ? (cloneReach?.joinEnd ?? (boxClone ? after : 0)) : 0
+            }
+            let w = min(room.width, raw)
             guard w > 0 else { continue }
             let lo = room.textLeft ? room.x : room.x + room.width - w
             pieces.append((lo, lo + w))
@@ -319,7 +336,8 @@ extension NodeView {
         let past = run.range.length == 0 ? inlineText.filter(\.paints).firstIndex { $0.id == run.id }
             .flatMap { spec.runs.indices.contains($0) ? spec.roomPast($0) : nil } : nil
         return shapedRects(start, end, empty: run.range.length == 0, font: text.font(run.run(dark: drawsDark).scaled(fit)) as CTFont,
-                           reach: (r.backgroundBefore, r.backgroundAfter, r.backgroundAbove, r.backgroundBelow), past: past ?? 0)
+                           reach: (r.backgroundBefore, r.backgroundAfter, r.backgroundAbove, r.backgroundBelow), past: past ?? 0,
+                           boxId: run.id, boxClone: r.boxDecorationBreakClone)
     }
 
     /// The fragments of the shaped text `start..<end` as the paragraph lays it
@@ -331,7 +349,8 @@ extension NodeView {
     /// of its place, `past` before the end of the room kerned on the
     /// character before it.
     func shapedRects(_ start: Int, _ end: Int, empty: Bool, font: CTFont, line onlyLine: Int? = nil,
-                     reach: (before: CGFloat, after: CGFloat, above: CGFloat, below: CGFloat)? = nil, past: CGFloat = 0) -> [CGRect] {
+                     reach: (before: CGFloat, after: CGFloat, above: CGFloat, below: CGFloat)? = nil, past: CGFloat = 0,
+                     boxId: UInt32 = 0, boxClone: Bool = false) -> [CGRect] {
         guard let paragraph = paragraphLayout() else { return [] }
         let spec = paragraphSpec(), box = paragraphBox()
         let (ascent, descent) = CSSLineBox.content(font, scale: paragraph.lineScale)
@@ -362,7 +381,8 @@ extension NodeView {
                 spans = [place - before...place + after]
             } else if let reach {
                 spans = Self.boxSpans(line, NSRange(location: start, length: end - start), before: reach.before, after: reach.after,
-                                      hangs: spec.whiteSpace != 1 && spec.whiteSpace != 4)
+                                      hangs: spec.whiteSpace != 1 && spec.whiteSpace != 4,
+                                      boxId: boxId, boxClone: boxClone, runs: spec.runs)
                 if spans.isEmpty { return [] }
             } else { spans = TextEngine.selectionSpans(line, range: NSRange(location: lo, length: hi - lo)) }
             return spans.compactMap { span in

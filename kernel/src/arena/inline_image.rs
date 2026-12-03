@@ -32,9 +32,10 @@ impl NodeArena {
     pub(crate) fn remeasures(&self, slot: u32, mask: StyleMask) -> bool {
         mask.intersects(StyleMask::TEXT)
             || mask.intersects(StyleMask::LAYOUT) && self.is_inline_image(slot)
-            || crate::text::inline_box::EDGE_ROWS
+            || (crate::text::inline_box::EDGE_ROWS
                 .iter()
                 .any(|row| mask.has(*row))
+                || mask.has(StyleId::BoxDecorationBreak))
                 && self.is_inline_run(slot)
             || mask.has(StyleId::Display) && self.is_inline_run(slot)
     }

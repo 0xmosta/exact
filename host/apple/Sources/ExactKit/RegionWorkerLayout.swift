@@ -141,7 +141,7 @@ package final class RegionWorkerLayout {
         let text = attributed.string as NSString
         func next(_ plan: inout LineBreakPlan, _ start: Int, _ room: Double) -> Int {
             plan.next(typesetter, source: attributed, text: text, start: start, room: room, offerWidth: width,
-                      breakWord: source.overflowWrap != 0, length: length)
+                      breakWord: source.overflowWrap != 0, length: length, insets: source.insets)
         }
         func removed(_ line: CTLine, _ room: CGFloat) -> CGFloat {
             TextEngine.uncountedTrailingWidth(line, whiteSpace: source.whiteSpace, source: attributed, room: room)
@@ -313,13 +313,15 @@ package final class RegionWorkerLayout {
             return shape(source, width: .infinity, retainHits: false).metadata.width
         }
         var widest: CGFloat = 0
+        let cloneInsets = source.insets
         if source.overflowWrap == 2 {
             let attributed = source.attributed(), text = attributed.string as NSString
             var start = 0
             while start < text.length {
                 let range = text.rangeOfComposedCharacterSequence(at: start)
                 let line = CTLineCreateWithAttributedString(attributed.attributedSubstring(from: range))
-                widest = max(widest, CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil)))
+                let extra = cloneInsets.cloneStart(at: range.location) + cloneInsets.cloneEnd(endingAt: NSMaxRange(range), text: text, length: text.length)
+                widest = max(widest, CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil)) + extra)
                 start = NSMaxRange(range)
             }
             return CSSLineBox.layoutWidth(widest)
@@ -348,7 +350,8 @@ package final class RegionWorkerLayout {
                 let cost = key.text.string.utf8.count + 64
                 if cost <= 1024 * 1024 - bytes { words[key] = value; bytes += cost }
             }
-            widest = max(widest, value + indent)
+            let extra = cloneInsets.cloneStart(at: piece.range.location) + cloneInsets.cloneEnd(endingAt: NSMaxRange(piece.range), text: text, length: text.length)
+            widest = max(widest, value + indent + extra)
             indent = 0
         }
         return widest

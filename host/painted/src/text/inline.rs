@@ -96,13 +96,17 @@ impl Ownership {
 }
 
 /// How far an inline box's border box stands out from its text: past its
-/// first and last characters (`NodeRef::inline_background_reach`), and above
-/// and below its content area (`NodeRef::inline_background_block_reach`).
-#[derive(Clone, Copy, Debug, Default)]
+/// first and last characters (`NodeRef::inline_background_reach`), above
+/// and below its content area (`NodeRef::inline_background_block_reach`),
+/// and per-run cloned break reach (`NodeRef::inline_clone_reach_at`).
+#[derive(Clone, Debug, Default)]
 pub(crate) struct BoxReach {
     pub sides: exact_kernel::InlineEdges,
     pub above: f32,
     pub below: f32,
+    /// Per-run `(run_index, clone_reach, join_clone_reach)` when this box or
+    /// any descendant inside it uses `box-decoration-break: clone`.
+    pub clone_reaches: Vec<(usize, exact_kernel::InlineEdges, exact_kernel::InlineEdges)>,
 }
 
 impl Paragraph {
@@ -164,7 +168,7 @@ impl Paragraph {
         &self,
         runs: Range<usize>,
         metrics: (f32, f32),
-        reach: BoxReach,
+        reach: &BoxReach,
     ) -> Vec<(usize, Rect4)> {
         let ownership = Ownership::new(self);
         let start = ownership
@@ -268,18 +272,36 @@ impl Paragraph {
                 else {
                     continue;
                 };
+                let clone_entry = || {
+                    reach
+                        .clone_reaches
+                        .iter()
+                        .find(|(r, _, _)| *r == run)
+                        .map(|(_, cr, jr)| (*cr, *jr))
+                };
                 let w = match room.kind {
                     RoomKind::Start if chars.start == start => reach.sides.start,
                     RoomKind::End if chars.end == end => reach.sides.end,
+                    RoomKind::Start | RoomKind::End => room.w,
+                    RoomKind::CloneStart => clone_entry().map_or(0.0, |(cr, _)| cr.start),
+                    RoomKind::CloneEnd => clone_entry().map_or(0.0, |(cr, _)| cr.end),
+                    RoomKind::JoinStart if chars.start > start => {
+                        clone_entry().map_or(0.0, |(_, jr)| jr.start)
+                    }
+                    RoomKind::JoinEnd if chars.end < end => {
+                        clone_entry().map_or(0.0, |(_, jr)| jr.end)
+                    }
+                    RoomKind::JoinStart | RoomKind::JoinEnd => 0.0,
                     _ => room.w,
                 }
                 .min(room.w);
                 if start == end || w <= 0. {
                     continue;
                 }
-                let text_left = (room.kind == RoomKind::Start) == paragraph_rtl;
+                let text_left = room.kind.is_start() == paragraph_rtl;
                 let lo = match room.kind {
-                    RoomKind::Start | RoomKind::End if !text_left => room.x + room.w - w,
+                    RoomKind::Before | RoomKind::After => room.x,
+                    _ if !text_left => room.x + room.w - w,
                     _ => room.x,
                 };
                 spans.push((lo, lo + w));

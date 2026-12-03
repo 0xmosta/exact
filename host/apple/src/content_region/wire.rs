@@ -265,6 +265,16 @@ pub(super) fn request(
                         run.edges.start, run.edges.end
                     );
                 }
+                if !run.clone_edges.is_empty() {
+                    let _ = write!(
+                        out,
+                        ",\"cloneEdges\":[{},{},{},{}]",
+                        run.clone_edges.start,
+                        run.clone_edges.end,
+                        run.clone_edges.join_start,
+                        run.clone_edges.join_end
+                    );
+                }
                 out.push_str(",\"text\":");
                 quote(&run.text, &mut out);
                 colors(leaf, &mut out);

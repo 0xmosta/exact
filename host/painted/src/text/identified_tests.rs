@@ -675,6 +675,7 @@ mod owned_spec {
             bold_text: false,
             inline: None,
             edges: exact_kernel::InlineEdges::default(),
+            clone_edges: exact_kernel::InlineCloneEdges::default(),
         }
     }
     fn spec(text: &str) -> Spec {

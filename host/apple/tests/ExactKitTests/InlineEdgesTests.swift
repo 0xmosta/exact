@@ -322,6 +322,7 @@ final class InlineEdgesTests: XCTestCase {
                     return r
                 }
                 runs[0].inline_end = 4.8
+                runs[0].clone_start = 6; runs[0].clone_end = 8; runs[0].join_start = 2; runs[0].join_end = 3
                 var strut = ExactTextRun()
                 strut.font_size = 16; strut.font_weight = 400; strut.font_stretch = 100
                 return runs.withUnsafeBufferPointer { buffer in
@@ -333,5 +334,91 @@ final class InlineEdgesTests: XCTestCase {
             }
         }
         XCTAssertEqual(spec.runs.map(\.inlineEnd), [CGFloat(Float(4.8)), 0])
+        XCTAssertEqual(spec.runs[0].cloneEdges, InlineCloneEdges(start: 6, end: 8, joinStart: 2, joinEnd: 3))
+    }
+
+    /// `box-decoration-break: clone` (CSS Fragmentation 3 §5.1, LLP 1093 §5):
+    /// wrapped lines reserve cloned start and end room on every fragment,
+    /// `minContentWidth` counts both ends, and hard breaks (`\n`) do the same.
+    func testClonedBoxReservesEdgesOnWrappedLinesAndMinContent() {
+        let alphaW = engine.paragraph(spec([run("alpha")]), width: .infinity).width
+        let gammaW = engine.paragraph(spec([run("gamma")]), width: .infinity).width
+        let abW = engine.paragraph(spec([run("alpha beta")]), width: .infinity).width
+        var cloned = run("alpha beta gamma", start: 14, end: 14)
+        cloned.cloneEdges = InlineCloneEdges(start: 14, end: 14)
+        let s = spec([cloned])
+        let minW = engine.minContentWidth(s)
+        XCTAssertEqual(minW, max(alphaW, gammaW) + 28, accuracy: 0.75)
+
+        // Offer narrower than `14 + alpha beta + 14` but wider than `14 + alpha beta`:
+        // clone wraps after "alpha" so every line fits without overflowing.
+        let offer = abW + 20
+        let p = engine.paragraph(s, width: offer)
+        XCTAssertEqual(p.lines.count, 3, "should wrap to 3 lines at offer \(offer)")
+        XCTAssertLessThanOrEqual(p.width, offer + 0.5)
+        for i in p.lines.indices {
+            XCTAssertEqual(p.origin(i, align: 0, width: offer), 14, accuracy: 0.5, "line \(i) starts at cloned start=14")
+        }
+
+        // Hard break (`\n`) inside a cloned span under pre-wrap.
+        var hard = run("alpha\nbeta", start: 10, end: 12)
+        hard.cloneEdges = InlineCloneEdges(start: 10, end: 12)
+        var hs = spec([hard])
+        hs.whiteSpace = 1
+        let hp = engine.paragraph(hs, width: .infinity)
+        XCTAssertEqual(hp.lines.count, 2)
+        XCTAssertEqual(hp.width, alphaW + 22, accuracy: 0.75)
+        XCTAssertEqual(hp.origin(1, align: 0, width: 400), 10, accuracy: 0.5)
+    }
+
+    /// `box-decoration-break: clone` paints all four rounded corners, all four
+    /// border sides, and padding+border reach (excluding margin) on every
+    /// wrapped fragment in both LTR and RTL.
+    func testClonedBorderAndRadiusPaintOnEveryFragmentInLTRAndRTL() throws {
+        let red: [Double] = [255, 0, 0, 255]
+        for direction in [0, 1] {
+            // padding+border = 10, margin = 6 -> edges = 16, painted reach = 10.
+            var boxed = run("alpha beta gamma delta", start: 16, end: 16)
+            boxed.cloneEdges = InlineCloneEdges(start: 16, end: 16)
+            boxed.boxDecorationBreakClone = true
+            boxed.backgroundBox = 9
+            boxed.background = [255, 240, 180, 255]
+            boxed.backgroundRadii = Array(repeating: InlineRadius(px: 6), count: 4)
+            (boxed.backgroundBefore, boxed.backgroundAfter) = (10, 10)
+            boxed.cloneReaches = [InlineCloneReach(box: 9, start: 10, end: 10, joinStart: 0, joinEnd: 0)]
+            boxed.border = InlineBorder(widths: [1, 2, 3, 4], colors: Array(repeating: red, count: 4),
+                                        styles: Array(repeating: "solid", count: 4))
+            var s = spec([boxed])
+            s.direction = direction
+            let p = engine.paragraph(s, width: 120)
+            XCTAssertGreaterThan(p.lines.count, 1, "direction \(direction): must wrap")
+            for (i, line) in p.lines.enumerated() {
+                let fills = TextLinePaint.backgrounds(line, at: .zero)
+                XCTAssertEqual(fills.count, 1, "direction \(direction) line \(i)")
+                let fill = try XCTUnwrap(fills.first)
+                XCTAssertNotNil(fill.path, "direction \(direction) line \(i): rounded path")
+                let border = try XCTUnwrap(fill.border)
+                XCTAssertEqual(border.widths, [1, 2, 3, 4], "direction \(direction) line \(i): all 4 border sides cloned")
+                XCTAssertTrue(border.radii.allSatisfy { $0.width > 0 && $0.height > 0 }, "direction \(direction) line \(i): all 4 corners rounded")
+                // Verify painted border box extends by 10pt (padding+border) on BOTH sides, excluding the 6pt margin.
+                var lo = CGFloat.infinity, hi = -CGFloat.infinity
+                let trailing = CGFloat(CTLineGetTrailingWhitespaceWidth(line))
+                let lineW = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil)) - trailing
+                for glyphRun in CTLineGetGlyphRuns(line) as! [CTRun] {
+                    let count = CTRunGetGlyphCount(glyphRun)
+                    var positions = [CGPoint](repeating: .zero, count: count), advances = [CGSize](repeating: .zero, count: count)
+                    CTRunGetPositions(glyphRun, CFRange(), &positions); CTRunGetAdvances(glyphRun, CFRange(), &advances)
+                    let room = (CTRunGetAttributes(glyphRun) as NSDictionary)[NSAttributedString.Key.exactEdgeRoom] as? CGFloat ?? 0
+                    let reach = (0..<count).max { positions[$0].x + advances[$0].width < positions[$1].x + advances[$1].width }
+                    for g in 0..<count {
+                        let a = positions[g].x, b = a + advances[g].width - (g == reach ? room : 0)
+                        if trailing > 0, b > a, direction == 1 ? a < -0.001 : a > lineW - 0.001 { continue }
+                        lo = min(lo, a); hi = max(hi, b)
+                    }
+                }
+                XCTAssertEqual(fill.rect.minX, lo - 10, accuracy: 0.25, "direction \(direction) line \(i): left reach")
+                XCTAssertEqual(fill.rect.maxX, hi + 10, accuracy: 0.25, "direction \(direction) line \(i): right reach")
+            }
+        }
     }
 }

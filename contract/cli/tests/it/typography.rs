@@ -458,3 +458,29 @@ fn font_smoothing_is_inherited_and_refuses_what_no_host_draws() {
         );
     }
 }
+
+/// `box-decoration-break` (CSS Fragmentation 3 §5.1, LLP 1093 §5): `slice | clone`,
+/// not inherited; invalid values are refused.
+#[test]
+fn box_decoration_break_is_not_inherited_and_refuses_other_values() {
+    let r = boot("component App\n  view\n    text\n      text testId=\"outer\" box-decoration-break=\"clone\" padding=\"0 6px\"\n        text \"inner\" testId=\"inner\"\n");
+    let k = r.kernel();
+    let outer = k.node_by_key(k.find_by_test_id("outer")[0]).unwrap();
+    let inner = k.node_by_key(k.find_by_test_id("inner")[0]).unwrap();
+    assert_eq!(
+        outer.style.rare.box_decoration_break,
+        exact_kernel::BoxDecorationBreak::Clone
+    );
+    assert_eq!(
+        inner.style.rare.box_decoration_break,
+        exact_kernel::BoxDecorationBreak::Slice
+    );
+    let error = contract::compile(
+        "component App\n  view\n    text \"Hello\" box-decoration-break=\"repeat\"\n",
+    )
+    .unwrap_err();
+    assert!(
+        error.message.contains("slice") && error.message.contains("clone"),
+        "{error}"
+    );
+}

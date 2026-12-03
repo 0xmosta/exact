@@ -204,6 +204,8 @@ typedef struct ExactTextRun {
     /* Its inline boxes' padding, border and margin before its first glyph and after
      * its last, in points, start and end by the paragraph's direction. */
     float inline_start, inline_end;
+    /* Cloned inline-box break insets (box-decoration-break: clone, LLP 1093 §5). */
+    float clone_start, clone_end, join_start, join_end;
 } ExactTextRun;
 
 /* Evidence of the host's local-network fact from @exact/local-network

@@ -55,6 +55,11 @@ package struct InlineText {
         if let edges = props["inlineEdges"]?.split(separator: " ").compactMap({ Float($0) }), edges.count == 2 {
             value.inlineStart = CGFloat(edges[0]); value.inlineEnd = CGFloat(edges[1])
         }
+        if let clone = props["inlineCloneEdges"]?.split(separator: " ").compactMap({ Float($0) }), clone.count == 4 {
+            value.cloneEdges = InlineCloneEdges(start: CGFloat(clone[0]), end: CGFloat(clone[1]), joinStart: CGFloat(clone[2]), joinEnd: CGFloat(clone[3]))
+        }
+        value.boxDecorationBreakClone = style.boxDecorationBreakClone
+        value.cloneReaches = InlineCloneReach.parse(props["inlineCloneReaches"])
         // Its padding box's reach past its text, which its background covers ("start end above below").
         if let pad = props["inlinePad"]?.split(separator: " ").compactMap({ Float($0) }), pad.count == 4 {
             value.backgroundBefore = CGFloat(pad[0]); value.backgroundAfter = CGFloat(pad[1])
@@ -118,11 +123,12 @@ package struct OuterBackground: Hashable {
     package var before: CGFloat, after: CGFloat
     package var above: CGFloat = 0, below: CGFloat = 0
     package var border: InlineBorder?
+    package var clone: Bool = false
     package init(color: [Double], box: UInt32, radii: [InlineRadius], before: CGFloat, after: CGFloat,
-                 above: CGFloat = 0, below: CGFloat = 0, border: InlineBorder? = nil, opacity: [InlineOpacity] = []) {
+                 above: CGFloat = 0, below: CGFloat = 0, border: InlineBorder? = nil, opacity: [InlineOpacity] = [], clone: Bool = false) {
         self.opacity = opacity
         self.color = color; self.box = box; self.radii = radii; self.before = before; self.after = after
-        self.above = above; self.below = below; self.border = border
+        self.above = above; self.below = below; self.border = border; self.clone = clone
     }
 }
 
@@ -186,5 +192,7 @@ package struct InlineStyle {
     package var selectsAll = false
     /// `outline: none` (`InlineText.outlineNone`).
     package var outlineNone = false
+    /// `box-decoration-break: clone` (`Run.boxDecorationBreakClone`, LLP 1093 §5).
+    package var boxDecorationBreakClone = false
 }
 

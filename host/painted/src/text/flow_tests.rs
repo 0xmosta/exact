@@ -133,6 +133,7 @@ fn measure_request_and_fragment_paint_have_identical_metrics() {
         text: "Measure what we paint. ".into(),
         style,
         edges: Default::default(),
+        clone_edges: Default::default(),
         inline: None,
     }];
     let exclusions = circle(120.);

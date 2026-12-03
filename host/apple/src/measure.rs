@@ -80,6 +80,14 @@ pub struct CRun {
     pub inline_start: f32,
     /// See `inline_start`.
     pub inline_end: f32,
+    /// Cloned inline-box break insets (`TextRun::clone_edges`, LLP 1093 §5).
+    pub clone_start: f32,
+    /// See `clone_start`.
+    pub clone_end: f32,
+    /// See `clone_start`.
+    pub join_start: f32,
+    /// See `clone_start`.
+    pub join_end: f32,
 }
 
 /// One request, as the callback sees it.
@@ -397,6 +405,10 @@ fn c_run_of(text: &str, run: &exact_kernel::TextRun<'_>) -> CRun {
     CRun {
         inline_start: run.edges.start,
         inline_end: run.edges.end,
+        clone_start: run.clone_edges.start,
+        clone_end: run.clone_edges.end,
+        join_start: run.clone_edges.join_start,
+        join_end: run.clone_edges.join_end,
         ..c_run(text, run.style, run.inline)
     }
 }
@@ -417,6 +429,10 @@ pub(crate) fn c_run(text: &str, style: exact_kernel::TextStyle, inline: Option<I
         box_shift: b.shift,
         inline_start: 0.0,
         inline_end: 0.0,
+        clone_start: 0.0,
+        clone_end: 0.0,
+        join_start: 0.0,
+        join_end: 0.0,
         text: text.as_ptr(),
         len: text.len(),
         font_size: style.font_size,
