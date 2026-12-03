@@ -478,7 +478,9 @@ export function each(p, list, key, row, pure, _region, sh) {
 // edit can (page-checkpoint.js `hear`); a list that changes adopts its own
 // rows still waiting first. A waiting row shows its rendered values, and its
 // bindings take the current ones when it adopts (a structure that no longer
-// matches builds that row afresh).
+// matches builds that row afresh). Only a row of one element can wait: the
+// document does not say where any other row ends until the row is built, so
+// a list of such rows adopts whole, in the boot or in the slice that reaches it.
 const ADOPT_MS = 16,
   SLICE_MS = 8;
 let AdoptBy = Infinity;
@@ -567,7 +569,8 @@ const Waiting = {
 function slice() {
   LazyTask = null;
   const end = performance.now() + SLICE_MS;
-  // A row that adopts here adopts the rows of a list inside it until the slice ends; the rest wait for later slices.
+  // A row that adopts here adopts the rows of a list inside it until the slice ends; the rest wait for later slices
+  // (rows of one element, as in the boot).
   AdoptBy = end;
   try {
     while (LazyAt < Lazy.length && performance.now() < end) adoptLazy(Lazy[LazyAt++]);
