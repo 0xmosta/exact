@@ -396,7 +396,7 @@ mod tests {
             "reload",
             "back",
             "presence allow",
-            "fail fetch",
+            "fail, pass, hold, release fetch",
             "drop stream",
             "request",
         ] {
