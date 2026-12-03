@@ -75,7 +75,8 @@ package struct HeaderRule {
         if node.style["display"]?.string == "none" { facts |= 128 }
         // A button `visibility` hides with all it holds (`fact::UNSEEN`): no item in the bar.
         if (button || facts & (8 | 16) != 0), facts & 128 == 0, node.hiddenWhole { facts |= 1 << 21 }
-        // Written, never implied (LLP 1075.003 §9.10): a header that says it keeps its authored bar.
+        // Written, never implied (LLP 1075.003 §9.10): a header that says it keeps its authored bar, a search field or a
+        // tablist kept in the page (`fact::AUTHORED`).
         if node.wrote("appearance"), node.style["appearance"]?.string == "none" { facts |= 512 }
         return facts
     }

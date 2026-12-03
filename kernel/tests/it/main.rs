@@ -3,6 +3,7 @@
 mod animation;
 mod apply;
 mod bars;
+mod bars_kept;
 mod bars_visibility;
 mod browser_cases;
 mod browser_columns;

@@ -432,6 +432,7 @@ impl TitleOpacity {
                     .copied()
                     .chain(r.shape.search)
                     .chain(r.shape.segments)
+                    .chain(r.shape.kept.iter().copied())
                     .any(|apart| apart == id || is_inside(apart, id));
                 if holds_apart {
                     break;

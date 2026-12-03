@@ -322,7 +322,12 @@ struct HeaderShape: Equatable {
         authoredBack = back != nil && roles.contains { $0.props["id"] == back && !projects($0) }
         let heading = rule.heading.flatMap { projects($0) ? $0 : nil }, titleProjects = heading != nil
         self.heading = heading
+        #if os(tvOS)
+        // tvOS's bar has no search field: none placed.
+        let search: NodeView? = nil
+        #else
         let search = rule.search.flatMap { projects($0) ? $0 : nil }
+        #endif
         let segments = rule.segments.flatMap { projects($0) ? $0 : nil }
         let tap = rule.tap.flatMap { projects($0) ? $0 : nil }
         header = rule.header

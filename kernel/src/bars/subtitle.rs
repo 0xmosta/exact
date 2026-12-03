@@ -114,12 +114,18 @@ impl Kernel {
         self.bar_text(heading)?;
 
         let mut apart = Vec::with_capacity(
-            shape.leading.len() + shape.trailing.len() + shape.items.len() + shape.unseen.len() + 2,
+            shape.leading.len()
+                + shape.trailing.len()
+                + shape.items.len()
+                + shape.unseen.len()
+                + shape.kept.len()
+                + 2,
         );
         apart.extend_from_slice(&shape.leading);
         apart.extend_from_slice(&shape.trailing);
         apart.extend_from_slice(&shape.items);
         apart.extend_from_slice(&shape.unseen);
+        apart.extend_from_slice(&shape.kept);
         if let Some(search) = shape.search {
             apart.push(search);
         }

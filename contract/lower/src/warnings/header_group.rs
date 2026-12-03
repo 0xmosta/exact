@@ -57,12 +57,13 @@ pub(super) fn title_group(header: Visit<'_>, styles: &[StyleDecl]) -> Option<Sit
     if chain.is_empty() {
         return None;
     }
-    // Only the first search field and the first tablist are apart.
+    // Of the search fields and tablists the author does not keep in the
+    // page, only the first is apart.
     let (mut search, mut tablist) = (0, 0);
     for (node, _) in group_parts(header, styles) {
         match part(node) {
-            Part::Search => search += 1,
-            Part::Tablist => tablist += 1,
+            Part::Search if !opted_out(node) => search += 1,
+            Part::Tablist if !opted_out(node) => tablist += 1,
             _ => {}
         }
         if search > 1 || tablist > 1 {

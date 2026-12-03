@@ -1,6 +1,33 @@
 use super::*;
 
 #[test]
+fn a_kept_search_field_and_the_bars_own_stay_in_the_page_under_the_top_bar() {
+    let source = r#"component App
+  view
+    main navigationKey="home" navigationBack="" width="100%" height="100%"
+      column navigationKey="home"
+        header
+          text "Library" role="heading" testId="heading"
+          input type="search" appearance="none" width=150 height=32 testId="kept-search"
+          input type="search" width=150 height=32 testId="bar-search"
+"#;
+    let (mut p, _) = barred(source);
+    let heading = id(&p, "heading");
+    let fields = [id(&p, "kept-search"), id(&p, "bar-search")];
+    let arena = p.host().kernel().arena();
+    assert_eq!(
+        arena.cover(arena.slot_of(heading).unwrap()),
+        Some(HostCover::Whole)
+    );
+    for field in fields {
+        assert_eq!(arena.cover(arena.slot_of(field).unwrap()), None);
+    }
+    for field in fields {
+        assert!(p.rect_of(field).is_some());
+    }
+}
+
+#[test]
 fn an_unseen_header_button_has_no_top_bar_target_until_shown() {
     let source = r#"routes nav
   home "/"

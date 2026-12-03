@@ -277,6 +277,43 @@ final class BarHostedIOSTests: XCTestCase {
         XCTAssertTrue(second.trailing.isEmpty)
     }
 
+    func testAKeptSearchFieldLeavesTheBarToTheNextField() throws {
+        let p = route([
+            ["op": "create", "id": 4, "kind": "input", "props": ["type": "search"],
+             "style": ["appearance": "none", "written": ["appearance"]]],
+            ["op": "create", "id": 5, "kind": "input", "props": ["type": "search"]],
+        ], kids: [4, 5])
+        let shape = try bar(p)
+        XCTAssertEqual(shape.search?.id, 5)
+        XCTAssertEqual(shape.authored.map(\.id), [4])
+
+        let c = RouteController(try XCTUnwrap(p.views[1]))
+        let nav = UINavigationController(rootViewController: c)
+        c.host = p.navigationHost
+        p.navigationHost.registerStack(nav)
+        p.navigationHost.prepareRoutes([c], in: nav)
+        let search = try XCTUnwrap(c.search)
+        XCTAssertTrue(c.navigationItem.searchController === search.controller)
+        XCTAssertEqual(search.field?.id, 5)
+    }
+
+    func testAKeptTablistLeavesTheBarToTheNextTablist() throws {
+        func tab(_ id: Int, _ title: String) -> [String: Any] {
+            ["op": "create", "id": id, "kind": "button", "props": ["accessibilityRole": "tab", "text": title],
+             "handlers": ["press"]]
+        }
+        let p = route([
+            ["op": "create", "id": 4, "kind": "view", "props": ["accessibilityRole": "tablist"],
+             "style": ["appearance": "none", "written": ["appearance"]]],
+            ["op": "create", "id": 5, "kind": "view", "props": ["accessibilityRole": "tablist"]],
+            tab(6, "All"), tab(7, "Unread"),
+        ], kids: [4, 5], more: [["op": "children", "id": 5, "ids": [6, 7]]])
+        let shape = try bar(p)
+        XCTAssertEqual(shape.segments?.id, 5)
+        XCTAssertEqual(shape.authored.map(\.id), [4])
+        XCTAssertTrue(shape.placed.contains { $0.id == 5 })
+    }
+
     /// The item holds the readout's own view, lifted out of the header; the
     /// next projection finds it at its place, and a bar that stops showing it
     /// puts it back there.

@@ -96,21 +96,30 @@ struct WindowHeader {
         var passedHeading = false
         var subtitle: NodeView?
         // Everything the header shows has a place in the bar, or none of it goes.
-        func refusal(in node: NodeView) -> String? {
+        func refusal(in node: NodeView, kept: Bool) -> String? {
             for child in children(node) where child.style["display"]?.string != "none" {
                 let id = ObjectIdentifier(child)
                 let isUnseen = unseen.contains(id)
+                let writesNone = child.wrote("appearance") && child.style["appearance"]?.string == "none"
                 if child === rule.heading { passedHeading = true; continue }
+                // A search input the author draws is theirs to draw: the bar's field is AppKit's. One kept in the
+                // page, or a tablist kept there, is no part of the rule's (`fact::AUTHORED`), and the header paints whole.
+                if child.kind == "input", child.props["type"] == "search" {
+                    if writesNone || (child === rule.search && !child.lendsFieldToBar) {
+                        return "its search field (#\(child.id)) is drawn by the app (`appearance: none`), and a toolbar's is AppKit's own"
+                    }
+                    if kept { return "its search field (#\(child.id)) is inside a box that writes `appearance: none`, and the window's bar shows a header whole or not at all" }
+                    if child === rule.search { continue }
+                }
+                if child.props["accessibilityRole"] == "tablist" {
+                    if writesNone { return "tablist #\(child.id) writes `appearance: none`, and the window's bar shows a header whole or not at all" }
+                    if kept { return "tablist #\(child.id) is inside a box that writes `appearance: none`, and the window's bar shows a header whole or not at all" }
+                }
                 if passedHeading, subtitle == nil, child.isParagraph, !isUnseen, !items.contains(id),
                    !rule.readouts.contains(where: { $0 === child }) { subtitle = child; continue }
                 if child === rule.tap { return "its heading is inside a pressable (#\(child.id)), and a window's title is not pressed" }
                 if rule.readouts.contains(where: { $0 === child }) {
                     if MacBarFace(child, readout: true) == nil { return "its readout #\(child.id) has no text, symbol or sized dot face" }
-                    continue
-                }
-                if child === rule.search {
-                    // A search input the author draws is theirs to draw: the bar's field is AppKit's.
-                    if !child.lendsFieldToBar { return "its search field (#\(child.id)) is drawn by the app (`appearance: none`), and a toolbar's is AppKit's own" }
                     continue
                 }
                 if child === rule.segments {
@@ -122,7 +131,7 @@ struct WindowHeader {
                     if backs.contains(where: { $0 === child }) { continue }
                     // One its author keeps (LLP 1075.003 §9.10): the window's
                     // bar shows a header whole or not at all, so it all paints.
-                    if child.wrote("appearance"), child.style["appearance"]?.string == "none" {
+                    if writesNone {
                         return "button #\(child.id) writes `appearance: none`, and the window's bar shows a header whole or not at all"
                     }
                     if isUnseen { continue }
@@ -138,11 +147,11 @@ struct WindowHeader {
                 guard child.kind == "view", child.props["popover"] == nil, child.props["semanticTag"] != "dialog" else {
                     return "it holds #\(child.id) (\(child.isParagraph ? "text that is not its heading" : child.props["popover"] != nil ? "a popover" : child.kind)), which a toolbar has no place for"
                 }
-                if let inner = refusal(in: child) { return inner }
+                if let inner = refusal(in: child, kept: kept || writesNone) { return inner }
             }
             return nil
         }
-        if let why = refusal(in: rule.header) { return .kept(why) }
+        if let why = refusal(in: rule.header, kept: false) { return .kept(why) }
         // The toolbar's items are the buttons and the readouts (LLP 1141.004 D1); the subtitle is
         // no item of its own.
         let barred = { (node: NodeView) in shown(node) && (items.contains(ObjectIdentifier(node)) || rule.readouts.contains { $0 === node }) }

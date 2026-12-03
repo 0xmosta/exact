@@ -58,7 +58,12 @@ fn within(kernel: &Kernel, node: ViewId, ancestor: ViewId) -> bool {
 /// it holds a search field or a tablist (which stay in the page under the
 /// bar), every part of it that holds neither.
 fn lifted(kernel: &Kernel, shape: &HeaderShape<ViewId>) -> Vec<ViewId> {
-    let kept: Vec<ViewId> = shape.search.into_iter().chain(shape.segments).collect();
+    let kept: Vec<ViewId> = shape
+        .search
+        .into_iter()
+        .chain(shape.segments)
+        .chain(shape.kept.iter().copied())
+        .collect();
     covered(kernel, shape.header, &kept)
 }
 

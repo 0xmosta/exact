@@ -9,7 +9,10 @@
 //! `header` holding exactly one heading. The heading is the bar's title, at
 //! its level; the header's buttons are the bar's items, those before the
 //! heading leading and those after it trailing; its `input type="search"`
-//! is the bar's search field and its `tablist` the title's segments. A
+//! is the bar's search field and its `tablist` the title's segments, each
+//! the first its author does not keep in the page: one written
+//! `appearance: none`, or inside a box written so, stays there and takes
+//! no place (LLP 1141.004 D1). A
 //! pressable around the heading is the title itself, tapped. The stack's
 //! Back control is the platform's own Back where the platform has one for
 //! that route, and an item like the others where it has not.
@@ -30,6 +33,8 @@
 //! **A header with no heading** is the bar too, with no title, when the bar
 //! places everything it shows: buttons, readouts, a search field, a
 //! tablist, and plain boxes around them or empty between them (issue #364).
+//! A search field or a tablist its author keeps in the page is counted
+//! with them, as a button written `appearance: none` is.
 //! Any other element keeps such a header in the page as written rather
 //! than give its place to a bar with no title. With no heading to
 //! stand between them, its items trail, as SwiftUI's
@@ -127,8 +132,10 @@ pub mod fact {
     /// A route that says it has no bar (`navigationBar="none"`).
     pub const NO_BAR: u32 = 1 << 8;
     /// The author wrote `appearance: none` on it (LLP 1075.003 §9.10): a
-    /// header that says so keeps its authored bar. Only a written one: a
-    /// row the compiler implied is no opt-out.
+    /// header that says so keeps its authored bar, and a search field or a
+    /// tablist that says so, or lies in a box that does, takes no place of
+    /// the bar's. Only a written one: a row the compiler implied is no
+    /// opt-out.
     pub const AUTHORED: u32 = 1 << 9;
     /// Its role is `status`: a readout, one hosted item whatever it holds
     /// (LLP 1075.003 §9.15, LLP 1141.004 D1).
@@ -283,10 +290,15 @@ pub struct HeaderShape<N> {
     pub items: Vec<N>,
     /// The header's buttons that `visibility` hides whole, in tree order.
     pub unseen: Vec<N>,
-    /// Its `input type="search"`, the first.
+    /// Its `input type="search"`, the first that is not in `kept`.
     pub search: Option<N>,
-    /// Its `tablist`, the first: the title's segments.
+    /// Its `tablist`, the first that is not in `kept`: the title's segments.
     pub segments: Option<N>,
+    /// Its search fields and tablists the author keeps in the page
+    /// (`appearance: none` written on one or on a box around it), in tree
+    /// order: no part of the bar, which a host that covers the header
+    /// leaves showing.
+    pub kept: Vec<N>,
     /// The pressable around the heading, which a tap on the title presses.
     pub tap: Option<N>,
 }
@@ -375,8 +387,8 @@ struct Walk<N> {
     headings: Vec<N>,
     /// A shown node no button, readout, search field or tablist stands for:
     /// an element the bar has no object for, a second search field or
-    /// tablist, a button that presses nothing. With no heading, the header
-    /// is not the bar.
+    /// tablist that is not in `kept`, a button that presses nothing. With no
+    /// heading, the header is not the bar.
     unplaced: bool,
     leading: Vec<N>,
     trailing: Vec<N>,
@@ -384,6 +396,7 @@ struct Walk<N> {
     unseen: Vec<N>,
     search: Option<N>,
     segments: Option<N>,
+    kept: Vec<N>,
     tap: Option<N>,
 }
 
@@ -397,25 +410,40 @@ impl<N: Copy + PartialEq> Walk<N> {
     }
 
     /// `title`: `node` holds the heading, so what it holds besides the bar's
-    /// parts is the title's (iOS's subtitle and avatar).
-    fn walk<T: Tree<Node = N>>(&mut self, tree: &T, node: N, back_is_platforms: bool, title: bool) {
+    /// parts is the title's (iOS's subtitle and avatar). `kept`: `node` or
+    /// a node around it inside the header was written `appearance: none`.
+    fn walk<T: Tree<Node = N>>(
+        &mut self,
+        tree: &T,
+        node: N,
+        back_is_platforms: bool,
+        title: bool,
+        kept: bool,
+    ) {
         for child in tree.children(node) {
             let facts = tree.facts(child);
             if facts & UNSHOWN != 0 {
                 continue;
             }
+            let kept = kept || facts & fact::AUTHORED != 0;
             if facts & fact::HEADING != 0 {
                 self.headings.push(child);
-            } else if facts & fact::SEARCH != 0 {
-                // The bar has one place for a search field: a second is
-                // unplaced, so a header with no title keeps it in the page.
-                self.unplaced |= self.search.is_some();
-                self.search.get_or_insert(child);
-            } else if facts & fact::TABLIST != 0 {
-                // Its tabs press, but they are the title's segments, never
-                // bar items. One tablist, as one search field.
-                self.unplaced |= self.segments.is_some();
-                self.segments.get_or_insert(child);
+            } else if facts & (fact::SEARCH | fact::TABLIST) != 0 {
+                // A tablist's tabs press, but they are the title's segments,
+                // never bar items.
+                if kept {
+                    self.kept.push(child);
+                } else {
+                    // The bar has one place for each: a second is unplaced,
+                    // so a header with no title keeps it in the page.
+                    let slot = if facts & fact::SEARCH != 0 {
+                        &mut self.search
+                    } else {
+                        &mut self.segments
+                    };
+                    self.unplaced |= slot.is_some();
+                    slot.get_or_insert(child);
+                }
             } else if facts & (fact::PRESS | fact::COMMANDS) != 0
                 // A link with nothing pressing it follows its `href` (LLP 1141.004 D1).
                 || (facts & fact::HREF != 0 && facts & fact::BUTTON != 0 && !holds_heading(tree, child))
@@ -425,7 +453,7 @@ impl<N: Copy + PartialEq> Walk<N> {
                 // A pressable heading's group is the title, tapped.
                 if self.tap.is_none() && facts & fact::PRESS != 0 && holds_heading(tree, child) {
                     self.tap = Some(child);
-                    self.walk(tree, child, back_is_platforms, true);
+                    self.walk(tree, child, back_is_platforms, true, kept);
                     continue;
                 }
                 if back_is_platforms && facts & fact::BACK != 0 {
@@ -442,7 +470,7 @@ impl<N: Copy + PartialEq> Walk<N> {
             } else if holds(tree, child, PARTS) {
                 self.unplaced |= facts & fact::BOX == 0;
                 let title = title || holds_heading(tree, child);
-                self.walk(tree, child, back_is_platforms, title);
+                self.walk(tree, child, back_is_platforms, title, kept);
             } else if !title && facts & fact::BUTTON == 0 && !empty(tree, child, facts) {
                 // An element the bar has no object for (a spinner, a
                 // picture, a second text) is no item: out of the bar.
@@ -477,9 +505,10 @@ pub fn header_shape<T: Tree>(
         unseen: Vec::new(),
         search: None,
         segments: None,
+        kept: Vec::new(),
         tap: None,
     };
-    walk.walk(tree, header, back_is_platforms, false);
+    walk.walk(tree, header, back_is_platforms, false, false);
     let (heading, level) = match walk.headings[..] {
         [heading] => match (tree.facts(heading) >> fact::LEVEL) & 0b111 {
             level @ 1..=6 => (Some(heading), level),
@@ -489,6 +518,7 @@ pub fn header_shape<T: Tree>(
             && (!walk.items.is_empty()
                 || !walk.unseen.is_empty()
                 || !walk.leading.is_empty()
+                || !walk.kept.is_empty()
                 || walk.search.is_some()
                 || walk.segments.is_some()) =>
         {
@@ -513,6 +543,7 @@ pub fn header_shape<T: Tree>(
         unseen: walk.unseen,
         search: walk.search,
         segments: walk.segments,
+        kept: walk.kept,
         tap: walk.tap,
     })
 }
@@ -608,8 +639,9 @@ pub const PROJECTED: u32 = 2;
 /// than the pressable around the heading, the search field and the
 /// tablist (0: none), then the counts of leading items, trailing items,
 /// buttons and unseen buttons. The four lists follow these ten words in
-/// that order. `None` for a route that is not header-shaped or words that
-/// are not one tree.
+/// that order. `kept` is not in the answer: a host with a mirror reads
+/// the opt-outs in it. `None` for a route that is not header-shaped or
+/// words that are not one tree.
 pub fn header_shape_words(words: &[u32], flags: u32) -> Option<Vec<u32>> {
     let tree = Words::read(words)?;
     let back_is_platforms = flags & BACK_IS_PLATFORMS != 0;

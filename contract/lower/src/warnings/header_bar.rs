@@ -273,9 +273,10 @@ impl Place {
 /// and looks through what its author keeps (`appearance="none"`) for
 /// headings alone. A header that may show no heading is then walked again as
 /// the kernel reads one with no title, where nothing is the title's and a
-/// kept element counts as any other: `Untitled` when no arm shows a heading
-/// and `Whole` passed over kept content, `WithoutHeading` when some arms
-/// show one, passing over the arms that always do.
+/// kept element counts as any other, but for a search field or a tablist,
+/// which takes no place: `Untitled` when no arm shows a heading and `Whole`
+/// passed over kept content, `WithoutHeading` when some arms show one,
+/// passing over the arms that always do.
 #[derive(Clone, Copy, Default, PartialEq)]
 enum Reading {
     #[default]
@@ -867,6 +868,14 @@ impl<'a> Bar<'a> {
             false => bar.hosted.push((span, what)),
         };
         let part = part(node);
+        // A class or a computed `appearance` that may hide or keep one makes its place uncertain.
+        let takes = [Place::Taken, Place::Maybe][usize::from(may_hide_or_keep)];
+        // Kept, it takes no place and counts toward a bar with no title (`HeaderShape::kept`).
+        if kept && matches!(part, Part::Search | Part::Tablist) {
+            bar.has_kept = true;
+            bar.placed = true;
+            return false;
+        }
         if kept
             && bar.reading == Reading::Whole
             && !matches!(part, Part::Heading | Part::Doubt | Part::Hidden)
@@ -908,21 +917,25 @@ impl<'a> Bar<'a> {
                 bar.title = Some(node);
                 bar.passed = Place::Taken;
             }
-            Part::Search if bar.search == Place::Taken => bar
+            Part::Search if bar.search == Place::Taken && !may_hide_or_keep => bar
                 .unplaced
                 .push((span, "a second `input type=\"search\"`".into())),
-            Part::Tablist if bar.tablist == Place::Taken => bar
+            Part::Tablist if bar.tablist == Place::Taken && !may_hide_or_keep => bar
                 .unplaced
                 .push((span, "a second `role=\"tablist\"`".into())),
             Part::Search => {
                 // A second field or tablist can keep an untitled header in the page.
                 bar.doubt |= bar.reading == Reading::WithoutHeading && bar.search == Place::Maybe;
-                bar.search = Place::Taken;
+                if bar.search != Place::Taken {
+                    bar.search = takes;
+                }
                 bar.placed = true;
             }
             Part::Tablist => {
                 bar.doubt |= bar.reading == Reading::WithoutHeading && bar.tablist == Place::Maybe;
-                bar.tablist = Place::Taken;
+                if bar.tablist != Place::Taken {
+                    bar.tablist = takes;
+                }
                 bar.placed = true;
             }
             // A pressable box around the heading is the title, tapped.
@@ -946,7 +959,7 @@ impl<'a> Bar<'a> {
             }
             Part::Pressable => {
                 bar.placed = true;
-                if !kept {
+                if !kept && !may_hide_or_keep {
                     bar.buttons.push(node);
                 }
             }
@@ -1344,6 +1357,7 @@ fn mac_refusal(
         back: Option<&str>,
         lowered: &TextStyles,
         at: &mut [Place; 4],
+        kept: bool,
     ) -> Option<(Span, &'static str)> {
         for k in nodes {
             if bar.unchecked_items.contains(&k.site()) {
@@ -1357,7 +1371,7 @@ fn mac_refusal(
                             continue;
                         }
                         let mut one = *at;
-                        if let Some(found) = walk(bar, arm.roots(), back, lowered, &mut one) {
+                        if let Some(found) = walk(bar, arm.roots(), back, lowered, &mut one, kept) {
                             return Some(found);
                         }
                         ends.push(one);
@@ -1378,7 +1392,10 @@ fn mac_refusal(
                 }
                 Part::Doubt => continue,
                 Part::Search if opted_out(k) => "a search field the app draws (`appearance=\"none\"`)",
+                Part::Search if kept => "a search field in a box that writes `appearance=\"none\"`",
                 Part::Search if at[SEARCH] == Place::Taken => "a second search field",
+                Part::Tablist if opted_out(k) => "a tablist that writes `appearance=\"none\"`",
+                Part::Tablist if kept => "a tablist in a box that writes `appearance=\"none\"`",
                 Part::Tablist if at[TABLIST] == Place::Taken => "a second tablist",
                 Part::Tablist if !mac_tabs(k) => {
                     "a tablist that is not two or more tabs each showing a title alone"
@@ -1415,7 +1432,7 @@ fn mac_refusal(
                 Part::Pressable if opted_out(k) => "a button that writes `appearance=\"none\"`",
                 Part::Pressable if mac_button(k, lowered) => continue,
                 Part::Pressable => "a button without a supported toolbar face",
-                Part::Box => match walk(bar, k.children(), back, lowered, at) {
+                Part::Box => match walk(bar, k.children(), back, lowered, at, kept || opted_out(k)) {
                     Some(found) => return Some(found),
                     None => continue,
                 },
@@ -1425,7 +1442,8 @@ fn mac_refusal(
         }
         None
     }
-    walk(bar, header.children(), back, lowered, &mut [Place::Free; 4])
+    let mut at = [Place::Free; 4];
+    walk(bar, header.children(), back, lowered, &mut at, false)
 }
 
 /// `header-item-left-out` (LLP 1141.004 D5), information, for the targets

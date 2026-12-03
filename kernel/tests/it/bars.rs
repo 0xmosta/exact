@@ -121,6 +121,7 @@ fn a_header_is_a_bar_with_its_heading_its_buttons_and_its_search_field() {
             unseen: vec![],
             search: Some(14),
             segments: None,
+            kept: vec![],
             tap: None,
         }
     );
@@ -265,6 +266,7 @@ fn a_header_of_buttons_alone_is_a_bar_with_no_title() {
             unseen: vec![],
             search: None,
             segments: None,
+            kept: vec![],
             tap: None,
         }
     );

@@ -32,6 +32,105 @@ fn classed_text_keeps_an_untitled_header_in_the_page() {
     );
 }
 
+#[test]
+fn a_kept_search_field_or_tablist_takes_no_place_in_a_bar_with_no_title() {
+    let search = r#"input type="search" aria-label="Search""#;
+    let tabs = r#"row role="tablist""#;
+    let tab = r#"button "All" role="tab" press=go"#;
+    let mut cases = Vec::new();
+    for (name, prefix) in [
+        ("untitled", ""),
+        ("optional-heading", "if on|  text \"Car\" role=\"heading\"|"),
+    ] {
+        cases.extend([
+            (
+                format!("{name}-kept-search"),
+                format!(r#"{prefix}{search} appearance="none"|{search}"#),
+            ),
+            (
+                format!("{name}-boxed-search"),
+                format!(r#"{prefix}row appearance="none"|  {search}|{search}"#),
+            ),
+            (
+                format!("{name}-kept-tabs"),
+                format!(r#"{prefix}{tabs} appearance="none"|  {tab}|{tabs}|  {tab}"#),
+            ),
+        ]);
+    }
+    cases.push(("kept-only".into(), format!(r#"{search} appearance="none""#)));
+    // A class that writes `appearance="none"` may keep one of two, so
+    // neither is called hidden, under a heading either.
+    cases.extend([
+        (
+            "classed-second-search".into(),
+            format!("{search}|{search} class=Kept"),
+        ),
+        // A button in a box a class may keep is not read as a bar item.
+        (
+            "classed-box-of-a-search-and-a-button".into(),
+            format!("{search}|row class=Kept|  {search}|  button press=go|    progress"),
+        ),
+        (
+            "titled-classed-second-tabs".into(),
+            format!("{HEADING}|{tabs}|  {tab}|{tabs} class=Kept|  {tab}"),
+        ),
+        (
+            "classed-search".into(),
+            format!("{search} class=Kept|{search}"),
+        ),
+        (
+            "titled-classed-search".into(),
+            format!("{HEADING}|{search} class=Kept|{search}"),
+        ),
+        (
+            "titled-classed-tabs".into(),
+            format!("{HEADING}|{tabs} class=Kept|  {tab}|{tabs}|  {tab}"),
+        ),
+    ]);
+    for (name, parts) in cases {
+        assert_eq!(said(&name, &parts), (vec![], vec![]), "{name}");
+    }
+}
+
+#[test]
+fn the_mac_notice_names_a_kept_search_field_or_tablist() {
+    let search = r#"input type="search" aria-label="Search""#;
+    let tabs = r#"row role="tablist""#;
+    let tab = r#"button "All" role="tab" press=go"#;
+    for (name, parts, reason) in [
+        (
+            "search",
+            format!(r#"{search} appearance="none""#),
+            r#"a search field the app draws (`appearance="none"`)"#,
+        ),
+        (
+            "boxed-search",
+            format!(r#"row appearance="none"|  {search}"#),
+            r#"a search field in a box that writes `appearance="none"`"#,
+        ),
+        (
+            "tabs",
+            format!(r#"{tabs} appearance="none"|  {tab}"#),
+            r#"a tablist that writes `appearance="none"`"#,
+        ),
+        (
+            "boxed-tabs",
+            format!(r#"row appearance="none"|  {tabs}|    {tab}"#),
+            r#"a tablist in a box that writes `appearance="none"`"#,
+        ),
+    ] {
+        let header = indent_header(&format!("{HEADING}|{parts}"), 12);
+        let (errors, warnings) =
+            compile_header(&format!("mac-kept-{name}"), "\"macos\": {}", &header);
+        assert!(errors.is_empty(), "{name}: {errors:?}");
+        assert!(
+            matches!(warnings.as_slice(), [(id, message)] if id == "header-item-left-out"
+                && message.contains(reason) && message.contains("the whole header is drawn in the page")),
+            "{name}: {warnings:?}"
+        );
+    }
+}
+
 /// `HeaderShape.Item` draws one filled box that is a button's direct child,
 /// empty or holding one text, as `UIBarButtonItem.badge` on the button's
 /// symbol (`BarItemBadge`). Before iOS 26 the badge is drawn onto the symbol's
@@ -383,6 +482,14 @@ fn a_text_outside_the_titles_group_is_no_subtitle() {
             0,
         ),
         // Inside a box that holds the heading the bar hides it: a warning.
+        // A kept search field takes no place, so the box's own field is the
+        // bar's and the title's group is the box inside.
+        (
+            "beside-the-box-and-the-field-after-a-kept-one",
+            format!(r#"input type="search" aria-label="Kept" appearance="none"|row|  column|    {HEADING}|  input type="search" aria-label="Search"|  text "On time""#),
+            0,
+            1,
+        ),
         (
             "beside-the-box",
             format!("row|  column|    {HEADING}|  {edit}|  text \"On time\""),
