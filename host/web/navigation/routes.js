@@ -5,7 +5,7 @@ import { contentScroller, offerPage, ownPosition, projected } from "./page-scrol
 import { agentParameters, editQuery } from "./agent-parameters.js";
 import { inertAncestor } from "./layers.js";
 import { popoverObservation } from "./popover.js";
-import { forgetDetent, inspectorColumn, selectedDetent, sheetsLeft, slideAway, slidesEnd, stackSheets } from "./sheet-stack.js";
+import { forgetDetent, inspectorColumn, selectedDetent, sheetsLeft, slideAway, slidesEnd, stackSheets, watchSheetDismiss } from "./sheet-stack.js";
 import { placeEdge } from "./split-motion.js";
 import { routePopover } from "./route-popovers.js";
 import { landed, misplaced, placeOf, replaces, restamped } from "./history-replace.js";
@@ -1167,28 +1167,13 @@ export const navigation = {
       settled();
     });
     if (SHEETS) {
-      document.addEventListener("keydown", (event) => {
-        // An input method's Escape cancels its composition.
-        if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || event.keyCode === 229) {
-          return;
-        }
-        if (!root.contains(event.target) && event.target !== document.body && event.target !== document.documentElement) {
-          return;
-        }
-        if (document.querySelector("dialog:modal") || [...document.querySelectorAll(":popover-open")].some((p) => p.popover === "auto" || p.popover === "hint")) {
-          return;
-        }
-        // The innermost shown sheet's Back: its named control, else the app bar's way, as iOS's swipe down (`goBack`).
-        // A route pushed inside a sheet goes Back to the route before it in the sheet, as Android's Back does there.
-        for (const nav of [...root.querySelectorAll("[navigationBack]")].reverse()) {
-          const route = selectedRoute(nav), routes = routesOf(nav), inSheet = route && sheetAt(routes, routes.indexOf(route)) >= 0;
-          if (!(inSheet || sheet(route)) || (route?.getAttribute("data-exact-split") === "inspector" && !route.contains(document.activeElement)) || inertAncestor(route) || route.checkVisibility?.({ visibilityProperty: true }) === false) {
-            continue;
-          }
-          event.preventDefault();
-          sheetBack(nav, route);
-          return;
-        }
+      watchSheetDismiss(root, {
+        selectedRoute, routesOf, sheetAt, sheet, inertAncestor, closedNone, backControl, sheetBack, navigate,
+        beneathUrl(below) {
+          const id = Number(below?.getAttribute("navigationKey"));
+          if (Number.isFinite(id)) for (let k = cursor - 1; k >= first; k--) if (written[k]?.id === id) return written[k].url.split("#")[0];
+          return null;
+        },
       });
     }
   },

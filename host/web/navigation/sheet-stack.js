@@ -440,3 +440,94 @@ export function selectedDetent(route) {
   return chosen;
 }
 export const forgetDetent = (route) => sheetDetents.delete(route);
+
+/** Dismiss the innermost shown sheet on Escape or on a primary click outside its modal box, matching iOS and Android
+ * (`ModalIOS.swift`, `stage/touch.rs`). Escape includes fullscreen sheets and focused inspectors (going Back one route
+ * inside a sheet); an outside click targets modal sheets only (excluding fullscreen, non-modal inspectors, and
+ * anchored route popovers) and dismisses the whole sheet. */
+export function watchSheetDismiss(root, api) {
+  let pending = null;
+  const hasTopLayer = () => !!document.querySelector("dialog:modal")
+    || [...document.querySelectorAll(":popover-open")].some((p) => p.popover === "auto" || p.popover === "hint");
+  const inScope = (target) => target instanceof Node
+    && (root.contains(target) || target === document.body || target === document.documentElement);
+  const inside = (event, route) => {
+    if (event.composedPath?.().includes(route) || (event.target instanceof Node && route.contains(event.target))) {
+      return true;
+    }
+    const r = route.getBoundingClientRect();
+    return r.width > 0 && r.height > 0
+      && event.clientX >= r.left && event.clientX <= r.right
+      && event.clientY >= r.top && event.clientY <= r.bottom;
+  };
+  const find = (escape) => {
+    for (const nav of [...root.querySelectorAll("[navigationBack]")].reverse()) {
+      const route = api.selectedRoute(nav), routes = api.routesOf(nav), at = route ? api.sheetAt(routes, routes.indexOf(route)) : -1;
+      const modal = at >= 0 ? routes[at] : route;
+      const inspector = route?.getAttribute("data-exact-split") === "inspector" || modal?.getAttribute("data-exact-split") === "inspector";
+      if (!route || (escape ? !(at >= 0 || api.sheet(route)) || (inspector && !route.contains(document.activeElement))
+        : at < 0 || inspector || route.hasAttribute("data-exact-route-popover") || modal.hasAttribute("data-exact-route-popover"))
+        || api.inertAncestor(route) || route.checkVisibility?.({ visibilityProperty: true }) === false) {
+        continue;
+      }
+      return { nav, routes, at, route, modal };
+    }
+    return null;
+  };
+  const dismiss = ({ nav, routes, at, route, modal }, outside) => {
+    if (!outside || route === modal) {
+      if (!outside || !api.closedNone(modal)) api.sheetBack(nav, route);
+      return;
+    }
+    if (api.closedNone(modal) || api.closedNone(route)) return;
+    const rootBack = api.backControl(nav, modal);
+    // The covered modal itself is projection-inert while a pushed child is on top; only an inert ancestor inside it is the author's.
+    if (rootBack && (rootBack.matches(":disabled") || modal.contains(api.inertAncestor(rootBack)?.parentElement ?? null))) return;
+    const belowUrl = api.beneathUrl(routes[at - 1]);
+    if (belowUrl && api.navigate(belowUrl) !== false) return;
+    for (let steps = routes.length; steps > 0; steps--) {
+      const cur = api.selectedRoute(nav), curRoutes = api.routesOf(nav);
+      if (!cur || api.sheetAt(curRoutes, curRoutes.indexOf(cur)) < 0 || !curRoutes.includes(modal)) break;
+      api.sheetBack(nav, cur);
+      if (api.selectedRoute(nav) === cur) break;
+    }
+  };
+  document.addEventListener("keydown", (event) => {
+    // An input method's Escape cancels its composition.
+    if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || event.keyCode === 229
+        || !inScope(event.target) || hasTopLayer()) {
+      return;
+    }
+    const hit = find(true);
+    if (!hit) return;
+    event.preventDefault();
+    dismiss(hit, false);
+  });
+  // Capture phase so an open popover is still `:popover-open` on pointerdown before native light-dismiss hides it,
+  // and so a backdrop click never reaches anything behind a non-inert sibling.
+  document.addEventListener("pointerdown", (event) => {
+    pending = null;
+    if (event.defaultPrevented || !event.isPrimary || event.button !== 0 || !inScope(event.target) || hasTopLayer()) {
+      return;
+    }
+    const hit = find(false);
+    if (hit && !inside(event, hit.route)) {
+      pending = hit.route;
+    }
+  }, true);
+  document.addEventListener("pointercancel", () => { pending = null; }, true);
+  document.addEventListener("click", (event) => {
+    const armed = pending;
+    pending = null;
+    if (!armed || event.defaultPrevented || event.button !== 0 || !inScope(event.target) || hasTopLayer()) {
+      return;
+    }
+    const hit = find(false);
+    if (!hit || hit.route !== armed || inside(event, hit.route)) {
+      return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    dismiss(hit, true);
+  }, true);
+}
