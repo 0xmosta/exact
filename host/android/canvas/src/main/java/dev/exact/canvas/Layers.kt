@@ -349,7 +349,7 @@ internal class Layers(
             c.setMatrix(r.matrix)
             runPaint.textSize = r.size; runPaint.textSkewX = r.skew
             if (android.os.Build.VERSION.SDK_INT >= 31) c.drawGlyphs(r.ids, 0, r.positions, 0, r.ids.size, r.font, runPaint)
-            else LegacyGlyphs.draw(c, r.ids, r.positions, r.ids.size, r.font, runPaint)
+            else LegacyGlyphs.draw(c, r.ids, r.positions, r.ids.size, r.font, runPaint, r.matrix)
         }
         l.node.endRecording()
     }

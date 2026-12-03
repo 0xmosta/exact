@@ -406,7 +406,8 @@ class PlayerTest {
     class GlyphOutlines {
         companion object {
             @JvmStatic @Implementation fun glyph(font: java.nio.ByteBuffer, index: Int, axes: IntArray, id: Int) =
-                intArrayOf(1, 4, 0, 0, 0, 1, 1f.toBits(), 0, 1, 0, 1f.toBits(), 4)
+                if (id == 99) intArrayOf(2, 1f.toBits(), 0, 0, 1, 1, Color.GREEN)
+                else intArrayOf(1, 4, 0, 0, 0, 1, 1f.toBits(), 0, 1, 0, 1f.toBits(), 4)
         }
     }
 
@@ -463,6 +464,65 @@ class PlayerTest {
         val bitmap = Bitmap.createBitmap(24, 24, Bitmap.Config.ARGB_8888)
         Player(mapOf(1 to font)).apply { width = 24; height = 24 }.replay(Canvas(bitmap), IntBuffer.wrap(ops), 0, ops.size)
         assertEquals(192, Color.alpha(bitmap.getPixel(7, 7)))
+    }
+
+    @Test @Config(sdk = [30], shadows = [GlyphOutlines::class])
+    fun legacyGlyphCacheReusesAlphaMaskAcrossColorsAndFallsBackWhenNeeded() {
+        LegacyGlyphs.clearRastersForTest()
+        val font = android.graphics.fonts.Font.Builder(java.io.File("../../../apps/canvas-gallery/assets/ExposureSansOriginal03-Regular.ttf")).build()
+        val scaled = intArrayOf(1, f(2), 0, 0, f(2), f(4), f(6))
+        val red = intArrayOf(9, 1, f(10), Color.RED, 0, 1, 36, f(1), f(1))
+        val blue = intArrayOf(9, 1, f(10), Color.BLUE, (-0f).toRawBits(), 2, 36, f(14), f(1), 99, f(20), f(1))
+        val ops = scaled + red + blue
+        val bitmap = Bitmap.createBitmap(64, 48, Bitmap.Config.ARGB_8888)
+        Player(mapOf(1 to font)).apply { width = 64; height = 48 }.replay(Canvas(bitmap), IntBuffer.wrap(ops), 0, ops.size)
+        // One immutable ALPHA_8 mask, made once, serves both colours and both +0f / -0f skew; the colour glyph
+        // restores the matrix.
+        assertEquals(1, LegacyGlyphs.rasterCountForTest())
+        assertEquals(1, LegacyGlyphs.rastersMadeForTest)
+        assertFalse(LegacyGlyphs.anyMutableRasterForTest())
+        assertEquals(Color.RED, bitmap.getPixel(8, 10))
+        assertEquals(Color.BLUE, bitmap.getPixel(34, 10))
+        assertEquals(Color.GREEN, bitmap.getPixel(48, 12))
+
+        // Rotated, blurred, and oversized runs fall back to Path without caching a raster.
+        LegacyGlyphs.clearRastersForTest()
+        val rotated = intArrayOf(1, 0, f(1), f(-1), 0, f(20), f(2))
+        val blurred = intArrayOf(44, f(2)) + intArrayOf(9, 1, f(10), Color.GREEN, 0, 1, 36, f(2), f(2))
+        val oversized = intArrayOf(9, 1, f(160), Color.BLACK, 0, 1, 36, f(32), f(0))
+        val fallbackOps = rotated + red + identity + blurred + oversized
+        val fb = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888)
+        Player(mapOf(1 to font)).apply { width = 64; height = 64 }.replay(Canvas(fb), IntBuffer.wrap(fallbackOps), 0, fallbackOps.size)
+        assertEquals(0, LegacyGlyphs.rasterCountForTest())
+        assertEquals(Color.RED, fb.getPixel(18, 5))
+        assertTrue(Color.green(fb.getPixel(4, 4)) > 0)
+        assertEquals(Color.BLACK, fb.getPixel(35, 5))
+    }
+
+    @Test @Config(sdk = [30], shadows = [GlyphOutlines::class])
+    fun legacyGlyphMaskMatchesItsOutlineUnderUnequalScaleAndSkew() {
+        LegacyGlyphs.clearRastersForTest()
+        val font = android.graphics.fonts.Font.Builder(java.io.File("../../../apps/canvas-gallery/assets/ExposureSansOriginal03-Regular.ttf")).build()
+        val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { textSize = 16f; textSkewX = -0.25f }
+        val scale = android.graphics.Matrix().apply { setScale(2f, 1f) }
+        fun render(asked: android.graphics.Matrix): Bitmap {
+            val bitmap = Bitmap.createBitmap(64, 32, Bitmap.Config.ARGB_8888)
+            val c = Canvas(bitmap)
+            c.setMatrix(scale)
+            LegacyGlyphs.draw(c, intArrayOf(36), floatArrayOf(4f, 4f), 1, font, paint, asked)
+            return bitmap
+        }
+        // A matrix the mask refuses sends the glyph to its outline; the canvas draws through `scale` either way.
+        val outline = render(android.graphics.Matrix(scale).apply { postSkew(1e-6f, 0f) })
+        assertEquals(0, LegacyGlyphs.rasterCountForTest())
+        val mask = render(scale)
+        assertEquals(1, LegacyGlyphs.rasterCountForTest())
+        var worst = 0
+        for (y in 0 until 32) for (x in 0 until 64) {
+            worst = maxOf(worst, Math.abs(Color.alpha(outline.getPixel(x, y)) - Color.alpha(mask.getPixel(x, y))))
+        }
+        assertTrue("the mask differs from the outline by alpha $worst", worst <= 8)
+        assertTrue("the glyph drew nothing", (0 until 64).any { x -> (0 until 32).any { y -> Color.alpha(mask.getPixel(x, y)) > 200 } })
     }
 
     @Test fun nestedScrollPortsClipIndependentlyAndRevealWhenOuterScrolls() {

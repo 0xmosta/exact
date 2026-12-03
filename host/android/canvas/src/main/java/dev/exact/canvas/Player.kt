@@ -1185,7 +1185,7 @@ internal class Player(private val fonts: Map<Int, Font>) {
                         glyphPaint.textSkewX = f(b, i + 4)
                         glyphPaint.maskFilter = blurFilter(glyphBlur); glyphBlur = 0f
                         if (drawGlyphs) c.drawGlyphs(glyphIds, 0, positions, 0, count, font, glyphPaint)
-                        else LegacyGlyphs.draw(c, glyphIds, positions, count, font, glyphPaint)
+                        else LegacyGlyphs.draw(c, glyphIds, positions, count, font, glyphPaint, current)
                     }
                     i = j
                 }
