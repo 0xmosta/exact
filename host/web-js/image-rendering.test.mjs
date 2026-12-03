@@ -9,7 +9,7 @@ import { withLook } from '../web/look.mjs';
 import { glueDeclarations, glueNode, symbolRules } from '../web/tests/glue-fixture.mjs';
 
 const root = resolve(import.meta.dir, '../..');
-const { chromium: test } = await engineTests(['chromium']);
+const engineTest = await engineTests(['chromium', 'webkit']), test = engineTest.chromium;
 const sprite = encodePng({ width: 3, height: 2, data: Uint8Array.from([
   255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255,
   0, 0, 0, 255, 255, 255, 255, 128, 255, 255, 255, 255,
@@ -366,9 +366,10 @@ test('tinted rasters fit and position like images through static and bound sourc
 
 
 // #2647: the fit of each tinted picture a commit templates is read once the commit's tree is whole (image-pass.js
-// `flush`), not picture by picture between its writes, each of which would bring style up to date; and a press's
-// commit reads it in the frame (the first press learns whether a frame can size a placeholder, and reads in its task).
-test('a press that templates tinted pictures reads their fit after its last write, in the frame', async () => {
+// `flush`), not picture by picture between its writes, each of which would bring style up to date. #3006: on a page
+// that draws no symbol a press's commit reads it in the frame in every engine. A commit that no reader's input
+// started still reads it in its own task: the frame's callbacks may already have run (`framed`).
+for (const engine of ['chromium', 'webkit']) engineTest[engine](`a press that templates tinted pictures reads their fit after its last write, in the frame (${engine})`, async () => {
   const dir = mkdtempSync(resolve(root, 'target/tint-reads-web-'));
   let browser, server;
   try {
@@ -396,10 +397,11 @@ ${['a', 'b', 'c'].map(picture).join('\n')}
       const file = bases.map(base => resolve(base, path)).find(existsSync);
       return file ? new Response(Bun.file(file)) : new Response('Missing', { status: 404 });
     } });
-    browser = await suiteBrowser();
+    browser = await suiteBrowser(engine);
     const page = await browser.newPage();
     await page.goto(server.url.href);
-    await page.waitForFunction(() => window.ready && document.images.length === 3 && [...document.images].every(i => i.complete && i.naturalWidth));
+    // The input piece arrives after the first render, and its sheet asks for a pass over every picture.
+    await page.waitForFunction(() => window.ready && document.documentElement.hasAttribute('data-exact-input') && document.images.length === 3 && [...document.images].every(i => i.complete && i.naturalWidth));
     // Each read of a picture's computed style and each write of its mask, in order, and where the frame after the
     // press calls its callbacks (asked for before the press's commit, so before any the commit asks for).
     await page.evaluate(() => {
@@ -409,14 +411,15 @@ ${['a', 'b', 'c'].map(picture).join('\n')}
       CSSStyleDeclaration.prototype.setProperty = function (name, ...rest) { if (name === 'mask-image') order += 'w'; return write.call(this, name, ...rest); };
       addEventListener('click', () => requestAnimationFrame(() => { order += '|'; }), true);
     });
-    const press = async changed => {
-      await page.click('[data-testid="change"]');
+    const press = async (changed, click = () => page.click('[data-testid="change"]')) => {
+      await click();
       await page.waitForFunction(changed => [...document.images].every(i => i.getAttribute('src').endsWith('#changed') === changed && i.complete), changed);
       await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
       return page.evaluate(() => { const seen = [order, [...document.images].map(i => [i.style.maskImage, getComputedStyle(i).maskSize])]; order = ''; return seen; });
     };
-    expect(await press(true)).toEqual(['wwwrrr|', Array(3).fill(['url("assets/bar.png#changed")', '100% 100%'])]);
-    expect(await press(false)).toEqual(['www|rrr', Array(3).fill(['url("assets/bar.png")', '100% 100%'])]);
+    expect(await press(true)).toEqual(['www|rrr', Array(3).fill(['url("assets/bar.png#changed")', '100% 100%'])]);
+    expect(await press(false, () => page.evaluate(() => document.querySelector('[data-testid="change"]').click())))
+      .toEqual(['wwwrrr|', Array(3).fill(['url("assets/bar.png")', '100% 100%'])]);
   } finally { await browser?.close(); server?.stop(true); rmSync(dir, { recursive: true, force: true }); }
 }, 60000);
 

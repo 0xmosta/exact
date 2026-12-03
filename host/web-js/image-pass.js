@@ -141,15 +141,17 @@ function flush() {
 // which a browser does in a task of its own or at a frame's start, ahead of its callbacks. Nothing tells a timer's
 // or an answer's task from a frame callback or an observer, whose frame has called its callbacks, and script moves
 // focus from those too: every other commit, a focus event's included, is read in its own task. So is one under the
-// agent's clock, whose jump expects the pass within it, and one in a hidden document, which gets no frame. The pass
-// writes a symbol's placeholder, which sizes the symbol in that frame only where an image has a `data:` source's
-// size by the next microtask checkpoint, as Chromium's has; WebKit loads it in a later task, so there no pass waits.
+// agent's clock, whose jump expects the pass within it, and one in a hidden document, which gets no frame. A pass
+// that draws symbols writes a symbol's placeholder, which sizes the symbol in that frame only where an image has a
+// `data:` source's size by the next microtask checkpoint, as Chromium's has; WebKit loads it in a later task, so
+// there no such pass waits. The rasters' pass (`plain`) writes none, and waits in every engine.
 let Framed = 0, Sized;
 function framed() {
   if (!Images.size || clock.agent || document.visibilityState !== "visible") return false;
   if (Framed) return true;
   const e = globalThis.event;
   if (!e?.isTrusted || !(e instanceof UIEvent) || e instanceof FocusEvent) return false;
+  if (Refresh.plain) return true;
   if (Sized === undefined) {
     const probe = new Image();
     Sized = false; probe.src = symbolPlaceholder(1, 1);
@@ -267,5 +269,6 @@ export function rasters() {
     tintPass(rasters, ScaleDown);
     taken();
   });
+  Refresh.plain = true;
   return template;
 }
