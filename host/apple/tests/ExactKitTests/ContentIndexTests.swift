@@ -22,6 +22,8 @@ final class ContentIndexTests: XCTestCase {
         ExactTools.install()
     }
     override func tearDown() {
+        // Spotlight's answers the test left queued settle against its own mirror, not the next test's.
+        waitForMainQueue()
         try? FileManager.default.removeItem(at: directory)
         ExactContentIndex.indexItems = indexItems
         super.tearDown()
@@ -321,18 +323,18 @@ final class ContentIndexTests: XCTestCase {
     /// A retry tells each pending key's own entry, not one equal to it in
     /// another Unicode form, and settles only that key.
     func testARetryTellsTheEntryOfItsOwnUnicodeForm() throws {
-        let composed = "\u{e9}", decomposed = "e\u{301}", key = "book:e\u{301}"
+        let composed = "\u{e9}", decomposed = "e\u{301}", key = "book:e%CC%81"
         XCTAssertNil(ExactContentIndex.set(kind: "book", [book(composed, "Composed", ""), book(decomposed, "Decomposed", "")]))
         waitForMainQueue()
         var sent: [CSSearchableItem] = []
         ExactContentIndex.indexItems = { items, done in sent += items; done(NSError(domain: "spotlight", code: 1)) }
         XCTAssertNil(ExactContentIndex.set(kind: "book", [book(composed, "Composed", ""), book(decomposed, "Decomposed again", "")]))
-        XCTAssertEqual(ExactContentIndex.pendingKeys.map { Array($0.utf8) }, [Array(key.utf8)])
+        XCTAssertEqual(ExactContentIndex.pendingKeys, [key])
         let retries: [() -> Void] = [{ ExactContentIndex.finishPending() }, { ExactContentIndex.reindex(identifiers: [key]) {} }]
         for retry in retries {
             sent = []
             retry()
-            XCTAssertEqual(sent.map { Array($0.uniqueIdentifier.utf8) }, [Array(key.utf8)])
+            XCTAssertEqual(sent.map(\.uniqueIdentifier), [key])
             XCTAssertEqual(sent.map(\.attributeSet.title), ["Decomposed again"])
         }
         ExactContentIndex.indexItems = { items, done in sent = items; done(nil) }
@@ -349,13 +351,34 @@ final class ContentIndexTests: XCTestCase {
         entry["kind"] = .string("book")
         XCTAssertNil(ExactContentIndex.add(entry))
         XCTAssertEqual(titles(), ["Composed", "Decomposed"])
-        XCTAssertEqual(ExactContentIndex.location(ofItem: "book:" + decomposed).map { Array($0.utf8) }, Array("/book/\(decomposed)".utf8))
+        XCTAssertEqual(ExactContentIndex.location(ofItem: "book:e%CC%81").map { Array($0.utf8) }, Array("/book/\(decomposed)".utf8))
+        XCTAssertEqual(ExactContentIndex.location(ofItem: "book:%C3%A9").map { Array($0.utf8) }, Array("/book/\(composed)".utf8))
         ExactContentIndex.delete(id: composed)
         XCTAssertEqual(titles(), ["Decomposed"])
     }
 
+    /// An entry left out while its id's other Unicode form stays is deleted.
+    /// One replaced by an entry that differs from it only in Unicode form is
+    /// deleted, and the new one indexed.
+    func testSetDeletesTheUnicodeFormLeftOutAndIndexesTheOneThatReplacesIt() {
+        let composed = "\u{e9}", decomposed = "e\u{301}"
+        var indexed: [String] = [], deleted: [String] = []
+        let realDelete = ExactContentIndex.deleteItems
+        ExactContentIndex.indexItems = { items, done in indexed += items.map(\.uniqueIdentifier); done(nil) }
+        ExactContentIndex.deleteItems = { keys, done in deleted += keys; done(nil) }
+        defer { ExactContentIndex.deleteItems = realDelete }
+        func told() -> [[String]] { defer { indexed = []; deleted = [] }; return [indexed, deleted] }
+        XCTAssertNil(ExactContentIndex.set(kind: "book", [book(composed, "Same", ""), book(decomposed, "Same", "")]))
+        XCTAssertEqual(told(), [["book:%C3%A9", "book:e%CC%81"], []])
+        XCTAssertNil(ExactContentIndex.set(kind: "book", [book(composed, "Same", "")]))
+        XCTAssertEqual(told(), [[], ["book:e%CC%81"]])
+        XCTAssertNil(ExactContentIndex.set(kind: "book", [book(decomposed, "Same", "")]))
+        XCTAssertEqual(told(), [["book:e%CC%81"], ["book:%C3%A9"]])
+    }
+
     func testKindsAndIdsHaveDistinctSpotlightIdentities() {
-        let pairs: [(String?, String)] = [("env:prod", "7"), ("env", "prod:7"), ("env%3Aprod", "7"), ("", "7"), (nil, "7")]
+        let pairs: [(String?, String)] = [("env:prod", "7"), ("env", "prod:7"), ("env%3Aprod", "7"), ("", "7"), (nil, "7"),
+                                          ("book", "\u{e9}"), ("book", "e\u{301}"), ("book", "%C3%A9"), ("book", "\u{d55c}")]
         let entries = pairs.map { kind, id -> [String: JSONValue] in
             var entry = book(id, "Entry", "")
             if let kind { entry["kind"] = .string(kind) }
@@ -364,15 +387,17 @@ final class ContentIndexTests: XCTestCase {
         XCTAssertEqual(Set(entries.map(ExactContentIndex.key)).count, entries.count)
         for entry in entries { XCTAssertNil(ExactContentIndex.add(entry)) }
         for entry in entries { XCTAssertNotNil(ExactContentIndex.location(ofItem: ExactContentIndex.key(entry))) }
-        XCTAssertEqual(ExactContentIndex.key(["kind": .string("book"), "id": .string("1:2")]), "book:1:2")
+        XCTAssertEqual(entries.map(ExactContentIndex.key), ["env%3Aprod:7", "env:prod:7", "env%253Aprod:7", ":7", "%:7",
+                                                            "book:%C3%A9", "book:e%CC%81", "book:%25C3%25A9", "book:%ED%95%9C"])
     }
 
     func testAKeyFormatResetRebuildsTheLatestMirrorAndSurvivesAFailedReset() throws {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let old: [String: Any] = ["entries": [
             ["kind": "env:prod", "id": "7", "title": "Hidden", "url": "/hidden"],
-            ["kind": "env", "id": "prod:7", "title": "Visible", "url": "/visible"]
-        ], "pending": ["env:prod:7"], "hidden": ["env:prod"]]
+            ["kind": "env", "id": "prod:7", "title": "Visible", "url": "/visible"],
+            ["kind": "author", "id": "\u{e9}", "title": "Composed", "url": "/composed"]
+        ], "pending": ["env:prod:7", "author:\u{e9}", "author:gone"], "hidden": ["env:prod"], "identifierFormat": 2]
         try JSONSerialization.data(withJSONObject: old).write(to: ExactContentIndex.file)
         let realDeleteAll = ExactContentIndex.deleteAllItems, realDelete = ExactContentIndex.deleteItems
         var resets: [(Error?) -> Void] = [], indexed: [String] = [], deleted: [String] = []
@@ -403,9 +428,10 @@ final class ContentIndexTests: XCTestCase {
         waitForMainQueue()
         XCTAssertEqual(resets.count, 2, "recovery inside reset completion must not start another reset")
         waitForMainQueue()
-        XCTAssertEqual(Set(indexed), ["env:prod:7", "book:late"])
-        XCTAssertTrue(deleted.contains("env%3Aprod:7"))
+        XCTAssertEqual(Set(indexed), ["env:prod:7", "book:late", "author:%C3%A9"], "each entry is told by its new key")
+        XCTAssertEqual(Set(deleted), ["env%3Aprod:7"], "clearing the index answers what the old keys owed")
         XCTAssertEqual(ExactContentIndex.pendingKeys, [])
+        XCTAssertEqual(ExactContentIndex.location(ofItem: "author:%C3%A9"), "/composed")
         XCTAssertEqual(ExactContentIndex.location(ofItem: "env:prod:7"), "/visible")
         XCTAssertEqual(ExactContentIndex.location(ofItem: "env%3Aprod:7"), "/hidden")
     }

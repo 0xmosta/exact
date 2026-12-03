@@ -43,9 +43,11 @@ public enum ExactContentIndex {
         /// Keys whose change Spotlight has not acknowledged.
         var pending: [String] = []
         var hidden: [String]?
-        var identifierFormat: Int? = 2
+        var identifierFormat: Int? = keyFormat
         var resetIndex: Bool?
     }
+    /// How `key` writes an identity: a mirror kept in another form has Spotlight cleared and told again.
+    private static let keyFormat = 3
     private static var mirror: Mirror?
     private static var recovering = false
     private static var installed = false
@@ -116,8 +118,8 @@ public enum ExactContentIndex {
             log("contentIndex: the mirror could not be read: \(error.localizedDescription)")
             return nil
         }
-        if read.identifierFormat != 2 {
-            read.identifierFormat = 2
+        if read.identifierFormat != keyFormat {
+            read.identifierFormat = keyFormat
             read.resetIndex = true
             read.pending = unique(read.entries.map(key))
             guard save(read) else { return nil }
@@ -169,13 +171,29 @@ public enum ExactContentIndex {
         }
     }
 
-    /// An entry's identity: its kind and its id (D2).
+    /// An entry's identity, its kind and its id (D2), in ASCII; a kind ends at
+    /// the first `:`. Core Spotlight keeps an identifier decomposed (`é` as `e`
+    /// and U+0301), and no identifier then finds an item indexed under a
+    /// composed one: indexing it again adds a second item, and deleting it by
+    /// identifier removes none (the iOS 27.0 simulator).
     static func key(_ e: [String: JSONValue]) -> String {
-        let kind = e["kind"]?.string.map { $0.replacingOccurrences(of: "%", with: "%25").replacingOccurrences(of: ":", with: "%3A") } ?? "%"
-        return "\(kind):\(e["id"]?.string ?? "")"
+        "\(e["kind"]?.string.map { ascii($0, colon: true) } ?? "%"):\(ascii(e["id"]?.string ?? ""))"
+    }
+    /// `text` with `%`, each byte outside ASCII and, when asked, `:` written `%XX`.
+    private static func ascii(_ text: String, colon: Bool = false) -> String {
+        var out = ""
+        for byte in text.utf8 {
+            if byte < 0x80, byte != UInt8(ascii: "%"), !(colon && byte == UInt8(ascii: ":")) {
+                out.unicodeScalars.append(Unicode.Scalar(byte))
+            } else {
+                out += String(format: "%%%02X", byte)
+            }
+        }
+        return out
     }
     /// An id or key as its bytes, which identities compare: Swift's `String`
-    /// equality joins canonically equivalent ids, which D2 keeps apart.
+    /// equality joins canonically equivalent ids, which D2 keeps apart, and
+    /// an identifier Spotlight hands back need not be one `key` wrote.
     private static func bytes(_ identity: String) -> Data { Data(identity.utf8) }
     /// `keys` without repeats, in their order.
     private static func unique(_ keys: [String]) -> [String] {
