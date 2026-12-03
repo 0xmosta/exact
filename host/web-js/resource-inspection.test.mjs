@@ -211,7 +211,6 @@ test.each(['message', 'beforeunload', 'midimessage'])('%s registrations end with
   try {
     await page.goto(server.url.href);
     const result = await page.evaluate(async kind => {
-      globalThis.__exactRender = true;
       const rt = await import('/host/web-js/rt.js');
       rt.clock.agent = true;
       const { commitGuestOrigin } = await import('/host/web-js/navigation.js');

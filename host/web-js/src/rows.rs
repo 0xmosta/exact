@@ -1291,6 +1291,33 @@ fn sandboxed_source<'a>(
     })
 }
 
+/// Props that belong to native hosts alone and carry no DOM representation on the web
+/// (system bars, LLP 1105 D7; UIKit glass/menus/tips, LLP 1035.006.000 D4; Apple webview
+/// gestures/magnification; warm OTA delivery hold).
+pub(crate) fn native_only_prop(id: u16) -> bool {
+    matches!(
+        PropId::from_wire(id),
+        Some(
+            PropId::AppleMagnification
+                | PropId::AppleAllowsMagnification
+                | PropId::AppleAllowsBackForwardNavigationGestures
+                | PropId::AppleInactiveSchedulingPolicy
+                | PropId::StatusBarStyle
+                | PropId::StatusBarAnimation
+                | PropId::SystemBarsHidden
+                | PropId::GlassInteractive
+                | PropId::MenuOrder
+                | PropId::KeepsMenuPresented
+                | PropId::Arrangement
+                | PropId::Tip
+                | PropId::TipMessage
+                | PropId::TipImage
+                | PropId::TipDone
+                | PropId::DeliveryHold
+        )
+    )
+}
+
 #[cfg(test)]
 #[path = "rows_tests.rs"]
 mod tests;

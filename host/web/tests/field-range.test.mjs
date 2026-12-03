@@ -421,3 +421,67 @@ check('Chrome paste cancellation and undo report their real input types', () => 
     ['before', 'historyUndo', null, true, false], ['input', 'historyUndo', null, false, false],
   ]);
 }), 60000);
+
+test('controls helpers tolerate missing DOM constructors and Symbol.hasInstance stand-ins', async () => {
+  const { valuedControl, settleValue, typedControl, textField, sourceField, editMenu } = await import('../navigation/controls.js');
+  const textInput = { localName: 'input', type: 'text', getAttribute: () => null, closest: () => null };
+  expect(valuedControl(textInput)).toBe(false);
+  expect(() => settleValue(textInput)).not.toThrow();
+  expect(typedControl(textInput)).toBe(false);
+  expect(textField(textInput)).toBe(false);
+  expect(sourceField(textInput)).toBe(false);
+  expect(sourceField({ ...textInput, exactMarkup: {} })).toBe(true);
+  expect(editMenu(textInput)).toBe(false);
+  expect(editMenu({ closest: () => textInput })).toBe(true);
+
+  const standIns = [
+    ['HTMLInputElement', 'input'],
+    ['HTMLTextAreaElement', 'textarea'],
+    ['HTMLSelectElement', 'select'],
+    ['HTMLOptionElement', 'option'],
+  ];
+  const saved = standIns.map(([name]) => [name, Object.getOwnPropertyDescriptor(globalThis, name)]);
+  for (const [name, tag] of standIns) {
+    globalThis[name] = { [Symbol.hasInstance]: el => el?.localName === tag };
+  }
+  try {
+    const range = { localName: 'input', type: 'range', value: '5', exactValue: '3', getAttribute: () => null };
+    const checkbox = { localName: 'input', type: 'checkbox', getAttribute: () => null };
+    const select = { localName: 'select', value: 'b', exactValue: 'a' };
+    const option = { localName: 'option', parentElement: select };
+    const textarea = { localName: 'textarea', getAttribute: () => null };
+    const markdown = { localName: 'textarea', getAttribute: k => (k === 'markup' ? 'markdown' : null) };
+
+    expect(valuedControl(textInput)).toBe(false);
+    expect(typedControl(textInput)).toBe(false);
+    expect(textField(textInput)).toBe(true);
+    expect(sourceField(textInput)).toBe(true);
+    expect(editMenu({ closest: () => textInput })).toBe(true);
+
+    expect(valuedControl(range)).toBe(true);
+    expect(typedControl(range)).toBe(true);
+    expect(textField(range)).toBe(false);
+    expect(sourceField(range)).toBe(false);
+    expect(editMenu({ closest: () => range })).toBe(false);
+
+    expect(valuedControl(checkbox)).toBe(false);
+    expect(typedControl(checkbox)).toBe(true);
+    expect(textField(checkbox)).toBe(false);
+    expect(editMenu({ closest: () => checkbox })).toBe(false);
+
+    expect(valuedControl(select)).toBe(true);
+    expect(typedControl(select)).toBe(true);
+    settleValue(option);
+    expect(select.value).toBe('a');
+
+    expect(textField(textarea)).toBe(true);
+    expect(sourceField(textarea)).toBe(true);
+    expect(textField(markdown)).toBe(false);
+    expect(sourceField(markdown)).toBe(true);
+  } finally {
+    for (const [name, desc] of saved) {
+      if (desc) Object.defineProperty(globalThis, name, desc);
+      else delete globalThis[name];
+    }
+  }
+});

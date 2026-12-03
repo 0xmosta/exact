@@ -8,9 +8,13 @@ const VALUED = new Set([
   "time",
   "datetime-local"
 ]);
-export const valuedControl = (el) => el instanceof HTMLSelectElement || el instanceof HTMLInputElement && VALUED.has(el.type);
+const isSelect = (el) => typeof HTMLSelectElement !== "undefined" && el instanceof HTMLSelectElement;
+const isInput = (el) => typeof HTMLInputElement !== "undefined" && el instanceof HTMLInputElement;
+const isOption = (el) => typeof HTMLOptionElement !== "undefined" && el instanceof HTMLOptionElement;
+const isTextArea = (el) => typeof HTMLTextAreaElement !== "undefined" && el instanceof HTMLTextAreaElement;
+export const valuedControl = (el) => isSelect(el) || isInput(el) && VALUED.has(el.type);
 export function settleValue(el, acted = false) {
-  const c = el instanceof HTMLOptionElement ? el.parentElement : el;
+  const c = isOption(el) ? el.parentElement : el;
   if (acted) {
     return;
   }
@@ -20,12 +24,12 @@ export function settleValue(el, acted = false) {
 }
 // What `type <id> <value>` sets rather than types into (D9): the valued controls, a checkbox (or `switch`), which a
 // value turns on or off, and a radio, which `true` checks (x2apps survey #2).
-export const typedControl = (el) => valuedControl(el) || el instanceof HTMLInputElement && (el.type === "checkbox" || el.type === "radio");
+export const typedControl = (el) => valuedControl(el) || isInput(el) && (el.type === "checkbox" || el.type === "radio");
 // A text field (x2apps codeedit #2): an input that is no control, or a textarea that is not the Markdown editor; its `input` and `change` carry its selection, and its `select` is HTML's. A `sourceField` adds the Markdown editor, whose `input`, `selectionchange` and `beforeinput` carry its source selection (LLP 1045 D6) and whose `select` is its own.
-export const textField = (el) => el instanceof HTMLTextAreaElement ? el.getAttribute("markup") !== "markdown" : el instanceof HTMLInputElement && !typedControl(el) && el.type !== "file", sourceField = (el) => !!el?.exactMarkup || el instanceof HTMLTextAreaElement || textField(el);
+export const textField = (el) => isTextArea(el) ? el.getAttribute("markup") !== "markdown" : isInput(el) && !typedControl(el) && el.type !== "file", sourceField = (el) => !!el?.exactMarkup || isTextArea(el) || textField(el);
 export const editMenu = (target) => {
   const f = target.closest("input,textarea,[contenteditable]");
-  return !!f && (!(f instanceof HTMLInputElement) || textField(f));
+  return !!f && (!isInput(f) || textField(f));
 };
 // a `contextmenu` from a text field, a textarea or an editable region opens the browser's edit menu and runs no handler (review b5-b 3); a control's input (a checkbox, switch, radio, range, date, time or file) has no such menu, so its node's handler runs and its popover opens, as Chrome sends the event and macOS runs it (#487)
 // Host kinds 40–42 carry UTF-16 start,end,direction before the field’s text.

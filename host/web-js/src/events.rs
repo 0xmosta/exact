@@ -2,7 +2,19 @@
 //! (`piece`, called with the element and the handler) and the event
 //! families `on` takes (`binder`), each imported only where a plan binds it.
 
-use exact_plan::{EventKind, HandlersRow, Plan};
+use exact_kernel::PropId;
+use exact_plan::{BindingKind, EventKind, HandlersRow, NodesRow, Plan};
+
+/// Whether `row` carries a dynamic (non-literal) `tabindex` binding emitted
+/// through `P` rather than static attributes.
+pub(crate) fn binds_tabindex(plan: &Plan, row: &NodesRow) -> bool {
+    row.bindings.iter().any(|b| {
+        let b = plan.binding(b);
+        b.kind == BindingKind::Prop
+            && b.id == PropId::TabIndex as u16
+            && crate::style::literal(plan, plan.code(b.expr)).is_none()
+    })
+}
 
 /// A package view's declared event (LLP 1133.021 §9 item 2): a `message`
 /// handler whose one bound argument is the literal `exact:event:<name>`

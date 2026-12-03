@@ -989,11 +989,16 @@ impl Em<'_> {
                 kinds.iter().map(|k| k.name()).collect::<Vec<_>>().join(" "),
             ));
         }
-        // An authored `tabindex` is explicit and wins, a negative one
-        // included (LLP 1088 D7.3); a bound one `P` sets over this.
-        if exact_web::host::template::tab_stop(element, i == self.sites.root, &kinds)
-            && !attrs.iter().any(|(k, _)| k == "tabindex")
-        {
+        // An authored `tabindex` is explicit and wins, a negative one included
+        // (LLP 1088 D7.3). When `tabindex` is bound, defer the default `"0"` to
+        // `P`'s fallback so neither SSR nor takeover writes `"0"` before it.
+        let binds_tabindex = crate::events::binds_tabindex(plan, row);
+        let default_tab_stop =
+            exact_web::host::template::tab_stop(element, i == self.sites.root, &kinds)
+                || (binds_tabindex && attrs.iter().any(|(k, v)| k == "tabindex" && v == "0"));
+        if binds_tabindex {
+            attrs.retain(|(k, _)| k != "tabindex");
+        } else if default_tab_stop && !attrs.iter().any(|(k, _)| k == "tabindex") {
             attrs.push(("tabindex".into(), "0".into()));
         }
         // A `symbol`'s content is drawn as `use`'s clones, which Chrome styles from their own attributes, not the page's
@@ -1160,24 +1165,7 @@ impl Em<'_> {
                 }
                 continue;
             }
-            if b.kind == BindingKind::Prop
-                && (b.id == PropId::AppleMagnification as u16
-                    || b.id == PropId::AppleAllowsMagnification as u16
-                    || b.id == PropId::AppleAllowsBackForwardNavigationGestures as u16
-                    || b.id == PropId::AppleInactiveSchedulingPolicy as u16
-                    || b.id == PropId::StatusBarStyle as u16
-                    || b.id == PropId::StatusBarAnimation as u16
-                    || b.id == PropId::SystemBarsHidden as u16
-                    || b.id == PropId::GlassInteractive as u16
-                    || b.id == PropId::MenuOrder as u16
-                    || b.id == PropId::KeepsMenuPresented as u16
-                    || b.id == PropId::Arrangement as u16
-                    || b.id == PropId::Tip as u16
-                    || b.id == PropId::TipMessage as u16
-                    || b.id == PropId::TipImage as u16
-                    || b.id == PropId::TipDone as u16
-                    || b.id == PropId::DeliveryHold as u16)
-            {
+            if b.kind == BindingKind::Prop && rows::native_only_prop(b.id) {
                 continue;
             }
             let admitted = b.kind == BindingKind::Prop && admitted_on_the_page(b.id);
@@ -1253,9 +1241,14 @@ impl Em<'_> {
                     };
                     let p = self.uses.rt("P");
                     self.nodes.prop(i, prop);
+                    let fallback = if default_tab_stop && prop == PropId::TabIndex {
+                        ",\"0\""
+                    } else {
+                        ""
+                    };
                     let _ = write!(
                         self.out,
-                        "{p}({e},{},{f});",
+                        "{p}({e},{},{f}{fallback});",
                         serde_json::to_string(&name).unwrap()
                     );
                     // A bound context menu popover (LLP 1021 §5.1): read at the event.

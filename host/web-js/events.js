@@ -40,6 +40,8 @@ const OBSERVED = new Set([
 /** A loaded piece's own handling of an event (files.js's file input): true when handled. */
 export const OnHooks = {};
 export function on(e, kind, f, bind) {
+  // Server renders emit static `data-exact-on` and dispatch no browser events.
+  if (globalThis.__exactRender) return;
   // The runner's dispatch_at fires what is due at the event's time first (a focus's `then` before the input); a refusal
   // still lets the event run.
   let received;
@@ -557,6 +559,7 @@ export const onFrameCapture = (e, kind, f, l) =>
   l('exactcapture', ev => f(['path', 'width', 'height', 'error', 'message'].map(k => ev.detail[k])));
 // an iframe's navigation records, the subset a page sees (frame-navigation.js, LLP 1020.002 D2)
 export const onFrameNavigation = (e, kind, f) => {
+  if (globalThis.__exactRender) return;
   inflight.n++;
   import('./frame-navigation.js')
     .then(m =>
@@ -572,12 +575,14 @@ export const onAtompress = (e, kind, f, l) =>
     if (Array.isArray(ev.detail)) f(ev.detail);
   });
 export const onSelectionChange = (e, kind, f, l) => {
+  if (globalThis.__exactRender) return;
   return sourceField(e)
     ? l(kind, () => f(inputRecord(e, e.value, false)))
     : onEnd(onSelection(e, (text, a, b, rects) => f([text, a, b, rects])));
 };
 /** `select`: the editor's selection facts (runner Event::Select); a field's `InputEvent` (x2apps codeedit #2). */
 export function onSelect(e, f) {
+  if (globalThis.__exactRender) return;
   e.$select = f;
   e.addEventListener('select', () => {
     if (textField(e)) f(inputRecord(e, e.value, false));
@@ -605,6 +610,7 @@ function inputRecord(e, value, checked, event) {
  * (macOS consumes the click too); a text field's edit menu stays the browser's (navigation.js `editMenu`), and a
  * disabled or inert node opens nothing. */
 export function cp(e) {
+  if (globalThis.__exactRender) return;
   e.addEventListener('contextmenu', ev => {
     if (
       ev.$cp ||

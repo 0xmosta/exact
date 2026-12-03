@@ -73,6 +73,7 @@ component Page
         text "bound"
       column padding=8 border-width=1 color="#0000aa"
         text "static"
+      text "roving" tabindex=(warm ? 0 : -1) press=press
 `;
 
 // Installed before the page's scripts: watches the served document from the end of parsing, which is before the

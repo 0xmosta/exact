@@ -1234,15 +1234,16 @@ test('text selection scopes release removed nodes and the document listener has 
   try {
     browser = await suiteBrowser(); const page = await browser.newPage(); await page.goto(server.url.href);
     const result = await page.evaluate(async () => {
-      globalThis.__exactRender = true;
       const listeners = new Set(), add = document.addEventListener.bind(document), remove = document.removeEventListener.bind(document);
       document.addEventListener = (name, fn, ...rest) => { if (name === 'selectionchange') listeners.add(fn); add(name, fn, ...rest); };
       document.removeEventListener = (name, fn, ...rest) => { if (name === 'selectionchange') listeners.delete(fn); remove(name, fn, ...rest); };
-      const rt = await import('/rt.js'), nav = await import('/web/navigation/selection.js');
+      const rt = await import('/rt.js'), nav = await import('/navigation/selection.js');
       const root = document.getElementById('exact-root');
+      let registered = 0;
       for (let i = 0; i < 100; i++) {
         const node = document.createElement('p'); node.textContent = 'row ' + i; root.append(node);
         const scope = rt.scope(() => rt.onSelectionChange(node, 'selectionchange', () => {}, () => {}));
+        if (nav.selectedTexts.size === 1 && listeners.size === 1) registered++;
         node.remove(); rt.end(scope);
       }
       const retired = nav.selectedTexts.size, idle = listeners.size;
@@ -1252,9 +1253,9 @@ test('text selection scopes release removed nodes and the document listener has 
       const range = document.createRange(); range.selectNodeContents(node); getSelection().removeAllRanges(); getSelection().addRange(range);
       document.dispatchEvent(new Event('selectionchange'));
       const active = listeners.size; stop(); stop(); node.remove();
-      return { retired, idle, heard, active, remaining: nav.selectedTexts.size, listeners: listeners.size };
+      return { registered, retired, idle, heard, active, remaining: nav.selectedTexts.size, listeners: listeners.size };
     });
-    expect(result).toEqual({ retired: 0, idle: 0, heard: 1, active: 1, remaining: 0, listeners: 0 });
+    expect(result).toEqual({ registered: 100, retired: 0, idle: 0, heard: 1, active: 1, remaining: 0, listeners: 0 });
   } finally { await browser?.close(); server.stop(true); }
 }, 30000);
 
