@@ -52,6 +52,16 @@ final class MarkupRunsTests: XCTestCase {
         XCTAssertEqual(MarkupRuns.expand("", base: base, color: nil), [])
     }
 
+    /// A wrapped heading's lines are its own leading apart: 1.5 times its 26
+    /// points, where the body's 16 would give 24.
+    private func assertAWrappedHeadingKeepsItsOwnLeading(in session: ExactSession) throws {
+        let node = try XCTUnwrap(session.presenter.views.values.first { $0.props["testId"] == "markdown-wrapped" })
+        let layout = try XCTUnwrap(node.paragraphLayout())
+        XCTAssertEqual(Array(layout.lineBottoms.prefix(2)), [39, 78])
+        XCTAssertEqual(layout.baselines.dropFirst().first.map { $0 - layout.baselines[0] }, 39)
+        XCTAssertEqual(try XCTUnwrap(layout.lineBottoms.last), node.layoutBounds.height, accuracy: 0.01)
+    }
+
     #if os(iOS)
     func testMarkdownHeadingUsesItsOwnSizeToResolveBodyLeading() throws {
         let path = try XCTUnwrap(ProcessInfo.processInfo.environment["EXACT_BODY_LEADING_PLAN"])
@@ -75,6 +85,7 @@ final class MarkupRunsTests: XCTestCase {
             XCTAssertEqual(bottom - (try XCTUnwrap(layout.lineBottoms.dropLast().last)), numeric ? 22 : 30)
             XCTAssertEqual(bottom, node.layoutBounds.height, accuracy: 0.01)
         }
+        try assertAWrappedHeadingKeepsItsOwnLeading(in: session)
     }
     #endif
 
@@ -97,6 +108,7 @@ final class MarkupRunsTests: XCTestCase {
             let layout = try XCTUnwrap(node.paragraphLayout())
             XCTAssertEqual(try XCTUnwrap(layout.lineBottoms.last), node.layoutBounds.height, accuracy: 0.01, name)
         }
+        try assertAWrappedHeadingKeepsItsOwnLeading(in: session)
     }
     #endif
 
