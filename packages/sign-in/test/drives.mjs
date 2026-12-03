@@ -133,8 +133,8 @@ try {
     check(3, 'signed in with Google', (await session(s)) === 'Signed in as fixture@google.example', String(await session(s)));
   }
   if (run(4)) {
-    await s.tap('sign-out');
     if (host === 'ios') {
+      await s.tap('sign-out');
       const t = await identityTicket(s, (a) => a.identity.mode === 'passive');
       check(4, 'signed out, one ticket holds a passkey and passive Apple', !!t?.device.args.options?.challenge && t.device.args.identity.providers.map((p) => p.provider).join() === 'apple', JSON.stringify(await tickets(s)));
       if (t) await answer(s, t);
@@ -142,8 +142,20 @@ try {
       check(4, 'answered with an identity credential: signed in', (await session(s)) === 'Signed in as Ada Fixture', String(await session(s)));
       await s.tap('sign-out');
     } else {
-      await until(s, async () => (await text(s, 'offered')) !== '');
-      check(4, `on ${host} the passive request beside a passkey fails NotSupportedError, with no identity ticket`, (await text(s, 'offered')) === 'No sign-in sheet here' && !(await tickets(s)).some((t) => t.device.args.identity), `${await text(s, 'offered')} ${JSON.stringify(await tickets(s))}`);
+      const offers = async () => (await s.state()).sent?.offerSignIn?.times ?? 0;
+      // An offer's task is due a millisecond after what arms it, which `clock +1` reaches: a settle that stops at
+      // a held ticket (the web's conditional passkey request) runs no task due a commit later. The launch's offer
+      // is made before the sign-out, so the count then rises for the sign-out's alone.
+      await s.clock('+1');
+      await s.clock('settle');
+      const before = await offers();
+      await s.tap('sign-out');
+      const offered = await until(s, async () => { await s.clock('+1'); return (await offers()) > before; });
+      // The settle lands the offer's answer. A send that failed would keep an earlier offer's message.
+      await s.clock('settle');
+      const failure = (await s.state()).mutationFailures?.offered;
+      check(4, `on ${host} this sign-out's passive request beside a passkey fails NotSupportedError, with no identity ticket`, offered && !failure && (await text(s, 'offered')) === 'No sign-in sheet here' && !(await tickets(s)).some((t) => t.device.args.identity),
+        `offers ${before} -> ${await offers()}; ${failure ? JSON.stringify(failure) : await text(s, 'offered')} ${JSON.stringify(await tickets(s))}`);
       check(4, 'and the app shows the buttons', (await shown(s, 'google-sign-in')) && (!appleHere || (await shown(s, 'apple-sign-in'))));
     }
   }
