@@ -5510,6 +5510,15 @@ JSON-LD. A page's own title and metas stay its `head` element's.
   under `script-src 'self'` add each one's hash, which the browser's refusal names
   (`'sha256-…'`), or the page stays as rendered.
 
+A rendered page carries its view's title, and its description, robots, canonical, Open
+Graph and Twitter tags, each of them marked `data-exact-head`. The runtime keeps the title
+and the marked tags, in any order, as the view's while the page moves between routes. A server that
+writes a view's crawler tags itself keeps the mark on each, and the view's `head` states
+what the server serves, the title included (`if page.platform == "web"`, with `page` an
+`exactPage()` resource, gives the web a title of its own). A tag without the mark is the
+server's, and Exact never writes or removes it: where a server takes the mark off, the
+runtime writes the view's tags beside the unmarked ones.
+
 ## Time, motion, graphics, and platform facts
 
 Desktop stills use `@exact/screen-capture`. On macOS, pass the `ScreenDetailed` from
