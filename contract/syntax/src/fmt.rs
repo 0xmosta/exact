@@ -99,6 +99,7 @@ fn operators(tokens: &[Token]) -> (BTreeSet<Span>, BTreeSet<Span>) {
                             | "if"
                             | "for"
                             | "match"
+                            | "case"
                             | "with"
                             | "return"
                     ),

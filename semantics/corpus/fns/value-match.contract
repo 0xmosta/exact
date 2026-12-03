@@ -1,0 +1,107 @@
+// `match` on a value (LLP 1035.005.005): string, number and bool cases, the
+// `else` arm, and the same form as an action's statement and a view node.
+fn label(status: string): string = match status {
+  case "triage" => "Triage",
+  case "in_progress" => "In Progress",
+  else => "Done"
+}
+
+fn size(n: number): string = match n {
+  case -1 => "minus one",
+  case 0 => "zero",
+  case 2 => "two",
+  else => "many"
+}
+
+// A bool or an enum needs no `else` when every value has a case.
+fn yes(b: bool): string = match b { case true => "yes", case false => "no" }
+
+fn tone(t: enum<"plain", "loud", "quiet">): number = match t {
+  case "plain" => 1,
+  case "loud" => 2,
+  case "quiet" => 3
+}
+
+component App
+  state status = "triage"
+  state n = 0
+  state picked = ""
+  state mood: enum<"plain", "loud", "quiet"> = "plain"
+  derive heading = label(status)
+  // A subject that is not a name: read once, every arm compared against it.
+  derive shout = match status + "!" { case "triage!" => "T!", else => "?" }
+  action set(s: string)
+    status = s
+  action count(k: number)
+    n = k
+  action louder
+    mood = "loud"
+    // No `else`: no arm matching does nothing.
+    match status
+      case "closed"
+        picked = "c"
+  action pick
+    match status
+      case "triage"
+        picked = "t"
+      case "in_progress"
+        picked = "p"
+      else
+        picked = "d"
+  view
+    column
+      text heading testId="label"
+      text `${size(n)} ${yes(n == 2)} ${shout}` testId="size"
+      text `${tone(mood)}` testId="tone"
+      match mood
+        case "loud"
+          text "loud" testId="loud"
+      match status
+        case "triage"
+          text "first" testId="view"
+        case "in_progress"
+          text "second" testId="view"
+        else
+          text "other" testId="view"
+      button "a" press=set("in_progress") testId="progress"
+      button "b" press=set("closed") testId="closed"
+      button "two" press=count(2) testId="two"
+      button "minus" press=count(-1) testId="minus"
+      button "pick" press=pick testId="pick"
+      button "louder" press=louder testId="louder"
+
+test "first arm"
+  expect text "label" == "Triage"
+  expect text "size" == "zero no T!"
+  expect text "view" == "first"
+  tap "pick"
+  expect state picked == "t"
+
+test "a later arm and else"
+  tap "progress"
+  expect text "label" == "In Progress"
+  expect text "view" == "second"
+  expect text "size" == "zero no ?"
+  tap "pick"
+  expect state picked == "p"
+  tap "closed"
+  expect text "label" == "Done"
+  expect text "view" == "other"
+  tap "pick"
+  expect state picked == "d"
+
+test "numbers and bools"
+  tap "two"
+  expect text "size" == "two yes T!"
+  tap "minus"
+  expect text "size" == "minus one no T!"
+
+test "enums and arms without else"
+  expect text "tone" == "1"
+  tap "louder"
+  expect text "tone" == "2"
+  expect text "loud" == "loud"
+  expect state picked == ""
+  tap "closed"
+  tap "louder"
+  expect state picked == "c"

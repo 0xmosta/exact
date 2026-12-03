@@ -93,6 +93,26 @@ impl Parser {
             Expr::Member(base, field, _)
                 if field == "platform" && matches!(&**base, Expr::Ident(..))
         );
+        if !is_platform && self.at_value_case_block() {
+            let arms = self.value_match_block(|p| p.node())?;
+            let some =
+                super::value_match::block_match(span, arms, |cond, then, otherwise, span| {
+                    Node::When {
+                        tag: 0,
+                        cond,
+                        then,
+                        otherwise,
+                        span,
+                    }
+                });
+            return Ok(Node::Match {
+                tag: 0,
+                subject: Expr::Some(Box::new(subject), span),
+                some,
+                none: Vec::new(),
+                span,
+            });
+        }
         let mut cases = Vec::new();
         let mut some = None;
         let mut none = None;

@@ -454,6 +454,9 @@ fn a_negative_literal_and_an_exponent_keep_their_spelling() {
     let after = preserved(src);
     assert!(after.contains("min=-1e300 max=2.5E-3 step=4e+2"), "{after}");
     assert!(after.contains("margin-top=-8"), "{after}");
+    // A value `match`'s negative case (LLP 1035.005.005).
+    let src = "fn f(n: number): string = match n { case -1 => \"a\", else => \"b\" }\n";
+    assert!(preserved(src).contains("case -1 =>"));
 }
 
 #[test]

@@ -333,6 +333,33 @@ fn rejections_carry_stable_ids_and_spans() {
             "contract-match-arms",
             3,
         ),
+        // A value `match` (LLP 1035.005.005): `else` is last, cases are one
+        // kind of literal, each once, and never mixed with the option form's.
+        (
+            "component A\n  derive x = match s { case \"a\" => 1, case 2 => 2, else => 0 }\n",
+            "contract-match-arms",
+            2,
+        ),
+        (
+            "component A\n  derive x = match s { case \"a\" => 1, case \"a\" => 2, else => 0 }\n",
+            "contract-match-duplicate",
+            2,
+        ),
+        (
+            "component A\n  derive x = match s { case \"a\" => 1, case none => 2, else => 0 }\n",
+            "contract-match-arms",
+            2,
+        ),
+        (
+            "component A\n  derive x = match s { case \"a\" => 1, case _ => 0 }\n",
+            "syntax-refused-idiom",
+            2,
+        ),
+        (
+            "component A\n  action go\n    match s\n      case 1\n        n = 1\n      else\n        n = 2\n      case 3\n        n = 3\n",
+            "contract-match-arms",
+            8,
+        ),
         (
             "component A\n  derive x = (1 + \n",
             "syntax-expected-expression",

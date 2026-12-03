@@ -56,6 +56,7 @@ pub use selection::event_record;
 /// The strings call and the tables it is checked against (LLP 1060).
 pub mod strings;
 mod uses;
+mod value_match;
 
 use checks::check_shape_cycles;
 use contract_syntax::{BinOp, Component, Expr, File, Span, TemplatePart, TypeExpr, UnOp};
@@ -1030,9 +1031,13 @@ fn infer_unbounded(e: &Expr, scope: &Scope, shapes: &Shapes) -> Result<Ty, TypeE
             ta.unify(&tb).ok_or_else(|| disagree(e, &ta, &tb))?
         }
         Expr::Let {
-            name, value, body, ..
+            name,
+            value,
+            body,
+            span,
         } => {
             let t = infer(value, scope, shapes)?;
+            value_match::expr_cases(name, &t, body, *span)?;
             let mut inner = scope.clone();
             inner.push(vec![(name.clone(), Ref::Local(0), t)]);
             infer(body, &inner, shapes)?

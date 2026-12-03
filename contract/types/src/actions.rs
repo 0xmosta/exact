@@ -321,7 +321,7 @@ impl Cx<'_, '_> {
                 subject,
                 some,
                 none,
-                ..
+                span,
             } => {
                 let ts = infer(subject, scope, shapes)?;
                 let Ty::Option(inner) = ts else {
@@ -331,6 +331,18 @@ impl Cx<'_, '_> {
                         subject.span(),
                     );
                 };
+                crate::value_match::block_cases(
+                    &some.0,
+                    &inner,
+                    some.1.first(),
+                    |s| match s {
+                        Stmt::If {
+                            cond, otherwise, ..
+                        } => Some((cond, otherwise.first())),
+                        _ => None,
+                    },
+                    *span,
+                )?;
                 let mut inner_scope = scope.clone();
                 inner_scope.push(vec![(some.0.clone(), Ref::Local(0), (*inner).clone())]);
                 self.block(&some.1, &inner_scope, lets);

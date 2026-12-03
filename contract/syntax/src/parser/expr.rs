@@ -332,6 +332,9 @@ impl Parser {
                     let subject = self.expr()?;
                     let below = self.last;
                     self.expect_punct("{")?;
+                    if self.at_value_case() {
+                        return self.value_match(subject, below, span);
+                    }
                     self.expect_word("case")?;
                     self.case_word("some")?;
                     self.expect_punct("(")?;

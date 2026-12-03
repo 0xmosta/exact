@@ -428,7 +428,8 @@ statement     = IDENT "=" expr NL
 if            = "if" expr block(statement) [ "else" ( if | block(statement) ) ] ;
 statement-match = "match" expr block(statement-case) ;
 statement-case  = "case" "some" "(" IDENT ")" block(statement)
-                | "case" "none" block(statement) ;
+                | "case" "none" block(statement)
+                | "case" LITERAL block(statement) | "else" block(statement) ;
 source-call   = IDENT "(" [ arguments ] ")" ;
 ```
 
@@ -680,7 +681,8 @@ alike: the same tree, so the same plan. A view refuses `when` and `each`
 (`syntax-view-keyword`) and `else when` (`syntax-else-keyword`), naming the
 edit.
 
-Both option-match arms are required exactly once. Actions have no loops, returns,
+Both option-match arms are required exactly once; a value `match`'s are as in
+[Expressions and types](#expressions-and-types). Actions have no loops, returns,
 or awaits. A standalone call statement `name(args)` is a host command when `name`
 is one. When `name` is also an action, an `action` prop or an injected
 action of the component the statement is written in, the call is refused
@@ -783,7 +785,8 @@ view-if       = "if" expr block(node) [ "else" ( view-if | block(node) ) ] ;
 for           = "for" IDENT [ "," IDENT ] "in" expr "key" "=" expr block(node) ;
 view-match    = "match" expr block(view-case) ;
 view-case     = "case" "some" "(" IDENT ")" block(node)
-              | "case" "none" block(node) | "case" STRING block(node) ;
+              | "case" "none" block(node) | "case" LITERAL block(node)
+              | "else" block(node) ;
 children      = "children" NL ;
 special-word  = "document" | "switch" | "multiple" ;
 ```
@@ -827,7 +830,34 @@ arguments     = argument { "," argument } [ "," ] ;
 argument      = expr | arrow | FIELD { "." FIELD } "=" expr ;
 arrow         = ( IDENT | "(" [ IDENT { "," IDENT } ] ")" ) "=>" expr ;
 inline-match  = "match" expr "{" "case" "some" "(" IDENT ")" "=>" expr
-                "," "case" "none" "=>" expr [ "," ] "}" ;
+                "," "case" "none" "=>" expr [ "," ] "}"
+              | "match" expr "{" "case" LITERAL "=>" expr
+                { "," "case" LITERAL "=>" expr } [ "," "else" "=>" expr ] [ "," ] "}" ;
+LITERAL       = STRING | [ "-" ] NUMBER | "true" | "false" ;
+```
+
+A `match` takes an option apart (`case some(x)`, `case none`) or chooses by a
+value (LLP 1035.005.005); its first arm says which. A value `match`'s subject is
+a `string`, `number`, `bool` or `enum<…>`, and each `case` one literal of that
+type, written once; the first arm whose literal `==` the subject is chosen, and
+`else` is last. Over an `enum` or a `bool`, a `match` without `else` must have
+a case for every value (`type-match-missing` names those it lacks), so a member
+added to an enum is refused where it is not handled. Over a `string` or
+`number`, an expression `match` needs `else`; a view or action `match` does
+not, and with no arm matching shows or does nothing. The subject is evaluated
+once. `case _` is refused with `else`.
+
+```contract
+fn workflowName(status: string): string = match status {
+  case "triage" => "Triage",
+  case "in_progress" => "In Progress",
+  else => "Done"
+}
+
+component App
+  state status = "triage"
+  view
+    text workflowName(status)
 ```
 
 The `binary` production is precedence-resolved, not a claim that all operators

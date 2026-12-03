@@ -41,9 +41,11 @@ mod steps_stream;
 mod theme;
 mod ticket_step;
 mod tool;
+mod value_match;
 mod view;
 pub use steps_launch::{is_launch, same_launch, PLATFORMS, TEST_HOSTS};
 use steps_launch::{iso_date, launch_word, prefer_key, LAUNCH};
+pub use value_match::{value_match_cases, value_match_site};
 
 /// A parse failure.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -255,9 +257,8 @@ impl Parser {
         }
     }
 
-    /// A `match` arm's `some` or `none` after `case`. A value there
-    /// (`case "unread"`, `case _`) is a switch's pattern, which `match` does not
-    /// take: it matches an option only.
+    /// An option `match` arm's `some` or `none` after `case`. A value there
+    /// belongs to a value `match`, whose first arm is one (LLP 1035.005.005).
     fn case_word(&mut self, w: &'static str) -> R<Span> {
         let value = match self.peek_kind() {
             TokenKind::Ident(x) => x != "some" && x != "none",
@@ -268,7 +269,7 @@ impl Parser {
             return self.err(
                 "syntax-expected",
                 format!(
-                    "a `match` case is `some(x)` or `none`, found {}: `match` takes an option; to choose by a value, compare it: `if x == \"a\"` in a view or an action, `x == \"a\" ? a : b` in an expression",
+                    "this `match` takes an option, so its cases are `some(x)` and `none`, found {}; a `match` on a value has only literal cases: `match x {{ case \"a\" => …, else => … }}`",
                     describe(self.peek_kind())
                 ),
             );
@@ -1002,6 +1003,9 @@ impl Parser {
             let span = self.expect_word("match")?;
             let subject = self.expr()?;
             self.newline()?;
+            if self.at_value_case_block() {
+                return self.stmt_value_match(subject, span);
+            }
             let mut some = None;
             let mut none = None;
             self.block(|p| {

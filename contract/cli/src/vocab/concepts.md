@@ -778,6 +778,34 @@ component App
 ```
 
 - `if x` needs a bool, never an option: take it apart with `match`, or compare it.
+- `match` also chooses by a value, `case "a"` per arm: `vocab switch`.
+
+## switch: choose by a value with match (case, else)
+names: case-value, enum-match, exhaustive, default
+
+`match` chooses by a `string`, `number`, `bool` or `enum<…>`: one literal per `case`, the first
+equal one chosen, `else` last. Over an enum or a bool, leave out `else` and every member needs a
+case, so a new member is refused where it is not handled. Over a string or number an expression
+needs `else`; a view or action does not. A view and an action take each `case "x"` over its block.
+
+```contract
+fn label(status: string): string = match status {
+  case "triage" => "Triage",
+  case "in_progress" => "In Progress",
+  else => "Done"
+}
+
+component App
+  state status = "triage"
+  view
+    column
+      text label(status) testId="label"
+      match status
+        case "triage"
+          text "New" testId="badge"
+```
+
+- `case _` and `default` are `else`; one `match` takes an option or a value, never both.
 
 ## for: one node per item
 names: each, forEach, v-for, list-render, index
@@ -803,7 +831,8 @@ names: when, else, conditional, v-if, ternary
 
 `if cond` over indented nodes shows them while `cond` is true; `else if cond` and `else` follow
 at its indent. The condition is a bool, with no truthiness (`xs.length > 0`, not `xs`).
-A view and an action choose with `if`, an expression with `cond ? a : b`; `when` is a task's gate.
+A view and an action choose with `if`, an expression with `cond ? a : b`, and any of them by one
+value's cases with `match` (`vocab match`); `when` is a task's gate.
 
 ```contract
 component App
