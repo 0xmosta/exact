@@ -15,6 +15,7 @@ ruling, and then those that wait for a device or for a Windows or Android sessio
 
 ## New
 
+- **Apple can receive deferred reports for removed views.** Filter retired IDs separately at the covers, region size, claims and `exact_view` block entries, preserving each call's remaining work. See lane n3110's Astra reviews (rounds 2–4) and Grok review (round 4) for the cases.
 - **A visible Wayland launch can open its document before queued focus commands run** (2026-12-03, #2660, reproduced headlessly). The first `display_complete` (`host/linux/src/window.rs`) can deliver `open-file` while a focus redirect from that frame is still queued.
 - **A visible Wayland launch can skip connecting hatches** (2026-12-03, #2660, read on main). `Presenter::display_complete` (`host/painted/src/presenter/display_frame.rs`) acknowledges first pixel without `connect_hatches`. If data activates on that present, the pump has no activation retry to connect them.
 - **View value and platform `match` `case` arms refuse an empty body** (2026-12-03, #3181; run on `contract build`). Statement value `match` and option `match` (statement and view) accept empty `case` arms, while a view value `match` (`contract/syntax/src/parser/view.rs`, `value_match_block(false, …)`) and a view platform `match` (`platform_match_case`) fail with `syntax-empty-block`. Decide whether empty view `case` arms should render nothing (for exhaustive enum or bool views without `else`, or a no-op platform branch) and allow them if so.

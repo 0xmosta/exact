@@ -14,6 +14,38 @@ fn create(ids: impl IntoIterator<Item = u32>, node_type: NodeType) -> Vec<Op> {
         .collect()
 }
 
+#[test]
+fn retirement_tracking_cannot_start_after_a_view_was_removed() {
+    let mut k = kernel(&create([5], NodeType::View));
+    k.apply(0, 2, &[Op::DestroyView { id: 5 }]).unwrap();
+    assert!(!k.view_was_removed(5));
+    k = k.with_view_retirement_tracking();
+    k.apply(0, 3, &create([7], NodeType::View)).unwrap();
+    k.apply(0, 4, &[Op::DestroyView { id: 7 }]).unwrap();
+    assert!(!k.view_was_removed(7));
+}
+
+#[test]
+fn a_removed_view_id_survives_rehydration_but_can_be_live_again() {
+    let mut k = Kernel::with_monospace().with_view_retirement_tracking();
+    k.apply(0, 1, &create([5, 7], NodeType::View)).unwrap();
+    k.apply(0, 2, &[Op::DestroyView { id: 5 }]).unwrap();
+    assert!(k.view_was_removed(5));
+    assert!(!k.view_was_removed(6));
+    assert!(!k.view_was_removed(7));
+    k = k.rehydrate(Box::new(MonospaceMeasurer::default()));
+    assert!(k.view_was_removed(5));
+    k.apply(0, 3, &create([5], NodeType::View)).unwrap();
+    assert!(!k.view_was_removed(5));
+    k.apply(0, 4, &[Op::DestroyView { id: 5 }]).unwrap();
+    assert!(k.view_was_removed(5));
+    k.reset();
+    assert!(!k.view_was_removed(5));
+    k.apply(0, 5, &create([7], NodeType::View)).unwrap();
+    k.apply(0, 6, &[Op::DestroyView { id: 7 }]).unwrap();
+    assert!(k.view_was_removed(7));
+}
+
 fn staged_capacities(staged: &super::Staged<'_>) -> [usize; 6] {
     [
         staged.created.capacity(),

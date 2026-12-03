@@ -13,6 +13,7 @@
 
 use super::{Carried, DataError, DataSource, ModuleLinks, Runner, RunnerError, RunnerLinks, Seed};
 use crate::delivery::{Delivery, SOURCE};
+use crate::page::Platform;
 use exact_kernel::{CommitReceipt, Kernel};
 use exact_plan::{Plan, TypeKind, Value};
 
@@ -119,6 +120,13 @@ impl<D: DataSource> Runner<D> {
             .filter(|c| !c.fresh_state)
             .map_or(snapshot, |value| value.store.clone());
         let seed = carried.map_or(Seed::Fresh, Carried::seed);
+        // Apple can deliver image sizes after a collection fill retires their views.
+        let kernel = match Platform::at_boot() {
+            Platform::Ios | Platform::Macos | Platform::Tvos | Platform::Watchos => {
+                kernel.with_view_retirement_tracking()
+            }
+            _ => kernel,
+        };
         Self::boot_inner(
             links, seams, plan, data, kernel, seed, snapshot, delivery, viewport, launch,
         )
@@ -188,5 +196,57 @@ impl<D: DataSource> Runner<D> {
             }
         }
         Ok(Value::record(fields))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn boot_on_ios(kernel: Kernel) -> Runner<()> {
+        let plan = contract::compile(
+            r#"component App
+  state showing = true
+  action remove
+    showing = false
+  view
+    column
+      if showing
+        image "fixture.png" testId="image"
+"#,
+        )
+        .unwrap();
+        Platform::Ios
+            .boot(|| {
+                Runner::boot_with_delivery(
+                    plan,
+                    (),
+                    kernel,
+                    None,
+                    Vec::new(),
+                    Delivery::default(),
+                    Default::default(),
+                    "/",
+                )
+            })
+            .unwrap()
+    }
+
+    #[test]
+    fn apple_delivery_boot_accepts_a_detached_kernel() {
+        let runner = boot_on_ios(Kernel::detached());
+        assert!(runner.kernel().is_detached());
+    }
+
+    #[test]
+    fn apple_delivery_boot_tracks_views_after_an_inherited_epoch() {
+        let mut kernel = Kernel::with_monospace();
+        kernel.continue_epoch(41);
+        let mut runner = boot_on_ios(kernel);
+        assert!(runner.kernel().epoch() > 41);
+        let key = runner.kernel().find_first_by_test_id("image").unwrap();
+        let image = runner.kernel().node_by_key(key).unwrap().id;
+        runner.act("remove", Vec::new()).unwrap();
+        assert!(runner.kernel().view_was_removed(image));
     }
 }

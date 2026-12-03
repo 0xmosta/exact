@@ -7,7 +7,7 @@
 //!
 //! Rehydration rebuilds frames and Taffy handles from authored columns.
 
-use crate::id::{BoxInset, IdMap, IdSet};
+use crate::id::{BoxInset, IdMap, IdSet, RetiredViews};
 use crate::shared_style::SharedStyles;
 use crate::sorted::SlotSet;
 use std::rc::Rc;
@@ -182,6 +182,7 @@ pub struct NodeArena {
     free: Vec<u32>,
     roots: Vec<u32>,
     by_local: IdMap<ViewId, u32>,
+    pub(crate) retired_views: Option<RetiredViews>,
     live_count: usize,
     /// The page's environment (LLP 1001 §2): what `env()` lengths resolve
     /// to. The host's, not the tree's — a reset keeps it.
@@ -285,6 +286,7 @@ impl Clone for NodeArena {
             free: self.free.clone(),
             roots: self.roots.clone(),
             by_local: self.by_local.clone(),
+            retired_views: self.retired_views.clone(),
             live_count: self.live_count,
             env: self.env.clone(),
             control_styles: self.control_styles.clone(),
@@ -408,6 +410,9 @@ impl NodeArena {
         self.free = (0..self.live.len() as u32).rev().collect();
         self.roots.clear();
         self.by_local.clear();
+        if let Some(retired) = &mut self.retired_views {
+            *retired = RetiredViews::default();
+        }
         self.live_count = 0;
     }
     /// Slots the columns hold (live plus free).
@@ -908,7 +913,12 @@ impl NodeArena {
         }
         let s = slot as usize;
         debug_assert!(self.live[s], "free of a dead slot");
-        self.by_local.remove(&self.local_ids[s]);
+        let id = self.local_ids[s];
+        let removed = self.by_local.remove(&id);
+        debug_assert_eq!(removed, Some(slot));
+        if let Some(retired) = &mut self.retired_views {
+            retired.insert(id);
+        }
         self.live[s] = false;
         bump(&mut self.type_counts, self.node_types[s] as usize, false);
         self.uncount_props(slot);

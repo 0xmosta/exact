@@ -40,6 +40,52 @@ fn registration() -> ContentRegionRegistration {
 }
 
 #[test]
+fn deferred_intrinsics_report_an_owed_layout_failure_like_an_empty_report() {
+    use crate::host::view;
+
+    let plan = contract::compile(
+        r#"component App
+  state showing = true
+  action remove
+    showing = false
+  view
+    column
+      button press=remove testId="remove" width=60 height=20
+      if showing
+        image "fixture.png" testId="image"
+      view id="owner" width=300 height=200 overflow-x="hidden" overflow-y="hidden"
+        view id="content" width="100%" height="100%"
+          text "Content"
+        if showing
+          text "Preparing" id="pending"
+"#,
+    )
+    .unwrap()
+    .encode();
+    let report = |include_removed| {
+        let (mut host, _) = Host::boot_region(
+            &plan,
+            Data,
+            Box::new(MonospaceMeasurer::default()),
+            600.,
+            800.,
+            registration(),
+            exact_runner::time::Launch::NONE,
+        )
+        .unwrap();
+        let removed = view(&host, "image");
+        let failed = host.dispatch_at(view(&host, "remove"), Event::Press, 0.);
+        assert!(failed.contains("two direct branches"), "{failed}");
+        assert!(host.runner().kernel().node(removed).is_none());
+        let sizes = [(removed, Some((19., 23.)))];
+        host.set_intrinsics(if include_removed { &sizes } else { &[] })
+    };
+    let empty = report(false);
+    assert!(empty.contains("two direct branches"), "{empty}");
+    assert_eq!(report(true), empty);
+}
+
+#[test]
 fn a_direct_region_boot_knows_the_launch_facts_before_settlement() {
     region_launch_facts(false);
 }

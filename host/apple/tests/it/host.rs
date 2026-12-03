@@ -774,6 +774,94 @@ fn several_intrinsic_sizes_lay_out_once_and_a_refusal_keeps_the_rest() {
     assert_eq!(again.matches("\"op\":\"frame\"").count(), 0, "{again}");
 }
 
+#[test]
+fn deferred_intrinsics_drop_an_image_trimmed_during_a_fill() {
+    use exact_runner::{CollectionFeedback, CollectionFill};
+
+    let plan = contract::compile(
+        r#"component App
+  view
+    list virtualized=true height=160 width=240 estimated-item-height=32
+      for n in range(1000) key=n
+        image "fixture.png" align-self="start" padding=0
+"#,
+    )
+    .unwrap()
+    .encode();
+    let (mut host, _) = Host::boot(
+        &plan,
+        NoData,
+        Box::new(MonospaceMeasurer::default()),
+        390.,
+        844.,
+    )
+    .unwrap();
+    let report = |host: &mut Host<NoData>, offset, fill| {
+        let window = host.runner().collections().remove(0);
+        let feedback = CollectionFeedback {
+            view: window.view,
+            revision: window.revision,
+            scroll_sequence: window.scroll_sequence + 1,
+            offset,
+            port_main: 160.,
+            port_cross: 240.,
+            cross: 240.,
+            padding: [0.; 2],
+            measurements: Vec::new(),
+            focus_view: None,
+            interaction_view: None,
+        };
+        let batch = host.collection_feedback(&feedback.encode_with(fill).unwrap(), 0.);
+        assert!(batch.contains("\"error\":null"), "{batch}");
+        batch
+    };
+    report(&mut host, 0., CollectionFill::default());
+    let live = host.runner().collections()[0].rows[0].root;
+    // The fill builds at the old offset. By the retirement pass the port has
+    // moved back, before either deferred image report has run.
+    let built = report(
+        &mut host,
+        16_000.,
+        CollectionFill {
+            create_only: true,
+            ..Default::default()
+        },
+    );
+    let trimmed = host.runner().collections()[0]
+        .rows
+        .iter()
+        .find(|row| row.start >= 16_000.)
+        .unwrap()
+        .root;
+    assert!(
+        built.contains(&format!("\"op\":\"create\",\"id\":{trimmed},")),
+        "{built}"
+    );
+    report(
+        &mut host,
+        0.,
+        CollectionFill {
+            no_build: true,
+            ..Default::default()
+        },
+    );
+    assert!(host.runner().kernel().node(trimmed).is_none());
+    let batch = host.set_intrinsics(&[(trimmed, Some((19., 23.))), (live, Some((31., 37.)))]);
+    let (_, _, width, height) = frame_of(&batch, live);
+    assert_eq!((width, height), (31., 37.));
+    assert!(batch.contains("\"error\":null"), "{batch}");
+    assert_eq!(
+        host.set_intrinsics(&[(trimmed, None)]),
+        host.set_intrinsics(&[])
+    );
+
+    let batch = host.set_intrinsics(&[(0, Some((19., 23.)))]);
+    assert!(
+        batch.contains("\"error\":\"intrinsic: Layout(UnknownView(0))\""),
+        "{batch}"
+    );
+}
+
 /// The insets fixture (`contract/corpus/insets.contract`), booted here.
 fn boot_insets() -> (Host<NoData>, String) {
     let src = std::fs::read_to_string(

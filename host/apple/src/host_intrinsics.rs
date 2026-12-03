@@ -22,17 +22,19 @@ impl<D: DataSource> Host<D> {
         self.finish(batch, error)
     }
 
-    /// Several images' intrinsic sizes at once — the symbols a batch just
-    /// created — under one layout. A refusal for one view (it is gone, or
-    /// not an image) leaves the others set and is the batch's error. Sizes
-    /// the kernel has already (a symbol it measured in the layout that placed
-    /// it) lay out only what is owed (`inert_layout`).
+    /// Apply several intrinsic sizes under one layout, skipping views the
+    /// kernel has removed. A refusal for a remaining entry leaves the other
+    /// sizes set and becomes the batch's error. With no size change, lay out
+    /// what is owed (`inert_layout`).
     pub fn set_intrinsics(&mut self, sizes: &[(ViewId, Option<(f32, f32)>)]) -> String {
         self.presence.unauthored = true;
         let mut batch = Batch::new();
         let mut error = None;
         let mut owed = false;
         for &(view, size) in sizes {
+            if self.runner.kernel().view_was_removed(view) {
+                continue;
+            }
             batch.controls |= self.option_part(view);
             match self.runner.kernel_mut().set_intrinsic_size(view, size) {
                 Ok(changed) => owed |= changed,

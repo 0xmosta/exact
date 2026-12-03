@@ -2,6 +2,25 @@
 use super::*;
 
 impl Kernel {
+    /// Keep removal history for a host that defers view reports across commits.
+    /// Start only if the kernel retains a tree and has never allocated a view.
+    pub fn with_view_retirement_tracking(mut self) -> Self {
+        // A replacement can inherit its epoch before it allocates its first view.
+        if !self.is_detached() && self.document_commit.is_none() && self.arena.slot_space() == 0 {
+            self.arena.retired_views.get_or_insert_default();
+        }
+        self
+    }
+
+    /// With tracking enabled, whether this incarnation allocated the ID and
+    /// has since removed it. A reallocated ID is live until its next removal.
+    pub fn view_was_removed(&self, view: ViewId) -> bool {
+        self.arena
+            .retired_views
+            .as_ref()
+            .is_some_and(|retired| self.arena.slot_of(view).is_none() && retired.contains(view))
+    }
+
     /// A kernel that keeps nothing: each batch is counted and answered with
     /// an empty receipt, and no node is created, checked or stored. For a
     /// render that writes its document from the runner's instance tree
