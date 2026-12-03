@@ -337,22 +337,25 @@ extension NavigationBarIOSTests {
     func testUnavailableHeaderFamilyKeepsEachVisibleSystemFontWeight() throws {
         let session = try fixture("header-family-fallback-weight", module: false, plan: "HEADER_FAMILY")
         let navigation = try XCTUnwrap(session.presenter.navigationHost.primaryNavigation)
+        func label(_ title: String, in view: UIView) -> UILabel? {
+            guard !view.isHidden, view.alpha > 0 else { return nil }
+            if let label = view as? UILabel, label.text == title { return label }
+            return view.subviews.lazy.compactMap { label(title, in: $0) }.first
+        }
         session.presenter.press(try node(session, "open").id)
-        until("the Notes route is visible") {
+        // On iOS 27.2 this push leaves Back's title hidden for a moment after its transition coordinator has gone
+        // (`testHeaderFamilyFollowsTheVisibleRoute`)
+        until("the Notes route is visible, with Back's title") {
             navigation.topViewController?.navigationItem.title == "Notes" && navigation.transitionCoordinator == nil
+                && label("Shelf", in: navigation.navigationBar) != nil
         }
         for _ in 0..<3 { session.presenter.press(try node(session, "save").id) }
         let header = try node(session, "header")
         let missing = Int(header.number("font_family"))
         let window = try XCTUnwrap(self.window)
         func weight(_ title: String) throws -> CGFloat {
-            func label(in view: UIView) -> UILabel? {
-                guard !view.isHidden, view.alpha > 0 else { return nil }
-                if let label = view as? UILabel, label.text == title { return label }
-                return view.subviews.lazy.compactMap(label(in:)).first
-            }
             navigation.view.layoutIfNeeded()
-            let font = try XCTUnwrap(label(in: navigation.navigationBar)?.font, title)
+            let font = try XCTUnwrap(label(title, in: navigation.navigationBar)?.font, title)
             let traits = try XCTUnwrap(font.fontDescriptor.object(forKey: .traits) as? [UIFontDescriptor.TraitKey: Any])
             return try XCTUnwrap(traits[.weight] as? CGFloat, title)
         }

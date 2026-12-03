@@ -91,9 +91,11 @@ extension NavigationBarIOSTests {
         let stockBack = nav.navigationBar.standardAppearance.backButtonAppearance.normal.titleTextAttributes[.font] as? UIFont
         XCTAssertNil(home.navigationItem.standardAppearance)
         session.presenter.press(try node(session, "open").id)
-        until("the pushed route is visible") {
+        // On iOS 27.2 a push between screens that each have a trailing bar item leaves Back's title hidden for a moment
+        // after its transition coordinator has gone, in a hand-built app too
+        until("the pushed route is visible, with Back's title") {
             nav.topViewController?.navigationItem.title == "Notes" && nav.transitionCoordinator == nil
-                && !session.presenter.navigationHost.transitioning
+                && !session.presenter.navigationHost.transitioning && !fonts("Shelf", in: nav.navigationBar).isEmpty
         }
         let item = try XCTUnwrap(nav.topViewController?.navigationItem)
         let georgia = Int(try node(session, "header").number("font_family"))

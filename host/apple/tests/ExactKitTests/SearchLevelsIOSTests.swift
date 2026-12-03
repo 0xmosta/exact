@@ -1151,9 +1151,12 @@ final class SearchLevelsIOSTests: XCTestCase {
         guard UIApplication.shared.connectedScenes.first is UIWindowScene else { throw missing("scene", "UIKit presents a search only in a window scene") }
         guard #available(iOS 26.0, *) else { throw XCTSkip("integrated search is available from iOS 26") }
         let fixture = try boot(fullScreen: true)
-        // Use Landscapes' untitled Home, whose compact search UIKit collapses into a button
+        // Use Landscapes' untitled Home. UIKit collapses its compact search into a button on the iPhone Duo's cover and
+        // lays the field out whole in an iPhone 17's bottom bar, where `searchStyle="minimized"` collapses it
         try fixture.navigate("/cover-search")
         let node = try fixture.node("search")
+        let field = fixture.search.bindEditor()
+        if field.bounds.width >= 2 * field.bounds.height { try fixture.navigate("/toolbar-search") }
         XCTAssertNil(fixture.session.presenter.navigation.drawnSearch(node), fixture.searchFacts)
         XCTAssertEqual(try fixture.tap("search")["native"] as? String, "search-button", fixture.searchFacts)
         waitFor("the button opens UIKit's search editor", facts: { fixture.searchFacts }) { fixture.search.bindEditor().isFirstResponder }
