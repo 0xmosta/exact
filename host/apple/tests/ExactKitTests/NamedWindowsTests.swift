@@ -80,17 +80,28 @@ final class NamedWindowsTests: XCTestCase {
         try press("top")
         XCTAssertEqual(routes(session), ["route-compose", "route-inbox"])
         XCTAssertEqual(windows.count, 5)
+        // A fragment names the visit shown, and its target is read as any other's (LLP 1153 D5).
+        try press("fragment")
+        try press("fragment-button")
+        XCTAssertTrue(paragraph.activateInline(try XCTUnwrap(paragraph.inlineText.first { $0.props["testId"] == "fragment-inline" }).id))
+        XCTAssertEqual(Array(windows.dropFirst(5)), Array(repeating: ["/compose#keys", "other"], count: 3))
+        XCTAssertEqual(session.location, "/compose")
         // A URL that is none of the app's paths leaves the app, whatever its target.
         XCTAssertTrue(session.follow("https://example.com/", target: "compose"))
         XCTAssertEqual(delegate.opened, ["https://example.com/"])
     }
 
     func testWithoutWindowsATargetNavigatesInPlace() throws {
-        let session = try boot(Delegate())
+        let delegate = Delegate()
+        let session = try boot(delegate)
         defer { session.destroy() }
         let link = try node(session, "named")
         XCTAssertTrue(link.activateLink(try XCTUnwrap(link.defaultLink)))
         XCTAssertEqual(routes(session), ["route-compose", "route-inbox"])
+        let fragment = try node(session, "fragment")
+        XCTAssertTrue(fragment.activateLink(try XCTUnwrap(fragment.defaultLink)))
+        XCTAssertEqual(session.location, "/compose#keys")
+        XCTAssertEqual(delegate.opened, [], "a fragment is the app's own location")
     }
 
     func testPanelLinkRequestsItsOwnRouteAndNamesARefusalWithoutAPresenter() throws {
@@ -220,6 +231,91 @@ final class NamedWindowsTests: XCTestCase {
         XCTAssertEqual(opener.accessibilityURL()?.relativeString, "/compose")
         opener.keyDown(with: key)
         XCTAssertEqual(opened, ["/compose", "shortcuts"])
+    }
+
+    /// D1: a click on a link in a paragraph's text reads its `target`, whether a run of the text
+    /// or the text itself has the link, and resolves a fragment at the visit shown. A link that is
+    /// inert, or pressed on an inert run, is not followed, and a Markdown link has no `target`.
+    @MainActor
+    func testAClickOnALinkInTextOpensTheWindowItsTargetNames() throws {
+        let session = try boot(Delegate())
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 390, height: 844), styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = session.presenter.root
+        defer { window.close(); session.destroy() }
+        var windows: [[String]] = []
+        session.openWindow = { location, target, _ in windows.append([location, target]) }
+        XCTAssertTrue(session.navigate("/keys"))
+        func click(_ text: NodeView, at local: NSPoint) throws {
+            let point = text.convert(local, to: nil)
+            func mouse(_ type: NSEvent.EventType) throws -> NSEvent {
+                try XCTUnwrap(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                                 windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+            }
+            text.mouseDown(with: try mouse(.leftMouseDown))
+            text.mouseUp(with: try mouse(.leftMouseUp))
+        }
+        let paragraph = try XCTUnwrap(session.presenter.views.values.first { $0.inlineText.contains { $0.props["testId"] == "inline" } })
+        for testId in ["inline", "fragment-inline", "inert-inline", "inert-in-link"] {
+            let box = try XCTUnwrap(paragraph.inlineBounds(try XCTUnwrap(paragraph.inlineText.first { $0.props["testId"] == testId })), testId)
+            try click(paragraph, at: NSPoint(x: box.midX, y: box.midY))
+        }
+        let own = try node(session, "fragment-text")
+        try click(own, at: NSPoint(x: 4, y: own.bounds.midY))
+        XCTAssertEqual(windows, [["/compose", "compose"], ["/keys#keys", "other"], ["/keys#keys", "other"]])
+        XCTAssertEqual(session.location, "/keys", "nothing navigated in place")
+        try click(try node(session, "markdown"), at: NSPoint(x: 4, y: own.bounds.midY))
+        XCTAssertEqual(windows.count, 3, "the text's `target` is not its Markdown link's")
+        XCTAssertEqual(session.location, "/compose")
+    }
+
+    /// D3: a named window reopens at the frame it was closed with. Its session's end takes the
+    /// route's toolbar out of the window, and under `window-controls-overlay` the app's window
+    /// then takes an empty toolbar and full-size content (`DocumentWindow.coverChrome`), which
+    /// `restyled` does here. Each changes the frame AppKit would save.
+    @MainActor
+    func testANamedWindowWithAToolbarReopensAtTheFrameItWasClosedWith() throws {
+        let rect = NSRect(x: 0, y: 0, width: 480, height: 270)
+        let document = { ExactDocumentWindow(contentRect: rect, styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false) as NSWindow }
+        let kinds: [(name: String, restyled: Bool, make: () -> NSWindow)] = [
+            ("window", false, document), ("window under window-controls-overlay", true, document),
+            ("panel", false, { RoutePanel(contentRect: rect, behind: true) }),
+        ]
+        for kind in kinds {
+            let name = "exact-named-window-" + UUID().uuidString
+            defer { NSWindow.removeFrame(usingName: name) }
+            var left: NSRect?
+            for round in 0...3 {
+                let session = try boot(Delegate(), window: ("other", "/keys"))
+                let window = kind.make()
+                window.isReleasedWhenClosed = false
+                let view = ExactView(session: session)
+                window.contentView = view
+                XCTAssertTrue(view.attachWindowToolbar(to: window))
+                XCTAssertTrue(view.hasWindowToolbar, "the route's header is the window's toolbar")
+                if kind.restyled {
+                    view.onViewportFit = { [unowned window, unowned view] in
+                        guard !view.hasWindowToolbar, window.toolbar == nil else { return }
+                        window.toolbar = NSToolbar(identifier: "overlay")
+                        window.toolbarStyle = .unified
+                        window.styleMask.insert(.fullSizeContentView)
+                    }
+                }
+                if let left {
+                    XCTAssertTrue(window.setFrameUsingName(name))
+                    XCTAssertEqual(window.frame, left, "\(kind.name) reopened \(round)")
+                } else {
+                    window.setFrameOrigin(NSPoint(x: 200, y: 300))
+                }
+                XCTAssertTrue(window.setFrameAutosaveName(name))
+                left = window.frame
+                window.close()
+                XCTAssertEqual(window.frameAutosaveName, "", "closed, it no longer holds the name its next opening takes")
+                session.destroy()
+                XCTAssertFalse(view.hasWindowToolbar, "the session's end took its toolbar out")
+                XCTAssertEqual(window.styleMask.contains(.fullSizeContentView), kind.restyled)
+            }
+        }
     }
 
     /// D5: Settings…, a `Meta+,` link with no `target`, asks for the window

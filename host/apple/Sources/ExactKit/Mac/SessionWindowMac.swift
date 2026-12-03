@@ -22,6 +22,42 @@ open class ExactSessionWindow: NSWindow {
     }
 }
 
+extension NSWindow {
+    /// Saves the frame under the window's autosave name and stops autosaving
+    /// under it. A window that ends with its session does this before the
+    /// session ends: as it closes, and at a quit that leaves it open. The
+    /// session takes its toolbar out of the window as it ends, which resizes
+    /// the window, and AppKit saves a frame by the chrome the window has:
+    /// without a toolbar's height while one is attached, and whole under
+    /// full-size content (macOS 27). A frame saved after the toolbar has gone
+    /// is restored lower or taller under the next session's toolbar.
+    package func endFrameAutosave() {
+        let name = frameAutosaveName
+        guard !name.isEmpty else { return }
+        // In full screen the frame is the screen's, not one to reopen at.
+        if !styleMask.contains(.fullScreen) { saveFrame(usingName: name) }
+        setFrameAutosaveName("")
+    }
+}
+
+/// The Mac host's ordinary window. It ends with its session, so closing it
+/// saves its frame for the last time.
+///
+/// Under a script the window is the size asked for, as headless Chrome's
+/// `--window-size` is, whatever the screen: AppKit would shorten an 860-point
+/// window to fit a 720-point display, and a node the script reads at y 630
+/// would then be below the viewport's edge, where no tap reaches it.
+package final class ExactDocumentWindow: ExactDrivenWindow {
+    package override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
+        ExactEnv.agentMode ? frameRect : super.constrainFrameRect(frameRect, to: screen)
+    }
+
+    package override func close() {
+        endFrameAutosave()
+        super.close()
+    }
+}
+
 /// Float’s keyboard shortcuts use AppKit’s nonactivating HUD (LLP 1030.004 D7).
 package final class RoutePanel: NSPanel {
     private let drivenBehind: Bool
@@ -40,14 +76,8 @@ package final class RoutePanel: NSPanel {
         isReleasedWhenClosed = false
     }
 
-    // Releasing the session also removes its toolbar. Save the frame with the
-    // toolbar still attached so AppKit restores the same content size.
     package override func close() {
-        let name = frameAutosaveName
-        if !name.isEmpty {
-            saveFrame(usingName: name)
-            setFrameAutosaveName("")
-        }
+        endFrameAutosave()
         super.close()
     }
 

@@ -862,12 +862,15 @@ package final class TextSelection {
             }
             return
         }
-        guard !dragged, pressed === node, let url = link(node, at: node.local(event.locationInWindow)) else { return }
-        if node.pressReaderAtom(url) { return } // an inline atom's press (LLP 1045.000 D7)
-        // A route of this app navigates in it; the containing app owns the
-        // rest (local Markdown, anchors, browser URLs); no arbitrary URL
-        // scheme is launched by the presenter.
-        presenter?.session?.follow(url)
+        guard !dragged, pressed === node, let link = node.inlineLinkTarget(at: node.local(event.locationInWindow)) else { return }
+        if node.pressReaderAtom(link.href) { return } // an inline atom's press (LLP 1045.000 D7)
+        // An inert or disabled link is left alone, as the keyboard leaves it (`canActivateInline`).
+        guard link.enabled else { return }
+        // A route of this app navigates in it, or in the window the link's
+        // `target` names (LLP 1030.004 D1); the containing app owns the rest
+        // (local Markdown, anchors, browser URLs); no arbitrary URL scheme is
+        // launched by the presenter.
+        presenter?.session?.follow(link.href, target: link.target)
     }
 
     private func logicalList(_ node: NodeView) -> NodeView? {
@@ -1087,8 +1090,6 @@ package final class TextSelection {
         }
         return min(max(at, range.location), range.location + range.length - 1)
     }
-
-    private func link(_ node: NodeView, at point: NSPoint) -> String? { node.inlineLink(at: point) }
 
     /// Over the paragraph's own paint: the selection's fill, which covers
     /// the ink and any inline background inside it, then the selected glyphs

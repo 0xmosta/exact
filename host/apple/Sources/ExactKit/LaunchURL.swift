@@ -235,9 +235,10 @@ extension ExactSession {
         return true
     }
 
-    /// A fragment refers to the visit shown (LLP 1153 D5).
+    /// A fragment refers to the visit shown (LLP 1153 D5), and stays as written where none is.
     private func resolvedHref(_ href: String) -> String {
-        href.hasPrefix("#") ? String((routerOp?["url"] as? String ?? "/").prefix { $0 != "#" }) + href : href
+        guard href.hasPrefix("#"), let shown = routerOp?["url"] as? String else { return href }
+        return String(shown.prefix { $0 != "#" }) + href
     }
 
     func presentRoutePanel(_ args: [Any]) {

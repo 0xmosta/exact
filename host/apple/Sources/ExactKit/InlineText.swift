@@ -211,17 +211,26 @@ extension NodeView {
         }
         return nil
     }
-    func inlineLink(at point: CGPoint) -> String? {
-        var run = inlineTarget(at: point)
-        while let current = run {
-            if let href = current.props["href"], !href.isEmpty { return href }
+    func inlineLink(at point: CGPoint) -> String? { inlineLinkTarget(at: point)?.href }
+    /// The link at `point`: its `href`, the `target` written with that `href` (a run's, or the
+    /// text's own; a Markdown link has none), and whether a press may follow it, which it may
+    /// not where the run pressed or the run that has the link is inert or disabled.
+    func inlineLinkTarget(at point: CGPoint) -> (href: String, target: String?, enabled: Bool)? {
+        let pressed = inlineTarget(at: point)
+        var run = pressed
+        while let pressed, let current = run {
+            if let href = current.props["href"], !href.isEmpty {
+                return (href, current.props["target"], [pressed, current].allSatisfy { presenter?.inlineEnabled($0.id) == true })
+            }
             run = presenter?.inlineText(current.parent)
         }
         guard let offset = textOffset(at: point) else { return nil }
         var start = 0
         for run in paragraphSpec().runs {
             let end = start + run.text.utf16.count
-            if offset >= start && offset < end { return run.href.isEmpty || run.hidden ? nil : run.href }
+            if offset >= start && offset < end {
+                return run.href.isEmpty || run.hidden ? nil : (run.href, run.href == props["href"] ? props["target"] : nil, !disabled)
+            }
             start = end
         }
         return nil
@@ -245,6 +254,8 @@ extension NodeView {
     func activateLink(_ url: String, bubbled: Bool = false) -> Bool {
         if pressReaderAtom(url) { return true }
         guard let session = presenter?.session, !disabled, !(bubbled ? authoredInert : inert) else { return false }
+        // A fragment names the visit shown and is followed as a link in a paragraph's text is (LLP 1153 D5).
+        if url.hasPrefix("#") { return session.follow(url, target: props["target"]) }
         if url.hasPrefix("/") && !url.hasPrefix("//") { return session.navigate(url, target: props["target"]) }
         session.delegate?.exactSession(session, command: "openURL", args: [url]); return true
     }

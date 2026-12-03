@@ -235,16 +235,6 @@ func footprint() -> UInt64 {
     return kr == KERN_SUCCESS ? info.phys_footprint : 0
 }
 
-/// Under a script the window is the size asked for, as headless Chrome's
-/// `--window-size` is, whatever the screen: AppKit would shorten an 860-point
-/// window to fit a 720-point display, and a node the script reads at y 630
-/// would then be below the viewport's edge, where no tap reaches it.
-final class ExactWindow: ExactDrivenWindow {
-    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
-        agentMode ? frameRect : super.constrainFrameRect(frameRect, to: screen)
-    }
-}
-
 /// One window: its own session and view (LLP 1031 D1). The first is the
 /// app's; under `launch_handler`'s `navigate-new` every further document,
 /// and every File ▸ New Window, gets one of these (LLP 1069.010 D4) — a ⌘N
@@ -302,7 +292,7 @@ final class DocumentWindow: NSObject, NSWindowDelegate, NSWindowRestoration {
         if panel {
             window = RoutePanel(contentRect: rect, behind: AgentLink.windowsBehind)
         } else {
-            window = ExactWindow(contentRect: rect, styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+            window = ExactDocumentWindow(contentRect: rect, styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
             if AgentLink.windowsBehind { window.level = .agentBehind; window.collectionBehavior.formUnion([.managed, .participatesInCycle]) }
         }
         super.init()
@@ -671,8 +661,10 @@ let agentScreen = AgentDisplay.named
 /// only before the window's chrome lost the titlebar's height at every launch.
 /// It is restored before boot, so the plan boots near its size, and
 /// again once the window has its final style (`finishLaunching`), which is
-/// when the name goes on: setting it saves the current frame. Every app's
-/// is kept, declared size or not, as AppKit apps keep theirs (LLP 1115 D8).
+/// when the name goes on: under it AppKit saves the frame each time it
+/// changes, and the changes its chrome makes before then are not the
+/// person's. Every app's is kept, declared size or not, as AppKit apps keep
+/// theirs (LLP 1115 D8).
 let frameName = scripted || agentScreen != nil ? nil : (ExactEnv.appMetadata["CFBundleIdentifier"] as? String).map { $0 + ".main" }
 /// Where a sidebar's width, and whether the person hid it, are kept (LLP
 /// 1115.002 D3): AppKit's autosave, as the frame's is, and not a script's.
@@ -937,7 +929,10 @@ final class Delegate: NSObject, NSApplicationDelegate {
     /// process ends ("destroyed with the session", LLP 1067.000 D3). The
     /// last window's session, closed, is left for this (`windowWillClose`);
     /// `destroy()` runs once in any case. The hold, if any, has ended.
+    /// Each open window's frame is saved before its session is destroyed
+    /// (`endFrameAutosave`).
     func applicationWillTerminate(_ notification: Notification) {
+        for open in windows { open.window.endFrameAutosave() }
         for session in exact.sessions { session.destroy() }
         if relaunching {
             do { try ProcessRelaunch.start() }

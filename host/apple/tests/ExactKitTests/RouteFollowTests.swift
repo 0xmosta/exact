@@ -55,4 +55,18 @@ final class RouteFollowTests: XCTestCase {
         XCTAssertEqual(delegate.opened, ["/assets/readme.md"], "a non-route is the containing app's to open")
         XCTAssertFalse(session.navigate("/missing"))
     }
+
+    /// A fragment names the visit shown (LLP 1153 D5). An app without routes shows none, so a
+    /// fragment goes to the containing app as written, pressed (`activateLink`) or followed.
+    func testAFragmentLinkWithoutAVisitIsTheContainingApps() throws {
+        let delegate = Delegate()
+        let session = ExactApp.shared.makeSession(delegate: delegate, label: "fragment-without-visit")
+        defer { session.destroy() }
+        XCTAssertNil(session.boot(plan: try fixturePlan("HELD_STATE"), size: CGSize(width: 390, height: 844)).error)
+        XCTAssertNil(session.location)
+        let view = try XCTUnwrap(session.presenter.views.values.first { $0.props["testId"] == "root" })
+        XCTAssertTrue(view.activateLink("#keys"))
+        XCTAssertTrue(session.follow("#keys"))
+        XCTAssertEqual(delegate.opened, ["#keys", "#keys"])
+    }
 }
