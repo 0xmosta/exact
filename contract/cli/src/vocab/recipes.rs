@@ -31,6 +31,7 @@ pub const RECIPES: &[(&str, &str)] = &[
     recipe!("alternate-app-icons"),
     recipe!("announce"),
     recipe!("app-json"),
+    recipe!("authenticated-images"),
     recipe!("background-transfers"),
     recipe!("background-work"),
     recipe!("camera-calibration"),
