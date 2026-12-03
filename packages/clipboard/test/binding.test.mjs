@@ -58,6 +58,14 @@ test('a call over the 4 MiB request bound refuses DataError before it is sent', 
   expect(sent).toEqual([]);
 });
 
+test('a lone surrogate weighs three UTF-8 bytes and leaves the next character intact', async () => {
+  const { writeText } = await load('web');
+  const fit = 'x'.repeat((1 << 20) - 3) + '\uD800';
+  expect(await outcome(writeText(fit))).toBe('ok');
+  expect(await outcome(writeText(fit.slice(1) + 'é'))).toBe('DataError');
+  expect(sent.map((b) => b.args.data)).toEqual([fit]);
+});
+
 test('a call refused at once supersedes no pending call; a later call sent first does', async () => {
   const { write, ClipboardItem } = await load('web');
   let resolveA;
@@ -90,6 +98,32 @@ test('Windows sends the path and text as one item through the generated binding'
   expect(await outcome(write([new ClipboardItem({ 'image/png': 'app:/tmp/capture.png', 'text/plain': 'caption' })]))).toBe('ok');
   expect(sent).toHaveLength(1);
   expect(sent[0].args.data).toEqual([{ 'image/png': 'app:/tmp/capture.png', 'text/plain': 'caption' }]);
+});
+
+test('an Android write takes its order before collecting promised data', async () => {
+  const { write, ClipboardItem } = await load('android');
+  const before = globalThis.__exact_module_sync;
+  let latest = 0;
+  globalThis.__exact_module_sync = ({ extension, sync, args }) => {
+    expect([extension, sync]).toEqual(['clipboard', 'writeOrder']);
+    return args.order === undefined ? String(++latest) : args.order === String(latest);
+  };
+  try {
+    let provide;
+    const pending = outcome(write([new ClipboardItem({ 'text/plain': new Promise(resolve => { provide = resolve; }) })]));
+    expect(latest).toBe(1);
+    latest++; // The Android host takes this number at Contract copyText.
+    provide('older');
+    expect(await pending).toBe('AbortError');
+    expect(sent).toEqual([]);
+    let refuse;
+    const failing = outcome(write([new ClipboardItem({ 'text/plain': new Promise((_, reject) => { refuse = reject; }) })]));
+    latest++;
+    refuse(new Error('older data failed'));
+    expect(await failing).toBe('AbortError');
+    await write([new ClipboardItem({ 'text/plain': 'latest' })]);
+    expect(sent[0].args).toEqual({ data: [{ 'text/plain': 'latest' }], 'exact:clipboardOrder': '5' });
+  } finally { globalThis.__exact_module_sync = before; }
 });
 
 test('read returns ClipboardItems, omits absent representations and rejects a missing type', async () => {

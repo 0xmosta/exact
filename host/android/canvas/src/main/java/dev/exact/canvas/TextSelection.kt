@@ -1,8 +1,7 @@
 package dev.exact.canvas
 
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Intent
+import android.util.Log
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Rect
@@ -216,7 +215,11 @@ internal class TextSelection(private val view: ExactView) : ActionMode.Callback2
             if (token != sequence || this.mode !== mode) return@request
             if (text != null) {
                 if (item.itemId == android.R.id.copy) {
-                    view.context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText(null, text))
+                    try {
+                        AgentClipboard.copy(view.context, null, text)
+                    } catch (e: RuntimeException) {
+                        Log.w("exact", "selection copy: $e")
+                    }
                 } else {
                     val share = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
                     view.context.startActivity(Intent.createChooser(share, null))

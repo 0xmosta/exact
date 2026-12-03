@@ -22,6 +22,7 @@ import android.system.StructPollfd
 import android.view.View
 import android.view.ViewTreeObserver
 import dev.exact.canvas.AgentClipboard
+import dev.exact.canvas.AgentClipboard.utf8Length
 import dev.exact.canvas.Cause
 import dev.exact.canvas.ExactExtension
 import dev.exact.canvas.ExtensionContext
@@ -72,10 +73,19 @@ class ClipboardModule(context: ExtensionContext) : ExactExtension(context) {
         val view = activity.window.decorView
         if (!view.hasWindowFocus()) return reply(denied())
         if (AgentClipboard.active) {
-            val clip = AgentClipboard.text?.let { ClipData.newPlainText(null, it) }
-            val image = AgentClipboard.image?.takeIf { !first && dev.exact.canvas.Files.regular(it) }
+            val text = AgentClipboard.text
+            val clip = text?.let { ClipData.newPlainText(null, it) }
+            val image = AgentClipboard.image?.takeIf { !first }
                 ?: return reply(TextItems(clip, first).answer())
-            return reply(agentRead(AgentClipboard.text, image))
+            if (text != null && utf8Length(text) > MAX_TEXT) return reply(tooLarge())
+            val complete: (JSONObject) -> Unit = {
+                if (request != null) pending.remove(request)
+                reply(it)
+            }
+            val read = AgentRead(context, view, text, image, complete)
+            if (request != null) pending[request] = read::cancel
+            read.start()
+            return
         }
         val clip = try {
             val board = activity.getSystemService(ClipboardManager::class.java)
@@ -113,19 +123,108 @@ class ClipboardModule(context: ExtensionContext) : ExactExtension(context) {
         if (request != null) pending[request] = read::cancel
         read.start(context.application)
     }
+}
 
-    /** The session's own item under the agent: its text and a copy of its image under `app:/tmp`, as a paste of it
-     * on the device answers. */
-    private fun agentRead(text: String?, image: java.io.File): JSONObject {
+/** Stages the session clipboard's PNG into `app:/tmp` off the UI thread under the same single-image-read guard as
+ * [ItemRead], cleaning partial files on failure, cancellation or focus loss and preserving `text/plain` when staging
+ * fails. */
+private class AgentRead(
+    private val context: ExtensionContext,
+    private val view: View,
+    private val text: String?,
+    private val image: java.io.File,
+    private val reply: (JSONObject) -> Unit,
+) : ViewTreeObserver.OnWindowFocusChangeListener, View.OnAttachStateChangeListener {
+    private val signal = CancellationSignal()
+    private var done = false
+
+    fun start() {
+        if (!imageReader.compareAndSet(null, this)) {
+            reply(busyImageRead())
+            return
+        }
+        view.viewTreeObserver.addOnWindowFocusChangeListener(this)
+        view.addOnAttachStateChangeListener(this)
         val path = "app:/tmp/clipboard-${java.util.UUID.randomUUID()}.png"
         try {
-            image.inputStream().use { input -> context.openWrite(path).use { input.copyTo(it) } }
-        } catch (_: java.io.IOException) {
-            return refused("NotReadableError", "could not read clipboard contents")
+            workers.execute { stage(path) }
+        } catch (_: RejectedExecutionException) {
+            finish(answer(null), staged = null)
+        } catch (e: Throwable) {
+            finish(null, staged = null, cancel = true)
+            throw e
         }
-        val record = JSONObject().put("image/png", path)
+    }
+
+    fun cancel() = finish(null, staged = null, cancel = true)
+    override fun onWindowFocusChanged(focused: Boolean) { if (!focused) finish(denied(), staged = null, cancel = true) }
+    override fun onViewDetachedFromWindow(view: View) = finish(denied(), staged = null, cancel = true)
+    override fun onViewAttachedToWindow(view: View) {}
+
+    private fun stage(path: String) {
+        var opened = false
+        var copied = false
+        var failure: JSONObject? = null
+        try {
+            signal.throwIfCanceled()
+            if (!dev.exact.canvas.Files.regular(image)) throw java.io.IOException("clipboard image unavailable")
+            java.nio.file.Files.newInputStream(image.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS).use { input ->
+                opened = true
+                context.openWrite(path).use { out ->
+                    val buffer = ByteArray(64 * 1024)
+                    var total = 0L
+                    while (true) {
+                        signal.throwIfCanceled()
+                        val n = input.read(buffer)
+                        if (n < 0) break
+                        total += n
+                        if (total > MAX_IMAGE_BYTES) throw OverLimit("image/png is over 64 MiB")
+                        out.write(buffer, 0, n)
+                    }
+                }
+            }
+            copied = true
+        } catch (e: OverLimit) {
+            failure = refused("DataError", e.message!!)
+        } catch (_: java.io.IOException) {
+            // Drop the unreadable image; keep plain text when present, as a device read does.
+        } catch (_: OperationCanceledException) {
+            // Stopped by cancellation or focus loss.
+        } catch (_: SecurityException) {
+            failure = denied()
+        } catch (_: RuntimeException) {
+            // Drop the unreadable image; keep plain text when present and always post finish so listeners are removed.
+        } finally {
+            val kept = copied && !signal.isCanceled
+            if (!kept && opened) context.removeTree(path)
+            if (kept || !signal.isCanceled) {
+                val result = failure ?: answer(if (kept) path else null)
+                main.post { finish(result, staged = if (kept) path else null) }
+            }
+        }
+    }
+
+    private fun answer(path: String?): JSONObject {
+        if (path == null && text == null) return refused("NotReadableError", "could not read clipboard contents")
+        val record = JSONObject()
         text?.let { record.put("text/plain", it) }
+        path?.let { record.put("image/png", it) }
         return JSONObject().put("exact:answer", JSONArray().put(record))
+    }
+
+    private fun finish(answer: JSONObject?, staged: String?, cancel: Boolean = false) {
+        if (done) {
+            if (staged != null) context.removeTree(staged)
+            return
+        }
+        done = true
+        imageReader.compareAndSet(this, null)
+        if (view.viewTreeObserver.isAlive) view.viewTreeObserver.removeOnWindowFocusChangeListener(this)
+        view.removeOnAttachStateChangeListener(this)
+        if (cancel) signal.cancel()
+        val allowed = answer != null && view.hasWindowFocus()
+        if (!allowed && staged != null) context.removeTree(staged)
+        if (answer != null) reply(if (allowed) answer else denied())
     }
 }
 
@@ -239,7 +338,7 @@ internal fun readable(app: Context, uri: Uri, image: Boolean = false): Boolean {
         // Only the host's unexported Files provider serves our own pasted images (an app:/ file, or an image this app
         // copied); no other private provider is opened.
         return image && !owner.exported && owner.name == dev.exact.canvas.Files::class.java.name &&
-            uri.authority == "${app.packageName}.exact.files" && uri.pathSegments.firstOrNull().let { it == "app" || it == "clipboard" }
+            authority == "${app.packageName}.exact.files" && uri.pathSegments.firstOrNull().let { it == "app" || it == "clipboard" }
     }
     // A foreign clip must not borrow an unrelated read permission held by this app.
     val public = owner != null && owner.exported && owner.readPermission == null && owner.pathPermissions.isNullOrEmpty()

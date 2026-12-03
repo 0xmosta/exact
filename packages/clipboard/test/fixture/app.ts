@@ -34,7 +34,7 @@ const sources: Sources = {
     try { await readText(); return { text: 'read on mount' }; } catch (e) { return { text: said(e) }; }
   },
   supports: async () => ({ text: ['image/png', 'text/plain', 'text/html', 'image/svg+xml'].map(t => `${t}=${ClipboardItem.supports(t)}`).join(' ') }),
-  copy: async ([kind], _store, storage) => {
+  copy: async ([kind], _store, storage, native) => {
     const file = async (name: string, b64: string) => { const path = `app:/tmp/copy/${name}`; await storage.fs.mkdir('app:/tmp/copy').catch(() => {}); await storage.fs.writeFile(path, bytes(b64)); return path; };
     try {
       switch (kind) {
@@ -43,6 +43,12 @@ const sources: Sources = {
           return { text: [await items[0].getType('text/plain'), text].join(' | ') };
         }
         case 'readText': return { text: await readText() };
+        case 'android-html':
+        case 'android-png': {
+          if (!native?.available) throw new Error('the Android clipboard receiver is unavailable');
+          const representation = kind === 'android-html' ? 'text/html' : 'image/png';
+          return await native.later({ representation }) as { text: string };
+        }
         case 'read': {
           const items = await read();
           const parts = [];
@@ -66,6 +72,7 @@ const sources: Sources = {
           'text/plain': 'Plain fallback',
         })]); break;
         case 'later': await sleep(4000); await writeText('written after Home'); break;
+        case 'promise-copy': await write([new ClipboardItem({ 'text/plain': sleep(4000).then(() => 'older') })]); break;
         case 'expiry':
           // January 2000 in milliseconds would be in the future if read as seconds.
           await write([new ClipboardItem({ 'text/plain': 'ephemeral note' })], { apple: { localOnly: true, expirationDate: Date.UTC(2000, 0, 1) } });
@@ -104,7 +111,8 @@ const sources: Sources = {
           if (word !== 'fill') return { text: `no kind ${kind}` };
           const target = BOUND - Number(label);
           if (unit === 'html') {
-            const text = fill('a', Math.floor(target / 2), false), html = fill('é', target - weight(text), over === 'over');
+            const text = fill(over === 'over' ? 'b' : 'a', Math.floor(target / 2), false);
+            const html = fill('é', target - weight(text), over === 'over');
             await write([new ClipboardItem({ 'text/plain': text, 'text/html': html })]);
             return { text: `ok ${kind} ${weight(text) + weight(html)}` };
           }
@@ -120,4 +128,4 @@ const sources: Sources = {
   },
 };
 
-export const answer: Answer = (source, args, store, storage) => sources[source](args, store, storage);
+export const answer: Answer = (source, args, store, storage, native) => sources[source](args, store, storage, native);

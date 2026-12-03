@@ -144,6 +144,35 @@ fn a_write_reaches_the_implementation_under_the_agent() {
     assert_eq!(calls.lock().unwrap().len(), 2);
 }
 
+#[test]
+fn android_orders_a_write_before_dispatch_without_bypassing_path_admission() {
+    let (_app, mut r, calls) = boot("android-order");
+    let reservation = br#"{"extension":"clipboard","sync":"writeOrder","args":{}}"#;
+    r.native_slot().host_call(Some(Arc::new(move |body| {
+        assert_eq!(body, reservation);
+        Ok(br#""7""#.to_vec())
+    })));
+    let reserve = r.native_slot().hosted_call().unwrap();
+    assert_eq!(
+        reserve(reservation).unwrap(),
+        br#"{"error":"NotSupportedError"}"#
+    );
+    r.set_module_target("android");
+    r.bind_extensions(&[], &["clipboard"]);
+    assert_eq!(reserve(reservation).unwrap(), br#""7""#);
+    for (path, error) in [
+        ("app:/tmp/copy/a.png", Json::Null),
+        ("app:/data/a.png", json!("NotAllowedError")),
+    ] {
+        let mut call = write(json!([{ "image/png": path }]));
+        call["args"]["exact:clipboardOrder"] = json!("7");
+        assert_eq!(data_call(&mut r, call)["error"], error);
+    }
+    let sent = calls.lock().unwrap();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0]["args"]["exact:clipboardOrder"], "7");
+}
+
 /// D8 item 3: each item's `app:/` path at a key the shape declares a path
 /// is admitted against the calling source's `fs.read` lines before the
 /// implementation hears of it; text is not a path.

@@ -34,7 +34,8 @@ private val streamTypes = providerPool(2)
 private val textOpens = providerPool()
 private val extraTextOpens = providerPool(3)
 private val imageOpens = providerPool()
-private val imageReader = AtomicReference<Contents?>()
+internal val imageReader = AtomicReference<Any?>()
+internal fun busyImageRead() = refused("NotReadableError", "another clipboard image read is in progress")
 
 internal class ItemRead(context: ExtensionContext, private val view: View, clip: ClipData, private val reply: (JSONObject) -> Unit) :
     ViewTreeObserver.OnWindowFocusChangeListener, View.OnAttachStateChangeListener {
@@ -288,7 +289,7 @@ private class Contents(
         try {
             if (!allowed) return denied()
             limit?.let { return it }
-            if (busy) return refused("NotReadableError", "another clipboard image read is in progress")
+            if (busy) return busyImageRead()
             published = folder != null && (directory.isDirectory || directory.mkdirs()) &&
                 folder.renameTo(File(directory, folder.name))
             val items = JSONArray()

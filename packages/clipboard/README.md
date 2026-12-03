@@ -30,9 +30,16 @@ Android sanitizes HTML with a strict tokenizer that rejects, with
 `NotAllowedError`, markup a browser would repair, and gives an HTML-only item
 the text of its sanitized HTML. An image is written as a sanitized PNG behind a
 read-only `content://` URI that the host serves after the app's process ends.
-A later write supersedes one still waiting, which rejects with `AbortError`.
+The cache keeps up to eight images and 128 MiB, evicting the oldest images
+as new ones are copied. A clip whose cached file was evicted can no longer
+paste its image.
+A later package write, Contract `copyText` or hosted-field Copy or Cut
+supersedes a pending write with `AbortError`. A copy made in another app
+while a write is pending is replaced when that write lands because Android
+provides no synchronous notification of the other app's copy.
 
-An agent drive reads and writes the clipboard of its own session by default.
+An agent drive reads and writes the clipboard of its own session by default,
+including Copy, Cut and Paste in hosted text fields.
 
 See the [clipboard reference](../../docs/reference.md#clipboard-images) for
 writes, platform formats and the Apple paste permission (LLP 1133.006 D6–D7).

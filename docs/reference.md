@@ -6956,8 +6956,8 @@ before writing. Both the input and sanitized HTML must fit in 1 MiB of UTF-8.
 Android parses HTML with a strict tokenizer: it reads explicit, correctly
 nested end tags and the implied closes of `p`, `li`, `dd` and `dt`, and
 rejects with `NotAllowedError` what a browser would repair (a misnested end
-tag, text directly in a table, a table inside a paragraph, a second `body`,
-text after the body), CDATA, `svg`, `math`, `noscript` and a named character
+tag, text directly in a table, a table inside a paragraph, a second `html`,
+`head` or `body`, text after the body), CDATA, `svg`, `math`, `noscript` and a named character
 reference outside HTML 4's common set. It drops comments, as the other hosts do.
 Windows and a development bake with no target report
 `ClipboardItem.supports("text/html")` as false. A web page whose Trusted
@@ -6988,9 +6988,10 @@ Data code writes images with [`@exact/clipboard`](contract-grammar.md#clipboard)
 Android writes a sanitized PNG, from an `app:/` file (64 MiB) or bytes (2 MiB),
 to a file of the host's own and puts its read-only `content://` URI on the
 clip with the item's text and HTML. Each app that pastes it gets Android's
-grant, and the host serves it without the app running. The file stays until
-a later write lands; Android can empty the cache under storage pressure, and
-force-stopping the app takes back the grants of apps that already pasted it.
+grant, and the host serves it without the app running. The cache keeps up to
+eight images and 128 MiB, evicting the oldest images as new ones are copied.
+Android can also empty the cache under storage pressure.
+Force-stopping the app takes back the grants of apps that already pasted it.
 Windows accepts an `app:/` PNG file, up to 64 MiB and 64,000,000 pixels;
 in-memory PNG bytes and raw pixels are not accepted. It offers sanitized
 PNG, a bitmap for untagged or explicitly sRGB images without an ICC profile,

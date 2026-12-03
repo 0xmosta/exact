@@ -244,16 +244,17 @@ installed consumers' results; record the checks above before landing.
 
 ## Android writes (expo/exact#1588)
 
-Boot an emulator (API 29 needs `host.android.minimumOS` `"10"` in the fixture's
-`app.json`; the default `"12"` installs from API 31). With
+Boot an emulator (API 29, 34 or 37; `fixture.mjs` sets `host.android.minimumOS`
+to `"10"` for Android so the fixture installs from API 29). With
 `ANDROID_SERIAL=emulator-<port>`:
 
 1. `bun packages/clipboard/test/agent.mjs android`: every write and read under the
    agent, on the session's clipboard.
 2. `bun packages/clipboard/test/android-device.mjs`: bound to the device's clipboard,
    plain text, CJK, emoji and text with HTML each at the 256 KiB bound land and
-   read back, one step past it is refused, an image and its text land and read
-   back, and a write made while the app is at Home lands.
+   read back exactly. A write one step past the bound is refused and preserves
+   that text. An image and its text land and read back, and a write made while
+   the app is at Home lands.
 3. Paste into another app: open a page with a `contenteditable` in Chrome and
    paste. The text a write left must appear; after **png**, an 8×8 image.
 4. Press **png**, open the app, go Home, `adb shell am kill <package>` and check
@@ -265,4 +266,8 @@ Boot an emulator (API 29 needs `host.android.minimumOS` `"10"` in the fixture's
    pasted the clip, so such an app is refused afterwards, while an app pasting it
    for the first time still is granted.
 7. On API 33 and later the system's copy preview shows the image after **png**.
+8. Copy a PNG, set the app's `WRITE_CLIPBOARD` app-op to `ignore`, and attempt
+   to copy text. The PNG still pastes into another app. Restore the app-op.
+   With a package PNG write pending, cut selected text in a native field
+   and confirm the text stays on the clipboard.
 

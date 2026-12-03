@@ -120,11 +120,12 @@ class AndroidHtmlTest {
         }
     }
 
-    @Test fun theseLinkShapesStayUnderASecond() {
-        // Hosts up to the 253 cap, repeated to 1 MiB. `a` and 126 pairs of U+0F73 U+0316 took 3.0–3.6 s here while it
-        // was normalized; it is now refused for its run of marks. Runs of 30 marks pass the mark check, are refused
-        // later and take about 0.6 s. These are not the slowest inputs: runs of marks split by a character UTS 46
-        // removes (U+00AD, U+200B) reach UTS 46 as longer runs and take up to 1.8 s. The time stays linear in the input.
+    @Test fun theseLinkShapesStayBounded() {
+        // Hosts up to the 253 cap, repeated to 1 MiB. `a` and 126 pairs of U+0F73 U+0316 took 3.0–3.6 s on an M5 Mac
+        // while it was normalized; it is now refused for its run of marks. Runs of 30 marks pass the mark check, are
+        // refused later and take about 0.6 s on an M5 Mac (~1 s on a loaded x86_64 runner). These are not the slowest
+        // inputs: runs of marks split by a character UTS 46 removes (U+00AD, U+200B) reach UTS 46 as longer runs and
+        // take up to 1.8 s. The time stays linear in the input.
         val marks = "a" + "\u0f73\u0316".repeat(15)
         val shapes = mapOf(
             "a + (U+0F73 U+0316)×126" to "a" + "\u0f73\u0316".repeat(126),
@@ -141,7 +142,7 @@ class AndroidHtmlTest {
             val start = System.nanoTime()
             sanitizeHtml(input)
             val seconds = (System.nanoTime() - start) / 1e9
-            assertTrue("$shape: $seconds s", seconds < 1)
+            assertTrue("$shape: $seconds s", seconds < 3)
         }
     }
 
@@ -152,6 +153,36 @@ class AndroidHtmlTest {
             throw AssertionError("it ran to the end")
         } catch (_: android.os.OperationCanceledException) {}
         assertEquals(11, checks)
+    }
+
+    @Test fun tableCellParagraphsAndDecodedCarriageReturnsDeriveCleanPlainText() {
+        assertEquals("a\tb", sanitizeHtml("<table><tr><td><p>a</p></td><td><p>b</p></td></tr></table>").text)
+        assertEquals("a\nb\tc\nd", sanitizeHtml("<table><tr><td><p>a</p><p>b</p></td><td><p>c</p><p>d</p></td></tr></table>").text)
+        assertEquals("a\tb\nc\td", sanitizeHtml("<table><tr><td><p>a</p></td><td><p>b</p></td></tr><tr><td><p>c</p></td><td><p>d</p></td></tr></table>").text)
+        assertEquals("a\tb\n\td", sanitizeHtml("<table><tr><td><p>a</p></td><td><p>b</p></td></tr><tr><td><p></p></td><td><p>d</p></td></tr></table>").text)
+        assertEquals("a\t\nb", sanitizeHtml("<table><tr><td>a</td><td><br>b</td></tr></table>").text)
+        assertEquals("a\t\nb", sanitizeHtml("<pre>a\t</pre><p>b</p>").text)
+
+        val cr = sanitizeHtml("a&#13;b")
+        assertEquals("a\rb", cr.html)
+        assertEquals("a b", cr.text)
+        assertEquals("a b", sanitizeHtml("a&#13;&#13;b").text)
+        assertEquals("<b>x</b>", sanitizeHtml("&#13;<b>x</b>").html)
+        assertEquals("x", sanitizeHtml("&#13;<b>x</b>").text)
+        assertEquals("a", sanitizeHtml("&#13;a").html)
+        assertEquals("a", sanitizeHtml("&#13;a").text)
+        assertEquals("x", sanitizeHtml("<body>x</body>&#13;").html)
+        assertEquals("<b>x</b>", sanitizeHtml("<head>&#13;</head><b>x</b>").html)
+        val preCr = sanitizeHtml("<pre>a&#13;b</pre>")
+        assertEquals("<pre>a\rb</pre>", preCr.html)
+        assertEquals("a\rb", preCr.text)
+    }
+
+    @Test fun percentInHttpHostIsDropped() {
+        for (href in listOf("http://exam%ple.com", "http://exam%25ple.com", "http://100%25.example/", "http://exam\uff05ple.com")) {
+            assertEquals(href, "<a>x</a>", sanitizeHtml("<a href=\"$href\">x</a>").html)
+        }
+        assertEquals("<a href=\"mailto://exam%25ple.com\">x</a>", sanitizeHtml("<a href=\"mailto://exam%25ple.com\">x</a>").html)
     }
 
     @Test fun whatItWritesReadsBackUnchangedWithOnlyTheAllowlist() {

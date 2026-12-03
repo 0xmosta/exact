@@ -969,6 +969,11 @@ internal object Extensions {
 
     fun sync(request: JSONObject): String {
         val name = request.getString("extension")
+        if (name == "clipboard" && request.optString("sync") == "writeOrder" && name in roster) {
+            val order = request.optJSONObject("args")?.optString("order").orEmpty()
+            return if (order.isEmpty()) "=" + JSONObject.quote(AgentClipboard.beginWrite().toString())
+                else "=" + (order.toLongOrNull()?.let(AgentClipboard::isCurrentWrite) == true)
+        }
         val reader = roster[name] as? SynchronousExtension
         val app = application
         val value = if (app != null) reader?.read?.invoke(app, request) else null

@@ -83,6 +83,10 @@ class Files : ContentProvider() {
         private const val CLIPBOARD = "clipboard"
         /** A copied image's name: a random UUID, so that a grant of an earlier copy never opens a later one. */
         private val COPIED = Regex("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\\.png")
+        // Keep several grants alive even for small images, with room for two maximum-sized PNGs.
+        internal const val MAX_CLIPBOARD_IMAGES = 8
+        internal const val MAX_CLIPBOARD_BYTES = 128L * 1024 * 1024
+        private const val MAX_CLIPBOARD_PNG_BYTES = MAX_CLIPBOARD_BYTES / 2
         /** The query parameter that holds the name a destination is offered (LLP 1094.000 D14). */
         private const val NAME = "name"
 
@@ -200,20 +204,58 @@ class Files : ContentProvider() {
         fun clipboard(context: Context, private: Boolean = false) =
             File(context.cacheDir, if (private) "exact.clipboard.session" else "exact.clipboard")
 
-        /** A new, empty file for an image the app copies, named at random, and the read-only URI its clip carries;
-         * null where it cannot be made. */
-        fun clipboardImage(context: Context, private: Boolean = false): Capture? {
+        /** Stage a PNG for [publish], then retire the oldest files. A failed publish removes only its own file. */
+        @Synchronized
+        fun <T> clipboardImage(context: Context, private: Boolean, png: File, publish: (Capture) -> T): T {
+            val dir = clipboardDirectory(context, private, create = true)
+                ?: throw IOException("could not create the clipboard image directory")
+            val count = if (private) 1 else MAX_CLIPBOARD_IMAGES
+            val older = java.nio.file.Files.newDirectoryStream(dir.toPath()).use { entries ->
+                entries.asSequence().take(count + 2).map { path ->
+                    val attrs = java.nio.file.Files.readAttributes(path, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+                    if (!attrs.isRegularFile || !COPIED.matches(path.fileName.toString()))
+                        throw IOException("unexpected entry in the clipboard image directory")
+                    CachedPng(path, attrs.size(), attrs.lastModifiedTime())
+                }.sortedWith(compareBy({ it.modified }, { it.path.fileName.toString() })).toCollection(ArrayDeque())
+            }
+            if (older.size > count + 1) throw IOException("the clipboard image cache exceeds its entry bound")
+            val size = png.length()
+            require(size in 1..MAX_CLIPBOARD_PNG_BYTES)
+            // Recover the extra entry left if the process died between staging and eviction.
+            trimClipboard(older, count, MAX_CLIPBOARD_BYTES)
+            val newest = older.lastOrNull()?.modified?.toMillis()
+            if (newest != null && png.lastModified() <= newest) {
+                java.nio.file.Files.setLastModifiedTime(png.toPath(), java.nio.file.attribute.FileTime.fromMillis(newest + 1))
+            }
             val name = java.util.UUID.randomUUID().toString() + ".png"
-            val file = File(clipboardDirectory(context, private, create = true) ?: return null, name)
-            val made = try { file.createNewFile() } catch (e: IOException) { false }
-            if (!made) return null
-            return Capture(file, Uri.Builder().scheme("content").authority(authority(context)).appendPath(CLIPBOARD).appendPath(name).build())
+            val uri = Uri.Builder().scheme("content").authority(authority(context)).appendPath(CLIPBOARD).appendPath(name).build()
+            val file = File(dir, name)
+            java.nio.file.Files.move(png.toPath(), file.toPath())
+            val result = try {
+                publish(Capture(file, uri))
+            } catch (e: Exception) {
+                try { java.nio.file.Files.deleteIfExists(file.toPath()) } catch (cleanup: IOException) { e.addSuppressed(cleanup) }
+                throw e
+            }
+            try {
+                trimClipboard(older, count - 1, MAX_CLIPBOARD_BYTES - size)
+            } catch (e: IOException) {
+                // Android already holds the new URI. The next image publish will retry the eviction.
+                android.util.Log.w("exact", "could not evict clipboard images", e)
+            }
+            return result
         }
 
-        /** Every copied image of the device's clipboard, or of the agent's [private] one, but [kept] removed: what
-         * that clipboard no longer holds since a later write landed. */
-        fun dropClipboardImages(context: Context, kept: File?, private: Boolean = false) {
-            clipboardDirectory(context, private, create = false)?.listFiles()?.filter { it.name != kept?.name }?.forEach(::removeTree)
+        private class CachedPng(val path: Path, val bytes: Long, val modified: java.nio.file.attribute.FileTime)
+
+        private fun trimClipboard(files: ArrayDeque<CachedPng>, count: Int, bytes: Long) {
+            var total = files.sumOf { it.bytes }
+            repeat(files.size) {
+                if (files.size <= count && total <= bytes) return
+                val oldest = files.removeFirst()
+                java.nio.file.Files.deleteIfExists(oldest.path)
+                total -= oldest.bytes
+            }
         }
 
         /** [clipboard]'s directory where it is a directory itself, never through a symbolic link: anything else at its

@@ -3,13 +3,19 @@ package exact.clipboard
 import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.graphics.Typeface
 import android.os.Looper
 import android.os.TransactionTooLargeException
 import dev.exact.canvas.AgentClipboard
+import dev.exact.canvas.AgentClipboard.MAX_WRITE_BYTES
+import dev.exact.canvas.AgentClipboard.parcelWeight
 import dev.exact.canvas.Cause
 import dev.exact.canvas.ExtensionContext
-import dev.exact.canvas.ExtensionInvokeTest.Host
+import android.text.SpannableString
+import android.text.Spanned
+import android.text.style.StyleSpan
 import dev.exact.canvas.Extensions
+import dev.exact.canvas.FieldText
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.After
@@ -30,16 +36,28 @@ import java.util.concurrent.TimeUnit
 
 /** The Android writes (LLP 1133.006 D7, expo/exact#1588): what lands on the clip, and each refusal. */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [29, 34], manifest = Config.NONE, shadows = [Host::class, AndroidWriteTest.Board::class])
+@Config(sdk = [29, 34], manifest = Config.NONE, shadows = [AndroidPngWriteTest.AppFiles::class, AndroidPngWriteTest.Opens::class, AndroidWriteTest.Board::class])
 class AndroidWriteTest {
     /** The clipboard service, which a test can make refuse the next clip as Binder or the system would. */
     @Implements(ClipboardManager::class)
     class Board : ShadowClipboardManager() {
-        companion object { var failure: RuntimeException? = null }
+        companion object {
+            var failure: RuntimeException? = null
+            var ignoreWrite = false
+            var hideReads = false
+        }
+
         @Implementation override fun setPrimaryClip(clip: ClipData) {
             failure?.let { failure = null; throw it }
+            if (ignoreWrite) return
             super.setPrimaryClip(clip)
         }
+
+        @Implementation override fun getPrimaryClip(): ClipData? =
+            if (hideReads) null else super.getPrimaryClip()
+
+        @Implementation override fun getPrimaryClipDescription(): android.content.ClipDescription? =
+            if (hideReads) null else super.getPrimaryClipDescription()
     }
 
     private val window = Robolectric.buildActivity(Activity::class.java).setup()
@@ -56,6 +74,9 @@ class AndroidWriteTest {
     @After fun leave() {
         Extensions.front = { null }
         Board.failure = null
+        AndroidPngWriteTest.AppFiles.agent = false
+        AndroidPngWriteTest.Opens.agent = false
+        AgentClipboard.write(null, null)
     }
 
     private fun call(name: String, args: JSONObject): JSONObject {
@@ -134,12 +155,12 @@ class AndroidWriteTest {
         // ASCII weighs two bytes a character (UTF-16), CJK three (UTF-8), an emoji four either way; ASCII after CJK adds
         // one byte, so the CJK text reaches the bound exactly.
         for ((unit, character) in listOf(2 to "a", 3 to "語", 4 to "🍋")) {
-            var at = character.repeat(((MOST_PARCEL - parcelWeight(label)) / unit).toInt())
-            while (parcelWeight(label) + parcelWeight(at + "a") <= MOST_PARCEL) at += "a"
+            var at = character.repeat(((MAX_WRITE_BYTES - parcelWeight(label)) / unit).toInt())
+            while (parcelWeight(label) + parcelWeight(at + "a") <= MAX_WRITE_BYTES) at += "a"
             val over = at + "a"
             val weight = parcelWeight(label) + parcelWeight(at)
-            assert(weight <= MOST_PARCEL && parcelWeight(label) + parcelWeight(over) > MOST_PARCEL)
-            if (unit == 3) assertEquals(MOST_PARCEL.toLong(), weight)
+            assert(weight <= MAX_WRITE_BYTES && parcelWeight(label) + parcelWeight(over) > MAX_WRITE_BYTES)
+            if (unit == 3) assertEquals(MAX_WRITE_BYTES.toLong(), weight)
             assertEquals("$character at the bound", "{}", writeText(at).toString())
             assertEquals(at, clipText())
             assertEquals("$character over the bound", "DataError: $OVER_PARCEL", refusal(writeText(over)))
@@ -193,6 +214,10 @@ class AndroidWriteTest {
         assertEquals("{}", write(JSONObject().put("text/html", "<h1>Title</h1><table><tr><td>a</td><td>b</td></tr></table>")).toString())
         assertEquals("Title\na\tb", clipText())
         assertEquals("Title\na\tb", call("readText", JSONObject()).getString("exact:answer"))
+        assertEquals("{}", write(JSONObject().put("text/html", "<table><tr><td><p>a</p></td><td><p>b</p></td></tr></table>")).toString())
+        assertEquals("a\tb", call("readText", JSONObject()).getString("exact:answer"))
+        assertEquals("{}", write(JSONObject().put("text/html", "a&#13;b")).toString())
+        assertEquals("a b", call("readText", JSONObject()).getString("exact:answer"))
         // A hidden body sanitizes to nothing, which is written as Apple writes it.
         assertEquals("{}", write(JSONObject().put("text/html", "<html><body hidden><b>private draft</b></body></html>")).toString())
         assertEquals("", html())
@@ -259,5 +284,114 @@ class AndroidWriteTest {
         release.countDown()
         assertEquals("AbortError: a later write superseded it", refusal(settle { answers[8] }))
         assertEquals("copied later", clipText())
+    }
+
+    @Test fun platformCutSupersedesAPendingPackageWrite() {
+        val field = FieldText(activity)
+        activity.setContentView(field)
+        field.setText("Fern leaf")
+        assertTrue(field.requestFocus())
+        val answers = mutableMapOf<Int, JSONObject>()
+        send(8, JSONObject().put("text/html", "<b>earlier</b>"), answers)
+        // Finish is already queued on main when Cut runs, ahead of any notification Android could post for Cut.
+        writeWorker.submit {}.get(10, TimeUnit.SECONDS)
+        field.setSelection(0, 4)
+        assertTrue(field.onTextContextMenuItem(android.R.id.cut))
+        assertEquals(" leaf", field.text.toString())
+        assertEquals("AbortError: a later write superseded it", refusal(settle { answers[8] }))
+        assertEquals("Fern", clipText())
+    }
+
+    @Test fun aWriteReservedBeforeACopyCannotPublishWhenItsDataArrives() {
+        val order = AgentClipboard.beginWrite().toString()
+        AgentClipboard.copy(activity, label, "newer")
+        val args = JSONObject().put("exact:clipboardOrder", order).put("data", "older")
+        assertEquals("AbortError: a later write superseded it", refusal(call("writeText", args)))
+        assertEquals("newer", clipText())
+    }
+
+    @Test fun aWriteSucceedsWhenAndroidWithholdsReads() {
+        Board.hideReads = true
+        try {
+            assertEquals("{}", writeText("written").toString())
+        } finally {
+            Board.hideReads = false
+        }
+        assertEquals("written", clipText())
+    }
+
+    @Test fun aFailedCopyTextSupersedesAPendingWriteAndKeepsThePreviousClip() {
+        writeText("previous")
+        for (failure in listOf(
+            RuntimeException(TransactionTooLargeException("data parcel size 1048808 bytes")),
+            SecurityException("clipboard denied"),
+        )) {
+            val answers = mutableMapOf<Int, JSONObject>()
+            val release = holdWorker()
+            send(9, JSONObject().put("text/html", "<b>kept</b>"), answers)
+            Board.failure = failure
+            try { AgentClipboard.copy(activity, label, "refused copy") } catch (_: RuntimeException) {}
+            release.countDown()
+            assertEquals("AbortError: a later write superseded it", refusal(settle { answers[9] }))
+            assertEquals("previous", clipText())
+        }
+    }
+
+    @Test fun supersededWaitingWritesKeepAtMostOneQueuedWorkerTurn() {
+        val answers = mutableMapOf<Int, JSONObject>()
+        val release = holdWorker()
+        try {
+            for (i in 1..100) {
+                send(i, JSONObject().put("text/html", "<b>$i</b>"), answers)
+                if (i % 10 == 0 && i < 100) module.cancel(i)
+            }
+            assertEquals("superseded writes queued extra runnables", 1, writeWorker.queue.size)
+        } finally {
+            release.countDown()
+        }
+        assertEquals("{}", settle { answers[100] }.toString())
+        assertEquals("<b>100</b>", html())
+        for (i in 1..99) assertEquals("AbortError", answers.getValue(i).getString("error"))
+    }
+
+    @Test fun anOversizedSessionCutKeepsTheSelectionAndClipboard() {
+        AndroidPngWriteTest.AppFiles.agent = true
+        AndroidPngWriteTest.Opens.agent = true
+        AgentClipboard.copy(activity, null, "previous")
+        val field = FieldText(activity)
+        activity.setContentView(field)
+        val text = SpannableString("語".repeat(100_000))
+        text.setSpan(StyleSpan(Typeface.BOLD), 0, text.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        field.setText(text)
+        field.requestFocus()
+        field.setSelection(0, text.length)
+        field.onTextContextMenuItem(android.R.id.cut)
+        assertEquals(text.length, field.length())
+        assertEquals(0, field.selectionStart)
+        assertEquals(text.length, field.selectionEnd)
+        assertEquals("previous", AgentClipboard.text)
+    }
+
+    @Test fun agentCutAndBothPastesShareTheSessionClipboard() {
+        board.setPrimaryClip(ClipData.newPlainText(null, "device text"))
+        AndroidPngWriteTest.AppFiles.agent = true
+        AndroidPngWriteTest.Opens.agent = true
+        val field = FieldText(activity)
+        activity.setContentView(field)
+        field.setText(SpannableString("Fern leaf").apply {
+            setSpan(StyleSpan(Typeface.BOLD), 0, 4, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        })
+        field.requestFocus()
+        field.setSelection(0, 4)
+        assertTrue(field.onTextContextMenuItem(android.R.id.cut))
+        assertEquals(" leaf", field.text.toString())
+        assertTrue(field.onTextContextMenuItem(android.R.id.paste))
+        assertEquals("Fern leaf", field.text.toString())
+        assertEquals(1, field.text.getSpans(0, 4, StyleSpan::class.java).size)
+        field.setText("")
+        assertTrue(field.onTextContextMenuItem(android.R.id.pasteAsPlainText))
+        assertEquals("Fern", field.text.toString())
+        assertEquals(0, field.text.getSpans(0, 4, StyleSpan::class.java).size)
+        assertEquals("device text", board.primaryClip!!.getItemAt(0).text.toString())
     }
 }

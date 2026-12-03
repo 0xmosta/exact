@@ -1,7 +1,9 @@
 package exact.clipboard
 
 import android.app.Activity
+import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.Context
 import android.content.pm.ProviderInfo
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -31,6 +33,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
+import org.robolectric.shadow.api.Shadow
 import org.robolectric.shadows.ShadowContentResolver
 import org.robolectric.shadows.ShadowParcelFileDescriptor
 import android.system.ErrnoException
@@ -54,6 +57,10 @@ class AndroidPngWriteTest {
         companion object {
             var root: File? = null
             var agent = false
+            var failWriteAfterPartialBytes = false
+            var wroteOnMainThread: Boolean? = null
+            var onOpenWrite: ((String) -> Unit)? = null
+            var onRemoveTree: ((String) -> Unit)? = null
             @JvmStatic @Implementation fun __staticInitializer__() {}
             @JvmStatic @Implementation fun underAgent(name: String) = agent
             @JvmStatic @Implementation fun appRoot(index: Int) = File(root, listOf("data", "cache", "tmp")[index]).path
@@ -62,9 +69,24 @@ class AndroidPngWriteTest {
                 return if (Files.regular(f)) ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY) else null
             }
             @JvmStatic @Implementation fun openAppWrite(path: String, mode: Int): ParcelFileDescriptor? {
+                wroteOnMainThread = Looper.myLooper() == Looper.getMainLooper()
                 val f = File(root, path.removePrefix("app:/")).also { it.parentFile!!.mkdirs() }
-                return ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_WRITE_ONLY or ParcelFileDescriptor.MODE_CREATE or
+                if (failWriteAfterPartialBytes) {
+                    f.writeBytes(ByteArray(16) { it.toByte() })
+                    // A read-only descriptor fails on the first write(), simulating a mid-copy IOException after partial output.
+                    return ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY)
+                }
+                val descriptor = ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_WRITE_ONLY or ParcelFileDescriptor.MODE_CREATE or
                     ParcelFileDescriptor.MODE_TRUNCATE)
+                onOpenWrite?.invoke(path)
+                return descriptor
+            }
+            @JvmStatic @Implementation fun removeAppTree(path: String): Boolean {
+                val f = File(root, path.removePrefix("app:/"))
+                val existed = f.exists()
+                if (existed) Files.removeTree(f)
+                onRemoveTree?.invoke(path)
+                return existed && !f.exists()
             }
         }
     }
@@ -129,7 +151,14 @@ class AndroidPngWriteTest {
     @After fun leave() {
         Extensions.front = { null }
         AppFiles.agent = false
+        AppFiles.failWriteAfterPartialBytes = false
+        AppFiles.wroteOnMainThread = null
+        AppFiles.onOpenWrite = null
+        AppFiles.onRemoveTree = null
         Opens.agent = false
+        AndroidWriteTest.Board.ignoreWrite = false
+        AndroidWriteTest.Board.hideReads = false
+        AgentClipboard.write(null, null)
         // removeTree, which never follows a link a test left at either directory's name.
         Files.removeTree(Files.clipboard(activity))
         Files.removeTree(Files.clipboard(activity, private = true))
@@ -164,7 +193,12 @@ class AndroidPngWriteTest {
     private fun file(name: String, b64: String) = "app:/tmp/$name".also { File(root, "tmp/$name").writeBytes(java.util.Base64.getDecoder().decode(b64)) }
 
     @Test fun pngBytesLandAsANewSanitizedPngBehindAReadOnlyUri() {
+        val staging = File(activity.cacheDir, "exact.clipboard.write")
+        val abandoned = File(staging, "clipboard-source-abandoned.tmp")
+        staging.mkdirs()
+        abandoned.writeText("a snapshot left by the previous process")
         assertEquals("{}", call("write", JSONObject().put("image/png", bytes(RED))).toString())
+        assertEquals(emptyList<String>(), staging.list().orEmpty().toList())
         val uri = clipUri()!!
         assertTrue(uri.toString(), Regex("content://${Regex.escape(authority)}/clipboard/[0-9a-f-]{36}\\.png").matches(uri.toString()))
         assertEquals(listOf("image/png"), (0 until board.primaryClipDescription!!.mimeTypeCount).map(board.primaryClipDescription!!::getMimeType))
@@ -211,19 +245,29 @@ class AndroidPngWriteTest {
         assertEquals(emptyList<String>(), copies())
     }
 
-    @Test fun aFailedReplacementKeepsTheImageAndALandedWriteRemovesIt() {
+    @Test fun aFailedReplacementAndLaterTextKeepTheImage() {
         call("write", JSONObject().put("image/png", bytes(RED)))
         val first = clipUri()!!
         assertEquals("DataError: not a PNG", refusal(call("write", JSONObject().put("image/png", bytes(HUGE_HEADER)))))
         assertEquals(first, clipUri())
         assertEquals(listOf(first.lastPathSegment), copies())
         files.openFile(first, "r").close()
-        call("write", JSONObject().put("image/png", bytes(APNG)))
-        val second = clipUri()!!
-        assertEquals(listOf(second.lastPathSegment), copies())
-        try { files.openFile(first, "r"); throw AssertionError("the replaced image still opens") } catch (_: FileNotFoundException) {}
-        assertEquals("{}", call("write", JSONObject().put("text/plain", "words")).toString())
-        assertEquals(emptyList<String>(), copies())
+        AndroidWriteTest.Board.failure = SecurityException("clipboard denied")
+        assertEquals("NotAllowedError", call("write", JSONObject().put("image/png", bytes(APNG))).optString("error"))
+        assertEquals(first, clipUri())
+        assertEquals(listOf(first.lastPathSegment), copies())
+
+        // An AppOps no-op returns normally. It must leave the previous URI usable.
+        AndroidWriteTest.Board.ignoreWrite = true
+        assertEquals("{}", call("write", JSONObject().put("image/png", bytes(APNG))).toString())
+        assertEquals(first, clipUri())
+        files.openFile(first, "r").close()
+        assertEquals(2, copies().size)
+        AndroidWriteTest.Board.ignoreWrite = false
+        AgentClipboard.copy(activity, "fixture", "replacement")
+        assertEquals("replacement", board.primaryClip!!.getItemAt(0).text)
+        files.openFile(first, "r").close()
+        assertEquals(2, copies().size)
     }
 
     @Test fun aLinkAtEitherClipboardDirectoryIsReplacedNotFollowed() {
@@ -245,27 +289,33 @@ class AndroidPngWriteTest {
         }
     }
 
-    @Test fun anImageRenamedIntoPlaceButNotPublishedIsRemoved() {
-        call("write", JSONObject().put("image/png", bytes(RED)))
-        val first = clipUri()!!
-        val hash = imageHash
-        imageHash = { throw java.io.IOException("the hash could not read it") }
-        try {
-            val answer = call("write", JSONObject().put("image/png", bytes(APNG)))
-            assertEquals("UnknownError", answer.getString("error"))
-        } finally {
-            imageHash = hash
+    @Test fun publishedImagesEvictTheOldestAtTheEntryAndByteBounds() {
+        val dir = Files.clipboard(activity)
+        val uris = (0..Files.MAX_CLIPBOARD_IMAGES).map {
+            assertEquals("{}", call("write", JSONObject().put("image/png", bytes(RED))).toString())
+            clipUri()!!
         }
-        // The renamed PNG is gone; the clip and its image are the earlier write's.
-        assertEquals(first, clipUri())
-        assertEquals(listOf(first.lastPathSegment), copies())
+        assertEquals(uris.drop(1).map { it.lastPathSegment }.sortedBy { it }, copies())
+
+        // Sparse files let this exercise the byte cap without decoding large bitmaps.
+        for (uri in uris.takeLast(2)) {
+            val file = File(dir, uri.lastPathSegment!!)
+            val modified = java.nio.file.Files.getLastModifiedTime(file.toPath())
+            java.io.RandomAccessFile(file, "rw").use { it.setLength(Files.MAX_CLIPBOARD_BYTES / 2) }
+            java.nio.file.Files.setLastModifiedTime(file.toPath(), modified)
+        }
+        assertEquals("{}", call("write", JSONObject().put("image/png", bytes(RED))).toString())
+        assertEquals(listOf(uris.last().lastPathSegment, clipUri()!!.lastPathSegment).sortedBy { it }, copies())
     }
 
-    @Test fun contractCopyTextRemovesAnImageItReplaced() {
+    @Test fun ownFilesProviderImagesCanHaveAUserQualifiedAuthority() {
         assertEquals("{}", call("write", JSONObject().put("image/png", bytes(RED))).toString())
-        AgentClipboard.copy(activity, "fixture", "replacement")
-        assertEquals("replacement", board.primaryClip!!.getItemAt(0).text)
-        assertEquals("clipboard file retained after replacement", emptyList<String>(), copies())
+        val uri = clipUri()!!
+        for (path in listOf(uri.encodedPath, "/app/tmp/image.png")) {
+            val qualified = Uri.parse("content://0@$authority$path")
+            assertTrue(qualified.toString(), readable(activity, qualified, image = true))
+            assertFalse(readable(activity, qualified))
+        }
     }
 
     @Test fun privateClipboardWriteKeepsTheFileBehindTheRealClipboard() {
@@ -278,6 +328,153 @@ class AndroidPngWriteTest {
         assertEquals("private", AgentClipboard.text)
         assertEquals(first, clipUri())
         files.openFile(first, "r").close()
+    }
+
+    @Test fun agentReadStagesOffMainThreadCleansPartialFilesAndPreservesCaptionOnIoFailure() {
+        AppFiles.agent = true
+        Opens.agent = true
+        assertEquals("{}", call("write", JSONObject().put("image/png", bytes(RED)).put("text/plain", "caption")).toString())
+        // Happy path stages off the main thread.
+        AppFiles.wroteOnMainThread = null
+        val ok = call("read").getJSONArray("exact:answer").getJSONObject(0)
+        assertEquals("caption", ok.getString("text/plain"))
+        assertTrue(ok.getString("image/png").startsWith("app:/tmp/clipboard-"))
+        assertEquals("agent image staging ran on the main thread", false, AppFiles.wroteOnMainThread)
+        File(root, "tmp").listFiles().orEmpty().forEach(Files::removeTree)
+
+        // Mid-copy IOException with caption: removes the partial file and keeps text/plain.
+        AppFiles.failWriteAfterPartialBytes = true
+        val kept = call("read").getJSONArray("exact:answer")
+        assertEquals(1, kept.length())
+        assertEquals("caption", kept.getJSONObject(0).getString("text/plain"))
+        assertFalse(kept.getJSONObject(0).has("image/png"))
+        assertEquals("partial file remained after caption-preserving read", emptyList<String>(),
+            File(root, "tmp").listFiles().orEmpty().map { it.name })
+
+        // Mid-copy IOException when image is the only content: removes the partial file and rejects NotReadableError.
+        assertEquals("{}", call("write", JSONObject().put("image/png", bytes(RED))).toString())
+        assertEquals("NotReadableError: could not read clipboard contents", refusal(call("read")))
+        assertEquals("partial file remained after image-only read failure", emptyList<String>(),
+            File(root, "tmp").listFiles().orEmpty().map { it.name })
+    }
+
+    @Test fun cancellingOrLosingFocusDuringAgentImageReadRemovesTheStagedFile() {
+        AppFiles.agent = true
+        Opens.agent = true
+        assertEquals("{}", call("write", JSONObject().put("image/png", bytes(RED)).put("text/plain", "caption")).toString())
+
+        for (loseFocus in listOf(false, true)) {
+            window.windowFocusChanged(true)
+            val entered = java.util.concurrent.CountDownLatch(1)
+            val release = java.util.concurrent.CountDownLatch(1)
+            val removed = java.util.concurrent.CountDownLatch(1)
+            AppFiles.onOpenWrite = {
+                entered.countDown()
+                release.await(10, TimeUnit.SECONDS)
+            }
+            AppFiles.onRemoveTree = { removed.countDown() }
+            val replies = mutableListOf<JSONObject>()
+            try {
+                module.later("read", JSONObject(), null, Cause("app", request = 55), replies::add)
+                assertTrue("staging entered worker", entered.await(5, TimeUnit.SECONDS))
+                assertEquals(1, File(root, "tmp").listFiles().orEmpty().size)
+                if (loseFocus) window.windowFocusChanged(false) else module.cancel(55)
+            } finally {
+                release.countDown()
+                AppFiles.onOpenWrite = null
+            }
+            assertTrue("staged file was removed (loseFocus=$loseFocus)", removed.await(5, TimeUnit.SECONDS))
+            AppFiles.onRemoveTree = null
+            shadowOf(Looper.getMainLooper()).idle()
+            if (loseFocus) assertEquals("NotAllowedError", replies.single().getString("error"))
+            else assertTrue("cancelled read should not reply", replies.isEmpty())
+            assertEquals("staged file leaked (loseFocus=$loseFocus)", emptyList<String>(),
+                File(root, "tmp").listFiles().orEmpty().map { it.name })
+        }
+    }
+
+    @Test fun overlappingAgentImageReadsRejectTheSecondAndReleaseGuardOnEveryExit() {
+        AppFiles.agent = true
+        Opens.agent = true
+        assertEquals("{}", call("write", JSONObject().put("image/png", bytes(RED)).put("text/plain", "caption")).toString())
+
+        for (mode in listOf("complete", "cancel", "focus")) {
+            window.windowFocusChanged(true)
+            File(root, "tmp").listFiles().orEmpty().forEach(Files::removeTree)
+            val entered = java.util.concurrent.CountDownLatch(1)
+            val release = java.util.concurrent.CountDownLatch(1)
+            val removed = java.util.concurrent.CountDownLatch(1)
+            AppFiles.onOpenWrite = {
+                entered.countDown()
+                release.await(10, TimeUnit.SECONDS)
+            }
+            AppFiles.onRemoveTree = { removed.countDown() }
+            val firstReplies = mutableListOf<JSONObject>()
+            val secondReplies = mutableListOf<JSONObject>()
+            try {
+                module.later("read", JSONObject(), null, Cause("app", request = 65), firstReplies::add)
+                assertTrue("$mode: first staging entered worker", entered.await(5, TimeUnit.SECONDS))
+                // Overlapping read() must reject immediately without staging a second PNG.
+                module.later("read", JSONObject(), null, Cause("app", request = 66), secondReplies::add)
+                assertEquals("$mode: second read rejected", "NotReadableError: another clipboard image read is in progress",
+                    refusal(secondReplies.single()))
+                assertEquals("$mode: only one staged file created", 1, File(root, "tmp").listFiles().orEmpty().size)
+                // Plain-text readText() is not blocked by an image read.
+                assertEquals("caption", call("readText").getString("exact:answer"))
+                when (mode) {
+                    "cancel" -> module.cancel(65)
+                    "focus" -> window.windowFocusChanged(false)
+                }
+            } finally {
+                release.countDown()
+                AppFiles.onOpenWrite = null
+            }
+            when (mode) {
+                "complete" -> {
+                    val ok = settle { firstReplies.firstOrNull() }.getJSONArray("exact:answer").getJSONObject(0)
+                    assertEquals("caption", ok.getString("text/plain"))
+                    assertTrue(ok.getString("image/png").startsWith("app:/tmp/clipboard-"))
+                }
+                "cancel" -> {
+                    assertTrue("cancel removed file", removed.await(5, TimeUnit.SECONDS))
+                    shadowOf(Looper.getMainLooper()).idle()
+                    assertTrue("cancelled read should not reply", firstReplies.isEmpty())
+                }
+                "focus" -> {
+                    assertTrue("focus loss removed file", removed.await(5, TimeUnit.SECONDS))
+                    shadowOf(Looper.getMainLooper()).idle()
+                    assertEquals("NotAllowedError", firstReplies.single().getString("error"))
+                }
+            }
+            AppFiles.onRemoveTree = null
+            // Guard must be released after every exit so a later read succeeds.
+            window.windowFocusChanged(true)
+            val after = call("read").getJSONArray("exact:answer").getJSONObject(0)
+            assertEquals("$mode: follow-up read succeeded", "caption", after.getString("text/plain"))
+            assertTrue(after.getString("image/png").startsWith("app:/tmp/clipboard-"))
+        }
+    }
+
+    @Test fun missingAgentImageFileRejectsImageOnlyAndPreservesCaption() {
+        AppFiles.agent = true
+        Opens.agent = true
+        // Image-only agent write whose cached file is evicted must fail NotReadableError, not resolve to [].
+        assertEquals("{}", call("write", JSONObject().put("image/png", bytes(RED))).toString())
+        assertTrue(AgentClipboard.image!!.delete())
+        assertEquals("NotReadableError: could not read clipboard contents", refusal(call("read")))
+        assertEquals("", call("readText").getString("exact:answer"))
+
+        // Image + text agent write whose cached file is evicted must still return its caption.
+        assertEquals("{}", call("write", JSONObject().put("image/png", bytes(RED)).put("text/plain", "caption")).toString())
+        assertTrue(AgentClipboard.image!!.delete())
+        val items = call("read").getJSONArray("exact:answer")
+        assertEquals(1, items.length())
+        assertEquals("caption", items.getJSONObject(0).getString("text/plain"))
+        assertFalse(items.getJSONObject(0).has("image/png"))
+
+        // A later valid write still reads back (guard was released on missing-file failures).
+        assertEquals("{}", call("write", JSONObject().put("image/png", bytes(RED))).toString())
+        assertTrue(call("read").getJSONArray("exact:answer").getJSONObject(0).getString("image/png").startsWith("app:/tmp/clipboard-"))
     }
 
     @Test fun aWriteCancelledOrSupersededWhileItWaitsToDecodeLeavesNothing() {

@@ -114,6 +114,16 @@ impl<D: DataSource> Runner<D> {
     /// native slot.
     pub(in crate::runner) fn publish_sync(&self) {
         let mut table = std::collections::BTreeMap::new();
+        if self.host_target() == "android"
+            && self.plan.modules.iter().any(|row| {
+                row.send
+                    && self.key(row) == "clipboard.write"
+                    && self.route(row) != Route::Substitute
+            })
+        {
+            // Reserve a write before its data resolves. The send still goes through admission.
+            table.insert("clipboard.writeOrder".into(), None);
+        }
         for row in self
             .plan
             .modules

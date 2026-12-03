@@ -1,7 +1,7 @@
 // The conformance fixture (LLP 1133.001 D7, LLP 1133.006 §9 stage 1 item 7):
 // an app `exact new` made outside the repo, its files replaced by
 // `fixture/`'s, depending on this package by `file:` and installed.
-import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -18,14 +18,63 @@ export const run = (cmd, args, cwd, env = process.env) => {
 /** A fixture `EXACT_CLIPBOARD_FIXTURE` names is refreshed and kept, so its native build is paid once while iterating. */
 const kept = process.env.EXACT_CLIPBOARD_FIXTURE;
 
+// Read the platform item itself so the device test can see representations outside the package's read API.
+const clipboardReceiver = `package exact.app
+
+import android.content.ClipboardManager
+import android.graphics.BitmapFactory
+import android.graphics.Color
+import dev.exact.canvas.ExactModule
+import dev.exact.canvas.ExactReply
+import org.json.JSONObject
+
+class Module : ExactModule() {
+    override fun later(request: JSONObject, reply: ExactReply) {
+        val activity = checkNotNull(context.activity)
+        check(activity.hasWindowFocus()) { "the clipboard receiver needs window focus" }
+        val clip = activity.getSystemService(ClipboardManager::class.java).primaryClip
+        val item = checkNotNull(clip).getItemAt(0)
+        val text = when (request.getString("representation")) {
+            "text/html" -> checkNotNull(item.htmlText) { "the item has no HTML" }
+            "image/png" -> {
+                val uri = checkNotNull(item.uri) { "the item has no image URI" }
+                val bitmap = checkNotNull(activity.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) })
+                try {
+                    check(bitmap.width == 8 && bitmap.height == 8) { "unexpected image dimensions" }
+                    val pixels = IntArray(64)
+                    bitmap.getPixels(pixels, 0, 8, 0, 0, 8, 8)
+                    check(pixels.all { it == Color.RED }) { "unexpected image pixels" }
+                    "png 8×8 red"
+                } finally {
+                    bitmap.recycle()
+                }
+            }
+            else -> error("unknown clipboard representation")
+        }
+        reply.send(JSONObject().put("text", text))
+    }
+}
+`;
+
 /** The fixture app's directory and its bundle id. */
 export function makeFixture({ android = false } = {}) {
   const reuse = kept && existsSync(join(kept, 'app.json'));
   const app = reuse ? resolve(kept) : kept ? resolve(kept) : join(mkdtempSync(join(tmpdir(), 'exact-clipboard-')), 'clipfixture');
   if (!reuse) run('bun', [resolve(root, 'scripts/exact.mjs'), 'new', app, '--with', android ? 'ios,mac,android' : 'ios,mac'], root);
   for (const f of ['app.contract', 'app.ts', 'strings']) cpSync(join(here, 'fixture', f), join(app, f), { recursive: true });
+  if (android) {
+    const sources = join(app, 'modules/android');
+    mkdirSync(sources, { recursive: true });
+    writeFileSync(join(sources, 'Module.kt'), clipboardReceiver);
+  }
   rmSync(join(app, 'app.test.contract'), { force: true });
-  const id = JSON.parse(readFileSync(join(app, 'app.json'), 'utf8')).app.id;
+  const appManifest = JSON.parse(readFileSync(join(app, 'app.json'), 'utf8'));
+  // Android's device test drives API 29 as well as 34 and 37 (default minSdk is 31 / Android 12).
+  if (android && appManifest.host?.android?.minimumOS !== '10') {
+    appManifest.host = { ...appManifest.host, android: { ...appManifest.host?.android, minimumOS: '10' } };
+    writeFileSync(join(app, 'app.json'), `${JSON.stringify(appManifest, null, 2)}\n`);
+  }
+  const id = appManifest.app.id;
   writeFileSync(join(app, 'app.ts'), readFileSync(join(app, 'app.ts'), 'utf8').replace('__APP_ID__', id));
   const manifest = JSON.parse(readFileSync(join(app, 'package.json'), 'utf8'));
   manifest.dependencies = { ...manifest.dependencies, '@exact/clipboard': `file:${pkg}` };

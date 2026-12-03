@@ -76,9 +76,28 @@ internal class FieldText(context: Context) : EditText(unadjusted(context)) {
     var stand: Access.Stand? = null
     /** Keyboard hint override for `EditorInfo.inputType` when `inputmode` asks for a keypad on a text field. */
     var imeInputType: Int? = null
+    init {
+        if (AgentClipboard.active) {
+            val clipboardMenu = object : android.view.ActionMode.Callback {
+                override fun onCreateActionMode(mode: android.view.ActionMode, menu: android.view.Menu): Boolean {
+                    sessionPasteMenu(menu)
+                    return true
+                }
+                override fun onPrepareActionMode(mode: android.view.ActionMode, menu: android.view.Menu) = sessionPasteMenu(menu)
+                override fun onActionItemClicked(mode: android.view.ActionMode, item: android.view.MenuItem) = false
+                override fun onDestroyActionMode(mode: android.view.ActionMode) {}
+            }
+            customSelectionActionModeCallback = clipboardMenu
+            customInsertionActionModeCallback = clipboardMenu
+        }
+    }
+
     override fun performAccessibilityAction(action: Int, arguments: android.os.Bundle?): Boolean {
         if (stand?.node?.performCustom(action) == true) return true
         if (keyListener == null && action == android.view.accessibility.AccessibilityNodeInfo.ACTION_SET_TEXT) return false
+        if (action == android.view.accessibility.AccessibilityNodeInfo.ACTION_PASTE && AgentClipboard.active) {
+            return isFocused && pasteSession(false)
+        }
         return super.performAccessibilityAction(action, arguments)
     }
 
@@ -87,6 +106,10 @@ internal class FieldText(context: Context) : EditText(unadjusted(context)) {
         if (keyListener == null) {
             info.isEditable = false
             info.removeAction(android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_TEXT)
+        }
+        if (AgentClipboard.active) {
+            val paste = android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction.ACTION_PASTE
+            if (sessionClip() != null) info.addAction(paste) else info.removeAction(paste)
         }
         stand?.place(info)
     }
@@ -100,10 +123,69 @@ internal class FieldText(context: Context) : EditText(unadjusted(context)) {
     }
 
     override fun onTextContextMenuItem(id: Int): Boolean {
+        // The menu, shortcuts and the IME's performContextMenuAction meet at TextView's context-menu handler.
+        // https://developer.android.com/reference/android/widget/TextView#onTextContextMenuItem(int)
+        if (id == android.R.id.copy || id == android.R.id.cut) AgentClipboard.beginWrite()
         if (keyListener == null && (id == android.R.id.cut || id == android.R.id.paste ||
                 id == android.R.id.pasteAsPlainText || id == android.R.id.replaceText ||
                 id == android.R.id.undo || id == android.R.id.redo)) return false
+        if (AgentClipboard.active) {
+            when (id) {
+                android.R.id.paste, android.R.id.pasteAsPlainText -> return pasteSession(id == android.R.id.pasteAsPlainText)
+                android.R.id.copy, android.R.id.cut -> {
+                    if (transformationMethod is android.text.method.PasswordTransformationMethod) return false
+                    val (start, end) = if (isFocused) ordered(selectionStart, selectionEnd) else 0 to length()
+                    if (start < 0 || start == end || !AgentClipboard.copyField(text.subSequence(start, end))) return false
+                    if (id == android.R.id.cut) editableText.delete(start, end) else setSelection(end)
+                    return true
+                }
+            }
+        }
         return super.onTextContextMenuItem(id)
+    }
+
+    private fun sessionClip() = AgentClipboard.clip?.takeIf {
+        keyListener != null && selectionStart >= 0 && selectionEnd >= 0
+    }
+
+    private fun pasteSession(plain: Boolean): Boolean {
+        val item = sessionClip()?.getItemAt(0) ?: return false
+        val (start, end) = if (isFocused) ordered(selectionStart, selectionEnd) else 0 to length()
+        val pasted = if (plain) item.coerceToText(context).toString() else item.coerceToStyledText(context)
+        setSelection(end)
+        editableText.replace(start, end, pasted)
+        return true
+    }
+
+    override fun onCreateContextMenu(menu: android.view.ContextMenu) {
+        super.onCreateContextMenu(menu)
+        if (AgentClipboard.active) sessionPasteMenu(menu)
+    }
+
+    private fun sessionPasteMenu(menu: android.view.Menu): Boolean {
+        val available = sessionClip() != null
+        for ((id, title) in listOf(android.R.id.paste to android.R.string.paste,
+                android.R.id.pasteAsPlainText to android.R.string.paste_as_plain_text)) {
+            menu.removeItem(id)
+            if (available) menu.add(0, id, 6, title).setOnMenuItemClickListener { onTextContextMenuItem(id) }
+        }
+        return true
+    }
+
+    override fun onKeyShortcut(keyCode: Int, event: KeyEvent): Boolean {
+        if (keyCode == KeyEvent.KEYCODE_V && AgentClipboard.active) {
+            if (event.hasModifiers(KeyEvent.META_CTRL_ON)) return pasteSession(false)
+            if (event.hasModifiers(KeyEvent.META_CTRL_ON or KeyEvent.META_SHIFT_ON)) return pasteSession(true)
+        }
+        return super.onKeyShortcut(keyCode, event)
+    }
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        if ((keyCode == KeyEvent.KEYCODE_PASTE && event.hasNoModifiers() ||
+                keyCode == KeyEvent.KEYCODE_INSERT && event.hasModifiers(KeyEvent.META_SHIFT_ON)) && AgentClipboard.active) {
+            return pasteSession(false)
+        }
+        return super.onKeyDown(keyCode, event)
     }
 
     /** Bold Text's step is in the weight the field is given ([unadjusted]): a change of the device's font weight
