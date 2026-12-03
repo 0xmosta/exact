@@ -154,6 +154,29 @@ final class PixelGridIOSTests: XCTestCase {
         XCTAssertEqual(PixelGrid.round(-10.25, scale: 2), -10, "a half rounds up, below zero too")
     }
 
+    func testASeparatorWhoseEdgesRoundToOnePixelHasNoThicknessAndKeepsItsLength() {
+        // At 3x, 3.5 pt is device pixel 10.5, which rounds to 11. A hairline
+        // separator, 1/3 pt thick, ends at 11.48 once its edge is taken to
+        // layout units, which rounds to 11 too: it has no thickness, as in
+        // WebKit, and keeps its 10-point length, vertical or horizontal. A box
+        // that starts where it ends starts where it is drawn to end, at pixel
+        // 11; one 2/3 pt thick ends at 12.52, so 13, two pixels.
+        for down in [false, true] {
+            let line = { (start: CGFloat, thickness: CGFloat) -> CGRect in
+                down ? CGRect(x: 0, y: start, width: 10, height: thickness) : CGRect(x: start, y: 0, width: thickness, height: 10)
+            }
+            let thickness = { (p: GridPlace) -> CGFloat in (down ? p.drawn.height : p.drawn.width) * 3 }
+            let axis = down ? "horizontal" : "vertical"
+            let hairline = PixelGrid.place(line(3.5, 1.0 / 3), in: .zero, scale: 3)
+            XCTAssertEqual((down ? hairline.drawn.minY : hairline.drawn.minX) * 3, 11, accuracy: 1e-9, axis)
+            XCTAssertEqual(thickness(hairline), 0, accuracy: 1e-9, axis)
+            XCTAssertEqual((down ? hairline.drawn.width : hairline.drawn.height) * 3, 30, accuracy: 1e-9, axis)
+            let next = PixelGrid.place(line(3.5 + 1.0 / 3, 10), in: .zero, scale: 3)
+            XCTAssertEqual(down ? next.drawn.minY : next.drawn.minX, down ? hairline.drawn.maxY : hairline.drawn.maxX, accuracy: 1e-9, axis)
+            XCTAssertEqual(thickness(PixelGrid.place(line(3.5, 2.0 / 3), in: .zero, scale: 3)), 2, accuracy: 1e-9, axis)
+        }
+    }
+
     func testEdgesThatMeetInLayoutMeetDrawnAcrossParents() {
         // At 3x, 11.5 and 1.5 points are halves (34.5 and 4.5 device
         // pixels): a child's edge there and a root box's edge there meet,

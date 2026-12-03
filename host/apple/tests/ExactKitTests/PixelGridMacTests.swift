@@ -56,6 +56,25 @@ final class PixelGridMacTests: XCTestCase {
         XCTAssertEqual(box.layoutBounds.size, NSSize(width: 100.1, height: 1), "its content is laid out at layout's size")
     }
 
+    func testASeparatorWhoseEdgesRoundToOnePixelHasNoThicknessAndKeepsItsLength() {
+        // At 2x, 5.25 pt is device pixel 10.5, which rounds to 11. A separator
+        // a quarter point thick ends at 11: it has no thickness, as in WebKit,
+        // and keeps its 10-point length, vertical or horizontal. A half point ends at
+        // 11.5, which rounds to 12: one pixel.
+        for down in [false, true] {
+            let line = { (thickness: CGFloat) -> CGRect in
+                down ? CGRect(x: 0, y: 5.25, width: 10, height: thickness) : CGRect(x: 5.25, y: 0, width: thickness, height: 10)
+            }
+            let thickness = { (p: GridPlace) -> CGFloat in (down ? p.drawn.height : p.drawn.width) * 2 }
+            let axis = down ? "horizontal" : "vertical"
+            let quarter = PixelGrid.place(line(0.25), in: .zero, scale: 2)
+            XCTAssertEqual((down ? quarter.drawn.minY : quarter.drawn.minX) * 2, 11, accuracy: 1e-9, axis)
+            XCTAssertEqual(thickness(quarter), 0, accuracy: 1e-9, axis)
+            XCTAssertEqual((down ? quarter.drawn.width : quarter.drawn.height) * 2, 20, accuracy: 1e-9, axis)
+            XCTAssertEqual(thickness(PixelGrid.place(line(0.5), in: .zero, scale: 2)), 1, accuracy: 1e-9, axis)
+        }
+    }
+
     func testEdgesThatMeetInLayoutMeetWhenDrawnAtAnyDepth() throws {
         let p = try presenter()
         // A child 0.4 into a parent at 10.3 is at 10.7: pixel 21.4, so 21,

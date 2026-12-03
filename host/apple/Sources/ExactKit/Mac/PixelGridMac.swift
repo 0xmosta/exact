@@ -2,18 +2,21 @@
 // draws them on iOS and as a browser paints them. Layout's frames are
 // fractional (LLP 1001 §6). Drawn where they fall, a view's layer sits a
 // fraction of a device pixel off the grid and Core Animation blends it, its
-// edges and its text, across two device rows. Chromium rounds every painted
-// rectangle's edges to device pixels at their absolute positions
-// (`PhysicalRect::PixelSnappedIntRect`, each edge rounded half up by
-// `LayoutUnit::Round`), so edges that meet in layout meet when drawn. Here
-// too: each box keeps its absolute layout origin and its absolute drawn
-// origin in whole device pixels, so the rounding is exact however deep the
-// tree. An absolute edge is taken to Chromium's layout unit (1/64 of a CSS
-// px) before it is rounded. A device pixel is the backing scale times the
-// page zoom (`ZoomMac.swift`: 2.5 at 125% on a 2x display), so the scale
-// here is not always whole, as iOS's is. A container AppKit places (the
-// page, a dialog's or a popover's place, a table's cell) is an origin on
-// the grid.
+// edges and its text, across two device rows. Each box is drawn between its
+// absolute edges, each taken to the nearest layout unit of 1/64 point (a CSS
+// px) and then scaled and rounded half up to a device pixel, so edges that
+// meet in layout meet when drawn, as a browser snaps a painted rectangle in
+// its own pixels (Chromium's `ToPixelSnappedRect`, WebKit's
+// `snapRectToDevicePixels`). For a box whose two edges round to the same
+// pixel, `place` gives a drawn rectangle (`GridPlace.drawn`) with no size
+// along that axis, as on iOS, where the header of `IOS/PixelGridIOS.swift`
+// says why. Each box keeps its absolute layout origin, fractional, in
+// points, and its absolute drawn origin in whole device pixels, so the
+// rounding is exact however deep the tree. The device pixels per layout
+// point are the backing scale times the page zoom (`ZoomMac.swift`: 2.5 at
+// 125% on a 2x display), so the scale here is not always whole, as iOS's is.
+// A container AppKit places (the page, a dialog's or a popover's place, a
+// table's cell) is an origin on the grid.
 #if os(macOS)
 import AppKit
 
@@ -38,7 +41,7 @@ package struct GridPlace: Equatable {
 }
 
 package enum PixelGrid {
-    /// Layout units in `v` points, as Chromium's `LayoutUnit` takes a length.
+    /// `v` points in layout units of 1/64 point, to the nearest.
     static func units(_ v: CGFloat) -> Int {
         let u = (v * 64).rounded()
         return u.isFinite ? Int(max(-1e15, min(1e15, u))) : 0

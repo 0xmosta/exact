@@ -9216,12 +9216,19 @@ a textarea with no hint, or `enter`, breaks the line itself). A bare number on a
 `line-height`, where it is CSS's multiple of the font size), and the row takes
 CSS's spellings too (`font-size="14px"`, `letter-spacing="-0.5px"`,
 `padding="1.5rem"`; `stroke-width="2px"` but no `rem` there), bound or literal
-(``font-size=`${size}px` ``). A separator's thickness is `-exact-hairline`, one
-device pixel on whatever display the app is on (a third of a point on a phone,
-half on a Retina Mac, a pixel on a 1x screen), where `0.5` is one only at 2x:
+(``font-size=`${size}px` ``). A separator's thickness is `-exact-hairline`, which
+aims at one device pixel (a third of a point at 3x, half at 2x, a pixel at 1x),
+where `0.5` is one only at 2x:
 `border-bottom="-exact-hairline solid -exact-separator"`, or `hr`, which is that
-line with no margin of its own (space around it is the `gap` or `margin` you
-write). Between the rows of a `list` write neither: its children are rows, and
+line as a top border with no margin of its own (space around it is the `gap` or
+`margin` you write). On a test page in Safari on the iPhone Duo simulator (iOS
+27.1 at 3x), a hairline top border drew no pixel on a box whose top edge was at a
+half-point y (`docs/agent-pitfalls.md`, "A line drawn as a filled
+box"), and `hr` is such a border, so where a line may fall there, put
+`border-bottom` on the box that carries the separator, or replace a standalone
+`hr` with the bottom-bordered box that entry describes. The bottom border kept the
+line drawn in that case. Give the standalone replacement for `hr`
+`role="separator"`, which `hr` carries. Between the rows of a `list` write neither: its children are rows, and
 the separator there is the platform's (LLP 1115.000 D16). A row whose value is a number and no text
 (`opacity`, `flex-grow`, `font-weight`, `column-count`,
 `column-rule-width`) takes a number where it is computed: a string-typed

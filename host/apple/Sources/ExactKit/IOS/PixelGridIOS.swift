@@ -1,18 +1,33 @@
-// Boxes on the device's pixel grid, as a browser paints them. Layout's frames
-// are fractional (LLP 1001 §6). Drawn where they fall, UIKit blends a text
-// raster or an edge across two device pixels: text blurs, and a 0.5 pt line
-// covers two rows. A browser rounds every painted rectangle to device pixels
-// at its absolute position (Chromium's `PhysicalRect::PixelSnappedIntRect`,
-// each edge rounded half up by `LayoutUnit::Round`), so edges that meet in
-// layout meet when drawn, and a box's size is the distance between its
-// rounded edges. Here too: each box keeps its absolute layout origin and
-// its absolute drawn origin in whole device pixels, so the rounding is exact
-// however deep the tree. An absolute edge is taken to Chromium's layout unit
-// (1/64 of a CSS pixel, a point here) before it is rounded, so a half that
-// floating point left a hair short is a half; it is the absolute position
-// that is taken there, once, so two boxes' edges that meet in layout are one
-// value when rounded. A container UIKit places (a cell, the window) is an
-// origin on the grid.
+// Boxes on the device's pixel grid, as a browser paints them. Layout's
+// frames are fractional (LLP 1001 §6). Drawn where they fall, UIKit blends a
+// text raster or an edge across two device pixels: text blurs, and a 0.5 pt
+// line covers two rows. Each box is drawn between its absolute edges, each
+// taken to the nearest layout unit of 1/64 point and then scaled and rounded
+// half up to a device pixel, so edges that meet in layout meet when drawn
+// and a box's size is the distance between its rounded edges, as a browser
+// snaps a painted rectangle in its own pixels (Chromium's
+// `ToPixelSnappedRect`, WebKit's `snapRectToDevicePixels`). Taking an edge
+// to a layout unit first makes a half that floating point left a hair short
+// a half, where the half lies on the layout grid; it is the absolute
+// position that is taken there, once, so two boxes' edges that meet in
+// layout are one value when rounded. For a box whose two edges round to the
+// same pixel, `place` gives a drawn rectangle (`GridPlace.drawn`) with no
+// size along that axis. Safari drew a filled `-exact-hairline` box at 475.5
+// points on the iPhone Duo as nothing, as this host does; Chromium's
+// `SnapSizeToPixel` instead keeps a positive length one layout pixel long
+// where its rounded edges coincide and, quantized to layout units of 1/64
+// layout pixel, it is more than four of them. The host keeps the zero, since
+// a minimum would need matching changes where a box's drawn geometry is
+// worked out apart from its frame: `length` snaps a scroller's content
+// extent; `drawnContentBox()` snaps a box's content rectangle on its own,
+// which a minimum could set a pixel past the box where its content collapses
+// at the trailing edge; reach snaps an outset of the layout frame;
+// layout-only hit regions snap their own rectangles; and an image flight
+// fits its content from layout geometry and crops by a fraction of the
+// flight's bounds. Each box keeps its absolute layout origin, fractional, in
+// points, and its absolute drawn origin in whole device pixels, so the
+// rounding is exact however deep the tree. A container UIKit places (a cell,
+// the window) is an origin on the grid.
 #if os(iOS) || os(tvOS)
 import UIKit
 
@@ -34,7 +49,7 @@ package struct GridPlace: Equatable {
 }
 
 package enum PixelGrid {
-    /// Layout units in `v` points, as Chromium's `LayoutUnit` takes a length.
+    /// `v` points in layout units of 1/64 point, to the nearest.
     static func units(_ v: CGFloat) -> Int {
         let u = (v * 64).rounded()
         return u.isFinite ? Int(max(-1e15, min(1e15, u))) : 0
