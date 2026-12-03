@@ -410,13 +410,14 @@ impl<D: DataSource> Presenter<D> {
         }
     }
     pub(super) fn alert_close_key(&mut self, key: NodeKey, now: f64) {
-        // Removed before the cancel: its pointerup can remove, replace or reopen
-        // the dialog, and the commit's sync must find nothing left to close.
+        // Removed before the cancel: a `pointercancel` handler can remove, replace
+        // or reopen the dialog, and the commit's sync must find nothing left to
+        // close. Its picture stays through the cancel: a held node hears
+        // `pointercancel` only while it has a rectangle (`record_for`).
         let Some(pos) = self.alerts.iter().position(|a| a.key == key) else {
             return;
         };
         let open = self.alerts.remove(pos);
-        self.brush.alerts.retain(|p| p.key != open.key);
         let mark_before_cancel = self.surface_mark();
         self.update_hosted_back();
         self.queue_surface_closed(open.key, open.modal);
@@ -428,6 +429,9 @@ impl<D: DataSource> Presenter<D> {
         }
         let reopened = self.alerts.iter().any(|new| new.key == open.key);
         if !reopened {
+            self.brush.alerts.retain(|p| p.key != open.key);
+            // A frame painted during the cancel still shows it.
+            self.dirty = true;
             if let Some(node) = self.host.kernel().node_by_key(open.key) {
                 let id = node.id;
                 let k = self.host.runner_mut().kernel_mut();

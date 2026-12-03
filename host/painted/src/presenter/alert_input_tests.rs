@@ -297,3 +297,36 @@ fn scrollbars_drag_and_page_only_scrollers_inside_the_authored_box() {
         }
     }
 }
+
+/// A closed dialog's button has no rectangle, though the cancel of the
+/// pointer it held painted a frame that still showed the dialog and closed
+/// another surface.
+#[test]
+fn a_closed_dialogs_button_has_no_rectangle_after_its_pointercancel_removes_a_popover() {
+    let source = r#"component App
+  state noted = true
+  action forget
+    noted = false
+  view
+    column
+      button "Note" testId="note" commandfor="note-box" command="show-popover"
+      button "Open" testId="open" commandfor="box" command="show-modal"
+      if noted
+        column popover="manual" id="note-box"
+          text "A note"
+      dialog id="box" aria-label="Options"
+        button "Hold" testId="hold" pointercancel=forget
+"#;
+    let mut p = boot(source, Kind::Dialog);
+    tap(&mut p, "note");
+    tap(&mut p, "open");
+    assert_eq!(p.alerts.len(), 2);
+    let hold = id(&p, "hold");
+    let (x, y, w, h) = p.rect_of(hold).unwrap();
+    let at = (x + w / 2., y + h / 2.);
+    p.pointer_move(at.0, at.1, 0.).unwrap();
+    assert!(p.pointer_down(at.0, at.1, 0.).unwrap());
+    p.alert_close(0.);
+    assert!(p.alerts.is_empty());
+    assert!(p.rect_of(hold).is_none());
+}
