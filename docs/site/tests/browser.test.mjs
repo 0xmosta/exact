@@ -156,6 +156,45 @@ test("a sidebar group's chevron sits at the right end of its row, after a one-li
   expect(rows).toEqual(rows.map(([title]) => [title, 0]));
 }));
 
+test("a sidebar group's row highlights end to end under the pointer, chevron included, in light and dark", async () => {
+  for (const colorScheme of ['light', 'dark']) await withPage({ colorScheme }, async page => {
+    await visit(page, '/learn/contract-for-humans');
+    const pixel = (x, y) => page.screenshot({ clip: { x, y, width: 1, height: 1 } });
+    // The guide this page belongs to is the selected row; the other is not.
+    for (const route of ['contractForHumans', 'contractForAgents']) {
+      const title = await page.getByTestId(`nav-${route}`).boundingBox();
+      const chevron = await page.getByTestId(`nav-toggle-${route}`).boundingBox();
+      const titleGapChevron = () => Promise.all([
+        pixel(title.x + 4, title.y + 3),
+        pixel((title.x + title.width + chevron.x) / 2, title.y + 3),
+        pixel(chevron.x + 3, chevron.y + 3),
+      ]);
+      await page.mouse.move(0, 0);
+      const [rest] = await titleGapChevron();
+      for (const box of [title, chevron]) {
+        await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+        const [first, ...others] = await titleGapChevron();
+        expect([colorScheme, route, first.equals(rest)]).toEqual([colorScheme, route, false]);
+        expect([colorScheme, route, others.map(other => other.equals(first))]).toEqual([colorScheme, route, [true, true]]);
+      }
+    }
+  });
+});
+
+test("a sidebar group's title and chevron each show a focus ring from the keyboard", () => withPage({}, async page => {
+  await visit(page, '/learn/contract-for-humans');
+  await page.getByTestId('nav-contractForAgents').focus();
+  const rings = [];
+  for (const id of ['nav-contractForAgents', 'nav-toggle-contractForAgents']) {
+    if (rings.length) await page.keyboard.press('Tab');
+    rings.push(await page.evaluate(() => {
+      const focused = document.activeElement, style = getComputedStyle(focused);
+      return [focused.dataset.testid, focused.matches(':focus-visible') && style.outlineStyle !== 'none' && parseFloat(style.outlineWidth) > 0];
+    }));
+  }
+  expect(rings).toEqual([['nav-contractForAgents', true], ['nav-toggle-contractForAgents', true]]);
+}));
+
 // The sidebar shows from `WIDE` and "On this page" beside the article from `ROOMY` (components/widths.contract)
 const widths = readFileSync(resolve(import.meta.dir, '../components/widths.contract'), 'utf8');
 const [WIDE, ROOMY] = ['wideFrom', 'roomyFrom'].map(name => Number(new RegExp(`^fn ${name}\\(\\): number = (\\d+)$`, 'm').exec(widths)?.[1]));

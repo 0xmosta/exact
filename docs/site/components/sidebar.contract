@@ -3,6 +3,11 @@ use Nav, NavItem from "./shapes.contract"
 style Item
   padding-top=8 padding-bottom=8 padding-right=12 border-radius="var(--radius-lg)"
 
+style GroupItem
+  padding-top=8 padding-bottom=8 padding-right=12 border-radius="var(--radius-lg)"
+  :hover
+    background-color="transparent"
+
 // A guide split into sections is a parent, open only while the reader has opened it with its chevron.
 fn isOpen(route: string, opened: string[]): bool = opened.includes(route)
 
@@ -31,11 +36,11 @@ component NavLink
     group: bool
   view
     if item.route == current
-      link href=item.href aria-current="page" id=`${prefix}nav-${item.route}` testId=`${prefix}nav-${item.route}` class=Item flex=1 min-width=0 padding-left=(12 + item.depth * 14) padding-right=(group ? 0 : 12) background-color=(group ? "transparent" : "var(--color-background-selected)")
+      link href=item.href aria-current="page" id=`${prefix}nav-${item.route}` testId=`${prefix}nav-${item.route}` class=(group ? GroupItem : Item) flex=1 min-width=0 padding-left=(12 + item.depth * 14) padding-right=(group ? 0 : 12) background-color=(group ? "transparent" : "var(--color-background-selected)")
         row
           text item.title font-size="var(--text-sm)" font-weight=(item.depth == 0 ? 500 : 400) line-height=1.4 color=(item.depth == 0 ? "var(--color-text-default)" : "var(--color-text-secondary)")
     else
-      link href=item.href id=`${prefix}nav-${item.route}` testId=`${prefix}nav-${item.route}` class=Item flex=1 min-width=0 padding-left=(12 + item.depth * 14) padding-right=(group ? 0 : 12)
+      link href=item.href id=`${prefix}nav-${item.route}` testId=`${prefix}nav-${item.route}` class=(group ? GroupItem : Item) flex=1 min-width=0 padding-left=(12 + item.depth * 14) padding-right=(group ? 0 : 12)
         row
           text item.title font-size="var(--text-sm)" font-weight=(item.depth == 0 ? 500 : 400) line-height=1.4 color=(item.depth == 0 ? "var(--color-text-default)" : "var(--color-text-secondary)")
 
@@ -58,10 +63,15 @@ component Sidebar
               for i in g.items.filter(x => x.depth == 0) key=i.id
                 if i.children > 0
                   column -exact-layout-transition="250ms ease"
-                    row align-items="center" gap=4 border-radius="var(--radius-lg)" background-color=(i.route == current ? "var(--color-background-selected)" : "transparent")
-                      NavLink(item=i, current=current, prefix=prefix, group=true)
-                      button press=toggle(i.route) appearance="none" aria-expanded=isOpen(i.route, toggled) aria-label=(isOpen(i.route, toggled) ? "Collapse" : "Expand") padding=4 border-radius="var(--radius-lg)" flex-shrink=0 testId=`${prefix}nav-toggle-${i.route}`
-                        image "symbol:back" aria-hidden=true width="1rem" height="1rem" color="var(--color-icon-default)" transition="rotate 200ms ease" rotate=(isOpen(i.route, toggled) ? "90deg" : "270deg")
+                    row border-radius="var(--radius-lg)" background-color=(i.route == current ? "var(--color-background-selected)" : "transparent")
+                      row flex=1 min-width=0 align-items="center" gap=4 border-radius="var(--radius-lg)"
+                        :hover
+                          background-color="-exact-quaternary-fill"
+                        NavLink(item=i, current=current, prefix=prefix, group=true)
+                        button press=toggle(i.route) appearance="none" aria-expanded=isOpen(i.route, toggled) aria-label=(isOpen(i.route, toggled) ? "Collapse" : "Expand") padding=4 border-radius="var(--radius-lg)" flex-shrink=0 testId=`${prefix}nav-toggle-${i.route}`
+                          :hover
+                            background-color="transparent"
+                          image "symbol:back" aria-hidden=true width="1rem" height="1rem" color="var(--color-icon-default)" transition="rotate 200ms ease" rotate=(isOpen(i.route, toggled) ? "90deg" : "270deg")
                     column overflow="hidden" inert=(not isOpen(i.route, toggled)) max-height=(isOpen(i.route, toggled) ? `${i.children * 64}px` : "0px") opacity=(isOpen(i.route, toggled) ? 1 : 0) -exact-layout-transition="250ms ease" transition="opacity 200ms ease"
                       for c in g.items.filter(x => x.parent == i.route) key=c.id
                         view display="flex" testId=(isOpen(i.route, toggled) ? `${prefix}nav-open-${c.route}` : `${prefix}nav-item-${c.route}`)
