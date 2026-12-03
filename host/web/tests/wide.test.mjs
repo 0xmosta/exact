@@ -42,6 +42,8 @@ const page = (body, routePaths = [], waitForActivation = false) => style + `<div
   import { navigation, unselected } from './navigation.js';
   const root = document.getElementById('exact-root');
   window.calls = [];
+  window.errors = [];
+  addEventListener('error', event => errors.push(event.message));
   navigation.connect(root, () => false, line => calls.push(line), id => calls.push('host back ' + id), null, href => ${JSON.stringify(routePaths)}.includes(href), ${waitForActivation});
   window.activate = () => navigation.activate(root, line => calls.push(line));
   window.select = key => { document.getElementById('nav').setAttribute('navigationKey', key); navigation.project(root, () => {}); };
@@ -146,19 +148,53 @@ check('the root bar along the bottom clears the home indicator for the box above
   }, 390);
 }, 60000);
 
-// LLP 1123 D9: the marks follow the edges they read, and a box in the top layer reads the window's inset
+// LLP 1123 D9: the marks follow the edges they read, and a box in the top layer reads the window's inset. A change of
+// size inside the root with no commit reaches the observer through the root's children alone, and the bar is placed in
+// the frame after: placed inside that delivery, it would be a resize loop error on the window. The page keeps the
+// window's errors from before its first projection
 check('the root bar along the bottom follows its edges and leaves the window its inset over the panel', () => {
   return inChrome(page(tabs(BAR + '<footer id="strip"><div id="grow" style="height:0"></div></footer>')), async (evaluate, size, click, call) => {
     await call('Emulation.setSafeAreaInsetsOverride', { insets: { top: 0, left: 0, right: 0, bottom: 34 } });
-    await evaluate(`window.bottoms = ids => ids.map(id => getComputedStyle(document.getElementById(id))).map((style, i) => i ? style.getPropertyValue('--exact-safe-area-inset-bottom').trim() : style.paddingTop + ' ' + style.paddingBottom); window.frames = () => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))); select(document.getElementById('nav').getAttribute('navigationKey'))`);
+    await evaluate(`window.bottoms = ids => ids.map(id => getComputedStyle(document.getElementById(id))).map((style, i) => i ? style.getPropertyValue('--exact-safe-area-inset-bottom').trim() : style.paddingTop + ' ' + style.paddingBottom); window.frames = () => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(done)))); select(document.getElementById('nav').getAttribute('navigationKey'))`);
     expect(await evaluate(`bottoms(['bar', 'panels'])`)).toEqual(['7px 27px', '0px']);
     // A box after the bar that grows with no commit lifts the bar off the bottom, and the panel has its inset back
     expect(await evaluate(`document.getElementById('grow').style.height = '64px'; frames().then(() => bottoms(['bar', 'panels']))`)).toEqual(['0px 0px', '34px']);
     expect(await evaluate(`document.getElementById('grow').style.height = '0px'; frames().then(() => bottoms(['bar', 'panels']))`)).toEqual(['7px 27px', '0px']);
+    // A commit places the bar by edges it does not keep, so the next delivery places again though the edges it reads are
+    // those of the placement before the commit: a bar of a fixed height is as tall marked or not
+    expect(await evaluate(`{ const bar = document.getElementById('bar'), grow = document.getElementById('grow'); bar.style.height = '85px'; bar.style.boxSizing = 'border-box';
+      frames().then(() => { grow.style.height = '64px'; document.getElementById('nav').className = 'committed'; select(2); const off = bottoms(['bar', 'panels']); grow.style.height = '0px'; return frames().then(() => [off, bottoms(['bar', 'panels'])]); })
+        .then(seen => { bar.style.height = bar.style.boxSizing = ''; return seen; }) }`)).toEqual([['0px 0px', '34px'], ['7px 27px', '0px']]);
+    // A window resize is delivered to the host's root, so the bar is placed in the frame that lays the new height out:
+    // the resize's own frame callback reads the bar unplaced, and the next frame's reads it before a placement that
+    // waited would run
+    await evaluate(`document.getElementById('grow').style.height = 'max(0px, 100vh - 800px)'; window.resized = new Promise(done => addEventListener('resize', () => requestAnimationFrame(() => { const before = bottoms(['bar', 'panels']); requestAnimationFrame(() => done([before, bottoms(['bar', 'panels'])])); }), { once: true })); 0`);
+    await call('Emulation.setDeviceMetricsOverride', { width: 390, height: 864, deviceScaleFactor: 1, mobile: false });
+    expect(await evaluate(`resized`)).toEqual([['7px 27px', '0px'], ['0px 0px', '34px']]);
+    await size(390);
+    expect(await evaluate(`document.getElementById('grow').style.height = '0px'; bottoms(['bar', 'panels'])`)).toEqual(['7px 27px', '0px']);
     // A dialog in the top layer from within the panel reads the window's inset
     expect(await evaluate(`{ const d = Object.assign(document.createElement('dialog'), { id: 'dialog' }); document.getElementById('panels').append(d); d.showModal(); const seen = bottoms(['bar', 'dialog']); d.close(); d.remove(); seen }`)).toEqual(['7px 27px', '34px']);
     // A bar laid out wholly below the window takes nothing from the panel before it
     expect(await evaluate(`document.getElementById('panels').style.flex = '0 0 800px'; frames().then(() => bottoms(['bar', 'panels']))`)).toEqual(['0px 0px', '34px']);
+    // A root that left the document for a frame and returned follows its edges again from its next projection
+    expect(await evaluate(`{ const nav = document.getElementById('nav'), host = nav.parentNode; nav.remove(); frames().then(() => { host.append(nav); select(2); return frames(); }).then(() => { document.getElementById('panels').style.flex = '1 1 0%'; return frames(); }).then(() => bottoms(['bar', 'panels'])) }`)).toEqual(['7px 27px', '0px']);
+    // A placement whose frame finds the root out of the document is made by the root's next projection: here the root
+    // leaves before the waiting placement's callback and returns after it, in the one frame
+    expect(await evaluate(`{ const nav = document.getElementById('nav'), host = nav.parentNode, grow = document.getElementById('grow');
+      new ResizeObserver((entries, observer) => { observer.disconnect(); requestAnimationFrame(() => { host.append(nav); select(2); }); }).observe(document.getElementById('strip'));
+      grow.style.height = '64px'; requestAnimationFrame(() => requestAnimationFrame(() => nav.remove()));
+      frames().then(() => { const off = bottoms(['bar', 'panels']); grow.style.height = '0px'; return frames().then(() => [nav.isConnected, off, bottoms(['bar', 'panels'])]); }) }`)).toEqual([true, ['0px 0px', '34px'], ['7px 27px', '0px']]);
+    // Two deliveries in one frame, the second for what another observer changed in the first, wait for one placement:
+    // a box before the bar leaves it along the bottom, so a placement takes its mark and gives it again
+    expect(await evaluate(`{ const top = Object.assign(document.createElement('div'), { id: 'top' }), marks = []; document.getElementById('nav').prepend(top); select(2);
+      frames().then(() => {
+        new MutationObserver(records => marks.push(...records)).observe(document.getElementById('bar'), { attributeFilter: ['data-exact-tab-bar'] });
+        top.style.height = '5px';
+        new ResizeObserver(() => { top.style.height = '10px'; }).observe(document.body);
+        return frames();
+      }).then(() => [marks.length, box('top')[3], bottoms(['bar', 'panels'])]) }`)).toEqual([2, 10, ['7px 27px', '0px']]);
+    expect(await evaluate(`errors`)).toEqual([]);
   }, 390);
 }, 60000);
 
@@ -248,12 +284,12 @@ check('keys that shorten the fitted root cover the bar along its bottom, and eac
     await evaluate(`{ const bar = document.getElementById('bar'); bar.style.position = bar.style.bottom = ''; select(2) }`);
 
     // A navigation root that keeps its height hears the fitted root's, and one that ends below the fitted root, as a
-    // sheet's does, keeps the window's bottom
+    // sheet's does, keeps the window's bottom. A change to its own height with no commit is placed in the frame after
     await frame(0);
-    await evaluate(`document.getElementById('nav').style.height = '500px'`);
-    const shorter = await frame(0), shorterCovered = await frame(300), shorterBack = await frame(0);
-    await evaluate(`document.getElementById('nav').style.height = '100vh'`);
-    const taller = await frame(0), tallerUnderKeys = await frame(300);
+    const shorter = await evaluate(`document.getElementById('nav').style.height = '500px'; ${settled}`);
+    const shorterCovered = await frame(300), shorterBack = await frame(0);
+    const taller = await evaluate(`document.getElementById('nav').style.height = '100vh'; ${settled}`);
+    const tallerUnderKeys = await frame(300);
     await evaluate(`document.getElementById('nav').style.height = '100%'`);
 
     const wrap = async () => evaluate(`{ const bar = document.getElementById('bar'), wrapper = document.getElementById('rail');
