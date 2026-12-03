@@ -952,6 +952,58 @@ final class BarHostedIOSTests: XCTestCase {
         XCTAssertEqual(announcements.count, 1)
     }
 
+    /// A live region speaks a change of its content (LLP 1141.004 D3). A change of a readout's `aria-label`
+    /// alone renames its stop and is not announced, as ARIA's live regions have it; a change of its words is.
+    func testAReadoutsLabelChangeAloneIsNotAnnounced() throws {
+        let p = route([status(4, ["accessibilityLabel": "Battery"]), text(5, "42%")], kids: [4], more: [["op": "children", "id": 4, "ids": [5]]])
+        let route = RouteController(try XCTUnwrap(p.views[1]))
+        let view = try XCTUnwrap(p.navigationHost.barItems(try bar(p).trailing, route).first?.customView)
+        window.addSubview(view)
+        var announcements: [String] = []
+        let post = Presenter.postAnnouncement
+        Presenter.postAnnouncement = { announcements.append($0.string) }
+        defer { Presenter.postAnnouncement = post }
+        p.apply(wireBatch([["op": "props", "id": 4, "set": ["accessibilityLabel": "Battery low"]]]))
+        XCTAssertEqual(stops(in: view).first?.accessibilityLabel, "Battery low", "the stop is renamed")
+        XCTAssertEqual(announcements, [], "and nothing is announced")
+        p.apply(wireBatch([["op": "props", "id": 5, "set": ["text": "41%"]]]))
+        XCTAssertEqual(announcements, ["41%"])
+    }
+
+    /// While an animated pop shows the departing bar's item, the item holds the readout or a picture of it
+    /// (LLP 1141.004 D3). The pop takes the element out of its item, as the transition begins when the
+    /// router pops and during it when UIKit does, and the item keeps a picture of it for the rest.
+    func testADepartingBarsItemHoldsItsReadoutThroughAnAnimatedPop() throws {
+        guard let scene = hostedWindowScene() else { throw missing("scene", "UIKit animates a pop in the app window") }
+        let session = try session(), p = session.presenter
+        let nav = try XCTUnwrap(p.navigationHost.primaryNavigation)
+        // Exact pops with no animation in a scene that is not active.
+        waitFor("the test scene is active") { scene.activationState == .foregroundActive }
+        p.press(try node("history-link", in: p).id)
+        waitFor("History is pushed") { nav.viewControllers.count == 2 && nav.transitionCoordinator == nil }
+        for byRouter in [true, false] {
+            p.press(try node("about-link", in: p).id)
+            waitFor("About is pushed") { nav.viewControllers.count == 3 && nav.transitionCoordinator == nil }
+            let about = try XCTUnwrap(nav.topViewController)
+            func readout() -> HostedItemView? { shown("unsaid-scheme", on: about)?.customView as? HostedItemView }
+            waitFor("About's readout is laid out in its bar") { readout().map { $0.isDescendant(of: nav.navigationBar) && !$0.stand.bounds.isEmpty } ?? false }
+            let view = try XCTUnwrap(readout())
+            if byRouter { XCTAssertTrue(session.navigate("/history")) } else { nav.popViewController(animated: true) }
+            var inBar = 0, empty = 0
+            waitFor("the pop ends") {
+                guard nav.transitionCoordinator != nil else { return nav.viewControllers.count == 2 }
+                guard view.isDescendant(of: nav.navigationBar) else { return false }
+                inBar += 1
+                let pictured = view.picture.map { $0.superview === view && !$0.isHidden && !$0.bounds.isEmpty } ?? false
+                if view.node.superview !== view.stand, !pictured { empty += 1 }
+                return false
+            }
+            XCTAssertGreaterThan(inBar, 0, "the pop is animated, its item in the bar (by the router: \(byRouter))")
+            XCTAssertEqual(empty, 0, "the item held the readout or its picture (by the router: \(byRouter))")
+            waitFor("the readout's block is given back") { p.navigationHost.barHosted.blocks[view.node.id] == nil }
+        }
+    }
+
     /// What a link item and a readout do (LLP 1141.004 D1, D3): a link is
     /// UIKit's item and follows its `href` under the agent's tap and under a
     /// tap on the item; a readout is hosted, its entry in UIKit's overflow
