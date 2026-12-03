@@ -440,6 +440,38 @@ final class GesturePrecedenceIOSTests: XCTestCase {
         withExtendedLifetime((p, q)) {}
     }
 
+    /// UIKit recognizes a touch's pan about ten points past where the finger
+    /// landed, and the scroller under that point need not be one the touch
+    /// reached. One finger's drag is asked about where it landed: beside a
+    /// sideways strip in the handle and moving onto it, the photo keeps the
+    /// drag, which the strip never received.
+    func testThePhotoPanAsksWhichScrollerWhereItsFingerLanded() throws {
+        let (p, handle) = photo(handle: "pan-x")
+        // The photo 40 points into the window, and a strip (5) over the
+        // handle's right half, four times its width inside.
+        p.apply(wireBatch([
+            ["op": "create", "id": 5, "kind": "view", "style": ["overflow_x": "scroll", "overflow_y": "hidden"]],
+            ["op": "create", "id": 6, "kind": "view"],
+            ["op": "children", "id": 5, "ids": [6]],
+            ["op": "children", "id": 3, "ids": [5]],
+            ["op": "frame", "id": 1, "x": 40.0, "y": 0.0, "w": 300.0, "h": 200.0],
+            ["op": "frame", "id": 5, "x": 150.0, "y": 0.0, "w": 150.0, "h": 200.0],
+            ["op": "content", "id": 5, "w": 600.0, "h": 200.0],
+            ["op": "frame", "id": 6, "x": 0.0, "y": 0.0, "w": 600.0, "h": 200.0]
+        ]))
+        // A finger that landed at the handle's x 147 and moved right: UIKit
+        // recognizes the pan at 157 and first reports it at 159, two points on.
+        let pan = Pan()
+        (pan.at, pan.moved, pan.speed) = (CGPoint(x: 159, y: 100), CGPoint(x: 2, y: 0), CGPoint(x: 200, y: 0))
+        handle.transformRecognizer = pan
+        XCTAssertEqual(handle.transformShouldBegin(pan), false, "no landing kept: the strip's, where UIKit recognized it")
+        let finger = LiftedTouch()
+        finger.at = CGPoint(x: 187, y: 100)
+        XCTAssertTrue(handle.gestureRecognizer(pan, shouldReceive: finger), "the pan takes a finger beside the strip, at the window's x 187")
+        XCTAssertEqual(handle.transformShouldBegin(pan), true, "landed beside the strip: the photo's")
+        withExtendedLifetime(p) {}
+    }
+
     /// Scroll chaining: a pager at its trailing edge hands a drag on to an
     /// outer pager that can take it, so the intersection runs on to that
     /// one's owner — the photo yields when it allows the axis and keeps the

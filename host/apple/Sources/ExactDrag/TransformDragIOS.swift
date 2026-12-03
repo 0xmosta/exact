@@ -65,8 +65,13 @@ extension NodeView {
         guard action != "auto", action != "manipulation" else { return true }
         if binding.axis == .both, let pinch = contact?.pinch, pinch.state == .began || pinch.state == .changed { return true }
         guard direction != .zero else { return true }
+        // UIKit's translation for a touch starts where it recognized the pan,
+        // about ten points past where the finger landed, which can be over a
+        // scroller the touch never reached. One finger's drag began where it
+        // landed.
         let location = pan.location(in: self)
-        return !platformPans(direction, from: CGPoint(x: location.x - translation.x, y: location.y - translation.y))
+        let start = contact?.panDown.map { convert($0, from: nil) } ?? CGPoint(x: location.x - translation.x, y: location.y - translation.y)
+        return !platformPans(direction, from: start)
     }
     /// Whether the platform takes a drag in `direction` begun at `start`
     /// (this view's points): `touch-action` intersected from the node hit
