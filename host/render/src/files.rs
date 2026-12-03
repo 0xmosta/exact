@@ -68,7 +68,9 @@ pub(crate) fn node_tables(dist: &Path) -> Result<NodeTables, String> {
 /// digests (`exact_web::document::plan_digest`), the rendered one as
 /// `rendered` too, and says how to make them one: by rendering the plan the
 /// build wrote beside the table, where that is the table's, and otherwise by
-/// building the site again.
+/// building the site again. A site with a base (`host.web.base`, which
+/// `routes.json` names) is built from its own source alone: the web build
+/// refuses a plan for one, so the error does not offer it.
 pub(crate) fn same_plan(
     dist: &Path,
     tables: &NodeTables,
@@ -79,16 +81,29 @@ pub(crate) fn same_plan(
         return Ok(());
     }
     let built = dist.join("app.plan");
-    let fix = match std::fs::read(&built).map(|bytes| exact_plan::Plan::decode(&bytes)) {
-        Ok(Ok(own)) if tables.of(&own) => format!(
-            "render {}, the plan that build compiled, or build the site from the plan rendered",
-            built.display()
+    let own = matches!(
+        std::fs::read(&built).map(|bytes| exact_plan::Plan::decode(&bytes)),
+        Ok(Ok(own)) if tables.of(&own)
+    );
+    let based = std::fs::read(dist.join("routes.json"))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+        .is_some_and(|table| table.get("base").is_some());
+    let built = built.display();
+    let no_plan = "the web build takes no plan for a site with a base (`host.web.base`)";
+    let fix = match (own, based) {
+        (true, false) => format!(
+            "render {built}, the plan that build compiled, or build the site from the plan \
+             rendered (build.mjs <app> --plan <app.plan>)"
         ),
-        _ => "build the site again, from the plan rendered where another tool made it".into(),
+        (false, false) => "build the site again, from the plan rendered where another tool \
+                           made it (build.mjs <app> --plan <app.plan>)"
+            .into(),
+        (true, true) => format!("render {built}, the plan that build compiled: {no_plan}"),
+        (false, true) => format!("build the site again and render its {built}: {no_plan}"),
     };
     Err(format!(
-        "{}: it was built from plan {}, and {rendered} is plan {}; {fix} \
-         (build.mjs <app> --plan <app.plan>)",
+        "{}: it was built from plan {}, and {rendered} is plan {}; {fix}",
         dist.join(".gen/nodes.json").display(),
         tables.plan,
         exact_web::document::plan_digest(plan),

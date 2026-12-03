@@ -96,9 +96,10 @@ mod tests {
             .of(&plan));
     }
 
-    /// A bake writes the answers its sources settled on into the plan's resource rows. The compiler reads them only
-    /// for the page's script (a resource's first value, the Markdown it prepares), never for a class or a mark, so
-    /// the table of the plan before the bake is the baked plan's, byte for byte.
+    /// A bake writes the answers its sources settled on into the plan's resource rows, and marks a row whose source
+    /// read the store a reader (`set_resource_reader`; the test marks one). The compiler reads them only for the
+    /// page's script (a resource's first value, the Markdown it prepares, a reader's constructor), never for a
+    /// class or a mark, so the table of the plan before the bake is the baked plan's, byte for byte.
     #[test]
     fn a_table_is_also_its_plans_with_a_bakes_answers() {
         use exact_plan::Value;
@@ -112,10 +113,13 @@ mod tests {
             "shape Greeting\n  text: string\n\ncomponent App\n  resource greeting = hello() as shape Greeting else empty()\n  view\n    column padding=8\n      text greeting.text color=\"#aa0000\"\n      text greeting.text markup=\"markdown\" testId=\"body\"\n",
         )
         .unwrap();
-        let baked = contract::bake(plan.clone(), Hello).unwrap();
+        let mut baked = contract::bake(plan.clone(), Hello).unwrap();
         assert!(baked.resources.iter().any(|row| row.initial.len > 0));
+        baked.resources[0].reader = true;
         let out = |plan: &exact_plan::Plan| crate::emit::emit(plan, false, false).unwrap();
-        assert!(out(&baked).js.contains("Hello") && !out(&plan).js.contains("Hello"));
+        for answered in ["Hello", "$reader("] {
+            assert!(out(&baked).js.contains(answered) && !out(&plan).js.contains(answered));
+        }
         assert_eq!(out(&baked).nodes, out(&plan).nodes);
         let table = exact_web::document::NodeTables::parse(out(&plan).nodes.as_bytes()).unwrap();
         assert!(table.of(&baked));

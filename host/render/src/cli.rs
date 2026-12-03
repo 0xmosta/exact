@@ -213,7 +213,7 @@ pub fn main_with<D: DataSource + 'static>(
             lifetime: Duration::from_secs(lifetime),
             generations,
         };
-        let server = match Server::bind(config, decoded, &grants) {
+        let server = match Server::bind_named(config, decoded, &grants, &rendered) {
             Ok(server) => server,
             Err(e) => {
                 eprintln!("render: serve: {e}");

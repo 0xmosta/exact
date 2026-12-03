@@ -143,5 +143,15 @@ fn a_site_that_renders_does_not_start_without_its_sheet_and_node_tables() {
         );
         assert!(refused.contains(&named), "{refused}");
         assert!(!cli(plan));
+        // `--serve <dist> --plan <path>` names the plan by the path given.
+        let at = "--plan baked/app.plan";
+        let refused = Server::bind_named(serve(&dir), plan.clone(), "", at)
+            .map(drop)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            refused.contains(&format!(", and {at} is plan ")),
+            "{refused}"
+        );
     }
 }

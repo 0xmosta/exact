@@ -665,6 +665,18 @@ component App
             "{refused}"
         );
     }
+    // A site with a base is not built from a plan (build.mjs refuses `--plan` for one), so the error offers the
+    // build's own plan alone.
+    std::fs::write(dist.0.join("routes.json"), r#"{"base":"/docs/"}"#).unwrap();
+    for (built, fix) in [
+        (&plan, format!("render {}, the plan", own.display())),
+        (&other, "build the site again and render its".to_owned()),
+    ] {
+        std::fs::write(&own, built.encode()).unwrap();
+        let refused = same(&other).unwrap_err();
+        assert!(refused.starts_with(&format!("{named}{fix}")), "{refused}");
+        assert!(!refused.contains("--plan <app.plan>"), "{refused}");
+    }
     assert!(
         !js_rendered.document.root.contains("padding:8px"),
         "{}",

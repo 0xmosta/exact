@@ -184,6 +184,17 @@ impl Server {
     /// Bind `127.0.0.1:<port>` over `serve.dist`, with `plan` (the one the
     /// dist's wasm carries) and `grants` (the app's, for the pages' CSP).
     pub fn bind(serve: Serve, plan: Plan, grants: &str) -> std::io::Result<Server> {
+        Self::bind_named(serve, plan, grants, "the plan served")
+    }
+
+    /// [`Server::bind`], where `rendered` is how a refused node table's error
+    /// names `plan`: the path it was read from.
+    pub fn bind_named(
+        serve: Serve,
+        plan: Plan,
+        grants: &str,
+        rendered: &str,
+    ) -> std::io::Result<Server> {
         let shell = ["shell.html", "index.html"]
             .iter()
             .find_map(|name| std::fs::read_to_string(serve.dist.join(name)).ok())
@@ -234,8 +245,7 @@ impl Server {
         let (composed, tables) = if js && plan.routes.iter().any(renders) {
             let (at, tables) = crate::files::js_site(&serve.dist, &shell)
                 .and_then(|site| {
-                    crate::files::same_plan(&serve.dist, &site.1, &plan, "the plan served")
-                        .map(|()| site)
+                    crate::files::same_plan(&serve.dist, &site.1, &plan, rendered).map(|()| site)
                 })
                 .map_err(std::io::Error::other)?;
             (Some(at), tables)
