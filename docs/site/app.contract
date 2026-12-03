@@ -476,7 +476,7 @@ component App
       nav = replace(nav, destination)
   view
     view navigationKey=`${top(nav).id}` navigationBack="back" navigate=follow viewport-fit="cover" width="100%" height="100%" background-color="var(--color-background-default)" font-family="var(--font-sans)" color="var(--color-text-default)"
-      for e in stack(nav).slice(-1) key=e.id
+      for e in [top(nav)] key=e.id
         // Under `viewport-fit="cover"` the backgrounds reach the screen's edges, beside the sensor housing and under the
         // home indicator. The route clears no safe area: each box that holds text or controls pads by its own inset.
         // `border-box` keeps the route's padding for the top bar inside the window's height where the shell gives a
@@ -526,7 +526,7 @@ component App
           button press=toggleSidebar appearance="none" aria-label="Hide the sidebar" title="Hide the sidebar" padding=8 border-radius="var(--radius-lg)" testId="sidebar-hide"
             image "symbol:icon.panelclose" aria-hidden=true font-size="var(--text-base)" color="var(--color-icon-default)"
         row padding="10px 16px" width=266 box-sizing="border-box"
-          button press=openSearch appearance="none" aria-keyshortcuts="Meta+K Control+K" aria-label="Search the docs" testId="search-open"
+          button press=openSearch appearance="none" aria-keyshortcuts="Meta+K Control+K" testId="search-open"
             flex=1 display="flex" align-items="center" gap=8 height=36 box-sizing="border-box" padding="0 16px 0 8px" border="0.5px solid var(--color-border-default)" border-radius="var(--radius-full)" background-color="var(--color-background-default)" box-shadow="0 1px 2px rgba(0, 0, 0, 0.05), 0 1px 3px rgba(0, 0, 0, 0.024)"
             image "symbol:search" aria-hidden=true width="1.25rem" height="1.25rem" color="var(--color-icon-default)"
             text "Search" flex=1 text-align="left" font-size="var(--text-sm)" font-weight=500 line-height=1.4 color="var(--color-text-secondary)"
@@ -571,7 +571,7 @@ component App
                 column id="search-hits" role="listbox" aria-label=(query.trim() == "" ? "Suggested pages" : "Search results") gap=8 padding-top=4
                   for s in results key=s.id
                     column role="group" aria-label=s.title gap=2 testId=`search-section-${s.id}`
-                      text s.title aria-hidden=true padding="8px 10px 4px" font-size="var(--text-xs)" font-weight=500 color="var(--color-text-tertiary)"
+                      text s.title aria-hidden=true padding="8px 10px 4px" font-size="var(--text-xs)" font-weight=500 color="var(--color-text-secondary)"
                       for h in s.hits key=h.id
                         link id=`search-hit-${h.id}` href=h.href role="option" aria-selected=(h.index == chosen) tabindex=-1 retainFocus=true display="block" padding=(h.nested ? "6px 10px 6px 42px" : "8px 10px") border-radius="var(--radius-lg)" background-color=(h.index == chosen ? "var(--color-background-element)" : "transparent") testId=`search-hit-${h.id}`
                           if h.nested
@@ -592,17 +592,17 @@ component App
               row align-items="center" gap=16 max-width="clamp(0px, (100vw - 768px) * 1000, 600px)" overflow-x="clip" min-width=0 margin-left=-1 white-space="nowrap" testId="search-keys"
                 row align-items="center" gap=6 padding-left=1
                   text "↵" class=Key
-                  text "to select" font-size="var(--text-xs)" color="var(--color-text-tertiary)"
+                  text "to select" font-size="var(--text-xs)" color="var(--color-text-secondary)"
                 row align-items="center" gap=6
                   text "↑" class=Key
                   text "↓" class=Key
-                  text "to navigate" font-size="var(--text-xs)" color="var(--color-text-tertiary)"
+                  text "to navigate" font-size="var(--text-xs)" color="var(--color-text-secondary)"
                 row align-items="center" gap=6
                   text "esc" class=Key
-                  text "to close" font-size="var(--text-xs)" color="var(--color-text-tertiary)"
+                  text "to close" font-size="var(--text-xs)" color="var(--color-text-secondary)"
               link href="https://www.algolia.com/developers/" aria-label="Search by Algolia" margin-left="auto" testId="search-attribution"
                 row align-items="center" gap=6
-                  text "Search by" font-size="var(--text-xs)" color="var(--color-text-tertiary)"
+                  text "Search by" font-size="var(--text-xs)" color="var(--color-text-secondary)"
                   image "symbol:icon.algolia" aria-hidden=true width=62 height=14 color="var(--color-text-secondary)"
 
 component Marked

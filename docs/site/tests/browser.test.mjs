@@ -232,7 +232,7 @@ test('the canonical link and og:url name the page a link opens, and the page Bac
 test('small labels have at least 4.5:1 contrast in light and dark (WCAG 1.4.3)', async () => {
   for (const colorScheme of ['light', 'dark']) await withPage({ colorScheme }, async page => {
     await visit(page, '/recipes/website');
-    const ratios = await page.evaluate(() => {
+    const ratios = labels => page.evaluate(labels => {
       const channel = value => (value /= 255) <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
       const luminance = css => { const [r, g, b] = css.match(/[\d.]+/g).map(Number); return 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b); };
       const backdrop = node => {
@@ -247,12 +247,24 @@ test('small labels have at least 4.5:1 contrast in light and dark (WCAG 1.4.3)',
         return Math.round(((high + 0.05) / (low + 0.05)) * 100) / 100;
       };
       const leaf = (scope, text) => [...document.querySelectorAll(`${scope} *`)].find(node => !node.childElementCount && node.textContent.trim() === text);
-      return [['body', 'Previous'], ['body', 'Next'], ['body', 'Is this helpful'], ['body', 'On this page'], ['[data-testid="search-open"]', '⌘K'], ['[data-testid="sidebar-shown"]', 'Get started']]
-        .map(([scope, text]) => [text, leaf(scope, text) ? contrast(leaf(scope, text)) : 'missing']);
-    });
-    expect([colorScheme, ratios.filter(([, ratio]) => !(ratio >= 4.5))]).toEqual([colorScheme, []]);
+      return labels.map(([scope, text]) => [text, leaf(scope, text) ? contrast(leaf(scope, text)) : 'missing']);
+    }, labels);
+    const onPage = await ratios([['body', 'Previous'], ['body', 'Next'], ['body', 'Is this helpful'], ['body', 'On this page'], ['[data-testid="search-open"]', '⌘K'], ['[data-testid="sidebar-shown"]', 'Get started']]);
+    await page.getByTestId('search-open').click();
+    await page.getByTestId('search-section-Get started').waitFor();
+    const inDialog = await ratios(['Home › Get started', 'to select', 'to navigate', 'to close', 'Search by'].map(text => ['dialog', text]));
+    expect([colorScheme, [...onPage, ...inDialog].filter(([, ratio]) => !(ratio >= 4.5))]).toEqual([colorScheme, []]);
   });
 });
+
+test('the theme buttons are at least 24 by 24 px before the footer scrolls into view (WCAG 2.5.8)', () => withPage({}, async page => {
+  await visit(page, '/start-site');
+  const small = await page.locator('[data-testid^="theme-"]').evaluateAll(buttons => buttons
+    .map(button => [button.dataset.testid, button.getBoundingClientRect()])
+    .filter(([, box]) => box.width < 24 || box.height < 24)
+    .map(([id, box]) => `${id} ${box.width}x${box.height}`));
+  expect(small).toEqual([]);
+}));
 
 test('a late Copy markdown answer copies nothing after a later copy or a page change', () => withPage({}, async page => {
   await page.addInitScript(() => {
