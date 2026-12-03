@@ -133,10 +133,15 @@ fn a_site_that_renders_does_not_start_without_its_sheet_and_node_tables() {
     ] {
         std::fs::write(dir.join(".gen/nodes.json"), table).unwrap();
         let refused = bind(plan).unwrap_err();
-        assert!(
-            refused.contains(".gen/nodes.json: it was built from another plan"),
-            "{refused}"
+        let named = format!(
+            "{}: it was built from plan {}, and the plan served is plan {}; ",
+            dir.join(".gen/nodes.json").display(),
+            serde_json::from_str::<serde_json::Value>(table).unwrap()["plan"]
+                .as_str()
+                .unwrap(),
+            exact_web::document::plan_digest(plan),
         );
+        assert!(refused.contains(&named), "{refused}");
         assert!(!cli(plan));
     }
 }

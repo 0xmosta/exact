@@ -95,4 +95,29 @@ mod tests {
             .unwrap()
             .of(&plan));
     }
+
+    /// A bake writes the answers its sources settled on into the plan's resource rows. The compiler reads them only
+    /// for the page's script (a resource's first value, the Markdown it prepares), never for a class or a mark, so
+    /// the table of the plan before the bake is the baked plan's, byte for byte.
+    #[test]
+    fn a_table_is_also_its_plans_with_a_bakes_answers() {
+        use exact_plan::Value;
+        struct Hello;
+        impl exact_runner::DataSource for Hello {
+            fn query(&mut self, _: &str, _: &[Value]) -> Result<Value, exact_runner::DataError> {
+                Ok(Value::Record(vec![Value::str("**Hello**")].into()))
+            }
+        }
+        let plan = contract::compile(
+            "shape Greeting\n  text: string\n\ncomponent App\n  resource greeting = hello() as shape Greeting else empty()\n  view\n    column padding=8\n      text greeting.text color=\"#aa0000\"\n      text greeting.text markup=\"markdown\" testId=\"body\"\n",
+        )
+        .unwrap();
+        let baked = contract::bake(plan.clone(), Hello).unwrap();
+        assert!(baked.resources.iter().any(|row| row.initial.len > 0));
+        let out = |plan: &exact_plan::Plan| crate::emit::emit(plan, false, false).unwrap();
+        assert!(out(&baked).js.contains("Hello") && !out(&plan).js.contains("Hello"));
+        assert_eq!(out(&baked).nodes, out(&plan).nodes);
+        let table = exact_web::document::NodeTables::parse(out(&plan).nodes.as_bytes()).unwrap();
+        assert!(table.of(&baked));
+    }
 }

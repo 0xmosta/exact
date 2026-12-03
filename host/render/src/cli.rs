@@ -21,7 +21,10 @@ use super::*;
 /// streamed page too; any difference fails the run. A JavaScript shell's
 /// pages are composed with the build's `.gen/page-style.json` and
 /// `.gen/nodes.json` beside it (LLP 1048.007 D4): without either the run
-/// fails, naming the file.
+/// fails, naming the file. The plan rendered must be the one that build
+/// compiled (its `app.plan`, or the plan `build.mjs --plan` was given),
+/// with or without a bake's answers: for any other the run fails, naming
+/// both plans ([`files::same_plan`]).
 /// `--build` renders every location the plan declares `render=build`
 /// (`exact_web::document::build_locations`) and every page a build route's
 /// `pages=` source lists, and refuses a page whose render drew randomness:
@@ -121,7 +124,7 @@ pub fn main_with<D: DataSource + 'static>(
                 let text = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
                 if page::is_js(&text) {
                     let dir = std::path::Path::new(&path).parent().unwrap_or("".as_ref());
-                    js_site = Some(files::js_site(dir, &text)?);
+                    js_site = Some((dir.to_path_buf(), files::js_site(dir, &text)?));
                 }
                 Ok::<_, String>(text)
             }) {
@@ -166,6 +169,12 @@ pub fn main_with<D: DataSource + 'static>(
             }
         }
     }
+    // The plan rendered, as a refused node table's error names it.
+    let rendered = match (&plan_path, &serve) {
+        (Some(path), _) => format!("--plan {}", path.display()),
+        (None, Some(dist)) => dist.join("app.plan").display().to_string(),
+        (None, None) => "the entry's own plan".into(),
+    };
     if let Some(dist) = &serve {
         plan_path = Some(dist.join("app.plan"));
     }
@@ -183,13 +192,13 @@ pub fn main_with<D: DataSource + 'static>(
             return ExitCode::FAILURE;
         }
     };
-    if let Some(Err(e)) = js_site
-        .as_ref()
-        .map(|(_, tables)| files::same_plan(tables, &decoded))
-    {
-        eprintln!("render: --shell: {e}");
-        return ExitCode::FAILURE;
+    if let Some((dist, (_, tables))) = &js_site {
+        if let Err(e) = files::same_plan(dist, tables, &decoded, &rendered) {
+            eprintln!("render: --shell: {e}");
+            return ExitCode::FAILURE;
+        }
     }
+    let js_site = js_site.map(|(_, site)| site);
     if let Some(dist) = serve {
         let grants = exact_runner::grants::with_declared(data().grants(), &decoded);
         let config = Serve {

@@ -16,13 +16,17 @@ pub struct NodeMarks {
     pub attrs: Vec<(String, String)>,
 }
 
-/// A plan as a short text: the hash of its encoding, by the document
-/// digest's function. A node table gives each node, by its index, the class
-/// and marks the compiler made from that plan's rows, so it is another
-/// plan's when this differs: an edit that changes only a style can number
-/// the classes anew.
+/// A plan as a short text: the hash, by the document digest's function, of
+/// its encoding without the answers a bake compiled into its resource rows
+/// (`Plan::without_compiled_values`). A node table gives each node, by its
+/// index, the class and marks the compiler made from that plan's rows, so
+/// it is another plan's when this differs: an edit that changes only a
+/// style can number the classes anew. A bake's answers are left out
+/// because the compiler makes no class or mark from them
+/// (`host/web-js/src/node_table.rs` tests it), so a site built from the
+/// plan before its bake renders the baked plan, and the reverse.
 pub fn plan_digest(plan: &Plan) -> String {
-    super::super::digest(&plan.encode(), "", "", "")
+    super::super::digest(&plan.without_compiled_values().encode(), "", "", "")
 }
 
 impl NodeTables {

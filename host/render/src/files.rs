@@ -62,17 +62,37 @@ pub(crate) fn node_tables(dist: &Path) -> Result<NodeTables, String> {
     Ok(tables)
 }
 
-/// Refuses a node table built from another plan than the one rendered: its
-/// classes and marks are that plan's, and would land on this one's elements.
-pub(crate) fn same_plan(tables: &NodeTables, plan: &exact_plan::Plan) -> Result<(), String> {
-    match tables.of(plan) {
-        true => Ok(()),
-        false => Err(
-            ".gen/nodes.json: it was built from another plan than the one rendered; \
-                      build the site again"
-                .into(),
-        ),
+/// Refuses `dist`'s node table when it was built from another plan than
+/// `plan`, the one rendered: its classes and marks are that plan's, and
+/// would land on this one's elements. The error names both plans by their
+/// digests (`exact_web::document::plan_digest`), the rendered one as
+/// `rendered` too, and says how to make them one: by rendering the plan the
+/// build wrote beside the table, where that is the table's, and otherwise by
+/// building the site again.
+pub(crate) fn same_plan(
+    dist: &Path,
+    tables: &NodeTables,
+    plan: &exact_plan::Plan,
+    rendered: &str,
+) -> Result<(), String> {
+    if tables.of(plan) {
+        return Ok(());
     }
+    let built = dist.join("app.plan");
+    let fix = match std::fs::read(&built).map(|bytes| exact_plan::Plan::decode(&bytes)) {
+        Ok(Ok(own)) if tables.of(&own) => format!(
+            "render {}, the plan that build compiled, or build the site from the plan rendered",
+            built.display()
+        ),
+        _ => "build the site again, from the plan rendered where another tool made it".into(),
+    };
+    Err(format!(
+        "{}: it was built from plan {}, and {rendered} is plan {}; {fix} \
+         (build.mjs <app> --plan <app.plan>)",
+        dist.join(".gen/nodes.json").display(),
+        tables.plan,
+        exact_web::document::plan_digest(plan),
+    ))
 }
 
 /// Whether a path names a file (its last segment has an extension the

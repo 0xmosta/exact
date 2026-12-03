@@ -233,7 +233,10 @@ impl Server {
         let renders = |r: &exact_plan::RoutesRow| r.notfound || r.render != RenderPolicy::Client;
         let (composed, tables) = if js && plan.routes.iter().any(renders) {
             let (at, tables) = crate::files::js_site(&serve.dist, &shell)
-                .and_then(|site| crate::files::same_plan(&site.1, &plan).map(|()| site))
+                .and_then(|site| {
+                    crate::files::same_plan(&serve.dist, &site.1, &plan, "the plan served")
+                        .map(|()| site)
+                })
                 .map_err(std::io::Error::other)?;
             (Some(at), tables)
         } else {
