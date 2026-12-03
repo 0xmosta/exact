@@ -3,7 +3,7 @@
 //! LLP 1116 D6).
 
 use super::header_face::{face, hidden_visibility, interactive_text, readout_part};
-use super::{computed, has, literal, nested_header, title, BOXES};
+use super::{computed, has, literal, nested_header, title, TextStyles, BOXES};
 use crate::controls::literals;
 use crate::prose::lowers_to_text;
 use crate::{tags, LowerError};
@@ -393,10 +393,11 @@ pub(super) fn route_header(
     children: Structure<'_>,
     styles: &[StyleDecl],
     back: Option<&str>,
+    lowered: &TextStyles,
     out: &mut Vec<LowerError>,
 ) {
     for (header, content) in route_headers(children, styles) {
-        check_header(header, &content, styles, back, out);
+        check_header(header, &content, styles, back, lowered, out);
     }
 }
 
@@ -654,6 +655,7 @@ fn check_header(
     content: &[Visit<'_>],
     styles: &[StyleDecl],
     back: Option<&str>,
+    lowered: &TextStyles,
     out: &mut Vec<LowerError>,
 ) {
     let (mut bar, is_bar) = read_bar(header, styles);
@@ -688,7 +690,7 @@ fn check_header(
         let what = "this line of glyphs (segments take the title)".to_string();
         bar.hosted.push((span, what));
     }
-    left_out(&bar, header, back, out);
+    left_out(&bar, header, back, lowered, out);
     for (span, what) in bar.unplaced {
         out.push(LowerError {
             id: "lower-header-unplaced",
@@ -1138,9 +1140,18 @@ fn mac_draws(readout: Visit<'_>) -> bool {
     }
 }
 
-/// `HeaderMac.showable` accepts a badge, a painted face or a toolbar item
-/// of text and at most one image.
-fn mac_button(button: Visit<'_>) -> bool {
+/// `HeaderMac.showable` accepts every native button (lowering admits only a
+/// symbol as its image), and of a custom button a badge, a painted face or a
+/// toolbar item of text and at most one image. A `button` lowering did not
+/// reach is given the benefit. One it lowered more than one way (a slot's
+/// fill placed twice) is read as a custom button.
+fn mac_button(button: Visit<'_>, lowered: &TextStyles) -> bool {
+    if let (Some(("button", _, _)), Some(instance)) = (button.element(), button.instance()) {
+        let site = lowered.get(&(button.span(), instance, "button".into()));
+        if !matches!(site, Some(style) if style.as_ref().and_then(|s| s.native) != Some(true)) {
+            return true;
+        }
+    }
     // `HeaderMac`'s `textOnly` reads the node kind that the tag lowers to.
     fn text_only(node: Visit<'_>) -> bool {
         matches!(part(node), Part::Doubt)
@@ -1304,6 +1315,7 @@ fn mac_refusal(
     bar: &Bar<'_>,
     header: Visit<'_>,
     back: Option<&str>,
+    lowered: &TextStyles,
 ) -> Option<(Span, &'static str)> {
     // The heading passed, the subtitle, the search field, the tablist.
     const PASSED: usize = 0;
@@ -1314,6 +1326,7 @@ fn mac_refusal(
         bar: &Bar<'_>,
         nodes: impl Iterator<Item = Visit<'a>>,
         back: Option<&str>,
+        lowered: &TextStyles,
         at: &mut [Place; 4],
     ) -> Option<(Span, &'static str)> {
         for k in nodes {
@@ -1328,7 +1341,7 @@ fn mac_refusal(
                             continue;
                         }
                         let mut one = *at;
-                        if let Some(found) = walk(bar, arm.roots(), back, &mut one) {
+                        if let Some(found) = walk(bar, arm.roots(), back, lowered, &mut one) {
                             return Some(found);
                         }
                         ends.push(one);
@@ -1384,9 +1397,9 @@ fn mac_refusal(
                 Part::Pressable if has_press(k) && holds_heading(k) => "a pressable title",
                 Part::Pressable if is_back(k, back) => continue,
                 Part::Pressable if opted_out(k) => "a button that writes `appearance=\"none\"`",
-                Part::Pressable if mac_button(k) => continue,
+                Part::Pressable if mac_button(k, lowered) => continue,
                 Part::Pressable => "a button without a supported toolbar face",
-                Part::Box => match walk(bar, k.children(), back, at) {
+                Part::Box => match walk(bar, k.children(), back, lowered, at) {
                     Some(found) => return Some(found),
                     None => continue,
                 },
@@ -1396,7 +1409,7 @@ fn mac_refusal(
         }
         None
     }
-    walk(bar, header.children(), back, &mut [Place::Free; 4])
+    walk(bar, header.children(), back, lowered, &mut [Place::Free; 4])
 }
 
 /// `header-item-left-out` (LLP 1141.004 D5), information, for the targets
@@ -1405,7 +1418,13 @@ fn mac_refusal(
 /// warning leaves them out.
 /// Names the first part the Mac's toolbar has no place for, which sends the
 /// whole header to the page.
-fn left_out(bar: &Bar<'_>, header: Visit<'_>, back: Option<&str>, out: &mut Vec<LowerError>) {
+fn left_out(
+    bar: &Bar<'_>,
+    header: Visit<'_>,
+    back: Option<&str>,
+    lowered: &TextStyles,
+    out: &mut Vec<LowerError>,
+) {
     let targets = crate::icons::shipped();
     let drops: Vec<String> = (targets.iter())
         .filter(|t| matches!(t.name.as_str(), "android" | "tvos"))
@@ -1430,7 +1449,7 @@ fn left_out(bar: &Bar<'_>, header: Visit<'_>, back: Option<&str>, out: &mut Vec<
         }
     }
     if let Some(mac) = targets.iter().find(|t| t.name == "macos") {
-        if let Some((span, what)) = mac_refusal(bar, header, back) {
+        if let Some((span, what)) = mac_refusal(bar, header, back, lowered) {
             found.push((span, format!("on {}, this route's `header` holds {what}, which the window's toolbar has no place for, so the whole header is drawn in the page as written", mac.described())));
         }
     }

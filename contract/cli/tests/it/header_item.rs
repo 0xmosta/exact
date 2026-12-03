@@ -1,10 +1,11 @@
 //! `lower-header-item` (LLP 1141.004 D1) where the iOS bar reads more than
 //! an element's own rows: a badge beside a button's symbol, the title's
-//! group, and a text that presses.
+//! group, and a text that presses. `header-item-left-out` for that badge
+//! in the Mac's toolbar.
 
 use crate::navigation_bar::{compile_header, indent_header, warned_header};
 use crate::source::{boxed, NoData};
-use exact_kernel::Kernel;
+use exact_kernel::{Kernel, NodeType};
 use exact_runner::Runner;
 
 const IOS: &str = "\"ios\": {}";
@@ -170,6 +171,140 @@ fn a_badge_beside_a_buttons_symbol_is_the_items_badge() {
             "{name}: {errors:?}"
         );
     }
+}
+
+/// The node types of the booted plan's nodes with `testId="item"`, and the
+/// plan's `header-item-left-out` messages.
+fn items_and_left_out((plan, warnings): contract::Warned) -> (Vec<NodeType>, Vec<String>) {
+    let (plan, _) = plan.unwrap_or_else(|errors| panic!("{errors:?}"));
+    let runner = Runner::boot(
+        plan,
+        boxed(NoData),
+        Kernel::with_monospace(),
+        Default::default(),
+        "/",
+    )
+    .unwrap();
+    let kernel = runner.kernel();
+    let items = kernel.find_by_test_id("item").into_iter();
+    let kinds = items.map(|key| kernel.node_by_key(key).unwrap().node_type);
+    let left_out = warnings
+        .into_iter()
+        .filter(|w| w.id == "header-item-left-out");
+    (kinds.collect(), left_out.map(|w| w.message).collect())
+}
+
+const NO_FACE: &str = "a button without a supported toolbar face";
+
+/// `HeaderMac.showable` shows every native button, and `ToolbarMac` draws a
+/// native button's badge onto its symbol. A custom button with the same
+/// children has a toolbar face only where `MacBarFace` draws one, as it does
+/// a count whose text writes a font.
+#[test]
+fn the_mac_shows_a_native_buttons_badge_and_names_a_custom_button_it_cannot_show() {
+    let symbol = "  image \"symbol:add\"";
+    let dot = "  column background-color=\"red\"";
+    let count = format!("{dot}|    text \"3\"");
+    let button = "button press=go testId=\"item\"";
+    let labelled = format!("{button} aria-label=\"Alerts\"");
+    for (name, item, native, shown) in [
+        ("count", format!("{labelled}|{symbol}|{count}"), true, true),
+        ("dot", format!("{labelled}|{symbol}|{dot}"), true, true),
+        (
+            "titled-count",
+            format!("{button}|  text \"Alerts\"|{symbol}|{count}"),
+            true,
+            true,
+        ),
+        (
+            "filled-button",
+            format!("{labelled} background-color=\"blue\"|{symbol}|{count}"),
+            false,
+            false,
+        ),
+        (
+            "filled-button-with-a-font",
+            format!("{labelled} background-color=\"blue\"|{symbol}|{count} font-size=11"),
+            false,
+            true,
+        ),
+        (
+            "two-badges",
+            format!("{labelled}|{symbol}|{count}|{dot}"),
+            false,
+            false,
+        ),
+        (
+            "link",
+            format!("link href=\"/alerts\" testId=\"item\" aria-label=\"Alerts\"|{symbol}|{count}"),
+            false,
+            false,
+        ),
+    ] {
+        let header = indent_header(&format!("{HEADING}|{item}"), 12);
+        let compiled = warned_header(
+            &format!("mac-badge-{name}"),
+            "\"macos\": {}",
+            "",
+            "",
+            &header,
+        );
+        let (kinds, left_out) = items_and_left_out(compiled);
+        assert_eq!(kinds == [NodeType::Control], native, "{name}: {kinds:?}");
+        if shown {
+            assert!(left_out.is_empty(), "{name}: {left_out:?}");
+        } else {
+            assert!(
+                matches!(left_out.as_slice(), [message] if message.contains(NO_FACE)),
+                "{name}: {left_out:?}"
+            );
+        }
+    }
+}
+
+/// A slot's fill placed twice is one source site. Where lowering made one
+/// placement native and the other custom (a button inside a `role="menu"`
+/// box holds no badge), the Mac lint reads the button by its children, as it
+/// does a custom one.
+#[test]
+fn the_mac_reads_a_slot_fill_lowered_two_ways_as_a_custom_button() {
+    let dir =
+        crate::scratch::Scratch::new(format!("exact2-header-mac-slot-{}", std::process::id()));
+    let manifest = r#"{"app": {"id": "dev.test.bar", "name": "Bar"}, "host": {"macos": {}}}"#;
+    std::fs::write(dir.join("app.json"), manifest).unwrap();
+    let source = r#"routes nav
+  home "/"
+component App
+  state more = false
+  action go
+    more = !more
+  view
+    main navigationKey=`${top(nav).id}`
+      for e in stack(nav) key=e.id
+        column navigationKey=`${e.id}`
+          header
+            text "Car" role="heading"
+            Twice()
+              button press=go aria-label="Alerts" testId="item"
+                image "symbol:add"
+                column background-color="red"
+                  text "3"
+          text "Body"
+component Twice
+  slot
+  view
+    children
+    column role="menu"
+      children
+"#;
+    std::fs::write(dir.join("app.contract"), source).unwrap();
+    let compiled = contract::compile_path_all_warned(&dir.at("app.contract"), false);
+    let (kinds, left_out) = items_and_left_out(compiled);
+    assert_eq!(kinds, [NodeType::Control, NodeType::Pressable]);
+    assert!(
+        matches!(left_out.as_slice(), [message] if message.contains(NO_FACE)),
+        "{left_out:?}"
+    );
 }
 
 /// `HeaderTitle` and `Kernel::header_subtitle` read the subtitle in the
