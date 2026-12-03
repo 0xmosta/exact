@@ -1235,6 +1235,7 @@ fn a_backward_build_waits_for_replaced_sizes_before_anchoring() {
         "image min-width=40",
         "image min-height=40",
         "image width=\"max-content\" height=\"min-content\"",
+        "image aspect-ratio=1",
         "video",
         "svg",
         "canvas",
@@ -1244,7 +1245,6 @@ fn a_backward_build_waits_for_replaced_sizes_before_anchoring() {
             backward_build_waits_for_intrinsic(item, horizontal);
         }
     }
-    backward_build_waits_for_intrinsic("image aspect-ratio=1", true);
 }
 
 fn backward_build_waits_for_intrinsic(item: &str, horizontal: bool) {
@@ -1276,31 +1276,6 @@ fn backward_build_waits_for_intrinsic(item: &str, horizontal: bool) {
         .collect();
     let reply = bridge.host.as_mut().unwrap().set_intrinsics(&sizes);
     assert!(reply.contains("\"error\":null"), "{reply}");
-    let measurement = |host: &Host<Rows>, row: &exact_runner::CollectionRow| {
-        let frame = host.runner().kernel().node(row.view).unwrap().frame;
-        RowMeasurement {
-            view: row.view,
-            epoch: row.epoch,
-            size: f64::from(if horizontal {
-                frame.width
-            } else {
-                frame.height
-            }),
-        }
-    };
-    // A fresh report acknowledges only rows already on main.
-    report = CollectionFeedback {
-        measurements: before
-            .rows
-            .iter()
-            .map(|r| measurement(bridge.host.as_ref().unwrap(), r))
-            .collect(),
-        ..facts(&before, 3000.)
-    };
-    report.port_main = 240.;
-    report.port_cross = 240.;
-    report.cross = 240.;
-    send(&mut bridge, &report, 0.);
     let before = snapshot(&bridge);
     let offset = 2700.;
     let anchor = before
@@ -1374,6 +1349,10 @@ fn backward_build_waits_for_intrinsic(item: &str, horizontal: bool) {
     }
     let host = bridge.host.as_ref().unwrap();
     let end = main(host.runner().kernel().node(anchor).unwrap().frame);
+    assert!(
+        (end - start).abs() > 0.01,
+        "{item}, horizontal={horizontal}: the rows before the visible row leave their estimates"
+    );
     let corrected = after.correction.as_ref().map_or(offset, |c| c.offset);
     assert!(
         (end - corrected - (start - offset)).abs() < 0.01,
