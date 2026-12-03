@@ -172,7 +172,8 @@ for (const how of ['js', 'rust']) chromeTest(`adopting a page ${how === 'js' ? "
 
 // A link, a head and bound rows, adopted with no write: the link keeps the one `data-view` it is served, the head the
 // `template` served at its place, a lowered style its inline rows and a bound `rotate` of `none` its zero angle; a
-// bound row's paint fact is no attribute, and a box's bound `gap` writes no row of a native button's face. What the
+// bound row's paint fact is no attribute, and a bound `gap` writes a native button's face rows on that button alone:
+// not on a box, nor on a button whose appearance is `none`. What the
 // runtime writes beside a bound row is served with it: the property a bound font size keeps its text style's leading
 // in while the line height is bound too, a bound top border's mark, and the sizing mark of a picture. An SVG element's
 // bound `id` is the id it is served with, and a reference to it its author's.
@@ -203,6 +204,8 @@ component Page
         text "g1"
         text "g2"
       button "press" disabled=off press=press testId="press"
+      button "native" buttonStyle="bordered" gap=g
+      button "bare" appearance="none" gap=g
       text "styled" font-size=size line-height=lead
       column border-top-width=edge border-top-style="solid"
         text "edged"
@@ -250,6 +253,83 @@ for (const how of ['js', 'rust']) chromeTest(`adopting a link, a head and bound 
       expect([how, shown]).toEqual([how, ['rgb(0, 122, 255)', '600', '', '45deg', 1]]);
     } finally { await browser.close(); server.stop(true); }
   }, { 'assets/caltrain.png': readFileSync(resolve(import.meta.dir, '../../apps/caltrain/assets/caltrain.png')) }, {}, how);
+}, 240000);
+
+// Rows that wait for a later slice of adoption are decided by their served paint summaries (paint.js `paintWait`). A
+// filled button that a bound `disabled` dims stacks by the host's policy, which its summary says: the passes before it
+// adopts leave its served `data-exact-policy` and `isolation` alone.
+const WAITING = `routes nav
+  home "/" render=build activate=idle
+
+component Page
+  state off = true
+  state items = ${JSON.stringify(Array.from({ length: 80 }, (_, i) => `r${i}`))}
+  view
+    column
+      for item in items key=item
+        button item disabled=off buttonStyle="filled"
+`;
+
+for (const how of ['js', 'rust']) chromeTest(`rows ${how === 'js' ? "Bun's renderer" : 'the render host'} served adopt in later slices with no write`, async () => {
+  await renderedPages(WAITING, async (_, html, dist) => {
+    const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: req => {
+      const path = new URL(req.url).pathname;
+      return new Response(Bun.file(resolve(dist, path === '/' ? 'index.html' : path.slice(1))));
+    } });
+    const browser = await suiteBrowser();
+    try {
+      const page = await browser.newPage({ viewport: { width: 390, height: 600 } });
+      await page.addInitScript(watch);
+      // The page's clock gains a millisecond at each reading, so the boot's 16 ms of adoption end after a few rows
+      // (mount.js `AdoptBy`) and the rest wait. `__waited` counts them: paint.js marks each (`$paintWaiting`).
+      await page.addInitScript(() => {
+        let read = 0;
+        const now = performance.now.bind(performance);
+        performance.now = () => now() + ++read;
+        globalThis.__waited = 0;
+        Object.defineProperty(Element.prototype, '$paintWaiting', { configurable: true, get: () => undefined,
+          set(waits) { __waited += +waits; Object.defineProperty(this, '$paintWaiting', { configurable: true, writable: true, value: waits }); } });
+      });
+      await page.goto(server.url.href);
+      await page.waitForFunction(() => !!globalThis.exact?.ready, null, { timeout: 10000 });
+      await page.waitForFunction(() => document.querySelector('#exact-root button:last-of-type').$exactTree === true, null, { timeout: 30000 });
+      await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+      expect([how, await page.evaluate(() => __waited > 0), await page.evaluate(() => __writes)]).toEqual([how, true, {}]);
+    } finally { await browser.close(); server.stop(true); }
+  }, {}, {}, how);
+}, 240000);
+
+// A page that is never activated keeps the `template` at each head's place, which is no content of its parent: a
+// link that holds a head beside its text is a text link, in the accent colour.
+const NEVER = `routes nav
+  home "/" render=build activate=never
+
+component Page
+  view
+    column
+      link href="/a" testId="plain"
+        text "a"
+      link href="/b" testId="headed"
+        head description="A page"
+        text "b"
+`;
+
+for (const how of ['js', 'rust']) chromeTest(`a head's place ${how === 'js' ? "Bun's renderer" : 'the render host'} served is no content of a text link`, async () => {
+  await renderedPages(NEVER, async (_, html, dist) => {
+    const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: req => {
+      const path = new URL(req.url).pathname;
+      return new Response(Bun.file(resolve(dist, path === '/' ? 'index.html' : path.slice(1))));
+    } });
+    const browser = await suiteBrowser();
+    try {
+      const page = await browser.newPage({ viewport: { width: 390, height: 600 } });
+      await page.goto(server.url.href);
+      const [plain, headed, places] = await page.evaluate(() => [...['plain', 'headed'].map(id => getComputedStyle(document.querySelector(`[data-testid="${id}"]`)).color),
+        document.querySelectorAll('[data-testid="headed"] > template').length]);
+      expect([how, places, headed]).toEqual([how, 1, plain]);
+      expect(plain).not.toBe(await page.evaluate(() => getComputedStyle(document.getElementById('exact-root')).color));
+    } finally { await browser.close(); server.stop(true); }
+  }, {}, {}, how);
 }, 240000);
 
 // A virtualized list's fixed children and its rows carry their regions' anchors as any element's do, and with fixed

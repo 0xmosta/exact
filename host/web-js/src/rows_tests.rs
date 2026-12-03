@@ -445,24 +445,30 @@ fn a_native_button_marks_a_bound_cap() {
 }
 
 /// A native button's face reads its gap and direction from custom properties on the button itself, which the
-/// sheet resets on each button (index.html), so a bound row writes them there and on no other element.
+/// sheet resets on each button (index.html), so a bound row writes them there and on no other element: not on a
+/// button that holds its own content or whose appearance is `none`, which has no face.
 #[test]
 fn only_a_native_button_writes_its_face_rows() {
-    let js = |node: &str| {
+    let js = |node: &str, child: &str| {
         let source = format!(
-            "component App\n  state g = 8\n  state d = \"row\"\n  view\n    {node} gap=g flex-direction=d\n      text \"Go\"\n"
+            "component App\n  state g = 8\n  state d = \"row\"\n  view\n    {node}\n{child}"
         );
         crate::emit::emit(&contract::compile(&source).unwrap(), false, false)
             .unwrap()
             .js
     };
-    let button = js("button");
-    for face in ["--exact-button-row-gap", "--exact-button-columns"] {
+    let button = js("button \"Go\" buttonStyle=\"bordered\" gap=g", "");
+    for face in ["--exact-button-row-gap", "--exact-button-column-space"] {
         assert!(button.contains(face), "{face}: {button}");
     }
-    let column = js("column");
-    assert!(column.contains("\"row-gap\"") && column.contains("\"flex-direction\""));
-    assert!(!column.contains("--exact-button-"), "{column}");
+    for other in ["column", "button", "button appearance=\"none\""] {
+        let js = js(
+            &format!("{other} gap=g flex-direction=d"),
+            "      text \"Go\"\n",
+        );
+        assert!(js.contains("\"row-gap\"") && js.contains("\"flex-direction\""));
+        assert!(!js.contains("--exact-button-"), "{other}: {js}");
+    }
 }
 
 /// A bound row's paint fact is kept on the element (tree.js `Pf`), under its binding's kind and row, and in no

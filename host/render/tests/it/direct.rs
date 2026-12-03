@@ -265,6 +265,7 @@ component Hero
   view
     main navigationKey="home" navigationBack="back"
       column navigationKey="home"
+        head description="A hero"
         header
           text "**Hero** route" markup="markdown" role="heading" aria-level=1
         image "data:image/png;base64,AA==" alt="Inline"
@@ -301,6 +302,8 @@ component Hero
     );
     let check = |page: &str| {
         assert!(page.contains("<title>Hero route</title>"), "{page}");
+        // The head's place, which the JavaScript runtime adopts (mount.js `hd`).
+        assert_eq!(page.matches("<template></template>").count(), 1, "{page}");
         let link = "<link rel=\"preload\" as=\"image\" href=\"assets/hero.png?one=1&amp;two=2\" crossorigin=\"anonymous\" fetchpriority=\"high\">";
         let at = page.find(link).expect("the hero preload");
         assert!(at < page.find("<div id=\"exact-root\">").unwrap());

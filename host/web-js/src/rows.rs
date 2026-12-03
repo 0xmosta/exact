@@ -691,8 +691,8 @@ impl Em<'_> {
                 .collect(),
         };
         // A native button's face reads these rows' copies from the button itself, where the sheet resets each
-        // (button_css.rs `rows`, index.html): no other element writes them.
-        if parts.tag != "button"
+        // (button_css.rs `face`, index.html): no other element writes them, a bare `<button>` included.
+        if !button
             && matches!(
                 id,
                 StyleId::ColumnGap

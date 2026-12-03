@@ -99,9 +99,10 @@ test('waiting server rows retain layout and exclusion facts for their adopted re
   const waiting = add(holder, 'box', { layout: '', position: 'absolute', wrap: '' });
   globalThis.__exactRender = true;
   try { paintFlush(); } finally { delete globalThis.__exactRender; }
+  // A served row is its attributes alone: the summary the render wrote, and none of what the element held.
+  expect(waiting.hasAttribute('data-exact-paint')).toBe(true);
+  for (const held of ['$pf', '$paint', '$paintFacts']) delete waiting[held];
   paintWait(waiting);
-  // The Rust document has the paint summary before template attributes arrive.
-  for (const fact of ['layout', 'position', 'wrap']) delete waiting.$pf[fact];
   paintFacts(holder); paintFlush();
   expect(holder.style.isolation).toBe('isolate');
   expect(paragraph.style.isolation).toBe('isolate');

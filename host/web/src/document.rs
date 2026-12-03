@@ -1070,7 +1070,18 @@ impl<S: Source> Walk<'_, '_, S> {
         // and the potentials. The kernel's bits name no control and count a z-index as stacking.
         let flags = match self.tables.is_some() && attrs.iter().any(|(n, _)| n == "data-exact-f") {
             true => {
-                said | u32::from(paint.potentials.z) << 4
+                // A bound row's fact is in no attribute (tree.js `Pf`), and a row that waits to adopt is
+                // decided by this summary alone. So it says what the kernel, which holds the bound rows,
+                // decided of the node and the template's facts do not: that it is positioned, that it stacks
+                // (told from a z-index only where the node has none), or that it stacks by the host's policy
+                // (`given`: the policy paint.js `own` reads from the facts).
+                let given = said & 4 != 0
+                    || said & 24576 == 24576 && (said & 32768 != 0 || said & 196608 == 196608);
+                let bound = u32::from(waiting.positioned)
+                    | u32::from(waiting.stacks && !waiting.policy && z == "null") << 1
+                    | u32::from(waiting.policy && !given) << 2;
+                said | bound
+                    | u32::from(paint.potentials.z) << 4
                     | u32::from(paint.potentials.level0) << 5
                     | u32::from(holds_layout) << 2
             }
