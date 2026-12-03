@@ -118,6 +118,11 @@ loses its query.
 - On the home page, a click sends `home_click` (section, link text, link URL), and a section that
   scrolls into view sends `home_section_view`. The section is the nearest `data-home-section`, a
   word that `app.json` declares under `data`.
+- Each WebMCP tool call sends `webmcp_tool_call` with the tool's name, the call's outcome (`ok`,
+  `failed`, `refused` or another the runtime gives) and the path where the call started. The script
+  wraps `document.modelContext.registerTool`, so it sees only the tools registered after it runs. An
+  `async` script runs before the `load` event, and the runtime starts after `load`, unless a click on
+  an interactive control starts it sooner. The calls on that page then go unreported.
 - A new event or parameter goes in both files: the worker drops what its list does not name.
   `tests/browser.test.mjs` answers `https://exact.expo.dev` from the local build and records what the
   page posts, and `tests/worker.test.ts` covers what the worker forwards.

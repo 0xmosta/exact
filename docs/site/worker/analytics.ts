@@ -15,6 +15,7 @@ const EVENTS: Record<string, readonly string[]> = {
   page_vote_down: ['event_category', 'value'],
   home_click: ['section', 'link_text', 'link_url'],
   home_section_view: ['section'],
+  webmcp_tool_call: ['webmcp_tool_name', 'webmcp_outcome', 'webmcp_tool_page'],
 };
 // GA4's limits on a parameter's length; any other value is cut at 100 characters.
 const LENGTHS: Record<string, number> = { page_location: 1000, page_referrer: 420, page_title: 300 };

@@ -51,6 +51,21 @@
   }
   addEventListener('popstate', reportPageView);
 
+  const modelContext = document.modelContext;
+  const registerTool = modelContext?.registerTool;
+  if (registerTool) {
+    modelContext.registerTool = (tool, ...options) => registerTool.call(modelContext, {
+      ...tool,
+      execute: (...args) => {
+        const page = location.pathname;
+        return tool.execute(...args).then(result => {
+          send('webmcp_tool_call', { webmcp_tool_name: tool.name, webmcp_outcome: result?.outcome, webmcp_tool_page: page });
+          return result;
+        });
+      },
+    }, ...options);
+  }
+
   const linkText = control => control.getAttribute('aria-label') ?? control.innerText.trim().split('\n')[0];
   const homeSection = control =>
     control.closest('[data-home-section]')?.dataset.homeSection ?? control.closest('header, main, footer')?.localName ?? 'sidebar';
