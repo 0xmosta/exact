@@ -42,7 +42,7 @@ final class CollectionPageBandIOSTests: XCTestCase {
     }
 
     /// A batch that moves a list out from under a safe area, and one that moves it back, read its new insets as they
-    /// end (`portInsets` lays the list out to read them; nothing else lays it out before the asserts), and the list keeps
+    /// end (`batchPortInsets` lays the list out to read them; nothing else lays it out before the asserts), and the list keeps
     /// its `scrollTop` through both.
     func testABatchThatMovesAListOutFromUnderASafeAreaReadsItsNewInsets() throws {
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 300, height: 400))
@@ -67,18 +67,21 @@ final class CollectionPageBandIOSTests: XCTestCase {
         let node = try XCTUnwrap(p.views[1]), scroll = try XCTUnwrap(node.scroll)
         scroll.contentInsetAdjustmentBehavior = .always
         window.layoutIfNeeded()
-        XCTAssertEqual(scroll.adjustedContentInset.top, 100, "the list starts under the safe area")
+        // The 100 points add to a top safe area the window has from its device
+        let safeTop = host.view.safeAreaInsets.top
+        XCTAssertGreaterThanOrEqual(safeTop, 100)
+        XCTAssertEqual(scroll.adjustedContentInset.top, safeTop, "the list starts under the safe area")
         scroll.contentOffset.y = 200
         window.layoutIfNeeded()
         func scrollTop() -> CGFloat { scroll.contentOffset.y + node.scrollTopInset(scroll) }
         let top = scrollTop()
-        p.apply(wireBatch([["op": "frame", "id": 1, "x": 0, "y": 150, "w": 300, "h": 250]]))
+        p.apply(wireBatch([["op": "frame", "id": 1, "x": 0, "y": safeTop + 50, "w": 300, "h": 350 - safeTop]]))
         XCTAssertEqual(scroll.adjustedContentInset.top, 0, "out from under the safe area as the batch ends")
         XCTAssertEqual(scrollTop(), top, accuracy: 0.5)
         window.layoutIfNeeded()
         XCTAssertEqual(scrollTop(), top, accuracy: 0.5, "and through the frame's layout")
         p.apply(wireBatch([["op": "frame", "id": 1, "x": 0, "y": 0, "w": 300, "h": 400]]))
-        XCTAssertEqual(scroll.adjustedContentInset.top, 100, "back under it as the batch ends")
+        XCTAssertEqual(scroll.adjustedContentInset.top, safeTop, "back under it as the batch ends")
         XCTAssertEqual(scrollTop(), top, accuracy: 0.5)
         window.layoutIfNeeded()
         XCTAssertEqual(scrollTop(), top, accuracy: 0.5)

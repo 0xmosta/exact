@@ -1084,25 +1084,37 @@ final class SearchLevelsIOSTests: XCTestCase {
             return !fixture.agent.nativeInFlight() && field.window === sceneWindow && (keyboard.isEmpty || box.maxY <= keyboard.minY)
         }
         XCTAssertTrue(fixture.search.controller.isActive, fixture.searchFacts)
-        let active = try fixture.touchTree(touch)
-        let editors = active.filter {
-            $0["type"] as? String == "SearchField" && $0["identifier"] as? String == "search"
+        // UIKit can expose Close beside the field in the accessibility tree. It moves there after the field has
+        // landed above the keys, so the tree is read until it shows one.
+        var active: [[String: Any]] = [], editors: [CGRect] = [], closes: [CGRect] = [], keyboard = CGRect.zero
+        var unread: Error?, read = Date.distantPast
+        waitFor("UIKit exposes one Close button beside the Search field", facts: {
+            "\(editors.count) Search fields with the fixture's identifier at \(editors), \(closes.count) Close buttons beside, keyboard \(keyboard). \(buttonFacts(active))"
+        }) {
+            // The first tree that shows it, or a read's error, is the answer: `waitFor` asks once more after it has one
+            if closes.count == 1 || unread != nil { return true }
+            guard Date().timeIntervalSince(read) >= 0.05 else { return false }
+            do { active = try fixture.touchTree(touch) } catch { unread = error; return true }
+            read = Date()
+            keyboard = keyboardFrame()
+            editors = active.filter { $0["type"] as? String == "SearchField" && $0["identifier"] as? String == "search" }.compactMap(frameOf)
+            closes = []
+            guard editors.count == 1 else { return false }
+            let editor = editors[0]
+            closes = active.compactMap { element -> CGRect? in
+                guard isButton(element), ["close", "cancel"].contains((element["label"] as? String ?? "").lowercased()),
+                      let button = frameOf(element), !button.isEmpty else { return nil }
+                let gap = button.minX - editor.maxX
+                let point = midpointInWindow(button)
+                guard (0...editor.height).contains(gap), (editor.minY...editor.maxY).contains(button.midY),
+                      sceneWindow.bounds.contains(point), !keyboard.contains(point) else { return nil }
+                return button
+            }
+            return closes.count == 1
         }
-        let editor = try XCTUnwrap(editors.count == 1 ? editors.first.flatMap(frameOf) : nil,
-                                  "UIKit exposed \(editors.count) Search fields with the fixture's identifier. \(buttonFacts(active))")
-        let keyboard = keyboardFrame()
-        // UIKit can expose Close beside the field in the accessibility tree.
-        let closes = active.compactMap { element -> CGRect? in
-            guard isButton(element), ["close", "cancel"].contains((element["label"] as? String ?? "").lowercased()),
-                  let button = frameOf(element), !button.isEmpty else { return nil }
-            let gap = button.minX - editor.maxX
-            let point = midpointInWindow(button)
-            guard (0...editor.height).contains(gap), (editor.minY...editor.maxY).contains(button.midY),
-                  sceneWindow.bounds.contains(point), !keyboard.contains(point) else { return nil }
-            return button
-        }
-        let close = try XCTUnwrap(closes.count == 1 ? closes.first : nil,
-                                 "UIKit exposed \(closes.count) Close buttons beside Search at \(editor), keyboard \(keyboard). \(buttonFacts(active))")
+        if let unread { throw unread }
+        let close = try XCTUnwrap(closes.count == 1 ? closes.first : nil)
+        XCTAssertTrue(fixture.search.bindEditor().isFirstResponder, "the search is still edited. \(fixture.searchFacts)")
         try tapUIKit(at: close)
         waitFor("the native Close collapses search", facts: { "Close \(close), keyboard \(keyboard), \(fixture.searchFacts)" }) {
             !fixture.search.controller.isActive && !fixture.agent.nativeInFlight()
@@ -1111,9 +1123,14 @@ final class SearchLevelsIOSTests: XCTestCase {
         XCTAssertEqual(fixture.count("emptyEdits"), 0)
         XCTAssertEqual(try fixture.value(), "Fuji")
 
+        // The field UIKit collapses can still cover the button once the search is inactive, and the aim refuses a covered button
+        var reply: [String: Any] = [:]
+        waitFor("the collapsing field uncovers the Search button", facts: { "\(reply), \(fixture.searchFacts)" }) {
+            if reply["aim"] == nil { reply = fixture.agent.aim(["id": Int(node.id), "aim": ["press": true]]) }
+            return reply["aim"] != nil
+        }
         let inactive = try fixture.touchTree(touch)
         let button = try searchFrame(inactive)
-        let reply = fixture.agent.aim(["id": Int(node.id), "aim": ["press": true]])
         let aim = try XCTUnwrap(reply["aim"] as? [String: Any], "\(reply), \(buttonFacts(inactive, button: button))")
         let point = try XCTUnwrap((aim["point"] as? [Double]).flatMap { $0.count == 2 ? CGPoint(x: $0[0], y: $0[1]) : nil }, "\(aim)")
         let frame = scene.coordinateSpace.convert(button, from: sceneWindow.screen.coordinateSpace)

@@ -14,30 +14,21 @@ final class OwnerScrollMacTests: XCTestCase {
     override func tearDown() { window?.close(); window = nil; ExactSession.asyncFills = false }
 
     func testAListScrolledWithSlicesOnTheOwnerKeepsItsRows() throws {
-        try caltrainArchive()
         _ = NSApplication.shared
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
         let source = """
-        shape Location
-          lat: number
-          lon: number
-        shape Station
-          id: string
-          name: string
-          zone: number
-          distance: number
         component App
-          resource location = defaultLocation() as shape Location
-          resource allStations = stations(location) as shape Station[]
+          state seed = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+          derive rows = seed.concat(seed).map((x, i) => i)
           view
             column width="100%" height="100%"
               list virtualized=true estimated-item-height=60 flex=1 min-height=0 width="100%" testId="feed"
-                for s in allStations key=s.id
+                for r in rows key=`k${r}`
                   column width="100%" padding=8
-                    text `${s.name}: a paragraph long enough to wrap across the row several times, so measuring and painting both shape lines, zone ${s.zone}`
-                    text `${s.name} again: a second paragraph, measured on the owner and painted on main at the same moment`
+                    text `Row ${r}: a paragraph long enough to wrap across the row several times, so measuring and painting both shape lines`
+                    text `Row ${r} again: a second paragraph, measured on the owner and painted on main at the same moment`
 
         """
         try source.write(to: dir.appendingPathComponent("app.contract"), atomically: true, encoding: .utf8)
@@ -65,6 +56,11 @@ final class OwnerScrollMacTests: XCTestCase {
         let clip = try XCTUnwrap(list.scroll?.contentView)
         let extent = (list.scroll?.documentView?.frame.height ?? 0) - clip.bounds.height
         XCTAssertGreaterThan(extent, 500, "the list is taller than its port")
+        // A Mac list keeps rows built well past its port, and a scroll that stays among them asks the owner for none.
+        XCTAssertLessThan(session.presenter.listHost.snapshot(list.id)?.rows.count ?? 0, 20, "the scroll has rows left to build")
+        var fills = 0
+        session.onLandForTests = { kind, _ in if case .fill = kind { fills += 1 } }
+        defer { session.onLandForTests = nil }
         // Down and back, twice, a little each frame, as a scroll arrives.
         for _ in 0..<2 {
             for y in stride(from: 0.0, through: extent, by: 45) { clip.scroll(to: NSPoint(x: 0, y: y)); spin(0.004) }
@@ -72,7 +68,7 @@ final class OwnerScrollMacTests: XCTestCase {
         }
         session.drainFill()
         spin(0.1)
-        XCTAssertFalse(session.presenter.listHost.fillLatency.isEmpty, "slices were built on the owner")
+        XCTAssertGreaterThan(fills, 0, "the scroll's slices were built on the owner")
         XCTAssertGreaterThan(list.subviewsDeep.count, 3, "the list still shows rows")
     }
 }
