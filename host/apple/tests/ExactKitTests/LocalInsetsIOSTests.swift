@@ -16,6 +16,8 @@ import XCTest
 /// the scroller is content: the scroller gets no inset for it.
 /// And over `scripts/fixtures/root-overlay.contract`, a box over the routes
 /// covers the screen and pads its rows by the insets it reads.
+/// And over `host/apple/tests/fixtures/route-own-inset.contract`, a route its
+/// own side inset places.
 final class LocalInsetsIOSTests: XCTestCase {
     private var window: UIWindow?
     private var sessions: [ExactSession] = []
@@ -110,6 +112,34 @@ final class LocalInsetsIOSTests: XCTestCase {
         let probe = try XCTUnwrap(node(session, "root-probe"))
         XCTAssertEqual(probe.bounds.height, view.safeAreaInsets.top, accuracy: 0.5, "outside every route, the screen's top inset, though env() is 0")
         XCTAssertEqual(session.presenter.insets.top, 0, "env() stays the document's")
+    }
+
+    /// Under the owner layout a route placed by its own left inset (`left="var(--exact-safe-area-inset-left)"`,
+    /// `host/apple/tests/fixtures/route-own-inset.contract`) is set in by a side band once: its content root starts
+    /// past the band (LLP 1123 D3), where the route's inset reads 0, so the card in its padded column starts at the
+    /// band's width plus the padding. On the default layout moving the route past the band takes away the inset that
+    /// moved it, and the route does not settle.
+    func testUnderTheOwnerLayoutARoutePlacedByItsOwnSideInsetIsSetInByTheBandOnce() throws {
+        guard let scene = hostedWindowScene() else { throw missing("scene", "the bars and the safe area are a scene window's") }
+        let (session, view) = try fixture(scene, "ROUTE_OWN_INSET", ownerLayout: true)
+        let navigation = session.presenter.navigationHost, agent = Agent(session: session)
+        waitFor("the route shows") { self.node(session, "card") != nil }
+        let route = try XCTUnwrap(node(session, "route")), card = try XCTUnwrap(node(session, "card"))
+        // A side band, as a landscape iPhone's, past any the device has
+        let band = view.safeAreaInsets.left + 62
+        try XCTUnwrap(window?.rootViewController).additionalSafeAreaInsets.left = 62
+        func facts() -> String {
+            "route=\(onScreen(route)), card=\(onScreen(card)), safe=\(view.safeAreaInsets), local=\(String(describing: navigation.localInsets.wanted[route.id]))"
+        }
+        func rests() -> Bool {
+            abs(view.safeAreaInsets.left - band) < 0.5 && abs(onScreen(route).minX - band) < 0.5 && abs(onScreen(card).minX - band - 16) < 0.5
+                && navigation.localInsets.wanted[route.id]?[3] == 0 && !navigation.coversAnswerOwed && session.isIdle && !agent.nativeInFlight()
+        }
+        waitFor("the route rests past the band, where it reads no left inset, its card 16 points in", facts: facts) { rests() }
+        // A measure taken at rest moves nothing
+        navigation.reportCovers()
+        waitFor("the measure is answered", facts: facts) { session.isIdle && !navigation.coversAnswerOwed }
+        XCTAssertTrue(rests(), "the route stays where it rested. \(facts())")
     }
 
     func testABoxOverTheRoutesCoversTheScreenAndPadsItsRows() throws {

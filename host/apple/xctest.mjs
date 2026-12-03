@@ -322,6 +322,8 @@ export function compileFixtures(root, run, env, dir, prefix, appId) {
   contract([resolve(root, 'host/apple/tests/fixtures/timer-admission.contract'), '-o', env[`${prefix}_TIMER_ADMISSION_PLAN`] = resolve(dir, 'timer-admission.plan')]);
   // NativeTargetIOSTests': four boxes, each padding one edge by a registered target's inset.
   contract([resolve(root, 'host/apple/tests/fixtures/registered-target.contract'), '-o', env[`${prefix}_REGISTERED_TARGET_PLAN`] = resolve(dir, 'registered-target.plan')]);
+  // LocalInsetsIOSTests': a route placed by its own left inset.
+  contract([resolve(root, 'host/apple/tests/fixtures/route-own-inset.contract'), '-o', env[`${prefix}_ROUTE_OWN_INSET_PLAN`] = resolve(dir, 'route-own-inset.plan')]);
   contract([resolve(root, 'host/apple/tests/fixtures/reset-gate.contract'), '-o', env[`${prefix}_RESET_GATE_PLAN`] = resolve(dir, 'reset-gate.plan')]);
   contract([resolve(root, 'host/apple/tests/fixtures/still-page.contract'), '-o', env[`${prefix}_STILL_PAGE_PLAN`] = resolve(dir, 'still-page.plan')]);
   contract([resolve(root, 'host/apple/tests/fixtures/reset-gate-admission.contract'), '-o', env[`${prefix}_RESET_GATE_ADMISSION_PLAN`] = resolve(dir, 'reset-gate-admission.plan')]);

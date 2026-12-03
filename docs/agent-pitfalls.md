@@ -842,6 +842,17 @@ This list holds what the [agent guide](contract-for-agents.md)'s rules don't mak
   itself, so a route with a bar that also pads its own top clears the status bar twice
   there: leave that route's top to its bar. (Signal Clone, build 5; LLP 1123 D3,
   2026-11-12.)
+- **A route placed by its own side inset does not settle on iOS.** Where a side
+  inset is not zero (a landscape iPhone), a route with
+  `left="var(--exact-safe-area-inset-left)"` is laid out again and again: past the
+  sensor housing with its content cleared of the housing a second time, then at the
+  screen's edge with nothing cleared. Cause: inside a route the inset is the route's
+  own, what of the housing reaches its box (LLP 1123 D9), so moving the route past
+  the housing takes away the inset that moved it, and moving back restores it. Fix:
+  leave the route at the edge (`left=0`, or `inset=0`), where the host clears its
+  sides; to write that clearance yourself, pad the route there with the inset
+  (`padding-left="var(--exact-safe-area-inset-left)"`, credited, so it counts once).
+  (An iPhone 17 Pro simulator, iOS 26.5, 2026-12-03.)
 - **A full-bleed picture stops at an iPhone Duo's side bar.** A hero under
   `navigationBar="transparent"` filled the width on an upright phone; on an unfolded
   Duo it stopped 84 points short of the right edge, with a strip of the page's colour
