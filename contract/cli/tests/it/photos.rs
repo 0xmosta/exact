@@ -224,6 +224,44 @@ fn a_read_ticket_offers_limited_and_the_status_answers_both() {
     assert_eq!(told["preferred"]["photoLibraryStatus"]["access"], "limited");
 }
 
+#[test]
+fn web_photo_library_status_keeps_both_permission_fields_unknown() {
+    let app = App::new("web-status", false);
+    let (plan, _) = contract::compile_path_all(&app.0.join("app.contract"), false).unwrap();
+    let mut r = Runner::boot(
+        plan,
+        boxed(Grants(BOTH)),
+        exact_kernel::Kernel::with_monospace(),
+        Default::default(),
+        "/",
+    )
+    .unwrap();
+    let status = |r: &Runner<Source>| {
+        let state: Json =
+            serde_json::from_str(&exact_runner::agent::handle(r, r#"{"op":"state"}"#)).unwrap();
+        state["resources"]["status"].clone()
+    };
+    let expected = json!({
+        "available": false,
+        "state": "unknown",
+        "access": "none",
+        "addState": "unknown",
+        "apple": null,
+        "android": null
+    });
+    r.set_module_target("web");
+    assert!(r.apply_announced().1.is_none());
+    assert_eq!(status(&r), expected);
+
+    r.extension_agent(r#"{"op":"prefer","permission":{"photos":"granted"}}"#)
+        .unwrap()
+        .1
+        .unwrap();
+    assert!(r.apply_announced().1.is_none());
+    assert_eq!(state(&r)["photos"]["permissions"]["photos"], "granted");
+    assert_eq!(status(&r), expected);
+}
+
 /// The selection sheet is a ticket under limited access, whose typed ids
 /// become the agent's `selection` and reach the implementation, which then
 /// answers the call (§10, D11 item 3).

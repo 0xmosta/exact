@@ -34,8 +34,14 @@ pub(super) fn statuses(sub: &Json, declared: &str) -> Vec<Json> {
     out
 }
 
-// An unavailable target keeps the status its declaration gives it (LLP 1133.030 D7).
+// The web's declared field comes first, then the status of an unavailable target
+// (LLP 1133.030 D7).
 pub(super) fn fixed_state<'a>(sub: &'a Json, target: &str, field: &str) -> Option<&'a str> {
+    if target == "web" {
+        if let Some(state) = super::ceremony::at(&sub["web"], field).and_then(Json::as_str) {
+            return Some(state);
+        }
+    }
     let restricted = &sub["targets"][target];
     if restricted["available"] != false {
         return None;
@@ -594,4 +600,32 @@ fn typed_list(text: &str) -> Json {
         .ok()
         .filter(Json::is_array)
         .unwrap_or(Json::Array(listed))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{fixed_state, json};
+
+    #[test]
+    fn web_status_takes_precedence_on_web() {
+        let field = "permission.state";
+        let mut sub = json!({
+            "default": {"permission": {"state": "prompt"}},
+            "targets": {
+                "web": {"available": false, "permission": {"state": "denied"}},
+                "macos": {"available": false}
+            },
+            "web": {"permission": {"state": "unknown"}}
+        });
+        assert_eq!(fixed_state(&sub, "web", field), Some("unknown"));
+        assert_eq!(fixed_state(&sub, "macos", field), Some("prompt"));
+
+        sub["targets"]["web"] = json!({"available": false});
+        assert_eq!(fixed_state(&sub, "web", field), Some("unknown"));
+
+        sub.as_object_mut().unwrap().remove("web");
+        assert_eq!(fixed_state(&sub, "web", field), Some("prompt"));
+        sub["targets"]["web"]["permission"] = json!({"state": "denied"});
+        assert_eq!(fixed_state(&sub, "web", field), Some("denied"));
+    }
 }

@@ -46,10 +46,20 @@
 //   codes while allowing each host's error message (LLP 1097 D8).
 //   A scripted step other than `clock` that the reference
 //   refuses fails, unless it is written `refused <op>`: then both pages
-//   must refuse it with the same first line of message, and the Linux
+//   must refuse it for the same reason, and the Linux
 //   host, when the operation is one Linux performs, must refuse it too (its wording is
-//   not compared). Unknown, incomplete or extra words, and input labelled
+//   not compared). A reason is the first line of a refusal without what is the
+//   page's own: its runner's id for the view, a tap's point and the name of
+//   what covers it. Unknown, incomplete or extra words, and input labelled
 //   malformed by any driver or host, fail as "not a step", even if written `refused`.
+//   After the script the drive taps pressable testIds, each once, up to
+//   --steps of them. A tap the reference refuses is asked of the JS page too:
+//   refused there for the same reason it is an agreed step; taken, or refused
+//   for another reason, it fails. The pages are compared after it under the
+//   step's name with `(refused)`, since a refused tap may have scrolled its
+//   target into view. Input the driver calls malformed and a CDP call that
+//   failed are failures, not refusals. Under --browser a tap Chrome refuses
+//   is skipped.
 //   Under --browser drag, down, move, up and pinch are skipped, marked or not.
 //   Every page freezes media time (`mediaClock: 'frozen'`: rate 0 from a
 //   media element's first load): a playing video would otherwise follow the
@@ -104,12 +114,12 @@ import { basename, dirname, extname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { conformArgs } from './conform-args.mjs';
 import { withoutSlots } from './conform-linux.mjs';
-import { WASM_UNBOUND, markUnbound, referenceTapRefused } from './conform-marked.mjs';
+import { WASM_UNBOUND, markUnbound } from './conform-marked.mjs';
 import { clockOnAll, failedTests, parseStep } from './conform-steps.mjs';
 import { pageCut, uncut } from './conform-cut.mjs';
 import { open } from '../../scripts/agent.mjs';
 import { reloadWeb } from '../../scripts/agent-test.mjs';
-import { refuseStale, webChanges } from '../../scripts/agent-launch.mjs';
+import { cdpFailureContext, refuseStale, webChanges } from '../../scripts/agent-launch.mjs';
 import { poolBrowsers, probePlaywrightBrowser } from '../../scripts/agent-playwright.mjs';
 import { HOST_DEV, linuxBinary, resolveApp } from '../../scripts/app.mjs';
 import { closeFilesystemReader } from '../../scripts/filesystem.mjs';
@@ -729,6 +739,11 @@ async function drive(t, report, targetFail, dir, ws, js) {
     };
     await bounds('boot');
     let tree = await compare('boot');
+    // What covers a tap is named by its view id where its element carries one, else by its tag: each page's own.
+    const refusalReason = line => line.replace(/^(no view|view|checkbox|radio|select) \d+(?= |$)/, '$1').replace(/^tap #\d+ at \([^)]*\): /, 'tap: ')
+      .replace(/^tap: (?:node #\d+|[a-z][\w-]*)(?= covers its middle|, which holds it, is under the point)/, 'tap: a view');
+    // No refusal: malformed input is not a step, and after a failed CDP call the tap may or may not have been delivered.
+    const notRefusal = e => e.malformed === true || cdpFailureContext(e) != null;
     // Once only the reference took a step, the two pages differ by that step:
     // later compares would report its consequences, not new differences.
     if (existsSync(script)) for (const line of readFileSync(script, 'utf8').split('\n').map(l => l.trim()).filter(l => l && !l.startsWith('#'))) {
@@ -773,7 +788,7 @@ async function drive(t, report, targetFail, dir, ws, js) {
         if (!mustRefuse && jsRefused !== null && refused === null) { fail(line, `${other}: ${jsRefused}`); peer.active = false; return; }
         if (jsRefused === null) answered(other);
         if ((refused === null) !== (jsRefused === null)) { peer.active = false; return; }
-        if (mustRefuse && refused !== null && jsRefused !== null && refused !== jsRefused) fail(line, `refusal: ${reference} «${refused}» ${other} «${jsRefused}»`);
+        if (mustRefuse && refused !== null && jsRefused !== null && refusalReason(refused) !== refusalReason(jsRefused)) fail(line, `refusal: ${reference} «${refused}» ${other} «${jsRefused}»`);
       });
       if (diverged) break;
       // A page-only operation a page took ends the Linux comparison. If both
@@ -791,18 +806,34 @@ async function drive(t, report, targetFail, dir, ws, js) {
       const next = tree.nodes.find(n => (n.handlers ?? []).includes('press') && n.props?.testId && !tapped.has(n.props.testId));
       if (!next) break;
       const id = next.props.testId; tapped.add(id);
-      let ok = true;
-      try { await W.tap(id); } catch (e) { ok = false; referenceTapRefused({ target: t.name, step: `tap ${id}`, why: `${reference}: ${e.message.split('\n')[0]}`, crossBrowser, fail, report: { steps: { push: recordStep } } }); }
-      if (!ok) continue;
-      await eachPeer(`tap ${id}`, async peer => {
-        try { await J.tap(id); } catch (e) { fail(`tap ${id}`, `${other}: ${e.message.split('\n')[0]}`); peer.active = false; }
+      const step = `tap ${id}`;
+      let refused = null;
+      try { await W.tap(id); } catch (e) { if (notRefusal(e)) { fail(step, e.message.split('\n')[0]); continue; } refused = e.message.split('\n')[0]; }
+      if (refused !== null && crossBrowser) {
+        recordStep({ target: t.name, step, skipped: `${reference}: ${refused}` });
+        continue;
+      }
+      await eachPeer(step, async peer => {
+        let jsRefused = null;
+        try { await J.tap(id); } catch (e) { if (notRefusal(e)) { fail(step, `${other}: ${e.message.split('\n')[0]}`); peer.active = false; return; } jsRefused = e.message.split('\n')[0]; }
+        if (refused === null && jsRefused === null) return;
+        if (refused !== null && jsRefused !== null) {
+          const reason = refusalReason(refused);
+          if (reason === refusalReason(jsRefused)) recordStep({ target: t.name, step, refused: `${reason} on ${reference}, ${other}` });
+          else fail(step, `refusal: ${reference} «${refused}» ${other} «${jsRefused}»`);
+          return;
+        }
+        fail(step, refused === null ? `${other}: ${jsRefused}` : `${other}: answered where ${reference} refused (${refused})`);
+        peer.active = false;
       });
       if (diverged) break;
-      await onLinux(`tap ${id}`, L => L.tap(id));
+      if (refused === null) await onLinux(step, L => L.tap(id));
+      // Linux, not asked a tap the pages refused, is not held at this checkpoint to what `LINUX_APART` says of the tap.
+      const checkpoint = refused === null ? step : `${step} (refused)`;
       // What the press sent lands on both first (a fetch races the compare otherwise).
-      await settle(`tap ${id}`);
-      await bounds(`tap ${id}`);
-      tree = await compare(`tap ${id}`);
+      await settle(checkpoint);
+      await bounds(checkpoint);
+      tree = await compare(checkpoint);
     }
     if (!diverged) {
       await clockAll('clock +60000', '+60000', 'clock +60000');
@@ -1218,7 +1249,7 @@ for (const reason of new Set(marked.map(([, m]) => m.reason))) {
 }
 const refusals = report.steps.filter(x => x.refused);
 if (refusals.length) {
-  lines.push('## Clock refusals compared', '');
+  lines.push('## Refusals compared', '');
   for (const x of refusals) lines.push(`- **${x.browser ? `${x.browser} / ` : ''}${x.target} / ${x.step}** — refused: ${x.refused}`);
   lines.push('');
 }

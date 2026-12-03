@@ -1,5 +1,6 @@
 import { test, expect } from 'bun:test';
 import { conformArgs } from './conform-args.mjs';
+import { markUnbound } from './conform-marked.mjs';
 import { clockOnAll, clockVerdict, failedTests, parseStep } from './conform-steps.mjs';
 import { open } from '../../scripts/agent.mjs';
 import { chromium, launchFacts, suiteBrowser } from '../../scripts/agent-launch.mjs';
@@ -19,10 +20,10 @@ const comparisonSource = readFileSync(resolve(import.meta.dir, 'conform.mjs'), '
 async function fixtureDrive(browser, {
   refuse = null, broken = null, unavailable = null, poison = null, screenshotError = null,
   appTests = false, settleAfterRefusal = false, knownTree = false, evaluate = async () => null, shot = async () => null, cut = [],
-  script = 'tap scripted\nrefused tap refused\nreload\nwheel auto 12\nclock +5',
+  target = 'fixture', autoTapRefusals = [], tapFailure = null, scriptedRefusals = [], script = 'tap scripted\nrefused tap refused\nreload\nwheel auto 12\nclock +5',
 } = {}) {
   const events = [], sessions = [], shots = [];
-  const report = { targets: { fixture: { jsBuild: true } }, steps: [], failures: [], known: [] };
+  const report = { targets: { [target]: { jsBuild: true } }, steps: [], failures: [], known: [] };
   const comparisons = new Function(comparisonSource.slice(comparisonSource.indexOf('async function comparisonTree('), comparisonSource.indexOf('function diffPng('))
     + '; return { diffJSON, diffJSONFields, diffLists, diffLayout, norm };')();
   const deps = {
@@ -31,12 +32,11 @@ async function fixtureDrive(browser, {
     // What the JS page's build cut that a stand-in page holds at every step: `cut`, as `uncut` says each.
     pageCut: () => cut, uncut: async (_evaluate, held) => held,
     STATE_KEYS: ['slots'], LINUX_APART: {}, LINUX_OPS: [], linuxFor: () => null, linuxRef: false,
-    root: '/checkout', here: '/checkout/host/web-js', resolve, parseStep, clockOnAll, failedTests,
+    root: '/checkout', here: '/checkout/host/web-js', resolve, parseStep, clockOnAll, failedTests, cdpFailureContext: e => e.cdp,
     resolveApp: () => ({ dir: '/fixture' }),
     existsSync: path => path.endsWith('.steps') || (appTests && path.endsWith('app.test.contract')),
     readFileSync: path => path.endsWith('.steps') ? script : '',
     reloadWeb: async session => { events.push([session.browser, 'reload']); },
-    referenceTapRefused: () => { throw new Error('unexpected reference refusal'); },
     addSession() {}, storageLine: x => x,
     diffPng: () => 0,
     journal: async session => {
@@ -77,13 +77,15 @@ async function fixtureDrive(browser, {
           if (browser === broken) throw new Error('tree unavailable');
           const nodes = [{ id: 1, type: 'Control', props: { testId: 'auto', text: String(session.value) }, handlers: ['press'] }];
           if (browser !== 'chrome') nodes.unshift({ id: 2, type: 'Control', props: { testId: 'decoy' }, handlers: ['press'] });
+          if (autoTapRefusals.length) nodes.push({ id: 3, type: 'Control', props: { testId: 'next' }, handlers: ['press'] });
           return { nodes };
         },
         tap: async (id, options) => {
           events.push([browser, 'tap', id, options]);
+          if (id === 'auto' && autoTapRefusals[index]) throw Object.assign(new Error(autoTapRefusals[index]), tapFailure);
           if (id === 'refused') {
             session.refused = true;
-            throw new Error(`tap refused: ${settleAfterRefusal && browser === 'firefox' ? 'unavailable' : 'disabled'}`);
+            throw new Error(scriptedRefusals[index] ?? `tap refused: ${settleAfterRefusal && browser === 'firefox' ? 'unavailable' : 'disabled'}`);
           }
           if (browser === refuse && id === 'scripted') throw new Error('tap scripted: unavailable');
           session.value++;
@@ -109,9 +111,9 @@ async function fixtureDrive(browser, {
   const failureSource = comparisonSource.slice(comparisonSource.indexOf('  const fail =', comparisonSource.indexOf('async function target(')), comparisonSource.indexOf('  const dir = resolve(out, t.name)'));
   const fail = new Function('crossBrowsers', 'crossBrowser', 'knownFor', 'report', 't', failureSource + '; return fail;')(
     deps.crossBrowsers, browser, (_app, _step, field, _what, who) => knownTree && who === 'webkit' && field.startsWith('tree.') ? { reason: 'fixture tree difference' } : null,
-    report, { name: 'fixture' },
+    report, { name: target },
   );
-  await drive({ name: 'fixture', app: 'fixture', ...(appTests ? { dist: '/dist' } : { contract: '/fixture.contract' }) }, report, fail, '/out/fixture', { close() {} }, { close() {} });
+  await drive({ name: target, app: target, ...(appTests ? { dist: '/dist' } : { contract: '/fixture.contract' }) }, report, fail, '/out/fixture', { close() {} }, { close() {} });
   return { report, events, sessions, shots };
 }
 
@@ -146,6 +148,58 @@ test('the wasm and JS drive still delivers every step to its two Chrome pages', 
   const cut = await fixtureDrive(null, { cut: ['t:dialog, which its sheet was cut for'] });
   expect(cut.report.failures.filter(f => /^cut: .* has t:dialog, which its sheet was cut for$/.test(f.what)).map(f => f.step))
     .toEqual(cut.report.steps.map(s => s.step));
+});
+
+test("refusals agree when their first lines differ only by what is each page's own", async () => {
+  const covered = ['tap #27 at (116.94, 351.645): node #19 covers its middle; a timer may move it', 'tap #66 at (116.94000244140625, 351.6449890136719): div covers its middle; a timer may move it'];
+  const outside = ['tap #27 at (10, 900): its middle is outside the viewport; scroll it into view first', 'tap #66 at (10.5, 900.25): its middle is outside the viewport; scroll it into view first'];
+  for (const scriptedRefusals of [['view 302 is readonly\nwasm details', 'view 19 is readonly'], ['no view 302', 'no view 19'], covered, outside]) {
+    const run = await fixtureDrive(null, { script: 'refused tap refused', scriptedRefusals });
+    expect(run.report.failures).toEqual([]);
+  }
+  const apart = await fixtureDrive(null, { script: 'refused tap refused', scriptedRefusals: ['view 302 is readonly', 'view 19 is hidden or inert'] });
+  expect(apart.report.failures).toEqual([{ target: 'fixture', step: 'refused tap refused', what: 'refusal: wasm «view 302 is readonly» js «view 19 is hidden or inert»' }]);
+
+  // An automatic tap both pages refuse alike is listed, and the pages are compared after it.
+  const run = await fixtureDrive(null, { script: '', autoTapRefusals: covered });
+  expect(run.report.failures).toEqual([]);
+  expect(run.report.steps.map(s => s.step)).toEqual(['boot', 'tap auto', 'tap auto (refused)', 'tap next', 'clock +60000']);
+  expect(run.report.steps.slice(1, 3)).toEqual([{ target: 'fixture', step: 'tap auto', refused: 'tap: a view covers its middle; a timer may move it on wasm, js' }, { target: 'fixture', step: 'tap auto (refused)', differences: 0 }]);
+  expect(run.events.filter(([, op]) => op === 'clock').map(([, , arg]) => arg))
+    .toEqual(['settle', 'settle', 'settle', 'settle', 'settle', 'settle', '+60000', '+60000']);
+});
+
+test('an automatic tap the pages refuse for different reasons fails the step and the drive continues', async () => {
+  const run = await fixtureDrive(null, { script: '', autoTapRefusals: ['view 27 is hidden or inert', 'no view matches auto by testId, label or text'] });
+  expect(run.report.failures).toEqual([{ target: 'fixture', step: 'tap auto', what: 'refusal: wasm «view 27 is hidden or inert» js «no view matches auto by testId, label or text»' }]);
+  expect(run.report.steps.map(s => s.step)).toEqual(['boot', 'tap auto (refused)', 'tap next', 'clock +60000']);
+  // Malformed input and a failed CDP call are failures, never refusals, on the reference and on the JS page.
+  for (const tapFailure of [{ malformed: true }, { cdp: {} }]) {
+    const failed = await fixtureDrive(null, { script: '', autoTapRefusals: ['Input.dispatchMouseEvent did not answer', 'Input.dispatchMouseEvent did not answer'], tapFailure });
+    expect(failed.report.failures).toEqual([{ target: 'fixture', step: 'tap auto', what: 'Input.dispatchMouseEvent did not answer' }]);
+    expect(failed.report.steps.map(s => s.step)).toEqual(['boot', 'tap next', 'clock +60000']);
+    const onJs = await fixtureDrive(null, { script: '', autoTapRefusals: [null, 'Input.dispatchMouseEvent did not answer'], tapFailure });
+    expect(onJs.report.failures).toEqual([{ target: 'fixture', step: 'tap auto', what: 'js: Input.dispatchMouseEvent did not answer' }]);
+    expect(onJs.report.steps.map(s => s.step)).toEqual(['boot']);
+  }
+});
+
+test('an automatic tap wasm refuses and JS takes fails a marked target and ends the drive', async () => {
+  const run = await fixtureDrive(null, { target: 'recorder', script: '', autoTapRefusals: ['view 27 is hidden or inert'] });
+  markUnbound(run.report);
+  expect(run.report.failures).toEqual([{ target: 'recorder', step: 'tap auto', what: 'js: answered where wasm refused (view 27 is hidden or inert)' }]);
+  expect(run.report.marked).toEqual({});
+  expect(run.report.steps.map(s => s.step)).toEqual(['boot']);
+  expect(run.events.filter(([, op]) => op === 'tap').map(([, , id]) => id)).toEqual(['auto', 'auto']);
+  expect(run.sessions.map(s => s.value)).toEqual([0, 1]);
+});
+
+test('a Chrome automatic tap refusal skips the step in cross-browser mode', async () => {
+  const run = await fixtureDrive('firefox', { script: '', autoTapRefusals: [null, 'view 27 is hidden or inert'] });
+  expect(run.report.failures.filter(f => f.step === 'tap auto')).toEqual([]);
+  expect(run.report.steps[1]).toEqual({ target: 'fixture', browser: 'firefox', step: 'tap auto', skipped: 'chrome: view 27 is hidden or inert' });
+  expect(run.events.filter(([, op, id]) => op === 'tap' && id === 'auto').map(([browser]) => browser)).toEqual(['chrome']);
+  expect(run.report.steps.map(s => s.step)).toEqual(['boot', 'tap auto', 'tap next', 'clock +60000']);
 });
 
 chromeTest('conformance screenshots pin only auto images to one filter, after both pages agree on each image\'s', async () => {
@@ -948,21 +1002,6 @@ test('every wasm-vs-JS comparison site records through differ, which alone tags 
   expect(source.split('\n').filter(l => /\bfail\([^\n]*,\s*(?:true|!crossBrowser)\)/.test(l) && !l.includes('const differ ='))).toEqual([]);
   expect(source).toContain("o.forEach(x => fail(step, 'linux ' + x));");
   expect(source).toContain('ol.forEach(x => fail(step, x.what));');
-  expect(source).toContain('referenceTapRefused({ target: t.name, step: `tap ${id}`');
-});
-
-test("a marked target's refused reference tap stays a failure, never marked; elsewhere it is skipped as before", async () => {
-  const { markUnbound, referenceTapRefused } = await import('./conform-marked.mjs');
-  const report = { failures: [], steps: [] };
-  // The drive's own `fail` (conform.mjs `target`): no field, no difference flag.
-  const failFor = target => (step, what, field = null, difference = false) => { report.failures.push({ target, step, what, ...(field == null ? {} : { field }), ...(difference ? { difference: true } : {}) }); };
-  referenceTapRefused({ target: 'recorder', step: 'tap record', why: 'wasm: tap record: disabled', crossBrowser: undefined, fail: failFor('recorder'), report });
-  referenceTapRefused({ target: 'caltrain', step: 'tap open', why: 'wasm: tap open: hidden', crossBrowser: undefined, fail: failFor('caltrain'), report });
-  referenceTapRefused({ target: 'recorder', step: 'tap stop', why: 'chrome: tap stop: disabled', crossBrowser: 'firefox', fail: failFor('recorder'), report });
-  markUnbound(report);
-  expect(report.marked).toEqual({});
-  expect(report.failures).toEqual([{ target: 'recorder', step: 'tap record', what: 'wasm: tap record: disabled (the reference refused the tap, so the JS page never took it)' }]);
-  expect(report.steps).toEqual([{ target: 'caltrain', step: 'tap open', skipped: 'wasm: tap open: hidden' }, { target: 'recorder', step: 'tap stop', skipped: 'chrome: tap stop: disabled' }]);
 });
 
 test('the marker marks every comparison kind on a marked target and leaves Linux differences failing', async () => {

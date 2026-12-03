@@ -132,6 +132,7 @@ export function modules(rows, bound = {}, views = {}, events = {}) {
     if (row.sub.index === "entries") return rc.value(row);
     if (row.sub.listed) return wk.listed(row.sub.listed, row);
     let v = preferred.has(row.key) ? preferredOver(row) : restricted(row);
+    if (errorCode(v)) return v;
     if (row.sub.web) v = { ...(v ?? {}), ...row.sub.web };
     // The browser keeps no presence secrets (LLP 1133.010 D15), whatever the preferred status says.
     if (row.sub.facts && v && typeof v === "object" && !Array.isArray(v)) {

@@ -775,12 +775,11 @@ impl<D: DataSource> Runner<D> {
         Decision::Now(json!({ "error": "NotSupportedError" }))
     }
 
-    /// A source's preferred value, completed by its `fill`; else its
-    /// default. An interface that is its own substitute takes a partial
-    /// preferred value (LLP 1133.009 D10 item 11), laid over the default
-    /// where the runner answers itself (a status), as does a `partial`
-    /// source's. A default has this target's restrictions laid over it
-    /// (`targets`). Its `facts` are the runner's own, over either.
+    /// A source's filled preference or its default with `targets` restrictions.
+    /// A `partial` source or a status that is its own substitute merges the
+    /// preference into the default (LLP 1133.009 D10 item 11). A preferred
+    /// error is answered as it is. Over any other answer, and where there is
+    /// none, go the `web` members on the web, then the runner's `facts`.
     pub(in crate::runner::modules) fn value_of(&self, row: &ModulesRow) -> Option<Json> {
         let sub = self.substitute(row);
         if let Some(listed) = self.listed_value(row, &sub) {
@@ -798,15 +797,19 @@ impl<D: DataSource> Runner<D> {
         });
         let partial = sub["partial"] == true
             || (sub["implementation"] == true && default.as_ref().is_some_and(Json::is_object));
-        let mut value = match self.preferred(row) {
+        let value = match self.preferred(row) {
             Some(p) if partial && error_code(&p).is_none() => {
                 let mut value = default.unwrap_or(json!({}));
                 admit::overlay(&mut value, &p);
-                value
+                Some(value)
             }
-            Some(p) => p,
-            None => default?,
+            Some(p) => Some(p),
+            None => default,
         };
+        if value.as_ref().is_some_and(|v| error_code(v).is_some()) {
+            return value;
+        }
+        let mut value = admit::web_value(self.host_target(), &sub, value)?;
         for (field, fact) in sub["facts"].as_object().into_iter().flatten() {
             let known = match fact.as_str() {
                 // The host keeps locked secrets (LLP 1133.010 D7).

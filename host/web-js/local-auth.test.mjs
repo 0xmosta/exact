@@ -268,3 +268,9 @@ test('the real local-auth web cell stays unavailable and unsupported', () => wor
     expect(await w.result()).toEqual({ error: 'NotSupportedError' });
   }
 }, { web: true }));
+
+test('a preferred status error survives web fields and host facts', () => world(async w => {
+  const error = { error: 'NotAllowedError' };
+  await w.prefer({ extension: { 'local-auth.localAuthStatus': error } });
+  expect(await w.read()).toEqual(error);
+}, { web: true }));

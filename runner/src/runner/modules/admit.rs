@@ -791,8 +791,45 @@ pub(in crate::runner) fn overlay(value: &mut Json, over: &Json) {
     }
 }
 
+/// On the web, the substitute's `web` fields laid over `value`'s, one level
+/// deep as in `valueOf` for records. For other values, the `web` fields stand alone.
+pub(super) fn web_value(target: &str, sub: &Json, value: Option<Json>) -> Option<Json> {
+    let Some(web) = sub["web"].as_object().filter(|_| target == "web") else {
+        return value;
+    };
+    let mut fields = match value {
+        Some(Json::Object(fields)) => fields,
+        _ => serde_json::Map::new(),
+    };
+    fields.extend(
+        web.iter()
+            .map(|(name, value)| (name.clone(), value.clone())),
+    );
+    Some(Json::Object(fields))
+}
+
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
+    #[test]
+    fn web_fields_replace_top_level_fields() {
+        let sub = json!({"web": {"details": {"state": "unknown"}}});
+        let value =
+            Some(json!({"details": {"state": "prompt", "hint": "system"}, "available": true}));
+        assert_eq!(
+            super::web_value("web", &sub, value.clone()),
+            Some(json!({"details": {"state": "unknown"}, "available": true}))
+        );
+        assert_eq!(super::web_value("macos", &sub, value.clone()), value);
+        for value in [None, Some(json!("prompt")), Some(json!(["prompt"]))] {
+            assert_eq!(
+                super::web_value("web", &sub, value),
+                Some(sub["web"].clone())
+            );
+        }
+    }
+
     /// [`super::fetch_refusal`] in an archive that links I/O.
     fn fetch_refusal(grants: &str, at: &str, given: &str) -> Option<String> {
         super::fetch_refusal(Some(&crate::grants::LINKED), grants, at, given)

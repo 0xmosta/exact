@@ -411,6 +411,65 @@ fn a_default_written_null_is_a_value() {
     assert_eq!(r.value_of(&rows[1]), None);
 }
 
+#[test]
+fn web_status_fields_overlay_the_default_and_preferred_answers() {
+    use serde_json::json;
+    let mut b = PlanBuilder::new(exact_kernel::SCHEMA_DIGEST, 1);
+    let boolean = b.primitive(TypeKind::Bool);
+    let string = b.primitive(TypeKind::String);
+    let status = b.record("Status", &[("state", string), ("available", boolean)]);
+    let availability = b.record("Availability", &[("available", boolean)]);
+    let default = json!({"state": "prompt", "available": true});
+    for (name, ty, sub) in [
+        (
+            "status",
+            status,
+            json!({"default": default, "web": {"state": "unknown"}, "partial": true}),
+        ),
+        (
+            "webStatus",
+            availability,
+            json!({"web": {"available": true}, "facts": {"available": "presence-secrets"}}),
+        ),
+    ] {
+        let source = b.source(name, &[], ty);
+        b.module(
+            source,
+            ("test", "@fixture/test"),
+            name,
+            false,
+            false,
+            "never",
+            "",
+            &sub.to_string(),
+        );
+    }
+    b.node(NodeType::View as u8, None, None, 0, &[], &[], None);
+    let mut r = boot(b.finish().unwrap());
+    let row = r.plan.modules[0].clone();
+    let web_only = r.plan.modules[1].clone();
+    let status = |state: &str, on: bool| Some(json!({"state": state, "available": on}));
+    r.set_module_target("macos");
+    assert_eq!(r.value_of(&row), status("prompt", true));
+    let key = r.key(&row);
+    let preferred = json!({"available": false});
+    r.extensions.preferred.insert(key.clone(), preferred);
+    assert_eq!(r.value_of(&row), status("prompt", false));
+    r.set_module_target("web");
+    assert_eq!(r.value_of(&row), status("unknown", false));
+    r.extensions.preferred.remove(&key);
+    assert_eq!(r.value_of(&row), status("unknown", true));
+    assert_eq!(r.value_of(&web_only), Some(json!({"available": false})));
+    let error = json!({"error": "NotAllowedError"});
+    for row in [&row, &web_only] {
+        let key = r.key(row);
+        r.extensions.preferred.insert(key, error.clone());
+        assert_eq!(r.value_of(row).as_ref(), Some(&error));
+    }
+    r.set_module_target("macos");
+    assert_eq!(r.value_of(&web_only), Some(error));
+}
+
 /// A source with an `ungranted` value reads it while its permission is not
 /// granted, whatever it was given before, and its own value once granted
 /// (a push subscription, LLP 1133.004 §9 P3).
