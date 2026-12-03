@@ -1401,7 +1401,6 @@ fn css_native_interaction_gaps_are_named_precisely() {
     for (name, value, reason) in [
         ("user-select", "contain", "selection ownership"),
         ("border", "1px double red", "native painters"),
-        ("text-decoration", "underline wavy", "native text painters"),
     ] {
         let source = format!("component App\n  view\n    text \"x\" {name}=\"{value}\"\n");
         let error = contract::compile(&source).unwrap_err().to_string();

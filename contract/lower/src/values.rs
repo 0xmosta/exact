@@ -202,6 +202,7 @@ pub(crate) fn describe(e: &StyleValueError) -> String {
         StyleValueError::BadRotateAxis { .. } => "expected an angle, and optionally an axis: `x`, `y`, `z` or three numbers".into(),
         StyleValueError::BadBoxShadow { .. } => "expected none, or shadows separated by commas: `inset? <x> <y> [<blur> [<spread>]] [<colour>|currentcolor]`".into(),
         StyleValueError::BadBackdropFilter { reason, .. } => (*reason).into(),
+        StyleValueError::BadTextDecorationThickness { .. } => "expected `auto`, `from-font`, a non-negative length (`2px`, `0.1em`), or a non-negative percentage (`12%`)".into(),
     }
 }
 /// Whether these rows are one of CSS's `<value>{1,4}` box shorthands or

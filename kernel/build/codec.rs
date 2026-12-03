@@ -262,6 +262,11 @@ fn parse_codec(s: &str) -> Codec {
             variant: "TextShadow",
             error: "BadTextShadow",
         },
+        "text-decoration-thickness" => Codec::CssValue {
+            path: "crate::style::TextDecorationThickness",
+            variant: "TextDecorationThickness",
+            error: "BadTextDecorationThickness",
+        },
         "mask-image" => Codec::CssValue {
             path: "crate::gradient::BackgroundImage",
             variant: "MaskImage",

@@ -57,6 +57,8 @@ pub enum RowValue<'a> {
     BackdropFilter(&'a BackdropFilter),
     /// CSS `text-shadow` (LLP 1077 D3).
     TextShadow(&'a TextShadow),
+    /// CSS `text-decoration-thickness` (LLP 1001, #2903).
+    TextDecorationThickness(&'a TextDecorationThickness),
     /// CSS `font-variation-settings` (LLP 1019 D9).
     FontVariations(&'a FontVariations),
     /// CSS `font-feature-settings` (CSS Fonts 4 §6.12).

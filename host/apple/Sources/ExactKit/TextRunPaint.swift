@@ -148,7 +148,7 @@ extension TextLinePaint {
             if alpha == 0, !transparentInk { return .nothing }
             solid[i] = alpha == 1
             let lined = { (key: NSAttributedString.Key) in (a[key] as? NSNumber)?.doubleValue ?? 0 != 0 }
-            let decorated = lined(.underlineStyle) || lined(.strikethroughStyle) || lined(.strokeWidth)
+            let decorated = lined(.underlineStyle) || lined(.strikethroughStyle) || lined(.strokeWidth) || a[NSAttributedString.Key.exactDecoration] != nil
             if keepsFixed, alpha > 0, a[NSAttributedString.Key.exactFixedInk] as? Bool == true { return decorated ? .keptLined : .own }
             return alpha > 0 && decorated ? .decorated : .ink
         }
@@ -160,7 +160,8 @@ extension TextLinePaint {
         ctx.translateBy(x: origin.x, y: origin.y)
         ctx.scaleBy(x: 1, y: -1)
         ctx.textMatrix = .identity
-        let decorated = zip(runs, paints).filter { $0.1 == .decorated }.map { extent($0.0) }
+        let decoratedRuns = zip(runs, paints).filter { $0.1 == .decorated }.map(\.0)
+        let decorated = decoratedRuns.map(extent)
         if !decorated.isEmpty {
             // CoreText draws a decoration only with its whole line
             // (`CTRunDraw` draws none): the line, clipped to the runs that
@@ -169,7 +170,9 @@ extension TextLinePaint {
             ctx.clip(to: decorated)
             ctx.beginTransparencyLayer(auxiliaryInfo: nil)
             ctx.textPosition = .zero
+            TextDecorationPaint.draw(line, runs: decoratedRuns, in: ctx, pass: .under)
             CTLineDraw(line, ctx)
+            TextDecorationPaint.draw(line, runs: decoratedRuns, in: ctx, pass: .over)
             ctx.setBlendMode(.sourceIn)
             ctx.setFillColor(ink)
             ctx.fill(decorated)
@@ -183,7 +186,9 @@ extension TextLinePaint {
             ctx.setAlpha(opacity(run))
             ctx.clip(to: extent(run))
             ctx.textPosition = .zero
+            TextDecorationPaint.draw(line, runs: [run], in: ctx, pass: .under)
             CTLineDraw(line, ctx)
+            TextDecorationPaint.draw(line, runs: [run], in: ctx, pass: .over)
             ctx.restoreGState()
         }
         ctx.setFillColor(ink)
@@ -231,7 +236,13 @@ extension TextLinePaint {
         var ascent: CGFloat = 0, descent: CGFloat = 0
         _ = CTRunGetTypographicBounds(run, CFRange(), &ascent, &descent, nil)
         guard lo <= hi else { return .zero }
-        return CGRect(x: lo, y: -descent * 2 - 4, width: hi - lo, height: (ascent + descent) * 2 + 8)
+        var minY = -descent * 2 - 4
+        var maxY = ascent * 2 + 4
+        if let reach = TextDecorationPaint.verticalReach(run) {
+            minY = min(minY, reach.minY - 2)
+            maxY = max(maxY, reach.maxY + 2)
+        }
+        return CGRect(x: lo, y: minY, width: hi - lo, height: maxY - minY)
     }
 
     /// Which of a line's paint a pass makes. A raster paints an HDR
@@ -295,7 +306,9 @@ extension TextLinePaint {
             ctx.saveGState()
             ctx.clip(to: clips)
             ctx.textPosition = .zero
+            TextDecorationPaint.draw(line, runs: shown, in: ctx, pass: .under)
             CTLineDraw(line, ctx)
+            TextDecorationPaint.draw(line, runs: shown, in: ctx, pass: .over)
             ctx.restoreGState()
             for run in shown { TextAtomIcons.draw(run, in: ctx) }
         }
@@ -366,21 +379,34 @@ extension TextLinePaint {
                 : CGRect(x: rect.minX, y: rect.minY, width: rect.width, height: origin.y - rect.minY)
         }
         drawLine(clippedTo: split.map { half($0, above: false) })
+        TextDecorationPaint.draw(line, runs: shown, in: ctx, pass: .under)
         for run in shown where !whole.contains(where: { $0 === run }) {
             ctx.textPosition = .zero
             CTRunDraw(run, ctx, CFRange())
         }
         drawLine(clippedTo: split.map { half($0, above: true) })
         drawLine(clippedTo: whole.map(extent))
+        TextDecorationPaint.draw(line, runs: shown, in: ctx, pass: .over)
         for run in shown { TextAtomIcons.draw(run, in: ctx) }
     }
 }
 
 extension RunPaintRows {
-    var namesTint: Bool { shadowColor?.namesTint == true || strokeColor?.namesTint == true }
+    var namesTint: Bool {
+        shadowColor?.namesTint == true || strokeColor?.namesTint == true || decorationColor?.namesTint == true
+    }
     func resolve(dark: Bool, contrast: Bool? = nil, elevated: Bool = false, tint: PlatformColor? = nil, color: [Double]) -> (shadow: [Double]?, stroke: [Double]?) {
         let shade = shadow.map { $0 + (shadowColor?.textChannels(dark: dark, contrast: contrast, elevated: elevated, tint: tint) ?? color) }
         let stroke = strokeWidth > 0 ? [strokeWidth] + (strokeColor?.textChannels(dark: dark, contrast: contrast, elevated: elevated, tint: tint) ?? color) : nil
         return (shade, stroke)
+    }
+    func resolveDecoration(dark: Bool, contrast: Bool? = nil, elevated: Bool = false, tint: PlatformColor? = nil,
+                           fontSize: CGFloat, boxId: UInt32) -> (own: DecorationStroke, underlineOffset: TextUnderlineOffset) {
+        let resolvedColor = decorationColor?.textChannels(dark: dark, contrast: contrast, elevated: elevated, tint: tint)
+        let own = decorationStyle == .solid && resolvedColor == nil && decorationThickness == .auto
+            ? DecorationStroke()
+            : DecorationStroke(style: decorationStyle, color: resolvedColor, thickness: decorationThickness,
+                               fontSize: fontSize, boxId: boxId)
+        return (own, underlineOffset)
     }
 }

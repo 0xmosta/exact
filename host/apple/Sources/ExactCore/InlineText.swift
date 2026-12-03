@@ -65,7 +65,7 @@ package struct InlineText {
         if let box = InlineBox(prop: props["inlineBox"]) {
             value.box = box; value.hidden = true
             value.background = nil; value.backgroundBox = 0; value.backgroundRadii = []; value.border = nil
-            value.decoration = ""; value.shadow = nil; value.stroke = nil
+            value.decoration = ""; value.decorationSpec = RunDecoration(); value.shadow = nil; value.stroke = nil
         }
         lightRun = value
         darkColor = style.darkColor

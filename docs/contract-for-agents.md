@@ -9303,10 +9303,18 @@ At 1×, AppKit and Linux dot and curved-join pixels have a bounded raster
 difference from Chrome. UIKit uses AppKit's painter; its simulator parity is
 still unmeasured (LLP 1001, border semantics).
 Other CSS border styles are diagnosed as native painter gaps. `text-decoration`
-takes none, underline, line-through, or both lines; solid/currentcolor/auto
-components retain the supported defaults. Color/style/thickness extensions are
-refused by name. Linux paints solid lines with UA metrics and diagnoses its
-missing underline skip-ink behavior in the driver log.
+takes CSS Text Decoration 3/4 components in any order: line (`none`, `underline`,
+`line-through`, or both), style (`solid`, `double`, `dotted`, `dashed`, `wavy`),
+colour (any CSS colour, `light-dark()`, role, or `currentcolor`), and thickness
+(`auto`, `from-font`, a non-negative length, or a non-negative percentage of the
+decorating box's `font-size`), resetting omitted parts to `none`, `solid`,
+`currentcolor`, and `auto` without resetting `text-underline-offset`. The four
+longhands (`text-decoration-line`, `text-decoration-style`, `text-decoration-color`,
+`text-decoration-thickness`) and inherited `text-underline-offset` (`auto`, signed
+length, or percentage of `font-size`) work on web, Apple, Linux, Windows, and
+Android. On Apple, solid `auto`-thickness decorations with `auto` offset stay on
+native CoreText attributes to preserve system skip-ink; other styles, thicknesses,
+and underline offsets paint without skip-ink, as the painted host does (LLP 1001).
 
 A flex shorthand's grow/shrink factors must be adjacent. `width`, `height`,
 their minimums and maximums take `min-content`, `max-content` and

@@ -95,9 +95,33 @@ extension RegionTextSource {
             if let edges = row["edges"] as? [Double], edges.count == 2, edges.allSatisfy(\.isFinite) {
                 run.inlineStart = CGFloat(Float(edges[0])); run.inlineEnd = CGFloat(Float(edges[1]))
             }
-            // Its decorating ancestors' lines, in their colours (`Run.propagate`).
-            run.underlineColor = row[dark ? "underlineDarkColor" : "underlineColor"] as? [Double]
-            run.strikeColor = row[dark ? "strikeDarkColor" : "strikeColor"] as? [Double]
+            // Own decoration style, colour, thickness and inherited underline offset.
+            run.decorationSpec.own = DecorationStroke(
+                style: TextDecorationStyle(row["decorationStyle"] as? String),
+                color: row[dark ? "decorationDarkColor" : "decorationColor"] as? [Double],
+                thickness: TextDecorationThickness(json: row["decorationThickness"]),
+                fontSize: CGFloat(size)
+            )
+            run.decorationSpec.underlineOffset = TextUnderlineOffset(json: row["underlineOffset"])
+            // Its decorating ancestors' lines, in their strokes (`Run.propagate`).
+            if let c = row[dark ? "underlineDarkColor" : "underlineColor"] as? [Double] {
+                run.decorationSpec.underline = DecorationStroke(
+                    style: TextDecorationStyle(row["underlineStyle"] as? String),
+                    color: c,
+                    thickness: TextDecorationThickness(json: row["underlineThickness"]),
+                    fontSize: CGFloat(row["underlineFontSize"] as? Double ?? 0),
+                    boxId: UInt32((row["underlineBox"] as? NSNumber)?.uint32Value ?? 0)
+                )
+            }
+            if let c = row[dark ? "strikeDarkColor" : "strikeColor"] as? [Double] {
+                run.decorationSpec.strike = DecorationStroke(
+                    style: TextDecorationStyle(row["strikeStyle"] as? String),
+                    color: c,
+                    thickness: TextDecorationThickness(json: row["strikeThickness"]),
+                    fontSize: CGFloat(row["strikeFontSize"] as? Double ?? 0),
+                    boxId: UInt32((row["strikeBox"] as? NSNumber)?.uint32Value ?? 0)
+                )
+            }
             return run
         }
         let runs = rows.compactMap(run)

@@ -111,6 +111,10 @@ pub const STYLE_NAMES: &[(&str, &str, AttrTarget)] = &[
     ("position-try-fallbacks", "css CSS Anchor Positioning 1", AttrTarget::Styles(&[StyleId::PositionTryFallbacks])),
     ("position-area", "css CSS Anchor Positioning 1", AttrTarget::Styles(&[StyleId::PositionArea])),
     ("text-decoration-line", "css CSS Text Decoration 3", AttrTarget::Styles(&[StyleId::TextDecorationLine])),
+    ("text-decoration-style", "css CSS Text Decoration 3", AttrTarget::Styles(&[StyleId::TextDecorationStyle])),
+    ("text-decoration-color", "css CSS Text Decoration 3", AttrTarget::Styles(&[StyleId::TextDecorationColor])),
+    ("text-decoration-thickness", "css CSS Text Decoration 4", AttrTarget::Styles(&[StyleId::TextDecorationThickness])),
+    ("text-underline-offset", "css CSS Text Decoration 4", AttrTarget::Styles(&[StyleId::TextUnderlineOffset])),
     // @ref LLP 1064 D5
     ("text-transform", "css CSS Text 3", AttrTarget::Styles(&[StyleId::TextTransform])),
     ("font-size", "css CSS Fonts 4", AttrTarget::Styles(&[StyleId::FontSize])),
@@ -386,7 +390,7 @@ pub const STYLE_NAMES: &[(&str, &str, AttrTarget)] = &[
     ("animation-play-state", "css CSS Animations 1", AttrTarget::Styles(&[StyleId::Animation])),
     // Shorthands projected through `shorthands` (LLP 1093 for the columns:
     // the longhands with keywords a row does not hold project there too).
-    ("text-decoration", "css CSS Text Decoration 3", AttrTarget::Shorthand),
+    ("text-decoration", "css CSS Text Decoration 4", AttrTarget::Shorthand),
     ("border", "css CSS Backgrounds 3", AttrTarget::Shorthand),
     ("border-top", "css CSS Backgrounds 3", AttrTarget::Shorthand),
     ("border-right", "css CSS Backgrounds 3", AttrTarget::Shorthand),

@@ -524,7 +524,7 @@ impl Painter {
         let previous = self.field_text.get(&node.id).map(Rc::as_ref);
         let decorations =
             field_decorations(node, value, previous.and_then(|f| f.decorations.as_ref()));
-        let (spec, inks, backgrounds, shadows) = match &decorations {
+        let (spec, inks, backgrounds, shadows, field_decos) = match &decorations {
             Some(decorations) => {
                 let projected = decorations.project(spec, shown);
                 (
@@ -532,9 +532,10 @@ impl Painter {
                     Some(projected.inks),
                     Some(projected.backgrounds),
                     Some(projected.shadows),
+                    Some(projected.decorations),
                 )
             }
-            None => (spec, None, None, None),
+            None => (spec, None, None, None, None),
         };
         let paragraph = self.text.borrow_mut().paragraph_replacing(
             (node.id, 0),
@@ -747,6 +748,7 @@ impl Painter {
                 &paragraph,
                 &palette,
                 shadows,
+                field_decos.as_deref().unwrap_or(&[]),
                 walk.reveal,
             );
             self.paint_text_ink(

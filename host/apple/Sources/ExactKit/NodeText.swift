@@ -72,21 +72,29 @@ extension NodeView {
     }
 
     /// The lines each box above this paragraph draws through its text and
-    /// that box's colour, nearest first (CSS Text Decoration 3 §2.1: a block
-    /// container's lines reach its in-flow children's text). A box out of
-    /// flow or an atomic one (a button, a control) takes none from the boxes
-    /// above it, so the walk stops there.
-    func decoratingAncestors(dark: Bool) -> [(String, [Double]?)] {
-        var out: [(String, [Double]?)] = []
+    /// that box's stroke (colour, style, thickness, font size), nearest first
+    /// (CSS Text Decoration 3 §2.1: a block container's lines reach its
+    /// in-flow children's text). A box out of flow or an atomic one (a button,
+    /// a control) takes none from the boxes above it, so the walk stops there.
+    func decoratingAncestors(dark: Bool) -> [(String, DecorationStroke)] {
+        var out: [(String, DecorationStroke)] = []
         var box: NodeView = self
         // A popover is out of flow too (the kernel's top layer), unless sticky.
         while !["absolute", "fixed"].contains(box.layoutPosition),
               box === self || !(box.actsAsButton || box.kind == "control"),
               let parent = box.nodeSuperview {
             if let lines = parent.style["text_decoration_line"]?.string, !lines.isEmpty, lines != "none" {
-                var colored: NodeView? = parent
-                while let c = colored, c.style["text_color"] == nil { colored = c.nodeSuperview }
-                out.append((lines, colored?.textChannels("text_color", dark: dark)))
+                var color = parent.textChannels("text_decoration_color", dark: dark)
+                if color == nil {
+                    var colored: NodeView? = parent
+                    while let c = colored, c.style["text_color"] == nil { colored = c.nodeSuperview }
+                    color = colored?.textChannels("text_color", dark: dark)
+                }
+                let rows = RunPaintRows(parent.style)
+                let fontSize = CGFloat(parent.style["font_size"]?.number ?? 0)
+                let stroke = DecorationStroke(style: rows.decorationStyle, color: color,
+                                              thickness: rows.decorationThickness, fontSize: fontSize, boxId: parent.id)
+                out.append((lines, stroke))
             }
             box = parent
         }
@@ -132,14 +140,21 @@ extension NodeView {
         }
     }
 
-    /// After a style change: where this box's lines, their colour, or whether
-    /// it stands in flow changed, the paragraphs it holds draw again.
+    /// After a style change: where this box's lines, their colour/style/thickness,
+    /// or whether it stands in flow changed, the paragraphs it holds draw again.
     func decorationChanged(from old: NodeStyle) {
         let lines = style["text_decoration_line"], was = old["text_decoration_line"]
         let outOfFlow = ["absolute", "fixed"].contains(layoutPosition)
         let wasOutOfFlow = ["absolute", "fixed"].contains(Self.layoutPosition(old, popover: props["popover"] != nil))
         let positionFlipped = outOfFlow != wasOutOfFlow && hasDecoratedInFlowAncestor
-        guard lines != was || (lines != nil && old["text_color"] != style["text_color"]) || positionFlipped else { return }
+        let paintChanged = lines != nil && (
+            old["text_color"] != style["text_color"]
+            || old["text_decoration_style"] != style["text_decoration_style"]
+            || old["text_decoration_color"] != style["text_decoration_color"]
+            || old["text_decoration_thickness"] != style["text_decoration_thickness"]
+            || old["font_size"] != style["font_size"]
+        )
+        guard lines != was || paintChanged || positionFlipped else { return }
         if positionFlipped, isParagraph {
             invalidateText()
             #if os(macOS)
@@ -296,9 +311,12 @@ extension NodeView {
             if cssVisibilityHidden { for i in runs.indices { runs[i].hidden = true } }
             // `currentcolor` in a shadow or stroke is each piece's own colour.
             let rows = RunPaintRows(style), own = channels("text_color", dark: night) ?? SystemColor.canvasTextChannels(dark: night, contrast: contrast)
-            for i in runs.indices { (runs[i].shadow, runs[i].stroke) = rows.resolve(dark: night, contrast: contrast, elevated: elevated, tint: tint, color: runs[i].color ?? own) }
+            for i in runs.indices {
+                (runs[i].shadow, runs[i].stroke) = rows.resolve(dark: night, contrast: contrast, elevated: elevated, tint: tint, color: runs[i].color ?? own)
+                runs[i].decorationSpec.underlineOffset = rows.underlineOffset
+            }
         } else if let value = props["text"] {
-            runs.append(InlineText.run(value, style: style, href: props["href"] ?? "", dark: night, contrast: contrast, elevated: elevated, tint: tint))
+            runs.append(InlineText.run(value, style: style, href: props["href"] ?? "", dark: night, contrast: contrast, elevated: elevated, tint: tint, boxId: id))
         } else {
             runs = inlineText.filter(\.paints).map { $0.run(dark: night, contrast: contrast, elevated: elevated, tint: tint) }
             let decorates = inlineText.contains(where: { !$0.paints && !$0.lightRun.decoration.isEmpty })
@@ -322,7 +340,11 @@ extension NodeView {
                         up = byId[run.parent]
                         guard !run.lightRun.decoration.isEmpty else { continue }
                         let paint = run.run(dark: night, contrast: contrast, elevated: elevated, tint: tint)
-                        runs[i].propagate(paint.decoration, color: paint.color ?? ink)
+                        var stroke = paint.decorationSpec.own
+                        if stroke.color == nil { stroke.color = paint.color ?? ink }
+                        stroke.fontSize = paint.size
+                        stroke.boxId = run.id
+                        runs[i].propagate(paint.decoration, stroke: stroke)
                     }
                 }
             }
@@ -366,15 +388,21 @@ extension NodeView {
         }
         // The paragraph's own lines reach every run its children paint
         // (CSS Text Decoration 3 §2.1); its own text's run already has them.
-        if props["text"] == nil || props["markup"] == "markdown", let lines = style["text_decoration_line"]?.string, !lines.isEmpty {
-            for i in runs.indices { runs[i].propagate(lines, color: ink) }
+        if props["text"] == nil || props["markup"] == "markdown", let lines = style["text_decoration_line"]?.string, !lines.isEmpty, lines != "none" {
+            let paint = RunPaintRows(style)
+            var stroke = paint.resolveDecoration(dark: night, contrast: contrast, elevated: elevated, tint: tint,
+                                                 fontSize: CGFloat(style["font_size"]?.number ?? 16), boxId: id).own
+            if stroke.color == nil { stroke.color = ink }
+            for i in runs.indices { runs[i].propagate(lines, stroke: stroke) }
         }
         var strut = InlineText.run("", style: style, href: props["href"] ?? "", dark: night,
-                                   contrast: contrast, elevated: elevated, tint: tint)
-        // So do the lines of the boxes it stands in, each in that box's colour.
-        for (lines, color) in decoratingAncestors(dark: night) {
-            for i in runs.indices { runs[i].propagate(lines, color: color ?? ink) }
-            strut.propagate(lines, color: color ?? ink)
+                                   contrast: contrast, elevated: elevated, tint: tint, boxId: id)
+        // So do the lines of the boxes it stands in, each in that box's stroke.
+        for (lines, raw) in decoratingAncestors(dark: night) {
+            var stroke = raw
+            if stroke.color == nil { stroke.color = ink }
+            for i in runs.indices { runs[i].propagate(lines, stroke: stroke) }
+            strut.propagate(lines, stroke: stroke)
         }
         var spec = TextStyle.spec(runs: runs, style: style, props: props, strut: strut,
                                   color: ink,

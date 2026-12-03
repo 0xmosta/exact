@@ -2,7 +2,7 @@
 use super::*;
 use crate::batch::quote;
 use exact_kernel::{
-    motion::motion_node, AxisOffer, FontStyle, NodeType, StyleId, TextDecorationLine, TextStyle,
+    motion::motion_node, AxisOffer, FontStyle, NodeType, StyleId, TextDecorationStyle, TextStyle,
     ViewId,
 };
 use std::fmt::Write;
@@ -57,15 +57,55 @@ fn colors(node: &exact_kernel::NodeRef<'_>, out: &mut String) {
         );
     }
 }
+fn push_thickness(t: exact_kernel::style::TextDecorationThickness, out: &mut String) {
+    match t {
+        exact_kernel::style::TextDecorationThickness::Auto => out.push_str("\"auto\""),
+        exact_kernel::style::TextDecorationThickness::FromFont => out.push_str("\"from-font\""),
+        exact_kernel::style::TextDecorationThickness::Length(px) => {
+            let _ = write!(out, "{px}");
+        }
+        exact_kernel::style::TextDecorationThickness::Percent(p) => {
+            let _ = write!(out, "{{\"pct\":{p}}}");
+        }
+    }
+}
+
+fn push_underline_offset(d: &exact_kernel::Dimension, out: &mut String) {
+    match d {
+        exact_kernel::Dimension::Auto => out.push_str("\"auto\""),
+        exact_kernel::Dimension::Points(p) => {
+            let _ = write!(out, "{p}");
+        }
+        exact_kernel::Dimension::Percent(p) => {
+            let _ = write!(out, "{{\"pct\":{p}}}");
+        }
+        exact_kernel::Dimension::Calc(pct, px) => {
+            let _ = write!(out, "{{\"pct\":{pct},\"px\":{px}}}");
+        }
+        exact_kernel::Dimension::Compare(c) => {
+            let env = exact_kernel::Env::default();
+            crate::calc::write(out, c.clone(), &env);
+        }
+        _ => out.push_str("\"auto\""),
+    }
+}
+
 /// The lines `leaf`'s decorating ancestors draw through its text (CSS Text
-/// Decoration 3 §2.1), each in that box's colour: the nearest box's, as
-/// `Run.propagate` takes them, whatever the box's own visibility. Up to the
-/// paragraph `owner`, and past it the boxes it stands in, as `NodeText`'s
-/// `decoratingAncestors` reads them: a box out of flow or an atomic one (a
-/// button, a control) takes none from the boxes above it.
+/// Decoration 3 §2.1), each in that box's colour, style and thickness: the
+/// nearest box's, as `Run.propagate` takes them, whatever the box's own
+/// visibility. Up to the paragraph `owner`, and past it the boxes it stands
+/// in, as `NodeText`'s `decoratingAncestors` reads them: a box out of flow or
+/// an atomic one (a button, a control) takes none from the boxes above it.
 fn propagated(kernel: &Kernel, leaf: &exact_kernel::NodeRef<'_>, owner: ViewId, out: &mut String) {
-    use exact_kernel::NodeType;
-    let (mut underline, mut strike) = (None, None);
+    use exact_kernel::style::TextDecorationThickness;
+    struct Layer {
+        color: exact_kernel::ColorValue,
+        style: TextDecorationStyle,
+        thickness: TextDecorationThickness,
+        font_size: f32,
+        box_id: u32,
+    }
+    let (mut underline, mut strike): (Option<Layer>, Option<Layer>) = (None, None);
     // Inline runs up to the paragraph, then the boxes it stands in.
     let mut inside = leaf.id != owner;
     let mut at = if inside {
@@ -74,17 +114,23 @@ fn propagated(kernel: &Kernel, leaf: &exact_kernel::NodeRef<'_>, owner: ViewId, 
         beyond(kernel, owner)
     };
     while let Some(node) = at.and_then(|id| kernel.node(id)) {
-        let (under, through) = match node.style.text_decoration_line {
-            TextDecorationLine::None => (false, false),
-            TextDecorationLine::Underline => (true, false),
-            TextDecorationLine::LineThrough => (false, true),
-            TextDecorationLine::UnderlineLineThrough => (true, true),
+        let lines = node.style.text_decoration_line;
+        let make = || Layer {
+            color: node
+                .style
+                .rare
+                .text_decoration_color
+                .unwrap_or_else(|| node.text_color()),
+            style: node.style.rare.text_decoration_style,
+            thickness: node.style.rare.text_decoration_thickness,
+            font_size: node.computed_row(StyleId::FontSize, |s| s.font_size),
+            box_id: node.id,
         };
-        if under && underline.is_none() {
-            underline = Some(node.text_color());
+        if lines.has_underline() && underline.is_none() {
+            underline = Some(make());
         }
-        if through && strike.is_none() {
-            strike = Some(node.text_color());
+        if lines.has_line_through() && strike.is_none() {
+            strike = Some(make());
         }
         at = if inside && node.id != owner {
             node.parent
@@ -101,10 +147,10 @@ fn propagated(kernel: &Kernel, leaf: &exact_kernel::NodeRef<'_>, owner: ViewId, 
         let atomic = matches!(node.node_type, NodeType::Pressable | NodeType::Control);
         (!out_of_flow && !atomic).then_some(node.parent).flatten()
     }
-    for (line, color) in [("underline", underline), ("strike", strike)] {
-        let Some(color) = color else { continue };
+    for (line, layer) in [("underline", underline), ("strike", strike)] {
+        let Some(layer) = layer else { continue };
         for (label, dark) in [("Color", false), ("DarkColor", true)] {
-            let c = color.resolve(dark);
+            let c = layer.color.resolve(dark);
             let _ = write!(
                 out,
                 ",\"{line}{label}\":[{},{},{},{}]",
@@ -114,6 +160,18 @@ fn propagated(kernel: &Kernel, leaf: &exact_kernel::NodeRef<'_>, owner: ViewId, 
                 c.a()
             );
         }
+        if layer.style != TextDecorationStyle::Solid {
+            let _ = write!(out, ",\"{line}Style\":\"{}\"", layer.style.name());
+        }
+        if layer.thickness != TextDecorationThickness::Auto {
+            let _ = write!(out, ",\"{line}Thickness\":");
+            push_thickness(layer.thickness, out);
+        }
+        let _ = write!(
+            out,
+            ",\"{line}FontSize\":{},\"{line}Box\":{}",
+            layer.font_size, layer.box_id
+        );
     }
 }
 pub(super) fn request(
@@ -222,6 +280,40 @@ pub(super) fn request(
                     },
                     &mut out,
                 );
+                if leaf.style.rare.text_decoration_style != TextDecorationStyle::Solid {
+                    let _ = write!(
+                        out,
+                        ",\"decorationStyle\":\"{}\"",
+                        leaf.style.rare.text_decoration_style.name()
+                    );
+                }
+                if let Some(dc) = leaf.style.rare.text_decoration_color {
+                    for (label, dark) in [("decorationColor", false), ("decorationDarkColor", true)]
+                    {
+                        let c = dc.resolve(dark);
+                        let _ = write!(
+                            out,
+                            ",\"{label}\":[{},{},{},{}]",
+                            c.r(),
+                            c.g(),
+                            c.b(),
+                            c.a()
+                        );
+                    }
+                }
+                if leaf.style.rare.text_decoration_thickness
+                    != exact_kernel::style::TextDecorationThickness::Auto
+                {
+                    out.push_str(",\"decorationThickness\":");
+                    push_thickness(leaf.style.rare.text_decoration_thickness, &mut out);
+                }
+                let uo = leaf.computed_row(exact_kernel::StyleId::TextUnderlineOffset, |s| {
+                    s.text_underline_offset.clone()
+                });
+                if !matches!(uo, exact_kernel::Dimension::Auto) {
+                    out.push_str(",\"underlineOffset\":");
+                    push_underline_offset(&uo, &mut out);
+                }
                 propagated(kernel, leaf, node.id, &mut out);
                 out.push_str(",\"href\":");
                 quote(leaf.props.link().unwrap_or(""), &mut out);

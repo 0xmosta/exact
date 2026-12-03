@@ -2083,7 +2083,8 @@ Bluesky composer colours @mentions, links and #tags: CSS's Custom Highlight API
 `decoration` declaration, the app's `::highlight(name)` rule. The value stays a plain
 string, and a decoration paints only: the field measures, wraps, edits and undoes exactly
 as it does without one, so a declaration takes only what `::highlight()` admits, `color`,
-`background-color`, `text-decoration` (`text-decoration-line`) and `text-shadow`; any other
+`background-color`, `text-decoration` (`text-decoration-line`, `text-decoration-style`,
+`text-decoration-color`, `text-decoration-thickness`) and `text-shadow`; any other
 property is a compile error. Declarations are scoped and imported like styles.
 On Linux and Windows, a decoration's Forma colour follows the textarea's app mode.
 

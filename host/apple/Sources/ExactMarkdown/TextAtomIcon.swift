@@ -45,7 +45,7 @@ extension TextEngine {
             picture.atomIcon = icon
             picture.text = "\u{FFFC}"
             picture.box = InlineBox(width: side + gap, height: 0, align: 0, shift: 0)
-            picture.decoration = "none"; picture.underlineColor = nil; picture.strikeColor = nil
+            picture.decoration = "none"; picture.decorationSpec = RunDecoration()
             return [prefix, picture, label]
         }
     }

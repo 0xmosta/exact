@@ -27,8 +27,17 @@ final class FieldDecorations {
     /// The colours painted, again for each fragment TextKit lays out anew,
     /// which drops the rendering attributes it held (`renderingAttributesValidator`).
     private var paints: [(range: NSTextRange, attributes: [NSAttributedString.Key: Any])] = []
-    /// Underlined and struck runs, UTF-16 ranges with their ink, for `drawLines`.
-    private var lines: [(range: NSRange, underline: Bool, strike: Bool, ink: PlatformColor?)] = []
+    /// Underlined and struck runs, UTF-16 ranges with their stroke paint, for `drawLines`.
+    private struct LineRun: Equatable {
+        let range: NSRange
+        let underline: Bool
+        let strike: Bool
+        let style: TextDecorationStyle
+        let color: PlatformColor?
+        let thickness: TextDecorationThickness
+        let ink: PlatformColor?
+    }
+    private var lines: [LineRun] = []
 
     func restyle(_ node: NodeView) {
         guard let field = node.textArea, !node.fieldComposing else { return }
@@ -60,9 +69,16 @@ final class FieldDecorations {
         }
         let styles = reply["styles"] as? [String: [String: Any]] ?? [:]
         var shown: [[String: Any]] = []
-        // Per code unit, what the lines are and their ink, as the spans leave them.
+        // Per code unit, what the lines are and their paint, as the spans leave them.
+        struct UnitDecoration: Equatable {
+            var underline = false
+            var strike = false
+            var style: TextDecorationStyle = .solid
+            var color: PlatformColor? = nil
+            var thickness: TextDecorationThickness = .auto
+        }
         let length = source.utf16.count
-        var line = [(underline: Bool, strike: Bool)?](repeating: nil, count: length)
+        var line = [UnitDecoration](repeating: UnitDecoration(), count: length)
         var ink = [PlatformColor?](repeating: nil, count: length)
         // Spans apply in order, attribute by attribute: a later span wins
         // where two overlap, as later highlights paint over earlier ones.
@@ -79,17 +95,33 @@ final class FieldDecorations {
             let units = start..<min(end, length)
             if let color = attributes[.foregroundColor] as? PlatformColor { for i in units { ink[i] = color } }
             if let words = rows["text_decoration_line"] as? String {
-                for i in units { line[i] = (words.contains("underline"), words.contains("line-through")) }
+                let u = words.contains("underline"), s = words.contains("line-through")
+                for i in units { line[i].underline = u; line[i].strike = s }
+            }
+            if let styleName = rows["text_decoration_style"] as? String {
+                let st = TextDecorationStyle(styleName)
+                for i in units { line[i].style = st }
+            }
+            if let rawColor = rows["text_decoration_color"] {
+                let c = (rawColor as? String) == "currentcolor" ? nil : Self.color(rawColor, dark: node.drawsDark)
+                for i in units { line[i].color = c }
+            }
+            if let rawThickness = rows["text_decoration_thickness"] {
+                let th = TextDecorationThickness(json: rawThickness)
+                for i in units { line[i].thickness = th }
             }
             painted = true
             shown.append(["name": name, "start": start, "end": end])
         }
         var at = 0
         while at < length {
-            guard let here = line[at], here.underline || here.strike else { at += 1; continue }
+            let here = line[at]
+            guard here.underline || here.strike else { at += 1; continue }
             var end = at + 1
-            while end < length, let next = line[end], next == here, ink[end] == ink[at] { end += 1 }
-            lines.append((NSRange(location: at, length: end - at), here.underline, here.strike, ink[at]))
+            while end < length, line[end] == here, ink[end] == ink[at] { end += 1 }
+            lines.append(LineRun(range: NSRange(location: at, length: end - at), underline: here.underline,
+                                 strike: here.strike, style: here.style, color: here.color,
+                                 thickness: here.thickness, ink: ink[at]))
             at = end
         }
         if let record = node.props["decorations"].flatMap({ try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }) {
@@ -121,14 +153,15 @@ final class FieldDecorations {
         #else
         let origin = CGPoint(x: field.textContainerInset.left, y: field.textContainerInset.top), fallback = field.textColor ?? SystemColor.canvasText
         #endif
-        let ct = font as CTFont, thickness = max(1, CTFontGetUnderlineThickness(ct))
+        let ct = font as CTFont, fontSize = CTFontGetSize(ct), fontThickness = CTFontGetUnderlineThickness(ct)
         let below = -CTFontGetUnderlinePosition(ct), middle = CTFontGetXHeight(ct) / 2
         let start = content.documentRange.location
         context.saveGState(); defer { context.restoreGState() }
         for run in lines {
             guard let from = content.location(start, offsetBy: run.range.location),
-                  let to = content.location(from, offsetBy: run.range.length), let range = NSTextRange(location: from, end: to) else { continue }
-            context.setFillColor((run.ink ?? fallback).cgColor)
+                  let to = content.location(from, offsetBy: run.range.length), let range = NSTextRange(location: from, end: to),
+                  let thickness = run.thickness.resolve(fontSize: fontSize, fontThickness: fontThickness) else { continue }
+            let strokeColor = (run.color ?? run.ink ?? fallback).cgColor
             // Visual segments, so a range across mixed directions is lined
             // where its glyphs are; each on its line's baseline.
             manager.enumerateTextSegments(in: range, type: .standard, options: [.rangeNotRequired]) { _, segment, _, _ in
@@ -138,8 +171,17 @@ final class FieldDecorations {
                     ?? fragment.textLineFragments.first else { return true }
                 let baseline = origin.y + frame.minY + line.typographicBounds.minY + line.glyphOrigin.y
                 let left = origin.x + segment.minX
-                if run.underline { context.fill(CGRect(x: left, y: baseline + below - thickness / 2, width: segment.width, height: thickness)) }
-                if run.strike { context.fill(CGRect(x: left, y: baseline - middle - thickness / 2, width: segment.width, height: thickness)) }
+                let right = left + segment.width
+                if run.underline {
+                    TextDecorationPaint.strokeLine(in: context, from: left, to: right, centerY: baseline + below,
+                                                   thickness: thickness, style: run.style, color: strokeColor,
+                                                   yUp: false, isUnderline: true)
+                }
+                if run.strike {
+                    TextDecorationPaint.strokeLine(in: context, from: left, to: right, centerY: baseline - middle,
+                                                   thickness: thickness, style: run.style, color: strokeColor,
+                                                   yUp: false, isUnderline: false)
+                }
                 return true
             }
         }

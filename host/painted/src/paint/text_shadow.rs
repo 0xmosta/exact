@@ -150,8 +150,15 @@ impl Painter {
                 *look = RunLook::default();
             }
         }
-        let decorations =
-            self.text_decorations(kernel, paragraph, &palette, reveal, selected.clone(), None);
+        let decorations = self.text_decorations(
+            kernel,
+            paragraph,
+            &palette,
+            reveal,
+            selected.clone(),
+            None,
+            None,
+        );
         TextInk {
             palette,
             looks,
@@ -165,6 +172,7 @@ impl Painter {
         paragraph: &Paragraph,
         palette: &[RunPaint],
         shadows: &[exact_kernel::style::TextShadow],
+        field_decorations: &[crate::text::decorations::FieldDecorationStyle],
         reveal: Option<ViewId>,
     ) -> TextInk {
         let shadows: Vec<_> = shadows
@@ -188,6 +196,7 @@ impl Painter {
             reveal,
             0..palette.len(),
             Some(&shadows),
+            Some(field_decorations),
         );
         TextInk {
             palette: palette.to_vec(),
@@ -215,6 +224,9 @@ impl Painter {
         let palette = ink.palette.as_slice();
         let looks = &ink.looks;
         let decorations = &ink.decorations;
+        if let Some((x, y, w, h)) = decorations.foreground_bounds() {
+            self.row_reach(super::bbox(ts, (origin.0 + x, origin.1 + y, w, h)));
+        }
         let shadows = decorations.shadows();
         let mut steps: Vec<(usize, usize)> = Vec::new();
         for i in 0..looks.len() {

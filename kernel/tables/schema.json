@@ -2643,6 +2643,16 @@
       ],
       "default": "none"
     },
+    "TextDecorationStyle": {
+      "values": [
+        "solid",
+        "double",
+        "dotted",
+        "dashed",
+        "wavy"
+      ],
+      "default": "solid"
+    },
     "SymbolRendering": {
       "values": [
         "monochrome",
@@ -6335,6 +6345,49 @@
       "rare": true,
       "default": "auto",
       "_comment": "@ref LLP 1077 D20, LLP 1094.000 D4: not CSS. `-exact-lift-background: auto | <color>`, the ground UIKit lifts the node on for its drag and its context menu, in place of the node's own fill; `transparent` is no ground. `auto`, the initial value, is D4's order: the node's fill, UIKit's under an authored shape, else clear in the drag and UIKit's in the menu. Only the lift reads it. Not inherited."
+    },
+    {
+      "bit": 321,
+      "field": "text_decoration_style",
+      "snapshot": "admit",
+      "watch": "admit",
+      "codec": "enum:TextDecorationStyle",
+      "rare": true,
+      "appleRunPaint": "decorationStyle",
+      "_comment": "@ref LLP 1001 (#2903): CSS Text Decoration 3 `text-decoration-style` (`solid | double | dotted | dashed | wavy`). Not inherited; propagates from the decorating box."
+    },
+    {
+      "bit": 322,
+      "field": "text_decoration_color",
+      "snapshot": "admit",
+      "watch": "admit",
+      "codec": "current-color",
+      "rare": true,
+      "default": "currentcolor",
+      "appleRunPaint": "decorationColor",
+      "_comment": "@ref LLP 1001 (#2903): CSS Text Decoration 3 `text-decoration-color` (`currentcolor | <color>`). Not inherited; propagates from the decorating box."
+    },
+    {
+      "bit": 323,
+      "field": "text_decoration_thickness",
+      "snapshot": "admit",
+      "watch": "admit",
+      "codec": "text-decoration-thickness",
+      "rare": true,
+      "appleRunPaint": "decorationThickness",
+      "_comment": "@ref LLP 1001 (#2903): CSS Text Decoration 4 `text-decoration-thickness` (`auto | from-font | <length> | <percentage>`). Not inherited; propagates from the decorating box."
+    },
+    {
+      "bit": 324,
+      "field": "text_underline_offset",
+      "snapshot": "admit",
+      "watch": "admit",
+      "codec": "dimension",
+      "inherited": true,
+      "admitsAuto": true,
+      "default": "auto",
+      "appleRunPaint": "underlineOffset",
+      "_comment": "@ref LLP 1001 (#2903): CSS Text Decoration 4 `text-underline-offset` (`auto | <length> | <percentage>`). Inherited; applies to underlines."
     }
   ],
   "_transitions": "The `transition` row is CSS `transition` (LLP 1002): count u8 (≤8), then per declaration property u8 (0 all, then 1 + `Property`: 1 translate, 2 scale, 3 rotate, 4 opacity, 5 height, 6 stroke-dashoffset, 7 r, 8 color, 9 background-color, 10 fill, 11 stroke, 12 cx, 13 cy, 14 x, 15 y, 16 rx, 17 ry, 18 border-top-color, 19 border-right-color, 20 border-bottom-color, 21 border-left-color, 22 -exact-tint-color, 23 box-shadow — LLP 1062; 24, box-shadow's colour alone, is refused; 25 font-weight, 26 font-stretch, 27 font-variation-settings — LLP 1019 §13 D10; 28 is CSS's `border-color` shorthand; 29 is a path's `d`, LLP 1055.000 D15; 30 is `filter`, LLP 1003.002; 31 is a box's `clip-path`, LLP 1003.003), duration f32 s, delay f32 s, easing u8 (0 linear, 1 ease, 2 ease-in, 3 ease-out, 4 ease-in-out, 5 cubic-bezier + 4×f32, 6 steps + u16 count + u8 position, 7 spring + f32 stiffness/damping/mass, 8 linear() + u8 count + count×(f32 input, f32 output)). Its Rust type lives in exact-motion; the kernel owns the bytes.",

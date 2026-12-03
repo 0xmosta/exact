@@ -54,6 +54,9 @@ pub(super) struct RawFontMetrics {
     /// The cap height and x-height, for `text-box-edge` (font units).
     pub(super) cap_height: f32,
     pub(super) x_height: f32,
+    pub(super) underline_offset: f32,
+    pub(super) strikeout_offset: f32,
+    pub(super) stroke_size: f32,
 }
 
 /// Chrome's line-break choices for ordinary paragraphs (LLP 1085.000 G6):

@@ -36,3 +36,22 @@ fn both_lines_are_css_two_keywords_in_either_order() {
         assert_eq!(TextDecorationLine::from_css(refused), None, "{refused:?}");
     }
 }
+
+#[test]
+fn thickness_parses_css_keywords_lengths_and_percentages() {
+    use crate::style::TextDecorationThickness as T;
+
+    assert_eq!(T::parse("auto"), Some(T::Auto));
+    assert_eq!(T::parse(" FROM-FONT "), Some(T::FromFont));
+    assert_eq!(T::parse("2px"), Some(T::Length(2.0)));
+    assert_eq!(T::parse("0"), Some(T::Length(0.0)));
+    assert_eq!(T::parse("1.5"), Some(T::Length(1.5)));
+    assert_eq!(T::parse("12.5%"), Some(T::Percent(12.5)));
+    assert_eq!(T::Auto.css(), "auto");
+    assert_eq!(T::FromFont.css(), "from-font");
+    assert_eq!(T::Length(2.0).css(), "2px");
+    assert_eq!(T::Percent(12.5).css(), "12.5%");
+    for bad in ["", "-1px", "-5%", "-1", "2em", "thin", "auto auto", "NaN"] {
+        assert_eq!(T::parse(bad), None, "{bad:?}");
+    }
+}

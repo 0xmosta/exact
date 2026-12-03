@@ -140,11 +140,14 @@ impl Lowerer<'_> {
 /// What CSS's `::highlight()` admits (CSS Pseudo-Elements 4 §3.2) and the
 /// kernel has rows for: nothing that moves a line break, so a decorated field
 /// measures, wraps and edits as it does without decorations.
-const PAINT: [&str; 5] = [
+const PAINT: [&str; 8] = [
     "color",
     "background-color",
     "text-decoration",
     "text-decoration-line",
+    "text-decoration-style",
+    "text-decoration-color",
+    "text-decoration-thickness",
     "text-shadow",
 ];
 
@@ -152,7 +155,7 @@ fn unsupported<T>(attr: &Attr) -> Result<T, LowerError> {
     err(
         "lower-decoration-style",
         format!(
-            "`{}` cannot style a decoration: a decoration paints and never moves text, so it takes what CSS's `::highlight()` admits: `color`, `background-color`, `text-decoration`, `text-decoration-line` or `text-shadow` (LLP 1114.007)",
+            "`{}` cannot style a decoration: a decoration paints and never moves text, so it takes what CSS's `::highlight()` admits: `color`, `background-color`, `text-decoration`, `text-decoration-line`, `text-decoration-style`, `text-decoration-color`, `text-decoration-thickness` or `text-shadow` (LLP 1114.007)",
             attr.name
         ),
         attr.span,

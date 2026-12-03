@@ -3,9 +3,9 @@
 //! text-decoration line as its own run, with the field's font, so every
 //! advance, line break and caret position is the undecorated field's.
 use super::Spec;
-use exact_kernel::style::TextShadow;
+use exact_kernel::style::{TextDecorationThickness, TextShadow};
 use exact_kernel::text::decorations::Decorations;
-use exact_kernel::{ColorValue, PropValue, StyleId};
+use exact_kernel::{ColorValue, PropValue, StyleId, TextDecorationStyle};
 use exact_runner::decorations::StyleTable;
 use std::collections::BTreeMap;
 use std::rc::Rc;
@@ -17,11 +17,19 @@ pub(crate) struct FieldDecorations {
     styles: StyleTable,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct FieldDecorationStyle {
+    pub style: TextDecorationStyle,
+    pub color: Option<ColorValue>,
+    pub thickness: TextDecorationThickness,
+}
+
 pub(crate) struct Projection {
     pub spec: Spec,
     pub inks: Vec<Option<ColorValue>>,
     pub backgrounds: Vec<Option<Option<ColorValue>>>,
     pub shadows: Vec<TextShadow>,
+    pub decorations: Vec<FieldDecorationStyle>,
 }
 
 impl FieldDecorations {
@@ -64,6 +72,7 @@ impl FieldDecorations {
             inks: vec![None],
             backgrounds: vec![None],
             shadows: vec![TextShadow::default()],
+            decorations: vec![FieldDecorationStyle::default()],
         };
         if self.record.spans.is_empty() {
             return plain(spec);
@@ -100,6 +109,7 @@ impl FieldDecorations {
         let mut inks = Vec::new();
         let mut backgrounds = Vec::new();
         let mut shadows = Vec::new();
+        let mut decorations = Vec::new();
         let mut active = BTreeMap::new();
         while let Some((_, changes)) = events.next() {
             for (index, starts) in changes {
@@ -128,6 +138,7 @@ impl FieldDecorations {
             run.text = segment.into();
             let (mut ink, mut background) = (None, None);
             let mut shadow = TextShadow::default();
+            let mut decoration = FieldDecorationStyle::default();
             for style in active.values().flatten() {
                 let has = |id| style.mask.has(id);
                 if has(StyleId::TextColor) {
@@ -150,11 +161,21 @@ impl FieldDecorations {
                         }
                     };
                 }
+                if has(StyleId::TextDecorationStyle) {
+                    decoration.style = style.rare.text_decoration_style;
+                }
+                if has(StyleId::TextDecorationColor) {
+                    decoration.color = style.rare.text_decoration_color;
+                }
+                if has(StyleId::TextDecorationThickness) {
+                    decoration.thickness = style.rare.text_decoration_thickness;
+                }
             }
             runs.push(run);
             inks.push(ink);
             backgrounds.push(background);
             shadows.push(shadow);
+            decorations.push(decoration);
         }
         if runs.is_empty() {
             return plain(spec);
@@ -165,6 +186,7 @@ impl FieldDecorations {
             inks,
             backgrounds,
             shadows,
+            decorations,
         }
     }
 }

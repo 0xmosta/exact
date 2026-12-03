@@ -1285,6 +1285,7 @@ pub fn style_row(id: u16, written: bool) -> Result<(String, String), String> {
             | StyleCodec::Enum
             | StyleCodec::ColorValue
             | StyleCodec::KeywordColor
+            | StyleCodec::TextDecorationThickness
             | StyleCodec::F32
             | StyleCodec::U8
             | StyleCodec::U16

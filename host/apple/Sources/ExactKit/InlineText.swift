@@ -29,18 +29,29 @@ extension InlineText {
         }
         (value.shadow, value.stroke) = paint.resolve(dark: dark, contrast: contrast, elevated: elevated, tint: tint,
                                                      color: value.color ?? SystemColor.canvasTextChannels(dark: dark, contrast: contrast))
+        if value.box == nil {
+            let deco = paint.resolveDecoration(dark: dark, contrast: contrast, elevated: elevated, tint: tint,
+                                               fontSize: value.size, boxId: id)
+            value.decorationSpec.own = deco.own
+            value.decorationSpec.underlineOffset = deco.underlineOffset
+        }
         value.opacity = opacity < 1 ? [InlineOpacity(box: id, alpha: opacity)] : []
         value.backgroundOpacity = value.opacity
         return value
     }
     static func run(_ text: String, style: NodeStyle, href: String = "", dark: Bool, contrast: Bool? = nil, elevated: Bool = false,
-                    tint: PlatformColor? = nil) -> Run {
+                    tint: PlatformColor? = nil, boxId: UInt32 = 0) -> Run {
         var run = TextStyle.run(text, style: style)
         run.color = style["text_color"]?.textChannels(dark: dark, contrast: contrast, elevated: elevated, tint: tint)
         run.decoration = style["text_decoration_line"]?.string ?? ""
         run.href = href
-        (run.shadow, run.stroke) = RunPaintRows(style).resolve(dark: dark, contrast: contrast, elevated: elevated, tint: tint,
-                                                               color: run.color ?? SystemColor.canvasTextChannels(dark: dark, contrast: contrast))
+        let paint = RunPaintRows(style)
+        (run.shadow, run.stroke) = paint.resolve(dark: dark, contrast: contrast, elevated: elevated, tint: tint,
+                                                 color: run.color ?? SystemColor.canvasTextChannels(dark: dark, contrast: contrast))
+        let deco = paint.resolveDecoration(dark: dark, contrast: contrast, elevated: elevated, tint: tint,
+                                           fontSize: run.size, boxId: boxId)
+        run.decorationSpec.own = deco.own
+        run.decorationSpec.underlineOffset = deco.underlineOffset
         run.hidden = (style["visibility"]?.string ?? "visible") != "visible"
         run.fixedInk = style["text_color"]?.fixesInk == true
         return run

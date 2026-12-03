@@ -167,8 +167,7 @@ extension Spec {
             value.runs[i].fixedInk = false
             value.runs[i].color = nil
             value.runs[i].decoration = ""
-            value.runs[i].underlineColor = nil
-            value.runs[i].strikeColor = nil
+            value.runs[i].decorationSpec = RunDecoration()
             value.runs[i].href = ""
             value.runs[i].background = nil
             value.runs[i].backgroundBox = 0
@@ -185,7 +184,7 @@ extension Spec {
         }
         if var strut = value.strut {
             strut.opacity = []; strut.backgroundOpacity = []
-            strut.text = ""; strut.color = nil; strut.decoration = ""; strut.href = ""; strut.background = nil
+            strut.text = ""; strut.color = nil; strut.decoration = ""; strut.decorationSpec = RunDecoration(); strut.href = ""; strut.background = nil
             strut.shadow = nil; strut.stroke = nil
             value.strut = strut
         }
@@ -201,8 +200,7 @@ package struct TextPaint: Hashable {
         let fixedInk: Bool
         let color: [Double]?
         let decoration: String
-        let underlineColor: [Double]?
-        let strikeColor: [Double]?
+        let decorationSpec: RunDecoration
         let href: String
         let background: [Double]?
         let opacity: [InlineOpacity]
@@ -218,7 +216,7 @@ package struct TextPaint: Hashable {
         package init(_ r: Run) {
             opacity = r.opacity; backgroundOpacity = r.backgroundOpacity
             hidden = r.hidden; fixedInk = r.fixedInk; color = r.color; decoration = r.decoration
-            underlineColor = r.underlineColor; strikeColor = r.strikeColor; href = r.href
+            decorationSpec = r.decorationSpec; href = r.href
             background = r.background; backgroundBox = r.backgroundBox; backgroundRadii = r.backgroundRadii
             backgroundReach = [r.backgroundBefore, r.backgroundAfter, r.backgroundAbove, r.backgroundBelow]; border = r.border
             outerBackgrounds = r.outerBackgrounds
@@ -227,7 +225,7 @@ package struct TextPaint: Hashable {
         func apply(to run: inout Run) {
             run.opacity = opacity; run.backgroundOpacity = backgroundOpacity
             run.hidden = hidden; run.fixedInk = fixedInk; run.color = color; run.decoration = decoration
-            run.underlineColor = underlineColor; run.strikeColor = strikeColor; run.href = href
+            run.decorationSpec = decorationSpec; run.href = href
             run.background = background; run.backgroundBox = backgroundBox; run.backgroundRadii = backgroundRadii
             (run.backgroundBefore, run.backgroundAfter) = (backgroundReach[0], backgroundReach[1])
             (run.backgroundAbove, run.backgroundBelow) = (backgroundReach[2], backgroundReach[3])
@@ -335,7 +333,7 @@ package final class TextShape {
             + (flow?.ownedBytes ?? 0) + spec.runs.count * MemoryLayout<Run>.stride
             + key.paint.color.count * MemoryLayout<Double>.stride + key.paint.runs.reduce(0) {
             $0 + MemoryLayout<TextPaint.Inline>.stride
-                + (($1.color?.count ?? 0) + ($1.underlineColor?.count ?? 0) + ($1.strikeColor?.count ?? 0)) * MemoryLayout<Double>.stride
+                + (($1.color?.count ?? 0) + ($1.decorationSpec.own.color?.count ?? 0) + ($1.decorationSpec.underline?.color?.count ?? 0) + ($1.decorationSpec.strike?.color?.count ?? 0)) * MemoryLayout<Double>.stride
                 + $1.decoration.utf8.count + $1.href.utf8.count
         }
     }

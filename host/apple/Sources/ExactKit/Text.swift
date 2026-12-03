@@ -77,15 +77,66 @@ final class PresentedText: TextPresentation {
             a[.strokeColor] = TextEngine.color(Array(st[1...]))
         }
         if let sh = r.shadow, TextEngine.isShadow(sh) { a[.exactShadow] = TextRunShadow(sh) }
-        // A run's own line is in its own colour and shows over its boxes';
-        // a box's alone is in that box's colour (`Run.propagate`).
-        if r.atomIcon == nil, r.underlined || r.underlineColor != nil {
-            a[.underlineStyle] = NSUnderlineStyle.single.rawValue
-            if !r.underlined, let c = r.underlineColor { a[.underlineColor] = TextEngine.color(c) }
-        }
-        if r.atomIcon == nil, r.decoration.contains("line-through") || r.strikeColor != nil {
-            a[.strikethroughStyle] = NSUnderlineStyle.single.rawValue
-            if !r.decoration.contains("line-through"), let c = r.strikeColor { a[.strikethroughColor] = TextEngine.color(c) }
+        // A run's own line is in its own decoration colour (or foreground) and shows
+        // over its boxes'; a box's alone is in that box's stroke (`Run.propagate`).
+        // Solid `auto`-thickness lines (and `auto` offset for underline) stay on
+        // native CoreText attributes to preserve Apple's skip-ink; any other style,
+        // thickness or underline offset paints via `TextDecorationPaint`.
+        if r.atomIcon == nil {
+            let fg = (a[.foregroundColor] as! PlatformColor).cgColor
+            let uOffset = r.decorationSpec.underlineOffset.resolve(fontSize: r.size)
+            var customUnderline: TextRunDecoration.Stroke?
+            var customStrike: TextRunDecoration.Stroke?
+
+            if r.underlined {
+                let own = r.decorationSpec.own
+                if own.isNativeDefault && uOffset == nil {
+                    a[.underlineStyle] = NSUnderlineStyle.single.rawValue
+                    if let c = own.color { a[.underlineColor] = TextEngine.color(c) }
+                } else {
+                    let c = own.color.map { TextEngine.color($0).cgColor } ?? fg
+                    customUnderline = TextRunDecoration.Stroke(style: own.style, color: c, explicitColor: own.color != nil,
+                                                               thickness: own.thickness, fontSize: own.fontSize > 0 ? own.fontSize : r.size,
+                                                               boxId: own.boxId)
+                }
+            } else if let prop = r.decorationSpec.underline {
+                if prop.isNativeDefault && uOffset == nil {
+                    a[.underlineStyle] = NSUnderlineStyle.single.rawValue
+                    if let c = prop.color { a[.underlineColor] = TextEngine.color(c) }
+                } else {
+                    let c = prop.color.map { TextEngine.color($0).cgColor } ?? TextEngine.color(color).cgColor
+                    customUnderline = TextRunDecoration.Stroke(style: prop.style, color: c, explicitColor: true,
+                                                               thickness: prop.thickness, fontSize: prop.fontSize > 0 ? prop.fontSize : r.size,
+                                                               boxId: prop.boxId)
+                }
+            }
+
+            if r.decoration.contains("line-through") {
+                let own = r.decorationSpec.own
+                if own.isNativeDefault {
+                    a[.strikethroughStyle] = NSUnderlineStyle.single.rawValue
+                    if let c = own.color { a[.strikethroughColor] = TextEngine.color(c) }
+                } else {
+                    let c = own.color.map { TextEngine.color($0).cgColor } ?? fg
+                    customStrike = TextRunDecoration.Stroke(style: own.style, color: c, explicitColor: own.color != nil,
+                                                            thickness: own.thickness, fontSize: own.fontSize > 0 ? own.fontSize : r.size,
+                                                            boxId: own.boxId)
+                }
+            } else if let prop = r.decorationSpec.strike {
+                if prop.isNativeDefault {
+                    a[.strikethroughStyle] = NSUnderlineStyle.single.rawValue
+                    if let c = prop.color { a[.strikethroughColor] = TextEngine.color(c) }
+                } else {
+                    let c = prop.color.map { TextEngine.color($0).cgColor } ?? TextEngine.color(color).cgColor
+                    customStrike = TextRunDecoration.Stroke(style: prop.style, color: c, explicitColor: true,
+                                                            thickness: prop.thickness, fontSize: prop.fontSize > 0 ? prop.fontSize : r.size,
+                                                            boxId: prop.boxId)
+                }
+            }
+
+            if customUnderline != nil || customStrike != nil {
+                a[.exactDecoration] = TextRunDecoration(underline: customUnderline, strike: customStrike, underlineOffset: uOffset)
+            }
         }
         let fill = r.background.map { TextEngine.color($0).cgColor }.flatMap { $0.alpha > 0 ? $0 : nil }
         if !r.hidden, fill != nil || r.border != nil || !r.outerBackgrounds.isEmpty {
@@ -257,12 +308,19 @@ extension TextEngine {
             TextLinePaint.draw(line, at: origin, in: ctx, pass: pass)
         }
         if let dirty {
-            // A background's block padding paints past its line's ink, by as
-            // much as any box's (`Run.backgroundAbove`).
+            // A background's block padding and custom decorations can paint past
+            // the line's ink (`Run.backgroundAbove`, `Run.decorationReach`).
             var above: CGFloat = 0, below: CGFloat = 0
-            for run in spec.runs where run.background != nil || run.border != nil || !run.outerBackgrounds.isEmpty {
-                above = run.outerBackgrounds.reduce(max(above, run.backgroundAbove)) { max($0, $1.above) }
-                below = run.outerBackgrounds.reduce(max(below, run.backgroundBelow)) { max($0, $1.below) }
+            for run in spec.runs {
+                if run.background != nil || run.border != nil || !run.outerBackgrounds.isEmpty {
+                    above = run.outerBackgrounds.reduce(max(above, run.backgroundAbove)) { max($0, $1.above) }
+                    below = run.outerBackgrounds.reduce(max(below, run.backgroundBelow)) { max($0, $1.below) }
+                }
+                if !run.decorationSpec.isDefault {
+                    let reach = run.decorationReach
+                    above = max(above, reach.above)
+                    below = max(below, reach.below)
+                }
             }
             p.inkBounds().forEachLine(from: dirty.minY - bounds.minY - below,
                                      through: dirty.maxY - bounds.minY + above, paint)
@@ -379,8 +437,10 @@ enum TextLinePaint {
         ctx.textMatrix = .identity
         ctx.textPosition = .zero
         if !drawShadowed(line, in: ctx, scale: scale, pass: pass) {
+            TextDecorationPaint.draw(line, in: ctx, pass: .under)
             CTLineDraw(line, ctx)
             TextAtomIcons.draw(line, in: ctx)
+            TextDecorationPaint.draw(line, in: ctx, pass: .over)
         }
         ctx.textMatrix = matrix
         ctx.restoreGState()

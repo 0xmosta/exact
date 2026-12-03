@@ -25,7 +25,12 @@ pub(crate) fn rows(name: &str) -> &'static [StyleId] {
         "border-right" => &[BorderWidthRight, BorderStyleRight, BorderColorRight],
         "border-bottom" => &[BorderWidthBottom, BorderStyleBottom, BorderColorBottom],
         "border-left" => &[BorderWidthLeft, BorderStyleLeft, BorderColorLeft],
-        "text-decoration" => &[TextDecorationLine],
+        "text-decoration" => &[
+            TextDecorationLine,
+            TextDecorationStyle,
+            TextDecorationColor,
+            TextDecorationThickness,
+        ],
         // @ref LLP 1093 §1
         "columns" => &[ColumnWidth, ColumnCount],
         "column-rule" => &[ColumnRuleWidth, ColumnRuleStyle, ColumnRuleColor],
@@ -112,8 +117,9 @@ pub(crate) fn component(value: &Expr, name: &str, index: usize) -> Result<Expr, 
         }
         Expr::Let { body, .. } => **body = component(body, name, index)?,
         Expr::Str(text, span) => {
-            if name == "text-decoration" { out = Expr::Str(decoration(text, *span)?, *span); }
-            else {
+            if name == "text-decoration" {
+                out = Expr::Str(decoration(text, *span)?[index].clone(), *span);
+            } else {
                 let part = border(name, text, *span)?[index % 3].clone();
                 // A named width (`-exact-hairline`) stays its name: the kernel resolves it.
                 out = if index.is_multiple_of(3) && exact_kernel::style::relative::named_length(&part).is_none() {
@@ -726,34 +732,10 @@ fn text_box(name: &str, text: &str, span: Span) -> Result<[String; 2], LowerErro
     ])
 }
 
-fn decoration(text: &str, span: Span) -> Result<String, LowerError> {
-    let tokens = words(text);
-    if tokens.is_empty() {
-        return err(
-            "lower-css-shorthand",
-            "text-decoration needs a CSS component",
-            span,
-        );
-    }
-    let mut none = false;
-    let mut underline = false;
-    let mut strike = false;
-    for word in tokens {
-        match word.to_ascii_lowercase().as_str() {
-            "none" if !none && !underline && !strike => none = true,
-            "underline" if !underline && !none => underline = true,
-            "line-through" if !strike && !none => strike = true,
-            "solid" | "currentcolor" | "auto" => {},
-            "underline-line-through" => return err("lower-css-shorthand", "`underline-line-through` is spelled `underline line-through`, CSS's two keywords (LLP 1081)", span),
-            _ => return err("lower-css-shorthand", format!("CSS text-decoration component `{word}` is not implemented; native text painters support underline and line-through with solid currentcolor at the platform's default thickness{}", crate::edits::role_hint(word, false).map(|e| format!("; {}", e.clause())).unwrap_or_default()), span),
-        }
-    }
-    match (underline, strike) {
-        (true, true) => Ok("underline line-through".into()),
-        (true, false) => Ok("underline".into()),
-        (false, true) => Ok("line-through".into()),
-        _ => Ok("none".into()),
-    }
+mod decoration;
+
+fn decoration(text: &str, span: Span) -> Result<[String; 4], LowerError> {
+    decoration::parse(text, span)
 }
 
 impl Lowerer<'_> {

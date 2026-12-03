@@ -109,7 +109,16 @@ pub(crate) fn refused(tag: &str, a: &Attr) -> Option<LowerError> {
     let what = match tags::attr(&a.name)? {
         tags::AttrTarget::Styles(rows) => {
             let text = |r: &StyleId| {
-                r.affects_text() || matches!(r, StyleId::TextColor | StyleId::TextDecorationLine)
+                r.affects_text()
+                    || matches!(
+                        r,
+                        StyleId::TextColor
+                            | StyleId::TextDecorationLine
+                            | StyleId::TextDecorationStyle
+                            | StyleId::TextDecorationColor
+                            | StyleId::TextDecorationThickness
+                            | StyleId::TextUnderlineOffset
+                    )
             };
             let control = |r: &StyleId| {
                 matches!(

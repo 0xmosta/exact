@@ -69,6 +69,35 @@ pub(super) fn flow_changed(arena: &mut NodeArena, slot: u32, was_out_of_flow: bo
     }
 }
 
+/// Revise the paragraph's paint source (and, when a decorating ancestor box
+/// changes its text decoration rows, any in-flow descendant paragraphs).
+pub(super) fn paint_changed(arena: &mut NodeArena, slot: u32, mask: StyleMask) {
+    if !mask.intersects(StyleMask::TEXT) && !only_translates(arena, slot, mask) {
+        arena.revise_text(slot, false);
+    }
+    if !matches!(arena.node_type(slot), NodeType::Text | NodeType::TextInput)
+        && (mask.has(StyleId::TextDecorationLine)
+            || (arena.style(slot).text_decoration_line != crate::TextDecorationLine::None
+                && (mask.has(StyleId::TextDecorationStyle)
+                    || mask.has(StyleId::TextDecorationColor)
+                    || mask.has(StyleId::TextDecorationThickness))))
+    {
+        let mut stack: Vec<u32> = arena.children(slot).to_vec();
+        while let Some(child) = stack.pop() {
+            if is_out_of_flow(arena, child) {
+                continue;
+            }
+            if matches!(arena.node_type(child), NodeType::Text | NodeType::TextInput)
+                && !arena.is_inline_run(child)
+            {
+                arena.revise_text(child, false);
+            } else {
+                stack.extend_from_slice(arena.children(child));
+            }
+        }
+    }
+}
+
 /// Switching `position` between in-flow and out-of-flow changes whether an
 /// ancestor's `text-decoration-line` reaches this paragraph or its in-flow
 /// descendant paragraphs (CSS Text Decoration 3 §2.1).

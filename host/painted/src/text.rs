@@ -430,6 +430,18 @@ impl Paragraph {
             .filter(|cap| *cap > 0.0)
     }
 
+    /// Font decoration metrics in points for `run`:
+    /// `(underline_below, stroke_size, strikeout_above)`, zero when absent.
+    pub(crate) fn decoration_metrics(&self, run: usize) -> (f32, f32, f32) {
+        let r = self
+            .source
+            .spec
+            .runs
+            .get(run)
+            .unwrap_or(&self.source.spec.strut);
+        self.source.catalog.borrow_mut().decoration_metrics(r)
+    }
+
     /// CSS baselines in original wrapped-line order.
     pub fn baselines(&self) -> &[f32] {
         &self.baselines

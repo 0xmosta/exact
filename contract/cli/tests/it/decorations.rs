@@ -64,7 +64,10 @@ component App
         styles["mention"],
         serde_json::json!([
             [StyleId::TextColor as u16, "#1083fe"],
-            [StyleId::TextDecorationLine as u16, "underline"]
+            [StyleId::TextDecorationLine as u16, "underline"],
+            [StyleId::TextDecorationStyle as u16, "solid"],
+            [StyleId::TextDecorationColor as u16, "currentcolor"],
+            [StyleId::TextDecorationThickness as u16, "auto"]
         ])
     );
     assert_eq!(styles["tag"].as_array().unwrap().len(), 2);
@@ -78,6 +81,154 @@ component App
         first, second,
         "an equal span list for new text is a new record"
     );
+}
+
+#[test]
+fn text_decoration_shorthand_and_longhands_match_css_text_decoration_3_4() {
+    use exact_kernel::style::TextDecorationThickness;
+    use exact_kernel::{Color, Dimension, TextDecorationLine, TextDecorationStyle};
+
+    // Reproducer from #2903 plus any-order 4-part shorthand, all styles,
+    // thicknesses (`from-font`, `px`, `%`, `em`), colours, and inherited offset.
+    let source = r##"
+component App
+  view
+    column text-underline-offset="6px"
+      text "saved" text-decoration="underline dotted #2f6bff 2px" text-underline-offset=6 testId="repro"
+      text "reordered" text-decoration="2px #ff0000 wavy underline line-through" testId="reordered"
+      text "from-font" text-decoration="underline double from-font" testId="from_font"
+      text "percent" text-decoration-line="underline" text-decoration-style="dashed" text-decoration-color="light-dark(#112233, #ddeeff)" text-decoration-thickness="12%" text-underline-offset="-2px" testId="longhands"
+      text "inherited" text-decoration="underline" testId="inherited"
+      text "reset" text-decoration-style="wavy" text-decoration-color="#ff0000" text-decoration-thickness="4px" text-decoration="underline" testId="reset"
+"##;
+    let r = boot(source);
+    let style_of = |id: &str| {
+        let key = r.kernel().find_by_test_id(id)[0];
+        r.kernel().node_by_key(key).unwrap().style.clone()
+    };
+    let node_of = |id: &str| {
+        let key = r.kernel().find_by_test_id(id)[0];
+        r.kernel().node_by_key(key).unwrap()
+    };
+
+    let repro = style_of("repro");
+    assert_eq!(repro.text_decoration_line, TextDecorationLine::Underline);
+    assert_eq!(
+        repro.rare.text_decoration_style,
+        TextDecorationStyle::Dotted
+    );
+    assert_eq!(
+        repro.rare.text_decoration_color.map(|c| c.resolve(false)),
+        Some(Color::rgba(0x2f, 0x6b, 0xff, 255))
+    );
+    assert_eq!(
+        repro.rare.text_decoration_thickness,
+        TextDecorationThickness::Length(2.0)
+    );
+    assert_eq!(repro.text_underline_offset, Dimension::Points(6.0));
+
+    let reordered = style_of("reordered");
+    assert_eq!(
+        reordered.text_decoration_line,
+        TextDecorationLine::UnderlineLineThrough
+    );
+    assert_eq!(
+        reordered.rare.text_decoration_style,
+        TextDecorationStyle::Wavy
+    );
+    assert_eq!(
+        reordered
+            .rare
+            .text_decoration_color
+            .map(|c| c.resolve(false)),
+        Some(Color::rgba(0xff, 0x00, 0x00, 255))
+    );
+    assert_eq!(
+        reordered.rare.text_decoration_thickness,
+        TextDecorationThickness::Length(2.0)
+    );
+
+    let from_font = style_of("from_font");
+    assert_eq!(
+        from_font.rare.text_decoration_style,
+        TextDecorationStyle::Double
+    );
+    assert_eq!(
+        from_font.rare.text_decoration_thickness,
+        TextDecorationThickness::FromFont
+    );
+
+    let longhands = style_of("longhands");
+    assert_eq!(
+        longhands.rare.text_decoration_style,
+        TextDecorationStyle::Dashed
+    );
+    assert_eq!(
+        longhands
+            .rare
+            .text_decoration_color
+            .map(|c| (c.resolve(false), c.resolve(true))),
+        Some((
+            Color::rgba(0x11, 0x22, 0x33, 255),
+            Color::rgba(0xdd, 0xee, 0xff, 255)
+        ))
+    );
+    assert_eq!(
+        longhands.rare.text_decoration_thickness,
+        TextDecorationThickness::Percent(12.0)
+    );
+    assert_eq!(longhands.text_underline_offset, Dimension::Points(-2.0));
+
+    // `text-underline-offset` inherits from the parent column; `text-decoration`
+    // shorthand resets style/color/thickness to defaults without resetting offset.
+    assert_eq!(
+        node_of("inherited").computed_row(StyleId::TextUnderlineOffset, |s| {
+            s.text_underline_offset.clone()
+        }),
+        Dimension::Points(6.0)
+    );
+    let reset = style_of("reset");
+    assert_eq!(reset.rare.text_decoration_style, TextDecorationStyle::Solid);
+    assert_eq!(reset.rare.text_decoration_color, None);
+    assert_eq!(
+        reset.rare.text_decoration_thickness,
+        TextDecorationThickness::Auto
+    );
+    assert_eq!(
+        node_of("reset").computed_row(StyleId::TextUnderlineOffset, |s| {
+            s.text_underline_offset.clone()
+        }),
+        Dimension::Points(6.0)
+    );
+
+    // Invalid shorthands & negative thickness are refused at compile time.
+    for bad in [
+        r#"text "x" text-decoration="underline dotted dashed""#,
+        r#"text "x" text-decoration="underline #ff0000 #00ff00""#,
+        r#"text "x" text-decoration="underline 2px 3px""#,
+        r#"text "x" text-decoration="underline -2px""#,
+        r#"text "x" text-decoration="underline 2""#,
+        r#"text "x" text-decoration-thickness="-1px""#,
+        r#"text "x" text-decoration-style="zigzag""#,
+    ] {
+        let src = format!("component App\n  view\n    {bad}\n");
+        assert!(contract::compile(&src).is_err(), "should refuse: {bad}");
+    }
+}
+
+#[test]
+fn textarea_decoration_admits_text_decoration_style_color_and_thickness() {
+    let source = r##"
+decoration typo text-decoration="underline wavy #e53935 2px"
+decoration note text-decoration-line="underline" text-decoration-style="dotted" text-decoration-color="#2f6bff" text-decoration-thickness="from-font"
+component App
+  view
+    textarea value="helo world" decorations=TextDecorations(value="helo world", spans=[TextDecorationSpan(name="typo", start=0, end=4), TextDecorationSpan(name="note", start=5, end=10)]) testId="ed"
+"##;
+    let r = boot(source);
+    let styles = prop(&r, "ed", PropId::DecorationStyles);
+    assert_eq!(styles["typo"].as_array().unwrap().len(), 4);
+    assert_eq!(styles["note"].as_array().unwrap().len(), 4);
 }
 
 #[test]

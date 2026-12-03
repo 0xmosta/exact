@@ -76,6 +76,7 @@ pub(crate) mod table;
 pub mod theme;
 mod variations;
 pub mod wide;
+pub use decoration::TextDecorationThickness;
 pub use features::FontFeatures;
 pub use shadow::{BoxShadow, BoxShadows, GlyphShadow, TextShadow};
 pub use variations::FontVariations;

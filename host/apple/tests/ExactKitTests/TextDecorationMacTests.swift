@@ -124,5 +124,97 @@ final class TextDecorationMacTests: XCTestCase {
             XCTAssertEqual(blue, 0, "the hidden text has no glyphs")
         }
     }
+
+    /// Issue #2903: CSS Text Decoration 3/4 styles, explicit colour, thickness
+    /// (`px`, `from-font`, `%`), and inherited `text-underline-offset` keep
+    /// solid/auto on native CoreText and paint custom styles/thickness/offsets
+    /// via `TextDecorationPaint` without clipping.
+    func testDecoration34HybridAttributesStylesThicknessAndOffset() throws {
+        _ = NSApplication.shared
+        let session = ExactApp.shared.makeSession(label: "text-decoration-34-mac")
+        defer { session.destroy() }
+        let p = session.presenter
+        let accent = [47.0, 107, 255, 255] // #2f6bff
+        let black = [0.0, 0, 0, 255]
+        p.apply(wireBatch([
+            ["op": "create", "id": 1, "kind": "view", "style": ["text_underline_offset": 6.0]],
+            ["op": "create", "id": 2, "kind": "text", "props": ["text": "saved"],
+             "style": ["font_size": 24.0, "text_color": black,
+                       "text_decoration_line": "underline",
+                       "text_decoration_style": "dotted",
+                       "text_decoration_color": accent,
+                       "text_decoration_thickness": 2.0,
+                       "text_underline_offset": 6.0]],
+            ["op": "create", "id": 3, "kind": "text", "props": ["text": "native"],
+             "style": ["font_size": 24.0, "text_color": black,
+                       "text_decoration_line": "underline",
+                       "text_decoration_style": "solid",
+                       "text_decoration_color": accent,
+                       "text_decoration_thickness": "auto",
+                       "text_underline_offset": "auto"]],
+            ["op": "children", "id": 1, "ids": [2, 3]],
+            ["op": "roots", "ids": [1]],
+            ["op": "frame", "id": 1, "x": 0.0, "y": 0.0, "w": 300.0, "h": 120.0],
+            ["op": "frame", "id": 2, "x": 0.0, "y": 0.0, "w": 200.0, "h": 40.0],
+            ["op": "frame", "id": 3, "x": 0.0, "y": 40.0, "w": 200.0, "h": 40.0],
+        ]))
+
+        // Custom dotted + 2px + 6pt offset goes through .exactDecoration, not native .underlineStyle.
+        let customNode = try XCTUnwrap(p.views[2])
+        let customText = try XCTUnwrap(customNode.text)
+        let customAttr = customText.attributed(customNode.paragraphSpec()).attributes(at: 0, effectiveRange: nil)
+        XCTAssertNil(customAttr[.underlineStyle])
+        let deco = try XCTUnwrap(customAttr[.exactDecoration] as? TextRunDecoration)
+        XCTAssertEqual(deco.underline?.style, .dotted)
+        XCTAssertEqual(deco.underline?.thickness, .points(2))
+        XCTAssertEqual(deco.underlineOffset, 6)
+
+        // Solid + auto thickness + auto offset stays on native CoreText (.underlineStyle) with .underlineColor.
+        let nativeNode = try XCTUnwrap(p.views[3])
+        let nativeText = try XCTUnwrap(nativeNode.text)
+        let nativeAttr = nativeText.attributed(nativeNode.paragraphSpec()).attributes(at: 0, effectiveRange: nil)
+        XCTAssertEqual(nativeAttr[.underlineStyle] as? Int, NSUnderlineStyle.single.rawValue)
+        XCTAssertNotNil(nativeAttr[.underlineColor])
+        XCTAssertNil(nativeAttr[.exactDecoration])
+
+        // Render all 5 styles through TextLinePaint.draw and confirm each paints distinct red pixels.
+        let font = CTFontCreateWithName("Helvetica" as CFString, 28, nil)
+        let red = NSColor(srgbRed: 1, green: 0, blue: 0, alpha: 1).cgColor
+        var buffers: [(TextDecorationStyle, [UInt8])] = []
+        for style in [TextDecorationStyle.solid, .double, .dotted, .dashed, .wavy] {
+            let stroke = TextRunDecoration.Stroke(style: style, color: red, explicitColor: true,
+                                                  thickness: .points(3), fontSize: 28, boxId: 1)
+            let attr: [NSAttributedString.Key: Any] = [
+                .font: font,
+                .foregroundColor: NSColor.black,
+                .exactDecoration: TextRunDecoration(underline: stroke, strike: nil, underlineOffset: 6),
+            ]
+            let line = CTLineCreateWithAttributedString(NSAttributedString(string: "MMMMMMMM", attributes: attr))
+            let reach = TextDecorationPaint.reach(line, at: CGPoint(x: 10, y: 40))
+            XCTAssertFalse(reach.isNull)
+            XCTAssertGreaterThan(reach.maxY, 46, "offset underline reach extends past baseline + offset")
+
+            let (w, h) = (320, 80)
+            let ctx = try XCTUnwrap(CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                                              space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            ctx.translateBy(x: 0, y: CGFloat(h))
+            ctx.scaleBy(x: 1, y: -1)
+            TextLinePaint.draw(line, at: CGPoint(x: 10, y: 40), in: ctx)
+            let raw = try XCTUnwrap(ctx.data).assumingMemoryBound(to: UInt8.self)
+            let bytes = Array(UnsafeBufferPointer(start: raw, count: w * h * 4))
+            var redPixels = 0
+            for i in stride(from: 0, to: bytes.count, by: 4) {
+                if bytes[i + 3] > 120 && bytes[i] > 180 && bytes[i + 1] < 80 && bytes[i + 2] < 80 { redPixels += 1 }
+            }
+            XCTAssertGreaterThan(redPixels, 40, "style \(style) must paint red decoration pixels")
+            buffers.append((style, bytes))
+        }
+        for i in 0..<buffers.count {
+            for j in (i + 1)..<buffers.count {
+                XCTAssertNotEqual(buffers[i].1, buffers[j].1, "\(buffers[i].0) vs \(buffers[j].0)")
+            }
+        }
+    }
 }
 #endif

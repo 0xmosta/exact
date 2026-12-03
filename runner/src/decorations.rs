@@ -102,6 +102,7 @@ impl ResolvedRow {
             }
             RowValue::Enum(keyword) => (keyword.into(), None),
             RowValue::TextShadow(shadow) => (shadow.wire(), shadow.shadow().and_then(|s| s.color)),
+            RowValue::TextDecorationThickness(t) => (t.css(), None),
             _ => unreachable!(),
         };
         Self { text, color }
@@ -139,8 +140,12 @@ pub(crate) fn resolve_styles(
         rows.retain_mut(|(id, row)| {
             let index = position;
             position += 1;
-            let Some(id @ (StyleId::TextColor | StyleId::BackgroundColor | StyleId::TextShadow)) =
-                StyleId::from_bit(u32::from(*id))
+            let Some(
+                id @ (StyleId::TextColor
+                | StyleId::BackgroundColor
+                | StyleId::TextDecorationColor
+                | StyleId::TextShadow),
+            ) = StyleId::from_bit(u32::from(*id))
             else {
                 return true;
             };

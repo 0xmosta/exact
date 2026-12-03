@@ -21,6 +21,7 @@ impl RowValue<'_> {
             RowValue::ObjectPosition(v) => v.is_finite(),
             RowValue::AnimationRange(v) => v.is_finite(),
             RowValue::ViewTimelineInset(v) => v.is_finite(),
+            RowValue::TextDecorationThickness(v) => v.is_finite(),
             RowValue::Paint(_)
             | RowValue::PaintOrder(_)
             | RowValue::Marker(_)

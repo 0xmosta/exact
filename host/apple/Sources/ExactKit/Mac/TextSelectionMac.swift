@@ -1103,15 +1103,20 @@ package final class TextSelection {
         var paint = spec, changed = false
         for i in paint.runs.indices where !(keepsFixed && paint.runs[i].fixedInk) {
             let run = paint.runs[i]
-            guard run.underlined || !run.decoration.isEmpty || run.underlineColor != nil || run.strikeColor != nil else { continue }
+            guard run.underlined || !run.decoration.isEmpty || !run.decorationSpec.isDefault else { continue }
             func opaque(_ color: [Double]?) -> [Double]? {
                 guard var color, color.count == 4, color[3] > 0, color[3] < 255 else { return color }
                 color[3] = 255; changed = true
                 return color
             }
             paint.runs[i].color = opaque(run.color ?? spec.color)
-            paint.runs[i].underlineColor = opaque(run.underlineColor)
-            paint.runs[i].strikeColor = opaque(run.strikeColor)
+            paint.runs[i].decorationSpec.own.color = opaque(run.decorationSpec.own.color)
+            if paint.runs[i].decorationSpec.underline != nil {
+                paint.runs[i].decorationSpec.underline?.color = opaque(run.decorationSpec.underline?.color)
+            }
+            if paint.runs[i].decorationSpec.strike != nil {
+                paint.runs[i].decorationSpec.strike?.color = opaque(run.decorationSpec.strike?.color)
+            }
         }
         let indices = Set(lines.map(\.line))
         var repainted: [Int: CTLine] = [:]
