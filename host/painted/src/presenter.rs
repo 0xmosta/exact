@@ -87,7 +87,7 @@ mod number;
 mod painter;
 mod pan_release;
 mod picker;
-mod pointer;
+pub(crate) mod pointer;
 mod present;
 mod reader_selection;
 mod replacement;
