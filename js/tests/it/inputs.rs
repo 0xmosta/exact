@@ -455,6 +455,58 @@ fn new_date_formatters_follow_the_system_time_zone() {
 }
 
 #[test]
+fn agent_session_pins_omitted_intl_and_to_locale_time_zone() {
+    const CHILD: &str = "EXACT_TEST_AGENT_ZONE_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        for (override_zone, expected) in [
+            (None, "UTC"),
+            (Some("America/Los_Angeles"), "America/Los_Angeles"),
+        ] {
+            let mut cmd = std::process::Command::new(std::env::current_exe().unwrap());
+            cmd.args([
+                "--exact",
+                "inputs::agent_session_pins_omitted_intl_and_to_locale_time_zone",
+                "--test-threads=1",
+                "--nocapture",
+            ])
+            .env(CHILD, expected)
+            .env("TZ", "Asia/Taipei")
+            .env("EXACT_AGENT", "1");
+            if let Some(zone) = override_zone {
+                cmd.env("EXACT_AGENT_TIME_ZONE", zone);
+            } else {
+                cmd.env_remove("EXACT_AGENT_TIME_ZONE");
+            }
+            let output = cmd.output().unwrap();
+            assert!(
+                output.status.success(),
+                "expected {expected}:\n{}\n{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
+        return;
+    }
+
+    let expected = std::env::var(CHILD).unwrap();
+    let plan = contract::compile(SRC).expect("fixture plan compiles");
+    let mut m = Module::new(HBC.to_vec(), APP, GRANTS).with_agent_seed(Some(1));
+    m.set_budget_ms(f64::INFINITY);
+    m.load().expect("agent inputs fixture loads");
+    m.bind(&plan);
+    let answer = m
+        .query(
+            "localDates",
+            &[Value::Number(1_754_762_011_000.0), Value::str(&expected)],
+        )
+        .unwrap();
+    let read: serde_json::Value = serde_json::from_str(answer.as_str().unwrap()).unwrap();
+    assert_eq!(read["engineZone"], expected);
+    assert_eq!(read["current"], read["expected"]);
+    assert_eq!(read["held"][0], expected);
+}
+
+#[test]
 fn bake_refuses_ambient_reads_and_keeps_explicit_inputs_as_compiled_data() {
     let timer_forms = ["interval", "computed-interval", "frame"];
     for &(form, api) in FORMS {

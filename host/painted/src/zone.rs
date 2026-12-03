@@ -45,9 +45,6 @@ pub fn agent_time(
 /// The agent's process adopts the agent zone as its `TZ` to ask.
 #[cfg(unix)]
 pub(crate) fn offset_minutes_at(zone: &str, epoch_ms: f64) -> f64 {
-    if matches!(zone, "UTC" | "Etc/UTC") {
-        return 0.0;
-    }
     if std::env::var("TZ").ok().as_deref() != Some(zone) {
         std::env::set_var("TZ", zone);
     }
@@ -58,6 +55,9 @@ pub(crate) fn offset_minutes_at(zone: &str, epoch_ms: f64) -> f64 {
             fn tzset();
         }
         tzset();
+        if matches!(zone, "UTC" | "Etc/UTC") {
+            return 0.0;
+        }
         let at = (epoch_ms / 1000.0).floor() as libc::time_t;
         let mut tm: libc::tm = std::mem::zeroed();
         if libc::localtime_r(&at, &mut tm).is_null() {
@@ -264,5 +264,38 @@ mod tests {
             );
         }
         assert_eq!(zone_name("PST8PDT,M3.2.0,M11.1.0"), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn utc_zones_also_set_process_tz() {
+        const CHILD: &str = "EXACT_TEST_UTC_TZ_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "zone::tests::utc_zones_also_set_process_tz",
+                    "--test-threads=1",
+                ])
+                .env(CHILD, "1")
+                .env("TZ", "Asia/Taipei")
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "{}\n{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+            return;
+        }
+        for zone in ["UTC", "Etc/UTC"] {
+            std::env::set_var("TZ", "Asia/Taipei");
+            assert_eq!(offset_minutes_at("Asia/Taipei", 1_754_762_011_000.0), 480.0);
+            assert_eq!(local_offset_minutes(), 480.0);
+            assert_eq!(offset_minutes_at(zone, 1_754_762_011_000.0), 0.0);
+            assert_eq!(std::env::var("TZ").as_deref(), Ok(zone));
+            assert_eq!(local_offset_minutes(), 0.0);
+        }
     }
 }

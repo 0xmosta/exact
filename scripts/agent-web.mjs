@@ -461,6 +461,9 @@ async function openWebUnlocked({
     // (the document's autofocus at boot) moved the focus and fired no `focus` event, which iOS fires (splitter rough
     // 13).
     await call('Emulation.setFocusEmulationEnabled', { enabled: true });
+    // Date and Intl follow the session's launch time zone (default UTC), not
+    // the host machine's local zone (expo/exact#2981).
+    await call('Emulation.setTimezoneOverride', { timezoneId: facts.timeZone });
     // The viewport exactly: Chrome will not make a window narrower than 500.
     await call('Emulation.setDeviceMetricsOverride', {
       width: size[0],

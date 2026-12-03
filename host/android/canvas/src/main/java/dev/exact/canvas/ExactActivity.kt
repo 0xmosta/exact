@@ -1075,6 +1075,11 @@ open class ExactActivity : Activity() {
             "x_update_origin", "x_update_dir").forEach { k ->
             intent.getStringExtra(k)?.let { android.system.Os.setenv("EXACT_" + k.removePrefix("x_").uppercase(), it, true) }
         }
+        if (intent.getStringExtra("x_agent") == "1") {
+            val tz = intent.getStringExtra("x_agent_time_zone")?.ifEmpty { null } ?: "UTC"
+            android.system.Os.setenv("TZ", tz, true)
+            java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone(tz))
+        }
         // A move may carry layers' tracks ([applyMove]), so a row coming into view starts its animations without a
         // paint, and exact2 paints only by the frame new rows can show (movetracks=0: a paint within six moves).
         if (intent.getStringExtra("movetracks") != "0") android.system.Os.setenv("EXACT_MOVE_TRACKS", "1", true)

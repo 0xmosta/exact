@@ -265,6 +265,17 @@ pub(crate) unsafe extern "C" fn host_door(
                 state.language.clone()
             }
         })),
+        // Under the agent, the session's IANA time zone (default UTC) so
+        // omitted-zone `Intl.DateTimeFormat` and `Date.prototype.toLocale*String`
+        // follow it even where the engine's ICU ignores `TZ` (Android).
+        12 if a == "timeZone" => Ok((state.agent.is_some()
+            || std::env::var("EXACT_AGENT").as_deref() == Ok("1"))
+        .then(|| {
+            std::env::var("EXACT_AGENT_TIME_ZONE")
+                .ok()
+                .filter(|z| !z.is_empty())
+                .unwrap_or_else(|| "UTC".into())
+        })),
         12 => Ok(crypto::auth_callback(state, &a)),
         // A journal line the runtime writes (LLP 1097 D8): a failed or
         // refused storage operation, an unhandled rejection. `logs` reads

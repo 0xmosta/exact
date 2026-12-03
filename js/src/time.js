@@ -86,10 +86,35 @@
   // LLP 1195.000 D2: virtualize Date.now(), new Date(), Date(), performance.now(),
   // and omitted-date Intl.DateTimeFormat over Exact's deterministic host clock
   // (epochAtZero + runner_clock_ms), marking runtime clock taint on every read.
-  function virtualClock(tracker, readClock, isBake, inOverlay) {
+  function virtualClock(tracker, readClock, isBake, inOverlay, agentZone) {
     var NativeDate = global.Date.prototype.constructor,
       construct = Reflect.construct;
     if (isBake) pinBakeUtc(NativeDate);
+    var defaultZone = isBake ? "UTC" : agentZone;
+    var argsInZone = defaultZone
+      ? function (args) {
+          var locales = args[0],
+            options = args[1];
+          if (options === null || (options && options.timeZone !== undefined)) return args;
+          return [locales, Object.create(Object(options), { timeZone: { value: defaultZone, enumerable: true } })];
+        }
+      : null;
+    if (argsInZone) {
+      var dateProto = NativeDate.prototype;
+      ["toLocaleString", "toLocaleDateString", "toLocaleTimeString"].forEach(function (name) {
+        var orig = dateProto[name];
+        if (typeof orig !== "function") return;
+        Object.defineProperty(dateProto, name, {
+          writable: true,
+          configurable: true,
+          value: {
+            [name]: function () {
+              return Reflect.apply(orig, this, argsInZone(arguments));
+            },
+          }[name],
+        });
+      });
+    }
     function wallNow(api) {
       if (inOverlay && inOverlay()) throw new Error(api + " is unavailable in an overlay");
       var pair = parseClockPair(readClock("wall"));
@@ -130,20 +155,14 @@
         dateFormat = engineFormat;
         global.Intl.DateTimeFormat = engineFormat.constructor;
       }
-      if (isBake) {
+      if (argsInZone) {
         var BaseDTF = global.Intl.DateTimeFormat;
-        var argsInUTC = function (args) {
-          var locales = args[0],
-            options = args[1];
-          if (options === null || (options && options.timeZone !== undefined)) return args;
-          return [locales, Object.create(Object(options), { timeZone: { value: "UTC", enumerable: true } })];
-        };
         global.Intl.DateTimeFormat = new Proxy(BaseDTF, {
           apply: function (target, receiver, args) {
-            return Reflect.apply(target, receiver, argsInUTC(args));
+            return Reflect.apply(target, receiver, argsInZone(args));
           },
           construct: function (target, args, derived) {
-            return Reflect.construct(target, argsInUTC(args), derived);
+            return Reflect.construct(target, argsInZone(args), derived);
           },
         });
       }

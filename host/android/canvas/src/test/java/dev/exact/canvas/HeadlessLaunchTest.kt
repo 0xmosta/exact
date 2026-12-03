@@ -159,8 +159,10 @@ class HeadlessLaunchTest {
 
     private val main = shadowOf(Looper.getMainLooper())
     private val made = ArrayList<org.robolectric.android.controller.ActivityController<Reader>>()
+    private var savedTimeZone: java.util.TimeZone? = null
 
     @Before fun setup() {
+        savedTimeZone = java.util.TimeZone.getDefault()
         Host.told.clear(); Host.turns.clear(); Host.windowFolds.clear(); Host.environment.clear(); Environment.values.clear()
         Host.pageHidden = false; Host.bootResult = true; Host.bootEntered = null; Host.releaseBoot = null
         Host.paint = null; Host.chrome = null
@@ -176,6 +178,7 @@ class HeadlessLaunchTest {
         }
         Exact.owner = null; Exact.reader = null; Exact.live = false; Exact.unshown = false
         ReflectionHelpers.setStaticField(Exact::class.java, "pageHidden", null)
+        savedTimeZone?.let { java.util.TimeZone.setDefault(it) }
     }
 
     /** The host's thread has done what it was asked so far, and the main thread what that posted. */
@@ -478,7 +481,18 @@ class HeadlessLaunchTest {
         assertEquals("a=b é", Host.environment["EXACT_AGENT_STORAGE"])
         assertEquals(stored, Host.environment["EXACT_AGENT_STORED"])
         assertEquals("1234", Host.environment["EXACT_AGENT_EPOCH"])
+        assertEquals("UTC", Host.environment["TZ"])
+        assertEquals("UTC", java.util.TimeZone.getDefault().id)
         assertTrue(Host.turns.indexOf("environment") in 0 until Host.turns.indexOf("start"))
+    }
+
+    @Test fun aDriverLaunchAppliesExplicitAgentTimeZoneBeforeBoot() {
+        development(true)
+        activity(Intent(Intent.ACTION_MAIN).putExtra("x_agent", "1")
+            .putExtra("x_agent_time_zone", "America/Los_Angeles"))
+        assertEquals("America/Los_Angeles", Host.environment["EXACT_AGENT_TIME_ZONE"])
+        assertEquals("America/Los_Angeles", Host.environment["TZ"])
+        assertEquals("America/Los_Angeles", java.util.TimeZone.getDefault().id)
     }
 
     @Test fun aProductionLaunchDoesNotTransferDriverExtras() {

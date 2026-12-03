@@ -276,7 +276,9 @@ export async function openPlaywrightWeb({ browser: name, plan, world, size, url:
       onProcess?.(browserServer.process());
       browser = await playwright[name].connect(browserServer.wsEndpoint());
     }
-    context = await browser.newContext({ ...net.context, viewport: { width: size[0], height: size[1] }, screen: { width: size[0], height: size[1] }, deviceScaleFactor: 1, hasTouch: false /* fine pointer and hover, as Chrome's oracle; input is the mouse's */, colorScheme: 'light', reducedMotion: 'no-preference', contrast: 'no-preference' });
+    // Firefox's Browser.setTimezoneOverride refuses Etc/UTC; pass UTC there.
+    const timezoneId = name === 'firefox' && facts.timeZone === 'Etc/UTC' ? 'UTC' : facts.timeZone;
+    context = await browser.newContext({ ...net.context, timezoneId, viewport: { width: size[0], height: size[1] }, screen: { width: size[0], height: size[1] }, deviceScaleFactor: 1, hasTouch: false /* fine pointer and hover, as Chrome's oracle; input is the mouse's */, colorScheme: 'light', reducedMotion: 'no-preference', contrast: 'no-preference' });
     page = await context.newPage();
   } catch (error) {
     await context?.close().catch(() => {});
