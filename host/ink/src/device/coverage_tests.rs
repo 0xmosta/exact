@@ -1,7 +1,5 @@
-//! `ink.wgsl`'s coverage and shadow, held per pixel to the shader's own
-//! arithmetic run on the CPU across radii near half the box and uneven radii,
-//! rings, clips, transforms, outer shadows with spread and offset, and large
-//! local coordinates.
+//! Compare Ink's coverage with the shader arithmetic on the CPU, and
+//! analytic outer shadows with an independent 2D Gaussian integral.
 
 // The shader's literals, as it writes them.
 #![allow(clippy::excessive_precision, clippy::approx_constant)]
@@ -345,7 +343,7 @@ fn normal_cdf(x: f32) -> f32 {
     }
 }
 
-/// The shader's `shadow`, integral always evaluated.
+/// The eight-tap shadow integral, evaluated even inside the outer clip.
 fn shadow_alpha(p: [f32; 2], rect: [f32; 4], radii: [f32; 4], sigma: f32, pixel: [f32; 2]) -> f32 {
     if sigma <= 0. {
         return coverage(p, rect, radii, pixel);
@@ -443,6 +441,235 @@ fn render(d: &mut impl Device, scene: &Scene) -> Vec<u8> {
     let pixels = d.readback(target).unwrap();
     d.retire_texture(target).unwrap();
     pixels
+}
+
+fn gaussian_cdf(x: f64) -> f64 {
+    if x.abs() >= 8. {
+        return if x > 0. { 1. } else { 0. };
+    }
+    // The Taylor series for the integral divided by the density has positive
+    // terms for x >= 0, so it stays accurate in the tails without cancellation.
+    let z = x.abs();
+    let mut term = z;
+    let mut sum = term;
+    for divisor in (3..=159).step_by(2) {
+        term *= z * z / f64::from(divisor);
+        sum += term;
+        if term <= f64::EPSILON * sum {
+            break;
+        }
+    }
+    0.5 + (sum * gaussian_density(z)).copysign(x)
+}
+
+fn gaussian_density(x: f64) -> f64 {
+    (-0.5 * x * x).exp() / std::f64::consts::TAU.sqrt()
+}
+
+fn gaussian_shadow(i: &Instance, p: [f32; 2]) -> f64 {
+    let [x, y, w, h] = i.uv.map(f64::from);
+    let [scale, _, _, _, tx, ty] = i.xform.map(f64::from);
+    let sigma = f64::from(i.param[0]);
+    let dx = ((f64::from(p[0]) - tx) / scale - x) / sigma;
+    let dy = ((f64::from(p[1]) - ty) / scale - y) / sigma;
+    let (w, h) = (w / sigma, h / sigma);
+    let mut alpha =
+        (gaussian_cdf(dx) - gaussian_cdf(dx - w)) * (gaussian_cdf(dy) - gaussian_cdf(dy - h));
+
+    // Subtract all four missing corners from the exact separable box integral.
+    // u = r*t^2 removes the square-root endpoint before Simpson integration.
+    for (radius, (x, y)) in
+        i.radii
+            .into_iter()
+            .zip([(dx, dy), (w - dx, dy), (w - dx, h - dy), (dx, h - dy)])
+    {
+        let r = f64::from(radius) / sigma;
+        if r == 0. || x > r + 8. || y > r + 8. || x < -8. || y < -8. {
+            continue;
+        }
+        const STEPS: u32 = 64;
+        let mut cutout = 0.;
+        for step in 1..=STEPS {
+            let t = f64::from(step) / f64::from(STEPS);
+            let u = r * t * t;
+            let edge = r - t * r * (2. - t * t).sqrt();
+            let mass = gaussian_cdf(edge - x) - gaussian_cdf(-x);
+            let weight = if step == STEPS {
+                1.
+            } else if step.is_multiple_of(2) {
+                2.
+            } else {
+                4.
+            };
+            cutout += weight * mass * gaussian_density(u - y) * (2. * r * t);
+        }
+        alpha -= cutout / (3. * f64::from(STEPS));
+    }
+    alpha.clamp(0., 1.)
+}
+
+fn gaussian_shadow_scenes() -> [Scene; 8] {
+    [
+        (
+            "photo-card",
+            [22.25, 25.625, 736., 160.],
+            [16.; 4],
+            [0., 4.],
+            9.,
+            1.,
+            [0.; 2],
+            [160, 62],
+        ),
+        (
+            "two-sigma-radius",
+            [21.125, 22.875, 46., 46.],
+            [8.; 4],
+            [0.75, 2.25],
+            4.,
+            1.,
+            [0.; 2],
+            [92, 94],
+        ),
+        (
+            "minimum-size",
+            [21.125, 22.875, 55.5, 55.5],
+            [9.; 4],
+            [0.75, 2.25],
+            5.,
+            1.,
+            [0.; 2],
+            [99, 101],
+        ),
+        (
+            "minimum-size-rebased",
+            [21.125, 8214.875, 55.5, 55.5],
+            [9.; 4],
+            [0.75, 2.25],
+            5.,
+            1.,
+            [0., -8192.],
+            [99, 101],
+        ),
+        (
+            "scaled-minimum-sigma",
+            [7.125, 8.25, 16., 14.],
+            [0.9, 0., 0.5, 0.9],
+            [0., 0.75],
+            0.5,
+            2.,
+            [0.25, 0.625],
+            [54, 52],
+        ),
+        (
+            "large-local-coordinates",
+            [32412.25, 32412.75, 336., 336.],
+            [48., 6., 2., 0.],
+            [0., 3.],
+            32.,
+            1.,
+            [-32392., -32392.],
+            [110, 110],
+        ),
+        (
+            "fractionally-scaled-large-coordinates",
+            [-29980.875, 30022.875, 11.875, 11.5009],
+            [2., 1., 0., 1.5],
+            [0.75, 13.25],
+            1.,
+            1.0157470703125,
+            [30473., -30471.],
+            [52, 65],
+        ),
+        (
+            "small-analytic-caster-on-large-target",
+            [0., -20., 10.100794, 9.085],
+            [1.; 4],
+            [0., 20.],
+            0.5,
+            2.,
+            [162., 98.],
+            [2048, 2048],
+        ),
+    ]
+    .map(
+        |(name, border, radii, offset, sigma, scale, translate, size)| {
+            let mut caster = shadow(border, 0., offset, 0., sigma, scale, translate);
+            caster.radii = radii;
+            let [x, y, w, h] = border;
+            caster
+                .set_clip(
+                    1,
+                    RoundedClip {
+                        rect: [
+                            x * scale + translate[0],
+                            y * scale + translate[1],
+                            w * scale,
+                            h * scale,
+                        ],
+                        radii: radii.map(|radius| radius * scale),
+                    },
+                )
+                .unwrap();
+            Scene {
+                name,
+                size,
+                tolerance: 0,
+                instances: vec![caster],
+            }
+        },
+    )
+}
+
+fn analytic_shadows_agree_with_gaussian(d: &mut impl Device) {
+    let mut errors = Vec::new();
+    let mut original = None;
+    for scene in gaussian_shadow_scenes() {
+        let pixels = render(d, &scene);
+        let i = &scene.instances[0];
+        let [w, h] = scene.size;
+        let [scale, _, _, _, tx, ty] = i.xform;
+        let [left, top, width, height] = i.rect;
+        let x_start = (left * scale + tx).floor().max(0.) as u32;
+        let x_end = (((left + width) * scale + tx).ceil() as u32).min(w);
+        let y_start = (top * scale + ty).floor().max(0.) as u32;
+        let y_end = (((top + height) * scale + ty).ceil() as u32).min(h);
+        let mut worst = (0., 0, 0);
+        for y in y_start..y_end {
+            for x in x_start..x_end {
+                let p = [x as f32 + 0.5, y as f32 + 0.5];
+                let local = [(p[0] - tx) / scale, (p[1] - ty) / scale];
+                if (0..2).any(|n| local[n] < i.rect[n] || local[n] >= i.rect[n] + i.rect[n + 2]) {
+                    continue;
+                }
+                let clip = coverage(p, i.clip1, unpack(&i.clip_radii[2..]), [1.; 2]);
+                if clip == 1. {
+                    continue;
+                }
+                let expected = gaussian_shadow(i, p) * f64::from(1. - clip) * 255.;
+                let actual = pixels[((y * w + x) * 4 + 3) as usize];
+                let off = (f64::from(actual) - expected).abs();
+                if off > worst.0 {
+                    worst = (off, x, y);
+                }
+            }
+        }
+        let (off, x, y) = worst;
+        // Reading RGBA8 adds at most half a step to the blur's error budget.
+        if off > 0.61 + 0.5 {
+            errors.push(format!(
+                "{}: alpha at ({x}, {y}) is {off:.4}/255 from the 2D Gaussian",
+                scene.name
+            ));
+        }
+        match scene.name {
+            "minimum-size" => original = Some(pixels),
+            "minimum-size-rebased" if original.as_ref() != Some(&pixels) => {
+                errors.push("minimum-size: changing the local origin changed the pixels".into());
+            }
+            _ => {}
+        }
+    }
+    assert!(errors.is_empty(), "{}", errors.join("\n"));
 }
 
 fn agrees_with_the_shader_arithmetic(d: &mut impl Device) {
@@ -605,10 +832,11 @@ fn sharp_corners_are_symmetric(d: &mut impl Device) {
 
 #[test]
 fn wgpu_coverage_and_shadows_agree_with_the_shader_arithmetic() {
-    match super::wgpu::Wgpu::new() {
+    match super::wgpu::Wgpu::new_at_minimum_inter_stage_limit() {
         Ok(mut d) => {
             agrees_with_the_shader_arithmetic(&mut d);
             sharp_corners_are_symmetric(&mut d);
+            analytic_shadows_agree_with_gaussian(&mut d);
         }
         Err(Error::NoAdapter(e)) => eprintln!("no GPU here ({e}); ink's pixels are not checked"),
         Err(e) => panic!("ink device: {e}"),
@@ -621,6 +849,7 @@ fn metal_coverage_and_shadows_agree_with_the_shader_arithmetic() {
     let mut d = super::metal::Metal::new().unwrap();
     agrees_with_the_shader_arithmetic(&mut d);
     sharp_corners_are_symmetric(&mut d);
+    analytic_shadows_agree_with_gaussian(&mut d);
 }
 
 #[cfg(windows)]
@@ -629,12 +858,13 @@ fn d3d11_coverage_and_shadows_agree_with_the_shader_arithmetic() {
     let mut d = super::d3d11::D3d11::new().unwrap();
     agrees_with_the_shader_arithmetic(&mut d);
     sharp_corners_are_symmetric(&mut d);
+    analytic_shadows_agree_with_gaussian(&mut d);
 }
 
 #[test]
 fn fixed_programs_match_general_coverage_scenes_pixel_for_pixel() {
     let mut d = wgpu::Wgpu::new().expect("wgpu device for program parity");
-    for scene in scenes() {
+    for scene in scenes().into_iter().chain(gaussian_shadow_scenes()) {
         d.general_only = true;
         let general = render(&mut d, &scene);
         d.general_only = false;

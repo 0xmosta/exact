@@ -34,6 +34,7 @@ mod tests;
 mod timing;
 
 const SHADER: &str = include_str!("../../shaders/ink.wgsl");
+const MIN_INTER_STAGE_SHADER_VARIABLES: u32 = 13;
 const ATTRIBUTES: [::wgpu::VertexAttribute; 12] = ::wgpu::vertex_attr_array![
     0 => Float32x4, 1 => Float32x4, 2 => Uint32x4, 3 => Float32x4,
     4 => Float32x4, 5 => Float32x4, 6 => Float32x4, 7 => Uint32x4,
@@ -57,7 +58,7 @@ fn requested_limits(available: ::wgpu::Limits) -> Result<::wgpu::Limits> {
         max_vertex_buffers: 1,
         max_vertex_attributes: ATTRIBUTES.len() as u32,
         max_vertex_buffer_array_stride: size_of::<Instance>() as u32,
-        max_inter_stage_shader_variables: 13,
+        max_inter_stage_shader_variables: MIN_INTER_STAGE_SHADER_VARIABLES,
         max_color_attachments: 1,
         max_color_attachment_bytes_per_sample: ::wgpu::TextureFormat::Rgba8Unorm
             .target_pixel_byte_cost()
@@ -171,8 +172,24 @@ impl Wgpu {
         block_on(Self::open())
     }
 
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    pub(super) fn new_at_minimum_inter_stage_limit() -> Result<Self> {
+        let ink = block_on(Self::open_with_inter_stage_limit(
+            MIN_INTER_STAGE_SHADER_VARIABLES,
+        ))?;
+        assert_eq!(
+            ink.device.limits().max_inter_stage_shader_variables,
+            MIN_INTER_STAGE_SHADER_VARIABLES,
+        );
+        Ok(ink)
+    }
+
     /// Browser callers await this without blocking the event loop.
     pub async fn open() -> Result<Self> {
+        Self::open_with_inter_stage_limit(u32::MAX).await
+    }
+
+    async fn open_with_inter_stage_limit(max_inter_stage_shader_variables: u32) -> Result<Self> {
         crate::counters::initialize();
         #[cfg(target_os = "macos")]
         let _trace = super::apple::Trace::new(c"boot wgpu constructor");
@@ -193,7 +210,9 @@ impl Wgpu {
             })
             .await
             .map_err(|e| Error::NoAdapter(e.to_string()))?;
-        let desc = Self::device_descriptor(&adapter)?;
+        let mut desc = Self::device_descriptor(&adapter)?;
+        let limit = &mut desc.required_limits.max_inter_stage_shader_variables;
+        *limit = (*limit).min(max_inter_stage_shader_variables);
         let (device, queue) = adapter
             .request_device(&desc)
             .await
