@@ -351,7 +351,11 @@ extension NavigationHost {
     }
 
     /// Swap a replacement row's clearance with the native bar in one layout.
-    /// Showing the bar with the row's inset still installed makes UIKit retain both.
+    /// Showing the bar with the row's inset still installed makes UIKit retain both. On iOS 26.5 clearing the inset and
+    /// showing the bar in one layout leaves the stack on screen with both too, until its own view is marked and laid out
+    /// again (measured with a hand-built `UITabBarController`: the stack's safe area reads 133 for the bar's 83 and a
+    /// cleared 50, then 83; iOS 27.0 reads 83 at once), so the swap marks it. Laying the cleared inset out before the bar
+    /// shows reads 83 as well, and moves a scroller resting at its end by the inset.
     /// The rows the tablist's room moves change places in one layout too, with what UIKit keeps under them.
     @available(iOS 18.0, tvOS 18.0, *)
     func setTabBarHidden(_ hidden: Bool, in tabs: UITabBarController, animated: Bool) {
@@ -363,7 +367,10 @@ extension NavigationHost {
             UIView.performWithoutAnimation {
                 tabs.setTabBarHidden(hidden, animated: false)
                 tabs.view.layoutIfNeeded()
-                for stack in primaryStacks { stack.viewIfLoaded?.layoutIfNeeded() }
+                for stack in primaryStacks {
+                    if !hidden, stack.viewIfLoaded?.window != nil { stack.view.setNeedsLayout() }
+                    stack.viewIfLoaded?.layoutIfNeeded()
+                }
             }
         } else {
             tabs.setTabBarHidden(hidden, animated: animated)
