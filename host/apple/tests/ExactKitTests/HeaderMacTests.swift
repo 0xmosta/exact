@@ -1118,10 +1118,8 @@ final class HeaderMacTests: XCTestCase {
         XCTAssertEqual(p.toolbar.activate(node), true)
         // AppKit posts textDidBeginEditing only once editing changes text;
         // attaching the field editor has no notification of its own.
-        let limit = Date(timeIntervalSinceNow: 30)
-        while field.currentEditor() == nil, Date() < limit {
-            RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.05))
-        }
+        if field.currentEditor() == nil, screenLocked() { throw missing("screen", "the screen is locked and the bar's search field has no editor; unlock the Mac desktop") }
+        waitFor("the editor in the bar's search field") { field.currentEditor() != nil }
         let editor = try XCTUnwrap(field.currentEditor())
         XCTAssertTrue(editor is FieldEditor, "it edits in the session's editor, as in the page")
         XCTAssertTrue(p.keyTarget(window.firstResponder) === node)

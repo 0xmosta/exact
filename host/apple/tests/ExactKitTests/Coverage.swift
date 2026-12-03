@@ -52,6 +52,16 @@ extension XCTestCase {
     }
 }
 
+#if os(macOS)
+import CoreGraphics
+
+/// Whether Quartz reports the login session's screen locked. It sets this key
+/// in the session's dictionary and declares no constant for it (CGSession.h).
+func screenLocked() -> Bool {
+    (CGSessionCopyCurrentDictionary() as? [String: Any])?["CGSSessionScreenIsLocked"] as? Bool == true
+}
+#endif
+
 #if os(iOS)
 @testable import ExactKit
 import UIKit

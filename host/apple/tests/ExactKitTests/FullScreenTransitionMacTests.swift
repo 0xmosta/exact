@@ -58,9 +58,7 @@ final class FullScreenTransitionMacTests: XCTestCase {
     }
 
     func testARealFullScreenTransitionZeroesTheTitleBarAreaAndFlipsTheDisplayMode() throws {
-        // A locked session's window server makes no Space for the window.
-        let console = CGSessionCopyCurrentDictionary() as? [String: Any]
-        try XCTSkipIf(console?["CGSSessionScreenIsLocked"] as? Bool == true, "the screen is locked")
+        if screenLocked() { throw missing("screen", "a locked session's window server makes no Space for the window; unlock the Mac desktop") }
         let app = NSApplication.shared
         app.setActivationPolicy(.regular)
         app.activate(ignoringOtherApps: true)
