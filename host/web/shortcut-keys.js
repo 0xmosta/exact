@@ -14,6 +14,7 @@ const usCodes = /* @__PURE__ */ "Backquote Digit1 Digit2 Digit3 Digit4 Digit5 Di
 const EDITING = "textarea, input:not([type=checkbox i]):not([type=radio i]):not([type=range i]):not([type=button i]):not([type=submit i]):not([type=reset i]):not([type=file i]):not([type=image i]):not([type=color i]):not([type=hidden i]), [role=textbox], [role=searchbox], [role=combobox]";
 // Non-text controls that consume Arrow/Home/End/PageUp/PageDown keys.
 const ARROW_CONTROL = "input[type=range i], input[type=radio i], select, [role=slider], [role=spinbutton], [role=radio], [role=tab], [role=option], [role=treeitem]";
+const ACTIVATES = "button, a[href], summary, input[type=checkbox], input[type=radio], [data-exact-on~=press]";
 
 /**
  * Physical-key fallback for chords whose key differs from `event.key`:
@@ -43,9 +44,8 @@ function physicalKeys(e, editing, altGraph) {
   return out;
 }
 
-export function performShortcut(event, root, inertAncestor, backButton) {
+export function performShortcut(event, root, inertAncestor, backButton, focus = document.activeElement) {
   const path = event.composedPath?.() ?? [];
-  const focus = document.activeElement;
   const editing = path.some(el => el?.isContentEditable || el?.matches?.(EDITING));
   // Windows/Linux AltGr arrives as AltGraph or Control+Alt without Meta.
   const altGraph = event.getModifierState?.("AltGraph") === true
@@ -84,7 +84,7 @@ export function performShortcut(event, root, inertAncestor, backButton) {
       if (p.getAttribute?.("popover") !== "manual") autoFloor = Math.max(autoFloor, orderOf(p, i));
     }
   }
-  const activates = focus?.matches?.("button, a[href], summary, input[type=checkbox], input[type=radio], [data-exact-on~=press]");
+  const activates = focus?.matches?.(ACTIVATES);
   let best = null, bestTarget = null, bestRank = -1;
   for (const el of root.querySelectorAll("button[aria-keyshortcuts]")) {
     if (ariaModal ? !ariaModal.contains(el) : layers && !layers.some(l => l.contains(el))) continue;
@@ -104,4 +104,49 @@ export function performShortcut(event, root, inertAncestor, backButton) {
   event.stopImmediatePropagation();
   if (!event.repeat && !best.disabled) clickFromInput(bestTarget, event.isTrusted);
   return true;
+}
+
+const replayedKeys = /* @__PURE__ */ new WeakSet();
+/** The keys the capture script kept before the runtime ran (web-js/capture.js `keys`: each event with its composed
+ * path), given to the rule as the page stands now, by the focus and the path each was pressed with. Any script can
+ * write that list, so a record counts only as far as its event bears it out: a keydown, once, whose path starts at
+ * the event's own target or in a shadow tree under it. A dispatched event has no path left and nothing to cancel, so
+ * the rule gets a copy of what it reads. */
+export function replayShortcuts(keys, root, inertAncestor, backButton) {
+  const eventKey = Object.getOwnPropertyDescriptor(KeyboardEvent.prototype, "key").get; // throws for anything else
+  const eventType = Object.getOwnPropertyDescriptor(Event.prototype, "type").get;
+  const eventTarget = Object.getOwnPropertyDescriptor(Event.prototype, "target").get;
+  const getRootNode = Node.prototype.getRootNode;
+  const shadowHost = Object.getOwnPropertyDescriptor(ShadowRoot.prototype, "host").get;
+  for (const kept of keys) {
+    let event, path, focus, key;
+    try {
+      [event, path] = kept;
+      key = eventKey.call(event);
+      if (eventType.call(event) !== "keydown" || replayedKeys.has(event)) continue;
+      focus = path?.[0];
+      if (!(focus instanceof Element)) continue;
+      const target = eventTarget.call(event);
+      let at = focus;
+      while (at !== target) {
+        const tree = getRootNode.call(at);
+        if (!(tree instanceof ShadowRoot)) break;
+        at = shadowHost.call(tree);
+      }
+      if (at !== target) continue;
+      path = Array.prototype.filter.call(path, node => node instanceof Node);
+    } catch { continue; }
+    replayedKeys.add(event);
+    // Enter or Space that nothing cancelled stays with the control it was on, which the browser has clicked: pressing
+    // its chord's button too would act twice.
+    if ((key === "Enter" || key === " ") && !event.defaultPrevented && focus.matches(ACTIVATES)) continue;
+    const { code, metaKey, ctrlKey, altKey, shiftKey, repeat } = event;
+    performShortcut({
+      key, code, metaKey, ctrlKey, altKey, shiftKey, repeat, isTrusted: event.isTrusted,
+      getModifierState: name => event.getModifierState(name),
+      composedPath: () => path,
+      preventDefault() {},
+      stopImmediatePropagation() {},
+    }, root, inertAncestor, backButton, focus);
+  }
 }

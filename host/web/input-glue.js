@@ -1,6 +1,6 @@
 import { navigation, clickFromInput, suppressPointerClick, focusStack, openLayers, viewChildren, viewParent, knowsPopoverOpen, withOpenPopovers } from './navigation.js';
 import { dragEvent } from './drag-in.js';
-import { performShortcut } from './shortcut-keys.js';
+import { performShortcut, replayShortcuts } from './shortcut-keys.js';
 // Input-only glue: loaded after the baked first pixel, independently of data readiness.
 import "./prompt-glue.js"; // a prompt's Return
 import "./alert-message.js"; // a grouped alert's message box
@@ -1204,6 +1204,7 @@ export function createInputHandlers({ root, views, retiredViews, ready, inertAnc
   };
   return {
     arrive, // once the piece is made (the stack as it stands), then after each commit's tree, its focus commands and its `autofocus`
+    ...(SHORTCUTS && { replayShortcuts(keys) { replayShortcuts(keys, root, inertAncestor, backButton); } }),
     dragLine, // a drag's record at `el` at the current layout, which documents-glue.js takes before a step's handlers run
     ...(WASM_HOST && {
       // @ref LLP 1005 §3 — `pointerdown`/`pointerup`, DOM's own: the primary

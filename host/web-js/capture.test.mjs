@@ -1,10 +1,12 @@
-import { expect, test } from 'bun:test';
+import { beforeAll, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { drivable } from '../../scripts/coverage.mjs';
 import { suiteBrowser } from '../../scripts/agent-launch.mjs';
 import { decodePng } from '../../scripts/png.mjs';
-import { renderedPages } from './rendered-pages.mjs';
+import { renderedPages, warmRustRenderer } from './rendered-pages.mjs';
+
+beforeAll(warmRustRenderer, 1_800_000);
 
 const source = `routes nav
   home "/" render=build activate=interaction
@@ -164,6 +166,368 @@ component App
     } finally { server.stop(true); }
   });
 }, 120000);
+
+const withShortcuts = `routes nav
+  home "/" render=build activate=interaction
+
+component App
+  state count = 0
+  state draft = ""
+  action add
+    count = count + 1
+  action edit(value: string)
+    draft = value
+  view
+    column
+      button press=add aria-keyshortcuts="Meta+Shift+O" testId="open"
+        text \`Count \${count}\`
+      button "Add" press=add aria-keyshortcuts="j" testId="add"
+      button "More shortcuts" press=add aria-keyshortcuts="Meta+B Shift+1 Alt+c Control++ Escape"
+      input type="text" testId="field"
+      input type="checkbox" testId="check"
+      input type="email" testId="email"
+      input value=draft change=edit testId="draft"
+      text \`Edited \${draft}\` testId="edited"
+`;
+
+function serveShortcutPage(html, dist, intercept = () => {}) {
+  expect(html).toContain('data-activate="interaction"');
+  return Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(req) {
+    const { pathname } = new URL(req.url);
+    return await intercept(pathname) ?? (pathname === '/'
+      ? new Response(html, { headers: { 'Content-Type': 'text/html' } })
+      : new Response(Bun.file(resolve(dist, pathname.slice(1)))));
+  } });
+}
+
+async function shortcutInputReady(page) {
+  await page.waitForFunction(() => globalThis.__exactPressFeedback, null, { timeout: 5000 });
+  await page.evaluate(() => globalThis.__exactPressFeedback());
+}
+
+test('a declared shortcut pressed first wakes the page and presses its button once', async () => {
+  const engines = await drivable(['chromium', 'firefox', 'webkit']);
+  for (const renderer of ['js', 'rust']) await renderedPages(withShortcuts, async (_, html, dist) => {
+    const server = serveShortcutPage(html(''), dist);
+    try {
+      for (const engine of engines) {
+        const browser = await suiteBrowser(engine);
+        try {
+          const page = await browser.newPage();
+          await page.addInitScript(() => addEventListener('keydown', event => {
+            globalThis.keyPrevented = event.defaultPrevented;
+          }));
+          const field = page.getByTestId('field'), count = page.getByTestId('open');
+          const sleeping = () => page.evaluate(() => !self.exact.ready);
+          const bodyFocused = () => page.evaluate(() => document.activeElement === document.body);
+          await page.goto(server.url.href);
+          for (const key of ['Meta+Shift+P', 'o', 'ArrowDown']) {
+            await page.keyboard.press(key);
+            expect(await sleeping(), `${renderer}/${engine}: ${key}`).toBe(true);
+          }
+          await field.press('j');
+          expect(await sleeping(), `${renderer}/${engine}: typing in the field`).toBe(true);
+          expect(await field.inputValue()).toBe('j');
+          await field.blur();
+          expect(await bodyFocused()).toBe(true);
+          await page.keyboard.press('Meta+Shift+O');
+          expect(await page.evaluate(() => globalThis.keyPrevented)).toBe(true);
+          await page.getByText('Count 1', { exact: true }).waitFor({ timeout: 5000 });
+          await page.evaluate(() => globalThis.__exactPressFeedback());
+          expect(await count.textContent()).toBe('Count 1');
+          await page.keyboard.press('Meta+Shift+O');
+          await page.getByText('Count 2', { exact: true }).waitFor({ timeout: 5000 });
+
+          await page.goto(server.url.href);
+          expect(await bodyFocused()).toBe(true);
+          await page.keyboard.press('j');
+          expect(await page.evaluate(() => globalThis.keyPrevented)).toBe(true);
+          await page.getByText('Count 1', { exact: true }).waitFor({ timeout: 5000 });
+        } finally { await browser.close(); }
+      }
+    } finally { server.stop(true); }
+  }, {}, {}, renderer);
+}, 300_000);
+
+test('the capture script wakes the page for every key the shortcut rule acts on', async () => {
+  const engines = await drivable(['chromium']);
+  if (!engines.length) return;
+  const fixture = withShortcuts.replace('  action add\n', `  state rowCount = 0
+  action pressRow
+    rowCount = rowCount + 1
+  action add
+`) + `      input type="number" testId="number"
+      button "Hidden shortcut" display="none" press=add aria-keyshortcuts="Meta+C"
+      button "Invisible shortcut" visibility="hidden" press=add aria-keyshortcuts="Control+A"
+      button "Early cancellation" press=add aria-keyshortcuts="k"
+      button "Late cancellation" press=add aria-keyshortcuts="l"
+      button "Browser shortcuts" press=add aria-keyshortcuts="F5 Alt+ArrowLeft"
+      button "Lowercase key name" press=add aria-keyshortcuts="Control+backspace"
+      button "Enter shortcut" press=add aria-keyshortcuts="Enter" testId="enter"
+      button "Space shortcut" press=add aria-keyshortcuts="Space" testId="space"
+      button "Other button" press=add testId="other"
+      button "Modified Enter shortcut" press=add aria-keyshortcuts="Meta+Enter"
+      row press=pressRow testId="row"
+        text \`Row presses \${rowCount}\` testId="row-count"
+        box tabindex=0 testId="row-child"
+          text "Focusable child"
+`;
+  const rows = [
+    // Focus, keydown, whether the awake rule takes it, whether it is prevented while asleep, and expected replay.
+    [null, { key: 'O', code: 'KeyO', metaKey: true, shiftKey: true }, true, true],
+    [null, { key: 'o', code: 'KeyO', metaKey: true }, false, false],
+    [null, { key: 'o', code: 'KeyO' }, false, false],
+    [null, { key: 'j', code: 'KeyJ' }, true, true],
+    ['field', { key: 'j', code: 'KeyJ' }, false, false],
+    ['email', { key: 'j', code: 'KeyJ' }, false, false],
+    ['number', { key: 'j', code: 'KeyJ' }, false, false],
+    ['check', { key: 'j', code: 'KeyJ' }, true, true],
+    ['field', { key: 'b', code: 'KeyB', metaKey: true }, true, true],
+    [null, { key: '!', code: 'Digit1', shiftKey: true }, true, false],
+    [null, { key: 'ç', code: 'KeyC', altKey: true }, true, false],
+    [null, { key: 'Dead', code: 'KeyC', altKey: true }, true, false],
+    [null, { key: '+', code: 'NumpadAdd', ctrlKey: true }, true, true],
+    ['field', { key: 'Escape', code: 'Escape' }, true, false],
+    [null, { key: 'ArrowDown', code: 'ArrowDown' }, false, false],
+    [null, { key: 'j', code: 'KeyJ', isComposing: true }, false, false],
+    [null, { key: 'O', code: 'KeyO', metaKey: true, shiftKey: true, keyCode: 229 }, false, false],
+    [null, { code: 'KeyJ' }, false, false],
+    [null, { key: 'ㅠ', code: 'KeyB', metaKey: true }, true, false],
+    [null, { key: 'ф', code: 'KeyA', metaKey: true }, false, false, { wake: 'maybe' }],
+    [null, { key: 'c', code: 'KeyC', metaKey: true }, false, false, { wake: 'wakes' }],
+    ['field', { key: 'a', code: 'KeyA', ctrlKey: true }, false, false, { wake: 'wakes' }],
+    [null, { key: 'k', code: 'KeyK' }, false, true],
+    [null, { key: 'l', code: 'KeyL' }, true, true],
+    [null, { key: 'F5', code: 'F5' }, true, true],
+    [null, { key: 'ArrowLeft', code: 'ArrowLeft', altKey: true }, true, true],
+    ['field', { key: 'Backspace', code: 'Backspace', ctrlKey: true }, false, false],
+    ['row', { key: 'Enter', code: 'Enter', metaKey: true }, true, true],
+    ['row-child', 'Enter', true, false, { count: 0, rowCount: 1 }],
+    ['row', { key: 'Enter', code: 'Enter', repeat: true }, false, false, { wake: 'maybe' }],
+    ['enter', 'Enter', true, false],
+    ['space', 'Space', true, false],
+    ['other', 'Enter', false, false, { wake: 'wakes' }],
+  ];
+  const dispatch = (page, focus, init) => page.evaluate(([focus, { keyCode, ...init }]) => {
+    if (focus) document.querySelector(`[data-testid="${focus}"]`).focus();
+    else document.activeElement.blur();
+    const event = new KeyboardEvent('keydown', { bubbles: true, cancelable: true, composed: true, ...init });
+    if (keyCode !== undefined) Object.defineProperty(event, 'keyCode', { value: keyCode });
+    self.clickedButtons = [];
+    document.activeElement.dispatchEvent(event);
+    return { woke: !!self.exact.ready, prevented: event.defaultPrevented, alreadyPrevented: self.keyAlreadyPrevented,
+      cancelledLate: self.lastKeyCancelledLate === event, clickedButtons: self.clickedButtons };
+  }, [focus, init]);
+  const press = async (page, focus, key) => {
+    await page.getByTestId(focus).focus();
+    await page.evaluate(() => { self.clickedButtons = []; });
+    await page.keyboard.press(key);
+    return page.evaluate(() => ({ woke: !!self.exact.ready, prevented: self.lastKey.defaultPrevented,
+      alreadyPrevented: self.keyAlreadyPrevented, clickedButtons: self.clickedButtons }));
+  };
+  await renderedPages(fixture, async (_, html, dist) => {
+    const server = serveShortcutPage(html(''), dist);
+    const browser = await suiteBrowser('chromium');
+    try {
+      const cold = await browser.newPage(), live = await browser.newPage();
+      for (const page of [cold, live]) await page.addInitScript(() => {
+        addEventListener('keydown', event => {
+          if (event.key === 'k') event.preventDefault();
+          self.keyAlreadyPrevented = event.defaultPrevented;
+          self.lastKey = event;
+        }, true);
+        document.addEventListener('DOMContentLoaded', () => {
+          document.body.addEventListener('keydown', event => {
+            if (event.key !== 'l') return;
+            event.preventDefault();
+            self.lastKeyCancelledLate = event;
+          });
+        }, { once: true });
+        addEventListener('click', event => {
+          const button = event.target.closest('button');
+          if (button) self.clickedButtons?.push(button.dataset.testid);
+        }, true);
+      });
+      await live.goto(server.url.href);
+      await live.getByTestId('open').click();
+      await shortcutInputReady(live);
+      for (const [focus, init, expected, coldPrevented, { wake, count, rowCount = 0 } = {}] of rows) {
+        await cold.goto(server.url.href);
+        const realKey = typeof init === 'string';
+        const send = realKey ? press : dispatch;
+        const { woke, prevented, cancelledLate } = await send(cold, focus, init);
+        const { prevented: livePrevented, alreadyPrevented, cancelledLate: liveCancelledLate, clickedButtons } = await send(live, focus, init);
+        const ruleTookKey = livePrevented && !alreadyPrevented && !liveCancelledLate;
+        const row = JSON.stringify([focus ?? 'body', init]);
+        expect(ruleTookKey, row).toBe(expected);
+        expect(prevented, row).toBe(coldPrevented);
+        if (init.key === 'l') expect(cancelledLate, row).toBe(true);
+        if (alreadyPrevented) expect(clickedButtons, row).toEqual([]);
+        if (ruleTookKey || wake === 'wakes') expect(woke, row).toBe(true);
+        if (!wake) expect(woke, row).toBe(ruleTookKey);
+        if (woke) await shortcutInputReady(cold);
+        expect(await cold.getByTestId('open').textContent(), row).toBe(`Count ${count ?? Number(ruleTookKey || realKey)}`);
+        expect(await cold.getByTestId('row-count').textContent(), row).toBe(`Row presses ${rowCount}`);
+        if (realKey) expect(await cold.evaluate(() => [...new Set(self.clickedButtons)]), row).toEqual(rowCount ? [] : [focus]);
+      }
+    } finally { await browser.close(); server.stop(true); }
+  });
+}, 120_000);
+
+test('after a failed load only the next act runs and the earlier edit is kept', async () => {
+  const engines = await drivable(['chromium', 'firefox', 'webkit']);
+  if (!engines.length) return;
+  const fixture = withShortcuts.replace('  action add\n', `  state retryCount = 0
+  action retry
+    retryCount = retryCount + 1
+  action add
+`) + `      button press=retry aria-keyshortcuts="Meta+Shift+P" testId="retry"
+        text \`Retry count \${retryCount}\`
+`;
+  for (const renderer of ['js', 'rust']) await renderedPages(fixture, async (_, html, dist) => {
+    const document = html('');
+    const checkpoint = /(<script type="application\/vnd.exact.checkpoint"[^>]*?)>([\s\S]*?)<\/script>/.exec(document);
+    const [, tag, answers] = checkpoint;
+    const entry = new URL(/data-entry="([^"]+)"/.exec(tag)[1], 'http://localhost').pathname;
+    const answerPath = '/answer.json';
+    const htmlWithNamedAnswers = document.replace(checkpoint[0], tag + ` data-src="${answerPath}"></script>`);
+    for (const engine of engines) {
+      const browser = await suiteBrowser(engine);
+      const fail = Promise.withResolvers();
+      let entries = 0, checkpoints = 0;
+      const server = serveShortcutPage(htmlWithNamedAnswers, dist, async path => {
+        const headers = { 'Cache-Control': 'no-store' };
+        if (path === answerPath) {
+          checkpoints++;
+          return new Response(answers, { headers });
+        }
+        if (path !== entry || ++entries !== 1) return;
+        await fail.promise;
+        return new Response(null, { status: 404, headers });
+      });
+      try {
+        const page = await browser.newPage();
+        const open = page.getByTestId('open'), draft = page.getByTestId('draft');
+        const pressAndWaitForRequests = press => Promise.all([
+          ...[entry, answerPath].map(path => page.waitForRequest(req => new URL(req.url()).pathname === path, { timeout: 5000 })),
+          press(),
+        ]);
+        await page.goto(server.url.href);
+        await pressAndWaitForRequests(() => page.keyboard.press('Meta+Shift+O'));
+        await open.click();
+        await draft.fill('kept');
+        await draft.blur();
+        const failure = page.waitForEvent('pageerror', { timeout: 5000 });
+        fail.resolve();
+        await failure;
+        await page.waitForFunction(() => !self.exact.ready && !self.exact.answers, null, { timeout: 5000 });
+        expect([entries, checkpoints], `${renderer}/${engine}`).toEqual([1, 1]);
+
+        expect(await page.evaluate(() => document.activeElement === document.body)).toBe(true);
+        await pressAndWaitForRequests(() => page.keyboard.press('Meta+Shift+P'));
+        await page.getByText('Retry count 1', { exact: true }).waitFor({ timeout: 5000 });
+        await shortcutInputReady(page);
+        expect(await open.textContent()).toBe('Count 0');
+        expect(await page.getByTestId('retry').textContent()).toBe('Retry count 1');
+        expect(await page.getByTestId('edited').textContent()).toBe('Edited kept');
+        expect([entries, checkpoints], `${renderer}/${engine}`).toEqual([2, 2]);
+      } finally { fail.resolve(); await browser.close(); server.stop(true); }
+    }
+  }, {}, {}, renderer);
+}, 300_000);
+
+test('a shortcut pressed before the checkpoint arrives wakes the page when it is parsed', async () => {
+  const engines = await drivable(['chromium']);
+  if (!engines.length) return;
+  await renderedPages(withShortcuts, async (_, html, dist) => {
+    const document = html('');
+    const checkpoint = '<script type="application/vnd.exact.checkpoint"';
+    const at = document.indexOf(checkpoint);
+    expect(at).toBeGreaterThan(0);
+    const release = Promise.withResolvers();
+    const encoder = new TextEncoder();
+    const server = serveShortcutPage(document, dist, path => {
+      if (path !== '/') return;
+      return new Response(new ReadableStream({
+        async start(stream) {
+          stream.enqueue(encoder.encode(document.slice(0, at)));
+          await release.promise;
+          stream.enqueue(encoder.encode(document.slice(at)));
+          stream.close();
+        },
+      }), { headers: { 'Content-Type': 'text/html' } });
+    });
+    const browser = await suiteBrowser('chromium');
+    try {
+      const page = await browser.newPage();
+      const open = page.getByTestId('open');
+      await page.goto(server.url.href, { waitUntil: 'commit' });
+      await open.waitFor({ state: 'attached', timeout: 5000 });
+      expect(await page.evaluate(() => [
+        document.readyState,
+        !!document.querySelector('script[type="application/vnd.exact.checkpoint"]'),
+        typeof self.exact?.keys,
+      ])).toEqual(['loading', false, 'function']);
+      await page.keyboard.press('Meta+Shift+O');
+      expect(await page.evaluate(() => !!self.exact.ready)).toBe(false);
+      release.resolve();
+      await page.getByText('Count 1', { exact: true }).waitFor({ timeout: 5000 });
+      await shortcutInputReady(page);
+      expect(await open.textContent()).toBe('Count 1');
+    } finally { release.resolve(); await browser.close(); server.stop(true); }
+  });
+}, 120_000);
+
+test('shortcut replay checks the event and its target and uses each key once', async () => {
+  const engines = await drivable(['chromium']);
+  if (!engines.length) return;
+  await renderedPages(withShortcuts, async (_, html, dist) => {
+    const server = serveShortcutPage(html(''), dist);
+    const browser = await suiteBrowser('chromium');
+    try {
+      const page = await browser.newPage();
+      await page.addInitScript(() => addEventListener('keydown', event => { self.typedKey = event; }, { once: true }));
+      await page.goto(server.url.href);
+      const field = page.getByTestId('field'), open = page.getByTestId('open');
+      await field.focus();
+      await page.keyboard.press('j');
+      expect(await field.inputValue()).toBe('j');
+      expect(await field.evaluate(field => self.typedKey.isTrusted && self.typedKey.target === field)).toBe(true);
+      await field.blur();
+      await page.evaluate(() => {
+        self.clicks = [];
+        for (const button of document.querySelectorAll('[data-testid="open"], [data-testid="add"]')) {
+          // The ordinary click uses the element's DOM method. The input click dispatches an event directly.
+          let inClick = false;
+          button.click = () => {
+            inClick = true;
+            try { HTMLElement.prototype.click.call(button); } finally { inClick = false; }
+          };
+          button.addEventListener('click', event => self.clicks.push([button.dataset.testid, inClick, event.isTrusted]));
+        }
+        const chord = { key: 'O', code: 'KeyO', metaKey: true, shiftKey: true, ctrlKey: false, altKey: false };
+        const keys = self.exact.keys;
+        self.exact.keys = () => {
+          const kept = keys();
+          return [
+            ...kept,
+            [{ ...chord, isTrusted: true }, [document.body]],
+            [self.typedKey, [document.body]],
+            kept.find(([event]) => event.isTrusted),
+          ];
+        };
+        // Capture both shortcuts in the same turn, before boot takes the keys.
+        addEventListener('keydown', () => {
+          document.body.dispatchEvent(new KeyboardEvent('keydown', { ...chord, bubbles: true, cancelable: true }));
+        }, { once: true });
+      });
+      await page.keyboard.press('j');
+      await shortcutInputReady(page);
+      expect(await open.textContent()).toBe('Count 2');
+      expect(await page.evaluate(() => self.clicks)).toEqual([['add', false, false], ['open', true, false]]);
+    } finally { await browser.close(); server.stop(true); }
+  });
+}, 120_000);
 
 const withModule = `shape Reading
   n: number

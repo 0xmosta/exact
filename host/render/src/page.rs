@@ -204,17 +204,22 @@ fn disable_manifest_theme_colors(html: &str) -> String {
 
 /// The JavaScript runtime's capture script (LLP 1048.001 D5, as
 /// `capture()`): presses and edits before activation, replayed after
-/// adoption. It also starts the runtime, by the page's policy
-/// ([`activate_js`]): an `eager` page's after its first paint, once the
-/// document is parsed; an `idle` page's when the browser is idle after
-/// `load`; an `interaction` page's at the first press or edit, or at once
-/// where the device keeps a secret (LLP 1048.003 D5); every page's at a
-/// press that comes first; and, in a development build, whose head says it
-/// admits agent mode (`<meta name="exact-agent">`, LLP 1069.007 D2), every
-/// page's once the document is parsed where the query asks for agent mode
-/// (`agent` alone or `agent=1`). Once the browser is idle after first paint
-/// it also loads the page module the head names (`<meta name="exact-native">`,
-/// LLP 1067 D5) and calls its `connect`, on every page not under the agent.
+/// adoption, and each key that may be a rendered shortcut's
+/// (`button[aria-keyshortcuts]`), which the input piece gives to the
+/// shortcut rule as it starts. It also starts the runtime, by the page's
+/// policy ([`activate_js`]): an `eager` page's after its first paint, once
+/// the document is parsed; an `idle` page's when the browser is idle after
+/// `load`; an `interaction` page's at the first press, edit or such key, or
+/// at once where the device keeps a secret (LLP 1048.003 D5); every page's
+/// at a press or such a key that comes first; and, in a development build,
+/// whose head says it admits agent mode (`<meta name="exact-agent">`, LLP
+/// 1069.007 D2), every page's once the document is parsed where the query
+/// asks for agent mode (`agent` alone or `agent=1`). If the load fails, the
+/// capture script drops the queued presses and keys, keeps the edits, and
+/// retries at the reader's next press, edit or such key. Once the browser is
+/// idle after first paint, the script loads the page module named in the head
+/// (`<meta name="exact-native">`, LLP 1067 D5) and calls its `connect` on
+/// every page not under the agent.
 /// First paint is the browser's first paint entry
 /// ([Paint Timing](https://w3c.github.io/paint-timing/)) or, if it comes
 /// first, 250 ms after the second frame that follows `load`: a browser
