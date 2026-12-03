@@ -1298,7 +1298,7 @@ export const classifications = [
     ["painted:host/painted/src/presenter/preferences.rs", "Presenter::apply_scheme Presenter::midi_unavailable Presenter::scheme_of"],
     ["painted:host/painted/src/presenter/range_frame.rs", "Presenter::read_ranges"],
     ["painted:host/painted/src/presenter/split.rs",
-      "Presenter::apply_split_to Presenter::refuse_split Presenter::refused Presenter::split_covers Presenter::weigh_list Presenter::geometry_parent Presenter::pane_frame Presenter::pane_root Presenter::place_split Presenter::scroll_parent " +
+      "Presenter::apply_split_to Presenter::refuse_split Presenter::refused Presenter::split_covers Presenter::weigh_list Presenter::geometry_parent Presenter::pane_block Presenter::pane_frame Presenter::pane_root Presenter::place_split Presenter::scroll_parent " +
       "Presenter::split_placeholder Presenter::sync_split"],
     ["painted:host/painted/src/presenter/status_bar.rs", "Presenter::status_bar_in_page Presenter::status_bar_shows"],
     ["painted:host/painted/src/presenter/timeline_scroll.rs", "Presenter::scroll_timelines"],
@@ -1335,10 +1335,10 @@ export const classifications = [
   group("navigation", ["subscription"], "current router, visit, tab or navigation operation", "UI-owned",
     "The named painted adapter reads or updates the current Presenter through the runner or its Host forwarding API. runner/src/runner/router.rs validates visits against the live router; replacement/retirement changes that owner.", [
     ["painted:host/painted/src/presenter/history.rs", "Presenter::history_action"],
-    ["painted:host/painted/src/presenter/stage.rs", "Presenter::back_sheets Presenter::desktop_stage Presenter::has_visible_covered_sheet Presenter::posed_size Presenter::sheet_bar_slots Presenter::shift_poses Presenter::stage_page_route Presenter::stage_paint Presenter::stage_sheets Presenter::stage_shows Presenter::sync_shift Presenter::sync_stage Presenter::top_sheet"],
+    ["painted:host/painted/src/presenter/stage.rs", "Presenter::back_sheets Presenter::desktop_stage Presenter::has_visible_covered_sheet Presenter::posed_size Presenter::sheet_bar_slots Presenter::stage_page_route Presenter::stage_paint Presenter::stage_sheets Presenter::stage_shows Presenter::sync_shift Presenter::sync_stage Presenter::top_sheet"],
     ["painted:host/painted/src/presenter/stage/detents.rs", "Presenter::covering_full_size_sheet Presenter::place_sheets Presenter::sheet_block_origin Presenter::sheet_surface_light_icons Presenter::sync_sheet_top_insets"],
     ["painted:host/painted/src/presenter/owners.rs", "Presenter::apply_owner_updates Presenter::page_block Presenter::refresh_owner_updates Presenter::refresh_owners_once Presenter::route_update Presenter::stage_owners"],
-    ["painted:host/painted/src/presenter/stage/flights.rs", "Presenter::pairs Presenter::remember_pops Presenter::settle_shift Presenter::unpose_flights"],
+    ["painted:host/painted/src/presenter/stage/flights.rs", "Presenter::pairs Presenter::remember_pops Presenter::settle_shift Presenter::shift_poses Presenter::unpose_flights"],
   ]),
   group("picture results", ["one-shot"], "pending image/picture source, decode generation and current presentation consumers", "UI-owned",
     "The named painted adapter reads or updates the current Presenter through the runner or its Host forwarding API. host/painted/src/image.rs and image/{workers,remote,package}.rs own pending image/decode work and current consumers; canvas picture/stream adapters target the reader. Cache bytes surviving a view do not make its presentation continuation durable.", [

@@ -1089,6 +1089,30 @@ impl<D: DataSource> Presenter<D> {
         Some(frame)
     }
 
+    pub(super) fn pane_block(&self, id: ViewId) -> Option<exact_kernel::Frame> {
+        let kernel = self.host.kernel();
+        let pane = self.pane_root(id);
+        let mut frame = kernel.owner_block(id).or_else(|| {
+            let node = kernel.node(id)?;
+            if kernel.owner_layout()
+                && pane.is_none()
+                && kernel.host_block(id).is_none()
+                && node.style.display != exact_kernel::Display::None
+            {
+                if let Some(parent) = node.parent.and_then(|p| kernel.node(p)) {
+                    return Some(parent.frame);
+                }
+            }
+            Some(node.frame)
+        })?;
+        if let Some(root) = pane {
+            let column = self.host.navigation.split.active.as_ref()?.column(root)?;
+            frame.x += column.0;
+            frame.y += column.1;
+        }
+        Some(frame)
+    }
+
     pub(super) fn geometry_parent(&self, id: ViewId) -> Option<ViewId> {
         if let Some(s) = self
             .host

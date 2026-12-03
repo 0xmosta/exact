@@ -117,6 +117,61 @@ impl Painter {
         }
         self.damage.unsupported = true;
     }
+
+    /// Whether `node` is a content owner under the owner layout whose computed background colour is
+    /// painted by its block's D3 canvas rather than by the root box itself (LLP 1123 D3, "The
+    /// canvas"). A bare sheet route keeps the sheet's ground, a material or CSS `backdrop-filter`
+    /// keeps its tint over its backdrop blur, and `background-clip: text` paints on text.
+    pub(super) fn suppresses_owner_background(&self, kernel: &Kernel, node: &NodeRef<'_>) -> bool {
+        if kernel.owner_block(node.id).is_none()
+            || self.stage.bare(node)
+            || node.props.str(PropId::BackgroundMaterial).is_some()
+        {
+            return false;
+        }
+        let effective = node.effective_style();
+        effective.backdrop_filter.is_none()
+            && effective.background_clip != exact_kernel::BackgroundClip::Text
+    }
+
+    /// Under the owner layout, paint a content owner root's computed background colour across its
+    /// whole allocation outside the root's own effects (transform, opacity, filter, clip-path,
+    /// mask, border-radius; LLP 1123 D3, "The canvas").
+    pub(super) fn owner_canvas(
+        &mut self,
+        walk: &Walk<'_, '_>,
+        node: &NodeRef<'_>,
+        shown: &Presented,
+        ts: Transform,
+        offset: PaintOffset,
+    ) {
+        if self.flatten == Some(node.id)
+            || !self.suppresses_owner_background(walk.scene.kernel, node)
+            || !paints(walk.scene.kernel, node.id, walk.reveal)
+        {
+            return;
+        }
+        let Some(mut block) = walk.scene.kernel.owner_block(node.id) else {
+            return;
+        };
+        if let Some(&(_, foot)) = self.stage.sheet_foot.iter().find(|(id, _)| *id == node.id) {
+            block.height = block.height.max((foot - block.y).max(0.0));
+        }
+        let dark = shown.dark.unwrap_or(self.dark);
+        let color = BoxPaint::capture(node, walk.scene.kernel, dark)
+            .presented(&shown.colors)
+            .states(node, shown, dark)
+            .background;
+        if color[3] == 0 {
+            return;
+        }
+        let grid = self.grid().filter(|_| !grid::changes_axes(ts));
+        let mut rect = super::grid::rect_on_grid(block, offset, grid);
+        let [bt, br, bb, bl] = self.bleed(walk.scene.kernel, node.id, &Shape::rect(rect), ts);
+        rect = (rect.0 - bl, rect.1 - bt, rect.2 + bl + br, rect.3 + bt + bb);
+        self.row_reach(super::bbox(ts, rect));
+        self.backend.fill(&Shape::rect(rect), color, ts);
+    }
 }
 
 /// Whether `node` may extend (LLP 1123 D13): its paint is its own plain picture, so it clips no overflow, scrolls not,

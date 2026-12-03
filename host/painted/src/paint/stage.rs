@@ -138,6 +138,9 @@ pub(crate) struct Stage {
     /// The routes drawn on a sheet's own ground, each with the container
     /// fill under it: a background their author did not write is not painted.
     pub(crate) bare: Vec<(ViewId, [u8; 4])>,
+    /// Drawn sheet body height per sheet route so its D3 canvas reaches the sheet's foot
+    /// during overdrag or keyboard compression.
+    pub(crate) sheet_foot: Vec<(ViewId, f32)>,
     pub(crate) items: Vec<Item>,
     /// The open and closing sheets over their scrims, drawn after the page.
     pub(crate) sheets: Vec<Item>,
@@ -224,6 +227,9 @@ struct KeptRoute {
     placement: Transform,
     /// Its border box's size.
     size: (f32, f32),
+    /// Crossing clip/ground extent in border-box space (the owner's full block under the owner
+    /// layout, or `(0, 0, size.0, size.1)` otherwise).
+    extent: Rect4,
     /// Where its border box lay in its block, for a route drawn in one (`Place::Block`); zero otherwise.
     in_block: (f32, f32),
     /// The page offset when recorded, for a replay among the roots.
@@ -501,19 +507,23 @@ impl Painter {
         let placed = sticky(walk.scene, id, offset, grid, &walk.scroll_grids);
         let (x, y, w, h) = self.stage_rect(walk, &node, posed, placed);
         let at = (x, y);
-        let size = (w, h);
+        let extent = self.owner_extent(walk, &node, posed, placed, (x, y, w, h));
         let hit_space = walk.hit_space;
         self.cross_layer(
             &cross,
             ts.pre_translate(at.0, at.1),
-            size,
+            extent,
             |painter, posed| {
                 let unplace = Transform::from_translate(-at.0, -at.1);
+                let (shift_x, shift_y) = match cross.height {
+                    Some(_) => (at.0 + extent.0, at.1 + extent.1),
+                    None => (at.0, at.1),
+                };
                 walk.hit_space = hit_space.map(|(hit, clip)| {
                     (
                         cross
-                            .pose(hit.pre_translate(at.0, at.1))
-                            .pre_concat(unplace),
+                            .pose(hit.pre_translate(shift_x, shift_y))
+                            .pre_concat(Transform::from_translate(-shift_x, -shift_y)),
                         clip,
                     )
                 });
@@ -523,22 +533,48 @@ impl Painter {
         walk.hit_space = hit_space;
     }
 
+    /// The crossing clip/ground rectangle for `node` in its border box's space: its full owner
+    /// block when `node` is a content owner under the owner layout so rounded crossings include
+    /// its D3 canvas bands, else `(0, 0, rect.2, rect.3)`.
+    fn owner_extent(
+        &self,
+        walk: &Walk<'_, '_>,
+        node: &NodeRef<'_>,
+        ts: Transform,
+        offset: PaintOffset,
+        rect: Rect4,
+    ) -> Rect4 {
+        let Some(block) = walk.scene.kernel.owner_block(node.id) else {
+            return (0.0, 0.0, rect.2, rect.3);
+        };
+        let grid = self.grid().filter(|_| !grid::changes_axes(ts));
+        let b = super::grid::rect_on_grid(block, offset, grid);
+        (b.0 - rect.0, b.1 - rect.1, b.2, b.3)
+    }
+
     /// Draw with a crossing: its opacity, its rounded corners, `draw` given
     /// the pose of a border box at `origin`, and its top bar.
     fn cross_layer(
         &mut self,
         cross: &Cross,
         origin: Transform,
-        size: (f32, f32),
+        extent: Rect4,
         draw: impl FnOnce(&mut Self, Transform),
     ) {
         self.row_refuse();
         self.damage.unsupported = true;
-        let posed = cross.pose(origin);
+        let (pose_origin, clip_rect, draw_shift) = match cross.height {
+            Some(h) => (
+                origin.pre_translate(extent.0, extent.1),
+                (0.0, 0.0, extent.2, h),
+                Transform::from_translate(-extent.0, -extent.1),
+            ),
+            None => (origin, extent, Transform::identity()),
+        };
+        let posed = cross.pose(pose_origin);
         let rounded = cross.radius > 0.0 || cross.height.is_some();
         if rounded {
-            let height = cross.height.unwrap_or(size.1);
-            let shape = Shape::new((0.0, 0.0, size.0, height), [cross.radius; 4]);
+            let shape = Shape::new(clip_rect, [cross.radius; 4]);
             self.backend.push_clip(&shape, posed);
             // The shrinking page or growing container is a surface: where its
             // route paints nothing, the page's ground shows, not the route
@@ -561,9 +597,9 @@ impl Painter {
         if fades {
             self.backend.push_opacity(cross.opacity.clamp(0.0, 1.0));
         }
-        draw(self, posed);
+        draw(self, posed.pre_concat(draw_shift));
         if let Some((tape, bar)) = &cross.bar {
-            let ts = cross.bar(origin, *bar);
+            let ts = cross.bar(pose_origin, *bar);
             #[cfg(test)]
             self.stage.bars.push(ts);
             tape.replay(self.backend.as_mut(), &mut self.text.borrow_mut(), ts);
@@ -668,12 +704,12 @@ impl Painter {
                 ..pane
             });
             let cross = self.stage.crossing[replay.cross].clone();
-            let size = kept.size;
+            let extent = kept.extent;
             // A pane clips where it stands; its ground moves with the route.
             if let Some(pane) = pane {
                 self.backend.push_clip(&Shape::rect(pane.rect), pane.ts);
             }
-            self.cross_layer(&cross, origin, size, |painter, posed| {
+            self.cross_layer(&cross, origin, extent, |painter, posed| {
                 let ground = pane.and_then(|pane| Some((pane, pane.ground?, origin.invert()?)));
                 if let Some((pane, ground, unplace)) = ground {
                     let ts = posed.pre_concat(unplace).pre_concat(pane.ts);
@@ -762,15 +798,32 @@ impl Painter {
             }
             let (x, y, ..) = grid::rect_on_grid(kernel.node(parent)?.frame, offset, grid);
             let space = space::mul3(&space, &affine(Transform::from_translate(x, y)));
+            let kept = self.kept.routes.get(&replay.key)?;
             let origin = space::mul3(&space, &affine(replay.at));
             let cross = &self.stage.crossing[replay.cross];
+            let (origin, draw_shift) = match cross.height {
+                Some(_) => (
+                    space::mul3(
+                        &origin,
+                        &affine(Transform::from_translate(kept.extent.0, kept.extent.1)),
+                    ),
+                    Some(affine(Transform::from_translate(
+                        -kept.extent.0,
+                        -kept.extent.1,
+                    ))),
+                ),
+                None => (origin, None),
+            };
             let motion = affine(cross.motion);
             let posed = match cross.page {
                 true => space::mul3(&motion, &origin),
                 false => space::mul3(&origin, &motion),
             };
             let posed = space::mul3(&unplace, &posed);
-            let kept = self.kept.routes.get(&replay.key)?;
+            let tape_space = match draw_shift {
+                Some(shift) => space::mul3(&posed, &shift),
+                None => posed,
+            };
             let live = tape::Live {
                 scene: walk.scene,
                 scroll_grids: &scroll_grids,
@@ -778,7 +831,7 @@ impl Painter {
                 scale: self.scale,
                 flights: &self.shared.frames,
             };
-            let mut bounds = kept.tape.bounds_in(live, posed);
+            let mut bounds = kept.tape.bounds_in(live, tape_space);
             if let Some(pane) = replay.pane {
                 let matrix = space::mul3(&unplace, &space::mul3(&space, &affine(pane.ts)));
                 if let Some(clip) = space::mapped_bounds(&matrix, pane.rect) {
@@ -1072,6 +1125,7 @@ impl Painter {
         let key = node.key;
         let (x, y, w, h) = self.stage_rect(walk, &node, ts, offset);
         let size = (w, h);
+        let extent = self.owner_extent(walk, &node, ts, offset, (x, y, w, h));
         let local = ts.pre_translate(x, y);
         let placement = self.kept.to_page.pre_concat(local);
         let Some(unplace) = local.invert() else {
@@ -1093,6 +1147,7 @@ impl Painter {
                 tape: Rc::new(normalized.tape()),
                 placement,
                 size,
+                extent,
                 in_block,
                 page: self.drawn_scroll(walk.scene.page),
                 path,

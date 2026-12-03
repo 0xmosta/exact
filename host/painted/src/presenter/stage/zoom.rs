@@ -180,7 +180,7 @@ impl<D: DataSource> Presenter<D> {
                 .filter(|s| !s.is_empty())?
                 .to_owned();
             // In the page, through a split's column where the route lies in one
-            let frame = self.pane_frame(route.id)?;
+            let frame = self.pane_block(route.id)?;
             let bounds = (
                 frame.x - self.page.0,
                 frame.y - self.page.1,

@@ -891,11 +891,21 @@ impl<D: DataSource> Presenter<D> {
         let mut stage = Stage::default();
         // Each zoom's route where it lies in the page, through a split's column where it lies in one
         let frames: Vec<_> = (self.stage.zooms.iter())
-            .map(|z| (self.host.kernel().node_by_key(z.route)).and_then(|n| self.pane_frame(n.id)))
+            .map(|z| (self.host.kernel().node_by_key(z.route)).and_then(|n| self.pane_block(n.id)))
             .collect();
         for (source, frame) in self.stage.zooms.iter_mut().zip(frames) {
             if let Some(f) = frame {
                 source.bounds = (f.x - self.page.0, f.y - self.page.1, f.width, f.height);
+                if let Some(shift) = self
+                    .stage
+                    .shift
+                    .as_mut()
+                    .filter(|s| s.forward && s.incoming == source.route)
+                {
+                    if let Some(container) = &mut shift.container {
+                        container.route = source.bounds;
+                    }
+                }
             }
         }
         let kernel = self.host.kernel();
@@ -1259,6 +1269,7 @@ impl<D: DataSource> Presenter<D> {
                             Some(n) => {
                                 stage.skip.push(n.id);
                                 stage.bare.push((n.id, ground));
+                                stage.sheet_foot.push((n.id, body.3));
                                 items.push(Item::Route {
                                     id: n.id,
                                     place,
@@ -1280,6 +1291,7 @@ impl<D: DataSource> Presenter<D> {
                 None => {
                     stage.skip.push(shown.id);
                     stage.bare.push((shown.id, ground));
+                    stage.sheet_foot.push((shown.id, body.3));
                     let tape = !sheet.covered && !self.motion_off();
                     items.push(Item::Route {
                         id: shown.id,
@@ -1349,108 +1361,7 @@ impl<D: DataSource> Presenter<D> {
         }
     }
 
-    /// The leaving and arriving routes' poses in a crossing or a
-    /// predictive Back, in the page or in the sheet `sheet` opened.
-    fn shift_poses(&self, now: f64, sheet: Option<NodeKey>) -> (Pose, Pose) {
-        let width = match sheet {
-            Some(_) => self.sheet_span().1,
-            None => self.viewport.0,
-        };
-        if let Some(shift) = self.stage.shift.as_ref().filter(|s| s.sheet == sheet) {
-            if let Some(part) = &shift.authored {
-                // About the moving route's settled border box while it is live, its block installed and its band
-                // cleared; a removed route keeps the size it left with
-                let moving = if shift.forward {
-                    shift.incoming
-                } else {
-                    shift.outgoing
-                };
-                let pose = part.pose_at(now - shift.progress.start, self.posed_size(moving));
-                return match shift.forward {
-                    true => (Pose::REST, pose),
-                    false => (pose, Pose::REST),
-                };
-            }
-            let (t, linear) = (
-                shift.progress.at(now).clamp(0.0, 1.0),
-                shift.progress.linear(now),
-            );
-            if let Some(container) = shift.container {
-                let pose = container.pose(shift.forward, t, shift.from);
-                return match shift.forward {
-                    true => (Pose::REST, pose),
-                    false => (pose, Pose::REST),
-                };
-            }
-            if shift.through {
-                let (w, h) = self.window().map_or(self.viewport, |window| window.size);
-                let page = self.chrome().frame;
-                let out_pose = Pose {
-                    opacity: (1.0 - t / AXIS_FADE).clamp(0.0, 1.0),
-                    ..Pose::REST
-                };
-                // MaterialFadeThrough applies its interpolator to both
-                // providers: FadeThrough's threshold is eased progress,
-                // and Scale runs for the whole transition.
-                let in_pose = Pose {
-                    scale: FADE_THROUGH_SCALE + (1.0 - FADE_THROUGH_SCALE) * t,
-                    origin: (w / 2.0 - page[0], h / 2.0 - page[1]),
-                    opacity: ((t - AXIS_FADE) / (1.0 - AXIS_FADE)).clamp(0.0, 1.0),
-                    ..Pose::REST
-                };
-                return (out_pose, in_pose);
-            }
-            let way = if shift.forward != shift.rtl {
-                1.0
-            } else {
-                -1.0
-            };
-            // The fades go by the clock, the moves by the curve.
-            let out_fade = (1.0 - linear / AXIS_FADE).clamp(0.0, 1.0);
-            let in_fade = ((linear - AXIS_FADE) / (1.0 - AXIS_FADE)).clamp(0.0, 1.0);
-
-            let mut out_pose = Pose {
-                dx: -way * AXIS_SHIFT * t,
-                opacity: out_fade,
-                ..Pose::REST
-            };
-            if let Some(from) = shift.from {
-                // From where Back's preview left it, on toward its edge.
-                out_pose = Pose {
-                    dx: from.dx + (from.dx.signum() * width * 0.1) * t,
-                    opacity: out_fade,
-                    ..from
-                };
-            }
-            let in_pose = match shift.from {
-                Some(_) => Pose::REST,
-                None => Pose {
-                    dx: way * AXIS_SHIFT * (1.0 - t),
-                    opacity: in_fade,
-                    ..Pose::REST
-                },
-            };
-            return (out_pose, in_pose);
-        }
-        match &self.stage.preview {
-            Some(p) => match self.previewed_exit(p) {
-                Some(exit) => {
-                    let size = (self.stage.top.as_ref()).and_then(|top| self.posed_size(top.key));
-                    (
-                        exit.pose_at(self.play_ms(p.shown(now), exit.ms()), size),
-                        Pose::REST,
-                    )
-                }
-                None => (p.page_pose(now, width, self.viewport.1), Pose::REST),
-            },
-            None => (Pose::REST, Pose::REST),
-        }
-    }
-
-    /// On a shell with no bars, a route pushed inside a sheet is drawn in
-    /// the box its sheet's route was laid out in, kept where its exit is
-    /// declared (`exits`), and an authored part plays as on a shell with
-    /// bars, with no bar.
+    /// On a shell with no bars, a route pushed inside a sheet draws in its sheet's box, kept for exits.
     fn desktop_stage(&self, stage: &mut Stage, stack: &[ViewId], exits: bool) {
         let kernel = self.host.kernel();
         if let Some(shift) = &self.stage.shift {
@@ -1461,35 +1372,44 @@ impl<D: DataSource> Presenter<D> {
             };
             let place = shift.sheet.and_then(|m| self.sheet_block_origin(m));
             for (key, pose) in order {
-                // The sheet's own route lies at its box; a route pushed inside it, in a block there
-                let place = place.map(|at| (at, Some(key) != shift.sheet));
-                self.stage_page_route(stage, key, pose, None, place);
+                self.stage_page_route(
+                    stage,
+                    key,
+                    pose,
+                    None,
+                    place.map(|at| (at, Some(key) != shift.sheet)),
+                );
             }
             return;
         }
-        let kinds: Vec<Presented> = (stack.iter())
+        let kinds: Vec<Presented> = stack
+            .iter()
             .map(|id| {
                 kernel
                     .node(*id)
                     .map_or(Presented::Pushed, |n| Presented::of(&n))
             })
             .collect();
-        let Some(top) = stack.len().checked_sub(1) else {
-            return;
-        };
-        let Some(sheet) = sheet_of(&kinds, top).filter(|s| *s != top) else {
-            return;
-        };
-        let (Some(modal), Some(shown)) = (kernel.node(stack[sheet]), kernel.node(stack[top]))
+        let Some(sheet) = stack
+            .len()
+            .checked_sub(1)
+            .and_then(|t| sheet_of(&kinds, t).filter(|s| *s != t))
         else {
             return;
         };
-        let at = (modal.frame.x - self.page.0, modal.frame.y - self.page.1);
+        let (Some(modal), Some(shown)) = (
+            kernel.node(stack[sheet]),
+            kernel.node(*stack.last().unwrap()),
+        ) else {
+            return;
+        };
+        let origin =
+            Transform::from_translate(modal.frame.x - self.page.0, modal.frame.y - self.page.1);
         stage.skip.push(shown.id);
         stage.items.push(Item::Route {
             id: shown.id,
             place: Place::Block {
-                origin: Transform::from_translate(at.0, at.1),
+                origin,
                 pose: Transform::identity(),
             },
             tape: exits,

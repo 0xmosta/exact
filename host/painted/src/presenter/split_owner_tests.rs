@@ -431,12 +431,12 @@ fn under_the_owner_layout_a_zoom_into_a_split_detail_starts_at_its_pane() {
     assert_eq!(item.width, cleared.1, "the detail clears it");
     let (bounds, crossing) = p.zoom_bounds();
     assert!(!bounds.is_empty(), "the detail zooms");
-    assert_eq!((bounds[0].0, bounds[0].2), cleared);
+    assert_eq!((bounds[0].0, bounds[0].2), (pane.0, pane.2));
     let crossing = crossing.expect("the crossing runs");
     assert_eq!(
         (crossing.0, crossing.2),
-        cleared,
-        "and starts there, cleared"
+        (pane.0, pane.2),
+        "and starts at the detail's owner block across its pane"
     );
 }
 

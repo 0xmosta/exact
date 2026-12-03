@@ -177,6 +177,11 @@ impl Painter {
                 None => s.list(),
             });
             let mut rects = vec![(f.x, f.y, f.width, f.height)];
+            if let Some(block) = kernel.owner_block(n.id) {
+                // Include the owner's full block so D3 canvas edits repaint its bands too.
+                let (dx, dy) = clip.map_or((0.0, 0.0), |_| (f.x - n.frame.x, f.y - n.frame.y));
+                rects.push((block.x + dx, block.y + dy, block.width, block.height));
+            }
             // A paragraph may overflow its box or resize a scrollbar outside
             // it. Include the pane so old text and scrollbar thumbs are erased.
             if let Some(pane) = clip.filter(|_| n.node_type == NodeType::Text) {

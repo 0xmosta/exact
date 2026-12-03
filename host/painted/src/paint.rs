@@ -923,6 +923,7 @@ impl Painter {
         let _accent = accent_scope(&node);
         let mut p = (walk.scene.presented)(id);
         self.symbol_effect(&node, &mut p);
+        self.owner_canvas(walk, &node, &p, ts, offset);
         self.row_node(walk, &node, &p);
         // @ref LLP 1077 D8 — turned or moved in space: painted apart, warped.
         if self.spatial(walk, &node, &p, ts, offset, clip_rect) {
@@ -1121,7 +1122,8 @@ impl Painter {
         if let Some(color) = split::row_background(self.split.as_ref(), node, self.dark) {
             paint.background = color;
         }
-        if self.stage.bare(node) {
+        let owner_canvas = self.suppresses_owner_background(walk.scene.kernel, node);
+        if self.stage.bare(node) || owner_canvas {
             paint.background = [0; 4];
         }
         self.clipped = Some((node.id, paint.background));
@@ -1140,8 +1142,8 @@ impl Painter {
         self.flight_geometry(node, &mut surface);
         // A text node still walks its runs so a visible inline paints.
         if paints_self {
-            // A colour-only extension stands in for the band's bleed (LLP 1123 D13)
-            surface.bleed = match shown.extension == [0.0; 4] {
+            // A colour-only extension or D3 owner canvas stands in for the band's bleed (LLP 1123 D3, D13)
+            surface.bleed = match shown.extension == [0.0; 4] && !owner_canvas {
                 true => self.bleed(walk.scene.kernel, node.id, &surface.outer, ts),
                 false => [0.0; 4],
             };

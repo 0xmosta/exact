@@ -213,3 +213,71 @@ fn a_block_back_in_its_own_space_or_given_anew_is_at_its_origin() {
     lay_out(&mut k);
     assert_eq!(origin(&k, 2), (0.0, 0.0));
 }
+
+#[test]
+fn owner_block_returns_a_content_owners_allocation_only_under_the_owner_layout() {
+    let mut k = page();
+    k.set_owner_layout(false);
+    lay_out(&mut k);
+    assert_eq!(k.owner_block(2), None, "owner layout off");
+    k.set_owner_layout(true);
+    lay_out(&mut k);
+    assert_eq!(
+        k.owner_block(2),
+        Some(crate::Frame {
+            x: 0.0,
+            y: 0.0,
+            width: 390.0,
+            height: 782.0,
+        })
+    );
+    assert_eq!(k.owner_block(5), None, "descendant is not an owner");
+    k.set_block_space(2, BlockSpace::Document).unwrap();
+    lay_out(&mut k);
+    assert_eq!(
+        k.owner_block(2),
+        Some(crate::Frame {
+            x: 0.0,
+            y: 62.0,
+            width: 390.0,
+            height: 782.0,
+        })
+    );
+    // An open top-layer popover with a host block is not a content owner (D2)
+    k.apply(
+        2,
+        3,
+        &[
+            Op::CreateView {
+                id: 9,
+                node_type: NodeType::View,
+            },
+            Op::SetProp {
+                id: 9,
+                prop: crate::PropId::Popover,
+                value: crate::PropValue::Str("manual".into()),
+            },
+            Op::SetChildren {
+                id: 2,
+                children: vec![5, 9],
+            },
+        ],
+    )
+    .unwrap();
+    k.set_host_block(
+        9,
+        Some(HostBlock {
+            tactic: Default::default(),
+            width: BlockAxis::Is(120.0),
+            height: BlockAxis::Is(80.0),
+        }),
+    )
+    .unwrap();
+    lay_out(&mut k);
+    assert_eq!(k.owner_block(9), None, "top-layer popover is not an owner");
+    // An owner under a `display: none` ancestor is hidden (`held.hidden`) and returns None
+    k.apply(3, 4, &[style(4, &[(StyleId::Display, "none")])])
+        .unwrap();
+    lay_out(&mut k);
+    assert_eq!(k.owner_block(2), None, "hidden owner block returns None");
+}

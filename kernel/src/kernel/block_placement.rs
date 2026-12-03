@@ -126,3 +126,31 @@ pub(crate) fn root_offset(arena: &NodeArena, slot: u32) -> [f32; 4] {
         None => [0.0; 4],
     }
 }
+
+impl crate::Kernel {
+    /// Under the owner layout, the allocation rectangle of `view`'s block in its layout space
+    /// (`origin` and `used` size) when `view` is a content owner (LLP 1123 D2, D3). Returns `None`
+    /// when the owner layout is off, `view` is not an owner (including top-layer and bar-item
+    /// boxes), its block is hidden, or its block has zero size.
+    pub fn owner_block(&self, view: crate::ViewId) -> Option<crate::Frame> {
+        if !self.owner_layout() {
+            return None;
+        }
+        let slot = self.arena.slot_of(view)?;
+        let held = self.arena.blocks.held(slot)?;
+        if !is_owner(&self.arena, held)
+            || held.bar_item
+            || held.hidden
+            || held.used.0 <= 0.0
+            || held.used.1 <= 0.0
+        {
+            return None;
+        }
+        Some(crate::Frame {
+            x: held.origin.0,
+            y: held.origin.1,
+            width: held.used.0,
+            height: held.used.1,
+        })
+    }
+}
