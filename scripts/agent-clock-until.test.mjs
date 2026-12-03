@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { MalformedOperation } from './agent-keys.mjs';
 import { nextCommitTasks, settleBound } from './agent-inspect.mjs';
+import { open } from './agent-session.mjs';
 
 const source = readFileSync(new URL('./agent-session.mjs', import.meta.url), 'utf8');
 const start = source.indexOf("    async clock(spec = 'settle'"), end = source.indexOf('\n    /** The window', start);
@@ -98,4 +99,31 @@ test('refused: a directory that does not exist (or is a file), a directory for t
   const drive = await harness().clock('+200 real until C:\\signals\\go').then(r => r.until, e => e.message);
   expect(drive).not.toMatch(/not a URL or a glob/);
   expect(drive).toMatch(/^bound$|its directory .* does not exist/);
+});
+
+// A refused `clock` stops where the refusing timer was due, and a refused landing where an input left the clock; each
+// reply names that clock (LLP 1012 §2). The driver's own session, over a carrier whose timer due at 10 ms refuses
+// once and whose landings all refuse.
+test('a refused advance or landing: the next relative step counts from where the app stopped', async () => {
+  let at = 0;
+  const sent = [];
+  const carrier = {
+    host: 'linux', state: { session: null }, hostLines: [], close: async () => {},
+    async ask(req) {
+      if (req.op !== 'clock') return { clock: at };
+      if (req.land) return { error: 'clock: load: the source refused', clock: at };
+      sent.push(req.to);
+      if (req.to < at) return { error: `the clock cannot go backwards (${at} → ${req.to})` };
+      if (at < 10 && req.to >= 10) return { error: 'clock: tick: the source refused', clock: (at = 10) };
+      return { clock: (at = req.to) };
+    },
+  };
+  const s = await open({ host: 'ios', device: true }, { openDevice: async () => carrier });
+  await expect(s.clock('+20')).rejects.toThrow('clock: tick: the source refused');
+  await s.clock('+1');
+  // An input moved the app's clock (an Android scroller's drag), then its landing refused.
+  at = 60;
+  expect(await s.landed({ delivery: 'presenter' })).toEqual({ delivery: 'presenter', landError: 'clock: load: the source refused' });
+  await s.clock('+1');
+  expect(sent).toEqual([20, 11, 61]);
 });

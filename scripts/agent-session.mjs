@@ -336,7 +336,11 @@ export async function open({
         throw new MalformedOperation(
           `op: the wire's ${req.op} addresses a view by \`id\`, not \`target\`; s.${req.op}(${JSON.stringify(req.target)}, …) finds a target and delivers the input as a person would`,
         );
-      const r = await operationReply(carrier, req);
+      const r = await operationReply(carrier, req).catch(e => {
+        // A refused advance stopped at the clock its reply names (LLP 1012 §2): a later `clock +N` counts from there.
+        if (req.op === 'clock' && Number.isFinite(e.reply?.clock)) s.now = Math.max(s.now, e.reply.clock);
+        throw e;
+      });
       if (req.op === 'tree') s.pendingRequests = r.pending ?? [];
       // A web page's own tap or type acts only for an iframe guest, history, a list's row or a control's value:
       // the carrier's browser input is the rest, which only the methods reach.
@@ -911,9 +915,9 @@ export async function open({
       // The input closed the window (the app's `close()`, or `close`'s button): no session is left to land in.
       if (r.closed) return r;
       const l = await carrier.ask({ op: 'clock', land: true });
+      if (Number.isFinite(l.clock)) s.now = Math.max(s.now, l.clock);
       // delivered: not `error`, so neither an agent nor a test sends it again as if refused
       if (l.error) return { ...r, landError: l.error };
-      if (Number.isFinite(l.clock)) s.now = Math.max(s.now, l.clock);
       // A sheet the input (or its answer's `then`) opened or closed still moving past the iOS host's bound.
       if (l.settled === false) {
         r.settled = false;
