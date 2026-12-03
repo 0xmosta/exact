@@ -1178,6 +1178,27 @@ final class BarHostedIOSTests: XCTestCase {
         XCTAssertEqual(try counts(), [1, 1, 0, 0, 1])
     }
 
+    /// A link item takes its press, under a tap on the item and under the agent's: the header above it that
+    /// hears `press` hears none (docs/contract-grammar.md, "`press` is DOM's `click` stopped at its handler").
+    /// A link item to a fragment is followed to the visit shown at that fragment (LLP 1153 D5).
+    func testALinkItemTakesItsPressAndAFragmentIsTheVisitShown() throws {
+        guard UIApplication.shared.connectedScenes.first is UIWindowScene else { throw missing("scene", "a link item follows through the app, which a hosted test has") }
+        let session = try session(), p = session.presenter
+        let nav = try XCTUnwrap(p.navigationHost.primaryNavigation)
+        let reply = p.navigationHost.activateChrome(try node("history-link", in: p))
+        XCTAssertNil(reply?["error"], "\(reply ?? [:])")
+        until("the agent's tap followed the link") { nav.viewControllers.count == 2 && nav.transitionCoordinator == nil }
+        try XCTUnwrap(item("about-link", on: try XCTUnwrap(nav.topViewController)).target as? BarPress).press()
+        until("a tap on the item followed the link") { nav.viewControllers.count == 3 && nav.transitionCoordinator == nil }
+        let about = try XCTUnwrap(nav.topViewController)
+        until("the fragment's link is an item") { self.shown("details-link", on: about) != nil }
+        try XCTUnwrap(item("details-link", on: about).target as? BarPress).press()
+        XCTAssertEqual(session.location, "/history/about#details")
+        waitForMainQueue()
+        XCTAssertEqual(nav.viewControllers.count, 3, "the fragment is the route that shows")
+        XCTAssertEqual(try node("header-presses", in: p).drawnContent, "0", "each link took its press")
+    }
+
     /// On a pushed route laid out by the kernel, where a hidden link's symbol computes hidden with it: the
     /// link has no item, and the agent's tap on it is refused and follows nothing, also where the tap's own
     /// pointer handlers hide it. An item's press after its link is hidden follows nothing either. A native

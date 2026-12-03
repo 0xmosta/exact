@@ -2475,7 +2475,8 @@ consumes its touch, LLP 1115);
 on the web the click bubbles from the control to the ancestor. A `press`
 written on the control itself gives the same result on every host. A
 `button` with no `press` of its own presses the nearest ancestor's on every
-host.
+host. On every host, a press on a link with no `press` of its own follows
+its `href` without reaching an ancestor's `press` handler.
 
 | Payload appended to captured arguments | Handler names |
 | --- | --- |
