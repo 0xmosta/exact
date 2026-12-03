@@ -32,6 +32,10 @@ component App
   state keysOverSidebar = false
   state longDetail = false
   state longResults = false
+  state draft = false
+  state heard = ""
+  state refocus = false
+  state cancelWrites = false
   derive target = mode == "ordinary" ? "" : (mode == "alternate" ? "alternate" : "found")
   derive resultsShown = mode == "suggestions" or (query.trim() != "" and mode != "hidden")
   action follow(url: string)
@@ -47,6 +51,12 @@ component App
       nav = push(push(nav, "/sheet"), "/tip")
     else if url == "/new-query"
       query = "newer"
+    else if url == "/draft"
+      draft = true
+    else if url == "/refocus"
+      refocus = true
+    else if url == "/cancel-writes"
+      cancelWrites = true
     else if url == "/take-query"
       keep = false
     else if url == "/detail-search"
@@ -95,11 +105,17 @@ component App
   action search(v: string)
     if v == ""
       emptyEdits = emptyEdits + 1
-    query = v
+    heard = v
+    if !draft
+      query = v
   action cancel
     cancelCount = cancelCount + 1
     if keep
       preventDefault()
+    if cancelWrites
+      query = "newer"
+    if refocus
+      focus("levels-search")
   action choose(url: string)
     if repeatResult
       nav = go(nav, url)

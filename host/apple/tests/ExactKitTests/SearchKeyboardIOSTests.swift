@@ -187,6 +187,7 @@ final class SearchKeyboardIOSTests: XCTestCase {
     func testEchoedCompositionKeepsTheNextUnassignedDraft() throws {
         guard UIApplication.shared.connectedScenes.first is UIWindowScene else { throw missing("scene", "UIKit presents search in a scene's window") }
         let draft = try draftSearch()
+        present(draft)
         let editor = draft.editor
         XCTAssertTrue(editor.becomeFirstResponder())
         waitForPresentation(draft)
@@ -234,6 +235,37 @@ final class SearchKeyboardIOSTests: XCTestCase {
         typeSearch("xyz", in: draft)
     }
 
+    /// A draft over an empty `value` keeps the field from hiding as the content scrolls.
+    func testHostCloseKeepsADraftOverAnEmptyBindingVisibleWhenScrolling() throws {
+        guard UIApplication.shared.connectedScenes.first is UIWindowScene else { throw missing("scene", "UIKit presents search in a scene's window") }
+        let draft = try draftSearch()
+        let item = try XCTUnwrap(draft.search.item)
+        typeSearch("none", in: draft)
+        typeSearch("xyz", in: draft)
+        waitForPresentation(draft)
+        draft.search.close()
+        waitForDismissal(draft)
+        XCTAssertEqual(draft.input.props["value"], "")
+        XCTAssertEqual(draft.bar.text, "xyz")
+        XCTAssertFalse(item.hidesSearchBarWhenScrolling)
+        draft.session.presenter.apply(wireBatch([["op": "props", "id": draft.input.id, "set": ["value": ""]]]))
+        XCTAssertEqual(draft.bar.text, "")
+        XCTAssertTrue(item.hidesSearchBarWhenScrolling, "the app's write of the empty value lets the field hide again")
+    }
+
+    /// A reopening that supersedes the host's close puts back the draft UIKit emptied for that close.
+    func testReopenPutsBackTheDraftOfTheCloseItSupersedes() throws {
+        guard UIApplication.shared.connectedScenes.first is UIWindowScene else { throw missing("scene", "UIKit presents search in a scene's window") }
+        let draft = try draftSearch()
+        typeSearch("xyz", in: draft)
+        waitForPresentation(draft)
+        draft.search.close()
+        XCTAssertTrue(draft.search.dismissing)
+        XCTAssertEqual(draft.bar.text, "", "UIKit empties the bar as the close begins")
+        draft.search.willPresentSearchController(draft.search.controller)
+        XCTAssertEqual(draft.bar.text, "xyz")
+    }
+
     /// The host's close shows a value the app wrote while the close was in flight, not the draft the bar held.
     func testHostCloseShowsTheValueWrittenDuringIt() throws {
         guard UIApplication.shared.connectedScenes.first is UIWindowScene else { throw missing("scene", "UIKit presents search in a scene's window") }
@@ -274,6 +306,18 @@ final class SearchKeyboardIOSTests: XCTestCase {
         XCTAssertEqual(draft.slot("heard") as? String, "")
         XCTAssertEqual(draft.input.props["value"], "A")
         XCTAssertEqual(draft.bar.text, "A")
+    }
+
+    /// A person's close empties the bar over a value the app wrote before it, which the bar owed over marked text.
+    func testDismissalEmptiesTheBarOverAValueHeldOverMarkedText() throws {
+        guard UIApplication.shared.connectedScenes.first is UIWindowScene else { throw missing("scene", "UIKit presents search in a scene's window") }
+        let draft = try draftSearch()
+        try holdValueOverMarkedText(in: draft)
+        draft.search.controller.isActive = false
+        waitForDismissal(draft)
+        XCTAssertEqual(draft.slot("heard") as? String, "")
+        XCTAssertEqual(draft.input.props["value"], "B")
+        XCTAssertEqual(draft.bar.text, "")
     }
 
     /// A person's close leaves the bar empty if the app hears the clear without assigning the value.
@@ -414,7 +458,16 @@ final class SearchKeyboardIOSTests: XCTestCase {
         XCTAssertNil(reply["error"], "\(reply)")
     }
 
+    /// Opens the search. Where UIKit shows it as a button (the closed iPhone Duo's toolbar), the field takes typing
+    /// only once the search is open, and UIKit may make a new one for it.
+    private func present(_ draft: DraftSearch) {
+        guard !draft.search.controller.isActive else { return }
+        draft.search.controller.isActive = true
+        waitForPresentation(draft)
+    }
+
     private func typeSearch(_ text: String, in draft: DraftSearch) {
+        present(draft)
         let before = draft.slot("edits") as? Int
         type(text, in: draft.input, of: draft)
         waitFor("the search input action runs for \(text.debugDescription)") {
