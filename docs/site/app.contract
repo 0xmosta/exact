@@ -63,6 +63,7 @@ routes nav
   recipeAlternateAppIcons "/recipes/alternate-app-icons" render=build activate=idle
   recipeAnnounce "/recipes/announce" render=build activate=idle
   recipeAppJson "/recipes/app-json" render=build activate=idle
+  recipeAuthenticatedImages "/recipes/authenticated-images" render=build activate=idle
   recipeBackgroundTransfers "/recipes/background-transfers" render=build activate=idle
   recipeBackgroundWork "/recipes/background-work" render=build activate=idle
   recipeCameraCalibration "/recipes/camera-calibration" render=build activate=idle
