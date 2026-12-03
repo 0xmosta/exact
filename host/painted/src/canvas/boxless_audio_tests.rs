@@ -5,10 +5,13 @@ use crate::presenter::top::SurfacePainter;
 use crate::presenter::{PainterChoice, Presenter, Window};
 use std::collections::{BTreeMap, BTreeSet};
 
+#[path = "player_ownership_tests.rs"]
+mod player_ownership_tests;
+
 const VIEWPORT: (f32, f32) = (240., 320.);
 
 #[derive(Clone, Debug)]
-struct NativeRecord {
+pub(crate) struct NativeRecord {
     id: u32,
     kind: u32,
     held: bool,
@@ -23,13 +26,14 @@ struct MediaDrawing {
 }
 
 #[derive(Default)]
-struct MediaFrames {
+pub(crate) struct MediaFrames {
     rows: BTreeMap<u32, MediaDrawing>,
     layers: BTreeMap<u32, MediaDrawing>,
     unrowed: Vec<NativeRecord>,
     freeing_rows: Vec<u32>,
     freeing_layers: Vec<u32>,
     drawn: BTreeSet<u32>,
+    defined: BTreeSet<u32>,
 }
 
 impl MediaFrames {
@@ -48,15 +52,15 @@ impl MediaFrames {
             self.layers.remove(&id);
         }
         self.drawn.clear();
-        let mut defined_rows = BTreeSet::new();
-        let mut root = self.ingest(ops, &mut defined_rows);
+        self.defined.clear();
+        let mut root = self.ingest(ops);
         for id in freeing_rows {
             self.rows.remove(&id);
         }
         self.unrowed.clone_from(&root.records);
         // Report the frame's records, including reused drawings. An
         // undrawn row can still own an element, as checked by holds().
-        for id in defined_rows.union(&self.drawn) {
+        for id in self.defined.union(&self.drawn) {
             let row = &self.rows[id];
             root.records.extend_from_slice(&row.records);
             root.layers.extend(&row.layers);
@@ -68,7 +72,7 @@ impl MediaFrames {
         root.records
     }
 
-    fn ingest(&mut self, ops: &[u32], defined_rows: &mut BTreeSet<u32>) -> MediaDrawing {
+    fn ingest(&mut self, ops: &[u32]) -> MediaDrawing {
         let mut drawing = MediaDrawing::default();
         let mut at = 0;
         while at < ops.len() {
@@ -77,9 +81,9 @@ impl MediaFrames {
             match ops[at] {
                 ROW_BEGIN => {
                     assert_eq!(ops[next - 1], ROW_END);
-                    let body = self.ingest(&ops[at + 6..next - 1], defined_rows);
+                    let body = self.ingest(&ops[at + 6..next - 1]);
                     assert!(self.rows.insert(id(), body).is_none());
-                    defined_rows.insert(id());
+                    self.defined.insert(id());
                 }
                 ROW_DRAW | ROW_DRAW_THROUGH => {
                     self.drawn.insert(id());
@@ -89,7 +93,7 @@ impl MediaFrames {
                     drawing.layers.insert(id());
                 }
                 LAYER_SET => {
-                    let body = self.ingest(&ops[at + 3 + HEADER_WORDS..next], defined_rows);
+                    let body = self.ingest(&ops[at + 3 + HEADER_WORDS..next]);
                     self.layers.insert(id(), body);
                     drawing.layers.insert(id());
                 }
@@ -137,7 +141,10 @@ impl MediaFrames {
             .any(|record| record.id == id)
     }
 
-    fn frame(&mut self, p: &mut Presenter<()>) -> Vec<NativeRecord> {
+    pub(crate) fn frame<D: exact_runner::DataSource>(
+        &mut self,
+        p: &mut Presenter<D>,
+    ) -> Vec<NativeRecord> {
         p.frame();
         self.read()
     }
@@ -172,7 +179,7 @@ fn tap(p: &mut Presenter<()>, name: &str) {
     p.run_commands(|| ());
 }
 
-fn once(records: &[NativeRecord], id: u32) -> &NativeRecord {
+pub(crate) fn once(records: &[NativeRecord], id: u32) -> &NativeRecord {
     let mut matching = records.iter().filter(|r| r.id == id);
     let record = matching
         .next()
@@ -182,6 +189,11 @@ fn once(records: &[NativeRecord], id: u32) -> &NativeRecord {
         "multiple records for {id}: {records:?}"
     );
     record
+}
+
+pub(crate) fn sized(record: &NativeRecord, size: (f32, f32)) {
+    assert_eq!(record.size, size, "{record:?}");
+    assert!(!record.held, "{record:?}");
 }
 
 fn boxless(record: &NativeRecord, paused: bool) {
@@ -814,17 +826,28 @@ fn boxless_audio_is_named_once_when_top_layer_contents_are_covered() {
 
 #[test]
 fn boxless_audio_survives_a_mounted_sheets_closing_tape() {
+    mounted_sheet_closing_tape(1);
+}
+
+#[test]
+fn boxless_audio_leaves_players_to_the_closing_tape_under_a_transparent_parent() {
+    mounted_sheet_closing_tape(0);
+}
+
+fn mounted_sheet_closing_tape(closing_opacity: u8) {
     let mut frames = MediaFrames::default();
     use crate::paint::stage::Item;
-    let mut p = phone(
+    let mut p = phone(&format!(
         r#"component App
   state selected = "home"
+  state parentOpacity = 1
   action open
     selected = "sheet"
   action back
     selected = "home"
+    parentOpacity = {closing_opacity}
   view
-    main navigationKey=selected navigationBack="back" width="100%" height="100%"
+    main navigationKey=selected navigationBack="back" width="100%" height="100%" opacity=parentOpacity testId="parent"
       column navigationKey="home" position="absolute" inset=0
         button "Open" press=open testId="open"
       column navigationKey="sheet" navigationPresentation="modal" position="absolute" inset=0 testId="sheet"
@@ -835,8 +858,8 @@ fn boxless_audio_survives_a_mounted_sheets_closing_tape() {
             audio "assets/row.mp3" controls=true width=40 height=40 paused=false testId="row-radio"
             test-map width=30 height=30 testId="map"
           text "Another row" height=40
-"#,
-    );
+"#
+    ));
     let sheet = id(&p, "sheet");
     let key = p.host().kernel().node(sheet).unwrap().key;
     let radio = id(&p, "radio");
@@ -871,12 +894,17 @@ fn boxless_audio_survives_a_mounted_sheets_closing_tape() {
         .iter()
         .any(|item| matches!(item, Item::Route { id, .. } if *id == sheet)));
     tap(&mut p, "close");
+    let parent = id(&p, "parent");
     let start = p.host().now();
     let settled = p.stage_settles_at().unwrap();
     let mut at = start;
     while at < settled {
         p.tick(at);
         let closing = frames.frame(&mut p);
+        assert_eq!(
+            p.host().presented(parent).opacity,
+            f32::from(closing_opacity)
+        );
         assert!(p
             .brush
             .stage

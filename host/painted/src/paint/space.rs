@@ -394,24 +394,7 @@ impl Painter {
                 self.backend
                     .push_clip(&Shape::rect(island), Transform::identity());
                 let flatten = self.flatten.replace(node.id);
-                let mut child_walk = Walk {
-                    scene: walk.scene,
-                    scrollbar_cover: walk.scrollbar_cover,
-                    scroll_grids: walk.scroll_grids.clone(),
-                    hit_space: None,
-                    boxes: Vec::new(),
-                    text: BTreeMap::new(),
-                    fields: HashMap::new(),
-                    inline: HashMap::new(),
-                    skip: None,
-                    replay: None,
-                    ranks: Rc::clone(&walk.ranks),
-                    reveal: walk.reveal,
-                    alerts: Rc::clone(&walk.alerts),
-                    dialog: walk.dialog,
-                    fixed: fixed::FixedWalk::default(),
-                    native_passes: std::mem::take(&mut walk.native_passes),
-                };
+                let mut child_walk = walk.apart();
                 self.without_grid(true, |painter| {
                     painter.node_at(
                         &mut child_walk,
@@ -448,6 +431,8 @@ impl Painter {
         painter.grid_suspended = true;
         painter.flatten = Some(node.id);
         painter.boxless_native = self.boxless_capture(walk.scene.kernel);
+        painter.lift.ghost = self.lift.ghost;
+        painter.apart_pass_roots.clone_from(&self.apart_pass_roots);
         // An offscreen subtree includes the same outgoing drawings as the
         // live walk, under this plane's current placement and compositing.
         painter.stage = std::mem::take(&mut self.stage);
@@ -462,24 +447,7 @@ impl Painter {
         painter
             .backend
             .begin(painter.viewport.0, painter.viewport.1, self.scale);
-        let mut child_walk = Walk {
-            scene: walk.scene,
-            scrollbar_cover: walk.scrollbar_cover,
-            scroll_grids: walk.scroll_grids.clone(),
-            hit_space: None,
-            boxes: Vec::new(),
-            text: BTreeMap::new(),
-            fields: HashMap::new(),
-            inline: HashMap::new(),
-            skip: None,
-            replay: None,
-            ranks: Rc::clone(&walk.ranks),
-            reveal: walk.reveal,
-            alerts: Rc::clone(&walk.alerts),
-            dialog: walk.dialog,
-            fixed: fixed::FixedWalk::default(),
-            native_passes: std::mem::take(&mut walk.native_passes),
-        };
+        let mut child_walk = walk.apart();
         painter.node_at(
             &mut child_walk,
             node.id,
@@ -515,11 +483,7 @@ fn project(
     hit_inv: [f32; 9],
     hit_clip: Option<Rect4>,
 ) {
-    walk.native_passes = child_walk.native_passes;
-    walk.text.extend(child_walk.text);
-    walk.fields.extend(child_walk.fields);
-    walk.inline.extend(child_walk.inline);
-    for b in child_walk.boxes {
+    for b in walk.gather(child_walk) {
         let hit = project_box(b.for_hit(), hit_inv, hit_clip);
         let mut b = project_box(b, inv, clip);
         b.hit = Some(Box::new(hit.geometry()));

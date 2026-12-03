@@ -425,7 +425,7 @@ impl Painter {
         self.invalidate_rows(kernel, dirty);
     }
 
-    fn invalidate_rows(&mut self, kernel: &Kernel, mut dirty: Dirty) {
+    pub(super) fn invalidate_rows(&mut self, kernel: &Kernel, mut dirty: Dirty) {
         if self.rows.kept.is_empty() {
             return;
         }

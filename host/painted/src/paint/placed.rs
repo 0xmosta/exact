@@ -55,24 +55,8 @@ impl Painter {
         }
         let mut painter = self.apart(walk.scene.kernel, f.width, f.height);
         painter.placements.remove(&id);
-        let mut child_walk = Walk {
-            scene: walk.scene,
-            scrollbar_cover: walk.scrollbar_cover,
-            scroll_grids: walk.scroll_grids.clone(),
-            hit_space: None,
-            boxes: Vec::new(),
-            text: BTreeMap::new(),
-            fields: HashMap::new(),
-            inline: HashMap::new(),
-            skip: None,
-            replay: None,
-            ranks: Rc::clone(&walk.ranks),
-            reveal: walk.reveal,
-            alerts: Rc::clone(&walk.alerts),
-            dialog: walk.dialog,
-            fixed: fixed::FixedWalk::default(),
-            native_passes: Default::default(),
-        };
+        painter.apart_pass_roots.retain(|root| *root != id);
+        let mut child_walk = walk.apart();
         painter.node(
             &mut child_walk,
             id,
@@ -80,9 +64,7 @@ impl Painter {
             (f.x.into(), f.y.into()),
             None,
         );
-        walk.text.extend(child_walk.text);
-        walk.fields.extend(child_walk.fields);
-        walk.inline.extend(child_walk.inline);
+        let boxes = walk.gather(child_walk);
         self.gather(walk.scene.kernel, &mut painter);
         if let Ok(source) = painter.backend.finish() {
             if let Some((pixels, rect)) =
@@ -97,7 +79,7 @@ impl Painter {
                 }
             }
         }
-        for mut b in child_walk.boxes {
+        for mut b in boxes {
             let mut hit = b.for_hit();
             hit.map_clips(placement::inverse(hit_h).unwrap_or(inv));
             b.map_clips(inv);

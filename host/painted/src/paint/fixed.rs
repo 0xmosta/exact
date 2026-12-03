@@ -8,6 +8,7 @@ pub(super) struct Deferred {
     pub(super) dark: bool,
     pub(super) reveal: Option<ViewId>,
     pub(super) rank: i64,
+    pub(super) discard_players: bool,
 }
 
 /// Active containing-block paint frame on the walk stack.
@@ -130,6 +131,13 @@ impl FixedWalk {
         self.stack.pop()
     }
 
+    /// Whether `id` waits in a frame's queue for its flush.
+    pub(super) fn has_deferred(&self, id: ViewId) -> bool {
+        self.stack
+            .iter()
+            .any(|frame| frame.deferred.iter().any(|node| node.id == id))
+    }
+
     pub(super) fn push_clip(&mut self) {
         if let Some(top) = self.stack.last_mut() {
             top.clips_pushed += 1;
@@ -150,6 +158,7 @@ impl FixedWalk {
         dark: bool,
         reveal: Option<ViewId>,
         rank: i64,
+        discard_players: bool,
     ) -> FixedTarget {
         let Some(idx) = self.stack.iter().rposition(|f| f.cb == cb) else {
             return FixedTarget::Missing;
@@ -164,6 +173,7 @@ impl FixedWalk {
                 dark,
                 reveal,
                 rank,
+                discard_players,
             });
             FixedTarget::Deferred
         }
@@ -187,7 +197,14 @@ impl Painter {
             return false;
         };
         let rank = walk.ranks.get(&node.id).copied().unwrap_or(0);
-        match walk.fixed.enter(node.id, cb, self.dark, walk.reveal, rank) {
+        match walk.fixed.enter(
+            node.id,
+            cb,
+            self.dark,
+            walk.reveal,
+            rank,
+            walk.discard_players,
+        ) {
             FixedTarget::Missing => false,
             FixedTarget::InPlace(ts, offset, clip, hit_space) => {
                 self.row_refuse();
@@ -225,7 +242,9 @@ impl Painter {
             walk.reveal = item.reveal;
             walk.hit_space = frame.hit_space;
             let prev_painting = walk.fixed.painting.replace(item.id);
-            self.node_content(walk, item.id, frame.ts, frame.offset, frame.clip);
+            self.with_discarded_players(walk, item.discard_players, |painter, walk| {
+                painter.node_content(walk, item.id, frame.ts, frame.offset, frame.clip);
+            });
             walk.fixed.painting = prev_painting;
         }
         self.dark = prev_dark;

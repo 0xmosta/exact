@@ -323,18 +323,17 @@ impl Painter {
     }
 
     fn unpainted_node(&mut self, walk: &mut Walk<'_, '_>, node: &NodeRef<'_>) {
-        if walk.skip == Some(node.key) || walk.draws_alert_elsewhere(node) {
+        if walk.skip == Some(node.key)
+            || walk.draws_alert_elsewhere(node)
+            || (walk.reveal != Some(node.id) && self.ghost_walks_wrapper(walk, node.id))
+            || (node.layout_position() == exact_kernel::PositionType::Fixed
+                && walk.fixed.has_deferred(node.id))
+        {
             return;
         }
         let audio = is_audio(node);
-        // A tape's pin outlives the row's entry in rows.kept. The reader
-        // still holds its native records until the pin lets the row go.
         if (audio || node.node_type == NodeType::NativeView)
-            && (self.row_recording()
-                || !self
-                    .rows
-                    .pinned()
-                    .any(|row| self.backend.row_names_native(row, node.id)))
+            && self.can_name_unpainted_player(node.id)
         {
             if audio {
                 self.record_boxless_audio(node);
@@ -343,7 +342,7 @@ impl Painter {
             }
         }
         for child in node.child_nodes() {
-            if self.has_separate_pass(child.id) {
+            if self.has_separate_pass(child.id) || self.apart_pass_roots.contains(&child.id) {
                 self.row_refuse();
                 self.note_native_pass(walk, child.id, false);
             } else {
@@ -352,8 +351,46 @@ impl Painter {
         }
     }
 
+    fn can_name_unpainted_player(&self, id: ViewId) -> bool {
+        // A tape's pin outlives the row's entry in rows.kept. The reader
+        // still holds its native records until the pin lets the row go.
+        self.row_recording()
+            || !self
+                .rows
+                .pinned()
+                .any(|row| self.backend.row_names_native(row, id))
+    }
+
     pub(crate) fn has_native_output(&self) -> bool {
         self.boxless_native.is_some() || self.backend.hosts_native_elements()
+    }
+
+    /// Run `draw` with the audio and module views it names dropped: another walk of the
+    /// frame names them. A kept row replays without this capture, so no row recorded
+    /// here is kept.
+    pub(super) fn with_discarded_players(
+        &mut self,
+        walk: &mut Walk<'_, '_>,
+        discard: bool,
+        draw: impl FnOnce(&mut Self, &mut Walk<'_, '_>),
+    ) {
+        if !discard {
+            return draw(self, walk);
+        }
+        let was_discarding = std::mem::replace(&mut walk.discard_players, true);
+        if self.has_native_output() {
+            self.row_refuse();
+            let rows = (!self.row_recording()).then(|| self.rows_pause(None));
+            let previous = self.boxless_native.replace(Vec::new());
+            draw(self, walk);
+            self.boxless_native = previous;
+            if let Some(rows) = rows {
+                self.rows_resume(rows);
+            }
+        } else {
+            draw(self, walk);
+        }
+        walk.discard_players = was_discarding;
     }
 
     pub(super) fn note_native_pass(&self, walk: &mut Walk<'_, '_>, id: ViewId, placed: bool) {
@@ -428,7 +465,10 @@ impl Painter {
 
     pub(super) fn emit_boxless_native(&mut self, kernel: &Kernel, native: Option<Vec<ViewId>>) {
         for id in native.into_iter().flatten() {
-            if let Some(node) = kernel.node(id) {
+            if let Some(node) = kernel
+                .node(id)
+                .filter(|_| self.can_name_unpainted_player(id))
+            {
                 if node.node_type == NodeType::NativeView {
                     self.held_module(kernel, &node);
                 } else {

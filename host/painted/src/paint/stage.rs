@@ -380,7 +380,7 @@ impl Painter {
 
     /// Whether a route's drawing is being recorded, which leaves out what
     /// the stage adds.
-    fn routing(&self) -> bool {
+    pub(super) fn routing(&self) -> bool {
         self.kept.recording.is_some() && !self.kept.window
     }
 
@@ -585,8 +585,9 @@ impl Painter {
         self.row_refuse();
         let rect = self.node_rect(&node, offset, &(walk.scene.presented)(id));
         let ts = Transform::from_translate(-rect.0, -rect.1);
-        self.unpainted(walk, &node);
         let source = self.record_layer(|painter| painter.node_content(walk, id, ts, offset, None));
+        // After the recording: a fixed node it deferred to the live walk is named at its flush.
+        self.unpainted(walk, &node);
         self.stage.lifted = Some(Rc::new(source));
         true
     }

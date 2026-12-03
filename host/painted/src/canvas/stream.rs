@@ -1200,4 +1200,4 @@ component App
 }
 #[cfg(test)]
 #[path = "boxless_audio_tests.rs"]
-mod boxless_audio_tests;
+pub(crate) mod boxless_audio_tests;

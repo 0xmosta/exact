@@ -675,6 +675,13 @@ fn board() -> Presenter<Board> {
     board_source(BOARD)
 }
 fn board_source(source: &str) -> Presenter<Board> {
+    let mut p = board_with_painter(source, PainterChoice::Cpu);
+    for _ in 0..3 {
+        p.frame();
+    }
+    p
+}
+fn board_with_painter(source: &str, choice: PainterChoice) -> Presenter<Board> {
     let cards = [
         ("a1", "a"),
         ("a2", "a"),
@@ -682,7 +689,7 @@ fn board_source(source: &str) -> Presenter<Board> {
         ("b1", "b"),
         ("b2", "b"),
     ];
-    let (mut p, e) = Presenter::boot_with(
+    let (p, e) = Presenter::boot_with(
         &crate::test_plan(source),
         Board(
             cards
@@ -693,13 +700,10 @@ fn board_source(source: &str) -> Presenter<Board> {
         (400., 500.),
         1.,
         PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../apps/caltrain")),
-        PainterChoice::Cpu,
+        choice,
     )
     .unwrap();
     assert!(e.is_none(), "{e:?}");
-    for _ in 0..3 {
-        p.frame();
-    }
     p
 }
 fn centre<D: DataSource>(p: &mut Presenter<D>, name: &str) -> (f32, f32) {
@@ -722,11 +726,24 @@ fn slot<D: DataSource>(p: &Presenter<D>, name: &str) -> String {
 }
 /// Lift `card` by its grip and move the contact to `to`.
 fn carry(p: &mut Presenter<Board>, card: &str, to: (f32, f32), now: f64) {
+    carry_with_frames(p, card, to, now, |_| {});
+}
+
+fn carry_with_frames(
+    p: &mut Presenter<Board>,
+    card: &str,
+    to: (f32, f32),
+    now: f64,
+    mut frame: impl FnMut(&mut Presenter<Board>),
+) {
     let (x, y) = centre(p, &format!("grip-{card}"));
     p.pointer_down(x, y, now).unwrap();
+    frame(p);
     p.pointer_move(x + 12., y, now + 10.).unwrap();
     assert!(p.group.is_some(), "a grouped row lifts in any direction");
+    frame(p);
     p.pointer_move(to.0, to.1, now + 20.).unwrap();
+    frame(p);
 }
 fn phase(p: &Presenter<Board>) -> Option<exact_runner::ReorderPhase> {
     let s = p.group.as_ref()?;
@@ -924,6 +941,46 @@ fn a_cross_list_drag_drops_on_the_target_and_the_ghost_lands_then_goes() {
         p.host.kernel().node(wrapper).unwrap().style.visibility,
         exact_kernel::Visibility::Visible
     );
+}
+
+#[test]
+fn player_ownership_follows_a_grouped_drag_from_lift_through_landing() {
+    use crate::canvas::stream::boxless_audio_tests::{once, sized, MediaFrames};
+
+    let source = BOARD.replace(
+        r#"                  text "!" visibility="hidden" testId=`badge-${card.id}`"#,
+        r#"                  if card.id == "a1"
+                    row height=18
+                      audio "assets/card.mp3" controls=true width=26 height=14 testId="radio"
+                      test-map width=18 height=14 testId="map""#,
+    );
+    let mut p = board_with_painter(&source, PainterChoice::Canvas);
+    let mut frames = MediaFrames::default();
+    let mut check = |p: &mut Presenter<Board>| {
+        let records = frames.frame(p);
+        sized(once(&records, id(p, "radio")), (26., 14.));
+        sized(once(&records, id(p, "map")), (18., 14.));
+    };
+    for _ in 0..3 {
+        check(&mut p);
+    }
+
+    let b2 = centre(&mut p, "grip-b2");
+    let target = (b2.0, b2.1 - 10.);
+    carry_with_frames(&mut p, "a1", target, 0., &mut check);
+    assert!(p.brush.lift.ghost.is_some());
+    assert!(p.pointer_up(target.0, target.1, 30.).unwrap());
+    assert_eq!(slot(&p, "log"), "a1>b@b2");
+    check(&mut p);
+
+    let end = p.group_settles_at().expect("landing spring");
+    while p.host().now() < end {
+        p.tick((p.host().now() + 16.).min(end));
+        check(&mut p);
+    }
+    assert!(p.brush.lift.ghost.is_none());
+    assert!(p.collection_interaction().is_none());
+    check(&mut p);
 }
 
 #[test]

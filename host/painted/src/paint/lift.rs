@@ -39,6 +39,21 @@ pub(crate) struct Ghost {
 }
 
 impl Painter {
+    /// A row kept before a ghost stood for its wrapper holds the wrapper's players, which
+    /// are the ghost's from this frame: record it again.
+    pub(super) fn invalidate_ghost_rows(&mut self, kernel: &Kernel) {
+        let wrapper = self.lift.ghost.map(|ghost| ghost.wrapper);
+        if self.rows_ghost == wrapper || !self.has_native_output() {
+            return;
+        }
+        let previous = std::mem::replace(&mut self.rows_ghost, wrapper);
+        let mut dirty = super::rows::Dirty::default();
+        for key in previous.into_iter().chain(wrapper) {
+            dirty.node(key);
+        }
+        self.invalidate_rows(kernel, dirty);
+    }
+
     /// A node's children in paint order: a canvas's placed children first,
     /// then the rest by rank and tree order, and the row its list carries
     /// last, inside the list's clip.
@@ -209,6 +224,18 @@ impl Painter {
         (owner == list.key && source.parent == Some(list.id)).then_some(source.id)
     }
 
+    /// Whether `id` is the wrapper the ghost's walk will walk: not one that walk leaves to
+    /// another pass. The ghost's walk starts outside the alert pass, so the alerts say,
+    /// not `walk.dialog`.
+    pub(super) fn ghost_walks_wrapper(&self, walk: &Walk<'_, '_>, id: ViewId) -> bool {
+        self.lift.ghost.is_some_and(|ghost| {
+            let key = ghost.wrapper;
+            walk.scene.kernel.arena().key_of(id) == Some(key)
+                && !self.has_separate_pass(id)
+                && !walk.alerts.contains(&key)
+        })
+    }
+
     /// The ghost, over everything painted so far.
     pub(super) fn paint_ghost(&mut self, walk: &mut Walk<'_, '_>) {
         let Some(ghost) = self.lift.ghost else {
@@ -250,7 +277,10 @@ impl Painter {
         // Painted after the walk, out of its ancestors, in their scheme.
         let previous = self.dark;
         self.dark = scheme_of(walk.scene.kernel, walk.scene.presented, node.id).unwrap_or(previous);
+        // The list's walk recorded these rows hidden: walk them, never replay them.
+        let rows = self.rows_pause(None);
         self.node(walk, node.id, ts, page, None);
+        self.rows_resume(rows);
         self.dark = previous;
         walk.reveal = reveal;
         walk.boxes.truncate(boxes);

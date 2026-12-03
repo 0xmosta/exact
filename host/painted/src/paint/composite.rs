@@ -14,6 +14,41 @@ pub(crate) struct Composites {
     pub(crate) pictures: Vec<(ViewId, Arc<Pixmap>)>,
 }
 
+impl Walk<'_, '_> {
+    /// A walk for a subtree painted apart. It takes the frame's native passes, which
+    /// [`Walk::gather`] gives back.
+    pub(super) fn apart(&mut self) -> Self {
+        Self {
+            scene: self.scene,
+            scrollbar_cover: self.scrollbar_cover,
+            scroll_grids: self.scroll_grids.clone(),
+            hit_space: None,
+            boxes: Vec::new(),
+            text: BTreeMap::new(),
+            fields: HashMap::new(),
+            inline: HashMap::new(),
+            skip: None,
+            replay: None,
+            ranks: Rc::clone(&self.ranks),
+            reveal: self.reveal,
+            alerts: Rc::clone(&self.alerts),
+            dialog: self.dialog,
+            fixed: fixed::FixedWalk::default(),
+            native_passes: std::mem::take(&mut self.native_passes),
+            discard_players: self.discard_players,
+        }
+    }
+
+    /// Take in what a walk apart collected, and return its boxes for the caller to map.
+    pub(super) fn gather(&mut self, apart: Walk<'_, '_>) -> Vec<PaintedBox> {
+        self.native_passes = apart.native_passes;
+        self.text.extend(apart.text);
+        self.fields.extend(apart.fields);
+        self.inline.extend(apart.inline);
+        apart.boxes
+    }
+}
+
 impl Painter {
     /// A painter for a subtree painted apart, `width` × `height` points at
     /// this one's scale, onto a transparent raster: what this paint knows of
@@ -33,6 +68,21 @@ impl Painter {
         painter.composites.canvases = self.composites.canvases.clone();
         painter.viewport = (width, height);
         painter.boxless_native = self.boxless_capture(kernel);
+        // This painter holds no stage: a ghost whose wrapper is another pass's root owns nothing.
+        painter.lift.ghost = self.lift.ghost.filter(|ghost| {
+            kernel
+                .node_by_key(ghost.wrapper)
+                .is_some_and(|wrapper| !self.has_separate_pass(wrapper.id))
+        });
+        if self.has_native_output() {
+            painter.apart_pass_roots.clone_from(&self.apart_pass_roots);
+            if !self.routing() {
+                painter.apart_pass_roots.extend(&self.stage.skip);
+            }
+            painter
+                .apart_pass_roots
+                .extend(self.split.as_ref().and_then(|split| split.placeholder));
+        }
         painter.backend.begin(width, height, self.scale);
         painter
     }
@@ -65,24 +115,7 @@ impl Painter {
             return;
         }
         let mut painter = self.apart(walk.scene.kernel, f.width, f.height);
-        let mut apart = Walk {
-            scene: walk.scene,
-            scrollbar_cover: walk.scrollbar_cover,
-            scroll_grids: walk.scroll_grids.clone(),
-            hit_space: None,
-            boxes: Vec::new(),
-            text: BTreeMap::new(),
-            fields: HashMap::new(),
-            inline: HashMap::new(),
-            skip: None,
-            replay: None,
-            ranks: Rc::clone(&walk.ranks),
-            reveal: walk.reveal,
-            alerts: Rc::clone(&walk.alerts),
-            dialog: walk.dialog,
-            fixed: fixed::FixedWalk::default(),
-            native_passes: Default::default(),
-        };
+        let mut apart = walk.apart();
         // Kernel frames are the page's: the canvas's own origin is the picture's.
         for child in children {
             painter.node(
@@ -93,9 +126,7 @@ impl Painter {
                 None,
             );
         }
-        walk.text.extend(apart.text);
-        walk.fields.extend(apart.fields);
-        walk.inline.extend(apart.inline);
+        let boxes = walk.gather(apart);
         self.gather(walk.scene.kernel, &mut painter);
         if let Ok(pixels) = painter.backend.finish() {
             self.composites.pictures.push((canvas.id, Arc::new(pixels)));
@@ -110,7 +141,7 @@ impl Painter {
             return;
         };
         let planes = [[0., 0., 1.]; 2];
-        for mut b in apart.boxes {
+        for mut b in boxes {
             let mut hit = b.for_hit();
             hit.map_clips(placement::inverse(hit_h).unwrap_or(inverse));
             b.map_clips(inverse);
