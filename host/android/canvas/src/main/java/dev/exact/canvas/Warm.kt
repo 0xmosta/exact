@@ -74,9 +74,7 @@ internal class Warm : android.view.ViewTreeObserver.OnDrawListener {
             val c = node.beginRecording()
             c.drawColor(if (++shade % 2 == 0) 0xff000000.toInt() else 0xffffffff.toInt())
             node.endRecording()
-            android.os.Trace.beginSection("exact warm")
-            r.createRenderRequest().syncAndDraw()
-            android.os.Trace.endSection()
+            traceSection("exact warm") { r.createRenderRequest().syncAndDraw() }
         } catch (e: Exception) {
             android.util.Log.w("exact", "warm: $e")
         }

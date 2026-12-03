@@ -65,8 +65,10 @@ internal class SharedElements(
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val clip = Path()
 
-    fun node(key: Long): RenderNode = elements.getOrPut(key) { Element(key) }.slot
-    fun nodes(): Map<Long, RenderNode> = elements.mapValues { it.value.slot }
+    private var nodeSnapshot: Map<Long, RenderNode>? = null
+    fun node(key: Long): RenderNode = elements.getOrPut(key) { nodeSnapshot = null; Element(key) }.slot
+    fun nodes(): Map<Long, RenderNode> = if (elements.isEmpty()) emptyMap()
+        else nodeSnapshot ?: elements.mapValues { it.value.slot }.also { nodeSnapshot = it }
 
     /** Op 50 must precede IMAGE_FREE and every RenderNode mutation. Capture all sources
      * before hiding any destination, including an interrupted parent/child pair. */
@@ -136,7 +138,7 @@ internal class SharedElements(
     fun define(b: IntBuffer, at: Int, ingest: (Int, Int) -> Unit) {
         val h = at + 2
         val id = key(b, h)
-        val e = elements.getOrPut(id) { Element(id) }
+        val e = elements.getOrPut(id) { nodeSnapshot = null; Element(id) }
         e.order = b.get(h + 2); e.group = b.get(h + 3); e.row = b.get(h + 4)
         e.originX = f(b, h + 5); e.originY = f(b, h + 6)
         e.box = rect(b, h + 7); e.radius = f(b, h + 11)
@@ -166,14 +168,16 @@ internal class SharedElements(
     }
 
     fun finish() {
+        if (elements.isEmpty() && flights.isEmpty() && rows.isEmpty()) return
         val dead = elements.keys.filter { it !in alive }
         flights.keys.retainAll(alive)
-        val dissolving = flights.values.mapNotNull { it.content }.toSet()
+        val dissolving = if (dead.isEmpty() || flights.isEmpty()) emptySet() else flights.values.mapNotNull { it.content }.toSet()
+        if (dead.isNotEmpty()) nodeSnapshot = null
         for (key in dead) elements.remove(key)?.let {
             it.slot.discardDisplayList()
             if (it.content !in dissolving) it.content.discardDisplayList()
         }
-        rows.keys.retainAll(elements.values.map { it.row }.toSet())
+        if (rows.isNotEmpty()) rows.keys.retainAll(elements.values.map { it.row }.toSet())
     }
 
     fun placeRow(id: Int, x: Float, y: Float) {
@@ -187,6 +191,7 @@ internal class SharedElements(
         return true
     }
     fun releaseImages(release: (Int) -> Unit) {
+        if (heldFrees.isEmpty()) return
         val keep = flights.mapNotNull { (key, flight) ->
             if ((elements[key]?.image ?: 0) == 0) flight.from.image else null
         }.toSet()
@@ -227,7 +232,7 @@ internal class SharedElements(
     }
 
     fun draw(canvas: Canvas) {
-        if (reduced) return
+        if (reduced || flights.isEmpty()) return
         val ordered = flights.entries.sortedBy { elements[it.key]?.order ?: 0 }
         for ((key, flight) in ordered) {
             val element = elements[key] ?: continue

@@ -251,6 +251,7 @@ internal class Player(private val fonts: Map<Int, Font>) {
         val ordered = b.get(at) == 42
         val count = if (ordered) b.get(at + 1) else 1
         readRRect(b, if (ordered) at + 2 + 2 * count else at + 2)
+        current.getValues(values)
         val scale = Math.hypot(values[0].toDouble(), values[3].toDouble()).toFloat()
         var effect: android.graphics.RenderEffect? = null
         var sigmaPx = 0f
@@ -902,21 +903,19 @@ internal class Player(private val fonts: Map<Int, Font>) {
     private fun shadow(c: Canvas, b: IntBuffer, i: Int) {
         shadowPaint.color = b.get(i + 1)
         val sigma = f(b, i + 2)
-        // Skia's radius → sigma is 0.57735·r + 0.5.
-        shadowPaint.maskFilter = if (sigma > 0.5f) blurs.getOrPut(sigma) {
-            android.graphics.BlurMaskFilter((sigma - 0.5f) / 0.57735f, android.graphics.BlurMaskFilter.Blur.NORMAL)
-        } else null
         c.save()
         if (readRRect(b, i + 15)) c.clipOutRect(rect) else { path.rewind(); path.addRoundRect(rect, radii, Path.Direction.CW); c.clipOutPath(path) }
         val square = readRRect(b, i + 3)
         // Under a scale and translation: the mask made once on the CPU ([Shadows]), not a GPU blur.
+        current.getValues(values)
         if (values[1] == 0f && values[3] == 0f && values[6] == 0f && values[7] == 0f && values[8] == 1f && values[0] > 0f && Math.abs(values[0] - values[4]) < 1e-3f && sigma > 0.5f / values[0]) {
-            val mf = shadowPaint.maskFilter
             shadowPaint.maskFilter = null
-            val drawn = Shadows.draw(c, shadowPaint, rect, radii, sigma, values[0])
-            shadowPaint.maskFilter = mf
-            if (drawn) { c.restore(); return }
+            if (Shadows.draw(c, shadowPaint, rect, radii, sigma, values[0])) { c.restore(); return }
         }
+        // Skia's radius → sigma is 0.57735·r + 0.5.
+        shadowPaint.maskFilter = if (sigma > 0.5f) blurs.getOrPut(sigma) {
+            android.graphics.BlurMaskFilter((sigma - 0.5f) / 0.57735f, android.graphics.BlurMaskFilter.Blur.NORMAL)
+        } else null
         if (square) c.drawRect(rect, shadowPaint)
         else if (uniform()) c.drawRoundRect(rect, radii[0], radii[1], shadowPaint)
         else { path.rewind(); path.addRoundRect(rect, radii, Path.Direction.CW); c.drawPath(path, shadowPaint) }
@@ -962,8 +961,10 @@ internal class Player(private val fonts: Map<Int, Font>) {
     fun replay(canvas: Canvas, b: IntBuffer, from: Int, n: Int, reuseGroups: Boolean = false, into: android.graphics.RenderNode? = null, inGroup: Boolean = false, fallback: RectF? = if (into == null && !inGroup) window else null) {
         val prevFallback = layerFallback
         layerFallback = fallback
-        val placements = origins?.let { ArrayList<PaintedOrigins.Placement>() }
-        var children = placements
+        val origins = this.origins
+        var placements: ArrayList<PaintedOrigins.Placement>? = null
+        var children: ArrayList<PaintedOrigins.Placement>? = null
+        var inRootPlacements = true
         tint = 1f; tintEnd = -1
         imageTint = null
         imageRendering = 0
@@ -979,8 +980,12 @@ internal class Player(private val fonts: Map<Int, Font>) {
         // Inside a scroll group, derive rectangular clips from the stream stack rather than
         // RecordingCanvas.clipBounds, which clamps to the group's nominal viewport size.
         fun placed(child: android.graphics.RenderNode, x: Float, y: Float, saves: Int = 0, kept: Matrix? = null, port: android.graphics.Rect? = null, hasPort: Boolean = false, matrix: Matrix? = null) {
-            val list = children ?: return
-            val clip = if (origins?.frameClips != true) null
+            if (origins == null) return
+            val list = children ?: ArrayList<PaintedOrigins.Placement>().also {
+                children = it
+                if (inRootPlacements) placements = it
+            }
+            val clip = if (!origins.frameClips) null
             else if (hasPort) port?.let { android.graphics.Rect(it) }
             else if (openGroups.isNotEmpty() || inGroup) scrollPort(b, openGroups.lastOrNull()?.clipBase ?: matrixBase)
             else if (c.saveCount > (if (c === canvas) base + 1 else 1) + saves) {
@@ -992,9 +997,13 @@ internal class Player(private val fonts: Map<Int, Font>) {
         }
         fun closeFilter() {
             val filter = filters.last()
-            filter.parentPlacements?.let { parent ->
-                children?.let { origins?.record(filter.node, it) }
-                children = parent
+            if (filter.node != null && origins != null) {
+                origins.record(filter.node, children ?: emptyList())
+                children = filter.parentPlacements
+                var nestedFilter = false
+                for (k in filterBase until filters.size - 1) if (filters[k].node != null) { nestedFilter = true; break }
+                inRootPlacements = openGroups.isEmpty() && !nestedFilter
+                filter.parentPlacements = null
             }
             c = filterClose(c)
         }
@@ -1023,10 +1032,11 @@ internal class Player(private val fonts: Map<Int, Font>) {
                 53 -> {
                     val inner = filterOpen(c, b, i)
                     val filter = filters.last()
-                    if (filter.node != null && children != null) {
+                    if (filter.node != null && origins != null) {
                         placed(filter.node, 0f, 0f)
                         filter.parentPlacements = children
-                        children = ArrayList()
+                        children = null
+                        inRootPlacements = false
                     }
                     c = inner; i += 2 + b.get(i + 1)
                 }
@@ -1264,7 +1274,7 @@ internal class Player(private val fonts: Map<Int, Font>) {
                         matrix.setValues(t)
                         if (shiftX != 0f || shiftY != 0f) matrix.postTranslate(-shiftX, -shiftY)
                         c.setMatrix(matrix)
-                        if (children != null) placed(r, 0f, 0f, saves = 1, kept = Matrix(matrix))
+                        if (origins != null) placed(r, 0f, 0f, saves = 1, kept = Matrix(matrix))
                         c.drawRenderNode(r)
                         c.restore()
                     }
@@ -1323,7 +1333,8 @@ internal class Player(private val fonts: Map<Int, Font>) {
                         val clipBase = matrixDepth
                         c = g.beginRecording()
                         val parentChildren = children
-                        children = origins?.let { ArrayList<PaintedOrigins.Placement>() }
+                        children = null
+                        inRootPlacements = false
                         current.reset(); c.setMatrix(current)
                         openGroups.add(OpenGroup(id, g, outerCanvas, parentChildren, clipBase, false, outerShiftX, outerShiftY, outerFallback))
                     }
@@ -1333,8 +1344,11 @@ internal class Player(private val fonts: Map<Int, Font>) {
                         val og = openGroups.removeAt(openGroups.lastIndex)
                         if (!og.reused) {
                             og.node.endRecording()
-                            children?.let { origins?.record(og.node, it) }
+                            origins?.record(og.node, children ?: emptyList())
                             children = og.parentChildren
+                            var nestedFilter = false
+                            for (k in filterBase until filters.size) if (filters[k].node != null) { nestedFilter = true; break }
+                            inRootPlacements = openGroups.isEmpty() && !nestedFilter
                             c = og.outer
                             restoreMatrix()
                             shiftX = og.shiftX; shiftY = og.shiftY
@@ -1372,7 +1386,7 @@ internal class Player(private val fonts: Map<Int, Font>) {
         }
         canvas.restoreToCount(base)
         matrixDepth = matrixBase
-        placements?.let { origins?.record(into, it) }
+        origins?.record(into, placements ?: emptyList())
         } finally { layerFallback = prevFallback }
     }
 

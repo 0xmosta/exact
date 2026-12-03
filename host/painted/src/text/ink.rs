@@ -5,7 +5,7 @@ use super::{GlyphRun, Paragraph, RunPaint, TextEngine};
 use std::mem::size_of;
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
-use tiny_skia::Transform;
+use tiny_skia::{Mask, Pixmap, PixmapPaint, Transform};
 
 pub(super) const MAX_BYTES: usize = 8 * 1024 * 1024;
 const ENVELOPES: usize = 256;
@@ -240,6 +240,244 @@ impl Paragraph {
             ((b.x1 - b.x0) / s) as f32,
             ((b.y1 - b.y0) / s) as f32,
         ))
+    }
+}
+
+/// Blit one glyph at integer device coordinates, matching tiny-skia 0.12's
+/// highp `SourceOver` (+ optional `MaskU8`) byte-for-byte without compiling a
+/// raster pipeline per glyph. Skips transparent pixels and copies opaque ones.
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+#[allow(clippy::too_many_arguments)]
+pub(super) fn blit_glyph_identity(
+    target: &mut tiny_skia::Pixmap,
+    glyph: &tiny_skia::Pixmap,
+    gx: i32,
+    gy: i32,
+    rect_clip: Option<[i32; 4]>,
+    clip_core: Option<[i32; 4]>,
+    mask: Option<&tiny_skia::Mask>,
+    height: u32,
+    rows: &mut std::ops::Range<u32>,
+) -> bool {
+    let tw = target.width() as i32;
+    let th = target.height() as i32;
+    if mask.is_some_and(|m| m.width() != target.width() || m.height() != target.height()) {
+        return false;
+    }
+    let [cl, ct, cr, cb] = rect_clip.unwrap_or([0, 0, tw, th]);
+    let gw = glyph.width() as i32;
+    let gh = glyph.height() as i32;
+    let x0 = i64::from(gx).max(i64::from(cl)).max(0);
+    let y0 = i64::from(gy).max(i64::from(ct)).max(0);
+    let x1 = (i64::from(gx) + i64::from(gw))
+        .min(i64::from(cr))
+        .min(i64::from(tw));
+    let y1 = (i64::from(gy) + i64::from(gh))
+        .min(i64::from(cb))
+        .min(i64::from(th));
+    if x0 >= x1 || y0 >= y1 {
+        return true;
+    }
+    let x0 = x0 as i32;
+    let y0 = y0 as i32;
+    let x1 = x1 as i32;
+    let y1 = y1 as i32;
+    let start = (i64::from(y0) - 1).clamp(0, i64::from(height)) as u32;
+    let end = (i64::from(y1) + 1).clamp(0, i64::from(height)) as u32;
+    if start < end {
+        *rows = if rows.start >= rows.end {
+            start..end
+        } else {
+            rows.start.min(start)..rows.end.max(end)
+        };
+    }
+    let src_stride = gw as usize * 4;
+    let dst_stride = tw as usize * 4;
+    let mask_stride = tw as usize;
+    let src_data = glyph.data();
+    let dst_data = target.data_mut();
+    let sx0 = (x0 - gx) as usize;
+    let sy0 = (y0 - gy) as usize;
+    let count = (x1 - x0) as usize;
+    let dx0 = x0 as usize;
+    let effective_mask = mask.filter(|_| {
+        !clip_core.is_some_and(|[cl, ct, cr, cb]| x0 >= cl && y0 >= ct && x1 <= cr && y1 <= cb)
+    });
+    match effective_mask {
+        None => {
+            for row in 0..(y1 - y0) as usize {
+                let s_off = (sy0 + row) * src_stride + sx0 * 4;
+                let d_off = (y0 as usize + row) * dst_stride + dx0 * 4;
+                let src_row = &src_data[s_off..s_off + count * 4];
+                let dst_row = &mut dst_data[d_off..d_off + count * 4];
+                for (dst_px, src_px) in dst_row
+                    .as_chunks_mut::<4>()
+                    .0
+                    .iter_mut()
+                    .zip(src_row.as_chunks::<4>().0)
+                {
+                    if u32::from_ne_bytes(*src_px) == 0 {
+                        continue;
+                    }
+                    if src_px[3] == 255 {
+                        *dst_px = *src_px;
+                    } else {
+                        blend_highp_pixel(dst_px, *src_px, 255);
+                    }
+                }
+            }
+        }
+        Some(mask) => {
+            let mask_data = mask.data();
+            for row in 0..(y1 - y0) as usize {
+                let s_off = (sy0 + row) * src_stride + sx0 * 4;
+                let d_off = (y0 as usize + row) * dst_stride + dx0 * 4;
+                let m_off = (y0 as usize + row) * mask_stride + dx0;
+                let src_row = &src_data[s_off..s_off + count * 4];
+                let dst_row = &mut dst_data[d_off..d_off + count * 4];
+                let mask_row = &mask_data[m_off..m_off + count];
+                for ((dst_px, src_px), &cov) in dst_row
+                    .as_chunks_mut::<4>()
+                    .0
+                    .iter_mut()
+                    .zip(src_row.as_chunks::<4>().0)
+                    .zip(mask_row)
+                {
+                    if cov == 0 || u32::from_ne_bytes(*src_px) == 0 {
+                        continue;
+                    }
+                    if cov == 255 && src_px[3] == 255 {
+                        *dst_px = *src_px;
+                    } else {
+                        blend_highp_pixel(dst_px, *src_px, cov);
+                    }
+                }
+            }
+        }
+    }
+    true
+}
+
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+#[inline(always)]
+fn blend_highp_pixel(dst: &mut [u8; 4], src: [u8; 4], cov: u8) {
+    #[cfg(target_arch = "aarch64")]
+    {
+        use std::arch::aarch64::*;
+        // NEON (ASIMD) is baseline on AArch64. Matches tiny-skia highp
+        // separate mul+add source-over and FCVTNS ties-to-even rounding.
+        #[allow(unsafe_code)]
+        unsafe {
+            let factor = vdupq_n_f32(1.0 / 255.0);
+            let load = |px: [u8; 4]| {
+                let u8x8 = vreinterpret_u8_u32(vdup_n_u32(u32::from_ne_bytes(px)));
+                let u32x4 = vmovl_u16(vget_low_u16(vmovl_u8(u8x8)));
+                vmulq_f32(vcvtq_f32_u32(u32x4), factor)
+            };
+            let mut s = load(src);
+            if cov != 255 {
+                s = vmulq_f32(s, vdupq_n_f32(cov as f32 / 255.0));
+            }
+            let inv = vsubq_f32(vdupq_n_f32(1.0), vdupq_laneq_f32::<3>(s));
+            let res = vaddq_f32(vmulq_f32(load(*dst), inv), s);
+            let res = vminq_f32(vmaxq_f32(res, vdupq_n_f32(0.0)), vdupq_n_f32(1.0));
+            let u32x4 = vcvtnq_u32_f32(vmulq_f32(res, vdupq_n_f32(255.0)));
+            let u16x4 = vqmovn_u32(u32x4);
+            let u8x8 = vqmovn_u16(vcombine_u16(u16x4, u16x4));
+            *dst = vget_lane_u32::<0>(vreinterpret_u32_u8(u8x8)).to_ne_bytes();
+        }
+    }
+    #[cfg(target_arch = "x86_64")]
+    {
+        use std::arch::x86_64::*;
+        // SSE2 is baseline on x86-64. Matches tiny-skia highp rounding.
+        #[allow(unsafe_code)]
+        unsafe {
+            let zero = _mm_setzero_si128();
+            let factor = _mm_set1_ps(1.0 / 255.0);
+            let load = |px: [u8; 4]| {
+                let rgba = _mm_cvtsi32_si128(i32::from_ne_bytes(px));
+                let rgba = _mm_unpacklo_epi16(_mm_unpacklo_epi8(rgba, zero), zero);
+                _mm_mul_ps(_mm_cvtepi32_ps(rgba), factor)
+            };
+            let mut s = load(src);
+            if cov != 255 {
+                s = _mm_mul_ps(s, _mm_set1_ps(cov as f32 / 255.0));
+            }
+            let inv = _mm_sub_ps(_mm_set1_ps(1.0), _mm_shuffle_ps::<255>(s, s));
+            let res = _mm_add_ps(_mm_mul_ps(load(*dst), inv), s);
+            let res = _mm_min_ps(_mm_max_ps(res, _mm_setzero_ps()), _mm_set1_ps(1.0));
+            let res = _mm_cvtps_epi32(_mm_mul_ps(res, _mm_set1_ps(255.0)));
+            let res = _mm_packus_epi16(_mm_packs_epi32(res, zero), zero);
+            *dst = _mm_cvtsi128_si32(res).to_ne_bytes();
+        }
+    }
+}
+
+/// Blit one glyph clipped against an integer device rectangle without a mask.
+#[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
+#[allow(clippy::too_many_arguments)]
+pub(super) fn draw_glyph_rect_clipped(
+    target: &mut tiny_skia::Pixmap,
+    glyph: &tiny_skia::Pixmap,
+    gx: i32,
+    gy: i32,
+    rect_clip: [i32; 4],
+    paint: &tiny_skia::PixmapPaint,
+    glyph_ts: tiny_skia::Transform,
+    height: u32,
+    rows: &mut std::ops::Range<u32>,
+    scratch: &mut Vec<u8>,
+) {
+    let [cl, ct, cr, cb] = rect_clip;
+    let gw = glyph.width() as i32;
+    let gh = glyph.height() as i32;
+    let x0 = gx.max(cl);
+    let y0 = gy.max(ct);
+    let x1 = (gx + gw).min(cr);
+    let y1 = (gy + gh).min(cb);
+    if x0 >= x1 || y0 >= y1 {
+        return;
+    }
+    let start = (i64::from(y0) - 1).clamp(0, i64::from(height)) as u32;
+    let end = (i64::from(y1) + 1).clamp(0, i64::from(height)) as u32;
+    if start < end {
+        *rows = if rows.start >= rows.end {
+            start..end
+        } else {
+            rows.start.min(start)..rows.end.max(end)
+        };
+    }
+    if x0 == gx && y0 == gy && x1 == gx + gw && y1 == gy + gh {
+        target.draw_pixmap(gx, gy, glyph.as_ref(), paint, glyph_ts, None);
+    } else if x0 == gx && x1 == gx + gw {
+        let sy0 = (y0 - gy) as usize;
+        let sy1 = (y1 - gy) as usize;
+        let stride = gw as usize * 4;
+        if let Some(sub) = tiny_skia::PixmapRef::from_bytes(
+            &glyph.data()[sy0 * stride..sy1 * stride],
+            gw as u32,
+            (sy1 - sy0) as u32,
+        ) {
+            target.draw_pixmap(gx, y0, sub, paint, glyph_ts, None);
+        }
+    } else {
+        let sx0 = (x0 - gx) as usize;
+        let sy0 = (y0 - gy) as usize;
+        let cw = (x1 - x0) as usize;
+        let ch = (y1 - y0) as usize;
+        let src_stride = gw as usize * 4;
+        let dst_stride = cw * 4;
+        scratch.resize(dst_stride * ch, 0);
+        let src = glyph.data();
+        for row in 0..ch {
+            let off = (sy0 + row) * src_stride + sx0 * 4;
+            scratch[row * dst_stride..(row + 1) * dst_stride]
+                .copy_from_slice(&src[off..off + dst_stride]);
+        }
+        if let Some(sub) = tiny_skia::PixmapRef::from_bytes(scratch, cw as u32, ch as u32) {
+            target.draw_pixmap(x0, y0, sub, paint, glyph_ts, None);
+        }
     }
 }
 
@@ -722,6 +960,225 @@ fn uncached_envelope_oracle(engine: &mut Catalog, mut key: GlyphKey) -> Bounds {
     result
 }
 
+impl TextEngine {
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn paint_clipped_rect(
+        &mut self,
+        target: &mut Pixmap,
+        paragraph: &Paragraph,
+        palette: &[RunPaint],
+        origin: (f32, f32),
+        scale: f32,
+        transform: Transform,
+        mask: Option<&Mask>,
+        rect_clip: Option<[i32; 4]>,
+        clip_core: Option<[i32; 4]>,
+        clip: (f32, f32, f32, f32),
+    ) -> std::ops::Range<u32> {
+        self.paint_clipped_impl(
+            target, paragraph, palette, origin, scale, transform, mask, None, rect_clip, clip_core,
+            clip,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn paint_clipped_lazy(
+        &mut self,
+        target: &mut Pixmap,
+        paragraph: &Paragraph,
+        palette: &[RunPaint],
+        origin: (f32, f32),
+        scale: f32,
+        transform: Transform,
+        rect_clip: Option<[i32; 4]>,
+        clip_core: Option<[i32; 4]>,
+        clip: (f32, f32, f32, f32),
+        resolve_mask: &mut dyn FnMut() -> Option<Rc<Mask>>,
+    ) -> std::ops::Range<u32> {
+        self.paint_clipped_impl(
+            target,
+            paragraph,
+            palette,
+            origin,
+            scale,
+            transform,
+            None,
+            Some(resolve_mask),
+            rect_clip,
+            clip_core,
+            clip,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn paint_clipped_impl(
+        &mut self,
+        target: &mut Pixmap,
+        paragraph: &Paragraph,
+        palette: &[RunPaint],
+        origin: (f32, f32),
+        scale: f32,
+        transform: Transform,
+        mask: Option<&Mask>,
+        mut resolve_mask: Option<&mut dyn FnMut() -> Option<Rc<Mask>>>,
+        rect_clip: Option<[i32; 4]>,
+        clip_core: Option<[i32; 4]>,
+        clip: (f32, f32, f32, f32),
+    ) -> std::ops::Range<u32> {
+        // Glyph positions already carry device scale.
+        let glyph_ts = transform.pre_scale(1.0 / scale, 1.0 / scale);
+        let height = target.height();
+        let mut rows = if glyph_ts.is_identity() {
+            0..0
+        } else {
+            0..height
+        };
+        paragraph.layouts();
+        let mut catalog = paragraph.source.catalog.borrow_mut();
+        let mut cache = paragraph.ink.borrow_mut();
+        let _rebuilt = cache.prepare(&mut catalog, paragraph, scale);
+        #[cfg(test)]
+        if _rebuilt {
+            self.ink_builds += 1;
+        }
+        let paint = PixmapPaint::default();
+        let slots = slots(&mut catalog, paragraph.layouts());
+        #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
+        let mut scratch = Vec::new();
+        let glyph_identity = glyph_ts.is_identity();
+        let mut resolved_mask: Option<Option<Rc<Mask>>> = None;
+        let mut draw = |g: &LayoutGlyph, baseline: f32, ink: RunPaint| {
+            #[cfg(test)]
+            {
+                self.ink_visits += 1;
+            }
+            if ink.color[3] == 0 {
+                return;
+            }
+            let (key, x, y) = physical(
+                g,
+                slots[g.face as usize],
+                (origin.0 * scale, (origin.1 + baseline) * scale),
+                scale,
+            );
+            let Some(glyph) = catalog.glyph(key, ink.color) else {
+                return;
+            };
+            let gx = x + glyph.left;
+            let gy = y - glyph.top;
+            #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+            if glyph_identity {
+                let gw = i64::from(glyph.pixmap.width());
+                let gh = i64::from(glyph.pixmap.height());
+                let gx64 = i64::from(gx);
+                let gy64 = i64::from(gy);
+                let [rl, rt, rr, rb] = rect_clip
+                    .map(|[l, t, r, b]| [i64::from(l), i64::from(t), i64::from(r), i64::from(b)])
+                    .unwrap_or([0, 0, i64::from(target.width()), i64::from(target.height())]);
+                let vis_x0 = gx64.max(rl).max(0);
+                let vis_y0 = gy64.max(rt).max(0);
+                let vis_x1 = (gx64 + gw).min(rr).min(i64::from(target.width()));
+                let vis_y1 = (gy64 + gh).min(rb).min(i64::from(target.height()));
+                if vis_x0 >= vis_x1 || vis_y0 >= vis_y1 {
+                    return;
+                }
+                let inside_core = clip_core.is_some_and(|[cl, ct, cr, cb]| {
+                    vis_x0 >= i64::from(cl)
+                        && vis_y0 >= i64::from(ct)
+                        && vis_x1 <= i64::from(cr)
+                        && vis_y1 <= i64::from(cb)
+                });
+                let glyph_mask: Option<&Mask> = if inside_core {
+                    None
+                } else if mask.is_some() {
+                    mask
+                } else if let Some(ref mut f) = resolve_mask {
+                    resolved_mask.get_or_insert_with(f).as_deref()
+                } else {
+                    None
+                };
+                if blit_glyph_identity(
+                    target,
+                    &glyph.pixmap,
+                    gx,
+                    gy,
+                    rect_clip,
+                    clip_core,
+                    glyph_mask,
+                    height,
+                    &mut rows,
+                ) {
+                    return;
+                }
+            }
+            let fallback_mask: Option<&Mask> = if mask.is_some() {
+                mask
+            } else if let Some(ref mut f) = resolve_mask {
+                resolved_mask.get_or_insert_with(f).as_deref()
+            } else {
+                None
+            };
+            #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
+            if let Some(rect_clip) = rect_clip {
+                draw_glyph_rect_clipped(
+                    target,
+                    &glyph.pixmap,
+                    gx,
+                    gy,
+                    rect_clip,
+                    &paint,
+                    glyph_ts,
+                    height,
+                    &mut rows,
+                    &mut scratch,
+                );
+                return;
+            }
+            if glyph_identity {
+                let start = (i64::from(gy) - 1).clamp(0, i64::from(height)) as u32;
+                let end = (i64::from(gy) + i64::from(glyph.pixmap.height()) + 1)
+                    .clamp(0, i64::from(height)) as u32;
+                if start < end {
+                    rows = if rows.is_empty() {
+                        start..end
+                    } else {
+                        rows.start.min(start)..rows.end.max(end)
+                    };
+                }
+            }
+            target.draw_pixmap(
+                gx,
+                gy,
+                glyph.pixmap.as_ref(),
+                &paint,
+                glyph_ts,
+                fallback_mask,
+            );
+        };
+        if let Some((index, query)) = cache.index.as_ref().and_then(|index| {
+            index
+                .viewport(origin, scale, glyph_ts, clip)
+                .map(|query| (index, query))
+        }) {
+            let _nodes = index.visit(query, |chunk| {
+                let (glyphs, baseline, base) = index.glyphs(paragraph, chunk);
+                for g in glyphs {
+                    draw(g, baseline, palette[g.run(base)]);
+                }
+            });
+            #[cfg(test)]
+            {
+                self.ink_nodes += _nodes;
+            }
+        } else {
+            for (g, baseline, ink) in paragraph.paint_glyphs(palette) {
+                draw(g, baseline, ink);
+            }
+        }
+        rows
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -754,5 +1211,126 @@ mod tests {
             |line| order.push(line),
         );
         assert_eq!(order, [0, 1]);
+    }
+    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+    #[test]
+    fn blit_glyph_identity_matches_tiny_skia_with_rect_clip_core_and_mask() {
+        use tiny_skia::{Color, FillRule, PathBuilder, Rect};
+        let mut glyph = Pixmap::new(19, 17).unwrap();
+        for (i, p) in glyph.pixels_mut().iter_mut().enumerate() {
+            let a = match i % 7 {
+                0 => 0,
+                1 => 255,
+                _ => ((i * 53) % 256) as u8,
+            };
+            *p = Color::from_rgba8((i * 29) as u8, (i * 71) as u8, (i * 113) as u8, a)
+                .premultiply()
+                .to_color_u8();
+        }
+        let mut full_mask = Mask::new(64, 48).unwrap();
+        for (i, cov) in full_mask.data_mut().iter_mut().enumerate() {
+            let x = i % 64;
+            let y = i / 64;
+            *cov = if (16..48).contains(&x) && (12..36).contains(&y) {
+                255
+            } else {
+                ((x * 13 + y * 29) % 256) as u8
+            };
+        }
+        let mut rect_mask = Mask::new(64, 48).unwrap();
+        rect_mask.fill_path(
+            &PathBuilder::from_rect(Rect::from_ltrb(8.0, 6.0, 54.0, 40.0).unwrap()),
+            FillRule::Winding,
+            false,
+            Transform::identity(),
+        );
+        for (gx, gy) in [(-5, -4), (4, 3), (20, 14), (50, 35), (70, 50)] {
+            let mut base = Pixmap::new(64, 48).unwrap();
+            for (i, p) in base.pixels_mut().iter_mut().enumerate() {
+                *p = Color::from_rgba8(
+                    (i * 17) as u8,
+                    (i * 31) as u8,
+                    (i * 43) as u8,
+                    (i * 11) as u8,
+                )
+                .premultiply()
+                .to_color_u8();
+            }
+            for mode in 0..3 {
+                let mut actual = base.clone();
+                let mut expected = base.clone();
+                let mut rows = 0..0;
+                match mode {
+                    0 => {
+                        assert!(blit_glyph_identity(
+                            &mut actual,
+                            &glyph,
+                            gx,
+                            gy,
+                            None,
+                            None,
+                            None,
+                            48,
+                            &mut rows
+                        ));
+                        expected.draw_pixmap(
+                            gx,
+                            gy,
+                            glyph.as_ref(),
+                            &PixmapPaint::default(),
+                            Transform::identity(),
+                            None,
+                        );
+                    }
+                    1 => {
+                        assert!(blit_glyph_identity(
+                            &mut actual,
+                            &glyph,
+                            gx,
+                            gy,
+                            Some([8, 6, 54, 40]),
+                            None,
+                            None,
+                            48,
+                            &mut rows
+                        ));
+                        expected.draw_pixmap(
+                            gx,
+                            gy,
+                            glyph.as_ref(),
+                            &PixmapPaint::default(),
+                            Transform::identity(),
+                            Some(&rect_mask),
+                        );
+                    }
+                    _ => {
+                        assert!(blit_glyph_identity(
+                            &mut actual,
+                            &glyph,
+                            gx,
+                            gy,
+                            None,
+                            Some([16, 12, 48, 36]),
+                            Some(&full_mask),
+                            48,
+                            &mut rows
+                        ));
+                        expected.draw_pixmap(
+                            gx,
+                            gy,
+                            glyph.as_ref(),
+                            &PixmapPaint::default(),
+                            Transform::identity(),
+                            Some(&full_mask),
+                        );
+                    }
+                }
+                assert_eq!(
+                    actual.data(),
+                    expected.data(),
+                    "mode={mode} gx={gx} gy={gy}"
+                );
+            }
+        }
     }
 }

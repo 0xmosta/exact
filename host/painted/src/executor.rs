@@ -8,6 +8,10 @@ use exact_runner::{CompletionTiming, Outcome, RequestOut, Work};
 use std::io::{Read, Write};
 #[cfg(unix)]
 use std::os::unix::io::{AsRawFd, RawFd};
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc,
+};
 /// Each test thread shares a worker budget among its presenters. The
 /// dev-dependency enables this for integration tests; production shares one process bound.
 const BUDGET: WorkerBudget = if cfg!(any(test, feature = "test-budget")) {
@@ -23,6 +27,7 @@ pub type Start = fn(&str) -> Executor;
 pub struct Executor {
     core: Core,
     wake: UnixStream,
+    wake_pending: Arc<AtomicBool>,
     note: Option<String>,
 }
 static DEFAULT_USER_AGENT: std::sync::RwLock<Option<String>> = std::sync::RwLock::new(None);
@@ -193,6 +198,8 @@ impl Executor {
         let (wake, signal) = UnixStream::pair().expect("executor socketpair");
         wake.set_nonblocking(true).expect("nonblocking wake");
         signal.set_nonblocking(true).expect("nonblocking signal");
+        let wake_pending = Arc::new(AtomicBool::new(false));
+        let signal_pending = Arc::clone(&wake_pending);
         // Grants that do not parse hold nothing: the journal says so once,
         // and every request's refusal names the line (the core's).
         let (bindings, note) = match ibex2::grant::GrantSet::parse(&exact_runner::io_grants(grants))
@@ -214,6 +221,7 @@ impl Executor {
                 // EAGAIN means a wake is already pending. Never block the worker
                 // (or retirement) because the presenter hasn't drained a pipe.
                 let _ = (&signal).write(&[1]);
+                signal_pending.store(true, Ordering::Release);
                 notified();
             }),
             std::sync::Arc::new(host),
@@ -226,7 +234,12 @@ impl Executor {
             core.allow_processes();
         }
         adopt_into(&core);
-        Self { core, wake, note }
+        Self {
+            core,
+            wake,
+            wake_pending,
+            note,
+        }
     }
     /// Where the app's files are, for a request whose body is one of them
     /// (LLP 1108 D6 R2): set before the first request.
@@ -278,10 +291,13 @@ impl Executor {
     }
     /// Acknowledge a coalesced wake, including turns used by refusal settlement.
     pub fn begin_pump(&self) {
-        let mut bytes = [0; 256];
-        while let Ok(n) = (&self.wake).read(&mut bytes) {
-            if n == 0 {
-                break;
+        if self.wake_pending.load(Ordering::Acquire) {
+            self.wake_pending.swap(false, Ordering::AcqRel);
+            let mut bytes = [0; 256];
+            while let Ok(n) = (&self.wake).read(&mut bytes) {
+                if n == 0 {
+                    break;
+                }
             }
         }
         self.core.begin_pump();

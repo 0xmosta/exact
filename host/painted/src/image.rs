@@ -816,9 +816,15 @@ impl Images {
     /// Consume bounded completions and retry metadata/decode admission once.
     pub fn poll(&mut self) -> Vec<Report> {
         self.backend.drain_wake();
-        self.start_canvas_reads();
+        if !self.canvas_reads.is_empty() {
+            self.start_canvas_reads();
+        }
         if let Some(text) = &self.painter {
             self.backend.finish_pictures(text);
+        }
+        if self.views.is_empty() {
+            self.loaded.clear();
+            return Vec::new();
         }
         // Compute each active source's best viewport order across its live views
         // and visit views in viewport order so queue caps admit visible ones first.

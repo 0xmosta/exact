@@ -423,7 +423,10 @@ impl PaintedBox {
             && self
                 .affine
                 .is_none_or(|(ts, rect)| area(rect) && space::inverse_affine(ts).is_some())
-            && self.projective.is_none_or(|(_, rect, ..)| area(rect))
+            && self
+                .projective
+                .as_deref()
+                .is_none_or(|&(_, rect, ..)| area(rect))
     }
 
     /// Drawn without a perspective (`space.rs`), a rotation or a skew, so
@@ -439,7 +442,8 @@ impl PaintedBox {
     /// affine transform is inverted by `PaintedField::hit` afterwards.
     pub(crate) fn field_point(&self, x: f32, y: f32) -> (f32, f32) {
         self.projective
-            .map_or((x, y), |(inv, ..)| crate::placement::map(&inv, x, y))
+            .as_deref()
+            .map_or((x, y), |&(inv, ..)| crate::placement::map(&inv, x, y))
     }
 }
 

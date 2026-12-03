@@ -275,7 +275,7 @@ internal class Layers(
         l.dashAt = if (dash in 0 until len - HEADER_WORDS) dash else -1
         contents(l, b, at + HEADER_WORDS, at + len)
         l.recordedScale = 1f
-        l.ops = IntArray(len - HEADER_WORDS) { b.get(at + HEADER_WORDS + it) }
+        l.ops = b.copyRange(at + HEADER_WORDS, len - HEADER_WORDS)
         l.glyphColors = null; l.backgroundAt = -1; l.runs = null; l.textSampled = false
         if (recolored) colors(l)
         l.memo = PathMemo()

@@ -68,6 +68,7 @@ impl Raster {
             (x1 - x0) as usize,
             (y1 - y0) as usize,
         );
+        let mask = self.active_clip().cloned();
         let Some(target) = self.target.pixels() else {
             return;
         };
@@ -106,7 +107,6 @@ impl Raster {
             anti_alias: true,
             ..Paint::default()
         };
-        let mask = self.clips.last().and_then(Option::as_ref).cloned();
         target.fill_path(&path, &paint, FillRule::Winding, dev, mask.as_deref());
     }
 }

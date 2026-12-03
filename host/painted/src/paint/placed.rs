@@ -101,16 +101,16 @@ impl Painter {
             let mut hit = b.for_hit();
             hit.map_clips(placement::inverse(hit_h).unwrap_or(inv));
             b.map_clips(inv);
-            hit.projective = Some((
+            hit.projective = Some(Box::new((
                 placement::inverse(hit_h).unwrap_or(inv),
                 hit.rect,
                 hit.clip,
                 clip_depth,
-            ));
+            )));
             hit.rect = placement::clipped_bounds(&hit_h, clip_depth, hit.rect);
             hit.clip = hit_clip;
-            b.hit = Some(hit.geometry());
-            b.projective = Some((inv, b.rect, b.clip, clip_depth));
+            b.hit = Some(Box::new(hit.geometry()));
+            b.projective = Some(Box::new((inv, b.rect, b.clip, clip_depth)));
             b.rect = placement::clipped_bounds(&h, clip_depth, b.rect);
             b.clip = clip;
             walk.boxes.push(b);

@@ -221,7 +221,8 @@ impl super::PaintedBox {
         }
         let (x, y) = self
             .projective
-            .map_or((x, y), |(inv, ..)| crate::placement::map(&inv, x, y));
+            .as_deref()
+            .map_or((x, y), |&(inv, ..)| crate::placement::map(&inv, x, y));
         let (lx, ly) = match self.affine {
             Some((ts, _)) => {
                 let inverse = super::space::inverse_affine(ts)?;
@@ -242,7 +243,8 @@ impl super::PaintedBox {
         };
         let (x, y) = self
             .projective
-            .map_or((x, y), |(inv, ..)| crate::placement::map(&inv, x, y));
+            .as_deref()
+            .map_or((x, y), |&(inv, ..)| crate::placement::map(&inv, x, y));
         self.affine
             .and_then(|(ts, _)| super::space::inverse_affine(ts))
             .is_some_and(|inverse| {
@@ -260,7 +262,8 @@ impl super::PaintedBox {
         let inside = |r: Rect4| x >= r.0 && x < r.0 + r.2 && y >= r.1 && y < r.1 + r.3;
         let (local_x, local_y) = self
             .projective
-            .map_or((x, y), |(inv, ..)| crate::placement::map(&inv, x, y));
+            .as_deref()
+            .map_or((x, y), |&(inv, ..)| crate::placement::map(&inv, x, y));
         let affine_hit = self.affine.is_none_or(|(ts, rect)| {
             super::space::inverse_affine(ts).is_some_and(|inverse| {
                 let mut point = tiny_skia::Point::from_xy(local_x, local_y);
@@ -280,11 +283,16 @@ impl super::PaintedBox {
             })
             && inside(self.rect)
             && self.clip.is_none_or(inside)
-            && self.projective.is_none_or(|(inv, rect, clip, planes)| {
-                let (x, y) = crate::placement::map(&inv, x, y);
-                let inside = |r: Rect4| x >= r.0 && x < r.0 + r.2 && y >= r.1 && y < r.1 + r.3;
-                inside(rect) && clip.is_none_or(inside) && crate::placement::accepts(&planes, x, y)
-            })
+            && self
+                .projective
+                .as_deref()
+                .is_none_or(|&(inv, rect, clip, planes)| {
+                    let (x, y) = crate::placement::map(&inv, x, y);
+                    let inside = |r: Rect4| x >= r.0 && x < r.0 + r.2 && y >= r.1 && y < r.1 + r.3;
+                    inside(rect)
+                        && clip.is_none_or(inside)
+                        && crate::placement::accepts(&planes, x, y)
+                })
     }
     /// Whether shape clips leave painted coverage inside this rectangle.
     pub(crate) fn visible_through_shapes(&self, rect: Rect4, scale: f32) -> bool {

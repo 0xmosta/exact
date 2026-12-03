@@ -177,8 +177,11 @@ impl ScrollBounds {
         scaled_presented: &std::collections::BTreeSet<ViewId>,
     ) -> Self {
         let axes = effective_overflow(node);
-        // Not a scroll container: nothing to measure; it never moves.
-        if axes == (Overflow::Visible, Overflow::Visible) && collection_max.is_none() {
+        // Not a scroll container: nothing to measure; it never moves (CSS Overflow 3 §3).
+        if matches!(axes.0, Overflow::Visible | Overflow::Clip)
+            && matches!(axes.1, Overflow::Visible | Overflow::Clip)
+            && collection_max.is_none()
+        {
             return Self {
                 axes,
                 min: (0., 0.),
@@ -976,7 +979,7 @@ impl<'a> Replay<'a> {
                             visible: n.visible,
                             projective: None,
                             affine: Some((parent, g.outer.rect)),
-                            unpress: Transform::identity(),
+                            unpress: None,
                             hit: None,
                             id: n.id,
                             rect: bbox(parent, g.outer.rect),
@@ -1146,7 +1149,7 @@ mod hit_tests {
                 claim: None,
                 projective: None,
                 affine: Some((ts, rect)),
-                unpress: Transform::identity(),
+                unpress: None,
                 hit: None,
             };
             assert!(b.contains(50.0, 50.0));

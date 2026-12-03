@@ -140,6 +140,7 @@ extern "C" {
         callback: extern "C" fn(i64, *mut c_void),
         data: *mut c_void,
     );
+    fn ATrace_isEnabled() -> bool;
     fn ATrace_beginSection(name: *const c_char);
     fn ATrace_endSection();
     fn AAssetManager_fromJava(env: *mut c_void, asset_manager: *mut c_void) -> *mut c_void;
@@ -693,11 +694,17 @@ pub fn section_end() {
 
 /// Run `f` inside an atrace section (Perfetto shows it on this thread).
 pub fn trace<T>(name: &core::ffi::CStr, f: impl FnOnce() -> T) -> T {
-    // SAFETY: a NUL-terminated name; begin and end pair on this thread.
-    unsafe { ATrace_beginSection(name.as_ptr()) };
+    // SAFETY: `ATrace_isEnabled` is thread-safe; begin and end pair on this thread.
+    let enabled = unsafe { ATrace_isEnabled() };
+    if enabled {
+        // SAFETY: a NUL-terminated name.
+        unsafe { ATrace_beginSection(name.as_ptr()) };
+    }
     let r = f();
-    // SAFETY: closes the section begun above.
-    unsafe { ATrace_endSection() };
+    if enabled {
+        // SAFETY: closes the section begun above.
+        unsafe { ATrace_endSection() };
+    }
     r
 }
 

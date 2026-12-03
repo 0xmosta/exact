@@ -13,7 +13,7 @@ impl Raster {
         };
         if part.clip.is_some()
             || part.ring_clip.is_some()
-            || self.active_clip().is_some()
+            || self.has_active_clip()
             || outer_radii != [(0., 0.); 4]
             || inner_radii != [(0., 0.); 4]
             || self.width > 8191

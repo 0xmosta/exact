@@ -205,7 +205,7 @@ pub(super) struct HitGeometry {
     pub(super) rect: Rect4,
     pub(super) clip: Option<Rect4>,
     pub(super) affine: Option<(Transform, Rect4)>,
-    pub(super) projective: Option<ProjectiveHit>,
+    pub(super) projective: Option<Box<ProjectiveHit>>,
 }
 
 impl PaintedBox {
@@ -217,6 +217,7 @@ impl PaintedBox {
 
     fn use_hit(&mut self) {
         if let Some(hit) = self.hit.take() {
+            let hit = *hit;
             self.rect = hit.rect;
             self.clip = hit.clip;
             self.affine = hit.affine;
@@ -231,7 +232,7 @@ impl PaintedBox {
             rect: self.rect,
             clip: self.clip,
             affine: self.affine,
-            projective: self.projective,
+            projective: self.projective.clone(),
         }
     }
 
@@ -251,7 +252,7 @@ impl PaintedBox {
 
     /// Project the local center, which need not be the projected AABB center.
     pub fn center(&self) -> (f32, f32) {
-        if let Some((inv, rect, _, _)) = self.projective {
+        if let Some((inv, rect, _, _)) = self.projective.as_deref().copied() {
             if let Some(h) = crate::placement::inverse(inv) {
                 return crate::placement::map(&h, rect.0 + rect.2 / 2., rect.1 + rect.3 / 2.);
             }
@@ -267,14 +268,17 @@ impl super::PaintedBox {
     /// Undo only this node's feedback in its own reference box. The painted
     /// matrix keeps the authored scale, rotation, origin and all ancestors.
     pub(crate) fn unpressed(mut self, clips_self: bool) -> Self {
-        if self.unpress == Transform::identity() {
+        let Some(&unpress) = self.unpress.as_deref() else {
+            return self;
+        };
+        if unpress == Transform::identity() {
             return self;
         }
         if let Some((ts, rect)) = self.affine {
-            let ts = ts.pre_concat(self.unpress);
+            let ts = ts.pre_concat(unpress);
             self.affine = Some((ts, rect));
             self.rect = super::bbox(ts, rect);
-            if let Some((inv, bounds, _, planes)) = self.projective.as_mut() {
+            if let Some((inv, bounds, _, planes)) = self.projective.as_deref_mut() {
                 *bounds = self.rect;
                 if let Some(map) = crate::placement::inverse(*inv) {
                     self.rect = crate::placement::clipped_bounds(&map, *planes, *bounds);
@@ -287,12 +291,13 @@ impl super::PaintedBox {
                     clip.inverse = super::space::inverse_affine(ts.pre_translate(rect.0, rect.1))
                         .map(|t| {
                             let inverse = [t.sx, t.kx, t.tx, t.ky, t.sy, t.ty, 0., 0., 1.];
-                            self.projective
-                                .map_or(inverse, |(outer, ..)| super::space::mul3(&inverse, &outer))
+                            self.projective.as_deref().map_or(inverse, |&(outer, ..)| {
+                                super::space::mul3(&inverse, &outer)
+                            })
                         });
                 }
             }
-            self.unpress = Transform::identity();
+            self.unpress = None;
         }
         self
     }

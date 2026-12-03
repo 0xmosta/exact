@@ -120,6 +120,8 @@ pub(super) struct Reader {
     /// (dropped, or stopped at an end): the reader draws it as sent until
     /// a stream acknowledges it.
     missed: bool,
+    /// Single-call hit cache shared across `reader_under` and `reader_module`.
+    scoped_hit: Option<Option<ViewId>>,
 }
 
 /// Where a pair of fingers became scroller `target`'s drag along `axis` (0
@@ -295,7 +297,7 @@ impl<D: DataSource> Presenter<D> {
     /// The scrollers under a point of the viewport, innermost first, and
     /// the axes the presenter's own gestures there claim.
     pub fn scrollers_at(&mut self, x: f32, y: f32) -> Under {
-        let Some(hit) = self.hit(x, y) else {
+        let Some(hit) = self.reader.scoped_hit.unwrap_or_else(|| self.hit(x, y)) else {
             return Under::default();
         };
         let limits = self.collection_scroll_limits();
@@ -526,6 +528,20 @@ impl<D: DataSource> Presenter<D> {
         }
         let limits = self.collection_scroll_limits();
         let s = self.scroller(id, &limits)?;
+        self.scroll_scroller_to_completion(id, s, to, completion, relative)
+    }
+
+    fn scroll_scroller_to_completion(
+        &mut self,
+        id: ViewId,
+        s: Scroller,
+        to: (f32, f32),
+        completion: Completion,
+        relative: Option<(f32, f32)>,
+    ) -> Option<((f32, f32), (f32, f32))> {
+        if !to.0.is_finite() || !to.1.is_finite() {
+            return None;
+        }
         let next = (
             if s.axes.0 {
                 to.0.clamp(s.min.0, s.max.0)
@@ -644,7 +660,8 @@ impl<D: DataSource> Presenter<D> {
         }
         let from = s.offset;
         let sent = (from.0 + by.0, from.1 + by.1);
-        let (to, movement) = self.scroll_to_completion(id, sent, Completion::Reader, Some(by))?;
+        let (to, movement) =
+            self.scroll_scroller_to_completion(id, s, sent, Completion::Reader, Some(by))?;
         self.reader.missed = missed || to != sent;
         let moved = (to.0 - from.0, to.1 - from.1);
         // Only a sample that moves counts as the person's scroll: a dropped
@@ -788,7 +805,11 @@ impl<D: DataSource> Presenter<D> {
     /// of each from now on ([`Presenter::reader_scrollers`]).
     pub fn reader_under(&mut self, x: f32, y: f32, scale: f32) -> Vec<i32> {
         self.scroll_end_release_all();
+        let prev = self.reader.scoped_hit;
+        let hit = prev.unwrap_or_else(|| self.hit(x / scale, y / scale));
+        self.reader.scoped_hit = Some(hit);
         let under = self.scrollers_at(x / scale, y / scale);
+        self.reader.scoped_hit = prev;
         let mut out = vec![
             i32::from(under.claims.0)
                 | i32::from(under.claims.1) << 1
@@ -808,7 +829,6 @@ impl<D: DataSource> Presenter<D> {
         {
             out[0] |= 64;
         }
-        let hit = self.hit(x / scale, y / scale);
         if hit.is_some_and(|hit| self.pinch_binding_at(hit).is_some()) {
             out[0] |= 512;
         }
@@ -826,6 +846,17 @@ impl<D: DataSource> Presenter<D> {
             out.extend(bounds.map(|v| bits(v * scale)));
         }
         out
+    }
+
+    #[cfg(target_os = "android")]
+    pub(crate) fn reader_under_and_module(&mut self, x: f32, y: f32, scale: f32) -> Vec<i32> {
+        self.scroll_end_release_all();
+        let hit = self.hit(x / scale, y / scale);
+        self.reader.scoped_hit = Some(hit);
+        let mut words = self.reader_under(x, y, scale);
+        words.extend(self.reader_module(x, y, scale));
+        self.reader.scoped_hit = None;
+        words
     }
 
     /// Scroller `id`'s eleven words in [`Presenter::reader_under`]'s answer
@@ -895,7 +926,9 @@ impl<D: DataSource> Presenter<D> {
             // displacement and its reached port, and the first picture that shows a claim released gives its record
             // once, at no displacement and its port as laid out, which the reader keeps from the last record
             let painted_box = self.box_of(id);
-            let claim = painted_box.as_ref().and_then(|b| b.claim);
+            let claim = painted_box
+                .as_ref()
+                .and_then(|b| b.claim.as_deref().copied());
             let released = claim.is_none() && self.reader.claimed.contains(&id);
             if claim.is_some() {
                 claimed.insert(id);
@@ -1098,15 +1131,19 @@ impl<D: DataSource> Presenter<D> {
     /// frame's WebView is offered its contacts as a module's view is.
     #[cfg(any(target_os = "android", test))]
     pub(crate) fn reader_module(&mut self, x: f32, y: f32, scale: f32) -> [i32; 13] {
-        let module = self.hit(x / scale, y / scale).filter(|id| {
-            // A video with `controls` takes its gestures as a module's view does (LLP 1042.001 D4).
-            self.host.kernel().node(*id).is_some_and(|node| {
-                (matches!(node.node_type, NodeType::NativeView | NodeType::WebView)
-                    || (node.node_type == NodeType::Video
-                        && node.props.bool(PropId::Controls) == Some(true)))
-                    && self.host.retained_action_eligible(node.key)
-            })
-        });
+        let module = self
+            .reader
+            .scoped_hit
+            .unwrap_or_else(|| self.hit(x / scale, y / scale))
+            .filter(|id| {
+                // A video with `controls` takes its gestures as a module's view does (LLP 1042.001 D4).
+                self.host.kernel().node(*id).is_some_and(|node| {
+                    (matches!(node.node_type, NodeType::NativeView | NodeType::WebView)
+                        || (node.node_type == NodeType::Video
+                            && node.props.bool(PropId::Controls) == Some(true)))
+                        && self.host.retained_action_eligible(node.key)
+                })
+            });
         let painted = module.and_then(|id| self.box_of(id));
         let rect = painted.as_ref().map(|b| b.rect).unwrap_or_default();
         let node = module.and_then(|id| self.host.kernel().node(id));

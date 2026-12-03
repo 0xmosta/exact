@@ -31,11 +31,36 @@ pub(crate) struct Still {
 impl Still {
     /// The same but for the kernel's epoch, which is `epoch`.
     pub(crate) fn same_at(&self, other: &Still, epoch: u64) -> bool {
+        let Self {
+            epoch: _,
+            images,
+            focus,
+            pointer,
+            menu,
+            page,
+            viewport,
+            safe,
+            dark,
+            controls,
+            feedback,
+            held_press,
+            safe_area,
+            presented,
+        } = self;
         other.epoch == epoch
-            && Still {
-                epoch,
-                ..self.clone()
-            } == *other
+            && *images == other.images
+            && *focus == other.focus
+            && *pointer == other.pointer
+            && *menu == other.menu
+            && *page == other.page
+            && *viewport == other.viewport
+            && *safe == other.safe
+            && *dark == other.dark
+            && *controls == other.controls
+            && *feedback == other.feedback
+            && *held_press == other.held_press
+            && *safe_area == other.safe_area
+            && *presented == other.presented
     }
 }
 

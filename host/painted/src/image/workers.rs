@@ -151,9 +151,11 @@ pub(super) struct Backend {
     budget_notice: Mutex<Option<(u64, u64, u64)>>,
     wake_read: Mutex<UnixStream>,
     wake_write: Mutex<UnixStream>,
+    wake_pending: AtomicBool,
     /// SVG pictures with text, resolved on a worker and waiting for the
     /// paint thread ([`Backend::finish_pictures`]).
     pictures: Mutex<Vec<svg_picture::Pending>>,
+    pictures_pending: AtomicBool,
     #[cfg(test)]
     pub hook: Mutex<Option<Arc<DecodeHook>>>,
 }
@@ -193,7 +195,9 @@ impl Backend {
             budget_notice: Mutex::new(None),
             wake_read: Mutex::new(wake_read),
             wake_write: Mutex::new(wake_write),
+            wake_pending: AtomicBool::new(false),
             pictures: Mutex::new(Vec::new()),
+            pictures_pending: AtomicBool::new(false),
             #[cfg(test)]
             hook: Mutex::new(None),
         });
@@ -455,7 +459,14 @@ impl Backend {
     /// Paint the SVG pictures waiting for the paint thread with `text`,
     /// completing their permits as a worker completes a raster's.
     pub fn finish_pictures(&self, text: &crate::text::Shared) {
-        let waiting = std::mem::take(&mut *self.pictures.lock().unwrap());
+        if !self.pictures_pending.load(Ordering::Acquire) {
+            return;
+        }
+        let waiting = {
+            let mut pictures = self.pictures.lock().unwrap();
+            self.pictures_pending.store(false, Ordering::Release);
+            std::mem::take(&mut *pictures)
+        };
         if waiting.is_empty() {
             return;
         }
@@ -481,6 +492,10 @@ impl Backend {
         self.wake_read.lock().unwrap().as_raw_fd()
     }
     pub fn drain_wake(&self) {
+        if !self.wake_pending.load(Ordering::Acquire) {
+            return;
+        }
+        self.wake_pending.swap(false, Ordering::AcqRel);
         let mut bytes = [0; 128];
         let mut input = self.wake_read.lock().unwrap();
         while input.read(&mut bytes).is_ok_and(|n| n > 0) {}
@@ -488,7 +503,9 @@ impl Backend {
     fn notify(&self) {
         *self.revision.lock().unwrap() += 1;
         self.changed.notify_all();
-        let _ = self.wake_write.lock().unwrap().write(&[1]);
+        let mut out = self.wake_write.lock().unwrap();
+        let _ = out.write(&[1]);
+        self.wake_pending.store(true, Ordering::Release);
     }
     fn notify_budget_wait(&self) {
         let mut requests = self.requests.lock().unwrap();
@@ -691,15 +708,19 @@ impl Backend {
                 // A picture with text waits for the paint thread, its permit
                 // with it (LLP 1011.001 D3).
                 let (scene, fonts, scale, plan, source) = later.unwrap();
-                self.pictures.lock().unwrap().push(svg_picture::Pending {
-                    permit,
-                    scene,
-                    fonts,
-                    css: svg_picture::css_size(plan.pixels, scale),
-                    scale,
-                    natural: plan.natural(),
-                    source,
-                });
+                {
+                    let mut pictures = self.pictures.lock().unwrap();
+                    pictures.push(svg_picture::Pending {
+                        permit,
+                        scene,
+                        fonts,
+                        css: svg_picture::css_size(plan.pixels, scale),
+                        scale,
+                        natural: plan.natural(),
+                        source,
+                    });
+                    self.pictures_pending.store(true, Ordering::Release);
+                }
             }
             Err(e) => {
                 if e == Refusal::DecodeFailed {

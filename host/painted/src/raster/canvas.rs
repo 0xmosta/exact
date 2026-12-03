@@ -62,6 +62,18 @@ impl Raster {
         clips: &[Shape],
         ts: Transform,
     ) -> bool {
+        let clip_blocks = if let Some(rect) = self.pure_rect_clip() {
+            rect.left() != 0.
+                || rect.top() != 0.
+                || rect.right() != self.width as f32
+                || rect.bottom() != self.height as f32
+        } else {
+            self.active_clip().is_some_and(|mask| {
+                mask.width() != self.width
+                    || mask.height() != self.height
+                    || mask.data().iter().any(|&a| a != 255)
+            })
+        };
         let Some(target) = self.target.pixels() else {
             return false;
         };
@@ -86,15 +98,7 @@ impl Raster {
             || clips.iter().any(|clip| {
                 clip.rect != dst || clip.radii != [(0., 0.); 4] || clip.corners.is_some()
             })
-            || self
-                .clips
-                .last()
-                .and_then(Option::as_ref)
-                .is_some_and(|mask| {
-                    mask.width() != target.width()
-                        || mask.height() != target.height()
-                        || mask.data().iter().any(|&a| a != 255)
-                })
+            || clip_blocks
             || image
                 .data()
                 .as_chunks::<4>()

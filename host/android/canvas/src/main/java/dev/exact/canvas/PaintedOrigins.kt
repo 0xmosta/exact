@@ -30,6 +30,7 @@ internal class PaintedOrigins {
     // A worker's new row matters only once a displayed parent references it.
     private val recordings = WeakHashMap<RenderNode, List<Placement>>()
     private var root: List<Placement> = emptyList()
+    @Volatile private var hasRecordings = false
 
     @Synchronized fun moved(node: RenderNode) {
         if (!tracksFrames) return
@@ -42,9 +43,22 @@ internal class PaintedOrigins {
         if ((node.setTranslationX(x) or node.setTranslationY(y)) && tracksFrames) moved(node)
     }
 
-    @Synchronized fun record(node: RenderNode?, children: List<Placement>) {
-        if (tracksFrames && children == (if (node == null) root else recordings[node].orEmpty())) return
-        if (node == null) root = children else recordings[node] = children
+    fun record(node: RenderNode?, children: List<Placement>) {
+        if (children.isEmpty() && !hasRecordings) return
+        recordLocked(node, children)
+    }
+
+    @Synchronized private fun recordLocked(node: RenderNode?, children: List<Placement>) {
+        if (children.isEmpty()) {
+            if (node == null) {
+                if (root.isEmpty()) return
+                root = emptyList()
+            } else if (recordings.remove(node) == null) return
+        } else {
+            hasRecordings = true
+            if (tracksFrames && children == (if (node == null) root else recordings[node].orEmpty())) return
+            if (node == null) root = children else recordings[node] = children
+        }
         if (tracksFrames || paths.isNotEmpty()) {
             paths.clear(); owners.clear(); changed.clear()
             topology = ++version

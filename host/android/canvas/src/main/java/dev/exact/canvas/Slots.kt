@@ -70,7 +70,7 @@ internal class Slots(private val again: Player, private val alive: (Int) -> Bool
         pictures(b, from, to) { if (!alive(it)) live = false }
         if (!live) return
         pictures(b, from, to) { drawnIn.getOrPut(it) { HashSet(2) }.add(id) }
-        drawings[id] = IntArray(to - from) { b.get(from + it) }
+        drawings[id] = b.copyRange(from, to - from)
     }
 
     /** Picture [pic] is freed: the slots drawing it draw nothing, in the same nodes (a kept row draws those). */

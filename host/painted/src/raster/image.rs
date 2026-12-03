@@ -19,7 +19,21 @@ impl Raster {
             .device(ts)
             .pre_concat(Transform::from_translate(dst.0, dst.1).pre_scale(dst.2 / nw, dst.3 / nh));
         let mask = if self.image_inside_clips(nw, nh, dev, clips, ts) {
-            self.active_clip().cloned()
+            if let Some(clip_rect) = self.pure_rect_clip() {
+                let inside = axis_bounds((0., 0., nw, nh), dev).is_some_and(|ink| {
+                    ink[0].floor() >= clip_rect.left()
+                        && ink[1].floor() >= clip_rect.top()
+                        && ink[2].ceil() <= clip_rect.right()
+                        && ink[3].ceil() <= clip_rect.bottom()
+                });
+                if inside {
+                    None
+                } else {
+                    self.active_clip().cloned()
+                }
+            } else {
+                self.active_clip().cloned()
+            }
         } else {
             self.mask_with(clips, ts).map(Rc::new)
         };
@@ -78,7 +92,7 @@ impl Raster {
                         mask.as_deref(),
                         &mut self.image_area,
                     );
-            #[cfg(target_arch = "x86_64")]
+            #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
             let drawn = drawn
                 || rendering == exact_kernel::ImageRendering::Auto
                     && image_sample::draw(

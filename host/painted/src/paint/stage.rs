@@ -869,7 +869,7 @@ impl Painter {
                     visible: true,
                     projective: None,
                     affine: Some((Transform::identity(), *rect)),
-                    unpress: Transform::identity(),
+                    unpress: None,
                     hit: None,
                     rect: *rect,
                     clip: None,

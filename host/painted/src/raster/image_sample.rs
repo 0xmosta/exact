@@ -128,30 +128,65 @@ fn blend(
     coverage: u8,
     nearest: bool,
 ) {
-    use std::arch::x86_64::*;
-    // SSE2 is baseline on x86-64. Pixel loads use checked four-byte slices;
-    // all SIMD values stay in registers, with no pointer loads or stores.
-    #[allow(unsafe_code)]
-    unsafe {
-        let zero = _mm_setzero_si128();
-        let factor = _mm_set1_ps(1. / 255.);
-        let load = |pixel: &[u8]| {
-            let rgba = _mm_cvtsi32_si128(i32::from_ne_bytes(pixel.try_into().expect("RGBA")));
-            let rgba = _mm_unpacklo_epi16(_mm_unpacklo_epi8(rgba, zero), zero);
-            _mm_mul_ps(_mm_cvtepi32_ps(rgba), factor)
-        };
-        let mut color = _mm_setzero_ps();
-        for i in 0..if nearest { 1 } else { 4 } {
-            let pixel = load(&source[taps[i] * 4..taps[i] * 4 + 4]);
-            color = _mm_add_ps(_mm_mul_ps(_mm_set1_ps(weights[i]), pixel), color);
+    #[cfg(target_arch = "x86_64")]
+    {
+        use std::arch::x86_64::*;
+        // SSE2 is baseline on x86-64. Pixel loads use checked four-byte slices;
+        // all SIMD values stay in registers, with no pointer loads or stores.
+        #[allow(unsafe_code)]
+        unsafe {
+            let zero = _mm_setzero_si128();
+            let factor = _mm_set1_ps(1. / 255.);
+            let load = |pixel: &[u8]| {
+                let rgba = _mm_cvtsi32_si128(i32::from_ne_bytes(pixel.try_into().expect("RGBA")));
+                let rgba = _mm_unpacklo_epi16(_mm_unpacklo_epi8(rgba, zero), zero);
+                _mm_mul_ps(_mm_cvtepi32_ps(rgba), factor)
+            };
+            let mut color = _mm_setzero_ps();
+            for i in 0..if nearest { 1 } else { 4 } {
+                let pixel = load(&source[taps[i] * 4..taps[i] * 4 + 4]);
+                color = _mm_add_ps(_mm_mul_ps(_mm_set1_ps(weights[i]), pixel), color);
+            }
+            color = _mm_mul_ps(color, _mm_set1_ps(coverage as f32 / 255.));
+            let inverse = _mm_sub_ps(_mm_set1_ps(1.), _mm_shuffle_ps::<255>(color, color));
+            let result = _mm_add_ps(_mm_mul_ps(load(out), inverse), color);
+            let result = _mm_min_ps(_mm_max_ps(result, _mm_setzero_ps()), _mm_set1_ps(1.));
+            let result = _mm_cvtps_epi32(_mm_mul_ps(result, _mm_set1_ps(255.)));
+            let result = _mm_packus_epi16(_mm_packs_epi32(result, zero), zero);
+            out.copy_from_slice(&_mm_cvtsi128_si32(result).to_ne_bytes());
         }
-        color = _mm_mul_ps(color, _mm_set1_ps(coverage as f32 / 255.));
-        let inverse = _mm_sub_ps(_mm_set1_ps(1.), _mm_shuffle_ps::<255>(color, color));
-        let result = _mm_add_ps(_mm_mul_ps(load(out), inverse), color);
-        let result = _mm_min_ps(_mm_max_ps(result, _mm_setzero_ps()), _mm_set1_ps(1.));
-        let result = _mm_cvtps_epi32(_mm_mul_ps(result, _mm_set1_ps(255.)));
-        let result = _mm_packus_epi16(_mm_packs_epi32(result, zero), zero);
-        out.copy_from_slice(&_mm_cvtsi128_si32(result).to_ne_bytes());
+    }
+    #[cfg(target_arch = "aarch64")]
+    {
+        use std::arch::aarch64::*;
+        // NEON (ASIMD) is baseline on AArch64. Pixel loads use checked four-byte
+        // slices; all SIMD values stay in registers, matching tiny-skia highp
+        // separate mul+add rounding and ties-to-even u8 conversion.
+        #[allow(unsafe_code)]
+        unsafe {
+            let factor = vdupq_n_f32(1. / 255.);
+            let load = |pixel: &[u8]| {
+                let packed = u32::from_ne_bytes(pixel.try_into().expect("RGBA"));
+                let u8x8 = vreinterpret_u8_u32(vdup_n_u32(packed));
+                let u16x8 = vmovl_u8(u8x8);
+                let u32x4 = vmovl_u16(vget_low_u16(u16x8));
+                vmulq_f32(vcvtq_f32_u32(u32x4), factor)
+            };
+            let mut color = vdupq_n_f32(0.);
+            for i in 0..if nearest { 1 } else { 4 } {
+                let pixel = load(&source[taps[i] * 4..taps[i] * 4 + 4]);
+                color = vaddq_f32(vmulq_f32(vdupq_n_f32(weights[i]), pixel), color);
+            }
+            color = vmulq_f32(color, vdupq_n_f32(coverage as f32 / 255.));
+            let alpha = vdupq_laneq_f32::<3>(color);
+            let inverse = vsubq_f32(vdupq_n_f32(1.), alpha);
+            let result = vaddq_f32(vmulq_f32(load(out), inverse), color);
+            let result = vminq_f32(vmaxq_f32(result, vdupq_n_f32(0.)), vdupq_n_f32(1.));
+            let result = vcvtnq_u32_f32(vmulq_f32(result, vdupq_n_f32(255.)));
+            let u16x4 = vqmovn_u32(result);
+            let u8x8 = vqmovn_u16(vcombine_u16(u16x4, u16x4));
+            out.copy_from_slice(&vget_lane_u32::<0>(vreinterpret_u32_u8(u8x8)).to_ne_bytes());
+        }
     }
 }
 

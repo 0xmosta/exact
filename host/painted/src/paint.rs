@@ -321,7 +321,7 @@ pub struct PaintedBox {
     /// The scroll offset for a scroll container.
     pub scroll: Option<(f32, f32)>,
     /// A claimed scroller's claim as this picture painted it (LLP 1123 D14).
-    pub(crate) claim: Option<crate::safe_area::ScrollClaim>,
+    pub(crate) claim: Option<Box<crate::safe_area::ScrollClaim>>,
     /// Generic pointer eligibility of this painted scene, including inheritance.
     pub(crate) pointer_hit: bool,
     /// Whether the node showed: by its `visibility` or a ghost's reveal, and
@@ -330,10 +330,10 @@ pub struct PaintedBox {
     /// Rounded box or control face in local space, used for scrollbar coverage.
     rounded_border: Option<Rc<exact_kernel::svg::Path>>,
     shape_clips: Vec<shape::HitClip>,
-    projective: Option<ProjectiveHit>,
+    projective: Option<Box<ProjectiveHit>>,
     affine: Option<(Transform, Rect4)>,
-    unpress: Transform,
-    hit: Option<presented::HitGeometry>,
+    unpress: Option<Box<Transform>>,
+    hit: Option<Box<presented::HitGeometry>>,
 }
 
 mod frame;
@@ -970,29 +970,29 @@ impl Painter {
                     ts,
                     self.scale,
                 ));
-                presented::HitGeometry {
+                Box::new(presented::HitGeometry {
                     shape_clips: Vec::new(),
                     rect: bbox(hit_ts, reached),
                     clip: hit_clip,
                     affine: Some((hit_ts, reached)),
                     projective: None,
-                }
+                })
             }),
-            unpress: if p.press == 1. {
-                Transform::identity()
-            } else {
+            unpress: (p.press != 1.).then(|| {
                 let rect = (x, y, w, h);
                 let mut base = hit_p;
                 base.press = 1.;
                 base.press_translate = [0.; 4];
-                space::inverse_affine(hit_p.transform(rect, origin))
-                    .map(|inverse| inverse.pre_concat(base.transform(rect, origin)))
-                    .unwrap_or_default()
-            },
+                Box::new(
+                    space::inverse_affine(hit_p.transform(rect, origin))
+                        .map(|inverse| inverse.pre_concat(base.transform(rect, origin)))
+                        .unwrap_or_default(),
+                )
+            }),
             rect: bbox(ts, (x, y, w, h)),
             clip: clip_rect,
             scroll: scrolls.then(|| walk.scene.scroll.get(&id).copied().unwrap_or((0.0, 0.0))),
-            claim: p.scroll,
+            claim: p.scroll.map(Box::new),
         });
         let opacity = if layer.opacity() {
             1.0

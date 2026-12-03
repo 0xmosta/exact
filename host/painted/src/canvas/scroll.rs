@@ -155,8 +155,7 @@ impl<D: DataSource + Default> CanvasHost<D> {
     /// the module under it (thirteen words), and each of those scrollers'
     /// snap ([`crate::presenter::Presenter::reader_snaps`]).
     pub fn under(&mut self, x: f32, y: f32) -> Vec<i32> {
-        let mut words = self.p.reader_under(x, y, self.scale);
-        words.extend(self.p.reader_module(x, y, self.scale));
+        let mut words = self.p.reader_under_and_module(x, y, self.scale);
         let ids: Vec<_> = (0..words[1] as usize)
             .map(|k| words[3 + 11 * k] as exact_kernel::ViewId)
             .collect();

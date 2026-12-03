@@ -522,7 +522,7 @@ fn project(
     for b in child_walk.boxes {
         let hit = project_box(b.for_hit(), hit_inv, hit_clip);
         let mut b = project_box(b, inv, clip);
-        b.hit = Some(hit.geometry());
+        b.hit = Some(Box::new(hit.geometry()));
         walk.boxes.push(b);
     }
 }
@@ -531,7 +531,7 @@ fn project_box(mut b: PaintedBox, inv: [f32; 9], clip: Option<Rect4>) -> Painted
     b.map_clips(inv);
     let planes = [[0., 0., 1.]; 2];
     // Compose nested planes and keep clips in the plane that owns them.
-    let (local, local_clip, inv, planes) = match b.projective {
+    let (local, local_clip, inv, planes) = match b.projective.as_deref().copied() {
         Some((inner, r, c, p)) => {
             let mid = b.clip.and_then(|m| mapped_bounds(&inner, m));
             let c = match (c, mid) {
@@ -545,7 +545,7 @@ fn project_box(mut b: PaintedBox, inv: [f32; 9], clip: Option<Rect4>) -> Painted
     if let Some(map) = crate::placement::inverse(inv) {
         b.rect = crate::placement::clipped_bounds(&map, planes, local);
     }
-    b.projective = Some((inv, local, local_clip, planes));
+    b.projective = Some(Box::new((inv, local, local_clip, planes)));
     b.clip = clip;
     b
 }
@@ -556,7 +556,7 @@ impl PaintedBox {
     pub(crate) fn scroll_mapping(&self) -> Option<[f32; 9]> {
         let ts = self.affine.map_or(Transform::identity(), |(ts, _)| ts);
         let affine = [ts.sx, ts.kx, ts.tx, ts.ky, ts.sy, ts.ty, 0., 0., 1.];
-        match self.projective {
+        match self.projective.as_deref().copied() {
             Some((inv, ..)) => Some(space::mul3(&crate::placement::inverse(inv)?, &affine)),
             None => Some(affine),
         }
@@ -564,14 +564,18 @@ impl PaintedBox {
 
     pub(crate) fn scroll_rect(&self) -> Rect4 {
         self.affine.map_or_else(
-            || self.projective.map_or(self.rect, |(_, rect, ..)| rect),
+            || {
+                self.projective
+                    .as_deref()
+                    .map_or(self.rect, |&(_, rect, ..)| rect)
+            },
             |(_, rect)| rect,
         )
     }
 
     /// Bounds in a scroll container's plane, retaining the painter's depth clipping.
     pub(crate) fn scroll_bounds(&self, mapping: &[f32; 9]) -> Option<Rect4> {
-        let Some((_, _, _, planes)) = self.projective else {
+        let Some(&(_, _, _, planes)) = self.projective.as_deref() else {
             return space::mapped_bounds(mapping, self.scroll_rect());
         };
         // Depth planes are in the projective island, after the affine transform.
@@ -597,7 +601,9 @@ impl PaintedBox {
         let hit = self.hit.take().and_then(|hit| {
             let mut b = self.clone();
             b.hit = Some(hit);
-            b.for_hit().with_scroll_rect(rect).map(|b| b.geometry())
+            b.for_hit()
+                .with_scroll_rect(rect)
+                .map(|b| Box::new(b.geometry()))
         });
         let local = if let Some((ts, local)) = self.affine.as_mut() {
             *local = rect;
@@ -605,7 +611,7 @@ impl PaintedBox {
         } else {
             rect
         };
-        if let Some((_, bounds, _, _)) = self.projective.as_mut() {
+        if let Some((_, bounds, _, _)) = self.projective.as_deref_mut() {
             *bounds = local;
         }
         self.rect = rect;
@@ -923,7 +929,7 @@ impl PaintedBox {
         self.translate_clips(dx, dy);
         self.rect = translate(self.rect);
         self.clip = self.clip.map(translate);
-        if let Some((inv, ..)) = &mut self.projective {
+        if let Some((inv, ..)) = self.projective.as_deref_mut() {
             *inv = mul3(inv, &unplace);
         } else {
             self.affine = self.affine.map(mapping);
@@ -934,7 +940,7 @@ impl PaintedBox {
             }
             hit.rect = translate(hit.rect);
             hit.clip = hit.clip.map(translate);
-            if let Some((inv, ..)) = &mut hit.projective {
+            if let Some((inv, ..)) = hit.projective.as_deref_mut() {
                 *inv = mul3(inv, &unplace);
             } else {
                 hit.affine = hit.affine.map(mapping);
