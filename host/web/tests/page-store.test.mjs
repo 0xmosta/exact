@@ -47,7 +47,6 @@ function host(storage, warned, enabled = true) {
   };
   scope.pendingStore = pageStore(load, storage, scope.console.warn, { request: (_key, work) => work() });
   scope.host = scope;
-  Object.assign(scope, { headOp: null, headTitle: undefined, headAddress: undefined, pageSaid: () => [] });
   vm.createContext(scope);
   vm.runInContext(glueDeclarations(readFileSync(new URL('../glue.js', import.meta.url), 'utf8'), ['headOp', 'headTitle', 'headAddress', 'apply']), scope);
   return async (...ops) => { scope.apply({ ops }); await scope.pendingStore.flush(); };
