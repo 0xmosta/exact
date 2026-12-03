@@ -173,12 +173,20 @@ if (process.argv.includes('--stress-url')) {
 // An answer's package calls go one at a time on the JS target (LLP 1162 D2; ts-data.js `__exact_module`, which a plan
 // with a TypeScript data module links): the starter's two were raised by 234 and 231 B and RealWorld's by 273 and
 // 257 B. Hello, the video player and Caltrain link none. These four moved by that change's own difference.
+// A timer a press armed, fired in a script's click, has its tinted pictures read before the paint (follows
+// expo/exact#3006; image-link.js puts `isInputClick` on the runtime link for image-pass.js `framed`: 19 B before
+// compression in the starter's entry, 16 B in RealWorld's and 3 B in its symbols chunk), and a boot with the keys up
+// or on a fold only CSS tells of reads its layout before it writes (follows expo/exact#3007; environment.js
+// `fitVisualViewport` and `onFold`, which with the first make 19 B in the video player's entry and 35 B in
+// Caltrain's): the starter's two were raised by 29 and 29 B, the video player's by 41 and 46 B and Caltrain's entry
+// by 7 B. RealWorld's two and Caltrain's eager closure measured smaller and do not move, and hello links none. These
+// five moved by the two changes' own difference.
 const JS_TARGET_BYTES = {
   hello: { target: 14 * 1024, entry: 10754, eager: 10754 },
-  starter: { target: 45 * 1024, entry: 58493, eager: 72412 },
+  starter: { target: 45 * 1024, entry: 58522, eager: 72441 },
   realworld: { target: 45 * 1024, entry: 78961, eager: 101983 },
-  'video-player': { target: 17 * 1024, entry: 35195, eager: 44027 },
-  caltrain: { target: 25 * 1024, entry: 73673, eager: 111414 },
+  'video-player': { target: 17 * 1024, entry: 35236, eager: 44073 },
+  caltrain: { target: 25 * 1024, entry: 73680, eager: 111414 },
 };
 
 const brotli = (b) => brotliCompressSync(b, { params: { [constants.BROTLI_PARAM_QUALITY]: 11, [constants.BROTLI_PARAM_SIZE_HINT]: b.length } }).length;
