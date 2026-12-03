@@ -20,6 +20,8 @@ pub struct NodeTables {
     pub sites: bool,
     /// The plan the table was built from ([`nodes::plan_digest`]).
     pub plan: String,
+    /// That plan without the app it names ([`nodes::unnamed_digest`]), where it names one.
+    pub unnamed: Option<String>,
     /// Percent-decoded `assets/...` relative path -> content hash.
     pub media_assets: HashMap<String, String>,
 }

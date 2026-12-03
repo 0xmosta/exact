@@ -35,7 +35,8 @@ impl Table {
     }
 
     /// The table with each node's `data-exact-media` id; `sites` says a development build's elements name their plan
-    /// node. `plan` is the plan it was built from, which a reader checks against its own.
+    /// node. `plan` is the plan it was built from, which a reader checks against its own, and `unnamed` that plan
+    /// without the app it names, which a reader whose plan names none checks.
     pub(crate) fn json(&self, plan: &Plan, media: &BTreeMap<u32, usize>, sites: bool) -> String {
         let mut nodes = self.0.clone();
         for (node, bound) in &self.1 {
@@ -44,13 +45,16 @@ impl Table {
                 .or_insert_with(|| serde_json::json!({ "class": 0, "attrs": [] }))["bound"] =
                 serde_json::json!(bound);
         }
-        serde_json::json!({
+        let mut table = serde_json::json!({
             "plan": exact_web::document::plan_digest(plan),
             "sites": sites,
             "media": media,
             "nodes": nodes,
-        })
-        .to_string()
+        });
+        if let Some(unnamed) = exact_web::document::unnamed_digest(plan) {
+            table["unnamed"] = unnamed.into();
+        }
+        table.to_string()
     }
 }
 
@@ -210,6 +214,7 @@ mod tests {
     /// An app with no `app.json` compiles to a plan that names no app, which is the plan a web build makes its table
     /// from. A bake names it after its data source (`contract::bake`): here the manifest's derived id, as
     /// `exact-js-bake` passes it. The table is the baked plan's as well, and another source's plan is still not.
+    /// A build may also take the baked plan (`build.mjs --plan`), and its table is the unnamed plan's.
     #[test]
     fn a_table_is_also_its_plans_with_the_name_a_bake_gives_an_unnamed_app() {
         use exact_plan::Value;
@@ -239,6 +244,12 @@ mod tests {
         let nodes = crate::emit::emit(&plan, false, false).unwrap().nodes;
         let table = exact_web::document::NodeTables::parse(nodes.as_bytes()).unwrap();
         assert!(table.of(&baked));
-        assert!(!table.of(&contract::bake(other, Named(id)).unwrap()));
+        let other = contract::bake(other, Named(id)).unwrap();
+        assert!(!table.of(&other));
+        // And a table made from the baked plan is the unnamed plan's, and not another source's.
+        let nodes = |plan| crate::emit::emit(plan, false, false).unwrap().nodes;
+        let table = |plan| exact_web::document::NodeTables::parse(nodes(plan).as_bytes()).unwrap();
+        assert!(table(&baked).of(&plan));
+        assert!(!table(&other).of(&plan));
     }
 }

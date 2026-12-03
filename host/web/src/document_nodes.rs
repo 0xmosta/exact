@@ -38,6 +38,15 @@ pub fn plan_digest(plan: &Plan) -> String {
     super::super::digest(&plan.encode(), "", "", "")
 }
 
+/// [`plan_digest`] of `plan` without the app it names; `None` for a plan that names none.
+pub fn unnamed_digest(plan: &Plan) -> Option<String> {
+    (!plan.app_id.is_empty()).then(|| {
+        let mut plan = plan.clone();
+        plan.app_id.clear();
+        plan_digest(&plan)
+    })
+}
+
 impl NodeTables {
     /// The table `.gen/nodes.json` holds, without its media asset hashes;
     /// `None` when the text is not one.
@@ -87,20 +96,24 @@ impl NodeTables {
             nodes,
             sites: table.get("sites")?.as_bool()?,
             plan: table.get("plan")?.as_str()?.into(),
+            unnamed: table
+                .get("unnamed")
+                .and_then(|digest| Some(digest.as_str()?.into())),
             media_assets: HashMap::new(),
         })
     }
 
-    /// Whether the table was built from `plan`, or from `plan` before a bake named it: a plan compiled with no
-    /// `app.json` names no app, and its bake names it after its data source (`contract::bake`), which is the
-    /// directory's derived id or `app.ts`'s `appId`.
+    /// Whether the table was built from `plan`, or from `plan` before or after a bake named it: a plan compiled
+    /// with no `app.json` names no app, and its bake names it after its data source (`contract::bake`), which
+    /// is the directory's derived id or `app.ts`'s `appId`. Two plans that each name an app are one only when
+    /// they name the same.
     pub fn of(&self, plan: &Plan) -> bool {
-        let unnamed = || {
-            let mut plan = plan.clone();
-            plan.app_id.clear();
-            plan_digest(&plan)
-        };
-        self.plan == plan_digest(plan) || !plan.app_id.is_empty() && self.plan == unnamed()
+        let own = plan_digest(plan);
+        self.plan == own
+            || match plan.app_id.is_empty() {
+                true => self.unnamed.as_deref() == Some(&own),
+                false => unnamed_digest(plan).as_deref() == Some(&self.plan),
+            }
     }
 
     /// Adds to `attrs`, the attributes of the element written for plan
