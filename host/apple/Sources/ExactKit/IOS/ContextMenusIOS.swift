@@ -949,16 +949,16 @@ final class ContextMenuHost: NSObject, UIContextMenuInteractionDelegate, UIEditM
     /// and in the dynamic range it shows them in. Pixels are shared, not
     /// copied; template coverage is colorized into temporary profiled pixels under the run. Nil where the paragraph shows its words
     /// otherwise (a shadow, an HDR shadow's cast, vibrancy, rolling numerals,
-    /// a drawing of its own), in a transition (`transitioning`), which a copy
-    /// cannot show, or not upright in the container, and the caller takes the
-    /// screen's.
+    /// a drawing of its own), clips them during a resize, or draws them at
+    /// an angle in the container. The caller then takes the screen's picture.
     private static func words(_ lines: RunLines, in runArea: CGRect, of source: NodeView) -> CALayer? {
         let space = lines.container.layer
-        guard source.layer.contents == nil, source.vibrancyView == nil, let ink = source.textRasterLayer, ink.superlayer != nil, ink.textCast == nil,
+        guard source.layer.contents == nil, source.vibrancyView == nil, source.textBoxLayer?.lines?.masksToBounds != true,
+              let ink = source.textRasterLayer, ink.superlayer != nil, ink.textCast == nil,
               ink.shadowOpacity == 0, ink.sublayers?.isEmpty ?? true,
               ink.filters == nil, ink.compositingFilter == nil, ink.contentsRect == CGRect(x: 0, y: 0, width: 1, height: 1), !ink.bounds.isEmpty else { return nil }
         guard (ink.delegate as? CoverageImageView)?.coverage != nil || ink.contents != nil,
-              !transitioning(ink), !(ink.superlayer.map(transitioning) ?? false) else { return nil }
+              !transitioning(ink) else { return nil }
         // Upright: the ink's axes land on the container's
         let o = ink.convert(CGPoint.zero, to: space), x = ink.convert(CGPoint(x: 1, y: 0), to: space), y = ink.convert(CGPoint(x: 0, y: 1), to: space)
         guard abs(x.y - o.y) < 0.001, abs(y.x - o.x) < 0.001 else { return nil }
@@ -1179,8 +1179,8 @@ final class ContextMenuHost: NSObject, UIContextMenuInteractionDelegate, UIEditM
         case layers(material: UIVisualEffectView?)
         /// What only a snapshot of the screen shows: something only the render
         /// server draws (`drawnByRenderServer`), vibrancy, a second material,
-        /// contents a copy must not share (`shareable`), or text in a
-        /// transition (`transitioning`)
+        /// contents a copy must not share (`shareable`), text in a
+        /// transition (`transitioning`), or text its box clips in a resize
         case screen
     }
 
@@ -1202,8 +1202,8 @@ final class ContextMenuHost: NSObject, UIContextMenuInteractionDelegate, UIEditM
         // `around` is the area in the superlayer's coordinates, where `frame` holds the layer's bounds.
         func visit(_ layer: CALayer, around: CGRect, opacity: Float) -> Bool {
             guard !layer.isHidden, layer.shownOpacity > 0 else { return true }
-            // Wherever its old lines lay, which no current frame says
             if transitioning(layer) { return false }
+            if (layer as? TextBoxLayer)?.lines?.masksToBounds == true { return false }
             let alpha = opacity * layer.opacity, inside = layer.frame.intersects(around)
             // An effect view: only what it holds walked, a material shown live (`padding`)
             if let view = layer.delegate as? UIVisualEffectView {
@@ -1259,11 +1259,8 @@ final class ContextMenuHost: NSObject, UIContextMenuInteractionDelegate, UIEditM
         isBitmap(layer.contents) && (layer.mask.map(bitmapsOnly) ?? true) && (layer.sublayers ?? []).allSatisfy(bitmapsOnly)
     }
 
-    /// Whether a paragraph's ink, lines or shadow cast is in a transition (a
-    /// numeral roll, a fade between two layouts of its lines), which shows the
-    /// old text and the new at once, the old where no current frame says: a
-    /// copy holds only the new. A fade of colours elsewhere (a press's) ends
-    /// in what the copy shows.
+    /// A numeral roll shows two sets of digits. A layer copy holds only the
+    /// current ink or cast.
     private static func transitioning(_ layer: CALayer) -> Bool {
         (layer is InkLayer || layer is TextCastLayer || layer.delegate is CoverageImageView) &&
             (layer.animationKeys() ?? []).contains { layer.animation(forKey: $0) is CATransition }

@@ -1,249 +1,127 @@
-// Cross-fade relaid-out lines while UIKit resizes their box. A CATransition
-// on the lines blends both states and runs in the render server. The lines'
-// clock follows the resize, including pauses and reversals. UIViewPropertyAnimator
-// can replace resize animations with retimed copies while scrubbing or continuing;
-// update the fade's clock when UIKit adds or removes those animations, without
-// per-frame main-thread work.
 #if os(iOS) || os(tvOS)
 import UIKit
 
-/// A paragraph's text box (`NodeView.makeTextBox`): it moves and resizes in
-/// UIKit's animation as a `BoxPartLayer` does, and cross-fades its lines.
+/// UIKit animates a paragraph's box as it does a label's frame. During a
+/// resize the lines show their new layout, clipped to the travelling box
+/// (LLP 1008 §3, "A paragraph UIKit resizes").
 final class TextBoxLayer: BoxPartLayer {
-    /// The ink and its HDR shadow's cast, at the box's origin, never moving
-    /// in it (`NodeView.makeTextBox`).
+    /// The layer that clips the paragraph's ink and cast together.
     var lines: CALayer?
-    /// The fade's delegate, which ends it when Core Animation finishes it:
-    /// set while the lines' clock is the fade's, from new lines shown in a
-    /// resize until the fade ends.
-    private var finish: Finish?
-    private var fading: Bool { finish != nil }
-    /// While UIKit holds a resize paused (a gesture's), until it is removed.
-    private var held: Hold?
+    /// The stop delegate of each mirrored resize, keyed by UIKit's animation key.
+    private var resizes: [String: ResizeEnd] = [:]
+    private var placedBox = CGRect.zero, shownInk = CGRect.null, paintedSize = CGSize.zero
+    private var resizeStart: (box: CGRect, ink: CGRect)?
 
-    /// The fade's own time: it runs from 1 to 2 in the lines' time, which
-    /// `set` maps to the resize. Not from 0, which Core Animation takes as
-    /// the commit's time.
-    private static let start: CFTimeInterval = 1
+    func placeLines(around ink: CGRect, paintedFor size: CGSize) {
+        (placedBox, shownInk, paintedSize) = (bounds, ink, size)
+        layoutClip()
+    }
 
-    /// New pixels in the lines. The same words (`shown`'s and `spec`'s text,
-    /// whatever their lines, fit or style) while UIKit resizes the box fade
-    /// from the old lines, or carry a fade under way on to the new ones;
-    /// other words, or no resize, show at once, ending any fade.
-    func show(from shown: Spec?, to spec: Spec) {
+    /// The top and left stay fixed and enclose the shown ink. The right and
+    /// bottom travel with the box, keeping the larger of the ink's overflow
+    /// past its painted box and the overflow shared with the ink visible
+    /// just before the latest size change, measured against the smallest
+    /// box the resizes then on it could still show.
+    private func layoutClip() {
         guard let lines else { return }
-        guard animationKeys()?.contains(where: { $0.hasPrefix("bounds") }) == true,
-              let shown, shown.runs.lazy.flatMap(\.text.utf16).elementsEqual(spec.runs.lazy.flatMap(\.text.utf16)) else { return end() }
-        // A fade under way blends its old lines with these
-        if fading, lines.animation(forKey: kCATransition) != nil { return }
-        end()
-        // A numeral roll still running in the lines finishes at once: their clock is the fade's now
-        lines.sublayers?.forEach { $0.removeAllAnimations() }
-        // The old lines until the fade is aimed
-        set(lines, progress: 0, rate: 0)
-        let fade = CATransition()
-        fade.type = .fade
-        fade.beginTime = Self.start
-        fade.duration = 1
-        // The old lines until the box moves
-        fade.fillMode = .backwards
-        let finish = Finish(box: self)
-        fade.delegate = finish
-        lines.add(fade, forKey: kCATransition)
-        self.finish = finish
-        changed()
-    }
-
-    /// Where a gesture took hold of a paused resize: its key (UIKit's
-    /// re-timed copies of it keep the key), its fraction then and the fade's
-    /// progress then.
-    private struct Hold {
-        let key: String
-        let fraction: CFTimeInterval
-        let progress: CFTimeInterval
-
-        /// The fade's progress with the resize at `fraction`: from where it
-        /// was when the gesture took hold, as far toward the new lines as the
-        /// resize is toward its end, or toward the old ones as it is toward
-        /// its start.
-        func progress(at fraction: CFTimeInterval) -> CFTimeInterval {
-            if fraction < self.fraction { return progress * fraction / self.fraction }
-            if fraction > self.fraction { return progress + (1 - progress) * (fraction - self.fraction) / (1 - self.fraction) }
-            return progress
+        let box = bounds
+        let ink = shownInk.isNull ? box : shownInk
+        var right = shownInk.isNull ? 0 : max(0, ink.maxX - paintedSize.width)
+        var bottom = shownInk.isNull ? 0 : max(0, ink.maxY - paintedSize.height)
+        if let start = resizeStart {
+            let shared = start.ink.intersection(shownInk)
+            if !shared.isEmpty {
+                right = max(right, shared.maxX - start.box.maxX)
+                bottom = max(bottom, shared.maxY - start.box.maxY)
+            }
         }
-    }
-
-    /// A fade's delegate, holding its box weakly (an animation retains its
-    /// delegate): when Core Animation finishes the fade, as a resize ends
-    /// forward, the box's fade ends, unless the box ended it first (`end`).
-    private final class Finish: NSObject, CAAnimationDelegate {
-        weak var box: TextBoxLayer?
-        init(box: TextBoxLayer) { self.box = box }
-        func animationDidStop(_ anim: CAAnimation, finished: Bool) { box?.end() }
+        let x = min(box.minX, ink.minX), y = min(box.minY, ink.minY)
+        let clip = CGRect(x: x, y: y, width: box.maxX + right - x, height: box.maxY + bottom - y)
+        if lines.position != clip.origin { lines.position = clip.origin }
+        if lines.bounds != clip { lines.bounds = clip }
     }
 
     override func add(_ anim: CAAnimation, forKey key: String?) {
+        guard let key, let lines, let size = anim as? CAPropertyAnimation,
+              size.keyPath == "bounds.size", size.isAdditive else {
+            super.add(anim, forKey: key)
+            if let key { removeResize(forKey: key) }
+            return
+        }
+        if placedBox.size != bounds.size {
+            if resizes.isEmpty {
+                resizeStart = (placedBox, shownInk)
+            } else if let shown = presentation()?.bounds, let clip = lines.presentation() {
+                // A resize still narrowing the box can take it as far as the size it was last laid out at.
+                let size = CGSize(width: min(shown.width, placedBox.width), height: min(shown.height, placedBox.height))
+                resizeStart = (CGRect(origin: shown.origin, size: size), clip.masksToBounds ? shownInk.intersection(clip.frame) : shownInk)
+            }
+            // With no presentation copy, no frame has shown the earlier change: its start stands.
+        }
         super.add(anim, forKey: key)
-        if fading, key?.hasPrefix("bounds") == true { changed() }
+        mirrorResize(size, forKey: key, on: lines)
+        layoutClip()
+        lines.masksToBounds = true
+    }
+
+    private func mirrorResize(_ size: CAPropertyAnimation, forKey key: String, on lines: CALayer) {
+        // The same size delta applies to the clip, even if a worker changes
+        // its outsets later. UIKit supplies new copies when it retimes the box.
+        let copy = size.copy() as! CAPropertyAnimation
+        let ending = ResizeEnd(box: self, key: key)
+        resizes[key] = ending
+        copy.delegate = ending
+        lines.add(copy, forKey: key)
     }
 
     override func removeAnimation(forKey key: String) {
         super.removeAnimation(forKey: key)
-        guard fading, key.hasPrefix("bounds") else { return }
-        if held?.key == key { held = nil }
-        changed()
+        removeResize(forKey: key)
     }
 
     override func removeAllAnimations() {
         super.removeAllAnimations()
-        guard fading else { return }
-        held = nil
-        changed()
-    }
-
-    /// A change the fade is aimed from (new lines, or a resize added or
-    /// removed), aimed after Core Animation commits the animation begin times.
-    /// UIKit can supply zero or commit-relative begin times. A zero-begin-time
-    /// mark resolves to the commit time and identifies when those values are ready.
-    private func changed() {
-        // Held where it is until it is aimed for the change, in the change's
-        // own transaction: its clock was set for the resize as it was
-        if let lines, lines.animation(forKey: kCATransition) != nil {
-            set(lines, progress: Self.progress(lines, at: convertTime(CACurrentMediaTime(), from: nil)), rate: 0)
-        }
-        let mark = CABasicAnimation(keyPath: Self.mark)
-        mark.speed = 0
-        add(mark, forKey: Self.mark)
-        awaitCommit()
-    }
-
-    private func awaitCommit() {
-        guard !Self.unaimed.contains(self) else { return }
-        if Self.unaimed.count == 0 {
-            // Run after Core Animation's commit; exit covers a turn that does not wait
-            let observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue | CFRunLoopActivity.exit.rawValue, false, CFIndex.max) { _, _ in
-                Self.committed()
-            }
-            CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
-        }
-        Self.unaimed.add(self)
-    }
-
-    private static let mark = "exactTextFadeCommit"
-    /// The boxes whose latest change waits for its commit, held weakly; one
-    /// observer is pending while any is here.
-    private static let unaimed = NSHashTable<TextBoxLayer>.weakObjects()
-
-    /// The observer's work (internal for a test that calls it in a callout).
-    static func committed() {
-        let taken = unaimed.allObjects
-        unaimed.removeAllObjects()
-        var ready: [TextBoxLayer] = []
-        for box in taken where box.fading {
-            // Retry when an explicit transaction or nested run loop leaves the mark uncommitted
-            if box.animation(forKey: mark)?.beginTime == 0 { box.awaitCommit() } else { ready.append(box) }
-        }
-        guard !ready.isEmpty else { return }
-        // The clocks in a transaction of their own, sent when it commits, as
-        // the main thread may sleep through the resize. Opened inside one still
-        // open (a callout's, which a run loop run inside it can leave
-        // uncommitted), it commits with that one; a flush would send the
-        // callout's changes before the callout ends.
-        CATransaction.begin()
-        for box in ready {
-            box.removeAnimation(forKey: mark)
-            box.aim()
-        }
-        CATransaction.commit()
-    }
-
-    /// An empty pooled box carries no fade, resize or paused clock into its next row.
-    func reset() {
-        end()
-        held = nil
-        Self.unaimed.remove(self)
-        removeAllAnimations()
+        resizes.removeAll()
+        resizeStart = nil
         lines?.removeAllAnimations()
-        lines?.beginTime = 0
-        lines?.speed = 1
-        lines?.timeOffset = 0
+        lines?.masksToBounds = false
     }
 
-    /// The lines' clock set from the box's resize as committed. Held where a
-    /// gesture holds the resize: from where the fade was when the gesture took
-    /// hold, as far toward the new lines as the resize is toward its end, or
-    /// toward the old ones as it is toward its start. Running: from where the
-    /// fade is now to where the resize ends, at its pace, the new lines as it
-    /// ends forward, the old ones as it ends back. With no resize running,
-    /// the fade ends.
-    private func aim() {
-        guard fading, let lines, lines.animation(forKey: kCATransition) != nil, let found = resize() else { return end() }
-        let (key, resize) = found
-        let now = convertTime(CACurrentMediaTime(), from: nil)
-        let progress = Self.progress(lines, at: now)
-        if resize.speed == 0 {
-            let fraction = min(1, max(0, resize.timeOffset / resize.duration))
-            let hold = held.flatMap { $0.key == key ? $0 : nil } ?? Hold(key: key, fraction: fraction, progress: progress)
-            held = hold
-            set(lines, progress: hold.progress(at: fraction), rate: 0)
-        } else {
-            held = nil
-            let (ends, target) = Self.end(of: resize)
-            // A fade not begun waits for the box to move; one under way goes on from now
-            let from = progress > 0 ? now : max(now, resize.beginTime)
-            // The resize over: the fade with it
-            guard ends > from else { return end() }
-            let rate = (target - progress) / (ends - from)
-            set(lines, progress: progress - (from - now) * rate, rate: rate)
+    func reset() {
+        removeAllAnimations()
+        placeLines(around: .null, paintedFor: .zero)
+    }
+
+    private func removeResize(forKey key: String) {
+        guard resizes.removeValue(forKey: key) != nil else { return }
+        lines?.removeAnimation(forKey: key)
+        if resizes.isEmpty {
+            resizeStart = nil
+            lines?.masksToBounds = false
         }
     }
 
-    private func end() {
-        guard fading, let lines else { return }
-        held = nil
-        finish?.box = nil
-        finish = nil
-        removeAnimation(forKey: Self.mark)
-        lines.removeAnimation(forKey: kCATransition)
-        lines.beginTime = 0
-        lines.speed = 1
-        lines.timeOffset = 0
-    }
+    /// UIKit keeps ownership of its original animation's delegate.
+    private final class ResizeEnd: NSObject, CAAnimationDelegate {
+        weak var box: TextBoxLayer?
+        let key: String
 
-    /// The box's resize, as committed, and its key: one UIKit holds paused,
-    /// else the one that ends last.
-    private func resize() -> (key: String, resize: CAAnimation)? {
-        var last: (key: String, resize: CAAnimation, end: CFTimeInterval)?
-        for key in animationKeys() ?? [] where key.hasPrefix("bounds") {
-            guard let resize = animation(forKey: key) else { continue }
-            if resize.speed == 0 { return (key, resize) }
-            let end = Self.end(of: resize).time
-            if last.map({ $0.end < end }) ?? true { last = (key, resize, end) }
+        init(box: TextBoxLayer, key: String) {
+            self.box = box
+            self.key = key
         }
-        return last.map { ($0.key, $0.resize) }
-    }
 
-    /// When a running `resize` ends, and the fade's progress then: forward at
-    /// its duration's end, with the new lines; back (speed -1) at its start,
-    /// with the old ones.
-    private static func end(of resize: CAAnimation) -> (time: CFTimeInterval, target: CFTimeInterval) {
-        let speed = CFTimeInterval(resize.speed)
-        return speed > 0 ? (resize.beginTime + (resize.duration - resize.timeOffset) / speed, 1)
-                         : (resize.beginTime + (resize.duration + resize.timeOffset) / -speed, 0)
-    }
-
-    /// The lines' time: `progress` of the fade now (below 0 before it begins,
-    /// where it shows the old lines), going on at `rate` a second of the
-    /// box's time. Core Animation runs it from there.
-    private func set(_ lines: CALayer, progress: CFTimeInterval, rate: CFTimeInterval) {
-        lines.beginTime = convertTime(CACurrentMediaTime(), from: nil)
-        lines.speed = Float(rate)
-        lines.timeOffset = Self.start + progress
-    }
-
-    /// Where the fade is at `now` (the box's time), 0 to 1.
-    private static func progress(_ lines: CALayer, at now: CFTimeInterval) -> CFTimeInterval {
-        min(1, max(0, (now - lines.beginTime) * CFTimeInterval(lines.speed) + lines.timeOffset - start))
+        func animationDidStop(_ anim: CAAnimation, finished: Bool) {
+            // UIKit can replace a copy under the same key before it reports its stop.
+            guard let box, box.resizes[key] === self else { return }
+            guard let lines = box.lines, let size = box.animation(forKey: key) as? CAPropertyAnimation,
+                  size.keyPath == "bounds.size", size.isAdditive else {
+                box.removeResize(forKey: key)
+                return
+            }
+            if finished, !anim.isRemovedOnCompletion, lines.animation(forKey: key)?.delegate === self { return }
+            box.mirrorResize(size, forKey: key, on: lines)
+        }
     }
 }
 #endif

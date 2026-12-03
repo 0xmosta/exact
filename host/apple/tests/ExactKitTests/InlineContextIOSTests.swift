@@ -317,30 +317,72 @@ final class InlineContextIOSTests: XCTestCase {
         XCTAssertTrue(try XCTUnwrap(preview.view.subviews.first).isScreens, "the screen's picture of the roll")
     }
 
-    /// A fade between two layouts of a paragraph's lines shows the old lines where no current frame says, so
-    /// with one under way anywhere the picture is the screen's, though the paragraph's current lines lie away
-    /// from the run; a fade of a layer's colours, which ends in what a copy shows, leaves copies
-    func testARunWhileLinesFadeTakesTheScreen() throws {
+    /// A colour fade on the page leaves the run's words available as copies.
+    func testARunWhileThePageFadesUsesCopies() throws {
         guard hostedWindowScene() != nil else { throw missing("scene", "the preview's picture and the window are drawn only in a scene's window") }
         let p = try presenter()
         defer { p.menus.reset(); window.isHidden = true }
-        p.apply(wireBatch([
-            ["op": "create", "id": 5, "kind": "text", "props": ["text": "Words far below the run"], "style": ["font_size": 18.0]],
-            ["op": "children", "id": 1, "ids": [5, 2, 3]],
-            ["op": "frame", "id": 5, "x": 20, "y": 400, "w": 300, "h": 30],
-        ]))
-        let node = try XCTUnwrap(p.views[2]), far = try XCTUnwrap(p.views[5])
-        waitFor("both paragraphs are drawn") { far.textRasterLayer?.contents != nil && node.snapshotView(afterScreenUpdates: false) != nil }
+        let node = try XCTUnwrap(p.views[2])
+        waitFor("the paragraph is drawn") { node.textRasterSettled && node.snapshotView(afterScreenUpdates: false) != nil }
         let rect = try XCTUnwrap(node.inlineRects(try XCTUnwrap(p.inlineText(10))).first)
-        XCTAssertFalse(textLines([rect], in: node).area.intersects(far.frame), "the paragraph lies away from the run")
         XCTAssertFalse(try XCTUnwrap(try lift(p, node, at: rect).view.subviews.first).isScreens, "at rest, copies")
         try XCTUnwrap(node.superview).layer.add(CATransition(), forKey: nil)
         XCTAssertFalse(try XCTUnwrap(try lift(p, node, at: rect).view.subviews.first).isScreens, "a fade of the page's colours: copies")
         try XCTUnwrap(node.superview).layer.removeAllAnimations()
-        // Lines fade in a text box, which a resize UIKit animates gives them
-        far.promoteTextToBox()
-        try XCTUnwrap(far.textRasterLayer?.superlayer, "the paragraph's lines").add(CATransition(), forKey: nil)
-        XCTAssertTrue(try XCTUnwrap(try lift(p, node, at: rect).view.subviews.first).isScreens, "the screen's picture of the fade")
+    }
+
+    /// A lifted run from a resizing paragraph takes its words from the
+    /// screen so the preview respects the travelling clip.
+    func testARunInAResizingParagraphTakesTheScreen() throws {
+        guard hostedWindowScene() != nil else { throw missing("scene", "the preview's picture and the window are drawn only in a scene's window") }
+        let p = try presenter()
+        defer { p.menus.reset(); window.isHidden = true }
+        let node = try XCTUnwrap(p.views[2])
+        waitFor("the paragraph is drawn") { node.textRasterSettled && node.shown == .showed }
+        try narrowForPreview(node, in: p)
+        let rect = try XCTUnwrap(node.inlineRects(try XCTUnwrap(p.inlineText(10))).first)
+        let preview = try lift(p, node, at: rect)
+        XCTAssertFalse(try XCTUnwrap(preview.view.subviews.first).isScreens, "the padding can still use copies")
+        XCTAssertTrue(preview.view.subviews.dropFirst().contains { $0.isScreens }, "the lifted words use the screen")
+    }
+
+    /// When a resizing paragraph lies under the lifted run, the preview
+    /// takes the padding from the screen with the neighbour's clip applied.
+    func testARunOverAResizingParagraphTakesTheScreen() throws {
+        guard hostedWindowScene() != nil else { throw missing("scene", "the preview's picture and the window are drawn only in a scene's window") }
+        let p = try presenter()
+        defer { p.menus.reset(); window.isHidden = true }
+        p.apply(wireBatch([
+            ["op": "create", "id": 5, "kind": "text", "props": ["text": "Words under the run"], "style": ["font_size": 18.0]],
+            ["op": "children", "id": 1, "ids": [5, 2, 3]],
+            ["op": "frame", "id": 5, "x": 20, "y": 100, "w": 300, "h": 30],
+        ]))
+        let node = try XCTUnwrap(p.views[2]), under = try XCTUnwrap(p.views[5])
+        waitFor("both paragraphs are drawn") { node.textRasterSettled && under.textRasterSettled && under.shown == .showed }
+        try narrowForPreview(under, in: p)
+        let rect = try XCTUnwrap(node.inlineRects(try XCTUnwrap(p.inlineText(10))).first)
+        let preview = try lift(p, node, at: rect)
+        XCTAssertTrue(try XCTUnwrap(preview.view.subviews.first).isScreens)
+    }
+
+    /// Stop the paragraph at a narrowing's clipped frame while a preview lifts.
+    private func narrowForPreview(_ node: NodeView, in p: Presenter) throws {
+        p.viewport.layer.speed = 0
+        p.viewport.layer.timeOffset = CACurrentMediaTime()
+        CATransaction.flush()
+        let height = node.bounds.height
+        UIView.animate(withDuration: 1, delay: 0, options: .curveLinear) {
+            p.apply(wireBatch([["op": "fieldContent", "id": node.id, "rect": [0, 0, 24, height]]]))
+        }
+        CATransaction.flush()
+        let box = try XCTUnwrap(node.textBoxLayer)
+        let resize = try XCTUnwrap(box.animation(forKey: "bounds.size"))
+        p.viewport.layer.timeOffset = resize.beginTime + resize.duration * 0.97
+        CATransaction.flush()
+        let clip = try XCTUnwrap(box.lines?.presentation())
+        let ink = try XCTUnwrap(node.textRasterLayer)
+        XCTAssertTrue(clip.masksToBounds)
+        XCTAssertLessThan(clip.frame.maxX, ink.frame.maxX)
     }
 
     func testATranslucentParagraphsRunLiftsItsWordsTranslucent() throws {

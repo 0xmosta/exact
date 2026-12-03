@@ -412,8 +412,11 @@ final class NodePoolIOSTests: XCTestCase {
         XCTAssertTrue(view.superview === holder.lines)
         let resize = CABasicAnimation(keyPath: "bounds.size")
         resize.duration = 1
+        resize.isAdditive = true
+        resize.fromValue = NSValue(cgSize: CGSize(width: 20, height: 0))
+        resize.toValue = NSValue(cgSize: .zero)
         holder.box.add(resize, forKey: "bounds.size")
-        holder.box.show(from: key.spec, to: key.spec)
+        XCTAssertTrue(holder.lines.layer.masksToBounds)
         view.layer.add(CATransition(), forKey: "exact.numeric")
         TextShadowLayer.apply([1, 1, 2, 255, 0, 0, 255], to: view.layer)
         view.layer.applyTextCast(view.coverage?.mask, headroom: 2, limit: nil)
@@ -433,8 +436,7 @@ final class NodePoolIOSTests: XCTestCase {
         XCTAssertTrue(holder.box.animationKeys()?.isEmpty ?? true)
         XCTAssertTrue(holder.lines.layer.animationKeys()?.isEmpty ?? true)
         XCTAssertTrue(view.layer.animationKeys()?.isEmpty ?? true)
-        XCTAssertEqual(holder.lines.layer.speed, 1)
-        XCTAssertEqual(holder.lines.layer.timeOffset, 0)
+        XCTAssertFalse(holder.lines.layer.masksToBounds)
         XCTAssertEqual(text.textRasterFrame, .zero)
         let next = TextRasterKey(spec: text.paragraphSpec(), size: text.bounds.size, box: text.paragraphBox(), scale: 1)
         text.textRasterKey = next

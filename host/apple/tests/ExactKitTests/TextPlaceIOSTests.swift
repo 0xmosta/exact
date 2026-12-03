@@ -3,15 +3,8 @@ import UIKit
 import XCTest
 @testable import ExactKit
 
-/// A paragraph's pixels and its place, apart (`NodeView.placeTextRaster`):
-/// the bitmap holds its words as laid out in their box, and the text's layer
-/// is framed at the box in its view, so a box that moves is a position UIKit's
-/// open animation carries, as it carries a label's frame, and its pixels are
-/// not painted again. Bands of a tall paragraph and an HDR shadow's cast are
-/// in that layer. Words laid out again while UIKit resizes their box
-/// cross-fade to their new lines over the resize. It needs UIKit, so a
-/// simulator runs it:
-///   bun host/apple/build.mjs --test --ios
+/// A paragraph's box moves and resizes with UIKit. Its ink and cast keep
+/// their place in that box, clipped to its travelling size during a resize.
 final class TextPlaceIOSTests: XCTestCase {
     private var window: UIWindow?
     private var session: ExactSession?
@@ -26,6 +19,8 @@ final class TextPlaceIOSTests: XCTestCase {
 
     /// A paragraph `style` `width` points wide in a 400-point window, its content box `box`, painted and shown.
     private func paragraph(_ label: String, text: String, style: [String: Any] = [:], width: Double = 400, height: Double = 40, box: [Double]) throws -> (Presenter, NodeView) {
+        session?.destroy()
+        window?.isHidden = true
         let session = ExactApp.shared.makeSession(label: label)
         self.session = session
         let p = session.presenter
@@ -53,8 +48,7 @@ final class TextPlaceIOSTests: XCTestCase {
         p.textRasters.settleVisible([node])
         // A frame shows it: its ink has a presentation copy, and the view is
         // shown (`Presenter.unshown`), so UIKit's animations move it
-        let end = Date().addingTimeInterval(2)
-        while node.textRasterLayer?.presentation() == nil || node.shown != .showed, Date() < end { RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.01)) }
+        waitFor("the paragraph is painted and shown") { node.textRasterLayer?.presentation() != nil && node.shown == .showed }
         XCTAssertTrue(node.textRasterReady, "painted")
         XCTAssertEqual(node.shown, .showed, "shown")
         return (p, node)
@@ -74,10 +68,16 @@ final class TextPlaceIOSTests: XCTestCase {
         }.first
     }
 
+    private func place(_ node: NodeView) throws -> CGPoint {
+        if let box = node.textBoxLayer { return box.frame.origin }
+        let ink = try XCTUnwrap(node.textRasterLayer), inBox = try XCTUnwrap(node.specs).inkFrame
+        return CGPoint(x: ink.frame.minX - inBox.minX, y: ink.frame.minY - inBox.minY)
+    }
+
     /// The Landmarks port's heading, its padding following the list's
     /// clearance as the sidebar comes in: the words keep their pixels and
     /// move with the animation from where they were, as a label's frame
-    /// would. Painted again, they showed at their end place at once.
+    /// would.
     func testAParagraphWhoseBoxMovesKeepsItsPixelsAndMovesInTheAnimation() throws {
         let (p, node) = try paragraph("text-box-moves", text: "Collections", box: [26, 0, 300, 40])
         let pixels = try XCTUnwrap(node.textRaster), before = try words(node)
@@ -90,6 +90,8 @@ final class TextPlaceIOSTests: XCTestCase {
         XCTAssertEqual(try words(node).minX - before.minX, 20, accuracy: 0.01, "the words are where the box is")
         let moving = try XCTUnwrap(slide(node), "they move inside the animation")
         XCTAssertEqual(moving.duration, 0.5, accuracy: 0.01, "UIKit's")
+        let lines = try XCTUnwrap(node.textBoxLayer?.lines)
+        XCTAssertFalse(lines.masksToBounds, "position alone never clips the ink")
     }
 
     /// A box that moves by a fraction of a pixel stays on the device's pixel
@@ -275,727 +277,684 @@ final class TextPlaceIOSTests: XCTestCase {
     }
     private static let fuji = "When seen at a distance, Mount Fuji presents a beautiful, nearly symmetric, often snow-capped profile and is Japan's tallest and most iconic mountain."
 
-    /// The words' lines and their box, which UIKit resizes.
-    private func relaid(_ node: NodeView) throws -> (lines: CALayer, box: CALayer) {
-        let box = try XCTUnwrap(node.textBoxLayer), lines = try XCTUnwrap(box.lines)
-        XCTAssertTrue(node.textRasterLayer?.superlayer === lines, "the ink is in the box's lines")
-        XCTAssertNotNil(box.animation(forKey: "bounds.size"), "UIKit resizes the box")
-        return (lines, box)
+    private func geometry(_ width: Double, height: Double = 200, left: Double = 16, top: Double = 0) -> [[String: Any]] {
+        [["op": "frame", "id": 2, "x": 0.0, "y": 0.0, "w": width + 32, "h": height + top],
+         ["op": "fieldContent", "id": 2, "rect": [left, top, width, height]]]
     }
 
-    /// The lines cross-fading: a fade on them, which Core Animation runs on their clock.
-    @discardableResult
-    private func fading(_ lines: CALayer) throws -> CATransition {
-        let fade = try XCTUnwrap(lines.animation(forKey: kCATransition) as? CATransition, "the new lines cross-fade in")
-        XCTAssertEqual(fade.type, .fade)
-        return fade
+    private func spring(_ p: Presenter, _ ops: [[String: Any]]) {
+        UIView.animate(springDuration: 0.5, bounce: 0) { p.apply(wireBatch(ops)) }
     }
 
-    /// Where the fade is at `time` in the box's time: the fade runs from 1 to
-    /// 2 in the lines' time, which their clock maps from the box's.
-    private func faded(_ lines: CALayer, at time: CFTimeInterval) throws -> CFTimeInterval {
-        let fade = try fading(lines)
-        let local = (time - lines.beginTime) * CFTimeInterval(lines.speed) + lines.timeOffset
-        return min(1, max(0, (local - fade.beginTime) / fade.duration))
+    private func resize(_ box: CALayer, file: StaticString = #filePath, line: UInt = #line) throws -> CAPropertyAnimation {
+        CATransaction.flush()
+        let animation = try XCTUnwrap(box.animation(forKey: "bounds.size") as? CAPropertyAnimation, "UIKit's resize", file: file, line: line)
+        XCTAssertTrue(animation.isAdditive, file: file, line: line)
+        if animation.speed != 0 { XCTAssertNotEqual(animation.beginTime, 0, file: file, line: line) }
+        return animation
     }
-
-    /// The box's time now.
-    private func now(_ box: CALayer) -> CFTimeInterval { box.convertTime(CACurrentMediaTime(), from: nil) }
 
     /// The viewport's clock, which every layer in it keeps, stopped at `time`.
-    private func stop(_ p: Presenter, at time: CFTimeInterval) {
+    private func stop(_ p: Presenter, at time: CFTimeInterval = CACurrentMediaTime()) {
         p.viewport.layer.speed = 0
         p.viewport.layer.timeOffset = time
         CATransaction.flush()
     }
 
-    /// The viewport's clock stopped where the paragraph is now.
-    private func stop(_ p: Presenter, _ node: NodeView) throws { stop(p, at: now(node.layer)) }
-
-    /// Where the paragraph's box is drawn in its view: its text box's place,
-    /// or, with none, its pixels' less where they lie in the box.
-    private func place(_ node: NodeView) throws -> CGPoint {
-        if let box = node.textBoxLayer { return box.frame.origin }
-        let ink = try XCTUnwrap(node.textRasterLayer), inBox = try XCTUnwrap(node.specs).inkFrame
-        return CGPoint(x: ink.frame.minX - inBox.minX, y: ink.frame.minY - inBox.minY)
-    }
-
-    /// A turn of the run loop after a commit, which the app's own turn makes
-    /// (one run inside a test was seen to leave it to the test's): the box
-    /// aims its fade.
-    private func turn() {
-        CATransaction.flush()
-        RunLoop.main.run(mode: .default, before: .distantPast)
-    }
-
-    /// The words the paragraph shows.
-    private func shownWords(_ node: NodeView) -> String? { node.textRasterSpec?.runs.map(\.text).joined() }
-
-    /// The Landmarks port's Info closing: the detail widens on UIKit's spring
-    /// and its paragraphs break their lines again. The new lines cross-fade
-    /// in over the resize, timed as Core Animation commits it: none of them
-    /// as the box sets out, half at its middle, all at its end.
-    func testAParagraphLaidOutAgainInsideAnAnimationCrossFadesItsLines() throws {
-        let (p, node) = try paragraph("text-relaid", text: Self.fuji, width: 300, height: 200, box: [16, 0, 268, 200])
-        let pixels = try XCTUnwrap(node.textRaster)
-        try stop(p, node)
-        UIView.animate(springDuration: 0.5, bounce: 0) {
-            p.apply(wireBatch([["op": "frame", "id": 2, "x": 0.0, "y": 0.0, "w": 400.0, "h": 200.0],
-                               ["op": "fieldContent", "id": 2, "rect": [16.0, 0.0, 368.0, 200.0]]]))
+    private func assertImmediate(_ node: NodeView, exceptRoll: Bool = false, file: StaticString = #filePath, line: UInt = #line) {
+        let ink = node.textRasterLayer, box = node.textBoxLayer, lines = box?.lines
+        XCTAssertNotNil(ink, file: file, line: line)
+        for layer in [ink, ink?.textCast].compactMap({ $0 }) {
+            for key in layer.animationKeys() ?? [] {
+                let roll = key == kCATransition && (layer.animation(forKey: key) as? CATransition)?.type == .push
+                XCTAssertTrue(exceptRoll && roll, "unexpected ink or cast animation \(key)", file: file, line: line)
+            }
         }
-        p.textRasters.settleVisible([node])
-        XCTAssertFalse(node.textRaster?.object === pixels.object, "painted again")
-        let (lines, box) = try relaid(node)
-        turn()
-        let resize = try XCTUnwrap(box.animation(forKey: "bounds.size"))
-        let end = resize.beginTime + resize.duration
-        XCTAssertEqual(try faded(lines, at: resize.beginTime), 0, accuracy: 1e-5, "the old lines as the box sets out")
-        XCTAssertEqual(try faded(lines, at: (resize.beginTime + end) / 2), 0.5, accuracy: 1e-5, "half way at its middle")
-        XCTAssertEqual(try faded(lines, at: end), 1, accuracy: 1e-5, "the new lines as it ends")
-        let shown = try XCTUnwrap(lines.presentation(), "committed")
-        XCTAssertEqual(shown.speed, lines.speed, "the lines' clock sent to the render server")
-        XCTAssertEqual(shown.beginTime, lines.beginTime)
+        if let box, let lines {
+            for key in lines.animationKeys() ?? [] {
+                let clip = lines.animation(forKey: key) as? CAPropertyAnimation
+                let resize = box.animation(forKey: key) as? CAPropertyAnimation
+                XCTAssertTrue(clip?.keyPath == "bounds.size" && clip?.isAdditive == true
+                    && resize?.keyPath == "bounds.size" && resize?.isAdditive == true,
+                    "unexpected clip animation \(key)", file: file, line: line)
+            }
+        }
+        for layer in [node.layer, box, lines, ink, ink?.textCast].compactMap({ $0 }) {
+            XCTAssertEqual(layer.speed, 1, file: file, line: line)
+            XCTAssertEqual(layer.beginTime, 0, file: file, line: line)
+            XCTAssertEqual(layer.timeOffset, 0, file: file, line: line)
+        }
     }
 
-    /// Info opening: the detail narrows, and its old pixels still cover it,
-    /// so a worker paints the new lines after the resize began. They fade in
-    /// from then to the resize's end.
-    func testNewLinesAWorkerPaintsFadeInOverTheRestOfTheResize() throws {
-        let (p, node) = try paragraph("text-relaid-worker", text: Self.fuji, height: 200, box: [16, 0, 368, 200])
-        let pixels = try XCTUnwrap(node.textRaster)
-        try stop(p, node)
-        UIView.animate(springDuration: 0.5, bounce: 0) {
-            p.apply(wireBatch([["op": "fieldContent", "id": 2, "rect": [16.0, 0.0, 268.0, 200.0]]]))
+    /// Compare the two presentation layers using the fixture's expected outsets.
+    @discardableResult
+    private func assertClip(_ node: NodeView, left: CGFloat = 0, right: CGFloat = 0, bottom: CGFloat = 0,
+                            file: StaticString = #filePath, line: UInt = #line) throws -> CGRect {
+        let box = try XCTUnwrap(node.textBoxLayer, file: file, line: line)
+        let lines = try XCTUnwrap(box.lines, file: file, line: line)
+        let shown = try XCTUnwrap(box.presentation(), file: file, line: line)
+        let clip = try XCTUnwrap(lines.presentation(), file: file, line: line)
+        let ink = try XCTUnwrap(node.textRasterLayer, file: file, line: line)
+        XCTAssertFalse(shown.masksToBounds, file: file, line: line)
+        XCTAssertTrue(lines.masksToBounds, file: file, line: line)
+        XCTAssertTrue(clip.masksToBounds, file: file, line: line)
+        XCTAssertEqual(clip.frame.minX, -left, accuracy: 0.02, file: file, line: line)
+        XCTAssertLessThanOrEqual(clip.frame.minY, 0, file: file, line: line)
+        XCTAssertLessThanOrEqual(clip.frame.minY, ink.frame.minY + 0.02, file: file, line: line)
+        XCTAssertEqual(clip.frame.maxX, shown.bounds.width + right, accuracy: right == 0 ? 0.02 : 0.5, file: file, line: line)
+        XCTAssertEqual(clip.frame.maxY, shown.bounds.height + bottom, accuracy: bottom == 0 ? 0.02 : 0.5, file: file, line: line)
+        XCTAssertTrue(ink.superlayer === lines, file: file, line: line)
+        let pixels = try XCTUnwrap(ink.presentation(), file: file, line: line)
+        let at = shown.convert(pixels.frame.origin, from: clip)
+        XCTAssertEqual(at.x, ink.frame.minX, accuracy: 0.01, file: file, line: line)
+        XCTAssertEqual(at.y, ink.frame.minY, accuracy: 0.01, file: file, line: line)
+        return shown.frame
+    }
+
+    private func assertUnclipped(_ box: TextBoxLayer, file: StaticString = #filePath, line: UInt = #line) throws {
+        let lines = try XCTUnwrap(box.lines, file: file, line: line)
+        XCTAssertFalse(box.masksToBounds, file: file, line: line)
+        XCTAssertFalse(lines.masksToBounds, file: file, line: line)
+        XCTAssertTrue(lines.animationKeys()?.isEmpty ?? true, file: file, line: line)
+    }
+
+    /// The raster's image is assigned to the ink that UIKit actually displays.
+    private func assertDisplayedRaster(_ node: NodeView, file: StaticString = #filePath, line: UInt = #line) throws {
+        let ink = try XCTUnwrap(node.textRasterLayer, file: file, line: line)
+        switch try XCTUnwrap(node.textRaster, file: file, line: line) {
+        case .pixels(let image):
+            XCTAssertTrue((ink.contents as AnyObject?) === image, file: file, line: line)
+        case .drawn(let drawing):
+            let view = try XCTUnwrap(ink.delegate as? CoverageImageView, file: file, line: line)
+            let coverage = try XCTUnwrap(view.coverage, file: file, line: line)
+            XCTAssertTrue(coverage.drawing === drawing, file: file, line: line)
+            XCTAssertTrue(view.image?.cgImage === coverage.mask, file: file, line: line)
+        case .coverage(let coverage):
+            let view = try XCTUnwrap(ink.delegate as? CoverageImageView, file: file, line: line)
+            XCTAssertTrue(view.image?.cgImage === coverage.mask, file: file, line: line)
         }
-        XCTAssertTrue(node.textRaster?.object === pixels.object, "a worker paints them")
-        CATransaction.flush() // the resize commits
+    }
+
+    /// A paragraph shows its newly wrapped words in the first frame of a
+    /// timed or spring resize, in both directions, with either kind of ink.
+    func testRewrappedLinesShowAtOnceInSpringAndTimedResizes() throws {
+        for timed in [false, true] {
+            for widening in [true, false] {
+                let from = widening ? 168.0 : 368.0, to = widening ? 368.0 : 168.0
+                let height = widening ? 240.0 : 100.0
+                let style: [String: Any] = timed ? ["text_color": ["cs": [["s": "srgb-linear", "v": [4.0, 4.0, 4.0, 1.0]]]]] : [:]
+                let (p, node) = try paragraph("text-relaid", text: Self.fuji, style: style,
+                                              width: from + 32, height: height, box: [16, 0, from, height])
+                let before = try XCTUnwrap(node.textRaster)
+                let oldHeight = try XCTUnwrap(node.textRasterLayer).frame.height
+                stop(p)
+                RegionTextExecutor.queue.isSuspended = true
+                defer { RegionTextExecutor.queue.isSuspended = false }
+                let change = {
+                    // Invalidate the wrap before the old raster can adopt the expanded frame.
+                    p.apply(wireBatch(Array(self.geometry(to, height: 240).reversed())))
+                }
+                if timed { UIView.animate(withDuration: 0.3, delay: 0, options: .curveEaseInOut, animations: change) }
+                else { UIView.animate(springDuration: 0.5, bounce: 0, animations: change) }
+                XCTAssertTrue(node.textRasterReady, "batch paint for \(from) → \(to), timed: \(timed)")
+                XCTAssertFalse(node.textRaster?.object === before.object)
+                let ink = try XCTUnwrap(node.textRasterLayer)
+                XCTAssertEqual(ink.delegate is CoverageImageView, !timed)
+                try assertDisplayedRaster(node)
+                XCTAssertEqual(ink.frame.height < oldHeight, widening, "the lines wrap at the new width")
+                XCTAssertEqual(node.textRasterKey?.box.width, CGFloat(to))
+                assertImmediate(node)
+
+                let box = try XCTUnwrap(node.textBoxLayer)
+                let animation = try resize(box)
+                for fraction in [0.0, 0.15, 0.5, 0.8] {
+                    stop(p, at: animation.beginTime + fraction * animation.duration)
+                    let shown = try assertClip(node)
+                    XCTAssertEqual(try XCTUnwrap(ink.presentation()).frame, ink.frame, "the new ink is in place from the start")
+                    if fraction == 0 { XCTAssertEqual(shown.width, from, accuracy: 0.5) }
+                    if fraction == 0.15 {
+                        XCTAssertGreaterThan(shown.width, min(from, to))
+                        XCTAssertLessThan(shown.width, max(from, to))
+                    }
+                }
+                box.removeAnimation(forKey: "bounds.size")
+                CATransaction.flush()
+                try assertUnclipped(box)
+                XCTAssertFalse(try XCTUnwrap(box.lines?.presentation()).masksToBounds)
+            }
+        }
+    }
+
+    /// A delayed widening shows its new lines at the old width while it waits.
+    func testDelayedResizeHasNewPixelsAndClipsAtTheStartingSize() throws {
+        let (p, node) = try paragraph("text-relaid-delay", text: Self.fuji, width: 200, height: 200, box: [16, 0, 168, 200])
+        let before = try XCTUnwrap(node.textRaster)
+        stop(p)
+        RegionTextExecutor.queue.isSuspended = true
+        defer { RegionTextExecutor.queue.isSuspended = false }
+        // Invalidate the wrap before the old raster can adopt the expanded frame.
+        UIView.animate(withDuration: 0.3, delay: 0.4) { p.apply(wireBatch(Array(self.geometry(368).reversed()))) }
+        XCTAssertTrue(node.textRasterReady, "the batch paints the new lines")
         let box = try XCTUnwrap(node.textBoxLayer)
-        let resize = try XCTUnwrap(box.animation(forKey: "bounds.size"))
-        let then = resize.beginTime + resize.duration * 0.2
-        stop(p, at: then)
-        p.textRasters.settleVisible([node])
-        XCTAssertFalse(node.textRaster?.object === pixels.object, "painted again")
-        let (lines, _) = try relaid(node)
-        turn()
-        XCTAssertEqual(try faded(lines, at: then), 0, accuracy: 1e-5, "the old lines when the new ones came")
-        XCTAssertEqual(try faded(lines, at: resize.beginTime + resize.duration), 1, accuracy: 1e-5, "the new ones as the resize ends")
+        let animation = try resize(box)
+        XCTAssertFalse(node.textRaster?.object === before.object, "the new paint is present during the delay")
+        try assertDisplayedRaster(node)
+        assertImmediate(node)
+        stop(p, at: animation.beginTime - 0.1)
+        XCTAssertEqual(try assertClip(node).width, 168, accuracy: 0.5)
+        stop(p, at: animation.beginTime + animation.duration / 2)
+        XCTAssertGreaterThan(try assertClip(node).width, 168)
     }
 
-    /// A gesture that holds the resize (UIKit pauses its animator and sets
-    /// how far it is), scrubs it forward and back, then lets it run on and
-    /// back: the fade is held where the finger has the resize, and runs on
-    /// with it, toward the new lines or back to the old ones, aimed when
-    /// UIKit re-times its animation on the box. It ends when UIKit's animator
-    /// finishes and removes the resize.
-    func testTheFadeFollowsAGestureThatHoldsAndScrubsTheResize() throws {
-        let (p, node) = try paragraph("text-relaid-gesture", text: Self.fuji, width: 300, height: 200, box: [16, 0, 268, 200])
-        let animator = UIViewPropertyAnimator(duration: 1, curve: .easeInOut) {
-            p.apply(wireBatch([["op": "frame", "id": 2, "x": 0.0, "y": 0.0, "w": 400.0, "h": 200.0],
-                               ["op": "fieldContent", "id": 2, "rect": [16.0, 0.0, 368.0, 200.0]]]))
+    /// A vibrant paragraph first painted inside an animation takes its
+    /// box's place and size at once, as a new view does.
+    func testAVibrantParagraphFirstPaintedInAnAnimationIsNotClipped() throws {
+        let (p, _) = try paragraph("text-vibrant-first-paint", text: "Collections", box: [0, 0, 400, 40])
+        UIView.animate(withDuration: 0.5) {
+            p.apply(wireBatch([
+                ["op": "create", "id": 3, "kind": "view", "props": ["backgroundMaterial": "ultra-thin"],
+                 "style": ["overflow_x": "hidden", "overflow_y": "hidden"]],
+                ["op": "create", "id": 4, "kind": "text", "props": ["text": "Vibrant words"],
+                 "style": ["font_size": 20.0, "text_color": [0.0, 0.0, 0.0, 255.0], "system_colors": ["text_color": "-apple-system-label"]]],
+                ["op": "children", "id": 3, "ids": [4]],
+                ["op": "children", "id": 1, "ids": [2, 3]],
+                ["op": "frame", "id": 3, "x": 0.0, "y": 100.0, "w": 400.0, "h": 100.0],
+                ["op": "frame", "id": 4, "x": 0.0, "y": 0.0, "w": 400.0, "h": 60.0],
+                ["op": "fieldContent", "id": 4, "rect": [20.0, 10.0, 300.0, 40.0]],
+            ]))
+            p.paintVisibleText()
         }
+        let node = try XCTUnwrap(p.views[4])
+        XCTAssertTrue(node.textRasterReady, "painted inside the animation")
+        XCTAssertNotNil(node.vibrancyView, "a system colour on a blur is vibrant")
+        let box = try XCTUnwrap(node.textBoxLayer)
+        XCTAssertEqual(box.bounds.size, CGSize(width: 300, height: 40))
+        XCTAssertNil(box.animationKeys(), "the box does not travel from a place the paragraph never showed at")
+        try assertUnclipped(box)
+    }
+
+    /// After a single widening finishes, overflow is visible again at rest.
+    func testTheClipIsRemovedWhenAResizeFinishes() throws {
+        let (p, node) = try paragraph("text-relaid-ends", text: Self.fuji, width: 200, height: 200, box: [16, 0, 168, 200])
+        spring(p, geometry(368))
+        let box = try XCTUnwrap(node.textBoxLayer), lines = try XCTUnwrap(box.lines)
+        _ = try resize(box)
+        XCTAssertTrue(lines.masksToBounds)
+        waitFor("UIKit's resize completes and its clip is removed") {
+            box.animation(forKey: "bounds.size") == nil && !lines.masksToBounds
+        }
+        try assertUnclipped(box)
+        p.apply(wireBatch(geometry(268)))
+        p.textRasters.settleVisible([node])
+        try assertUnclipped(box)
+        assertImmediate(node)
+    }
+
+    /// Once the box's resize has ended, interrupting its remaining clip
+    /// copy lets the paragraph show overflow again.
+    func testAnInterruptedClipIsReleasedWhenTheBoxResizeIsGone() throws {
+        let (p, node) = try paragraph("text-relaid-interrupted-end", text: "Mount Fuji", width: 200, height: 200, box: [16, 0, 168, 200])
+        stop(p)
+        UIView.animate(withDuration: 0.3) { p.apply(wireBatch(self.geometry(368))) }
+        let box = try XCTUnwrap(node.textBoxLayer), lines = try XCTUnwrap(box.lines)
+        let animation = try resize(box)
+        lines.speed = 0
+        lines.timeOffset = animation.beginTime
+        p.viewport.layer.timeOffset = 0
+        p.viewport.layer.speed = 1
+        CATransaction.flush()
+        waitFor("the box resize finishes without the paused clip", cap: 5) { box.animation(forKey: "bounds.size") == nil }
+        XCTAssertNotNil(lines.animation(forKey: "bounds.size"))
+        XCTAssertTrue(lines.masksToBounds)
+        lines.removeAnimation(forKey: "bounds.size")
+        CATransaction.flush()
+        waitFor("the interrupted copy releases the clip", cap: 5) { !lines.masksToBounds }
+        try assertUnclipped(box)
+    }
+
+    /// A paragraph keeps clipping to its travelling box when Core
+    /// Animation interrupts only the clip's copy.
+    func testAnInterruptedClipIsMirroredAgainWhileTheBoxResizes() throws {
+        let (p, node) = try paragraph("text-relaid-interrupted", text: "Mount Fuji", width: 200, height: 200, box: [16, 0, 168, 200])
+        stop(p)
+        spring(p, geometry(368))
+        let box = try XCTUnwrap(node.textBoxLayer), lines = try XCTUnwrap(box.lines)
+        let animation = try resize(box)
+        stop(p, at: animation.beginTime + animation.duration * 0.25)
+        let before = try assertClip(node)
+        let interrupted = try XCTUnwrap(lines.animation(forKey: "bounds.size"))
+        lines.removeAnimation(forKey: "bounds.size")
+        CATransaction.flush()
+        waitFor("the interrupted clip is mirrored again", cap: 5) {
+            guard let current = lines.animation(forKey: "bounds.size") else { return false }
+            return current.delegate !== interrupted.delegate
+        }
+        XCTAssertNotNil(box.animation(forKey: "bounds.size"))
+        XCTAssertEqual(try assertClip(node).width, before.width, accuracy: 0.02)
+        stop(p, at: animation.beginTime + animation.duration * 0.5)
+        XCTAssertGreaterThan(try assertClip(node).width, before.width)
+    }
+
+    /// A retained resize keeps clipping after it reaches its final size
+    /// and releases the clip when the box drops the animation.
+    func testAFinishedResizeKeepsItsClipWhileRetained() throws {
+        let (p, node) = try paragraph("text-relaid-retained", text: "Mount Fuji", width: 200, height: 200, box: [16, 0, 168, 200])
+        stop(p)
+        spring(p, geometry(368))
+        let box = try XCTUnwrap(node.textBoxLayer), lines = try XCTUnwrap(box.lines)
+        let animation = (try resize(box)).copy() as! CAPropertyAnimation
+        animation.delegate = nil
+        animation.isRemovedOnCompletion = false
+        animation.fillMode = .forwards
+        box.add(animation, forKey: "bounds.size")
+        CATransaction.flush()
+        let mirror = try XCTUnwrap(lines.animation(forKey: "bounds.size"))
+        stop(p, at: animation.beginTime + animation.duration * 1.1)
+        let ending = try XCTUnwrap(mirror.delegate)
+        ending.animationDidStop?(mirror, finished: true)
+        XCTAssertTrue(lines.animation(forKey: "bounds.size") === mirror)
+        XCTAssertEqual(try assertClip(node).width, 368, accuracy: 0.02)
+        box.removeAnimation(forKey: "bounds.size")
+        try assertUnclipped(box)
+    }
+
+    /// A paragraph with two overlapping size animations stays clipped when
+    /// the shorter one ends, and shows overflow again after the longer one ends.
+    func testTheClipStaysUntilBothOverlappingResizesFinish() throws {
+        let (p, node) = try paragraph("text-relaid-overlap", text: "Mount Fuji", width: 200, height: 200, box: [16, 0, 168, 200])
+        UIView.animate(withDuration: 0.3) { p.apply(wireBatch(self.geometry(368))) }
+        let box = try XCTUnwrap(node.textBoxLayer), lines = try XCTUnwrap(box.lines)
+        _ = try resize(box)
+        let second = CABasicAnimation(keyPath: "bounds.size")
+        second.isAdditive = true
+        second.fromValue = NSValue(cgSize: CGSize(width: 0, height: -20))
+        second.toValue = NSValue(cgSize: .zero)
+        second.duration = 1
+        second.speed = 0
+        second.timeOffset = 0.5
+        box.add(second, forKey: "height resize")
+        XCTAssertNotNil(lines.animation(forKey: "bounds.size"))
+        XCTAssertNotNil(lines.animation(forKey: "height resize"))
+        CATransaction.flush()
+        waitFor("the shorter resize finishes", cap: 5) { lines.animation(forKey: "bounds.size") == nil }
+        XCTAssertNotNil(lines.animation(forKey: "height resize"))
+        let shown = try assertClip(node)
+        XCTAssertEqual(shown.width, 368, accuracy: 0.02)
+        XCTAssertEqual(shown.height, 190, accuracy: 0.02)
+        second.speed = 1
+        box.add(second, forKey: "height resize")
+        CATransaction.flush()
+        waitFor("the longer resize releases the clip", cap: 5) { !lines.masksToBounds }
+        try assertUnclipped(box)
+    }
+
+    /// UIKit replaces a paragraph's resize under the same animation key.
+    /// The first copy's delayed stop leaves the second copy clipping.
+    func testAReplacedResizeCannotRemoveTheLaterClip() throws {
+        let (p, node) = try paragraph("text-relaid-replaced", text: "Mount Fuji", width: 200, height: 200, box: [16, 0, 168, 200])
+        let animator = UIViewPropertyAnimator(duration: 1, curve: .easeInOut) { p.apply(wireBatch(self.geometry(368))) }
+        stop(p)
         animator.startAnimation()
         defer { if animator.state == .active { animator.stopAnimation(true) } }
-        p.textRasters.settleVisible([node])
-        turn()
-        let (lines, box) = try relaid(node)
-        let fade = try fading(lines)
-        let taken = try faded(lines, at: now(box))
+        CATransaction.flush()
+        let box = try XCTUnwrap(node.textBoxLayer), lines = try XCTUnwrap(box.lines)
+        let old = try XCTUnwrap(lines.animation(forKey: "bounds.size"))
+        let oldDelegate = try XCTUnwrap(old.delegate)
         animator.pauseAnimation()
-        animator.fractionComplete = 0.3
-        turn()
-        XCTAssertEqual(lines.speed, 0, "held while the finger holds it")
-        let held = try faded(lines, at: now(box))
-        XCTAssertEqual(held, taken, accuracy: 0.02, "where it was when the finger took hold, though the resize went to 0.3")
-        for (fraction, more) in [(0.7, true), (0.4, false)] {
-            let before = try faded(lines, at: now(box))
-            animator.fractionComplete = fraction
-            turn()
-            let after = try faded(lines, at: now(box))
-            XCTAssertEqual(after > before, more, "with the finger to \(fraction)")
-            XCTAssertTrue(lines.animation(forKey: kCATransition) === fade, "the same fade")
+        animator.fractionComplete = 0.4
+        CATransaction.flush()
+        let current = try XCTUnwrap(lines.animation(forKey: "bounds.size"))
+        XCTAssertFalse(current.delegate === oldDelegate)
+        for finished in [true, false] {
+            oldDelegate.animationDidStop?(old, finished: finished)
+            XCTAssertTrue(lines.animation(forKey: "bounds.size") === current)
         }
-        XCTAssertGreaterThan(try faded(lines, at: now(box)), held, "0.4 is past where it took hold")
+        CATransaction.flush()
+        try assertClip(node)
+    }
+
+    /// A bouncy widening takes the clip past the paragraph's final width
+    /// and brings it back with the box.
+    func testTheClipTravelsPastTheFinalBoxInABouncyResize() throws {
+        let (p, node) = try paragraph("text-relaid-bounce", text: Self.fuji, width: 200, height: 200, box: [16, 0, 168, 200])
+        stop(p)
+        UIView.animate(springDuration: 0.8, bounce: 0.6) { p.apply(wireBatch(self.geometry(368))) }
+        p.textRasters.settleVisible([node])
+        let box = try XCTUnwrap(node.textBoxLayer), animation = try resize(box)
+        var peak: CGFloat = 0
+        for step in 0...19 {
+            stop(p, at: animation.beginTime + animation.duration * Double(step) / 20)
+            let shown = try assertClip(node)
+            peak = max(peak, shown.width)
+            if step == 19 { XCTAssertLessThan(abs(shown.width - 368), 2, "the box has come back") }
+        }
+        XCTAssertGreaterThan(peak, 388, "the box overshoots its final size")
+    }
+
+    /// A paragraph moves and widens while its indented first word stays in
+    /// the padding at the travelling origin.
+    func testResizeKeepsInkInThePaddingAndAtTheTravellingOrigin() throws {
+        let (p, node) = try paragraph("text-relaid-indent", text: Self.fuji, style: ["text_indent": -80.0],
+                                      width: 260, height: 200, box: [90, 0, 168, 200])
+        stop(p)
+        spring(p, geometry(368, left: 84, top: 20))
+        p.textRasters.settleVisible([node])
+        CATransaction.flush()
+        let box = try XCTUnwrap(node.textBoxLayer), animation = try resize(box)
+        let left = -((try XCTUnwrap(node.textRasterLayer)).frame.minX)
+        XCTAssertGreaterThan(left, 70, "the first word reaches into the padding")
+        XCTAssertNotNil(box.animation(forKey: "position"))
+        stop(p, at: animation.beginTime + animation.duration * 0.15)
+        let travelling = try assertClip(node, left: left)
+        XCTAssertGreaterThan(travelling.minY, 0)
+        XCTAssertLessThan(travelling.minY, box.frame.minY)
+        box.removeAllAnimations()
+        try assertUnclipped(box)
+        XCTAssertLessThan(try words(node).minX, box.frame.minX - 70)
+    }
+
+    /// A narrowing clips its old lines at the travelling edge while workers
+    /// wait. New lines and their deeper HDR cast take over together on arrival.
+    func testAWorkerReplacesInkAndHDRCastTogether() throws {
+        let hdr: [String: Any] = ["cs": [["s": "srgb-linear", "v": [4.0, 4.0, 4.0, 1.0]]], "c": [255.0, 255.0, 255.0, 255.0]]
+        for duringResize in [true, false] {
+            let text = Array(repeating: "MMMMMMMMMM", count: 6).joined(separator: " ")
+            let (p, node) = try paragraph("text-relaid-worker", text: text,
+                style: ["font_family": "Menlo", "line_height": "20px", "text_shadow": ["o": [3.0, 18.0], "b": 0.0, "c": hdr]],
+                height: 80, box: [16, 0, 368, 80])
+            let ink = try XCTUnwrap(node.textRasterLayer), cast = try XCTUnwrap(ink.textCast)
+            let oldInk = try XCTUnwrap(ink.contents as AnyObject?), oldCast = try XCTUnwrap(cast.contents as AnyObject?)
+            stop(p)
+            RegionTextExecutor.queue.isSuspended = true
+            defer { RegionTextExecutor.queue.isSuspended = false }
+            spring(p, [["op": "fieldContent", "id": 2, "rect": [16.0, 0.0, 168.0, 80.0]]])
+            _ = p.refreshVisibleText()
+            XCTAssertGreaterThan(p.textRasters.inFlight, 0)
+            let box = try XCTUnwrap(node.textBoxLayer), animation = try resize(box)
+            XCTAssertGreaterThan(ink.frame.maxX, 168)
+            for fraction in [0.0, 0.2, 0.6] {
+                stop(p, at: animation.beginTime + animation.duration * fraction)
+                XCTAssertTrue((ink.contents as AnyObject?) === oldInk)
+                XCTAssertTrue((cast.contents as AnyObject?) === oldCast)
+                let shown = try assertClip(node)
+                XCTAssertEqual(shown.height, 80, accuracy: 0.02)
+                if fraction == 0 { XCTAssertEqual(shown.width, 368, accuracy: 0.02) }
+                if fraction == 0.6 { XCTAssertLessThan(shown.width, ink.frame.maxX) }
+            }
+            if !duringResize { box.removeAllAnimations() }
+            RegionTextExecutor.queue.isSuspended = false
+            waitFor("the worker publishes the narrow raster") { node.textRasterSettled }
+            XCTAssertFalse((ink.contents as AnyObject?) === oldInk)
+            XCTAssertFalse((cast.contents as AnyObject?) === oldCast)
+            XCTAssertTrue(ink.textCast === cast)
+            XCTAssertTrue(ink.superlayer === cast.superlayer)
+            XCTAssertEqual(ink.frame, cast.frame)
+            XCTAssertEqual(cast.frame.maxY, 136, accuracy: 0.02)
+            assertImmediate(node)
+            CATransaction.flush()
+            if duringResize { try assertClip(node, right: 5.33, bottom: 56) }
+            else { try assertUnclipped(box) }
+        }
+    }
+
+    /// An unbroken word already visible beyond a narrow paragraph stays
+    /// visible as its box widens over it and the new raster arrives.
+    func testWideningKeepsAnOverflowingWordVisible() throws {
+        let (p, node) = try paragraph("text-relaid-wide-word", text: String(repeating: "M", count: 8),
+                                      height: 80, box: [16, 0, 100, 80])
+        let ink = try XCTUnwrap(node.textRasterLayer)
+        XCTAssertEqual(ink.frame.maxX, 150.67, accuracy: 0.5)
+        stop(p)
+        spring(p, [["op": "fieldContent", "id": 2, "rect": [16.0, 0.0, 200.0, 80.0]]])
+        p.textRasters.settleVisible([node])
+        XCTAssertEqual(node.textRasterKey?.box.width, 200)
+        let box = try XCTUnwrap(node.textBoxLayer), animation = try resize(box)
+        for fraction in [0.0, 0.1, 0.3, 0.7] {
+            stop(p, at: animation.beginTime + fraction * animation.duration)
+            let shown = try assertClip(node, right: 35)
+            if fraction == 0 { XCTAssertEqual(shown.width, 100, accuracy: 0.02) }
+            XCTAssertGreaterThanOrEqual(try XCTUnwrap(box.lines?.presentation()).frame.maxX + 0.02, ink.frame.maxX)
+        }
+        p.apply(wireBatch([["op": "props", "id": 2, "set": ["text": "MMMM"]]]))
+        p.textRasters.settleVisible([node])
+        CATransaction.flush()
+        XCTAssertLessThan(ink.frame.maxX, 100)
+        try assertClip(node)
+    }
+
+    /// An unbroken word that overflows a narrowing stays whole when the
+    /// paragraph widens again before that first resize ends.
+    func testASecondResizeKeepsAnOverflowingWordVisible() throws {
+        let (p, node) = try paragraph("text-relaid-repeated-word", text: String(repeating: "M", count: 9),
+                                      height: 80, box: [16, 0, 200, 80])
+        stop(p)
+        UIView.animate(withDuration: 1, delay: 0, options: .curveLinear) {
+            p.apply(wireBatch([["op": "fieldContent", "id": 2, "rect": [16.0, 0.0, 100.0, 80.0]]]))
+        }
+        p.textRasters.settleVisible([node])
+        let box = try XCTUnwrap(node.textBoxLayer), first = try resize(box)
+        XCTAssertEqual(node.specs?.paintedSize.width, 100)
+        let turn = first.beginTime + first.duration * 0.5
+        stop(p, at: turn)
+        XCTAssertEqual(try XCTUnwrap(box.presentation()).bounds.width, 150, accuracy: 0.02)
+        let before = try XCTUnwrap(box.lines?.presentation()).frame.maxX
+        XCTAssertEqual(before, 201.67, accuracy: 0.5)
+        XCTAssertNotNil(box.animation(forKey: "bounds.size"))
+
+        let duration = 2.0
+        UIView.animate(withDuration: duration, delay: 0, options: .curveLinear) {
+            p.apply(wireBatch([["op": "fieldContent", "id": 2, "rect": [16.0, 0.0, 200.0, 80.0]]]))
+        }
+        p.textRasters.settleVisible([node])
+        _ = try resize(box)
+        let ink = try XCTUnwrap(node.textRasterLayer)
+        XCTAssertEqual(node.specs?.paintedSize.width, 200)
+        XCTAssertEqual(ink.frame.maxX, 151.67, accuracy: 0.5)
+        // The narrowing ends a quarter of the way through the widening and takes the box to 125 points.
+        for (fraction, width) in [(0.0, 150.0), (0.1, 140.0), (0.25, 125.0), (0.3, 130.0), (0.7, 170.0)] {
+            stop(p, at: turn + duration * fraction)
+            XCTAssertEqual(try assertClip(node, right: 51.67).width, width, accuracy: 0.5)
+            let edge = try XCTUnwrap(box.lines?.presentation()).frame.maxX
+            if fraction == 0 { XCTAssertEqual(edge, before, accuracy: 0.5) }
+            XCTAssertGreaterThanOrEqual(edge + 0.02, ink.frame.maxX)
+        }
+        let paused = CABasicAnimation(keyPath: "bounds.size")
+        paused.isAdditive = true
+        paused.fromValue = NSValue(cgSize: CGSize(width: -30, height: 0))
+        paused.toValue = paused.fromValue
+        paused.duration = 1
+        paused.speed = 0
+        paused.timeOffset = 0.5
+        box.add(paused, forKey: "bounds.size")
+        CATransaction.flush()
+        try assertClip(node, right: 51.67)
+    }
+
+    /// A batch that changes a paragraph's width twice widens it from the
+    /// width the last frame showed, and an overflowing word stays whole.
+    func testTwoSizeChangesInOneBatchKeepAnOverflowingWordVisible() throws {
+        let (p, node) = try paragraph("text-relaid-two-steps", text: String(repeating: "M", count: 9),
+                                      height: 80, box: [16, 0, 100, 80])
+        XCTAssertNil(node.textBoxLayer, "the first change makes the box")
+        stop(p)
+        spring(p, [["op": "fieldContent", "id": 2, "rect": [16.0, 0.0, 150.0, 80.0]],
+                   ["op": "fieldContent", "id": 2, "rect": [16.0, 0.0, 200.0, 80.0]]])
+        p.textRasters.settleVisible([node])
+        XCTAssertEqual(node.specs?.paintedSize.width, 200)
+        let box = try XCTUnwrap(node.textBoxLayer), animation = try resize(box)
+        XCTAssertEqual(box.animationKeys()?.filter { $0.hasPrefix("bounds.size") }.count, 2)
+        for fraction in [0.0, 0.3] {
+            stop(p, at: animation.beginTime + fraction * animation.duration)
+            let shown = try assertClip(node, right: 51.67)
+            if fraction == 0 { XCTAssertEqual(shown.width, 100, accuracy: 0.02) }
+        }
+    }
+
+    /// Lines visible below a fixed-height paragraph stay visible while its
+    /// box grows down over them.
+    func testGrowingKeepsOverflowingLinesVisible() throws {
+        let text = Array(repeating: "MMMM", count: 5).joined(separator: "\n")
+        let (p, node) = try paragraph("text-relaid-tall-lines", text: text,
+            style: ["font_family": "Menlo", "white_space": "pre", "line_height": "20px"], height: 160, box: [16, 0, 200, 40])
+        let ink = try XCTUnwrap(node.textRasterLayer)
+        XCTAssertEqual(ink.frame.maxY, 102, accuracy: 0.5)
+        stop(p)
+        spring(p, [["op": "fieldContent", "id": 2, "rect": [16.0, 0.0, 200.0, 140.0]]])
+        p.textRasters.settleVisible([node])
+        XCTAssertEqual(node.textRasterKey?.box.height, 140)
+        let box = try XCTUnwrap(node.textBoxLayer), animation = try resize(box)
+        for fraction in [0.0, 0.1, 0.3, 0.7] {
+            stop(p, at: animation.beginTime + fraction * animation.duration)
+            let shown = try assertClip(node, bottom: 62)
+            if fraction == 0 { XCTAssertEqual(shown.height, 40, accuracy: 0.02) }
+            XCTAssertGreaterThanOrEqual(try XCTUnwrap(box.lines?.presentation()).frame.maxY + 0.02, ink.frame.maxY)
+        }
+    }
+
+    /// A transparent text shadow with a long offset leaves the clip right
+    /// at the travelling edge.
+    func testATransparentShadowAddsNoReachToTheClip() throws {
+        let (p, node) = try paragraph("text-relaid-clear-shadow", text: "Ink",
+            style: ["text_shadow": ["o": [200.0, 0.0], "b": 0.0, "c": [0.0, 0.0, 0.0, 0.0]]], height: 80, box: [16, 0, 100, 80])
+        let ink = try XCTUnwrap(node.textRasterLayer)
+        XCTAssertEqual(ink.shadowColor?.alpha, 0)
+        XCTAssertEqual(ink.shadowOffset.width, 200)
+        stop(p)
+        spring(p, [["op": "fieldContent", "id": 2, "rect": [16.0, 0.0, 180.0, 80.0]]])
+        p.textRasters.settleVisible([node])
+        let box = try XCTUnwrap(node.textBoxLayer), animation = try resize(box)
+        stop(p, at: animation.beginTime + animation.duration * 0.2)
+        try assertClip(node)
+    }
+
+    /// The clip encloses the offset and blurred cast of a paragraph's SDR
+    /// text shadow while the paragraph widens.
+    func testAShadowCastByCoreAnimationAddsReachToTheClip() throws {
+        let (p, node) = try paragraph("text-relaid-sdr-shadow", text: "MMMM",
+            style: ["font_family": "Menlo", "text_shadow": ["o": [90.0, 0.0], "b": 8.0, "c": [0.0, 0.0, 0.0, 255.0]]],
+            height: 80, box: [16, 0, 100, 80])
+        let ink = try XCTUnwrap(node.textRasterLayer)
+        XCTAssertEqual(ink.shadowRadius, 4)
+        XCTAssertEqual(ink.shadowOffset.width, 90)
+        XCTAssertNil(ink.textCast)
+        stop(p)
+        spring(p, [["op": "fieldContent", "id": 2, "rect": [16.0, 0.0, 120.0, 80.0]]])
+        p.textRasters.settleVisible([node])
+        let box = try XCTUnwrap(node.textBoxLayer), animation = try resize(box)
+        for fraction in [0.0, 0.2, 0.6] {
+            stop(p, at: animation.beginTime + fraction * animation.duration)
+            try assertClip(node, right: 70.33)
+            XCTAssertEqual(try XCTUnwrap(box.lines?.presentation()).frame.minY, -13.33, accuracy: 0.5)
+        }
+    }
+
+    /// A paragraph's resize follows a scrubbed gesture, continues forward, then
+    /// plays back to its starting width with the clip following each frame.
+    func testTheClipFollowsAPropertyAnimatorThroughScrubbingAndReversal() throws {
+        let (p, node) = try paragraph("text-relaid-gesture", text: "Mount Fuji", width: 200, height: 200, box: [16, 0, 168, 200])
+        let animator = UIViewPropertyAnimator(duration: 1, curve: .easeInOut) { p.apply(wireBatch(self.geometry(368))) }
+        stop(p)
+        animator.startAnimation()
+        defer { if animator.state == .active { animator.stopAnimation(true) } }
+        CATransaction.flush()
+        let box = try XCTUnwrap(node.textBoxLayer)
+        animator.pauseAnimation()
+        var widths: [CGFloat] = []
+        for fraction in [0.25, 0.7, 0.4] {
+            animator.fractionComplete = fraction
+            CATransaction.flush()
+            XCTAssertEqual(try resize(box).speed, 0)
+            widths.append(try assertClip(node).width)
+        }
+        XCTAssertGreaterThan(widths[1], widths[0])
+        XCTAssertLessThan(widths[2], widths[1])
         animator.continueAnimation(withTimingParameters: nil, durationFactor: 1)
-        turn()
-        let on = try XCTUnwrap(box.animation(forKey: "bounds.size"))
-        XCTAssertGreaterThan(lines.speed, 0, "on with the resize")
-        XCTAssertEqual(try faded(lines, at: on.beginTime + (on.duration - on.timeOffset) / CFTimeInterval(on.speed)), 1, accuracy: 1e-4, "done as it ends")
+        CATransaction.flush()
+        let forward = try resize(box)
+        XCTAssertGreaterThan(forward.speed, 0)
+        var width = widths[2]
+        for fraction in [0.5, 0.6] {
+            stop(p, during: forward, at: fraction)
+            let next = try assertClip(node).width
+            XCTAssertGreaterThan(next, width)
+            width = next
+        }
         animator.pauseAnimation()
         animator.fractionComplete = 0.6
         animator.isReversed = true
         animator.continueAnimation(withTimingParameters: nil, durationFactor: 1)
-        turn()
-        let back = try XCTUnwrap(box.animation(forKey: "bounds.size"))
-        XCTAssertLessThan(back.speed, 0, "UIKit runs it back")
-        XCTAssertLessThan(lines.speed, 0, "back toward the old lines")
-        let home = back.beginTime + (back.duration + back.timeOffset) / CFTimeInterval(-back.speed)
-        XCTAssertEqual(try faded(lines, at: home), 0, accuracy: 1e-4, "the old lines as it gets back")
-        // Core Animation has the box back at its start then, and not before
-        stop(p, at: home - 0.2)
-        XCTAssertGreaterThan(try XCTUnwrap(box.presentation()).bounds.width, 270, "still on its way back")
-        stop(p, at: home)
-        XCTAssertEqual(try XCTUnwrap(box.presentation()).bounds.width, 268, accuracy: 0.5, "back at its start")
+        CATransaction.flush()
+        let reverse = try resize(box)
+        XCTAssertLessThan(reverse.speed, 0)
+        let reverseStart = p.viewport.layer.timeOffset
+        stop(p, at: reverseStart + 0.1)
+        width = try assertClip(node).width
+        XCTAssertGreaterThan(width, 200)
+        var previous = width
+        for step in 3...40 {
+            stop(p, at: reverseStart + Double(step) * 0.05)
+            let next = try assertClip(node).width
+            XCTAssertLessThanOrEqual(next, previous + 0.02)
+            previous = next
+            if next <= 169 { break }
+        }
+        XCTAssertEqual(previous, 168, accuracy: 1)
         animator.stopAnimation(false)
         animator.finishAnimation(at: .start)
-        XCTAssertNil(box.animation(forKey: "bounds.size"), "UIKit removed its resize")
-        turn()
-        XCTAssertNil(lines.animation(forKey: kCATransition), "the fade ended")
-        XCTAssertEqual(lines.speed, 1, "the lines' clock running")
-        XCTAssertEqual(lines.timeOffset, 0)
-        XCTAssertEqual(lines.beginTime, 0)
+        XCTAssertNil(box.animation(forKey: "bounds.size"))
+        try assertUnclipped(box)
+        assertImmediate(node)
     }
 
-    /// A resize a gesture holds, scrubbed, then removed and another held in
-    /// its place (UIKit's animator stopped, another made and paused): the
-    /// fade takes hold again where it is, rather than where the first one had it.
-    func testAnotherHeldResizeTakesHoldWhereTheFadeIs() throws {
-        let (p, node) = try paragraph("text-relaid-held", text: Self.fuji, width: 300, height: 200, box: [16, 0, 268, 200])
-        UIView.animate(springDuration: 0.5, bounce: 0) {
-            p.apply(wireBatch([["op": "frame", "id": 2, "x": 0.0, "y": 0.0, "w": 400.0, "h": 200.0],
-                               ["op": "fieldContent", "id": 2, "rect": [16.0, 0.0, 368.0, 200.0]]]))
-        }
-        p.textRasters.settleVisible([node])
-        let (lines, box) = try relaid(node)
-        let spring = try XCTUnwrap(box.animation(forKey: "bounds.size") as? CABasicAnimation)
-        /// The spring's resize held paused at `fraction`, as UIKit's animator holds its own.
-        func held(_ fraction: Double) {
-            let copy = spring.copy() as! CABasicAnimation
-            copy.speed = 0
-            copy.timeOffset = copy.duration * fraction
-            box.add(copy, forKey: "bounds.size")
-        }
-        held(0.4)
-        turn()
-        let taken = try faded(lines, at: now(box))
-        held(0.7)
-        turn()
-        let scrubbed = try faded(lines, at: now(box))
-        XCTAssertGreaterThan(scrubbed, taken + 0.2, "on with the finger")
-        box.removeAnimation(forKey: "bounds.size")
-        held(0.1)
-        turn()
-        XCTAssertEqual(try faded(lines, at: now(box)), scrubbed, accuracy: 1e-5, "where it was")
-        held(0.6)
-        turn()
-        let again = try faded(lines, at: now(box))
-        XCTAssertGreaterThan(again, scrubbed, "on from there")
-        // Another resize of the box, running, added and removed: the held one keeps its hold
-        let other = spring.copy() as! CABasicAnimation
-        box.add(other, forKey: "bounds.size-other")
-        turn()
-        box.removeAnimation(forKey: "bounds.size-other")
-        turn()
-        held(0.1)
-        turn()
-        XCTAssertEqual(try faded(lines, at: now(box)), scrubbed, accuracy: 1e-5, "back where it took hold")
+    /// Seek to an animation's local progress on the stopped viewport clock.
+    private func stop(_ p: Presenter, during animation: CAAnimation, at fraction: Double) {
+        let elapsed = (animation.duration * fraction - animation.timeOffset) / Double(animation.speed)
+        stop(p, at: animation.beginTime + elapsed)
     }
 
-    /// A gesture taking hold of a running resize (UIKit's animator re-adds it
-    /// paused): the fade is held where it is in the transaction that pauses
-    /// the resize, so a commit that comes before the fade is aimed leaves it
-    /// neither running on nor finishing.
-    func testAFadeIsHeldWithTheChangeBeforeItIsAimed() throws {
-        let (p, node) = try paragraph("text-relaid-held-change", text: Self.fuji, width: 300, height: 200, box: [16, 0, 268, 200])
-        UIView.animate(springDuration: 0.5, bounce: 0) {
-            p.apply(wireBatch([["op": "frame", "id": 2, "x": 0.0, "y": 0.0, "w": 400.0, "h": 200.0],
-                               ["op": "fieldContent", "id": 2, "rect": [16.0, 0.0, 368.0, 200.0]]]))
-        }
-        p.textRasters.settleVisible([node])
-        let (lines, box) = try relaid(node)
-        turn()
-        XCTAssertGreaterThan(lines.speed, 0, "running with the resize")
-        let paused = try XCTUnwrap(box.animation(forKey: "bounds.size")?.copy() as? CABasicAnimation)
-        paused.speed = 0
-        paused.timeOffset = paused.duration * 0.4
-        box.add(paused, forKey: "bounds.size")
-        CATransaction.flush() // committed, not yet aimed
-        let held = try faded(lines, at: now(box))
-        XCTAssertEqual(try XCTUnwrap(lines.presentation()).speed, 0, "held with the change")
-        XCTAssertEqual(try faded(lines, at: now(box) + 10), held, "not running on")
-        turn()
-        XCTAssertEqual(try faded(lines, at: now(box)), held, accuracy: 1e-5, "taken hold of where it was")
-    }
-
-    /// A gesture that takes hold of a resize at its end or its start leaves
-    /// the fade where it is, and moves it from there with the finger.
-    func testAHoldTakenAtAnEndLeavesTheFadeWhereItIs() throws {
-        let (p, node) = try paragraph("text-relaid-hold-end", text: Self.fuji, width: 300, height: 200, box: [16, 0, 268, 200])
-        try stop(p, node)
-        UIView.animate(springDuration: 0.5, bounce: 0) {
-            p.apply(wireBatch([["op": "frame", "id": 2, "x": 0.0, "y": 0.0, "w": 400.0, "h": 200.0],
-                               ["op": "fieldContent", "id": 2, "rect": [16.0, 0.0, 368.0, 200.0]]]))
-        }
-        p.textRasters.settleVisible([node])
-        turn()
-        let (lines, box) = try relaid(node)
-        let spring = try XCTUnwrap(box.animation(forKey: "bounds.size") as? CABasicAnimation)
-        stop(p, at: spring.beginTime + spring.duration * 0.4)
-        let under = try faded(lines, at: now(box))
-        XCTAssertEqual(under, 0.4, accuracy: 1e-5)
-        /// The spring's resize held paused at `fraction`, as UIKit's animator holds its own.
-        func held(_ fraction: Double) {
-            let copy = spring.copy() as! CABasicAnimation
-            copy.speed = 0
-            copy.timeOffset = copy.duration * fraction
-            box.add(copy, forKey: "bounds.size")
-        }
-        for (end, toward) in [(1.0, 0.5 * under), (0.0, under + (1 - under) * 0.5)] {
-            box.removeAnimation(forKey: "bounds.size")
-            held(end)
-            turn()
-            XCTAssertEqual(try faded(lines, at: now(box)), under, accuracy: 1e-5, "where it was, held at \(end)")
-            held(0.5)
-            turn()
-            XCTAssertEqual(try faded(lines, at: now(box)), toward, accuracy: 1e-5, "with the finger from \(end)")
-            held(end)
-            turn()
-        }
-    }
-
-    /// A change Core Animation has not committed, where a run loop runs inside
-    /// the callout that made it: the fade is aimed when, and only when, the
-    /// change is committed (UIKit's update was seen to commit it in such a
-    /// pass at times, and not at others).
-    func testAFadeInARunLoopInsideItsCalloutIsAimedOnceCommitted() throws {
-        let (p, node) = try paragraph("text-relaid-nested", text: Self.fuji, width: 300, height: 200, box: [16, 0, 268, 200])
-        UIView.animate(springDuration: 0.5, bounce: 0) {
-            p.apply(wireBatch([["op": "frame", "id": 2, "x": 0.0, "y": 0.0, "w": 400.0, "h": 200.0],
-                               ["op": "fieldContent", "id": 2, "rect": [16.0, 0.0, 368.0, 200.0]]]))
-        }
-        p.textRasters.settleVisible([node])
-        let (lines, box) = try relaid(node)
-        RunLoop.main.run(mode: .default, before: .distantPast) // inside this test's callout
-        let committed = try XCTUnwrap(box.animation(forKey: "bounds.size")).beginTime != 0
-        XCTAssertEqual(lines.speed != 0, committed, "aimed when, and only when, the change is committed")
-        turn()
-        let resize = try XCTUnwrap(box.animation(forKey: "bounds.size"))
-        XCTAssertEqual(try faded(lines, at: resize.beginTime + resize.duration), 1, accuracy: 1e-4, "aimed after the commit")
-    }
-
-    /// A fade aimed inside a callout still under way sends nothing of that
-    /// callout, whose changes go with its own commit. The test calls
-    /// `TextBoxLayer.committed()` itself rather than run the run loop, which
-    /// can commit the callout's changes on its own (164 of 300 tries in the
-    /// hosted app, with no fade).
-    func testAimingAFadeSendsNothingOfACalloutUnderWay() throws {
-        let (p, node) = try paragraph("text-relaid-callout", text: Self.fuji, width: 300, height: 200, box: [16, 0, 268, 200])
-        let other = CALayer()
-        other.actions = ["opacity": NSNull()]
-        try XCTUnwrap(window).layer.addSublayer(other)
-        UIView.animate(springDuration: 0.5, bounce: 0) {
-            p.apply(wireBatch([["op": "frame", "id": 2, "x": 0.0, "y": 0.0, "w": 400.0, "h": 200.0],
-                               ["op": "fieldContent", "id": 2, "rect": [16.0, 0.0, 368.0, 200.0]]]))
-        }
-        p.textRasters.settleVisible([node])
-        let (lines, _) = try relaid(node)
-        CATransaction.flush() // committed, not yet aimed
-        other.opacity = 0.5 // this callout's own change
-        TextBoxLayer.committed() // inside this callout
-        XCTAssertGreaterThan(lines.speed, 0, "aimed")
-        XCTAssertEqual(other.presentation()?.opacity, 1, "the callout's change not sent")
-    }
-
-    /// A commit an open explicit transaction holds back: the fade waits for
-    /// it, the old lines held, and is aimed once it comes.
-    func testAFadeWaitsForACommitAnOpenTransactionHolds() throws {
-        let (p, node) = try paragraph("text-relaid-held-commit", text: Self.fuji, width: 300, height: 200, box: [16, 0, 268, 200])
-        CATransaction.begin()
-        var held = true
-        defer { if held { CATransaction.commit() } }
-        UIView.animate(springDuration: 0.5, bounce: 0) {
-            p.apply(wireBatch([["op": "frame", "id": 2, "x": 0.0, "y": 0.0, "w": 400.0, "h": 200.0],
-                               ["op": "fieldContent", "id": 2, "rect": [16.0, 0.0, 368.0, 200.0]]]))
-        }
-        p.textRasters.settleVisible([node])
-        let (lines, box) = try relaid(node)
-        turn()
-        XCTAssertEqual(try box.animation(forKey: "bounds.size").map(\.beginTime), 0, "not committed")
-        XCTAssertEqual(try faded(lines, at: now(box) + 10), 0, "the old lines held")
-        CATransaction.commit(); held = false
-        turn()
-        let resize = try XCTUnwrap(box.animation(forKey: "bounds.size"))
-        XCTAssertGreaterThan(resize.beginTime, 0, "committed")
-        XCTAssertEqual(try faded(lines, at: resize.beginTime + resize.duration), 1, accuracy: 1e-4, "done as the resize ends")
-    }
-
-    /// A resize committed, then another under a commit an open explicit
-    /// transaction holds back: the fade waits for that commit, though the
-    /// first one's has come.
-    func testAFadeWaitsForTheLatestChangesCommit() throws {
-        let (p, node) = try paragraph("text-relaid-latest", text: Self.fuji, width: 300, height: 200, box: [16, 0, 268, 200])
-        UIView.animate(springDuration: 0.5, bounce: 0) {
-            p.apply(wireBatch([["op": "frame", "id": 2, "x": 0.0, "y": 0.0, "w": 400.0, "h": 200.0],
-                               ["op": "fieldContent", "id": 2, "rect": [16.0, 0.0, 368.0, 200.0]]]))
-        }
-        p.textRasters.settleVisible([node])
-        let (lines, box) = try relaid(node)
-        CATransaction.flush() // committed, not yet aimed
-        CATransaction.begin()
-        var held = true
-        defer { if held { CATransaction.commit() } }
-        UIView.animate(springDuration: 0.5, bounce: 0) {
-            p.apply(wireBatch([["op": "fieldContent", "id": 2, "rect": [16.0, 0.0, 300.0, 200.0]]]))
-        }
-        p.textRasters.settleVisible([node])
-        turn()
-        try fading(lines)
-        XCTAssertEqual(try faded(lines, at: now(box) + 10), 0, "the old lines held")
-        CATransaction.commit(); held = false
-        turn()
-        let last = try XCTUnwrap((box.animationKeys() ?? []).filter { $0.hasPrefix("bounds") }.compactMap(box.animation(forKey:)).max { $0.beginTime < $1.beginTime })
-        XCTAssertEqual(try faded(lines, at: last.beginTime + last.duration), 1, accuracy: 1e-4, "done as the latest resize ends")
-    }
-
-    /// A fade that ends while a commit is held back leaves nothing on its box
-    /// to wait for it.
-    func testAFadeEndedWhileACommitIsHeldLeavesNothingWaiting() throws {
-        let (p, node) = try paragraph("text-relaid-ended-held", text: Self.fuji, width: 300, height: 200, box: [16, 0, 268, 200])
-        CATransaction.begin()
-        var held = true
-        defer { if held { CATransaction.commit() } }
-        UIView.animate(springDuration: 0.5, bounce: 0) {
-            p.apply(wireBatch([["op": "frame", "id": 2, "x": 0.0, "y": 0.0, "w": 400.0, "h": 200.0],
-                               ["op": "fieldContent", "id": 2, "rect": [16.0, 0.0, 368.0, 200.0]]]))
-        }
-        p.textRasters.settleVisible([node])
-        let (lines, box) = try relaid(node)
-        try fading(lines)
-        p.apply(wireBatch([["op": "props", "id": 2, "set": ["text": "Mount Fuji is an active volcano."]]]))
-        p.textRasters.settleVisible([node])
-        XCTAssertNil(lines.animation(forKey: kCATransition), "ended")
-        XCTAssertEqual((box.animationKeys() ?? []).filter { !$0.hasPrefix("bounds") && $0 != "position" }, [], "nothing waiting")
-        CATransaction.commit(); held = false
-        turn()
-    }
-
-    /// A spring's resize run to its end: Core Animation finishes the fade
-    /// with it, and the lines' clock runs again.
-    func testTheFadeEndsWithTheResize() throws {
-        let (p, node) = try paragraph("text-relaid-ends", text: Self.fuji, width: 300, height: 200, box: [16, 0, 268, 200])
-        UIView.animate(springDuration: 0.5, bounce: 0) {
-            p.apply(wireBatch([["op": "frame", "id": 2, "x": 0.0, "y": 0.0, "w": 400.0, "h": 200.0],
-                               ["op": "fieldContent", "id": 2, "rect": [16.0, 0.0, 368.0, 200.0]]]))
-        }
-        p.textRasters.settleVisible([node])
-        let (lines, box) = try relaid(node)
-        turn()
-        try fading(lines)
-        // Wait for the fade's delegate too, which sets the lines' clock running:
-        // Core Animation was seen to call it after taking the fade off them
-        waitFor("the resize over, the fade finished and the lines' clock running") {
-            box.animation(forKey: "bounds.size") == nil && lines.animation(forKey: kCATransition) == nil && lines.speed == 1
-        }
-        XCTAssertNil(box.animation(forKey: "bounds.size"), "the resize over")
-        XCTAssertNil(lines.animation(forKey: kCATransition), "the fade finished")
-        XCTAssertEqual(lines.speed, 1, "the lines' clock running")
-        XCTAssertEqual(lines.timeOffset, 0)
-        XCTAssertEqual(lines.beginTime, 0)
-    }
-
-    /// Core Animation tells a fade's delegate that it stopped after the box
-    /// ended it (other words, then the same words in a resize): a later
-    /// fade goes on.
-    func testAStopToldLateLeavesALaterFade() throws {
-        let (p, node) = try paragraph("text-relaid-late", text: Self.fuji, width: 300, height: 200, box: [16, 0, 268, 200])
-        UIView.animate(springDuration: 0.5, bounce: 0) {
-            p.apply(wireBatch([["op": "fieldContent", "id": 2, "rect": [16.0, 0.0, 200.0, 200.0]]]))
-        }
-        p.textRasters.settleVisible([node])
-        let (lines, _) = try relaid(node)
-        let first = try fading(lines)
-        let delegate = try XCTUnwrap(first.delegate)
-        p.apply(wireBatch([["op": "props", "id": 2, "set": ["text": "Mount Fuji is an active volcano."]]]))
-        p.textRasters.settleVisible([node])
-        XCTAssertNil(lines.animation(forKey: kCATransition), "ended")
-        UIView.animate(springDuration: 0.5, bounce: 0) {
-            p.apply(wireBatch([["op": "fieldContent", "id": 2, "rect": [16.0, 0.0, 268.0, 200.0]]]))
-        }
-        p.textRasters.settleVisible([node])
-        let second = try fading(lines)
-        delegate.animationDidStop?(first, finished: false)
-        XCTAssertTrue(lines.animation(forKey: kCATransition) === second, "the later fade goes on")
-    }
-
-    /// What the screen shows half way through the fade is the two states
-    /// blended: Core Animation's clock stopped at the resize's middle, each
-    /// point is about the old lines' frame and the new ones' mixed as far as
-    /// the fade is, the one-colour ink drawn by its own layer (`CoverageImageView`).
-    func testHalfWayThroughTheFadeTheScreenShowsBothLinesBlended() throws {
-        guard hostedWindowScene() != nil else {
-            throw missing("scene", "`drawHierarchy` draws the screen's pixels only for a scene's window")
-        }
-        let (p, node) = try paragraph("text-relaid-pixels", text: Self.fuji, height: 200, box: [16, 0, 368, 200])
-        XCTAssertTrue(node.textRasterLayer?.delegate is CoverageImageView, "one colour, drawn by its own layer")
-        let window = try XCTUnwrap(window)
-        // Compare the lines without UIKit's status-bar edge blur over them.
-        p.viewport.frame = window.bounds.inset(by: window.safeAreaInsets)
-        let old = try screen(window)
-        try stop(p, node)
-        UIView.animate(springDuration: 0.5, bounce: 0) {
-            p.apply(wireBatch([["op": "fieldContent", "id": 2, "rect": [16.0, 0.0, 268.0, 200.0]]]))
-        }
-        p.textRasters.settleVisible([node])
-        turn()
-        let (lines, box) = try relaid(node)
-        let resize = try XCTUnwrap(box.animation(forKey: "bounds.size"))
-        stop(p, at: resize.beginTime + resize.duration * 0.5)
-        let blend = try faded(lines, at: now(box))
-        XCTAssertEqual(blend, 0.5, accuracy: 1e-5)
-        let middle = try screen(window)
-        stop(p, at: resize.beginTime + resize.duration + 1)
-        let new = try screen(window)
-        var apart = 0.0, off = 0.0, unlikeNew = 0.0
-        for i in old.indices {
-            let a = Double(old[i]), b = Double(new[i]), m = Double(middle[i])
-            apart += abs(a - b); off += abs(m - (a * (1 - blend) + b * blend)); unlikeNew += abs(m - b)
-        }
-        XCTAssertGreaterThan(apart, 0, "the lines changed")
-        XCTAssertLessThan(off, apart * 0.15, "the middle is the two blended as far as the fade is")
-        XCTAssertGreaterThan(unlikeNew, apart * 0.2, "not the new lines alone")
-    }
-
-    /// The window's pixels as the screen shows them, at one point each: their luminance.
-    private func screen(_ window: UIWindow) throws -> [UInt8] {
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = 1; format.opaque = false
-        var drawn = false
-        let shot = try XCTUnwrap(UIGraphicsImageRenderer(bounds: window.bounds, format: format).image { _ in
-            drawn = window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
-        }.cgImage)
-        XCTAssertTrue(drawn, "the screen's pixels")
-        XCTAssertTrue(CapturePixels.hasPaint(BorderParity.pixels(shot).2), "the fade screen capture draws")
-        var gray = [UInt8](repeating: 0, count: shot.width * shot.height)
-        let context = try XCTUnwrap(CGContext(data: &gray, width: shot.width, height: shot.height, bitsPerComponent: 8, bytesPerRow: shot.width,
-                                              space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue))
-        context.draw(shot, in: CGRect(x: 0, y: 0, width: shot.width, height: shot.height))
-        return gray
-    }
-
-    /// A box that moves in its view as it grows (its padding following a
-    /// safe area that shrinks), its new lines shown before the frame
-    /// commits: the fade is on the lines, which keep their place in the box,
-    /// so the old lines move with the box rather than stay where it was.
-    func testLinesInABoxThatMovesCrossFadeWhereTheBoxIs() throws {
-        let (p, node) = try paragraph("text-relaid-moves", text: Self.fuji, width: 300, height: 200, box: [26, 0, 248, 200])
-        UIView.animate(springDuration: 0.5, bounce: 0) {
-            p.apply(wireBatch([["op": "frame", "id": 2, "x": 0.0, "y": 0.0, "w": 400.0, "h": 200.0],
-                               ["op": "fieldContent", "id": 2, "rect": [6.0, 0.0, 388.0, 200.0]]]))
-        }
-        p.textRasters.settleVisible([node])
-        let (lines, box) = try relaid(node)
-        XCTAssertNotNil(box.animation(forKey: "position"), "the box moves in its view")
-        try fading(lines)
-        XCTAssertEqual(lines.position, .zero, "at the box's origin")
-        XCTAssertEqual(lines.animationKeys(), [kCATransition], "it does not move in the box")
-    }
-
-    /// A fitted paragraph (`-exact-fit`) scales its words with its box: the
-    /// same words at another scale cross-fade as lines broken again do.
-    func testAFittedParagraphRescaledInsideAnAnimationCrossFades() throws {
+    /// A fitting scale or a replacement sentence takes effect in the frame
+    /// that starts the paragraph's resize.
+    func testFittedAndReplacementWordsTakeTheirNewPaintInAResize() throws {
         let (p, node) = try paragraph("text-relaid-fit", text: Self.fuji, height: 200, box: [16, 0, 368, 200])
-        UIView.animate(springDuration: 0.5, bounce: 0) {
-            p.apply(wireBatch([["op": "props", "id": 2, "set": ["fitScale": "0.8"]],
-                               ["op": "fieldContent", "id": 2, "rect": [16.0, 0.0, 268.0, 200.0]]]))
-        }
+        stop(p)
+        let original = try XCTUnwrap(node.textRaster)
+        spring(p, [["op": "props", "id": 2, "set": ["fitScale": "0.8"]]] + geometry(268))
+        p.textRasters.settleVisible([node])
+        XCTAssertFalse(node.textRaster?.object === original.object)
+        XCTAssertEqual(node.textRasterSpec?.runs.first?.size, 16)
         CATransaction.flush()
-        p.textRasters.settleVisible([node])
-        XCTAssertEqual(node.textRasterKey?.spec.runs.first?.size, 16, "painted at its new scale")
-        try fading(try relaid(node).lines)
-    }
-
-    /// A fade under way goes on unbroken: through lines painted again in its
-    /// resize (another colour), and into a new resize, from where it is to
-    /// that resize's end, also one back to the old lines' size.
-    func testAFadeUnderWayGoesOnUnbrokenThroughRepaintsAndNewResizes() throws {
-        for (label, target) in [("text-relaid-again", 200.0), ("text-relaid-back", 368.0)] {
-            let (p, node) = try paragraph(label, text: Self.fuji, height: 200, box: [16, 0, 368, 200])
-            try stop(p, node)
-            UIView.animate(springDuration: 0.5, bounce: 0) {
-                p.apply(wireBatch([["op": "fieldContent", "id": 2, "rect": [16.0, 0.0, 268.0, 200.0]]]))
-            }
-            p.textRasters.settleVisible([node])
-            turn()
-            let (lines, box) = try relaid(node)
-            let first = try fading(lines)
-            let resize = try XCTUnwrap(box.animation(forKey: "bounds.size"))
-            stop(p, at: resize.beginTime + resize.duration * 0.3)
-            let under = try faded(lines, at: now(box))
-            XCTAssertEqual(under, 0.3, accuracy: 1e-5)
-            let pixels = try XCTUnwrap(node.textRaster)
-            p.apply(wireBatch([["op": "style", "id": 2, "style": ["font_size": 20.0, "text_color": [200, 0, 0, 255]]]]))
-            p.textRasters.settleVisible([node])
-            XCTAssertFalse(node.textRaster?.object === pixels.object, "painted again")
-            turn()
-            XCTAssertTrue(lines.animation(forKey: kCATransition) === first, "the same fade goes on")
-            XCTAssertEqual(try faded(lines, at: now(box)), under, accuracy: 1e-5, "where it was")
-            UIView.animate(springDuration: 0.5, bounce: 0) {
-                p.apply(wireBatch([["op": "fieldContent", "id": 2, "rect": [16.0, 0.0, target, 200.0]]]))
-            }
-            p.textRasters.settleVisible([node])
-            turn()
-            XCTAssertTrue(lines.animation(forKey: kCATransition) === first, "on into the new resize (\(label))")
-            XCTAssertEqual(try faded(lines, at: now(box)), under, accuracy: 1e-5, "unbroken (\(label))")
-            let next = try XCTUnwrap((box.animationKeys() ?? []).filter { $0.hasPrefix("bounds.size") }.compactMap(box.animation(forKey:)).max { $0.beginTime < $1.beginTime })
-            XCTAssertEqual(try faded(lines, at: next.beginTime + next.duration), 1, accuracy: 1e-5, "done as the new resize ends (\(label))")
-            session?.destroy(); session = nil
-        }
-    }
-
-    /// In an animation UIKit delays, whose delay Core Animation counts from
-    /// the commit, the old lines hold until the box moves. (A clock stopped
-    /// on the viewport would hold the delay too: it runs on the app's.)
-    func testNewLinesInADelayedAnimationWaitForItsResize() throws {
-        let (p, node) = try paragraph("text-relaid-delayed", text: Self.fuji, width: 300, height: 200, box: [16, 0, 268, 200])
-        UIView.animate(withDuration: 0.5, delay: 0.3) {
-            p.apply(wireBatch([["op": "frame", "id": 2, "x": 0.0, "y": 0.0, "w": 400.0, "h": 200.0],
-                               ["op": "fieldContent", "id": 2, "rect": [16.0, 0.0, 368.0, 200.0]]]))
-        }
-        p.textRasters.settleVisible([node])
-        let (lines, box) = try relaid(node)
-        let before = now(box)
-        turn()
-        let resize = try XCTUnwrap(box.animation(forKey: "bounds.size"))
-        XCTAssertGreaterThanOrEqual(resize.beginTime, before + 0.3, "delayed from the commit")
-        XCTAssertEqual(try faded(lines, at: resize.beginTime - 0.01), 0, accuracy: 1e-5, "the old lines until the box moves")
-        XCTAssertEqual(try faded(lines, at: resize.beginTime + resize.duration / 2), 0.5, accuracy: 1e-5)
-        XCTAssertEqual(try faded(lines, at: resize.beginTime + resize.duration), 1, accuracy: 1e-5)
-    }
-
-    /// A spring that goes past the box's new size and back: the fade runs
-    /// with the resize's time and never goes back.
-    func testABouncySpringsFadeNeverGoesBack() throws {
-        let (p, node) = try paragraph("text-relaid-bounce", text: Self.fuji, width: 300, height: 200, box: [16, 0, 268, 200])
-        try stop(p, node)
-        UIView.animate(springDuration: 0.8, bounce: 0.6) {
-            p.apply(wireBatch([["op": "frame", "id": 2, "x": 0.0, "y": 0.0, "w": 400.0, "h": 200.0],
-                               ["op": "fieldContent", "id": 2, "rect": [16.0, 0.0, 368.0, 200.0]]]))
-        }
-        p.textRasters.settleVisible([node])
-        turn()
-        let (lines, box) = try relaid(node)
-        let resize = try XCTUnwrap(box.animation(forKey: "bounds.size"))
-        var last = -1.0, passed = false, back = false
-        for step in 1..<80 {
-            let time = resize.beginTime + resize.duration * Double(step) / 80
-            stop(p, at: time)
-            let width = try XCTUnwrap(box.presentation()).bounds.width
-            if width > 368 { passed = true }
-            if passed, width < 368 { back = true }
-            let at = try faded(lines, at: time)
-            XCTAssertGreaterThanOrEqual(at, last, "never back")
-            last = at
-        }
-        XCTAssertTrue(passed && back, "the spring went past and back")
-    }
-
-    /// An HDR shadow's cast is painted again with the ink, in the lines the
-    /// fade is on, and arrives with it.
-    func testAnHDRShadowsCastCrossFadesWithItsLines() throws {
-        let hdr: [String: Any] = ["cs": [["s": "srgb-linear", "v": [4.0, 4.0, 4.0, 1.0]]], "c": [255.0, 255.0, 255.0, 255.0]]
-        let (p, node) = try paragraph("text-relaid-cast", text: Self.fuji, style: ["text_shadow": ["o": [3.0, 3.0], "b": 0.0, "c": hdr]],
-                                      width: 300, height: 200, box: [16, 0, 268, 200])
-        UIView.animate(springDuration: 0.5, bounce: 0) {
-            p.apply(wireBatch([["op": "frame", "id": 2, "x": 0.0, "y": 0.0, "w": 400.0, "h": 200.0],
-                               ["op": "fieldContent", "id": 2, "rect": [16.0, 0.0, 368.0, 200.0]]]))
-        }
-        p.textRasters.settleVisible([node])
-        let (lines, _) = try relaid(node)
-        let cast = try XCTUnwrap(node.textRasterLayer?.textCast)
-        XCTAssertTrue(cast.superlayer === lines, "in the lines")
-        try fading(lines)
-    }
-
-    /// Other words in a box UIKit resizes show at once, as a label's new text
-    /// does inside an animation, and end a fade under way.
-    func testOtherWordsInAResizedBoxShowAtOnce() throws {
-        let (p, node) = try paragraph("text-relaid-words", text: Self.fuji, width: 300, height: 200, box: [16, 0, 268, 200])
-        let words = "Mount Fuji is an active volcano. Its last eruption was in 1707."
-        UIView.animate(springDuration: 0.5, bounce: 0) {
-            p.apply(wireBatch([["op": "props", "id": 2, "set": ["text": words]],
-                               ["op": "frame", "id": 2, "x": 0.0, "y": 0.0, "w": 400.0, "h": 200.0],
-                               ["op": "fieldContent", "id": 2, "rect": [16.0, 0.0, 368.0, 200.0]]]))
-        }
-        p.textRasters.settleVisible([node])
-        XCTAssertEqual(shownWords(node), words, "the new words show")
-        let (lines, box) = try relaid(node)
-        XCTAssertNil(lines.animation(forKey: kCATransition))
-        box.removeAllAnimations() // that resize over
+        try assertClip(node)
+        assertImmediate(node)
+        let other = "Mount Fuji is an active volcano. Its last eruption was in 1707."
+        spring(p, [["op": "props", "id": 2, "set": ["text": other]]] + geometry(368))
+        XCTAssertEqual(node.textRasterSpec?.runs.map(\.text).joined(), other, "other words are painted in the resize batch")
         CATransaction.flush()
-        // Laid out again in a resize, then other words while its fade runs
-        UIView.animate(springDuration: 0.5, bounce: 0) {
-            p.apply(wireBatch([["op": "fieldContent", "id": 2, "rect": [16.0, 0.0, 268.0, 200.0]]]))
-        }
-        p.textRasters.settleVisible([node])
-        turn()
-        try fading(lines)
-        p.apply(wireBatch([["op": "props", "id": 2, "set": ["text": Self.fuji]]]))
-        p.textRasters.settleVisible([node])
-        XCTAssertEqual(shownWords(node), Self.fuji, "the new words show")
-        XCTAssertNil(lines.animation(forKey: kCATransition), "at once, the fade ended")
-        XCTAssertEqual(lines.speed, 1, "the lines' clock running")
-        XCTAssertEqual(lines.timeOffset, 0)
-        XCTAssertEqual(lines.beginTime, 0)
+        try assertClip(node)
+        assertImmediate(node)
     }
 
-    /// A numeral roll still running in the lines when they begin to fade
-    /// finishes at once: the fade sets the lines' clock, which would hold it.
-    func testANumeralRollUnderWayFinishesWhenItsLinesFade() throws {
+    /// The resize affects only the clip's geometry, so the ink and cast keep
+    /// their numeral transition on the ordinary layer clock.
+    func testANumeralRollKeepsRunningDuringAResize() throws {
         try XCTSkipIf(UIAccessibility.isReduceMotionEnabled, "Reduce Motion: nothing rolls")
-        // An HDR shadow's cast rolls with the ink's pixels
         let hdr: [String: Any] = ["cs": [["s": "srgb-linear", "v": [4.0, 4.0, 4.0, 1.0]]], "c": [255.0, 255.0, 255.0, 255.0]]
-        let (p, node) = try paragraph("text-relaid-roll", text: "41 landmarks", style: ["content_transition": "numeric", "text_shadow": ["o": [3.0, 3.0], "b": 0.0, "c": hdr]],
-                                      height: 40, box: [16, 0, 368, 40])
+        let (p, node) = try paragraph("text-relaid-roll", text: "41 landmarks",
+            style: ["content_transition": "numeric", "text_shadow": ["o": [3.0, 3.0], "b": 0.0, "c": hdr]], box: [16, 0, 368, 40])
+        stop(p)
         p.apply(wireBatch([["op": "props", "id": 2, "set": ["text": "42 landmarks"]]]))
         p.textRasters.settleVisible([node])
-        let ink = try XCTUnwrap(node.textRasterLayer)
-        XCTAssertNotNil(ink.animation(forKey: kCATransition), "rolling")
-        UIView.animate(springDuration: 0.5, bounce: 0) {
-            p.apply(wireBatch([["op": "fieldContent", "id": 2, "rect": [16.0, 0.0, 268.0, 40.0]]]))
-        }
+        let ink = try XCTUnwrap(node.textRasterLayer), cast = try XCTUnwrap(ink.textCast)
+        let roll = try XCTUnwrap(ink.animation(forKey: kCATransition) as? CATransition)
+        let castRoll = try XCTUnwrap(cast.animation(forKey: kCATransition) as? CATransition)
+        XCTAssertEqual(roll.type, .push)
+        XCTAssertEqual(castRoll.type, .push)
+        spring(p, [["op": "fieldContent", "id": 2, "rect": [16.0, 0.0, 268.0, 40.0]]])
         p.textRasters.settleVisible([node])
-        try fading(try relaid(node).lines)
-        XCTAssertNil(ink.animation(forKey: kCATransition), "the roll finished")
-    }
-
-    /// Lines laid out again after the resize was removed, or outside an
-    /// animation, show at once; with resizes on the box that have ended
-    /// (at any speed), the fade ends at the commit. The lines' clock runs.
-    func testLinesLaidOutAgainWithNoResizeRunningShowAtOnce() throws {
-        let (p, node) = try paragraph("text-relaid-still", text: Self.fuji, width: 300, height: 200, box: [16, 0, 268, 200])
-        UIView.animate(springDuration: 0.5, bounce: 0) {
-            p.apply(wireBatch([["op": "fieldContent", "id": 2, "rect": [16.0, 0.0, 200.0, 200.0]]]))
-        }
-        p.textRasters.settleVisible([node])
-        let (lines, box) = try relaid(node)
-        try fading(lines)
-        box.removeAllAnimations() // the resize over
-        let pixels = try XCTUnwrap(node.textRaster)
-        p.apply(wireBatch([["op": "frame", "id": 2, "x": 0.0, "y": 0.0, "w": 400.0, "h": 200.0],
-                           ["op": "fieldContent", "id": 2, "rect": [16.0, 0.0, 368.0, 200.0]]]))
-        p.textRasters.settleVisible([node])
-        XCTAssertFalse(node.textRaster?.object === pixels.object, "painted again")
-        XCTAssertNil(lines.animation(forKey: kCATransition), "outside an animation")
-        XCTAssertEqual(lines.speed, 1, "the lines' clock running")
-        turn()
-        // Resizes that ended, kept on the box
-        let ended = CABasicAnimation(keyPath: "bounds.size")
-        ended.isAdditive = true
-        ended.fromValue = NSValue(cgSize: CGSize(width: 100, height: 0)); ended.toValue = NSValue(cgSize: .zero)
-        ended.beginTime = now(box) - 5; ended.duration = 1
-        ended.isRemovedOnCompletion = false
-        box.add(ended, forKey: "bounds.size")
-        let slow = ended.copy() as! CABasicAnimation
-        slow.speed = 0.5
-        box.add(slow, forKey: "bounds.size-slow")
         CATransaction.flush()
-        let wide = try XCTUnwrap(node.textRaster)
-        p.apply(wireBatch([["op": "fieldContent", "id": 2, "rect": [16.0, 0.0, 268.0, 200.0]]]))
-        p.textRasters.settleVisible([node])
-        XCTAssertFalse(node.textRaster?.object === wide.object, "painted again")
-        turn()
-        XCTAssertNil(lines.animation(forKey: kCATransition), "resizes that have ended")
-        XCTAssertEqual(lines.speed, 1, "the lines' clock running")
-        XCTAssertEqual(lines.timeOffset, 0)
+        try assertClip(node)
+        XCTAssertTrue(ink.animation(forKey: kCATransition) === roll)
+        XCTAssertTrue(cast.animation(forKey: kCATransition) === castRoll)
+        assertImmediate(node, exceptRoll: true)
     }
 }
 #endif

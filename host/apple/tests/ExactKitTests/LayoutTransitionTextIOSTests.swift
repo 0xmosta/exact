@@ -20,8 +20,7 @@ final class LayoutTransitionTextIOSTests: XCTestCase {
 
     /// The transition resizes the box's surface alone (`Surface.swift`): the
     /// paragraph takes its new width at once and is painted for it in the
-    /// press's batch. No animation of UIKit's is open, so it gets no box of
-    /// old lines to fade from (`TextBoxLayer`).
+    /// press's batch. `TextBoxLayer` is only needed here for a UIKit resize.
     func testTextInABoxNarrowedUnderALayoutTransitionIsPaintedAtItsNewWidthInThePressBatch() throws {
         guard let scene = hostedWindowScene() else { throw missing("scene", "the paragraph is painted in a scene's window") }
         let session = ExactApp.shared.makeSession(label: "narrowing-text")
@@ -50,7 +49,7 @@ final class LayoutTransitionTextIOSTests: XCTestCase {
         XCTAssertEqual(narrow, words.paragraphBox().size, "for its new box")
         XCTAssertEqual(narrow.width, 180, accuracy: 0.5)
         XCTAssertGreaterThan(narrow.height, wide.height, "on more lines")
-        XCTAssertNil(words.textBoxLayer, "with no box of old lines to fade from")
+        XCTAssertNil(words.textBoxLayer, "the surface owns the resize")
     }
 }
 #endif

@@ -126,7 +126,8 @@ final class CoverageImageView: UIImageView {
     }
 }
 
-/// Preserve the text box's resize and the lines' fade clock in a matching UIView hierarchy.
+/// A UIKit hierarchy for the text's box and the layer that clips its ink and
+/// cast while UIKit resizes the box.
 final class TextBoxView: UIView {
     private final class LinesView: UIView {
         override class var layerClass: AnyClass { InkLayer.self }
