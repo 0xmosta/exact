@@ -6,7 +6,6 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, write
 import { homedir, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { ensureShells } from '../../../scripts/app-shells.mjs';
 
 export const here = import.meta.dir, pkg = resolve(here, '..'), root = resolve(pkg, '../..');
 export const capture = resolve(root, 'packages/media-capture');
@@ -43,9 +42,6 @@ export function makeFixture({ recognition = `file:${pkg}`, mediaCapture = `file:
   manifest.dependencies = { ...manifest.dependencies, '@exact/media-capture': mediaCapture, '@exact/speech-recognition': recognition, ...dependencies };
   writeFileSync(join(app, 'package.json'), JSON.stringify(manifest, null, 2));
   run('bun', ['install'], app);
-  // The native workspace written before the build starts: one the build wrote
-  // is newer than the build, and the driver refuses the build as stale.
-  ensureShells(app);
   return { app, id };
 }
 

@@ -33,7 +33,6 @@ import { join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { checker } from '../../camera/test/fixture.mjs';
 import { texts, until } from '../../photos/test/fixture.mjs';
-import { ensureShells } from '../../../scripts/app-shells.mjs';
 
 const here = import.meta.dir, pkg = resolve(here, '..'), root = resolve(pkg, '../..');
 const argv = process.argv.slice(2), sim = argv.includes('--sim') ? argv[argv.indexOf('--sim') + 1] : process.env.EXACT_SIM;
@@ -64,9 +63,6 @@ function makeFixture() {
   manifest.dependencies = { ...manifest.dependencies, '@exact/background': `file:${pkg}` };
   writeFileSync(join(app, 'package.json'), JSON.stringify(manifest, null, 2));
   run('bun', ['install'], app);
-  // The native workspace written before the build starts: one the build wrote
-  // is newer than the build, and the driver refuses the build as stale.
-  ensureShells(app);
   return { app, id, remove: () => rmSync(dir, { recursive: true, force: true }) };
 }
 

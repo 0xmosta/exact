@@ -29,7 +29,6 @@ import { checker } from '../../camera/test/fixture.mjs';
 import { texts } from '../../photos/test/fixture.mjs';
 import { root, run } from '../../contacts/test/fixture.mjs';
 import { build, launch } from '../../tracking-consent/test/fixture.mjs';
-import { ensureShells } from '../../../scripts/app-shells.mjs';
 import { cpSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename } from 'node:path';
@@ -55,9 +54,6 @@ function makeFixture({ accessory = false } = {}) {
   for (const name of ['login-item', 'global-shortcuts', 'dock']) (pkg.dependencies ??= {})[`@exact/${name}`] = `file:${resolve(root, 'packages', name)}`;
   writeFileSync(join(app, 'package.json'), JSON.stringify(pkg, null, 2));
   run('bun', ['install'], app);
-  // The native workspace written before the build starts: one the build wrote
-  // is newer than the build, and the driver refuses the build as stale.
-  ensureShells(app);
   return { app, name: basename(app), id: appJson.app.id, remove: () => rmSync(dir, { recursive: true, force: true }) };
 }
 

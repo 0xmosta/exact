@@ -6,7 +6,6 @@ import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:f
 import { tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { ensureShells } from '../../../scripts/app-shells.mjs';
 
 export const root = resolve(import.meta.dir, '../../..');
 export { checker } from '../../camera/test/fixture.mjs';
@@ -35,9 +34,6 @@ export function makeFixture(name, { grants, reads = true } = {}) {
   manifest.dependencies = { ...manifest.dependencies, [`@exact/${name}`]: `file:${pkg}` };
   writeFileSync(join(app, 'package.json'), JSON.stringify(manifest, null, 2));
   run('bun', ['install'], app);
-  // The native workspace written before the build starts: one the build wrote
-  // is newer than the build, and the driver refuses the build as stale.
-  ensureShells(app);
   return { app, name: basename(app), id, remove: () => rmSync(dir, { recursive: true, force: true }) };
 }
 

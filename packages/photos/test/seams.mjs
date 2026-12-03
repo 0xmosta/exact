@@ -22,7 +22,6 @@ import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } f
 import { tmpdir } from 'node:os';
 import { dirname, extname, join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { ensureShells } from '../../../scripts/app-shells.mjs';
 
 const here = import.meta.dir, root = resolve(here, '../../..');
 const engines = process.argv.slice(2).length ? process.argv.slice(2) : ['chromium', 'firefox', 'webkit', ...(process.platform === 'darwin' ? ['macos'] : [])];
@@ -172,9 +171,6 @@ function makeApp(grants) {
   manifest.dependencies = { ...manifest.dependencies, '@fixture/swatches': `file:${swatches}` };
   writeFileSync(join(app, 'package.json'), JSON.stringify(manifest, null, 2));
   run('bun', ['install', '--offline'], app);
-  // The native workspace written before the build starts: one the build wrote
-  // is newer than the build, and the driver refuses the build as stale.
-  ensureShells(app);
   run('bun', ['exact.mjs', 'web-build', '--render', 'none'], app);
   return app;
 }

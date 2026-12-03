@@ -2,16 +2,17 @@ import { expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, resolve } from 'node:path';
+import { basename, dirname, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { captureWebProducts, cargoContractReads, changedContractReads, contractReadReceipt, loopWebDist, privateNativeBuild, privateWebBuild } from './web-build.mjs';
 import { appleArtifacts } from '../host/apple/build.mjs';
 import { buildFirst, failureSummary, nativeBuild, planOverride } from './agent-build.mjs';
 import { oneScheme, webBuildFailure } from './app-cli.mjs';
+import { BESIDE_APP_MARKER, generatedPin } from './app-shells.mjs';
 import { linkedBakeDir } from './linked-plan.mjs';
 import { bakeTarget, buildBake, pendingBuildInputs, resolveApp } from './app.mjs';
 import { pinned } from './test-workspace.mjs';
-import { webChanges, webInputDigests, webInputPresent } from './agent-launch.mjs';
+import { receiptChanges, webChanges, webInputDigests, webInputPresent } from './agent-launch.mjs';
 import { replaceBuild } from '../host/web/serve.mjs';
 
 // A recorded input in a tree the build copies whole is still one only when no part of its path from the tree's root is a
@@ -224,29 +225,35 @@ test('native verification owns its captures, products, bundle and receipt throug
   }
 });
 
+/** An Apple host crate whose build script writes what a bake's receipt reads, for the app id in `FIXTURE_APP`. */
+const hostCrate = target => ({
+  'Cargo.toml': '[package]\nname="receipt-apple"\nversion="0.1.0"\nedition="2021"\n',
+  'src/lib.rs': 'pub const APP: &str = include_str!(concat!(env!("OUT_DIR"), "/logic.rs"));',
+  'build.rs': `fn main() {
+    println!("cargo:rerun-if-env-changed=FIXTURE_APP");
+    let id = std::env::var("FIXTURE_APP").unwrap();
+    let out = std::path::PathBuf::from(std::env::var("OUT_DIR").unwrap());
+    std::fs::write(out.join("logic.rs"), &id).unwrap();
+    std::fs::write(out.join("app.plan"), b"plan").unwrap();
+    std::fs::write(out.join("compat.json"), r#"${JSON.stringify({ target, inputs: { platform: 'macos', app: 'APP_ID', keys: [], store: { L: '0' } } })}"#.replace("APP_ID", &id)).unwrap();
+    std::fs::write(out.join("artifacts.json"), r#"{"version":1,"artifacts":[],"sources":{}}"#).unwrap();
+  }`,
+});
+
 test.skipIf(process.platform !== 'darwin')('each Apple receipt stays fresh after Cargo builds the other install', () => {
   const dir = pinned(realpathSync(mkdtempSync(resolve(tmpdir(), 'exact-variant-receipt-'))));
   const write = (file, text) => writeFileSync(resolve(dir, file), text);
-  const base = 'dev.exact.receipt', target = bakeTarget('macos');
+  const base = 'dev.exact.receipt', target = bakeTarget('macos'), crate = hostCrate(target);
   try {
     mkdirSync(resolve(dir, 'src'));
     mkdirSync(resolve(dir, 'cargo-home'));
     const configure = name => write('cargo-home/config.toml', `[build]\nbuild-dir=${JSON.stringify(resolve(dir, name))}\n`);
     configure('intermediates');
     const prepare = () => {
-      if (!existsSync(resolve(dir, 'Cargo.toml'))) write('Cargo.toml', '[workspace]\n[package]\nname="receipt-apple"\nversion="0.1.0"\nedition="2021"\n');
+      if (!existsSync(resolve(dir, 'Cargo.toml'))) write('Cargo.toml', `[workspace]\n${crate['Cargo.toml']}`);
     };
     write('app.contract', 'component App\n  text "Receipt"\n');
-    write('src/lib.rs', 'pub const APP: &str = include_str!(concat!(env!("OUT_DIR"), "/logic.rs"));');
-    write('build.rs', `fn main() {
-      println!("cargo:rerun-if-env-changed=FIXTURE_APP");
-      let id = std::env::var("FIXTURE_APP").unwrap();
-      let out = std::path::PathBuf::from(std::env::var("OUT_DIR").unwrap());
-      std::fs::write(out.join("logic.rs"), &id).unwrap();
-      std::fs::write(out.join("app.plan"), b"plan").unwrap();
-      std::fs::write(out.join("compat.json"), r#"${JSON.stringify({ target, inputs: { platform: 'macos', app: 'APP_ID', keys: [], store: { L: '0' } } })}"#.replace("APP_ID", &id)).unwrap();
-      std::fs::write(out.join("artifacts.json"), r#"{"version":1,"artifacts":[],"sources":{}}"#).unwrap();
-    }`);
+    for (const file of ['src/lib.rs', 'build.rs']) write(file, crate[file]);
     const bake = id => {
       const manifest = { app: { id, name: 'Receipt' }, rust: false, ...(id === base ? {} : { variant: { name: 'dev', base } }) };
       const app = { dir, workspace: dir, target: resolve(dir, 'target'), name: 'receipt', id, manifest, prepare, crate: () => 'receipt-apple' };
@@ -261,6 +268,37 @@ test.skipIf(process.platform !== 'darwin')('each Apple receipt stays fresh after
     const rebuilt = bake(base + '.dev');
     const logic = rebuilt.binary.inputs.find(input => input.path.endsWith('/logic.rs'));
     expect(logic.path.startsWith(resolve(dir, 'moved') + '/')).toBe(true);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+}, 60_000);
+
+test.skipIf(process.platform !== 'darwin')("an Apple build that writes its generated workspace is fresh; an edit to what it generated makes it stale", () => {
+  const dir = realpathSync(mkdtempSync(resolve(tmpdir(), 'exact-first-build-'))), workspace = resolve(dir, '.exact/shells');
+  const id = 'dev.exact.receipt', target = bakeTarget('macos'), authored = new Date(Date.now() - 60_000), started = new Date(Date.now() - 30_000);
+  try {
+    writeFileSync(resolve(dir, 'app.contract'), 'component App\n  text "Receipt"\n');
+    utimesSync(resolve(dir, 'app.contract'), authored, authored);
+    // The build's own step writes the workspace and the pin beside the app, as a first build does: each is newer than the build's start.
+    const prepare = () => {
+      writeFileSync(resolve(dir, 'rust-toolchain.toml'), BESIDE_APP_MARKER + readFileSync(resolve(import.meta.dir, '../rust-toolchain.toml'), 'utf8'));
+      for (const [file, text] of [['Cargo.toml', '[workspace]\nmembers=["apple"]\nresolver="2"\n'], ...Object.entries(hostCrate(target)).map(([file, text]) => [`apple/${file}`, text])]) {
+        mkdirSync(dirname(resolve(workspace, file)), { recursive: true });
+        writeFileSync(resolve(workspace, file), text);
+      }
+    };
+    const app = { dir, workspace, generated: true, target: resolve(dir, 'target'), name: 'receipt', id, manifest: { app: { id, name: 'Receipt' }, rust: false }, prepare, crate: () => 'receipt-apple' };
+    const build = buildBake(app, 'macos', target, { profile: 'dev', output: resolve(dir, 'target/bakes'), env: { FIXTURE_APP: id, EXACT_UPDATE_TRUST: 'development' } });
+    const receipt = resolve(dir, 'target/receipt.json'), generated = [resolve(workspace, 'apple/build.rs'), resolve(dir, 'rust-toolchain.toml')];
+    writeFileSync(receipt, JSON.stringify({ target, started: started.toISOString(), build }));
+    const changed = () => receiptChanges(receipt, app).map(path => resolve(import.meta.dir, '..', path));
+    for (const file of generated) expect(statSync(file).mtimeMs).toBeGreaterThan(+started);
+    expect(changed()).toEqual([]);
+    for (const file of generated) {
+      writeFileSync(file, `${readFileSync(file, 'utf8')}\n`);
+      expect(changed()).toContain(file);
+    }
+    // A pin the app wrote is no build's: it keeps the build's start as its bound.
+    writeFileSync(generated[1], '[toolchain]\nchannel = "stable"\n');
+    expect(generatedPin(dir)).toEqual([]);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }, 60_000);
 

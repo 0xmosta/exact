@@ -6,7 +6,6 @@ import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } 
 import { tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import { root, run } from '../../contacts/test/fixture.mjs';
-import { ensureShells } from '../../../scripts/app-shells.mjs';
 
 export { root, run };
 
@@ -24,9 +23,6 @@ export function makeFixture(name = 'tracking-consent') {
   manifest.dependencies = { ...manifest.dependencies, [`@exact/${name}`]: `file:${pkg}` };
   writeFileSync(join(app, 'package.json'), JSON.stringify(manifest, null, 2));
   run('bun', ['install'], app);
-  // The native workspace written before the build starts: one the build wrote
-  // is newer than the build, and the driver refuses the build as stale.
-  ensureShells(app);
   return { app, name: basename(app), id, remove: () => rmSync(dir, { recursive: true, force: true }) };
 }
 
