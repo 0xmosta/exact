@@ -567,7 +567,13 @@ const Waiting = {
 function slice() {
   LazyTask = null;
   const end = performance.now() + SLICE_MS;
-  while (LazyAt < Lazy.length && performance.now() < end) adoptLazy(Lazy[LazyAt++]);
+  // A row that adopts here adopts the rows of a list inside it until the slice ends; the rest wait for later slices.
+  AdoptBy = end;
+  try {
+    while (LazyAt < Lazy.length && performance.now() < end) adoptLazy(Lazy[LazyAt++]);
+  } finally {
+    AdoptBy = Infinity;
+  }
   Paint?.flush();
   if (LazyAt < Lazy.length) LazyTask = post(slice);
   else lazyDone();
