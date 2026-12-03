@@ -16,6 +16,7 @@ impl Machine {
         retiring: AbortRegistration,
         scoped: Option<ibex2::grant::GrantSet>,
         fixture: Option<super::super::ResponseWork>,
+        place: Option<super::super::body::Place>,
     ) {
         let refuse = |outcome| self.answer(lane, run, outcome);
         if abort.signal().aborted() {
@@ -50,7 +51,7 @@ impl Machine {
             return if file.request.body_from.is_some() {
                 self.file(lane, run, file, sized)
             } else {
-                self.file_reply(lane, run, file)
+                self.file_reply(lane, run, file, place.expect("file reply place"))
             };
         }
         let deadline = request.timeout_ms.map(|ms| (ms, abort.clone()));

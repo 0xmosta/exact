@@ -618,7 +618,38 @@ impl Machine {
                 index += 1;
                 continue;
             }
-            let start = self.take(state, lane, transport_lane, index, kind);
+            let place = if kind == Kind::Http
+                && job.request.body_to.is_some()
+                && job.request.body_from.is_none()
+            {
+                match super::body::take_place(&self.shared) {
+                    Some(place) => Some(place),
+                    None => {
+                        if lane == 0 {
+                            let waiting = &mut state.jobs[0][index];
+                            if waiting.queued_deadline.is_none() {
+                                if let Some(ms) = waiting.request.timeout_ms {
+                                    waiting.queued_deadline =
+                                        Some(super::forget::QueuedDeadline::on_machine(
+                                            self.timer.clone(),
+                                            0,
+                                            waiting.ticket,
+                                            ms,
+                                        ));
+                                }
+                            }
+                            if !passable_read {
+                                break;
+                            }
+                        }
+                        index += 1;
+                        continue;
+                    }
+                }
+            } else {
+                None
+            };
+            let start = self.take(state, lane, transport_lane, index, kind, place);
             starts.push(start);
             // From the head again: a head passed over may no longer fit.
             saw_preload_wait = false;
@@ -636,6 +667,7 @@ impl Machine {
         transport_lane: usize,
         index: usize,
         kind: Kind,
+        place: Option<super::body::Place>,
     ) -> (Run, Start) {
         let job = state.jobs[lane].remove(index).expect("index");
         let mut job = job;
@@ -714,11 +746,12 @@ impl Machine {
             invalidates: super::cache::invalidates(&job.request, super::reads::opaque(&job.work)),
         });
         let start: Start =
-            Box::new(move |m: &Arc<Machine>| m.run(lane, run, kind, job, sized, abort));
+            Box::new(move |m: &Arc<Machine>| m.run(lane, run, kind, job, sized, abort, place));
         (run, start)
     }
 
     /// Start one job, off the lock.
+    #[allow(clippy::too_many_arguments)]
     fn run(
         self: &Arc<Self>,
         lane: usize,
@@ -727,6 +760,7 @@ impl Machine {
         job: Job,
         sized: bool,
         abort: AbortController,
+        place: Option<super::body::Place>,
     ) {
         let Job {
             mut request,
@@ -818,6 +852,7 @@ impl Machine {
                         Some(OwnedWork::HttpResponse(work)) => Some(work),
                         _ => None,
                     },
+                    place,
                 )
             }
         }

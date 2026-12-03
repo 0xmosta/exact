@@ -65,7 +65,9 @@ pub(super) fn open(
 /// Acquire the lazy roots on a bounded reader, so a stalled first open or
 /// a wait for another opener cannot hold a request past its deadline or abort.
 /// An upload opens them in the reader place it already holds (`place`), so
-/// uploads holding every place never wait on one another for a second.
+/// uploads holding every place never wait on one another for a second. A
+/// download (`exactBodyTo` without `exactBodyFrom`) waits for a free place or
+/// an already-opened root handle until its deadline or abort.
 pub(super) fn prepare(
     shared: &Arc<super::Shared>,
     request: &Request,
@@ -84,10 +86,20 @@ pub(super) fn prepare(
     if let Some(roots) = shared.roots.get() {
         return stop().map_or_else(|| Ok(Some(roots.clone())), Err);
     }
-    let shared = shared.clone();
-    let open = move |_: &AtomicBool, _: &Place| Ok(shared.app_roots().cloned());
+    let body_to_only = request.body_to.is_some() && request.body_from.is_none();
+    let what = if body_to_only {
+        "exactBodyTo"
+    } else {
+        "exactBodyFrom"
+    };
+    let shared_for_open = shared.clone();
+    let open = move |_: &AtomicBool, _: &Place| Ok(shared_for_open.app_roots().cloned());
     match place {
-        Some(place) => acquire_with(place.clone(), open, stop),
+        Some(place) => acquire_with_as(place.clone(), what, open, stop),
+        None if body_to_only => match READERS.take_waiting(stop, || shared.roots.get().cloned())? {
+            Ok(roots) => Ok(Some(roots)),
+            Err(place) => acquire_with_as(place, what, open, stop),
+        },
         None => acquire(&READERS, open, stop),
     }
 }
@@ -329,6 +341,7 @@ struct ReadersState {
 /// bodies going out) a new file body is refused, or an upload waits.
 pub(super) struct Readers {
     state: Mutex<ReadersState>,
+    freed: std::sync::Condvar,
     #[cfg(test)]
     pub(super) replied: std::sync::Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
 }
@@ -339,6 +352,7 @@ impl Readers {
                 running: 0,
                 waiting: Vec::new(),
             }),
+            freed: std::sync::Condvar::new(),
             #[cfg(test)]
             replied: std::sync::Mutex::new(None),
         }
@@ -355,6 +369,32 @@ impl Readers {
         }
         state.running += 1;
         Some(Place(Arc::new(Reader(self))))
+    }
+    /// Wait for either `ready()` or a free reader place, stopping when `stop()`
+    /// reports a deadline or abort.
+    fn take_waiting<T>(
+        &'static self,
+        stop: &dyn Fn() -> Option<Outcome>,
+        ready: impl Fn() -> Option<T>,
+    ) -> Result<Result<T, Place>, Outcome> {
+        let mut state = self.state.lock().unwrap();
+        loop {
+            if let Some(value) = ready() {
+                drop(state);
+                return stop().map_or(Ok(Ok(value)), Err);
+            }
+            if let Some(ended) = stop() {
+                return Err(ended);
+            }
+            if state.running < MAX_READERS {
+                state.running += 1;
+                return Ok(Err(Place(Arc::new(Reader(self)))));
+            }
+            (state, _) = self
+                .freed
+                .wait_timeout(state, std::time::Duration::from_millis(5))
+                .unwrap();
+        }
     }
     /// A place if one is free, or record `shared` to start when one is given
     /// back. Both check and registration share `self.state`, preventing a
@@ -409,10 +449,13 @@ impl Drop for Reader {
         let waiting = {
             let mut state = self.0.state.lock().unwrap();
             state.running -= 1;
+            self.0.freed.notify_all();
             std::mem::take(&mut state.waiting)
         };
         for shared in waiting.iter().filter_map(Weak::upgrade) {
             super::stream::upload::start(&shared);
+            let _state = shared.state.lock().unwrap();
+            shared.ready.notify_all();
         }
     }
 }
@@ -434,7 +477,7 @@ pub(super) fn acquire<T: Send + 'static>(
             "exactBodyFrom: {MAX_READERS} file reads are still running (a stalled disk?); nothing was sent"
         )));
     };
-    read_in(place, read, stop)
+    read_in_as(place, "exactBodyFrom", read, stop)
 }
 
 /// [`acquire`], with a place already taken.
@@ -443,14 +486,24 @@ pub(super) fn acquire_with<T: Send + 'static>(
     read: impl FnOnce(&AtomicBool, &Place) -> Result<T, Outcome> + Send + 'static,
     stop: &dyn Fn() -> Option<Outcome>,
 ) -> Result<T, Outcome> {
+    acquire_with_as(place, "exactBodyFrom", read, stop)
+}
+
+fn acquire_with_as<T: Send + 'static>(
+    place: Place,
+    what: &str,
+    read: impl FnOnce(&AtomicBool, &Place) -> Result<T, Outcome> + Send + 'static,
+    stop: &dyn Fn() -> Option<Outcome>,
+) -> Result<T, Outcome> {
     if let Some(ended) = stop() {
         return Err(ended);
     }
-    read_in(place, read, stop)
+    read_in_as(place, what, read, stop)
 }
 
-fn read_in<T: Send + 'static>(
+fn read_in_as<T: Send + 'static>(
     place: Place,
+    what: &str,
     read: impl FnOnce(&AtomicBool, &Place) -> Result<T, Outcome> + Send + 'static,
     stop: &dyn Fn() -> Option<Outcome>,
 ) -> Result<T, Outcome> {
@@ -459,8 +512,13 @@ fn read_in<T: Send + 'static>(
     let cancel = std::sync::Arc::new(AtomicBool::new(false));
     let told = cancel.clone();
     let (done, result) = std::sync::mpsc::channel();
+    let (thread_name, op) = if what == "exactBodyTo" {
+        ("exact-body-to", "file operation")
+    } else {
+        ("exact-body-from", "read")
+    };
     std::thread::Builder::new()
-        .name("exact-body-from".into())
+        .name(thread_name.into())
         .spawn(move || {
             let result = read(&told, &place);
             drop(place);
@@ -475,7 +533,7 @@ fn read_in<T: Send + 'static>(
             #[cfg(not(test))]
             let _ = readers;
         })
-        .map_err(|e| refused(format!("exactBodyFrom: the read could not start: {e}")))?;
+        .map_err(|e| refused(format!("{what}: the {op} could not start: {e}")))?;
     let ended = |outcome| {
         cancel.store(true, Ordering::Release);
         Err(outcome)
@@ -489,7 +547,7 @@ fn read_in<T: Send + 'static>(
                 }
             }
             Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
-                return Err(refused("exactBodyFrom: the read failed".into()));
+                return Err(refused(format!("{what}: the {op} failed")));
             }
         }
     }
@@ -647,11 +705,25 @@ pub(super) fn reader(
             "exactBodyFrom: {MAX_READERS} file reads are still running (a stalled disk?); nothing was sent"
         )));
     };
+    reader_with(place, "exactBodyFrom", job)
+}
+
+/// [`reader`], with a place already taken and errors named by `what`.
+pub(super) fn reader_with(
+    place: Place,
+    what: &str,
+    job: impl FnOnce() + Send + 'static,
+) -> Result<std::thread::JoinHandle<()>, Outcome> {
+    let thread_name = if what == "exactBodyTo" {
+        "exact-body-to"
+    } else {
+        "exact-body-from"
+    };
     std::thread::Builder::new()
-        .name("exact-body-from".into())
+        .name(thread_name.into())
         .spawn(move || {
             let _place = place;
             job();
         })
-        .map_err(|e| refused(format!("exactBodyFrom: the read could not start: {e}")))
+        .map_err(|e| refused(format!("{what}: the file operation could not start: {e}")))
 }

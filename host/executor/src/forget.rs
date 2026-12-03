@@ -143,6 +143,18 @@ fn settle_queued(
     let job = state.jobs[lane].remove(index).expect("queued job");
     state.book.sized.remove(&job.ticket);
     discard(shared, state, job.work);
+    if job.forgotten {
+        state.counts[lane] -= 1;
+        state.bytes[lane] -= job.charge;
+        if lane == 0 {
+            state.ordered.retain(|entry| entry.ticket != job.ticket);
+        }
+        rouse(shared, state);
+        if has_ready(state) {
+            wake(state);
+        }
+        return;
+    }
     state.completed[lane].push_back(Completed {
         finished_at: std::time::Instant::now(),
         ticket: job.ticket,

@@ -22,7 +22,13 @@ impl Machine {
     /// Prepare the file on a bounded reader, then give the starter its first
     /// hop. A stalled root open holds a reader and this run's charge; its
     /// starter stays free.
-    pub(super) fn file_reply(self: &Arc<Self>, lane: usize, run: Run, file: FileJob) {
+    pub(super) fn file_reply(
+        self: &Arc<Self>,
+        lane: usize,
+        run: Run,
+        file: FileJob,
+        place: super::super::body::Place,
+    ) {
         if let Some(ms) = file.request.timeout_ms {
             self.timer.arm(ms, lane, run, file.abort.clone());
         }
@@ -78,7 +84,7 @@ impl Machine {
             };
             m.post(lane, Event::Hop(run, url, start));
         };
-        match super::super::body::reader(job) {
+        match super::super::body::reader_with(place, "exactBodyTo", job) {
             Ok(thread) => self.threads.lock().unwrap().push(thread),
             Err(outcome) => self.answer(lane, run, outcome),
         }
