@@ -14,6 +14,10 @@ pub struct NodeMarks {
     pub class: u32,
     /// Its static `data-` attributes.
     pub attrs: Vec<(String, String)>,
+    /// What the runtime writes beside a bound style row, by the row and in the runtime's order: a mark
+    /// (`data-exact-top-width`), or the property a bound font size keeps a text style's fill in
+    /// (`--exact-style-line-height`).
+    pub bound: Vec<(u16, String)>,
 }
 
 /// A plan as a short text: the hash, by the document digest's function, of
@@ -59,7 +63,23 @@ impl NodeTables {
                     })
                     .collect::<Option<Vec<(String, String)>>>()?;
                 let class = u32::try_from(marks.get("class")?.as_u64()?).ok()?;
-                Some((node.parse().ok()?, NodeMarks { class, attrs }))
+                let bound = match marks.get("bound") {
+                    Some(bound) => bound
+                        .as_array()?
+                        .iter()
+                        .map(|pair| {
+                            let row = u16::try_from(pair.get(0)?.as_u64()?).ok()?;
+                            Some((row, pair.get(1)?.as_str()?.into()))
+                        })
+                        .collect::<Option<Vec<(u16, String)>>>()?,
+                    None => Vec::new(),
+                };
+                let marks = NodeMarks {
+                    class,
+                    attrs,
+                    bound,
+                };
+                Some((node.parse().ok()?, marks))
             })
             .collect::<Option<HashMap<u32, NodeMarks>>>()?;
         Some(NodeTables {
@@ -97,6 +117,41 @@ impl NodeTables {
         for (name, value) in &marks.attrs {
             if name != "data-view" && !has(attrs, name) {
                 attrs.push((name.clone(), Some(value.clone())));
+            }
+        }
+    }
+
+    /// [`NodeTables::mark`], and then what the runtime writes on the element beside its bound style rows
+    /// (host/web-js `rows.rs` `style_row`), as `node` holds them. A mark is there while its row is declared,
+    /// a clear included, and `data-exact-hidden` while the display is `none`; rows that share a mark each
+    /// set or clear it in turn, as the runtime's bindings do, so the last one decides. A bound font size
+    /// adds to `style` the property its text style's fill is kept in.
+    pub fn write(
+        &self,
+        site: u32,
+        node: &exact_kernel::NodeFacts<'_>,
+        attrs: &mut Vec<(String, Option<String>)>,
+        style: &mut String,
+    ) {
+        use exact_kernel::StyleId;
+        self.mark(site, attrs);
+        for (row, name) in self.nodes.get(&site).map_or(&[][..], |marks| &marks.bound) {
+            let Some(id) = StyleId::from_bit(u32::from(*row)) else {
+                continue;
+            };
+            if let Some(filled) = name.strip_prefix("--exact-style-") {
+                if let Some(value) = crate::css::text_style::bound_fill(node, filled) {
+                    style.push_str(&format!("{name}:{value};"));
+                }
+                continue;
+            }
+            let said = match id {
+                StyleId::Display => node.style.display == exact_kernel::Display::None,
+                _ => node.style.written.has(id),
+            };
+            attrs.retain(|(n, _)| n != name);
+            if said {
+                attrs.push((name.clone(), None));
             }
         }
     }

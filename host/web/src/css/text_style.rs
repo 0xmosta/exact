@@ -30,6 +30,41 @@ pub const SHELL_LEADING: &str = "--exact-shell-line-height";
 /// The shell's leading when no text style or authored row applies.
 pub const CONTROL_LEADING: &str = "--exact-control-line-height";
 
+/// A node's facts that place a fill: whether its `font` shorthand set the size, whether it is a native button
+/// or a field, and whether its leading is its shell's.
+fn placing(node: &NodeFacts<'_>) -> (bool, bool, bool, bool) {
+    use exact_kernel::ControlKind;
+    let own = node.style;
+    let kind = ControlKind::of(node.node_type, node.props);
+    let shell_leading = kind == Some(ControlKind::Select)
+        && node.props.bool(PropId::Multiple) != Some(true)
+        || matches!(
+            kind,
+            Some(ControlKind::Date | ControlKind::Time | ControlKind::DateTimeLocal)
+        ) && own.appearance == exact_kernel::Appearance::Auto;
+    (
+        node.props.bool(PropId::FontShorthand) == Some(true),
+        kind == Some(ControlKind::Button),
+        node.node_type == NodeType::TextInput && own.appearance != exact_kernel::Appearance::None,
+        shell_leading,
+    )
+}
+
+/// What text style `style` fills row `id` with, as the value of the declaration that fills it.
+fn fill(style: u8, id: StyleId, name: &str, shorthand: bool, shell: bool) -> String {
+    let value = match id {
+        StyleId::FontWeight => text_style_weight(style, Column::Web).to_string(),
+        _ => text_style_leading(style, Column::Web, exact_kernel::style::relative::MEDIUM).css(),
+    };
+    if shorthand {
+        value
+    } else if shell {
+        format!("var({SHELL_LEADING},{value})")
+    } else {
+        format!("var(--exact-said-{name},{value})")
+    }
+}
+
 /// Append the same declarations to a static class and its server document.
 pub fn fills(node: &NodeFacts<'_>, out: &mut String) {
     let own = node.style;
@@ -37,18 +72,7 @@ pub fn fills(node: &NodeFacts<'_>, out: &mut String) {
     let Some((Unit::TextStyle(style), _)) = own.relative.get(StyleId::FontSize) else {
         return;
     };
-    let shorthand = node.props.bool(PropId::FontShorthand) == Some(true);
-    use exact_kernel::ControlKind;
-    let kind = ControlKind::of(node.node_type, node.props);
-    let button = kind == Some(ControlKind::Button);
-    let shell_leading = kind == Some(ControlKind::Select)
-        && node.props.bool(PropId::Multiple) != Some(true)
-        || matches!(
-            kind,
-            Some(ControlKind::Date | ControlKind::Time | ControlKind::DateTimeLocal)
-        ) && own.appearance == exact_kernel::Appearance::Auto;
-    let field =
-        node.node_type == NodeType::TextInput && own.appearance != exact_kernel::Appearance::None;
+    let (shorthand, button, field, shell_leading) = placing(node);
     for (id, name) in ROWS {
         if own.mask.has(id) || own.written.has(id) {
             continue;
@@ -58,18 +82,31 @@ pub fn fills(node: &NodeFacts<'_>, out: &mut String) {
         if !shorthand && (button || field && id == StyleId::LineHeight) {
             continue;
         }
-        let value = match id {
-            StyleId::FontWeight => text_style_weight(style, Column::Web).to_string(),
-            _ => {
-                text_style_leading(style, Column::Web, exact_kernel::style::relative::MEDIUM).css()
-            }
-        };
+        let value = fill(
+            style,
+            id,
+            name,
+            shorthand,
+            id == StyleId::LineHeight && shell_leading,
+        );
+        write!(out, "{name}:{value};").unwrap();
         if shorthand {
-            write!(out, "{name}:{value};--exact-said-{name}: ;").unwrap();
-        } else if id == StyleId::LineHeight && shell_leading {
-            write!(out, "{name}:var({SHELL_LEADING},{value});").unwrap();
-        } else {
-            write!(out, "{name}:var(--exact-said-{name},{value});").unwrap();
+            write!(out, "--exact-said-{name}: ;").unwrap();
         }
     }
+}
+
+/// The value of `--exact-style-<name>` on `node`: where the JavaScript runtime keeps what a bound font size
+/// fills `name`'s row with while that row is bound as well, whatever the row holds (host/web-js
+/// `text_style.rs` `font_size`). It is the fill [`fills`] writes, and the row's start where the size names
+/// no text style. `None` for a name no text style fills.
+pub fn bound_fill(node: &NodeFacts<'_>, name: &str) -> Option<String> {
+    let (id, _) = ROWS.into_iter().find(|(_, row)| *row == name)?;
+    let (shorthand, _, _, shell_leading) = placing(node);
+    let shell = id == StyleId::LineHeight && shell_leading;
+    Some(match node.style.relative.get(StyleId::FontSize) {
+        Some((Unit::TextStyle(style), _)) => fill(style, id, name, shorthand, shell),
+        _ if shell => format!("var({CONTROL_LEADING})"),
+        _ => "initial".into(),
+    })
 }

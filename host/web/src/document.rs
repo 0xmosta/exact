@@ -1059,7 +1059,7 @@ impl<S: Source> Walk<'_, '_, S> {
             attrs.push(("data-exact-media".into(), Some(media_id.to_string())));
         }
         if let (Some(tables), Some(site)) = (self.tables, (self.site_of)(id)) {
-            tables.mark(site.0, &mut attrs);
+            tables.write(site.0, &node, &mut attrs, &mut style);
         }
         if element == "img" {
             attrs.push(("decoding".into(), Some("async".into())));

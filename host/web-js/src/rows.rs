@@ -365,6 +365,7 @@ impl Em<'_> {
             _ => None,
         };
         if let Some(name) = mark {
+            self.nodes.bind(i, b.id, name);
             let p = self.uses.rt("P");
             let when = if id == StyleId::Display {
                 "v===\"none\"?\"\":null"
@@ -557,7 +558,11 @@ impl Em<'_> {
             }
             StyleId::FontSize if parts.tag != "img" => {
                 let styles = self.answers.styles();
-                text_style::font_size(plan, row, parts, styles, &mut |map| self.uses.share('m', map))
+                let writes = text_style::font_size(plan, row, parts, styles, &mut |map| self.uses.share('m', map));
+                for (name, _, _) in writes.iter().filter(|(name, _, _)| name.starts_with("--exact-style-")) {
+                    self.nodes.bind(i, b.id, name);
+                }
+                writes
             }
             StyleId::FontSize | StyleId::FontWeight if parts.tag == "img" => {
                 let size = id == StyleId::FontSize;

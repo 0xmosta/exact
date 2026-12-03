@@ -1,6 +1,7 @@
 // A served document is the runtime's own form, so adopting it writes nothing to it (LLP 1048.000 D6), as
 // `host/web/tests/document.test.mjs` checks for the wasm host.
 import { beforeAll, expect } from 'bun:test';
+import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { need } from '../../scripts/coverage.mjs';
 import { chromium, suiteBrowser } from '../../scripts/agent-launch.mjs';
@@ -153,7 +154,9 @@ for (const how of ['js', 'rust']) chromeTest(`adopting a page ${how === 'js' ? "
 
 // A link, a head and bound rows, adopted with no write: the link keeps the one `data-view` it is served, the head the
 // `template` served at its place, a lowered style its inline rows and a bound `rotate` of `none` its zero angle; a
-// bound row's paint fact is no attribute, and a box's bound `gap` writes no row of a native button's face.
+// bound row's paint fact is no attribute, and a box's bound `gap` writes no row of a native button's face. What the
+// runtime writes beside a bound row is served with it: the property a bound font size keeps its text style's leading
+// in while the line height is bound too, a bound top border's mark, and the sizing mark of a picture.
 const BOUND = `routes nav
   home "/" render=build activate=idle
 
@@ -162,6 +165,10 @@ component Page
   state turn = "none"
   state g = 8
   state off = false
+  state size = "-exact-title1"
+  state lead = 2
+  state edge = 1
+  state ar = 2
   action press
     s = "b"
     turn = "45deg"
@@ -176,6 +183,10 @@ component Page
         text "g1"
         text "g2"
       button "press" disabled=off press=press testId="press"
+      text "styled" font-size=size line-height=lead
+      column border-top-width=edge border-top-style="solid"
+        text "edged"
+      image "assets/caltrain.png" width=32 aspect-ratio=ar
 `;
 
 for (const how of ['js', 'rust']) chromeTest(`adopting a link, a head and bound rows ${how === 'js' ? "Bun's renderer" : 'the render host'} served writes nothing`, async () => {
@@ -205,7 +216,7 @@ for (const how of ['js', 'rust']) chromeTest(`adopting a link, a head and bound 
       });
       expect([how, shown]).toEqual([how, ['rgb(0, 122, 255)', '600', '', '45deg', 1]]);
     } finally { await browser.close(); server.stop(true); }
-  }, {}, {}, how);
+  }, { 'assets/caltrain.png': readFileSync(resolve(import.meta.dir, '../../apps/caltrain/assets/caltrain.png')) }, {}, how);
 }, 240000);
 
 // A virtualized list's fixed children and its rows carry their regions' anchors as any element's do, and with fixed

@@ -6,9 +6,21 @@ use exact_plan::Plan;
 use std::collections::BTreeMap;
 
 #[derive(Default)]
-pub(crate) struct Table(BTreeMap<u32, serde_json::Value>);
+pub(crate) struct Table(
+    BTreeMap<u32, serde_json::Value>,
+    BTreeMap<u32, Vec<(u16, String)>>,
+);
 
 impl Table {
+    /// Node `node`'s runtime writes `name` beside its bound style row `row`: a mark, or the property a bound font
+    /// size keeps a text style's fill in. In the order the runtime's bindings run.
+    pub(crate) fn bind(&mut self, node: u32, row: u16, name: &str) {
+        let bound = self.1.entry(node).or_default();
+        if !bound.iter().any(|(r, n)| *r == row && n == name) {
+            bound.push((row, name.into()));
+        }
+    }
+
     /// Node `node`'s static class (`"0"` for none) and the `data-` attributes of its element.
     pub(crate) fn record(&mut self, node: u32, class: &str, attrs: &[(String, String)]) {
         let marks: Vec<_> = attrs
@@ -25,11 +37,18 @@ impl Table {
     /// The table with each node's `data-exact-media` id; `sites` says a development build's elements name their plan
     /// node. `plan` is the plan it was built from, which a reader checks against its own.
     pub(crate) fn json(&self, plan: &Plan, media: &BTreeMap<u32, usize>, sites: bool) -> String {
+        let mut nodes = self.0.clone();
+        for (node, bound) in &self.1 {
+            nodes
+                .entry(*node)
+                .or_insert_with(|| serde_json::json!({ "class": 0, "attrs": [] }))["bound"] =
+                serde_json::json!(bound);
+        }
         serde_json::json!({
             "plan": exact_web::document::plan_digest(plan),
             "sites": sites,
             "media": media,
-            "nodes": self.0,
+            "nodes": nodes,
         })
         .to_string()
     }
@@ -69,6 +88,39 @@ mod tests {
         let dev = crate::emit::emit(&plan, true, false).unwrap();
         let dev: serde_json::Value = serde_json::from_str(&dev.nodes).unwrap();
         assert_eq!(dev["sites"], true, "{dev}");
+    }
+
+    /// The render host's element carries what the runtime writes beside a bound row, so adopting it writes none:
+    /// the mark of a declared row, the sizing mark of an image once for its two bound rows, and the property a
+    /// bound font size keeps its text style's fill in while the filled row is bound as well. A row that holds
+    /// nothing brings no mark.
+    #[test]
+    fn a_served_element_carries_what_the_runtime_writes_beside_its_bound_rows() {
+        let plan = contract::compile(
+            "component App\n  state size = \"-exact-title1\"\n  state lead = 2\n  state edge = 1\n  state ar = 2\n  state on = false\n  view\n    column\n      text \"a\" font-size=size line-height=lead\n      column border-top-width=edge border-top-style=\"solid\" border-bottom-width=(on ? 1 : none)\n        text \"c\"\n      image \"assets/x.png\" width=32 aspect-ratio=ar flex-grow=ar\n",
+        )
+        .unwrap();
+        let out = crate::emit::emit(&plan, false, false).unwrap();
+        let tables = exact_web::document::NodeTables::parse(out.nodes.as_bytes()).unwrap();
+        exact_web::link(exact_web_capabilities::ALL);
+        let (host, _) = exact_web::Host::boot(&plan.encode(), (), Default::default(), "/").unwrap();
+        let root = exact_web::document::project_for_js_with(host.runner(), Some(&tables))
+            .unwrap()
+            .root;
+        for (written, times) in [
+            ("--exact-style-line-height:var(--exact-said-line-height,", 1),
+            (" data-exact-top-width ", 1),
+            (" data-symbol-sized ", 1),
+            ("data-exact-bottom-width", 0),
+        ] {
+            assert_eq!(root.matches(written).count(), times, "{written}: {root}");
+        }
+        // Without the table the document has none of them, as the wasm runtime's has not.
+        let bare = host.document().unwrap().root;
+        assert!(
+            !bare.contains("--exact-style-") && !bare.contains("data-exact-top-width"),
+            "{bare}"
+        );
     }
 
     /// A table is its plan's alone. An edit that only styles a node keeps every node where it was and numbers the
