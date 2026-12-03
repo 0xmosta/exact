@@ -884,7 +884,7 @@ export function runGradle(args, options, platform = process.platform, { studio, 
   return gradle.status === 0;
 }
 
-const ANDROID_ICONS = ['icons-v2-filtered', LAYER, MASKABLE];
+const ANDROID_ICONS = ['icons-v3', LAYER, MASKABLE];
 /** A CSS hex colour (#RGB, #RRGGBB or #RRGGBBAA) as an Android colour resource's #AARRGGBB. */
 const androidColour = (css) => {
   const hex = css.length === 4 ? [...css.slice(1)].map((c) => c + c).join('') : css.slice(1);
@@ -919,7 +919,8 @@ export function androidIcons(manifest, dir, res) {
     const cached = readFileSync(`${res}.key`, 'utf8');
     if (cached === key || (opaqueKey && cached === opaqueKey)) return refs;
   }
-  rmSync(res, { recursive: true, force: true });
+  // The key goes first and is written last, so a build that stops partway leaves no directory a later one accepts.
+  for (const stale of [`${res}.key`, res]) rmSync(stale, { recursive: true, force: true });
   const write = (path, bytes) => { mkdirSync(dirname(resolve(res, path)), { recursive: true }); writeFileSync(resolve(res, path), bytes); };
   const onLayer = (art) => placeRgba(LAYER, LAYER, art, (LAYER - MASKABLE) / 2, (LAYER - MASKABLE) / 2);
   if (adaptive) {

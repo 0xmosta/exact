@@ -202,6 +202,21 @@ test('an unchanged icon is not made again, and a new launch colour reaches a tra
   assert.match(readFileSync(resolve(res, 'values/exact_icon.xml'), 'utf8'), /#FF000000/);
 }));
 
+test("a failed build's partly written resources are made again once its banner is restored", () => inDir((dir) => {
+  png(dir, 'assets/maskable.png', 432, 432, () => [255, 0, 0, 255]);
+  png(dir, 'assets/banner.png', 1280, 720, () => [0, 128, 0, 255]);
+  const res = resolve(dir, 'res'), banner = resolve(dir, 'assets/banner.png'), whole = readFileSync(banner);
+  const manifest = { icons: [{ src: 'assets/maskable.png', purpose: 'maskable' }, { src: 'assets/banner.png' }] };
+  androidIcons(manifest, dir, res);
+  // The signature and IHDR alone: the picker reads the banner's size, and decoding it fails after the icon is written.
+  writeFileSync(banner, whole.subarray(0, 33));
+  assert.throws(() => androidIcons(manifest, dir, res));
+  assert.deepEqual(files(res), ['drawable-nodpi/exact_icon_foreground.png', 'mipmap-anydpi/exact_icon.xml', 'values/exact_icon.xml']);
+  writeFileSync(banner, whole);
+  androidIcons(manifest, dir, res);
+  assert.ok(files(res).includes('drawable-xxxhdpi/exact_banner.png'));
+}));
+
 test("an APK is stale when an icon it packaged changed or is gone, and not when one was only touched", () => inDir((dir) => {
   png(dir, 'assets/icon.png', 192, 192, () => [10, 20, 30, 255]);
   const { files: sources } = androidIcons({ icons: [{ src: 'assets/icon.png' }] }, dir, resolve(dir, 'res'));
