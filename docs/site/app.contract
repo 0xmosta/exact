@@ -256,7 +256,7 @@ component App
   state chosen = 0
   derive tabTitle = site.tabs.filter(t => t.id == tab).map(t => t.title).join("")
   resource results = searchDocs(term, page.section, tabTitle) as shape SearchSection[] else empty()
-  derive hits = results.map(s => s.hits).flat()
+  derive hits = query.trim().length == 1 ? [] : results.map(s => s.hits).flat()
   derive searching = query.trim().length >= 2 and (query.trim() != term or pending(results))
   state menu = false
   state theme = "system" persist
@@ -460,6 +460,7 @@ component App
     if k == "Enter" and not e.isComposing
       match hits.at(chosen)
         case some(h)
+          preventDefault()
           follow(h.href)
         case none
           chosen = 0

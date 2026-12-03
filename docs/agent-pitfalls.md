@@ -1469,6 +1469,19 @@ price: answers arrive `Later`, outside the action's transaction (LLP 1027.002 D1
   `"Space"`. Put `retainFocus=true` on the button or on an ancestor container
   (such as a toolbar row): it applies to the element and everything under it,
   while text inputs inside still take focus. (expo/exact#2592.)
+- **Enter in a dialog's field closes the dialog, and it opens again.** On the web
+  a closed dialog returns the focus to the element that had it when the dialog
+  opened, usually the button that opened it. When a `key` handler's `close(id)`
+  does that, the browser finishes the same key press there: Enter presses the
+  button. Chromium, Firefox and WebKit all do it; WebKit on macOS focuses no
+  button on a click, so there it shows only when the keyboard opened the dialog.
+  A handler's `focus(id)` does the same: the character is typed into the newly
+  focused field. Call `preventDefault()` in the branch whose action replaces the
+  key's default, as the [combobox recipe](recipes/combobox.md) does before it
+  chooses on Enter. A test on Linux does not show it: there Enter presses nothing
+  and the character goes to the field that heard the key. (The docs site's
+  search, 2026-12-03.) **Candidate diagnostic:** a `key` action that reaches
+  `close`, `showModal` or `focus` on a path with no `preventDefault()`.
 - **A `Meta` shortcut does nothing on Windows.** Every host matches a chord as
   written, and on Windows `Meta` is the Windows key, whose chords the shell takes
   (Win+N is Notification Center), so `"Meta+N"` alone never fires there. List the
