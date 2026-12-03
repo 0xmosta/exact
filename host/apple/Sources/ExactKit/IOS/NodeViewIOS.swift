@@ -612,7 +612,7 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
         resetScrollSnap()
         layoutHits = nil
         if let outer = pageScroller { KeyboardDrag.bind(outer, to: nil) } // the scroller that scrolled for it is no longer its
-        ControlBars.detach(self)
+        ControlBars.left(self)
         holdGone() // out of the map: a hold on it is let go (HeldState.swift)
         cancelPressContact()
         let previousTransform = transformHold; transformHold = nil

@@ -95,7 +95,9 @@ package final class ControlBars {
         return answer
     }
 
-    private static func hidden(_ n: NodeView) -> Bool { n.isHidden || n.style["display"]?.string == "none" }
+    /// Not shown, or not laid out: a closed `dialog` or popover mounted in this batch is still shown when the
+    /// edges are reached, as the menus hide it after them (`MenuHost.sync`).
+    private static func hidden(_ n: NodeView) -> Bool { n.isHidden || !RouteGeometry.laidOut(n) }
 
     /// Whether `n` is a scroller. A text's scroll view with nothing to scroll is its text, as a touch on it
     /// is (`ScrollView.hitTest`): CSS makes one beside every `overflow-x: hidden`, so a truncating label
@@ -288,8 +290,30 @@ package final class ControlBars {
         #endif
     }
 
-    /// Takes `bar`'s scroll edge element interaction away, as its node goes or is parked, or the presenter
-    /// resets: the next sync gives it one again where it is a bar then.
+    /// `node` is destroyed, or parked for another node to take its view (`NodeView.forget`, `recycle`): from
+    /// now it is no bar, no bar is lifted over it, and no bands held for an unsettled route name it
+    /// (`Presenter.routeBandsRead`). The next reach pass would find another node in its view.
+    static func left(_ node: NodeView) {
+        detach(node)
+        if node.bandOver != nil {
+            node.bandOver = nil
+            if let p = node.superview { PaintOrder.changed(p) }
+        }
+        guard let presenter = node.presenter, let viewport = presenter.viewport as? Viewport else { return }
+        viewport.controlBars[ObjectIdentifier(node)] = nil
+        viewport.edgeBars[ObjectIdentifier(node)] = nil
+        for held in viewport.controlBars.values {
+            guard let bar = held.value, bar.bandOver === node else { continue }
+            bar.bandOver = nil
+            if let p = bar.superview { PaintOrder.changed(p) }
+        }
+        let names = { (lifts: [Lift]) in lifts.contains { $0.bar === node || $0.over === node } }
+        for (scroller, read) in presenter.routeBandsRead where names(read.topLifts) || names(read.bottomLifts) {
+            presenter.routeBandsRead[scroller] = nil
+        }
+    }
+
+    /// Takes `bar`'s scroll edge element interaction away: the next sync gives it one again where it is a bar then.
     static func detach(_ bar: NodeView) {
         guard let i = bar.edgeInteraction as? UIInteraction else { return }
         bar.removeInteraction(i)

@@ -544,7 +544,7 @@ extension NodeView {
     func recycle() {
         resetScrollSnap()
         layoutHits = nil
-        ControlBars.detach(self)
+        ControlBars.left(self)
         trackClipboardHandlers(false)
         trackIntersections(listening: false)
         holdGone() // a held state goes with its node, parked under its row (HeldState.swift)
