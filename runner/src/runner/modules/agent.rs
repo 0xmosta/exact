@@ -544,7 +544,22 @@ pub fn check_source_substitute(
     if sub["network"] == "browse" {
         return super::network::network_checked(value);
     }
-    let check = |v: &Json| check_shape(plan, ty, key, v, false);
+    let check = |v: &Json, partial| {
+        let mut readers = source_answer_readers(plan, row, sub)
+            .into_iter()
+            .flatten()
+            .peekable();
+        if readers.peek().is_none() {
+            return check_shape(plan, ty, key, v, partial);
+        }
+        for (name, answer_ty) in readers {
+            check_shape(plan, answer_ty, key, v, partial).map_err(|why| {
+                let name = name.split('#').next().unwrap();
+                format!("{why}, as `{name}` reads it")
+            })?;
+        }
+        Ok(())
+    };
     if sub["track"] == true {
         return super::samples::track_checked(
             sub,
@@ -552,14 +567,39 @@ pub fn check_source_substitute(
             |reading| {
                 let mut full = reading.clone();
                 fill_declared(sub, target, &json!(0), &mut full);
-                check(&full)
+                check(&full, false)
             },
             &checked,
         );
     }
     if sub["implementation"] == true || sub["partial"] == true {
-        return check_shape(plan, ty, key, &checked, true);
+        return check(&checked, true);
     }
     fill_declared(sub, target, &json!(0), &mut checked);
-    check(&checked)
+    check(&checked, false)
+}
+
+/// Each reader of an `answersWidget` source and its type for a single request
+/// (LLP 1126.005 D4). A resource over a list asks once per element.
+/// Returns `None` for other sources.
+pub fn source_answer_readers<'a>(
+    plan: &'a exact_plan::Plan,
+    row: &ModulesRow,
+    sub: &Json,
+) -> Option<impl Iterator<Item = (&'a str, exact_plan::TypesId)>> {
+    sub["answersWidget"].as_str()?;
+    let source = plan.sources[row.source.0 as usize].name;
+    Some(
+        plan.resources
+            .iter()
+            .filter(move |r| r.source == source)
+            .map(|r| {
+                let answer_ty = if plan.resource_each(r).is_some() {
+                    plan.type_(r.ty).elem.expect("a list type")
+                } else {
+                    r.ty
+                };
+                (plan.str(r.name), answer_ty)
+            }),
+    )
 }

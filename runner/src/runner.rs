@@ -153,7 +153,7 @@ mod apply;
 mod live_time;
 pub mod midi;
 mod modules;
-pub use modules::{check_arrival_field, check_source_substitute, AppState};
+pub use modules::{check_arrival_field, check_source_substitute, source_answer_readers, AppState};
 mod calls;
 pub use calls::CallHow;
 mod module_seam;

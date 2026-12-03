@@ -1165,7 +1165,10 @@ A read holds the configuration of the timeline it was started for, even when
 WidgetKit's list lacks it, and leaves out a placement whose settings do not
 decode. Other hosts have no implementation and answer the declared default,
 an empty list with `readAt` `none`. Under the agent iOS and macOS answer it
-too, unless the drive binds the package (`--bind widgets`).
+too, unless the drive binds the package (`--bind widgets`). A drive's
+`prefer extension widgets.placedWidgets=…` answers every kind's resource with
+the one value, so each of their shapes must take it; the refusal names the
+resource whose shape does not.
 
 The configuration, labels included, is generated Swift and so a binary
 compatibility input; Live Activities have none. Keep kind, parameter and value

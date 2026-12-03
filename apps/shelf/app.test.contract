@@ -157,6 +157,13 @@ test "stats count the library and keep the goal"
   tap "tab-stats"
   expect text "goal" == "11 books"
 
+// One preferred value answers both kinds, and each resource reads it in its own shape (LLP 1126.005 D4).
+test "Stats lists the placed widgets of both kinds"
+  prefer extension widgets.placedWidgets={"readAt": 5, "placements": [{"book": "seed-2"}]}
+  tap "tab-stats"
+  expect tree has "placed-0"
+  expect text "placed-library-0" == "Piranesi"
+
 test "Discover asks for its works only while its tab shows"
   // `works` is Discover's own (LLP 1035.005.004), gated on its tab.
   perf

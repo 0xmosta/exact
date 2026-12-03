@@ -7,6 +7,7 @@ use crate::source::{boxed, NoData, Source};
 use exact_runner::{Outcome, Reply, Response, Runner};
 use serde_json::{json, Value as Json};
 use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
 const STATS: &str = r#"use placedWidgets from "@exact/widgets"
@@ -74,14 +75,27 @@ fn compile(
     contract::compile_path_all(&dir.join("app.contract"), false).map(|_| ())
 }
 
-fn app(name: &str, resource: &str, answer: &str, inject: &str, inner: &str) -> Scratch {
-    let dir = Scratch::new(format!("exact-placed-{name}-{}", std::process::id()));
+fn scratch(name: &str) -> Scratch {
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    Scratch::new(format!(
+        "exact-placed-{name}-{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ))
+}
+
+fn install_widgets(dir: &Path) {
     let package = dir.join("node_modules/@exact/widgets");
     let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/widgets");
     for file in ["package.json", "exact.json", "apple/exact.json"] {
         std::fs::create_dir_all(package.join(file).parent().unwrap()).unwrap();
         std::fs::copy(source.join(file), package.join(file)).unwrap();
     }
+}
+
+fn app(name: &str, resource: &str, answer: &str, inject: &str, inner: &str) -> Scratch {
+    let dir = scratch(name);
+    install_widgets(&dir);
     let widget = |kind: &str, configured: bool| {
         let mut widget = json!({"kind":kind,"families":["systemSmall"],"component":"Card",
             "props":"Props","refresh":"refresh","preview":{"title":"Preview"}});
@@ -196,8 +210,9 @@ fn a_frame_without_the_widgets_component_builds() {
 
 const TWO_KINDS: &str = r#"use placedWidgets from "@exact/widgets"
 
-shape Book
+shape BookShelf
   book: option<string>
+  shelf: option<string>
 
 shape ShelfBook
   shelf: option<string>
@@ -205,11 +220,11 @@ shape ShelfBook
 
 shape PlacedLibrary
   readAt: option<number>
-  placements: Book[]
+  placements: BookShelf[]
 
 shape PlacedProgress
-  readAt: option<number>
   placements: ShelfBook[]
+  readAt: option<number>
 
 component App
   FIRST
@@ -228,7 +243,7 @@ component Library
   props
     title: string
   inject
-    snapshot_configuration: Book
+    snapshot_configuration: BookShelf
   view
     text "library"
 
@@ -249,13 +264,8 @@ const PROGRESS: &str =
 /// `TWO_KINDS` with `first` in `App` and `second` in `Other`, booted on iOS
 /// with no implementation bound, in a directory `name` makes its own.
 fn two_kinds(name: &str, first: &str, second: &str) -> (Scratch, Runner<Source>) {
-    let dir = Scratch::new(format!("exact-placed-{name}-{}", std::process::id()));
-    let package = dir.join("node_modules/@exact/widgets");
-    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/widgets");
-    for file in ["package.json", "exact.json", "apple/exact.json"] {
-        std::fs::create_dir_all(package.join(file).parent().unwrap()).unwrap();
-        std::fs::copy(source.join(file), package.join(file)).unwrap();
-    }
+    let dir = scratch(name);
+    install_widgets(&dir);
     let row = |name: &str| json!({"name":name,"title":name,"type":"entity","entity":name});
     let widget = |kind: &str, component: &str, rows: Json| {
         json!({"kind":kind,"families":["systemSmall"],
@@ -264,7 +274,7 @@ fn two_kinds(name: &str, first: &str, second: &str) -> (Scratch, Runner<Source>)
     };
     let manifest = json!({"name":"T","app":{"id":"com.example.t","name":"T"},
         "intents":{"entities":{"shelf":{"title":"Shelf"},"book":{"title":"Book"}}},
-        "widgets":[widget("library", "Library", json!([row("book")])),
+        "widgets":[widget("library", "Library", json!([row("book"), row("shelf")])),
             widget("progress", "Progress", json!([row("shelf"), row("book")]))]});
     std::fs::write(dir.join("app.json"), manifest.to_string()).unwrap();
     std::fs::write(
@@ -315,7 +325,7 @@ fn placed_widgets_of_two_kinds_each_answer_their_own_configuration() {
         r.native_slot().host(Some(Arc::new(move |body: Vec<u8>, reply: Reply| {
             let asked: Json = serde_json::from_slice(&body).unwrap();
             let answer = match asked["args"]["kind"].as_str() {
-                Some("library") => json!({"readAt":1764374400000_i64,"placements":[{"book":"b1"}]}),
+                Some("library") => json!({"readAt":1764374400000_i64,"placements":[{"book":"b1","shelf":"new"}]}),
                 Some("progress") => json!({"readAt":null,"placements":[{"shelf":"reading","book":null},{"shelf":"done","book":"b2"}]}),
                 _ => json!({"error":"NotSupportedError"}),
             };
@@ -324,7 +334,7 @@ fn placed_widgets_of_two_kinds_each_answer_their_own_configuration() {
         crate::module_seam::pump(&mut r, &mut Vec::new());
         assert_eq!(
             held(&r, "library"),
-            json!({"readAt":1764374400000_i64,"placements":[{"book":"b1"}]})
+            json!({"readAt":1764374400000_i64,"placements":[{"book":"b1","shelf":"new"}]})
         );
         assert_eq!(
             held(&r, "progress"),

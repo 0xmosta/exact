@@ -49,7 +49,8 @@ import { errorCode, object, complete, handlesAt, overlay, partial, equalJson, se
 import { hatchClock } from "./hatches.js";
 import { loadOnce } from '../web/load-once.js';
 
-// `rows`: source → [extension.name, send, substitute, type, request, options' type, live];
+// `rows`: source → [extension.name, send, substitute, type, request, options' type, live, and for an `answersWidget`
+// source each reader's type by its resource's name (LLP 1126.005 D4)];
 // `bound`: extension → a loader of its web implementation, where the app binds one
 // (LLP 1133.001 D4), which answers outside the agent;
 // `views`: a package view's tag → [extension, displayed, binding props, agent vocabulary, package] (views.js);
@@ -72,9 +73,9 @@ export function modules(rows, bound = {}, views = {}, events = {}) {
     if (Array.isArray(out.permissionList)) out.permissionList = out.permissionList.filter(onWeb);
     return out;
   };
-  for (const [source, [key, send, sub, type, request, options, live]] of Object.entries(rows)) {
+  for (const [source, [key, send, sub, type, request, options, live, readers]] of Object.entries(rows)) {
     const named = ownedKey(key, sub?.owner);
-    byKey.set(named, { source, key: named, send, sub: here(sub), type, request, options, live });
+    byKey.set(named, { source, key: named, send, sub: here(sub), type, request, options, live, readers });
   }
   const sampled = samples(t => now() - clock.now + t);
   // Another package's members of a ceremony's name (LLP 1133.014 D10 item 1, `members.js`).
@@ -223,11 +224,12 @@ export function modules(rows, bound = {}, views = {}, events = {}) {
     if (row.sub.default != null) return { now: structuredClone(row.sub.default) };
     return { now: { error: "NotSupportedError" } };
   };
-  const answer = (row, json) => {
+  const answer = (row, json, name) => {
     const code = errorCode(json);
     // The answer's message follows its code, as the runner's `answer_json` writes it: `whilePrompt`'s names the request
     if (code) throw new Failed(typeof json.message === "string" ? `${row.key}: ${code}: ${json.message}` : `${row.key}: ${code}`, "error", code);
-    return value(json, row.type, row.key);
+    const type = row.readers && Object.hasOwn(row.readers, name) ? row.readers[name] : row.type;
+    return value(json, type, row.key);
   };
   const capability = h => h.waits === "permission" ? "permission" : h.waits === "raise" ? h.row.sub.raise.ticket : h.waits === "ceremony" ? h.row.sub.ceremony.ticket
     : h.waits === "check" ? h.row.sub.check.ticket ?? "check" : h.waits === "choose" ? h.row.sub.choose.ticket : h.waits === "device" ? "chooser" : h.row.sub.ticket;
@@ -277,7 +279,7 @@ export function modules(rows, bound = {}, views = {}, events = {}) {
     retire(h);
     json = ceremonies.ended(h, json);
     if (h.json) return h.resolve(complete(json, h.row.type));
-    try { h.resolve(answer(h.row, json)); } catch (e) { h.reject(e); }
+    try { h.resolve(answer(h.row, json, h.name)); } catch (e) { h.reject(e); }
   };
   // `sheet`: a sheet's answer, which reaches the implementation as the call's `preferred` (`{tap}`, `{typed}`).
   const releaseForward = (h, sheet) => { retire(h); h.forward(sheet).then(json => release(h, json), e => h.reject(e)); };
@@ -1020,7 +1022,7 @@ export function modules(rows, bound = {}, views = {}, events = {}) {
       const cause = Origin.cause(), origin = cause.origin;
       let d = admitted(row, given, cause, row.send, timeout);
       const spanned = sp.admitted(row, given, origin, d);
-      if (spanned) return spanned.then(json => answer(row, json));
+      if (spanned) return spanned.then(json => answer(row, json, name));
       const n = (asked.get(name) ?? 0) + 1;
       asked.set(name, n);
       if (reader && sampled.sampled(row)) d = sampledAnswer(row, d, given, reader);
@@ -1033,10 +1035,10 @@ export function modules(rows, bound = {}, views = {}, events = {}) {
           if (impl.cancel) forwarded.set(name, { key: row.key, request, impl });
           return Promise.resolve(impl[declared](given, { origin, request }))
             .finally(() => { handlers.delete(`request:${request}`); if (forwarded.get(name)?.request === request) forwarded.delete(name); })
-            .then(json => { handled(row, given, json, cause); return answer(row, json); });
+            .then(json => { handled(row, given, json, cause); return answer(row, json, name); });
         }
       }
-      if (d.forward) return viaImplementation(row, given, reader, { name, origin, cause }).then(json => { disposeDropped(row, json, name, n); if (reader) sampled.answered(row, reader, json); return answer(row, json); });
+      if (d.forward) return viaImplementation(row, given, reader, { name, origin, cause }).then(json => { disposeDropped(row, json, name, n); if (reader) sampled.answered(row, reader, json); return answer(row, json, name); });
       // `call.wanted`: whether the mutation still wants the reply (rt.js `reply`), which a payment sheet reads.
       if (d.hold) {
         const call = {};
@@ -1046,7 +1048,7 @@ export function modules(rows, bound = {}, views = {}, events = {}) {
       }
       // A name refused now fails its mutation or resource, as on native, rather than the action that sent it or the
       // commit that read it: a source absent on the web shows its `else` (LLP 1133.025 D14).
-      return errorCode(d.now) ? Promise.resolve().then(() => answer(row, d.now)) : answer(row, d.now);
+      return errorCode(d.now) ? Promise.resolve().then(() => answer(row, d.now, name)) : answer(row, d.now, name);
     };
   }
   // `allow` sets the status fields the app's grant line names (its approximate grant reads `approximate`).
@@ -1373,13 +1375,21 @@ export function modules(rows, bound = {}, views = {}, events = {}) {
         }
         // An implementation's own substitute takes a partial overlay (LLP 1133.009 D10 item 11); a declared one, a value.
         if (!clearing(v) && !errorCode(v)) {
+          let reader;
           try {
             if (row.sub.network === "browse") networkFixture(v);
-            else if (row.sub.implementation || row.sub.partial) partial(v, row.type, row.key);
-            else if (sampled.sampled(row)) sampled.check(row, v, (reading, key) => value(filled(row, reading), row.type, key));
-            else if (!launching && !req.literal && !row.send && typeof v !== "object" && row.type && typeof row.type === "object" && !Array.isArray(row.type)) typed(row, JSON.stringify(v));
-            else value(filled(row, statuses.length && v && typeof v === "object" ? statusValue(row, v) : v), row.type, key);
-          } catch (e) { return { error: `prefer extension: ${e.message}` }; }
+            else {
+              const types = Object.entries(row.readers ?? {});
+              if (!types.length) types.push(["", row.type]);
+              for (const [name, type] of types) {
+                reader = name;
+                if (row.sub.implementation || row.sub.partial) partial(v, type, key);
+                else if (sampled.sampled(row)) sampled.check(row, v, (reading, key) => value(filled(row, reading), type, key));
+                else if (!reader && !launching && !req.literal && !row.send && typeof v !== "object" && type && typeof type === "object" && !Array.isArray(type)) typed(row, JSON.stringify(v));
+                else value(filled(row, statuses.length && v && typeof v === "object" ? statusValue(row, v) : v), type, key);
+              }
+            }
+          } catch (e) { return { error: `prefer extension: ${e.message}${reader ? `, as \`${reader.split("#")[0]}\` reads it` : ""}` }; }
         }
       }
       for (const [name, state] of Object.entries(req.permission ?? {})) setPermission(name, state);

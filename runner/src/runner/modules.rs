@@ -39,7 +39,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 mod admit;
 mod agent;
-pub use agent::check_source_substitute;
+pub use agent::{check_source_substitute, source_answer_readers};
 mod answered;
 mod arrival;
 pub use arrival::check_arrival_field;
