@@ -28,66 +28,76 @@ export function pointer(e, kind, f) {
   }
   let s = e.$pointer;
   if (!s) {
-    s = e.$pointer = { held: null, owner: false, last: null, move: null, frame: 0, spent: false };
+    s = e.$pointer = { contacts: new Map(), hover: { move: null, spent: false }, frame: 0 };
     const live = () => e.isConnected && !e.closest("[data-exiting]");
-    const flush = () => {
-      const m = s.move; s.move = null;
-      if (m && live()) s.pointermove?.(record(e, m));
+    const flushOne = c => { const m = c.move; c.move = null; if (m && live()) s.pointermove?.(record(e, m)); };
+    // A move goes out in its own event unless one went out for that contact since the last animation frame; then
+    // the latest goes at the next frame. Chromium and Firefox deliver moves aligned to frames, so each goes out as it comes.
+    const tick = () => {
+      s.frame = 0;
+      let more = false;
+      for (const c of [...s.contacts.values(), s.hover]) { c.spent = c.move !== null; flushOne(c); if (c.spent) more = true; }
+      if (more) s.frame = requestAnimationFrame(tick);
     };
-    // A move goes out in its own event unless one went out since the last animation frame; then the latest goes at
-    // the next frame. Chromium and Firefox deliver moves aligned to frames, so each goes out as it comes.
-    const tick = () => { s.frame = 0; s.spent = s.move !== null; flush(); if (s.spent) s.frame = requestAnimationFrame(tick); };
-    const moved = ev => {
-      s.last = ev; s.move = ev;
-      if (!s.spent) { s.spent = true; flush(); }
+    const moved = (c, ev) => {
+      c.last = ev; c.move = ev;
+      if (!c.spent) { c.spent = true; flushOne(c); }
       if (!s.frame) s.frame = requestAnimationFrame(tick);
     };
-    // While held, its pointer anywhere in the document: the owner's moves,
-    // and every holder's latest point, which a blur's up reports.
-    const held = ev => { if (ev.pointerId !== s.held) return; s.last = ev; if (s.owner && s.pointermove) moved(ev); };
-    // The end: an up or cancel anywhere in the document, or the pointer
-    // leaving it (out of the window, into a frame) or the window losing
-    // focus; never for an element the tree has since removed.
+    // While held, each contact anywhere in the document: the owner's moves,
+    // and every holder's latest point, which a blur's cancel reports.
+    const held = ev => { const c = s.contacts.get(ev.pointerId); if (!c) return; c.last = ev; if (c.owner && s.pointermove) moved(c, ev); };
     const ends = [["pointerup", document], ["pointercancel", document], ["lostpointercapture", document], ["pointerout", document], ["blur", window]];
-    const up = ev => {
-      if (ev.type === "blur" ? ev.target !== window : ev.pointerId !== s.held || (ev.type === "pointerout" && ev.relatedTarget && ev.relatedTarget.localName !== "iframe")) return;
-      if (ev.type === "lostpointercapture") {
-        // A pan may take implicit capture from a child as it begins.
-        if (ev.composedPath().some(n => n.exactPanCapturesFrom === ev.target && n.hasPointerCapture?.(ev.pointerId))) return;
-      }
-      const lifted = ev.type === "pointerup";
-      if (!lifted) suppressPointerClick(s.held);
-      s.held = null; s.downOf = null;
+    const detach = () => {
       for (const [type, target] of ends) target.removeEventListener(type, up, target === document);
       document.removeEventListener("pointermove", held, true);
-      flush();
+    };
+    const up = ev => {
+      if (ev.type === "blur") {
+        if (ev.target !== window || s.contacts.size === 0) return;
+        const all = [...s.contacts.entries()]; s.contacts.clear(); detach();
+        for (const [id, c] of all) {
+          suppressPointerClick(id); flushOne(c);
+          if (live() && !ev.$stopped) s.pointercancel?.(record(e, c.last, true, -1), ev);
+        }
+        return;
+      }
+      const c = s.contacts.get(ev.pointerId);
+      if (!c || (ev.type === "pointerout" && ev.relatedTarget && ev.relatedTarget.localName !== "iframe")) return;
+      if (ev.type === "lostpointercapture" && ev.composedPath().some(n => n.exactPanCapturesFrom === ev.target && n.hasPointerCapture?.(ev.pointerId))) return;
+      const lifted = ev.type === "pointerup";
+      if (!lifted) suppressPointerClick(ev.pointerId);
+      flushOne(c);
+      s.contacts.delete(ev.pointerId);
+      if (s.contacts.size === 0) detach();
       // Never for a removed element, or one kept only for its exit animation,
       // nor past a handler further in that stopped this up (`$stopped`, rt.js).
-      if (live() && !ev.$stopped) s[lifted ? "pointerup" : "pointercancel"]?.(record(e, ev.type === "blur" ? s.last : ev, true, lifted ? ev.button : -1), ev);
+      if (live() && !ev.$stopped) s[lifted ? "pointerup" : "pointercancel"]?.(record(e, ev, true, lifted ? ev.button : -1), ev);
     };
     const enabled = () => live() && !e.matches(":disabled") && !e.hasAttribute("disabled") && !inertAncestor(e);
     s.hold = ev => {
-      // Any button, as the DOM's (studio diary R22: a secondary click's down; `buttons` says which).
-      if (!ev.isPrimary || s.held !== null || !enabled()) return;
-      // The innermost enabled pointer element holds its moves, as the web
-      // host's does; an ancestor holds only its up.
-      s.owner = !ev.$pointerOwner;
-      if (!s.owner && !s.pointerdown && !s.pointerup && !s.pointercancel) return;
+      // Any button or simultaneous touch (LLP 1005 §Events, #3002; studio diary R22).
+      if (s.contacts.has(ev.pointerId) || !enabled()) return;
+      const owner = !ev.$pointerOwner;
+      if (!owner && !s.pointerdown && !s.pointerup && !s.pointercancel) return;
       ev.$pointerOwner = e;
-      s.held = ev.pointerId; s.last = ev; s.downOf = ev;
-      for (const [type, target] of ends) target.addEventListener(type, up, target === document);
-      document.addEventListener("pointermove", held, true);
-      flush();
+      const first = s.contacts.size === 0;
+      s.contacts.set(ev.pointerId, { owner, last: ev, move: null, downOf: ev, spent: false });
+      if (first) {
+        for (const [type, target] of ends) target.addEventListener(type, up, target === document);
+        document.addEventListener("pointermove", held, true);
+      }
+      flushOne(s.hover);
     };
-    // Its down, unless a handler further in removed or disabled it, or
-    // stopped this down: it still holds the up and the moves.
-    s.down = ev => { if (s.downOf === ev && enabled() && !ev.$stopped) s.pointerdown?.(record(e, ev), ev); };
-    // A free pointer over it (no button down, as AppKit sends `mouseMoved`
-    // only then): the innermost element hearing moves takes them.
+    s.down = ev => {
+      const c = s.contacts.get(ev.pointerId);
+      if (c?.downOf === ev && enabled() && !ev.$stopped) { c.downOf = null; s.pointerdown?.(record(e, ev), ev); }
+    };
+    // A free pointer over it (no button down, as AppKit sends `mouseMoved` only then).
     e.addEventListener("pointermove", ev => {
       if (ev.$pointerMover || !s.pointermove) return;
       ev.$pointerMover = e;
-      if (s.held === null && ev.buttons === 0 && !e.matches(":disabled") && !e.hasAttribute("disabled") && !inertAncestor(e)) moved(ev);
+      if (!s.contacts.has(ev.pointerId) && ev.buttons === 0 && !e.matches(":disabled") && !e.hasAttribute("disabled") && !inertAncestor(e)) moved(s.hover, ev);
     });
   }
   s[kind] = f;

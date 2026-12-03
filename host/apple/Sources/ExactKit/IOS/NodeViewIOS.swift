@@ -656,6 +656,11 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
         isOpaque = false
         // A frame change repaints at the new width instead of stretching stale pixels.
         contentMode = .redraw
+        #if os(iOS)
+        // Multiple simultaneous touches reach `PointerRecognizer` on nodes and their descendants (#3002);
+        // `pressContact` stays single-pointer in `PointerIOS.swift`.
+        isMultipleTouchEnabled = true
+        #endif
         if kind == "canvas", let m = SurfacesLink.installed?.makeMetalView() {
             metal = m
             addSubview(m)

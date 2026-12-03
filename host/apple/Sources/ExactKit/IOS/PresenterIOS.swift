@@ -396,6 +396,9 @@ package final class Presenter {
     /// the view each went down on takes no focus from it (LLP 1005 §3;
     /// `keepsFocus(from:)`).
     let preventedTouches = NSHashTable<UITouch>.weakObjects()
+    /// Monotonic DOM `pointerId` for touch and pen contacts across all recognizers (mouse is 1; #3002).
+    private var nextTouchId = 1
+    func issueTouchId() -> Int { nextTouchId += 1; return nextTouchId }
     /// An action's `focus()` (or the agent's) is being delivered: a prevented
     /// touch's view takes it all the same, as on the web and the Mac.
     var authoredFocus = false

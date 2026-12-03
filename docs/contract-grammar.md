@@ -2742,9 +2742,12 @@ its ancestors still do. A handler's `stopPropagation()` stops the down or up
 it hears there ([Events](#events)). A free pointer (a mouse or a pen
 hovering, no button down) moving over a node is that node's `pointermove`
 too, the innermost hearing it; a touch has none. Moves go out at most once a frame,
-the latest. None of them takes anything from `press`, `pan` or scrolling, so
-a drawing surface sets `touch-action="none"`, as on the web, or a touch
-that scrolls is cancelled.
+the latest. Multiple simultaneous touches are tracked independently across
+sibling nodes or on the same node, each with its own active `pointerId`,
+bubbling path, and `pointerup`/`pointercancel` lifecycle. None of them takes
+anything from `press`, `pan`, `swipe`, `reorder` or scrolling (which remain
+single-pointer), so a drawing or multi-touch control surface sets
+`touch-action="none"`, as on the web, or a touch that scrolls is cancelled.
 
 A mouse's back and forward buttons go Back and Forward at their release, as
 Chrome's do, after their `pointerdown` and `pointerup` (`button` 3 and 4); a

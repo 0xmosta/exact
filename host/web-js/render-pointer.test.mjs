@@ -16,20 +16,31 @@ beforeAll(async () => {
   writeFileSync(resolve(dir, 'app.json'), JSON.stringify({ name: 'Render Pointer', app: { id: 'test.render-pointer', name: 'Render Pointer' }, host: { web: {} } }));
   writeFileSync(resolve(dir, 'app.contract'), `routes nav
   home "/" render=request
+  multi "/multi" render=request
 ${kinds.map(kind => `  ${kind} "/${kind}" render=request`).join('\n')}
 
 component App
   state heard = 0
   state pressed = 0
+  state trace = ""
   action hear
     heard = heard + 1
   action press
     pressed = pressed + 1
+  action note(tag: string, e: PointerEvent)
+    trace = \`\${trace} \${tag}:\${e.pointerId}\`
   view
     column
 ${kinds.map(kind => `      if top(nav).name == "${kind}"
         button ${kind}=hear press=press testId="target" width=160 height=80
           text "Pointer"`).join('\n')}
+      if top(nav).name == "multi"
+        row
+          box pointerdown=note("a-down") pointermove=note("a-move") pointerup=note("a-up") pointercancel=note("a-cancel") testId="pad-a" width=120 height=80 touch-action="none"
+            text "A"
+          box pointerdown=note("b-down") pointermove=note("b-move") pointerup=note("b-up") pointercancel=note("b-cancel") testId="pad-b" width=120 height=80 touch-action="none"
+            text "B"
+        text trace testId="trace"
       text \`heard=\${heard}, pressed=\${pressed}\` testId="result"
 `);
   const dist = resolve(dir, 'dist');
@@ -89,6 +100,40 @@ for (const kind of kinds) test(`${kind}: a request renders and the adopted butto
       })));
       expect(sent).toEqual([1, 1, [1, 3]]);
     }
+    expect(errors).toEqual([]);
+  } finally { await browser.close(); }
+}, 30000);
+
+test('multi-touch: simultaneous touches on siblings and same node track independent pointerIds and blur cancels all (#3002)', async () => {
+  const browser = await suiteBrowser();
+  try {
+    const page = await browser.newPage(), errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    await page.goto(`${url}/multi`);
+    await page.waitForFunction(() => !!document.querySelector('[data-testid="pad-a"]')?.$pointer && !!document.querySelector('[data-testid="pad-b"]')?.$pointer);
+    // Sibling simultaneous touches (including isPrimary: false) + lifting first while second moves & lifts.
+    await page.evaluate(() => {
+      const a = document.querySelector('[data-testid="pad-a"]'), b = document.querySelector('[data-testid="pad-b"]');
+      const ra = a.getBoundingClientRect(), rb = b.getBoundingClientRect();
+      const fire = (target, type, opts) => target.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerType: 'touch', ...opts }));
+      fire(a, 'pointerdown', { pointerId: 10, isPrimary: true, button: 0, buttons: 1, clientX: ra.x + 10, clientY: ra.y + 10 });
+      fire(b, 'pointerdown', { pointerId: 11, isPrimary: false, button: 0, buttons: 1, clientX: rb.x + 10, clientY: rb.y + 10 });
+      fire(document, 'pointerup', { pointerId: 10, isPrimary: true, button: 0, buttons: 0, clientX: ra.x + 10, clientY: ra.y + 10 });
+      fire(document, 'pointermove', { pointerId: 11, isPrimary: false, button: -1, buttons: 1, clientX: rb.x + 30, clientY: rb.y + 10 });
+      fire(document, 'pointerup', { pointerId: 11, isPrimary: false, button: 0, buttons: 0, clientX: rb.x + 30, clientY: rb.y + 10 });
+    });
+    await page.waitForFunction(() => (document.querySelector('[data-testid="trace"]')?.textContent ?? '').includes('b-up:11'));
+    expect((await page.locator('[data-testid="trace"]').textContent()).trim()).toBe('a-down:10 b-down:11 a-up:10 b-move:11 b-up:11');
+    // Same-node two fingers + window blur cancels both active contacts.
+    await page.evaluate(() => {
+      const a = document.querySelector('[data-testid="pad-a"]'), ra = a.getBoundingClientRect();
+      const fire = (id, x) => a.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'touch', pointerId: id, isPrimary: id === 20, button: 0, buttons: 1, clientX: ra.x + x, clientY: ra.y + 10 }));
+      fire(20, 8);
+      fire(21, 24);
+      window.dispatchEvent(new Event('blur'));
+    });
+    await page.waitForFunction(() => (document.querySelector('[data-testid="trace"]')?.textContent ?? '').includes('a-cancel:21'));
+    expect((await page.locator('[data-testid="trace"]').textContent()).trim()).toBe('a-down:10 b-down:11 a-up:10 b-move:11 b-up:11 a-down:20 a-down:21 a-cancel:20 a-cancel:21');
     expect(errors).toEqual([]);
   } finally { await browser.close(); }
 }, 30000);

@@ -369,18 +369,17 @@ pub struct Presenter<D: DataSource> {
     /// Where the pointer last moved for hover (`hover_at`): a frame that
     /// moves content under it hovers again there (`follow_pointer`).
     hover_point: Option<(f32, f32)>,
-    /// The node holding the pointer's `pointerdown` until it lifts: the innermost hearing a pointer event, which hears the moves.
+    /// The node holding the pointer's `pointerdown` until it lifts.
     pointer_held: Option<exact_kernel::NodeKey>,
     /// Where the last pointer press was, its `clientX`/`clientY` (LLP 1021 D2).
     pub(crate) press_point: Option<(f32, f32)>,
-    /// The nodes from the held one up that hear `pointerdown` or
-    /// `pointerup`, innermost first: each hears the up.
+    /// Bubbling path from `pointer_held` up for `pointerdown`/`pointerup`/`pointercancel`.
     pointer_path: Vec<exact_kernel::NodeKey>,
-    /// During a pointer or wheel walk, a retired contact is cancelled when it
-    /// ends so no other walk runs inside it ([`Presenter::retire_pointer`]).
+    /// During a pointer or wheel walk, defer retired-contact cancel until it ends.
     pointer_walking: bool,
-    /// The held pointer's buttons as DOM counts them: 1 primary, 2 secondary, 4 middle (review b5-b 1).
+    /// Held primary pointer buttons (DOM bits) and active multi-touch contacts (#3002).
     pointer_buttons: u8,
+    pointers: pointer::Contacts,
     pub(crate) pads: crate::surfaces::controls::PadRoute,
     pub(crate) control_bindings: BTreeMap<(u32, u32), crate::surfaces::ControlBinding>,
     pub(crate) control_contact: Option<(ViewId, f32, f32)>,
@@ -736,6 +735,7 @@ impl<D: DataSource> Presenter<D> {
             pointer_path: Vec::new(),
             pointer_walking: false,
             pointer_buttons: 0,
+            pointers: pointer::Contacts::default(),
             control_contact: None,
             pads: Default::default(),
             control_bindings: BTreeMap::new(),

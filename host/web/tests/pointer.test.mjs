@@ -212,6 +212,35 @@ check('down before the press, up wherever the button lifts, nothing when disable
     await mouse('mousePressed', gone);
     await mouse('mouseReleased', gone);
     expect((await log()).filter(l => l.startsWith('outer'))).toEqual([]);
+    // Multi-touch (#3002): simultaneous touches (including isPrimary: false) on
+    // the same node and across siblings track independent pointerIds, moves,
+    // lifts, and window-blur cancellations.
+    await evaluate(`(() => {
+      const box = document.getElementById('hoverbox'), kid = document.getElementById('tapkid');
+      const rb = box.getBoundingClientRect(), rk = kid.getBoundingClientRect();
+      const fire = (target, type, opts) => target.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerType: 'touch', ...opts }));
+      window.log.length = 0; window.records.length = 0;
+      fire(kid, 'pointerdown', { pointerId: 10, isPrimary: true, button: 0, buttons: 1, clientX: rk.x + 5, clientY: rk.y + 5 });
+      fire(box, 'pointerdown', { pointerId: 11, isPrimary: false, button: 0, buttons: 1, clientX: rb.x + 5, clientY: rb.y + 5 });
+      fire(box, 'pointermove', { pointerId: 11, isPrimary: false, button: -1, buttons: 1, clientX: rb.x + 15, clientY: rb.y + 5 });
+      fire(document, 'pointerup', { pointerId: 10, isPrimary: true, button: 0, buttons: 0, clientX: rk.x + 5, clientY: rk.y + 5 });
+      fire(document, 'pointermove', { pointerId: 11, isPrimary: false, button: -1, buttons: 1, clientX: rb.x + 25, clientY: rb.y + 5 });
+      fire(document, 'pointerup', { pointerId: 11, isPrimary: false, button: 0, buttons: 0, clientX: rb.x + 25, clientY: rb.y + 5 });
+    })()`);
+    await frame();
+    expect(await log()).toEqual(['tapkid down', 'hoverbox down', 'hoverbox down', 'hoverbox move', 'tapkid up', 'hoverbox up', 'hoverbox move', 'hoverbox up']);
+    expect((await records()).map(r => +r[6])).toEqual([10, 10, 11, 11, 10, 10, 11, 11]);
+    // Window blur cancels every held pointer on a node.
+    await evaluate(`(() => {
+      const box = document.getElementById('hoverbox'), rb = box.getBoundingClientRect();
+      const fire = (type, id, x) => box.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerType: 'touch', pointerId: id, isPrimary: id === 20, button: 0, buttons: 1, clientX: rb.x + x, clientY: rb.y + 5 }));
+      window.log.length = 0; window.records.length = 0;
+      fire('pointerdown', 20, 4);
+      fire('pointerdown', 21, 12);
+      window.dispatchEvent(new Event('blur'));
+    })()`);
+    expect(await log()).toEqual(['hoverbox down', 'hoverbox down', 'hoverbox cancel', 'hoverbox cancel']);
+    expect((await records()).map(r => +r[6])).toEqual([20, 21, 20, 21]);
   } finally {
     await suite.close();
     server.close();

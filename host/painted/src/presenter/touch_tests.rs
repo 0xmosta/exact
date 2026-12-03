@@ -57,7 +57,7 @@ fn a_finger_is_reported_as_a_touch_and_the_pointer_is_a_mouse_until_told() {
     tap(&mut p, 20., 20., 3.);
     p.set_pointer_kind(PointerKind::Pen);
     tap(&mut p, 20., 20., 5.);
-    assert_eq!(log(&p), " mouse1/0.5 touch2/0.5 pen2/0.5");
+    assert_eq!(log(&p), " mouse1/0.5 touch2/0.5 pen3/0.5");
 }
 
 #[test]
@@ -1058,4 +1058,85 @@ fn a_mouse_focus_a_reload_restores_under_a_new_id_stays_ringless() {
     assert_ne!(new, old, "a new node");
     assert_eq!(p.focus, Some(new));
     assert_ne!(edge(&mut p, "native"), RING, "the restored mouse focus");
+}
+
+#[test]
+fn multi_touch_tracks_siblings_same_node_independent_lifts_and_scroll_cancel() {
+    let source = r#"component App
+  state seen = ""
+  state pressed = 0
+  action note(tag: string, e: PointerEvent)
+    seen = `${seen} ${tag}:${e.pointerType}${e.pointerId}`
+  action tap
+    pressed = pressed + 1
+  view
+    column width=400 height=400
+      row width=400 height=100
+        box pointerdown=note("a-d") pointermove=note("a-m") pointerup=note("a-u") pointercancel=note("a-c") press=tap testId="a" width=150 height=100
+        box pointerdown=note("b-d") pointermove=note("b-m") pointerup=note("b-u") pointercancel=note("b-c") testId="b" width=150 height=100
+      text `${seen}|${pressed}` testId="log" height=20
+"#;
+    let mut p = boot(source);
+    p.set_pointer_kind(PointerKind::Touch);
+    // Finger 1 lands on A (primary touch -> pointerId 2); Finger 2 lands on B (secondary -> pointerId 3).
+    p.pointer_down(50., 50., 1.).unwrap();
+    assert!(super::finger(
+        &mut p,
+        1,
+        0,
+        200.,
+        50.,
+        PointerKind::Touch,
+        2.
+    ));
+    // Finger 2 moves independently; Finger 1 lifts (firing a-u and press=1) while Finger 2 stays down.
+    assert!(super::finger(
+        &mut p,
+        1,
+        2,
+        220.,
+        55.,
+        PointerKind::Touch,
+        3.
+    ));
+    p.pointer_up(50., 50., 4.).unwrap();
+    // Finger 2 keeps moving and lifts cleanly after Finger 1 lifted.
+    assert!(super::finger(
+        &mut p,
+        1,
+        2,
+        230.,
+        60.,
+        PointerKind::Touch,
+        5.
+    ));
+    assert!(super::finger(
+        &mut p,
+        1,
+        1,
+        230.,
+        60.,
+        PointerKind::Touch,
+        6.
+    ));
+    assert_eq!(
+        log(&p),
+        " a-d:touch2 b-d:touch3 b-m:touch3 a-u:touch2 b-m:touch3 b-u:touch3|1"
+    );
+
+    // Two simultaneous touches on the SAME node get distinct monotonic IDs (4 and 5) and scroll cancel cancels both.
+    let mut p = boot(source);
+    p.set_pointer_kind(PointerKind::Touch);
+    p.pointer_down(50., 50., 1.).unwrap();
+    assert!(super::finger(
+        &mut p,
+        1,
+        0,
+        80.,
+        50.,
+        PointerKind::Touch,
+        2.
+    ));
+    p.pointer_cancel(3.).unwrap();
+    assert_eq!(log(&p), " a-d:touch2 a-d:touch3 a-c:touch3 a-c:touch2|0");
 }

@@ -31,6 +31,7 @@ package final class MountRelay: NSObject, UIGestureRecognizerDelegate {
         self.presenter = presenter
         self.mount = mount
         super.init()
+        mount.isMultipleTouchEnabled = true
         pointer.relay = self
         press.addTarget(self, action: #selector(longPressed(_:)))
         double.addTarget(self, action: #selector(doubleTapped(_:)))

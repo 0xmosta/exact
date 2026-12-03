@@ -172,9 +172,27 @@ impl<D: DataSource + Default> CanvasHost<D> {
                         }
                     })
             };
+            let tool_kind = match tool {
+                3 => PointerKind::Mouse,
+                2 | 4 => PointerKind::Pen,
+                _ => PointerKind::Touch,
+            };
             match result {
-                Ok(false) if action == 0 => {
-                    self.touch(3, x, y, 0, -1);
+                Ok(false) => {
+                    let took = crate::presenter::pointer::finger(
+                        &mut self.p,
+                        id as i32,
+                        action,
+                        pos.0,
+                        pos.1,
+                        tool_kind,
+                        now,
+                    );
+                    if took {
+                        self.force |= action != 2;
+                    } else if action == 0 && !crate::presenter::pointer::has_primary(&self.p) {
+                        self.touch(3, x, y, 0, -1);
+                    }
                 }
                 Err(e) => self.p.host_mut().log(e),
                 _ => {}

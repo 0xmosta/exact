@@ -105,6 +105,7 @@ extension SharedSelectionSurface {
     /// Send the pointer events of touches on the surface to its paragraphs'
     /// listeners, holding back none of the touches.
     package func observePointers() {
+        isMultipleTouchEnabled = true
         let pointer = PointerRecognizer(target: nil, action: nil)
         pointer.selection = self
         pointer.cancelsTouchesInView = false

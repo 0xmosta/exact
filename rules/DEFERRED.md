@@ -2244,7 +2244,17 @@ browser as the oracle, the same shape layout already has. In exchange, not in v1
   beside `press`, `pan` and `contextmenu` and take nothing from them (LLP 1005
   §Events). The Signal Clone's hold-to-record mic is the consumer: recording
   starts the moment the finger lands. Unblocks hold-to-act controls. Take:
-  none offered; waived by Charlie's approval. Still no multi-touch.
+  none offered; waived by Charlie's approval.
+  **Amended (2026-12-03, waived under Charlie's `/goal` delegation; #3002):**
+  `pointerdown`, `pointermove`, `pointerup` and `pointercancel` track multiple
+  simultaneous touch/pen contacts across sibling nodes and on the same node on
+  web (JS and wasm), iOS and Android/painted, each with its own unique active
+  `pointerId` (`>= 2` monotonic on native, DOM `pointerId` on web; mouse stays
+  `1`), held bubbling path and per-contact cancel. Consumer: multi-thumb mobile
+  controls and instruments (#3002). Unblocks simultaneous holdable controls
+  without dropping to a GPU `<canvas>`. Take: none offered; waived under
+  Charlie's delegation. Still out: multi-touch gesture recognizers (`press`,
+  `pan`, `swipe`, `reorder` and scroll stay single-pointer) and a gesture arena.
   **Amended (Charlie, 2026-10-15, option 1 of
   `issues/closed/20261010-pointer-events-reach-ancestors.md`):** both bubble
   to every ancestor that hears them, as `key` and `wheel` do; the innermost
