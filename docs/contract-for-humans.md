@@ -1228,7 +1228,8 @@ a `Picked[]` for a file input. An action taking one more parameter also
 hears the target as the event leaves it, an `InputEvent`: its `value` (a
 checkbox's own), `checked`, and a text field's `selectionStart`, `selectionEnd`
 and `selectionDirection` ([form controls](contract-grammar.md#form-controls-radio-inputevent-setselectionrange)).
-`hover` carries a boolean; `key` (keydown) and `keyup` carry a key name, and to an action that
+`hover` carries a boolean, and on the web only a mouse or a pen fires it, not a finger's touch;
+`key` (keydown) and `keyup` carry a key name, and to an action that
 takes one more parameter its `KeyboardEvent` (the modifiers, the physical key `code`,
 whether it is an auto-`repeat`, and `isComposing`, whether an input method was composing). Captured arguments precede
 the payload: `input=edit(item.id)` calls the bound action with the id followed
@@ -1561,7 +1562,8 @@ caption displays the application label.
 [AOSP window decoration source](https://android.googlesource.com/platform/frameworks/base.git/+/f4e211cf82c8c3bffa3afd671e66c95eafdd28ad/libs/WindowManager/Shell/src/com/android/wm/shell/windowdecor/DesktopModeWindowDecoration.java#780)
 
 Use `scroll document` for document scrolling and ordinary `scroll` for an inner
-scrollport. Both need a bound. A route the window shows alone also scrolls the
+scrollport. Both need a bound. A route the window shows alone, or a split's
+detail beside its list, also scrolls the
 page with its own `scroll`, unmarked, where the route is its `header`, boxes
 above the scroller and the scroller filling the rest; `document=false` keeps it
 inner (LLP 1048.003 D4). Route rows can declare `render`, `activate`,

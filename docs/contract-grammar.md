@@ -1370,7 +1370,8 @@ excluding redirects 301, 302, 303, 307 and 308. Statuses 204, 205 and 304
 require an empty body. A response has at most 1,024 headers and a body of at most
 64 KiB; the complete encoded fixture table must also fit 64 KiB, including headers
 and URL prefixes. An answer that exceeds a limit is refused before arming. `set-cookie` and `set-cookie2` headers are
-refused because browsers hide them. Request validation, grants, file-body
+refused on the web host because browsers hide them; native hosts accept them.
+A repeated header keeps its values in order. Request validation, grants, file-body
 preparation, aborts, deadlines and response-size limits still apply. A refused fixture records no hit
 or answered journal line.
 
@@ -3090,8 +3091,13 @@ action writes the clipboard with `copyText`. Its `files` is the paste's
 `clipboardData.files`, each a `doc:` handle as a dropped file's (a copied file
 or folder, any type); image data with no file behind it (a screenshot, an
 image copied from a page) arrives as one `image.png`. A paste of text alone
-has none, and `copy` and `cut` none. Web, macOS and iOS; Linux, Windows,
-Android and the terminal paste text only, and tvOS has no pasteboard
+has none, and `copy` and `cut` none. Web, macOS and iOS; on Windows `files`
+holds only image data, as one `image.png` (the clipboard's PNG, else its
+bitmap, at most 64 MiB), and only when a `paste` listener on the field, an
+element around it or, with nothing focused, the root hears the paste. A window
+keeps at most 128 pasted images and 256 MiB until it closes; a full window
+refuses the image with a warning, and the paste's text still arrives.
+Linux, Android and the terminal paste text only, and tvOS has no pasteboard
 (`files` is empty). In an `input` or `textarea`
 the event comes first and the field's own cut, copy or paste follows,
 unless the action calls `preventDefault()`, which cancels it as the DOM's

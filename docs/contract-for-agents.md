@@ -229,6 +229,17 @@ bun exact.mjs agent web tree "tap add" state logs "screenshot out.png"
 bun exact.mjs agent web --size 390x844 "screenshot phone.png"   # a phone-sized viewport
 ```
 
+`bun exact.mjs verify` also checks the app's own Rust crates, such as `data/` and
+`gpu/` (its host crates, such as `ios/` and `web/`, are skipped, and an app with none
+skips this). It runs `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`
+and `cargo test --no-fail-fast`, offline and with the locked dependencies, fetching the
+locked sources once if some are missing. A failed unit test
+always fails `verify`. Formatting and clippy findings are reported, and they fail
+`verify` only under `--strict`. `verify --json` adds a `rust` section.
+`bun exact.mjs test rust [-- <cargo test args>]` runs the same three checks alone.
+It needs no UI host build and no `node_modules`, and it fails on any formatting,
+clippy or test failure. It exits 2 when the app has no Rust crates of its own.
+
 On macOS and the iOS simulator, `agent` and `test` check the native build once
 at startup and use it for every launch, including an authored test's `reload`
 (LLP 1012.001.000 D1). Edits made during the run are checked by the next run.
@@ -1439,7 +1450,9 @@ in flight or waits: send while it is pending, since `not pending(m)` means the
 spinner is off, not that a send may be skipped. Assigning a queue's slot forgets
 nothing — every reply still lands over it — so a mutation that must drop a late
 reply (a session's sign-in) does not declare `queue`. At most 64 sends wait; the
-65th refuses its action.
+65th refuses its action. On macOS, closing a window or quitting the app first
+lets the session finish its queued sends, for up to five seconds, before it is
+destroyed.
 
 A `parallel` mutation (`mutation renamed as shape Ack parallel refreshes issues`)
 asks every send when it is made, each its own request, and lands every reply in
@@ -1780,6 +1793,10 @@ web, the page's `localStorage`, readable by any script on that origin; on Linux,
 unencrypted files in the app's data directory, retained across launches (an app
 without an ID keeps them in memory). A drive keeps it, by default,
 only in a named `--storage` store (`EXACT_STORE=real` gives an Apple drive, on a Mac, a simulator or a phone, the Keychain a normal launch reads).
+When an Apple host cannot read a secret the session does not already hold (the iOS
+Keychain before the device's first unlock), `store.get` and `store.has` throw `NotReadableError` and do not answer `null`
+or `false`. They read the secret again after the device unlocks, and a `store.set` of
+the name replaces the unreadable state.
 
 **Web refresh and session tokens belong in an HttpOnly, Secure cookie set by the
 app's server, which the page never reads.** Follow [web sign-in tokens and
@@ -3232,7 +3249,7 @@ lists any literal colour, font size or weight an app's `.contract` files still w
 | a route with `navigationBar="none"` | no navigation bar: a full-bleed screen that draws its own way back; the edge swipe still goes back unless the route's control named by `navigationBack` is disabled; [disable that control during a run](recipes/navigation-stack.md) to refuse Back |
 | a route with `navigationPresentation="modal"` | a sheet |
 | a route pushed while a sheet is on top, with no `navigationPresentation` of its own | pushed inside the sheet, with the system Back; the sheet's swipe down, or a tap behind a `closedby="any"` one, closes the sheet with every route pushed inside it |
-| a sheet route with `navigationInspector=true` | an expanded split's inspector column beside the detail, iOS 26 (LLP 1127 §7; no decision yet); a sheet at a compact width and on other hosts |
+| a sheet route with `navigationInspector=true` | an expanded split's inspector column beside the detail, iOS 26 (LLP 1127 §7; no decision yet); on the web, a trailing 320 px column with no scrim beside a wide split, when the stack's box is at least the detail's start plus 640 px wide; on macOS, AppKit's trailing inspector column, with no sheet opened; a sheet at a compact or narrow width and on other hosts |
 
 On iOS, a system dialog sheet can use the same resting heights as a modal route.
 For a form that opens tall and can be dragged down to half height, write
@@ -4902,7 +4919,11 @@ page serves `shell.html` for every page it lacks, and the client draws the `notf
 a route declared `render=request` or `cached`, the home route's too, `serve` renders the page for
 the request under Bun from the build it serves (a `cached` page kept 60 s), so it arrives with
 its data; so is a miss, with 404, when the `notfound` route is declared so. A static host serves
-their shell. `npm start` runs `bun exact.mjs serve`, which with no directory serves the last
+their shell. `serve` renders these pages in one worker thread. A promise rejection that cannot be
+traced to its page, or a thread that holds a request and says nothing for 10 s, ends that thread,
+not the server: each page the thread held answers 500, or, where its head was already sent, ends as
+a failed render does. Files are still served, and another thread starts. `npm start` runs
+`bun exact.mjs serve`, which with no directory serves the last
 `web-build` without `--out`.
 
 On Apple, a launch that no link starts opens at the manifest's `start_url`
@@ -5031,9 +5052,10 @@ journal entry naming the route.
 
 On iPad a tab keeps a pushed stack by default. Write `navigationSplit="split"`
 on the first keyed route in the tabpanel to keep that route beside its detail.
-On a tab’s keyed route the value must be the literal `"split"` or `"none"`, or absent.
+On a tab’s keyed route the value must be the literal `"split"`, `"none"` or a column
+width such as `"280"`, or absent.
 To offer both presentations, declare two tabs or two routes. An untabbed route
-can still bind the value or specify a column width, a whole number of px from 1 to 999999 in digits with no leading zero (a bare number is written as its text first).
+can also bind the value. A column width is a whole number of px from 1 to 999999 in digits with no leading zero (a bare number is written as its text first).
 UIKit keeps the tab bar and collapses the columns in a compact window.
 On iPad this also works on an untabbed first route. UIKit chooses the column
 width, including for a custom primary without a list.
@@ -5118,6 +5140,9 @@ main navigationKey=`${top(nav).id}` navigationBack="close" navigate=follow displ
   badge sits in a glass capsule of its own. A picture (`image url`, an avatar's photo)
   fills the box by its `object-fit`, clipped to its corners; until it loads the face is
   the box's fill. Leave the font unsaid for an ordinary Edit or Done.
+  On iOS, macOS and Android, a header `button` or `link` that `visibility` hides whole is no bar item and keeps no room
+  in the bar, though its box stays in the page. A descendant that computes `visible` still
+  shows it. The platform's own Back is not affected, and a readout keeps its room.
 - A readout (`role="status"`) of words, symbols, dots and one `progress` is an item
   on its side of the heading: its own views in a custom view,
   laid out as written and following the state in place, so its `progress` turns there
@@ -5244,7 +5269,9 @@ main navigationKey=`${top(nav).id}` navigationBack="close" navigate=follow displ
   width. UIKit switches between them as the window changes; the routes clear the
   sidebar as they clear any bar, so their content is laid out beside it. A tablist the
   author places elsewhere, or draws (`appearance="none"`), stays a tab bar, and so,
-  for now, does a bar of six or more tabs.
+  for now, does a bar of six or more tabs. A root tablist with `appearance="none"` and six or
+  more tabs is hosted without `UITabBarController`, so iOS shows no More tab with its Back and
+  Edit buttons. Every tab shows directly and keeps its pushed stack.
 - **The search tab**: the root tab that says `rel="search"` (HTML's link type for "an
   interface for searching"; keep `role="tab"`) is the app's search tab, and is written
   last. On iOS 18 and later, in a bar of five tabs or fewer, it is a `UISearchTab` with
@@ -7926,6 +7953,11 @@ it), or let the pending one settle (`clock data`) first. The app's own `catch`, 
 retry run, so this checks the real error handling (LLP 1103). A drive takes
 `--fail-fetch <prefix>` at open and the ops `"fail fetch <prefix> [times N]"`
 and `"pass fetch <prefix>"`; `state.faults` shows each prefix's hits.
+On the web, with a `net.fetch self` grant, the ops and a test's steps can write the
+prefix as `self`, `self/<path>` or `/<path>` for the page's own origin; `--fail-fetch`
+takes only `/<path>`. `/<path>` is refused as ambiguous when the app also grants an
+`http` or `https` origin: write `self/<path>` then. Native hosts have no page origin
+and refuse `self` prefixes.
 
 Each HTTP attempt of a long poll can take a matching fault, including an
 attempt with its updated cursor. It retries as after a network failure;
@@ -8745,6 +8777,11 @@ An element with no visible focus fails WCAG 2.4.7. Tab still reaches it and its 
 height and `field-sizing="content"` override it. `maxlength=80` on text inputs
 and textareas limits user edits in UTF-16 units; authored `value` updates are
 not truncated. It does not apply to `input type="number"`.
+
+An `input` of type text (the default), search, tel, url, email or password shows,
+measures and edits its bound `value` without U+000A and U+000D, as a browser does
+([HTML's value sanitization algorithm](https://html.spec.whatwg.org/multipage/input.html#value-sanitization-algorithm)),
+so `field-sizing="content"` keeps one line. A `textarea` keeps its line breaks, each CRLF or lone CR as one LF, and an `input type="number"` keeps its value as written.
 
 `intersect=seen` observes geometric intersection with the nearest ancestor
 scroll container (or viewport). `action seen(e: IntersectionObserverEntry)`

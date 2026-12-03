@@ -42,7 +42,7 @@
   `device.photos-add purpose.savePhoto` for `NSPhotoLibraryAddUsageDescription`.
   `infoPlist` takes only a vendor SDK's keys, `entitlements` none
   ([bundle metadata](../reference.md#apple-bundle-metadata)).
-- **`host.android.permissions`** lists install-time permissions for Kotlin.
+- **`host.android`**: Kotlin's install-time `permissions`, translation `locales` to keep.
 - **Binary inputs** (`app.json`, assets, Swift, grants, `appId`, canvas surfaces, fonts,
   strings) require `bun exact.mjs ios`. Other `.contract`, `app.ts` and imported edits
   reach a running app in seconds; Rust data inputs rebuild ([driving iOS](ios-driving.md)).
