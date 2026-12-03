@@ -139,8 +139,18 @@ fn a_sheet_clears_only_the_cutout_that_reaches_its_sides() {
 
 #[test]
 fn a_rotation_that_only_swaps_the_cutout_repaints_the_idle_route() {
-    let source = ROUTE.replace("height=80", r##"background-color="#2468ac" height=80"##);
-    let (mut p, _) = barred(&source);
+    // Under `auto` the navigation root covers the window with `env()` at 0,
+    // so the still must read the cutout from the root's local insets.
+    for fit in [r#" viewport-fit="cover""#, ""] {
+        let source = ROUTE
+            .replace(r#" viewport-fit="cover""#, fit)
+            .replace("height=80", r##"background-color="#2468ac" height=80"##);
+        rotate_the_cutout(&source);
+    }
+}
+
+fn rotate_the_cutout(source: &str) {
+    let (mut p, _) = barred(source);
     let mut window = Window {
         size: (900., 400.),
         cutout: [0., 0., 0., 52.],
