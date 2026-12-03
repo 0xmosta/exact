@@ -74,6 +74,7 @@ component App
         text \`Count \${count}\`
       row press=add testId="card"
         text "Add from a card"
+      button "Again" press=add testId="again"
       input value=words input=write testId="words" aria-label="Words"
       text \`Read \${reading.n}\`
       text \`Wrote \${words}\`
@@ -97,8 +98,9 @@ export function connect({ changed, agent, now, replayed }) {
   globalThis.now = now;
   if (globalThis.early) changed('reading');
   globalThis.replayed = replayed;
-  // Each click and edit the module hears, with whether it is the runtime's copy of one it heard.
-  for (const type of ['click', 'input']) addEventListener(type, () => (globalThis.heard ??= []).push(\`\${type} \${replayed()}\`), true);
+  // Each click and edit the module hears: whether it is the runtime's copy of one it heard, and whether such a copy
+  // is being dispatched.
+  for (const type of ['click', 'input']) addEventListener(type, event => (globalThis.heard ??= []).push(\`\${type} \${replayed(event)} \${replayed()}\`), true);
 }
 `,
 };
@@ -144,7 +146,7 @@ test('a rendered page connects its page module once after first paint, and its r
             await press(page);
             expect([engine, path, await page.evaluate(() => globalThis.now() === self.exact.clock.now)]).toEqual([engine, path, true]);
             // The module heard the reader's press, then the runtime's copy of it, which alone is `replayed()`.
-            if (path === '/') expect([engine, await page.evaluate(() => [globalThis.heard, globalThis.replayed()])]).toEqual([engine, [['click false', 'click true'], false]]);
+            if (path === '/') expect([engine, await page.evaluate(() => [globalThis.heard, globalThis.replayed()])]).toEqual([engine, [['click false false', 'click true true'], false]]);
             // The connection made before the runtime loaded reaches it: the answer that watched the topic is asked again.
             await page.evaluate(() => globalThis.announce('reading'));
             await page.getByText('Read 2').waitFor({ timeout: 5000 });
@@ -160,7 +162,13 @@ test('a rendered page connects its page module once after first paint, and its r
             await page.goto(server.url.href);
             await page.waitForFunction(() => globalThis.connected === 1, null, { timeout: 5000 });
             await page.getByTestId('card').press('Enter');
-            expect(await heard('Count 1')).toEqual([engine, 'Count 1', ['click false']]);
+            expect(await heard('Count 1')).toEqual([engine, 'Count 1', ['click false false']]);
+            // A click that a listener makes as it hears a copy is no copy, though it comes while one is dispatched.
+            await page.goto(server.url.href);
+            await page.waitForFunction(() => globalThis.connected === 1, null, { timeout: 5000 });
+            await page.evaluate(() => addEventListener('click', event => event.isTrusted || event.target.dataset.testid === 'again' || document.querySelector('[data-testid=again]').click(), true));
+            await page.getByRole('button', { name: 'Count 0' }).click();
+            expect(await heard('Count 2')).toEqual([engine, 'Count 2', ['click false false', 'click true true', 'click false true']]);
             // An edit is copied as the event the module heard. The runtime waits for its sheet while the reader types.
             let sheet = hold('sheet');
             await page.goto(server.url.href);
@@ -169,7 +177,7 @@ test('a rendered page connects its page module once after first paint, and its r
             await sheet.came;
             held = {};
             sheet.release();
-            expect(await heard('Wrote ab')).toEqual([engine, 'Wrote ab', ['input false', 'input false', 'input true']]);
+            expect(await heard('Wrote ab')).toEqual([engine, 'Wrote ab', ['input false false', 'input false false', 'input true true']]);
             // A press made before the module connected reaches it only as the copy, which is then no replay.
             const module = hold('module');
             sheet = hold('sheet');
@@ -181,7 +189,7 @@ test('a rendered page connects its page module once after first paint, and its r
             await page.waitForFunction(() => globalThis.connected === 1, null, { timeout: 5000 });
             held = {};
             sheet.release();
-            expect(await heard('Count 1')).toEqual([engine, 'Count 1', ['click false']]);
+            expect(await heard('Count 1')).toEqual([engine, 'Count 1', ['click false false']]);
             await page.close();
           }
           const page = await browser.newPage();

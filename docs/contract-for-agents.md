@@ -6473,10 +6473,12 @@ runtime has loaded, with `agent` true and `now()` the driver's clock.
 
 A press or an edit the reader makes before the runtime loads is kept, and the runtime
 dispatches a copy of it once it has loaded. A listener the module adds in `connect` hears
-the reader's event and then the copy. `replayed()` is true while it hears the copy of an
-event it heard after `connect`, and false for every other event, so a listener that starts
-with `if (replayed()) return;` takes each act once. Two copies are the first the module
-hears of their act, with `replayed()` false: the click that stands for Enter or Space on a
+the reader's event and then the copy. `replayed(event)` is true for the copy of an event
+the module heard after `connect`, while it is dispatched, and false for every other event,
+so a listener that starts with `if (replayed(event)) return;` takes each act once. Without
+the event, `replayed()` says whether such a copy is being dispatched, which is true too for
+an event another listener dispatches as it hears the copy. Two copies are the first the module
+hears of their act, with `replayed(event)` false: the click that stands for Enter or Space on a
 pressable that is not a button, where the module heard a key, and the copy of an act made
 before the module connected. Where the runtime starts before the module has connected,
 the module hears neither that act nor its copy.
