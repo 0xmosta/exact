@@ -121,16 +121,16 @@ impl SourceOwner {
         *self.message.lock().unwrap() = Some(message);
     }
 }
+type DemandForHeader =
+    dyn Fn(&Backend, png_decode::Header) -> Result<(exact_raster::Demand, bool), Refusal> + Send;
+
 /// A reader's ask, made by a worker once the header is read.
 pub(super) struct Want {
     /// The reader is still there; cleared as it goes.
     pub alive: Arc<AtomicBool>,
     /// Its demand from the header, and whether it is a canvas's
     /// ([`Backend::request`]).
-    pub demand: Box<
-        dyn Fn(&Backend, png_decode::Header) -> Result<(exact_raster::Demand, bool), Refusal>
-            + Send,
-    >,
+    pub demand: Box<DemandForHeader>,
 }
 struct State {
     sources: BTreeMap<u64, Weak<SourceOwner>>,

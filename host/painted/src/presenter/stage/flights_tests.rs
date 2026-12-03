@@ -490,11 +490,7 @@ fn a_flight_aims_at_the_rest_of_a_scaled_route_in_a_sheet() {
         after(&mut p, 200.0);
         // The route's own box, after the scrim's touch area under its id
         let view = id(&p, "route-detail");
-        let posed = (p.boxes().iter())
-            .filter(|b| b.id == view)
-            .last()
-            .unwrap()
-            .rect;
+        let posed = (p.boxes().iter()).rfind(|b| b.id == view).unwrap().rect;
         let frame = p.host().kernel().node(view).unwrap().frame;
         let (_, sheet) = p.top_sheet().unwrap();
         let rest = (sheet.0 + frame.x, sheet.1 + frame.y);
@@ -537,11 +533,7 @@ fn a_flight_aims_at_the_rest_of_a_scaled_route_in_a_sheet_with_no_bars() {
         after(&mut p, 200.0);
         assert!(!p.stage_presents());
         let view = id(&p, "route-detail");
-        let posed = (p.boxes().iter())
-            .filter(|b| b.id == view)
-            .last()
-            .unwrap()
-            .rect;
+        let posed = (p.boxes().iter()).rfind(|b| b.id == view).unwrap().rect;
         let kernel = p.host().kernel();
         let frame = kernel.node(view).unwrap().frame;
         let sheet = kernel.node(id(&p, "route-sheet")).unwrap().frame;

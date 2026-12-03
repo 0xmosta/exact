@@ -294,6 +294,7 @@ pub(super) struct State {
 /// page's height and the tallest, whether the keyboard is up, and its
 /// natural and IME-lifted `fit-content` heights.
 type Said = (Option<String>, (f32, f32), bool, bool, Option<(f32, f32)>);
+type SheetBarSlots = (f32, Option<NodeKey>, Vec<(NodeKey, NodeKey)>, Vec<NodeKey>);
 
 impl<D: DataSource> Presenter<D> {
     /// Whether this presenter places sheets and moves routes itself: its
@@ -777,9 +778,7 @@ impl<D: DataSource> Presenter<D> {
         self.stage_presents() && self.front_sheets().next().is_some()
     }
 
-    pub(super) fn sheet_bar_slots(
-        &self,
-    ) -> (f32, Option<NodeKey>, Vec<(NodeKey, NodeKey)>, Vec<NodeKey>) {
+    pub(super) fn sheet_bar_slots(&self) -> SheetBarSlots {
         let (_, width) = self.sheet_span();
         let top_modal = self.front_sheets().last().map(|s| s.modal);
         let sheets = self

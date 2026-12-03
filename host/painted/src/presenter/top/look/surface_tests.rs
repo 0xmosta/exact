@@ -174,7 +174,7 @@ fn authored_background_color_and_uniform_radius_honor_contrast_and_theme() {
                     .targets
                     .iter()
                     .find(|t| t.node == *node)
-                    .map_or(true, |t| t.enabled);
+                    .is_none_or(|t| t.enabled);
                 if enabled {
                     assert!(
                         contrast(*color, open.layout.container) >= 4.5,

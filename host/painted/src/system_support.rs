@@ -17,6 +17,8 @@ const KEPT: &str = "exact.kept";
 /// a secret. The same scope Apple's agent stores write.
 use exact_data::storage::PERSISTED_SCOPE as STATE;
 
+type StoreSnapshot = (Vec<(String, Vec<u8>)>, Vec<String>);
+
 /// What the app has kept — in a named agent drive's scratch tree, or outside
 /// the agent in its own data root ([`crate::picker::store_root`], LLP
 /// 1027.007 D13) — for the runner's boot snapshot. A carried launch and a
@@ -30,7 +32,7 @@ pub(crate) fn store_read(
     app_id: &str,
     grants: &str,
     carried: bool,
-) -> Result<(Vec<(String, Vec<u8>)>, Vec<String>), exact_runner::DataError> {
+) -> Result<StoreSnapshot, exact_runner::DataError> {
     // What an earlier host in this process committed is on disk before it is read back.
     super::store_writer::settle();
     if carried {

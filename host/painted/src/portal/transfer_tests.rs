@@ -1000,7 +1000,13 @@ fn a_full_socket_holds_a_write_no_longer_than_its_deadline() {
                 let started = Instant::now();
                 let deadline = started + Duration::from_millis(200);
                 let failed = sender
-                    .call("StopTransfer", &[big.clone()], &[], deadline, false)
+                    .call(
+                        "StopTransfer",
+                        std::slice::from_ref(&big),
+                        &[],
+                        deadline,
+                        false,
+                    )
                     .unwrap_err();
                 let _ = done.send((failed, started.elapsed()));
             }

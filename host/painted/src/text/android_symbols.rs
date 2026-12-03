@@ -4,7 +4,9 @@
 use fontique::{Attributes, Collection, FamilyId, FontInfo, GenericFamily, SourceKind};
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::{Arc, Mutex, OnceLock};
+#[cfg(target_os = "android")]
+use std::sync::OnceLock;
+use std::sync::{Arc, Mutex};
 
 #[derive(Clone)]
 struct Face {
@@ -13,6 +15,11 @@ struct Face {
 }
 
 pub(super) struct Families(Vec<Family>);
+
+type SymbolMatch = (Vec<FontInfo>, Vec<(FamilyId, usize)>);
+type SymbolCache = HashMap<(char, GenericFamily), SymbolMatch>;
+#[cfg(target_os = "android")]
+type SymbolState = (Arc<Families>, Vec<usize>, SymbolCache);
 
 #[cfg(target_os = "android")]
 pub(super) struct LazyFamilies {
@@ -58,7 +65,7 @@ impl LazyFamilies {
             let directory = Path::new("/system/fonts");
             let mut listed = HashMap::with_capacity(self.faces.len());
             for (path, index, face) in &self.faces {
-                if let Some(rel) = Path::new(&**path).strip_prefix(directory).ok() {
+                if let Ok(rel) = Path::new(&**path).strip_prefix(directory) {
                     listed.insert((rel, *index), face.clone());
                 }
             }
@@ -72,13 +79,7 @@ impl LazyFamilies {
 
     pub(super) fn configure(self: &'static Self, collection: &mut Collection, locale: &str) {
         let locale = locale.to_owned();
-        let state: Mutex<
-            Option<(
-                Arc<Families>,
-                Vec<usize>,
-                HashMap<(char, GenericFamily), (Vec<FontInfo>, Vec<(FamilyId, usize)>)>,
-            )>,
-        > = Mutex::new(None);
+        let state: Mutex<Option<SymbolState>> = Mutex::new(None);
         collection.set_symbol_fallback(move |ch, attrs: Attributes, base| {
             let mut guard = state.lock().unwrap_or_else(|e| e.into_inner());
             let (families, order, cache) = guard.get_or_insert_with(|| {
@@ -231,10 +232,10 @@ impl Families {
     fn match_cached<'a>(
         &self,
         order: &[usize],
-        cache: &'a mut HashMap<(char, GenericFamily), (Vec<FontInfo>, Vec<(FamilyId, usize)>)>,
+        cache: &'a mut SymbolCache,
         ch: char,
         base: GenericFamily,
-    ) -> &'a (Vec<FontInfo>, Vec<(FamilyId, usize)>) {
+    ) -> &'a SymbolMatch {
         cache.entry((ch, base)).or_insert_with(|| {
             let base = match base {
                 GenericFamily::Serif | GenericFamily::UiSerif => "serif",

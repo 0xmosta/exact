@@ -75,6 +75,14 @@ struct Seen {
 /// A bar's picture and its frame in the window.
 pub(super) type BarPicture = (std::rc::Rc<crate::paint::tape::Tape>, crate::paint::Rect4);
 
+type SheetBarAccess = (
+    Top,
+    [f32; 4],
+    Vec<Target>,
+    Vec<(ViewId, Rect4)>,
+    TitleOpacity,
+);
+
 /// What the presenter keeps of its shell's bars.
 #[derive(Default)]
 pub(super) struct State {
@@ -966,15 +974,7 @@ impl<D: DataSource> Presenter<D> {
     }
 
     /// The active modal sheet's bar plan and geometry for accessibility.
-    pub(super) fn sheet_bar_access(
-        &mut self,
-    ) -> Option<(
-        Top,
-        [f32; 4],
-        Vec<Target>,
-        Vec<(ViewId, Rect4)>,
-        TitleOpacity,
-    )> {
+    pub(super) fn sheet_bar_access(&mut self) -> Option<SheetBarAccess> {
         self.sync_bars();
         let (route, shown) = self.bars.sheet_top.as_ref()?;
         let opacity = self

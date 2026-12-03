@@ -156,7 +156,7 @@ pub enum Plan {
         /// The menu's items, headers, and separators.
         entries: Vec<Entry>,
         /// Authored container overrides for popover menus (`None` for `<select>`).
-        surface: Option<MenuSurface>,
+        surface: Option<Box<MenuSurface>>,
     },
 }
 
@@ -554,7 +554,7 @@ pub fn menu(
     if entries.last() == Some(&Entry::Separator) {
         entries.pop();
     }
-    let surface = MenuSurface::read(kernel, &pop);
+    let surface = MenuSurface::read(kernel, &pop).map(Box::new);
     (!entries.is_empty()).then_some(Plan::Menu { entries, surface })
 }
 

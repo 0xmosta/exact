@@ -612,9 +612,9 @@ impl Writer<'_> {
             (self.left)(format!("drag: the picture {src} is neither a PNG nor a JPEG, which RTF carries, so the RTF leaves it out"));
             return;
         };
-        let _ = write!(
+        let _ = writeln!(
             out,
-            "{{\\pict{kind}\\picw{width}\\pich{height}\\picwgoal{}\\pichgoal{}\n",
+            "{{\\pict{kind}\\picw{width}\\pich{height}\\picwgoal{}\\pichgoal{}",
             width * TWIPS as u32,
             height * TWIPS as u32
         );

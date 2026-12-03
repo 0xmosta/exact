@@ -80,8 +80,7 @@ pub(crate) fn has_primary<D: DataSource>(p: &Presenter<D>) -> bool {
 fn record_for<D: DataSource>(
     p: &mut Presenter<D>,
     view: ViewId,
-    x: f32,
-    y: f32,
+    (x, y): (f32, f32),
     button: i8,
     buttons: u8,
     kind: PointerKind,
@@ -117,7 +116,7 @@ fn finish_finger<D: DataSource>(
             continue;
         };
         let button = if lifted { 0 } else { -1 };
-        let Some(record) = record_for(p, view, at.0, at.1, button, 0, entry.kind, entry.id) else {
+        let Some(record) = record_for(p, view, at, button, 0, entry.kind, entry.id) else {
             continue;
         };
         let (kind, event) = if lifted {
@@ -196,7 +195,7 @@ pub(crate) fn finger<D: DataSource>(
                     continue;
                 }
                 let view = node.id;
-                let Some(record) = record_for(p, view, x, y, 0, 1, kind, id) else {
+                let Some(record) = record_for(p, view, (x, y), 0, 1, kind, id) else {
                     continue;
                 };
                 if let Some(error) = p.pointer_dispatch(
@@ -223,7 +222,7 @@ pub(crate) fn finger<D: DataSource>(
             let Some(view) = p.host.kernel().node_by_key(held).map(|n| n.id) else {
                 return true;
             };
-            let Some(record) = record_for(p, view, x, y, -1, 1, kind, id) else {
+            let Some(record) = record_for(p, view, (x, y), -1, 1, kind, id) else {
                 return true;
             };
             if let Some(error) = p.pointer_dispatch(
@@ -324,7 +323,7 @@ impl<D: DataSource> Presenter<D> {
             };
             (self.pointer_kind, id)
         };
-        record_for(self, view, x, y, button, buttons, kind, id)
+        record_for(self, view, (x, y), button, buttons, kind, id)
     }
 
     pub(super) fn pointer_dispatch(
@@ -395,7 +394,8 @@ impl<D: DataSource> Presenter<D> {
                 continue;
             }
             let view = node.id;
-            let Some(record) = record_for(self, view, x, y, dom_button(buttons), buttons, kind, id)
+            let Some(record) =
+                record_for(self, view, (x, y), dom_button(buttons), buttons, kind, id)
             else {
                 continue;
             };
@@ -524,7 +524,7 @@ impl<D: DataSource> Presenter<D> {
         let (kind, id) = (self.pointers.primary_kind, self.pointers.primary_id);
         self.pointer_buttons = 0;
         let path = std::mem::take(&mut self.pointer_path);
-        let Some((x, y)) = at.or(self.contact_position()).or(self.pointer) else {
+        let Some(at) = at.or(self.contact_position()).or(self.pointer) else {
             return (None, false);
         };
         let mut error = None;
@@ -536,8 +536,7 @@ impl<D: DataSource> Presenter<D> {
             let Some(view) = self.host.kernel().node_by_key(key).map(|n| n.id) else {
                 continue;
             };
-            let Some(record) = record_for(self, view, x, y, button.unwrap_or(-1), 0, kind, id)
-            else {
+            let Some(record) = record_for(self, view, at, button.unwrap_or(-1), 0, kind, id) else {
                 continue;
             };
             let (kind, event) = if button.is_some() {

@@ -114,25 +114,22 @@ impl<D: DataSource> Presenter<D> {
         let (px, py) = (px - content.0 - left, py - content.1);
         // The line whose box the point is in: from a little over the glyphs'
         // ascent above its baseline to their descent below it.
-        Some(
-            paragraph
-                .layout_runs()
-                .zip(paragraph.baselines())
-                .enumerate()
-                .filter(|(i, _)| lines.contains(i))
-                .map(|(_, line)| line)
-                .flat_map(|(line, baseline)| {
-                    line.glyphs
-                        .iter()
-                        .map(move |g| (g, *baseline, line.run_base))
-                })
-                .find(|(g, baseline, _)| {
-                    (g.x..g.x + g.w).contains(&px)
-                        && (baseline - g.font_size * 1.05..baseline + g.font_size * 0.35)
-                            .contains(&py)
-                })
-                .map(|(g, _, base)| g.run(base))?,
-        )
+        paragraph
+            .layout_runs()
+            .zip(paragraph.baselines())
+            .enumerate()
+            .filter(|(i, _)| lines.contains(i))
+            .map(|(_, line)| line)
+            .flat_map(|(line, baseline)| {
+                line.glyphs
+                    .iter()
+                    .map(move |g| (g, *baseline, line.run_base))
+            })
+            .find(|(g, baseline, _)| {
+                (g.x..g.x + g.w).contains(&px)
+                    && (baseline - g.font_size * 1.05..baseline + g.font_size * 0.35).contains(&py)
+            })
+            .map(|(g, _, base)| g.run(base))
     }
 
     pub(super) fn inline_hit(&self, id: ViewId, x: f32, y: f32) -> Option<ViewId> {

@@ -14,6 +14,7 @@
 use super::png_decode::{DecodePlan, Header, PlatformFormat};
 use exact_raster::{Metadata, PixelSize, Refusal, MAX_HEADER_BYTES, MAX_SOURCE_PIXELS};
 use std::io::{Read, Seek, SeekFrom};
+#[cfg(any(target_os = "android", windows, target_os = "macos"))]
 use tiny_skia::Pixmap;
 
 /// Whether these leading bytes are a JPEG's SOI.

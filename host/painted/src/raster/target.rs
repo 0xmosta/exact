@@ -303,7 +303,9 @@ mod tests {
                 let pixels = r.finish().unwrap();
                 let mut ink = pixels
                     .data()
-                    .chunks_exact(96 * 4)
+                    .as_chunks::<{ 96 * 4 }>()
+                    .0
+                    .iter()
                     .enumerate()
                     .filter(|(_, row)| row.iter().any(|&v| v != 0))
                     .map(|(y, _)| y as u32);

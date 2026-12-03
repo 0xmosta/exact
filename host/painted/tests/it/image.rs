@@ -110,9 +110,15 @@ fn a_zoomed_image_paints_the_source_pixels_when_they_fit_the_screen_pixels() {
     let dir = std::env::temp_dir().join(format!("exact-zoom-stripes-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let mut pixels = tiny_skia::Pixmap::new(800, 800).unwrap();
-    for (i, pixel) in pixels.data_mut().chunks_exact_mut(4).enumerate() {
+    for (i, pixel) in pixels
+        .data_mut()
+        .as_chunks_mut::<4>()
+        .0
+        .iter_mut()
+        .enumerate()
+    {
         let tone = if i % 2 == 0 { 0 } else { 255 };
-        pixel.copy_from_slice(&[tone, tone, tone, 255]);
+        *pixel = [tone, tone, tone, 255];
     }
     pixels.save_png(dir.join("stripes.png")).unwrap();
     let plan = contract::compile(

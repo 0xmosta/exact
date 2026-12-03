@@ -1,10 +1,12 @@
-//! LLP 1133.025's Windows implementations (`packages/*/windows/lib.rs`)
+//! LLP 1133.025's Windows implementations (`packages/*/windows/lib.rs`,
+//! and `@exact/window-management`'s, which is its `linux/lib.rs`)
 //! on this loop, over a fake of the host's services: a chord registered,
 //! refused and released by its reader, a check that keeps nothing, the
-//! login item set and read with the launch, attention asked, and a press
-//! the host heard raised on the next turn. Compiled here, on every host,
-//! because no app in the tree composes all three for Windows.
-use crate::desktop::{Login, Refusal, Services};
+//! login item set and read with the launch, attention asked, a press the
+//! host heard raised on the next turn, and the displays' status read from
+//! the display service. Compiled here, on every host, because no app in the
+//! tree composes them all for Windows.
+use crate::desktop::{FullScreen, Login, Refusal, Services};
 use crate::package::{json, Entry, Json};
 use crate::presenter::PainterChoice;
 use crate::Presenter;
@@ -130,6 +132,10 @@ fn call(p: &mut Presenter<Nothing>, body: Json) -> Json {
 fn the_windows_implementations_use_the_hosts_services() {
     let fake = Rc::new(Fake::default());
     crate::desktop::install(fake.clone());
+    crate::desktop::install_displays(Rc::new(FullScreen {
+        label: "eDP-1".into(),
+        internal: true,
+    }));
     let plan = crate::test_plan("component App\n  view\n    text \"Hi\"\n");
     let (mut p, _) = Presenter::boot_with(
         &plan,
@@ -144,7 +150,14 @@ fn the_windows_implementations_use_the_hosts_services() {
         Entry::of::<global_shortcuts::GlobalShortcuts>("global-shortcuts"),
         Entry::of::<login_item::LoginItem>("login-item"),
         Entry::of::<dock::Dock>("dock"),
+        Entry::of::<window_management::WindowManagement>("window-management"),
     ]);
+
+    let status = call(
+        &mut p,
+        json!({"extension": "window-management", "source": "windowManagementStatus", "args": {}}),
+    );
+    assert_eq!(status, json!({"available": true, "state": "granted"}));
 
     let read = |keys: &str| json!({"extension": "global-shortcuts", "source": "globalShortcut", "args": {"id": "snap", "keys": keys}});
     let held = call(&mut p, read("Meta+Shift+2"));

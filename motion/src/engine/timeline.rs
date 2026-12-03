@@ -119,7 +119,7 @@ impl Engine {
             (None, Some(i)) => {
                 self.timelines.sources.remove(i);
             }
-            (None, None) => return,
+            (None, None) => {}
         }
         // Drag-bound consumers are sought in `seek_timelines` on the next
         // frame, after any simultaneous `set_animation_timeline` updates in

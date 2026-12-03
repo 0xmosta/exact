@@ -1146,7 +1146,7 @@ fn materials_icon_buttons_are_round_and_take_their_emphasis() {
     assert_eq!((sized.2, sized.3), (56.0, 56.0));
     // A symbol-only radio of a segmented group keeps the segmented button's
     // 18 dp icon, not an icon button's 24 dp.
-    let symbol = id(&mut p, "segment-symbol");
+    let symbol = id(&p, "segment-symbol");
     let kernel = p.host.kernel();
     let size = crate::paint::button::image_size(kernel, &kernel.node(symbol).unwrap()).unwrap();
     assert!(size < 24.0, "segment-symbol: {size}");

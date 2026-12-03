@@ -66,8 +66,8 @@ fn score_rect_orders_on_screen_ahead_behind_and_unplaced() {
     let (on_above, r_above_rest) = score_rect((0., -150., 100., 100.), None, vp, (0., 0.));
     let (on_below, r_below_rest) = score_rect((0., 920., 100., 100.), None, vp, (0., 0.));
     assert!(!on_above && !on_below);
-    assert!(r_above_rest >= RANK_AHEAD_BASE && r_above_rest < RANK_BEHIND_BASE);
-    assert!(r_below_rest >= RANK_AHEAD_BASE && r_below_rest < RANK_BEHIND_BASE);
+    assert!((RANK_AHEAD_BASE..RANK_BEHIND_BASE).contains(&r_above_rest));
+    assert!((RANK_AHEAD_BASE..RANK_BEHIND_BASE).contains(&r_below_rest));
     assert!(
         r_above_rest < r_below_rest,
         "at rest, closer edge (50pt) beats farther edge (120pt)"
@@ -77,11 +77,11 @@ fn score_rect_orders_on_screen_ahead_behind_and_unplaced() {
     let (_, r_above_down) = score_rect((0., -100., 100., 100.), None, vp, (0., 50.));
     let (_, r_below_down) = score_rect((0., 800., 100., 100.), None, vp, (0., 50.));
     assert!(
-        r_below_down >= RANK_AHEAD_BASE && r_below_down < RANK_BEHIND_BASE,
+        (RANK_AHEAD_BASE..RANK_BEHIND_BASE).contains(&r_below_down),
         "edge-touching row below is ahead"
     );
     assert!(
-        r_above_down >= RANK_BEHIND_BASE && r_above_down < RANK_UNPLACED,
+        (RANK_BEHIND_BASE..RANK_UNPLACED).contains(&r_above_down),
         "edge-touching row above is behind"
     );
     assert!(r_below_down < r_above_down);
@@ -89,13 +89,13 @@ fn score_rect_orders_on_screen_ahead_behind_and_unplaced() {
     // Scrolling up (travel_y < 0): reverses ahead vs behind.
     let (_, r_above_up) = score_rect((0., -100., 100., 100.), None, vp, (0., -50.));
     let (_, r_below_up) = score_rect((0., 800., 100., 100.), None, vp, (0., -50.));
-    assert!(r_above_up >= RANK_AHEAD_BASE && r_above_up < RANK_BEHIND_BASE);
-    assert!(r_below_up >= RANK_BEHIND_BASE && r_below_up < RANK_UNPLACED);
+    assert!((RANK_AHEAD_BASE..RANK_BEHIND_BASE).contains(&r_above_up));
+    assert!((RANK_BEHIND_BASE..RANK_UNPLACED).contains(&r_below_up));
 
     // Horizontally off-screen item inside viewport y range is not falsely marked behind during vertical scroll.
     let (on_horiz, r_horiz) = score_rect((500., 100., 100., 100.), None, vp, (0., 50.));
     assert!(!on_horiz);
-    assert!(r_horiz >= RANK_AHEAD_BASE && r_horiz < RANK_BEHIND_BASE);
+    assert!((RANK_AHEAD_BASE..RANK_BEHIND_BASE).contains(&r_horiz));
 
     // Clipped out by an inner scroller's clip rect: not on screen even though inside outer viewport.
     let (on_clipped, r_clipped) = score_rect(

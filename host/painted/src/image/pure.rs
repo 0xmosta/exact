@@ -459,7 +459,7 @@ fn parse_vp8_dims(payload: &[u8]) -> Result<(u32, u32), Refusal> {
             return Err(Refusal::DecodeFailed);
         }
         let mut total = table_len;
-        for chunk in rest[..table_len].chunks_exact(3) {
+        for chunk in rest[..table_len].as_chunks::<3>().0 {
             let size = u32::from_le_bytes([chunk[0], chunk[1], chunk[2], 0]) as usize;
             total = total.checked_add(size).ok_or(Refusal::Overflow)?;
             if total > rest.len() {

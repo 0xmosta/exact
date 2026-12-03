@@ -1172,7 +1172,7 @@ fn for_data_bind_keeps_source_signatures_without_ui_tables_or_strings() {
     assert!(!decoded
         .strings
         .iter()
-        .any(|s| s == &pad || s == &ui_enum_pad || s == "UiOnly"));
+        .any(|s| s == pad || s == ui_enum_pad || s == "UiOnly"));
     assert!(
         encoded.len() < 4096,
         "unexpected bind size: {}",

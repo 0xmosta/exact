@@ -928,7 +928,8 @@ fn typing_at_the_start_of_a_textarea_shapes_places_and_indexes_only_the_edited_l
     use exact_plan::Value;
     p.set_selection_range(&[Value::str("editor"), Value::Number(0.), Value::Number(0.)]);
     p.frame();
-    for (i, ch) in "abcd".chars().enumerate() {
+    let inserted = "abcd";
+    for (i, ch) in inserted.char_indices() {
         let before = ink::build_work();
         let split = shaping::SPLIT_BYTES.get();
         let shaped = shaping::shape_line_calls();
@@ -944,7 +945,7 @@ fn typing_at_the_start_of_a_textarea_shapes_places_and_indexes_only_the_edited_l
             .props
             .str(exact_kernel::PropId::Value)
             .unwrap();
-        assert!(value.starts_with(&"abcd"[..=i]));
+        assert!(value.starts_with(&inserted[..i + ch.len_utf8()]));
         assert_eq!(value.len(), document.len() + i + 1);
         let caret = p.field_selection(field);
         assert_eq!((caret.start, caret.end), ((i + 1) as u32, (i + 1) as u32));

@@ -600,12 +600,13 @@ impl<D: DataSource> Presenter<D> {
                 .filter_map(|name| kernel.find_by_id(name).into_iter().next())
                 .filter_map(|key| kernel.node_by_key(key))
                 .filter_map(|n| {
-                    (!seen.contains(&n.id)).then(|| {
-                        own_access_label(&n).unwrap_or_else(|| {
-                            let include_hidden = !crate::paint::paints(kernel, n.id, None);
-                            self.access_words_in(&n, true, false, include_hidden, seen)
-                        })
-                    })
+                    if seen.contains(&n.id) {
+                        return None;
+                    }
+                    Some(own_access_label(&n).unwrap_or_else(|| {
+                        let include_hidden = !crate::paint::paints(kernel, n.id, None);
+                        self.access_words_in(&n, true, false, include_hidden, seen)
+                    }))
                 })
                 .filter(|words| !words.is_empty())
                 .collect::<Vec<_>>()

@@ -46,14 +46,14 @@ impl<D: DataSource> Host<D> {
         for t in receipts {
             if !t.receipt.exits.is_empty() && !self.presence.refused {
                 self.presence.refused = true;
-                self.log(&format!("-exact-exit-animation: refused on {} (LLP 1063): the painter reads the live tree, so a removed node leaves at once; keep it mounted and fade it on a leaving state instead", crate::agent::HOST_NAME));
+                self.log(format!("-exact-exit-animation: refused on {} (LLP 1063): the painter reads the live tree, so a removed node leaves at once; keep it mounted and fade it on a leaving state instead", crate::agent::HOST_NAME));
             }
             if !t.receipt.handoffs.is_empty()
                 && !self.flights.enabled
                 && !self.presence.refused_flights
             {
                 self.presence.refused_flights = true;
-                self.log(&format!("shared element: flights are not drawn on {} (LLP 1013.000); an arriver appears in place", crate::agent::HOST_NAME));
+                self.log(format!("shared element: flights are not drawn on {} (LLP 1013.000); an arriver appears in place", crate::agent::HOST_NAME));
             }
             let retired =
                 self.presence

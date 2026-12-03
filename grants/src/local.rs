@@ -60,9 +60,7 @@ pub fn is_local_network(host: &str, loopback: bool) -> bool {
         return false;
     }
     if let Some(inner) = host.strip_prefix('[').and_then(|h| h.strip_suffix(']')) {
-        return inner
-            .parse::<Ipv6Addr>()
-            .is_ok_and(|address| local_v6(address));
+        return inner.parse::<Ipv6Addr>().is_ok_and(local_v6);
     }
     if let Ok(address) = host.parse::<Ipv4Addr>() {
         return local_v4(address);

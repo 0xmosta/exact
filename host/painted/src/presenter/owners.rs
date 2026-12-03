@@ -167,7 +167,7 @@ impl<D: DataSource> Presenter<D> {
         Some(OwnerUpdate {
             band: Some(band),
             keyboard: self.owner_keyboard((ox, oy)),
-            segments: owner_segments(&env, (x, y, w, h)),
+            segments: owner_segments(env, (x, y, w, h)),
             window_map: Some(WindowMap([1.0, 0.0, 0.0, 1.0, ox, oy])),
             configuration: Some(self.configuration(barred, subtitled, placed)),
             ..Default::default()
@@ -431,7 +431,7 @@ fn owner_segments(
     let clip = |s: &Rect| {
         let (x0, y0) = (s.x.max(x), s.y.max(y));
         let (x1, y1) = ((s.x + s.width).min(x + w), (s.y + s.height).min(y + h));
-        (x1 > x0 && y1 > y0).then(|| Rect {
+        (x1 > x0 && y1 > y0).then_some(Rect {
             x: x0 - x,
             y: y0 - y,
             width: x1 - x0,

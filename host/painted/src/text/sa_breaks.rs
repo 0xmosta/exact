@@ -224,12 +224,13 @@ fn platform_breaks(_text: &str, _locale: &str) -> Vec<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::text::Spec;
 
     const KHMER: &str = "នេះជាប្រយោគខ្មែរវែងមួយសម្រាប់សាកល្បងការបំបែកបន្ទាត់នៅលើអេក្រង់តូច";
+    #[cfg(any(target_os = "macos", windows))]
     const THAI: &str = "สวัสดีครับผมชื่อสมชายและนี่คือข้อความทดสอบภาษาไทย";
 
-    fn spec(text: &str) -> Spec {
+    #[cfg(any(target_os = "macos", windows))]
+    fn spec(text: &str) -> crate::text::Spec {
         crate::paint::text_spec(
             &exact_kernel::StyleProps::default().with_rows(|rows| {
                 rows.font_size = 16.0;

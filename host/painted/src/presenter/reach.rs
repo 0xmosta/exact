@@ -2,6 +2,8 @@
 //! activation (stage 5) sets it from `Kernel::box_reach` after each layout.
 use super::*;
 
+type ScrollClaimUpdate = (ViewId, Option<([f32; 4], [f32; 4])>);
+
 impl<D: DataSource> Presenter<D> {
     /// Under the owner layout (LLP 1123 D13, D14): each box that can reach takes the reach the kernel gives it, and each
     /// scroller its claim, its reach and D14's content insets, as the last layout leaves them. The painted host has no
@@ -22,35 +24,34 @@ impl<D: DataSource> Presenter<D> {
                 kernel.node_by_key(key).map(|n| (n.id, reach))
             })
             .collect();
-        let scrollers: Vec<(ViewId, Option<([f32; 4], [f32; 4])>)> = (kernel
-            .scrollers()
-            .into_iter())
-        .filter_map(|key| {
-            let node = kernel.node_by_key(key)?;
-            let claim = (kernel.scroll_terms(key).zip(kernel.scroll_band(key))).map(|(t, band)| {
-                let rare = &node.style.rare;
-                let points = |d: &exact_kernel::Dimension| match d {
-                    exact_kernel::Dimension::Points(v) => *v,
-                    _ => 0.0,
-                };
-                let authored = [
-                    points(&rare.scroll_content_inset_top),
-                    points(&rare.scroll_content_inset_right),
-                    points(&rare.scroll_content_inset_bottom),
-                    points(&rare.scroll_content_inset_left),
-                ];
-                let insets = std::array::from_fn(|e| {
-                    let container = match t.container[e] {
-                        true => t.reserved[e].unwrap_or(band[e]),
-                        false => 0.0,
-                    };
-                    authored[e] + container.max(t.keyboard[e])
-                });
-                (t.reach, insets)
-            });
-            Some((node.id, claim))
-        })
-        .collect();
+        let scrollers: Vec<ScrollClaimUpdate> = (kernel.scrollers().into_iter())
+            .filter_map(|key| {
+                let node = kernel.node_by_key(key)?;
+                let claim =
+                    (kernel.scroll_terms(key).zip(kernel.scroll_band(key))).map(|(t, band)| {
+                        let rare = &node.style.rare;
+                        let points = |d: &exact_kernel::Dimension| match d {
+                            exact_kernel::Dimension::Points(v) => *v,
+                            _ => 0.0,
+                        };
+                        let authored = [
+                            points(&rare.scroll_content_inset_top),
+                            points(&rare.scroll_content_inset_right),
+                            points(&rare.scroll_content_inset_bottom),
+                            points(&rare.scroll_content_inset_left),
+                        ];
+                        let insets = std::array::from_fn(|e| {
+                            let container = match t.container[e] {
+                                true => t.reserved[e].unwrap_or(band[e]),
+                                false => 0.0,
+                            };
+                            authored[e] + container.max(t.keyboard[e])
+                        });
+                        (t.reach, insets)
+                    });
+                Some((node.id, claim))
+            })
+            .collect();
         // The whole snapshot is set before a scroll a claim's clamp publishes refreshes the owners, which then runs
         let outer = !std::mem::replace(&mut self.host.safe_area.settling, true);
         let mut changed = false;
@@ -111,10 +112,7 @@ impl<D: DataSource> Presenter<D> {
     /// clamped, moved to a follower's end or published, so each scroller's offset settles against its own new range
     /// and a pending anchor correction against every scroller's. A follower is the one at its end under its claim as
     /// it was. Whether any changed.
-    pub(crate) fn set_scroll_claims(
-        &mut self,
-        claims: Vec<(ViewId, Option<([f32; 4], [f32; 4])>)>,
-    ) -> bool {
+    pub(crate) fn set_scroll_claims(&mut self, claims: Vec<ScrollClaimUpdate>) -> bool {
         // A follower at its end keeps it as the claim moves its range, as UIKit's writer keeps one (`ScrollInsetsIOS`)
         let claims: Vec<_> = (claims.into_iter())
             .filter_map(|(view, claim)| {

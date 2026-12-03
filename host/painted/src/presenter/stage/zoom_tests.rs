@@ -113,7 +113,7 @@ fn a_source_that_is_missing_hidden_or_outside_its_clip_uses_the_platform_fallbac
         ZOOM.replace("margin-left=32", "visibility=\"hidden\" margin-left=32"),
         ZOOM.replace("margin-left=32", "margin-left=2000"),
         ZOOM.replace("margin-left=32", "margin-left=32 translate=\"2000px 0\""),
-        ZOOM.replace("margin-left=32", "margin-left=32").replace(
+        ZOOM.replace(
             "inset=0 background-color=\"#ffffff\"",
             "inset=0 overflow=\"hidden\" height=50 background-color=\"#ffffff\"",
         ),

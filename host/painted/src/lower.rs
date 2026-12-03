@@ -493,7 +493,7 @@ impl<D: DataSource> Host<D> {
         for play in self
             .engine
             .animation_plays(node_u64(key))
-            .into_iter()
+            .iter()
             .filter(|_| !sampled)
         {
             let a = &play.animation;

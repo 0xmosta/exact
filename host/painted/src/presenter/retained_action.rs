@@ -25,7 +25,7 @@ enum MotionPhase {
     Held,
     Returning {
         target: Value,
-        spring: Option<SpringDescriptor>,
+        spring: Option<Box<SpringDescriptor>>,
     },
 }
 /// One paint-only authority, with no picture, source or action payload owner.
@@ -46,15 +46,18 @@ impl MotionPermit {
             return false;
         }
         let engine = host.engine();
-        match self.phase {
+        match &self.phase {
             MotionPhase::Held => host.has_hold(self.token),
             MotionPhase::Returning { target, spring } => {
                 // Numeric equality alone cannot identify a foreign replacement.
                 // The original token must still own this exact running return.
                 engine.owns_return(self.token)
                     && !engine.is_held(self.token.node(), Property::Translate)
-                    && engine.target(self.token.node(), Property::Translate) == Some(target)
-                    && engine.spring_descriptor(self.token.node(), Property::Translate) == spring
+                    && engine.target(self.token.node(), Property::Translate) == Some(*target)
+                    && engine
+                        .spring_descriptor(self.token.node(), Property::Translate)
+                        .as_ref()
+                        == spring.as_deref()
             }
         }
     }
@@ -271,7 +274,9 @@ impl<D: DataSource> Presenter<D> {
         {
             permit.phase = MotionPhase::Returning {
                 target,
-                spring: engine.spring_descriptor(token.node(), Property::Translate),
+                spring: engine
+                    .spring_descriptor(token.node(), Property::Translate)
+                    .map(Box::new),
             };
         } else {
             self.retained_motion = None;

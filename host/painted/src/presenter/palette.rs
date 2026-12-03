@@ -429,7 +429,7 @@ impl State {
 }
 
 impl<D: DataSource> Presenter<D> {
-    #[cfg(any(target_os = "android", test))]
+    #[cfg(target_os = "android")]
     pub(crate) fn set_reader_palette(&mut self, palette: &ReaderPalette) {
         if self.colors.material_contrast != palette.contrast {
             self.colors.material_contrast = palette.contrast;

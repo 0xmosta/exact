@@ -54,25 +54,19 @@ impl MediaRow {
 
     /// Whether a viewport of `width` CSS pixels satisfies this width media rule.
     pub fn matches(&self, width: f64) -> bool {
-        if self.flags & MEDIA_HAS_MIN != 0 {
-            if self.flags & MEDIA_MIN_INCLUSIVE != 0 {
-                if !(width >= self.min_px) {
-                    return false;
-                }
-            } else if !(width > self.min_px) {
-                return false;
-            }
-        }
-        if self.flags & MEDIA_HAS_MAX != 0 {
-            if self.flags & MEDIA_MAX_INCLUSIVE != 0 {
-                if !(width <= self.max_px) {
-                    return false;
-                }
-            } else if !(width < self.max_px) {
-                return false;
-            }
-        }
-        true
+        let min_ok = self.flags & MEDIA_HAS_MIN == 0
+            || if self.flags & MEDIA_MIN_INCLUSIVE != 0 {
+                width >= self.min_px
+            } else {
+                width > self.min_px
+            };
+        let max_ok = self.flags & MEDIA_HAS_MAX == 0
+            || if self.flags & MEDIA_MAX_INCLUSIVE != 0 {
+                width <= self.max_px
+            } else {
+                width < self.max_px
+            };
+        min_ok && max_ok
     }
 
     /// Canonical CSS media condition (without leading `@media `).
@@ -132,5 +126,37 @@ impl Plan {
         self.media
             .iter()
             .any(|m| m.matches(old_width) != m.matches(new_width))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nan_does_not_match_a_width_bound() {
+        for bounds in [MEDIA_HAS_MIN, MEDIA_HAS_MAX, MEDIA_HAS_MIN | MEDIA_HAS_MAX] {
+            for inclusivity in [
+                0,
+                MEDIA_MIN_INCLUSIVE,
+                MEDIA_MAX_INCLUSIVE,
+                MEDIA_MIN_INCLUSIVE | MEDIA_MAX_INCLUSIVE,
+            ] {
+                let mut rule = MediaRow {
+                    node: NodesId(0),
+                    flags: bounds | inclusivity,
+                    min_px: 100.0,
+                    max_px: 200.0,
+                    bindings: crate::BindingsRange { start: 0, len: 0 },
+                };
+                assert!(rule.matches(150.0));
+                assert!(!rule.matches(f64::NAN), "flags={:#06b}", rule.flags);
+                rule.min_px = f64::NAN;
+                assert_eq!(rule.matches(150.0), bounds & MEDIA_HAS_MIN == 0);
+                rule.min_px = 100.0;
+                rule.max_px = f64::NAN;
+                assert_eq!(rule.matches(150.0), bounds & MEDIA_HAS_MAX == 0);
+            }
+        }
     }
 }

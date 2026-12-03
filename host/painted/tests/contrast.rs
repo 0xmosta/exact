@@ -314,8 +314,10 @@ component Fields
             let frame = p.frame();
             let count = |color: [u8; 4]| {
                 frame.data()[..72 * 200 * 4]
-                    .chunks_exact(4)
-                    .filter(|px| *px == color)
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .filter(|px| **px == color)
                     .count()
             };
             assert!(

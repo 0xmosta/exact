@@ -1160,8 +1160,12 @@ impl Painter {
                     self.backend.push_clip(clip, ts);
                 }
                 let clips = (clip.as_ref().map(|c| c.rect), clip_rect);
-                let place = (rect, walk.boxes[owner].text_origin.unwrap());
-                let baseline = self.text_node(walk, node, &paint, &geometry, place, clips, ts);
+                let placement = fragments::TextPlacement {
+                    rect,
+                    origin: walk.boxes[owner].text_origin.unwrap(),
+                    transform: ts,
+                };
+                let baseline = self.text_node(walk, node, &paint, &geometry, placement, clips);
                 walk.boxes[owner].baseline = baseline;
                 if clip.is_some() {
                     self.backend.pop_clip();

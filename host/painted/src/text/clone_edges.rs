@@ -72,7 +72,7 @@ pub(super) fn run_edges(spec: &Spec, pieces: &[SplitLine<'_>]) -> Vec<Edges> {
         let mut owned = pieces[h].2.iter().filter(|(_, i)| *i == index);
         let lo = owned.next().map(|(r, _)| r.clone());
         lo.map(|lo| {
-            let hi = owned.last().map_or(lo.end, |(r, _)| r.end);
+            let hi = owned.next_back().map_or(lo.end, |(r, _)| r.end);
             lo.start..hi
         })
     };

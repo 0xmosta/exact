@@ -104,7 +104,7 @@ fn under_the_owner_layout_a_scaled_route_in_a_sheet_keeps_its_bar() {
     assert!(posed.sx < 0.99, "the part scales it: {posed:?}");
     // Its centre stays where it rests
     let Place::Block { origin, .. } = live(
-        &p.brush
+        p.brush
             .stage
             .sheets
             .iter()

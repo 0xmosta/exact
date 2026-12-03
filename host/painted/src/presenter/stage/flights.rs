@@ -170,10 +170,10 @@ impl<D: DataSource> Presenter<D> {
                 && (self.host.kernel().node_by_key(s.incoming))
                     .is_some_and(|n| self.host.flying(n.id))
         };
-        if (self.stage.shift.as_ref()).is_some_and(|s| !s.progress.moving(now) && !flies_in(s)) {
-            if self.stage.shift.take().is_some_and(|s| s.names.is_some()) {
-                self.host.land_seeking();
-            }
+        if (self.stage.shift.as_ref()).is_some_and(|s| !s.progress.moving(now) && !flies_in(s))
+            && self.stage.shift.take().is_some_and(|s| s.names.is_some())
+        {
+            self.host.land_seeking();
         }
     }
 

@@ -445,7 +445,9 @@ fn fractional_clip_intersections_survive_retained_replay_and_shadows() {
             let actual = draw(&[0, 1, 2], true);
             assert!(reference
                 .data()
-                .chunks_exact(4)
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .any(|p| (1..255).contains(&p[3])));
             let maximum = reference
                 .data()

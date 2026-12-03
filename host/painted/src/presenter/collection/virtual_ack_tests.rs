@@ -63,7 +63,9 @@ fn press(p: &mut Presenter<Rows>, name: &str) {
 fn revision(p: &mut Presenter<Rows>, port: ViewId) -> u32 {
     let words = p.reader_scrollers(&[], 1.).unwrap();
     words
-        .chunks_exact(11)
+        .as_chunks::<11>()
+        .0
+        .iter()
         .find(|w| w[0] as ViewId == port)
         .unwrap()[2] as u32
 }

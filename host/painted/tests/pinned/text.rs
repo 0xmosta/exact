@@ -276,6 +276,7 @@ fn declared_bytes_are_the_resolved_faces_and_the_painted_geometry() {
                     bold_text: false,
                     inline: None,
                     edges: exact_kernel::InlineEdges::default(),
+                    clone_edges: exact_kernel::InlineCloneEdges::default(),
                 }],
                 align: TextAlign::Left,
                 line_clamp: 0,

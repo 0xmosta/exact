@@ -333,10 +333,6 @@ pub(crate) struct Message {
     pub body: Vec<Value>,
 }
 
-/// A message of `kind` to `destination` (empty: none), with `body`, sending
-/// `fds` Unix file descriptors beside it (its `UNIX_FDS` field), which
-/// `body`'s [`Value::Fd`]s index.
-#[allow(clippy::too_many_arguments)]
 /// `message`, a call built by [`message`], marked as wanting no reply: the
 /// flags are the header's third byte (the D-Bus specification's "Message
 /// Format").
@@ -346,6 +342,11 @@ pub(crate) fn without_reply(mut message: Vec<u8>) -> Vec<u8> {
     message
 }
 
+/// A message of `kind` to `destination` (empty: none), with `body`, sending
+/// `fds` Unix file descriptors beside it (its `UNIX_FDS` field), which
+/// `body`'s [`Value::Fd`]s index.
+// Each argument is an independent D-Bus wire field.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn message(
     kind: u8,
     serial: u32,

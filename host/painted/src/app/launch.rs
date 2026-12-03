@@ -339,7 +339,8 @@ mod tests {
         let url = Url::from_file_path(&path).unwrap().to_string();
         let path = path.to_str().unwrap();
         let handlers = handlers("text/markdown", &[".md"]);
-        let cases: &[(&[&str], &str, &[&str], Option<&str>)] = &[
+        type LaunchCase<'a> = (&'a [&'a str], &'a str, &'a [&'a str], Option<&'a str>);
+        let cases: &[LaunchCase<'_>] = &[
             (&[], &url, &[], Some(&url)),
             (&[], path, &[], Some(path)),
             (&["notes.md"], &url, &[path], Some(&url)),

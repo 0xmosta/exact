@@ -344,7 +344,7 @@ impl Layout {
                 inputs,
             ),
             Plan::Menu { entries, surface } => {
-                menu(engine, entries, surface.as_ref(), inputs, false)
+                menu(engine, entries, surface.as_deref(), inputs, false)
             }
         }
     }

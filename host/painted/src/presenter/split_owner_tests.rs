@@ -474,11 +474,7 @@ fn under_the_owner_layout_a_flight_into_a_scaled_split_detail_aims_at_its_pane()
     tap(&mut p, "a");
     after(&mut p, 200.);
     let view = id(&p, "route-item");
-    let posed = (p.boxes().iter())
-        .filter(|b| b.id == view)
-        .last()
-        .unwrap()
-        .rect;
+    let posed = (p.boxes().iter()).rfind(|b| b.id == view).unwrap().rect;
     let rest = p.pane_frame(view).unwrap();
     assert!(posed.2 < rest.width - 1.0, "{posed:?} is scaled");
     let [sx, sy, x, y] = p.brush.shared.frames[0].unpose;

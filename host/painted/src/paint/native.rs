@@ -86,6 +86,8 @@ pub(crate) struct Media {
     pub(crate) held: Vec<ViewId>,
 }
 
+// `players` is true on Android, which a derive would lose.
+#[allow(clippy::derivable_impls)]
 impl Default for Media {
     fn default() -> Self {
         Self {

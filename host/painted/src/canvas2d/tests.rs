@@ -496,7 +496,8 @@ fn whole_pixel_clear_fill_and_blit_match_reference_and_preserve_shared_snapshots
         Arc::unwrap_or_clone(r.pixmap)
     };
 
-    let cases: &[(u32, u32, f64, fn(&Context2d))] = &[
+    type DrawCase = (u32, u32, f64, fn(&Context2d));
+    let cases: &[DrawCase] = &[
         // 1:1 full and subrect opaque blit + partial clear + fillRect.
         (24, 20, 1.0, |c| {
             c.set_fill_style_str("#224466");

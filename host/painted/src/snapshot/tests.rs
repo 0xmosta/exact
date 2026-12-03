@@ -216,7 +216,7 @@ fn a_hidden_run_takes_no_colour_from_the_next() {
     let line = found
         .iter()
         .find(|l| l["text"] == "ab ef")
-        .expect(&root.to_string());
+        .unwrap_or_else(|| panic!("{root}"));
     assert_eq!(
         line["runs"][1]["color"]["l"],
         i64::from(0xff0000ffu32 as i32)

@@ -46,7 +46,7 @@ impl<D: DataSource> Host<D> {
         }
         if let Some(error) = value["error"].as_str() {
             self.runner.activities_failed();
-            self.log(&format!("activities: {error}"));
+            self.log(format!("activities: {error}"));
             return Some(format!("activities: {error}"));
         }
         match self.runner.set_activities(json) {

@@ -351,7 +351,7 @@ type Watcher = (String, Box<dyn Fn() + Send>);
 thread_local! {
     static SERVICES: RefCell<Option<Rc<dyn Services>>> = const { RefCell::new(None) };
     static DISPLAYS: RefCell<Option<Rc<dyn Displays>>> = const { RefCell::new(None) };
-    static SURFACE: Cell<Surface> = Cell::new(Surface { viewport: (0., 0.), scale: 0., pointer: None });
+    static SURFACE: Cell<Surface> = const { Cell::new(Surface { viewport: (0., 0.), scale: 0., pointer: None }) };
     static WATCHERS: RefCell<Vec<Watcher>> = const { RefCell::new(Vec::new()) };
     static ACTIVATIONS: RefCell<Vec<Activation>> = const { RefCell::new(Vec::new()) };
 }

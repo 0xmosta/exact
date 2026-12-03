@@ -204,7 +204,9 @@ fn filtered_rows(canvas: bool) {
                     let picture = crate::canvas::image(id).unwrap();
                     picture
                         .as_ref()
-                        .chunks_exact(4)
+                        .as_chunks::<4>()
+                        .0
+                        .iter()
                         .filter(|px| px[1] > 200 && px[0] < 30)
                         .count()
                         > 1000
