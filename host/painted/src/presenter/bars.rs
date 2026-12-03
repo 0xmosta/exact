@@ -226,22 +226,20 @@ impl<D: DataSource> Presenter<D> {
         self.bars.painter.as_ref()?;
         let (window, safe, frame) = self.bar_window();
         let scale = self.bar_font_scale();
-        let sheet_above = (
+        let sheet = (
             look::top_content_height(scale, false),
             look::top_content_height(scale, true),
         );
-        let above = (safe[0] + sheet_above.0 - frame[1]).max(0.0);
-        let above_subtitled = (safe[0] + sheet_above.1 - frame[1]).max(0.0);
-        let nav = look::nav_height(scale);
-        let below = (frame[1] + frame[3] - (window.1 - safe[2] - nav)).max(0.0);
-        // A sheet's foot reaches under the system's bar (`stage.rs`).
-        let foot = (frame[1] + frame[3] - (window.1 - safe[2])).max(0.0);
-        match self
-            .host
-            .set_bar_rooms(Some((above, below, foot)), above_subtitled, sheet_above)
-        {
+        let rooms = Some((
+            (safe[0] + sheet.0 - frame[1]).max(0.0),
+            (frame[1] + frame[3] - (window.1 - safe[2] - look::nav_height(scale))).max(0.0),
+            (frame[1] + frame[3] - (window.1 - safe[2])).max(0.0),
+        ));
+        let (subtitled, rooms_before) =
+            ((safe[0] + sheet.1 - frame[1]).max(0.0), self.owner_rooms());
+        match self.host.set_bar_rooms(rooms, subtitled, sheet) {
             Ok(true) => self.after_commit(),
-            Ok(false) => None,
+            Ok(false) => self.sync_owners_if_rooms_moved(rooms_before),
             Err(e) => Some(e),
         }
     }

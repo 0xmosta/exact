@@ -85,8 +85,11 @@ pub(super) struct State {
     /// The keyboard's overlap with the frame the page would have without it.
     pub(super) keyboard: f32,
     /// The software keyboard's depth at the window's bottom as its inset animation shows it now, points, while one runs
-    /// (`Presenter::set_keyboard_progress`): what an owner's update reports (LLP 1123 D7); layout keeps the window's.
+    /// (`Presenter::set_keyboard_progress`): what an owner's update reports (LLP 1123 D7); the page frame keeps the window's.
     pub(super) keyboard_progress: Option<f32>,
+    /// Counts `Presenter::sync_owners` passes so `set_window` can sync owners when `fit_window`
+    /// completes without an intervening sync.
+    pub(super) owner_syncs: u64,
     /// The field to keep in view once the page has been painted in the
     /// viewport a keyboard left it ([`Presenter::reveal_owed`]).
     reveal: Option<ViewId>,
@@ -99,9 +102,17 @@ pub(super) struct State {
 impl<D: DataSource> Presenter<D> {
     /// The software keyboard's depth at the window's bottom as its inset animation shows it, points, while one runs, or
     /// `None` once it ends (LLP 1123 D7): each owner's update follows the keyboard as it moves, which the window's inset
-    /// tells only at its ends; the page's layout keeps the window's until activation.
+    /// tells only at its ends; under the owner layout each owner clears or insets its progress immediately while the
+    /// page frame keeps the window's.
     pub fn set_keyboard_progress(&mut self, depth: Option<f32>) {
-        self.window.keyboard_progress = depth.filter(|d| d.is_finite() && *d >= 0.0);
+        let next = depth.filter(|d| d.is_finite() && *d >= 0.0);
+        if self.window.keyboard_progress == next {
+            return;
+        }
+        self.window.keyboard_progress = next;
+        if self.window.window.is_some() && self.host.kernel().owner_layout() {
+            self.sync_owners();
+        }
     }
 
     /// The activity tells the feature and window together. After a real
@@ -133,7 +144,10 @@ impl<D: DataSource> Presenter<D> {
             return Some(format!("window refused: {window:?}"));
         }
         self.window.window = Some(window);
-        self.fit_window()
+        // A window that lays nothing out still changes what each owner reads of it, its keyboard first (D7)
+        let synced = self.window.owner_syncs;
+        let error = self.fit_window();
+        self.sync_owners_after(synced, error)
     }
 
     /// The window the shell last told, if it has told one.
@@ -159,6 +173,18 @@ impl<D: DataSource> Presenter<D> {
             _ => Keyboard::ResizesContent,
         };
         (prop(PropId::ViewportFit) == Some("cover"), keyboard)
+    }
+
+    /// The first root's `interactive-widget` policy in the kernel's form (LLP 1123 D7).
+    pub(super) fn window_keyboard_policy(&self) -> Option<exact_kernel::KeyboardPolicy> {
+        // A shell that told no window has no software keyboard, and reports no policy for one
+        self.window()?;
+        let (_, policy) = self.window_policy();
+        Some(match policy {
+            Keyboard::Overlays => exact_kernel::KeyboardPolicy::OverlaysContent,
+            Keyboard::ResizesVisual => exact_kernel::KeyboardPolicy::ResizesVisual,
+            Keyboard::ResizesContent => exact_kernel::KeyboardPolicy::ResizesContent,
+        })
     }
 
     /// A TV's screen may overscan its edges: Android TV keeps content 5% in
