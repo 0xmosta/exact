@@ -1132,8 +1132,9 @@ public final class ExactSession {
     /// `apply`'s work; `plan` is the stage the batch passes, if one is open.
     func applyNow(_ batch: Batch, beside plan: StagePlan? = nil, barrier: Bool = false, landed: (() -> Void)? = nil, dropped: (() -> Void)? = nil) {
         guard state != .destroyed, !batch.busy, !batch.held else { dropped?(); return }
-        // What is made while it applies its own ops (a callback's batch, a report's) waits for them, then
-        // applies inside its transaction, before its tail: a row and the cell it goes in commit together.
+        // What is made while it applies its own ops (a callback's batch, a report's) waits for them, then applies
+        // before its tail in the same turn: a row and the cell it goes in commit together, in the run loop's transaction.
+        // An explicit `CATransaction` begun with none open would commit at once; none was in UI Gallery or Shelf (iOS 27.1).
         let entering = !insideApply, startEpoch = viewsEpoch; insideApply = true
         var drained = !entering
         func drain() {
