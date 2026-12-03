@@ -110,19 +110,23 @@ final class SplitHost {
     /// Whether a window shows the split: the stack splits, and the window's
     /// owner composed a controller that holds this session's view.
     var active: Bool { shown != nil && capable }
-    /// The session's document spans both panes while its window is split.
-    var agentRoot: NSView { active || hasInspector ? controller?.view ?? presenter.viewport : presenter.viewport }
+    /// Whether the session's document spans more of the window than the page's view: beside a detail or an
+    /// inspector, or under a full-screen route's cover.
+    var agentSpansWindow: Bool { active || hasInspector || cover.pane != nil }
+    /// The window's content then, else the page's view.
+    var agentRoot: NSView { agentSpansWindow ? controller?.view ?? presenter.viewport : presenter.viewport }
     /// Captures keep the layout/pointer origin at the page's clip, and
     /// extend across the detail rather than including the window's chrome.
     var agentCaptureArea: CGRect {
         let root = agentRoot
-        guard active || hasInspector else { return CGRect(origin: .zero, size: root.bounds.size) }
+        guard agentSpansWindow else { return CGRect(origin: .zero, size: root.bounds.size) }
         let clip = presenter.viewport.contentView, rect = root.convert(clip.bounds, from: clip)
         let x = rect.minX - root.bounds.minX
         let y = root.isFlipped ? rect.minY - root.bounds.minY : root.bounds.maxY - rect.maxY
         return CGRect(x: x, y: y, width: root.bounds.width - x, height: clip.bounds.height)
     }
     private var capable: Bool { controller?.holds(presenter) == true }
+    private var cover: RouteCover { presenter.navigationHost.cover }
     /// Whether the window's owner should compose a controller: a stack of
     /// this session has split. It stays wanted while the session runs, so a
     /// tab whose stack pushes only collapses the detail's pane.
@@ -169,9 +173,6 @@ final class SplitHost {
     /// is asked for again (`Runner::show_split_placeholder`).
     private var placeholderRestyled = false
     func restyled(_ id: UInt32) { if id == placeholder?.id { placeholderRestyled = true } }
-    /// The placeholder the pane shows, whose gates the navigation's pass
-    /// reads by its authored ancestors (`NavigationHost.sync`).
-    var shownPlaceholder: NodeView? { placeholder }
     /// The painted list's row drawn selected, and whether it is drawn
     /// emphasized (`mark`).
     private weak var marked: NodeView?
@@ -185,12 +186,18 @@ final class SplitHost {
     /// is painted in it takes the selected item's ink (`inEmphasizedRow`).
     var emphasizedRow: NodeView? { markEmphasized ? marked : nil }
 
-    /// Whether `route` is in the detail's pane: out of its tabpanel's
+    /// Whether `route` is in the detail's pane or the cover: out of its tabpanel's
     /// views, so what hides and inerts the panel must reach it by name.
-    func holds(_ route: NodeView) -> Bool { held[route.id]?.route === route }
-    /// The ancestor's exit ended; its pane route can now leave the window.
+    func holds(_ route: NodeView) -> Bool { held[route.id]?.route === route || cover.holds(route) }
+    /// The cover takes a route this pane held (a mounted detail that became full-screen): its block and its
+    /// authored parent go with it, and the pane shows it again when the cover gives it back.
+    func yieldToCover(_ route: NodeView) {
+        if held[route.id]?.route === route { held[route.id] = nil }
+    }
+    /// An exit ended, the route's own or an ancestor's: the route can now leave the window.
     func retire(_ route: NodeView) {
-        guard holds(route) else { return }
+        if cover.holds(route) { cover.retire(route); return }
+        guard held[route.id]?.route === route else { return }
         held[route.id] = nil
         presenter.blocks.release(route)
         schedule()
@@ -207,6 +214,7 @@ final class SplitHost {
         guard self.controller === controller else { return }
         controller.showInspector(nil, node: nil)
         self.controller = nil
+        cover.detach()
         sync()
     }
     /// Read and present again with no batch: a controller came or went, or
@@ -219,22 +227,36 @@ final class SplitHost {
     private var paneState: [UInt32] {
         held.keys.sorted() + [controller?.inspectorNode?.id ?? 0, placeholder?.id ?? 0, controller?.view.window == nil ? 0 : 1, active ? 1 : 0]
     }
-    /// The node children `home` holds with the pane's routes back in their
+    /// The node children `home` holds with the panes' nodes back in their
     /// authored places among them: the page's Tab order goes through the
-    /// detail where its route was written, after the list. A route in a
-    /// sheet's window is a Tab loop of its own, and stays out.
+    /// detail where its route was written, after the list, and through the
+    /// sidebar's footer. A route in a sheet's window is a Tab loop of its
+    /// own, and stays out.
     func authored(_ mounted: [NodeView], in home: NSView) -> [NodeView] {
-        guard !held.isEmpty || placeholder != nil || hasInspector else { return mounted }
-        return presenter.blocks.authored(mounted, in: home).filter { node in mounted.contains { $0 === node } || holds(node) || node === placeholder || node === controller?.inspectorNode }
+        let footer = controller?.footer
+        guard !held.isEmpty || placeholder != nil || hasInspector || cover.pane != nil || footer != nil else { return mounted }
+        return presenter.blocks.authored(mounted, in: home).filter { node in
+            mounted.contains { $0 === node } || holds(node) || node === placeholder || node === controller?.inspectorNode || node === footer
+        }
     }
-    /// The detail's pane, when `view` is in it.
+    /// The cover, the detail's pane, the inspector's and the sidebar's footer: each holds subtrees out of their
+    /// authored parents' views.
+    var liftedPanes: [NSView] {
+        [cover.pane, liftedDetailPane, controller?.inspectorPane, controller?.footerPane].compactMap { $0 }
+    }
+    private var liftedDetailPane: NSView? { active || !held.isEmpty ? detailPane : nil }
+    func isLiftedPane(_ view: BlockView) -> Bool {
+        view === cover.pane || view === liftedDetailPane || view === controller?.inspectorPane || view === controller?.footerPane
+    }
+    var blockingCoverPane: BlockView? { cover.blockingPane }
+    func coverGround(under view: NSView) -> Bool? { cover.ground(under: view) }
+    /// The pane that holds `view`, which owns its popover layer and menu bounds.
     func pane(holding view: NSView?) -> NSView? {
         guard let view else { return nil }
-        if let pane = controller?.inspectorPane, view.isDescendant(of: pane) { return pane }
-        guard active, let pane = controller?.detailPane, view.isDescendant(of: pane) else { return nil }
-        return pane
+        return [cover.pane, liftedDetailPane, controller?.inspectorPane].compactMap { $0 }
+            .first { view.isDescendant(of: $0) }
     }
-    /// Whether the keyboard is in the detail's pane: `view` is in it.
+    /// Whether the keyboard is in one of those panes: `view` is in it.
     func holdsFocus(_ view: NSView?) -> Bool { pane(holding: view) != nil }
 
     /// A restart: every view goes, the pane's routes with them, and the new
@@ -604,10 +626,12 @@ final class SplitHost {
     private var samplingPlacement = false
     /// Runtime reads sample native movement even when the pane's model frame is unchanged.
     func samplePlacement() {
-        guard !samplingPlacement, active, !held.isEmpty || placeholder != nil, let pane = controller?.detailPane else { return }
+        // Re-entry: a read that a resize told here raises finds this pass sampling the same panes; nothing is dropped.
+        guard !samplingPlacement else { return }
         samplingPlacement = true
         defer { samplingPlacement = false }
-        resized(pane.bounds.size)
+        if active, !held.isEmpty || placeholder != nil, let pane = controller?.detailPane { resized(pane.bounds.size) }
+        cover.resize()
     }
 
     private func resized(_ size: CGSize) {

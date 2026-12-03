@@ -2,7 +2,7 @@
 import AppKit
 
 extension Presenter {
-    func orderChildren(_ children: [NodeView], in container: NSView, leaving: Set<UInt32>? = nil) {
+    package func orderChildren(_ children: [NodeView], in container: NSView, leaving: Set<UInt32>? = nil) {
         // Detaching a retained child clears AppKit's first responder. Sort
         // in place; a flight's slot stands for its lifted child (LLP 1013.000).
         // Exit ghosts and held/leaving subtrees keep their slots rather than

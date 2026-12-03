@@ -141,6 +141,7 @@ extension NavigationHost {
             return resync()
         }
         routePopover = shown
+        presenter.inputGates.settle(touched: [], subtrees: [wanted.route.id], liftedRoots: [])
         shown.popover.contentViewController?.view.window?.autorecalculatesKeyViewLoop = false
         presenter.syncKeyViewLoop()
     }

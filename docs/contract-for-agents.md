@@ -5399,7 +5399,13 @@ main navigationKey=`${top(nav).id}` navigationBack="close" navigate=follow displ
   (`transparent` included) or a `background-image` stands on nothing else: the page it
   covers stays under it, inert, and shows through where its background is translucent
   or while it fades out, as in CSS (a photo viewer's black fading to the chat it came
-  from).
+  from). On the Mac, in a window with a sidebar, a list beside its detail or an
+  inspector, it covers them all: its box is the window's content, the viewport `vw`
+  reads. Escape and Command-period go back from it unless it says `closedby="none"`,
+  and the focus returns to what held it before it opened. Beside a sidebar the
+  driver's `screenshot` starts at the page's edge and says how much lies left of it
+  (`notShown.leftClippedPoints`), `layout` gives the route a negative `x`, and
+  `screenshot <png> window` shows the whole window.
 - A sheet's heights are `navigationDetent`, space-separated words: `large`,
   `medium`, a point height, a percentage of the sheet's maximum height (`"45%"`,
   React Native's `sheetAllowedDetents: [0.45]`; above 0% and at most 100%) or

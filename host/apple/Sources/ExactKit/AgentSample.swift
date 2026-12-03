@@ -234,7 +234,7 @@ extension Agent {
         let scale = view.window?.backingScaleFactor ?? max(1, layer.contentsScale)
         let backing = CGAffineTransform(translationX: area.minX, y: area.minY)
         var mapping = CGAffineTransform(translationX: -area.minX, y: -area.minY)
-        if presenter.navigation.stackSplit.active || presenter.navigation.stackSplit.hasInspector, !view.isFlipped {
+        if presenter.navigation.stackSplit.agentSpansWindow, !view.isFlipped {
             mapping = mapping.translatedBy(x: 0, y: view.bounds.height).scaledBy(x: 1, y: -1)
         }
         #endif

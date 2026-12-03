@@ -92,10 +92,11 @@ extension Presenter {
         keyViewBefore.removeAllObjects()
         for scope in keyViewScopes { keyViewLoop(scope.tops, from: scope.start) }
     }
-    /// Each loop: the nodes under it, and the view it is entered from.
+    /// Each loop: the nodes under it, and the view it is entered from. Under a
+    /// full-screen route's cover the page's loop is the cover's routes.
     private var keyViewScopes: [(tops: [NodeView], start: NSView)] {
         let page: (tops: [NodeView], start: NSView) = dialogs.active.map { ([$0], dialogs.entries.last?.sheet?.content ?? viewport) }
-            ?? (NodeView.committed(root.subviews), viewport)
+            ?? (NodeView.committed((navigation.stackSplit.blockingCoverPane ?? root).subviews), viewport)
         return [page] + menus.windowed.compactMap { popover in popover.node.map { ([$0], popover.content) } }
     }
     /// The nodes under `tops` in the order Tab follows, none under an inert
@@ -236,9 +237,22 @@ extension Presenter {
     /// Whether nothing of this session's in `window` holds the focus: the
     /// window is its own first responder, or a view that stands for the
     /// whole page is.
-    func windowHoldsFocus(_ window: NSWindow) -> Bool {
+    package func windowHoldsFocus(_ window: NSWindow) -> Bool {
         let current = window.firstResponder
         return current == nil || current === window || current === window.contentView || current === viewport || current === session?.view
+    }
+
+    /// Whether a close request in the page's window (Escape for a popover or
+    /// a full-screen route) is this session's: the focus is in its page or
+    /// one of its panes, or in no view (the window itself, after `blur()`)
+    /// while this session hears the window's keys. The web's close request
+    /// reaches an auto popover with BODY focused, and of several sessions
+    /// in the window one takes it.
+    package func ownsPagePresentationKeys(in window: NSWindow) -> Bool {
+        if let owner = dialogs.focusOwner(window) {
+            return owner === viewport || owner.isDescendant(of: viewport) || navigation.stackSplit.holdsFocus(owner)
+        }
+        return session?.view?.ownsShortcutFocus() != false
     }
 
     /// The view a new window's caret goes to (LLP 1115.000 D7.5): the first

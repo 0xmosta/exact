@@ -58,6 +58,16 @@ final class NavigationHost {
     var sheetsRead = false
     /// @ref LLP 1115.002 D4 — the selected stack as a list beside its detail (SplitMac.swift).
     private(set) lazy var split = SplitHost(presenter)
+    /// @ref LLP 1115.002 D7.6 — the selected stack's full-screen routes, over the window's panes (RouteCoverMac.swift).
+    private(set) lazy var cover = RouteCover(presenter)
+    /// What held the window's focus when the selected stack first had a full-screen route, with a field's
+    /// selection. It takes the focus back when the stack has none, in a window with panes or without.
+    private var coverFocus: RouteFocus?
+    /// The stack has no full-screen route any more and the focus has yet to return: a sheet on the window
+    /// (a dialog's, an alert's, a route's) keeps its field inert until it has left.
+    private var coverFocusWaiting = false
+    /// The observer of that sheet's end, while one is waited for.
+    private var coverSheetEnd: NSObjectProtocol?
     /// @ref LLP 1013.001 — a route's own entrance and exit (RouteTransitionMac.swift).
     private(set) lazy var transitions = RouteTransitions(presenter: presenter)
     var crossFading = false
@@ -80,15 +90,76 @@ final class NavigationHost {
     /// LLP 1080.001 D3: a modal route's ground is this host's view.
     func inspectionOwns(_ view: NSView) -> Bool { view is ModalGround }
     /// The page's ground changed colour: the grounds are painted again.
-    func groundChanged() { for ground in grounds.values { ground.needsDisplay = true }; split.groundChanged() }
+    func groundChanged() {
+        for ground in grounds.values { ground.needsDisplay = true }
+        split.groundChanged()
+        cover.groundChanged()
+    }
     func reset() {
         refused.removeAll(); panels.removeAll(); shown.removeAll(); declinedPopovers.removeAll(); selection = nil; barRoute = false; root = nil; routeless = false
-        oneLocationAsked = nil; sheets = []; keptSheets.removeAll(); sheetsRead = false; crossFading = false; split.reset(); transitions.reset()
+        oneLocationAsked = nil; sheets = []; keptSheets.removeAll(); sheetsRead = false; crossFading = false
+        split.reset(); cover.reset(); transitions.reset()
+        clearCoverFocus()
         poppedRoute = nil
         if let shown = routePopover { routePopover = nil; shown.closing = true; shown.popover.close(); shown.finish() }
         for ground in grounds.values { ground.removeFromSuperview() }
         grounds.removeAll()
     }
+
+    /// Read before the routes are gated: the gates take the focus from a node that becomes inert.
+    private func rememberCoverFocus() {
+        if coverFocusWaiting {
+            coverFocusWaiting = false
+            stopWatchingCoverSheet()
+        }
+        guard coverFocus == nil else { return }
+        let window = presenter.viewport.window
+        coverFocus = RouteFocus(window: window, owner: window.flatMap(presenter.dialogs.focusOwner))
+    }
+
+    /// After the batch, when the cover has given its routes back, and after any sheet on the window has left:
+    /// to a view that is still reachable, and only while nothing else in the window holds the focus.
+    private func restoreCoverFocus() {
+        guard coverFocusWaiting, let previous = coverFocus else { return }
+        guard let window = previous.window, window === presenter.viewport.window, let owner = previous.owner else {
+            return clearCoverFocus()
+        }
+        if window.attachedSheet != nil {
+            if coverSheetEnd == nil {
+                coverSheetEnd = NotificationCenter.default.addObserver(forName: NSWindow.didEndSheetNotification,
+                    object: window, queue: nil) { [weak self] _ in
+                    // The notification can arrive inside endSheet, before the dialog has restored its own focus.
+                    SheetTransitions.run { [weak self] in self?.restoreCoverFocus() }
+                }
+            }
+            return
+        }
+        guard presenter.dialogs.active == nil else { return }
+        clearCoverFocus()
+        guard owner.window === window, !owner.isHiddenOrHasHiddenAncestor, presenter.windowHoldsFocus(window),
+              presenter.keyTarget(owner)?.inert != true else { return }
+        previous.restore()
+    }
+
+    /// A dialog painted in the window has no sheet whose end to hear.
+    func dialogDidClose() {
+        guard coverFocusWaiting, coverSheetEnd == nil else { return }
+        presenter.afterBatch { [weak self] in self?.restoreCoverFocus() }
+    }
+
+    private func clearCoverFocus() {
+        coverFocus = nil
+        coverFocusWaiting = false
+        stopWatchingCoverSheet()
+    }
+
+    private func stopWatchingCoverSheet() {
+        guard let coverSheetEnd else { return }
+        NotificationCenter.default.removeObserver(coverSheetEnd)
+        self.coverSheetEnd = nil
+    }
+
+    deinit { stopWatchingCoverSheet() }
 
     /// A modal route painted in the window covers the route beneath it,
     /// which stays shown under it as a page stays under a sheet: where the
@@ -120,6 +191,8 @@ final class NavigationHost {
         let concerned = concerned ?? presenter.toolbar.mayChangeAHeader(batch)
         if concerned { sheetsRead = true }
         var sheeted: [(base: NodeView, route: NodeView, header: SheetHeader?)] = []
+        var fullscreen: Int?
+        var coveredRoutes: [NodeView] = []
         let hasTracked = !refused.isEmpty || !shown.isEmpty || !keptSheets.isEmpty || !declinedPopovers.isEmpty
         for op in batch.ops {
             // A row, or a symbol in one, came or changed: the split's painted list is read again (SplitMac.swift `veil`).
@@ -163,21 +236,34 @@ final class NavigationHost {
                 refused.removeValue(forKey: nav.id)
             }
             if nav === roots.first {
-                if let at = found, stacks.indices.contains(at) {
-                    let routes = stacks[at], selected = routes.firstIndex { $0.props["navigationKey"] == key } ?? 0
+                let routes = found.flatMap { stacks.indices.contains($0) ? stacks[$0] : nil } ?? []
+                let selected = routes.firstIndex { $0.props["navigationKey"] == key }
+                if let selected {
                     split.read(root: nav, routes: routes, selected: selected)
                     let inspector = split.presentedInspector
                     sheeted = sheetRoutes(routes, selected: selected, root: nav, concerned: concerned)
                         .filter { $0.route !== inspector && $0.base !== inspector }
                 } else { split.readNone() }
                 // The stack's root route says whether the window's content is full size (LLP 1123 D16)
-                let stackRoot = found.flatMap { stacks.indices.contains($0) ? stacks[$0].first : nil }
-                presenter.rootFullSizeContent = stackRoot?.props["navigationFullSizeContent"].map { $0 == "true" }
+                presenter.rootFullSizeContent = routes.first?.props["navigationFullSizeContent"].map { $0 == "true" }
                 // The top presentation, a popover route with its anchor in the window, is an `NSPopover`, not a sheet;
                 // a refusal lasts as long as its presentation does
                 declinedPopovers = declinedPopovers.filter { id in sheeted.contains { $0.base.id == id } }
                 poppedRoute = popoverRoute(of: sheeted)
                 sheets = poppedRoute == nil ? sheeted : Array(sheeted.dropLast())
+                // The stack's first full-screen route and what is pushed over it cover the window's panes (D7.6), less
+                // the routes of a sheet or a popover and one a leaving sheet still holds.
+                if let selected {
+                    let throughSelected = routes[...selected]
+                    fullscreen = throughSelected.indices.dropFirst().first { routes[$0].props["navigationPresentation"] == "fullscreen" }
+                    if let fullscreen {
+                        rememberCoverFocus()
+                        if cover.targetController != nil {
+                            let end = sheeted.first.flatMap { sheet in throughSelected.firstIndex { $0 === sheet.base } } ?? throughSelected.endIndex
+                            coveredRoutes = throughSelected[..<end].dropFirst(fullscreen).filter { !presenter.dialogs.owns($0) }
+                        }
+                    }
+                }
             }
             for routes in stacks { ground(routes, inPanel: nav === roots.first && presenter.root.window is RoutePanel, grounded: &grounded) }
             if nav === roots.first { root = (nav, tabs, tabs == nil ? nil : found); routeless = stacks.allSatisfy(\.isEmpty) }
@@ -197,20 +283,33 @@ final class NavigationHost {
                 if stack == at {
                     let before = shown[nav.id] ?? [], after = routes.prefix(selected + 1).map { $0.props["navigationKey"] ?? "" }
                     shown[nav.id] = after
-                    if nav === roots.first { transitions.changed(from: before, to: after, stack: routes, at: selected) }
+                    if nav === roots.first {
+                        let coverSize = routes.indices.contains(selected) && coveredRoutes.last === routes[selected]
+                            ? cover.targetSize : nil
+                        transitions.changed(from: before, to: after, stack: routes, at: selected, coverSize: coverSize)
+                    }
                 }
                 if stack == at, nav === roots.first { selection = (nav.id, routes.map(\.id), selected) }
                 if nav === roots.first, routes.contains(where: { $0.props["navigationBar"] != "none" }) { barRoute = true }
-                // A modal route painted in the window shows the route beneath it, and so does a
-                // full-screen route whose author wrote its background (`transparent` included),
-                // drawn over that page as CSS composites it (Charlie, 2026-11-10). One that paints
-                // nothing covers it.
-                let overPage = routes.indices.contains(selected) && {
-                    let route = routes[selected], presentation = route.props["navigationPresentation"]
-                    return NavigationRules.sheetLike(presentation) || presentation == "fullscreen" && (route.wrote("background_color") || route.wrote("background_image"))
-                }()
-                // The lowest route in a sheet: it and the sheets on it are shown, and the route they stand over.
-                let lowest = stack == at && nav === roots.first ? sheeted.first.flatMap { low in routes.firstIndex { $0 === low.base } } : nil
+                let presentations = stack == at && nav === roots.first ? sheeted : []
+                let lowest = presentations.first.flatMap { low in routes.firstIndex { $0 === low.base } }
+                // Start where the sheets stand, or with the selected route painted in the window. Each painted
+                // modal or full-screen route that composites over the page keeps the next route down visible.
+                var visible = Set(presentations.map { $0.route.id })
+                func showPainted(from start: Int) {
+                    var painted = start
+                    while routes.indices.contains(painted) {
+                        let route = routes[painted]
+                        guard visible.insert(route.id).inserted,
+                              NavigationRules.sheetLike(route.props["navigationPresentation"]) || route.paintsOverPage else { break }
+                        painted -= 1
+                    }
+                }
+                showPainted(from: lowest.map { $0 - 1 } ?? selected)
+                if stack == at, nav === roots.first, let beneath = transitions.held?.beneath,
+                   let index = routes.firstIndex(where: { $0.id == beneath }) {
+                    showPainted(from: index)
+                }
                 // A modal route waits for its sheet until the session is idle (LLP 1115.002 D7.5): hidden, with the
                 // route it will stand over still live, so the focus stays where it is until the sheet takes it.
                 func waits(_ route: NodeView) -> Bool { sheets.contains { $0.route === route && !presenter.dialogs.hasSheet(over: $0.base) } }
@@ -225,7 +324,6 @@ final class NavigationHost {
                 let inspRoute = stack == at && nav === roots.first ? split.activeInspectorRoute : nil
                 let covered = routes.indices.contains(selected) && NavigationRules.presents(routes[selected].props["navigationPresentation"]) && inspRoute == nil && !waitingTop
                 for (index, route) in routes.enumerated() {
-                    let under = lowest.map { index == $0 - 1 || sheeted.contains { $0.route === route } } ?? false
                     let waiting = waits(route)
                     // A route still in its sheet is shown until the sheet has gone (`DialogHost.syncRoutes`).
                     let leaving = presenter.dialogs.owns(route) && !sheeted.contains { $0.route === route }
@@ -237,7 +335,7 @@ final class NavigationHost {
                     // exit, and they stay inert until the part ends.
                     let beneath = transitions.held?.beneath == route.id || transitions.exiting == route.id
                     let held = beneath || transitions.held?.arriving == route.id
-                    gate(route, hidden: leaving ? route.isHidden : waiting || !beneath && (away || (index != selected && !(overPage && index == selected - 1) && !under && !column && !liveBeside)),
+                    gate(route, hidden: leaving ? route.isHidden : waiting || !beneath && (away || !(visible.contains(route.id) || column || liveBeside)),
                          inert: held || away || (index != selected && index != focusedBelow && !(splits && index == 0 && !covered) && !liveBeside))
                 }
             }
@@ -248,7 +346,13 @@ final class NavigationHost {
         }
         panels = managed
         for id in Array(grounds.keys) where !grounded.contains(id) { grounds.removeValue(forKey: id)?.removeFromSuperview() }
-        presenter.inputGates.settle(touched: gating.touched, subtrees: subtrees, placeholder: split.shownPlaceholder)
+        presenter.inputGates.settle(touched: gating.touched, subtrees: subtrees,
+                                    liftedRoots: split.liftedPanes.flatMap { NodeView.committed($0.subviews) })
+        cover.project(coveredRoutes)
+        if fullscreen == nil, coverFocus != nil {
+            coverFocusWaiting = true
+            presenter.afterBatch { [weak self] in self?.restoreCoverFocus() }
+        }
         // A sheet arrives and leaves after the batch has committed (LLP 1115.002 D7.5). One that will arrive is asked
         // for here, so that what the batch's action asks after it waits for it.
         if sheets.contains(where: { !presenter.dialogs.hasSheet(over: $0.base) }) { presenter.dialogs.routesArrive() }

@@ -43,7 +43,10 @@ final class RouteTransitions {
     /// In a sync of the first root, before it gates its routes: play the
     /// part the change from `before` to `after` (the stack's keys through
     /// the route it shows) asks for, and keep the exit of the route shown.
-    func changed(from before: [String], to after: [String], stack: [NodeView], at: Int) {
+    /// `coverSize`: the box a full-screen route's cover is about to give the
+    /// route, which is still laid out in the page's; nil for a route that
+    /// stays where it is.
+    func changed(from before: [String], to after: [String], stack: [NodeView], at: Int, coverSize: CGSize?) {
         let kept = leaving
         leaving = nil
         if before != after { finish() }
@@ -58,17 +61,17 @@ final class RouteTransitions {
         }
         let route = stack.indices.contains(at) ? stack[at] : nil
         if !presenter.navigation.crossFading, after.count == before.count + 1, after.starts(with: before), at > 0, let route,
-           let part = presenter.session?.routePart(route, exit: false, size: route.bounds.size), part.plays {
+           let part = presenter.session?.routePart(route, exit: false, size: coverSize ?? route.bounds.size), part.plays {
             held = (stack[at - 1].id, route.id)
-            play(part, on: route) { [weak self] alone in
+            play(part, on: route, size: coverSize) { [weak self] alone in
                 self?.held = nil
                 if alone { self?.presenter.navigationHost.resync() }
             }
         }
-        top = route.map { ($0.id, at > 0 ? presenter.session?.routePart($0, exit: true, size: $0.bounds.size) : nil) }
+        top = route.map { ($0.id, at > 0 ? presenter.session?.routePart($0, exit: true, size: coverSize ?? $0.bounds.size) : nil) }
     }
 
-    private func play(_ part: RoutePart?, on view: NSView?, end: @escaping (Bool) -> Void) {
+    private func play(_ part: RoutePart?, on view: NSView?, size: CGSize? = nil, end: @escaping (Bool) -> Void) {
         guard let part, let view, let layer = view.layer else { return end(false) }
         generation &+= 1
         let mine = generation
@@ -80,7 +83,8 @@ final class RouteTransitions {
             view?.layer?.removeAnimation(forKey: Self.key)
             end(true)
         }
-        layer.add(part.animation(about: CGPoint(x: view.bounds.midX, y: view.bounds.midY)), forKey: Self.key)
+        let bounds = size.map { CGRect(origin: view.bounds.origin, size: $0) } ?? view.bounds
+        layer.add(part.animation(about: CGPoint(x: bounds.midX, y: bounds.midY)), forKey: Self.key)
         CATransaction.commit()
     }
 

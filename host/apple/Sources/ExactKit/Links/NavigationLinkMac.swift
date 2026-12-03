@@ -54,6 +54,9 @@ package protocol NavigationHosting: AnyObject {
     @discardableResult func goForward() -> Bool
     /// The platform's dismissal of a modal route; nil when it went, else why not.
     @discardableResult func dismiss(_ route: NodeView) -> String?
+    /// A key's default: Escape or Command-period goes Back one route from a full-screen presentation painted in
+    /// `window`. True when the key was its to take.
+    func closeFullscreen(_ event: NSEvent, in window: NSWindow?) -> Bool
 
     // A modal route in its sheet, on the core's top-layer stack (`DialogHost`).
     /// The sheet's own rows round the route: its title, Back, cancel and confirm.
@@ -65,6 +68,9 @@ package protocol NavigationHosting: AnyObject {
     func dialogSheetHeader(_ dialog: NodeView) -> (any SheetHeading)?
     /// After a batch: a dialog's sheet's rows show its header as it now is.
     func syncDialogSheet(_ entry: DialogHost.Entry)
+    /// A dialog has closed and restored what focus it could: a focus navigation holds for a full-screen
+    /// route that closed under it may return now.
+    func dialogDidClose()
 
     #if EXACT_AGENT
     /// `state.navigation.sheet` for a modal route painted in the window; nil with none.
@@ -92,7 +98,15 @@ package protocol StackSplitting: AnyObject {
     var listOwns: Bool { get }
     /// The window of the controller the owner composed for the split.
     var window: NSWindow? { get }
-    var detailPane: NSView? { get }
+    /// The panes that hold subtrees out of their authored parents' views: the detail's, the inspector's, the
+    /// sidebar's footer and a full-screen route's cover.
+    var liftedPanes: [NSView] { get }
+    /// Whether `view` is one of them, asked at every step of an `inert` walk.
+    func isLiftedPane(_ view: BlockView) -> Bool
+    /// The cover's pane while it shows a live route: what is outside it in its window is inert.
+    var blockingCoverPane: BlockView? { get }
+    /// Whether the cover's ground shows under `view`; nil for a view outside the cover.
+    func coverGround(under view: NSView) -> Bool?
     /// The split view and the divider between the list and its detail.
     var listDivider: (view: NSSplitView, index: Int)? { get }
     var hasInspector: Bool { get }
@@ -110,6 +124,8 @@ package protocol StackSplitting: AnyObject {
     func retire(_ route: NodeView)
     func samplePlacement()
     #if EXACT_AGENT
+    /// Whether `agentRoot` is the window's content, of which the page's view is one pane.
+    var agentSpansWindow: Bool { get }
     var agentRoot: NSView { get }
     var agentCaptureArea: CGRect { get }
     var summary: [String: Any] { get }
@@ -227,7 +243,7 @@ package final class NoNavigation: NavigationHosting {
 
     package func sync(_ batch: Batch, reparented: Set<UInt32>) {
         let gating = presenter.inputGates.touched(by: batch, reparented: reparented)
-        presenter.inputGates.settle(touched: gating.touched, subtrees: gating.subtrees, placeholder: nil)
+        presenter.inputGates.settle(touched: gating.touched, subtrees: gating.subtrees, liftedRoots: [])
         // After the batch a painted popover goes where its invoker now is, as the split's
         // presentation places it when nothing splits (`SplitHost.readNone`).
         guard !menusQueued else { return }
@@ -268,11 +284,13 @@ package final class NoNavigation: NavigationHosting {
     package func goBack() -> Bool { false }
     package func goForward() -> Bool { false }
     package func dismiss(_ route: NodeView) -> String? { "its stack has no navigation root" }
+    package func closeFullscreen(_ event: NSEvent, in window: NSWindow?) -> Bool { false }
     package func makeRouteChrome() -> (any SheetChrome)? { nil }
     package func adoptRouteSheet(_ entry: DialogHost.Entry, _ sheet: DialogSheet) {}
     package func releaseRouteSheet(_ entry: DialogHost.Entry) {}
     package func dialogSheetHeader(_ dialog: NodeView) -> (any SheetHeading)? { nil }
     package func syncDialogSheet(_ entry: DialogHost.Entry) {}
+    package func dialogDidClose() {}
 
     #if EXACT_AGENT
     package var paintedModalObservation: [String: Any]? { nil }
@@ -293,7 +311,10 @@ package final class NoSplit: StackSplitting {
     package var shownSplit: (root: NodeView, list: NodeView, detail: NodeView?, routes: [NodeView])? { nil }
     package var listOwns: Bool { false }
     package var window: NSWindow? { nil }
-    package var detailPane: NSView? { nil }
+    package var liftedPanes: [NSView] { [] }
+    package func isLiftedPane(_ view: BlockView) -> Bool { false }
+    package var blockingCoverPane: BlockView? { nil }
+    package func coverGround(under view: NSView) -> Bool? { nil }
     package var listDivider: (view: NSSplitView, index: Int)? { nil }
     package var hasInspector: Bool { false }
     package var emphasizedRow: NodeView? { nil }
@@ -308,6 +329,7 @@ package final class NoSplit: StackSplitting {
     package func retire(_ route: NodeView) {}
     package func samplePlacement() {}
     #if EXACT_AGENT
+    package var agentSpansWindow: Bool { false }
     package var agentRoot: NSView { presenter.viewport }
     package var agentCaptureArea: CGRect { CGRect(origin: .zero, size: presenter.viewport.bounds.size) }
     package var summary: [String: Any] { ["installed": false, "wanted": false] }

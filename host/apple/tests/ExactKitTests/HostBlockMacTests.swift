@@ -19,6 +19,16 @@ final class HostBlockMacTests: XCTestCase {
         super.tearDown()
     }
 
+    func testInputGatesReadLiftedRootsOnlyWhenTheyRefreshSubtrees() {
+        let p = Presenter()
+        var reads = 0
+        func lifted() -> [NodeView] { reads += 1; return [] }
+        p.inputGates.settle(touched: [], subtrees: [], liftedRoots: lifted())
+        XCTAssertEqual(reads, 0)
+        p.inputGates.settle(touched: [], subtrees: [1], liftedRoots: lifted())
+        XCTAssertEqual(reads, 1)
+    }
+
     func testACapturedBlockReportExpiresWhenItsPlanCommits() throws {
         _ = NSApplication.shared
         let s = ExactApp.shared.makeSession(label: "stale-block-report")

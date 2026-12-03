@@ -218,18 +218,49 @@ extension NavigationHost {
         return true
     }
 
-    /// The agent's `back` from a route (LLP 1116.006 D4): a pushed one's
-    /// as ⌘[ takes it (`goBack`); a sheet's as iOS's swipe down does, which
-    /// its `closedby="none"` refuses. nil with neither on top; the way, and
-    /// why the app refused it ("" when it did not).
-    func agentBack() -> (way: String, refused: String)? {
-        let withheld = offers(back: true) ? "a dialog or a sheet is open over the page" : "the navigation root's navigationHistory does not offer back"
+    /// Why Back does not go while there is a way back.
+    private var backWithheld: String {
+        offers(back: true) ? "a dialog or a sheet is open over the page" : "the navigation root's navigationHistory does not offer back"
+    }
+
+    /// Back from the route on top, as the agent's `back` and Escape take it (LLP 1116.006 D4): a pushed one's
+    /// as ⌘[ takes it (`goBack`); a presented one's as iOS's swipe down does, which its `closedby="none"`
+    /// refuses. nil with neither on top; the way, and why the app refused it ("" when it did not).
+    private func backFromRoute() -> (way: String, refused: String)? {
         if pushedRoute != nil {
-            if !canGoBack && back != nil { return ("route", withheld) }
+            if !canGoBack && back != nil { return ("route", backWithheld) }
             return ("route", goBack() ? "" : "its navigationBack control is disabled or has no press handler")
         }
         if let (_, route) = sheetRoute { return ("sheet", dismiss(route) ?? "") }
-        if routerRoot != nil, back != nil { return ("route", goBack() ? "" : withheld) }
+        return nil
+    }
+
+    /// @ref LLP 1115.002 D7.6 — a key's default (`Presenter.routeKey`): Escape or Command-period goes Back one
+    /// route while the selected route is in a full-screen presentation painted in the page's window, as the
+    /// web's Escape does (`host/web/navigation/sheet-stack.js`): from a route pushed over the full-screen route
+    /// the stack's Back, from the route itself its dismissal. True when the key was this default's, taken or
+    /// refused. A sheet, an alert and a dialog keep their own.
+    func closeFullscreen(_ event: NSEvent, in window: NSWindow?) -> Bool {
+        guard event.type == .keyDown, !event.isARepeat, DialogHost.isCloseRequest(event),
+              let window, window === presenter.viewport.window, window.attachedSheet == nil,
+              presenter.ownsPagePresentationKeys(in: window),
+              presenter.alerts.modal == nil, presenter.dialogs.active == nil,
+              (window.firstResponder as? NSTextInputClient)?.hasMarkedText() != true,
+              let selection, selection.at > 0, selection.stack.indices.contains(selection.at),
+              let selected = presenter.views[selection.stack[selection.at]], selected.window === window,
+              !selected.isHiddenOrHasHiddenAncestor,
+              let base = selection.stack[1...selection.at].reversed().compactMap({ presenter.views[$0] })
+                .first(where: { NavigationRules.presents($0.props["navigationPresentation"]) }),
+              base.props["navigationPresentation"] == "fullscreen" else { return false }
+        _ = backFromRoute()
+        return true
+    }
+
+    /// The agent's `back` (LLP 1116.006 D4): from the route on top (`backFromRoute`), else a router root's, else
+    /// out of a split's detail. nil with nothing to go back from.
+    func agentBack() -> (way: String, refused: String)? {
+        if let route = backFromRoute() { return route }
+        if routerRoot != nil, back != nil { return ("route", goBack() ? "" : backWithheld) }
         // A split's detail has no Back (LLP 1115.002 D4). A person leaves
         // it by taking the selection off its row, and the pane's routes go
         // as their stack goes back: that is the way back from it.

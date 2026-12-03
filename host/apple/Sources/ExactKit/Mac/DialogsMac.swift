@@ -380,6 +380,7 @@ package final class DialogHost {
            popoverWindows.contains(where: { $0 === popover }), key || window?.isKeyWindow == true {
             popover.makeKey()
         } else if key, let destination, destination.isVisible { destination.makeKey() }
+        presenter?.navigation.dialogDidClose()
         presenter?.menus.modalChanged()
         presenter?.syncAccessibility()
         presenter?.shortcuts.sync()
@@ -576,7 +577,7 @@ package final class DialogHost {
 
     /// Escape, and Command-period, which AppKit gives a sheet's Cancel too:
     /// the Mac's close request.
-    static func isCloseRequest(_ event: NSEvent) -> Bool {
+    package static func isCloseRequest(_ event: NSEvent) -> Bool {
         event.keyCode == 53 || event.type == .keyDown && event.characters == "."
             && event.modifierFlags.intersection([.command, .control, .option, .shift]) == .command
     }

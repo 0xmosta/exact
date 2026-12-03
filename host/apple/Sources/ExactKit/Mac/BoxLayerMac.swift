@@ -536,12 +536,15 @@ extension NodeView {
 }
 
 extension NodeView {
-    /// The implicit form ground uses AppKit's desktop tint in both panes.
+    /// The implicit form ground uses AppKit's desktop tint in both panes, and in a full-screen route's cover
+    /// while the cover's ground shows under it.
     var standsOnSplitGround: Bool {
         guard !wrote("background_color"), case .object(let role)? = style["background_color"],
-              role["sys"]?.string == "windowBackgroundColor", let presenter,
-              presenter.navigation.stackSplit.active || presenter.navigation.stackSplit.hasInspector else { return false }
-        return isDescendant(of: presenter.viewport) || presenter.navigation.stackSplit.pane(holding: self) != nil
+              role["sys"]?.string == "windowBackgroundColor", let presenter else { return false }
+        let split = presenter.navigation.stackSplit
+        if let ground = split.coverGround(under: self) { return ground }
+        guard split.active || split.hasInspector else { return false }
+        return isDescendant(of: presenter.viewport) || split.pane(holding: self) != nil
     }
 }
 #endif

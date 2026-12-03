@@ -60,6 +60,93 @@ final class BackMacTests: XCTestCase {
         p.apply(wireBatch([["op": "props", "id": 1, "set": ["navigationKey": key]]]))
     }
 
+    func testEscapeClosesAFullscreenRouteAndGivesTheFocusBackInAWindowWithNoPanes() throws {
+        let p = fixture(routes: [("viewer", "fullscreen")], selected: "a", control: true)
+        p.apply(wireBatch([
+            ["op": "create", "id": 21, "kind": "input", "props": ["value": "Picture"]],
+            ["op": "frame", "id": 21, "x": 0, "y": 0, "w": 150, "h": 30],
+            ["op": "children", "id": 2, "ids": [21]],
+        ]))
+        let field = try XCTUnwrap(p.views[21]?.field)
+        XCTAssertTrue(window.makeFirstResponder(field))
+        let range = NSRange(location: 1, length: 3)
+        try XCTUnwrap(field.currentEditor() as? NSTextView).setSelectedRange(range)
+        select("viewer", in: p)
+        XCTAssertEqual(p.views[3]?.isHidden, false)
+        XCTAssertNil(p.navigationHost.split.controller)
+        XCTAssertFalse(p.dialogs.focusOwner(window) === field)
+
+        var pressed: [UInt32] = []
+        p.onPress = { [weak p] id in
+            pressed.append(id)
+            p?.apply(wireBatch([["op": "props", "id": 1, "set": ["navigationKey": "a"]]]))
+        }
+        let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+            windowNumber: window.windowNumber, context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}",
+            isARepeat: false, keyCode: 53))
+        let host = NSView(frame: p.viewport.frame)
+        let otherField = NSTextField(frame: .init(x: 180, y: 0, width: 150, height: 30))
+        window.contentView = host
+        host.addSubview(p.viewport)
+        host.addSubview(otherField)
+        XCTAssertTrue(window.makeFirstResponder(otherField))
+        XCTAssertTrue(p.dialogs.focusOwner(window) === otherField)
+        XCTAssertFalse(p.routeKey(event, focused: false, in: window))
+        XCTAssertTrue(pressed.isEmpty)
+        XCTAssertEqual(p.views[3]?.isHidden, false)
+        XCTAssertTrue(window.makeFirstResponder(nil))
+        XCTAssertTrue(p.routeKey(event, focused: true, in: window))
+        XCTAssertEqual(pressed, [20])
+        XCTAssertEqual(p.views[3]?.isHidden, true)
+        XCTAssertTrue(p.dialogs.focusOwner(window) === field)
+        XCTAssertEqual((field.currentEditor() as? NSTextView)?.selectedRange(), range)
+    }
+
+    func testASecondFullscreenRouteShowsTheFirstThroughItsTintUnderASheet() throws {
+        let p = fixture(routes: [("red", "fullscreen"), ("tint", "fullscreen"), ("sheet", "modal")], selected: "a")
+        window.setFrameOrigin(NSPoint(x: -20000, y: -20000))
+        window.orderFrontRegardless()
+        let page = try XCTUnwrap(p.views[2]), red = try XCTUnwrap(p.views[3])
+        let tint = try XCTUnwrap(p.views[4]), sheet = try XCTUnwrap(p.views[5])
+        p.apply(wireBatch([
+            ["op": "style", "id": red.id, "style": ["background_color": [255, 0, 0, 85], "written": ["background_color"]]],
+            ["op": "style", "id": tint.id, "style": ["background_color": [0, 0, 0, 85], "written": ["background_color"]]],
+        ]))
+        XCTAssertNil(p.navigationHost.split.controller)
+        select("tint", in: p)
+        XCTAssertFalse(page.isHiddenOrHasHiddenAncestor, "the page shows through two translucent routes")
+        p.apply(wireBatch([
+            ["op": "style", "id": red.id, "style": ["background_color": [255, 0, 0, 255], "written": ["background_color"]]],
+        ]))
+        select("sheet", in: p)
+        waitFor("the route's sheet opens") { self.window.attachedSheet === sheet.window && sheet.window != nil }
+        XCTAssertFalse(tint.isHiddenOrHasHiddenAncestor)
+        XCTAssertFalse(red.isHiddenOrHasHiddenAncestor)
+        XCTAssertTrue(red.inert)
+        select("tint", in: p)
+        waitFor("the route's sheet closes") { self.window.attachedSheet == nil }
+    }
+
+    func testThePageStaysShownBeneathATintedFullscreenRouteAndItsSheet() throws {
+        let p = fixture(routes: [("viewer", "fullscreen"), ("sheet", "modal")], selected: "a")
+        window.setFrameOrigin(NSPoint(x: -20000, y: -20000))
+        window.orderFrontRegardless()
+        let page = try XCTUnwrap(p.views[2]), viewer = try XCTUnwrap(p.views[3]), sheet = try XCTUnwrap(p.views[4])
+        p.apply(wireBatch([["op": "style", "id": viewer.id,
+                           "style": ["background_color": [0.0, 0.0, 0.0, 85.0], "written": ["background_color"]]]]))
+        XCTAssertNil(p.navigationHost.split.controller)
+        select("viewer", in: p)
+        XCTAssertFalse(page.isHiddenOrHasHiddenAncestor)
+
+        select("sheet", in: p)
+        waitFor("the route's sheet opens") { self.window.attachedSheet === sheet.window && sheet.window !== self.window && sheet.window != nil }
+        XCTAssertFalse(viewer.isHiddenOrHasHiddenAncestor)
+        XCTAssertFalse(page.isHiddenOrHasHiddenAncestor)
+        XCTAssertTrue(page.inert)
+        select("viewer", in: p)
+        waitFor("the route's sheet closes") { self.window.attachedSheet == nil }
+    }
+
     func testAPushedRouteGoesBackByItsAuthoredControlAndARootOrAModalRouteDoesNot() {
         let p = fixture(selected: "b", control: true)
         var pressed: [UInt32] = []

@@ -856,10 +856,11 @@ package final class ShortcutHost: NSObject, NSMenuItemValidation {
     /// and no modal dialog over the button. One in the app menu or Help is
     /// the app's (LLP 1021 §5.3): enabled whatever window is key, under a
     /// sheet and under a modal dialog, as Settings… and Check for Updates…
-    /// are in a hand-built Mac app; `disabled` and `inert` still disable it.
+    /// are in a hand-built Mac app; `disabled`, `inert` and a full-screen
+    /// route's cover over the button still disable it.
     private func enabled(_ view: NodeView, key: Bool = false) -> Bool {
         if view.disabled { return false }
-        if appWide.contains(view.id) { return !view.authoredInert }
+        if appWide.contains(view.id) { return !view.authoredInert && presenter?.coverBlocks(view) != true }
         return !view.inert && (!key || view.window === NSApp.keyWindow) && view.window?.attachedSheet == nil
     }
     package func validateMenuItem(_ item: NSMenuItem) -> Bool {

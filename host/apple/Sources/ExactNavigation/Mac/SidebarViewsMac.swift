@@ -27,8 +27,11 @@ public final class ExactSidebarController: NSSplitViewController {
     /// The source list; nil in a window whose app has no root tab bar for one.
     private let list: SidebarList?
     private let page: NSViewController
-    private weak var footer: NodeView?
-    private weak var footerPane: BlockView?
+    /// The controller's split view, one of its own (`NSSplitViewController.h`, `splitView`: set before the
+    /// view loads), so that it can leave the accessibility tree while a full-screen route covers it.
+    private let splitSurface = SidebarSplitView()
+    private(set) weak var footer: NodeView?
+    private(set) weak var footerPane: BlockView?
     private var removeFooter: (() -> Void)?
     let detail: SplitDetail
     let sidebarItem: NSSplitViewItem?
@@ -57,6 +60,12 @@ public final class ExactSidebarController: NSSplitViewController {
     private let minimumDetailWidth: CGFloat
     private var pins: [NSLayoutConstraint] = []
     private var pinnedCover: Bool?
+    private var routeCoverPins: [NSLayoutConstraint] = []
+    /// @ref LLP 1115.002 D7.6 — the view a full-screen route is shown in, over the split view (RouteCoverMac.swift).
+    private(set) var routeCover: RouteCoverView?
+    /// Whether a full-screen route covers the window's content, so that the split view under it is inert
+    /// (`setCovered`).
+    private(set) var contentCovered = false
     /// The sidebar is hidden because the author hid the tab bar on this
     /// screen: Exact's own hide, which the toolbar's button does not undo.
     private var hiddenForApp = false
@@ -87,6 +96,9 @@ public final class ExactSidebarController: NSSplitViewController {
         autosave = autosaveName
         self.minimumPageWidth = minimumPageWidth
         super.init(nibName: nil, bundle: nil)
+        splitSurface.isVertical = true
+        splitSurface.dividerStyle = .thin
+        splitView = splitSurface
         if minimumPageWidth > 0 { pageItem.minimumThickness = minimumPageWidth }
         if let sidebarItem { addSplitViewItem(sidebarItem) }
         addSplitViewItem(pageItem)
@@ -115,15 +127,11 @@ public final class ExactSidebarController: NSSplitViewController {
         guard cover != pinnedCover else { return }
         pinnedCover = cover
         NSLayoutConstraint.deactivate(pins)
-        let pane = page.view, safe = pane.safeAreaLayoutGuide
-        pins = cover
-            ? [exactView.leadingAnchor.constraint(equalTo: pane.leadingAnchor), exactView.trailingAnchor.constraint(equalTo: pane.trailingAnchor),
-               exactView.topAnchor.constraint(equalTo: pane.topAnchor), exactView.bottomAnchor.constraint(equalTo: pane.bottomAnchor)]
-            : [exactView.leadingAnchor.constraint(equalTo: safe.leadingAnchor), exactView.trailingAnchor.constraint(equalTo: safe.trailingAnchor),
-               exactView.topAnchor.constraint(equalTo: safe.topAnchor), exactView.bottomAnchor.constraint(equalTo: safe.bottomAnchor)]
+        pins = contentPins(exactView, in: page.view, cover: cover)
         NSLayoutConstraint.activate(pins)
         detail.pin(cover: cover)
         pinInspector()
+        pinRouteCover()
     }
     /// The first root's `viewport-fit` changed (the owner's hook).
     public func viewportFitChanged() { pin() }
@@ -173,6 +181,51 @@ public final class ExactSidebarController: NSSplitViewController {
     /// The source list (the tests').
     var table: NSTableView { list?.table ?? NSTableView() }
 
+    /// The cover's view, made when a full-screen route first needs it: over the split view, in the box the page
+    /// has alone in a window.
+    func installRouteCover() -> RouteCoverView {
+        if let routeCover { return routeCover }
+        let cover = RouteCoverView(presenter: exactView.session.presenter)
+        cover.blocksInput = contentCovered
+        cover.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(cover, positioned: .above, relativeTo: splitView)
+        routeCover = cover
+        pinRouteCover()
+        view.layoutSubtreeIfNeeded()
+        return cover
+    }
+
+    private func pinRouteCover() {
+        guard let routeCover else { return }
+        NSLayoutConstraint.deactivate(routeCoverPins)
+        routeCoverPins = contentPins(routeCover, in: view, cover: exactView.viewportFit == "cover")
+        NSLayoutConstraint.activate(routeCoverPins)
+    }
+
+    /// AppKit's own parts of the split view are inert under a cover that shows a route: its dividers answer no
+    /// rectangle, its sidebar and inspector do not toggle, it serves no accessibility children (the sidebar's
+    /// list, the splitters, the empty detail's words), and a first responder in it gives the keyboard up. The
+    /// session's nodes are inert by `Presenter.coverBlocks`.
+    func setCovered(_ covered: Bool) {
+        guard covered != contentCovered else { return }
+        contentCovered = covered
+        routeCover?.blocksInput = covered
+        splitSurface.covered = covered
+        list?.table.covered = covered
+        guard let window = view.window else { return }
+        window.invalidateCursorRects(for: splitView)
+        if covered, let focus = exactView.session.presenter.dialogs.focusOwner(window), focus.isDescendant(of: splitView) {
+            window.makeFirstResponder(nil)
+        }
+    }
+
+    /// A covered divider neither drags nor shows its cursor.
+    public override func splitView(_ splitView: NSSplitView, effectiveRect proposed: NSRect,
+                                   forDrawnRect drawn: NSRect, ofDividerAt index: Int) -> NSRect {
+        let rect = super.splitView(splitView, effectiveRect: proposed, forDrawnRect: drawn, ofDividerAt: index)
+        return contentCovered ? .zero : rect
+    }
+
     func show(_ shown: SidebarHost.Shown) {
         guard let list, let sidebarItem else { return }
         list.show(shown)
@@ -196,6 +249,7 @@ public final class ExactSidebarController: NSSplitViewController {
     func showFooter(_ node: NodeView?) {
         guard footer !== node || (node == nil && removeFooter != nil) else { return }
         let presenter = exactView.session.presenter
+        defer { presenter.keyViewLoopStale = true }
         if let footer { presenter.blocks.release(footer) }
         footerPane = nil
         removeFooter?()
@@ -326,7 +380,7 @@ public final class ExactSidebarController: NSSplitViewController {
     }
 
     public override func toggleInspector(_ sender: Any?) {
-        guard let item = inspectorItem else { return }
+        guard !contentCovered, let item = inspectorItem else { return }
         if inspectorRouteDriven, let route = inspectorNode {
             _ = exactView.session.presenter.navigationHost.dismiss(route)
             return
@@ -341,12 +395,12 @@ public final class ExactSidebarController: NSSplitViewController {
     }
 
     public override func validateUserInterfaceItem(_ item: NSValidatedUserInterfaceItem) -> Bool {
-        if item.action == #selector(toggleInspector(_:)), inspectorItem == nil { return false }
-        if item.action == #selector(toggleSidebar(_:)), hiddenForApp || sidebarItem == nil { return false }
+        if item.action == #selector(toggleInspector(_:)), contentCovered || inspectorItem == nil { return false }
+        if item.action == #selector(toggleSidebar(_:)), contentCovered || hiddenForApp || sidebarItem == nil { return false }
         return super.validateUserInterfaceItem(item)
     }
     public override func toggleSidebar(_ sender: Any?) {
-        if !hiddenForApp, sidebarItem != nil { super.toggleSidebar(sender) }
+        if !contentCovered, !hiddenForApp, sidebarItem != nil { super.toggleSidebar(sender) }
     }
 
     // MARK: A list and its detail (LLP 1115.002 D4)
@@ -440,18 +494,12 @@ public final class ExactSidebarController: NSSplitViewController {
 /// the page's ground; and what a split view shows with nothing selected.
 final class SplitDetail: NSViewController {
     let pane = BlockView(frame: .zero)
-    /// The page's ground, drawn as the page's own view draws it: a scroll
-    /// view's background. AppKit tints the window's background colour with
-    /// the desktop's there in Dark Mode, and not where a view fills with it
-    /// (measured: `#2c2a29` beside `#1e1e1e` on one Mac), so anything else
-    /// under the detail made its pane a darker ground than the list's.
-    private let ground = NSScrollView()
-    private weak var presenter: Presenter?
+    private let ground: SplitGround
     private let nothing = NSTextField(labelWithString: "")
     private var pins: [NSLayoutConstraint] = []
 
     init(presenter: Presenter) {
-        self.presenter = presenter
+        ground = SplitGround(presenter: presenter)
         super.init(nibName: nil, bundle: nil)
     }
     required init?(coder: NSCoder) { nil }
@@ -460,10 +508,7 @@ final class SplitDetail: NSViewController {
         let view = NSView()
         ground.frame = view.bounds
         ground.autoresizingMask = [.width, .height]
-        ground.drawsBackground = presenter?.viewport.drawsBackground ?? true
-        ground.backgroundColor = presenter?.viewport.backgroundColor ?? .windowBackgroundColor
-        ground.hasVerticalScroller = false
-        ground.hasHorizontalScroller = false
+        ground.sync()
         view.addSubview(ground)
         pane.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(pane)
@@ -520,12 +565,7 @@ final class SplitDetail: NSViewController {
     func pin(cover: Bool) {
         guard isViewLoaded else { return }
         NSLayoutConstraint.deactivate(pins)
-        let safe = view.safeAreaLayoutGuide
-        pins = cover
-            ? [pane.leadingAnchor.constraint(equalTo: view.leadingAnchor), pane.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-               pane.topAnchor.constraint(equalTo: view.topAnchor), pane.bottomAnchor.constraint(equalTo: view.bottomAnchor)]
-            : [pane.leadingAnchor.constraint(equalTo: safe.leadingAnchor), pane.trailingAnchor.constraint(equalTo: safe.trailingAnchor),
-               pane.topAnchor.constraint(equalTo: safe.topAnchor), pane.bottomAnchor.constraint(equalTo: safe.bottomAnchor)]
+        pins = contentPins(pane, in: view, cover: cover)
         NSLayoutConstraint.activate(pins)
     }
 
@@ -536,17 +576,52 @@ final class SplitDetail: NSViewController {
     }
     /// What the pane says while it shows no route.
     var saysNothing: String? { isViewLoaded && !nothing.isHidden ? nothing.stringValue : nil }
-    func groundChanged() {
-        guard isViewLoaded, let page = presenter?.viewport else { return }
-        if ground.backgroundColor != page.backgroundColor { ground.backgroundColor = page.backgroundColor }
-        if ground.drawsBackground != page.drawsBackground { ground.drawsBackground = page.drawsBackground }
+    func groundChanged() { if isViewLoaded { ground.sync() } }
+}
+
+/// `content` in `view` under the title bar and toolbar, or over the whole of it under `viewport-fit=cover`.
+private func contentPins(_ content: NSView, in view: NSView, cover: Bool) -> [NSLayoutConstraint] {
+    let safe = view.safeAreaLayoutGuide
+    return [content.leadingAnchor.constraint(equalTo: cover ? view.leadingAnchor : safe.leadingAnchor),
+            content.trailingAnchor.constraint(equalTo: cover ? view.trailingAnchor : safe.trailingAnchor),
+            content.topAnchor.constraint(equalTo: cover ? view.topAnchor : safe.topAnchor),
+            content.bottomAnchor.constraint(equalTo: cover ? view.bottomAnchor : safe.bottomAnchor)]
+}
+
+/// The page's ground, drawn as the page's own view draws it: a scroll
+/// view's background. AppKit tints the window's background colour with
+/// the desktop's there in Dark Mode, and not where a view fills with it
+/// (measured: `#2c2a29` beside `#1e1e1e` on one Mac), so anything else
+/// under the detail made its pane a darker ground than the list's.
+/// `opaque`: the ground of a full-screen route's cover, which hides the
+/// window under it where the page's own view draws no background.
+final class SplitGround: NSScrollView {
+    private weak var presenter: Presenter?
+    private let requiresOpaqueGround: Bool
+
+    init(presenter: Presenter, opaque: Bool = false) {
+        self.presenter = presenter
+        requiresOpaqueGround = opaque
+        super.init(frame: .zero)
+        // It scrolls nothing: no scroll area for VoiceOver to stop at.
+        setAccessibilityElement(false)
+        sync()
+    }
+    required init?(coder: NSCoder) { nil }
+
+    func sync() {
+        guard let presenter else { return }
+        let color = requiresOpaqueGround ? presenter.opaqueGround : presenter.viewport.backgroundColor
+        let draws = requiresOpaqueGround || presenter.viewport.drawsBackground
+        if backgroundColor != color { backgroundColor = color }
+        if drawsBackground != draws { drawsBackground = draws }
     }
 }
 
 /// The source list: one row a root tab.
 final class SidebarList: NSViewController, NSTableViewDataSource, NSTableViewDelegate {
     private unowned let host: SidebarHost
-    let table = NSTableView()
+    fileprivate let table = SidebarTable()
     private var scrollBottom: NSLayoutConstraint?
     private weak var pinnedFooter: NSView?
     private var rows: [SidebarRow] = []
@@ -648,6 +723,25 @@ final class SidebarList: NSViewController, NSTableViewDataSource, NSTableViewDel
         if let down, down.row == row, let event = NSApp.currentEvent, event.type == .leftMouseUp, event.eventNumber == down.click { return }
         host.press(row: row)
     }
+}
+
+/// The split view, as AppKit's default one is made (vertical, a thin divider), which serves no accessibility
+/// children while a full-screen route covers it.
+private final class SidebarSplitView: NSSplitView {
+    var covered = false
+
+    override func accessibilityChildren() -> [Any]? { covered ? [] : super.accessibilityChildren() }
+    override func accessibilityChildrenInNavigationOrder() -> [any NSAccessibilityElementProtocol]? {
+        covered ? [] : super.accessibilityChildrenInNavigationOrder()
+    }
+}
+
+/// The source list's table, which takes no keyboard while a full-screen route covers it.
+private final class SidebarTable: NSTableView {
+    var covered = false
+
+    override var acceptsFirstResponder: Bool { !covered && super.acceptsFirstResponder }
+    override func becomeFirstResponder() -> Bool { !covered && super.becomeFirstResponder() }
 }
 
 /// A row's badge: AppKit's own badge button, which draws a count in a

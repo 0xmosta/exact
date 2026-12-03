@@ -43,9 +43,10 @@ package final class InputGates {
     }
 
     /// Apply the gates of `touched` and of everything under `subtrees`, and
-    /// of `placeholder`, a view out of its authored ancestors' views (the
-    /// split pane's), when one of those ancestors is in `subtrees`.
-    package func settle(touched: Set<UInt32>, subtrees: Set<UInt32>, placeholder: NSView?) {
+    /// of each of `liftedRoots`, a subtree in a pane out of its authored
+    /// ancestors' views (a split's placeholder, an inspector, a route in the
+    /// detail's pane or a cover), when one of those ancestors is in `subtrees`.
+    package func settle(touched: Set<UInt32>, subtrees: Set<UInt32>, liftedRoots: @autoclosure () -> [NodeView]) {
         var touched = touched, subtrees = subtrees
         // Reuse the presenter's ancestor inert gate for focus/input. AppKit's
         // accessibility subtree is suppressed as HTML inert suppresses it.
@@ -60,10 +61,10 @@ package final class InputGates {
             for child in view.subviews { descendants(child) }
         }
         for id in subtrees { if let node = presenter.views[id] { descendants(node) } }
-        // The placeholder the split's pane shows is out of its route's views: its gates follow its authored ancestors'.
-        if let lifted = placeholder, !subtrees.isEmpty,
-           presenter.logicalAncestry(of: lifted).contains(where: { ($0 as? NodeView).map { subtrees.contains($0.id) } ?? false }) {
-            descendants(lifted)
+        if !subtrees.isEmpty {
+            for lifted in liftedRoots() where presenter.logicalAncestry(of: lifted).contains(where: {
+                ($0 as? NodeView).map { subtrees.contains($0.id) } ?? false
+            }) { descendants(lifted) }
         }
         for id in touched {
             guard let node = presenter.views[id] else { continue }
@@ -119,13 +120,21 @@ package final class InputGates {
 }
 
 extension Presenter {
+    /// @ref LLP 1115.002 D7.6 — whether a full-screen route's cover keeps input and accessibility from `view`,
+    /// as an open dialog does from what is outside it (`DialogHost.blocks`): the cover shows a live route, and
+    /// `view` is in its window and not in it. A sheet's window and a popover's are not under the cover.
+    func coverBlocks(_ view: NSView) -> Bool {
+        guard let pane = navigation.stackSplit.blockingCoverPane, let window = pane.window, view.window === window else { return false }
+        return !view.isDescendant(of: pane)
+    }
+
     /// The view over `view` in the authored tree: an open popover's authored
     /// parent, and for a subtree the split's pane holds, its home in the
     /// page; else its superview. What inerts or hides a node from
     /// assistive technology is read up it.
     func authoredSuperview(of view: NSView) -> NSView? {
         if let cell = view as? DataTableCell { return cell.home }
-        if let pane = navigation.stackSplit.detailPane, view.superview === pane, navigation.stackSplit.active, let node = view as? NodeView {
+        if let pane = view.superview as? BlockView, let node = view as? NodeView, navigation.stackSplit.isLiftedPane(pane) {
             return blocks.parent(of: node)
         }
         return menus.parent(of: view)

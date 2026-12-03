@@ -1280,7 +1280,8 @@ extension Agent {
         presenter.canvas2d.waitForReplays()
         guard let path = req["path"] as? String else { return ["malformed": true, "error": "screenshot needs a path"] }
         if req["window"] as? String == "pictureinpicture" { return MediaLink.pictureShot?(self, path, (req["id"] as? NSNumber)?.uint32Value) ?? ["error": "picture in picture is not linked"] } // LLP 1042 §9.1
-        let v = presenter.navigation.stackSplit.agentRoot
+        let split = presenter.navigation.stackSplit
+        let v = split.agentRoot
         if req["window"] as? Bool == true {
             // The window server's picture of this window, with canvas pixels
             // supplied by their readbacks below. A process may read
@@ -1326,8 +1327,8 @@ extension Agent {
         } else {
             picture = Capture.withGuests(of: [session]) { Capture.picture(of: v, flipped: v.isFlipped) }
         }
-        let area = presenter.navigation.stackSplit.agentCaptureArea
-        if presenter.navigation.stackSplit.active || presenter.navigation.stackSplit.hasInspector, let full = picture, let image = full.cgImage {
+        let area = split.agentCaptureArea
+        if split.agentSpansWindow, let full = picture, let image = full.cgImage {
             let scale = CGFloat(full.pixelsWide) / v.bounds.width
             picture = image.cropping(to: area.applying(CGAffineTransform(scaleX: scale, y: scale))).map(NSBitmapImageRep.init(cgImage:))
             picture?.size = area.size
@@ -1342,7 +1343,23 @@ extension Agent {
         if let captureNote { r["note"] = captureNote }
         // This is the viewport's own drawing: a dialog's sheet and AppKit's popover are other windows (LLP 1115.002 D7).
         let apart = presenter.sheets(on: v.window).map { String(describing: Swift.type(of: $0)) } + presenter.menus.windowed.map { _ in "NSPopover" }
-        if !apart.isEmpty { r["notShown"] = ["windows": apart, "see": "screenshot <png> window"] as [String: Any] }
+        var notShown: [String: Any] = [:]
+        if !apart.isEmpty { notShown["windows"] = apart }
+        // And what lies left of the page's edge, where the picture starts: the part of a full-screen route's
+        // cover over the sidebar, a sidebar's footer.
+        var leftClipped: CGFloat = 0
+        if area.minX > 0 {
+            let left = v.bounds.minX + area.minX
+            for pane in split.liftedPanes where !pane.isHiddenOrHasHiddenAncestor && pane.isDescendant(of: v) {
+                let rect = v.convert(pane.bounds, from: pane)
+                leftClipped = max(leftClipped, min(left, rect.maxX) - rect.minX)
+            }
+        }
+        if leftClipped > 0 { notShown["leftClippedPoints"] = Agent.r2(leftClipped) }
+        if !notShown.isEmpty {
+            notShown["see"] = "screenshot <png> window"
+            r["notShown"] = notShown
+        }
         return r
     }
 

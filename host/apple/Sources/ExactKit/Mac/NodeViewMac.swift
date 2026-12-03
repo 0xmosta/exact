@@ -236,12 +236,15 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
     package var inert: Bool { inert(forAccessibility: false) }
     var accessibilityInert: Bool { inert(forAccessibility: true) }
     /// Inert by an `inert` attribute or a route behind a presentation, not by
-    /// an open modal dialog: an event bubbling out of the dialog still reaches
-    /// it, as HTML's inertness keeps a node from being a target, not its
-    /// listeners from the bubbling.
+    /// an open modal dialog or a full-screen route's cover: an event bubbling
+    /// out of either still reaches it, as HTML's inertness keeps a node from
+    /// being a target, not its listeners from the bubbling.
     var authoredInert: Bool { inert(forAccessibility: false, blocked: false) }
     private func inert(forAccessibility: Bool, blocked: Bool = true) -> Bool {
-        if blocked, forAccessibility ? presenter?.dialogs.accessibilityBlocks(self) == true : presenter?.dialogs.blocks(self) == true { return true }
+        if blocked {
+            if presenter?.coverBlocks(self) == true { return true }
+            if forAccessibility ? presenter?.dialogs.accessibilityBlocks(self) == true : presenter?.dialogs.blocks(self) == true { return true }
+        }
         var ancestor: NSView? = self, walked: [ObjectIdentifier] = [], inert = false
         while let view = ancestor {
             if let known = NodeView.hitInert?[ObjectIdentifier(view)] { inert = known; break }
