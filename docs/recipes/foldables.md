@@ -5,7 +5,7 @@ On a Duo, `fold 130` bends the hinge. Posture is `continuous` at 0° and
 Place panes by `horizontalViewportSegments` (columns) and `verticalViewportSegments`
 (rows). A flat separating hinge still gives two segments, the cover display one.
 `env(viewport-segment-<left|top|width|height> <x> <y>)` excludes the hinge band.
-For the Duo’s cover in landscape, write `fold 0` then `rotate landscapeLeft`.
+For the Duo's cover in landscape, write `fold 0` then `rotate landscapeLeft`.
 
 ```contract
 shape Viewport
@@ -19,7 +19,7 @@ component Reply
     draft = value
   view
     main width="100%" height="100%" position="relative"
-      column position="absolute" top=0 bottom=0 left=(book ? "env(viewport-segment-left 1 0)" : "max(0px, calc((100% - 480px) / 2))") width=(book ? "env(viewport-segment-width 1 0)" : "min(100%, 480px)") box-sizing="border-box" padding=16 gap=12 testId="pane"
+      column position="absolute" top=0 bottom=0 left=(book ? "env(viewport-segment-left 1 0)" : "max(0px, calc((100% - 480px) / 2))") width=(book ? "env(viewport-segment-width 1 0)" : "min(100%, 480px)") box-sizing="border-box" padding=20 gap=12 testId="pane"
         text "Reply" role="heading"
         textarea value=draft input=write aria-label="Reply" testId="reply"
 ```
@@ -27,7 +27,7 @@ component Reply
 At the hinge ([HIG](https://developer.apple.com/design/human-interface-guidelines/designing-for-iphone-duo#Dynamic-layouts),
 [Apple's talk](https://developer.apple.com/videos/play/tech-talks/111463/)):
 
-- Scrolling content can span the hinge; keep controls 20 pt off its middle.
+- Scrollers can span folds. In Exact, keep controls off bands and 20+ pt from the crease.
 - Centre a non-scrolling pane (full width if narrow) or use the trailing segment.
 - **A list and its detail** is a split view (`pattern list-detail`; UIKit's on iOS,
   LLP 1127). **Peer panes** say [`arrangement`](../contract-for-agents.md#arranged-panes):
