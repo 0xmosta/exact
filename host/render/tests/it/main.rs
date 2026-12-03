@@ -238,6 +238,85 @@ fn an_async_branch_is_adopted_from_the_same_checkpoint() {
 }
 
 #[test]
+fn a_built_page_over_a_covered_route_is_the_wasm_runtimes_first_tree() {
+    // `/detail` covers `home` (LLP 1038). The wasm runtime defers no route as
+    // it boots, so its page holds the covered one with the answer it asks
+    // for, and each route's views are numbered before what follows the
+    // routes. A JavaScript page leaves a covered route unbuilt and unasked.
+    warm_transport();
+    let plan = contract::compile(
+        r#"
+routes nav
+  home "/" render=build
+    detail "/detail" render=build
+shape Post
+  id: string
+  title: string
+component Pages
+  action follow(url: string)
+    nav = go(nav, url)
+  view
+    main navigationKey=`${top(nav).id}` navigationBack="back" navigate=follow
+      for e in stack(nav) key=e.id
+        column navigationKey=`${e.id}` position="absolute" inset=0
+          if e.name == "home"
+            Home()
+          if e.name == "detail"
+            text "Detail"
+      text "Below"
+component Home
+  resource post = post("7") as shape Post
+  view
+    text post.title
+"#,
+    )
+    .unwrap();
+    for location in ["/", "/detail"] {
+        let rendered = render(
+            &plan,
+            || Blog::new(Post::Soon),
+            Default::default(),
+            location,
+            &SITE,
+            Duration::from_secs(5),
+        )
+        .unwrap();
+        let root = &rendered.document.root;
+        assert!(root.contains(">Hello<"), "{location}: {root}");
+        assert!(!root.contains("data-exact-unbuilt"), "{location}: {root}");
+        let (_, batch) = exact_web::Host::boot_checkpoint(
+            &plan.encode(),
+            Blog::new(Post::Soon),
+            &rendered.checkpoint,
+            &rendered.digest,
+            Vec::new(),
+            None,
+            Default::default(),
+            location,
+        )
+        .unwrap();
+        assert!(batch.contains("\"adopted\":true"), "{location}: {batch}");
+    }
+    let js = exact_render::render_with_at(
+        &plan,
+        &|| Blog::new(Post::Soon),
+        Default::default(),
+        "/detail",
+        &SITE,
+        Duration::from_secs(5),
+        exact_render::Ids::Any,
+        exact_render::Projection::Auto,
+        1_700_000_000_000.0,
+        &Default::default(),
+    )
+    .unwrap();
+    let root = &js.document.root;
+    assert!(root.contains("data-exact-unbuilt"), "{root}");
+    assert!(root.contains(">Detail<"), "{root}");
+    assert!(js.state.answers.is_empty(), "{:?}", js.state.answers);
+}
+
+#[test]
 fn at_the_deadline_the_placeholder_stays_and_the_checkpoint_lists_it() {
     warm_transport();
     let started = Instant::now();

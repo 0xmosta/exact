@@ -84,6 +84,7 @@ component Version
             None,
             None,
             false,
+            Ids::Any,
         )
         .unwrap();
         let document = exact_web::document::project(&page.runner).unwrap();

@@ -210,6 +210,15 @@ pub fn projects_as_booted(plan: &Plan) -> bool {
     })
 }
 
+/// Whether a page at `location` leaves its covered routes unbuilt (LLP 1038):
+/// a `render=build` page the JavaScript runtime adopts, which builds a route
+/// when a navigation reveals it. The wasm runtime defers no route as it
+/// boots, so its page holds each one, numbered where that boot numbers it,
+/// and its checkpoint carries their answers.
+fn defers_routes(plan: &Plan, location: &str, ids: Ids) -> bool {
+    ids == Ids::Any && route_at(plan, location).is_some_and(|r| r.render == RenderPolicy::Build)
+}
+
 /// [`render`], with the view ids the document must carry.
 pub fn render_as<D: DataSource + 'static>(
     plan: &Plan,
@@ -334,6 +343,7 @@ pub(crate) fn render_with_faults_at<D: DataSource + 'static, F: Fn() -> D>(
         None,
         faults,
         defer_media,
+        ids,
     )?;
     let settled_tree = if direct {
         match page.runner.document_tree() {
@@ -466,7 +476,7 @@ fn written<D: DataSource + 'static, F: Fn() -> D>(
     let (document, handlers) = match settled_tree {
         Some(settled) => settled,
         None => {
-            let defer = route_at(plan, location).is_some_and(|r| r.render == RenderPolicy::Build);
+            let defer = defers_routes(plan, location, ids);
             let defer_media = ids == Ids::Any && tables.is_some_and(|t| !t.media.is_empty());
             let mut seed = state.clone();
             if ids == Ids::Any {
@@ -550,6 +560,7 @@ pub(crate) fn settle_at<D: DataSource + 'static, F: Fn() -> D>(
     on_boot: Option<OnBoot<'_, D>>,
     faults: Option<&exact_runner::runner::faults::Faults>,
     defer_media: bool,
+    ids: Ids,
 ) -> Result<Settling<D>, String> {
     // Both complete documents and streamed JS pages settle through this entry.
     exact_kernel::style::roles::set_column(exact_kernel::style::roles::Column::Neutral);
@@ -609,7 +620,7 @@ pub(crate) fn settle_at<D: DataSource + 'static, F: Fn() -> D>(
             Kernel::with_monospace_on_demand()
         }
     };
-    let defer = route_at(plan, location).is_some_and(|r| r.render == RenderPolicy::Build);
+    let defer = defers_routes(plan, location, ids);
     let boot = |source| {
         exact_runner::page::Platform::Web.boot(|| {
             exact_runner::page::defer_media(defer_media, || {

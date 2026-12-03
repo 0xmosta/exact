@@ -5,7 +5,8 @@ import { hostFixtureFile as readFileSync } from './glue-fixture.mjs';
 // projection renders it, parsed by Chrome with JavaScript off, against the
 // live host's DOM at the same URL once the runtime is ready. A difference
 // names the view. What the browser owns after layout — a symbol's sized
-// source, a surface's pixel size, focus — is left out of both sides.
+// source, a surface's pixel size, focus — is left out of both sides; what
+// the glue writes on a surface as it runs is left out of the live one.
 import { afterAll, test, expect } from 'bun:test';
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -97,6 +98,13 @@ const NORMALIZED = `(() => {
     // A surface's box follows its host's content box once laid out (canvas2d-glue.js report, LLP 1056 D6).
     if (tag === 'canvas' && 'data-surface' in attrs) for (const p of ['top', 'right', 'bottom', 'left', 'width', 'height']) delete style[p];
     if (tag === 'canvas' && 'data-surface' in attrs) for (const p of Object.keys(style)) if (/^border-.*-radius$/.test(p)) delete style[p];
+    // What the glue writes on a surface as it runs, left out of the live page (the one with the glue's global): its bitmap's fit
+    // follows its host's (the same report), and a GPU surface is hidden until its first complete frame, or for good in a browser
+    // with no adapter (gpu-glue.js, LLP 1181 D13).
+    if (globalThis.exact && tag === 'canvas' && 'data-surface' in attrs) {
+      for (const p of ['object-fit', 'object-position']) if (style[p] === 'inherit') delete style[p];
+      if (style.visibility === 'hidden') delete style.visibility;
+    }
     const content = [];
     for (const n of el.childNodes) {
       if (n.nodeType === Node.ELEMENT_NODE) content.push(walk(n));
