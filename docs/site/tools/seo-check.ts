@@ -147,6 +147,8 @@ for (const p of pages) {
   if (titleWidth > SEARCH_TITLE_MAX_PX) fail(p.path, `title ${JSON.stringify(title)} is ${titleWidth} px wide at 20 px Arial, over ${SEARCH_TITLE_MAX_PX}; write a shorter one in headTitles in constants/navigation.ts`);
   if (!html.includes(`<meta name="twitter:site" content="${site.twitterSite}">`)) fail(p.path, 'no twitter:site');
   if (!html.includes('<link rel="llms-txt" href="/llms.txt">')) fail(p.path, 'no llms-txt link');
+  const noAlt = [...html.matchAll(/<img\b[^>]*>/g)].filter(([tag]) => !/\salt(?=[\s=/>])/.test(tag) && !/\saria-hidden="true"/.test(tag)).length;
+  if (noAlt) fail(p.path, `${noAlt} <img> with no alt attribute that screen readers see; give each alt text, or alt="" if it only decorates, as Lighthouse's image-alt audit asks`);
   if (ORIGIN) for (const tag of ['property="og:image"', 'property="og:image:url"', 'property="og:image:secure_url"', 'name="twitter:image"']) if (!html.includes(`<meta ${tag} content="${ORIGIN}${SHARE_IMAGE}"`)) fail(p.path, `no ${tag} for ${SHARE_IMAGE}`);
   for (const link of vagueLinks(html)) fail(p.path, `link ${link} does not say where it goes; Lighthouse's link-text audit fails it, so name the target in the link`);
   const canonicals = [...html.matchAll(/<link rel="canonical" href="([^"]*)"/g)].map(m => m[1]);
