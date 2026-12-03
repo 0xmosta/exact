@@ -15,6 +15,8 @@ pub(crate) struct State {
     pub measured_dialogs: SlotSet,
     /// Popovers a shown source opened as choosers (`set_popover_source_visible`).
     pub choosers: SlotSet,
+    /// Top-layer boxes the host shows now (`Kernel::set_shown_top_layer`).
+    pub shown: SlotSet,
 }
 
 impl State {
@@ -22,12 +24,14 @@ impl State {
         self.measured_dialogs.clear();
         self.prefixes.clear();
         self.choosers.clear();
+        self.shown.clear();
     }
 
     pub fn remove(&mut self, slot: u32) {
         self.measured_dialogs.remove(slot);
         self.prefixes.remove(slot);
         self.choosers.remove(slot);
+        self.shown.remove(slot);
     }
 }
 

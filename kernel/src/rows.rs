@@ -13,6 +13,7 @@
 use crate::generated::{NodeType, PropId, StyleId};
 use crate::id::ViewId;
 use crate::kernel::{Kernel, NodeRef};
+use crate::style::prose;
 
 /// The node whose rows say what a row's author wrote: the row itself, or,
 /// for the wrapper the runner puts round a windowed list's row (it carries
@@ -61,28 +62,48 @@ pub(crate) fn prop_changed(
     arena: &crate::arena::NodeArena,
     layout: &mut dyn crate::layout::LayoutMirror,
     slot: u32,
-    prop: PropId,
+    (prop, old): (PropId, Option<&crate::PropValue>),
     touched: &mut Vec<crate::NodeKey>,
 ) -> bool {
     let rows: Vec<u32> = match prop {
-        // A cell's spans move its table's grid (`layout/table.rs`), and a
-        // table's or a description list's tag brings its UA sheet's layout
-        // (`style/table.rs`), as leaving a table part's tag takes it away.
+        // A cell's spans move its table's grid (`layout/table.rs`).
         PropId::ColSpan | PropId::RowSpan => {
             if let Some(node) = arena.taffy(slot) {
                 layout.restyle(arena, slot, node);
             }
             return true;
         }
-        PropId::SemanticTag
-            if crate::style::table::Part::of(arena, slot).is_some()
-                || crate::style::prose::styled(arena, slot)
-                || layout.tree_ref().is_some_and(|t| t.in_table(slot)) =>
-        {
-            if let Some(node) = arena.taffy(slot) {
-                layout.restyle(arena, slot, node);
+        // A table's or a description list's tag brings its UA sheet's layout
+        // (`style/table.rs`), as leaving a table part's tag takes it away,
+        // and a prose tag its margins (`style/prose.rs`), which leave with it.
+        PropId::SemanticTag => {
+            let node_type = arena.node_type(slot);
+            let (was, is) = (old.and_then(|v| v.as_str()), arena.props(slot).str(prop));
+            let restyle = prose::styled_tag(node_type, is)
+                || prose::styled_tag(node_type, was)
+                || crate::style::table::Part::of(arena, slot).is_some()
+                || layout.tree_ref().is_some_and(|t| t.in_table(slot));
+            if restyle {
+                if let Some(node) = arena.taffy(slot) {
+                    layout.restyle(arena, slot, node);
+                }
             }
-            return true;
+            // A box that becomes a list, or stops being one, with no list
+            // above it: the lists it holds are in a list now, or in none.
+            let before = touched.len();
+            let (was, is) = (
+                was.is_some_and(prose::is_list_tag),
+                is.is_some_and(prose::is_list_tag),
+            );
+            if was != is
+                && arena.prose_lists > u32::from(is)
+                && (prose::list_ancestors(arena, arena.parent(slot)).next()).is_none()
+            {
+                for &child in arena.children(slot) {
+                    prose::restyle_outer_lists(arena, layout, child, touched);
+                }
+            }
+            return restyle || before != touched.len();
         }
         PropId::ListRows => arena.children(slot).to_vec(),
         PropId::ListItemKey | PropId::SwipeContent | PropId::SwipeLeading => vec![slot],

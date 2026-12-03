@@ -13,6 +13,43 @@ impl DataSource for NoData {
 }
 
 #[test]
+fn top_layer_list_markers_follow_the_boxes_the_runner_keeps() {
+    let plan = contract::compile(
+        r#"component App
+  view
+    ol id="list"
+      li "menu" popover="auto" id="menu"
+      li "first"
+"#,
+    )
+    .unwrap();
+    let mut r = Runner::boot(plan, (), Kernel::with_monospace(), Default::default(), "/").unwrap();
+    let list = view_of(r.kernel(), "list").unwrap();
+    let menu = view_of(r.kernel(), "menu").unwrap();
+    let marker = |r: &Runner<()>| {
+        r.kernel()
+            .node(list)
+            .unwrap()
+            .list_markers()
+            .unwrap()
+            .nth(1)
+            .unwrap()
+            .1
+    };
+
+    let rect = [0.0, 0.0, 100.0, 40.0];
+    r.top_layer_frames(&[(menu, rect, None)], None);
+    assert_eq!(marker(&r).as_deref(), Some("2."));
+    let invalid = [0.0, 0.0, -1.0, 40.0];
+    r.top_layer_frames(&[(menu, invalid, None), (menu, rect, Some(invalid))], None);
+    assert_eq!(marker(&r).as_deref(), Some("1."));
+    r.top_layer(&[menu]);
+    assert_eq!(marker(&r).as_deref(), Some("2."));
+    r.top_layer(&[]);
+    assert_eq!(marker(&r).as_deref(), Some("1."));
+}
+
+#[test]
 fn a_popover_is_read_where_its_host_shows_its_block() {
     let source = r#"component App
   state point = "unset"

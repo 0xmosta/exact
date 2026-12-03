@@ -401,6 +401,11 @@ impl Scrolled {
         GeometryAnswer::of(frame, false, (0., 0.))
     }
 
+    /// The top-layer boxes the host last reported open.
+    pub(crate) fn top_layer_keys(&self) -> impl Iterator<Item = NodeKey> + '_ {
+        self.top_layer.iter().map(|open| open.key)
+    }
+
     pub(crate) fn is_open(&self, key: NodeKey) -> bool {
         self.top_layer.iter().any(|open| open.key == key)
     }

@@ -5,6 +5,7 @@ mod collections;
 mod command_line;
 mod geometry;
 mod input;
+mod lists;
 mod position_fixed;
 mod reading;
 mod screen;

@@ -7,7 +7,7 @@
 
 use super::Kernel;
 use crate::error::{KernelError, LayoutError};
-use crate::id::{Frame, ViewId};
+use crate::id::{Frame, NodeKey, ViewId};
 use crate::layout::LayoutMirror;
 
 impl crate::NodeRef<'_> {
@@ -45,6 +45,21 @@ impl Kernel {
             self.restyle_block(slot);
         }
         changed
+    }
+
+    /// The top-layer boxes the host shows now, in place of those it last
+    /// named. A popover not among them has no box on the screen: it is
+    /// closed, which the web lays out as `display: none`, or its host shows
+    /// it as the platform's own menu. A host may keep a closed one's layout
+    /// box, so what asks whether a popover has a box reads this
+    /// ([`crate::NodeRef::list_markers`]).
+    pub fn set_shown_top_layer(&mut self, boxes: impl IntoIterator<Item = NodeKey>) {
+        self.arena.alert_state.shown.clear();
+        for key in boxes {
+            if let Some(slot) = self.arena.resolve(key) {
+                self.arena.alert_state.shown.insert(slot);
+            }
+        }
     }
 
     /// Call as a popover opens, with whether its source has a layout box (the

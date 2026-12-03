@@ -94,6 +94,10 @@ pub(crate) fn prop_changed(
     if prop != crate::PropId::Popover {
         return false;
     }
+    // No longer a popover, it is none its host shows: a popover again, it starts closed
+    if arena.props(slot).str(prop).is_none() {
+        arena.alert_state.shown.remove(slot);
+    }
     arena.refresh_style_sets(slot);
     if let Some(node) = arena.taffy(slot) {
         layout.restyle(arena, slot, node);

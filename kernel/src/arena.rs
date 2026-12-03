@@ -123,6 +123,9 @@ pub struct NodeArena {
     pub(crate) navigation_slots: SlotSet,
     /// Slots whose node carries `toolbarPlacement`, attached or not (LLP 1123 D7's keyboard toolbars).
     pub(crate) toolbar_slots: SlotSet,
+    /// Live nodes tagged `ul` or `ol`, attached or not: with fewer than two,
+    /// no list is in a list (`style::prose`).
+    pub(crate) prose_lists: u32,
     /// Slots in HTML's top layer: popovers, unless their author made them
     /// sticky (`top_layer::lifted`). Each is laid out in the viewport, a
     /// block the kernel implies (`Kernel::imply_blocks`).
@@ -254,6 +257,7 @@ impl Clone for NodeArena {
             reach_slots: self.reach_slots.clone(),
             navigation_slots: self.navigation_slots.clone(),
             toolbar_slots: self.toolbar_slots.clone(),
+            prose_lists: self.prose_lists,
             heading_slots: self.heading_slots.clone(),
             top_layer_slots: self.top_layer_slots.clone(),
             timelines: self.timelines.clone(),
@@ -370,6 +374,7 @@ impl NodeArena {
         self.top_layer_slots.clear();
         self.navigation_slots.clear();
         self.toolbar_slots.clear();
+        self.prose_lists = 0;
         self.heading_slots = IdSet::default();
         self.timelines = Default::default();
         self.shared.unshared.clear();
@@ -1021,7 +1026,12 @@ impl NodeArena {
         let heading_one = id == PropId::AccessibilityHeadingLevel
             && self.node_type(slot) == NodeType::Text
             && value == PropValue::Int(1);
+        let list = id == PropId::SemanticTag && list_tag(Some(&value));
         let old = self.props[slot as usize].set(id, value);
+        if id == PropId::SemanticTag {
+            self.prose_lists += u32::from(list);
+            self.prose_lists -= u32::from(list_tag(old.as_ref()));
+        }
         if old.is_none() {
             bump(&mut self.prop_counts, id as usize, true);
             self.note_navigation(slot, id, true);
@@ -1043,6 +1053,9 @@ impl NodeArena {
     pub(crate) fn remove_prop(&mut self, slot: u32, id: PropId) -> Option<PropValue> {
         let old = self.props[slot as usize].remove(id);
         if old.is_some() {
+            if id == PropId::SemanticTag {
+                self.prose_lists -= u32::from(list_tag(old.as_ref()));
+            }
             bump(&mut self.prop_counts, id as usize, false);
             self.note_navigation(slot, id, false);
             if id == PropId::ToolbarPlacement {
@@ -1061,11 +1074,20 @@ impl NodeArena {
         }
         self.navigation_slots.remove(slot);
         self.toolbar_slots.remove(slot);
+        self.prose_lists -= u32::from(list_tag(self.props[slot as usize].get(PropId::SemanticTag)));
         if self.heading_slots.remove(&slot) {
             self.shrink_headings();
         }
     }
+}
 
+/// Whether a `SemanticTag` value is a list's.
+fn list_tag(tag: Option<&PropValue>) -> bool {
+    tag.and_then(PropValue::as_str)
+        .is_some_and(crate::style::prose::is_list_tag)
+}
+
+impl NodeArena {
     fn shrink_headings(&mut self) {
         if self.heading_slots.is_empty() {
             self.heading_slots = IdSet::default();

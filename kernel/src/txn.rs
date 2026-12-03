@@ -21,6 +21,7 @@ use crate::id::{NodeFlags, NodeKey, ViewId};
 use crate::layout::LayoutMirror;
 use crate::segmented;
 use crate::selector::SelectorIndex;
+use crate::style::prose;
 use crate::wire::Op;
 mod animation;
 mod capacity;
@@ -526,7 +527,7 @@ pub(crate) fn continue_document(
                     source_changed(arena, slot, *prop, receipt);
                     text_style::shorthand_changed(arena, layout, slot, *prop, touched, receipt);
                     receipt.layout_invalidated |=
-                        crate::rows::prop_changed(arena, layout, slot, *prop, touched);
+                        crate::rows::prop_changed(arena, layout, slot, changed, touched);
                     receipt.layout_invalidated |=
                         segmented::prop_changed(arena, layout, slot, *prop, touched);
                     touched.push(arena.key(slot));
@@ -572,7 +573,7 @@ pub(crate) fn continue_document(
                         source_changed(arena, slot, *prop, receipt);
                         text_style::shorthand_changed(arena, layout, slot, *prop, touched, receipt);
                         receipt.layout_invalidated |=
-                            crate::rows::prop_changed(arena, layout, slot, *prop, touched);
+                            crate::rows::prop_changed(arena, layout, slot, changed, touched);
                         receipt.layout_invalidated |=
                             segmented::prop_changed(arena, layout, slot, *prop, touched);
                         touched.push(arena.key(slot));
@@ -690,6 +691,34 @@ pub(crate) fn continue_document(
                             .filter(|n| arena.parent(*n) != Some(slot))
                             .chain(detached.iter().map(|d| d.0)),
                     );
+                    // Whether a list holds each child that moves decides its
+                    // lists' margins (`prose::apply`); only two lists can nest.
+                    let lists =
+                        arena.prose_lists >= 2 && (arriving_count > 0 || !detached.is_empty());
+                    let nested = lists && prose::list_ancestors(arena, Some(slot)).next().is_some();
+                    // A child arriving from another parent takes its inherited
+                    // rows from its new ancestors: remember what it computed
+                    // under the old ones, to propagate only what differs. Orphans
+                    // and fresh nodes already compute their own/default rows too.
+                    // That, and whether a list held it, are read before any
+                    // parent changes: a child that leaves in the loop below
+                    // may be above one that arrives.
+                    let mut moved = Vec::with_capacity(arriving_count);
+                    // The last old parent asked, and whether a list held it:
+                    // siblings arrive from one parent.
+                    let mut held = (None, false);
+                    for &n in &new {
+                        let parent = arena.parent(n);
+                        if parent != Some(slot) {
+                            let before = arena.computed_inherited(n);
+                            if lists && parent != held.0 {
+                                let in_list = prose::list_ancestors(arena, parent).next().is_some();
+                                held = (parent, in_list);
+                            }
+                            let list_changed = lists && held.1 != nested;
+                            moved.push((n, before, arena.default_context(n), list_changed));
+                        }
+                    }
                     for o in &old {
                         if !retained.contains(o) {
                             // @ref LLP 1003.003 D6 — every child detached,
@@ -708,17 +737,6 @@ pub(crate) fn continue_document(
                             if leaving_with(arena, *o).is_some() {
                                 left.insert(arena.key(*o), arena.key(slot));
                             }
-                        }
-                    }
-                    // A child arriving from another parent takes its inherited
-                    // rows from its new ancestors: remember what it computed
-                    // under the old ones, to propagate only what differs. Orphans
-                    // and fresh nodes already compute their own/default rows too.
-                    let mut moved = Vec::with_capacity(arriving_count);
-                    for &n in &new {
-                        if arena.parent(n) != Some(slot) {
-                            let before = arena.computed_inherited(n);
-                            moved.push((n, before, arena.default_context(n)));
                         }
                     }
                     // @ref LLP 1003.003 D6 — a node brought from elsewhere
@@ -796,8 +814,11 @@ pub(crate) fn continue_document(
                         inherited_after_move(
                             arena, layout, orphan, before, &written, touched, receipt,
                         );
+                        if nested {
+                            prose::restyle_outer_lists(arena, layout, orphan, touched);
+                        }
                     }
-                    for (m, before, context) in moved {
+                    for (m, before, context, list_changed) in moved {
                         if arena.node_type(m) == NodeType::Image
                             || arena.node_type(m) == NodeType::Text
                                 && (earlier_creations || !created.contains(&m))
@@ -806,6 +827,9 @@ pub(crate) fn continue_document(
                         }
                         defaults::changed(arena, layout, m, context, touched, receipt);
                         inherited_after_move(arena, layout, m, before, &written, touched, receipt);
+                        if list_changed {
+                            prose::restyle_outer_lists(arena, layout, m, touched);
+                        }
                     }
                 }
                 Op::AttachRoot { id } => {
