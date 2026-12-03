@@ -536,7 +536,7 @@ test.each(['TypeScript', 'Rust'])('a rendered %s page leaves session reads to th
   const out = resolve(app, 'dist'), requests = [];
   let browser, site;
   try {
-    site = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch(request) {
+    site = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(request) {
       const path = new URL(request.url).pathname;
       if (path === '/current' || path === '/declared') {
         const cookie = request.headers.get('cookie') ?? '';
@@ -548,7 +548,10 @@ test.each(['TypeScript', 'Rust'])('a rendered %s page leaves session reads to th
       if (path === '/existing-session') return new Response('signed in', { headers: {
         'set-cookie': '__Host-session=existing-private-token; HttpOnly; Secure; SameSite=Strict; Path=/',
       } });
-      return new Response(Bun.file(resolve(out, path === '/' ? 'index.html' : path.slice(1))));
+      // Chrome asks for /favicon.ico after /existing-session, which names no icon, and Bun fails the running test
+      // when a response's file is missing.
+      const file = Bun.file(resolve(out, path === '/' ? 'index.html' : path.slice(1)));
+      return await file.exists() ? new Response(file) : new Response(null, { status: 404 });
     } });
     const recipe = readFileSync(resolve(root, 'docs/recipes/web-sessions.md'), 'utf8');
     const adapter = recipe.match(/```ts\n([\s\S]*?)\n```/)[1];

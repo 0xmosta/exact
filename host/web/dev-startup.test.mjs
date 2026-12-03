@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
 import { EventEmitter } from 'node:events';
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, watch, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, watch, writeFileSync } from 'node:fs';
 import { partitionWebRoots } from './build.mjs';
 import { declaredSources } from '../../scripts/file-dependencies.mjs';
 import { depInfoOf } from '../../scripts/cargo-dep-info.mjs';
@@ -273,7 +273,7 @@ for (const signal of ['SIGINT', 'SIGTERM']) for (const phase of ['js', 'producer
     const args = ['--preload', resolve(dir, 'preload.mjs'), resolve(root, 'host/web/dev.mjs'), '--app', dir, '--port', String(port)];
     if (!['js', 'queued-edit', 'inspect'].includes(phase) && !phase.startsWith('reader')) args.push('--wasm');
     if (!['js', 'gpu', 'queued-edit', 'inspect'].includes(phase) && !phase.startsWith('reader')) args.push('--serve-as', String(port));
-    const dev = spawnOwned(process.execPath, args, { cwd: root, env, stdio: ['pipe', 'pipe', 'pipe'] });
+    const dev = spawnOwned(process.execPath, args, { cwd: root, env, stdio: ['ignore', 'pipe', 'pipe'] });
     const exit = new Promise(ok => dev.once('exit', (code, signal) => ok({ code, signal })));
     let output = ''; for (const stream of [dev.stdout, dev.stderr]) stream.on('data', bytes => { output += bytes; });
     const pids = () => existsSync(resolve(dir, '.pids')) ? [...new Set(readFileSync(resolve(dir, '.pids'), 'utf8').trim().split('\n').map(Number))] : [];
@@ -287,13 +287,10 @@ for (const signal of ['SIGINT', 'SIGTERM']) for (const phase of ['js', 'producer
           inspection.on('error', () => {}); inspection.end();
         }
       }
-      if (phase === 'rebuild') {
+      if (['rebuild', 'gpu'].includes(phase)) {
         await until(() => output.includes(`127.0.0.1:${port}/`) && existsSync(resolve(dir, '.ready-producer')), () => output);
-        dev.stdin.write('r\n');
-      }
-      if (phase === 'gpu') {
-        await until(() => output.includes(`127.0.0.1:${port}/`) && existsSync(resolve(dir, '.ready-producer')), () => output);
-        writeFileSync(resolve(dir, 'node_modules/fixture/shared.rs'), '// changed\n');
+        // A `--serve-as` loop reads no keys: saving an input is what rebuilds it, and its manifest is an input of its host.
+        appendFileSync(resolve(dir, phase === 'rebuild' ? 'app.json' : 'node_modules/fixture/shared.rs'), '\n');
       }
       const ready = phase === 'reader-handoff' ? '.handoff' : phase === 'queued-edit' ? '.queued-signal'
         : '.ready-' + (phase === 'rebuild' ? 'host' : phase === 'mixed' ? 'module-build' : phase);
