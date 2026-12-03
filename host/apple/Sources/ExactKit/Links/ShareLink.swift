@@ -143,7 +143,7 @@ package final class NoShowFile: ShowFileHosting {
             _ = session.runtime.command(request)
             return
         }
-        session.log("showFile: refused: this build links no file preview")
+        session.log("showFile: refused: this build installs no file preview. The generated composition installs Quick Look's (`ExactShowFile`) for an app that calls showFile; a host composed by hand calls `ExactShowFile.install()` at launch.")
     }
     package func sessionDestroyed(_ session: ExactSession) {}
     #if EXACT_AGENT
