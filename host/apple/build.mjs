@@ -1404,8 +1404,8 @@ async function main(args, lockHeld = false) {
  *  default, any app's by name. Not one of the six checks (`rules/RULES.md`
  *  caps those at six); run it when the host's own behaviour changes. With
  *  `--ios`, all tests compiled for UIKit through xcodebuild on a
- *  simulator: `--sim`/EXACT_SIM, else one that is not running (another
- *  session may be driving a booted one), shut down again only if booted here.
+ *  simulator: `--sim`/EXACT_SIM, else one that is not running (another session may be driving
+ *  a booted one), shut down again only if booted here and booted again if found booted.
  *  Swift availability guards decide which shared methods run on iOS. `--only`
  *  runs the test classes it names (`onlyClasses`). */
 async function test(args) {
@@ -1484,11 +1484,10 @@ async function test(args) {
     const idle = before.filter(d => /SimRuntime\.iOS/.test(d.runtime) && /^iPhone \d+ Pro$/.test(d.name) && d.state !== 'Booted');
     const newest = (d) => Number(/iOS-(\d+)-(\d+)/.exec(d.runtime)?.slice(1).join('.') ?? 0);
     const dev = simulator(pick ?? idle.sort((a, b) => newest(b) - newest(a))[0]?.udid, { hint: '--sim <udid|name> (or EXACT_SIM)' });
-    const bootedHere = before.find(d => d.udid === dev.udid)?.state !== 'Booted';
     try {
       const destination = `platform=iOS Simulator,id=${dev.udid}`, derived = resolve(paths.namespace, 'ios-tests'), xcodeEnv = { ...env, IPHONEOS_DEPLOYMENT_TARGET: '17.0' };
-      await iosTestRuns({ pkg, derived, destination, udid: dev.udid, deviceType: dev.type, env: xcodeEnv, canvasGpu, hostSource: resolve(root, 'host/apple/testhost/TestHost.swift'), triple: iosTriple, runApple, run, only });
-    } finally { if (bootedHere) read('xcrun', ['simctl', 'shutdown', dev.udid]); }
+      await iosTestRuns({ pkg, derived, destination, udid: dev.udid, deviceType: dev.type, env: xcodeEnv, canvasGpu, hostSource: resolve(root, 'host/apple/testhost/TestHost.swift'), triple: iosTriple, runApple, run, only, booted: !dev.bootedHere });
+    } finally { if (dev.bootedHere) read('xcrun', ['simctl', 'shutdown', dev.udid]); }
   } finally { cargoRelease?.(); release(); }
 }
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(new URL(import.meta.url))) {

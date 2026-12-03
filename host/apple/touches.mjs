@@ -295,7 +295,9 @@ const hostedAccessibilityLock = udid => resolve(simulatorTempDirectory(), `exact
 const heldAccessibilityRecord = udid => resolve(simulatorTempDirectory(), `exact-held-accessibility-${udid}.json`);
 const heldAccessibilityLease = udid => resolve(simulatorTempDirectory(), `exact-held-accessibility-${udid}.lock`);
 const heldAccessibility = new Map();
-/** A hosted XCTest holds this while its temporary ApplicationAccessibilityEnabled is on, including between launches. */
+/** A holder of `ApplicationAccessibilityEnabled` (`holdAccessibilityRuntime`) holds this while the setting is on. Its
+ * file says what the setting was: a touch session that begins meanwhile takes that as what it found, and one that ends
+ * meanwhile leaves the setting on. */
 export function markHostedAccessibility(udid, before) {
   const path = hostedAccessibilityLock(udid);
   const release = takeLock(path, { shared: true, noFollow: true });
@@ -315,9 +317,10 @@ function liveTouchBaseline(udid) {
   } catch { return null; }
 }
 
-/** Turn `ApplicationAccessibilityEnabled` on once for a whole multi-launch leg (e.g. `verify ios`),
+/** Turn `ApplicationAccessibilityEnabled` on once for a whole multi-launch leg (`verify ios`, the hosted XCTest runs),
  * recording the pre-existing value on disk and taking a shared flock lease so concurrent processes (including
- * touch sessions and hosted XCTests) restore only when the last live holder releases, and a crash heals next run.
+ * touch sessions) restore only when the last live holder releases, and a crash heals at the next hold that finds
+ * the setting still on.
  * While held, `withAccessibilityRuntime` for the same simulator keeps its display lock and skips defaults spawns. */
 export async function holdAccessibilityRuntime(udid, { enabled = 'try', run = simDefaults } = {}) {
   const noop = { active: false, async release() {} };
@@ -336,6 +339,8 @@ export async function holdAccessibilityRuntime(udid, { enabled = 'try', run = si
       console.error(`note: ${error.message}; launched without UIKit's accessibility runtime, so the accessibility tree is not read`);
       return noop;
     }
+    // A leftover record says what the setting was only while the setting is still on
+    if (!otherLive && current[key] !== '1') saved = null;
     const before = saved ? saved.before
       : touch ? touch.before
       : hosted ? (hosted.ApplicationAccessibilityEnabled ?? null)
@@ -570,11 +575,14 @@ export async function openTouches({ udid, appId, foldable, device = false, insta
     foundAccessibility(udid, axRecord, accessibility === undefined ? undefined : () => accessibility));
   let restored = null;
   // Unread keys were never turned on: the session ends before a write or a runner's start (`readKeys`).
-  const putBack = () => (restored ??= axFound.then(async (keys) => {
+  const putBack = () => (restored ??= axFound.then(keys => {
     if (!keys) return;
-    const failed = await restoreAccessibility(udid, keys);
-    if (failed) console.error(`note: the simulator's accessibility was not put back (${failed}), so its launches stay about a second slower until the next --touch platform drive ends`);
-    else rmSync(axRecord, { force: true });
+    // Inside one take of the display lock: an accessibility hold that ends reads this record to tell whether the session still restores
+    return withAccessibilityLock(udid, async () => {
+      const failed = await restoreAccessibility(udid, keys);
+      if (failed) console.error(`note: the simulator's accessibility was not put back (${failed}), so its launches stay about a second slower until the next --touch platform drive ends`);
+      else rmSync(axRecord, { force: true });
+    });
   }));
   const release = async () => { await putBack(); lockRelease(); };
   let socket = null, talk = null, kept = null, child = null, bridge = null, exited = null, reused = false;

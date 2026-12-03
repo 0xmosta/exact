@@ -5,7 +5,9 @@ import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { compiledHingeHelper } from './duo/hinge.mjs';
 import { beginContentSizeLeg, LARGEST, largestText, report } from './verify.mjs';
+import { simulatorTempDirectory } from '../host/apple/devices.mjs';
 import { holdAccessibilityRuntime, withAccessibilityRuntime } from '../host/apple/touches.mjs';
+import { simulatorDisplayLockPath } from './agent-launch.mjs';
 
 test('compiledHingeHelper compiles and signs once per cache key and separates different toolchains', () => {
   const cacheDir = mkdtempSync(resolve(tmpdir(), 'exact-hinge-cache-'));
@@ -116,6 +118,33 @@ test('holdAccessibilityRuntime holds AX across overlapping holders, restores onl
   await h3.release();
   expect(axOn).toBe(false);
   expect(calls.at(-1)).toEqual(['delete', 'com.apple.Accessibility', 'ApplicationAccessibilityEnabled']);
+});
+
+test('an accessibility hold takes the setting as it finds it when no holder is live and a record says it was on', async () => {
+  const udid = `test-stale-ax-hold-${process.pid}`, temp = simulatorTempDirectory();
+  const record = resolve(temp, `exact-held-accessibility-${udid}.json`);
+  const key = 'ApplicationAccessibilityEnabled', calls = [];
+  let enabled = false;
+  const run = async (_, args) => {
+    calls.push(args);
+    if (args[0] === 'read') return { status: 0, out: enabled ? `    ${key} = 1;\n` : '{}', err: '' };
+    enabled = args[0] === 'write' && args.at(-1) === 'true';
+    return { status: 0, out: '', err: '' };
+  };
+  try {
+    writeFileSync(record, JSON.stringify({ before: '1' }));
+    const hold = await holdAccessibilityRuntime(udid, { enabled: true, run });
+    const heldSetting = enabled;
+    await hold.release();
+    expect(heldSetting).toBe(true);
+    expect(enabled).toBe(false);
+    expect(calls.at(-1)).toEqual(['delete', 'com.apple.Accessibility', key]);
+    expect(existsSync(record)).toBe(false);
+  } finally {
+    for (const path of [record, ...['held', 'hosted'].map(kind => resolve(temp, `exact-${kind}-accessibility-${udid}.lock`))])
+      rmSync(path, { force: true });
+    rmSync(resolve(simulatorDisplayLockPath(udid), '..'), { recursive: true, force: true });
+  }
 });
 
 test('scoped verify verdicts never emit bare "verify: clean" and AX restore errors prevent clean verdicts', () => {

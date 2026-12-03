@@ -515,7 +515,7 @@ export async function macTests(pkg, scratch, env, canvasGpu, only = null) {
  *  always all run; reports their failures together. Most run bare in the xctest agent.
  *  Those that need what only an app gives (a window scene to present in, UIKit's accessibility
  *  runtime; `hostedTests`) run hosted in an app with one scene (`hostSource`, built here) with the
- *  accessibility runtime on for those runs alone. A simulator with a hinge boots closed, and a clone
+ *  accessibility runtime held on for those runs. A simulator with a hinge boots closed, and a clone
  *  is a boot: the tests that say `missing("hinge", …)` run after that parallel hosted run, on the
  *  simulator itself, which is opened to 180° for them (`hingeFactory`, the Duo smoke's helper) and
  *  closed again. Tests needing real touches share one hosted process,
@@ -528,9 +528,11 @@ export async function macTests(pkg, scratch, env, canvasGpu, only = null) {
  *  real touches run without simulator clones, beside the existing XCTest touch runner. Every run
  *  writes its result bundle into `derived`, beside the build. After the last run, the simulator's
  *  clones left over from test runs in the device set `testingDevices` are deleted
- *  (`deleteLeftoverClones`). */
+ *  (`deleteLeftoverClones`). `booted` says the simulator was booted before the tests: a parallel
+ *  run's xcodebuild shuts its destination down to test on clones, so such a simulator is booted
+ *  again after the last run. */
 export async function iosTestRuns({ pkg, derived, destination, udid, deviceType, env, canvasGpu, hostSource, triple, runApple, run,
-  only = null, testingDevices = TESTING_DEVICES, hingeFactory }) {
+  booted = false, only = null, testingDevices = TESTING_DEVICES, hingeFactory }) {
   // Build without code coverage, which the package's generated scheme turns on: instrumented tests
   // write tens of megabytes of profiles per run, and nothing in Exact reads them
   runApple('xcodebuild', ['build-for-testing', '-scheme', 'Exact-Package', '-destination', destination, '-derivedDataPath', derived, '-enableCodeCoverage', 'NO'], { cwd: pkg, stdio: 'inherit', env });
@@ -580,24 +582,19 @@ export async function iosTestRuns({ pkg, derived, destination, udid, deviceType,
   if (bareClasses?.length !== 0) testRun(bare, [...(bareClasses ?? []).map(c => `-only-testing:${c}`),
     ...[gpuTests, ...appOnly, ...touchOnly].map(t => `-skip-testing:${t}`)], env);
   // UIKit loads its accessibility code only for an assistive technology or automation
-  // (AgentAccessibility.axRuntimeLoaded): on for the hosted and hinge runs, then as it was.
+  // (AgentAccessibility.axRuntimeLoaded): on for the hosted and hinge runs, held as a `verify ios`
+  // leg holds it, so the setting is put back by whichever holder ends last.
   if (hostedOnly.length || hingeOnly.length) {
-    const ax = ['com.apple.Accessibility', 'ApplicationAccessibilityEnabled'];
-    const { markHostedAccessibility, withAccessibilityLock } = await import('./touches.mjs');
-    // What `defaults` says of a key or a domain that is not there
-    const unset = /Could not find key|does not exist|Domain \S+ not found/;
-    const said = result => result.stderr?.trim() || result.error?.message || result.signal || `exit ${result.status}`;
-    let before, unmark;
+    // What a failure of the hold says, without the subject its message opens with: the report here names it
+    const reason = error => error.message.replace(/^simulator accessibility[^:]*: /, '').trim() || error.message.trim();
+    let hold;
     try {
       run('xcrun', ['simctl', 'bootstatus', udid, '-b']);
-      await withAccessibilityLock(udid, () => {
-        before = read('xcrun', ['simctl', 'spawn', udid, 'defaults', 'read', ...ax]);
-        if (before.status === 0 && before.stdout.trim() === '1') return;
-        // Any other failure is not an unset key: the restore would delete a setting nobody read
-        if (before.status !== 0 && !unset.test(before.stderr)) throw new Error(`simulator ${udid}'s ${ax[1]} could not be read: ${said(before)}`);
-        unmark = markHostedAccessibility(udid, before.status === 0 ? '0' : undefined);
-        run('xcrun', ['simctl', 'spawn', udid, 'defaults', 'write', ...ax, '-bool', 'true']);
-      });
+      const { holdAccessibilityRuntime } = await import('./touches.mjs');
+      try { hold = await holdAccessibilityRuntime(udid, { enabled: true }); }
+      catch (cause) {
+        throw new Error(`simulator ${udid}'s ApplicationAccessibilityEnabled could not be turned on for the hosted tests (${reason(cause)})`, { cause });
+      }
       if (hostedOnly.length) testRun(hosted, hostedOnly.map(t => `-only-testing:${t}`), env);
       if (hingeOnly.length) {
         // xcodebuild shut the simulator down to test on its clones
@@ -619,26 +616,16 @@ export async function iosTestRuns({ pkg, derived, destination, udid, deviceType,
       }
     } catch (error) { failures.push(error); }
     finally {
-      if (unmark) {
-        const restore = () => {
-          const release = unmark;
-          unmark = null;
-          const put = before.status === 0 ? ['write', ...ax, '-bool', 'false'] : ['delete', ...ax];
-          try {
-            // A parallel run's xcodebuild shuts the simulator down, and `defaults` runs only in a booted one.
-            // build.mjs shuts down a simulator it booted once the runs end
-            run('xcrun', ['simctl', 'bootstatus', udid, '-b']);
-            const restored = read('xcrun', ['simctl', 'spawn', udid, 'defaults', ...put]);
-            // A key deleted during the runs is already as wanted
-            if (restored.status !== 0 && !(put[0] === 'delete' && unset.test(restored.stderr))) throw new Error(said(restored));
-          } catch (error) {
-            failures.push(new Error(`simulator ${udid}'s ${ax[1]} could not be restored (${error.message}); while it is on, every app launched there loads UIKit's accessibility runtime. Boot the simulator and run \`xcrun simctl spawn ${udid} defaults ${put.join(' ')}\``, { cause: error }));
-          } finally { release(); }
-        };
-        try { await withAccessibilityLock(udid, restore); }
+      if (hold) {
+        let bootError;
+        // A parallel run's xcodebuild shuts the simulator down, and `defaults` runs only in a booted one
+        try { run('xcrun', ['simctl', 'bootstatus', udid, '-b']); }
+        catch (error) { bootError = error; }
+        try { await hold.release(); }
         catch (error) {
-          if (unmark) restore(); // A busy display must not strand the setting or the hosted marker.
-          else failures.push(error);
+          const cause = bootError ?? error;
+          failures.push(new Error(`simulator ${udid}'s ApplicationAccessibilityEnabled could not be restored (${reason(cause)}); while it is on, every app launched there loads UIKit's accessibility runtime. `
+            + `The next hosted iOS test run or \`verify ios\` on the simulator puts it back`, { cause }));
         }
       }
     }
@@ -684,6 +671,12 @@ export async function iosTestRuns({ pkg, derived, destination, udid, deviceType,
     deleteLeftoverClones(testingDevices, udid);
   } catch (e) {
     console.warn(`host/apple: leftover clones of the iOS tests' simulator may remain in ${testingDevices}: ${e.message}. List them with \`xcrun simctl --set ${testingDevices} list devices\` and delete one with \`xcrun simctl --set ${testingDevices} delete <udid>\`, or the next iOS test run on this simulator tries again`);
+  }
+  if (booted) {
+    try { run('xcrun', ['simctl', 'bootstatus', udid, '-b']); }
+    catch (cause) {
+      failures.push(new Error(`simulator ${udid} was booted before the iOS tests and could not be booted again (${cause.message.trim()}); boot it with \`xcrun simctl boot ${udid}\``, { cause }));
+    }
   }
   if (failures.length === 1) throw failures[0];
   if (failures.length) throw new AggregateError(failures, `iOS tests failed:\n  ${failures.map(e => e.message).join('\n  ')}`);
