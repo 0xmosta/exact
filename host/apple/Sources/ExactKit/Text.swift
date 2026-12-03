@@ -289,7 +289,8 @@ extension TextEngine {
         if spec.antialiased { ctx.setShouldSmoothFonts(false) }
         // CSS `text-shadow`: under every glyph of the paragraph at once, so
         // one line's shadow never covers another's text (LLP 1077 D3). Core
-        // Graphics' blur is CSS's radius; its offset is base space, y up.
+        // Graphics' blur is CSS's radius; it and the offset are base space,
+        // y up, which AppKit keeps at a view's own units under a page zoom.
         let shadow = pass.paintsGlyphs ? spec.shadow : nil
         if let s = shadow {
             ctx.saveGState()

@@ -157,5 +157,136 @@ final class PageZoomMacTests: XCTestCase {
         session.pageZoom = 1
         XCTAssertEqual(try pictureScale(), backing, accuracy: 0.1)
     }
+
+    /// A `text-shadow`'s offset and blur are CSS px, which a page zoom scales
+    /// with the page, in the window as in the agent's capture. A label AppKit
+    /// draws casts it through Core Graphics, in the context's base space,
+    /// which AppKit keeps at the view's own units whatever magnifies the
+    /// view; a paragraph the host rasters casts it from its layer.
+    func testATextShadowScalesWithThePageZoom() throws {
+        _ = NSApplication.shared
+        let session = ExactApp.shared.makeSession(label: "page-zoom-text-shadow")
+        defer { session.destroy() }
+        let p = session.presenter
+        p.viewport.frame = NSRect(x: 0, y: 0, width: 420, height: 340)
+        let shown = NSWindow(contentRect: p.viewport.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        shown.isReleasedWhenClosed = false
+        window = shown
+        shown.contentView = p.viewport
+        // A box's paint keeps the label out of a raster at every scale, and
+        // the paragraph's size keeps it in one.
+        let white = [255, 255, 255, 255], black = [0, 0, 0, 255]
+        let shadow: [String: Any] = ["o": [100, 12], "b": 6, "c": black]
+        p.apply(wireBatch([
+            ["op": "create", "id": 1, "kind": "view", "style": ["background_color": white]],
+            ["op": "create", "id": 2, "kind": "text", "props": ["text": "Ink"],
+             "style": ["font_size": 16, "text_color": black, "background_color": white, "text_shadow": shadow]],
+            ["op": "create", "id": 3, "kind": "text", "props": ["text": "Ink"],
+             "style": ["font_size": 32, "text_color": black, "text_shadow": shadow]],
+            ["op": "children", "id": 1, "ids": [2, 3]], ["op": "roots", "ids": [1]],
+            ["op": "frame", "id": 1, "x": 0, "y": 0, "w": 200, "h": 164],
+            ["op": "frame", "id": 2, "x": 10, "y": 4, "w": 150, "h": 50],
+            ["op": "frame", "id": 3, "x": 5, "y": 60, "w": 190, "h": 100],
+        ]))
+        let root = try XCTUnwrap(p.views[1]), label = try XCTUnwrap(p.views[2]), paragraph = try XCTUnwrap(p.views[3])
+        shown.orderFrontRegardless()
+        /// What is dark on one side of a node's box, in CSS px: its centre,
+        /// its area and its horizontal variance.
+        struct Side { var centre: CGPoint, area: CGFloat, variance: CGFloat }
+        /// A node's ink and its shadow in a picture of the viewport, which
+        /// fills the window: the ink in the first 70 CSS px of `box` (the
+        /// node's coordinates), the shadow past them, dark on white. Read in
+        /// the picture's own colour space, where darkness is coverage; a
+        /// twentieth of each side's darkest is its floor, since a display's
+        /// white can be a level off.
+        func sides(of node: NodeView, _ box: CGRect, in picture: CGImage, zoom: Double) -> (ink: Side?, shadow: Side?) {
+            let at = node.convert(box, to: nil), pixels = CGFloat(picture.width) / shown.frame.width, scale = pixels * zoom
+            let place = CGRect(x: at.minX * pixels, y: (shown.frame.height - at.maxY) * pixels, width: at.width * pixels, height: at.height * pixels)
+            guard let crop = picture.cropping(to: place.integral) else { return (nil, nil) }
+            let (w, h) = (crop.width, crop.height)
+            var bytes = [UInt8](repeating: 0, count: w * h * 4)
+            let drawn = bytes.withUnsafeMutableBytes { raw -> Bool in
+                guard let ctx = CGContext(data: raw.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                                          space: crop.colorSpace ?? CGColorSpace(name: CGColorSpace.sRGB)!,
+                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+                ctx.draw(crop, in: CGRect(x: 0, y: 0, width: w, height: h))
+                return true
+            }
+            let split = min(w, Int(70 * scale))
+            guard drawn else { return (nil, nil) }
+            func dark(_ x: Int, _ y: Int) -> CGFloat { 1 - CGFloat(bytes[(y * w + x) * 4 + 1]) / 255 }
+            func side(_ columns: Range<Int>) -> Side? {
+                var darkest: CGFloat = 0
+                for y in 0..<h { for x in columns { darkest = max(darkest, dark(x, y)) } }
+                var weight: CGFloat = 0, sum = CGPoint.zero, squares: CGFloat = 0
+                for y in 0..<h {
+                    for x in columns {
+                        let d = dark(x, y)
+                        guard d > darkest / 20 else { continue }
+                        let at = CGPoint(x: (CGFloat(x) + 0.5) / scale, y: (CGFloat(y) + 0.5) / scale)
+                        weight += d; sum.x += at.x * d; sum.y += at.y * d; squares += at.x * at.x * d
+                    }
+                }
+                guard weight > 0 else { return nil }
+                let centre = CGPoint(x: sum.x / weight, y: sum.y / weight)
+                return Side(centre: centre, area: weight / (scale * scale), variance: squares / weight - centre.x * centre.x)
+            }
+            return (side(0..<split), side(split..<w))
+        }
+        let backing = shown.backingScaleFactor
+        let nodes = [(name: "the label", node: label, box: CGRect(x: 0, y: 0, width: 150, height: 50)),
+                     (name: "the paragraph", node: paragraph, box: CGRect(x: 0, y: 0, width: 170, height: 70))]
+        // The page at one device pixel a CSS px, and at twice the window's points.
+        for zoom in [1 / Double(backing), 2] {
+            session.pageZoom = zoom
+            shown.displayIfNeeded()
+            XCTAssertEqual(try XCTUnwrap(root.pixelScale), backing * zoom, accuracy: 0.001)
+            // A fresh raster, not an asynchronous replacement.
+            paragraph.dropTextRaster()
+            XCTAssertTrue(p.textRasters.ensure(paragraph, urgent: true))
+            XCTAssertNotNil(paragraph.textRaster, "the host rasters the paragraph")
+            XCTAssertNil(label.textRaster)
+            // As the agent's screenshot takes it (`Agent.screenshot`).
+            let capture = try XCTUnwrap(Capture.picture(of: p.viewport, flipped: p.viewport.isFlipped)?.cgImage)
+            let captured = nodes.map { sides(of: $0.node, $0.box, in: capture, zoom: zoom) }
+            let inks = try captured.map { try XCTUnwrap($0.ink) }
+            // The window's picture trails the commit: it is this zoom's once
+            // each node's ink is where the capture has it.
+            var live: CGImage?, answered = false, failure = ""
+            waitFor("the window server to show the page at a zoom of \(zoom)", late: 0.5, cap: 10,
+                    facts: { answered ? "its picture has the ink elsewhere" : "it gave no picture" }, onFailure: { failure = $0 }) {
+                if live != nil { return true }
+                guard let picture = Agent.ownWindowImage(shown.windowNumber) else { return false }
+                answered = true
+                let there = zip(nodes, inks).allSatisfy { node, ink in
+                    guard let now = sides(of: node.node, node.box, in: picture, zoom: zoom).ink else { return false }
+                    return abs(now.centre.x - ink.centre.x) < 0.5 && abs(now.centre.y - ink.centre.y) < 0.5 && abs(now.area - ink.area) < ink.area / 10
+                }
+                if there { live = picture }
+                return there
+            }
+            guard answered else { throw XCTSkip("the window server gave no picture (the screen is locked or the display is asleep)") }
+            let window = try XCTUnwrap(live, failure)
+            let drawn = try XCTUnwrap(label.layer)
+            XCTAssertTrue(Capture.borrowsBackingStore(drawn) || drawn.sublayers?.contains(where: Capture.borrowsBackingStore) == true, "AppKit draws the label")
+            for (node, capture) in zip(nodes, captured) {
+                let what = "\(node.name) at a zoom of \(zoom)"
+                // The shadow's centre less the ink's, and its variance less
+                // the ink's: the blur's. CSS's blur of 6 is a Gaussian of σ 3,
+                // a variance of 9, of which the floor leaves 5 to 6.
+                let casts = try [("the window", sides(of: node.node, node.box, in: window, zoom: zoom)), ("the capture", capture)].map { place, sides in
+                    let ink = try XCTUnwrap(sides.ink, "\(what) in \(place)"), shadow = try XCTUnwrap(sides.shadow, "the shadow of \(what) in \(place)")
+                    let offset = CGPoint(x: shadow.centre.x - ink.centre.x, y: shadow.centre.y - ink.centre.y), blur = shadow.variance - ink.variance
+                    XCTAssertEqual(offset.x, 100, accuracy: 1, "\(what) in \(place)")
+                    XCTAssertEqual(offset.y, 12, accuracy: 1, "\(what) in \(place)")
+                    XCTAssertEqual(blur, 5.5, accuracy: 2, "\(what) in \(place)")
+                    return (offset: offset, blur: blur)
+                }
+                XCTAssertEqual(casts[0].offset.x, casts[1].offset.x, accuracy: 0.5, "the window and the capture, \(what)")
+                XCTAssertEqual(casts[0].offset.y, casts[1].offset.y, accuracy: 0.5, "the window and the capture, \(what)")
+                XCTAssertEqual(casts[0].blur, casts[1].blur, accuracy: 1.5, "the window and the capture, \(what)")
+            }
+        }
+    }
 }
 #endif
