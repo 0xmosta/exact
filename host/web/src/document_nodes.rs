@@ -91,9 +91,16 @@ impl NodeTables {
         })
     }
 
-    /// Whether the table was built from `plan`.
+    /// Whether the table was built from `plan`, or from `plan` before a bake named it: a plan compiled with no
+    /// `app.json` names no app, and its bake names it after its data source (`contract::bake`), which is the
+    /// directory's derived id or `app.ts`'s `appId`.
     pub fn of(&self, plan: &Plan) -> bool {
-        self.plan == plan_digest(plan)
+        let unnamed = || {
+            let mut plan = plan.clone();
+            plan.app_id.clear();
+            plan_digest(&plan)
+        };
+        self.plan == plan_digest(plan) || !plan.app_id.is_empty() && self.plan == unnamed()
     }
 
     /// Adds to `attrs`, the attributes of the element written for plan
