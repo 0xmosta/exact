@@ -1,6 +1,6 @@
 //! Native code stays mapped for process lifetime. Ownership never crosses the ABI.
 use crate::Executor;
-use exact_logic_abi::{ABI, MAX_MESSAGE};
+use exact_logic_abi::{draw::DRAW_ABI, ABI, MAX_MESSAGE};
 use libloading::Library;
 use sha2::{Digest, Sha256};
 use std::{
@@ -26,6 +26,8 @@ type Waiter = (String, Box<dyn FnOnce() + Send>);
 static WAITERS: LazyLock<Mutex<Vec<Waiter>>> = LazyLock::new(|| Mutex::new(Vec::new()));
 const MAX_LOADS: usize = 64;
 const MAX_RETAINED: usize = 128 << 20;
+const DRAW_EXPORT_UNAVAILABLE: &str =
+    "the replaced Rust module's Canvas 2D draw export is missing or older than the host's: rebuild it with exact_logic_abi::export_draw!";
 type Alloc = unsafe extern "C" fn(u32) -> usize;
 type Dealloc = unsafe extern "C" fn(usize, u32);
 type Call = unsafe extern "C" fn(usize, usize, u32) -> u32;
@@ -39,6 +41,7 @@ struct Symbols {
     alloc: Alloc,
     dealloc: Dealloc,
     call: Call,
+    draw: Option<Call>,
     output: Output,
     length: Length,
     destroy: Destroy,
@@ -270,6 +273,17 @@ fn map_symbols(bytes: &[u8]) -> Result<Symbols, String> {
         if version() != ABI {
             return Err("Rust native export ABI differs".into());
         }
+        let draw = if library
+            .get::<unsafe extern "C" fn() -> u32>(b"exact_logic_draw_abi\0")
+            .is_ok_and(|version| version() == DRAW_ABI)
+        {
+            library
+                .get(b"exact_logic_draw\0")
+                .ok()
+                .map(|symbol| *symbol)
+        } else {
+            None
+        };
         Ok(Symbols {
             stateless: library
                 .get::<unsafe extern "C" fn() -> u32>(b"exact_logic_stateless\0")
@@ -286,6 +300,7 @@ fn map_symbols(bytes: &[u8]) -> Result<Symbols, String> {
             call: *library
                 .get(b"exact_logic_call\0")
                 .map_err(|e| e.to_string())?,
+            draw,
             output: *library
                 .get(b"exact_logic_output\0")
                 .map_err(|e| e.to_string())?,
@@ -333,6 +348,21 @@ impl Executor for Native {
         self.symbols.stateless
     }
     fn call(&mut self, bytes: &[u8]) -> Result<Vec<u8>, String> {
+        self.invoke(self.symbols.call, bytes)
+    }
+    fn draw_unavailable(&self) -> Option<&'static str> {
+        self.symbols
+            .draw
+            .is_none()
+            .then_some(DRAW_EXPORT_UNAVAILABLE)
+    }
+    fn draw(&mut self, bytes: &[u8]) -> Result<Vec<u8>, String> {
+        self.invoke(self.symbols.draw.ok_or(DRAW_EXPORT_UNAVAILABLE)?, bytes)
+    }
+}
+
+impl Native {
+    fn invoke(&mut self, call: Call, bytes: &[u8]) -> Result<Vec<u8>, String> {
         if bytes.len() > MAX_MESSAGE {
             return Err("Rust native request exceeds bound".into());
         }
@@ -345,7 +375,7 @@ impl Executor for Native {
                 return Err("Rust native allocation failed".into());
             }
             std::ptr::copy_nonoverlapping(bytes.as_ptr(), ptr as *mut u8, bytes.len());
-            let result = (self.symbols.call)(self.session, ptr, len);
+            let result = call(self.session, ptr, len);
             (self.symbols.dealloc)(ptr, len);
             if result != 0 {
                 return Err("Rust native refused encoded call".into());

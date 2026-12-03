@@ -237,11 +237,11 @@ export const classifications = [
     ["painted:host/painted/src/surfaces/capture.rs", "Presenter::draw_and_capture_canvases"],
     ["runner:runner/src/runner.rs", "Runner::take_surface_updates"],
     ["runner:runner/src/runner/canvas2d.rs",
-      "Canvases::draw#next_seq:1 Canvases::publish#LIFETIMES.fetch_add:1 Canvases::reply#generation:1 Canvases::set_geometry#generation:1 Runner::canvas_bitmap " +
+      "Canvases::draw#next_seq:1 Canvases::publish#LIFETIMES.fetch_add:1 Canvases::set_geometry#generation:1 Runner::canvas_bitmap " +
       "Runner::canvas_describe Runner::canvas_frame Runner::canvas_owed Runner::canvas_settings Runner::canvas_views Runner::canvas_wants_frame " +
       "Runner::draw_canvases Runner::draw_mounted_canvases Runner::is_canvas_2d Runner::layout_canvases Runner::reread_canvas_bitmaps Runner::retire_canvas_generations Runner::set_canvas_geometry Runner::set_canvas_limits Runner::set_canvas_text " +
       "Runner::take_canvas_lists"],
-    ["runner:runner/src/runner/canvas2d/completion.rs", "Runner::canvas_draw_completion Runner::canvas_reply"],
+    ["runner:runner/src/runner/canvas2d/completion.rs", "Runner::canvas_draw_completion Runner::canvas_reply"], ["runner:runner/src/runner/canvas2d/rejection.rs", "Record::reject#generation:1"],
     ["runner:runner/src/runner/canvas_performance.rs", "Runner::set_canvas_performance Runner::wants_canvas_performance"],
     ["runner:runner/src/runner/capture.rs", "Runner::canvas_capture Runner::fail_stalled_canvas_capture"],
     ["web:host/web/src/abi.rs", "exact_canvas_performance_record exact_canvas_performance_requested"],

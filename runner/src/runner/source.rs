@@ -1199,11 +1199,11 @@ data_source! {
     /// Run one draw request (LLP 1056 D4). The runner keeps one Rust
     /// recorder per canvas generation and passes it as `ctx`; the default
     /// draws with [`DataSource::draw_2d`] into it and answers now. A source
-    /// with its own recorders (TypeScript) records with its own, keyed by
-    /// the request's canvas and generation, and may answer
-    /// [`super::Drawn::Later`], delivering through
-    /// [`super::Runner::canvas_reply`]. A source that forwards forwards this
-    /// too.
+    /// with its own recorders keys them by canvas and generation. It may
+    /// answer [`super::Drawn::Later`] and deliver the reply through
+    /// [`super::Runner::canvas_reply`]. If the source lost the requested
+    /// recorder, [`super::Drawn::Lost`] tells the runner to retire that
+    /// generation and start a fresh one.
     fn draw(
         &mut self,
         request: &super::DrawRequest<'_>,

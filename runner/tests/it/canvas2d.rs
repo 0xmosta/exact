@@ -37,6 +37,8 @@ struct Log {
     p3: Vec<bool>,
     /// Reply with a list that does not read.
     malformed: bool,
+    lost: usize,
+    draws: Vec<(u64, u32)>,
     large: bool,
     /// Each draw's `currentColor`.
     colors: Vec<Option<exact_canvas::Rgba>>,
@@ -94,22 +96,27 @@ impl DataSource for Spark {
         Ok(n == 4.0)
     }
     fn draw(&mut self, request: &DrawRequest<'_>, ctx: &Context2d) -> Drawn {
-        self.0.borrow_mut().p3.push(request.p3);
-        self.0.borrow_mut().colors.push(request.current_color);
-        if self.0.borrow().later {
-            self.0
-                .borrow_mut()
-                .parked
+        let mut log = self.0.borrow_mut();
+        log.p3.push(request.p3);
+        log.colors.push(request.current_color);
+        log.draws.push((request.canvas, request.generation));
+        if log.lost != 0 {
+            log.lost -= 1;
+            return Drawn::Lost;
+        }
+        if log.later {
+            log.parked
                 .push((request.canvas, request.generation, request.seq));
             return Drawn::Later;
         }
-        if self.0.borrow().malformed {
-            self.0.borrow_mut().frames.push(request.frame);
+        if log.malformed {
+            log.frames.push(request.frame);
             return Drawn::Now(DrawReply {
                 lists: vec![vec![0xff; 8]],
                 ..Default::default()
             });
         }
+        drop(log);
         let result = self.draw_2d(request.surface, request.args, ctx, &request.frame);
         Drawn::Now(DrawReply {
             lists: ctx.take_lists(),
@@ -311,6 +318,103 @@ fn a_malformed_reply_is_retried_once() {
     }
     assert!(!r.canvas_owed(&|_| true), "still owed after {turns} turns");
     assert_eq!(log.borrow().frames.len(), 2, "the first draw and one retry");
+}
+
+#[test]
+fn a_lost_recorder_retries_with_a_fresh_generation() {
+    for previous_draw_threw in [false, true] {
+        let (mut r, log) = boot();
+        if previous_draw_threw {
+            r.act("bump", vec![]).unwrap();
+            r.act("bump", vec![]).unwrap();
+        }
+        let view = r.canvas_views()[0];
+        r.set_canvas_geometry(view, geometry(10.0, 10.0, 1.0));
+        r.draw_canvases(&|_| true);
+        let initial = r.take_canvas_lists();
+        let (canvas, generation) = (initial[0].lifetime, initial[0].generation);
+        assert_eq!(ops(&initial[1].lists[0]), ["SetTransform", "FillRect"]);
+        assert_eq!(
+            agent::state(&r).contains("IndexSizeError"),
+            previous_draw_threw
+        );
+
+        log.borrow_mut().lost = 1;
+        r.canvas_image("photo.png", Ok((4, 2)), &[canvas]);
+        r.draw_canvases(&|_| true);
+        let lists = r.take_canvas_lists();
+        assert!(r.journal().any(|line| line
+            .ends_with("the source lost the generation's recorder; a new generation starts")));
+        assert_eq!(
+            log.borrow().draws,
+            [
+                (canvas, generation),
+                (canvas, generation),
+                (canvas, generation + 1)
+            ]
+        );
+        assert_eq!(log.borrow().retired, [(canvas, generation)]);
+        assert_eq!(lists.len(), 2);
+        assert!(lists[0].fresh && lists[0].lists.is_empty());
+        assert_eq!(lists[0].generation, generation + 1);
+        assert_eq!((lists[0].pixel_width, lists[0].pixel_height), (10, 10));
+        assert_eq!(lists[1].generation, generation + 1);
+        let records = list::records(&lists[1].lists[0]).unwrap();
+        assert_eq!(records[0].op, list::Op::SetTransform);
+        assert_eq!(records[0].at(4), 1.0);
+        assert!(!r.canvas_owed(&|_| true));
+    }
+}
+
+#[test]
+fn losing_two_recorders_in_a_row_waits_for_another_cause() {
+    let (mut r, log) = boot();
+    log.borrow_mut().lost = usize::MAX;
+    let view = r.canvas_views()[0];
+    r.set_canvas_geometry(view, geometry(10.0, 10.0, 1.0));
+    r.draw_canvases(&|_| true);
+    r.take_canvas_lists();
+    assert_eq!(log.borrow().draws.len(), 2);
+    assert_eq!(log.borrow().retired, log.borrow().draws);
+    assert!(agent::state(&r).contains("the source lost the generation's recorder"));
+    r.draw_canvases(&|_| true);
+    r.take_canvas_lists();
+    assert_eq!(log.borrow().draws.len(), 2);
+    assert!(!r.canvas_owed(&|_| true));
+
+    r.act("bump", vec![]).unwrap();
+    r.draw_canvases(&|_| true);
+    assert_eq!(log.borrow().draws.len(), 3);
+}
+
+#[test]
+fn a_mounted_canvas_retries_before_the_next_canvas_draws() {
+    let (mut r, log) = boot_source(
+        "component App\n  view\n    column\n      canvas surface=spark(1) width=10 height=10\n      canvas surface=spark(2) width=10 height=10\n",
+    );
+    let views = r.canvas_views();
+    for &view in &views {
+        r.set_canvas_geometry(view, geometry(10.0, 10.0, 1.0));
+    }
+    log.borrow_mut().lost = 1;
+    r.draw_mounted_canvases(&|_| true);
+    let draws: Vec<_> = r
+        .take_canvas_lists()
+        .into_iter()
+        .filter(|list| !list.fresh)
+        .collect();
+    let [first, second] = draws.as_slice() else {
+        panic!("expected both canvases to draw in the mount pass");
+    };
+    assert_eq!(&[first.view, second.view], views.as_slice());
+    assert_eq!(
+        log.borrow().draws,
+        [
+            (first.lifetime, first.generation - 1),
+            (first.lifetime, first.generation),
+            (second.lifetime, second.generation),
+        ]
+    );
 }
 
 #[test]
@@ -826,11 +930,13 @@ fn captures_wait_for_a_completed_drawing() {
     }
 }
 
+const CAPTURE_SOURCE: &str = "component App\n  mutation image as shape string\n  action capture\n    send image = capture()\n  view\n    canvas surface=spark(1) width=40 height=40\n";
+
 #[test]
 fn a_rejected_draw_fails_its_capture_but_a_later_capture_can_succeed() {
     use exact_runner::canvas_capture::captured_image;
     for deferred in [false, true] {
-        let (mut r, log) = boot_source("component App\n  mutation image as shape string\n  action capture\n    send image = capture()\n  view\n    canvas surface=spark(1) width=40 height=40\n");
+        let (mut r, log) = boot_source(CAPTURE_SOURCE);
         let view = r.canvas_views()[0];
         r.set_canvas_geometry(view, geometry(40., 40., 1.));
         r.draw_canvases(&|_| true);
@@ -869,6 +975,40 @@ fn a_rejected_draw_fails_its_capture_but_a_later_capture_can_succeed() {
         let error = captured_image(&first.take_canvas_capture().unwrap().unwrap_err()).unwrap_err();
         assert!(error.starts_with("EncodingError:"), "{error}");
         let capture = next.take_canvas_capture().unwrap().unwrap();
+        capture.snapshotted().unwrap();
+        assert!(captured_image(&capture.captured("image/png")).is_ok());
+    }
+}
+
+#[test]
+fn a_capture_uses_the_recovered_draw_and_fails_if_the_retry_is_lost() {
+    use exact_runner::canvas_capture::captured_image;
+    for lost in [1, 2] {
+        let (mut r, log) = boot_source(CAPTURE_SOURCE);
+        let view = r.canvas_views()[0];
+        r.set_canvas_geometry(view, geometry(40., 40., 1.));
+        r.draw_canvases(&|_| true);
+        let initial = r.take_canvas_lists();
+        r.act("capture", vec![]).unwrap();
+        let request = r.take_requests().pop().unwrap().request;
+        assert!(request.canvas_capture_pending());
+        log.borrow_mut().lost = lost;
+        r.draw_canvases(&|_| true);
+
+        let capture = request.take_canvas_capture().unwrap();
+        if lost == 2 {
+            let error = captured_image(&capture.unwrap_err()).unwrap_err();
+            assert!(error.starts_with("EncodingError:"), "{error}");
+            continue;
+        }
+        let capture = capture.unwrap();
+        let lists = r.take_canvas_lists();
+        let drawn = lists.iter().find(|list| !list.fresh).unwrap();
+        assert_eq!(drawn.generation, initial[0].generation + 1);
+        assert_eq!(
+            (capture.generation, capture.sequence),
+            (drawn.generation, drawn.seq)
+        );
         capture.snapshotted().unwrap();
         assert!(captured_image(&capture.captured("image/png")).is_ok());
     }

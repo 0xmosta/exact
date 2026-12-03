@@ -95,16 +95,25 @@ impl Inner {
             }
         }
         let text = font::prepare(text);
-        let raw = self.measure_raw(&text);
-        let squeeze = max_width.filter(|m| *m < raw.width);
-        let (width, scale) = match squeeze {
-            Some(m) => (m, if raw.width > 0.0 { m / raw.width } else { 0.0 }),
-            None => (raw.width, 1.0),
-        };
         let rtl = self.rtl();
         let t = &self.state.text;
-        let ox = x - width * font::align_fraction(t.align, rtl);
-        let oy = y + font::baseline_shift(&raw, t.baseline);
+        let align = font::align_fraction(t.align, rtl);
+        let (ox, oy, scale) =
+            if max_width.is_some() || align != 0.0 || t.baseline != font::ALPHABETIC {
+                let raw = self.measure_raw(&text);
+                let (width, scale) = match max_width.filter(|m| *m < raw.width) {
+                    Some(m) => (m, if raw.width > 0.0 { m / raw.width } else { 0.0 }),
+                    None => (raw.width, 1.0),
+                };
+                (
+                    x - width * align,
+                    y + font::baseline_shift(&raw, t.baseline),
+                    scale,
+                )
+            } else {
+                // Match the measured path's alphabetic baseline, including signed zero.
+                (x, y + 0.0, 1.0)
+            };
         self.send_font();
         let mut rec = vec![ox, oy, scale, rtl as u8 as f64];
         text_operands(&text, &mut rec);
@@ -288,5 +297,142 @@ impl Context2d {
         let raw = g.measure_raw(&text);
         let t = &g.state.text;
         Ok(font::metrics(&raw, t.align, t.baseline, g.rtl()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{list, Env, TextEngine};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[derive(Default)]
+    struct CountingText(AtomicUsize);
+
+    impl TextEngine for CountingText {
+        fn measure(&self, _: &TextRun<'_>) -> RawMetrics {
+            self.0.fetch_add(1, Ordering::Relaxed);
+            RawMetrics {
+                width: 40.0,
+                em_ascent: 8.0,
+                ..Default::default()
+            }
+        }
+    }
+
+    #[test]
+    fn drawing_text_measures_only_when_placement_uses_the_metrics() {
+        let ctx = Context2d::new();
+        let engine = Arc::new(CountingText::default());
+        ctx.set_env(Env {
+            text: Some(engine.clone()),
+            ..Default::default()
+        });
+        let draws = || {
+            ctx.take_lists()
+                .iter()
+                .flat_map(|bytes| list::records(bytes).unwrap())
+                .filter(|r| matches!(r.op, Op::FillText | Op::StrokeText))
+                .map(|r| (r.op, r.operands().collect::<Vec<_>>()))
+                .collect::<Vec<_>>()
+        };
+        ctx.fill_text("A", 50.0, 10.0).unwrap();
+        ctx.stroke_text("A", 50.0, 10.0).unwrap();
+        ctx.fill_text("A", 1.0, -0.0).unwrap();
+        assert_eq!(engine.0.load(Ordering::Relaxed), 0);
+        let fast = draws();
+        assert_eq!(
+            fast,
+            [
+                (Op::FillText, vec![50.0, 10.0, 1.0, 0.0, 65.0]),
+                (Op::StrokeText, vec![50.0, 10.0, 1.0, 0.0, 65.0]),
+                (Op::FillText, vec![1.0, 0.0, 1.0, 0.0, 65.0]),
+            ]
+        );
+        assert_eq!(fast[2].1[1].to_bits(), 0.0_f64.to_bits());
+
+        for (align, direction, baseline, max_width, measurements, operands) in [
+            (
+                "left",
+                "rtl",
+                "alphabetic",
+                None,
+                0,
+                [50.0, 10.0, 1.0, 1.0, 65.0],
+            ),
+            (
+                "end",
+                "rtl",
+                "alphabetic",
+                None,
+                0,
+                [50.0, 10.0, 1.0, 1.0, 65.0],
+            ),
+            (
+                "center",
+                "ltr",
+                "alphabetic",
+                None,
+                1,
+                [30.0, 10.0, 1.0, 0.0, 65.0],
+            ),
+            (
+                "right",
+                "ltr",
+                "alphabetic",
+                None,
+                1,
+                [10.0, 10.0, 1.0, 0.0, 65.0],
+            ),
+            (
+                "end",
+                "ltr",
+                "alphabetic",
+                None,
+                1,
+                [10.0, 10.0, 1.0, 0.0, 65.0],
+            ),
+            (
+                "start",
+                "rtl",
+                "alphabetic",
+                None,
+                1,
+                [10.0, 10.0, 1.0, 1.0, 65.0],
+            ),
+            ("start", "ltr", "top", None, 1, [50.0, 18.0, 1.0, 0.0, 65.0]),
+            (
+                "start",
+                "ltr",
+                "alphabetic",
+                Some(20.0),
+                1,
+                [50.0, 10.0, 0.5, 0.0, 65.0],
+            ),
+            (
+                "start",
+                "ltr",
+                "alphabetic",
+                Some(60.0),
+                1,
+                [50.0, 10.0, 1.0, 0.0, 65.0],
+            ),
+        ] {
+            ctx.set_text_align(align);
+            ctx.set_direction(direction);
+            ctx.set_text_baseline(baseline);
+            if let Some(width) = max_width {
+                ctx.fill_text_with_max_width("A", 50.0, 10.0, width)
+                    .unwrap();
+            } else {
+                ctx.fill_text("A", 50.0, 10.0).unwrap();
+            }
+            assert_eq!(
+                engine.0.swap(0, Ordering::Relaxed),
+                measurements,
+                "{align} {direction} {baseline}"
+            );
+            assert_eq!(draws(), [(Op::FillText, operands.to_vec())]);
+        }
     }
 }

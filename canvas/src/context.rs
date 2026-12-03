@@ -182,7 +182,7 @@ impl Default for TextState {
             kerning: 0,
             rendering: 0,
             align: 0,
-            baseline: 3,
+            baseline: crate::font::ALPHABETIC,
             direction: 2,
         }
     }

@@ -1,3 +1,4 @@
+use exact_runner::exact_canvas::{Context2d, DrawError, Frame};
 use exact_runner::{
     Answer, CacheMode, DataError, DataSource, FailureKind, Outcome, Request, Store, Target, Value,
 };
@@ -7,6 +8,7 @@ use std::collections::HashMap;
 pub struct Targets {
     next: usize,
     pending: HashMap<Target, (usize, bool)>,
+    retirements: usize,
 }
 
 impl DataSource for Targets {
@@ -20,6 +22,27 @@ impl DataSource for Targets {
 
     fn query(&mut self, _: &str, _: &[Value]) -> Result<Value, DataError> {
         Ok(Value::str("bake placeholder"))
+    }
+
+    fn canvas_surfaces(&self) -> Vec<(String, usize)> {
+        vec![("dot".into(), 0)]
+    }
+
+    fn draw_2d(
+        &mut self,
+        surface: &str,
+        _: &[Value],
+        ctx: &Context2d,
+        _: &Frame,
+    ) -> Result<bool, DrawError> {
+        assert_eq!(surface, "dot");
+        ctx.translate(1.0 + self.retirements as f64, 0.0)?;
+        ctx.fill_rect(0.0, 0.0, 1.0, 1.0);
+        Ok(true)
+    }
+
+    fn canvases_retired(&mut self, retired: &[(u64, u32)]) {
+        self.retirements += retired.len();
     }
 
     fn answer_for(
@@ -83,3 +106,5 @@ impl DataSource for Targets {
 
 #[cfg(not(test))]
 exact_logic_abi::export!(Targets, Targets::default());
+#[cfg(not(test))]
+exact_logic_abi::export_draw!(Targets);

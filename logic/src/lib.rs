@@ -10,7 +10,9 @@ pub use exact_plan;
 use exact_plan::{Plan, Value};
 #[doc(hidden)]
 pub use exact_runner;
-use exact_runner::{Answer, DataError, DataSource, Outcome, Store, Target};
+use exact_runner::{
+    Answer, DataError, DataSource, DrawReply, DrawRequest, Drawn, Outcome, Store, Target,
+};
 use sha2::{Digest, Sha256};
 
 /// Version of the data-only Rust module protocol this host accepts.
@@ -41,6 +43,10 @@ pub const TARGET: &str = env!("EXACT_LOGIC_TARGET");
 /// Maximum admitted compiled artifact, before any engine is created.
 pub const MAX_MODULE: usize = 32 << 20;
 
+const AWAITS_ACTIVATION: &str = "Rust module awaits post-pixel activation";
+const WASM_DRAW_UNAVAILABLE: &str =
+    "a replaced Rust module run as wasm, alone or tiered, does not draw Canvas 2D yet";
+
 /// Host clock context for one logic-module call (LLP 1069.005 D5, LLP 1195.000 D2).
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct CallContext {
@@ -65,6 +71,17 @@ trait Executor {
     ) -> Result<(Vec<u8>, CallObservations), String> {
         self.call(bytes)
             .map(|out| (out, CallObservations::default()))
+    }
+    /// Why the module cannot draw Canvas 2D, or `None` when its draw export
+    /// is callable. Asked before a draw: a failed [`Executor::draw`] costs
+    /// the module its instance.
+    fn draw_unavailable(&self) -> Option<&'static str> {
+        Some(WASM_DRAW_UNAVAILABLE)
+    }
+    /// One draw or retirement through `exact_logic_draw`
+    /// (`exact_logic_abi::draw`): the request's bytes in, the reply's out.
+    fn draw(&mut self, _bytes: &[u8]) -> Result<Vec<u8>, String> {
+        Err(WASM_DRAW_UNAVAILABLE.into())
     }
     fn module_observations(&self) -> CallObservations {
         CallObservations::default()
@@ -105,6 +122,10 @@ pub struct Swappable<D> {
     /// The embedded crate's Canvas 2D roster (LLP 1056 D1), kept across a
     /// replacement: the roster is part of the binary.
     canvas_surfaces: Vec<(String, usize)>,
+    /// Canvas generations recorded by the active instance.
+    drawn: Vec<(u64, u32)>,
+    /// Canvas generations whose recorders went with a discarded instance.
+    lost: Vec<(u64, u32)>,
     /// The source the binary compiled natively, and how to make that source
     /// again: a Rust candidate built from the same source runs it instead.
     native: Option<Native<D>>,
@@ -134,6 +155,8 @@ impl<D: DataSource> Swappable<D> {
             revision: None,
             plan: None,
             executor: None,
+            drawn: Vec::new(),
+            lost: Vec::new(),
             native: None,
             module_clock: false,
             module_entropy: false,
@@ -278,14 +301,12 @@ impl<D: DataSource> Swappable<D> {
     ) -> Result<Answer, DataError> {
         let request = abi::call_request(target, store, source, args, outcome)
             .map_err(DataError::Interface)?;
-        let (bytes, obs) = self.run_with(
-            &request,
-            CallContext {
-                clock_ms: store.clock_ms(),
-                epoch_at_zero: store.epoch_at_zero(),
-                allow_ambient: true,
-            },
-        )?;
+        let ctx = CallContext {
+            clock_ms: store.clock_ms(),
+            epoch_at_zero: store.epoch_at_zero(),
+            allow_ambient: true,
+        };
+        let (bytes, obs) = self.run_with(|engine| engine.call_with(&request, ctx))?;
         if obs.clock {
             store.observe_clock();
         }
@@ -298,17 +319,17 @@ impl<D: DataSource> Swappable<D> {
     /// run, and changed the module's own state, before it failed: a trap
     /// leaves the instance's memory undefined, and a reply over the seam's
     /// bound is refused after its answer ran. So the instance is discarded
-    /// and the module activated afresh, and the failure costs that call only
-    /// (LLP 1029.000 §3: module-local caches may be discarded).
-    fn run_with(
+    /// and the module activated afresh (LLP 1029.000 §3). Affected canvases
+    /// recover their recorders in a fresh generation.
+    fn run_with<T>(
         &mut self,
-        request: &[u8],
-        ctx: CallContext,
-    ) -> Result<(Vec<u8>, CallObservations), DataError> {
-        let engine = self.executor.as_mut().ok_or_else(|| {
-            DataError::Unavailable("Rust module awaits post-pixel activation".into())
-        })?;
-        let result = engine.call_with(request, ctx);
+        run: impl FnOnce(&mut dyn Executor) -> Result<T, String>,
+    ) -> Result<T, DataError> {
+        let engine = self
+            .executor
+            .as_deref_mut()
+            .ok_or_else(|| DataError::Unavailable(AWAITS_ACTIVATION.into()))?;
+        let result = run(engine);
         let module_obs = engine.module_observations();
         self.module_clock |= module_obs.clock;
         self.module_entropy |= module_obs.entropy;
@@ -317,12 +338,30 @@ impl<D: DataSource> Swappable<D> {
             Err(error) => error,
         };
         self.executor = None;
+        self.lost.append(&mut self.drawn);
         if let Err(again) = self.activate_module() {
             return Err(DataError::Interface(format!(
                 "{error}; activating the module again failed: {again}"
             )));
         }
         Err(DataError::Interface(error))
+    }
+    fn draw_unavailable(&self) -> Option<&'static str> {
+        match self.executor.as_deref() {
+            Some(engine) => engine.draw_unavailable(),
+            None => Some(AWAITS_ACTIVATION),
+        }
+    }
+    fn run_draw(&mut self, request: &[u8]) -> Result<DrawReply, String> {
+        self.run_with(|engine| abi::draw::read_draw_reply(&engine.draw(request)?))
+            .map_err(|error| error.to_string())
+    }
+    fn take_lost(&mut self, (canvas, generation): (u64, u32)) -> bool {
+        let Some(at) = self.lost.iter().position(|&(id, _)| id == canvas) else {
+            return false;
+        };
+        // A request in a different generation has already moved on.
+        self.lost.swap_remove(at).1 == generation
     }
     fn activate_module(&mut self) -> Result<(), String> {
         if self.executor.is_some() {
@@ -520,14 +559,12 @@ impl<D: DataSource> exact_runner::DataSourceWrapper for Swappable<D> {
         }
         let request =
             abi::overlay_request(source, args, answer, writes).map_err(DataError::Interface)?;
-        let (bytes, _) = self.run_with(
-            &request,
-            CallContext {
-                clock_ms: 0.0,
-                epoch_at_zero: 0.0,
-                allow_ambient: false,
-            },
-        )?;
+        let ctx = CallContext {
+            clock_ms: 0.0,
+            epoch_at_zero: 0.0,
+            allow_ambient: false,
+        };
+        let (bytes, _) = self.run_with(|engine| engine.call_with(&request, ctx))?;
         abi::overlay_reply(&bytes)
     }
     fn forgotten(&mut self, store: &exact_runner::Store, in_flight: &[exact_runner::InFlight<'_>]) {
@@ -796,6 +833,8 @@ impl<D: DataSource> exact_runner::DataSourceWrapper for Swappable<D> {
                 plan: Some(decoded.for_data_bind().encode()),
                 executor: None,
                 canvas_surfaces: self.canvas_surfaces.clone(),
+                drawn: Vec::new(),
+                lost: Vec::new(),
                 native: self.native,
                 module_clock: false,
                 module_entropy: false,
@@ -806,8 +845,8 @@ impl<D: DataSource> exact_runner::DataSourceWrapper for Swappable<D> {
     fn canvas_surfaces(&self) -> Vec<(String, usize)> {
         self.canvas_surfaces.clone()
     }
-    /// A replaced Rust module does not draw yet: its canvases report the
-    /// error through `state` (LLP 1056 stage 1; QUEUE).
+    /// A replaced module records by canvas and generation, which only
+    /// [`DataSource::draw`] names.
     fn draw_2d(
         &mut self,
         surface: &str,
@@ -817,27 +856,56 @@ impl<D: DataSource> exact_runner::DataSourceWrapper for Swappable<D> {
     ) -> Result<bool, exact_runner::exact_canvas::DrawError> {
         match self.embedded.as_mut() {
             Some(embedded) => embedded.draw_2d(surface, args, ctx, frame),
-            None => Err("a replaced Rust module does not draw Canvas 2D yet".into()),
+            None => {
+                Err("a replaced Rust module draws through `draw`, which names its canvas".into())
+            }
         }
     }
 
     fn draw(
         &mut self,
-        request: &exact_runner::DrawRequest<'_>,
+        request: &DrawRequest<'_>,
         ctx: &exact_runner::exact_canvas::Context2d,
-    ) -> exact_runner::Drawn {
-        match self.embedded.as_mut() {
-            Some(embedded) => embedded.draw(request, ctx),
-            None => exact_runner::Drawn::Now(exact_runner::DrawReply {
-                error: Some("a replaced Rust module does not draw Canvas 2D yet".into()),
-                ..Default::default()
-            }),
+    ) -> Drawn {
+        if let Some(embedded) = &mut self.embedded {
+            return embedded.draw(request, ctx);
         }
+        let key = (request.canvas, request.generation);
+        let reply = match self.draw_unavailable() {
+            Some(reason) => Err(reason.into()),
+            None if self.take_lost(key) => return Drawn::Lost,
+            None => abi::draw::draw_request(request).and_then(|bytes| self.run_draw(&bytes)),
+        };
+        Drawn::Now(match reply {
+            Ok(reply) => {
+                self.drawn.retain(|&(canvas, _)| canvas != request.canvas);
+                self.drawn.push(key);
+                reply
+            }
+            Err(error) => DrawReply {
+                error: Some(error),
+                ..Default::default()
+            },
+        })
     }
     fn canvases_retired(&mut self, retired: &[(u64, u32)]) {
         if let Some(embedded) = self.embedded.as_mut() {
             embedded.canvases_retired(retired);
+            return;
         }
+        for &key in retired {
+            let Some(at) = self.drawn.iter().position(|&drawn| drawn == key) else {
+                continue;
+            };
+            let (canvas, _) = self.drawn.swap_remove(at);
+            if abi::draw::retire_request(canvas)
+                .and_then(|bytes| self.run_draw(&bytes))
+                .is_err()
+            {
+                break;
+            }
+        }
+        self.lost.retain(|key| !retired.contains(key));
     }
     fn query(&mut self, source: &str, args: &[Value]) -> Result<Value, DataError> {
         if let Some(embedded) = &mut self.embedded {

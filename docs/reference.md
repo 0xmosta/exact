@@ -8222,6 +8222,19 @@ module still relinks. Independent replacement of several domains requires
 separate loadable artifacts and explicit host composition; a multi-module
 manifest registry is not implemented.
 
+A module whose data crate draws Canvas 2D surfaces declares
+`exact_logic_abi::export_draw!(Data)` beside `export!`, and on a native host a
+replaced native module then draws them. The host's text engine and image table
+do not reach a module yet. A draw that calls `measureText`, or places text by
+a measurement (an alignment that resolves to center or right, a baseline other
+than alphabetic, a maximum width), gets an estimate, and one that asks for an
+image draws without it; the canvas's log says so once a generation (`logs`).
+A draw that records more than 16 MiB of operations (a 2048 × 1024
+`putImageData`) is refused, as its canvas's error in `state canvas`. A module
+with no draw export, or one older than the host's, reports that the same way
+and keeps the rest. So does a replaced module run as wasm on a native host
+(iOS, and `wasm` or `tiered` mode elsewhere), which does not draw yet.
+
 Production capability does not grant store permission to deliver arbitrary
 code updates. Apple's [review guidelines](https://developer.apple.com/app-store/review/guidelines/)
 restrict downloaded feature-changing code, including interpreted code; Google

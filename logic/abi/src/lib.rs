@@ -1046,6 +1046,7 @@ pub fn call_reply(data: &[u8], store: &mut Store) -> Result<Answer, DataError> {
 pub struct Session<D> {
     data: D,
     output: Vec<u8>,
+    recorders: Option<Box<dyn core::any::Any + Send + Sync>>,
 }
 impl<D: DataSource> Session<D> {
     /// Construct one data source for one host session.
@@ -1053,6 +1054,7 @@ impl<D: DataSource> Session<D> {
         Self {
             data,
             output: Vec::new(),
+            recorders: None,
         }
     }
     /// Borrow the last output until the next dispatch.

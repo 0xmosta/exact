@@ -58,6 +58,7 @@ pub const BASELINE: [&str; 6] = [
     "ideographic",
     "bottom",
 ];
+pub(crate) const ALPHABETIC: u8 = 3;
 /// `direction`'s values.
 pub const DIRECTION: [&str; 3] = ["ltr", "rtl", "inherit"];
 

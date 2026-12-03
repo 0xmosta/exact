@@ -1,7 +1,68 @@
 use super::*;
+use exact_runner::exact_canvas::{Context2d, Frame};
+use std::{cell::Cell, rc::Rc};
 
 #[path = "../tests/fixtures/targets.rs"]
 mod fixture;
+
+pub(super) fn paint_request() -> DrawRequest<'static> {
+    DrawRequest {
+        canvas: 7,
+        generation: 0,
+        seq: 1,
+        surface: "dot",
+        args: &[],
+        names: &[],
+        args_json: "[]",
+        frame: Frame::default(),
+        current_color: None,
+        rtl: false,
+        p3: false,
+    }
+}
+
+pub(super) fn draw_now(
+    data: &mut impl DataSource,
+    request: &DrawRequest<'_>,
+    ctx: &Context2d,
+) -> DrawReply {
+    let Drawn::Now(reply) = data.draw(request, ctx) else {
+        panic!("the draw should complete synchronously");
+    };
+    reply
+}
+
+fn compare_draws(module: &mut Swappable<fixture::Targets>) {
+    let mut embedded = Swappable::off(fixture::Targets::default());
+    let module_ctx = Context2d::new();
+    let compare = |module: &mut Swappable<_>,
+                   embedded: &mut Swappable<_>,
+                   request: &DrawRequest<'_>,
+                   ctx: &Context2d| {
+        let reply = draw_now(module, request, &module_ctx);
+        assert_eq!(reply, draw_now(embedded, request, ctx));
+        assert!(reply.wants_frame && reply.error.is_none());
+        assert!(!reply.lists.is_empty());
+        reply.lists
+    };
+    let embedded_ctx = Context2d::new();
+    let mut request = paint_request();
+    let first = compare(module, &mut embedded, &request, &embedded_ctx);
+    request.seq += 1;
+    let second = compare(module, &mut embedded, &request, &embedded_ctx);
+    assert_ne!(second, first);
+    let mut other = DrawRequest {
+        canvas: 8,
+        ..paint_request()
+    };
+    let other_ctx = Context2d::new();
+    compare(module, &mut embedded, &other, &other_ctx);
+    let retired = [(request.canvas, request.generation)];
+    module.canvases_retired(&retired);
+    embedded.canvases_retired(&retired);
+    other.seq += 1;
+    compare(module, &mut embedded, &other, &other_ctx);
+}
 
 fn drive(data: &mut impl DataSource) {
     let mut store = Store::default();
@@ -71,22 +132,185 @@ fn drive(data: &mut impl DataSource) {
     }
 }
 
+struct Local {
+    session: abi::Session<fixture::Targets>,
+    draws: Rc<Cell<usize>>,
+    fail_call: bool,
+    fail_draw: Option<Vec<u8>>,
+}
+
+impl Default for Local {
+    fn default() -> Self {
+        Self {
+            session: abi::Session::new(fixture::Targets::default()),
+            draws: Rc::default(),
+            fail_call: false,
+            fail_draw: None,
+        }
+    }
+}
+
+impl Executor for Local {
+    fn call(&mut self, bytes: &[u8]) -> Result<Vec<u8>, String> {
+        if self.fail_call {
+            return Err("the call executor failed".into());
+        }
+        self.session.dispatch(bytes)?;
+        Ok(self.session.output().to_vec())
+    }
+    fn draw_unavailable(&self) -> Option<&'static str> {
+        None
+    }
+    fn draw(&mut self, bytes: &[u8]) -> Result<Vec<u8>, String> {
+        self.draws.set(self.draws.get() + 1);
+        if self.fail_draw.as_deref() == Some(bytes) {
+            return Err("the draw executor failed".into());
+        }
+        self.session.draw(bytes)?;
+        Ok(self.session.output().to_vec())
+    }
+}
+
+fn local_module(local: Local) -> Swappable<fixture::Targets> {
+    let mut module = Swappable::configured(
+        fixture::Targets::default(),
+        "local",
+        Some(|_| Ok(Box::<Local>::default())),
+    );
+    module.embedded = None;
+    module.bytes = Some(Vec::new());
+    module.executor = Some(Box::new(local));
+    module
+}
+
 #[test]
 fn target_aware_calls_survive_the_module_adapter() {
     drive(&mut Swappable::off(fixture::Targets::default()));
-    struct Local(abi::Session<fixture::Targets>);
-    impl Executor for Local {
-        fn call(&mut self, bytes: &[u8]) -> Result<Vec<u8>, String> {
-            self.0.dispatch(bytes)?;
-            Ok(self.0.output().to_vec())
+    let mut module = local_module(Local::default());
+    drive(&mut module);
+    compare_draws(&mut module);
+}
+
+#[test]
+fn a_failed_call_or_draw_loses_the_other_canvases_recorders() {
+    for fail_call in [false, true] {
+        let mut request = paint_request();
+        let other = DrawRequest {
+            canvas: 8,
+            ..paint_request()
+        };
+        let mut module = local_module(Local {
+            fail_call,
+            fail_draw: Some(abi::draw::draw_request(&other).unwrap()),
+            ..Local::default()
+        });
+        let ctx = Context2d::new();
+        let first = draw_now(&mut module, &request, &ctx);
+        request.seq += 1;
+        let second = draw_now(&mut module, &request, &ctx);
+        assert_ne!(second.lists, first.lists);
+        assert!(first.error.is_none() && second.error.is_none());
+
+        if fail_call {
+            assert_eq!(
+                module.query("read", &[]).unwrap_err().to_string(),
+                "the call executor failed"
+            );
+        } else {
+            let reply = draw_now(&mut module, &other, &ctx);
+            assert_eq!(reply.error.as_deref(), Some("the draw executor failed"));
+        }
+
+        request.seq += 1;
+        // The fixture accepts only `dot`, so reaching it here would fail the test.
+        assert!(matches!(
+            module.draw(
+                &DrawRequest {
+                    surface: "unexpected",
+                    ..request
+                },
+                &ctx
+            ),
+            Drawn::Lost
+        ));
+        request.generation += 1;
+        let mut embedded = Swappable::off(fixture::Targets::default());
+        assert_eq!(
+            draw_now(&mut module, &request, &ctx),
+            draw_now(&mut embedded, &request, &Context2d::new())
+        );
+    }
+}
+
+#[test]
+fn a_failed_draw_reports_loss_only_for_a_generation_that_drew() {
+    for drew in [false, true] {
+        let request = paint_request();
+        let failed = DrawRequest { seq: 2, ..request };
+        let mut module = local_module(Local {
+            fail_draw: Some(abi::draw::draw_request(&failed).unwrap()),
+            ..Local::default()
+        });
+        let ctx = Context2d::new();
+        if drew {
+            assert!(draw_now(&mut module, &request, &ctx).error.is_none());
+        }
+        let reply = draw_now(&mut module, &failed, &ctx);
+        assert_eq!(reply.error.as_deref(), Some("the draw executor failed"));
+        let next = DrawRequest { seq: 3, ..request };
+        if drew {
+            assert!(matches!(module.draw(&next, &ctx), Drawn::Lost));
+        } else {
+            let reply = draw_now(&mut module, &next, &ctx);
+            assert!(reply.error.is_none() && !reply.lists.is_empty());
         }
     }
-    let mut module = Swappable::wasm(fixture::Targets::default());
-    module.embedded = None;
-    module.executor = Some(Box::new(Local(abi::Session::new(
-        fixture::Targets::default(),
-    ))));
-    drive(&mut module);
+}
+
+#[test]
+fn a_failed_draw_reports_a_failed_reactivation() {
+    let request = paint_request();
+    let failed = DrawRequest { seq: 2, ..request };
+    let mut module = local_module(Local {
+        fail_draw: Some(abi::draw::draw_request(&failed).unwrap()),
+        ..Local::default()
+    });
+    module.loader = Some(|_| Err("the loader failed".into()));
+    let ctx = Context2d::new();
+    assert!(draw_now(&mut module, &request, &ctx).error.is_none());
+    let reply = draw_now(&mut module, &failed, &ctx);
+    assert_eq!(
+        reply.error.as_deref(),
+        Some("the draw executor failed; activating the module again failed: the loader failed")
+    );
+    assert!(module.executor.is_none());
+    let next = DrawRequest { seq: 3, ..request };
+    let reply = draw_now(&mut module, &next, &ctx);
+    assert_eq!(reply.error.as_deref(), Some(AWAITS_ACTIVATION));
+    assert_eq!(module.lost, [(request.canvas, request.generation)]);
+}
+
+#[test]
+fn only_the_drawn_generation_can_retire_a_module_recorder() {
+    let local = Local::default();
+    let draws = local.draws.clone();
+    let mut module = local_module(local);
+    let mut request = DrawRequest {
+        generation: 1,
+        ..paint_request()
+    };
+    let ctx = Context2d::new();
+    let first = draw_now(&mut module, &request, &ctx);
+    module.canvases_retired(&[(request.canvas, 0)]);
+    assert_eq!(draws.get(), 1);
+    request.seq += 1;
+    let second = draw_now(&mut module, &request, &ctx);
+    assert_ne!(second.lists, first.lists);
+    assert!(first.error.is_none() && second.error.is_none());
+    module.canvases_retired(&[(request.canvas, 1)]);
+    assert_eq!(draws.get(), 3);
+    module.canvases_retired(&[(request.canvas, 1)]);
+    assert_eq!(draws.get(), 3);
 }
 
 #[test]
@@ -177,6 +401,15 @@ exact-logic-abi = {{ path = "{}/logic/abi" }}
         module.bytes = Some(bytes);
         module.preloader = None;
         module.activate_module().unwrap();
+        if target == "wasm32-unknown-unknown" {
+            let reply = draw_now(&mut module, &paint_request(), &Context2d::new());
+            assert_eq!(
+                reply.error.as_deref(),
+                Some("a replaced Rust module run as wasm, alone or tiered, does not draw Canvas 2D yet")
+            );
+        } else {
+            compare_draws(&mut module);
+        }
         drive(&mut module);
     }
 }

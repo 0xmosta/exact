@@ -1,5 +1,7 @@
 //! Real shared-library fixture; exercises the C seam and private retained loading.
 use super::*;
+use crate::target_tests::{draw_now, paint_request};
+use exact_runner::exact_canvas::Context2d;
 use std::{fs, process::Command};
 
 #[test]
@@ -92,6 +94,7 @@ fn native_library_uses_copied_buffers_and_keeps_existing_sessions_alive() {
             memcpy(((Session*)session)->output,bytes,length);
             ((Session*)session)->length = length; return 0;
         }}
+        uint32_t exact_logic_draw(uintptr_t session,uintptr_t ptr,uint32_t len) {{ return 1; }}
         uintptr_t exact_logic_output(uintptr_t session) {{ return (uintptr_t)((Session*)session)->output; }}
         uint32_t exact_logic_output_len(uintptr_t session) {{ return ((Session*)session)->length; }}
     "#, entered=entered.display(), release=release.display())).unwrap();
@@ -190,6 +193,17 @@ fn native_library_uses_copied_buffers_and_keeps_existing_sessions_alive() {
         Answer::Now(Value::Number(99.))
     );
     assert_eq!(first.call(&input).unwrap(), second_bytes);
+
+    let mut module = Swappable::native(());
+    module.embedded = None;
+    module.executor = Some(first);
+    let reply = draw_now(&mut module, &paint_request(), &Context2d::new());
+    assert_eq!(
+        reply.error.as_deref(),
+        Some("the replaced Rust module's Canvas 2D draw export is missing or older than the host's: rebuild it with exact_logic_abi::export_draw!")
+    );
+    module.canvases_retired(&[(paint_request().canvas, 0)]);
+    assert_eq!(module.query("answer", &[]).unwrap(), Value::Number(99.));
 
     let refused = b"not a shared library";
     let first_error = crate::native::load(refused).err().unwrap();

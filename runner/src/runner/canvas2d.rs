@@ -249,6 +249,8 @@ pub enum Drawn {
     Now(DrawReply),
     /// It will reply through [`Runner::canvas_reply`].
     Later,
+    /// The source's recorder for the requested generation is gone.
+    Lost,
 }
 
 /// A draw's result.
@@ -312,6 +314,7 @@ struct Record {
     next_seq: u64,
     applied_seq: u64,
     rejected_seq: u64,
+    last_reply_rejected: bool,
     capture_requested: bool,
     geometry: Option<Geometry>,
     backing: Option<Backing>,
@@ -545,6 +548,7 @@ impl CanvasEngine for Canvases {
                             next_seq: 1,
                             applied_seq: 0,
                             rejected_seq: 0,
+                            last_reply_rejected: false,
                             capture_requested: false,
                             geometry: None,
                             backing: None,
@@ -711,15 +715,22 @@ impl CanvasEngine for Canvases {
         log: &mut dyn FnMut(String),
     ) {
         let views: Vec<ViewId> = self.records.keys().copied().collect();
-        for view in views {
+        let mut views = views.into_iter();
+        let mut retry = None;
+        loop {
+            let retrying = retry.is_some();
+            let Some(view) = retry.take().or_else(|| views.next()) else {
+                break;
+            };
             let queued: usize = self
                 .out
                 .iter()
                 .flat_map(|c| c.lists.iter().map(Vec::len))
                 .sum();
             let r = self.records.get_mut(&view).expect("listed");
-            // A redraw's fresh bitmap waits for its draw: announced alone it would clear what shows
-            if mounted_only && !r.causes.has(Causes::MOUNT) {
+            // A redraw's fresh bitmap waits for its draw: announced alone it would clear what shows.
+            // A retry belongs to the draw that lost its recorder.
+            if mounted_only && !retrying && !r.causes.has(Causes::MOUNT) {
                 continue;
             }
             if r.fresh {
@@ -817,6 +828,14 @@ impl CanvasEngine for Canvases {
                     let _ = self.reply(lifetime, generation, seq, reply, now, log);
                 }
                 Drawn::Later => {}
+                Drawn::Lost => {
+                    if r.reject_lost(view, seq, &mut self.retired, log) {
+                        retry = Some(view);
+                    }
+                    if let Some(table) = self.table() {
+                        table.drew(lifetime);
+                    }
+                }
             }
         }
     }
@@ -849,7 +868,6 @@ impl CanvasEngine for Canvases {
                 "canvas {lifetime}: reply for generation {generation} seq {seq} is stale"
             ));
         }
-        r.in_flight = None;
         if let Some(t) = self
             .images
             .lock()
@@ -864,30 +882,13 @@ impl CanvasEngine for Canvases {
             match list::check(l, &mut gradients) {
                 Ok(n) => ops += n,
                 Err(e) => {
-                    let line = format!(
-                        "canvas {} ({}): {e}; a new generation starts",
-                        view, r.surface
-                    );
-                    // Drawn once more, unless the last reply failed too:
-                    // a source that keeps failing waits for another cause.
-                    if r.error.is_none() {
-                        r.causes = r.causes.with(Causes::SIZE);
-                    }
-                    r.error = Some(e.to_string());
-                    r.wants_frame = false;
-                    self.retired.push((r.lifetime, r.generation));
-                    r.generation += 1;
-                    r.completion = None;
-                    r.applied_seq = 0;
-                    r.rejected_seq = seq;
-                    r.fresh = true;
-                    r.ctx = Context2d::new();
-                    r.gradients.clear();
-                    log(line);
+                    r.reject(view, seq, e.to_string(), &mut self.retired, log);
                     return Err("malformed list".into());
                 }
             }
         }
+        r.in_flight = None;
+        r.last_reply_rejected = false;
         r.gradients = gradients;
         r.text = reply.lists.iter().any(|l| list::draws_text(l));
         r.applied_seq = seq;
@@ -1403,6 +1404,7 @@ impl<D: DataSource> Runner<D> {
         for line in lines {
             self.log(line);
         }
+        self.retire_canvas_generations();
         self.complete_canvas_captures();
     }
 
@@ -1488,6 +1490,7 @@ impl<D: DataSource> Runner<D> {
 }
 
 mod completion;
+mod rejection;
 mod style;
 
 use style::canvas_node_style;

@@ -1,32 +1,66 @@
-//! Canvas 2D draws across the module seam (LLP 1056 D1, D4; LLP 1071 §7):
-//! a host whose runner is not Rust (the web's JS target) asks the module to
-//! draw one surface and replays the lists it answers. Its own export,
-//! [`crate::export_draw!`], so a module whose source draws nothing links
-//! none of the recorder.
+//! Canvas 2D draws across the module seam (LLP 1056 D1, D4 and LLP 1071 §7).
+//! Native hosts with a replaced dylib and the web's JS target ask the module
+//! to draw a surface and replay the returned lists. The separate export
+//! [`crate::export_draw!`] lets modules without draws omit the recorder.
 //!
 //! Request (after the ABI header, op 5): `u8` 0 draw / 1 retire, the canvas
 //! lifetime (`u64`); a draw adds its generation (`u32`), sequence (`u64`),
 //! surface name, arguments (a value list), authored names (a string list),
 //! the frame (time, mounted, cause bits, width, height, pixel width and
 //! height, scale), the canvas node's `currentColor` (`u8` flag, then r, g,
-//! b as `u8` and alpha as `f64`) and `rtl` (`u8`). Reply (op 5): the lists
-//! (a count, then bytes each), `u8` wants a frame, `u8` threw and its
-//! message.
+//! b as `u8` and alpha as `f64`) and a final `u8` of flags. Bit 0 is `rtl`,
+//! bit 1 is `display-p3` and bit 2 means the host reads the draw's notes.
+//!
+//! A reply (op 5) carries the lists (a count, then bytes each), a `u8` that
+//! is 1 to request another frame and 0 otherwise, and a `u8` indicating a
+//! throw, followed by its message if present. If request bit 2 is set, the
+//! draw's notes (a count, then strings) follow the throw. Retirement replies
+//! carry a zero list count and two zero bytes.
 
 use super::{bytes, end, error, finish, header, read_bytes, reader};
 use exact_plan::{bytes::Reader, Value};
-use exact_runner::exact_canvas::{Causes, Context2d, Env, Frame, Rgba};
+use exact_runner::exact_canvas::{
+    font::Estimate, Causes, Context2d, Env, Frame, ImageSlot, RawMetrics, Rgba, TextEngine, TextRun,
+};
 use exact_runner::{DataSource, DrawReply, DrawRequest, Drawn};
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc,
+};
+
+/// The draw export's version: 2 keeps the recorders in the session and
+/// returns the draw's notes to a host that asks.
+pub const DRAW_ABI: u32 = 2;
+
+const NOTES: u8 = 1 << 2;
+const TEXT_NOTED: u8 = 1;
+const IMAGE_NOTED: u8 = 2;
+const TEXT_ESTIMATE: &str =
+    "the draw measured text by estimate: the module seam carries no platform text engine yet";
+const IMAGE_UNAVAILABLE: &str =
+    "the draw asked for an image, which the module seam does not carry yet";
 
 /// The recorders a module keeps, one per canvas lifetime, each for the
 /// generation it was made in (a context's state persists across draws
 /// within a generation, as a canvas element's does). A page has a few
 /// canvases: a list, where a map would cost the module its code.
 #[derive(Default)]
-pub struct Recorders(Vec<(u64, u32, Context2d)>);
+struct Recorders(Vec<(u64, u32, Context2d, u8)>);
 
-/// Encode a draw request (the host's half; the JS target writes the same
-/// bytes in `host/web-js/rust-data.js`).
+/// The module's text engine. No platform text engine or image table crosses
+/// this seam (LLP 1056 D8, D9), so it measures as [`Estimate`] does and
+/// records that a draw asked, for the reply to say.
+#[derive(Default)]
+struct TrackedEstimate(AtomicBool);
+
+impl TextEngine for TrackedEstimate {
+    fn measure(&self, run: &TextRun<'_>) -> RawMetrics {
+        self.0.store(true, Ordering::Relaxed);
+        Estimate.measure(run)
+    }
+}
+
+/// Encode a draw request that asks for notes.
 pub fn draw_request(r: &DrawRequest<'_>) -> Result<Vec<u8>, String> {
     let mut w = header(5);
     w.u8(0);
@@ -59,12 +93,20 @@ pub fn draw_request(r: &DrawRequest<'_>) -> Result<Vec<u8>, String> {
         }
         None => w.u8(0),
     }
-    // Bit 0 `rtl`, bit 1 a `display-p3` canvas (LLP 1100 D12a).
-    w.u8(u8::from(r.rtl) | (u8::from(r.p3) << 1));
+    w.u8(u8::from(r.rtl) | (u8::from(r.p3) << 1) | NOTES);
     finish(w)
 }
 
-/// A draw reply's bytes back as the runner's [`DrawReply`].
+/// Encode a request to drop a canvas's recorder.
+pub fn retire_request(canvas: u64) -> Result<Vec<u8>, String> {
+    let mut w = header(5);
+    w.u8(1);
+    w.u64(canvas);
+    finish(w)
+}
+
+/// Decode a draw reply's lists, frame request, thrown message and notes.
+/// A retirement reply ends after the throw flag.
 pub fn read_draw_reply(data: &[u8]) -> Result<DrawReply, String> {
     let mut r = reader(data)?;
     if r.u8().map_err(error)? != 5 {
@@ -75,16 +117,23 @@ pub fn read_draw_reply(data: &[u8]) -> Result<DrawReply, String> {
         .map(|_| read_bytes(&mut r).map(<[u8]>::to_vec))
         .collect::<Result<Vec<_>, _>>()?;
     let wants_frame = r.u8().map_err(error)? == 1;
-    let error = match r.u8().map_err(error)? {
+    let message = match r.u8().map_err(error)? {
         0 => None,
         _ => Some(r.string().map_err(error)?),
+    };
+    let notes = if r.is_empty() {
+        Vec::new()
+    } else {
+        (0..r.count().map_err(error)?)
+            .map(|_| r.string().map_err(error))
+            .collect::<Result<Vec<_>, _>>()?
     };
     end(&r)?;
     Ok(DrawReply {
         lists,
         wants_frame,
-        error,
-        notes: Vec::new(),
+        error: message,
+        notes,
     })
 }
 
@@ -106,9 +155,8 @@ fn frame(r: &mut Reader<'_>) -> Result<Frame, String> {
 }
 
 impl<D: DataSource> super::Session<D> {
-    /// One draw or retirement ([`draw_request`]'s bytes); the reply is the
-    /// session's output, as [`super::Session::dispatch`]'s is.
-    pub fn draw(&mut self, recorders: &mut Recorders, input: &[u8]) -> Result<(), String> {
+    /// Record a canvas draw or retire its recorder and write the reply to this session's output.
+    pub fn draw(&mut self, input: &[u8]) -> Result<(), String> {
         let mut r = reader(input)?;
         if r.u8().map_err(error)? != 5 {
             return Err("expected a draw request".into());
@@ -118,7 +166,13 @@ impl<D: DataSource> super::Session<D> {
         let mut w = header(5);
         if kind == 1 {
             end(&r)?;
-            recorders.0.retain(|r| r.0 != canvas);
+            if let Some(recorders) = &mut self.recorders {
+                let recorders = &mut recorders.downcast_mut::<Recorders>().unwrap().0;
+                if let Some(at) = recorders.iter().position(|r| r.0 == canvas) {
+                    let (_, generation, _, _) = recorders.swap_remove(at);
+                    self.data.canvases_retired(&[(canvas, generation)]);
+                }
+            }
             w.u32(0);
             w.u8(0);
             w.u8(0);
@@ -146,25 +200,34 @@ impl<D: DataSource> super::Session<D> {
         };
         let flags = r.u8().map_err(error)?;
         let (rtl, p3) = (flags & 1 == 1, flags & 2 == 2);
+        let wants_notes = flags & NOTES != 0;
         end(&r)?;
+        let recorders = self
+            .recorders
+            .get_or_insert_with(|| Box::<Recorders>::default())
+            .downcast_mut::<Recorders>()
+            .unwrap();
         let at = match recorders.0.iter().position(|r| r.0 == canvas) {
             Some(at) => at,
             None => {
-                recorders.0.push((canvas, generation, Context2d::new()));
+                recorders.0.push((canvas, generation, Context2d::new(), 0));
                 recorders.0.len() - 1
             }
         };
         let slot = &mut recorders.0[at];
         if slot.1 != generation {
-            *slot = (canvas, generation, Context2d::new());
+            self.data.canvases_retired(&[(canvas, slot.1)]);
+            *slot = (canvas, generation, Context2d::new(), 0);
         }
-        let ctx = slot.2.clone();
-        // No text engine or image table crosses this seam: a draw's
-        // `measureText` and images are the runner's (LLP 1056 D8, D9).
+        let (_, _, ctx, noted) = slot;
+        let text = wants_notes.then(|| Arc::new(TrackedEstimate::default()));
+        let images = ImageSlot::default();
         ctx.set_env(Env {
             canvas,
-            text: None,
-            images: Default::default(),
+            text: text
+                .as_ref()
+                .map(|text| text.clone() as Arc<dyn TextEngine>),
+            images: images.clone(),
             current_color,
             rtl,
             p3,
@@ -197,9 +260,9 @@ impl<D: DataSource> super::Session<D> {
             rtl,
             p3,
         };
-        let reply = match self.data.draw(&request, &ctx) {
+        let mut reply = match self.data.draw(&request, ctx) {
             Drawn::Now(reply) => reply,
-            Drawn::Later => DrawReply {
+            Drawn::Later | Drawn::Lost => DrawReply {
                 error: Some("a module draw answers now".into()),
                 ..Default::default()
             },
@@ -216,6 +279,22 @@ impl<D: DataSource> super::Session<D> {
             }
             None => w.u8(0),
         }
+        if wants_notes {
+            if *noted & TEXT_NOTED == 0 && text.is_some_and(|text| text.0.load(Ordering::Relaxed)) {
+                *noted |= TEXT_NOTED;
+                reply.notes.push(TEXT_ESTIMATE.into());
+            }
+            if *noted & IMAGE_NOTED == 0
+                && images.lock().unwrap_or_else(|e| e.into_inner()).is_some()
+            {
+                *noted |= IMAGE_NOTED;
+                reply.notes.push(IMAGE_UNAVAILABLE.into());
+            }
+            w.u32(reply.notes.len() as u32);
+            for note in &reply.notes {
+                w.string(note);
+            }
+        }
         self.output = finish(w)?;
         Ok(())
     }
@@ -228,31 +307,26 @@ impl<D: DataSource> super::Session<D> {
 macro_rules! export_draw {
     ($data:ty) => {
         #[no_mangle]
+        pub extern "C" fn exact_logic_draw_abi() -> u32 {
+            $crate::draw::DRAW_ABI
+        }
+
+        #[no_mangle]
         #[allow(clippy::missing_safety_doc)]
         pub unsafe extern "C" fn exact_logic_draw(session: usize, ptr: usize, len: u32) -> u32 {
-            thread_local! {
-                static RECORDERS: ::std::cell::RefCell<::std::vec::Vec<(usize, $crate::draw::Recorders)>> = Default::default();
-            }
             if session == 0 || ptr == 0 || len as usize > $crate::MAX_MESSAGE {
                 return 1;
             }
             let input = std::slice::from_raw_parts(ptr as *const u8, len as usize);
-            RECORDERS.with(|r| {
-                let mut r = r.borrow_mut();
-                let at = match r.iter().position(|(s, _)| *s == session) {
-                    Some(at) => at,
-                    None => {
-                        r.push((session, Default::default()));
-                        r.len() - 1
-                    }
-                };
-                let recorders = &mut r[at].1;
-                u32::from(
-                    (&mut *(session as *mut $crate::Session<$data>))
-                        .draw(recorders, input)
-                        .is_err(),
-                )
-            })
+            u32::from(
+                (&mut *(session as *mut $crate::Session<$data>))
+                    .draw(input)
+                    .is_err(),
+            )
         }
     };
 }
+
+#[cfg(test)]
+#[path = "draw_tests.rs"]
+mod tests;
