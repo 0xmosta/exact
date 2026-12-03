@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { cases, HOURLY, inks, WALK_CASE } from './cases.mjs';
-import { agreement, calibration, changedRows, classDifferences, className, colourProblems, CONTROLS, holdSize, inkProblems, KNOWN_FEATURES, layoutDifferences, offsets, qualify, qualifyCapture, leftover, reached, structural, unread } from './run.mjs';
+import { agreement, calibration, changedRows, classDifferences, className, colourProblems, CONTROLS, countedDrawn, digLine, drawnAgainst, drawnChanged, holdSize, inkProblems, KNOWN_FEATURES, layoutDifferences, offsets, qualify, qualifyCapture, leftover, reached, structural, twinsDrawn, unread } from './run.mjs';
 
 const known = () => ({
   mounted: 40, layers: 31, bounds: 3_000_000,
@@ -240,10 +240,45 @@ test('dark appearance crosses one case of each screen it can change, and every o
   for (const c of dark) expect({ ...c, name: c.name.replace(/-dark$/, ''), appearance: undefined }).toEqual({ ...cases().find((b) => b.name === c.name.replace(/-dark$/, '')), appearance: undefined });
 });
 
+test('the twins are compared only where both were read and Exact draws a material wherever UIKit does', () => {
+  const mixed = { material: 1, text: 12, contents: 18, gradient: 0, shape: 0 };
+  expect(twinsDrawn({ ...mixed, material: 0 }, mixed)).toEqual({ refused: 'Exact draws no material where UIKit draws 1', notes: [] });
+  // Text counts differ by where each fling ended, and a gradient Exact paints into a layer's pixels is no gradient layer
+  expect(twinsDrawn({ ...mixed, text: 13, shape: 4 }, { ...mixed, gradient: 2 })).toEqual({ refused: null, notes: ['Exact draws no gradient layer where UIKit draws 2'] });
+  expect(twinsDrawn(undefined, mixed).refused).toBe('what Exact drew was not read in a launch its median counts');
+  expect(twinsDrawn(undefined, undefined).refused).toBe('what either drew was not read in a launch its median counts');
+});
+
+test('a case keeps what the screen drew in the first launch its medians count', () => {
+  const drew = (material) => ({ material, text: 12 });
+  // A launch whose server count was refused (the screen not still), then a counted one, then the traced one
+  expect(countedDrawn([{ counted: false, drawn: drew(0) }, { counted: true, drawn: drew(1) }, { counted: false, drawn: drew(2) }])).toEqual(drew(1));
+  // A counted launch with no read leaves the case without one: a later read could describe another screen
+  expect(countedDrawn([{ counted: true, drawn: undefined }, { counted: true, drawn: drew(1) }])).toBeUndefined();
+  expect(countedDrawn([{ counted: false, drawn: drew(1) }])).toBeUndefined();
+});
+
+test('a build that draws a kind the other build does not says so, and says when either read is missing', () => {
+  expect(drawnChanged({ material: 0, text: 12 }, { material: 1, text: 13 })).toEqual(['material 1 in the other build, 0 in this one']);
+  expect(drawnChanged({ material: 2, text: 12 }, { text: 12 })).toEqual(['material 0 in the other build, 2 in this one']);
+  expect(drawnChanged({ material: 1, text: 12 }, { material: 1, text: 11 })).toEqual([]);
+  const drew = { material: 1, text: 12 };
+  expect(drawnAgainst(drew, undefined)).toBe('');
+  expect(drawnAgainst(drew, { drawn: drew })).toBe('');
+  expect(drawnAgainst(drew, { drawn: { ...drew, material: 0 } })).toBe('; drawn unlike the other build: material 0 in the other build, 1 in this one');
+  const notCompared = '; what it drew is not compared with the other build, since ';
+  expect(drawnAgainst(drew, null)).toBe(`${notCompared}the other build's report has no result for this case`);
+  expect(drawnAgainst(drew, { summary: {} })).toBe(`${notCompared}the other build's report holds no read of what it drew`);
+  expect(drawnAgainst(undefined, { drawn: drew })).toBe(`${notCompared}this build has no read of what it drew`);
+  // A case no launch measured says so, and why what it drew is not compared
+  expect(digLine('mixed', 'exact', { summary: { launches: 0, unmeasured: ['did not decelerate'] } }, { drawn: drew }))
+    .toBe(`server · mixed · Exact: not measured: did not decelerate${notCompared}this build has no read of what it drew`);
+});
+
 test('the walk\'s cost is checked on the admitted case that mounts the most layers', () => {
   const baseline = JSON.parse(readFileSync(join(import.meta.dirname, 'baseline.json'), 'utf8'));
   const most = (c) => Math.max(...(baseline.cases[c].exact.fields?.mounted ?? [0]).map((v) => (typeof v === 'object' ? Math.max(...v.varies) : v)));
-  expect(Object.keys(baseline.cases).toSorted((a, b) => most(b) - most(a))[0]).toBe(WALK_CASE);
+  expect(most(WALK_CASE)).toBe(Math.max(...Object.keys(baseline.cases).map(most)));
 });
 
 test('a read is judged only where the bench could read it: settled, where it asked, whole, reported and in its appearance', () => {

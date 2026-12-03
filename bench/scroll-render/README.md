@@ -99,6 +99,14 @@ update, as a median and range, and Exact's medians over UIKit's. It writes `serv
 takes with `--against` to print its medians beside these, as a change. `--trace` adds one launch in each app under a
 System Trace (Instruments), which counts the frames the display threads drew over the fling, by Core Animation's own
 trace events, beside the recorder's updates; the trace's work inflates that launch's counts, so they are not used.
+Each launch whose fling qualifies then reads which kinds of layer the screen draws (the inventory's `kinds`: materials,
+text, borders, gradients and the rest), settled, after its counts are taken, and a case keeps the read of the first
+launch its medians count. The ratio line is printed only where both twins have that read and, if UIKit's shows a
+material, Exact's shows one too; otherwise the line says why, `server.json` keeps both medians, and the job exits 1.
+A material is only ever a layer of its own, so one missing from the read is missing from the screen. Text, borders,
+gradients and shapes can be painted into another layer's pixels, so a kind UIKit's read shows and Exact's does not is
+noted beside the ratio. `--against` names each kind one build's read shows and the other's does not, and says when
+either read is missing.
 
 ## Qualifying a case
 

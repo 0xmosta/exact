@@ -311,7 +311,7 @@ export function changedRows(rows, versions) {
  * again: qualified by its travel and deceleration short of the content's end, and on the changing screen by every
  * replacement made and shown as a screen at rest is; retried once when it does not qualify. The render server's
  * threads are counted over it, and with `trace` the frames it drew (LLP 1144 D8). */
-async function overGesture(bench, app, c, { trace = false } = {}) {
+async function overGesture(bench, app, c, { trace = false, readDrawn = false } = {}) {
   const tries = [];
   for (let attempt = 1; attempt <= 2; attempt++) {
     const recorder = await launch(bench, app, c, 'churn', `${c.name}-churn-${attempt}`);
@@ -366,7 +366,10 @@ async function overGesture(bench, app, c, { trace = false } = {}) {
         problems.push(...qualify(changedRows(bench.rows(c), REPLACE_AT.length), inv, tree, bench.pictures));
       }
     }
-    tries.push({ attempt, travel: Math.round(travel), updates: churn.updates, replaced, problems, unmeasured, churn: structuralChurn(churn), server: serverCount(readings, churn.updates), traced });
+    // What the screen draws, read once the counts are taken and only after a fling that qualified (`twinsDrawn`)
+    const drawn = readDrawn && !problems.length && !unmeasured.length
+      ? await recorder.ask({ label: 'drawn' }).then((inv) => (inv.settled ? inv.kinds : undefined), () => undefined) : undefined;
+    tries.push({ attempt, travel: Math.round(travel), updates: churn.updates, replaced, problems, unmeasured, churn: structuralChurn(churn), server: serverCount(readings, churn.updates), traced, drawn });
     if (!problems.length && !unmeasured.length) break;
   }
   const last = tries.at(-1);
@@ -595,40 +598,91 @@ async function dig(bench, names, launches, trace, against) {
       for (const name of flung) {
         const c = cases().find((x) => x.name === name), flings = [];
         let traced;
+        const reads = [];
         for (let launch = 1; launch <= launches + (trace ? 1 : 0); launch++) {
           // Each launch in a folder of its own, since a case's attempts name its files
           bench.out = join(bench.root, `${name}-${app}-${launch}`);
           mkdirSync(bench.out, { recursive: true });
-          const g = await overGesture(bench, app, c, { trace: launch > launches }).catch((e) => ({ error: e.message }));
+          const g = await overGesture(bench, app, c, { trace: launch > launches, readDrawn: true }).catch((e) => ({ error: e.message }));
           const why = g.error ?? [...g.problems, ...g.unmeasured].join('; ');
           if (launch > launches) traced = g.error ? { unmeasured: g.error } : { ...g.traced, updates: g.updates };
           else flings.push({ travel: g.travel, updates: g.updates, ...(why ? { unmeasured: `its fling did not qualify: ${why}` } : g.server) });
+          reads.push({ counted: launch <= launches && !why && !g.server?.unmeasured, drawn: g.drawn });
         }
-        const result = (report.cases[name] ??= {})[app] = { flings, summary: summary(flings), ...(traced ? { traced } : {}) };
-        console.log(digLine(name, app, result, other?.cases[name]?.[app]?.summary));
+        const drawn = countedDrawn(reads);
+        const result = (report.cases[name] ??= {})[app] = { flings, summary: summary(flings), ...(traced ? { traced } : {}), ...(drawn ? { drawn } : {}) };
+        console.log(digLine(name, app, result, other ? other.cases[name]?.[app] ?? null : undefined));
       }
     } finally { await bench.touches.close(); }
   }
   writeFileSync(join(bench.root, 'server.json'), JSON.stringify(report, null, 1));
+  let unlike = false;
   for (const [name, { exact, uikit }] of Object.entries(report.cases)) {
     if (!exact?.summary.launches || !uikit?.summary.launches) continue;
-    console.log(`server · ${name}: Exact over UIKit ${THREADS.map((k) => `${THREAD_NAMES[k]} ${(exact.summary[k].median / uikit.summary[k].median).toFixed(2)}`).join(', ')}`);
+    const { refused, notes } = twinsDrawn(exact.drawn, uikit.drawn);
+    if (refused) {
+      unlike = true;
+      console.log(`server · ${name}: Exact and UIKit not compared: ${refused}`);
+      continue;
+    }
+    console.log(`server · ${name}: Exact over UIKit ${THREADS.map((k) => `${THREAD_NAMES[k]} ${(exact.summary[k].median / uikit.summary[k].median).toFixed(2)}`).join(', ')}${notes.map((n) => `; ${n}`).join('')}`);
   }
-  return Object.values(report.cases).every((apps) => Object.values(apps).every((r) => r.summary.launches)) ? 0 : 1;
+  return !unlike && Object.values(report.cases).every((apps) => Object.values(apps).every((r) => r.summary.launches)) ? 0 : 1;
 }
 
 /** A case's line in `dig`: each kind of thread's median count an update and range, the frames drawn in a traced launch,
- * and beside them the medians of `against`, another build's */
-function digLine(name, app, { summary: s, traced }, against) {
+ * and beside them the medians of `other`, another build's result (null where its report has none), and what one drew
+ * that the other did not */
+export function digLine(name, app, { summary: s, traced, drawn }, other) {
+  const against = other?.summary, drew = drawnAgainst(drawn, other);
   const head = `server · ${name} · ${APPS[app].label}`;
-  if (!s.launches) return `${head}: not measured: ${[...new Set(s.unmeasured)].join('; ')}`;
+  if (!s.launches) return `${head}: not measured: ${[...new Set(s.unmeasured)].join('; ')}${drew}`;
   const counts = THREADS.map((k) => {
     const was = against?.[k]?.median, now = s[k].median;
     return `${THREAD_NAMES[k]} ${millions(now)} (${millions(s[k].low)} to ${millions(s[k].high)})${was ? `, from ${millions(was)}, ${now >= was ? '+' : ''}${((now / was - 1) * 100).toFixed(1)}%` : ''}`;
   });
   const frames = !traced ? '' : traced.unmeasured ? `; frames not counted: ${traced.unmeasured}` : `; a traced launch drew ${traced.frames} frames over ${traced.updates} updates`;
   const left = s.unmeasured.length ? `; ${s.unmeasured.length} not measured: ${[...new Set(s.unmeasured)].join('; ')}` : '';
-  return `${head}: an update over ${s.launches} launch${s.launches === 1 ? '' : 'es'}, ${counts.join('; ')}${frames}${left}`;
+  return `${head}: an update over ${s.launches} launch${s.launches === 1 ? '' : 'es'}, ${counts.join('; ')}${frames}${left}${drew}`;
+}
+
+/** What a case's line says of what this build drew (`drawn`) beside `--against`'s other build (`other`: its result for
+ * the case and app, null where its report has none, undefined without `--against`) */
+export function drawnAgainst(drawn, other) {
+  if (other === undefined) return '';
+  const missing = !other ? 'the other build\'s report has no result for this case' : !other.drawn ? 'the other build\'s report holds no read of what it drew'
+    : !drawn ? 'this build has no read of what it drew' : null;
+  if (missing) return `; what it drew is not compared with the other build, since ${missing}`;
+  const moved = drawnChanged(drawn, other.drawn);
+  return moved.length ? `; drawn unlike the other build: ${moved.join(', ')}` : '';
+}
+
+/** What the screen drew in the first launch whose counts the medians hold, of `reads` (`{ counted, drawn }` each) */
+export function countedDrawn(reads) {
+  return reads.find((r) => r.counted)?.drawn;
+}
+
+/** Whether the twins' medians compare, by what each drew (the recorder's inventory's `kinds`, layers by kind): `refused`
+ * says why not, where either was not read or Exact draws no material where UIKit draws one. A material is only ever a
+ * layer of its own, so a screen without it is not the same screen, and costs less for it. Text, borders, gradients and
+ * shapes can be painted into another layer's pixels, so a kind the twin draws as layers and Exact does not is one of the
+ * `notes` instead. */
+export function twinsDrawn(exact, uikit) {
+  if (!exact || !uikit) return { refused: `what ${exact ? 'UIKit' : uikit ? 'Exact' : 'either'} drew was not read in a launch its median counts`, notes: [] };
+  const material = uikit.material > 0 && !(exact.material > 0) ? `Exact draws no material where UIKit draws ${uikit.material}` : null;
+  const notes = Object.entries(uikit).filter(([kind, n]) => kind !== 'material' && n > 0 && !(exact[kind] > 0))
+    .map(([kind, n]) => `Exact draws no ${kind} layer where UIKit draws ${n}`);
+  return { refused: material, notes };
+}
+
+/** The kinds of thing one build draws on screen and another (`was`) draws none of, by their inventories' `kinds`: a
+ * cost that moved between them moved for that too. Presence only, since a fling ends a little further in one launch. */
+export function drawnChanged(now, was) {
+  if (!now || !was) return [];
+  return [...new Set([...Object.keys(now), ...Object.keys(was)])].sort().flatMap((kind) => {
+    const n = now[kind] ?? 0, w = was[kind] ?? 0;
+    return (n > 0) === (w > 0) ? [] : [`${kind} ${w} in the other build, ${n} in this one`];
+  });
 }
 
 /** Whether `report` measured everything it holds: every case qualified in each app, the controls shown and read in
