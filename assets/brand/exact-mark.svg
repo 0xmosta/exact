@@ -4,11 +4,11 @@
   <g
     fill="none"
     stroke="#737373"
-    stroke-width="16"
+    stroke-width="3"
     stroke-linecap="square"
     stroke-linejoin="miter"
   >
-    <rect x="8" y="8" width="404" height="230" />
-    <path d="M256.5 8V238M256.5 97.5H412M319.5 8V97.5M256.5 58.5H319.5M295.5 58.5V97.5" />
+    <rect x="1.5" y="1.5" width="417" height="243" />
+    <path d="M256.5 1.5V244.5M256.5 97.5H418.5M319.5 1.5V97.5M256.5 58.5H319.5M295.5 58.5V97.5" />
   </g>
 </svg>

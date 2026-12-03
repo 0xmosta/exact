@@ -54,8 +54,9 @@ icons
   icon.cursor = icon(svg "icons/cursor.svg")
   icon.openai = icon(svg "icons/openai.svg")
   icon.codex = icon(svg "icons/codex.svg")
-  // Exact's mark (assets/brand/exact-mark.svg), its stroke drawn as fills so the icon tints.
+  // Exact's marks (assets/brand/README.md), their strokes drawn as fills so the icons tint.
   icon.exactmark = icon(svg "icons/exact-mark.svg")
+  icon.exactmarksmall = icon(svg "icons/exact-mark-small.svg")
   // GitHub's Octicons (MIT, assets/icons/octicons-LICENSE.txt): device-desktop, sun, moon and the GitHub mark.
   icon.desktop = icon(svg "icons/desktop.svg")
   icon.sun = icon(svg "icons/sun.svg")

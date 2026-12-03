@@ -509,7 +509,7 @@ component App
         height=below(wideFrom(), "57px") padding="0 calc(16px + var(--exact-safe-area-inset-right)) 0 calc(16px + var(--exact-safe-area-inset-left))" border-bottom="1px solid var(--color-border-secondary)" background-color="var(--color-background-default)"
         link href="/" class=Hit testId="home-bar"
           row align-items="center" gap=8
-            image "symbol:icon.exactmark" aria-hidden=true width="1.625rem" height="1rem" color="var(--color-text-default)"
+            image "symbol:icon.exactmarksmall" aria-hidden=true width="1.65625rem" height="0.96875rem" color="var(--color-text-default)"
             text "Exact Docs" font-size="var(--text-base)" font-weight=600 color="var(--color-text-default)"
         row gap=8 align-items="center"
           button press=openSearch appearance="none" aria-keyshortcuts="Meta+K Control+K" aria-label="Search the docs" padding=6 border-radius="var(--radius-lg)" testId="search-bar"
@@ -523,7 +523,7 @@ component App
         row align-items="center" justify-content="space-between" padding="16px 24px 12px" width=266 box-sizing="border-box"
           link href="/" class=Hit testId="home"
             row align-items="center" gap=8
-              image "symbol:icon.exactmark" aria-hidden=true width="1.625rem" height="1rem" color="var(--color-text-default)"
+              image "symbol:icon.exactmarksmall" aria-hidden=true width="1.65625rem" height="0.96875rem" color="var(--color-text-default)"
               text "Exact Docs" font-size="var(--text-base)" font-weight=600 color="var(--color-text-default)"
           button press=toggleSidebar appearance="none" aria-label="Hide the sidebar" title="Hide the sidebar" padding=8 border-radius="var(--radius-lg)" testId="sidebar-hide"
             image "symbol:icon.panelclose" aria-hidden=true font-size="var(--text-base)" color="var(--color-icon-default)"
