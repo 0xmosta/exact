@@ -444,37 +444,32 @@ fn main() {
     let src = app.0.join("binding.rs");
     let exe = app.0.join("binding");
     std::fs::write(&src, source).unwrap();
-    let deps = std::env::current_exe()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .to_owned();
-    let mut command = std::process::Command::new("rustc");
-    command
-        .arg("--edition=2021")
-        .arg(&src)
-        .arg("-o")
-        .arg(&exe)
-        .arg("-L")
-        .arg(format!("dependency={}", deps.display()));
-    // Match the libraries this test linked; Apple builds may leave another
-    // copy with different rustflags beside them.
-    let exe_name = std::env::current_exe()
-        .unwrap()
-        .file_stem()
-        .unwrap()
-        .to_string_lossy()
-        .into_owned();
-    let fingerprint = deps.parent().unwrap().join(".fingerprint");
+    let test_exe = std::env::current_exe().unwrap();
+    let unit = test_exe.ancestors().nth(2).unwrap();
+    let build = unit.ancestors().nth(2).unwrap();
     let test: serde_json::Value = serde_json::from_slice(
-        &std::fs::read(
-            fingerprint
-                .join(exe_name.replacen("it-", "contract-", 1))
-                .join("test-integration-test-it.json"),
-        )
-        .unwrap(),
+        &std::fs::read(unit.join("fingerprint/test-integration-test-it.json")).unwrap(),
     )
     .unwrap();
+    let mut command = std::process::Command::new("rustc");
+    command.arg("--edition=2021").arg(&src).arg("-o").arg(&exe);
+    let mut search = String::new();
+    for package in std::fs::read_dir(build).unwrap().flatten() {
+        for unit in std::fs::read_dir(package.path())
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
+            let out = unit.path().join("out");
+            if out.is_dir() && unit.path().join("fingerprint").is_dir() {
+                search.push_str(&format!("-Ldependency={}\n", out.display()));
+            }
+        }
+    }
+    let args = app.0.join("rustc-args");
+    std::fs::write(&args, search).unwrap();
+    command.arg(format!("@{}", args.display()));
+    // Match the dependency fingerprints Cargo recorded for this test.
     for name in ["exact_data", "exact_runner"] {
         let hash = test["deps"]
             .as_array()
@@ -485,28 +480,19 @@ fn main() {
             .as_u64()
             .unwrap();
         let expected = hash.to_le_bytes().map(|b| format!("{b:02x}")).concat();
-        let prefix = format!("{}-", name.replace('_', "-"));
-        let dir = std::fs::read_dir(&fingerprint)
+        let package = build.join(name.replace('_', "-"));
+        let unit = std::fs::read_dir(package)
             .unwrap()
-            .filter_map(Result::ok)
-            .map(|e| e.path())
-            .find(|p| {
-                p.file_name()
-                    .unwrap()
-                    .to_string_lossy()
-                    .starts_with(&prefix)
-                    && std::fs::read_to_string(p.join(format!("lib-{name}")))
-                        .is_ok_and(|s| s == expected)
+            .flatten()
+            .find(|u| {
+                std::fs::read_to_string(u.path().join(format!("fingerprint/lib-{name}")))
+                    .is_ok_and(|s| s == expected)
             })
             .unwrap();
-        let suffix = dir
-            .file_name()
-            .unwrap()
-            .to_string_lossy()
-            .strip_prefix(&prefix)
-            .unwrap()
-            .to_owned();
-        let lib = deps.join(format!("lib{name}-{suffix}.rlib"));
+        let suffix = unit.file_name();
+        let lib = unit
+            .path()
+            .join(format!("out/lib{name}-{}.rlib", suffix.to_str().unwrap()));
         command
             .arg("--extern")
             .arg(format!("{name}={}", lib.display()));

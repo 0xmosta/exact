@@ -339,7 +339,7 @@ export async function setup({check = false, platform = null, device = false, app
       ...pin.components.flatMap(c => ['--component', c]), ...pin.targets.flatMap(t => ['--target', t])]);
     const proxy = cargoProxyFault(pin.channel);
     if (proxy) throw new Error(`${proxy}, then rerun exact setup`);
-    const bindgen = Bun.TOML.parse(readFileSync(resolve(ROOT, 'game/Cargo.toml'), 'utf8')).workspace.dependencies['wasm-bindgen'].replace(/^=/, '');
+    const bindgen = Bun.TOML.parse(readFileSync(resolve(ROOT, 'game/Cargo.toml'), 'utf8')).workspace.metadata['sdk-dependencies']['wasm-bindgen'].replace(/^=/, '');
     const version = BINARYEN.replace(' ', '_');
     const binaryen = resolve(homedir(), '.cache/exact/binaryen', version);
     // The nightly builds the web's wasm: with -Zbuild-std from rust-src for size, and without it (a --wasm dev build) from its own wasm32 std.
@@ -476,7 +476,7 @@ export function sdkReport(env = process.env, { only = null, device = false, tv =
   const wanted = prebuilt ? new Set(['Bun', 'node_modules', 'Chrome']) : only ? new Set(platformRowNames(only, { device })) : null;
   const want = (...names) => !wanted || names.some(name => wanted.has(name));
   const pin = Bun.TOML.parse(readFileSync(resolve(ROOT, 'rust-toolchain.toml'), 'utf8')).toolchain;
-  const bindgen = Bun.TOML.parse(readFileSync(resolve(ROOT, 'game/Cargo.toml'), 'utf8')).workspace.dependencies['wasm-bindgen'].replace(/^=/, '');
+  const bindgen = Bun.TOML.parse(readFileSync(resolve(ROOT, 'game/Cargo.toml'), 'utf8')).workspace.metadata['sdk-dependencies']['wasm-bindgen'].replace(/^=/, '');
   const output = (cmd, args) => {
     const result = spawnSync(cmd, args, {cwd: ROOT, encoding: 'utf8', env: cmd === 'cargo' ? cargoEnvironment(env) : env});
     return result.status === 0 ? result.stdout.trim() : '';

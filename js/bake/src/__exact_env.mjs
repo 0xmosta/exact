@@ -646,7 +646,7 @@ export function recordBuiltSettings(executable, app, baked = null) {
   if (!baked) {
     let line = '';
     try { line = readFileSync(`${executable}.d`, 'utf8').split('\n')[0]; } catch { /* no dep-info */ }
-    const bytecode = line.slice(line.indexOf(': ') + 2).split(/(?<!\\) /).map((path) => path.replace(/\\ /g, ' ')).find((path) => /\/build\/[^/]+\/out\/app\.hbc$/.test(path));
+    const bytecode = line.slice(line.indexOf(': ') + 2).split(/(?<!\\) /).map((path) => path.replace(/\\ /g, ' ')).find((path) => /[\\/]build[\\/][^\\/]+[\\/][0-9a-f]{16}[\\/]out[\\/]app\.hbc$/.test(path));
     baked = bytecode ? dirname(bytecode) : null;
   }
   let backendOrigin = null;

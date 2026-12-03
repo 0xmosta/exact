@@ -84,3 +84,7 @@ exact-logic = { path = "../../logic" }
 caltrain = { path = "../../apps/caltrain" }
 caltrain-data = { path = "../../apps/caltrain/data" }
 contract = { path = "../../contract/cli" }
+
+[lints.cargo]
+# The host pins foldhash's default features for downstream apps.
+unused_dependencies = "allow"

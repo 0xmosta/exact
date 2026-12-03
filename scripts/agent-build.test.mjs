@@ -340,7 +340,7 @@ test('a Linux build without a backend record is told the build that writes one',
     await assert.rejects(openStdio({ host: 'linux', app: 'fixture-backend', onProcess: () => assert.fail('refusal must precede spawn') }),
       { message: 'the native build receipt has no backend origin; run bun scripts/build-linux.mjs fixture-backend before driving this app' });
     // What scripts/build-linux.mjs does once Cargo has linked: the record the bake's module names, bound to the executable.
-    const out = resolve(app.target, 'host-dev/build/fixture-backend-linux-0/out');
+    const out = resolve(app.target, 'host-dev/build/fixture-backend-linux/0123456789abcdef/out');
     write(relative(dir, resolve(out, 'app.module.json')), JSON.stringify({ backendOrigin: 'http://127.0.0.1:4400' }));
     write(relative(dir, `${bin}.d`), `${bin}: ${resolve(out, 'app.hbc')}\n`);
     recordBuiltSettings(bin, app);
@@ -795,7 +795,7 @@ test('a plan-only edit runs its bake on the existing build; any other edit, or a
     write('.exact/typescript-inputs.json',JSON.stringify({modules:['app.ts','lib/model.ts','lib/seed.json','lib/format.mjs','lib/digits.mjs'].map(file=>[file,resolve(dir,file)]),types:[['types.ts',resolve(dir,'types.ts')]]}));
     for (const file of ['app.contract', 'app.ts', 'types.ts', 'lib/model.ts', 'lib/seed.json', 'lib/format.mjs', 'lib/digits.mjs', 'scripts/export.mjs', 'server/index.ts', 'server/routes.ts', 'server/fixtures.json', 'app.json', 'exact.mjs']) stamp(file, -60);
     // The build: its receipt names the plan its build script baked, beside which is the module receipt it paired.
-    const target = 'aarch64-apple-ios-sim', out = resolve(app.target, target, 'host-dev/build/plan-log-apple-0123/out');
+    const target = 'aarch64-apple-ios-sim', out = resolve(app.target, target, 'host-dev/build/plan-log-apple/0123456789abcdef/out');
     const module = { version: 1, appId: 'com.exact.plan-log', grants: '', abi: 1, surfaces: {}, bytecodeVersion: 96 };
     mkdirSync(out, { recursive: true });
     writeFileSync(resolve(out, 'app.plan'), 'plan one');

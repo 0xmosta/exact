@@ -22,7 +22,7 @@ function run(root, cmd, args, { ok = [0] } = {}) {
 
 /** The workspace's library crates in the wasm32 graph of its web apps (`apps/<app>/web`, or `apps/<app>/app/web`
  * for an app beside its Snapback backend, Harmony's layout), the apps and vendored
- * crates aside; and Cargo's target directory. Throws rather than answering none. */
+ * crates aside; and Cargo's target and build directories. Throws rather than answering none. */
 export function wasmCrates(root) {
   const meta = JSON.parse(run(root, 'cargo', ['metadata', '--no-deps', '--offline', '--format-version', '1']).stdout);
   const top = meta.workspace_root.replaceAll('\\', '/'), members = new Set(meta.workspace_members);
@@ -40,18 +40,17 @@ export function wasmCrates(root) {
   const bins = BINS.filter(([pkg, bin]) => meta.packages.some((p) => members.has(p.id) && p.name === pkg && p.targets.some((t) => t.name === bin)));
   if (bins.length !== BINS.length) throw new Error(`a wasm leaf is gone: ${BINS.filter((b) => !bins.includes(b)).map(([p, b]) => `${p} --bin ${b}`).join(', ')}`);
   const dirs = local.filter(({ name }) => crates.includes(name) || bins.some(([pkg]) => pkg === name)).map(({ dir }) => dir + '/');
-  return { crates, bins, dirs, roots: apps.map(({ dir }) => dir), target: meta.target_directory };
+  return { crates, bins, dirs, roots: apps.map(({ dir }) => dir), target: meta.target_directory, build: meta.build_directory };
 }
 
 /** `{ problems: [{ code, message, detail }], counted }`, with every diagnostic and rerun. */
-export function wasmCheck(root, { env = process.env, found: given, execute = run } = {}) {
+export function wasmCheck(root, { found: given, execute = run } = {}) {
   const problem = (message, detail) => ({ problems: [{ code: 'wasm:check', message, detail }], counted: 'wasm32: not checked' });
   let found;
   try {
     found = given ?? wasmCrates(root);
-    found.build = env.CARGO_BUILD_BUILD_DIR ? resolve(root, env.CARGO_BUILD_BUILD_DIR) : found.target; // (a config file's build-dir is unstable Cargo's)
     assertOwnTarget(found.target, root);
-    if (found.build !== found.target) assertOwnTarget(found.build, root);
+    if (found.build && found.build !== found.target) assertOwnTarget(found.build, root);
   } catch (e) { return problem(`the crates the web apps link could not be listed, so none was checked for wasm32: ${e.message}`); }
   const checks = [['--lib', '--keep-going', ...found.crates.flatMap((c) => ['-p', c])], ...found.bins.map(([pkg, bin]) => ['-p', pkg, '--bin', bin])];
   const results = checks.map((args) => {

@@ -4,15 +4,21 @@ use serde_json::{json, Value};
 
 #[test]
 fn delayed_pad_reports_tap_and_hold_through_the_presenter() {
-    let module = std::env::current_exe()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .join(format!(
-            "{}shortcut_fixture_gpu{}",
-            std::env::consts::DLL_PREFIX,
-            std::env::consts::DLL_SUFFIX,
-        ));
+    let name = format!(
+        "{}shortcut_fixture_gpu{}",
+        std::env::consts::DLL_PREFIX,
+        std::env::consts::DLL_SUFFIX
+    );
+    let library_path = if cfg!(target_os = "macos") {
+        "DYLD_FALLBACK_LIBRARY_PATH"
+    } else {
+        "LD_LIBRARY_PATH"
+    };
+    let paths = std::env::var_os(library_path).unwrap();
+    let module = std::env::split_paths(&paths)
+        .map(|dir| dir.join(&name))
+        .find(|file| file.is_file())
+        .expect("build the shortcut-fixture-gpu package before running pads");
     let mut compat: Value =
         serde_json::from_str(include_str!(concat!(env!("OUT_DIR"), "/compat.json"))).unwrap();
     compat["embedded"]["gpu"] = json!({

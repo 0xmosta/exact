@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-import json, os, pathlib, subprocess, sys, time, shutil, tempfile
+import json, os, pathlib, re, subprocess, sys, time, shutil, tempfile
 mode = pathlib.Path(sys.argv[0]).name
 folder = pathlib.Path(os.environ['D2_LOG'])
 folder.mkdir(parents=True, exist_ok=True)
@@ -24,12 +24,13 @@ elif mode == 'rustc-probe' or args and pathlib.Path(args[0]).stem == 'rustc':
     candidates = os.environ.get('D2_STOP_ON_REBUILD')
     if candidates and compiled:
         hashes = set(json.loads(pathlib.Path(candidates).read_text()))
-        extra = next((arg.removeprefix('extra-filename=-') for arg in args if arg.startswith('extra-filename=-')), None)
+        out_dir = args[args.index('--out-dir') + 1] if '--out-dir' in args else ''
+        unit = re.search(r'(?:^|/)build/[^/]+/([0-9a-f]{16})/out$', pathlib.Path(out_dir).as_posix())
         # Cargo may clear the completed fingerprint before launching rustc.
         # The caller snapshots completed copied hashes before starting the build.
-        if extra in hashes:
-            print('D2 CACHE REJECTED: Cargo invoked rustc for copied fingerprint ' + extra, file=sys.stderr, flush=True)
-            save(dict(kind='cache-rejected', args=args, fingerprint=extra, code=86))
+        if unit and (fingerprint := unit[1]) in hashes:
+            print('D2 CACHE REJECTED: Cargo invoked rustc for copied fingerprint ' + fingerprint, file=sys.stderr, flush=True)
+            save(dict(kind='cache-rejected', args=args, fingerprint=fingerprint, code=86))
             sys.exit(86)
     cmd = args + (['-Ztime-passes', '-Ztime-passes-format=json'] if compiled else [])
     proc = subprocess.Popen(cmd, stderr=subprocess.PIPE, close_fds=False)

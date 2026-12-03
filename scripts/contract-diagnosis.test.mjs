@@ -16,7 +16,7 @@ test('only a failed build script asks the Contract compiler', () => {
   const script = 'error: failed to run custom build command for `brooks-apple v0.1.0`\n  app.contract:3:1 [lower-unknown-attr] …';
   assert.equal(contractMayHaveFailed(['build', '-p', 'app'], failed(script)), true);
   assert.equal(contractMayHaveFailed(['rustc', '--crate-type', 'staticlib'], failed(script)), true);
-  // A build script that logs `cargo::error=` and returns, as Cargo 1.99 says it
+  // Cargo reports a build script that logs `cargo::error=` and returns.
   assert.equal(contractMayHaveFailed(['build'], failed('error: app@0.1.0: app.contract:3:1 [lower-unknown-attr] …\n\x1b[1m\x1b[91merror\x1b[0m: build script logged errors')), true);
   // rustc's and the linker's own errors, and commands that run no build script
   assert.equal(contractMayHaveFailed(['build'], failed('error[E0308]: mismatched types')), false);

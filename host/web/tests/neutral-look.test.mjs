@@ -6,10 +6,10 @@ import { withLook, appleColors } from '../look.mjs';
 import { suiteBrowser } from '../../../scripts/agent-launch.mjs';
 import { glueCase, glueDeclarations, hostFixtureFile as readFileSync } from './glue-fixture.mjs';
 import { decodePng } from '../../../scripts/png.mjs';
-import { readdirSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, statSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { EXE } from '../../../scripts/paths.mjs';
 import { engineTests } from '../../../scripts/coverage.mjs';
 
 const engineTest = await engineTests();
@@ -1246,10 +1246,11 @@ for (const engine of ['chromium', 'firefox', 'webkit']) engineTest[engine](`${en
 }, 90000);
 
 engineTest.chromium('chromium: painted route titles match the web at several root sizes', async () => {
-  // Build outside the test: cargo test -p exact-painted --test route_titles --no-run.
-  const deps = resolve(process.env.CARGO_TARGET_DIR ?? fileURLToPath(new URL('../../../target', import.meta.url)), 'debug/deps');
-  const binary = readdirSync(deps).filter(name => /^route_titles-[0-9a-f]+(?:\.exe)?$/.test(name))
-    .map(name => resolve(deps, name)).sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs)[0];
+  const cargo = spawnSync('cargo', ['metadata', '--no-deps', '--format-version', '1'], { cwd: resolve(import.meta.dir, '../../..'), encoding: 'utf8' });
+  expect([cargo.status, cargo.stderr]).toEqual([0, '']);
+  const units = resolve(JSON.parse(cargo.stdout).build_directory, 'debug/build/exact-painted');
+  const binary = (existsSync(units) ? readdirSync(units) : []).filter(hash => /^[0-9a-f]{16}$/.test(hash))
+    .map(hash => resolve(units, hash, 'out', `route_titles-${hash}${EXE}`)).filter(existsSync).sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs)[0];
   if (!binary) throw new Error('build the headless fixture: cargo test -p exact-painted --test route_titles --no-run');
   const linux = spawnSync(binary, ['--exact', 'route_titles_keep_the_large_title_line', '--nocapture'], { encoding: 'utf8', timeout: 60000 });
   expect([linux.status, linux.stderr]).toEqual([0, '']);

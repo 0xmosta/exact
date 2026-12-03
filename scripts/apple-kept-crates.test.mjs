@@ -22,7 +22,15 @@ function checkout(dir) {
   writeFileSync(resolve(dir, 'Cargo.toml'), '[workspace]\nmembers=["base","kit"]\nresolver="2"\n');
   writeFileSync(resolve(dir, 'base/Cargo.toml'), '[package]\nname="exact-proof-base"\nversion="0.1.0"\nedition="2021"\n[dependencies]\ncfg-if="=1.0.4"\n');
   // Its build script's instructions name its OUT_DIR by path (an env a source reads, a link search), as ibex2's do.
-  writeFileSync(resolve(dir, 'base/build.rs'), 'fn main() { let out = std::env::var("OUT_DIR").unwrap(); std::fs::write(format!("{out}/n.rs"), "pub const N: u32 = 7;").unwrap(); std::fs::write(format!("{out}/data.bin"), [1u8, 2, 3]).unwrap(); println!("cargo:rustc-env=BASE_DATA={out}/data.bin"); println!("cargo:rustc-link-search=native={out}"); println!("cargo:rerun-if-changed=build.rs"); }\n');
+  writeFileSync(resolve(dir, 'base/build.rs'), `fn main() {
+    let out = std::env::var("OUT_DIR").unwrap();
+    std::fs::write(format!("{out}/n.rs"), "pub const N: u32 = 7;").unwrap();
+    std::fs::write(format!("{out}/data.bin"), [1u8, 2, 3]).unwrap();
+    std::fs::write(format!("{out}/generated.d"), format!("generated: {out}/data.bin")).unwrap();
+    println!("cargo:rustc-env=BASE_DATA={out}/data.bin");
+    println!("cargo:rustc-link-search=native={out}");
+    println!("cargo:rerun-if-changed=build.rs");
+  }`);
   writeFileSync(resolve(dir, 'base/src/lib.rs'), 'include!(concat!(env!("OUT_DIR"), "/n.rs"));\npub static DATA: &[u8] = include_bytes!(env!("BASE_DATA"));\ncfg_if::cfg_if! { if #[cfg(unix)] { pub fn n() -> u32 { N } } else { pub fn n() -> u32 { 0 } } }\n');
   writeFileSync(resolve(dir, 'kit/Cargo.toml'), '[package]\nname="exact-proof-kit"\nversion="0.1.0"\nedition="2021"\n[features]\nextra=[]\n[dependencies]\nexact-proof-base={path="../base"}\n');
   writeFileSync(resolve(dir, 'kit/src/lib.rs'), 'pub fn kit() -> u32 { exact_proof_base::n() + 1 }\n');
@@ -56,7 +64,11 @@ function build(app) {
 const keeper = (home, root, app, more = {}) => keptCrates({ root, profile, app, env: { HOME: home, RUSTUP_TOOLCHAIN: 'fixture', ...more } });
 const storeRoot = (home, p = profile) => keptStoreDir({ env: { HOME: home }, channel: 'fixture', profile: p });
 const scopes = (home) => { const kind = resolve(storeRoot(home), 'app'); return readdirSync(kind).filter(name => name.startsWith('checkout-')).map(name => resolve(kind, name)); };
-const units = (scope) => { const gen = readdirSync(scope).filter(name => name.startsWith('gen-')).sort().at(-1); return readdirSync(resolve(scope, gen, profile, '.fingerprint')); };
+const generation = (scope) => resolve(scope, readdirSync(scope).filter(name => name.startsWith('gen-')).sort().at(-1), profile, 'build');
+const units = (target, dir) => {
+  const build = resolve(target, dir, 'build');
+  return readdirSync(build).flatMap(pkg => readdirSync(resolve(build, pkg)).map(hash => `${pkg}/${hash}`)).sort();
+};
 
 test('a second app of a checkout starts with the checkout\'s crates and keeps none of its own', () => {
   const run = realpathSync(mkdtempSync(resolve(tmpdir(), 'exact-kept-checkout-'))), home = resolve(run, 'home');
@@ -66,9 +78,7 @@ test('a second app of a checkout starts with the checkout\'s crates and keeps no
     assert.equal(build(first).exact_proof_kit, false);
     keeper(home, root, first).keep(first.target, 'app', resolve(first.dir, 'Cargo.lock'));
     const [scope] = scopes(home);
-    const kept = units(scope);
-    assert.ok(kept.some(name => name.startsWith('exact-proof-base-')) && kept.some(name => name.startsWith('exact-proof-kit-')) && kept.some(name => name.startsWith('cfg-if-')), kept.join(' '));
-    assert.ok(!kept.some(name => name.startsWith('chat-')), 'an app\'s own crate is never kept');
+    assert.deepEqual(readdirSync(generation(scope)).sort(), ['cfg-if', 'exact-proof-base', 'exact-proof-kit']);
     const record = JSON.parse(readFileSync(resolve(scope, 'checkout.json'), 'utf8'));
     assert.equal(record.root, root);
     assert.equal(record.made.at(-1).commit, git(root, 'rev-parse', 'HEAD'), 'the commit is recorded');
@@ -77,12 +87,17 @@ test('a second app of a checkout starts with the checkout\'s crates and keeps no
     keeper(home, root, second).take(second.target, 'app');
     const fresh = build(second);
     assert.deepEqual(fresh, { cfg_if: true, exact_proof_base: true, exact_proof_kit: true, chat: false }, 'the second app compiles only its own crate');
-    // A source edit compiles base again under the build script it took, which does not run again: its `output` still
-    // names the maker's OUT_DIR, gone, and Cargo reads it against the directory's own (`root-output`), as for a moved target.
+    // Cargo uses the saved OUT_DIR in root-output to interpret paths in the build script's stdout.
     writeFileSync(resolve(root, 'base/src/lib.rs'), readFileSync(resolve(root, 'base/src/lib.rs'), 'utf8') + 'pub fn again() {}\n');
-    const output = readdirSync(resolve(second.target, profile, 'build')).map(unit => resolve(second.target, profile, 'build', unit, 'output')).filter(existsSync);
-    assert.ok(output.some(file => readFileSync(file, 'utf8').includes(first.target)), 'the instructions are the maker\'s');
+    const base = resolve(second.target, profile, 'build/exact-proof-base');
+    const hash = readdirSync(base).find(hash => existsSync(resolve(base, hash, 'run/root-output')));
+    const runOutput = resolve(base, hash, 'run');
+    const originalOut = resolve(first.target, profile, 'build/exact-proof-base', hash, 'out');
+    assert.equal(readFileSync(resolve(runOutput, 'root-output'), 'utf8'), originalOut);
+    assert.ok(readFileSync(resolve(runOutput, 'stdout'), 'utf8').includes(originalOut));
+    assert.equal(readFileSync(resolve(base, hash, 'out/generated.d'), 'utf8'), `generated: ${originalOut}/data.bin`);
     assert.equal(build(second).exact_proof_base, false, 'and base compiles, its include_bytes! read from this target');
+    assert.equal(readFileSync(resolve(runOutput, 'root-output'), 'utf8'), originalOut, 'the build script did not rerun');
   } finally { rmSync(run, { recursive: true, force: true }); }
 }, 120_000);
 
@@ -164,7 +179,7 @@ test('a CARGO_TARGET_DIR keeps nothing, registry crates included, and takes only
     assert.equal(scopes(own).length, 1);
     const next = appOf(resolve(run, 'next'), root);
     keeper(own, root, next).take(next.target, 'app');
-    assert.ok(existsSync(resolve(next.target, profile, '.fingerprint')));
+    assert.ok(existsSync(resolve(next.target, profile, 'build/exact-proof-kit')));
     // And with generations kept, a CARGO_TARGET_DIR that has compiled nothing starts from the registry's, never the checkout's.
     cpSync(store(own), store(shared), { recursive: true });
     const later = appOf(resolve(run, 'later'), root);
@@ -247,7 +262,7 @@ test('a checkout scope whose checkout is gone, or unused for 14 days, is removed
   } finally { rmSync(run, { recursive: true, force: true }); }
 }, 120_000);
 
-test('take removes deps artifacts alongside the fingerprint of an invalidated unit (#2694)', () => {
+test('take removes the whole unit when its dep-info names a foreign output (#2694)', () => {
   const run = realpathSync(mkdtempSync(resolve(tmpdir(), 'exact-kept-invalid-'))), home = resolve(run, 'home');
   try {
     const root = checkout(resolve(run, 'checkout'));
@@ -255,19 +270,15 @@ test('take removes deps artifacts alongside the fingerprint of an invalidated un
     build(first);
     keeper(home, root, first).keep(first.target, 'app', resolve(first.dir, 'Cargo.lock'));
     const [scope] = scopes(home);
-    const gen = readdirSync(scope).filter(name => name.startsWith('gen-')).sort().at(-1);
-    const deps = resolve(scope, gen, profile, 'deps');
-    const depFile = readdirSync(deps).find(name => name.startsWith('exact_proof_base-') && name.endsWith('.d'));
+    const pkg = resolve(generation(scope), 'exact-proof-base');
+    const hash = readdirSync(pkg).find(hash => existsSync(resolve(pkg, hash, 'fingerprint/lib-exact_proof_base')));
+    const out = resolve(pkg, hash, 'out');
+    const depFile = readdirSync(out).find(name => name.endsWith('.d'));
     assert.ok(depFile, 'kept generation contains base dep-info');
-    const hash = /-([0-9a-f]{16})\.d$/.exec(depFile)?.[1];
-    assert.ok(hash);
-    // Simulate a copied unit whose dep-info retained another target's output path.
-    writeFileSync(resolve(deps, depFile), readFileSync(resolve(deps, depFile), 'utf8').replace('@exact-target@', '/unrelated/target'));
+    const dep = resolve(out, depFile);
+    writeFileSync(dep, readFileSync(dep, 'utf8').replace('@exact-target@', '/unrelated/target'));
     keeper(home, root, second).take(second.target, 'app');
-    const restoredDeps = readdirSync(resolve(second.target, profile, 'deps'));
-    const restoredPrints = readdirSync(resolve(second.target, profile, '.fingerprint'));
-    assert.ok(!restoredPrints.some(name => name.endsWith(`-${hash}`)), 'invalidated fingerprint is removed');
-    assert.ok(!restoredDeps.some(name => name.includes(`-${hash}.`)), 'invalidated deps artifacts are removed');
+    assert.ok(!existsSync(resolve(second.target, profile, 'build/exact-proof-base', hash)));
     assert.deepEqual(build(second), { cfg_if: true, exact_proof_base: false, exact_proof_kit: false, chat: false });
   } finally { rmSync(run, { recursive: true, force: true }); }
 }, 120_000);
@@ -276,10 +287,10 @@ test('Android/Linux/Windows triples share kept release crates across worktrees u
   const run = realpathSync(mkdtempSync(resolve(tmpdir(), 'exact-kept-multi-'))), home = resolve(run, 'home');
   const put = (file, body) => { mkdirSync(resolve(file, '..'), { recursive: true }); writeFileSync(file, body); };
   const addUnit = (target, dir, pkg, hash) => {
-    const at = resolve(target, dir), lib = pkg.replaceAll('-', '_');
-    put(resolve(at, '.fingerprint', `${pkg}-${hash}`, `lib-${lib}`), hash);
-    put(resolve(at, 'deps', `lib${lib}-${hash}.rlib`), `${pkg}@${dir}`);
-    const dep = resolve(at, 'deps', `${lib}-${hash}.d`);
+    const at = resolve(target, dir, 'build', pkg, hash), lib = pkg.replaceAll('-', '_');
+    put(resolve(at, 'fingerprint', `lib-${lib}`), hash);
+    put(resolve(at, 'out', `lib${lib}-${hash}.rlib`), `${pkg}@${dir}`);
+    const dep = resolve(at, 'out', `${lib}-${hash}.d`);
     put(dep, `${dep}: /registry/${pkg}/src/lib.rs\n`);
   };
   try {
@@ -317,17 +328,16 @@ test('Android/Linux/Windows triples share kept release crates across worktrees u
     // Second worktree takes all triples cleanly and rewrites .d paths.
     keptForBake(root, { dir: wt2.dir, workspace: wt2.workspace, target: wt2.target, manifest: {} }, 'linux', 'android', 'aarch64-linux-android', { profile: 'release' }, { HOME: home, RUSTUP_TOOLCHAIN: 'fixture', EXACT_UPDATE_TRUST: 'development', CARGO_TARGET_DIR: wt2.target });
     for (const dir of ['release', androidArm, androidX86, linux]) {
-      const prints = readdirSync(resolve(wt2.target, dir, '.fingerprint')).sort();
-      assert.deepEqual(prints, [`cfg-if-${H}1`, `exact-proof-base-${H}2`], dir);
-      const dep = resolve(wt2.target, dir, 'deps', `exact_proof_base-${H}2.d`);
+      assert.deepEqual(units(wt2.target, dir), [`cfg-if/${H}1`, `exact-proof-base/${H}2`], dir);
+      const dep = resolve(wt2.target, dir, 'build/exact-proof-base', H + '2', 'out', `exact_proof_base-${H}2.d`);
       assert.ok(readFileSync(dep, 'utf8').startsWith(`${dep}: `), `rewritten .d in ${dir}`);
     }
 
     // Per-<triple>/<profile> take when host release/ already exists seeds only the missing triple without overwriting host release/ or forging lineage.
     addUnit(wt3.target, 'release', 'cfg-if', H + '9');
     keptCrates({ root, profile: 'release', app: wt3, env: { HOME: home, RUSTUP_TOOLCHAIN: 'fixture', EXACT_UPDATE_TRUST: 'development' } }).take(wt3.target, 'app', 'aarch64-linux-android');
-    assert.deepEqual(readdirSync(resolve(wt3.target, 'release', '.fingerprint')), [`cfg-if-${H}9`], 'existing host release untouched');
-    assert.deepEqual(readdirSync(resolve(wt3.target, androidArm, '.fingerprint')).sort(), [`cfg-if-${H}1`, `exact-proof-base-${H}2`], 'missing android triple seeded');
+    assert.deepEqual(units(wt3.target, 'release'), [`cfg-if/${H}9`], 'existing host release untouched');
+    assert.deepEqual(units(wt3.target, androidArm), [`cfg-if/${H}1`, `exact-proof-base/${H}2`], 'missing android triple seeded');
     assert.equal(existsSync(resolve(wt3.target, 'kept-crates-release.json')), false, 'partial triple seed does not forge coherent generation stamp');
   } finally { rmSync(run, { recursive: true, force: true }); }
 }, 120_000);

@@ -464,20 +464,22 @@ test('GPU edit profile recognizes both authored tables and generated inline TOML
 test('game edits omit bake-only sources but retain runtime, code generation and cross-package includes', () => {
   const dir=mkdtempSync(join(tmpdir(),'exact-game-dev-'));
   try {
-    const path=(pkg,file='lib.rs')=>join(dir,pkg,file), target=join(dir,'target');
+    const path=(pkg,file='lib.rs')=>join(dir,pkg,file), target=join(dir,'target'), build=join(dir,'intermediates');
     const pkg=(id)=>({id,name:id,manifest_path:path(id,'Cargo.toml'),targets:[{kind:['lib'],src_path:path(id)}]});
     const dep=(pkg,kind=null)=>({pkg,dep_kinds:[{kind}]});
-    const metadata={packages:['app-web','core','bake','game','codegen'].map(pkg),resolve:{nodes:[
+    const metadata={build_directory:build,packages:['app-web','core','bake','game','codegen'].map(pkg),resolve:{nodes:[
       {id:'app-web',deps:[dep('core'),dep('bake','build')]},
       {id:'core',deps:[dep('codegen','build')]},{id:'bake',deps:[dep('game')]},
       {id:'game',deps:[]},{id:'codegen',deps:[]},
     ]}};
     const app={manifest:{game:{}},target,workspace:dir,crate:()=> 'app-web'};
-    const deps=join(target,'wasm32-unknown-unknown/web/deps');mkdirSync(deps,{recursive:true});
-    for (const id of ['app-web','core','codegen']) writeFileSync(join(deps,id+'.d'),
-      `unit: ${path(id)}${id==='app-web' ? ' '+path('game','included.rs') : ''}\n`);
-    const build=join(target,'web/build/core-123abc');mkdirSync(build,{recursive:true});
-    writeFileSync(join(build,'output'),`cargo:rerun-if-changed=../game/schema.rs\n`);
+    const unit = id => join(build, 'wasm32-unknown-unknown/web/build', id, '0123456789abcdef/out');
+    for (const id of ['app-web','core','codegen']) {
+      mkdirSync(unit(id), {recursive:true});
+      writeFileSync(join(unit(id), id+'.d'), `unit: ${path(id)}${id==='app-web' ? ' '+path('game','included.rs') : ''}\n`);
+    }
+    const runDir = join(build,'web/build/core/fedcba9876543210/run'); mkdirSync(runDir,{recursive:true}); mkdirSync(join(runDir,'../out'));
+    writeFileSync(join(runDir,'stdout'),`cargo:rerun-if-changed=../game/schema.rs\n`);
     const start=source.indexOf('function gameRuntimeInputs('), end=source.indexOf('\nreadGpuInputs();',start);
     const select=new Function('app','buildEnv','spawnSync','cargoReproducibilityFlags','compilerPaths','resolve','existsSync','readdirSync','readFileSync',
       source.slice(start,end)+';return gameRuntimeInputs;');
@@ -485,7 +487,7 @@ test('game edits omit bake-only sources but retain runtime, code generation and 
     const inputs=new Set([path('app-web'),path('core'),path('game'),path('game','included.rs'),path('game','schema.rs'),path('codegen'),path('unknown')]);
     const selectInputs=run(()=>({status:0,stdout:JSON.stringify(metadata)}));
     assert.deepEqual(selectInputs(inputs),new Set([...inputs].filter(p=>p!==path('game'))));
-    unlinkSync(join(deps,'core.d'));
+    unlinkSync(join(unit('core'),'core.d'));
     assert.equal(selectInputs(inputs),inputs,'missing compiler evidence retains the full rebuild');
     assert.throws(()=>run(()=>({status:1,stderr:'metadata unavailable'}))(inputs),/metadata unavailable/);
     app.manifest={};

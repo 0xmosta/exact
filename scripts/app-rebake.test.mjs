@@ -50,8 +50,8 @@ async function withContractBake(use, {binding=false,watchPackage=false}={}) {
     const plan=()=>readFileSync(resolve(output,`linux-${target}.plan`));
     const run=()=>{const r=spawnSync(resolve(app.target,target,'debug',name+'-linux'),[],{encoding:'utf8'});assert.equal(r.status,0,r.stderr);return r.stdout;};
     const scriptDir=(kind='linux')=>{
-      const builds=resolve(app.target,target,'debug/build');
-      const unit=readdirSync(builds).find(name=>name.startsWith(app.crate(kind)+'-') && existsSync(resolve(builds,name,kind === 'binding' ? 'out/binding.rs' : 'out/ran')));
+      const builds=resolve(app.target,target,'debug/build',app.crate(kind));
+      const unit=readdirSync(builds).find(name=>existsSync(resolve(builds,name,kind === 'binding' ? 'out/binding.rs' : 'out/ran')));
       assert.ok(unit, 'the bake must leave its build-script marker');
       return resolve(builds,unit);
     };
@@ -141,7 +141,7 @@ for (const entry of ['socket', 'unreadable file', 'unreadable directory', 'linke
         const build = bake(); assert.ok(plan().includes(Buffer.from('PACKAGE_OK')));
         assert.ok(build.watchedDirectories.some(({path}) => path === pkg), 'a watched package must retain its entry inventory');
         // This fixture explicitly watches the directory, including its unused entries.
-        const watches=readFileSync(resolve(scriptDir(),'output'),'utf8').split('\n');
+        const watches=readFileSync(resolve(scriptDir(),'run/stdout'),'utf8').split('\n');
         assert.ok(watches.includes(`cargo:rerun-if-changed=${pkg}`),'the package directory must actually be watched');
         const stamp=()=>statSync(resolve(scriptDir(),'out/ran'),{bigint:true}).mtimeNs;
         const first=stamp(), expected=plan();

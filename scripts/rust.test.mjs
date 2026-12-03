@@ -356,9 +356,10 @@ for (const configuration of ['string', 'array', 'cfg', 'build', 'forced-encoded'
     assert.equal(instance.exports.probe(), 42);
     if (process.platform === 'darwin') assert.ok(built.variants.native.bytes.length > 0);
     for (const target of ['wasm32-unknown-unknown', ...(process.platform === 'darwin' ? [`${process.arch === 'arm64' ? 'aarch64' : 'x86_64'}-apple-darwin`] : [])]) {
-      const fingerprints = resolve(app.target, 'rust-modules', target, 'debug/.fingerprint');
-      const crate = readdirSync(fingerprints).find(name => name.startsWith('path-probe-'));
-      const flags = JSON.parse(readFileSync(resolve(fingerprints, crate, 'lib-path_probe.json'))).rustflags;
+      const units = resolve(app.target, 'rust-modules', target, 'debug/build/path-probe');
+      const fingerprint = readdirSync(units).map(hash => resolve(units, hash, 'fingerprint/lib-path_probe.json')).find(existsSync);
+      assert.ok(fingerprint);
+      const flags = JSON.parse(readFileSync(fingerprint)).rustflags;
       assert.ok(flags.includes(`--remap-path-prefix=${app.target}/rust-modules=/rust-modules`));
       assert.equal(flags.includes('-Clink-arg=-Wl,-install_name,@rpath/app.module.dylib'), target.includes('apple'));
       if (target.includes('apple')) assert.ok(flags.some(flag => flag.startsWith('--cfg=exact_apple_deployment_targets=')));

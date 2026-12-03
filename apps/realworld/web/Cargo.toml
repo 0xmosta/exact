@@ -29,3 +29,7 @@ exact-render = { path = "../../../host/render" }
 
 [build-dependencies]
 exact-js-bake = { path = "../../../js/bake" }
+
+[lints.cargo]
+# The entry the bake generates names exact-logic only with Rust updates on or a preload.
+unused_dependencies = "allow"

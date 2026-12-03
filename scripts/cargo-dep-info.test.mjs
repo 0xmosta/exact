@@ -1,5 +1,3 @@
-// Unit tests for unitDepInfo across Cargo legacy deps/ and 1.100 build/<pkg>/<hash>/out layouts,
-// including crates whose name starts with `lib`, Windows DLL/import-lib pairs, and MSVC `.lib` staticlibs.
 import { test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -13,28 +11,29 @@ function makeCase(fn) {
   finally { rmSync(root, { recursive: true, force: true }); }
 }
 
-test('unitDepInfo keeps crate names starting with lib intact for non-lib-prefixed outputs across all lookups', () => {
-  for (const [ext, prefix] of [['.so', 'lib'], ['.dylib', 'lib'], ['.a', 'lib'], ['.rlib', 'lib'], ['.rmeta', 'lib'], ['.dll', ''], ['.wasm', ''], ['.lib', '']]) {
+test('unitDepInfo keeps crate names starting with lib intact for non-lib-prefixed outputs', () => {
+  for (const [ext, prefix] of [['.so', 'lib'], ['.dylib', 'lib'], ['.a', 'lib'], ['.rlib', 'lib'], ['.rmeta', 'lib'], ['.dll', ''], ['.wasm', ''], ['.lib', ''], ['', '']]) {
     const stem = prefix + 'libfoo';
-    const modes = ext === '.rmeta' ? ['deps-hashed', 'out-direct'] : ['deps-unhashed', 'deps-hashed', 'out-unhashed', 'out-hashed', 'out-direct'];
+    const modes = !ext ? ['out-unhashed'] : ext === '.rmeta' ? ['out-direct'] : ['out-hashed', 'out-direct'];
     for (const mode of modes) {
       makeCase(root => {
         const profile = resolve(root, 'target/release');
-        const src = resolve(root, 'src/lib.rs');
-        const out = resolve(profile, 'build/libfoo/a11ce/out');
-        const unitDir = mode.startsWith('deps') ? resolve(profile, 'deps') : out;
-        const unitFile = mode.endsWith('hashed') || mode === 'out-direct' ? `${stem}-a11ce${ext}` : `${stem}${ext}`;
-        const depFile = mode.endsWith('hashed') || mode === 'out-direct' ? 'libfoo-a11ce.d' : 'libfoo.d';
-        mkdirSync(unitDir, { recursive: true });
+        const executable = mode === 'out-unhashed';
+        const src = resolve(root, executable ? 'src/main.rs' : 'src/lib.rs');
+        const out = resolve(profile, 'build/libfoo/a11ce00000000000/out');
+        const hash = mode === 'out-hashed' || mode === 'out-direct' ? '-a11ce00000000000' : '';
+        const unitFile = `${stem}${hash}${ext}`;
+        const depFile = `libfoo${hash}.d`;
+        mkdirSync(out, { recursive: true });
         mkdirSync(profile, { recursive: true });
-        const reported = mode === 'out-direct' ? resolve(out, unitFile) : ext === '.rmeta' ? resolve(unitDir, unitFile) : resolve(profile, `${stem}${ext}`);
+        const reported = mode === 'out-direct' ? resolve(out, unitFile) : resolve(profile, `${stem}${ext}`);
         writeFileSync(reported, 'selected-bytes');
-        writeFileSync(resolve(unitDir, unitFile), 'selected-bytes');
-        const expected = resolve(unitDir, depFile);
+        writeFileSync(resolve(out, unitFile), 'selected-bytes');
+        const expected = resolve(out, depFile);
         writeFileSync(expected, `${expected}: ${src}\n`);
-        // Decoy `foo.d` tests that `.dll`/`.wasm`/`.lib` never strip `lib` from a crate named `libfoo`.
+        // Non-lib-prefixed products retain `lib` in the crate name.
         if (!prefix) {
-          const decoy = resolve(unitDir, depFile.replace(/^lib/, ''));
+          const decoy = resolve(out, depFile.replace(/^lib/, ''));
           writeFileSync(decoy, `${decoy}: ${src}\n`);
         }
         const metadata = {
@@ -49,8 +48,8 @@ test('unitDepInfo keeps crate names starting with lib intact for non-lib-prefixe
         const message = {
           package_id: 'pkg-libfoo',
           filenames,
-          executable: null,
-          target: { name: 'libfoo', src_path: src, kind: ['cdylib'] },
+          executable: executable ? reported : null,
+          target: { name: 'libfoo', src_path: src, kind: [executable ? 'bin' : 'cdylib'] },
         };
         assert.equal(unitDepInfo(message, root, metadata), expected, `${ext} ${mode}`);
       });
@@ -61,15 +60,15 @@ test('unitDepInfo keeps crate names starting with lib intact for non-lib-prefixe
 test('unitDepInfo ignores Windows .dll.lib import libraries when resolving a copied DLL', () => {
   makeCase(root => {
     const profile = resolve(root, 'target/x86_64-pc-windows-msvc/release');
-    const out = resolve(profile, 'build/game-gpu/a11ce/out');
+    const out = resolve(profile, 'build/game-gpu/a11ce00000000000/out');
     const src = resolve(root, 'src/lib.rs');
     mkdirSync(out, { recursive: true });
     const imp = resolve(profile, 'game_gpu.dll.lib');
     const dll = resolve(profile, 'game_gpu.dll');
     writeFileSync(imp, 'import-lib');
     writeFileSync(dll, 'dll-bytes');
-    writeFileSync(resolve(out, 'game_gpu-a11ce.dll'), 'dll-bytes');
-    const expected = resolve(out, 'game_gpu-a11ce.d');
+    writeFileSync(resolve(out, 'game_gpu-a11ce00000000000.dll'), 'dll-bytes');
+    const expected = resolve(out, 'game_gpu-a11ce00000000000.d');
     writeFileSync(expected, `${expected}: ${src}\n`);
     const metadata = {
       target_directory: resolve(root, 'target'),
@@ -83,8 +82,54 @@ test('unitDepInfo ignores Windows .dll.lib import libraries when resolving a cop
       target: { name: 'game_gpu', src_path: src, kind: ['cdylib'] },
     };
     assert.equal(unitDepInfo(message, root, metadata), expected);
-    // Ensure dirname import isn't unused if extended.
-    assert.equal(dirname(expected), out);
+  });
+});
+
+test.each(['build-script', 'windows-build-script'])('unitDepInfo resolves a %s with a null executable', kind => {
+  makeCase(root => {
+    const out = resolve(root, 'intermediate/debug/build/artifact-probe/29d092c8efdae7f4/out');
+    const artifact = resolve(out, kind === 'windows-build-script' ? 'build_script_build.exe' : 'build_script_build');
+    const src = resolve(root, 'build.rs');
+    const expected = resolve(out, 'build_script_build.d');
+    mkdirSync(out, { recursive: true });
+    writeFileSync(artifact, 'build script');
+    const message = {
+      reason: 'compiler-artifact',
+      filenames: [artifact],
+      executable: null,
+      target: { name: 'build-script-build', src_path: src, kind: ['custom-build'] },
+    };
+    assert.throws(() => unitDepInfo(message, root), /no matching rustc unit/);
+    writeFileSync(expected, `${expected}: build.rs\n`);
+    assert.equal(unitDepInfo(message, root), expected);
+  });
+});
+
+test('unitDepInfo resolves an uplifted example to its rustc dep-info', () => {
+  makeCase(root => {
+    const metadata = {
+      target_directory: resolve(root, 'products'),
+      build_directory: resolve(root, 'intermediate'),
+      packages: [{ id: 'probe', name: 'artifact-probe' }],
+    };
+    const artifact = resolve(metadata.target_directory, 'debug/examples/demo-run');
+    const out = resolve(metadata.build_directory, 'debug/build/artifact-probe/5de76d4165ba5f7d/out');
+    const src = resolve(root, 'examples/demo-run.rs');
+    const expected = resolve(out, 'demo_run.d');
+    mkdirSync(dirname(artifact), { recursive: true });
+    mkdirSync(out, { recursive: true });
+    writeFileSync(artifact, 'example');
+    writeFileSync(resolve(dirname(artifact), 'demo-run.d'), `${artifact}: ${src}\n`);
+    writeFileSync(resolve(out, 'demo_run'), 'example');
+    writeFileSync(expected, `${expected}: examples/demo-run.rs\n`);
+    const message = {
+      reason: 'compiler-artifact',
+      package_id: 'probe',
+      filenames: [artifact],
+      executable: artifact,
+      target: { name: 'demo-run', src_path: src, kind: ['example'] },
+    };
+    assert.equal(unitDepInfo(message, root, metadata), expected);
   });
 });
 
@@ -111,7 +156,7 @@ test('crateDir and fresh find the nearest [package] Cargo.toml even under a path
     assert.equal(crateDir(schema), crate);
     assert.equal(crateDir(src), crate);
     assert.equal(crateDir(wsFile), null);
-    assert.equal(crateDir(resolve(target, 'build/exact-kernel-1234/out/gen.rs')), null);
+    assert.equal(crateDir(resolve(target, 'build/exact-kernel/0123456789abcdef/out/gen.rs')), null);
     writeFileSync(dep, `${product}: ${src} ${schema} ${wsFile}\n`);
     writeFileSync(product, 'bin');
     assert.equal(fresh(product, dep), true);

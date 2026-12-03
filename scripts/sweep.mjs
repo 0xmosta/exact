@@ -7,8 +7,8 @@
 // the next read (macOS and Linux relatime). Preserve the nanoseconds of the mtime
 // because Cargo compares inputs against the dep-info file at that precision.
 //
-// Cargo can hold separate locks for target and build directories. Rename under both
-// locks, fingerprints first. Take rustc's session locks before moving its caches.
+// Hold Cargo's profile locks while moving files. Rename each unit atomically with
+// its fingerprint. Take rustc's session locks before moving its caches.
 // Delete after releasing the locks.
 import { constants, closeSync, existsSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, rmSync, statfsSync, statSync, writeFileSync } from 'node:fs';
 import { spawn } from 'node:child_process';
@@ -21,7 +21,10 @@ import process from 'node:process';
 const KEEP = 7 * 86_400_000, EVERY = 3_600_000;
 const RESET = 86_400; // 1970-01-02, in seconds: older than any real mtime
 const LEDGER = '.exact-sweep.json', LOG = '.exact-sweep.log', ASIDE = '.exact-swept';
-const HASH = /-([0-9a-f]{16})(?:\.|$)/;
+const UNIT_HASH = /^[0-9a-f]{16}$/;
+const CARGO_LOCKS = ['.cargo-build-lock', '.cargo-lock', '.cargo-artifact-lock'];
+// Cargo before 1.100 wrote these directories. Nothing reads them.
+const OBSOLETE = ['.fingerprint', 'deps'];
 // Incremental objects only: `<unit>-<16 hex>.<25 base-36 CGU id>.<7 base-36 tag>.rcgu.o`.
 // Non-incremental objects (`-cgu.<N>.rcgu.o`) carry codegen unit indices, not rebuild tags.
 const RCGU = /^(.+-[0-9a-f]{16})\.[0-9a-z]{25}\.([0-9a-z]{7})\.rcgu\.o$/;
@@ -92,9 +95,22 @@ function assertAccessTimes(target, resetAccess) {
   if (!seen) throw Object.assign(new Error(`${target}: this filesystem does not record reads (noatime), so the sweep cannot tell which units builds use`), { code: 'NOATIME' });
 }
 
-const profiles = target => [target, ...readdirSync(target, { withFileTypes: true }).filter(e => e.isDirectory()).map(e => resolve(target, e.name))]
-  .flatMap(dir => readdirSync(dir, { withFileTypes: true }).filter(e => e.isDirectory()).map(e => resolve(dir, e.name)))
-  .filter(dir => existsSync(resolve(dir, '.fingerprint')));
+const isDirectory = path => lstatSync(path, { throwIfNoEntry: false })?.isDirectory();
+const entries = dir => readdirSync(dir, { withFileTypes: true });
+function directories(dir) {
+  if (!isDirectory(dir)) return [];
+  try { return entries(dir).filter(e => e.isDirectory()).map(e => resolve(dir, e.name)); }
+  catch (error) { if (error.code === 'ENOENT') return []; throw error; }
+}
+const cargoProfile = dir => CARGO_LOCKS.some(name => lstatSync(resolve(dir, name), { throwIfNoEntry: false })?.isFile());
+function* profiles(target) {
+  for (const dir of directories(target)) {
+    const name = basename(dir);
+    if (name === ASIDE || name === 'node_modules' || name.endsWith('.app') || name.endsWith('.dSYM')) continue;
+    if (cargoProfile(dir)) yield dir;
+    else yield* profiles(dir);
+  }
+}
 
 function cargoUsesProfileLocks(dir) {
   if (platform() !== 'linux') return true;
@@ -102,8 +118,6 @@ function cargoUsesProfileLocks(dir) {
   try { return statfsSync(dir).type !== 0x6969; }
   catch { return false; }
 }
-
-const isDirectory = path => lstatSync(path, { throwIfNoEntry: false })?.isDirectory();
 
 /** Read archive metadata by offset. Object payloads can be hundreds of MB. */
 function archiveTags(path, unit) {
@@ -153,29 +167,19 @@ function archiveTags(path, unit) {
   } finally { if (fd !== undefined) closeSync(fd); }
 }
 
-function* obsoleteRcguObjects(depsDir) {
-  const objects = new Map(), outputs = new Map();
-  for (const entry of readdirSync(depsDir, { withFileTypes: true })) {
-    const { name } = entry;
-    if (name.endsWith('.rcgu.o')) {
-      const match = RCGU.exec(name);
-      if (!match || !entry.isFile()) continue;
-      const [, unit, tag] = match;
-      if (!objects.has(unit)) objects.set(unit, []);
-      objects.get(unit).push({ name, tag });
-    } else if (!name.endsWith('.rmeta') && !name.endsWith('.d')) {
-      for (const [, hash] of name.matchAll(/-([0-9a-f]{16})(?=[.-]|$)/g)) {
-        outputs.set(hash, outputs.has(hash) || !entry.isFile() ? null : name);
-      }
-    }
+function* obsoleteRcguObjects(out) {
+  const objects = [], outputs = [];
+  for (const file of entries(out)) {
+    const match = RCGU.exec(file.name);
+    if (match && file.isFile()) objects.push(match);
+    else if (!/\.(rcgu\.o|rmeta|d)$/.test(file.name)) outputs.push(file);
   }
-  for (const [unit, files] of objects) {
-    const archive = `lib${unit}.rlib`;
-    if (outputs.get(unit.slice(-16)) !== archive) continue;
-    const tags = archiveTags(resolve(depsDir, archive), unit);
-    if (!tags?.size) continue;
-    for (const { name, tag } of files) if (!tags.has(tag)) yield resolve(depsDir, name);
-  }
+  if (!objects.length) return;
+  if (outputs.length !== 1 || !outputs[0].isFile() || !outputs[0].name.endsWith('.rlib')) return;
+  const archive = outputs[0].name, unit = archive.slice(3, -5);
+  const tags = archiveTags(resolve(out, archive), unit);
+  if (!tags?.size) return;
+  for (const [file, stem, tag] of objects) if (stem === unit && !tags.has(tag)) yield resolve(out, file);
 }
 
 function withSessionLocks(cache, names, lock, move) {
@@ -304,33 +308,37 @@ export async function sweep(target, now = Date.now()) {
       const at = relative(target, dir), prefix = `${at}#`, locks = [];
       try {
         if (cargoUsesProfileLocks(dir)) {
-          for (const name of ['.cargo-lock', '.cargo-build-lock']) {
+          for (const name of CARGO_LOCKS) {
             const fd = lock(resolve(dir, name));
             if (fd === null) break;
             locks.push(fd);
           }
         }
-        if (locks.length < 2) {
+        if (locks.length < CARGO_LOCKS.length) {
           for (const [key, t] of Object.entries(oldUnits)) if (key.startsWith(prefix)) units[key] = t;
           for (const [key, t] of Object.entries(oldCaches)) if (key.startsWith(prefix)) caches[key] = t;
           continue;
         }
-        const stale = new Set(), fingerprints = resolve(dir, '.fingerprint');
-        for (const name of readdirSync(fingerprints)) {
-          const hash = HASH.exec(name)?.[1];
-          if (!hash) continue;
-          const unit = resolve(fingerprints, name), files = readdirSync(unit).map(f => resolve(unit, f));
-          const key = prefix + hash, read = files.some(f => statSync(f).atimeMs > RESET * 1000);
-          units[key] = read || !(key in oldUnits) ? now : oldUnits[key];
-          if (now - units[key] > KEEP) { stale.add(hash); delete units[key]; move(unit); continue; }
-          for (const f of files) resetAccess(f);
+        let count = 0;
+        const discard = path => { move(path); count++; };
+        for (const name of OBSOLETE) {
+          const path = resolve(dir, name);
+          if (isDirectory(path)) discard(path);
         }
-        let count = stale.size;
-        for (const sub of ['deps', 'build', 'examples']) {
-          const d = resolve(dir, sub);
-          if (sub === 'deps' ? !isDirectory(d) : !existsSync(d)) continue;
-          if (stale.size) for (const name of readdirSync(d)) if (stale.has(HASH.exec(name)?.[1])) move(resolve(d, name));
-          if (sub === 'deps') for (const path of obsoleteRcguObjects(d)) { move(path); count++; }
+        for (const pkg of directories(resolve(dir, 'build'))) {
+          const children = directories(pkg).filter(unit => UNIT_HASH.test(basename(unit)));
+          if (!children.length && /-[0-9a-f]{16}$/.test(basename(pkg))) { discard(pkg); continue; }
+          for (const unit of children) {
+            const hash = basename(unit), fingerprint = resolve(unit, 'fingerprint');
+            if (!isDirectory(fingerprint)) continue;
+            const files = entries(fingerprint).filter(e => e.isFile()).map(e => resolve(fingerprint, e.name));
+            const key = prefix + hash, read = files.some(f => statSync(f).atimeMs > RESET * 1000);
+            units[key] = read || !(key in oldUnits) ? now : oldUnits[key];
+            if (now - units[key] > KEEP) { delete units[key]; discard(unit); continue; }
+            for (const file of files) resetAccess(file);
+            const out = resolve(unit, 'out');
+            if (!existsSync(resolve(unit, 'run')) && isDirectory(out)) for (const path of obsoleteRcguObjects(out)) discard(path);
+          }
         }
         const incremental = resolve(dir, 'incremental');
         if (isDirectory(incremental)) count += sweepIncremental(incremental, now, move, lock, { prefix, oldCaches, caches, remember });
@@ -363,7 +371,7 @@ const REMADE = new Set(['apple-extension-module-cache', 'apple-modules', 'apple-
   'native-reuse', 'native-runs', 'proof-web', 'proof-web-inputs.json', 'push-tools', 'rust-bake', 'rust-dev', 'rust-modules',
   'rust-sign', 'web-bakes', 'web-dist', 'web-dist-resident', 'web-dist-stages', 'web-js-gpu', 'web-js-modules', 'web-loops',
   'web-opt', 'web-runs']);
-const CARGO_CONTENTS = new Set(['.fingerprint', 'build', 'deps', 'examples', 'incremental']);
+const CARGO_CONTENTS = new Set([...OBSOLETE, 'build', 'examples', 'incremental']);
 const RECORDS = new Set(['traces', 'web-receipts', 'native-receipts']);
 // bakeOutput and appleArtifacts put the trust below these components. A Mac's assembled
 // .app sits beside them, with no trust in its name, so keep it for symbolication.
@@ -384,9 +392,7 @@ const bootstrapping = path => {
   try { return process.kill(pid, 0); }
   catch (error) { if (error.code === 'ESRCH') return false; if (error.code === 'EPERM') return true; throw error; }
 };
-const cargoLock = dir => lstatSync(resolve(dir, '.cargo-lock'), { throwIfNoEntry: false })?.isFile();
 const cacheTag = dir => lstatSync(resolve(dir, 'CACHEDIR.TAG'), { throwIfNoEntry: false })?.isFile();
-const entries = dir => readdirSync(dir, { withFileTypes: true });
 
 function trustOutputs(dir, components, remove, kept) {
   for (const entry of entries(dir)) {
@@ -402,22 +408,25 @@ function trustOutputs(dir, components, remove, kept) {
 }
 
 /** Find the locks in Exact's outputs, and the Cargo profiles whose build files it can reclaim.
- * Cargo can omit CACHEDIR.TAG when Exact created the target first. Its profile lock and
- * fingerprint directory identify a profile under the target or a target triple. */
+ * Cargo can omit CACHEDIR.TAG when Exact created the target first. Its locks identify
+ * profiles under the target or under a target triple. */
 function buildLocks(target) {
-  const locks = [], leases = [], profiles = new Set();
+  const locks = new Map(), leases = [], profiles = new Set();
   const visit = (dir, managed = false) => {
-    const profile = cargoLock(dir) && lstatSync(resolve(dir, '.fingerprint'), { throwIfNoEntry: false })?.isDirectory();
-    if (profile) profiles.add(dir);
+    const profile = cargoProfile(dir);
+    if (profile) {
+      profiles.add(dir);
+      for (const name of CARGO_LOCKS) locks.set(resolve(dir, name), true);
+    }
     for (const entry of entries(dir)) {
       const name = entry.name, path = resolve(dir, name);
       if (name === APP_USE || path === resolve(target, LEDGER + '.lock')) continue;
       if (entry.isSymbolicLink() && (LOCK.test(name) || name.endsWith('.leases'))) throw new Error(`cannot inspect linked build lock or lease directory ${path}`);
-      if (entry.isFile() && LOCK.test(name)) locks.push(path);
+      if (entry.isFile() && LOCK.test(name)) locks.set(path, locks.has(path));
       else if (entry.isDirectory() && name.endsWith('.leases')) leases.push(path);
       else if (entry.isDirectory() && !name.endsWith('.app') && name !== 'node_modules' && !(profile && CARGO_CONTENTS.has(name))) {
         if (managed || dir === target && (REMADE.has(name) || Object.hasOwn(TRUSTED, name) || name === '.apple-cargo-locks')) visit(path, true);
-        else if (cargoLock(path) || dir === target && (cacheTag(path) || /^[a-z0-9_]+-[a-z0-9_]+-[a-z0-9_-]+$/.test(name))) visit(path);
+        else if (cargoProfile(path) || dir === target && (cacheTag(path) || /^[a-z0-9_]+-[a-z0-9_]+-[a-z0-9_-]+$/.test(name))) visit(path);
       }
     }
   };
@@ -484,10 +493,10 @@ export async function clean(target, { dryRun = false } = {}) {
       if (!acquire(resolve(target, name), true)) return { status: 'busy', remove: [], kept: [], held };
     }
     const { locks, leases, profiles } = buildLocks(target);
-    for (const path of locks) {
+    for (const [path, create] of locks) {
       if (basename(path) === BOOTSTRAP) {
         if (bootstrapping(path)) held.push(path);
-      } else acquire(path, false);
+      } else acquire(path, create);
     }
     if (leases.length) {
       const { leasedGenerations } = await import('../host/web/generations.mjs');
@@ -497,7 +506,7 @@ export async function clean(target, { dryRun = false } = {}) {
       }
     }
     if (held.length) return { status: 'busy', remove: [], kept: [], held };
-    const { remove, kept } = cleanable(target, profiles, locks);
+    const { remove, kept } = cleanable(target, profiles, locks.keys());
     if (dryRun) return { status: 'ok', remove, kept, held };
     aside = mkdtempSync(resolve(target, '.exact-clean-'));
     for (const path of remove) {
@@ -549,6 +558,10 @@ async function cleanCommand(args) {
 
 if (import.meta.main) {
   if (process.argv[2] === 'clean') process.exit(await cleanCommand(process.argv.slice(3)));
+  if (process.argv[2]?.startsWith('-')) {
+    console.error('usage: bun scripts/sweep.mjs [<target>] | bun scripts/sweep.mjs clean <app-dir> [--dry-run] [--json]');
+    process.exit(2);
+  }
   const removed = await sweep(resolve(process.argv[2] ?? 'target'));
   if (process.stdout.isTTY) console.log(Object.keys(removed).length ? removed : 'nothing unused for a week');
 }

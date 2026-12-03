@@ -881,7 +881,7 @@ export function cargoTests(root, manifest, packages, args = []) {
   const host = /^host: (\S+)$/m.exec(spawnSync('rustc', ['-vV'], { cwd: root, encoding: 'utf8' }).stdout)?.[1];
   const libraryPath = process.platform === 'darwin' ? 'DYLD_FALLBACK_LIBRARY_PATH' : 'LD_LIBRARY_PATH';
   const fallback = process.platform === 'darwin' ? `${homedir()}/lib:/usr/local/lib:/usr/lib` : '';
-  const libraries = [...linked, join(target, 'debug'), join(target, 'debug', 'deps'), join(sysroot, 'lib', 'rustlib', host ?? '', 'lib'), join(sysroot, 'lib'), process.env[libraryPath] ?? fallback].filter(Boolean).join(':');
+  const libraries = [...linked, join(target, 'debug'), join(sysroot, 'lib', 'rustlib', host ?? '', 'lib'), join(sysroot, 'lib'), process.env[libraryPath] ?? fallback].filter(Boolean).join(':');
   const failed = [];
   for (const b of binaries) {
     const p = byId.get(b.package_id), dir = dirname(p.manifest_path), [major, minor, patch] = p.version.split(/[.+-]/);

@@ -1,3 +1,7 @@
+[unstable]
+# The web nightly (`WEB_TOOLCHAIN`) reads a manifest's `[lints.cargo]` only with this; stable Cargo skips `[unstable]`.
+cargo-lints = true
+
 # All game profiles use the same non-contracting floating-point operations.
 [build]
 rustflags = ["-C", "llvm-args=-fp-contract=off"]

@@ -1900,7 +1900,6 @@ dependencies = [
  "contract",
  "contract-syntax",
  "exact-color",
- "exact-filesystem",
  "exact-gpu-reflect",
  "exact-kernel",
  "exact-logic-abi",
@@ -4257,7 +4256,6 @@ version = "0.1.0"
 dependencies = [
  "contract",
  "exact-kernel",
- "exact-linux",
  "exact-painted",
  "serde_json",
  "tiny-skia 0.12.0",

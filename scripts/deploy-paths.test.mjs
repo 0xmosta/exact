@@ -357,7 +357,7 @@ test('async names the suites of each failure its log attributes', () => {
   expect(owners('test', '', ['test: -p exact-painted --lib a::b', 'test: exact-web (lib test) does not compile'])).toEqual({'test: -p exact-painted --lib a::b': ['cargo:exact-painted'], 'test: exact-web (lib test) does not compile': ['cargo:exact-web']});
   // Name and own a build script that failed, a binary that failed with no failing test (it crashed) and a Bun file
   // whose code threw outside its tests
-  const cargo = ['error: failed to run custom build command for `exact-svg v0.1.0 (/x/svg)`', '     Running unittests src/lib.rs (target/debug/deps/a)',
+  const cargo = ['error: failed to run custom build command for `exact-svg v0.1.0 (/x/svg)`', '     Running unittests src/lib.rs (target/debug/build/a/0123456789abcdef/out/a-0123456789abcdef)',
     'error: test failed, to rerun pass `-p exact-render --lib`'].join('\n');
   const named = failures('test', cargo, 101);
   expect(named).toEqual(['test: exact-svg build script failed', 'test: -p exact-render --lib did not finish']);
@@ -1234,14 +1234,21 @@ test('unchanged production web roots stay current and source edits publish', asy
 test('unitDepInfo uses hard-link identity when two Cargo units produce identical bytes', () => {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'exact-unit-dep-')));
   try {
-    const target = join(dir, 'target'), debug = join(target, 'debug'), deps = join(debug, 'deps');
-    mkdirSync(deps, { recursive: true });
+    const target = join(dir, 'target'), debug = join(target, 'debug');
     const bytes = Buffer.from('same-binary-bytes');
     const src = join(dir, 'src/main.rs');
-    const first = join(deps, 'bin_pkg-aaaa1111'), second = join(deps, 'bin_pkg-bbbb2222');
+    const unit = hash => {
+      const out = join(debug, 'build/bin-pkg', hash, 'out');
+      mkdirSync(out, { recursive: true });
+      return join(out, 'bin_pkg');
+    };
+    const first = unit('aaaa111100000000'), second = unit('bbbb222200000000');
     const firstDep = `${first}.d`, secondDep = `${second}.d`, copied = join(debug, 'bin-pkg');
+    const sharedTime = 1_700_000_000;
     writeFileSync(first, bytes);
     writeFileSync(second, bytes);
+    utimesSync(first, sharedTime, sharedTime);
+    utimesSync(second, sharedTime, sharedTime);
     writeFileSync(firstDep, `${firstDep}: ${src}\n`);
     writeFileSync(secondDep, `${secondDep}: ${src}\n`);
     linkSync(second, copied);
@@ -1250,6 +1257,10 @@ test('unitDepInfo uses hard-link identity when two Cargo units produce identical
     expect(unitDepInfo(message, dir, metadata)).toBe(secondDep);
     rmSync(copied);
     writeFileSync(copied, bytes);
+    utimesSync(copied, sharedTime + 1, sharedTime + 1);
+    utimesSync(second, sharedTime + 1, sharedTime + 1);
+    expect(unitDepInfo(message, dir, metadata)).toBe(secondDep);
+    utimesSync(first, sharedTime + 1, sharedTime + 1);
     expect(() => unitDepInfo(message, dir, metadata)).toThrow(/ambiguous rustc unit dep-info for bin-pkg/);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });

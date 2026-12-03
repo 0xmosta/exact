@@ -841,7 +841,7 @@ export function gpuBindgen(metadata, roots) {
  * Package GPU modules build separately, from their generated workspaces, even when the app has no gpu/ crate. */
 function bindgenFinding(dir, workspace, options) {
   const game = resolve(import.meta.dir, '../game/Cargo.toml');
-  const pin = existsSync(game) ? String(Bun.TOML.parse(readFileSync(game, 'utf8')).workspace?.dependencies?.['wasm-bindgen'] ?? '').replace(/^=/, '') : '';
+  const pin = existsSync(game) ? String(Bun.TOML.parse(readFileSync(game, 'utf8')).workspace?.metadata?.['sdk-dependencies']?.['wasm-bindgen'] ?? '').replace(/^=/, '') : '';
   const read = (path) => { try { return Bun.TOML.parse(readFileSync(path, 'utf8')); } catch { return null; } };
   const app = String(read(resolve(dir, 'gpu/Cargo.toml'))?.package?.name ?? '').match(/^(.+)-gpu$/)?.[1];
   if (!pin || !app) return null;

@@ -47,8 +47,8 @@ lifetime do not compete with decoded images for atlas space.
 
 Five `#[expect(single_use_lifetimes)]` attributes are `#[allow]`. The false
 positive they expect ([rust-lang/rust#129255](https://github.com/rust-lang/rust/issues/129255))
-is not reported by the pinned toolchain (`rust-toolchain.toml`, Rust 1.97), so
-an `expect` warns that it is unfulfilled.
+is not reported by the pinned toolchain (`rust-toolchain.toml`), so an `expect`
+warns that it is unfulfilled.
 
 ## Cargo workspace boundary
 

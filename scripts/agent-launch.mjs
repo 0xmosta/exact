@@ -744,14 +744,14 @@ export function depInfoInputs(bin, info = `${bin}.d`, base = process.cwd()) {
   return line.slice(line.indexOf(': ') + 2).split(/(?<!\\) /).filter(Boolean).map(p => resolve(base, p.replace(/\\ /g, ' ')));
 }
 
-// A build script's output (`…/build/<pkg>/out/…`) is rewritten whenever another
+// A build script's output (`…/build/<pkg>/<hash>/out/…`) is rewritten whenever another
 // build reruns that script with other variables (the web build does, for its
 // render pass) without its sources changing; those sources are in the dep-info
 // themselves, so they, not the output, decide. A bake made before Cargo for a
 // linked plan (`….baked/`, scripts/linked-plan.mjs) names its own in its record,
 // and so decides for the copy of it Cargo compiles (`bake-compiled/<digest>/`,
 // `compiledBakeDir`), which the first build of those bytes writes after its start.
-const GENERATED = /\/build\/[^/]+\/out\/|\.baked\/|\/bake-compiled\/[0-9a-f]+\//;
+const GENERATED = /\/build\/[^/]+\/[0-9a-f]{16}\/out\/|\.baked\/|\/bake-compiled\/[0-9a-f]+\//;
 // Bare dep-info records optional directories even while absent and carries no
 // entry types. A receipt's inventory distinguishes a deleted extensionless file.
 const DIRECTORY_WATCH = /\/[^./]+$/;

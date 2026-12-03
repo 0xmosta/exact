@@ -49,7 +49,7 @@ test("a failed build's summary keeps the compiler's first error", () => {
 // mixed app's bake says its refusals there (js/bake, the generated shell's build.rs).
 test("a failed build script's stderr is said under Cargo's line", () => {
   const line = 'error: failed to run custom build command for `demo-web v0.1.0 (/app/.exact/shells/web)`';
-  const ran = "process didn't exit successfully: `/app/target/debug/build/demo-web-1/build-script-build` (exit status: 1)";
+  const ran = "process didn't exit successfully: `/app/target/debug/build/demo-web/0123456789abcdef/out/build_script_build` (exit status: 1)";
   const failed = (stderr, { stdout = ['cargo:rerun-if-env-changed=EXACT_VARIANT'], causes = [ran], note = false } = {}) => [
     '   Compiling demo-web v0.1.0 (/app/.exact/shells/web)',
     line,
@@ -79,7 +79,7 @@ test("a failed build script's stderr is said under Cargo's line", () => {
   expect(webBuildFailure(failed(['refused'], { stdout: ['cargo:rerun-if-changed=x', 'error: on stdout'] }))).toEqual(said('error: on stdout', 'refused'));
   // A script that wrote nothing to stderr: how it ended, and what it wrote to stdout besides Cargo's directives.
   expect(webBuildFailure(failed(null, { stdout: ['cargo:rerun-if-changed=x', 'error: missing schema'] }))).toEqual(said(ran, 'error: missing schema'));
-  const never = ['could not execute process `/app/target/debug/build/demo-web-1/build-script-build` (never executed)', '', 'Caused by:', 'Permission denied (os error 13)'];
+  const never = ['could not execute process `/app/target/debug/build/demo-web/0123456789abcdef/out/build_script_build` (never executed)', '', 'Caused by:', 'Permission denied (os error 13)'];
   expect(webBuildFailure(failed(null, { stdout: null, causes: never }))).toEqual(said(never[0], never[3]));
   // A colour warning the script quotes is its own line, not a site the colours' one line folds in.
   const colour = (n) => `app.contract:${n}:3 warning [lower-colour-one-scheme] colour ${n}`;

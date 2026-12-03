@@ -345,7 +345,7 @@ test('web setup installs its wasm tools without native or game provisioning and 
   const { BINARYEN } = await import('../host/web/stages.mjs');
   const { createHash } = await import('node:crypto');
   const root = resolve(import.meta.dir, '..'), pin = Bun.TOML.parse(readFileSync(resolve(root, 'rust-toolchain.toml'), 'utf8')).toolchain;
-  const bindgen = Bun.TOML.parse(readFileSync(resolve(root, 'game/Cargo.toml'), 'utf8')).workspace.dependencies['wasm-bindgen'].replace(/^=/, '');
+  const bindgen = Bun.TOML.parse(readFileSync(resolve(root, 'game/Cargo.toml'), 'utf8')).workspace.metadata['sdk-dependencies']['wasm-bindgen'].replace(/^=/, '');
   const scratch = mkdtempSync(resolve(tmpdir(), 'exact-web-setup-')), library = resolve(scratch, 'lib/rustlib/src/rust/library');
   mkdirSync(library, { recursive: true });
   for (const file of ['Cargo.toml', 'Cargo.lock']) writeFileSync(resolve(library, file), '');

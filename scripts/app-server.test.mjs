@@ -114,11 +114,11 @@ test('server discovery reads the module list after a direct Cargo build', async 
     put('app.json', JSON.stringify(manifest));
     put('app.ts', "export { API } from './api';\n");
     put('api.ts', "export const API = import.meta.env.API_BASE_URL ?? 'http://127.0.0.1:8787';\n");
-    put('build/test/out/app.module.json', JSON.stringify({env:{API_BASE_URL:{value:'http://127.0.0.1:8787',source:'default'}}}));
-    put('build/test/out/app.sources.json', JSON.stringify({modules:['app.ts','api.ts'].map(file=>[file,resolve(dir,file)]),types:[],edges:[['app.ts','./api','import','api.ts']]}));
+    put('build/test/0123456789abcdef/out/app.module.json', JSON.stringify({env:{API_BASE_URL:{value:'http://127.0.0.1:8787',source:'default'}}}));
+    put('build/test/0123456789abcdef/out/app.sources.json', JSON.stringify({modules:['app.ts','api.ts'].map(file=>[file,resolve(dir,file)]),types:[],edges:[['app.ts','./api','import','api.ts']]}));
     const bin = resolve(dir, 'client');
     put('client', 'executable');
-    put('client.d', `${bin}: ${resolve(dir, 'build/test/out/app.hbc')}\n`);
+    put('client.d', `${bin}: ${resolve(dir, 'build/test/0123456789abcdef/out/app.hbc')}\n`);
     recordBuiltSettings(bin, {dir,manifest});
     assert.equal(serverUrl(dir, {}), 'http://127.0.0.1:8787');
   } finally { rmSync(dir, {recursive:true,force:true}); }

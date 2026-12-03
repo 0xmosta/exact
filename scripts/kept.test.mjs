@@ -9,7 +9,7 @@ import { keptInput, keptProducts } from './kept.mjs';
 test('a kept product reads its dep-info by the platform separator: a target is skipped, outside keeps nothing', () => {
   const root = 'C:\\exact', skip = ['C:\\exact\\target'];
   assert.equal(keptInput('C:\\exact\\kernel\\src\\lib.rs', root, skip, win32), 'kernel\\src\\lib.rs');
-  assert.equal(keptInput('C:\\exact\\target\\debug\\build\\k-0a\\out\\t.rs', root, skip, win32), undefined);
+  assert.equal(keptInput('C:\\exact\\target\\debug\\build\\k\\0123456789abcdef\\out\\t.rs', root, skip, win32), undefined);
   assert.equal(keptInput('C:\\Users\\me\\.cargo\\registry\\src\\x\\lib.rs', root, skip, win32), null);
   assert.equal(keptInput('C:\\exactly\\lib.rs', root, skip, win32), null);
   assert.equal(keptInput('/exact/kernel/src/lib.rs', '/exact', ['/exact/target'], posix), 'kernel/src/lib.rs');
@@ -17,8 +17,8 @@ test('a kept product reads its dep-info by the platform separator: a target is s
   assert.equal(keptInput('/home/me/.cargo/x.rs', '/exact', ['/exact/target'], posix), null);
 });
 
-test('keptProducts records rerun-if-env-changed from both nightly two-level run/stdout and stable output build dirs', () => {
-  const scratch = mkdtempSync(resolve(tmpdir(), 'exact-kept-nightly-'));
+test('keptProducts records rerun-if-env-changed from build-script stdout', () => {
+  const scratch = mkdtempSync(resolve(tmpdir(), 'exact-kept-'));
   const git = (cwd, ...args) => { const r = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-C', cwd, ...args], { encoding: 'utf8' }); if (r.status !== 0) throw new Error(r.stderr); };
   try {
     const home = resolve(scratch, 'home'), repo = resolve(scratch, 'repo');
@@ -31,20 +31,18 @@ test('keptProducts records rerun-if-env-changed from both nightly two-level run/
     for (const f of ['Cargo.toml', 'Cargo.lock', 'src/lib.rs']) utimesSync(resolve(repo, f), old, old);
     const buildDir = resolve(repo, 'target/build'), product = resolve(repo, 'target/probe.wasm'), depInfo = resolve(repo, 'target/probe.d');
     mkdirSync(resolve(buildDir, 'icu_properties_data/09c45dcdb6c411ee/run'), { recursive: true });
-    writeFileSync(resolve(buildDir, 'icu_properties_data/09c45dcdb6c411ee/run/stdout'), 'cargo:rerun-if-env-changed=TEST_NIGHTLY_VAR\ncargo::rerun-if-env-changed=TEST_NIGHTLY_COLON\n');
-    mkdirSync(resolve(buildDir, 'stable_pkg-0123abcd'), { recursive: true });
-    writeFileSync(resolve(buildDir, 'stable_pkg-0123abcd/output'), 'cargo:rerun-if-env-changed=TEST_STABLE_VAR\n');
+    writeFileSync(resolve(buildDir, 'icu_properties_data/09c45dcdb6c411ee/run/stdout'), 'cargo:rerun-if-env-changed=TEST_VAR\ncargo::rerun-if-env-changed=TEST_COLON\n');
     writeFileSync(depInfo, `${product}: ${resolve(repo, 'src/lib.rs')}\n`);
     const started = Date.now() - 1000;
     writeFileSync(product, 'wasm-bytes');
-    const baseEnv = { ...process.env, HOME: home, TEST_NIGHTLY_VAR: 'one', TEST_NIGHTLY_COLON: 'alpha', TEST_STABLE_VAR: 'stable-1' };
+    const baseEnv = { ...process.env, HOME: home, TEST_VAR: 'one', TEST_COLON: 'alpha' };
     const spec = { crate: 'probe', product, depInfo, buildDirs: [buildDir], stamp: resolve(repo, 'target/stamp.json') };
     const kept = keptProducts({ root: repo, cache: 'test-kept', env: baseEnv, label: 'test' })(spec);
     assert.equal(kept.keep(started), true);
     const groupDir = readdirSync(resolve(home, '.cache/exact/test-kept'))[0];
     const entryDir = readdirSync(resolve(home, '.cache/exact/test-kept', groupDir))[0];
     const recorded = JSON.parse(readFileSync(resolve(home, '.cache/exact/test-kept', groupDir, entryDir, 'inputs.json'), 'utf8'));
-    assert.deepEqual(recorded.env, [['TEST_NIGHTLY_COLON', 'alpha'], ['TEST_NIGHTLY_VAR', 'one'], ['TEST_STABLE_VAR', 'stable-1']]);
+    assert.deepEqual(recorded.env, [['TEST_COLON', 'alpha'], ['TEST_VAR', 'one']]);
     rmSync(product);
     const notices = [], stdout = spyOn(console, 'log');
     try {
@@ -54,7 +52,7 @@ test('keptProducts records rerun-if-env-changed from both nightly two-level run/
       assert.match(notices[0], /^test: probe as this machine already compiled it from these sources /);
       assert.equal(stdout.mock.calls.length, 0);
     } finally { stdout.mockRestore(); }
-    for (const changed of [{ TEST_NIGHTLY_VAR: 'two' }, { TEST_NIGHTLY_COLON: 'beta' }, { TEST_STABLE_VAR: 'stable-2' }]) {
+    for (const changed of [{ TEST_VAR: 'two' }, { TEST_COLON: 'beta' }]) {
       rmSync(spec.stamp, { force: true });
       assert.equal(keptProducts({ root: repo, cache: 'test-kept', env: { ...baseEnv, ...changed }, label: 'test' })(spec).find(), null);
     }

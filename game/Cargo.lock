@@ -569,7 +569,6 @@ dependencies = [
  "contract",
  "contract-syntax",
  "exact-color",
- "exact-filesystem",
  "exact-gpu-reflect",
  "exact-kernel",
  "exact-logic-abi",
@@ -598,17 +597,6 @@ version = "0.1.0"
 dependencies = [
  "exact-num",
  "libm",
-]
-
-[[package]]
-name = "exact-filesystem"
-version = "0.1.0"
-dependencies = [
- "base64 0.22.1",
- "libc",
- "serde_json",
- "sha2",
- "windows-sys 0.61.2",
 ]
 
 [[package]]

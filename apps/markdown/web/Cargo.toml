@@ -24,3 +24,7 @@ markdown-data = { path = "../data" }
 contract = { path = "../../../contract/cli" }
 exact-bake = { path = "../../../bake" }
 markdown-data = { path = "../data" }
+
+[lints.cargo]
+# The entry the bake generates names exact-logic only with Rust updates on or a preload.
+unused_dependencies = "allow"

@@ -1104,7 +1104,8 @@ chain over a quarter of the total before wiring it into `buildBake` or setup.
 See `game/bench/cold-build/README.md` for the measurement commands.
 The cache separates channel, profile, target triple, rustc, toolchain overrides
 and compiler/profile flags. It keeps two coherent registry generations,
-excluding path/git crates and their dependants, and uses Cargo metadata's
+each holding whole units from `<profile>/build/<package>/<hash>/`. It excludes
+path/git crates and their dependants and uses Cargo metadata's
 resolved build and product directories. A build with any private profile does
 not publish a generation. Cargo validates copied fingerprints;
 a rebuilt copied unit means the warm failed. Cache files are not game inputs.

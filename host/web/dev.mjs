@@ -170,19 +170,16 @@ function gameRuntimeInputs(inputs) {
     .filter(t => t.kind.some(k => ['lib','rlib','cdylib','proc-macro'].includes(k)) || (id !== root.id && t.kind.includes('custom-build')))
     .map(t => resolve(t.src_path))));
   const included = new Set(), found = new Set();
-  // Units in Cargo's build-dir: `build/<name>-<hash>/` beside `deps/`, or, in
-  // the new layout (the web toolchain's), `build/<name>/<hash>/` with the
-  // unit's files in `out/` and a script's stdout in `run/stdout`.
-  const subdirectories = (dir) => existsSync(dir) ? readdirSync(dir,{withFileTypes:true}).filter(e=>e.isDirectory()).map(e=>resolve(dir,e.name)) : [];
-  for (const profile of [resolve(app.target,'web'), resolve(app.target,'wasm32-unknown-unknown/web')]) {
-    const units = [{directory:resolve(profile,'deps'),output:null,name:''}];
-    for (const entry of subdirectories(resolve(profile,'build'))) {
-      const name = basename(entry), nested = subdirectories(entry).filter(d => /^[a-f0-9]+$/.test(basename(d)));
-      if (nested.length) for (const unit of nested) units.push({directory:resolve(unit,'out'),output:resolve(unit,'run/stdout'),name});
-      else units.push({directory:entry,output:resolve(entry,'output'),name:name.replace(/-[a-f0-9]+$/,'')});
-    }
+  const subdirectories = dir => existsSync(dir) ? readdirSync(dir,{withFileTypes:true}).filter(e=>e.isDirectory()).map(e=>e.name) : [];
+  const build = metadata.build_directory;
+  for (const profile of [resolve(build,'web'), resolve(build,'wasm32-unknown-unknown/web')]) {
+    const units = subdirectories(resolve(profile,'build')).flatMap(name => {
+      const pkg = resolve(profile,'build',name);
+      return subdirectories(pkg).filter(hash => /^[a-f0-9]{16}$/.test(hash))
+        .map(hash => ({directory:resolve(pkg,hash,'out'),output:resolve(pkg,hash,'run/stdout'),name}));
+    });
     for (const {directory,output,name} of units) if (existsSync(directory)) {
-      if (output && existsSync(output)) for (const id of runtime) {
+      if (existsSync(output)) for (const id of runtime) {
         const pkg=packages.get(id);
         if (id===root.id || name!==pkg.name) continue;
         for (const line of readFileSync(output,'utf8').split('\n')) {
@@ -191,7 +188,8 @@ function gameRuntimeInputs(inputs) {
           for (const path of inputs) if (within(watched, path)) included.add(path);
         }
       }
-      for (const file of readdirSync(directory)) {
+      // A script's run keeps its own files in `out/`: no rustc dep-info.
+      else for (const file of readdirSync(directory)) {
         if (!file.endsWith('.d')) continue;
         const paths = compilerPaths(readFileSync(resolve(directory,file),'utf8'),app.workspace);
         const roots = paths.filter(path=>sources.has(path));

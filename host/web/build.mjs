@@ -75,9 +75,10 @@ const oldScanStamp = ({ mtimeNs, ctimeNs }, at) => BigInt(at) * 1_000_000n - (mt
 
 function scanKind(entry, kept) {
   const { name } = entry;
-  if (entry.isDirectory()) return /^(\..*|incremental|node_modules|artifacts)$/.test(name) ? null : 'directory';
+  if (entry.isDirectory()) return name.startsWith('.') ? null : 'directory';
+  if (entry.isFile() && /^\.cargo(-build|-artifact)?-lock$/.test(name)) return 'profile';
   if (name.endsWith('.d')) return 'dep-info';
-  if (name === 'output' || name === 'stdout') return 'build-output';
+  if (name === 'stdout') return 'stdout';
   if (kept && name.endsWith('.json')) return 'kept';
 }
 
@@ -242,13 +243,20 @@ export function webSourceRoots(app, js, render = 'rust') {
   // rustc names a target's dep-info after its crate (`<crate>-<hash>.d`, `lib<crate>.d`, `<crate>.d`), so the
   // rest of a large target directory is never read.
   const crates = new Set(targetsOf.map(target => target.name.replace(/-/g, '_')));
-  const ours = file => { const stem = file.slice(0, -2).replace(/-[0-9a-f]{16}$/, ''); return crates.has(stem) || (stem.startsWith('lib') && crates.has(stem.slice(3))); };
-  const scan = (dir, previous, next) => {
-    for (const { name, kind } of scanEntries(dir, previous?.directories, next.directories)) {
+  const ours = file => { const stem = file.slice(0, -2).replace(/-[0-9a-f]{16}$/, '').replaceAll('-', '_'); return crates.has(stem) || (stem.startsWith('lib') && crates.has(stem.slice(3))); };
+  const scan = (dir, previous, next, scope = 'target', packageName) => {
+    const entries = scanEntries(dir, previous?.directories, next.directories);
+    if (scope === 'target' && entries.some(entry => entry.kind === 'profile')) scope = 'profile';
+    const runUnit = scope === 'unit' && entries.some(entry => entry.kind === 'directory' && entry.name === 'run');
+    for (const { name, kind } of entries) {
       const path = resolve(dir, name);
       if (kind === 'directory') {
-        scan(path, previous, next);
-      } else if (kind === 'dep-info') {
+        if (scope === 'target') { if (!/^(node_modules|artifacts)$/.test(name)) scan(path, previous, next); }
+        else if (scope === 'profile' && name === 'build') scan(path, previous, next, 'build');
+        else if (scope === 'build') scan(path, previous, next, 'package', name);
+        else if (scope === 'package' && /^[0-9a-f]{16}$/.test(name)) scan(path, previous, next, 'unit', packageName);
+        else if (scope === 'unit' && name === (runUnit ? 'run' : 'out')) scan(path, previous, next, name, packageName);
+      } else if (kind === 'dep-info' && (scope === 'out' || scope === 'profile')) {
         if (!ours(name)) continue;
         const text = scanText(path, previous?.records, next.records);
         if (!text.includes(': ')) continue;
@@ -259,10 +267,7 @@ export function webSourceRoots(app, js, render = 'rust') {
           for (const input of paths) if (!/[/\\](registry|git)[/\\](src|checkouts)[/\\]/.test(input)) add(input);
           break;
         }
-      } else if (kind === 'build-output') {
-        const output = name === 'output';
-        if (output ? basename(dirname(dir)) !== 'build' : basename(dir) !== 'run' || basename(dirname(dirname(dirname(dir)))) !== 'build') continue;
-        const packageName = output ? basename(dir).replace(/-[a-f0-9]+$/, '') : basename(dirname(dirname(dir)));
+      } else if (kind === 'stdout' && scope === 'run') {
         for (const { packages } of workspaces) {
           const pkg = packages.find(pkg => pkg.name === packageName);
           if (pkg) {

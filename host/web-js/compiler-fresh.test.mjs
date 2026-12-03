@@ -35,21 +35,18 @@ test('compiler reuse is invalidated by dependency manifests and the workspace lo
 test('a Windows compiler is found by its .exe beside the dep-info Cargo names without it', () => {
   expect(depInfoOf('C:\\t\\debug\\exact-web-js.exe')).toBe('C:\\t\\debug\\exact-web-js.d');
   expect(depInfoOf('/t/debug/exact-web-js')).toBe('/t/debug/exact-web-js.d');
-  expect(crateDir('C:\\w\\contract\\src\\lib.rs')).toBe('C:\\w\\contract');
-  expect(crateDir('/w/contract/src/lib.rs')).toBe('/w/contract');
   expect(crateDir('C:\\w\\Cargo.lock')).toBe(null);
   // A build script's output is no crate's source, even under a checkout or app folder named `src`.
-  expect(crateDir('/a/exact/src/target/release/build/data-0a1b/out/shapes.rs')).toBe(null);
-  expect(crateDir('C:\\a\\exact\\src\\target\\release\\build\\data-0a1b\\out\\shapes.rs')).toBe(null);
-  expect(buildScriptDir('C:\\t\\debug\\build\\kernel-0a1b\\out\\tables.rs')).toBe('C:\\t\\debug\\build\\kernel-0a1b');
-  expect(buildScriptDir('/t/debug/build/kernel-0a1b/out/tables.rs')).toBe('/t/debug/build/kernel-0a1b');
-  expect(buildScriptDir('/t/debug/build/kernel/0a1b/out/tables.rs')).toBe('/t/debug/build/kernel/0a1b');
-  expect(buildScriptDir('C:\\t\\debug\\build\\kernel\\0a1b\\out\\tables.rs')).toBe('C:\\t\\debug\\build\\kernel\\0a1b');
+  expect(crateDir('/a/exact/src/target/release/build/data/0123456789abcdef/out/shapes.rs')).toBe(null);
+  expect(crateDir('C:\\a\\exact\\src\\target\\release\\build\\data\\0123456789abcdef\\out\\shapes.rs')).toBe(null);
+  expect(buildScriptDir('/t/debug/build/kernel/0123456789abcdef/out/tables.rs')).toBe('/t/debug/build/kernel/0123456789abcdef');
+  expect(buildScriptDir('C:\\t\\debug\\build\\kernel\\0123456789abcdef\\out\\tables.rs')).toBe('C:\\t\\debug\\build\\kernel\\0123456789abcdef');
   const dir = mkdtempSync(resolve(tmpdir(), 'exact-compiler-exe-'));
   try {
     const product = resolve(dir, 'compiler.exe'), source = resolve(dir, 'dep/src/lib.rs');
     mkdirSync(dirname(source), { recursive: true });
     writeFileSync(source, ''); writeFileSync(resolve(dir, 'dep/Cargo.toml'), '[package]\nname="fixture"\n');
+    expect(crateDir(source)).toBe(resolve(dir, 'dep'));
     writeFileSync(product, 'compiler fixture'); writeFileSync(resolve(dir, 'compiler.d'), `${product}: ${source}\n`);
     const built = Date.now() / 1000 + 10;
     utimesSync(product, built, built);
@@ -83,12 +80,13 @@ test('a backdated product stays fresh over build-script outputs written before i
   try {
     const product = resolve(dir, 'compiler'), dep = `${product}.d`;
     const crate = resolve(dir, 'dep'), source = resolve(crate, 'src/lib.rs'), table = resolve(crate, 'schema.json');
-    const buildOut = resolve(dir, 'build/fixture-0123456789abcdef/out'), generated = resolve(buildOut, 'schema.rs');
+    const buildOut = resolve(dir, 'build/fixture/0123456789abcdef/out'), generated = resolve(buildOut, 'schema.rs');
     mkdirSync(resolve(crate, 'src'), { recursive: true });
     mkdirSync(buildOut, { recursive: true });
     writeFileSync(resolve(crate, 'Cargo.toml'), '[package]\nname="fixture"\nversion="0.1.0"\n');
     writeFileSync(source, ''); writeFileSync(table, '{}'); writeFileSync(generated, '');
-    writeFileSync(resolve(buildOut, '../output'), 'cargo:rerun-if-changed=schema.json\n');
+    mkdirSync(resolve(buildOut, '../run'));
+    writeFileSync(resolve(buildOut, '../run/stdout'), 'cargo:rerun-if-changed=schema.json\n');
     writeFileSync(product, ''); writeFileSync(dep, `${product}: ${source} ${generated}\n`);
     const started = Date.now() / 1000 + 10;
     for (const p of [resolve(crate, 'Cargo.toml'), source, table]) utimesSync(p, started - 5, started - 5);

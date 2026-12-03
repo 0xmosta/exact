@@ -22,3 +22,7 @@ exact-js = { path = "../../../js" }
 
 [build-dependencies]
 exact-js-bake = { path = "../../../js/bake" }
+
+[lints.cargo]
+# The generated entry links exact-apple-update when the app has an update store.
+unused_dependencies = "allow"

@@ -1336,7 +1336,7 @@ test('a Linux or Android build is stale when a setting the executable holds has 
   const app={dir,manifest:{env:[name]}}, inlined=value=>JSON.stringify({env:{[name]:{value,source:'environment'}}});
   try {
     // The binary embeds the bytecode its build script baked; the receipt beside it records what that bake inlined.
-    const out=resolve(dir,'target/host-dev/build/envapp-linux-0123/out'), bin=resolve(dir,'target/host-dev/envapp-linux');
+    const out=resolve(dir,'target/host-dev/build/envapp-linux/0123456789abcdef/out'), bin=resolve(dir,'target/host-dev/envapp-linux');
     mkdirSync(out,{recursive:true});
     writeFileSync(resolve(out,'app.hbc'),'');
     writeFileSync(resolve(out,'app.module.json'),inlined('http://a.example'));

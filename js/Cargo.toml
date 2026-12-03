@@ -70,3 +70,7 @@ exact-render = { path = "../host/render" }
 # (tests/it/admission.rs, LLP 1041 §8.4).
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 exact-apple = { path = "../host/apple" }
+
+[lints.cargo]
+# The build script reads DEP_HERMES_LEAN_* metadata from hermes-lean-sys.
+unused_dependencies = "allow"

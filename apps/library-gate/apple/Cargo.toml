@@ -24,3 +24,7 @@ library-gate-data = { path = "../data" }
 contract = { path = "../../../contract/cli" }
 exact-bake = { path = "../../../bake" }
 library-gate-data = { path = "../data" }
+
+[lints.cargo]
+# The generated entry links exact-apple-update when the app has an update store.
+unused_dependencies = "allow"

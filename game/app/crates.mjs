@@ -1,45 +1,18 @@
-// Registry units stay in coherent generations; Cargo validates every copied fingerprint.
-// A rebuilt copied unit is a failed warm, never tolerated.
+// Each generation holds one build directory's registry units under <profile>/build/<package>/<hash>/.
+// Cargo validates every copied fingerprint. A rebuilt copied unit is a failed warm.
 // Path packages and their dependants remain private to each game target.
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, resolve } from 'node:path';
+import { cargoUnits, makeCrateGeneration, profileFingerprints, takeCrateProfile } from '../../scripts/kept-crates.mjs';
 
 /** What stands for the target directory in a kept `.d` file. */
 const TARGET = '@exact-target@', BUILD = '@exact-build@';
-/** Generations kept: the newest, and the one a build may still be cloning. */
-const GENERATIONS = 2;
-const PARTS = ['build', 'deps', '.fingerprint'];
 
 const text = (path) => { try { return readFileSync(path, 'utf8'); } catch { return null; } };
 const names = (dir) => { try { return readdirSync(dir); } catch { return []; } };
-const changed = (path) => { try { return statSync(path).mtimeMs; } catch { return 0; } };
-const unitOf = (name) => /^(.+)-([0-9a-f]{16})$/.exec(name);
-const hashOf = (file) => /-([0-9a-f]{16})\.[\w.]+$/.exec(file)?.[1];
-/** A dependency-info file with one path prefix swapped for another, its time kept. */
-function rewrite(from, to, replacements) {
-  const stat = statSync(from);
-  mkdirSync(dirname(to), { recursive: true });
-  let content = readFileSync(from, 'utf8');
-  for (const [was, now] of replacements) content = content.replaceAll(was, now);
-  writeFileSync(to, content);
-  utimesSync(to, stat.atime, stat.mtime);
-}
-/** Every rustc dep-info file of a profile directory, relative to it: the units' in `deps`, the build scripts' beside each script. */
-const depInfo = (dir) => [...names(resolve(dir, 'deps')).map(file => `deps/${file}`),
-  ...names(resolve(dir, 'build')).flatMap(unit => names(resolve(dir, 'build', unit)).map(file => `build/${unit}/${file}`))].filter(file => file.endsWith('.d'));
-/** Clone whole trees into `into` (APFS copy-on-write; a plain copy elsewhere), times kept. */
-function clone(sources, into) {
-  if (!sources.length) return;
-  mkdirSync(into, { recursive: true });
-  for (let at = 0; at < sources.length; at += 400) {
-    const batch = sources.slice(at, at + 400);
-    if (spawnSync('cp', ['-c', '-R', '-p', ...batch, into], { stdio: 'ignore' }).status !== 0
-        && spawnSync('cp', ['-R', '-p', ...batch, into], { stdio: 'ignore' }).status !== 0) throw new Error(`cp to ${into} failed`);
-  }
-}
 
 /** The registry packages of `lock` that hold nothing of a checkout: see the file comment. */
 export function registryPackages(lock) {
@@ -97,12 +70,13 @@ export function keptGameCrates({ root, env, profile, triple, flags, strip = fals
   const store = resolve(directory, channel, profile, triple, key);
   const generations = (kind) => names(resolve(store, kind)).filter(name => name.startsWith('gen-')).sort();
   // Build dependencies and target units belong to the same generation.
-  const profileDirs = (dir) => [profile, `${triple}/${profile}`].filter(d => existsSync(resolve(dir, d, '.fingerprint')));
+  const profileDirs = (dir) => [profile, `${triple}/${profile}`].filter(d => existsSync(resolve(dir, d, 'build')));
   const stampOf = (target) => resolve(target, `kept-game-crates-${key}.json`);
   const warn = (what, error) => console.warn(`game/cache: ${what} (${error.message}); compiling as usual`);
   return {
     store, key,
     take(metadata, kind) {
+      const restored = [];
       try {
         const paths = placement(metadata), target = paths.target;
         const newest = generations(kind).at(-1);
@@ -113,14 +87,19 @@ export function keptGameCrates({ root, env, profile, triple, flags, strip = fals
         for (const dir of profileDirs(kept)) {
           const here = resolve(target, dir);
           if (skipped.includes(dir)) continue;
-          clone(PARTS.map(part => resolve(kept, dir, part)).filter(existsSync), here);
-          for (const file of depInfo(here)) rewrite(resolve(kept, dir, file), resolve(here, file), paths.take);
-          units += names(resolve(here, '.fingerprint')).length;
+          restored.push(here);
+          units += takeCrateProfile(resolve(kept, dir), here, paths.take);
         }
-        if (!units) return;
+        if (!units) {
+          for (const here of restored) rmSync(here, { recursive: true, force: true });
+          return;
+        }
         writeFileSync(stampOf(target), JSON.stringify({ from: newest, saw: {}, skipped }));
         console.log(`game/cache: ${target.replace(root + '/', '')} starts with the ${units} registry units this machine has compiled (${kept.replace(homedir(), '~')})`);
-      } catch (error) { warn('no kept crates', error); }
+      } catch (error) {
+        for (const here of restored) rmSync(here, { recursive: true, force: true });
+        warn('no kept crates', error);
+      }
     },
     keep(metadata, kind, lock) {
       try {
@@ -130,33 +109,17 @@ export function keptGameCrates({ root, env, profile, triple, flags, strip = fals
         // Target units may depend on private host build scripts or proc macros.
         if (stamp.skipped?.length) return;
         const dirs = profileDirs(target);
-        const saw = Object.fromEntries(dirs.map(dir => [dir, changed(resolve(target, dir, '.fingerprint'))]));
+        const saw = Object.fromEntries(dirs.map(dir => [dir, profileFingerprints(resolve(target, dir))]));
         if (dirs.every(dir => stamp.saw?.[dir] === saw[dir])) return;
         const newest = generations(kind).at(-1);
         // A directory that compiled its crates apart from every generation is not of their line: its units with theirs would be the two builds.
         if (!stamp.from && newest) return;
-        const registry = registryPackages(lock), has = (dir) => new Set(newest ? names(resolve(store, kind, newest, dir, '.fingerprint')) : []);
+        const registry = registryPackages(lock), has = (dir) => new Set(newest ? cargoUnits(resolve(store, kind, newest, dir)) : []);
         // This lock's registry units, and those it took, which another lock (an app outside the repository) may be the one to use.
-        const mine = (dir, kept = has(dir)) => names(resolve(target, dir, '.fingerprint')).filter(name => registry.has(unitOf(name)?.[1]) || kept.has(name));
+        const mine = (dir, kept = has(dir)) => cargoUnits(resolve(target, dir)).filter(unit => registry.has(dirname(unit)) || kept.has(unit));
         let from = stamp.from ?? null;
         if (dirs.some(dir => { const kept = has(dir); return mine(dir, kept).some(name => !kept.has(name)); })) {
-          const making = resolve(store, kind, `.making-${process.pid}`);
-          rmSync(making, { recursive: true, force: true });
-          for (const dir of dirs) {
-            const units = mine(dir), taken = new Set(units), hashes = new Set(units.map(name => unitOf(name)[2]));
-            const here = resolve(target, dir), files = names(resolve(here, 'deps')).filter(file => hashes.has(hashOf(file)));
-            clone(units.map(name => resolve(here, 'build', name)).filter(existsSync), resolve(making, dir, 'build'));
-            clone(files.filter(file => !file.endsWith('.d')).map(file => resolve(here, 'deps', file)), resolve(making, dir, 'deps'));
-            for (const file of depInfo(here)) {
-              const [part, name] = file.split('/');
-              if (part === 'deps' ? hashes.has(hashOf(name)) : taken.has(name)) rewrite(resolve(here, file), resolve(making, dir, file), paths.keep);
-            }
-            clone(units.map(name => resolve(here, '.fingerprint', name)), resolve(making, dir, '.fingerprint'));
-          }
-          from = `gen-${Date.now()}-${process.pid}`;
-          renameSync(making, resolve(store, kind, from));
-          for (const old of generations(kind).slice(0, -GENERATIONS)) rmSync(resolve(store, kind, old), { recursive: true, force: true });
-          for (const left of names(resolve(store, kind))) if (left.startsWith('.making-') && Date.now() - changed(resolve(store, kind, left)) > 3_600_000) rmSync(resolve(store, kind, left), { recursive: true, force: true });
+          from = makeCrateGeneration(resolve(store, kind), target, dirs, mine, paths.keep);
         }
         writeFileSync(stampOf(target), JSON.stringify({ from, saw, skipped: stamp.skipped }));
       } catch (error) { warn('this build\'s crates were not kept', error); }

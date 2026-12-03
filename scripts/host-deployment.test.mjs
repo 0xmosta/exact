@@ -4,7 +4,7 @@ import { buildBake, cargoEnvironment, developmentBuildEnv, resolveApp } from './
 import { bakeTool } from './linked-plan.mjs';
 import { warmGameEnvironment } from '../host/web-js/module.mjs';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import process from 'node:process';
@@ -105,7 +105,7 @@ test.skipIf(process.platform !== 'darwin')('Apple Cargo units follow the minimum
     build(donor, '26.0', 'first');
     keeper.keep(donor, 'app', resolve(fixture.directory, 'Cargo.lock'));
     keeper.take(recipient, 'app');
-    expect(readdirSync(resolve(recipient, fixture.triple, 'debug/.fingerprint')).some(name => name.startsWith('foldhash-'))).toBe(true);
+    expect(readdirSync(resolve(recipient, fixture.triple, 'debug/build/foldhash')).length).toBeGreaterThan(0);
     expect(build(recipient, '17.0', 'shared').every(artifact => !artifact.fresh)).toBe(true);
     expect(build(donor, '17.0', 'local').every(artifact => !artifact.fresh)).toBe(true);
     expect(build(donor, '26.0', 'return').every(artifact => artifact.fresh)).toBe(true);
@@ -140,7 +140,7 @@ test.skipIf(process.platform !== 'darwin')('Apple deployment hashing preserves t
       const flags = (tracked) => {
         const artifact = fixture.build(target, mode.environment, tracked, mode.native).find(artifact => artifact.target.name === 'foldhash');
         const hash = artifact.filenames.find(file => file.endsWith('.rlib')).match(/libfoldhash-([^.]+)\.rlib$/)[1];
-        return JSON.parse(readFileSync(resolve(target, mode.native ? '' : fixture.triple, `debug/.fingerprint/foldhash-${hash}/lib-foldhash.json`), 'utf8')).rustflags;
+        return JSON.parse(readFileSync(resolve(target, mode.native ? '' : fixture.triple, 'debug/build/foldhash', hash, 'fingerprint/lib-foldhash.json'), 'utf8')).rustflags;
       };
       const before = flags(false), after = flags(true);
       expect(after.filter(flag => !flag.startsWith('--cfg=exact_apple_deployment_targets=')), `mode ${index}`).toEqual(before);
@@ -176,9 +176,10 @@ test.skipIf(process.platform !== 'darwin')('the iOS bake\'s Cargo process gets n
 }, 300_000);
 
 function appleFixture() {
-  const directory = mkdtempSync(resolve(tmpdir(), 'exact-apple-deployment-'));
+  const directory = realpathSync(mkdtempSync(resolve(tmpdir(), 'exact-apple-deployment-')));
   const triple = 'aarch64-apple-ios-sim';
-  const environment = withHostDeployment({ ...process.env, RUSTC_WRAPPER: '', RUSTUP_TOOLCHAIN: '1.97.0' });
+  const pin = Bun.TOML.parse(readFileSync(resolve(import.meta.dir, '../rust-toolchain.toml'), 'utf8')).toolchain;
+  const environment = withHostDeployment({ ...process.env, RUSTC_WRAPPER: '', RUSTUP_TOOLCHAIN: pin.channel });
   for (const key of Object.keys(environment)) {
     if (key.includes('RUSTFLAGS') || ['CARGO_TARGET_DIR', 'IPHONEOS_DEPLOYMENT_TARGET', 'TVOS_DEPLOYMENT_TARGET', 'WATCHOS_DEPLOYMENT_TARGET'].includes(key)) delete environment[key];
   }

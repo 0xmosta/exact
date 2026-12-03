@@ -20,17 +20,48 @@ const A = '0123456789abcdef', B = 'fedcba9876543210';
 function target() {
   const t = mkdtempSync(resolve(tmpdir(), 'exact-sweep-')), d = resolve(t, 'debug');
   for (const [pkg, hash] of [['a', A], ['b', B]]) {
-    mkdirSync(resolve(d, '.fingerprint', `${pkg}-${hash}`), { recursive: true });
-    writeFileSync(resolve(d, '.fingerprint', `${pkg}-${hash}`, `lib-${pkg}`), hash);
-    mkdirSync(resolve(d, 'deps'), { recursive: true });
-    writeFileSync(resolve(d, 'deps', `lib${pkg}-${hash}.rlib`), '');
-    writeFileSync(resolve(d, 'deps', `${pkg}-${hash}.cgu.0.rcgu.o`), '');
-    mkdirSync(resolve(d, 'build', `${pkg}-${hash}`, 'out'), { recursive: true });
+    const unit = resolve(d, 'build', pkg, hash);
+    mkdirSync(resolve(unit, 'fingerprint'), { recursive: true });
+    writeFileSync(resolve(unit, 'fingerprint', `lib-${pkg}`), hash);
+    mkdirSync(resolve(unit, 'out'));
   }
+  writeFileSync(resolve(d, '.cargo-lock'), '');
   mkdirSync(resolve(d, 'incremental', 'a-2ajo1mk2vrgcf', 's-old'), { recursive: true });
   return t;
 }
 const has = (t, ...p) => existsSync(resolve(t, 'debug', ...p));
+
+test.skipIf(process.platform === 'win32')('sweep removes obsolete directories under the profile locks on first sight', async () => {
+  const t = target(), current = `debug/build/a-${A}/${B}/fingerprint`;
+  const obsolete = ['debug/.fingerprint', 'debug/deps', `debug/build/b-${B}`, 'modules/cross/release/.fingerprint', 'modules/cross/release/deps'];
+  try {
+    for (const path of [...obsolete, current]) mkdirSync(resolve(t, path), { recursive: true });
+    writeFileSync(resolve(t, 'modules/cross/release/.cargo-build-lock'), '');
+    const holder = await hold(resolve(t, 'debug/.cargo-artifact-lock'));
+    const exited = new Promise(ok => holder.once('close', ok));
+    try {
+      assert.deepEqual(await sweep(t), { 'modules/cross/release': 2 });
+      for (const path of obsolete.slice(0, 3)) assert.ok(existsSync(resolve(t, path)), path);
+    } finally { holder.kill(); await exited; }
+    assert.deepEqual(await sweep(t), { debug: 3 });
+    for (const path of obsolete) assert.ok(!existsSync(resolve(t, path)), path);
+    assert.ok(existsSync(resolve(t, current)));
+  } finally { rmSync(t, { recursive: true, force: true }); }
+});
+
+test.skipIf(process.platform === 'win32')('sweep and clean preserve directories without a Cargo profile lock', async () => {
+  const t = target(), other = resolve(t, 'photos');
+  const names = ['.fingerprint', 'build', 'deps'];
+  try {
+    for (const path of ['.fingerprint', 'build/x/0123456789abcdef', 'deps']) mkdirSync(resolve(other, path), { recursive: true });
+    assert.deepEqual(await sweep(t), {});
+    assert.deepEqual(readdirSync(other).sort(), names);
+    const result = await clean(t);
+    assert.equal(result.status, 'ok');
+    assert.deepEqual(readdirSync(other).sort(), names);
+    assert.ok(existsSync(resolve(other, 'build/x/0123456789abcdef')));
+  } finally { rmSync(t, { recursive: true, force: true }); }
+});
 
 test.skipIf(process.platform === 'win32')('a detached sweep ignores the caller’s TypeScript config and resolves its target there', async () => {
   const directory = mkdtempSync(resolve(tmpdir(), 'exact-sweep-caller-'));
@@ -70,7 +101,7 @@ test.skipIf(process.platform === 'win32')('a deferred sweep spawn failure leaves
 });
 
 test.skipIf(process.platform === 'win32')('a unit no build has read for a week goes; one read since the last sweep stays', async () => {
-  const t = target(), now = Date.now(), b = resolve(t, 'debug/.fingerprint', `b-${B}`, 'lib-b');
+  const t = target(), now = Date.now(), b = resolve(t, 'debug/build/b', B, 'fingerprint/lib-b');
   try {
     const written = statSync(b, { bigint: true }).mtimeNs;
     assert.deepEqual(await sweep(t, now), {}); // first sight: everything is new
@@ -82,9 +113,9 @@ test.skipIf(process.platform === 'win32')('a unit no build has read for a week g
     utimesSync(resolve(t, 'debug/incremental/a-2ajo1mk2vrgcf/s-old'), old, old);
     utimesSync(resolve(t, 'debug/incremental/a-2ajo1mk2vrgcf'), old, old);
     assert.deepEqual(await sweep(t, now + 8 * DAY), { debug: 2 });
-    assert.ok(!has(t, '.fingerprint', `a-${A}`) && !has(t, 'deps', `liba-${A}.rlib`) && !has(t, 'deps', `a-${A}.cgu.0.rcgu.o`) && !has(t, 'build', `a-${A}`));
+    assert.ok(!has(t, 'build', 'a', A));
     assert.ok(!has(t, 'incremental', 'a-2ajo1mk2vrgcf'));
-    assert.ok(has(t, '.fingerprint', `b-${B}`) && has(t, 'deps', `libb-${B}.rlib`) && has(t, 'build', `b-${B}`));
+    assert.ok(has(t, 'build', 'b', B, 'fingerprint'));
     assert.ok(!existsSync(resolve(t, '.exact-swept')));
   } finally { rmSync(t, { recursive: true, force: true }); }
 });
@@ -94,14 +125,21 @@ const CGU = '8ebodo4awrbx3jxe4yjnnvcga', REUSED = '93nxtgfjgrbildjtag3kno7jr', O
 const OLD = '0h3oitd', NEW = '1ccoadi', THIRD = '03s0tzj';
 const SECONDS = 1_700_000_000;
 const memberName = (cgu, tag) => `${UNIT}.${cgu}.${tag}.rcgu.o`;
-const objectPath = (t, cgu, tag) => resolve(t, 'debug/deps', memberName(cgu, tag));
+const objectOut = t => resolve(t, 'debug/build/exact-plan', UNIT.slice(-16), 'out');
+function objectTarget() {
+  const t = target(), out = objectOut(t);
+  mkdirSync(out, { recursive: true });
+  mkdirSync(resolve(out, '../fingerprint'));
+  return t;
+}
+const objectPath = (t, cgu, tag) => resolve(objectOut(t), memberName(cgu, tag));
 function writeAt(path, seconds) {
   writeFileSync(path, 'object');
   utimesSync(path, seconds, seconds);
   return path;
 }
 
-const archivePath = t => resolve(t, 'debug/deps', `lib${UNIT}.rlib`);
+const archivePath = t => resolve(objectOut(t), `lib${UNIT}.rlib`);
 
 function arMember(name, body) {
   const header = `${name.padEnd(16)}${'0'.padEnd(12)}${'0'.padEnd(6)}${'0'.padEnd(6)}${'644'.padEnd(8)}${String(body.length).padEnd(10)}` + '`\n';
@@ -127,7 +165,7 @@ function archive(members, format = 'BSD') {
 
 for (const format of ['BSD', 'GNU']) {
   test.skipIf(process.platform === 'win32')(`a ${format} rlib keeps only the tags its members name`, async () => {
-    const t = target(), deps = resolve(t, 'debug/deps');
+    const t = objectTarget(), deps = objectOut(t);
     try {
       const old = writeAt(objectPath(t, CGU, OLD), SECONDS);
       const current = writeAt(objectPath(t, CGU, NEW), SECONDS + 1);
@@ -146,7 +184,7 @@ for (const format of ['BSD', 'GNU']) {
   });
 }
 
-for (const [name, rlib, other] of [
+for (const [name, rlib, other, run] of [
   ['an rlib and an executable', true, UNIT],
   ['an executable alone', false, UNIT],
   ['an rlib and a dylib', true, `lib${UNIT}.dylib`],
@@ -154,9 +192,10 @@ for (const [name, rlib, other] of [
   ['an rlib and a static library', true, `lib${UNIT}.a`],
   ['an rlib and another hashed output', true, `other-${UNIT.slice(-16)}.output`],
   ['no linked output', false, null],
+  ['a build script run', true, null, true],
 ]) {
   test.skipIf(process.platform === 'win32')(`a unit with ${name} keeps every object set`, async () => {
-    const t = target();
+    const t = objectTarget();
     try {
       const old = writeAt(objectPath(t, CGU, OLD), SECONDS);
       const later = writeAt(objectPath(t, CGU, NEW), SECONDS + 1);
@@ -164,7 +203,8 @@ for (const [name, rlib, other] of [
         writeFileSync(archivePath(t), archive([memberName(CGU, NEW)]));
         utimesSync(archivePath(t), SECONDS + 2, SECONDS + 2);
       }
-      if (other) writeAt(resolve(t, 'debug/deps', other), SECONDS + 2);
+      if (other) writeAt(resolve(objectOut(t), other), SECONDS + 2);
+      if (run) mkdirSync(resolve(objectOut(t), '../run'));
       assert.deepEqual(await sweep(t), {});
       for (const path of [old, later]) assert.ok(existsSync(path), path);
     } finally { rmSync(t, { recursive: true, force: true }); }
@@ -177,7 +217,7 @@ for (const [name, contents] of [
   ['an untagged', archive([`${UNIT}.exact_plan.8f24f1ac075cbf0f-cgu.00.rcgu.o`])],
 ]) {
   test.skipIf(process.platform === 'win32')(`${name} rlib keeps every object set`, async () => {
-    const t = target(), rlib = archivePath(t);
+    const t = objectTarget(), rlib = archivePath(t);
     const open = fs.openSync;
     let blocked;
     try {
@@ -198,7 +238,7 @@ for (const [name, contents] of [
 }
 
 test.skipIf(process.platform === 'win32')('the rlib names the fully reused set after an interrupted rebuild', async () => {
-  const t = target();
+  const t = objectTarget();
   try {
     const old = writeAt(objectPath(t, CGU, OLD), SECONDS);
     const reused = writeAt(objectPath(t, REUSED, OLD), SECONDS);
@@ -217,8 +257,8 @@ test.skipIf(process.platform === 'win32')('the rlib names the fully reused set a
   } finally { rmSync(t, { recursive: true, force: true }); }
 });
 
-test.skipIf(process.platform === 'win32')('linked deps is skipped during object trimming and unit expiry', async () => {
-  const t = target(), now = Date.now(), deps = resolve(t, 'debug/deps'), other = resolve(t, 'other-deps');
+test.skipIf(process.platform === 'win32')('linked output is untouched during object trimming and unit expiry', async () => {
+  const t = objectTarget(), now = Date.now(), deps = objectOut(t), other = resolve(t, 'other-out');
   try {
     writeAt(objectPath(t, CGU, OLD), SECONDS);
     writeAt(objectPath(t, CGU, NEW), SECONDS + 1);
@@ -229,7 +269,7 @@ test.skipIf(process.platform === 'win32')('linked deps is skipped during object 
     await sweep(t, now);
     assert.deepEqual(readdirSync(other).sort(), names);
     await sweep(t, now + 8 * DAY);
-    assert.deepEqual(readdirSync(resolve(t, 'debug/.fingerprint')), []);
+    assert.ok(!existsSync(dirname(deps)));
     assert.deepEqual(readdirSync(other).sort(), names);
   } finally { rmSync(t, { recursive: true, force: true }); }
 });
@@ -414,16 +454,17 @@ for (const [reason, age] of [['cache expiry', 8 * DAY], ['trimming the last know
 for (const [name, type] of [['NFS', 0x6969], ['a failed filesystem probe', null]]) {
   test.skipIf(process.platform === 'win32')(`on Linux ${name} keeps a profile and its ledger while a local profile is swept`, async () => {
     const t = target(), now = Date.now(), debug = resolve(t, 'debug');
-    const release = resolve(t, 'release/.fingerprint', `a-${A}`);
+    const release = resolve(t, 'release/build/a', A, 'fingerprint');
     const path = resolve(t, '.exact-sweep.json'), cacheKey = 'debug#a-2ajo1mk2vrgcf';
     try {
       mkdirSync(release, { recursive: true });
       writeFileSync(resolve(release, 'lib-a'), A);
+      writeFileSync(resolve(t, 'release/.cargo-lock'), '');
       await sweep(t, now);
       const ledger = JSON.parse(readFileSync(path, 'utf8'));
       ledger.caches[cacheKey] = now;
       writeFileSync(path, JSON.stringify(ledger));
-      const locks = ['.cargo-lock', '.cargo-build-lock'].map(name => resolve(debug, name));
+      const locks = ['.cargo-build-lock', '.cargo-artifact-lock'].map(name => resolve(debug, name));
       for (const lock of locks) rmSync(lock);
 
       const platform = spyOn(os, 'platform').mockReturnValue('linux');
@@ -436,7 +477,7 @@ for (const [name, type] of [['NFS', 0x6969], ['a failed filesystem probe', null]
       finally { disk.mockRestore(); platform.mockRestore(); }
 
       for (const lock of locks) assert.ok(!existsSync(lock), lock);
-      assert.ok(has(t, '.fingerprint', `a-${A}`));
+      assert.ok(has(t, 'build', 'a', A, 'fingerprint'));
       assert.ok(!existsSync(release));
       const { units, caches } = JSON.parse(readFileSync(path, 'utf8'));
       assert.deepEqual(units, { [`debug#${A}`]: now, [`debug#${B}`]: now });
@@ -445,7 +486,7 @@ for (const [name, type] of [['NFS', 0x6969], ['a failed filesystem probe', null]
   });
 }
 
-for (const lockName of ['.cargo-lock', '.cargo-build-lock']) {
+for (const lockName of ['.cargo-lock', '.cargo-build-lock', '.cargo-artifact-lock']) {
   test.skipIf(process.platform === 'win32')(`a profile held by ${lockName} keeps its fingerprints and working session`, async () => {
     const t = target(), now = Date.now();
     await sweep(t, now);
@@ -460,14 +501,14 @@ for (const lockName of ['.cargo-lock', '.cargo-build-lock']) {
         assert.ok(holder.listenerCount('error'), 'the lock holder must report process errors');
         const removed = await sweep(t, now + 8 * DAY);
         assert.ok(existsSync(working) && existsSync(workingLock));
-        assert.ok(has(t, '.fingerprint', `a-${A}`));
+        assert.ok(has(t, 'build', 'a', A, 'fingerprint'));
         assert.deepEqual(removed, {});
         const units = JSON.parse(readFileSync(resolve(t, '.exact-sweep.json'), 'utf8')).units;
         assert.equal(units[`debug#${A}`], now);
       } finally { holder.kill(); await exited; }
       assert.deepEqual(await sweep(t, now + 9 * DAY), { debug: 4 });
       assert.ok(!existsSync(working) && !existsSync(workingLock));
-      assert.deepEqual(readdirSync(resolve(t, 'debug/.fingerprint')), []);
+      assert.ok(!has(t, 'build', 'a', A) && !has(t, 'build', 'b', B));
     } finally { rmSync(t, { recursive: true, force: true }); }
   });
 }
@@ -477,8 +518,8 @@ test.skipIf(process.platform !== 'win32')('Windows keeps Cargo units instead of 
   try {
     startSweep(t);
     await assert.rejects(sweep(t), /unavailable on Windows/);
-    assert.ok(has(t, '.fingerprint', `a-${A}`));
-    assert.ok(has(t, '.fingerprint', `b-${B}`));
+    assert.ok(has(t, 'build', 'a', A, 'fingerprint'));
+    assert.ok(has(t, 'build', 'b', B, 'fingerprint'));
     assert.ok(!existsSync(resolve(t, '.exact-sweep.json')));
     assert.ok(!existsSync(resolve(t, '.exact-swept')));
   } finally { rmSync(t, { recursive: true, force: true }); }
@@ -550,7 +591,10 @@ for (const [name, args, status, expected, options = {}] of [
 function appTarget() {
   const t = mkdtempSync(resolve(tmpdir(), 'exact-clean-'));
   const files = {
-    'debug/.fingerprint/a-0123456789abcdef/lib-a': '', 'debug/.cargo-lock': '', 'debug/my-notes.md': 'user file', 'aarch64-apple-ios/debug/.cargo-lock': '', 'aarch64-apple-ios/debug/.fingerprint/x': '',
+    'debug/build/a/0123456789abcdef/fingerprint/lib-a': '', 'debug/.cargo-lock': '', 'debug/.cargo-build-lock': '',
+    'debug/.cargo-artifact-lock': '', 'debug/my-notes.md': 'user file', 'aarch64-apple-ios/debug/.cargo-lock': '',
+    'aarch64-apple-ios/debug/.fingerprint/x': '', 'aarch64-apple-ios/debug/deps/libx.rlib': '',
+    'aarch64-apple-ios/debug/build/x-0123456789abcdef/output': '',
     'apple-swift/ios-simulator-17.0/.lock': '', 'apple-swift/ios-simulator-17.0/artifacts/compiled': 'binary', 'apple-swift/ios-simulator-17.0.lock.flock': '', 'web-dist/index.html': '', 'web-dist.lock': '',
     'web-js-dev-compiler-app/x': '', 'kept-crates-host-dev.json': '{}',
     'bake/abcdef0123456789abcdef01/app.id/development/ios-x.build.json': '{}', 'bake/abcdef0123456789abcdef01/app.id/production/ios-x.build.json': '{}',
@@ -565,16 +609,17 @@ function appTarget() {
   for (const [path, text] of Object.entries(files)) { mkdirSync(resolve(t, path, '..'), { recursive: true }); writeFileSync(resolve(t, path), text); }
   return t;
 }
-const REMOVED = ['aarch64-apple-ios/debug/.fingerprint', 'apple-swift/ios-simulator-17.0/artifacts', 'bake-compiled',
+const REMOVED = ['aarch64-apple-ios/debug/.fingerprint', 'aarch64-apple-ios/debug/build', 'aarch64-apple-ios/debug/deps', 'apple-swift/ios-simulator-17.0/artifacts', 'bake-compiled',
   'bake/abcdef0123456789abcdef01/app.id/development', 'bake/abcdef0123456789abcdef01/com.acme.app/development', 'clients/abcdef0123456789abcdef01/app.id/ios-simulator/aarch64-apple-ios-sim/embedded/development',
-  'debug/.fingerprint', 'web-dist', 'web-loops'];
+  'debug/build', 'web-dist', 'web-loops'];
 const KEPT = [
-  ['.apple-cargo-locks', 'unlisted'], ['.exact-app-use.lock', 'lock'], ['.exact-sweep.json.lock', 'lock'], ['aarch64-apple-ios/debug/.cargo-lock', 'lock'],
+  ['.apple-cargo-locks', 'unlisted'], ['.exact-app-use.lock', 'lock'], ['.exact-sweep.json.lock', 'lock'],
+  ['aarch64-apple-ios/debug/.cargo-artifact-lock', 'lock'], ['aarch64-apple-ios/debug/.cargo-build-lock', 'lock'], ['aarch64-apple-ios/debug/.cargo-lock', 'lock'],
   ['apple-swift/ios-simulator-17.0.lock.flock', 'lock'], ['apple-swift/ios-simulator-17.0/.lock', 'lock'],
   ['bake/abcdef0123456789abcdef01/app.id/production', 'record'], ['clients/abcdef0123456789abcdef01/app.id/.apple-build.lock.flock', 'lock'],
   ['clients/abcdef0123456789abcdef01/app.id/ios/aarch64-apple-ios/embedded/production', 'record'], ['clients/abcdef0123456789abcdef01/app.id/macos/App.app', 'unlisted'],
   ['clients/abcdef0123456789abcdef01/release.id/.apple-build.lock.flock', 'lock'], ['clients/abcdef0123456789abcdef01/release.id/ios/aarch64-apple-ios/embedded/production', 'record'],
-  ['debug/.cargo-lock', 'lock'], ['debug/my-notes.md', 'unlisted'], ['dist', 'unlisted'], ['kept-crates-host-dev.json', 'unlisted'],
+  ['debug/.cargo-artifact-lock', 'lock'], ['debug/.cargo-build-lock', 'lock'], ['debug/.cargo-lock', 'lock'], ['debug/my-notes.md', 'unlisted'], ['dist', 'unlisted'], ['kept-crates-host-dev.json', 'unlisted'],
   ['native-receipts', 'record'], ['screenshot.png', 'unlisted'], ['traces', 'record'], ['web-dist.lock', 'lock'],
   ['web-js-dev-compiler-app', 'unlisted'], ['web-receipts', 'record'],
 ];
@@ -613,7 +658,7 @@ test.skipIf(process.platform === 'win32')('clean removes what builds remake, kee
 test.skipIf(process.platform === 'win32')('clean removes nothing while a build holds a lock in target/ or a drive leases a web build there', async () => {
   // A Cargo build, an Apple build of the app, an Apple build of a release whose output clean keeps, and a drive.
   // And the filesystem helper's build claim, a file naming a live owner; a dead owner's claim holds nothing.
-  for (const busyWith of ['.exact-app-use.lock', '.exact-sweep.json.lock', 'debug/.cargo-lock', 'clients/abcdef0123456789abcdef01/app.id/.apple-build.lock.flock', 'clients/abcdef0123456789abcdef01/release.id/.apple-build.lock.flock', 'lease', 'exact-filesystem-tool/.bootstrap.lock']) {
+  for (const busyWith of ['.exact-app-use.lock', '.exact-sweep.json.lock', 'debug/.cargo-lock', 'debug/.cargo-build-lock', 'debug/.cargo-artifact-lock', 'clients/abcdef0123456789abcdef01/app.id/.apple-build.lock.flock', 'clients/abcdef0123456789abcdef01/release.id/.apple-build.lock.flock', 'lease', 'exact-filesystem-tool/.bootstrap.lock']) {
     const t = appTarget(), generation = '0'.repeat(32), claim = resolve(t, 'exact-filesystem-tool/.bootstrap.lock');
     mkdirSync(resolve(claim, '..'));
     writeFileSync(claim, `${busyWith === 'exact-filesystem-tool/.bootstrap.lock' ? process.pid : 2 ** 22 + 1}-0123`);
@@ -636,7 +681,7 @@ test.skipIf(process.platform === 'win32')('cleanup leaves linked records and unk
   const record = resolve(dir, 'outside/k/app/development/receipt');
   mkdirSync(dirname(record), { recursive: true });
   writeFileSync(record, 'keep');
-  mkdirSync(resolve(t, 'cross/profile/.fingerprint'), { recursive: true });
+  mkdirSync(resolve(t, 'cross/profile/build/p/0123456789abcdef/fingerprint'), { recursive: true });
   writeFileSync(resolve(t, 'cross/profile/.cargo-lock'), '');
   mkdirSync(resolve(t, 'photos.leases/family'), { recursive: true });
   writeFileSync(resolve(t, 'photos.leases/family/photo'), 'picture');
@@ -652,7 +697,7 @@ test.skipIf(process.platform === 'win32')('cleanup leaves linked records and unk
       const result = await clean(t, { dryRun });
       assert.deepEqual(result.remove, []);
       assert.ok(existsSync(oldLease));
-      assert.ok(existsSync(resolve(t, 'cross/profile/.fingerprint')));
+      assert.ok(existsSync(resolve(t, 'cross/profile/build/p/0123456789abcdef/fingerprint')));
       assert.equal(readFileSync(resolve(t, 'photos.leases/family/photo'), 'utf8'), 'picture');
     }
     assert.equal(readFileSync(record, 'utf8'), 'keep');
@@ -687,4 +732,14 @@ test.skipIf(process.platform === 'win32')('a disabled noatime ledger reports onc
     assert.equal(spawned.mock.calls.length, 0);
     assert.equal(stderr.length, 0);
   } finally { write.mockRestore(); spawned.mockRestore(); rmSync(t, { recursive: true, force: true }); }
+});
+
+test('the sweep command says its usage for an option and sweeps nothing', () => {
+  const dir = mkdtempSync(resolve(tmpdir(), 'exact-sweep-usage-'));
+  try {
+    const run = spawnSync(process.execPath, [resolve(import.meta.dir, 'sweep.mjs'), '--help'], { cwd: dir, encoding: 'utf8' });
+    assert.equal(run.status, 2);
+    assert.match(run.stderr, /^usage: bun scripts\/sweep\.mjs/);
+    assert.deepEqual(readdirSync(dir), []);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });

@@ -54,16 +54,17 @@ test('registry-only eligibility excludes path crates, git crates and all their d
 const hash = n => n.toString(16).padStart(16,'0');
 const profile = `${facts.triple}/gpu-dev`;
 const metadata = target => ({target_directory:target,build_directory:target});
-function unit(target, name, n, profile=`${facts.triple}/gpu-dev`) {
-  const id=`${name}-${hash(n)}`, dir=resolve(target,profile);
-  mkdirSync(resolve(dir,'.fingerprint',id),{recursive:true});
-  mkdirSync(resolve(dir,'deps'),{recursive:true});
-  writeFileSync(resolve(dir,'.fingerprint',id,'invoked.timestamp'),'');
-  writeFileSync(resolve(dir,'deps',`lib${id}.rlib`),'artifact');
-  const dep=resolve(dir,'deps',`${id}.d`);
-  writeFileSync(dep,`${target}/${profile}/deps/lib${id}.rlib: /registry/${name}/lib.rs\n`);
+const units = (target, profile, pkg = 'leaf') => readdirSync(resolve(target,profile,'build',pkg)).sort();
+function unit(target, name, n, folder=profile) {
+  const id=`${name}/${hash(n)}`, dir=resolve(target,folder,'build',id), stem=`${name}-${hash(n)}`;
+  mkdirSync(resolve(dir,'fingerprint'),{recursive:true});
+  mkdirSync(resolve(dir,'out'),{recursive:true});
+  writeFileSync(resolve(dir,'fingerprint','invoked.timestamp'),'');
+  writeFileSync(resolve(dir,'out',`lib${stem}.rlib`),'artifact');
+  const dep=resolve(dir,'out',`${stem}.d`);
+  writeFileSync(dep,`${dep}: /registry/${name}/lib.rs\n`);
   utimesSync(dep,1700000000,1700000000);
-  return {id,dep};
+  return {id,dep,file:`${id}/out/${stem}.d`};
 }
 
 test('a fresh target takes one coherent generation, preserves dep-info times and refuses mixing', () => {
@@ -75,11 +76,12 @@ test('a fresh target takes one coherent generation, preserves dep-info times and
     const original=unit(a,'leaf',1); unit(a,'engine',2); unit(a,'above',7);
     cache.keep(metadata(a),'native',lock);
     cache.take(metadata(b),'native');
-    const dep=resolve(b,profile,'deps',`${original.id}.d`);
-    expect(readFileSync(dep,'utf8')).toContain(`${b}/${profile}/deps/`);
+    const dep=resolve(b,profile,'build',original.file);
+    expect(readFileSync(dep,'utf8')).toStartWith(`${dep}: `);
     expect(readFileSync(dep,'utf8')).not.toContain(a+'/');
     expect(statSync(dep).mtimeMs).toBe(statSync(original.dep).mtimeMs);
-    expect(readdirSync(resolve(b,profile,'.fingerprint'))).toEqual([original.id]);
+    expect(readdirSync(resolve(b,profile,'build'))).toEqual(['leaf']);
+    expect(units(b,profile)).toEqual([hash(1)]);
     unit(independent,'third',3); cache.keep(metadata(independent),'native',lock);
     expect(readdirSync(resolve(cache.store,'native')).filter(n=>n.startsWith('gen-'))).toHaveLength(1);
     unit(b,'second',4); cache.keep(metadata(b),'native',lock);
@@ -88,11 +90,40 @@ test('a fresh target takes one coherent generation, preserves dep-info times and
     expect(readdirSync(resolve(cache.store,'native')).filter(n=>n.startsWith('gen-'))).toHaveLength(2);
     const populated=resolve(dir,'populated'); unit(populated,'engine',5);
     cache.take(metadata(populated),'native');
-    expect(existsSync(resolve(populated,profile,'deps',`lib${original.id}.rlib`))).toBe(false);
+    expect(existsSync(resolve(populated,profile,'build',original.id))).toBe(false);
     // A changed profile is a cache miss, even though the compiler and triple agree.
     const other=keptGameCrates({root,env:process.env,...facts,profile:'release',directory});
     const miss=resolve(dir,'miss'); mkdirSync(miss,{recursive:true});other.take(metadata(miss),'native');
     expect(existsSync(resolve(miss,'release'))).toBe(false);
+  } finally {rmSync(dir,{recursive:true,force:true});}
+});
+
+test('rejecting every unit leaves profiles available for the next seed and build', () => {
+  const dir=workspace(), a=resolve(dir,'a'), b=resolve(dir,'b'), lock=resolve(dir,'Cargo.lock');
+  try {
+    writeFileSync(lock,'[[package]]\nname="leaf"\nversion="1.0.0"\nsource="registry+example"\n');
+    const cache=keptGameCrates({root,env:process.env,...facts,directory:resolve(dir,'cache')});
+    const store=resolve(cache.store,'native');
+    for (const [folder,n] of [[profile,1],['gpu-dev',2]]) {
+      const original=unit(a,'leaf',n,folder);
+      writeFileSync(original.dep,`${resolve(dir,'other',folder,'build',original.file)}: /registry/leaf/lib.rs\n`);
+    }
+    cache.keep(metadata(a),'native',lock);
+    expect(readdirSync(store)).toHaveLength(1);
+    cache.take(metadata(b),'native');
+    expect(existsSync(resolve(b,profile))).toBe(false);
+    expect(existsSync(resolve(b,'gpu-dev'))).toBe(false);
+    expect(existsSync(resolve(b,`kept-game-crates-${cache.key}.json`))).toBe(false);
+
+    unit(a,'leaf',1);
+    unit(a,'leaf',2,'gpu-dev');
+    unit(a,'leaf',3);
+    cache.keep(metadata(a),'native',lock);
+    cache.take(metadata(b),'native');
+    unit(b,'leaf',4);
+    cache.keep(metadata(b),'native',lock);
+    const newest=resolve(store,readdirSync(store).sort().at(-1));
+    expect(units(newest,profile)).toEqual([hash(1),hash(3),hash(4)]);
   } finally {rmSync(dir,{recursive:true,force:true});}
 });
 
@@ -106,22 +137,22 @@ test('host and target profiles seed independently without retaining an unrelated
     cache.keep(metadata(a),'native',lock);
     const host=unit(b,'leaf',3,'gpu-dev');
     cache.take(metadata(b),'native');
-    expect(existsSync(resolve(b,profile,'deps',`lib${original.id}.rlib`))).toBe(true);
-    expect(readdirSync(resolve(b,'gpu-dev/.fingerprint'))).toEqual([host.id]);
+    expect(existsSync(resolve(b,profile,'build',original.id))).toBe(true);
+    expect(units(b,'gpu-dev')).toEqual([hash(3)]);
     unit(b,'leaf',4); cache.keep(metadata(b),'native',lock);
     cache.take(metadata(c),'native');
-    expect(existsSync(resolve(c,'gpu-dev/deps',`lib${host.id}.rlib`))).toBe(false);
+    expect(existsSync(resolve(c,'gpu-dev/build',host.id))).toBe(false);
     const d=resolve(dir,'d'); unit(d,'leaf',5);
     cache.take(metadata(d),'native');
-    expect(existsSync(resolve(d,'gpu-dev/deps','libleaf-'+hash(2)+'.rlib'))).toBe(true);
-    expect(readdirSync(resolve(d,profile,'.fingerprint'))).toEqual(['leaf-'+hash(5)]);
+    expect(units(d,'gpu-dev')).toEqual([hash(2)]);
+    expect(units(d,profile)).toEqual([hash(5)]);
     // A generation without host units must not adopt an existing private host.
     const sparse=keptGameCrates({root,env:process.env,...facts,directory:resolve(dir,'sparse-cache')});
     const e=resolve(dir,'e'), f=resolve(dir,'f'), g=resolve(dir,'g');
     unit(e,'leaf',6); sparse.keep(metadata(e),'native',lock);
     const privateHost=unit(f,'leaf',7,'gpu-dev'); sparse.take(metadata(f),'native');
     unit(f,'leaf',8); sparse.keep(metadata(f),'native',lock); sparse.take(metadata(g),'native');
-    expect(existsSync(resolve(g,'gpu-dev/.fingerprint',privateHost.id))).toBe(false);
+    expect(existsSync(resolve(g,'gpu-dev/build',privateHost.id))).toBe(false);
 
   } finally {rmSync(dir,{recursive:true,force:true});}
 });
@@ -150,12 +181,12 @@ test('Cargo metadata places registry intermediates correctly with only CARGO_TAR
     // Cover product paths as well as intermediate paths in split-layout dep-info.
     writeFileSync(original.dep,readFileSync(original.dep,'utf8')+`${a.target_directory}/lib: /registry/leaf/lib.rs\n`);
     cache.keep(a,'native',lock); cache.take(b,'native');
-    const dep=resolve(b.build_directory,profile,'deps',`${original.id}.d`);
+    const dep=resolve(b.build_directory,profile,'build',original.file);
     expect(readFileSync(dep,'utf8')).toContain(b.build_directory);
     expect(readFileSync(dep,'utf8')).toContain(b.target_directory);
     expect(readFileSync(dep,'utf8')).not.toContain(source);
-    expect(existsSync(resolve(b.target_directory,profile,'.fingerprint'))).toBe(false);
-    expect(existsSync(resolve(b.build_directory,profile,'.fingerprint',original.id))).toBe(true);
+    expect(existsSync(resolve(b.target_directory,profile,'build'))).toBe(false);
+    expect(existsSync(resolve(b.build_directory,profile,'build',original.id,'fingerprint'))).toBe(true);
   } finally {rmSync(dir,{recursive:true,force:true});}
 });
 
@@ -165,14 +196,17 @@ test('equal Cargo directories relocate to receipt-readable split intermediates',
   try {
     writeFileSync(lock,'[[package]]\nname="leaf"\nversion="1.0.0"\nsource="registry+example"\n');
     const original=unit(a,'leaf',1), source='/registry/leaf/lib.rs';
-    writeFileSync(original.dep,`${original.dep}: ${source} ${a}/${profile}/build/leaf/out/generated.rs\n`);
+    const generated=`${profile}/build/leaf/${hash(2)}/out/generated.rs`;
+    writeFileSync(original.dep,`${original.dep}: ${source} ${resolve(a,generated)}\n`);
     const cache=keptGameCrates({root,env:process.env,...facts,directory:resolve(dir,'cache')});
     cache.keep(metadata(a),'native',lock); cache.take(b,'native');
-    const dep=resolve(b.build_directory,profile,'deps',`${original.id}.d`);
-    const product=resolve(b.target_directory,profile,'deps',`lib${original.id}.rlib`);
+    const dep=resolve(b.build_directory,profile,'build',original.file);
+    const product=resolve(b.target_directory,profile,'libleaf.rlib');
     mkdirSync(resolve(product,'..'),{recursive:true}); writeFileSync(product,'artifact');
-    expect(unitDepInfo({filenames:[product],target:{src_path:source,name:'leaf'}},dir,b)).toBe(dep);
-    expect(compilerPaths(readFileSync(dep,'utf8'),dir)).toEqual([source,`${b.build_directory}/${profile}/build/leaf/out/generated.rs`]);
+    const packageId='registry+fixture#leaf@1.0.0';
+    const artifact={package_id:packageId,filenames:[product],target:{src_path:source,name:'leaf'}};
+    expect(unitDepInfo(artifact,dir,{...b,packages:[{id:packageId,name:'leaf'}]})).toBe(dep);
+    expect(compilerPaths(readFileSync(dep,'utf8'),dir)).toEqual([source,resolve(b.build_directory,generated)]);
   } finally {rmSync(dir,{recursive:true,force:true});}
 });
 
@@ -200,17 +234,17 @@ test('a target rebuilt against a private host build script cannot publish a gene
     cache.keep(metadata(a),'native',lock);
     const generations=()=>readdirSync(resolve(cache.store,'native')).filter(n=>n.startsWith('gen-'));
     const before=generations(); expect(before).toHaveLength(1);
-    const hostUnits=readdirSync(resolve(b,'gpu-dev/.fingerprint'));
-    expect(hostUnits.some(name=>!existsSync(resolve(a,'gpu-dev/.fingerprint',name)))).toBe(true);
+    const hostUnits=units(b,'gpu-dev');
+    expect(hostUnits.some(hash=>!units(a,'gpu-dev').includes(hash))).toBe(true);
     rmSync(resolve(b,triple),{recursive:true});
     cache.take(metadata(b),'native'); run(b,true);
-    expect(readdirSync(resolve(b,'gpu-dev/.fingerprint'))).toEqual(hostUnits);
-    expect(readdirSync(resolve(b,profile,'.fingerprint')).some(name=>!existsSync(resolve(a,profile,'.fingerprint',name)))).toBe(true);
+    expect(units(b,'gpu-dev')).toEqual(hostUnits);
+    expect(units(b,profile).some(hash=>!units(a,profile).includes(hash))).toBe(true);
     cache.keep(metadata(b),'native',lock);
     expect(generations()).toEqual(before);
     cache.take(metadata(c),'native');
-    expect(readdirSync(resolve(c,'gpu-dev/.fingerprint'))).toEqual(readdirSync(resolve(a,'gpu-dev/.fingerprint')));
-    expect(readdirSync(resolve(c,profile,'.fingerprint'))).toEqual(readdirSync(resolve(a,profile,'.fingerprint')));
+    expect(units(c,'gpu-dev')).toEqual(units(a,'gpu-dev'));
+    expect(units(c,profile)).toEqual(units(a,profile));
   } finally {rmSync(dir,{recursive:true,force:true});}
 });
 
@@ -223,11 +257,10 @@ test('dep-info relocation accepts the realpath spelling of a /tmp target', () =>
     // /tmp resolves to /private/tmp on macOS. A symlink also covers this off macOS.
     const alias=resolve(dir,'alias'); symlinkSync(realpathSync(a),alias);
     const paths={target_directory:alias,build_directory:alias};
-    writeFileSync(original.dep,`${realpathSync(a)}/${profile}/deps/lib${original.id}.rlib: /registry/leaf/lib.rs\n`);
+    writeFileSync(original.dep,`${realpathSync(original.dep)}: /registry/leaf/lib.rs\n`);
     const cache=keptGameCrates({root,env:process.env,...facts,directory:resolve(dir,'cache')});
     cache.keep(paths,'native',lock); cache.take(metadata(b),'native');
-    const dep=readFileSync(resolve(b,profile,'deps',`${original.id}.d`),'utf8');
-    expect(dep).toContain(`${realpathSync(b)}/${profile}/deps/`);
-    expect(dep).not.toContain(realpathSync(a));
+    const dep=resolve(realpathSync(b),profile,'build',original.file);
+    expect(readFileSync(dep,'utf8')).toBe(`${dep}: /registry/leaf/lib.rs\n`);
   } finally {rmSync(dir,{recursive:true,force:true});}
 });

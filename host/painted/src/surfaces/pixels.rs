@@ -46,9 +46,6 @@ impl Surfaces {
 
     /// Whether any rendered GPU canvas (readback or full-window) wants a frame.
     pub(crate) fn wants_rendered_frame(&self, kernel: &exact_kernel::Kernel) -> bool {
-        if self.has_pending_readback(kernel) {
-            return true;
-        }
         #[cfg(windows)]
         if let Some(view) = self.window_canvas() {
             if kernel
@@ -66,7 +63,7 @@ impl Surfaces {
                 }
             }
         }
-        false
+        self.has_pending_readback(kernel)
     }
     pub(crate) fn pixels<D: DataSource>(
         &mut self,

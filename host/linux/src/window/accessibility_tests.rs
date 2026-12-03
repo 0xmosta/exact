@@ -46,13 +46,11 @@ impl Drop for Probe {
 #[test]
 #[ignore = "build Carousel and run with --profile host-dev in a Wayland session with AT-SPI enabled"]
 fn wayland_publishes_and_activates_the_named_button() {
-    let test = std::env::current_exe().unwrap();
-    let app = test
-        .parent()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .join("carousel-linux");
+    let paths = std::env::var_os("LD_LIBRARY_PATH").unwrap();
+    let app = std::env::split_paths(&paths)
+        .map(|dir| dir.join("carousel-linux"))
+        .find(|file| file.is_file())
+        .expect("build carousel-linux in the host-dev profile");
     let dir = tempfile::tempdir().unwrap();
     let plan = dir.path().join("app.plan");
     let bytes = contract::compile(

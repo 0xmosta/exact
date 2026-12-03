@@ -1046,8 +1046,7 @@ function completeBuild(app, platform, target, graph, messages, roots, env, prepa
     units.push({package:graph.packages.get(m.package_id).name,role,target:m.target.name,kind:m.target.kind,features:m.features,profile:m.profile,environment});
   }
   const builders = [];
-  // The script's stdout: `output` beside `out`, or `run/stdout` in Cargo's new build-dir layout (the web toolchain's).
-  const scriptOutput = (m) => readFileSync([resolve(m.out_dir,'../output'), resolve(m.out_dir,'../run/stdout')].find(existsSync) ?? resolve(m.out_dir,'../output'),'utf8');
+  const scriptOutput = (m) => readFileSync(resolve(m.out_dir, '../run/stdout'), 'utf8');
   // A Contract file the root crate's bake reads is a plan input. The `rust.data` crate's build script reads the same
   // Contract files to write the view's records as Rust structs: only their source signatures cross into its behaviour,
   // and the plan's `requires.sources` compares those with the cohort's, so the Contract files are not its binary's

@@ -24,3 +24,7 @@ select-walk-fixture-data = { path = "../data" }
 contract = { path = "../../../contract/cli" }
 exact-bake = { path = "../../../bake" }
 select-walk-fixture-data = { path = "../data" }
+
+[lints.cargo]
+# The generated entry links exact-apple-update when the app has an update store.
+unused_dependencies = "allow"

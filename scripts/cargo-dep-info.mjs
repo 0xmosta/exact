@@ -2,7 +2,7 @@
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { EXE } from './paths.mjs';
-import { basename, dirname, isAbsolute, parse, relative, resolve, sep } from 'node:path';
+import { basename, dirname, extname, isAbsolute, parse, relative, resolve, sep } from 'node:path';
 import { existsSync, lstatSync, mkdirSync, statSync, readFileSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { createHash, randomUUID } from 'node:crypto';
 import { beside } from '../host/web/beside.mjs';
@@ -488,7 +488,7 @@ export function cargoBakeInputs(pkg, target, profile, env, app = null) {
   return messages => {
     const script = messages.find(m => m.reason === 'build-script-executed' && m.package_id === pkg.id);
     if (!script) return;
-    const stdout = [resolve(script.out_dir, '../output'), resolve(script.out_dir, '../run/stdout')].find(existsSync);
+    const stdout = resolve(script.out_dir, '../run/stdout');
     const paths = cargoInputPaths(readFileSync(stdout, 'utf8'), dirname(pkg.manifest_path));
     const outDirs = [...new Set(messages.filter(m => m.reason === 'build-script-executed').map(m => m.out_dir))].sort();
     const record = {version:2, paths, outputs:outDirs, digest:watchedDigest(paths, [...outputs, ...outDirs]),
@@ -550,85 +550,54 @@ export function unitDepInfo(message, workspace, metadata) {
     }
     return holds(compilerPaths(dep, workspace), source);
   };
-  const sameBytes = (product, file) => product === file || existsSync(product)
-    && statSync(product).size === statSync(file).size && readFileSync(product).equals(readFileSync(file));
-  // Only Unix-style library archives/shared libs carry Cargo's `lib` prefix; Windows DLLs, MSVC
-  // `.lib` staticlibs, `.wasm`, and executables do not (so a crate named `libfoo` keeps `libfoo.d`).
+  // Only Unix-style library archives/shared libs carry Cargo's `lib` prefix.
   const isCopiedArtifact = path => /\.(wasm|rlib|a|dylib|so|dll)$/.test(path) || (/\.lib$/.test(path) && !/\.dll\.lib$/.test(path));
-  const hasLibPrefix = (path, executable) => !executable && /\.(rlib|rmeta|a|dylib|so)$/.test(path);
-  const depStem = (unit, stripLib) => (stripLib ? unit.replace(/^lib/, '') : unit);
-  for (const file of message.filenames) {
-    const executable = file === message.executable || message.target.kind?.includes('custom-build');
-    const extension = executable ? (file.endsWith('.exe') ? '.exe' : '') : (/\.[^.]+$/.exec(basename(file))?.[0] ?? '');
-    const stem = depStem(extension ? basename(file, extension) : basename(file), hasLibPrefix(file, executable));
-    // Selected libraries are copied out of deps; Cargo's sibling summary .d
-    // omits env-dep rows. Read rustc's exact unit file, also on a cache hit,
-    // when the product beside it is the reported file's bytes: another
-    // toolchain building into this profile directory (the JS target's GPU
-    // crate on stable; the web nightly's units sit under build/) leaves a
-    // deps/<stem>.d for a unit this build did not produce.
-    for (const candidate of [resolve(dirname(intermediate(file)), 'deps', stem + '.d'), resolve(dirname(intermediate(file)), stem + '.d')]) {
-      if (!existsSync(candidate)) continue;
-      if (names(readFileSync(candidate, 'utf8'), candidate) && sameBytes(resolve(dirname(candidate), basename(file)), file)) return candidate;
-    }
-  }
-  const sameFile = (a, b) => {
-    if (a === b) return true;
-    const sa = statSync(a, { bigint: true }), sb = statSync(b, { bigint: true });
-    return sa.ino !== 0n && sa.dev === sb.dev && sa.ino === sb.ino;
+  const depName = (file, executable) => {
+    const name = executable ? basename(file).replace(/\.exe$/i, '') : basename(file, extname(file));
+    return (executable || !/\.(rlib|rmeta|a|dylib|so)$/.test(file) ? name : name.replace(/^lib/, '')) + '.d';
   };
+  for (const file of message.filenames) {
+    if (!buildScriptDir(file) || basename(dirname(file)) !== 'out' || /\.dll\.lib$/.test(file)) continue;
+    const executable = file === message.executable || message.target.kind?.includes('custom-build');
+    const candidate = resolve(dirname(file), depName(file, executable));
+    if (existsSync(candidate) && names(readFileSync(candidate, 'utf8'), candidate)) return candidate;
+  }
   const resolveMatch = (matches, targetName) => {
     if (matches.length === 1) return matches[0].candidate;
     if (matches.length > 1) {
       const linked = matches.filter(m => m.linked);
       if (linked.length === 1) return linked[0].candidate;
+      // Cargo's APFS clone carries the unit's modification time at nanosecond precision.
+      const copied = matches.filter(m => m.sameMtime);
+      if (copied.length === 1) return copied[0].candidate;
       throw new Error(`ambiguous rustc unit dep-info for ${targetName}`);
     }
     return null;
   };
-  // Cargo copies libraries and executables out of deps, and aliases build scripts
-  // in their build directory. Match the copied bytes; refuse ambiguous evidence.
-  const custom = message.target.kind?.includes('custom-build');
-  for (const file of message.filenames.filter(path => isCopiedArtifact(path) || path === message.executable || custom)) {
-    const directory = custom ? dirname(intermediate(file)) : resolve(dirname(intermediate(file)), 'deps');
-    if (!existsSync(directory)) continue;
-    const executable = custom || file === message.executable;
-    const extension = executable ? (file.endsWith('.exe') ? '.exe' : '') : file.slice(file.lastIndexOf('.'));
-    const stem = executable ? message.target.name.replaceAll('-', '_') : basename(file, extension);
-    const bytes = readFileSync(file), matches = [];
-    for (const name of readdirSync(directory)) {
-      if (!name.startsWith(stem + '-') || (!executable && !name.endsWith(extension))) continue;
-      const unit = depStem(extension ? name.slice(0, -extension.length) : name, hasLibPrefix(file, executable));
-      if (!/^[a-f0-9]+$/.test(unit.slice(unit.lastIndexOf('-') + 1))) continue;
-      const product = resolve(directory, name);
-      if (statSync(product).size !== bytes.length || !readFileSync(product).equals(bytes)) continue;
-      const candidate = resolve(directory, unit + '.d');
-      if (!existsSync(candidate)) continue;
-      if (names(readFileSync(candidate, 'utf8'), candidate)) matches.push({ candidate, linked: sameFile(product, file) });
-    }
-    const found = resolveMatch(matches, message.target.name);
-    if (found) return found;
-  }
-  // Cargo 1.100 places units under build/<package>/<hash>/out; copied products
-  // (libraries and executables) report only their copied path.
+  // The sibling dep-info of an uplifted artifact is a Cargo summary. Match
+  // the product back to rustc's unit, where the dep-info includes env-dep rows.
   const pkg = metadata?.packages?.find(p => p.id === message.package_id);
   for (const file of message.filenames.filter(path => isCopiedArtifact(path) || path === message.executable)) {
-    if (!pkg) continue;
-    const directory = resolve(dirname(intermediate(file)), 'build', pkg.name);
+    if (!pkg || buildScriptDir(file)) continue;
+    const folder = dirname(intermediate(file));
+    const profile = message.target.kind?.includes('example') ? dirname(folder) : folder;
+    const directory = resolve(profile, 'build', pkg.name);
     if (!existsSync(directory)) continue;
     const executable = file === message.executable;
-    const bytes = readFileSync(file), matches = [], extension = executable ? (file.endsWith('.exe') ? '.exe' : '') : file.slice(file.lastIndexOf('.'));
+    const bytes = readFileSync(file), selected = statSync(file, { bigint: true }), matches = [];
+    const extension = executable ? (file.endsWith('.exe') ? '.exe' : '') : extname(file);
+    const stem = executable ? message.target.name.replaceAll('-', '_') : basename(file, extension);
     for (const hash of readdirSync(directory)) {
-      if (!/^[a-f0-9]+$/.test(hash)) continue;
+      if (!/^[a-f0-9]{16}$/.test(hash)) continue;
       const out = resolve(directory, hash, 'out');
       if (!existsSync(out)) continue;
-      const stem = executable ? message.target.name.replaceAll('-', '_') : basename(file, extension);
-      for (const name of readdirSync(out).filter(name => name === `${stem}${extension}` || name === `${stem}-${hash}${extension}`)) {
+      for (const name of [`${stem}${extension}`, `${stem}-${hash}${extension}`]) {
         const product = resolve(out, name);
-        const unit = extension ? name.slice(0, -extension.length) : name;
-        const candidate = resolve(out, depStem(unit, hasLibPrefix(file, executable)) + '.d');
-        if (!existsSync(candidate) || statSync(product).size !== bytes.length || !readFileSync(product).equals(bytes)) continue;
-        if (names(readFileSync(candidate, 'utf8'), candidate)) matches.push({ candidate, linked: sameFile(product, file) });
+        const candidate = resolve(out, depName(name, executable));
+        if (!existsSync(candidate) || !existsSync(product)) continue;
+        const stat = statSync(product, { bigint: true });
+        if (stat.size !== selected.size || !readFileSync(product).equals(bytes) || !names(readFileSync(candidate, 'utf8'), candidate)) continue;
+        matches.push({ candidate, linked: stat.ino !== 0n && stat.ino === selected.ino && stat.dev === selected.dev, sameMtime: stat.mtimeNs === selected.mtimeNs });
       }
     }
     const found = resolveMatch(matches, message.target.name);
@@ -665,12 +634,10 @@ export function crateDir(file, manifests = new Map()) {
     if (at === dirname(at)) return null;
   }
 }
-/** The build script directory of a file under its `out/`, in either
- * Cargo layout and by either separator. null for others. */
-export const buildScriptDir = (file) => /^(.*[\\/]build[\\/][^\\/]+(?:[\\/][0-9a-f]+)?)[\\/]out[\\/]/.exec(file)?.[1] ?? null;
+/** The Cargo unit containing a file under its `out/`. */
+export const buildScriptDir = file => /^(.*[\\/]build[\\/][^\\/]+[\\/][0-9a-f]{16})[\\/]out[\\/]/.exec(file)?.[1] ?? null;
 
-/** Cargo's build-script stdout in the stable and nightly directory layouts. */
-export const buildScriptOutput = dir => [resolve(dir, 'output'), resolve(dir, 'run/stdout')].find(existsSync);
+export const buildScriptOutput = dir => resolve(dir, 'run/stdout');
 
 /** Manifests and locks are Cargo inputs even though rustc does not list them. */
 function manifestInputs(dirs) {
@@ -722,7 +689,7 @@ export function fresh(product, dep, also = []) {
     const byName = new Map([...roots].map(([dir, name]) => [name, dir]));
     const rerun = [];
     for (const o of new Set(files.map(buildScriptDir).filter(Boolean))) {
-      const name = /[\\/]build[\\/](.+?)(?:-[0-9a-f]+|[\\/][0-9a-f]+)$/.exec(o)?.[1];
+      const name = o.split(/[\\/]/).at(-2);
       const dir = byName.get(name);
       const output = buildScriptOutput(o);
       for (const m of readFileSync(output, 'utf8').matchAll(/^cargo:(?::)?rerun-if-changed=(.+)$/gm)) rerun.push(resolve(dir, m[1]));
@@ -764,7 +731,7 @@ export function refreshRustBindings(output, env = process.env, packages = null) 
   const records = bindingRecords(stdout);
   for (const record of records) {
     if (packages && !packages.has(resolve(record.package))) continue;
-    const path = resolve(output, output.endsWith('stdout') ? '../../out' : '../out', `${record.kind}.rs`);
+    const path = resolve(output, '../../out', `${record.kind}.rs`);
     const built = freshCompiler(CONTRACT);
     const run = command => spawnSync(built ? CONTRACT : 'cargo', built ? [command, record.source]
       : ['run', '-q', '-p', 'contract', '--bin', 'contract', '--', command, record.source], {
@@ -793,7 +760,7 @@ export function refreshRustBindings(output, env = process.env, packages = null) 
   }
 }
 
-/** Refresh only build scripts in this Cargo graph, in both Cargo layouts. */
+/** Refresh only build scripts in this Cargo graph. */
 export function refreshCargoRustBindings(targetDir, target, profile, packages, env, buildDir = targetDir) {
   const roots = new Set(packages.map(pkg => resolve(dirname(pkg.manifest_path))));
   const names = new Set(packages.map(pkg => pkg.name));
@@ -802,13 +769,12 @@ export function refreshCargoRustBindings(targetDir, target, profile, packages, e
   for (const build of builds) {
     if (!existsSync(build)) continue;
     for (const entry of readdirSync(build, { withFileTypes: true })) {
-      if (!entry.isDirectory()) continue;
+      if (!entry.isDirectory() || !names.has(entry.name)) continue;
       const path = resolve(build, entry.name);
-      const dirs = names.has(entry.name) ? readdirSync(path).map(hash => resolve(path, hash))
-        : names.has(entry.name.replace(/-[0-9a-f]+$/, '')) ? [path] : [];
-      for (const dir of dirs) {
-        const output = buildScriptOutput(dir);
-        if (output) refreshRustBindings(output, env, roots);
+      for (const hash of readdirSync(path)) {
+        if (!/^[0-9a-f]{16}$/.test(hash)) continue;
+        const output = buildScriptOutput(resolve(path, hash));
+        if (existsSync(output)) refreshRustBindings(output, env, roots);
       }
     }
   }

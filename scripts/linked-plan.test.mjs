@@ -238,10 +238,10 @@ test('optional package inputs keep the bake revision through test edits and chan
   const dir = mkdtempSync(resolve(scratch, 'optional-package-'));
   try {
     const out = resolve(dir, 'out'), pkg = resolve(dir, 'packages/photos'), design = resolve(pkg, 'photos.forma');
-    mkdirSync(out); mkdirSync(resolve(pkg, 'test'), {recursive:true});
+    mkdirSync(out); mkdirSync(resolve(out, '../run')); mkdirSync(resolve(pkg, 'test'), {recursive:true});
     const source = resolve(pkg, 'index.contract'), manifest = resolve(pkg, 'package.json'), drive = resolve(pkg, 'test/drives.mjs');
     for (const path of [source, manifest, drive]) writeFileSync(path, 'before');
-    writeFileSync(resolve(out, '../output'), `cargo:rerun-if-changed=${source}\ncargo:rerun-if-changed=${manifest}\ncargo:metadata=exact-optional-input=${design}\n`);
+    writeFileSync(resolve(out, '../run/stdout'), `cargo:rerun-if-changed=${source}\ncargo:rerun-if-changed=${manifest}\ncargo:metadata=exact-optional-input=${design}\n`);
     const unit = {id:'fixture', manifest_path:resolve(dir, 'Cargo.toml'), targets:[{kind:['custom-build']}]};
     const env = {CARGO_TARGET_DIR:resolve(dir, 'target')};
     const prepare = () => cargoBakeInputs(unit, 'target', 'dev', env);
