@@ -29,7 +29,9 @@ fn part(parts: string[], i: number): string = match parts.at(i) { case some(p) =
 fn ink(inks: string[], i: number): string = match inks.at(i) { case some(c) => c, case none => "black" }
 
 component ScrollRender
-  resource bench = benchCase() as shape Bench else empty(ready=false)
+  // Not kept: a launch that began on the case before it would change that case's rows into its own, and a row keeps
+  // layers a row made new does not have (a text box, where ink above SDR white becomes Display P3)
+  resource bench = benchCase() as shape Bench else empty(ready=false) transient
   state recording = false
   // The changing screen's travel since launch: one replacement at each of `replaceAt`'s distances, at most one a
   // scroll event, so each is made however fast the screen moves

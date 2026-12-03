@@ -210,7 +210,7 @@ const MIN_INK_PIXELS = 20;
  * does not is in `problems`; what kept the bench from reading it, in `unmeasured` (LLP 1144 D7, `--check`). */
 async function atRest(bench, app, c) {
   const recorder = await launch(bench, app, c, 'rest', `${c.name}-rest`);
-  const first = await recorder.ask({ label: 'launch' });
+  const first = await firstShown(recorder);
   if (!first.scroller) return first.settled ? { qualified: false, problems: ['no scroller is shown'] } : { qualified: false, problems: [], unmeasured: ['did not settle within 5 s at launch'] };
   const firstReveal = [], measured = [], heights = [first.scroller.contentSize[1]];
   let last = first;
@@ -277,6 +277,15 @@ export function unread({ at, settled, stood, reached: there, cut, end, pending, 
   if (app === 'exact' && pending === 'unreported') out.push(UNREPORTED);
   if (style !== appearance) out.push(`showed ${style} appearance, not ${appearance}`);
   return out;
+}
+
+/** A launch's first inventory that shows a scroller. Exact shows a placeholder until it has read its case, and the
+ * placeholder can settle first; where no inventory shows one within `ms`, the last, the screen as it is. */
+export async function firstShown(recorder, ms = 5_000) {
+  for (const end = Date.now() + ms; ;) {
+    const inv = await recorder.ask({ label: 'launch' });
+    if (inv.scroller || Date.now() >= end) return inv;
+  }
 }
 
 /** `scroller` once its content's size holds (LLP 1144 D7): as it stands where the warming pass saw one size

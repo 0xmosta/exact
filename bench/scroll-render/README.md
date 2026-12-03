@@ -32,7 +32,10 @@ and each picture is loaded once and shared by the rows that show it. Its other s
 sides, as Exact's root does. A twin may build fewer layers; that difference is what the bench exists to show. Each
 launch gets its case from the bench: Exact reads
 `app:/data/case.json`, which the bench writes into its container, and the twin reads `SCROLL_RENDER_CASE` from its
-environment. The twins compare the same screen only where they lay it out alike, so a run fails where a row's text at
+environment. Exact keeps no answer of that read (`transient`): a launch that began on the case before it would change
+that case's rows into its own, and such a row can keep layers a row made new does not have. So Exact shows a placeholder
+until the read answers, and a launch at rest is read from its first inventory that shows a scroller, or after 5 s as
+the screen it is. The twins compare the same screen only where they lay it out alike, so a run fails where a row's text at
 the top of a case has another x or width in one app than in the other. Heights are not compared: Exact gives every
 line of a row that says no size UIKit's body pitch, and a `UILabel` leaves that leading off its first line, so
 Exact's row is 1.67 pt the taller.

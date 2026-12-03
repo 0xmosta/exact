@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { cases, HOURLY, inks, WALK_CASE } from './cases.mjs';
-import { agreement, calibration, changedRows, classDifferences, className, colourProblems, CONTROLS, countedDrawn, digLine, drawnAgainst, drawnChanged, holdSize, inkProblems, KNOWN_FEATURES, layoutDifferences, offsets, qualify, qualifyCapture, leftover, reached, structural, twinsDrawn, unread } from './run.mjs';
+import { agreement, calibration, changedRows, classDifferences, className, colourProblems, CONTROLS, countedDrawn, digLine, drawnAgainst, drawnChanged, firstShown, holdSize, inkProblems, KNOWN_FEATURES, layoutDifferences, offsets, qualify, qualifyCapture, leftover, reached, structural, twinsDrawn, unread } from './run.mjs';
 
 const known = () => ({
   mounted: 40, layers: 31, bounds: 3_000_000,
@@ -68,6 +68,15 @@ test('a list whose size moves is stepped through its range until one pass sees o
   // The first pass grew the list; the second saw one size
   expect(growing.asked).toEqual([-20, 740, 1500, -20, 740, 1500]);
   expect(await holdSize(list(99), at(2000), [1900, 2000])).toEqual({ heights: [2200, 2200, 2200, 2300, 2400] });
+});
+
+test('a launch is read at its first inventory that shows a scroller, and as it is where none does', async () => {
+  // Exact's placeholder, settled for `placeholders` reads before the case shows
+  const launch = (placeholders) => ({ asked: 0, async ask() { return ++this.asked > placeholders ? { settled: true, scroller: {} } : { settled: true }; } });
+  const late = launch(2);
+  expect(await firstShown(late)).toEqual({ settled: true, scroller: {} });
+  expect(late.asked).toBe(3);
+  expect(await firstShown(launch(Infinity), 0)).toEqual({ settled: true });
 });
 
 test('a scroller reaches an offset where it stands there, or at its end where the offset lies past it', () => {
