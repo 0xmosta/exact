@@ -301,7 +301,6 @@ pub fn revert(old: &Design, new: &Design, now: &Design) -> Revert {
         .collect();
     let old_next = next_present(&old.tokens, &now_tokens);
     let old_positions = axis_positions(&old.axes, &now.axes);
-    let new_positions = axis_positions(&new.axes, &now.axes);
     for edit in all {
         let conflict = |out: &mut Revert, now: Option<String>, why: &str| {
             out.conflicts.push(Conflict {
@@ -348,9 +347,10 @@ pub fn revert(old: &Design, new: &Design, now: &Design) -> Revert {
             What::Axis => {
                 let current = now_axes.get(&edit.name);
                 let (x, y) = (old_axes.get(&edit.name), new_axes.get(&edit.name));
-                let position = match (x, y, current) {
-                    (Some(_), None, _) => old_positions.get(edit.name.as_str()),
-                    (None, Some(_), Some(_)) => new_positions.get(edit.name.as_str()),
+                // Only an axis the commit removed needs a place among the
+                // axes now: removing one it added names none.
+                let position = match (x, y) {
+                    (Some(_), None) => old_positions.get(edit.name.as_str()),
                     _ => None,
                 };
                 if position.is_some_and(|p| !p.fits) {
@@ -1054,6 +1054,27 @@ mod tests {
             .conflicts
             .iter()
             .any(|c| c.edit.name == "tone" && c.why.contains("position")));
+        let day = "  day = today | tomorrow\n";
+        let tone = "  tone = pale | deep  under scheme=dark  // artwork\n";
+        let size = "  size = small | big\n";
+        // Its neighbours have swapped since, so no place is between them.
+        let swapped = bare.replace(&format!("{day}{size}"), &format!("{size}{day}"));
+        assert_ne!(swapped, bare);
+        let r = revert(&d(full), &d(&bare), &d(&swapped));
+        assert!(r
+            .conflicts
+            .iter()
+            .any(|c| c.edit.name == "tone" && c.why.contains("position")));
+        // Removing the axis the commit added names no position, so a later
+        // move does not refuse it.
+        let moved = full.replace(&format!("{tone}{size}"), &format!("{size}{tone}"));
+        assert_ne!(moved, full);
+        let r = revert(&d(&bare), &d(full), &d(&moved));
+        assert!(r.conflicts.is_empty(), "{r:?}");
+        assert_eq!(
+            apply_all(&moved, &r.ops, &Vocab::default()).unwrap().text,
+            bare
+        );
         for (from, to, why) in [
             ("deep  under", "deep | dark  under", "changed since"),
             ("under scheme=dark", "", "changed since"),
