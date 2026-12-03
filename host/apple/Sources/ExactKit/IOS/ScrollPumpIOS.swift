@@ -186,6 +186,16 @@ package final class ScrollPump: NSObject, UIScrollViewDelegate {
             travel[node.id] = Travel(top: top, time: now, layout: layout)
             return
         }
+        // An offset past either end of the scrollable range is rubber-band
+        // overscroll: UIKit's spring brings it back to the edge it left, so
+        // neither the bounce nor the frame that lands back on the edge is
+        // travel for the fill to lead.
+        let first = -layout.before
+        let last = max(first, layout.extent + layout.after - layout.port)
+        if top < first - 0.5 || top > last + 0.5 || t.top < first - 0.5 || t.top > last + 0.5 {
+            travel[node.id] = Travel(top: top, time: now, layout: layout)
+            return
+        }
         let delta = top - t.top, elapsed = now - t.time
         let previousCrossed = elapsed < refreshInterval * 1.5 ? t.crossed : 0
         // A step longer than the port that the travel so far doesn't predict

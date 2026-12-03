@@ -480,6 +480,64 @@ final class ScrollPumpIOSTests: XCTestCase {
         XCTAssertFalse(RasterWorkers.shared.isTravelling)
     }
 
+    func testRubberBandBounceKeepsZeroVelocityAtBothEndsAndResumesInRange() throws {
+        let p = Presenter()
+        mount(p)
+        defer { p.reset(); window.isHidden = true }
+        p.apply(wireBatch([
+            ["op": "create", "id": 1, "kind": "list", "style": ["overflow_y": "scroll"]],
+            ["op": "collections", "items": [["view": 1, "revision": 1, "scrollSequence": 0,
+                "count": 100, "totalExtent": 2000, "pending": false, "rows": []]]],
+            ["op": "roots", "ids": [1]], ["op": "frame", "id": 1, "x": 0, "y": 0, "w": 400, "h": 400],
+            ["op": "content", "id": 1, "w": 400, "h": 2000],
+        ]))
+        let node = try XCTUnwrap(p.views[1]), scroll = try XCTUnwrap(node.scrollView)
+        p.scrollPump.reset()
+        var time = CACurrentMediaTime()
+        p.scrollPump.clock = { time }
+
+        // Top bounce: overscroll out, turn, spring return, and landing frame at 0.
+        p.scrollPump.sampleScroll(node)
+        for offset: CGFloat in [-80, -240, -160, -40, 0] {
+            time += 1.0 / 120
+            scroll.contentOffset.y = offset
+            XCTAssertEqual(p.scrollPump.velocity(1), 0, "top bounce at \(offset) must not lead fill")
+        }
+        // In-range scrolling immediately after landing resumes velocity.
+        time += 1.0 / 120
+        scroll.contentOffset.y = 20
+        XCTAssertGreaterThan(p.scrollPump.velocity(1), 0)
+
+        // End bounce (max offset = 2000 - 400 = 1600): overscroll and landing frame.
+        scroll.contentOffset.y = 1600
+        p.scrollPump.reset()
+        p.scrollPump.clock = { time }
+        p.scrollPump.sampleScroll(node)
+        for offset: CGFloat in [1700, 1840, 1720, 1630, 1600] {
+            time += 1.0 / 120
+            scroll.contentOffset.y = offset
+            XCTAssertEqual(p.scrollPump.velocity(1), 0, "end bounce at \(offset) must not lead fill")
+        }
+        time += 1.0 / 120
+        scroll.contentOffset.y = 1580
+        XCTAssertLessThan(p.scrollPump.velocity(1), 0)
+
+        // Adjusted content insets shift both ends of the scrollable range.
+        scroll.contentInset = UIEdgeInsets(top: 60, left: 0, bottom: 40, right: 0)
+        scroll.contentOffset.y = -60
+        p.scrollPump.reset()
+        p.scrollPump.clock = { time }
+        p.scrollPump.sampleScroll(node)
+        for offset: CGFloat in [-120, -90, -60] {
+            time += 1.0 / 120
+            scroll.contentOffset.y = offset
+            XCTAssertEqual(p.scrollPump.velocity(1), 0, "inset top bounce at \(offset) must not lead fill")
+        }
+        time += 1.0 / 120
+        scroll.contentOffset.y = -40
+        XCTAssertGreaterThan(p.scrollPump.velocity(1), 0, "in-range travel inside top inset keeps velocity")
+    }
+
     func testAScrollOverTextWithoutItsPixelsAsksForAPass() throws {
         let session = fixture("pump-owed")
         defer { session.destroy() }

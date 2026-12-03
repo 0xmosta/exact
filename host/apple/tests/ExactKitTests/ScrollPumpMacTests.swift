@@ -204,5 +204,50 @@ final class ScrollPumpMacTests: XCTestCase {
         XCTAssertTrue(p.listHost.fillPending.isEmpty)
         XCTAssertFalse(p.asksForFrames)
     }
+
+    func testElasticOverscrollKeepsZeroVelocityAtBothEndsAndResumesInRange() throws {
+        let p = fixture([2, 3, 4])
+        apply(p, [
+            ["op": "create", "id": 10, "kind": "list", "style": ["overflow_y": "scroll"]],
+            ["op": "frame", "id": 10, "x": 0.0, "y": 0.0, "w": 400.0, "h": 200.0],
+            ["op": "content", "id": 10, "w": 400.0, "h": 2000.0],
+            ["op": "children", "id": 1, "ids": [2, 3, 4, 10]],
+            ["op": "collections", "items": [["view": 10, "revision": 1, "scrollSequence": 0,
+                                            "count": 100, "totalExtent": 2000, "rows": [], "pending": false]]],
+        ])
+        let scroll = try XCTUnwrap(p.views[10]?.scroll)
+        let clip = scroll.contentView
+        var time = CACurrentMediaTime()
+        p.listClock = { time }
+
+        // Top elastic bounce and landing frame at 0.
+        clip.setBoundsOrigin(NSPoint(x: 0, y: 0))
+        p.collectionScrolled(10)
+        for offset: CGFloat in [-60, -180, -90, -20, 0] {
+            time += 1.0 / 120
+            clip.setBoundsOrigin(NSPoint(x: 0, y: offset))
+            p.collectionScrolled(10)
+            XCTAssertEqual(p.listVelocity(10), 0, "top bounce at \(offset) must not lead fill")
+        }
+        time += 1.0 / 120
+        clip.setBoundsOrigin(NSPoint(x: 0, y: 20))
+        p.collectionScrolled(10)
+        XCTAssertGreaterThan(p.listVelocity(10), 0)
+
+        // End elastic bounce (max offset = 2000 - 200 = 1800) and landing frame.
+        clip.setBoundsOrigin(NSPoint(x: 0, y: 1800))
+        p.listTravel[10] = nil
+        p.collectionScrolled(10)
+        for offset: CGFloat in [1920, 1840, 1800] {
+            time += 1.0 / 120
+            clip.setBoundsOrigin(NSPoint(x: 0, y: offset))
+            p.collectionScrolled(10)
+            XCTAssertEqual(p.listVelocity(10), 0, "end bounce at \(offset) must not lead fill")
+        }
+        time += 1.0 / 120
+        clip.setBoundsOrigin(NSPoint(x: 0, y: 1780))
+        p.collectionScrolled(10)
+        XCTAssertLessThan(p.listVelocity(10), 0)
+    }
 }
 #endif
