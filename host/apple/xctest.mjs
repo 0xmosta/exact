@@ -366,6 +366,7 @@ export function compileFixtures(root, run, env, dir, prefix, appId) {
   contract([resolve(root, 'host/apple/tests/fixtures/agent-password-state.contract'), '-o', env[`${prefix}_AGENT_PASSWORD_STATE_PLAN`] = resolve(dir, 'agent-password-state.plan')]);
   contract([resolve(root, 'host/apple/tests/fixtures/fractional-borders.contract'), '-o', env[`${prefix}_FRACTIONAL_BORDERS_PLAN`] = resolve(dir, 'fractional-borders.plan')]);
   contract([resolve(root, 'host/apple/tests/fixtures/painted-groups.contract'), '-o', env[`${prefix}_PAINTED_GROUPS_PLAN`] = resolve(dir, 'painted-groups.plan')]);
+  if (prefix === 'EXACT') contract([resolve(root, 'host/apple/tests/fixtures/painted-menu.contract'), '-o', env.EXACT_PAINTED_MENU_PLAN = resolve(dir, 'painted-menu.plan')]);
   contract([resolve(root, 'host/apple/tests/fixtures/top-layer-pins.contract'), '-o', env[`${prefix}_TOP_LAYER_PINS_PLAN`] = resolve(dir, 'top-layer-pins.plan')]);
   // PositionAreaRegionIOSTests' pages: Chrome's position-area table, and mirrored.
   contract([resolve(root, 'host/apple/tests/fixtures/position-area-region.contract'), '-o', env[`${prefix}_POSITION_AREA_PLAN`] = resolve(dir, 'position-area-region.plan')]);

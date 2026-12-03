@@ -426,6 +426,7 @@ impl NodeArena {
             return None;
         }
         let own = self.style(slot);
+        let mac_menu_row = self.mac_menu_part(slot) == Some(super::alert::MacMenuPart::Button);
         let neutral_tab_root = self.neutral_tab_root(slot);
         let mut title_mask = mask(TITLE_ROWS);
         if crate::style::metrics::column() == crate::style::metrics::Column::Neutral {
@@ -448,6 +449,15 @@ impl NodeArena {
                 }
             }
             style.mask = own.mask.union(self.style(at).mask).intersect(title_mask);
+            if mac_menu_row {
+                let align = StyleMask::of(StyleId::TextAlign);
+                style.mask = style
+                    .mask
+                    .minus(align)
+                    .union(own.written.union(self.style(at).written).intersect(align));
+                style.direction = self.computed_source(at, StyleId::Direction).direction;
+                style.mask.set(StyleId::Direction);
+            }
             // A text style's weight and leading (LLP 1115.000 D12.2) are the
             // title's as much as its own rows are.
             for row in [StyleId::FontWeight, StyleId::LineHeight] {
@@ -509,9 +519,16 @@ impl NodeArena {
             StyleId::ColumnGap,
             StyleId::FlexDirection,
         ]));
-        // A list's row inset (LLP 1138) is the padding the host measures and
-        // places the title by, at an end its author wrote none of.
-        if let Some([left, right]) = crate::rows::row_inset(self, slot) {
+        let row_inset = if mac_menu_row {
+            Some(
+                [super::alert::mac_menu_metric(crate::generated::metric::MENU_ROW_PADDING_INLINE);
+                    2],
+            )
+        } else {
+            crate::rows::row_inset(self, slot)
+        };
+        // A platform row inset is the padding the host measures and places the title by.
+        if let Some([left, right]) = row_inset {
             for (id, length) in [(StyleId::PaddingLeft, left), (StyleId::PaddingRight, right)] {
                 if !own.written.has(id) {
                     let side = match id {
@@ -543,6 +560,7 @@ impl NodeArena {
             neutral_tab_root,
             neutral_role_floor: self.neutral_role_floor(slot),
             neutral_menu_row: self.neutral_menu_row(slot),
+            mac_menu_row,
             title,
             subtitle: texts.next().map(|c| text_style(Some(c))),
             symbol,

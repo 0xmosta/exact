@@ -194,6 +194,8 @@ pub struct ButtonFaceStyle {
     pub neutral_tab_root: Option<f32>,
     /// A menu or chooser row, which keeps its own symbol size and spacing.
     pub neutral_menu_row: bool,
+    /// An unstyled native button in a Mac menu, measured and drawn without a bezel.
+    pub mac_menu_row: bool,
     /// Keep tab, segment and menu-row minimums when padding is authored.
     pub neutral_role_floor: bool,
     /// Title typography; its own rows win over the button's.

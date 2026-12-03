@@ -1379,6 +1379,7 @@ pub(crate) fn style_in_block(
     // A grouped list's cell margins, as the platform's list has them.
     crate::grouped::apply_margins(arena, slot, &mut s);
     crate::rows::apply_margins(arena, slot, &mut s);
+    arena.mac_menu_layout(slot, &style, &env, &mut s);
     crate::segmented::apply(arena, slot, &mut s);
     crate::replaced::apply_zoom(arena, slot, &mut s);
     if direction == Direction::Rtl {

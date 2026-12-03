@@ -211,6 +211,7 @@ fn request() -> ButtonMeasureRequest {
             neutral_tab_root: None,
             neutral_role_floor: false,
             neutral_menu_row: false,
+            mac_menu_row: false,
             title: StyleProps::default(),
             subtitle: None,
             symbol: StyleProps::default(),

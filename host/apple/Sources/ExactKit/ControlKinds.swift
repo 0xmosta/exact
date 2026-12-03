@@ -264,6 +264,7 @@ package struct ButtonFace: Equatable {
     var ios = ButtonFace.unsaid
     var iosBefore26 = ButtonFace.unsaid
     var macos = "push"
+    var macMenuRow = false
     var known = true
 
     init() {}
@@ -297,6 +298,7 @@ package struct ButtonFace: Equatable {
         ios = o["ios"] as? String ?? ios
         iosBefore26 = o["iosBefore26"] as? String ?? iosBefore26
         macos = o["macos"] as? String ?? macos
+        macMenuRow = o["macMenuRow"] as? Bool ?? false
         known = o["known"] as? Bool ?? true
     }
 

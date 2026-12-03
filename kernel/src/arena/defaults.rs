@@ -134,6 +134,7 @@ fn inherited_structural_rows() -> StyleMask {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) struct DefaultContext {
     pub alert: u8,
+    pub mac_menu: Option<super::alert::MacMenuPart>,
     pub header: bool,
     pub inside_header: bool,
     pub tab_bar: bool,
@@ -342,6 +343,7 @@ impl NodeArena {
     pub(crate) fn default_context(&self, slot: u32) -> DefaultContext {
         DefaultContext {
             alert: self.alert_context(slot),
+            mac_menu: self.mac_menu_part(slot),
             header: self.is_neutral_header(slot),
             inside_header: self.inside_neutral_header(slot),
             tab_bar: self.is_neutral_tab_bar(slot),

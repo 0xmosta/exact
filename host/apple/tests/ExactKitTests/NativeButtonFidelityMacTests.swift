@@ -85,6 +85,20 @@ final class NativeButtonFidelityMacTests: XCTestCase {
         f.rows.title["white_space"] = .string("nowrap")
         XCTAssertEqual(cache.measure(f, widthKind: 1, width: 0, appearance: appearance, scale: 2).width, maximum.width)
     }
+    func testMenuRowMeasurementRoundsFractionalWidthsUpToTheDevicePixel() {
+        let cache = ButtonMeasureCache(), appearance = NSAppearance(named: .aqua)!
+        var face = ButtonFace()
+        face.macMenuRow = true
+        face.title = "Title"
+        face.symbol = "lock.fill"
+        let fitting = configured(face).fittingSize.width
+        // Choose fractional padding that places the natural width a quarter point past a whole point.
+        face.rows.button["padding_left"] = .number(Double(ceil(fitting) - fitting + 0.25))
+        let natural = cache.measure(face, widthKind: 2, width: 0, appearance: appearance, scale: 2)
+        let offered = cache.measure(face, widthKind: 0, width: 101.25, appearance: appearance, scale: 2)
+        XCTAssertEqual(CGFloat(natural.width), ceil(fitting) + 0.5)
+        XCTAssertEqual(offered.width, 101.5)
+    }
     func testAbsentControlSizeDoesNotOverwriteThePlatformControl() {
         var f = ButtonFace(); f.title = "Title"
         let b = NSButton(title: "Title", target: nil, action: nil); b.controlSize = .small

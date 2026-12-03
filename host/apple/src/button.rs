@@ -128,6 +128,9 @@ pub(crate) fn face_json_named(
     json.push_str(",\"placement\":");
     quote(placement, &mut json);
     if let Some(rows) = rows {
+        if rows.mac_menu_row {
+            json.push_str(",\"macMenuRow\":true");
+        }
         json.push_str(",\"rows\":{");
         for (index, (name, value)) in [
             ("title", Some(&rows.title)),
@@ -175,6 +178,77 @@ pub(crate) fn face_json_named(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn mac_menu_button_face_and_published_content_box_share_the_insets() {
+        let plan = contract::compile(
+            r#"component App
+  view
+    column
+      button popovertarget="menu" testId="open" "Open"
+      column id="menu" popover="auto" role="menu"
+        button height=40 padding-left=20 testId="row" "Cut"
+"#,
+        )
+        .unwrap();
+        let (host, boot) = crate::Host::boot(
+            &plan.encode(),
+            NoData,
+            Box::new(exact_kernel::MonospaceMeasurer::default()),
+            400.,
+            400.,
+        )
+        .unwrap();
+        let id = |host: &crate::Host<NoData>, name| {
+            let kernel = host.runner().kernel();
+            kernel
+                .node_by_key(kernel.find_by_test_id(name)[0])
+                .unwrap()
+                .id
+        };
+        let open = id(&host, "open");
+        let row = id(&host, "row");
+        let boot: serde_json::Value = serde_json::from_str(&boot).unwrap();
+        let published = |id| {
+            boot["ops"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|op| op["op"] == "fieldContent" && op["id"] == id)
+                .map(|op| op["padding"].clone())
+        };
+        assert_eq!(published(open), None);
+        assert_eq!(
+            published(row),
+            Some(serde_json::json!([null, 11, null, 20])),
+            "{boot}"
+        );
+        let kernel = host.runner().kernel();
+        for id in [open, row] {
+            let rows = kernel.button_face_style(id).unwrap();
+            let face: serde_json::Value = serde_json::from_str(&face_json(
+                kernel.press_face(id).as_ref(),
+                Some(&rows),
+                None,
+            ))
+            .unwrap();
+            let button = &face["rows"]["button"];
+            if id == row {
+                assert_eq!(face["macMenuRow"], true);
+                assert_eq!(button["padding_left"], 20.);
+                assert_eq!(button["padding_right"], 11.);
+                assert_eq!(
+                    button["written"],
+                    serde_json::json!(["height", "padding_left"])
+                );
+            } else {
+                assert!(face.get("macMenuRow").is_none());
+                assert!(button.get("padding_left").is_none());
+                assert!(button.get("padding_right").is_none());
+            }
+        }
+    }
+
     #[test]
     fn a_raster_size_report_refreshes_the_native_button_face() {
         let mut plan = contract::compile("component App\n  view\n    button appearance=\"auto\"\n      image \"symbol:sf/photo\"\n      text \"Photo\"\n").unwrap();

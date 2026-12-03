@@ -1,5 +1,5 @@
-//! Neutral top-layer defaults, and the Mac's menu inset; the host admits and
-//! opens the retained subtree.
+//! Neutral top-layer defaults, and the Mac's menu inset and rows; the host
+//! admits and opens the retained subtree.
 use super::*;
 use crate::{
     generated::metric,
@@ -123,6 +123,22 @@ fn surface(s: &mut StyleProps, y: usize, blur: usize, alpha: usize) {
     }
     drop_shadow(s, y, blur, alpha);
 }
+
+/// What a node is to the Mac menu it stands in (LLP 1021 D4): a native
+/// button whose author wrote no `buttonStyle`, sized as an `NSMenu` item;
+/// an `hr`, spaced as a separator item; or a `role="group"` section,
+/// whose own buttons and `hr`s are rows too.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MacMenuPart {
+    Button,
+    Separator,
+    Section,
+}
+
+/// A menu metric's value in the Mac's column, which holds a number for each.
+pub(crate) fn mac_menu_metric(row: usize) -> f32 {
+    metrics::length_in(row, metrics::Column::Mac, 16., 16.).unwrap()
+}
 static POPOVER: LazyLock<StyleProps> = LazyLock::new(|| {
     rows(&[
         (StyleId::OverflowX, "auto"),
@@ -155,13 +171,11 @@ static RAISED: LazyLock<StyleProps> = LazyLock::new(|| {
     );
     s
 });
-/// A menu's content inset on the Mac (`menu-padding`'s Mac value): an
-/// `NSMenu` keeps its items and their highlight that far inside its panel on
-/// every side. The Mac paints a menu's own rows under the driver and where
-/// its shape is no `NSMenu`'s (LLP 1021 D4); a menu AppKit presents is laid
-/// out by AppKit, where this box is not seen.
+/// An `NSMenu` leaves this much space above and below its items and insets
+/// their highlight by the same amount at either end. This padding is visible
+/// only when Exact paints the menu (LLP 1021 D4).
 static MAC_MENU: LazyLock<StyleProps> = LazyLock::new(|| {
-    let inset = metrics::length_in(metric::MENU_PADDING, metrics::Column::Mac, 16., 16.).unwrap();
+    let inset = mac_menu_metric(metric::MENU_PADDING);
     let mut s = StyleProps::default();
     for id in [
         StyleId::PaddingTop,
@@ -361,11 +375,7 @@ impl NodeArena {
                 if !self.has_prop(PropId::Popover) {
                     return 0;
                 }
-                let props = self.props(slot);
-                let menu = !props.is_empty()
-                    && props.str(PropId::Popover).is_some()
-                    && props.str(PropId::AccessibilityRole) == Some("menu");
-                return if menu { 18 } else { 0 };
+                return if self.menu_popover(slot) { 18 } else { 0 };
             }
             metrics::Column::Neutral => {}
             _ => return 0,
@@ -446,6 +456,123 @@ impl NodeArena {
             4
         } else {
             3
+        }
+    }
+
+    fn menu_popover(&self, slot: u32) -> bool {
+        let props = self.props(slot);
+        props.str(PropId::Popover).is_some() && props.str(PropId::AccessibilityRole) == Some("menu")
+    }
+
+    fn menu_content(&self, slot: u32) -> bool {
+        let props = self.props(slot);
+        props.str(PropId::Popover).is_none() && props.bool(PropId::ContextPreview) != Some(true)
+    }
+
+    fn menu_section(&self, slot: u32) -> bool {
+        self.props(slot).str(PropId::AccessibilityRole) == Some("group")
+            && self.menu_content(slot)
+            && self.node_type(slot) != NodeType::Pressable
+            && !self.is_native_button(slot)
+    }
+
+    /// What `slot` is as a row, wherever it stands: [`Self::mac_menu_part`]
+    /// says whether it stands in a menu.
+    pub(crate) fn mac_menu_row(&self, slot: u32) -> Option<MacMenuPart> {
+        if !self.menu_content(slot) {
+            return None;
+        }
+        if self.is_native_button(slot) && self.props(slot).str(PropId::ButtonStyle).is_none() {
+            Some(MacMenuPart::Button)
+        } else if self.props(slot).str(PropId::SemanticTag) == Some("hr") {
+            Some(MacMenuPart::Separator)
+        } else {
+            None
+        }
+    }
+
+    /// `slot`'s part in a menu on the Mac: a child of a `role="menu"`
+    /// popover, or of a section of one. A popover written among the rows (a
+    /// submenu) and a context menu's preview are no rows, as the Mac's own
+    /// menu reads them (`menuRows`, `MenuShape.swift`).
+    pub(crate) fn mac_menu_part(&self, slot: u32) -> Option<MacMenuPart> {
+        if metrics::column() != metrics::Column::Mac || !self.has_prop(PropId::Popover) {
+            return None;
+        }
+        let parent = self.parent(slot)?;
+        if self.menu_popover(parent) {
+            self.mac_menu_row(slot)
+                .or_else(|| self.menu_section(slot).then_some(MacMenuPart::Section))
+        } else if self.menu_section(parent)
+            && self.parent(parent).is_some_and(|p| self.menu_popover(p))
+        {
+            self.mac_menu_row(slot)
+        } else {
+            None
+        }
+    }
+
+    /// A Mac menu's row as an `NSMenu` lays out an item (`menu-row-height`,
+    /// `menu-row-padding-inline`, `menu-separator-height`), on each side its
+    /// author wrote nothing for. A button gets the item's minimum height up
+    /// to an authored maximum, and its title stands the item's inset from
+    /// either end. An `hr` has the same inset and a separator item's margin
+    /// box height. Its line stays the `hr`'s, where AppKit draws its own.
+    pub(crate) fn mac_menu_layout(
+        &self,
+        slot: u32,
+        style: &StyleProps,
+        env: &crate::Env,
+        s: &mut taffy::style::Style,
+    ) {
+        use taffy::style::{Dimension, LengthPercentage as Lp, LengthPercentageAuto as Lpa};
+        let written = self.style(slot).written;
+        match self.mac_menu_part(slot) {
+            Some(MacMenuPart::Button) => {
+                let inset = Lp::length(mac_menu_metric(metric::MENU_ROW_PADDING_INLINE));
+                if !written.has(StyleId::PaddingLeft) {
+                    s.padding.left = inset;
+                }
+                if !written.has(StyleId::PaddingRight) {
+                    s.padding.right = inset;
+                }
+                if !written.has(StyleId::Height) && !written.has(StyleId::MinHeight) {
+                    let floor = mac_menu_metric(metric::MENU_ROW_HEIGHT);
+                    let max = if written.has(StyleId::MaxHeight) {
+                        style.max_height.resolve(env)
+                    } else {
+                        crate::Dimension::Auto
+                    };
+                    match max {
+                        crate::Dimension::Auto => s.min_size.height = Dimension::length(floor),
+                        crate::Dimension::Points(max) => {
+                            s.min_size.height = Dimension::length(floor.min(max.max(0.)));
+                        }
+                        // Under a maximum that is no fixed length (a
+                        // percentage, a size keyword) the row keeps its
+                        // content's height.
+                        _ => {}
+                    }
+                }
+            }
+            Some(MacMenuPart::Separator) => {
+                let inset = mac_menu_metric(metric::MENU_ROW_PADDING_INLINE);
+                let [above, _, below, _] = style.border_widths_in(env);
+                let space =
+                    (mac_menu_metric(metric::MENU_SEPARATOR_HEIGHT) - above - below).max(0.);
+                let top = (space / 2.).floor();
+                for (row, side, value) in [
+                    (StyleId::MarginLeft, &mut s.margin.left, inset),
+                    (StyleId::MarginRight, &mut s.margin.right, inset),
+                    (StyleId::MarginTop, &mut s.margin.top, top),
+                    (StyleId::MarginBottom, &mut s.margin.bottom, space - top),
+                ] {
+                    if !written.has(row) {
+                        *side = Lpa::length(value);
+                    }
+                }
+            }
+            _ => {}
         }
     }
     pub(crate) fn alert_start(&self, slot: u32) -> Option<&StyleProps> {

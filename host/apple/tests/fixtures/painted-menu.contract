@@ -1,0 +1,41 @@
+// Painted Mac menus (LLP 1021 D4) with default rows, authored sizes, and
+// symbols in both writing directions (PaintedMenuMetricsMacTests).
+component App
+  state picks = 0
+  action pick
+    picks = picks + 1
+  view
+    column direction="ltr" padding=20 gap=12 align-items="flex-start"
+      button popovertarget="plain" testId="open-plain"
+        text "Plain"
+      column id="plain" popover="auto" role="menu" testId="plain"
+        button press=pick testId="cut"
+          text "Cut"
+        button press=pick testId="copy"
+          text "Copy"
+        hr testId="rule"
+        button press=pick testId="paste"
+          text "Paste"
+      button popovertarget="sized" testId="open-sized"
+        text "Sized"
+      column id="sized" popover="auto" role="menu" testId="sized"
+        button press=pick height=40 padding="0 20px" testId="tall"
+          text "Cut"
+      button popovertarget="symbols-ltr" testId="open-symbols-ltr"
+        text "LTR symbols"
+      column id="symbols-ltr" popover="auto" role="menu" testId="symbols-ltr"
+        button press=pick padding="0 31px 0 19px" testId="ltr-leading"
+          image "symbol:sf/lock.fill"
+          text "Lock"
+        button press=pick padding="0 31px 0 19px" testId="ltr-trailing"
+          text "Lock"
+          image "symbol:sf/lock.fill"
+      button popovertarget="symbols-rtl" testId="open-symbols-rtl"
+        text "RTL symbols"
+      column id="symbols-rtl" popover="auto" role="menu" direction="rtl" testId="symbols-rtl"
+        button press=pick padding="0 31px 0 19px" testId="rtl-leading"
+          image "symbol:sf/lock.fill"
+          text "Lock"
+        button press=pick padding="0 31px 0 19px" testId="rtl-trailing"
+          text "Lock"
+          image "symbol:sf/lock.fill"

@@ -7,6 +7,26 @@ enum ButtonConfigurationMac {
     // Weak keys retain each pristine control's value only while our authored
     // override is active. An absent row on an untouched control writes nothing.
     private static let pristineSizes = NSMapTable<NSButton, NSNumber>.weakToStrongObjects()
+    static func look(_ face: ButtonFace) -> (name: String, standIn: Bool) {
+        face.macMenuRow ? ("borderless", false) : ButtonFace.drawn(face.macos)
+    }
+
+    static func menuSize(_ face: ButtonFace, button: NSButton) -> NSSize {
+        var size: NSSize
+        if button.image != nil {
+            size = button.fittingSize
+        } else {
+            size = (button.title as NSString).size(withAttributes: [.font: button.font ?? titleFont(face, button: button)])
+            size.width = ceil(size.width)
+        }
+        let rows = face.rows.button
+        func padding(_ side: String) -> CGFloat { CGFloat(rows["padding_" + side]?.number ?? 0) }
+        return NSSize(width: size.width + padding("left") + padding("right"),
+                      height: size.height + padding("top") + padding("bottom"))
+    }
+    private static func titleFont(_ face: ButtonFace, button: NSButton) -> NSFont {
+        font(NSFont.systemFont(ofSize: NSFont.systemFontSize(for: button.controlSize)), rows: face.rows.title)
+    }
     static func weight(_ value: Int) -> NSFont.Weight { TextEngine.namedWeight(value) }
     static func font(_ incoming: NSFont, rows: NodeStyle) -> NSFont {
         guard rows["font_size"] != nil || rows["font_weight"] != nil else { return incoming }
@@ -27,12 +47,12 @@ enum ButtonConfigurationMac {
         guard radii.count == 4, let radius = radii.first, radii.allSatisfy({ $0 == radius }), size.width > 0, size.height > 0 else { return false }
         return radius >= Double(min(size.width, size.height) / 2)
     }
-    static func corners(_ face: ButtonFace, to button: NSButton, size: NSSize) {
+    static func corners(_ face: ButtonFace, to button: NSButton, size: @autoclosure () -> NSSize) {
         guard #available(macOS 26.0, *), LinkedDesign.liquidGlass else { return }
         let radiusAuthored = face.rows.button.keys.contains { $0.hasPrefix("border_radius_") }
         // A radius wins over the named style, including an unsupported radius.
         button.borderShape = radiusAuthored
-            ? (capsuleRadius(face, size: size) ? .capsule : .automatic)
+            ? (capsuleRadius(face, size: size()) ? .capsule : .automatic)
             : (face.rows.button["control_corner_style"]?.string == "capsule" ? .capsule : .automatic)
     }
     /// An image-only borderless target uses the push button's height on
@@ -57,7 +77,7 @@ enum ButtonConfigurationMac {
     @discardableResult
     static func apply(_ face: ButtonFace, to button: NSButton, appearance: NSAppearance, accent: NSColor?, destructive: Bool = false, red: Bool = false) -> (look: String, glass: Bool) {
         let rows = face.rows
-        var look = ButtonFace.drawn(face.macos).name
+        var look = Self.look(face).name
         var glass = false
         if look == "glass" || look == "glass-accent" {
             if #available(macOS 26.0, *), LinkedDesign.liquidGlass { button.bezelStyle = .glass; glass = true }
@@ -80,8 +100,7 @@ enum ButtonConfigurationMac {
                 pristineSizes.removeObject(forKey: button)
             }
         }
-        let platformFont = NSFont.systemFont(ofSize: NSFont.systemFontSize(for: button.controlSize))
-        let titleFont = font(platformFont, rows: rows.title)
+        let titleFont = Self.titleFont(face, button: button)
         button.font = titleFont
         // The destructive role (LLP 1116.008): AppKit's own flag, which is all it draws on a plain push button of
         // the system's, and the platform's red where the author painted no accent: the accent look's bezel (AppKit's
@@ -95,14 +114,18 @@ enum ButtonConfigurationMac {
         // accent; the table draws both borderless, so the name tells them
         // apart (LLP 1115 wave 1). An authored colour wins over either.
         // (The destructive red is `foreground` above, where the author painted no title.)
-        let platformInk: NSColor? = look != "borderless" ? nil : face.style == "plain" ? .labelColor : (accent ?? .controlAccentColor)
+        let platformInk: NSColor? = look != "borderless" ? nil : face.style == "plain" || face.macMenuRow ? .labelColor : (accent ?? .controlAccentColor)
         button.contentTintColor = foreground ?? platformInk
         button.title = face.title ?? ""
+        // A menu face's CSS direction sets both ends, since AppKit's logical
+        // image positions would otherwise use the control's UI direction.
+        let rtl = face.macMenuRow ? rows.title["direction"]?.string == "rtl" : button.userInterfaceLayoutDirection == .rightToLeft
+        let align = alignment(rows.title["text_align"]?.string ?? (face.macMenuRow ? "start" : nil), rtl: rtl)
         // Keep the author's settings. AppKit still substitutes disabled ink
         // at draw time; observation reports that platform limitation (§6).
         if let foreground {
             let paragraph = NSMutableParagraphStyle()
-            paragraph.alignment = alignment(rows.title["text_align"]?.string, rtl: button.userInterfaceLayoutDirection == .rightToLeft)
+            paragraph.alignment = align
             button.attributedTitle = NSAttributedString(string: face.title ?? "", attributes: [.font: titleFont, .foregroundColor: foreground, .paragraphStyle: paragraph])
         }
         let symbolFont = font(titleFont, rows: rows.symbol)
@@ -131,17 +154,19 @@ enum ButtonConfigurationMac {
         else if face.title == nil { button.imagePosition = .imageOnly }
         else {
             switch face.placement ?? (face.leading ? "leading" : "trailing") {
-            case "trailing": button.imagePosition = .imageTrailing
+            case "trailing": button.imagePosition = face.macMenuRow ? (rtl ? .imageLeft : .imageRight) : .imageTrailing
             case "top": button.imagePosition = .imageAbove
             case "bottom": button.imagePosition = .imageBelow
-            default: button.imagePosition = .imageLeading
+            default: button.imagePosition = face.macMenuRow ? (rtl ? .imageRight : .imageLeft) : .imageLeading
             }
         }
         // imagePosition rewrites the cell alignment; the authored alignment wins last.
-        button.alignment = alignment(rows.title["text_align"]?.string, rtl: button.userInterfaceLayoutDirection == .rightToLeft)
+        button.alignment = align
         button.lineBreakMode = .byTruncatingTail
         corners(face, to: button, size: button.fittingSize)
-        if let cell = button.cell as? NativeButtonCellMac { cell.imagePadding = imageSizing(face, button: button)?.padding }
+        if let cell = button.cell as? NativeButtonCellMac {
+            cell.imagePadding = face.macMenuRow ? nil : imageSizing(face, button: button)?.padding
+        }
         return (look, glass)
     }
     static func alignment(_ value: String?, rtl: Bool) -> NSTextAlignment {
@@ -186,8 +211,13 @@ enum ButtonConfigurationMac {
                 button.isEnabled || (rows.symbol["tint_color"] == nil && rows.title["text_color"] == nil) || button.image == nil ? nil : "AppKit dims the disabled image despite its authored colour")
         ]
         for side in ["top", "right", "bottom", "left"] {
-            let value = rows.button["padding_" + side]
-            if !button.isBordered, button.imagePosition == .imageOnly, button.image != nil, let padding = value?.number {
+            let key = "padding_" + side, value = rows.button[key]
+            if face.macMenuRow {
+                let authored: Bool
+                if case .array(let written)? = rows.button["written"] { authored = written.contains(.string(key)) }
+                else { authored = false }
+                result["padding-" + side] = row(authored, value?.number ?? 0)
+            } else if !button.isBordered, button.imagePosition == .imageOnly, button.image != nil, let padding = value?.number {
                 result["padding-" + side] = row(true, padding)
             } else {
                 result["padding-" + side] = row(value != nil, "NSButton default insets", value == nil ? nil : "NSButton has no content inset field; authored padding ignored")

@@ -18,7 +18,15 @@ final class NativeButtonCellMac: NSButtonCell {
     private var owner: NodeView? { (controlView as? NativeButtonMac)?.owner }
     var imagePadding: NSEdgeInsets?
     var borderlessImage: Bool { !isBordered && imagePosition == .imageOnly && image != nil }
+    private func menuContent(_ rect: NSRect) -> NSRect? {
+        guard (controlView as? NativeButtonMac)?.written?.face.macMenuRow == true,
+              let p = owner?.kernelPadding, p.count == 4 else { return nil }
+        let top = p[0] ?? 0, right = p[1] ?? 0, bottom = p[2] ?? 0, left = p[3] ?? 0
+        return NSRect(x: rect.minX + left, y: rect.minY + (controlView?.isFlipped == false ? bottom : top),
+            width: max(0, rect.width - left - right), height: max(0, rect.height - top - bottom))
+    }
     override func imageRect(forBounds rect: NSRect) -> NSRect {
+        if let content = menuContent(rect) { return super.imageRect(forBounds: content) }
         guard borderlessImage, let p = imagePadding else { return super.imageRect(forBounds: rect) }
         let content = NSRect(x: rect.minX + p.left, y: rect.minY + (controlView?.isFlipped == false ? p.bottom : p.top),
             width: max(0, rect.width - p.left - p.right), height: max(0, rect.height - p.top - p.bottom))
@@ -50,6 +58,11 @@ final class NativeButtonCellMac: NSButtonCell {
     /// LLP 1138), as UIKit's configuration's content insets place it; a
     /// bezel's title stays AppKit's, centred in its bezel.
     override func titleRect(forBounds rect: NSRect) -> NSRect {
+        if let content = menuContent(rect) {
+            let title = super.titleRect(forBounds: content)
+            // An AppKit button's own text inset is not part of a menu item's title rect.
+            return image == nil ? NSRect(x: content.minX, y: title.minY, width: content.width, height: title.height) : title
+        }
         guard !isBordered, let p = owner?.kernelPadding, p.count == 4 else { return super.titleRect(forBounds: rect) }
         let left = p[3] ?? 0, right = p[1] ?? 0
         guard left > 0 || right > 0 else { return super.titleRect(forBounds: rect) }
@@ -495,7 +508,7 @@ extension ControlHost {
         let face = button.written?.face ?? ButtonFace()
         let rows = ButtonConfigurationMac.observation(face, button: button)
         var standIns = rows.compactMapValues { ($0 as? [String: Any])?["standIn"] as? String }
-        let mapped = ButtonFace.drawn(face.macos)
+        let mapped = ButtonConfigurationMac.look(face)
         if mapped.standIn || mapped.name != button.drawn {
             standIns["buttonStyle"] = "AppKit draws \(button.drawn) for \(face.style ?? "")"
         }

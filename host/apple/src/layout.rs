@@ -885,8 +885,8 @@ pub(super) fn published_content_box(
     let (left, top, right, bottom) = kernel.resolved_padding(node.key).unwrap_or_default();
     let button = exact_kernel::ControlKind::of(node.node_type, node.props)
         == Some(exact_kernel::ControlKind::Button);
-    // A list's row inset is a side the host places the title by too (LLP 1138).
-    let row = button && kernel.takes_row_inset(node.key);
+    // A list's row inset (LLP 1138) and a Mac menu row's (LLP 1021 D4) are sides the host places the title by too.
+    let row = button && (kernel.takes_row_inset(node.key) || kernel.takes_mac_menu_inset(node.key));
     let side = |id: exact_kernel::StyleId, value: f32, inset: bool| {
         (!button || node.style.mask.has(id) || inset).then_some(value)
     };

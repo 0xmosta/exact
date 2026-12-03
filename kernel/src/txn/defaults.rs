@@ -1,14 +1,37 @@
 //! Structural defaults can change with identical inherited ink.
 use super::*;
-use crate::arena::defaults::DefaultContext;
+use crate::arena::{alert::MacMenuPart, defaults::DefaultContext};
+use crate::style::metrics::{self, Column};
 
 pub(super) fn before_prop(
     arena: &NodeArena,
     slot: u32,
     prop: PropId,
 ) -> Vec<(u32, DefaultContext)> {
-    if crate::style::metrics::column() != crate::style::metrics::Column::Neutral {
-        return Vec::new();
+    match metrics::column() {
+        Column::Mac => {
+            return match prop {
+                PropId::AccessibilityRole | PropId::Popover
+                    if prop == PropId::Popover || arena.has_prop(PropId::Popover) =>
+                {
+                    std::iter::once(slot)
+                        .chain(arena.children(slot).iter().copied())
+                        .map(|s| (s, arena.default_context(s)))
+                        .collect()
+                }
+                PropId::ButtonStyle
+                | PropId::ContextPreview
+                | PropId::SemanticTag
+                | PropId::Type
+                    if arena.has_prop(PropId::Popover) =>
+                {
+                    vec![(slot, arena.default_context(slot))]
+                }
+                _ => Vec::new(),
+            };
+        }
+        Column::Neutral => {}
+        _ => return Vec::new(),
     }
     match prop {
         PropId::SemanticTag => std::iter::once(slot)
@@ -145,10 +168,46 @@ pub(super) fn changed(
         control_env_changed(arena, layout, slot);
         receipt.layout_invalidated = true;
     }
+    if before.mac_menu != after.mac_menu {
+        if matches!(
+            before.mac_menu,
+            Some(MacMenuPart::Button | MacMenuPart::Separator)
+        ) || matches!(
+            after.mac_menu,
+            Some(MacMenuPart::Button | MacMenuPart::Separator)
+        ) {
+            restyle_menu_row(arena, layout, slot, touched, receipt);
+        }
+        if before.mac_menu == Some(MacMenuPart::Section)
+            || after.mac_menu == Some(MacMenuPart::Section)
+        {
+            for child in arena.children(slot).to_vec() {
+                if arena.mac_menu_row(child).is_some() {
+                    restyle_menu_row(arena, layout, child, touched, receipt);
+                }
+            }
+        }
+    }
     // Retained buttons can lose/gain their edge with equal inherited text,
     // even when the enclosing surface has authored all its own style rows.
     for child in arena.subtree(slot) {
         arena.mark_export_dirty(child, NodeFlags::PAINT_DIRTY);
         touched.push(arena.key(child));
     }
+}
+
+fn restyle_menu_row(
+    arena: &mut NodeArena,
+    layout: &mut dyn LayoutMirror,
+    slot: u32,
+    touched: &mut Vec<NodeKey>,
+    receipt: &mut CommitReceipt,
+) {
+    if let Some(node) = arena.taffy(slot) {
+        layout.restyle(arena, slot, node);
+    }
+    arena.flags_mut(slot).insert(NodeFlags::STYLE_DIRTY);
+    arena.mark_export_dirty(slot, NodeFlags::PAINT_DIRTY);
+    touched.push(arena.key(slot));
+    receipt.layout_invalidated = true;
 }

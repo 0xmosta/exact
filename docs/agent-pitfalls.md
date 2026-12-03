@@ -731,14 +731,17 @@ This list holds what the [agent guide](contract-for-agents.md)'s rules don't mak
   `scripts/agent.mjs` the navigation bar, tab bar, `UIMenu`s and header search are
   not presented; the authored header, tablist and popover paint instead, by default.
   To see the bars, the tab bar and sheets as a person does, drive with `--chrome
-  platform` and take `screenshot out.png window`; menus stay the agent's popovers
-  there (on the Mac, a `role="menu"` popover is painted with its rows 5 points
-  inside its box, as an `NSMenu`'s items are, on each side its author wrote no
-  padding for, and on AppKit's menu panel where its author wrote no surface in
-  any state; a person gets the `NSMenu`, which draws none of the rows' own
-  colours). On the Mac the same switch shows a `dialog` and a modal route as
-  sheets and a popover
-  that is no menu as AppKit's popover; each is a window of its own, so a plain
+  platform` and take `screenshot out.png window`. Menus stay the agent's popovers.
+  On the Mac a painted `role="menu"` popover uses AppKit's menu panel where its
+  author wrote no surface in any state. It has no minimum width and defaults to
+  5 points of padding on each side. Native buttons without a `buttonStyle` are
+  borderless, at least 24 points tall, with the title inset 11 points at either
+  end unless authored sizing or padding says otherwise. An `hr` reserves
+  11 points including its margins by default and has the same inline inset.
+  A person gets an `NSMenu` for a menu of that shape, which draws none of the
+  rows' own colours. On the Mac the same switch shows a `dialog` and a modal
+  route as sheets and a popover that is no menu as AppKit's popover. Each is
+  a window of its own, so a plain
   `screenshot` (the viewport's own drawing) leaves it out and says so
   (`notShown`). An iOS launch no driver reaches (`simctl launch` with
   `EXACT_AGENT=1` and `EXACT_AGENT_FAIL_FETCH`, no socket) shows the native bars

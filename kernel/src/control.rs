@@ -975,6 +975,13 @@ impl Kernel {
         self.arena().button_face_style(self.arena().slot_of(view)?)
     }
 
+    /// Whether AppKit places this button's title by its Mac menu row insets.
+    pub fn takes_mac_menu_inset(&self, view: crate::NodeKey) -> bool {
+        self.arena().resolve(view).is_some_and(|slot| {
+            self.arena().mac_menu_part(slot) == Some(crate::arena::alert::MacMenuPart::Button)
+        })
+    }
+
     /// The option a select shows: the one whose value its `value` names;
     /// with no `value`, the first enabled option, as an uncontrolled HTML
     /// select starts. `None` when its value names no option.
