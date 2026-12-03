@@ -4,8 +4,10 @@
 //
 // - The transcript is this module's (D6): each session's system message and
 //   turns (an input, the tool calls it caused, the reply), from which the
-//   browser's session is built and rebuilt. The context window is counted by
-//   the browser's own measure where it has one, else by §9's rule.
+//   browser's session is built and rebuilt; a clone takes the browser's own
+//   clone of a live one. An input is counted by the browser's own measure
+//   where it has one, else by §9's rule, which also fits the turns a rebuild
+//   replays.
 // - A response is a value the runtime polls (D7): its text so far, read from
 //   a cell the browser's stream fills; only a change of `state` is announced.
 // - A tool is the app's handler (D9), run through `context.invoke` for the
@@ -69,7 +71,7 @@ export function implementation({ changed, agent, now, foreground, log, invoke })
     if (!Browser) return { ...out, reason: 'not-supported' };
     let a;
     try { a = await Browser.availability(options); } catch { return { ...out, reason: 'unsupported-options' }; }
-    if (downloading && a !== 'available') return { ...out, availability: 'downloading', progress: downloading.progress };
+    if (downloading && (a === 'downloadable' || a === 'downloading')) return { ...out, availability: 'downloading', progress: downloading.progress };
     if (a === 'unavailable') {
       // The browser names no reason; options it refuses are the app's to change.
       let plain = 'unavailable';
@@ -111,11 +113,17 @@ export function implementation({ changed, agent, now, foreground, log, invoke })
   const counted = s => (s.system == null ? 0 : cost(s.system)) + s.toolCost + s.turns.reduce((n, t) => n + turnCost(t), 0);
   const usage = s => s.platform?.contextUsage ?? s.platform?.inputUsage ?? counted(s);
   /** Evict the oldest whole turns until `extra` more fits (D6); false when even then it does not. */
-  function fit(s, extra) {
+  function trim(s, extra) {
     const had = s.turns.length;
-    while (counted(s) + extra > windowOf(s) && s.turns.length) { s.turns.shift(); s.overflowed = true; invalidate(s); }
+    while (counted(s) + extra > windowOf(s) && s.turns.length) { s.turns.shift(); s.overflowed = true; }
     if (s.turns.length < had) say(`${s.id}: evicted ${had - s.turns.length} turns, overflowed, ${counted(s)} of ${windowOf(s)} tokens`);
     return counted(s) + extra <= windowOf(s);
+  }
+  /** `trim`, and a browser session that holds an evicted turn is left to be rebuilt. */
+  function fit(s, extra) {
+    const had = s.turns.length, fits = trim(s, extra);
+    if (s.turns.length < had) invalidate(s);
+    return fits;
   }
   /** `initialPrompts` as the system message and turns: a user message and the assistant messages after it are one. */
   function turnsOf(messages) {
@@ -152,6 +160,14 @@ export function implementation({ changed, agent, now, foreground, log, invoke })
     s.stale = true;
     s.creating = null;
   }
+  /** `session` becomes `s`'s browser session: its overflow marks `s`, and its window is `s`'s. */
+  function adoptPlatform(s, session) {
+    s.platform = session;
+    s.stale = false;
+    session.addEventListener?.('contextoverflow', () => { s.overflowed = true; });
+    const window = session.contextWindow ?? session.inputQuota;
+    if (window) s.window = window;
+  }
   /** Why a call from `origin` may not build a browser session now, or null: a build is a create, which may download the model (D5). */
   const unbuildable = origin => origin !== 'app' ? `person-required (${origin} origin)` : foreground() ? null : 'not in the foreground';
   function refusedRebuild(why) {
@@ -161,7 +177,7 @@ export function implementation({ changed, agent, now, foreground, log, invoke })
   /**
    * The browser's session for `s`, built from the transcript when it has none or the transcript changed under it.
    * Only the app's own call (`origin`) in the foreground builds one, and only while the model reads `available`;
-   * any caller takes a live session or a build already running.
+   * any caller takes a live session or a build already running. A build replays the turns that fit the window.
    */
   async function platform(s, origin) {
     if (s.platform && !s.stale) return s.platform;
@@ -186,12 +202,16 @@ export function implementation({ changed, agent, now, foreground, log, invoke })
         throw Object.assign(new DOMException('The model is not ready', 'OperationError'), { reason: 'model-not-ready' });
       }
       requireBuildable();
+      // The replay is held to the window: a reply is not budgeted, so the turns can pass it, and the browser
+      // refuses a create that replays more than its quota. A turn being prompted is not replayed, and stays: its
+      // admission fitted the rest with its input, which the browser may have measured below this count.
+      const had = s.turns.length;
+      if (!s.turns.includes(s.responding?.turn)) trim(s, 0);
+      // The next response reads the eviction.
+      if (s.turns.length < had) { s.trimmed = true; announce(SESSION); }
       const made = await createBrowser({ ...s.options, initialPrompts: messagesOf(s) });
       checkCurrent(made);
-      s.platform = made;
-      s.stale = false;
-      made.addEventListener?.('contextoverflow', () => { s.overflowed = true; });
-      if (made.contextWindow ?? made.inputQuota) s.window = made.contextWindow ?? made.inputQuota;
+      adoptPlatform(s, made);
       return made;
     })().finally(() => { if (s.creating === creating) s.creating = null; });
     s.creating = creating;
@@ -203,10 +223,10 @@ export function implementation({ changed, agent, now, foreground, log, invoke })
     const tools = (args.tools ?? []).map(t => ({ name: t.name, description: t.description, inputSchema: typeof t.inputSchema === 'string' ? JSON.parse(t.inputSchema) : t.inputSchema }));
     const s = {
       id: `session-${++serial}`, system, turns, tools, toolCost: tools.length ? schemaCost(tools) : 0, overflowed: false,
-      window: WINDOW, queue: [], responding: null, ended: [], count: 0, platform: platformSession, stale: false, creating: null,
+      window: WINDOW, queue: [], responding: null, ended: [], count: 0, platform: null, stale: false, creating: null, trimmed: false,
       options: { expectedInputs: args.expectedInputs, expectedOutputs: tools.length ? [...(args.expectedOutputs ?? [{ type: 'text' }]), { type: 'tool-call' }] : args.expectedOutputs },
     };
-    if (platformSession && (platformSession.contextWindow ?? platformSession.inputQuota)) s.window = platformSession.contextWindow ?? platformSession.inputQuota;
+    if (platformSession) adoptPlatform(s, platformSession);
     // A create trims as a prompt evicts, and fails only when the system message and the newest turn do not fit (D6).
     if (!fit(s, 0)) return { error: 'QuotaExceededError' };
     sessions.set(s.id, s);
@@ -317,8 +337,9 @@ export function implementation({ changed, agent, now, foreground, log, invoke })
     const s = r.session, had = s.turns.length;
     s.responding = r;
     const fits = fit(s, extra);
-    // A response reads `overflowed` when its own input evicted a turn.
-    r.overflowed = s.turns.length < had;
+    // A response reads `overflowed` when its own input evicted a turn, or a rebuild did since the last response.
+    r.overflowed = s.turns.length < had || s.trimmed;
+    s.trimmed = false;
     s.turns.push(r.turn);
     if (!fits) { end(r, 'failed', { error: 'QuotaExceededError', message: `the input needs ${extra} tokens of ${windowOf(s)}` }); return false; }
     return true;
@@ -575,14 +596,32 @@ export function implementation({ changed, agent, now, foreground, log, invoke })
     async cloneLanguageModel({ session }) {
       const s = lookup(session);
       if (!s) return { error: 'InvalidStateError' };
-      return queued(s, () => {
+      const cloned = made => {
+        // The source was dropped while the browser cloned it.
+        if (lookup(s.id) !== s) {
+          made?.destroy?.();
+          return { error: 'AbortError' };
+        }
         const c = {
           ...s, id: `session-${++serial}`, turns: s.turns.map(t => ({ ...t, calls: [...t.calls] })),
-          queue: [], responding: null, ended: [], count: 0, platform: null, stale: true, creating: null,
+          queue: [], busy: false, responding: null, ended: [], count: 0, platform: null, stale: true, creating: null,
+          trimmed: false, // this answer's `overflowed` reads the eviction, so the clone's first response need not
         };
+        if (made) adoptPlatform(c, made);
         sessions.set(c.id, c);
-        say(`${c.id}: cloned from ${s.id}`);
+        say(`${c.id}: cloned from ${s.id}${made ? ', with its browser session' : ''}`);
         return createdInfo(c);
+      };
+      return queued(s, () => {
+        // With no live browser session to clone, the clone is made at once and its first prompt rebuilds one.
+        if (!s.platform || s.stale || typeof s.platform.clone !== 'function') return cloned(null);
+        // The browser's own clone of a live session, which any caller may prompt at once (D5).
+        return (async () => {
+          try { return await s.platform.clone(); } catch (e) {
+            if (lookup(s.id) === s) say(`${s.id}: the browser's clone failed, ${e?.name ?? e}`);
+            return null;
+          }
+        })().then(cloned);
       });
     },
     async destroyLanguageModel({ session }) {
