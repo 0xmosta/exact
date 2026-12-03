@@ -33,12 +33,14 @@ const sha = text => createHash('sha256').update(text).digest('hex');
 afterEach(() => stopAll());
 
 /** The JS dev loop on the app at `dir`, its dist in a temporary directory,
- * `env` beside the process's own. */
-async function devLoop(dir, env = {}) {
-  const listener = createServer();
-  await new Promise(ok => listener.listen(0, '127.0.0.1', ok));
-  const port = listener.address().port;
-  await new Promise(ok => listener.close(ok));
+ * `env` beside the process's own, on `port` when one is named. */
+async function devLoop(dir, env = {}, port) {
+  if (!port) {
+    const listener = createServer();
+    await new Promise(ok => listener.listen(0, '127.0.0.1', ok));
+    port = listener.address().port;
+    await new Promise(ok => listener.close(ok));
+  }
   // The build's lock and kept generations go beside its dist (serve.mjs `replaceBuild`): the dist sits in a directory of its own.
   const dist = env.EXACT_WEB_DIST === '' ? loopWebDist({ dir, target: resolve(dir, 'target') }, 'js') : join(mkdtempSync(join(tmpdir(), 'exact-js-builds-')), 'dist');
   // Owned: ended with what it starts when the test ends, a timeout included (scripts/test-children.mjs).
@@ -570,6 +572,39 @@ test('a held reload abandoned at pagehide runs when the page is shown again', as
     await browser?.close(); await loop?.stop();
     rmSync(dir, { recursive: true, force: true });
   }
+}, 180000);
+
+test("a page left open across loop restarts takes the new loop's build, whatever its number, and keeps its state", async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'exact-loop-restart-'));
+  writeFileSync(join(dir, 'app.json'), JSON.stringify({ name: 'Restart', app: { id: 'test.loop-restart', name: 'Restart' } }));
+  const write = shown => writeFileSync(join(dir, 'app.contract'), `component App\n  state count = 1\n  action bump\n    count = count + 1\n  view\n    column\n      button press=bump testId="bump"\n        text "Bump"\n      text count.toString() testId="count"\n      text ${shown} testId="label"\n`);
+  write('"before"');
+  let loop, browser;
+  try {
+    loop = await devLoop(dir);
+    browser = await suiteBrowser();
+    const page = await browser.newPage(), port = Number(new URL(loop.base).port);
+    await page.goto(loop.base);
+    await page.getByTestId('bump').click();
+    // The page shows `label` with its count kept, in a document restored from the checkpoint made for build `build`.
+    const shows = async (label, build) => {
+      await page.waitForFunction(label => document.querySelector('[data-testid="label"]')?.textContent === label, label, { timeout: 60000 });
+      expect([await page.getByTestId('count').textContent(), await page.locator('script[type="application/vnd.exact.dev-checkpoint"]').getAttribute('data-seq')]).toEqual(['2', build]);
+    };
+    // The new loop numbers its first build as the old loop numbered the one the page shows.
+    await loop.stop(); write('"after"');
+    loop = await devLoop(dir, {}, port);
+    await shows('after', '1');
+    write('"edited"'); await shows('edited', '2');
+    // A loop whose first build failed has none to take: the page keeps its document under the errors, drops the reload it held for the old loop's build 3, and takes build 1 when it lands.
+    await page.mouse.move(600, 600); await page.mouse.down(); write('"held"');
+    await page.waitForFunction(() => globalThis.__exactDevReplacement?.pending === 'pointer');
+    await loop.stop(); write('missing');
+    loop = await devLoop(dir, {}, port);
+    await page.locator('pre', { hasText: 'click to dismiss' }).waitFor({ timeout: 60000 });
+    await page.mouse.up(); write('"fixed"');
+    await shows('fixed', '1');
+  } finally { await browser?.close(); await loop?.stop(); rmSync(dir, { recursive: true, force: true }); }
 }, 180000);
 
 test.each([['literal', false], ['bound', true]])('a blurred autofocus field stays blurred after a carried reload (%s)', async (_mode, bound) => {
