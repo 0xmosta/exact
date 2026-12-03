@@ -10,12 +10,15 @@ use exact_plan::Value;
 impl<D: DataSource> Runner<D> {
     /// The action's payload for a control event at `view`, or the refusal:
     /// a kind mismatch by the event's name, a value the control could never
-    /// report with the reason.
+    /// report with the reason. `reports`: the event is the `change` straight
+    /// after the control's own `input`, which carries what the control shows
+    /// once that action ran and is no choice of the person's.
     pub(super) fn control_payload(
         &self,
         view: ViewId,
         event: &'static str,
         value: &ControlValue,
+        reports: bool,
     ) -> Result<Value, RunnerError> {
         let kind = self
             .kernel
@@ -34,11 +37,17 @@ impl<D: DataSource> Runner<D> {
             | (Some(ControlKind::Checkbox | ControlKind::Switch), ControlValue::Checked(_))
             | (Some(ControlKind::File), ControlValue::Files(_)) => Ok(value.value()),
             // @ref LLP 1069.001 D4 — a select reports the chosen option's
-            // value: one of its enabled options, as a menu could choose.
+            // value: one of its enabled options, as a menu could choose, or
+            // the bound one it shows after its `input` action, which may be
+            // a disabled placeholder the action put back.
             (Some(ControlKind::Select), ControlValue::Text(chosen)) => {
                 let choices = self.kernel.select_choices(view);
+                let shown = reports
+                    && self.kernel.node(view).is_some_and(|n| {
+                        exact_kernel::control::bound_field_value(n.props) == chosen.as_str()
+                    });
                 match choices.iter().find(|c| &c.value == chosen) {
-                    Some(c) if !c.disabled => Ok(value.value()),
+                    Some(c) if !c.disabled || shown => Ok(value.value()),
                     Some(_) => Err(invalid(format!("option {chosen:?} is disabled"))),
                     None => Err(invalid(format!(
                         "no option has the value {chosen:?} (options: {})",

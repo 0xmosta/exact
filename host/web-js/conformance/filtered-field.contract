@@ -120,6 +120,7 @@ component App
       input type="time" value=timeValue input=guarded testId="time"
       input type="range" value=capped input=capInput change=takeChange testId="capped"
       input type="color" value=tint input=keepTint testId="tint"
+      input type="color" value=tint change=keepTint testId="tint-change"
       input type="date" value=due change=setDue testId="due"
       input type="checkbox" checked=checked change=keepChecked testId="box"
       input type="checkbox" role="switch" checked=checked change=keepChecked testId="toggle"

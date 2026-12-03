@@ -134,6 +134,7 @@ async function check(dist, serve, plan) {
       ['time', '13:30', '13:30'], // an action that writes nothing
       ['capped', '70', '40'], // its `change` carries what its `input` action left showing
       ['tint', '#00ff00', '#ff0000'],
+      ['tint-change', '#00ff00', '#ff0000'], // a colour input with a `change` action alone
     ]) {
       await choose(id, value);
       expect([id, await field(id).inputValue()]).toEqual([id, shown]);

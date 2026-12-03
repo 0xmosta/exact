@@ -319,8 +319,10 @@ impl<D: DataSource> Runner<D> {
         result
     }
 
-    /// Whether `view` is a control that shows a `value`: a select, a range
-    /// or a date or time input. Its `change` is reconciled as its `input` is.
+    /// Whether `view` is a control that shows a `value`: a select, a range,
+    /// a date or time input, or a colour input, which is a colour well on
+    /// the web and a text field elsewhere. Its `change` is reconciled as its
+    /// `input` is.
     pub(super) fn valued_control(&self, view: ViewId) -> bool {
         self.kernel.node(view).is_some_and(|n| {
             matches!(
@@ -332,7 +334,8 @@ impl<D: DataSource> Runner<D> {
                         | ControlKind::Time
                         | ControlKind::DateTimeLocal
                 )
-            )
+            ) || n.node_type == exact_kernel::NodeType::TextInput
+                && n.props.str(PropId::Type) == Some("color")
         })
     }
 
@@ -347,10 +350,8 @@ impl<D: DataSource> Runner<D> {
             return None;
         }
         let node = self.kernel.node(edit.view)?;
-        // A colour input is a colour well on the web and a text field elsewhere.
         let text = node.node_type == exact_kernel::NodeType::TextInput
-            && (exact_kernel::control::is_text_input_type(node.props)
-                || node.props.str(PropId::Type) == Some("color"));
+            && exact_kernel::control::is_text_input_type(node.props);
         if !text && !self.valued_control(edit.view) {
             return None;
         }
@@ -567,6 +568,7 @@ component Child
       input type="date" value=due input=note change=refuse testId="due"
       input type="time" value="11:00" change=note testId="literal"
       input type="color" value=tint input=keepTint testId="tint"
+      input type="color" value=tint change=keepTint testId="tint-change"
 "##,
         )
         .unwrap();
@@ -588,6 +590,7 @@ component Child
             ("due", "2026-12-01", true, true),
             ("literal", "13:30", true, false),
             ("tint", "#00ff00", false, true),
+            ("tint-change", "#00ff00", true, true),
         ] {
             let key = runner.kernel().find_first_by_test_id(control).unwrap();
             let id = runner.kernel().node_by_key(key).unwrap().id;

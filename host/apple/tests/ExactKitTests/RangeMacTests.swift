@@ -57,6 +57,34 @@ final class RangeMacTests: XCTestCase {
         XCTAssertEqual(f.status, "40 a 2026-11-25")
     }
 
+    /// A select whose `input` action puts back the disabled option it
+    /// showed: its `change` reports that option, which the select shows and
+    /// nobody chose, so the action runs with it, as on the web.
+    func testASelectsChangeReportsTheDisabledOptionItsInputActionPutBack() throws {
+        let f = try SheetFixture(page: """
+        component Proof
+          state pick = "none"
+          state log = ""
+          action back(v: string)
+            pick = "none"
+            log = `${log}i:${v};`
+          action took(v: string)
+            log = `${log}c:${v};`
+          view
+            column testId="page" width="100%" height="100%" padding=20 gap=12
+              select value=pick input=back change=took testId="pick"
+                option "Choose" value="none" disabled=true
+                option "B" value="b"
+              text log testId="status"
+
+        """)
+        defer { f.close() }
+        let reply = try XCTUnwrap(f.presenter.controls.type(try f.node("pick"), "b"))
+        f.settle()
+        XCTAssertEqual(reply["value"] as? String, "none", "\(reply)")
+        XCTAssertEqual(f.status, "i:b;c:none;")
+    }
+
     private func channels(_ color: NSColor?) throws -> [Double] {
         let resolved = try XCTUnwrap(color?.usingColorSpace(.sRGB))
         return [resolved.redComponent, resolved.greenComponent, resolved.blueComponent, resolved.alphaComponent]

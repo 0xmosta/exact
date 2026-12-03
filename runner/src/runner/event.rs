@@ -868,7 +868,14 @@ impl<D: DataSource> Runner<D> {
             .then(|| self.detached_focus_target(view))
             .flatten();
         let commands = self.commands.len();
-        let result = self.dispatch_inner(view, event, &mut what);
+        // A control's `change` straight after its own `input` reports what
+        // the control shows (`control_payload`).
+        let reports = self.own_input.take() == Some(view) && matches!(event, Event::Change(_));
+        let input = matches!(event, Event::Input(_));
+        let result = self.dispatch_inner(view, event, &mut what, reports);
+        if input && result.is_ok() {
+            self.own_input = Some(view);
+        }
         if let Some(path) = path {
             self.finish_blur_focus(view, path);
         }
@@ -895,6 +902,7 @@ impl<D: DataSource> Runner<D> {
         view: ViewId,
         event: Event,
         what: &mut String,
+        reports: bool,
     ) -> Result<CommitReceipt, RunnerError> {
         if let Some(event) = event.invalid_payload() {
             return Err(RunnerError::InvalidEvent { event });
@@ -937,8 +945,8 @@ impl<D: DataSource> Runner<D> {
         // @ref LLP 1069.001 D4, LLP 1069.002 D3 — each control's payload is
         // its own kind's, held to HTML's rules (`control.rs`).
         let control = match &event {
-            Event::Input(value) => Some(self.control_payload(view, "input", value)?),
-            Event::Change(value) => Some(self.control_payload(view, "change", value)?),
+            Event::Input(value) => Some(self.control_payload(view, "input", value, false)?),
+            Event::Change(value) => Some(self.control_payload(view, "change", value, reports)?),
             _ => None,
         };
         // The `InputEvent` (x2apps codeedit #2): the target as the event

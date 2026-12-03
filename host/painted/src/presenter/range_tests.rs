@@ -237,6 +237,36 @@ fn a_choice_shows_what_its_own_action_committed() {
     );
 }
 
+/// A select whose `input` action puts back a disabled option it showed:
+/// its `change` reports that option, which is what the select shows and no
+/// choice of the person's, so the action runs with it, as on the web.
+#[test]
+fn a_selects_change_reports_the_disabled_option_its_input_action_put_back() {
+    let mut p = boot(
+        r#"component App
+  state pick = "none"
+  state log = ""
+  action back(v: string)
+    pick = "none"
+    log = `${log}i:${v} `
+  action took(v: string)
+    log = `${log}c:${v} `
+  view
+    column width=300
+      select value=pick input=back change=took testId="pick"
+        option "Choose…" value="none" disabled=true
+        option "B" value="b"
+"#,
+    );
+    let pick = named(&p, "pick");
+    let reply = p.set_control_value(pick, "b").unwrap();
+    assert_eq!(log(&p), "i:b c:none ");
+    assert!(reply.contains(r#""value":"none""#), "{reply}");
+    // A choice of the disabled option is still refused.
+    assert!(p.set_control_value(pick, "none").is_err());
+    assert_eq!(log(&p), "i:b c:none ");
+}
+
 #[test]
 fn a_range_follows_a_mouse_that_leaves_it_until_the_up() {
     let (mut p, (x, y)) = slider(PointerKind::Mouse);

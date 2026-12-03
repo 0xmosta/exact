@@ -658,6 +658,7 @@ pub struct Runner<D: DataSource> {
     /// The view whose event is being dispatched, stamped on the commands
     /// its action issues (LLP 1069.003 D3).
     input_source: Option<ViewId>,
+    own_input: Option<ViewId>, // the control whose `input` the last event was (`control_payload`)
     journal_start: usize,
     journal_echoed: std::cell::Cell<usize>,
     flow_warned: exact_kernel::SortedSet<exact_kernel::NodeKey>,
@@ -1047,6 +1048,7 @@ impl<D: DataSource> Runner<D> {
             share_ack: Default::default(),
             device_links: DeviceLinks::CORE,
             input_source: None,
+            own_input: None,
             journal_start: 0,
             journal_echoed: Default::default(),
             flow_warned: Default::default(),
