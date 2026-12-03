@@ -202,6 +202,26 @@ test.each(['app.wasm', 'app.hbc', 'app.js'])('packaging retains %s after another
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
+test('a web build is stale once app.ts is deleted, and its rebuild is fresh though the earlier TypeScript record stays', () => {
+  const dir = realpathSync(mkdtempSync(resolve(tmpdir(), 'exact-web-deleted-app-ts-')));
+  const app = { dir, manifest: {} }, dist = resolve(dir, 'dist'), source = resolve(dir, 'app.ts'), text = "export const grants = '';\n";
+  try {
+    mkdirSync(dist);
+    mkdirSync(resolve(dir, '.exact'));
+    writeFileSync(source, text);
+    const recorded = { modules: [['app.ts', source]], types: [], reads: [{ kind: 'file', path: source, digest: createHash('sha256').update(text).digest('hex') }] };
+    const build = sourceInputs => writeFileSync(resolve(dist, '.exact-build.json'), JSON.stringify({ target: 'js', inputs: webInputDigests(app, true, [], sourceInputs), inputRoots: [], sourceInputs }));
+    writeFileSync(resolve(dir, '.exact/typescript-inputs.json'), JSON.stringify(recorded));
+    build(recorded);
+    expect(webChanges(dist, app).all).toEqual([]);
+    rmSync(source);
+    expect(webChanges(dist, app).all).toEqual([source]);
+    // The rebuild records no TypeScript inputs. The earlier build's record beside the app, kept here, still names app.ts.
+    build();
+    expect(webChanges(dist, app).all).toEqual([]);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('native verification owns its captures, products, bundle and receipt through launch', () => {
   const app = resolveApp('caltrain'), builds = ['test', 'verify', 'agent'].map(kind => privateNativeBuild(app, kind));
   const previous = process.env.EXACT_APPLE_OUTPUT;
