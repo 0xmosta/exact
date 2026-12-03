@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
-import { ENTITLEMENTS_SECTION, fitEntitlements, fitLinkedSections, occurrencesOutsideLinked, readLinkedSections, reserveEntitlements, reserveLinkedPlan, reservedSize, textSections, verifyCodeSignature } from './sections.mjs';
+import { ENTITLEMENTS_SECTION, fitEntitlements, fitLinkedSections, machoUuids, occurrencesOutsideLinked, readLinkedSections, reserveEntitlements, reserveLinkedPlan, reservedSize, syncMachoUuids, textSections, verifyCodeSignature } from './sections.mjs';
 import { plistFile } from './assets.mjs';
 
 const dirs = []; afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
@@ -145,9 +145,9 @@ test.skipIf(process.platform !== 'darwin')('a linked local symbol named for the 
 });
 
 /** Synthesize a thin 64-bit Mach-O with a valid LC_CODE_SIGNATURE SuperBlob and SHA-256 CodeDirectory. */
-function writeSignedMacho(path, { id = 'com.example.fixture', infoBytes = null, codeResourcesBytes = null, adhoc = true, cmsPayload = null, codeFill = 0x42 } = {}) {
+function writeSignedMacho(path, { id = 'com.example.fixture', infoBytes = null, codeResourcesBytes = null, adhoc = true, cmsPayload = null, codeFill = 0x42, prefixSize = 4096, codeLimitOverride = null, nCodeSlotsOverride = null, pageSizeLog2 = 12, trailingBytes = 0, segmentOverflow = 0 } = {}) {
   const sha256 = (buf) => createHash('sha256').update(buf).digest();
-  const codeLimit = 4096, segSize = 72 + 80, sigCmdSize = 16, sizeofcmds = segSize + sigCmdSize;
+  const codeLimit = prefixSize, segSize = 72 + 80, sigCmdSize = 16, sizeofcmds = segSize + sigCmdSize;
   const prefix = Buffer.alloc(codeLimit);
   prefix.writeUInt32LE(0xfeedfacf, 0);
   prefix.writeUInt32LE(0x0100000c, 4);
@@ -158,7 +158,7 @@ function writeSignedMacho(path, { id = 'com.example.fixture', infoBytes = null, 
   prefix.writeUInt32LE(segSize, 36);
   prefix.write('__TEXT', 40, 'latin1');
   prefix.writeBigUInt64LE(0n, 72);
-  prefix.writeBigUInt64LE(BigInt(codeLimit), 80);
+  prefix.writeBigUInt64LE(BigInt(codeLimit + segmentOverflow), 80);
   prefix.writeUInt32LE(1, 96);
   prefix.write('__text', 104, 'latin1');
   prefix.write('__TEXT', 120, 'latin1');
@@ -166,8 +166,11 @@ function writeSignedMacho(path, { id = 'com.example.fixture', infoBytes = null, 
   prefix.writeUInt32LE(512, 152);
   prefix.fill(codeFill, 512, codeLimit);
 
+  const effectiveLimit = codeLimitOverride ?? codeLimit;
+  const pageSize = pageSizeLog2 === 0 ? effectiveLimit : (2 ** Math.min(pageSizeLog2, 30));
+  const nCodeSlots = nCodeSlotsOverride ?? (effectiveLimit > 0 ? Math.ceil(effectiveLimit / pageSize) : 0);
   const ident = Buffer.from(`${id}\0`, 'utf8');
-  const nSpecialSlots = 3, nCodeSlots = 1, hashSize = 32;
+  const nSpecialSlots = 3, hashSize = 32;
   const identOffset = 44, hashOffset = identOffset + ident.length + nSpecialSlots * hashSize;
   const cdLen = hashOffset + nCodeSlots * hashSize;
   const blobs = [[0, Buffer.alloc(cdLen)]];
@@ -196,14 +199,17 @@ function writeSignedMacho(path, { id = 'com.example.fixture', infoBytes = null, 
   cd.writeUInt32BE(identOffset, 20);
   cd.writeUInt32BE(nSpecialSlots, 24);
   cd.writeUInt32BE(nCodeSlots, 28);
-  cd.writeUInt32BE(codeLimit, 32);
+  cd.writeUInt32BE(effectiveLimit, 32);
   cd[36] = hashSize;
   cd[37] = 2; // SHA-256
-  cd[39] = 12; // 4096-byte pages
+  cd[39] = pageSizeLog2;
   ident.copy(cd, identOffset);
   if (infoBytes) sha256(infoBytes).copy(cd, hashOffset - 1 * hashSize);
   if (codeResourcesBytes) sha256(codeResourcesBytes).copy(cd, hashOffset - 3 * hashSize);
-  sha256(prefix).copy(cd, hashOffset);
+  for (let i = 0; i < nCodeSlots; i++) {
+    const start = i * pageSize, end = Math.min(start + pageSize, effectiveLimit);
+    sha256(prefix.subarray(start, end)).copy(cd, hashOffset + i * hashSize);
+  }
 
   const superBlob = Buffer.alloc(sbLength);
   superBlob.writeUInt32BE(0xfade0cc0, 0);
@@ -217,7 +223,7 @@ function writeSignedMacho(path, { id = 'com.example.fixture', infoBytes = null, 
     cursor += blob.length;
   });
 
-  writeFileSync(path, Buffer.concat([prefix, superBlob]));
+  writeFileSync(path, Buffer.concat([prefix, superBlob, ...(trailingBytes ? [Buffer.alloc(trailingBytes)] : [])]));
   return sha256(cd).subarray(0, 20);
 }
 
@@ -341,4 +347,94 @@ test('verifyCodeSignature verifies ad-hoc nested iOS bundles, catches tampering,
   chmodSync(okSigner, 0o755); chmodSync(failSigner, 0o755);
   expect(() => verifyCodeSignature(cmsBin, { env: { ...process.env, EXACT_APPLE_CODESIGN: okSigner } })).not.toThrow();
   expect(() => verifyCodeSignature(cmsBin, { env: { ...process.env, EXACT_APPLE_CODESIGN: failSigner } })).toThrow('bad cms');
+});
+
+test('verifyCodeSignature requires complete signed prefix coverage, valid page size, and exact code slot counts', () => {
+  const root = temp();
+  // Zero codeLimit with zero code slots on a nonempty Mach-O must be rejected.
+  const zeroLimit = resolve(root, 'ZeroLimit');
+  writeSignedMacho(zeroLimit, { codeLimitOverride: 0, nCodeSlotsOverride: 0 });
+  expect(() => verifyCodeSignature(zeroLimit)).toThrow('does not cover the signed Mach-O prefix');
+
+  // Truncated codeLimit stopping before the end of executable code must be rejected.
+  const shortLimit = resolve(root, 'ShortLimit');
+  writeSignedMacho(shortLimit, { prefixSize: 8192, codeLimitOverride: 4096, nCodeSlotsOverride: 1 });
+  expect(() => verifyCodeSignature(shortLimit)).toThrow('does not cover the signed Mach-O prefix');
+
+  // Invalid pageSizeLog2 >= 31 must be rejected rather than overflowing bitwise shift.
+  const badPage = resolve(root, 'BadPage');
+  writeSignedMacho(badPage, { pageSizeLog2: 31, nCodeSlotsOverride: 1 });
+  expect(() => verifyCodeSignature(badPage)).toThrow('unsupported CodeDirectory pageSize');
+
+  // Mismatched code slot count must be rejected.
+  const extraSlot = resolve(root, 'ExtraSlot');
+  writeSignedMacho(extraSlot, { prefixSize: 4096, nCodeSlotsOverride: 2 });
+  expect(() => verifyCodeSignature(extraSlot)).toThrow('code slot count mismatch');
+
+  // Trailing unsigned bytes past LC_CODE_SIGNATURE must be rejected.
+  const trailing = resolve(root, 'Trailing');
+  writeSignedMacho(trailing, { trailingBytes: 16 });
+  expect(() => verifyCodeSignature(trailing)).toThrow('invalid LC_CODE_SIGNATURE bounds');
+
+  // Non-__LINKEDIT segment extending past LC_CODE_SIGNATURE must be rejected.
+  const overflow = resolve(root, 'SegmentOverflow');
+  writeSignedMacho(overflow, { segmentOverflow: 16 });
+  expect(() => verifyCodeSignature(overflow)).toThrow('extends past LC_CODE_SIGNATURE');
+
+  // Valid multi-page Mach-O passes and catches modification on page 1.
+  const multi = resolve(root, 'MultiPage');
+  writeSignedMacho(multi, { prefixSize: 8192 });
+  expect(() => verifyCodeSignature(multi)).not.toThrow();
+  const bytes = readFileSync(multi);
+  bytes[5000] ^= 0xff;
+  writeFileSync(multi, bytes);
+  expect(() => verifyCodeSignature(multi)).toThrow('modified code at page 1');
+});
+
+test('machoUuids, syncMachoUuids, and occurrencesOutsideLinked handle universal Mach-O images across slices', () => {
+  const root = temp();
+  const sliceWith = (cputype, cpusubtype, uuidByte, payload = '') => {
+    const body = Buffer.alloc(128);
+    body.writeUInt32LE(0xfeedfacf, 0);
+    body.writeUInt32LE(cputype, 4);
+    body.writeUInt32LE(cpusubtype >>> 0, 8);
+    body.writeUInt32LE(1, 16);
+    body.writeUInt32LE(24, 20);
+    body.writeUInt32LE(0x1b, 32);
+    body.writeUInt32LE(24, 36);
+    body.fill(uuidByte, 40, 56);
+    if (payload) body.write(payload, 64, 'utf8');
+    return body;
+  };
+  const fat64 = (entries) => {
+    const head = Buffer.alloc(8 + entries.length * 32);
+    head.writeUInt32BE(0xcafebabf, 0);
+    head.writeUInt32BE(entries.length, 4);
+    let offset = head.length;
+    entries.forEach(({ cputype, cpusubtype, bytes }, i) => {
+      const at = 8 + i * 32;
+      head.writeUInt32BE(cputype, at);
+      head.writeUInt32BE(cpusubtype >>> 0, at + 4);
+      head.writeBigUInt64BE(BigInt(offset), at + 8);
+      head.writeBigUInt64BE(BigInt(bytes.length), at + 16);
+      offset += bytes.length;
+    });
+    return Buffer.concat([head, ...entries.map(e => e.bytes)]);
+  };
+  const ARM64 = 0x0100000c, ARM64E = 2, X86_64 = 0x01000007;
+  const clean = resolve(root, 'VendorClean'), dirty = resolve(root, 'VendorDirty'), dsym = resolve(root, 'VendorDsym');
+  writeFileSync(clean, fat64([
+    { cputype: ARM64, cpusubtype: 0, bytes: sliceWith(ARM64, 0, 0xaa) },
+    { cputype: ARM64, cpusubtype: ARM64E, bytes: sliceWith(ARM64, ARM64E, 0xbb) },
+  ]));
+  writeFileSync(dsym, readFileSync(clean));
+  expect([...machoUuids(clean).keys()]).toEqual([`${ARM64}:0`, `${ARM64}:${ARM64E}`]);
+  expect(() => syncMachoUuids(dsym, clean, clean)).not.toThrow();
+  expect(occurrencesOutsideLinked(clean, 'com.example.base', { allowLinked: false })).toBe(0);
+
+  writeFileSync(dirty, fat64([
+    { cputype: ARM64, cpusubtype: 0, bytes: sliceWith(ARM64, 0, 0xaa) },
+    { cputype: X86_64, cpusubtype: 3, bytes: sliceWith(X86_64, 3, 0xcc, 'com.example.base') },
+  ]));
+  expect(occurrencesOutsideLinked(dirty, 'com.example.base', { allowLinked: false })).toBe(1);
 });

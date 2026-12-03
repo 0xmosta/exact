@@ -50,10 +50,10 @@ import { prepareRustBundle, nativeSource } from '../../scripts/rust.mjs';
 import { bakeOutside, bakedEntryAssets, compiledBakeInputs, linkedInputs } from '../../scripts/linked-plan.mjs';
 import { bakedSettings } from '../../js/bake/src/__exact_env.mjs';
 import { copyWidgetFonts, hasEntries, platformWidgetEntries, widgetExtensionInfo, widgetId, widgetsDigest } from './widgets.mjs';
-import { EXTENSION_KINDS, extensionKinds, notificationService, withoutExtensions } from './extensions.mjs';
-import { appleAssetsKey, bakedAssetInputs, iosExecutableRefusal, frameworkInfo, frameworkVersions, iosAssets, plistFile } from './assets.mjs';
+import { EXTENSION_KINDS, packagedKinds, withoutExtensions } from './extensions.mjs';
+import { appleAssetsKey, bakedAssetInputs, iconFiles, iosExecutableRefusal, frameworkInfo, frameworkVersions, iosAssets, launchImageFiles, plistFile } from './assets.mjs';
 import { buildInfo } from './buildinfo.mjs';
-import { ENTITLEMENTS_SECTION, fitEntitlements, fitLinkedSections, machoUuid, occurrencesOutsideLinked, readLinkedSections } from './sections.mjs';
+import { ENTITLEMENTS_SECTION, fitEntitlements, fitLinkedSections, occurrencesOutsideLinked, readLinkedSections, syncMachoUuids } from './sections.mjs';
 import { capturePrivacyManifest } from './privacy.mjs';
 import { nativeExtras, repackFrameworkInputs, privacyDigest } from './native-extras.mjs';
 import { signsGrant } from './presence.mjs';
@@ -85,9 +85,20 @@ const ENTRY_TREES = ['plans', 'typescript', 'activities'];
 const NATIVE_ENTRIES = new Set(['Frameworks', 'ExactSvgFilter.metallib', 'Metadata.appintents', 'PrivacyInfo.xcprivacy']);
 /** What this repack writes again (assembleIOS's bundle-level resources) and the signature it replaces. */
 const REBUILT = (name) => ['Info.plist', 'receipt.json', '_CodeSignature', 'assets', 'deck', 'Assets.car'].includes(name) || /^AppIcon.*\.png$/.test(name) || name.endsWith('.lproj');
-/** The first of a base bundle's entries that repack neither keeps (its executable, `kept`) nor writes again, or null. */
-export const unrebuiltEntry = (entries, executable, kept) =>
-  entries.find(entry => entry !== executable && !kept.has(entry) && !REBUILT(entry) && !ENTRY_TREES.includes(entry)) ?? null;
+/** The compiled asset files in `dir` that `assetKeys` (recorded in `receipt.build.assets.keys`) owns:
+ * `Assets.car`, fallback icon PNGs (`iconFiles`), and loose launch-image PNGs (`launchImageFiles`). */
+export function rebuiltAssetFiles(assetKeys, dir) {
+  if (!assetKeys) return new Set();
+  return new Set([
+    ...(existsSync(resolve(dir, 'Assets.car')) ? ['Assets.car'] : []),
+    ...iconFiles(assetKeys, dir),
+    ...launchImageFiles(assetKeys, dir),
+  ]);
+}
+/** The first of a base bundle's entries that repack neither keeps (its executable, `kept`) nor writes again
+ * (`rebuilt`, e.g. the base's recorded icon and launch-image files), or null. */
+export const unrebuiltEntry = (entries, executable, kept, rebuilt = new Set()) =>
+  entries.find(entry => entry !== executable && !kept.has(entry) && !rebuilt.has(entry) && !REBUILT(entry) && !ENTRY_TREES.includes(entry)) ?? null;
 /** Copy the bake's entry trees (`plans/`, `typescript/`, `activities/`) directly from the validated `baked` directory,
  * guided by `compat.embedded.assets`, so cached bakes never depend on a separate `.entries` side directory. */
 export function copyBakedEntryTrees(baked, compat, destination) {
@@ -236,13 +247,7 @@ export const widgetBaseRefusal = (upload, base, { crossApp = false } = {}) =>
   : base.digest !== upload.digest ? 'the widget or Live Activity declarations changed (a kind, family, configuration or title), or the extensions packaged'
   : base.alarm ? 'an alarm countdown in the widget extension builds in full' : null;
 
-/** The extension kinds this build packages, as build.mjs takes them: `--extensions`, less a notification service the
- * app does not have (so a widget app's widgetsDigest is its full build's). */
-export const packagedKinds = (args, app) => {
-  const kinds = extensionKinds(args);
-  if (!notificationService(app)) kinds.delete('notifications');
-  return kinds;
-};
+export { packagedKinds };
 
 /** A repack's receipt `build`: the base's native build (its Cargo products and binary inputs), with `own` (what the
  * repack writes again) and what the bake in `baked` read and selected (its TypeScript sources, settings and backend
@@ -262,7 +267,7 @@ function rejectCompiledIdentity(binary, baseId, allowLinked = false) {
     refuse(`the base's ${basename(binary)} names its app id ${baseId} in compiled code`);
 }
 
-function copyMatchingSymbols(from, to, base, binary) {
+export function copyMatchingSymbols(from, to, base, binary) {
   const dwarf = 'Contents/Resources/DWARF';
   if (!existsSync(resolve(from, dwarf))) refuse(`missing dSYM for ${basename(base)}: ${basename(from)}`);
   const files = readdirSync(resolve(from, dwarf));
@@ -270,7 +275,7 @@ function copyMatchingSymbols(from, to, base, binary) {
   cpSync(from, to, { recursive: true });
   const image = resolve(to, dwarf, files[0]);
   // Fitting replaces data at reserved offsets. The original DWARF still describes the same instructions.
-  try { machoUuid(image, machoUuid(base), machoUuid(binary)); }
+  try { syncMachoUuids(image, base, binary); }
   catch (error) { if (error.code) throw error; refuse(error.message); }
   if (basename(base) !== basename(binary)) renameSync(image, resolve(to, dwarf, basename(binary)));
 }
@@ -398,7 +403,10 @@ export async function repack(args) {
       if (missingFrameworks.length) refuse(`the base archive lacks frameworks this bake loads (${missingFrameworks.join(', ')})`);
     }
     if (!baseReceipt.build?.nativeExtras) refuse('the base build recorded no Swift module digest (built before repacks)');
-    const extras = nativeExtras(app, 'ios', graph.extensions, graph.contractSources, { release: production, env }); mark('extras');
+    let extras;
+    try { extras = nativeExtras(app, 'ios', graph.extensions, graph.contractSources, { release: production, env, target: TARGET }); }
+    catch (error) { if (error.code === 'EXACT_NATIVE_CARGO_METADATA') refuse(`cannot resolve authored Rust inputs (${error.message})`); throw error; }
+    mark('extras');
     if (baseReceipt.build.nativeExtras !== extras) refuse("the app's native inputs changed (Swift modules, launch/service Swift, Swift packages, package config, Rust entry, data words, or theme)");
     const basePlist = readFileSync(resolve(base, 'Info.plist'), 'utf8');
     // The bundle its plan names, not a sibling holding that plan (build.mjs --host: ExactHostIOS.app, id <app>.host), whose
@@ -429,7 +437,9 @@ export async function repack(args) {
       catch (error) { refuse(`the base's executable has no linked simulator entitlements (${error.message})`); }
     }
     const kept = widgets ? new Set([...NATIVE_ENTRIES, 'PlugIns']) : NATIVE_ENTRIES;
-    const unknown = unrebuiltEntry(readdirSync(base), baseName, kept);
+    const baseAssetKeys = baseReceipt.build?.assets?.keys ?? null;
+    const baseAssetFiles = rebuiltAssetFiles(baseAssetKeys, base);
+    const unknown = unrebuiltEntry(readdirSync(base), baseName, kept, baseAssetFiles);
     if (unknown) refuse(`the base bundle holds ${unknown}, which repack does not rebuild`);
     if (widgets) for (const entry of readdirSync(resolve(base, 'PlugIns'))) if (entry !== 'ExactWidgets.appex') refuse(`the base bundle holds PlugIns/${entry}, which repack does not rebuild`);
 
@@ -514,9 +524,9 @@ export async function repack(args) {
     mark('swiftc');
     const assetsKey = appleAssetsKey(app, { platform: 'ios', device: made.device, catalog: production, stamp: swiftc, ...bakedAssetInputs(graph) });
     let assetKeys;
-    if (baseReceipt.build.assets?.key === assetsKey && baseReceipt.build.assets.keys) {
-      for (const entry of readdirSync(base)) if (entry === 'Assets.car' || /^(AppIcon|ExactLaunchImage-).*\.png$/.test(entry)) cpSync(resolve(base, entry), resolve(bundle, entry));
-      assetKeys = baseReceipt.build.assets.keys;
+    if (baseReceipt.build.assets?.key === assetsKey && baseAssetKeys) {
+      for (const entry of baseAssetFiles) cpSync(resolve(base, entry), resolve(bundle, entry));
+      assetKeys = baseAssetKeys;
     } else assetKeys = iosAssets(app, bundle, made.device, { tv: false, catalog: production, requireIcon: production, kept: { dir: resolve(linkRoot, 'assets'), stamp: swiftc }, ...bakedAssetInputs(graph) });
     mark('assets');
     const stampSdk = { sdk: SDK_NAME, sdkVersion: designCompatible(app, 'ios') ? COMPATIBLE_SDK.ios : null, purpose: purposeOf(basePlist) };

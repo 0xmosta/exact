@@ -54,6 +54,15 @@ export function extensionKinds(args) {
   if (kinds.includes('controls') && !kinds.includes('intents')) throw new Error('--extensions: controls need intents, which compiles the app\'s copy of each control\'s intent');
   return new Set(kinds);
 }
+/** The extension kinds a build packages for `app`: `--extensions`, less a notification service the app does not
+ * have on iOS, and less `controls` on Linux (LLP 1126.004 D5: the portable emitter cannot extract their App Intents
+ * metadata). Shared by `build.mjs` and `repack.mjs` so both compute the same widget digest and bake flags. */
+export function packagedKinds(args, app, { ios = true, platform = process.platform } = {}) {
+  const kinds = extensionKinds(args);
+  if (ios && !notificationService(app)) kinds.delete('notifications');
+  if (platform === 'linux') kinds.delete('controls');
+  return kinds;
+}
 /** The manifest an `--extensions` build packages from: the entries of a kind it leaves out are dropped, so nothing gated
  * on them (the widget extension, the shared framework, the App Group, `ExactWidgetKinds`, the ActivityKit arm,
  * `NSSupportsLiveActivities`) is built. The app's own code is unchanged; at runtime its calls find no extension and refuse. */

@@ -1,12 +1,15 @@
 import { expect, test } from 'bun:test';
+import { spawnSync } from 'node:child_process';
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
-import { bindingChanges, copyBakedEntryTrees, designCompatibilityRefusal, missingLoadedFrameworks, packagedKinds, purposeOf, repack, repackedBuild, unrebuiltEntry, verifyBakedBytecode, versionsOf } from './repack.mjs';
+import { bindingChanges, copyBakedEntryTrees, copyMatchingSymbols, designCompatibilityRefusal, missingLoadedFrameworks, packagedKinds, purposeOf, rebuiltAssetFiles, repack, repackedBuild, unrebuiltEntry, verifyBakedBytecode, versionsOf } from './repack.mjs';
 import { frameworkInfo, plistFile } from './assets.mjs';
 import { EXTENSION_KINDS } from './extensions.mjs';
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
-import { nativeExtras, repackBase, reservedPlan } from './native-extras.mjs';
+import { nativeExtras, repackBase, repackFrameworkInputs, reservedPlan } from './native-extras.mjs';
+import { xcframeworkSliceDigest } from '../../scripts/package-libraries.mjs';
+import { widgetsDigest } from './widgets.mjs';
 
 test.skipIf(process.platform !== 'darwin')('production archives repack Live Activities and prebuilt frameworks across app IDs', async () => {
   const { spawnSync } = await import('node:child_process');
@@ -72,19 +75,18 @@ let exactModule: ExactModule.Type = FixtureModule.self
 `);
 
     const base = resolve(dir, 'base.ipa'), output = resolve(dir, 'repacked.ipa');
-    const extensions = ['--extensions', 'activities'];
-    run(process.execPath, ['host/apple/build.mjs', '--device', '--archive', base, '--unsigned', '--repack-base', ...extensions, app]);
+    run(process.execPath, ['host/apple/build.mjs', '--device', '--archive', base, '--unsigned', '--repack-base', app]);
     const previous = readFileSync(activity, 'utf8');
     writeFileSync(activity, previous.replace('text label', 'text "Updated departure"'));
     const previousTs = readFileSync(resolve(app, 'app.ts'), 'utf8');
     writeFileSync(resolve(app, 'app.ts'), previousTs.replace('Hello from ', 'Repacked from '));
-    expect(run(process.execPath, ['host/apple/repack.mjs', '--production', '--base', base, '--archive', resolve(dir, 'same-app.ipa'), ...extensions, app], '2')).toContain('repacked from the base');
+    expect(run(process.execPath, ['host/apple/repack.mjs', '--production', '--base', base, '--archive', resolve(dir, 'same-app.ipa'), app], '2')).toContain('repacked from the base');
     manifest.id = manifest.app.id = targetId;
     manifest.name = manifest.app.name = 'Second Activity';
     manifest.host.ios.associatedDomains = ['applinks:after.example.invalid'];
     manifest.protocol_handlers[0].protocol = targetId + '.callback';
     writeFileSync(manifestPath, JSON.stringify(manifest));
-    const repackArgs = ['host/apple/repack.mjs', '--production', '--base', base, '--archive', output, ...extensions, app];
+    const repackArgs = ['host/apple/repack.mjs', '--production', '--base', base, '--archive', output, app];
     const denied = command(process.execPath, repackArgs, '3');
     expect(denied.status).toBe(3);
     expect(denied.stderr).toContain('needs --cross-app to change the app ID');
@@ -352,7 +354,12 @@ test('nativeExtras tracks launch/service Swift, launch order, release package co
     spmB.manifest.host.ios.swiftPackages = [{ url: 'https://example.invalid/sdk.git', exactVersion: '1.1.0', products: ['SDK'] }];
     expect(nativeExtras(spmB, 'ios', {}, [], { release: true })).not.toBe(spmBase);
 
-    // 4. Authored Apple Rust entry code vs generated shell, edits to authored Rust sources, and local path deps.
+    // 4. Authored Apple Rust entry code vs generated shell, direct path deps, workspace-inherited local deps,
+    // relocatability across directories, and stale lock refusal without mutating Cargo.lock.
+    const lockManifest = (manifestPath) => {
+      const r = spawnSync('cargo', ['generate-lockfile', '--offline', '--manifest-path', manifestPath], { encoding: 'utf8' });
+      expect(r.status, r.stderr).toBe(0);
+    };
     const rustGen = makeApp('rust-gen');
     const rustAuth = makeApp('rust-auth');
     mkdirSync(resolve(rustAuth.dir, 'apple/src'), { recursive: true });
@@ -361,6 +368,7 @@ test('nativeExtras tracks launch/service Swift, launch order, release package co
     writeFileSync(resolve(rustAuth.dir, 'helper/src/lib.rs'), 'pub const ENDPOINT: &str = "a";\n');
     writeFileSync(resolve(rustAuth.dir, 'apple/Cargo.toml'), '[package]\nname = "a-apple"\nversion = "0.1.0"\nedition = "2021"\n[dependencies]\nhelper = { path = "../helper" }\n');
     writeFileSync(resolve(rustAuth.dir, 'apple/src/lib.rs'), 'pub fn init() { let _ = "tenant-a"; }\n');
+    lockManifest(resolve(rustAuth.dir, 'apple/Cargo.toml'));
     const genDigest = nativeExtras(rustGen, 'ios', {}, [], { release: true });
     const authDigest = nativeExtras(rustAuth, 'ios', {}, [], { release: true });
     expect(authDigest).not.toBe(genDigest);
@@ -370,6 +378,75 @@ test('nativeExtras tracks launch/service Swift, launch order, release package co
     expect(nativeExtras(rustAuth, 'ios', {}, [], { release: true })).toBe(authDigest);
     writeFileSync(resolve(rustAuth.dir, 'helper/src/lib.rs'), 'pub const ENDPOINT: &str = "b";\n');
     expect(nativeExtras(rustAuth, 'ios', {}, [], { release: true })).not.toBe(authDigest);
+
+    // Workspace-inherited local dependency (`helper.workspace = true`) and transitive local dep (`leaf`),
+    // where editing `helper/src/lib.rs` or `leaf/src/lib.rs` leaves Cargo.toml and Cargo.lock byte-identical.
+    const makeWorkspaceApp = (sub) => {
+      const wsApp = makeApp(sub);
+      mkdirSync(resolve(wsApp.dir, 'ios/src'), { recursive: true });
+      mkdirSync(resolve(wsApp.dir, 'helper/src'), { recursive: true });
+      mkdirSync(resolve(wsApp.dir, 'leaf/src'), { recursive: true });
+      writeFileSync(resolve(wsApp.dir, 'Cargo.toml'), '[workspace]\nresolver = "2"\nmembers = ["ios", "helper", "leaf"]\n[workspace.dependencies]\nhelper = { path = "helper" }\nleaf = { path = "leaf" }\n');
+      writeFileSync(resolve(wsApp.dir, 'leaf/Cargo.toml'), '[package]\nname = "leaf"\nversion = "0.1.0"\nedition = "2021"\n');
+      writeFileSync(resolve(wsApp.dir, 'leaf/src/lib.rs'), 'pub const LEAF: u32 = 1;\n');
+      writeFileSync(resolve(wsApp.dir, 'helper/Cargo.toml'), '[package]\nname = "helper"\nversion = "0.1.0"\nedition = "2021"\n[dependencies]\nleaf.workspace = true\n');
+      writeFileSync(resolve(wsApp.dir, 'helper/src/lib.rs'), 'pub fn helper() -> u32 { leaf::LEAF }\n');
+      writeFileSync(resolve(wsApp.dir, 'ios/Cargo.toml'), '[package]\nname = "ws-ios"\nversion = "0.1.0"\nedition = "2021"\n[dependencies]\nhelper.workspace = true\n');
+      writeFileSync(resolve(wsApp.dir, 'ios/src/lib.rs'), 'pub fn entry() -> u32 { helper::helper() }\n');
+      lockManifest(resolve(wsApp.dir, 'ios/Cargo.toml'));
+      return wsApp;
+    };
+    const wsOne = makeWorkspaceApp('ws-one'), wsTwo = makeWorkspaceApp('ws-two');
+    const wsBase = nativeExtras(wsOne, 'ios', {}, [], { release: true });
+    expect(nativeExtras(wsTwo, 'ios', {}, [], { release: true })).toBe(wsBase);
+    const lockBefore = readFileSync(resolve(wsOne.dir, 'Cargo.lock'), 'utf8');
+    writeFileSync(resolve(wsOne.dir, 'helper/src/lib.rs'), 'pub fn helper() -> u32 { leaf::LEAF + 1 }\n');
+    expect(nativeExtras(wsOne, 'ios', {}, [], { release: true })).not.toBe(wsBase);
+    writeFileSync(resolve(wsOne.dir, 'helper/src/lib.rs'), 'pub fn helper() -> u32 { leaf::LEAF }\n');
+    expect(nativeExtras(wsOne, 'ios', {}, [], { release: true })).toBe(wsBase);
+    writeFileSync(resolve(wsOne.dir, 'leaf/src/lib.rs'), 'pub const LEAF: u32 = 2;\n');
+    expect(nativeExtras(wsOne, 'ios', {}, [], { release: true })).not.toBe(wsBase);
+    writeFileSync(resolve(wsOne.dir, 'leaf/src/lib.rs'), 'pub const LEAF: u32 = 1;\n');
+    // Stale Cargo.lock fails with EXACT_NATIVE_CARGO_METADATA without modifying Cargo.lock.
+    writeFileSync(resolve(wsOne.dir, 'ios/Cargo.toml'), '[package]\nname = "ws-ios"\nversion = "0.2.0"\nedition = "2021"\n[dependencies]\nhelper.workspace = true\n');
+    let metaError = null;
+    try { nativeExtras(wsOne, 'ios', {}, [], { release: true }); } catch (error) { metaError = error; }
+    expect(metaError?.code).toBe('EXACT_NATIVE_CARGO_METADATA');
+    expect(readFileSync(resolve(wsOne.dir, 'Cargo.lock'), 'utf8')).toBe(lockBefore);
+
+    // 4b. Authored `apple/Cargo.toml` with no manifest platform keys still covers macOS extension SwiftPM packages,
+    // matching compose.mjs `appleTargets` (`authored(['apple', 'macos'])`).
+    const crossPkgDir = resolve(dir, 'cross-spm');
+    const crossApp = { dir: crossPkgDir, manifest: {}, modulesFor: () => ({}) };
+    mkdirSync(resolve(crossPkgDir, 'apple/src'), { recursive: true });
+    writeFileSync(resolve(crossPkgDir, 'apple/Cargo.toml'), '[package]\nname = "cross-apple"\nversion = "0.1.0"\nedition = "2021"\n');
+    writeFileSync(resolve(crossPkgDir, 'apple/src/lib.rs'), 'pub fn ok() {}\n');
+    lockManifest(resolve(crossPkgDir, 'apple/Cargo.toml'));
+    const pkgRoot = resolve(crossPkgDir, 'node_modules/dual');
+    const writeDual = (rel, content) => { mkdirSync(resolve(pkgRoot, rel, '..'), { recursive: true }); writeFileSync(resolve(pkgRoot, rel), content); };
+    writeDual('package.json', JSON.stringify({ name: 'dual', version: '1.0.0', exports: { '.': './exact.json', './ios': './ios/exact.json', './macos': './macos/exact.json' } }));
+    writeDual('exact.json', JSON.stringify({ kind: 'interface', name: 'dual' }));
+    writeDual('ios/Bridge.swift', 'final class IosBridge {}\n');
+    writeDual('ios/Kit/Package.swift', '// swift-tools-version:5.9\n');
+    writeDual('ios/Kit/Sources/Kit/K.swift', 'public let k = 1\n');
+    writeDual('ios/exact.json', JSON.stringify({ kind: 'implementation', implements: 'dual', platform: 'apple', targets: ['ios'], class: 'IosBridge', sources: { swift: ['Bridge.swift'] }, swiftPackages: [{ path: 'Kit', products: ['Kit'] }] }));
+    writeDual('macos/Bridge.swift', 'final class MacBridge {}\n');
+    const macImpl = (swiftPackages) => JSON.stringify({ kind: 'implementation', implements: 'dual', platform: 'apple', targets: ['macos'], class: 'MacBridge', sources: { swift: ['Bridge.swift'] }, swiftPackages });
+    writeDual('macos/exact.json', macImpl([{ url: 'https://example.invalid/mac-sdk.git', exactVersion: '1.0.0', products: ['MacSDK'] }]));
+    const macLock1 = JSON.stringify({ version: 3, pins: [{ identity: 'mac-sdk', location: 'https://example.invalid/mac-sdk.git', state: { version: '1.0.0', revision: 'a'.repeat(40) } }] });
+    const macLock2 = JSON.stringify({ version: 3, pins: [{ identity: 'mac-sdk', location: 'https://example.invalid/mac-sdk.git', state: { version: '1.0.0', revision: 'b'.repeat(40) } }] });
+    writeFileSync(resolve(crossPkgDir, 'Package.resolved'), macLock1);
+    const crossBase = nativeExtras(crossApp, 'ios', { dual: 'dual' }, [], { release: true });
+    writeFileSync(resolve(crossPkgDir, 'Package.resolved'), macLock2);
+    expect(nativeExtras(crossApp, 'ios', { dual: 'dual' }, [], { release: true })).not.toBe(crossBase);
+    writeFileSync(resolve(crossPkgDir, 'Package.resolved'), macLock1);
+    expect(nativeExtras(crossApp, 'ios', { dual: 'dual' }, [], { release: true })).toBe(crossBase);
+    writeDual('macos/exact.json', macImpl([{ url: 'https://example.invalid/mac-sdk.git', exactVersion: '1.1.0', products: ['MacSDK'] }]));
+    expect(nativeExtras(crossApp, 'ios', { dual: 'dual' }, [], { release: true })).not.toBe(crossBase);
+    writeDual('macos/exact.json', macImpl([{ url: 'https://example.invalid/mac-sdk.git', exactVersion: '1.0.0', products: ['MacSDK', 'Extra'] }]));
+    expect(nativeExtras(crossApp, 'ios', { dual: 'dual' }, [], { release: true })).not.toBe(crossBase);
+    writeDual('macos/exact.json', macImpl([{ url: 'https://example.invalid/other-sdk.git', exactVersion: '1.0.0', products: ['MacSDK'] }]));
+    expect(nativeExtras(crossApp, 'ios', { dual: 'dual' }, [], { release: true })).not.toBe(crossBase);
 
     // 5. designRequiresCompatibility moves nativeExtras, and linkedSdks reads LC_BUILD_VERSION directly.
     const compatOff = makeApp('compat-off', { host: { ios: { minimumOS: '17.0' } } });
@@ -401,14 +478,154 @@ test('nativeExtras tracks launch/service Swift, launch order, release package co
 });
 
 // A TypeScript app's full build embeds its module pair in typescript/ with or without widgets (bake widgets.rs), and a
-// repack writes that tree again from its own bake: a base holding it repacks. What repack cannot rebuild still refuses.
-test("a base's entry trees repack with or without widgets; an entry repack does not write refuses by name", () => {
+// repack writes that tree again from its own bake: a base holding it repacks. Recorded launch images and alternate
+// icon files from `receipt.build.assets.keys` are accepted for both validation and copying, while stray files refuse.
+test("a base's entry trees and recorded asset files repack; an unrecorded entry refuses by name", () => {
   const native = new Set(['Frameworks', 'PrivacyInfo.xcprivacy']), withWidgets = new Set([...native, 'PlugIns']);
   const plain = ['Hello', 'Frameworks', 'Info.plist', 'PrivacyInfo.xcprivacy', 'receipt.json', '_CodeSignature', 'assets', 'AppIcon60x60@2x.png'];
   expect(unrebuiltEntry([...plain, 'typescript'], 'Hello', native)).toBeNull();
   expect(unrebuiltEntry([...plain, 'typescript', 'plans', 'activities', 'PlugIns'], 'Hello', withWidgets)).toBeNull();
   expect(unrebuiltEntry([...plain, 'PlugIns'], 'Hello', native)).toBe('PlugIns');
   expect(unrebuiltEntry([...plain, 'typescript', 'Watch'], 'Hello', native)).toBe('Watch');
+
+  const dir = mkdtempSync(resolve(tmpdir(), 'exact-repack-launch-assets-'));
+  try {
+    for (const file of ['Hello', 'Info.plist', 'PrivacyInfo.xcprivacy', 'receipt.json', 'Assets.car', 'AppIcon60x60@2x.png', 'BrandAlt60x60@2x.png', 'ExactLaunchImage-01234567@2x.png', 'ExactLaunchImage-01234567@3x.png']) {
+      writeFileSync(resolve(dir, file), 'fixture');
+    }
+    const assetKeys = {
+      CFBundleIcons: {
+        CFBundlePrimaryIcon: { CFBundleIconFiles: ['AppIcon60x60'] },
+        CFBundleAlternateIcons: { BrandAlt: { CFBundleIconFiles: ['BrandAlt60x60'] } },
+      },
+      UILaunchScreen: { UIImageName: 'ExactLaunchImage-01234567' },
+    };
+    const rebuilt = rebuiltAssetFiles(assetKeys, dir);
+    expect([...rebuilt].sort()).toEqual([
+      'AppIcon60x60@2x.png', 'Assets.car', 'BrandAlt60x60@2x.png',
+      'ExactLaunchImage-01234567@2x.png', 'ExactLaunchImage-01234567@3x.png',
+    ]);
+    // Without the recorded asset keys, loose launch images and alternate icons would be rejected; with them, accepted.
+    expect(unrebuiltEntry(readdirSync(dir).sort(), 'Hello', native)).toBe('BrandAlt60x60@2x.png');
+    expect(unrebuiltEntry(readdirSync(dir).sort(), 'Hello', native, rebuilt)).toBeNull();
+    // An unrecorded stray launch image file is still rejected.
+    writeFileSync(resolve(dir, 'ExactLaunchImage-deadbeef@2x.png'), 'stray');
+    expect(unrebuiltEntry(readdirSync(dir).sort(), 'Hello', native, rebuiltAssetFiles(assetKeys, dir))).toBe('ExactLaunchImage-deadbeef@2x.png');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('static XCFramework HeadersPath changes move xcframeworkSliceDigest and repackFrameworkInputs', () => {
+  const dir = mkdtempSync(resolve(tmpdir(), 'exact-repack-xcfw-headers-'));
+  try {
+    const xcfw = resolve(dir, 'StaticKit.xcframework');
+    const slice = resolve(xcfw, 'ios-arm64');
+    mkdirSync(resolve(slice, 'HeadersA'), { recursive: true });
+    mkdirSync(resolve(slice, 'HeadersB'), { recursive: true });
+    writeFileSync(resolve(slice, 'libStaticKit.a'), '!<arch>\n');
+    writeFileSync(resolve(slice, 'HeadersA/kit.h'), 'int kit_v1(void);\n');
+    writeFileSync(resolve(slice, 'HeadersB/kit.h'), 'int kit_v2(void);\n');
+    const writePlist = (headersPath) => writeFileSync(resolve(xcfw, 'Info.plist'), plistFile({
+      CFBundlePackageType: 'XFWK', XCFrameworkFormatVersion: '1.0',
+      AvailableLibraries: [{
+        LibraryIdentifier: 'ios-arm64', LibraryPath: 'libStaticKit.a',
+        ...(headersPath !== undefined ? { HeadersPath: headersPath } : {}),
+        SupportedArchitectures: ['arm64'], SupportedPlatform: 'ios',
+      }],
+    }));
+    const app = { modulesFor: () => ({ frameworks: [xcfw] }) };
+    writePlist('HeadersA');
+    const digestA = xcframeworkSliceDigest(xcfw, { platform: 'ios', arch: 'arm64' });
+    const inputsA = repackFrameworkInputs(app);
+    writePlist('HeadersB');
+    const digestB = xcframeworkSliceDigest(xcfw, { platform: 'ios', arch: 'arm64' });
+    const inputsB = repackFrameworkInputs(app);
+    expect(digestA).not.toEqual(digestB);
+    expect(inputsA).not.toEqual(inputsB);
+    writePlist(undefined);
+    expect(xcframeworkSliceDigest(xcfw, { platform: 'ios', arch: 'arm64' })).not.toEqual(digestA);
+    writePlist('../escape');
+    expect(() => xcframeworkSliceDigest(xcfw, { platform: 'ios', arch: 'arm64' })).toThrow('leaves the slice');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('copyMatchingSymbols preserves universal vendor frameworks and updates changed slices per architecture', () => {
+  const dir = mkdtempSync(resolve(tmpdir(), 'exact-repack-fat-dsym-'));
+  try {
+    const thinMacho = (cputype, cpusubtype, uuidByte) => {
+      const buf = Buffer.alloc(64);
+      buf.writeUInt32LE(0xfeedfacf, 0);
+      buf.writeUInt32LE(cputype, 4);
+      buf.writeUInt32LE(cpusubtype >>> 0, 8);
+      buf.writeUInt32LE(1, 16);
+      buf.writeUInt32LE(24, 20);
+      buf.writeUInt32LE(0x1b, 32); // LC_UUID
+      buf.writeUInt32LE(24, 36);
+      buf.fill(uuidByte, 40, 56);
+      return buf;
+    };
+    const universalMacho = (slices, magic = 0xcafebabe) => {
+      const width = magic === 0xcafebabf ? 32 : 20;
+      const head = Buffer.alloc(8 + slices.length * width);
+      head.writeUInt32BE(magic, 0);
+      head.writeUInt32BE(slices.length, 4);
+      let offset = head.length;
+      slices.forEach(({ cputype, cpusubtype, bytes }, i) => {
+        const at = 8 + i * width;
+        head.writeUInt32BE(cputype, at);
+        head.writeUInt32BE(cpusubtype >>> 0, at + 4);
+        if (width === 32) { head.writeBigUInt64BE(BigInt(offset), at + 8); head.writeBigUInt64BE(BigInt(bytes.length), at + 16); }
+        else { head.writeUInt32BE(offset, at + 8); head.writeUInt32BE(bytes.length, at + 12); }
+        offset += bytes.length;
+      });
+      return Buffer.concat([head, ...slices.map(s => s.bytes)]);
+    };
+    const ARM64 = 0x0100000c, X86_64 = 0x01000007;
+    const baseFw = resolve(dir, 'base-Vendor'), outFw = resolve(dir, 'out-Vendor');
+    const baseDsym = resolve(dir, 'base.dSYM'), outDsym = resolve(dir, 'out.dSYM');
+    mkdirSync(resolve(baseDsym, 'Contents/Resources/DWARF'), { recursive: true });
+    const fwBytes = universalMacho([
+      { cputype: ARM64, cpusubtype: 0, bytes: thinMacho(ARM64, 0, 0x11) },
+      { cputype: X86_64, cpusubtype: 0x80000003, bytes: thinMacho(X86_64, 0x80000003, 0x22) },
+    ]);
+    // dsymutil clears CPU_SUBTYPE_LIB64 on x86_64 dSYMs; architecture matching strips capability bits.
+    const dsymBytes = universalMacho([
+      { cputype: ARM64, cpusubtype: 0, bytes: thinMacho(ARM64, 0, 0x11) },
+      { cputype: X86_64, cpusubtype: 3, bytes: thinMacho(X86_64, 3, 0x22) },
+    ]);
+    writeFileSync(baseFw, fwBytes);
+    writeFileSync(outFw, fwBytes);
+    writeFileSync(resolve(baseDsym, 'Contents/Resources/DWARF/Vendor'), dsymBytes);
+    copyMatchingSymbols(baseDsym, outDsym, baseFw, outFw);
+    expect(readFileSync(resolve(outDsym, 'Contents/Resources/DWARF/out-Vendor')).equals(dsymBytes)).toBe(true);
+
+    // Updating one architecture's UUID updates only that slice in the dSYM and leaves the other slice intact.
+    const modifiedFw = resolve(dir, 'mod-Vendor'), modDsym = resolve(dir, 'mod.dSYM');
+    writeFileSync(modifiedFw, universalMacho([
+      { cputype: ARM64, cpusubtype: 0, bytes: thinMacho(ARM64, 0, 0x33) },
+      { cputype: X86_64, cpusubtype: 0x80000003, bytes: thinMacho(X86_64, 0x80000003, 0x22) },
+    ]));
+    copyMatchingSymbols(baseDsym, modDsym, baseFw, modifiedFw);
+    const updatedDsym = readFileSync(resolve(modDsym, 'Contents/Resources/DWARF/mod-Vendor'));
+    expect(updatedDsym.subarray(48 + 40, 48 + 56).every(b => b === 0x33)).toBe(true);
+    expect(updatedDsym.subarray(48 + 64).equals(dsymBytes.subarray(48 + 64))).toBe(true);
+
+    // Mismatched dSYM slice UUID refuses.
+    const badDsym = resolve(dir, 'bad.dSYM');
+    mkdirSync(resolve(badDsym, 'Contents/Resources/DWARF'), { recursive: true });
+    writeFileSync(resolve(badDsym, 'Contents/Resources/DWARF/Vendor'), universalMacho([
+      { cputype: ARM64, cpusubtype: 0, bytes: thinMacho(ARM64, 0, 0x11) },
+      { cputype: X86_64, cpusubtype: 3, bytes: thinMacho(X86_64, 3, 0x99) },
+    ]));
+    expect(() => copyMatchingSymbols(badDsym, resolve(dir, 'bad-out.dSYM'), baseFw, outFw))
+      .toThrow('dSYM UUID does not match the base binary');
+
+    // Thin dSYM for a universal framework refuses.
+    const thinDsym = resolve(dir, 'thin.dSYM');
+    mkdirSync(resolve(thinDsym, 'Contents/Resources/DWARF'), { recursive: true });
+    writeFileSync(resolve(thinDsym, 'Contents/Resources/DWARF/Vendor'), thinMacho(ARM64, 0, 0x11));
+    expect(() => copyMatchingSymbols(thinDsym, resolve(dir, 'thin-out.dSYM'), baseFw, outFw))
+      .toThrow('dSYM architectures do not match');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
 test("a widget's plan edit moves embedded.plans and repacks; the packaged kinds are the full build's", () => {
@@ -416,8 +633,15 @@ test("a widget's plan edit moves embedded.plans and repacks; the packaged kinds 
   expect(bindingChanges(withPlans('fbc65f8d'), withPlans('367c3460'))).toEqual([]);
   const dir = mkdtempSync(resolve(tmpdir(), 'exact-repack-kinds-'));
   try {
-    expect([...packagedKinds([], { id: 'dev.exact.widgety', dir, manifest: {} })].sort()).toEqual(EXTENSION_KINDS.filter(k => k !== 'notifications').sort());
-    expect([...packagedKinds(['--extensions', 'widgets'], { id: 'dev.exact.widgety', dir, manifest: {} })]).toEqual(['widgets']);
+    const app = { id: 'dev.exact.widgety', dir, manifest: { live_activities: [{ kind: 'timer' }] } };
+    expect([...packagedKinds([], app, { platform: 'darwin' })].sort()).toEqual(EXTENSION_KINDS.filter(k => k !== 'notifications').sort());
+    expect([...packagedKinds([], app, { platform: 'linux' })].sort()).toEqual(EXTENSION_KINDS.filter(k => k !== 'notifications' && k !== 'controls').sort());
+    expect([...packagedKinds(['--extensions', 'widgets,controls,intents'], app, { platform: 'linux' })].sort()).toEqual(['intents', 'widgets']);
+    expect([...packagedKinds(['--extensions', 'widgets'], app)]).toEqual(['widgets']);
+    // Default Linux invocation produces the exact same widget digest for full build and repack.
+    const linuxDefault = [...packagedKinds([], app, { platform: 'linux' })];
+    expect(widgetsDigest(app, linuxDefault)).not.toBe(widgetsDigest(app, [...packagedKinds([], app, { platform: 'darwin' })]));
+    if (process.platform === 'linux') expect([...packagedKinds([], app)].sort()).toEqual(linuxDefault.sort());
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 

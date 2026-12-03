@@ -170,13 +170,30 @@ function treeDigest(root) {
   return hash.digest('hex');
 }
 
-/** A repack can reuse only the exact device slice, with every link resolved inside the stamped tree. */
+/** A repack can reuse only the exact device slice, with every link resolved inside the stamped tree,
+ * including the `HeadersPath` a static XCFramework selects for Swift's `-I` search path (`arms.mjs`). */
 export function xcframeworkSliceDigest(framework, target) {
   const { dir, lib } = xcframeworkSlice(framework, target);
-  if (!inside(realpathSync(framework), realpathSync(dir))) throw new Error(`${framework}: device slice leaves the XCFramework`);
+  const realFramework = realpathSync(framework), realDir = realpathSync(dir);
+  if (!inside(realFramework, realDir)) throw new Error(`${framework}: device slice leaves the XCFramework`);
   const escaped = escapingLink(dir);
   if (escaped) throw new Error(`${framework}: device slice holds a link that leaves it (${escaped})`);
-  return [lib.LibraryPath, treeDigest(dir)];
+  let headersPath = null;
+  if (lib.HeadersPath !== undefined && lib.HeadersPath !== '') {
+    if (typeof lib.HeadersPath !== 'string') throw new Error(`${framework}: device slice HeadersPath must be a string`);
+    const resolvedHeaders = resolve(dir, lib.HeadersPath);
+    if (resolvedHeaders !== dir && !inside(dir, resolvedHeaders)) {
+      throw new Error(`${framework}: device slice HeadersPath (${lib.HeadersPath}) leaves the slice`);
+    }
+    if (existsSync(resolvedHeaders)) {
+      const realHeaders = realpathSync(resolvedHeaders);
+      if (realHeaders !== realDir && !inside(realDir, realHeaders)) {
+        throw new Error(`${framework}: device slice HeadersPath (${lib.HeadersPath}) escapes the slice`);
+      }
+    }
+    headersPath = relative(dir, resolvedHeaders).split(sep).join('/') || '.';
+  }
+  return [lib.LibraryPath, headersPath, treeDigest(dir)];
 }
 
 /** Check the view at `view` against the hash-checked download, on every build, and lay it out again when it

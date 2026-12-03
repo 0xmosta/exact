@@ -826,7 +826,7 @@ export function swiftPackageGraph(app, bound = [], cache = { snapshots: new Map(
 }
 
 /** Apple targets the app ships: explicit manifest platforms win (`ios` covers tvOS); authored crates infer only when the manifest declares none. */
-function appleTargets(app) {
+export function appleTargets(app) {
   const base = app?.manifest?.[baseManifest] ?? app?.manifest;
   const keys = [base?.host, base?.deploy?.store, base?.deploy?.binaries].flatMap(table => Object.keys(table ?? {}));
   if (keys.length) return [...(keys.includes('ios') ? ['ios', 'tvos'] : []), ...(keys.includes('macos') ? ['macos'] : [])];

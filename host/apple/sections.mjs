@@ -17,7 +17,8 @@ export const LINKED_SECTIONS = { plan: '__exact_plan', compat: '__exact_compat',
  * a repack base links them with room, so a repack can write another app's (reserveEntitlements). */
 export const ENTITLEMENTS_SECTION = { entitlements: '__entitlements' };
 const FILES = { plan: 'app.plan', compat: 'compat.json', bytecode: 'app.hbc' };
-const MH_MAGIC_64 = 0xfeedfacf, FAT_MAGIC = 0xcafebabe, FAT_MAGIC_64 = 0xcafebabf;
+const MH_MAGIC = 0xfeedface, MH_MAGIC_64 = 0xfeedfacf, FAT_MAGIC = 0xcafebabe, FAT_MAGIC_64 = 0xcafebabf;
+const CPU_SUBTYPE_MASK = 0x00ffffff;
 const LC_SYMTAB = 0x2, LC_SEGMENT_64 = 0x19, LC_UUID = 0x1b, LC_CODE_SIGNATURE = 0x1d;
 const CSMAGIC_EMBEDDED_SIGNATURE = 0xfade0cc0, CSMAGIC_CODEDIRECTORY = 0xfade0c02;
 const CSMAGIC_REQUIREMENTS = 0xfade0c01, CSMAGIC_ENTITLEMENTS = 0xfade7171, CSMAGIC_DER_ENTITLEMENTS = 0xfade7172, CSMAGIC_BLOBWRAPPER = 0xfade0b01;
@@ -27,26 +28,105 @@ const MAX_FAT_SLICES = 16, MAX_SUPERBLOB_COUNT = 256, MAX_BUNDLE_DEPTH = 16, MAX
 const CODE_HASH_TYPES = { 1: { algo: 'sha1', size: 20 }, 2: { algo: 'sha256', size: 32 }, 3: { algo: 'sha256', size: 20 }, 4: { algo: 'sha384', size: 48 } };
 const NESTED_BUNDLE_RE = /\.(app|appex|framework|xpc|plugin|kext|qlgenerator|bundle)$/;
 
-/** Read the UUID of a thin Mach-O or replace it after checking its old UUID. */
-export function machoUuid(path, expected, replacement) {
-  const fd = openSync(path, replacement ? 'r+' : 'r');
-  try {
+function readSliceDescriptors(fd, path, fileSize) {
+  if (fileSize < 28) throw new Error(`${path}: not a Mach-O binary`);
+  const head = Buffer.alloc(8);
+  if (readSync(fd, head, 0, 8, 0) !== 8) throw new Error(`${path}: truncated Mach-O header`);
+  const fatMagic = head.readUInt32BE(0);
+  if (fatMagic !== FAT_MAGIC && fatMagic !== FAT_MAGIC_64) return [{ offset: 0, size: fileSize }];
+  const count = head.readUInt32BE(4), width = fatMagic === FAT_MAGIC_64 ? 32 : 20;
+  const headerEnd = 8 + count * width;
+  if (!count || count > MAX_FAT_SLICES || headerEnd > fileSize) {
+    throw new Error(`${path}: invalid universal Mach-O slice count`);
+  }
+  const table = Buffer.alloc(count * width);
+  if (readSync(fd, table, 0, table.length, 8) !== table.length) {
+    throw new Error(`${path}: truncated universal Mach-O header`);
+  }
+  const slices = [];
+  for (let i = 0; i < count; i++) {
+    const at = i * width;
+    const offset = width === 32 ? Number(table.readBigUInt64BE(at + 8)) : table.readUInt32BE(at + 8);
+    const size = width === 32 ? Number(table.readBigUInt64BE(at + 16)) : table.readUInt32BE(at + 12);
+    if (!Number.isSafeInteger(offset) || !Number.isSafeInteger(size) || offset < headerEnd || size < 28 || offset + size > fileSize) {
+      throw new Error(`${path}: universal Mach-O slice ${i} runs past file`);
+    }
+    slices.push({ offset, size });
+  }
+  return slices;
+}
+
+function readSliceUuids(fd, path) {
+  const fileSize = fstatSync(fd).size;
+  const descriptors = readSliceDescriptors(fd, path, fileSize);
+  const slices = new Map();
+  for (const { offset, size } of descriptors) {
     const head = Buffer.alloc(32);
-    if (readSync(fd, head, 0, head.length, 0) !== head.length || head.readUInt32LE(0) !== MH_MAGIC_64)
-      throw new Error(`${path}: expected a thin 64-bit Mach-O`);
-    const length = 32 + head.readUInt32LE(20);
-    if (length > fstatSync(fd).size) throw new Error(`${path}: truncated Mach-O commands`);
+    const headRead = readSync(fd, head, 0, Math.min(32, size), offset);
+    if (headRead < 28) throw new Error(`${path}: truncated Mach-O header`);
+    const magic = head.readUInt32LE(0);
+    const headerSize = magic === MH_MAGIC_64 ? 32 : magic === MH_MAGIC ? 28 : 0;
+    if (!headerSize || headRead < headerSize) throw new Error(`${path}: expected a little-endian Mach-O`);
+    const cputype = head.readUInt32LE(4), cpusubtype = head.readUInt32LE(8) & CPU_SUBTYPE_MASK;
+    const ncmds = head.readUInt32LE(16), sizeofcmds = head.readUInt32LE(20);
+    const length = headerSize + sizeofcmds;
+    if (length > size) throw new Error(`${path}: truncated Mach-O commands`);
     const commands = Buffer.alloc(length);
-    if (readSync(fd, commands, 0, commands.length, 0) !== commands.length)
+    if (readSync(fd, commands, 0, length, offset) !== length) {
       throw new Error(`${path}: truncated Mach-O commands`);
-    const at = loadCommand(commands, LC_UUID);
-    if (at === null || at + 24 > commands.length || commands.readUInt32LE(at + 4) !== 24)
-      throw new Error(`${path}: missing Mach-O UUID`);
-    const uuid = commands.subarray(at + 8, at + 24);
-    if (expected && !uuid.equals(expected)) throw new Error(`${path}: dSYM UUID does not match the base binary`);
-    if (replacement) writeSync(fd, replacement, 0, 16, at + 8);
-    return uuid;
+    }
+    let uuidAt = null;
+    for (let i = 0, at = headerSize; i < ncmds; i++) {
+      if (at + 8 > length) throw new Error(`${path}: truncated Mach-O load command`);
+      const cmd = commands.readUInt32LE(at), cmdSize = commands.readUInt32LE(at + 4);
+      if (cmdSize < 8 || at + cmdSize > length) throw new Error(`${path}: invalid Mach-O load command size`);
+      if (cmd === LC_UUID) {
+        if (uuidAt !== null || cmdSize !== 24) throw new Error(`${path}: invalid Mach-O UUID command`);
+        uuidAt = at;
+      }
+      at += cmdSize;
+    }
+    if (uuidAt === null) throw new Error(`${path}: missing Mach-O UUID`);
+    const arch = `${cputype}:${cpusubtype}`;
+    if (slices.has(arch)) throw new Error(`${path}: duplicate Mach-O architecture ${arch}`);
+    slices.set(arch, { uuid: Buffer.from(commands.subarray(uuidAt + 8, uuidAt + 24)), fileOffset: offset + uuidAt + 8 });
+  }
+  return slices;
+}
+
+/** Read the Mach-O UUID of every architecture slice in a thin or universal Mach-O, keyed by `cputype:subtype`. */
+export function machoUuids(path) {
+  const fd = openSync(path, 'r');
+  try {
+    return new Map([...readSliceUuids(fd, path)].map(([arch, { uuid }]) => [arch, uuid]));
   } finally { closeSync(fd); }
+}
+
+/** Verify that a thin or universal dSYM's per-architecture UUIDs match `base`, then update only slices whose UUIDs
+ * changed in `binary` while preserving every unchanged slice untouched. */
+export function syncMachoUuids(image, base, binary) {
+  const baseMap = machoUuids(base), binaryMap = machoUuids(binary);
+  if (baseMap.size !== binaryMap.size || [...baseMap.keys()].some(arch => !binaryMap.has(arch))) {
+    throw new Error(`${binary}: Mach-O architectures do not match ${base}`);
+  }
+  const fd = openSync(image, 'r');
+  let dsymMap;
+  try { dsymMap = readSliceUuids(fd, image); }
+  finally { closeSync(fd); }
+  if (dsymMap.size !== baseMap.size || [...baseMap.keys()].some(arch => !dsymMap.has(arch))) {
+    throw new Error(`${image}: dSYM architectures do not match the base binary`);
+  }
+  const writes = [];
+  for (const [arch, baseUuid] of baseMap) {
+    const dsym = dsymMap.get(arch), targetUuid = binaryMap.get(arch);
+    if (!dsym.uuid.equals(baseUuid)) throw new Error(`${image}: dSYM UUID does not match the base binary`);
+    if (!targetUuid.equals(baseUuid)) writes.push([dsym.fileOffset, targetUuid]);
+  }
+  if (!writes.length) return;
+  const writable = openSync(image, 'r+');
+  try {
+    for (const [at, uuid] of writes) writeSync(writable, uuid, 0, 16, at);
+  } finally { closeSync(writable); }
 }
 
 /** The room a section is linked with: twice its bytes, and never less than twice `minimum`, in 16 KiB pages. Every
@@ -183,32 +263,42 @@ export function fitLinkedSections(executable, contents, { renewUuid = false, uui
 export function occurrencesOutsideLinked(executable, text, { allowLinked = true } = {}) {
   const bytes = readFileSync(executable), needle = Buffer.from(text, 'utf8');
   if (!needle.length) return 0;
-  if (bytes.length < 32 || bytes.readUInt32LE(0) !== MH_MAGIC_64) throw new Error(`${executable} is not a thin 64-bit Mach-O`);
-  const commands = bytes.subarray(0, 32 + bytes.readUInt32LE(20));
-  // The entitlements too: a simulator repack writes them again (repack.mjs --simulator).
-  const skip = allowLinked ? textSections(commands).filter(s => [...Object.values(LINKED_SECTIONS), ...Object.values(ENTITLEMENTS_SECTION)].includes(s.name)).map(s => [s.offset, s.offset + s.room]) : [];
-  const signature = loadCommand(commands, LC_CODE_SIGNATURE);
-  if (signature !== null) { const off = commands.readUInt32LE(signature + 8); skip.push([off, off + commands.readUInt32LE(signature + 12)]); }
-  const { debug, named } = symbolStrings(bytes, commands);
+  const slices = machoSlices(executable, bytes);
+  if (allowLinked && slices.length > 1) throw new Error(`${executable} is not a thin 64-bit Mach-O`);
   const within = (ranges, at) => ranges.some(([from, to]) => at >= from && at + needle.length <= to);
   let count = 0;
-  for (let at = bytes.indexOf(needle); at !== -1; at = bytes.indexOf(needle, at + 1)) {
-    if (within(skip, at)) continue;
-    if (within(debug, at) && !named.some(([from, to]) => at < to && at + needle.length > from)) continue;
-    count++;
+  for (const slice of slices) {
+    if (slice.length < 28) throw new Error(`${executable} is not a thin 64-bit Mach-O`);
+    const magic = slice.readUInt32LE(0);
+    const headerSize = magic === MH_MAGIC_64 ? 32 : (!allowLinked && magic === MH_MAGIC ? 28 : 0);
+    if (!headerSize || slice.length < headerSize) throw new Error(`${executable} is not a thin 64-bit Mach-O`);
+    const cmdEnd = headerSize + slice.readUInt32LE(20);
+    if (cmdEnd > slice.length) throw new Error(`${executable}: Mach-O load commands run past slice`);
+    const commands = slice.subarray(0, cmdEnd);
+    // The entitlements too: a simulator repack writes them again (repack.mjs --simulator).
+    const skip = allowLinked ? textSections(commands).filter(s => [...Object.values(LINKED_SECTIONS), ...Object.values(ENTITLEMENTS_SECTION)].includes(s.name)).map(s => [s.offset, s.offset + s.room]) : [];
+    const signature = loadCommand(commands, LC_CODE_SIGNATURE, headerSize);
+    if (signature !== null) { const off = commands.readUInt32LE(signature + 8); skip.push([off, off + commands.readUInt32LE(signature + 12)]); }
+    const { debug, named } = symbolStrings(slice, commands, headerSize);
+    for (let at = slice.indexOf(needle); at !== -1; at = slice.indexOf(needle, at + 1)) {
+      if (within(skip, at)) continue;
+      if (within(debug, at) && !named.some(([from, to]) => at < to && at + needle.length > from)) continue;
+      count++;
+    }
   }
   return count;
 }
 
 /** The string table's strings (file ranges, to their NUL) that debug symbols (stabs: n_type & N_STAB) name, and those
  * every other symbol names. */
-function symbolStrings(bytes, commands) {
-  const symtab = loadCommand(commands, LC_SYMTAB), debug = [], named = [];
+function symbolStrings(bytes, commands, headerSize = 32) {
+  const symtab = loadCommand(commands, LC_SYMTAB, headerSize), debug = [], named = [];
   if (symtab === null) return { debug, named };
+  const entrySize = headerSize === 32 ? 16 : 12;
   const symoff = commands.readUInt32LE(symtab + 8), nsyms = commands.readUInt32LE(symtab + 12);
   const stroff = commands.readUInt32LE(symtab + 16), strsize = commands.readUInt32LE(symtab + 20);
-  for (let i = 0; i < nsyms && symoff + i * 16 + 16 <= bytes.length; i++) {
-    const strx = bytes.readUInt32LE(symoff + i * 16), type = bytes[symoff + i * 16 + 4];
+  for (let i = 0; i < nsyms && symoff + i * entrySize + entrySize <= bytes.length; i++) {
+    const strx = bytes.readUInt32LE(symoff + i * entrySize), type = bytes[symoff + i * entrySize + 4];
     if (!strx || strx >= strsize) continue;
     const from = stroff + strx, end = bytes.indexOf(0, from), to = end === -1 || end > stroff + strsize ? stroff + strsize : end;
     (type & 0xe0 ? debug : named).push([from, to]);
@@ -217,9 +307,15 @@ function symbolStrings(bytes, commands) {
 }
 
 /** The offset of the first load command `cmd` in a Mach-O's header bytes, or null. */
-function loadCommand(bytes, cmd) {
-  let at = 32;
-  for (let i = 0, n = bytes.readUInt32LE(16); i < n; i++) { if (bytes.readUInt32LE(at) === cmd) return at; at += bytes.readUInt32LE(at + 4); }
+function loadCommand(bytes, cmd, headerSize = 32) {
+  let at = headerSize;
+  for (let i = 0, n = bytes.readUInt32LE(16); i < n; i++) {
+    if (at + 8 > bytes.length) return null;
+    const size = bytes.readUInt32LE(at + 4);
+    if (size < 8 || at + size > bytes.length) return null;
+    if (bytes.readUInt32LE(at) === cmd) return at;
+    at += size;
+  }
   return null;
 }
 
@@ -275,16 +371,39 @@ function verifyMachoSignature(path, { infoBytes = null, codeResourcesBytes = nul
     const ncmds = slice.readUInt32LE(16), cmdEnd = 32 + slice.readUInt32LE(20);
     if (cmdEnd > slice.length) throw new Error(`${path}: Mach-O load commands run past slice`);
     let sigCmd = null;
+    const segments = [];
     for (let i = 0, at = 32; i < ncmds; i++) {
       if (at + 8 > cmdEnd) throw new Error(`${path}: truncated Mach-O load command`);
       const cmd = slice.readUInt32LE(at), size = slice.readUInt32LE(at + 4);
       if (size < 8 || at + size > cmdEnd) throw new Error(`${path}: invalid Mach-O load command size`);
-      if (cmd === LC_CODE_SIGNATURE) { sigCmd = at; break; }
+      if (cmd === LC_SEGMENT_64) {
+        if (size < 72) throw new Error(`${path}: truncated LC_SEGMENT_64 command`);
+        const name = slice.toString('latin1', at + 8, at + 24).replace(/\0+$/, '');
+        const fileoff = Number(slice.readBigUInt64LE(at + 40)), filesize = Number(slice.readBigUInt64LE(at + 48));
+        if (!Number.isSafeInteger(fileoff) || !Number.isSafeInteger(filesize) || fileoff + filesize > slice.length) {
+          throw new Error(`${path}: LC_SEGMENT_64 ${name} runs past slice`);
+        }
+        segments.push({ name, fileoff, filesize });
+      } else if (cmd === LC_CODE_SIGNATURE) {
+        if (sigCmd !== null) throw new Error(`${path}: duplicate LC_CODE_SIGNATURE command`);
+        sigCmd = at;
+      }
       at += size;
     }
     if (sigCmd === null || slice.readUInt32LE(sigCmd + 4) < 16) throw new Error(`${path}: code object is not signed at all`);
     const dataoff = slice.readUInt32LE(sigCmd + 8), datasize = slice.readUInt32LE(sigCmd + 12);
-    if (dataoff + datasize > slice.length || datasize < 12) throw new Error(`${path}: invalid LC_CODE_SIGNATURE bounds`);
+    if (dataoff < cmdEnd || datasize < 12 || dataoff + datasize !== slice.length) {
+      throw new Error(`${path}: invalid LC_CODE_SIGNATURE bounds`);
+    }
+    for (const seg of segments) {
+      if (seg.name === '__LINKEDIT') {
+        if (dataoff < seg.fileoff || dataoff + datasize > seg.fileoff + seg.filesize) {
+          throw new Error(`${path}: LC_CODE_SIGNATURE lies outside __LINKEDIT`);
+        }
+      } else if (seg.filesize > 0 && seg.fileoff + seg.filesize > dataoff) {
+        throw new Error(`${path}: segment ${seg.name} extends past LC_CODE_SIGNATURE`);
+      }
+    }
     const sig = slice.subarray(dataoff, dataoff + datasize);
     const sbLength = sig.readUInt32BE(4), count = sig.readUInt32BE(8);
     if (sig.readUInt32BE(0) !== CSMAGIC_EMBEDDED_SIGNATURE || sbLength > datasize || count > MAX_SUPERBLOB_COUNT || 12 + count * 8 > sbLength) {
@@ -311,23 +430,33 @@ function verifyMachoSignature(path, { infoBytes = null, codeResourcesBytes = nul
         throw new Error(`${path}: invalid CodeDirectory header`);
       }
       const version = cd.readUInt32BE(8), flags = cd.readUInt32BE(12);
-      const hashOffset = cd.readUInt32BE(16), nSpecialSlots = cd.readUInt32BE(24), nCodeSlots = cd.readUInt32BE(28);
+      const hashOffset = cd.readUInt32BE(16), identOffset = cd.readUInt32BE(20);
+      const nSpecialSlots = cd.readUInt32BE(24), nCodeSlots = cd.readUInt32BE(28);
       const codeLimit32 = cd.readUInt32BE(32), hashSize = cd[36], hashType = cd[37], pageSizeLog2 = cd[39];
       const spec = CODE_HASH_TYPES[hashType];
       if (!spec || hashSize !== spec.size) throw new Error(`${path}: unsupported CodeDirectory hash (${hashType}/${hashSize})`);
+      if (identOffset < 44 || identOffset > cd.length) throw new Error(`${path}: invalid CodeDirectory identOffset`);
+      if (version >= 0x20100 && cd.length >= 48 && identOffset >= 48 && cd.readUInt32BE(44) !== 0) {
+        throw new Error(`${path}: unsupported CodeDirectory scatter vector`);
+      }
       if ((flags & CS_ADHOC) === 0) allAdhoc = false;
       const cdHash = codeDigest(hashType, cd);
       cdHashes.push(cdHash);
       if (cdHash.length > 20) cdHashes.push(cdHash.subarray(0, 20));
-      const limit = version >= 0x20300 && cd.length >= 64 && cd.readUInt32BE(20) >= 64 && cd.readBigUInt64BE(56) > 0n
-        ? Number(cd.readBigUInt64BE(56)) : codeLimit32;
-      if (!Number.isSafeInteger(limit) || limit < 0 || limit > dataoff) throw new Error(`${path}: CodeDirectory codeLimit out of bounds`);
-      if (hashOffset < nSpecialSlots * hashSize || hashOffset + nCodeSlots * hashSize > cd.length) {
+      const limit64 = version >= 0x20300 && cd.length >= 64 && identOffset >= 64 ? cd.readBigUInt64BE(56) : 0n;
+      if (limit64 > 0n && codeLimit32 !== 0) throw new Error(`${path}: CodeDirectory sets both codeLimit and codeLimit64`);
+      const limit = limit64 > 0n ? Number(limit64) : codeLimit32;
+      if (!Number.isSafeInteger(limit) || limit !== dataoff) {
+        throw new Error(`${path}: CodeDirectory codeLimit (${limit}) does not cover the signed Mach-O prefix (${dataoff})`);
+      }
+      if (hashOffset < 44 + nSpecialSlots * hashSize || hashOffset + nCodeSlots * hashSize > cd.length) {
         throw new Error(`${path}: CodeDirectory slot table out of bounds`);
       }
-      const pageSize = pageSizeLog2 === 0 ? limit : (1 << pageSizeLog2);
-      if (limit > 0 && (!pageSize || nCodeSlots !== Math.ceil(limit / pageSize))) {
-        throw new Error(`${path}: CodeDirectory code slot count mismatch`);
+      if (pageSizeLog2 > 30) throw new Error(`${path}: unsupported CodeDirectory pageSize (${pageSizeLog2})`);
+      const pageSize = pageSizeLog2 === 0 ? limit : (2 ** pageSizeLog2);
+      const expectedCodeSlots = Math.ceil(limit / pageSize);
+      if (expectedCodeSlots < 1 || nCodeSlots !== expectedCodeSlots) {
+        throw new Error(`${path}: CodeDirectory code slot count mismatch (${nCodeSlots}, expected ${expectedCodeSlots})`);
       }
       for (let i = 0; i < nCodeSlots; i++) {
         const start = i * pageSize, end = Math.min(start + pageSize, limit);

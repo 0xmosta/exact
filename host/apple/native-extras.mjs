@@ -6,16 +6,18 @@
 // import of a package with an Apple implementation composes that package's Swift into ExactAppModules, app.json's
 // `launch` modules link into the executable and service dylibs, `host.<os>.swiftPackages` and `Package.resolved` build
 // ExactSwiftDependencies, and authored `apple/`/`ios/` crates compile directly into the Rust staticlib.
+import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync, realpathSync } from 'node:fs';
 import { basename, dirname, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { appleImplementations } from '../../js/bake/src/typescript.mjs';
 import { nativePackageConfig } from '../../js/bake/src/package-config.mjs';
+import { cargoEnvironment, cargoOnPath } from '../../scripts/cargo-check.mjs';
 import { launchModules } from '../../scripts/launch-modules.mjs';
 import { nativePackages, swiftPackageInventories, xcframeworkSliceDigest } from '../../scripts/package-libraries.mjs';
-import { dependencyTables, within } from '../../scripts/paths.mjs';
-import { baseManifest } from '../../scripts/variants.mjs';
+import { slashRelative, within } from '../../scripts/paths.mjs';
+import { appleTargets } from './compose.mjs';
 import { experimental } from './toolchain.mjs';
 import { fitLinkedSections, reserveLinkedPlan } from './sections.mjs';
 import { widgetsDigest } from './widgets.mjs';
@@ -23,6 +25,7 @@ import { widgetsDigest } from './widgets.mjs';
 const CHECKOUT = realpathSync(resolve(fileURLToPath(new URL('../..', import.meta.url))));
 const TREE_DEPTH_LIMIT = 32;
 const LOCAL_CRATE_LIMIT = 64;
+const CARGO_NODE_LIMIT = 4096;
 
 /** Experimental (`EXACT_EXPERIMENTAL=1`): whether an iPhone development archive, or an iOS simulator development
  * build, is one repack.mjs can rebuild from a later bake. Its executable links the plan's sections with room to spare
@@ -48,7 +51,7 @@ export function repackFrameworkInputs(app) {
 
 const sha = (bytes) => createHash('sha256').update(bytes).digest('hex');
 /** An absent app privacy manifest and a supplied one are distinct inputs to bundle assembly. */
-export const privacyDigest = ({ bytes }) => bytes === null ? null : sha(Buffer.from(bytes, 'base64'));
+export const privacyDigest = ({ bytes = null } = {}) => bytes === null ? null : sha(Buffer.from(bytes, 'base64'));
 const canonical = (value) => Array.isArray(value) ? `[${value.map(canonical).join(',')}]` : value && typeof value === 'object' ? `{${Object.keys(value).sort().map(key => `${JSON.stringify(key)}:${canonical(value[key])}`).join(',')}}` : JSON.stringify(value ?? null);
 
 /** Digest every file, directory and symlink under `root`, excluding build output directories. */
@@ -79,9 +82,10 @@ function sourceTreeDigest(root) {
   return hash.digest('hex');
 }
 
-/** Fingerprint the Rust crate Cargo compiles for the Apple target: an authored `ios/` or `apple/` crate (plus any
- * local path dependencies outside this checkout and authored workspace manifests), or the generated shell's inputs. */
-function rustEntryDigest(app) {
+/** Fingerprint Cargo's resolved compilation inputs for the Apple target: an authored `ios/` or `apple/` crate
+ * resolved through `cargo metadata --frozen` (covering explicit path deps, `workspace = true` inheritance,
+ * `[patch]` overrides, build/proc-macro deps, resolved features, and workspace manifests), or the generated shell's inputs. */
+function rustEntryDigest(app, { target = 'aarch64-apple-ios', env = process.env } = {}) {
   const kind = existsSync(resolve(app.dir, 'ios/Cargo.toml')) ? 'ios' : existsSync(resolve(app.dir, 'apple/Cargo.toml')) ? 'apple' : null;
   if (!kind) {
     const rootCargo = resolve(app.dir, 'Cargo.toml');
@@ -92,60 +96,76 @@ function rustEntryDigest(app) {
       ...(existsSync(rootCargo) ? { rootCargo: sha(readFileSync(rootCargo)) } : {}),
     };
   }
-  const crateDir = resolve(app.dir, kind);
-  const realCrate = realpathSync(crateDir);
-  const seen = new Set([realCrate]), queue = [realCrate], deps = [];
-  while (queue.length) {
-    if (seen.size > LOCAL_CRATE_LIMIT) throw new Error(`${crateDir}: local path dependency graph exceeds ${LOCAL_CRATE_LIMIT} crates`);
-    const current = queue.shift();
-    const manifestPath = resolve(current, 'Cargo.toml');
-    if (!existsSync(manifestPath)) continue;
-    const doc = Bun.TOML.parse(readFileSync(manifestPath, 'utf8'));
-    for (const [, table] of dependencyTables(doc)) {
-      for (const dep of Object.values(table)) {
-        if (typeof dep?.path !== 'string') continue;
-        const next = resolve(current, dep.path);
-        const real = existsSync(next) ? realpathSync(next) : null;
-        if (!real) { deps.push([relative(app.dir, next), 'missing']); continue; }
-        if (within(CHECKOUT, real) || seen.has(real)) continue;
-        seen.add(real);
-        queue.push(real);
-        deps.push([relative(app.dir, real), sourceTreeDigest(real)]);
-      }
-    }
-  }
-  deps.sort(([a], [b]) => a.localeCompare(b));
-  const workspace = ['Cargo.toml', 'Cargo.lock']
-    .filter(name => existsSync(resolve(app.dir, name)))
-    .map(name => [name, sha(readFileSync(resolve(app.dir, name)))]);
-  // An authored workspace above app.dir outside this checkout owns its Cargo.toml and Cargo.lock.
+  const crateDir = resolve(app.dir, kind), manifestPath = resolve(crateDir, 'Cargo.toml');
   const realApp = realpathSync(app.dir);
-  if (!within(CHECKOUT, realApp)) {
-    for (let dir = dirname(realApp); ; dir = dirname(dir)) {
-      const manifest = resolve(dir, 'Cargo.toml');
-      if (existsSync(manifest) && readFileSync(manifest, 'utf8').includes('[workspace]')) {
-        workspace.push(['../Cargo.toml', sha(readFileSync(manifest))]);
-        const lock = resolve(dir, 'Cargo.lock');
-        if (existsSync(lock)) workspace.push(['../Cargo.lock', sha(readFileSync(lock))]);
-        break;
+  const metaEnv = cargoEnvironment({
+    ...(process.env.PATH ? { PATH: process.env.PATH } : {}),
+    ...(process.env.HOME ? { HOME: process.env.HOME } : {}),
+    ...(process.env.USERPROFILE ? { USERPROFILE: process.env.USERPROFILE } : {}),
+    ...(process.env.CARGO_HOME ? { CARGO_HOME: process.env.CARGO_HOME } : {}),
+    ...(process.env.RUSTUP_HOME ? { RUSTUP_HOME: process.env.RUSTUP_HOME } : {}),
+    ...(process.env.RUSTUP_TOOLCHAIN ? { RUSTUP_TOOLCHAIN: process.env.RUSTUP_TOOLCHAIN } : {}),
+    ...env,
+  });
+  cargoOnPath(metaEnv);
+  const meta = spawnSync('cargo', ['metadata', '--frozen', '--format-version', '1', ...(target ? ['--filter-platform', target] : []), '--manifest-path', manifestPath], {
+    cwd: crateDir, env: metaEnv, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024,
+  });
+  if (meta.status !== 0) {
+    const detail = (meta.stderr || meta.error?.message || `exit ${meta.status}`).trim().slice(-1000);
+    throw Object.assign(new Error(`cargo metadata failed for ${manifestPath}: ${detail}`), { code: 'EXACT_NATIVE_CARGO_METADATA' });
+  }
+  const metadata = JSON.parse(meta.stdout);
+  if (typeof metadata?.resolve?.root !== 'string' || !Array.isArray(metadata.packages) || !Array.isArray(metadata.resolve.nodes)) {
+    throw new Error(`${manifestPath}: unexpected cargo metadata output`);
+  }
+  const packagesById = new Map(metadata.packages.map(pkg => [pkg.id, pkg]));
+  const nodesById = new Map(metadata.resolve.nodes.map(node => [node.id, node]));
+  const seen = new Set(), queue = [metadata.resolve.root];
+  const localCrates = [], resolved = [];
+  while (queue.length) {
+    if (seen.size >= CARGO_NODE_LIMIT) throw new Error(`${crateDir}: Cargo dependency graph exceeds ${CARGO_NODE_LIMIT} packages`);
+    const id = queue.shift();
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const pkg = packagesById.get(id), node = nodesById.get(id);
+    if (!pkg || !node) throw new Error(`${crateDir}: cargo metadata missing package ${id}`);
+    const features = [...(node.features ?? [])].sort();
+    if (pkg.source === null) {
+      const realDir = realpathSync(dirname(pkg.manifest_path));
+      if (within(CHECKOUT, realDir) && !within(realApp, realDir)) {
+        resolved.push(['checkout', pkg.name, pkg.version, slashRelative(CHECKOUT, realDir), features]);
+      } else {
+        if (localCrates.length >= LOCAL_CRATE_LIMIT) throw new Error(`${crateDir}: local path dependency graph exceeds ${LOCAL_CRATE_LIMIT} crates`);
+        localCrates.push([slashRelative(realApp, realDir), pkg.name, pkg.version, features, sourceTreeDigest(realDir)]);
       }
-      if (dirname(dir) === dir) break;
+    } else {
+      resolved.push(['external', pkg.name, pkg.version, pkg.source, features]);
+    }
+    for (const dep of node.deps ?? []) {
+      // Dev-only dependencies are not compiled into the shipping staticlib.
+      if (dep.dep_kinds?.length && !dep.dep_kinds.some(entry => entry.kind !== 'dev')) continue;
+      if (!seen.has(dep.pkg)) queue.push(dep.pkg);
     }
   }
+  localCrates.sort(([a], [b]) => a.localeCompare(b));
+  resolved.sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
+  const workspace = [];
+  const realWorkspace = metadata.workspace_root ? realpathSync(metadata.workspace_root) : null;
+  const roots = [...new Set([realApp, realWorkspace].filter(dir => dir && !within(CHECKOUT, dir)))];
+  for (const dir of roots) {
+    const label = slashRelative(realApp, dir) || '.';
+    for (const name of ['Cargo.toml', 'Cargo.lock', '.cargo/config.toml', '.cargo/config']) {
+      const file = resolve(dir, name);
+      if (existsSync(file)) workspace.push([`${label}/${name}`, sha(readFileSync(file))]);
+    }
+  }
+  workspace.sort(([a], [b]) => a.localeCompare(b));
   return {
-    authored: true, kind, crate: sourceTreeDigest(crateDir),
-    ...(deps.length ? { deps } : {}),
+    authored: true, kind, localCrates,
+    ...(resolved.length ? { resolved } : {}),
     ...(workspace.length ? { workspace } : {}),
   };
-}
-
-/** Apple targets the app ships, matching compose.mjs `appleTargets` for combined SwiftPM graph discovery. */
-function swiftPackageTargets(app) {
-  const base = app?.manifest?.[baseManifest] ?? app?.manifest;
-  const keys = [base?.host, base?.deploy?.store, base?.deploy?.binaries].flatMap(table => Object.keys(table ?? {}));
-  if (keys.length) return [...(keys.includes('ios') ? ['ios', 'tvos'] : []), ...(keys.includes('macos') ? ['macos'] : [])];
-  const authored = kinds => Boolean(app?.dir) && kinds.some(k => existsSync(resolve(app.dir, k, 'Cargo.toml')));
-  return [...(authored(['apple', 'ios', 'tvos']) ? ['ios', 'tvos'] : []), ...(authored(['macos']) ? ['macos'] : [])];
 }
 
 const normalizeSwiftPackages = (list) => (list ?? []).map(item => ({
@@ -163,7 +183,7 @@ function swiftPackagesDigest(app, platform, implementations, extensions, contrac
   const extraImpls = [];
   const extraShipped = [];
   if (extensions) {
-    for (const target of swiftPackageTargets(app)) {
+    for (const target of appleTargets(app)) {
       if (target === platform) continue;
       const other = appleImplementations(app.dir, target, extensions, contractSources);
       for (const impl of other) {
@@ -185,7 +205,7 @@ function swiftPackagesDigest(app, platform, implementations, extensions, contrac
   };
 }
 
-export function nativeExtras(app, platform = 'ios', extensions, contractSources = [], { release = false, env = process.env } = {}) {
+export function nativeExtras(app, platform = 'ios', extensions, contractSources = [], { release = false, env = process.env, target = platform === 'ios' ? 'aarch64-apple-ios' : null } = {}) {
   // Paths say where a checkout is, not what it holds: every file is named by where it is in its package or app,
   // and by its bytes.
   const named = (value) => typeof value === 'string' && value.startsWith('/') ? (existsSync(value) ? `${basename(value)}:${sha(readFileSync(value))}` : `missing:${basename(value)}`) : Array.isArray(value) ? value.map(named) : value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).map(([k, v]) => [k, named(v)])) : value;
@@ -210,7 +230,7 @@ export function nativeExtras(app, platform = 'ios', extensions, contractSources 
   const link = composing && app.manifest?.host?.[platform]?.link?.length ? app.manifest.host[platform].link : [];
   // The packages' configuration, using the same release/development mode as compose.mjs `appleConfig`.
   const config = composing ? nativePackageConfig(app.manifest, platform, env, !release) : {};
-  const rustEntry = rustEntryDigest(app);
+  const rustEntry = rustEntryDigest(app, { target, env });
   const designCompatible = Boolean(app.manifest?.host?.[platform]?.designRequiresCompatibility);
   return sha(canonical({
     version: 2,
