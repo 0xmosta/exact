@@ -246,20 +246,160 @@ final class NumeralsIOSTests: XCTestCase {
         }
         p.apply(wireBatch(creates + [["op": "roots", "ids": ids]] + frames))
         let views = try ids.map { try XCTUnwrap(p.views[UInt32($0)]) }
+        // What is compared in case `k`, the rolling line's and the drawn one's, in device pixels.
+        let edges = { (pixels: Pixels, k: Int) -> [(String, CGFloat, CGFloat)] in
+            let rolled = self.ink(pixels, in: areas[k].top, per: per), drawn = self.ink(pixels, in: areas[k].bottom, per: per)
+            return [("the glyphs' left", rolled.glyphs.minX, drawn.glyphs.minX), ("the glyphs' top", rolled.glyphs.minY, drawn.glyphs.minY),
+                    ("the glyphs' bottom", rolled.glyphs.maxY, drawn.glyphs.maxY), ("the box's left", rolled.box.minX, drawn.box.minX),
+                    ("the box's top", rolled.box.minY, drawn.box.minY)].map { ($0.0, $0.1 * window.screen.scale, $0.2 * window.screen.scale) }
+        }
         for count in ["8", "88", "8888"] {
             p.apply(wireBatch(ids.map { ["op": "paragraph", "id": $0, "runs": runs($0, count)] }))
             paint(p, views)
-            _ = still(window, inked: areas.flatMap { [$0.top, $0.bottom] }, count)
-            let pixels = try shot(window, per: per, height: areas[areas.count - 1].bottom.maxY)
+            // Until SwiftUI shows the new count, the last one's glyphs stand in the moved view at the
+            // fraction of a pixel that count led them by: a picture that stands still is not yet this one.
+            var pixels: Pixels = ([], 0)
+            waitFor("\(count): each rolling line where Exact draws it", cap: 10) {
+                guard let now = try? shot(window, per: per, height: areas[areas.count - 1].bottom.maxY) else { return false }
+                pixels = now
+                return cases.indices.allSatisfy { k in edges(now, k).allSatisfy { !$0.2.isInfinite && abs($0.1 - $0.2) <= 0.25 } }
+            }
             for (k, (name, _, _)) in cases.enumerated() {
                 XCTAssertTrue(views[2 * k].rollsNumerals, "\(name), \(count)")
-                let rolled = ink(pixels, in: areas[k].top, per: per), drawn = ink(pixels, in: areas[k].bottom, per: per)
-                for (what, got, want) in [("the glyphs' left", rolled.glyphs.minX, drawn.glyphs.minX), ("the glyphs' top", rolled.glyphs.minY, drawn.glyphs.minY),
-                                          ("the glyphs' bottom", rolled.glyphs.maxY, drawn.glyphs.maxY), ("the box's left", rolled.box.minX, drawn.box.minX),
-                                          ("the box's top", rolled.box.minY, drawn.box.minY)] {
-                    XCTAssertEqual(got * window.screen.scale, want * window.screen.scale, accuracy: 0.25, "\(name), \(count): \(what), in device pixels")
+                for (what, got, want) in edges(pixels, k) {
+                    XCTAssertEqual(got, want, accuracy: 0.25, "\(name), \(count): \(what), in device pixels")
                 }
             }
+        }
+    }
+
+    /// A rolling line is on the device pixels Exact's own drawing of the
+    /// paragraph is on, from its first glyph to its last, whatever fraction
+    /// of a pixel it starts at: aligned to the end, centred, left-to-right
+    /// words in a right-to-left paragraph (which aligns to the right),
+    /// indented by a fraction of a point, and starting on a pixel. So is a
+    /// line in a left-to-right paragraph whose first strong character reads
+    /// right to left, which SwiftUI alone would order from the right: its
+    /// number, in green, stays on the left. It is there when first shown,
+    /// once a wider count has rolled in, and where the interface reads right
+    /// to left, which turns SwiftUI's leading edge.
+    func testARollingLineIsOnThePixelsExactDrawsItOnToItsFarEdge() throws {
+        guard let scene = hostedWindowScene() else { throw missing("scene", "SwiftUI draws only in a scene's window") }
+        let (p, window) = hosted("numerals-far-edge", in: scene)
+        let scale = window.screen.scale
+        // Counts whose lines start at different fractions of a device pixel, at two and at three a point.
+        let counted = { (counts: [String]) in counts.map { [("Finished " + $0, self.red)] } }
+        let cases: [(String, [String: Any], [[(String, [Double])]])] = [
+            ("aligned to the end", ["text_align": "end"], counted(["8", "88", "888", "8888", "47"])),
+            ("centred", ["text_align": "center"], counted(["8", "88", "47"])),
+            ("right to left", ["direction": "rtl"], counted(["8", "88"])),
+            ("a number before right-to-left words, centred", ["text_align": "center"], [[("8", green), (" \u{05E9}\u{05DC}\u{05D5}\u{05DD}", red)]]),
+            ("aligned to the start", [:], counted(["8"])),
+            ("indented by a fraction of a point", ["text_indent": 10.3], counted(["8"])),
+        ]
+        // Every line in one window, each rolling paragraph over the same one drawn by Exact.
+        var ops: [[String: Any]] = [], ids: [Int] = [], rows: [(name: String, line: [(String, [Double])], top: CGRect, bottom: CGRect)] = []
+        for (name, style, lines) in cases {
+            for line in lines {
+                let one = 100 * (rows.count + 1) + 1, two = one + 50, y = Double(8 + 48 * rows.count)
+                var paragraph: [String: Any] = ["font_size": 20.0]
+                paragraph.merge(style) { $1 }
+                var rolling = paragraph
+                rolling["content_transition"] = "numeric"
+                ops += [["op": "create", "id": one, "kind": "text", "style": rolling], ["op": "create", "id": two, "kind": "text", "style": paragraph],
+                        ["op": "frame", "id": one, "x": 20.0, "y": y, "w": 360.0, "h": 24.0], ["op": "frame", "id": two, "x": 20.0, "y": y + 24, "w": 360.0, "h": 24.0]]
+                ids += [one, two]
+                rows.append((name, line, CGRect(x: 0, y: y, width: 400, height: 24), CGRect(x: 0, y: y + 24, width: 400, height: 24)))
+            }
+        }
+        // Each row's two paragraphs, their numbers a digit wider where `wider`.
+        let paragraphs = { (wider: Bool) -> [[String: Any]] in
+            rows.enumerated().flatMap { k, row in
+                [ids[2 * k], ids[2 * k + 1]].map { id in
+                    ["op": "paragraph", "id": id, "runs": row.line.enumerated().map { i, run in
+                        ["id": id + 1 + i, "parent": id, "paint": true, "props": ["text": wider && run.0.last?.isNumber == true ? run.0 + "0" : run.0],
+                         "style": ["font_size": 20.0, "text_color": run.1]] as [String: Any]
+                    }]
+                }
+            }
+        }
+        p.apply(wireBatch(ops + [["op": "roots", "ids": ids]] + paragraphs(false)))
+        let views = try ids.map { try XCTUnwrap(p.views[UInt32($0)]) }
+        // The device pixel columns `area`'s ink spans, or its green's. One capture pixel is a device
+        // pixel, and a pixel is inked unless it is the window's white: the faintest outer column counts.
+        func columns(_ pixels: Pixels, _ area: CGRect, green: Bool = false) -> ClosedRange<Int>? {
+            var columns: ClosedRange<Int>?
+            for y in Int(area.minY * scale)..<Int(area.maxY * scale) {
+                for x in 0..<pixels.width {
+                    let i = (y * pixels.width + x) * 4
+                    let (r, g, b) = (pixels.bytes[i], pixels.bytes[i + 1], pixels.bytes[i + 2])
+                    guard green ? Self.isGreen(r, g, b) : min(r, g, b) < 255 else { continue }
+                    columns = min(columns?.lowerBound ?? x, x)...max(columns?.upperBound ?? x, x)
+                }
+            }
+            return columns
+        }
+        // `area`'s pixels: it is as wide as the capture, so they are one run of its bytes.
+        func bytes(_ pixels: Pixels, _ area: CGRect) -> ArraySlice<UInt8> {
+            pixels.bytes[Int(area.minY * scale) * pixels.width * 4..<Int(area.maxY * scale) * pixels.width * 4]
+        }
+        // Waits for every rolling line to be its twin's pixels: a roll takes its time, and a glyph
+        // that stays slides to its new fraction of a pixel on the roll's spring.
+        func agree(_ when: String) {
+            paint(p, views)
+            var pixels: Pixels = ([], 0)
+            waitFor("\(when): each rolling line on the pixels Exact draws it on", cap: 10) {
+                guard let now = try? shot(window, per: scale, height: rows[rows.count - 1].bottom.maxY) else { return false }
+                pixels = now
+                return rows.allSatisfy { columns(now, $0.bottom) != nil && bytes(now, $0.top) == bytes(now, $0.bottom) }
+            }
+            for (k, row) in rows.enumerated() {
+                let name = "\(row.name), \(row.line.map(\.0).joined()), \(when)"
+                XCTAssertTrue(views[2 * k].rollsNumerals, name)
+                XCTAssertNotNil(columns(pixels, row.bottom), name)
+                XCTAssertEqual(columns(pixels, row.top), columns(pixels, row.bottom), "\(name): the device pixels its ink spans")
+                XCTAssertEqual(columns(pixels, row.top, green: true), columns(pixels, row.bottom, green: true), "\(name): the device pixels its number spans")
+                XCTAssertTrue(bytes(pixels, row.top) == bytes(pixels, row.bottom), "\(name): every pixel is the drawn line's")
+            }
+        }
+        agree("first shown")
+        p.apply(wireBatch(paragraphs(true)))
+        agree("a digit wider")
+        window.traitOverrides.layoutDirection = .rightToLeft
+        window.updateTraitsIfNeeded()
+        agree("in an interface that reads right to left")
+    }
+
+    /// The capability leads a line from its text's start, so one whose left
+    /// is elsewhere is given with no lead: in a right-to-left paragraph, a
+    /// line with a right-to-left run (a word, or a full stop, which goes to
+    /// the left) and one whose numbers a right-to-left mark orders from the
+    /// right. Left-to-right words there are led by less than a device pixel.
+    func testALineWhoseLeftIsNotItsTextsStartIsNotLed() throws {
+        guard let scene = hostedWindowScene() else { throw missing("scene", "a paragraph rolls only in a window") }
+        let (p, window) = hosted("numerals-leads", in: scene)
+        let shown = Leads()
+        NumeralLink.installed = shown
+        let lines: [(String, String, Bool)] = [
+            ("left-to-right words", "Finished 8", true),
+            ("a right-to-left word", "8 \u{05E9}\u{05DC}\u{05D5}\u{05DD}", false),
+            ("a full stop", "Finished 8.", false),
+            ("numbers a right-to-left mark orders from the right", "8\u{200F}9", false),
+        ]
+        let style: [String: Any] = ["font_size": 20.0, "direction": "rtl", "content_transition": "numeric"]
+        p.apply(wireBatch(lines.indices.map { ["op": "create", "id": 100 * ($0 + 1), "kind": "text", "style": style] }
+            + [["op": "roots", "ids": lines.indices.map { 100 * ($0 + 1) }]]
+            + lines.indices.map { ["op": "frame", "id": 100 * ($0 + 1), "x": 20.0, "y": Double(8 + 32 * $0), "w": 360.0, "h": 24.0] }
+            + lines.enumerated().map { k, line in
+                ["op": "paragraph", "id": 100 * (k + 1), "runs": [["id": 100 * (k + 1) + 1, "parent": 100 * (k + 1), "paint": true, "props": ["text": line.1],
+                                                                  "style": ["font_size": 20.0, "text_color": red]]]]
+            }))
+        let views = try lines.indices.map { try XCTUnwrap(p.views[UInt32(100 * ($0 + 1))]) }
+        paint(p, views)
+        for (k, (name, _, led)) in lines.enumerated() {
+            XCTAssertTrue(views[k].rollsNumerals, name)
+            let lead = try XCTUnwrap(shown.leads[ObjectIdentifier(views[k])], name)
+            XCTAssertTrue(led ? (0..<1 / window.screen.scale).contains(lead) : lead == -1, "\(name): a lead of \(lead)")
         }
     }
 
@@ -585,5 +725,14 @@ final class NumeralsIOSTests: XCTestCase {
         let pixels = still(window, inked: [top, bottom])
         same(ink(pixels, in: top), ink(pixels, in: bottom), "two lines that cannot raster: drawn")
     }
+}
+
+/// A capability that draws nothing and keeps each node's last lead, -1 where it had none.
+private final class Leads: NumeralCapability {
+    var leads: [ObjectIdentifier: CGFloat] = [:]
+    func show(_ node: NodeView, attributed: NSAttributedString, box: CGRect, baseline: CGFloat?, lead: CGFloat?, align: Int, mode: String) {
+        leads[ObjectIdentifier(node)] = lead ?? -1
+    }
+    func hide(_ node: NodeView) {}
 }
 #endif

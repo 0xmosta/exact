@@ -542,20 +542,25 @@ extension NodeView {
     }
     /// The paragraph as the Numerals capability draws it: its line at the
     /// line's place and baseline, on the display's pixel grid as the raster
-    /// is. Its box is where `textPlace` puts the raster's, and its line
-    /// starts on the device pixel Core Graphics paints the raster's first
-    /// glyph on, the one at or before the line's start. SwiftUI rounds its
-    /// text to device pixels only within its own view, so a view that starts
-    /// between two leaves the glyphs there. SwiftUI's `Text` reads no inline
-    /// box's background, so those are painted here, under it, for the text
-    /// as it now reads; they do not roll.
+    /// is. Its box is where `textPlace` puts the raster's, and its view
+    /// starts on the device pixel at or before the line's start: SwiftUI
+    /// rounds its text to device pixels only within its own view, so a view
+    /// that starts between two leaves the glyphs there. The line starts the
+    /// rest of the way into the view (`lead`), which puts each glyph on the
+    /// fraction of a pixel the raster paints it on, from the line's first to
+    /// its last. The capability leads a line from its text's start. In a
+    /// right-to-left paragraph that is the line's left only where every run
+    /// reads left to right, in the order written; any other line there is
+    /// not led, and only its left is on the raster's pixel. SwiftUI's `Text`
+    /// reads no inline box's background, so those are painted here, under
+    /// it, for the text as it now reads; they do not roll.
     func showNumerals(_ ctx: CGContext) {
         guard let engine = text, let capability = NumeralLink.installed else { return }
         dropTextRaster()
         let spec = paragraphSpec(), mode = style["content_transition"]?.string ?? "numeric"
         let shown = engine.attributed(spec)
         guard let p = paragraphLayout(), let line = p.lines.first else {
-            return capability.show(self, attributed: shown, box: contentBox(), baseline: nil, align: spec.align, mode: mode)
+            return capability.show(self, attributed: shown, box: contentBox(), baseline: nil, lead: nil, align: spec.align, mode: mode)
         }
         // The display's scale, not `ctx`'s: a picture of this layer at another scale draws it too.
         let scale = max(1, window?.screen.scale ?? traitCollection.displayScale)
@@ -563,9 +568,14 @@ extension NodeView {
         TextEngine.draw(p, spec: spec, in: box, context: ctx, pass: .backgrounds)
         let baseline = TextEngine.paintedLine(p.baselines[0], top: box.minY, scale: scale, lineScale: p.lineScale)
         let width = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
-        let start = (p.origin(0, align: spec.align, width: box.width) * scale).rounded(.down) / scale
+        let origin = p.origin(0, align: spec.align, width: box.width), start = (origin * scale).rounded(.down) / scale
+        let rightToLeft = shown.length > 0 && (shown.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle)?.baseWritingDirection == .rightToLeft
+        let runs = CTLineGetGlyphRuns(line) as! [CTRun]
+        let led = !rightToLeft || !runs.contains { CTRunGetStatus($0).contains(.rightToLeft) }
+            && zip(runs, runs.dropFirst()).allSatisfy { CTRunGetStringRange($0).location < CTRunGetStringRange($1).location }
+        let lead = led ? max(0, origin - start) : nil
         let lineBox = CGRect(x: box.minX + start, y: box.minY, width: max(1, width), height: max(1, p.height, baseline - box.minY))
-        capability.show(self, attributed: shown, box: lineBox, baseline: baseline - box.minY, align: spec.align, mode: mode)
+        capability.show(self, attributed: shown, box: lineBox, baseline: baseline - box.minY, lead: lead, align: spec.align, mode: mode)
     }
     /// The whole paragraph's pixels are up for its current text and box: a
     /// refresh has nothing to do for it until a change clears its key

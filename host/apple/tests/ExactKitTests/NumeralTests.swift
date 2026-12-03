@@ -1,5 +1,6 @@
 #if os(iOS) || os(tvOS)
 import Combine
+import CoreText
 import UIKit
 import XCTest
 @testable import ExactNumerals
@@ -38,6 +39,26 @@ final class NumeralTests: XCTestCase {
         XCTAssertEqual(paints, 0, "an equal attributed string needs no new paint")
         XCTAssertEqual(roll.model.alignment, .trailing)
         XCTAssertEqual(roll.model.version, version)
+    }
+
+    /// A lead comes before the text as a left-to-right mark and a space as
+    /// wide as the lead, at a lead of zero too, and nothing comes where there
+    /// is no lead. It is no part of the text a roll compares: a lead that
+    /// changes, comes or goes repaints and starts no roll.
+    func testALeadComesBeforeTheTextAndStartsNoRoll() throws {
+        let roll = NumeralRoll()
+        let text = NSAttributedString(string: "41", attributes: [.font: UIFont.systemFont(ofSize: 17)])
+        let width = { (line: NSAttributedString) in CGFloat(CTLineGetTypographicBounds(CTLineCreateWithAttributedString(line), nil, nil, nil)) }
+        roll.show(text, lead: 0.25, align: 2, mode: "numeric")
+        let version = roll.model.version
+        for lead in [0.25, 0, nil, 1.0 / 3] as [CGFloat?] {
+            roll.show(text, lead: lead, align: 2, mode: "numeric")
+            let shown = try NSAttributedString(roll.model.text, including: \.uiKit)
+            XCTAssertEqual(shown.string, lead == nil ? "41" : "\u{200E} 41", "\(String(describing: lead))")
+            XCTAssertEqual(width(shown) - width(text), lead ?? 0, accuracy: 1e-6, "\(String(describing: lead))")
+            XCTAssertEqual(roll.model.plain, "41")
+            XCTAssertEqual(roll.model.version, version, "\(String(describing: lead)): a lead starts no roll")
+        }
     }
 
     func testChangedDigitsKeepTheirDirectionAndCurrentStyle() throws {
