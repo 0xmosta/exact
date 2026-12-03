@@ -30,7 +30,7 @@ import { missingDependencies } from './package-libraries.mjs';
 import { withSeedTempFile } from './agent-secrets.mjs';
 import { HOST_DEV, PINNED_RUST, androidPackageId, bakeOutput, bakeWatchEnv, buildBake, claimLive, developmentBuildEnv, hermesBundle, cargoEnvironment, copyShaders, linuxBuild, mavenProblems, resolveApp } from './app.mjs';
 import { ANDROID_MIN_API } from './hermes-android.mjs';
-import { ANDROID_TARGET, ANDROID_ABIS, ANDROID_RELEASE_PROFILES, androidAbis, androidLocaleFilterArgs, androidProduction, androidSdk, androidToolchainEnv, androidHermesDir, androidBakeLibraryName, stageAndroidBake, stageOptionalSoundLibrary } from './android-abi.mjs';
+import { ANDROID_TARGET, ANDROID_ABIS, ANDROID_RELEASE_PROFILES, androidAbis, androidLocaleFilterArgs, androidProduction, androidSeparateBake, assertAndroidReleaseReceipt, androidSdk, androidToolchainEnv, androidHermesDir, androidBakeLibraryName, stageAndroidBake, stageOptionalSoundLibrary } from './android-abi.mjs';
 export { ANDROID_TARGET, ANDROID_RELEASE_PROFILES, androidLocaleFilterArgs, androidProduction, androidSdk, androidToolchainEnv, androidHermesDir } from './android-abi.mjs';
 import { ANDROID_PAGE_SIZE, androidCargo } from './cargo-check.mjs';
 import { guardFlags, reportBuilt } from './help.mjs';
@@ -38,7 +38,7 @@ import { androidImplementations } from '../js/bake/src/typescript.mjs';
 import { packageConfigs, sourceString } from '../js/bake/src/package-config.mjs';
 import { recordBuiltSettings } from '../js/bake/src/__exact_env.mjs';
 export { composeArgs } from './android-manifest.mjs';
-import { androidLibraryArgs, backupExcludeArgs, systemWidgets, carAppService, configMetaData, extensionFactories, mlKitInitializer, fragmentPermissions, manifestFragment, withAppLinks, withProtocolHandlers, withMetaData, withAuthCallbacks } from './android-manifest.mjs';
+import { androidLibraryArgs, backupExcludeArgs, systemWidgets, carAppService, configMetaData, assembleWithManifestPermissions, extensionFactories, mlKitInitializer, fragmentPermissions, manifestFragment, withAppLinks, withProtocolHandlers, withMetaData, withAuthCallbacks } from './android-manifest.mjs';
 import { mavenRepositories, mavenRepositoryProvenance } from './android-maven.mjs';
 import { androidLinkFilters, androidLinkNotes } from './links.mjs';
 import { androidShareActivity } from './share-target.mjs';
@@ -1051,14 +1051,10 @@ export function stageGpuLibraries(libraries, jniLibs) {
 
 export { soundLibraryCommand, stageSoundLibrary } from './android-abi.mjs';
 
-/** The app on the Canvas reader, as an APK: its `android/` crate (a cdylib over `exact_painted::canvas_jni!`; a game's
- * is generated under `.shells/`) built for the phone's ABI and put, with the app's assets and its icon and banner
- * (`androidIcons`), where the Gradle shell packages them (host/android/app), then `:app:assembleRelease`. The library
- * is built as a Linux bake is (`buildBake`), which writes the build's receipt; an app with GPU modules (LLP 1009) has
- * the modules built first and their digests baked in, so each ships beside it and must reach the device byte for byte
- * (`stageGpuLibraries`).
- * Gradle wants a JDK (17 or newer) and the SDK's platform. The APK's path, or null. */
-export function buildApk(app, env, profile, writeLocks = false, bundle = false, abis = ['arm64-v8a']) {
+/** Build the Canvas APK or App Bundle. Each GPU module must ship with the digest its ABI's bake recorded. */
+export function buildApk(app, env, profile, writeLocks = false, bundle = false, abis = ['arm64-v8a'], splitBake = false) {
+  env = androidReleaseEnvironment(env, bundle);
+  const androidPayload = androidSeparateBake(env, profile, splitBake);
   const dirs = apkDirs(app);
   mkdirSync(dirname(dirs.app), { recursive: true });
   const release = takeLock(`${dirs.app}.apk.lock`, { waitMs: Infinity });
@@ -1070,7 +1066,7 @@ export function buildApk(app, env, profile, writeLocks = false, bundle = false, 
     // Gradle selects the release's libraries from the baked plan. If the merge changes,
     // repeat the whole build so its bindings, native payload and receipt describe one bake.
     for (const first of [true, false]) {
-      const result = assembleApk(app, env, profile, writeLocks, bundle, abis, dirs, permissions,
+      const result = assembleApk(app, env, profile, writeLocks, bundle, abis, dirs, androidPayload, permissions,
         first && !!env.EXACT_UPDATE_RECEIPT, readInventory);
       if (result !== undefined) return result;
       permissions = readInventory();
@@ -1079,8 +1075,7 @@ export function buildApk(app, env, profile, writeLocks = false, bundle = false, 
   } finally { release(); }
 }
 
-function assembleApk(app, env, profile, writeLocks, bundle, abis, dirs, names, analysis, mergedPermissions) {
-  env = androidReleaseEnvironment(env, bundle);
+function assembleApk(app, env, profile, writeLocks, bundle, abis, dirs, androidPayload, names, analysis, mergedPermissions) {
   const java = androidJavaEnv(env);
   if (!java) throw new Error(androidJavaFix(env));
   env = java;
@@ -1096,7 +1091,6 @@ function assembleApk(app, env, profile, writeLocks, bundle, abis, dirs, names, a
   const androidWidgets = systemWidgets(app.manifest);
   if (app.manifest.widgets?.length && !androidWidgets.length) console.warn(`${app.name}: app.json's widgets declare only accessory families, which Android has no counterpart for, so this APK has no widget`);
   const target = ANDROID_ABIS[abis[0]], bakeStarted = new Date().toISOString();
-  const androidPayload = profile === HOST_DEV && !bundle && env.EXACT_UPDATE_TRUST !== 'production';
   const staged = resolve(dirs.app, 'rust'), out = resolve(staged, 'bake');
   rmSync(staged, { recursive: true, force: true });
   const built = triple => resolve(app.target, triple, profile, `lib${crate.replaceAll('-', '_')}.so`);
@@ -1106,6 +1100,9 @@ function assembleApk(app, env, profile, writeLocks, bundle, abis, dirs, names, a
     const triple = ANDROID_ABIS[abi], toolchain = androidToolchainEnv(env, process.platform, API, triple);
     return bakeGpuLibraries(app, {profile, target:triple, env:{...toolchain, EXACT_ANDROID_MANIFEST_PERMISSIONS:names}, androidPayload, record:false, analysis,
       capture: (receipt, image, modules) => {
+        if (env.EXACT_KEYSTORE && (env.EXACT_UPDATE_TRUST === 'production' || receipt.compat.embedded?.trust === 'production')) {
+          assertAndroidReleaseReceipt(receipt.compat, analysis);
+        }
         bakes.push(receipt);
         // Snapshot the inputs to Gradle while buildBake still owns the Cargo products.
         const jniLibs = resolve(staged, 'jniLibs', abi), canvas = resolve(jniLibs, 'libexactcanvas.so');
@@ -1121,7 +1118,7 @@ function assembleApk(app, env, profile, writeLocks, bundle, abis, dirs, names, a
           }
         }
         const sound = stageOptionalSoundLibrary(receipt, jniLibs, toolchain, triple);
-        const payload = receipt.linkedPlan ? [stageAndroidBake(receipt.linkedPlan, jniLibs, toolchain, triple, androidWidgets, image)] : [];
+        const payload = receipt.linkedPlan ? [stageAndroidBake(receipt.linkedPlan, jniLibs, toolchain, triple, androidWidgets, image, receipt.compat)] : [];
         for (const library of [canvas, ...modules.map(path => resolve(jniLibs, basename(path))), ...sound, ...payload]) {
           if (loadAlignment(library) < 16384) throw new Error(`${abi}/${basename(library)} is not 16 KB aligned; add "${ANDROID_PAGE_SIZE}" to [target.${triple}] rustflags in the app's Cargo configuration`);
           libraries.push({ abi, library });
@@ -1136,7 +1133,6 @@ function assembleApk(app, env, profile, writeLocks, bundle, abis, dirs, names, a
   const maven = mavenCoordinates(app, bound), repos = mavenRepositories(app, bound, maven);
   if (!writeLocks && !mavenLocksPresent(app, maven)) return null;
   const compat = JSON.parse(readFileSync(resolve(out, 'compat.json'), 'utf8')), development = compat.embedded?.trust !== 'production';
-  // Any release profile also enforces release-required keys under development trust.
   let config; const release = ANDROID_RELEASE_PROFILES.includes(profile) || !development;
   try { config = packageConfigs(app.dir, 'android', { extensions, release, development, env, warn: (m) => console.warn(`${app.name}: ${m}`) }); configMetaData(config); } catch (error) { console.error(`${app.name}: ${error.message}`); return null; }
   // Firebase's options for an app that pushes (LLP 1133.004.000 D6). The file beside app.json needs no configuration
@@ -1173,11 +1169,8 @@ function assembleApk(app, env, profile, writeLocks, bundle, abis, dirs, names, a
       `-Pabis=${abis.join(',')}`, `-PexactDevelopment=${development ? '1' : '0'}`, `-PapplicationId=${androidPackageId(app.manifest)}`, `-PappName=${app.displayName}`,
       `-PappBuildDir=${dirs.app}`, `-PcanvasBuildDir=${dirs.canvas}`, `-PvideoBuildDir=${dirs.video}`, `-PndkPath=${env.ANDROID_NDK_HOME}`, '--project-cache-dir', dirs.cache, `-Pkotlin.project.persistent.dir=${dirs.kotlin}`,
       ...developmentApkArgs(development, profile, bundle), ...gpuArgs, ...(icons.icon ? [`-PappIcon=${icons.icon}`] : []), ...(icons.banner ? [`-PappBanner=${icons.banner}`] : []), ...(launch.theme ? [`-PappTheme=${launch.theme}`] : []), `-PwidgetsBuildDir=${dirs.widgets}`, ...librariesArgs, ...extensionArgs(app, out, config, bound, firebase, development), ...graph.args], { env: { ...env, ANDROID_HOME: androidSdk(env), ...graph.env } }, process.platform, { lockAdvice: maven.length && !writeLocks ? `${app.name}: Gradle locks or verification metadata do not match its dependencies; for an intended graph change, run ${androidLockCommand(app)}, then review and commit gradle.lockfile and gradle-verification.xml` : null });
-    const manifestTask = ':app:writeReleaseManifestPermissions';
-    if (!gradle([manifestTask])) return null;
-    if (names !== mergedPermissions() || analysis) return undefined;
-    assembled = gradle([manifestTask, bundle ? ':app:bundleRelease' : ':app:assembleRelease']);
-    if (assembled && (mergedPermissions() !== names || bakes.some(b => JSON.stringify(b.compat.inputs.androidLinked?.permissions) !== names))) throw new Error('Android manifest permissions changed during packaging; rebuild the APK');
+    assembled = assembleWithManifestPermissions(gradle, bundle ? ':app:bundleRelease' : ':app:assembleRelease', { names, mergedPermissions, bakes, analysis });
+    if (assembled === undefined) return undefined;
     if (assembled) graph.kept();
   } finally {
     graph.done();
@@ -1447,6 +1440,7 @@ if (import.meta.main && process.argv[2] === 'reverse') {
   if (url !== null && !['http:', 'https:'].includes(URL.parse(url ?? '')?.protocol)) throw new Error(`--url takes a dev loop's http(s) URL (bun exact.mjs web prints it), not ${url}`);
   if (bundle) process.env.EXACT_UPDATE_TRUST = 'production';
   const apkWanted = (bundle || args.includes('--apk')) && !args.includes('--headless');
+  if (args.includes('--split-bake') && !apkWanted) throw new Error('--split-bake needs an APK or App Bundle release build');
   if (args.includes('--abis') && !apkWanted) throw new Error('--abis takes an APK or bundle build, not --headless');
   if (args.includes('--optimize') && !apkWanted) throw new Error('--optimize takes an APK or bundle build, not --headless');
   const abis = androidAbis(args.includes('--abis') ? args[args.indexOf('--abis') + 1] : undefined);
@@ -1484,7 +1478,7 @@ if (import.meta.main && process.argv[2] === 'reverse') {
     if (absent.length) { console.error(`${app.name} depends on ${absent.join(', ')}, which ${absent.length > 1 ? 'are' : 'is'} not installed: run bun install`); process.exit(1); }
     if (install) try { androidDevice(); } catch (error) { if (!/^no Android device/.test(error.message)) { console.error(error.message); process.exit(1); } }
     const started = Date.now(), opt = args.indexOf('--optimize'), prod = androidProduction(app, opt >= 0 ? args[opt + 1] : undefined);
-    const apk = buildApk(app, env, bundle || args.includes('--release') ? prod.profile : HOST_DEV, args.includes('--write-locks'), bundle, abis);
+    const apk = buildApk(app, env, bundle || args.includes('--release') ? prod.profile : HOST_DEV, args.includes('--write-locks'), bundle, abis, args.includes('--split-bake'));
     if (!apk) process.exit(1);
     console.log(apk);
     // `--json`'s object once the install is done: `installed` names the device, or is null when none was ready.

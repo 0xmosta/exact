@@ -4,7 +4,7 @@
  * archive untouched. TypeScript apps use exact-js-bake; Rust apps register
  * their own compiled build-script executable through exact_bake::take_linked.
  *
- * Android development APKs reuse the registered baker and link the data
+ * Split Android APKs reuse the registered baker and link the data
  * into a separate ELF image. A bake runs again when a watched path,
  * variable or tool changes.
  */
@@ -13,7 +13,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { bakeTarget, cargoEnvironment, developmentBuildEnv } from './app.mjs';
+import { appSourceKey, bakeTarget, cargoEnvironment, developmentBuildEnv } from './app.mjs';
 import { oneScheme, webOnly } from './app-cli.mjs';
 import { copiedAndroidEntries, copiedBuildScripts } from './app-shells.mjs';
 import { appleCargo, cargoBuildEnv } from './cargo-check.mjs';
@@ -190,21 +190,23 @@ function inputDigests(paths, dir, env, {since = Infinity, known = new Set(), out
 const digestOf = inputs => [...inputs.values()].includes(null) ? null : createHash('sha256').update(JSON.stringify([...inputs])).digest('hex');
 const inputDigest = (paths, dir, env, options) => digestOf(inputDigests(paths, dir, env, options));
 
-/** The payload files required by the Android bake's compatibility and module receipts. */
-export function androidBakeBlobs(dir) {
-  const compat = JSON.parse(readFileSync(resolve(dir, 'compat.json'), 'utf8'));
-  const blobs = ['app.plan', 'compat.json'];
-  if (compat.inputs.hermesBytecode != null) {
-    const {module} = JSON.parse(readFileSync(resolve(dir, 'app.module.json'), 'utf8'));
+/** The linked plan and its compatibility receipt, plus the Android image's module pair when present. */
+export function linkedBakeBlobs(dir, {android}) {
+  const document = readFileSync(resolve(dir, 'compat.json')), compat = JSON.parse(document);
+  const blobs = new Map([['app.plan', readFileSync(resolve(dir, 'app.plan'))], ['compat.json', document]]);
+  if (android && compat.inputs.hermesBytecode != null) {
+    const receipt = readFileSync(resolve(dir, 'app.module.json')), {module} = JSON.parse(receipt);
     const hbc = readFileSync(resolve(dir, 'app.hbc'));
-    if (module?.file !== 'app.hbc' || module.bytes !== hbc.length ||
-        module.sha256 !== createHash('sha256').update(hbc).digest('hex')) {
+    if (module?.file !== 'app.hbc' || !matchesBakeCard(hbc, module)) {
       throw new Error(`${dir}: app.hbc differs from its module receipt`);
     }
-    blobs.push('app.hbc', 'app.module.json');
+    blobs.set('app.hbc', hbc);
+    blobs.set('app.module.json', receipt);
   }
-  return blobs;
+  return {compat, blobs};
 }
+
+export const matchesBakeCard = (bytes, card) => bytes.length === card?.bytes && createHash('sha256').update(bytes).digest('hex') === card.sha256;
 
 const ENTRY_TREE_PREFIX = /^(?:plans|typescript|activities)\//;
 
@@ -216,17 +218,14 @@ export function bakedEntryAssets(compat) {
 /** The digest of the bake's linked files and entry-tree assets, or null for incomplete output. */
 function pairOf(dir, android) {
   try {
-    const files = android ? androidBakeBlobs(dir) : ['app.plan', 'compat.json'];
+    const {compat, blobs} = linkedBakeBlobs(dir, {android});
     const hash = createHash('sha256');
-    for (const file of files) hash.update(readFileSync(resolve(dir, file)));
-    if (!android) {
-      const compat = JSON.parse(readFileSync(resolve(dir, 'compat.json'), 'utf8'));
-      for (const card of bakedEntryAssets(compat)) {
-        if (card.name.startsWith('/') || card.name.split('/').includes('..')) return null;
-        const bytes = readFileSync(resolve(dir, card.name));
-        if (bytes.length !== card.bytes || createHash('sha256').update(bytes).digest('hex') !== card.sha256) return null;
-        hash.update(card.name).update('\0').update(bytes);
-      }
+    for (const bytes of blobs.values()) hash.update(bytes);
+    for (const card of bakedEntryAssets(compat)) {
+      if (card.name.startsWith('/') || card.name.split('/').includes('..')) return null;
+      const bytes = readFileSync(resolve(dir, card.name));
+      if (!matchesBakeCard(bytes, card)) return null;
+      hash.update(card.name).update('\0').update(bytes);
     }
     return hash.digest('hex');
   } catch { return null; }
@@ -384,11 +383,16 @@ function refreshAndroidUnit(app, dir, target, env, workspace, outputs, watch) {
 
 /** Only the unit Cargo reports may supply the APK's bake. With one cached
  * unit, prepare it before Cargo so changed Rust needs just one invocation. */
-export function buildAndroidBake(app, pkg, target, env, workspace, outputs, library, build) {
+export function buildAndroidBake(app, pkg, target, env, workspace, outputs, library, build, profile) {
   const effective = cargoBuildEnv(workspace, cargoEnvironment(env));
-  if (effective.EXACT_RUST_BUNDLE || effective.EXACT_UPDATE_TRUST === 'production' ||
-      !androidLinkable(pkg, app.generated || !!app.manifest.game)) return {result:build(env)};
-  const root = linkedBakeDir(env, 'android', target), watch = resolve(root, '.cargo-watch');
+  const releaseSplit = env.EXACT_UPDATE_TRUST === 'production';
+  const production = effective.EXACT_UPDATE_TRUST === 'production';
+  if (releaseSplit && !production) throw new Error('a signed Android release requires production trust in Cargo');
+  const linkable = !effective.EXACT_RUST_BUNDLE && androidLinkable(pkg, app.generated || !!app.manifest.game);
+  if (!linkable || (production && !releaseSplit)) return {result:build(env)};
+  // Keep the Cargo handoff stable across app IDs; app receipts still use EXACT_BAKE_OUTPUT.
+  const root = releaseSplit ? resolve(app.target, 'android-release-bake', appSourceKey(app), profile, target) : linkedBakeDir(env, 'android', target);
+  const watch = resolve(root, '.cargo-watch');
   mkdirSync(root, {recursive:true});
   // Cargo watches a file created before its run, so deleting the bake invalidates
   // the script without making a bake's own writes trigger another compile.
@@ -408,9 +412,9 @@ export function buildAndroidBake(app, pkg, target, env, workspace, outputs, libr
     // Cargo can replace a baker after its Rust inputs change.
     rejected = error;
   }
+  const messages = result => (result.stdout ?? '').split('\n').filter(line => line.startsWith('{')).map(JSON.parse);
   const unitDir = result => {
-    const unit = (result.stdout ?? '').split('\n').filter(line => line.startsWith('{')).map(JSON.parse)
-      .find(message => message.reason === 'build-script-executed' && message.package_id === pkg.id);
+    const unit = messages(result).find(message => message.reason === 'build-script-executed' && message.package_id === pkg.id);
     return unit && androidUnitDir(root, unit.out_dir);
   };
   const run = recover => {
@@ -444,6 +448,12 @@ export function buildAndroidBake(app, pkg, target, env, workspace, outputs, libr
   // A changed registration identifies a bake Cargo ran with this build's environment.
   if (registration !== cached.get(built.dir)) {
     recordRustBake({...cargoEnv, EXACT_BAKED:built.dir}, outputs, workspace);
+  }
+  if (releaseSplit) {
+    const host = messages(built.result).find(message => message.reason === 'compiler-artifact' &&
+      message.package_id === pkg.id && message.target.crate_types.includes('cdylib'));
+    if (!host) throw new Error('Cargo did not report the split Android host artifact');
+    console.error(`exact android ${target}: production native host ${host.fresh ? 'reused' : 'compiled'}`);
   }
   return built;
 }

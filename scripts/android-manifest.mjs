@@ -798,3 +798,18 @@ export function androidLibraryArgs(app, bound, uses, env, liveVideo = false) {
     ...(uses.includes('videoPictureInPicture') || liveVideo ? ['-PvideoPictureInPicture=1'] : []),
     ...(systemWidgets(app.manifest).length ? ['-Pwidgets=1'] : []), `-PcarAppService=${carAppService(bound)?.name ?? ''}`];
 }
+
+/** A changed manifest needs a new bake. Once it matches, every ABI must agree before Gradle signs the package. */
+export function assembleWithManifestPermissions(gradle, task, {names, mergedPermissions, bakes, analysis}) {
+  const manifest = ':app:writeReleaseManifestPermissions';
+  if (!gradle([manifest])) return false;
+  if (mergedPermissions() !== names || analysis) return undefined;
+  for (const {compat} of bakes) {
+    if (JSON.stringify(compat.inputs.androidLinked?.permissions) !== names) {
+      throw new Error(`Android permissions for ${compat.target} differ from the merged manifest; rebuild before signing`);
+    }
+  }
+  if (!gradle([manifest, task])) return false;
+  if (mergedPermissions() !== names) throw new Error('Android manifest permissions changed during packaging; rebuild the APK');
+  return true;
+}

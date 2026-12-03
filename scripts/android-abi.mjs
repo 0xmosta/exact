@@ -1,16 +1,25 @@
 // Android's APK ABIs and their NDK toolchains. Hermes overrides are target-specific.
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, resolve } from 'node:path';
-import { cargoEnvironment, hermesBundle } from './app.mjs';
+import { isDeepStrictEqual } from 'node:util';
+import { HOST_DEV, cargoEnvironment, hermesBundle } from './app.mjs';
 import { ANDROID_MIN_API as API, hermesAndroidBundle } from './hermes-android.mjs';
-import { androidBakeBlobs } from './linked-plan.mjs';
+import { linkedBakeBlobs, matchesBakeCard } from './linked-plan.mjs';
 
 export const ANDROID_TARGET = 'aarch64-linux-android';
 export const ANDROID_ABIS = { 'arm64-v8a': ANDROID_TARGET, x86_64: 'x86_64-linux-android' };
 /** Production Cargo profiles for Android (LLP 1047.001 D9): speed (`release`), `balanced` and `size`. */
 export const ANDROID_RELEASE_PROFILES = ['release', 'balanced', 'size'];
+/** Development APKs can replace their bake. A signed release can request the same layout for one build. */
+export function androidSeparateBake(env, profile, splitBake = false) {
+  if (!splitBake) return profile === HOST_DEV && env.EXACT_UPDATE_TRUST !== 'production';
+  if (!ANDROID_RELEASE_PROFILES.includes(profile) || !env.EXACT_KEYSTORE || env.EXACT_UPDATE_TRUST !== 'production') {
+    throw new Error('--split-bake needs --bundle or a --release APK signed with an upload key and EXACT_UPDATE_TRUST=production');
+  }
+  return true;
+}
 /** Production compiler policy for Android, matching `appleProduction` (LLP 1047.001 D9). */
 export function androidProduction(app, flagValue = undefined) {
   const game = !!app.manifest?.game;
@@ -105,23 +114,46 @@ export function androidBakeLibraryName(libraries) {
   return name;
 }
 
-/** Link the baked data into a read-only image the APK's native linker can map. */
-export function stageAndroidBake(out, jniLibs, toolchain, target, widgets, name) {
-  const blobs = [
-    ...androidBakeBlobs(out).map(file => ['exact_' + file.replaceAll('.', '_'), file]),
-    ...widgets.map(({ kind }) => ['exact_widget_' + kind, `plans/${kind}.plan`]),
-  ];
-  const assembly = ['.section .rodata,"a",%progbits', ...blobs.flatMap(([symbol, file], i) => [
-    '.balign 16', `.globl "${symbol}"`, `"${symbol}":`, `.quad .Lend${i} - .Lstart${i}, 0`,
-    `.Lstart${i}:`, `.incbin "${file}"`, `.Lend${i}:`,
-  ])].join('\n') + '\n';
+/** Only the preliminary manifest pass can use a production bake without a stream sequence. */
+export function assertAndroidReleaseReceipt(compat, analysis) {
+  const embedded = compat.embedded;
+  if (embedded?.trust !== 'production') throw new Error('a signed Android release requires a production bake');
+  if (analysis) return;
+  const genesis = embedded.seq === 0 && embedded.genesis === true && embedded.entryDigest == null;
+  const published = Number.isSafeInteger(embedded.seq) && embedded.seq > 0 && typeof embedded.entryDigest === 'string' && /^[0-9a-f]{64}$/.test(embedded.entryDigest);
+  if (embedded.analysis || !(genesis || published)) {
+    throw new Error('a signed Android release needs an authenticated publisher receipt or a seq-zero genesis bake');
+  }
+}
+
+/** Link the bytes the final receipt names into a read-only image the APK's native linker can map. */
+export function stageAndroidBake(out, jniLibs, toolchain, target, widgets, name, compat) {
+  const {compat: baked, blobs} = linkedBakeBlobs(out, {android:true});
+  if (!isDeepStrictEqual(baked, compat)) throw new Error(`${out}: compat.json differs from the final bake receipt`);
+  const assets = new Map(compat.embedded.assets.map(card => [card.name, card]));
+  for (const {kind} of widgets) {
+    const file = `plans/${kind}.plan`;
+    blobs.set(file, readFileSync(resolve(out, file)));
+  }
   const library = resolve(jniLibs, name);
   const wrapper = toolchain[`CC_${target.replaceAll('-', '_')}`];
   const clang = resolve(wrapper, '..', process.platform === 'win32' ? 'clang.exe' : 'clang');
   const args = [`--target=${target}${API}`, '-shared', '-nostdlib', '-Wl,-z,max-page-size=16384',
     `-Wl,-soname,${name}`, '-x', 'assembler', '-', '-o', library];
-  const built = spawnSync(clang, args, { cwd: out, input: assembly, encoding: 'utf8' });
-  if (built.status !== 0) throw new Error(`Android bake data link failed: ${built.error?.message ?? built.stderr.trim()}`);
+  const snapshot = mkdtempSync(resolve(jniLibs, '.bake-'));
+  try {
+    const assembly = ['.section .rodata,"a",%progbits'];
+    for (const [index, [file, bytes]] of [...blobs].entries()) {
+      const widget = file.startsWith('plans/');
+      const card = file === 'app.plan' ? compat.embedded.plan : assets.get(widget ? file : `typescript/${file}`);
+      if (file !== 'compat.json' && !matchesBakeCard(bytes, card)) throw new Error(`${out}: ${file} differs from the final bake receipt`);
+      const symbol = widget ? 'exact_widget_' + basename(file, '.plan') : 'exact_' + file.replaceAll('.', '_');
+      writeFileSync(resolve(snapshot, String(index)), bytes);
+      assembly.push('.balign 16', `.globl "${symbol}"`, `"${symbol}":`, `.quad ${bytes.length}, 0`, `.incbin "${index}"`);
+    }
+    const built = spawnSync(clang, args, { cwd: snapshot, input: assembly.join('\n') + '\n', encoding: 'utf8' });
+    if (built.status !== 0) throw new Error(`Android bake data link failed: ${built.error?.message ?? built.stderr.trim()}`);
+  } finally { rmSync(snapshot, {recursive:true, force:true}); }
   return library;
 }
 

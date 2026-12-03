@@ -718,7 +718,7 @@ fn a_linked_module_leaves_its_bytecode_to_the_link() {
         false,
         "ios",
         true,
-        false,
+        None,
         None,
         &serde_json::Value::Null,
     )
@@ -736,7 +736,7 @@ fn a_linked_module_leaves_its_bytecode_to_the_link() {
         false,
         "ios",
         false,
-        false,
+        None,
         None,
         &serde_json::Value::Null,
     )
@@ -765,8 +765,9 @@ fn android_image_grants_do_not_change_generated_rust() {
     };
     let before = "net.fetch https://one.example";
     let after = "net.fetch https://two.example";
-    assert_eq!(generate(before, true), generate(after, true));
-    assert_ne!(generate(before, false), generate(after, false));
+    let development = Some(super::AndroidImage::Development);
+    assert_eq!(generate(before, development), generate(after, development));
+    assert_ne!(generate(before, None), generate(after, None));
 }
 
 #[test]
@@ -782,20 +783,26 @@ fn android_image_surface_roster_does_not_change_generated_rust() {
 
 #[test]
 fn android_image_module_uses_symbols_accepted_by_rust_2018() {
-    let meta = serde_json::json!({
-        "appId": "a", "grants": "", "module": {"sha256": "beef"}, "surfaces": {"spark": 1},
-    });
-    let mut module = super::module_constants(
-        &meta,
-        false,
-        "android",
-        false,
-        true,
-        None,
-        &serde_json::Value::Null,
-    )
-    .unwrap();
-    module.push_str(&super::linked::canvas_surfaces(&meta, false, true));
+    let generate = |app, image| {
+        let meta = serde_json::json!({
+            "appId": app, "grants": "", "module": {"sha256": "beef"}, "surfaces": {"spark": 1},
+        });
+        let mut module = super::module_constants(
+            &meta,
+            false,
+            "android",
+            false,
+            Some(image),
+            None,
+            &serde_json::Value::Null,
+        )
+        .unwrap();
+        module.push_str(&super::linked::canvas_surfaces(&meta, false, true));
+        module
+    };
+    let production = super::AndroidImage::Production;
+    let development = super::AndroidImage::Development;
+    let module = generate("a", development);
     assert_eq!(
         module.matches(r#"android_baked!("exact_app_hbc")"#).count(),
         1
@@ -806,6 +813,11 @@ fn android_image_module_uses_symbols_accepted_by_rust_2018() {
             .count(),
         2
     );
+    assert!(module.contains(r#"APP: &str = "a""#));
+    let released = generate("a", production);
+    assert_eq!(released, generate("b", production));
+    assert!(released.contains("::exact_painted::android::baked_app("));
+    assert!(!released.contains(r#"APP: &str = "a""#));
 }
 
 /// A linked bake's entry names an unnamed source by the id the link carries,
@@ -813,18 +825,44 @@ fn android_image_module_uses_symbols_accepted_by_rust_2018() {
 /// same entry; an embedded bake names it by the manifest's id.
 #[test]
 fn a_linked_entry_names_its_source_from_the_link() {
+    use crate::linked::{embedded_entry, EntryIdentity};
     let inputs = |app: &str| serde_json::json!({"app": app, "linked": []});
     for mode in ["off", "native", "tiered", "wasm"] {
-        let a = crate::linked::embedded_entry(mode, &inputs("com.example.a"), true, false).unwrap();
-        let b = crate::linked::embedded_entry(mode, &inputs("com.example.b"), true, false).unwrap();
-        assert_eq!(a, b);
-        assert!(!a.contains("com.example.a"), "{a}");
+        let apple = embedded_entry(
+            mode,
+            &inputs("com.example.a"),
+            EntryIdentity::AppleLink,
+            false,
+        )
+        .unwrap();
         assert!(
-            a.contains(".named(::exact_apple::baked::identity().app)"),
-            "{a}"
+            apple.contains(&format!(".named({})", crate::linked::LINKED_APP)),
+            "{apple}"
         );
-        let embedded =
-            crate::linked::embedded_entry(mode, &inputs("com.example.a"), false, false).unwrap();
+        for unreached in [true, false] {
+            let android = |app| {
+                embedded_entry(mode, &inputs(app), EntryIdentity::AndroidImage, unreached).unwrap()
+            };
+            let entry = android("com.example.a");
+            assert_eq!(entry, android("com.example.b"));
+            assert!(
+                entry.contains(".named(::exact_painted::android::baked_app("),
+                "{entry}"
+            );
+            if unreached {
+                assert!(
+                    entry.contains("grants: ::exact_painted::android::baked_grants("),
+                    "{entry}"
+                );
+            }
+        }
+        let embedded = embedded_entry(
+            mode,
+            &inputs("com.example.a"),
+            EntryIdentity::Embedded,
+            false,
+        )
+        .unwrap();
         assert!(embedded.contains(".named(\"com.example.a\")"), "{embedded}");
     }
 }
@@ -896,7 +934,7 @@ fn a_package_declaring_native_writes_the_factory_and_a_second_refuses() {
         false,
         "linux",
         false,
-        false,
+        None,
         Some(&slot),
         &serde_json::Value::Null,
     )
@@ -912,7 +950,7 @@ fn a_package_declaring_native_writes_the_factory_and_a_second_refuses() {
         false,
         "web",
         false,
-        false,
+        None,
         Some(&slot),
         &serde_json::Value::Null,
     )

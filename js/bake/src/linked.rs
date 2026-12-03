@@ -6,6 +6,35 @@
 use crate::replace_changed;
 use std::path::Path;
 
+/// compat.json with the module's identity beside its id (`"module"`: the app, its grants and its
+/// Canvas 2D roster), outside the inputs the id digests: what a linked archive reads where it reads
+/// the plan (`exact_apple::baked::identity`), so its Rust need not name them. The link carries
+/// compat.json in the signed executable, as it does the plan.
+pub(crate) fn with_module_identity(
+    compat: &str,
+    meta: &serde_json::Value,
+) -> Result<String, String> {
+    let surfaces: Vec<serde_json::Value> = meta["surfaces"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .map(|(name, arity)| serde_json::json!([name, arity.as_u64().unwrap_or(0)]))
+        .collect();
+    let identity = serde_json::json!({
+        "app": meta["appId"].as_str().ok_or("missing appId")?,
+        "grants": meta["grants"].as_str().ok_or("missing grants")?,
+        "canvasSurfaces": surfaces,
+    });
+    let text = compat.trim_end();
+    let body = text
+        .strip_suffix('}')
+        .ok_or("compat.json is not an object")?;
+    Ok(format!(
+        "{body},\"module\":{identity}}}{}",
+        &compat[text.len()..]
+    ))
+}
+
 /// Whether a production, non-updating native build's `app.ts` reaches no
 /// TypeScript code at runtime, so `logic.rs` can bind `GrantsData` and let the
 /// linker dead-strip the JS engine.
@@ -44,24 +73,38 @@ pub(crate) fn ts_unreached(
             .is_none_or(|env| env.values().all(|v| v["launch"] != true))
 }
 
+pub(crate) enum EntryIdentity {
+    Embedded,
+    AppleLink,
+    AndroidImage,
+}
+
 /// `logic.rs`'s entry over `embedded_data()`, or `GrantsData` when the build
 /// reaches no TypeScript code so the linker strips Hermes.
 pub(crate) fn embedded_entry(
     mode: &str,
     inputs: &serde_json::Value,
-    linked: bool,
+    identity: EntryIdentity,
     unreached: bool,
 ) -> Result<String, String> {
-    let app = linked.then_some(LINKED_APP);
-    let (ty, ctor) = if unreached {
-        (
-            "exact_logic::exact_runner::GrantsData",
-            "exact_logic::exact_runner::GrantsData { app: APP.into(), grants: GRANTS.into() }",
-        )
-    } else {
-        ("ExactEmbeddedData", "embedded_data()")
+    let (app, grants) = match identity {
+        EntryIdentity::Embedded => (None, "GRANTS"),
+        EntryIdentity::AppleLink => (Some(LINKED_APP), "GRANTS"),
+        EntryIdentity::AndroidImage => (
+            Some(exact_bake::host::ANDROID_MANIFEST_APP),
+            r#"::exact_painted::android::baked_grants(::exact_painted::android_baked!("exact_app_module_json"))"#,
+        ),
     };
-    contract::rust_entry_composed(ty, ctor, mode, inputs, app)
+    if unreached {
+        let data = "exact_logic::exact_runner::GrantsData";
+        let ctor = format!(
+            "{data} {{ app: {}.into(), grants: {grants}.into() }}",
+            app.unwrap_or("APP")
+        );
+        contract::rust_entry_composed(data, &ctor, mode, inputs, app)
+    } else {
+        contract::rust_entry_composed("ExactEmbeddedData", "embedded_data()", mode, inputs, app)
+    }
 }
 
 /// The files of a bake the archive compiles: all but the plan, the module's
@@ -89,6 +132,23 @@ pub struct ExactLinkedBytecode;
 impl From<ExactLinkedBytecode> for ::exact_js::Bytecode {
     fn from(_: ExactLinkedBytecode) -> Self {
         ::exact_js::Bytecode::Linked(::exact_painted::android_baked!("exact_app_hbc"))
+    }
+}
+"#;
+
+pub(crate) const ANDROID_APP: &str = r#"#[allow(dead_code)]
+pub const APP: ExactAndroidApp = ExactAndroidApp;
+#[doc(hidden)]
+pub struct ExactAndroidApp;
+impl std::ops::Deref for ExactAndroidApp {
+    type Target = str;
+    fn deref(&self) -> &str {
+        ::exact_painted::android::baked_app(::exact_painted::android_baked!("exact_compat_json"))
+    }
+}
+impl From<ExactAndroidApp> for String {
+    fn from(app: ExactAndroidApp) -> Self {
+        (*app).to_owned()
     }
 }
 "#;

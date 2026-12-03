@@ -107,8 +107,8 @@ The build:
    slot refuses (smaller than the slot, or a glyph with no transparent pixels) fails the build here, before anything
    compiles; and the launch theme in its `background_color` and with its `host.android.launchImage`, where it names
    either, under `app/build/<app>/launch/res/` ([the launch window](#the-devices-colours-llp-1115001-d4));
-2. builds the app's `android/` crate for each selected ABI (arm64 by default) at `host-dev` (`--release`: at `release` with fat
-   LTO, as a production build links, for measuring). The crate is a cdylib whose source is `exact_painted::canvas_jni!(<the data source>, hatches =
+2. builds the app's `android/` crate for each selected ABI (arm64 by default). Development builds use `host-dev`.
+   Release builds use the selected production profile. The crate is a cdylib whose source is `exact_painted::canvas_jni!(<the data source>, hatches =
    crate::exact_hatches())`, with a build script that bakes the plan and calls `contract::native::android_entry`,
    which writes the app's hatches' install (`hatches.rs`), launch list (`launch.rs`) and the plan's uses (`uses.txt`) beside it. Each `app.json` `launch` module must provide `android/launch.rs`; the list runs once before the host boots, with the app's cache directory available. `apps/caltrain/android` is the one to copy for an app whose data is Rust and
    `apps/shelf/android` for one whose data is TypeScript (three files each, and a line in the root `Cargo.toml`'s
@@ -165,19 +165,25 @@ update` once its `app.json` names Android. That verb is `build <app> --apk --ins
 runs the tests, the first screen and the relaunch with screenshots light and dark, without `check`, which this host
 does not observe for yet.
 
-Standard development APKs carry the plan, compatibility document, and any Hermes
-bytecode and module receipt in a separate read-only native image. The host reads
-TypeScript grants and the Canvas 2D roster from that receipt. The bake runs before the host build.
-Cargo watches the generated Rust, and a change confined to the baked data replaces
-only the data image. Android's linker maps it at launch. Each Cargo build unit
-has its own bake. Release builds embed the bake in the Canvas library. An
-authored workspace splits automatically when its build script and library entry
-match the generated shell. A custom build script can opt in with
+Release builds link the bake into the Canvas library by default. To reuse a
+compiled host, pass `--split-bake` to one signed production build, for example
+`bun exact.mjs android --bundle --split-bake`. A signed APK takes
+`--release --split-bake` and `EXACT_UPDATE_TRUST=production`. Use the same
+app directory and Cargo target. When the native inputs match, Cargo reuses the
+host and each signed package carries its own identity and compatibility receipt.
+Changing a variant’s base app ID can still cause a relink.
+
+Standard development APKs and releases built with this flag use a separate
+read-only native image on supported hosts. It contains the plan, compatibility
+document, widget plans and any Hermes bytecode and module receipt. Android maps
+the image at launch. The split can carry bytecode a linked release would discard.
+A generated shell supports this layout, as does an authored workspace with the
+matching build script and library entry. A custom build script can opt in with
 `exact_js_bake::take_android_linked` or `exact_bake::host::take_android_linked` at
-entry and return when it answers true. The `exact_bake` helper takes the names of
-the additional generated Rust files the entry includes. Cargo applies the compiler
-and linker directives from the separate bake and relinks when the native objects
-or archives they name change.
+entry and return when it answers true. The latter helper takes the names of the
+additional generated Rust files the entry includes. Unsupported hosts and builds
+with a supplemental Rust bundle keep the linked layout. Cargo tracks the generated
+Rust and linker inputs and rebuilds the host when they change.
 
 **In a dev loop** (LLP 1122 D4): `bun exact.mjs android --run --url http://127.0.0.1:<port>/`, with the loop
 (`bun exact.mjs web`) running, launches the app following it. By hand: give the launch the loop's page URL as
