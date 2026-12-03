@@ -461,17 +461,17 @@ extension Presenter {
             let ratio = to.width / max(layout.width, 1)
             clip.frame = shown
             clip.layer.cornerRadius = mix(f.source.radius, (view.cornerRadii(in: CGRect(origin: .zero, size: layout)).max() ?? 0) * ratio)
-            view.transform = .identity
             view.bounds = CGRect(origin: .zero, size: layout)
+            // The flying view takes its scale as its look, which `applyTransform` makes its whole transform.
             func place(_ v: UIView, scale: CGFloat, at origin: CGPoint) {
                 let a = v.layer.anchorPoint
-                v.transform = .identity
                 v.layer.position = CGPoint(x: origin.x + a.x * v.bounds.width * scale, y: origin.y + a.y * v.bounds.height * scale)
-                v.transform = CGAffineTransform(scaleX: scale, y: scale)
+                guard v === view else { v.transform = CGAffineTransform(scaleX: scale, y: scale); return }
+                view.flightLook = FlightLook(image: CGRect(origin: .zero, size: layout), scale: scale)
+                view.applyTransform()
             }
             guard let fade = f.fade else {
                 place(view, scale: s, at: .zero)
-                view.flightLook = FlightLook(image: CGRect(origin: .zero, size: layout), scale: s)
                 CATransaction.commit()
                 return
             }
@@ -487,11 +487,9 @@ extension Presenter {
                 let sa = c.width / max(mine.width, 1), sf = c.width / max(fade.content.width, 1)
                 place(view, scale: sa, at: CGPoint(x: c.minX - shown.minX - mine.minX * sa, y: c.minY - shown.minY - mine.midY * sa))
                 place(fade.view, scale: sf, at: CGPoint(x: c.minX - shown.minX - fade.content.minX * sf, y: c.minY - shown.minY - fade.content.midY * sf))
-                view.flightLook = FlightLook(image: CGRect(origin: .zero, size: layout), scale: sa)
             } else {
                 place(view, scale: s, at: .zero)
                 place(fade.view, scale: FlightScale.of(shown: shown.size, layout: size) ?? 1, at: .zero)
-                view.flightLook = FlightLook(image: CGRect(origin: .zero, size: layout), scale: s)
             }
             // Early in the flight, each end at full strength half that time, as the Android reader dissolves,
             // so content alike at both ends does not dim.

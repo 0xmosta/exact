@@ -301,10 +301,15 @@ extension NodeView {
         defer { overflowClipGeometryChanged() }
         let before = layer.transform
         defer { if !CATransform3DEqualToTransform(before, layer.transform) { ImageLink.pixelated?.refresh(under: self) } }
-        // Flying scaled whole in its clip (LLP 1013.000 D4.4): the
-        // flight's scale only.
+        // Flying scaled whole in its clip (LLP 1013.000 D4.4): the flight's
+        // scale only, so its layer's transform animations come off until it
+        // lands. UIKit's anchor is CSS's centre already, so the answer moves
+        // nothing here. A view flying on after its exit released it holds no
+        // animations, and marks nothing for its id.
+        let flight = flightLook?.scale
+        _ = presenter?.boxAnimations.playsTransform(id, flying: flight != nil && presenter?.views[id] === self, clock: presenter?.session?.clock)
         if flightLook != nil { stopPressEase() }
-        if let s = flightLook?.scale {
+        if let s = flight {
             transform = CGAffineTransform(scaleX: s, y: s)
             return
         }
@@ -384,9 +389,10 @@ extension NodeView {
 
     /// Every write of the layer's transform comes here, which also decides
     /// its anchor and whether its transform animations play: a flight's
-    /// scale takes them off until it lands.
+    /// scale takes them off until it lands. A view flying on after its exit
+    /// released it holds no animations, and marks nothing for its id.
     package func applyTransform() {
-        let flying = flightLook?.scale != nil
+        let flying = flightLook?.scale != nil && presenter?.views[id] === self
         routeGlassTransform()
         let ownsTransform = presenter?.boxAnimations.playsTransform(id, flying: flying, clock: presenter?.session?.clock) == true
         layerOwnsTransform = ownsTransform

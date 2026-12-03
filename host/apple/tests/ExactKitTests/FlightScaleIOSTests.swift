@@ -87,6 +87,40 @@ final class FlightScaleIOSTests: XCTestCase {
         XCTAssertEqual(text.convert(text.bounds, to: nil), CGRect(x: 100, y: 362, width: 200, height: 40))
     }
 
+    /// A card that plays a transform animation flies by the flight's scale
+    /// alone, about its top left: the animation comes off its layer for the
+    /// flight and goes back on, in phase, when it lands.
+    func testAFlightOwnsTheTransformOfACardThatAnimatesIt() throws {
+        let scene = Scene(), card = scene.card
+        let key = "pulse#0#transform.scale.x"
+        scene.p.apply(wireBatch([["op": "animations", "id": 2, "specs": [["id": key, "k": "transform.scale.x", "s": 0.0, "dl": 0.0,
+            "d": 1.0, "n": -1.0, "t": [0.0, 1.0], "v": [0.5, 1.5], "c": [], "fill": 0.0]]]]))
+        let began = try XCTUnwrap(card.layer.animation(forKey: key)).beginTime
+        scene.fly(0.5)
+        let s = 229.0 / 402.0
+        XCTAssertNil(card.layer.animation(forKey: key), "the flight's scale is the card's whole transform")
+        XCTAssertEqual(card.transform, CGAffineTransform(scaleX: s, y: s))
+        let corner = card.convert(CGPoint.zero, to: card.superview)
+        XCTAssertEqual(corner.x, 0, accuracy: 0.01, "at the clip's top left")
+        XCTAssertEqual(corner.y, 0, accuracy: 0.01)
+        scene.p.landFlight(try XCTUnwrap(scene.p.flights[2]))
+        XCTAssertEqual(card.layer.animation(forKey: key)?.beginTime, began, "it plays again once landed, from the same start")
+        XCTAssertEqual(card.transform, .identity)
+        XCTAssertEqual(card.convert(card.bounds, to: nil), CGRect(x: 0, y: 62, width: 402, height: 714))
+    }
+
+    /// A card that starts to leave while it flies is released and flies on;
+    /// destroyed, nothing of the flight's hold on its transform is kept.
+    func testACardDestroyedInFlightLeavesNoAnimationStateBehind() throws {
+        let scene = Scene()
+        scene.fly(0.5)
+        scene.p.apply(wireBatch([["op": "exit", "id": 2]]))
+        scene.p.presentFlight(2, 0.75); scene.p.flightsBatchApplied()
+        scene.p.apply(wireBatch([["op": "destroy", "id": 2]]))
+        XCTAssertNil(scene.p.flights[2])
+        XCTAssertFalse(scene.p.boxAnimations.tracks(2))
+    }
+
     /// Its slot under an ancestor scaled by half: the layout is the slot's
     /// own size, not its shown one, so at the end the card is its own size
     /// scaled by half, as it will stand once landed.

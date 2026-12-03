@@ -156,6 +156,29 @@ final class FlightScaleMacTests: XCTestCase {
         XCTAssertEqual(cardLayer.affineTransform(), .identity)
     }
 
+    /// A card that starts to leave while it flies is released and flies on;
+    /// destroyed, nothing of the flight's hold on its transform is kept.
+    func testACardDestroyedInFlightLeavesNoAnimationStateBehind() throws {
+        let p = Presenter()
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 402, height: 874), styleMask: [.borderless], backing: .buffered, defer: false)
+        let content = try XCTUnwrap(window.contentView)
+        content.wantsLayer = true
+        let thumb = NodeView(id: 1, kind: "view", presenter: p)
+        p.views[1] = thumb; content.addSubview(thumb)
+        thumb.frame = NSRect(x: 300, y: 600, width: 56, height: 84)
+        let card = NodeView(id: 2, kind: "view", presenter: p)
+        p.views[2] = card; content.addSubview(card)
+        card.frame = NSRect(x: 0, y: 62, width: 402, height: 714)
+        var op = BatchOp(op: .flight, nodeID: 2)
+        op.payload["from"] = NSNumber(value: 1)
+        p.beginFlight(op); p.presentFlight(2, 0.5); p.flightsBatchApplied()
+        p.apply(wireBatch([["op": "exit", "id": 2]]))
+        p.presentFlight(2, 0.75); p.flightsBatchApplied()
+        p.apply(wireBatch([["op": "destroy", "id": 2]]))
+        XCTAssertNil(p.flights[2])
+        XCTAssertFalse(p.boxAnimations.tracks(2))
+    }
+
     /// Caught mid-way, a flight flies on from its clip as shown, its rect and
     /// radius, with the content view unlayered as in an app: AppKit's
     /// geometry, which knows nothing of the card's scale, is the clip's.
