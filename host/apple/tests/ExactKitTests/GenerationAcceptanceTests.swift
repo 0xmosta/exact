@@ -235,7 +235,7 @@ final class GenerationAcceptanceTests: XCTestCase {
             face.stack = 8; face.weight = 400
             withUnsafePointer(to: &face) { face in
                 var catalog = ExactFontCatalog(); catalog.faces = face; catalog.count = 1
-                withUnsafePointer(to: &catalog) { text.install($0) }
+                text.install(TextEngine.FontCatalog(catalog))
             }
         } }
         session.configureCommit(ExactSession.Prepared(text: text, resolver: app.resolver, token: 0))

@@ -287,7 +287,7 @@ final class TextParityMacTests: XCTestCase {
             face.source = nil; face.source_len = 0; face.stack = 8; face.weight = 0; face.italic = 0
             withUnsafePointer(to: &face) { row in
                 var catalog = ExactFontCatalog(); catalog.faces = row; catalog.count = 1
-                withUnsafePointer(to: &catalog) { engine.install($0) }
+                engine.install(TextEngine.FontCatalog(catalog))
             }
         }
         // `font: <style> <weight> 20px Georgia` nowrap span widths in Chrome.

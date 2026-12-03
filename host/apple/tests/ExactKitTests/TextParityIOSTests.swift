@@ -17,7 +17,7 @@ final class TextParityIOSTests: XCTestCase {
             withUnsafePointer(to: &face) { row in
                 var catalog = ExactFontCatalog()
                 catalog.faces = row; catalog.count = 1
-                withUnsafePointer(to: &catalog) { engine.install($0) }
+                engine.install(TextEngine.FontCatalog(catalog))
             }
         }
         let font = engine.font(size: 20, weight: 700, family: 8, italic: false) as CTFont

@@ -113,7 +113,7 @@ final class TextCSSTests: XCTestCase {
                 rows.withUnsafeMutableBufferPointer { buffer in
                     var catalog = ExactFontCatalog()
                     catalog.faces = UnsafePointer(buffer.baseAddress); catalog.count = buffer.count
-                    withUnsafePointer(to: &catalog) { engine.install($0) }
+                    engine.install(TextEngine.FontCatalog(catalog))
                 }
             }
         }
@@ -379,7 +379,7 @@ final class TextCSSTests: XCTestCase {
                 faces.withUnsafeMutableBufferPointer { rows in
                     var catalog = ExactFontCatalog()
                     catalog.faces = UnsafePointer(rows.baseAddress); catalog.count = rows.count
-                    withUnsafePointer(to: &catalog) { engine.install($0) }
+                    engine.install(TextEngine.FontCatalog(catalog))
                 }
             }
         }
@@ -464,7 +464,7 @@ final class TextCSSTests: XCTestCase {
                 var catalog = ExactFontCatalog()
                 withUnsafePointer(to: &face) { row in
                     catalog.faces = row; catalog.count = 1
-                    withUnsafePointer(to: &catalog) { engine.install($0) }
+                    engine.install(TextEngine.FontCatalog(catalog))
                 }
             }
         }
@@ -510,7 +510,7 @@ final class TextCSSTests: XCTestCase {
                 var catalog = ExactFontCatalog()
                 withUnsafePointer(to: &face) { row in
                     catalog.faces = row; catalog.count = 1
-                    withUnsafePointer(to: &catalog) { engine.install($0) }
+                    engine.install(TextEngine.FontCatalog(catalog))
                 }
             }
         }
@@ -597,7 +597,7 @@ final class TextCSSTests: XCTestCase {
             rows.withUnsafeMutableBufferPointer { buffer in
                 var catalog = ExactFontCatalog()
                 catalog.faces = UnsafePointer(buffer.baseAddress); catalog.count = buffer.count
-                withUnsafePointer(to: &catalog) { engine.install($0) }
+                engine.install(TextEngine.FontCatalog(catalog))
             }
         }
         // The kernel's FontVariantLigatures bits: 1 common-ligatures,

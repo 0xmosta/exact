@@ -55,6 +55,12 @@ final class FieldChromeCache: @unchecked Sendable {
     /// settings form's `UITextField` is; the kind is in the low two bits.
     static let cell: UInt8 = 4
 
+    /// The body and bar item fonts at the traits `configure` last took, read from any thread
+    var fonts: (body: UIFont, barItem: UIFont) {
+        lock.lock(); defer { lock.unlock() }
+        return (body, barItem)
+    }
+
     @discardableResult
     func configure(_ next: UITraitCollection) -> Bool {
         precondition(Thread.isMainThread)
@@ -212,14 +218,14 @@ extension TextEngine {
         guard let ctx else { return ExactControlFont() }
         let engine = Unmanaged<TextEngine>.fromOpaque(ctx).takeUnretainedValue()
         guard let cache = engine.fieldChrome else { return ExactControlFont() }
-        let font = Owner.shared.callMain {
-            if kind == 0 { return cache.body }
-            if kind == 5 { return cache.barItem }
-            return engine.buttonMeasurements?.font(kind) ?? cache.body
-        }
+        // The body and bar item fonts are the cache's; a button's is read from UIKit's button, on main
+        let fonts = cache.fonts
+        let font = kind == 0 ? fonts.body : kind == 5 ? fonts.barItem
+            : Owner.shared.callMain { engine.buttonMeasurements?.font(kind) ?? fonts.body }
         if kind == 0 || engine.platformControlID == nil { engine.registerControlFont(font, family: family) }
         let weight = UInt16(controlWeight(font)), italic = font.fontDescriptor.symbolicTraits.contains(.traitItalic)
-        if kind == 0 { Owner.shared.callMain { engine.painter?.registerControlFont(font, family: family) } }
+        // The painter's, before main reads what this job made (`Owner.postMain`)
+        if kind == 0 { Owner.shared.postMain { engine.painter?.registerControlFont(font, family: family) } }
         return ExactControlFont(family: engine.platformControlName.bytes.assumingMemoryBound(to: UInt8.self), family_len: engine.platformControlName.length,
                                 size: Float(font.pointSize), weight: weight, italic: italic ? 1 : 0)
     }

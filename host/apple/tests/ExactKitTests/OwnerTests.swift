@@ -43,6 +43,21 @@ final class OwnerTests: XCTestCase {
         Owner.shared.sync { XCTAssertEqual(Owner.shared.pendingScrollsForTests, 0) }
     }
 
+    /// A call the owner posts for main holds no job, and main has run it, on main, by the time a `sync` returns.
+    func testAPostForMainHoldsNoJobAndRunsBeforeMainReadsAResult() {
+        var ranOnMain = false
+        let continued = DispatchSemaphore(value: 0)
+        Owner.shared.post {
+            Owner.shared.postMain { ranOnMain = Thread.isMainThread }
+            continued.signal()
+        }
+        // Main serves nothing while it waits here: a post that waited for main would never signal
+        XCTAssertEqual(continued.wait(timeout: .now() + 5), .success, "the owner went on without main")
+        XCTAssertFalse(ranOnMain)
+        Owner.shared.sync {}
+        XCTAssertTrue(ranOnMain)
+    }
+
     func testNestedSyncOnTheOwnerRunsInline() {
         let value = Owner.shared.sync { Owner.shared.sync { 7 } + 1 }
         XCTAssertEqual(value, 8)

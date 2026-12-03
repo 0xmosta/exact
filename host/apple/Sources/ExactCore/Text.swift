@@ -691,33 +691,30 @@ package final class TextEngine {
     /// Replace this session's plan-scoped catalog before layout. A fresh
     /// residency namespace prevents old accepted font identities from aliasing
     /// the candidate; checkpoints retain and restore their original namespace.
-    package func install(_ pointer: UnsafePointer<ExactFontCatalog>?) {
+    /// `keepingAnswers`: the painter takes the catalog its measurer already
+    /// installed, so the shared table holds only answers made under it.
+    package func install(_ fonts: FontCatalog?, keepingAnswers: Bool = false) {
         presentation?.reset()
         clearFonts()
         residency = TextResidency(softTargetBytes: residency.softTargetBytes)
         residency.keepsAnswers = !publishes
-        dropMeasuredBreaks()
+        dropMeasuredBreaks(keepingAnswers: keepingAnswers)
         catalog.removeAll(keepingCapacity: true)
         familyStacks.removeAll()
         canvasTextCache = nil
-        guard let value = pointer?.pointee else { return }
-        let rows = UnsafeBufferPointer(start: value.faces, count: value.count)
+        guard let fonts else { return }
         var staged: [Int: [RegisteredFace]] = [:]
         var failed = Set<Int>()
-        for row in rows {
-            let stack = Int(row.stack)
-            if let name = row.family, row.family_len > 0 {
-                let name = String(decoding: UnsafeBufferPointer(start: name, count: row.family_len), as: UTF8.self)
-                if familyStacks[name] == nil { familyStacks[name] = stack }
-            }
-            let name = row.family.map { String(decoding: UnsafeBufferPointer(start: $0, count: row.family_len), as: UTF8.self) } ?? ""
-            if row.source_len == 0 {
+        for row in fonts.faces {
+            let stack = row.stack
+            if let name = row.family, !name.isEmpty, familyStacks[name] == nil { familyStacks[name] = stack }
+            let name = row.family ?? ""
+            if row.sourceLength == 0 {
                 if stack < 8 { continue }
                 staged[stack, default: []] += installedMember(name, generic: row.weight == 1)
                 continue
             }
-            guard let sourceBytes = row.source else { failed.insert(stack); continue }
-            let source = String(decoding: UnsafeBufferPointer(start: sourceBytes, count: row.source_len), as: UTF8.self)
+            guard let source = row.source else { failed.insert(stack); continue }
             guard URL(string: source)?.scheme == nil, !source.hasPrefix("/"),
                   let descriptors = descriptors(source), let descriptor = descriptors.first else {
                 failed.insert(stack)
@@ -726,11 +723,11 @@ package final class TextEngine {
             if let url = fontURL(source) { pendingFonts.append(url) }
             // One declared weight is pinned on the axis now; a range is set
             // per request (`RegisteredFace.drawn`).
-            let weights = Int(row.weight)...max(Int(row.weight), Int(row.weight_max))
-            let stretches = CGFloat(row.stretch_min) / 10...CGFloat(max(row.stretch_min, row.stretch_max)) / 10
+            let weights = row.weight...max(row.weight, row.weightMax)
+            let stretches = CGFloat(row.stretchMin) / 10...CGFloat(max(row.stretchMin, row.stretchMax)) / 10
             staged[stack, default: []].append(RegisteredFace(
-                family: name, generic: nil, weights: weights, stretches: stretches, italic: row.italic != 0,
-                descriptor: weights.count == 1 ? Self.declaredFace(descriptor, weight: Int(row.weight)) : descriptor))
+                family: name, generic: nil, weights: weights, stretches: stretches, italic: row.italic,
+                descriptor: weights.count == 1 ? Self.declaredFace(descriptor, weight: row.weight) : descriptor))
         }
         for stack in failed {
             staged.removeValue(forKey: stack)
@@ -955,8 +952,8 @@ package final class TextEngine {
     private(set) package var namespace = 0
 
     /// A new identity namespace (a font catalog, a restored checkpoint) keys nothing here.
-    private func dropMeasuredBreaks() {
-        answers?.clear()
+    private func dropMeasuredBreaks(keepingAnswers: Bool = false) {
+        if !keepingAnswers { answers?.clear() }
         namespace += 1
         measuredBreakCache.removeAll(keepingCapacity: true)
         measuredBreakOrder.removeAll(keepingCapacity: true)
@@ -1473,14 +1470,16 @@ package final class TextEngine {
     }
 
     /// The C ABI's synchronous font seam, invoked before the kernel asks its
-    /// first text measurement; `ctx` is the session's engine.
-    /// `ctx` is the measurer: its painter installs the same catalog on
-    /// main while the owner waits (the catalog lives for this call).
+    /// first text measurement; `ctx` is the session's engine, the measurer.
+    /// Its painter takes a copy of the same catalog on main without the owner
+    /// waiting (`Owner.postMain`): main installs it before it reads what this
+    /// call's job made, and the owner measures with its own.
     package static let installFonts: ExactFontsFn = { ctx, catalog in
         guard let ctx else { return }
         let engine = Unmanaged<TextEngine>.fromOpaque(ctx).takeUnretainedValue()
-        engine.install(catalog)
-        if let painter = engine.painter { Owner.shared.callMain { painter.install(catalog) } }
+        let fonts = catalog.map { FontCatalog($0.pointee) }
+        engine.install(fonts)
+        if let painter = engine.painter { Owner.shared.postMain { painter.install(fonts, keepingAnswers: true) } }
     }
 
     /// The kernel's text measurer; `ctx` is the session's engine.

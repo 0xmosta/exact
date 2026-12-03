@@ -153,7 +153,7 @@ final class OwnerTextIOSTests: XCTestCase {
         var s = spec(4)
         s.runs[0].family = 1; s.strut = s.runs[0]
         let width: Float = 240
-        func withCatalog(_ body: (UnsafePointer<ExactFontCatalog>) -> Void) {
+        func withCatalog(_ body: (TextEngine.FontCatalog) -> Void) {
             let family = Array("Fixture".utf8), source = Array("fixture.ttf".utf8)
             family.withUnsafeBufferPointer { f in
                 source.withUnsafeBufferPointer { src in
@@ -164,7 +164,7 @@ final class OwnerTextIOSTests: XCTestCase {
                     withUnsafePointer(to: &face) { row in
                         var catalog = ExactFontCatalog()
                         catalog.faces = row; catalog.count = 1
-                        withUnsafePointer(to: &catalog, body)
+                        body(TextEngine.FontCatalog(catalog))
                     }
                 }
             }
@@ -179,6 +179,19 @@ final class OwnerTextIOSTests: XCTestCase {
         withCatalog { fresh.install($0) }
         let expected = [width, -1, -2].map { metrics(fresh, $0) }
         let expectedLines = LineGeometry(fresh.paragraph(s, width: CGFloat(width)))
+        // The painter's posted install keeps what its measurer published under the same catalog (`installFonts`)
+        do {
+            let painter = TextEngine.pair(resolve: { _ in nil }, read: { _ in data })
+            let measurer = painter.measuring
+            withCatalog { catalog in
+                measurer.install(catalog)
+                XCTAssertEqual(metrics(measurer, width), expected[0])
+                let offers = painter.answers?.observation.offers ?? 0
+                XCTAssertGreaterThan(offers, 0, "the measurer published its answer")
+                painter.install(catalog, keepingAnswers: true)
+                XCTAssertEqual(painter.answers?.observation.offers, offers, "kept for the painter")
+            }
+        }
         for painterFirst in [true, false] {
             let painter = TextEngine.pair(resolve: { _ in nil }, read: { _ in data })
             let measurer = painter.measuring

@@ -82,7 +82,7 @@ final class Canvas2DCaptureTests: XCTestCase {
                 face.stack = 8; face.weight = 400
                 withUnsafePointer(to: &face) { row in
                     var catalog = ExactFontCatalog(); catalog.faces = row; catalog.count = 1
-                    withUnsafePointer(to: &catalog) { engine.install($0) }
+                    engine.install(TextEngine.FontCatalog(catalog))
                 }
             }
         }
