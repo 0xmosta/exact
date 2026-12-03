@@ -283,14 +283,17 @@ the session's own gets the platform's tall title row: an empty unified toolbar o
 the page, whatever its `viewport-fit`. The area is that row beside the traffic lights,
 and `exactViewport().displayMode` is `window-controls-overlay`.
 
-With `viewport-fit="cover"` and no toolbar, AppKit reserves part of the title bar for
-dragging the window. It excludes visible, enabled native controls that accept first
-responder, such as a standard button. A painted pressable can lie inside the drag
-region even with `app-region="no-drag"`. The Mac agent sends `tap` inside the app.
-A reply with `windowDrag=true` means a mouse press at that point may move the window
-even though the agent ran the action. Use the overlay for a title row with custom
-pressables. Its controls receive clicks and its empty ground keeps the system's
-window drag and double click.
+Under a Mac title bar AppKit keeps the title bar for moving the window, less the
+visible, enabled native controls that accept first responder, such as a standard
+button. A box the page paints there is not one. On macOS 27 a click presses it, in
+the overlay's row and under `viewport-fit="cover"` alone (inside an
+`app-region="drag"` region, once the box says `no-drag`), and a drag from it moves
+the window and presses nothing, `no-drag` or not. A report on
+macOS 26.6 has the click lost without the overlay, so use the overlay for a title
+row with custom pressables, and put what takes a drag of its own below the title
+bar. The Mac agent refuses a held contact's `move` that went down in that part of
+the title bar. The row's empty ground keeps the system's window drag and double
+click.
 
 On Windows, the manifest can enable the overlay if the first plan loaded into
 the window declares an app region. The app extends into the title bar beside the native caption buttons.
