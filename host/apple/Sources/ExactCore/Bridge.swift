@@ -307,9 +307,12 @@ package final class Runtime {
     /// Main-thread admission before an event enters the runner, including posted jobs.
     package var beforeEvent: (() -> Void)?
     /// While a restart's reset tears the old tree's views down (Session `presentCommitted`): the one entry every
-    /// batch-answering call takes, so this runtime, which replaces that tree, takes none of them before its committed
-    /// batch lands. Each answers an empty batch, the runtime untouched, and is named in `heldCalls` (its method, by
-    /// `#function`), which ExactKit's ResetGate drops or replays once the batch is in.
+    /// batch-answering call takes on main, so this runtime, which replaces that tree, takes none the teardown sets
+    /// off before its committed batch lands. Each answers an empty batch, the runtime untouched, and is named in
+    /// `heldCalls` (its method, by `#function`), which ExactKit's ResetGate drops or replays once the batch is in.
+    /// Only the main thread reads or writes `held` and `heldCalls`: the teardown runs there, so every call it sets
+    /// off is made there. A call on another thread is never held: one of `later`'s on the owner passed this entry
+    /// on main when it was queued, and on the owner only its lease refuses it; a headless session has no reset.
     package var held = false
     package private(set) var heldCalls: [String] = []
     /// The batch-answering calls `on` let through on main: a test's spy on what reached the runtime.
@@ -317,10 +320,14 @@ package final class Runtime {
     package static let heldBatch = { var batch = Batch(ops: [], timers: false, motion: false, clock: nil, error: nil); batch.held = true; return batch }()
     package func takeHeldCalls() -> [String] { defer { heldCalls = [] }; return heldCalls }
     /// Whether held; if so, `caller` is named in `heldCalls` (a call held outside `on`: `selection`, a notice's `later`).
-    package func holds(_ caller: String = #function) -> Bool { if held { heldCalls.append(caller) }; return held }
+    package func holds(_ caller: String = #function) -> Bool {
+        guard Thread.isMainThread, held else { return false }
+        heldCalls.append(caller)
+        return true
+    }
     /// `layout`: an entry that is no event (a layout report, a page fact), which admits nothing (`beforeEvent`)
     package func enter(_ caller: String = #function, layout: Bool = false) -> Bool {
-        if !held, !layout, Thread.isMainThread { beforeEvent?() }
+        if !layout, Thread.isMainThread, !held { beforeEvent?() }
         return holds(caller)
     }
     package func on(layout: Bool = false, _ body: () -> Batch, caller: String = #function) -> Batch {

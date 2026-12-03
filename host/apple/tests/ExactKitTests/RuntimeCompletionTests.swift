@@ -175,6 +175,23 @@ final class RuntimeCompletionTests: XCTestCase {
         XCTAssertEqual(readOnMain, [true])
     }
 
+    /// A reset's hold is the main thread's. A deferred call was asked for before the reset began, so the owner runs
+    /// it during the reset and names it nowhere.
+    func testADeferredCallTheOwnerReachesDuringAResetIsNotHeld() {
+        let runtime = Runtime()
+        defer { runtime.destroy() }
+        let ownerBusy = DispatchSemaphore(value: 0)
+        var replies: [RuntimeCompletion] = []
+        Owner.shared.post { ownerBusy.wait() }
+        runtime.later([{ $0.pump(now: 10) }]) { replies.append($0) }
+        runtime.held = true
+        ownerBusy.signal()
+        Owner.shared.sync {}
+        runtime.held = false
+        XCTAssertEqual(replies.map(\.batch.held), [false], "the call ran")
+        XCTAssertEqual(runtime.takeHeldCalls(), [], "the owner named no call")
+    }
+
     func testADeferredSequenceChecksTheLeaseBeforeEachCall() {
         let runtime = Runtime()
         defer { runtime.destroy() }
