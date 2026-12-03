@@ -1277,8 +1277,10 @@ a module's permission (`prefer permission.notifications granted`, `denied` or
 `prompt`) also lead a test or the file, and may change between steps. Other
 single-value page facts, such as `prefer online false`, use the drive's parser
 and aliases; quote numeric values. On the Chromium web host, `prefer safe-area "47 0 34 0"`
-sets the top, right, bottom and left safe-area insets in whole CSS pixels. The
-browser applies them to CSS `env()` values. Native hosts use the device's insets. Folds (`posture`, `segments`, `gap`) and mode
+sets the top, right, bottom and left safe-area insets for CSS `env()` and
+`exactViewport()`, even at the same viewport size. Each inset is a whole number
+from 0 to 10,000 CSS pixels. Starting a fresh session clears the override.
+Native hosts use the device's insets. Folds (`posture`, `segments`, `gap`) and mode
 pins require a drive. Defaults
 merge by resolved fact name, so aliases override each other; duplicate leading
 lines for one fact are errors. A bad name or value fails that test at its line.

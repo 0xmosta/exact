@@ -74,7 +74,7 @@ export function preferGroups(facts) {
     if ((Object.hasOwn(PREFERENCES, name) ? PREFERENCES[name] : []).includes(value)) media[name] = value;
     else if (name === 'safe-area') {
       const edges = String(value).trim().split(/\s+/);
-      if (edges.length !== 4 || edges.some(v => !/^\d+$/.test(v) || Number(v) > 2147483647)) throw new MalformedOperation(`prefer safe-area: expected four nonnegative integers (top right bottom left in CSS px), got ${value}`);
+      if (edges.length !== 4 || edges.some(v => !/^\d+$/.test(v) || Number(v) > 10_000)) throw new MalformedOperation(`prefer safe-area: expected four integers from 0 to 10000 (top right bottom left in CSS px), got ${value}`);
       page[name] = edges.map(Number).join(' ');
     }
     else if ((Object.hasOwn(PAGE_FACTS, name) ? PAGE_FACTS[name] : []).includes(String(value))) page[name] = PAGE_FACTS[name][0] === 'true' ? String(value) === 'true' : String(value);

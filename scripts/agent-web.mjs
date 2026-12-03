@@ -717,6 +717,8 @@ async function openWebUnlocked({
             throw new Error(`prefer safe-area: this browser could not set the insets: ${error.message}`);
           }
           safeArea = edges;
+          // CDP changes the CSS insets without a window resize to refresh the viewport facts.
+          await evaluate(() => dispatchEvent(new Event('resize')));
           await frame();
         }
         const reply = await preferWeb({ media, page: otherPage, fold, mode, emulated, call, evaluate, frame, ask, scale });

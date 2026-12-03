@@ -4,6 +4,7 @@ import { createServer } from 'node:http';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { failureMark, runTests, stateExpectation, stateHolds, unarranged } from './agent-test.mjs';
+import { open } from './agent.mjs';
 import { serveBuildTree } from '../host/web/serve.mjs';
 import { fileURLToPath } from 'node:url';
 import { engineTests } from './coverage.mjs';
@@ -497,4 +498,95 @@ test "held exactTimeout and AbortSignal.timeout skip clock settle and fire on cl
     expect(result.results.map(t => t.failures)).toEqual([[], []]);
     expect([result.passed, result.failed]).toEqual([2, 0]);
   } finally { server.close(); rmSync(dir, { recursive: true, force: true }); }
+}, 180_000);
+
+const treeText = async (session, id) => (await session.tree(id, { shallow: true })).nodes[0].props.text;
+const insetCSS = session => session.carrier.evaluate("getComputedStyle(document.querySelector('[data-testid=insets]')).paddingTop");
+
+engineTest.chromium.each([
+  ['AX states', async drive => {
+    const session = await drive();
+    const { ax } = await session.tree(null, { ax: true });
+    const states = id => ax.elements.find(e => e.testId === id && e.via === 'self')?.states;
+    expect({ orientation: states('vol')?.orientation, busy: states('feed')?.busy })
+      .toEqual({ orientation: 'vertical', busy: true });
+  }],
+  ['safe-area insets', async drive => {
+    const session = await drive();
+    const viewport = (await session.layout()).viewport;
+    const edges = '47 0 34 0';
+    expect(await treeText(session, 'insets')).toBe('0 0 0 0');
+    expect(await session.prefer({ 'safe-area': edges })).toHaveProperty('page.safe-area', edges);
+    expect(await insetCSS(session)).toBe('47px');
+    expect((await session.layout()).viewport).toEqual(viewport);
+    expect(await treeText(session, 'insets')).toBe(edges);
+    const fresh = await drive(session.carrier);
+    expect(fresh.carrier).toBe(session.carrier);
+    expect(await insetCSS(fresh)).toBe('0px');
+    expect(await treeText(fresh, 'insets')).toBe('0 0 0 0');
+  }],
+  ['safe-area refusal before changing the page', async drive => {
+    const session = await drive();
+    const scroller = "document.querySelector('[data-testid=scroller]')";
+    await session.prefer({ 'safe-area': '10 0 0 0' });
+    await session.carrier.evaluate(`${scroller}.scrollTop = 250`);
+    const read = async () => [await insetCSS(session), await session.carrier.evaluate(`${scroller}.scrollTop`)];
+    expect(await read()).toEqual(['10px', 250]);
+    const reply = await session.prefer({ 'safe-area': '40000000 0 0 0' }).catch(error => error.message);
+    expect(await read()).toEqual(['10px', 250]);
+    expect(reply).toMatch(/prefer safe-area.*0 to 10000.*40000000/);
+  }],
+  ['root-font-size after the resize action', async drive => {
+    const session = await drive();
+    await session.clock('settle');
+    expect(await treeText(session, 'rem-size')).toBe('16');
+    await session.prefer({ 'root-font-size': 24 });
+    expect(await treeText(session, 'rem-size')).toBe('24');
+  }],
+])('web driver reports %s', async (_, check) => {
+  const root = fileURLToPath(new URL('..', import.meta.url));
+  const dir = mkdtempSync(join(root, 'target/web-driver-2781-'));
+  const dist = join(dir, 'dist');
+  let session;
+  try {
+    writeFileSync(join(dir, 'app.json'), JSON.stringify({
+      name: 'driver-2781',
+      app: { id: 'com.exact.test.driver2781', name: 'driver-2781' },
+      host: { web: {} },
+    }));
+    writeFileSync(join(dir, 'app.contract'), `shape Insets
+  safeAreaTop: number
+  safeAreaRight: number
+  safeAreaBottom: number
+  safeAreaLeft: number
+
+component App
+  resource viewport = exactViewport() as shape Insets
+  state remWidth = 0
+  action resized(width: number, height: number)
+    remWidth = width
+  view
+    column
+      text "40" role="slider" aria-label="Volume" aria-orientation="vertical" aria-valuenow=40 aria-valuemin=0 aria-valuemax=100 tabindex=0 testId="vol"
+      column role="feed" aria-label="Events" aria-busy=true testId="feed"
+        column role="article" aria-label="One"
+          text "One"
+      text \`\${viewport.safeAreaTop} \${viewport.safeAreaRight} \${viewport.safeAreaBottom} \${viewport.safeAreaLeft}\` testId="insets" padding-top="env(safe-area-inset-top)"
+      scroll testId="scroller" height=100
+        box height="calc(600px - env(safe-area-inset-top))"
+      box width="1rem" height=1 resize=resized
+      text \`\${remWidth}\` testId="rem-size"
+`);
+    const built = spawnSync(process.execPath, ['host/web/build.mjs', 'driver-2781'], {
+      cwd: root,
+      env: { ...process.env, EXACT_APP_DIR: dir, EXACT_WEB_DIST: dist },
+      encoding: 'utf8',
+      timeout: 150_000,
+    });
+    expect(built.status, built.stdout + built.stderr).toBe(0);
+    await check(async reuse => session = await open({ host: 'web', app: dir, webDist: dist, reuse }));
+  } finally {
+    await session?.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
 }, 180_000);
