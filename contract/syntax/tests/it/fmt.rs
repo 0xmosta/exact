@@ -495,3 +495,32 @@ fn a_package_substitute_keeps_its_json_value() {
     let src = "test \"t\" on linux\n  prefer extension device.powerState={\"lowPowerMode\":true} // on\n  clock settle\n  prefer extension serial.ports=[1, 2]\n  clock settle\n  prefer extension device.powerState=clear\n";
     assert_eq!(preserved(src), src);
 }
+
+#[test]
+fn statement_value_match_empty_case_arms_round_trip() {
+    let src = "\
+enum Drag
+  \"idle\"
+  \"moving\"
+  \"done\"
+
+component A
+  state drag: Drag = \"idle\"
+  state n = 0
+  action go
+    match drag
+      case \"idle\"
+        // nothing to do
+      case \"moving\"
+        n = 1
+      case \"done\"
+  action only
+    match drag
+      case \"idle\"
+      else
+        n = 2
+  view
+    text \"\"
+";
+    assert_eq!(preserved(src), src);
+}

@@ -32,8 +32,10 @@ syntax, `{ … }` for repetition, and quoted text for literal tokens. `NL`, `IND
 and `DEDENT` describe logical line boundaries. `block(X)` means an indented run of
 `X` entries, `NL [ INDENT { X } DEDENT ]`; blank and comment-only lines do not
 count as entries. Most bodies may be empty (a shape, a style, `props`, an action,
-a `for` body, a `case` arm, a test). The bodies of `if`/`else`,
-a `keyframes` or `font` block, and a component need at least one entry.
+a `for` body, an option `match`'s `case` arm, a statement value `match`'s
+`case` arm, a test). The bodies of `if`/`else`, a value `match`'s `else`,
+a view value or platform `match`'s `case` arm, a `keyframes` or `font` block,
+and a component need at least one entry.
 
 - A UTF-8 file may begin with one byte order mark (U+FEFF). Formatting preserves
   it; source spans count its three bytes in the first line's columns.
@@ -852,8 +854,10 @@ type, written once; the first arm whose literal `==` the subject is chosen, and
 a case for every value (`type-match-missing` names those it lacks), so a member
 added to an enum is refused where it is not handled. Over a `string` or
 `number`, an expression `match` needs `else`; a view or action `match` does
-not, and with no arm matching shows or does nothing. The subject is evaluated
-once. `case _` is refused with `else`.
+not, and with no arm matching shows or does nothing. In an action, a `case`
+arm may be empty (doing nothing for that value while counting toward
+exhaustiveness); `else` and a view value `match`'s `case` arms need a
+body. The subject is evaluated once. `case _` is refused with `else`.
 
 ```contract
 fn workflowName(status: string): string = match status {

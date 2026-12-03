@@ -175,7 +175,7 @@ impl Parser {
                 if field == "platform" && matches!(&**base, Expr::Ident(..))
         );
         if !is_platform && self.at_value_case_block() {
-            let arms = self.value_match_block(|p| p.node())?;
+            let arms = self.value_match_block(false, |p| p.node())?;
             let some =
                 super::value_match::block_match(span, arms, |cond, then, otherwise, span| {
                     Node::When {

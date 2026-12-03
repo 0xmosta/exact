@@ -34,6 +34,9 @@ impl Case {
     }
 }
 
+/// Parsed arms of a block value `match`: literal `case` arms and an optional `else`.
+type ValueMatchArms<T> = (Vec<(Case, Vec<T>)>, Option<Vec<T>>);
+
 impl Parser {
     /// Whether the token `ahead` places on is a value `case`: `case` then a
     /// string, a number, a negative number or a bool.
@@ -185,11 +188,15 @@ impl Parser {
 
     /// The block form's arms, after `match subject` and its newline: each
     /// `case` line with its block, then perhaps `else` with its block.
+    /// When `allow_empty_case` is true (statement `match`), a `case` arm may
+    /// have no statements; `else` always requires a non-empty body.
     #[inline(never)]
     pub(super) fn value_match_block<T>(
         &mut self,
+        allow_empty_case: bool,
         mut parse: impl FnMut(&mut Self) -> R<T>,
-    ) -> R<(Vec<(Case, Vec<T>)>, Option<Vec<T>>)> {
+    ) -> R<ValueMatchArms<T>> {
+        debug_assert!(matches!(self.peek_kind(), TokenKind::Indent));
         self.next(); // the block's Indent
         let mut arms: Vec<(Case, Vec<T>)> = Vec::new();
         let mut otherwise = None;
@@ -218,15 +225,20 @@ impl Parser {
             let cases: Vec<Case> = arms.iter().map(|(c, _)| c.clone()).collect();
             let case = self.value_case(&cases)?;
             self.newline()?;
-            let body = self.required_block(case.span, "case", &mut parse)?;
+            let body = if allow_empty_case {
+                self.block(&mut parse)?
+            } else {
+                self.required_block(case.span, "case", &mut parse)?
+            };
             arms.push((case, body));
         }
+        debug_assert!(!arms.is_empty());
         Ok((arms, otherwise))
     }
 
     /// An action's `match subject` over value cases (see `block_match`).
     pub(super) fn stmt_value_match(&mut self, subject: Expr, span: Span) -> R<Stmt> {
-        let arms = self.value_match_block(|p| p.stmt())?;
+        let arms = self.value_match_block(true, |p| p.stmt())?;
         let (name, some) = block_match(span, arms, |cond, then, otherwise, span| Stmt::If {
             cond,
             then,
@@ -247,7 +259,7 @@ impl Parser {
 /// `if`/`else if` chain that `branch` builds. Its bound name and block.
 pub(super) fn block_match<T>(
     span: Span,
-    (arms, otherwise): (Vec<(Case, Vec<T>)>, Option<Vec<T>>),
+    (arms, otherwise): ValueMatchArms<T>,
     branch: impl Fn(Expr, Vec<T>, Vec<T>, Span) -> T,
 ) -> (String, Vec<T>) {
     let name = value_match_name(span, otherwise.is_none());
