@@ -49,7 +49,11 @@ impl Script {
             .changed
             .wait_timeout_while(started, HANG, |s| !s.iter().any(|r| r.url == url))
             .unwrap();
-        assert!(started.iter().any(|r| r.url == url), "{url} did not start");
+        let did = started.iter().any(|r| r.url == url);
+        // A panic that holds `started` poisons it, and retirement, which
+        // unwraps it in the core's drop, then aborts the test process.
+        drop(started);
+        assert!(did, "{url} did not start");
     }
 
     /// How many have started, after a moment for any that would.
@@ -71,12 +75,12 @@ impl Script {
     }
 
     pub(super) fn take(&self, url: &str) -> Started {
-        let mut started = self.started.lock().unwrap();
-        let at = started
-            .iter()
-            .position(|s| s.url == url)
-            .unwrap_or_else(|| panic!("{url} did not start"));
-        started.remove(at)
+        let taken = {
+            let mut started = self.started.lock().unwrap();
+            let at = started.iter().position(|s| s.url == url);
+            at.map(|at| started.remove(at))
+        };
+        taken.unwrap_or_else(|| panic!("{url} did not start"))
     }
 }
 

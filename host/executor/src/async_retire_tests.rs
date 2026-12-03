@@ -14,7 +14,19 @@ impl exact_runner::HostWork for TestWork {}
 const HANG: Duration = Duration::from_secs(10);
 const GRANTS: &str = "net.fetch https://*.example.test";
 
+/// What `read` takes from the state, the lock released before the caller
+/// asserts on it: a panic that holds the lock poisons it, and `Core`'s drop,
+/// which unwraps it, then aborts the test process.
+fn read_state<T>(shared: &Shared, read: impl FnOnce(&State) -> T) -> T {
+    let state = shared.state.lock().unwrap();
+    read(&state)
+}
+
 fn wait(core: &Core, until: impl Fn(&State) -> bool) {
+    wait_for(core, "retirement did not release its physical work", until);
+}
+
+fn wait_for(core: &Core, message: &str, until: impl Fn(&State) -> bool) {
     let state = core.shared.state.lock().unwrap();
     let (state, _) = core
         .shared
@@ -23,27 +35,47 @@ fn wait(core: &Core, until: impl Fn(&State) -> bool) {
         .unwrap();
     let done = until(&state);
     drop(state);
-    assert!(done, "retirement did not release its physical work");
+    assert!(done, "{message}");
 }
 
-fn zero(state: &State) {
-    assert_eq!(state.bytes, [0, 0]);
-    assert_eq!(state.counts, [0, 0]);
-    assert_eq!(
+fn zero(shared: &Shared) {
+    let (
+        bytes,
+        counts,
+        (light, agains, streams, fenced_bytes),
+        blocking,
+        in_flight,
+        origins_empty,
+        uploads_empty,
+        downloads_empty,
+        running_empty,
+    ) = read_state(shared, |state| {
         (
-            state.light,
-            state.agains,
-            state.streams.len(),
-            state.fenced_bytes
-        ),
-        (0, 0, 0, 0)
-    );
-    assert!(!state.book.blocking);
-    assert_eq!(state.book.in_flight, 0);
-    assert!(state.book.origins.iter().all(HashMap::is_empty));
-    assert!(state.book.uploads.is_empty());
-    assert!(state.book.downloads.is_empty());
-    assert!(state.running.is_empty());
+            state.bytes,
+            state.counts,
+            (
+                state.light,
+                state.agains,
+                state.streams.len(),
+                state.fenced_bytes,
+            ),
+            state.book.blocking,
+            state.book.in_flight,
+            state.book.origins.iter().all(HashMap::is_empty),
+            state.book.uploads.is_empty(),
+            state.book.downloads.is_empty(),
+            state.running.is_empty(),
+        )
+    });
+    assert_eq!(bytes, [0, 0]);
+    assert_eq!(counts, [0, 0]);
+    assert_eq!((light, agains, streams, fenced_bytes), (0, 0, 0, 0));
+    assert!(!blocking);
+    assert_eq!(in_flight, 0);
+    assert!(origins_empty);
+    assert!(uploads_empty);
+    assert!(downloads_empty);
+    assert!(running_empty);
 }
 
 struct Gate(Arc<(Mutex<bool>, std::sync::Condvar)>);
@@ -58,7 +90,9 @@ impl Gate {
              .1
             .wait_timeout_while(state, HANG, |open| !*open)
             .unwrap();
-        assert!(*state, "held operation was not released");
+        let open = *state;
+        drop(state);
+        assert!(open, "held operation was not released");
     }
     fn release(&self) {
         *self.0 .0.lock().unwrap() = true;
@@ -114,22 +148,22 @@ fn retirement_discards_undrained_outcomes_reasks_and_fenced_requests() {
     });
     wait(&core, |s| s.running.iter().all(|r| r.terminal));
     core.again(2, RequestClass::Local).unwrap();
-    assert_eq!(core.shared.state.lock().unwrap().light, 2);
+    assert_eq!(read_state(&core.shared, |s| s.light), 2);
     {
         let mut state = core.shared.state.lock().unwrap();
         state.ordered_barrier = true;
     }
     core.run(job(3, Request::get("https://b.example.test/")), None)
         .unwrap();
-    assert!(!core.shared.state.lock().unwrap().fenced.is_empty());
+    assert!(!read_state(&core.shared, |s| s.fenced.is_empty()));
     core.retire();
-    let logical = core.shared.state.lock().unwrap().counts;
+    let logical = read_state(&core.shared, |s| s.counts);
     physical
         .sink
         .end(Err(ibex2::stdlib::fetch_async::aborted()));
     drop(physical);
     wait(&core, |s| s.running.is_empty());
-    zero(&core.shared.state.lock().unwrap());
+    zero(&core.shared);
     assert_eq!(
         logical,
         [0, 0],
@@ -165,22 +199,16 @@ fn retirement_releases_a_parked_uploads_waiting_charge() {
     )
     .unwrap();
     wait(&core, |s| s.book.sized.contains_key(&2));
-    let physical = core
-        .shared
-        .state
-        .lock()
-        .unwrap()
-        .running
-        .iter()
-        .find(|r| r.ticket == 1)
-        .unwrap()
-        .charge;
+    let physical = read_state(&core.shared, |s| {
+        s.running.iter().find(|r| r.ticket == 1).map(|r| r.charge)
+    })
+    .unwrap();
     core.retire();
-    assert_eq!(core.shared.state.lock().unwrap().bytes, [0, physical]);
+    assert_eq!(read_state(&core.shared, |s| s.bytes), [0, physical]);
     held.sink.end(Err(ibex2::stdlib::fetch_async::aborted()));
     drop(held);
     wait(&core, |s| s.running.is_empty() && s.bytes == [0, 0]);
-    zero(&core.shared.state.lock().unwrap());
+    zero(&core.shared);
 }
 
 #[test]
@@ -210,12 +238,17 @@ fn retirement_waits_for_sizing_and_reading_threads_to_return() {
         )
         .unwrap();
         started.recv_timeout(HANG).unwrap();
-        let charged = core.shared.state.lock().unwrap().bytes;
+        // The start has let go: only the held reader keeps the run.
+        wait_for(&core, "the held reader did not reach its charge", |s| {
+            s.book.uploads.len() == usize::from(phase != ReaderPhase::Size)
+                && s.running.iter().all(|r| r.live == 1)
+        });
+        let charged = read_state(&core.shared, |s| s.bytes);
         core.retire();
-        assert_eq!(core.shared.state.lock().unwrap().bytes, charged);
+        assert_eq!(read_state(&core.shared, |s| s.bytes), charged);
         held.release();
         wait(&core, |s| s.running.is_empty() && s.bytes == [0, 0]);
-        zero(&core.shared.state.lock().unwrap());
+        zero(&core.shared);
         assert!(woke.try_recv().is_err());
     }
 }
@@ -243,17 +276,17 @@ fn a_retired_upload_waits_for_both_its_sending_hop_and_its_buffer() {
         if buffer_first {
             drop(buffer);
             wait(&core, |s| s.book.uploads.values().all(|u| !u.buffer));
-            assert_eq!(core.shared.state.lock().unwrap().book.uploads.len(), 1);
+            assert_eq!(read_state(&core.shared, |s| s.book.uploads.len()), 1);
             held.sink.end(Err(ibex2::stdlib::fetch_async::aborted()));
         } else {
             held.sink.end(Err(ibex2::stdlib::fetch_async::aborted()));
             wait(&core, |s| s.running.is_empty());
-            assert_eq!(core.shared.state.lock().unwrap().bytes, [0, 4096]);
+            assert_eq!(read_state(&core.shared, |s| s.bytes), [0, 4096]);
             drop(buffer);
         }
         drop(held);
         wait(&core, |s| s.running.is_empty() && s.bytes == [0, 0]);
-        zero(&core.shared.state.lock().unwrap());
+        zero(&core.shared);
         while woke.try_recv().is_ok() {}
         core.waker()();
         assert!(woke.try_recv().is_err());
@@ -304,7 +337,7 @@ fn retirement_ends_queued_deadlines_even_while_disposal_is_blocked() {
     held.release();
     assert_eq!(threads, 0, "a queued deadline kept its own thread");
     wait(&core, |s| s.running.is_empty() && s.bytes == [0, 0]);
-    zero(&core.shared.state.lock().unwrap());
+    zero(&core.shared);
 }
 
 #[test]
@@ -325,15 +358,13 @@ fn a_retired_stream_keeps_its_place_until_its_transport_returns() {
     core.run(job(1, request), None).unwrap();
     started.recv_timeout(HANG).unwrap();
     core.retire();
-    {
-        let state = core.shared.state.lock().unwrap();
-        assert_eq!((state.streams.len(), state.streams.network), (1, 1));
-    }
-    assert_ne!(core.shared.state.lock().unwrap().bytes, [0, 0]);
+    let streams = read_state(&core.shared, |s| (s.streams.len(), s.streams.network));
+    assert_eq!(streams, (1, 1));
+    assert_ne!(read_state(&core.shared, |s| s.bytes), [0, 0]);
     *release.0.lock().unwrap() = true;
     release.1.notify_all();
     wait(&core, |s| s.running.is_empty());
-    zero(&core.shared.state.lock().unwrap());
+    zero(&core.shared);
     assert!(woke.try_recv().is_err());
 }
 
@@ -347,7 +378,7 @@ fn the_scripted_transport_ends_unanswered_exchanges_at_retirement() {
     core.retire();
     assert_eq!(script.wait(0), 0);
     wait(&core, |s| s.running.is_empty());
-    zero(&core.shared.state.lock().unwrap());
+    zero(&core.shared);
 }
 
 #[test]
@@ -387,7 +418,7 @@ fn late_physical_ends_release_both_lanes_without_waking_the_host() {
         }
         drop(ends);
         wait(&core, |s| s.running.is_empty());
-        zero(&core.shared.state.lock().unwrap());
+        zero(&core.shared);
         assert!(woke.try_recv().is_err());
     }
 }
@@ -408,13 +439,13 @@ fn a_retired_closure_keeps_its_thread_and_charge_until_it_returns() {
     )
     .unwrap();
     started.recv_timeout(HANG).unwrap();
-    let before = core.shared.state.lock().unwrap().bytes;
+    let before = read_state(&core.shared, |s| s.bytes);
     core.retire();
-    assert_eq!(core.shared.state.lock().unwrap().bytes, before);
-    assert!(core.shared.state.lock().unwrap().book.blocking);
+    assert_eq!(read_state(&core.shared, |s| s.bytes), before);
+    assert!(read_state(&core.shared, |s| s.book.blocking));
     release.send(()).unwrap();
     wait(&core, |s| s.running.is_empty());
-    zero(&core.shared.state.lock().unwrap());
+    zero(&core.shared);
     assert!(woke.try_recv().is_err());
 }
 
@@ -435,7 +466,9 @@ impl ibex2::stdlib::fetch::Transport for Held {
             .1
             .wait_timeout_while(state, HANG, |open| !*open)
             .unwrap();
-        assert!(*state, "transport was not released");
+        let open = *state;
+        drop(state);
+        assert!(open, "transport was not released");
         Err(ibex2::stdlib::fetch_async::aborted())
     }
 }
@@ -500,8 +533,8 @@ fn retained_handles_keep_no_machine_thread_or_permit_after_retirement() {
         );
         std::thread::yield_now();
     }
-    zero(&shared.state.lock().unwrap());
+    zero(&shared);
     waker();
     drop((reply, core));
-    zero(&shared.state.lock().unwrap());
+    zero(&shared);
 }
