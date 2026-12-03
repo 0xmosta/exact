@@ -159,7 +159,8 @@ fn untyped_json_by(v: &Value, out: &mut String, number: fn(f64, &mut String)) {
 
 /// A scroller's terms for its host's writer (LLP 1123 D13, D14) as the object the agent's `node`
 /// reply and the Apple host's `scrollTerms` op carry, each edge top right bottom left: `reach`,
-/// `reserved` (`null` where Exact reserves nothing), `keyboard`, `bandReaches` and `container`.
+/// `reserved` (`null` where Exact reserves nothing), `keyboard`, `bandReaches`, `container`, and
+/// `pinnedDepth` (`null` for a horizontal-only scroller or where unavailable).
 pub fn scroll_terms(t: &exact_kernel::ScrollTerms, out: &mut String) {
     use exact_num::Piece;
     out.push_str("{\"reach\":");
@@ -187,6 +188,11 @@ pub fn scroll_terms(t: &exact_kernel::ScrollTerms, out: &mut String) {
             out.push_str(if flag { "true" } else { "false" });
         }
         out.push(']');
+    }
+    out.push_str(",\"pinnedDepth\":");
+    match t.pinned_depth {
+        Some(d) => num(f64::from(d)).push_to(out),
+        None => out.push_str("null"),
     }
     out.push('}');
 }
@@ -375,4 +381,29 @@ pub(crate) fn after_key<'a>(json: &'a str, key: &str) -> Option<&'a str> {
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scroll_terms_serializes_pinned_depth_or_null() {
+        let mut t = exact_kernel::ScrollTerms {
+            reach: [47.0, 0.0, 34.0, 0.0],
+            reserved: [Some(97.0), None, Some(74.0), None],
+            keyboard: [0.0, 0.0, 300.0, 0.0],
+            band_reaches: [true, true, false, true],
+            container: [true, false, true, true],
+            pinned_depth: Some(56.0),
+        };
+        let mut out = String::new();
+        scroll_terms(&t, &mut out);
+        assert!(out.ends_with(",\"pinnedDepth\":56}"), "{out}");
+
+        t.pinned_depth = None;
+        out.clear();
+        scroll_terms(&t, &mut out);
+        assert!(out.ends_with(",\"pinnedDepth\":null}"), "{out}");
+    }
 }

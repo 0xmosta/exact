@@ -1173,5 +1173,9 @@ fn a_parent_with_a_ratio_and_hairline_borders_keeps_its_content_floor() {
 #[path = "scroll_terms_tests.rs"]
 mod scroll_terms;
 
+// A vertical scroller's pinned depth (LLP 1123 D14, "The pinned depth")
+#[path = "pinned_depth_tests.rs"]
+mod pinned_depth;
+
 #[path = "bar_region_tests.rs"]
 mod region;

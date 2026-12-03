@@ -628,6 +628,7 @@ fn under_the_owner_layout_a_batch_carries_the_terms_the_reach_and_the_placement_
         first[0]["scrollTerms"]["bandReaches"],
         serde_json::json!([true, true, true, true])
     );
+    assert_eq!(first[0]["scrollTerms"]["pinnedDepth"], serde_json::json!(0));
     assert_eq!(
         first[1],
         serde_json::json!({"op": "reach", "id": fill, "reach": [0, 0, 34, 0]})

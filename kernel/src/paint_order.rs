@@ -432,6 +432,117 @@ fn walk(arena: &NodeArena, slot: u32, out: &mut Vec<(ViewId, Placed)>) -> Potent
     potentials(&list)
 }
 
+/// Whether `child` under `parent` has a non-negative paint rank (i.e. does not paint behind
+/// `parent`'s in-flow content). Only a negative `z-index` gives a negative rank, so this never
+/// walks `child`'s subtree.
+pub(crate) fn child_rank_non_negative(arena: &NodeArena, parent: u32, child: u32) -> bool {
+    let beside = arena.node_type(child) == NodeType::Text && beside_exclusion(arena, parent);
+    let own = own_beside(arena, child, beside);
+    rank(&own, false) >= 0
+}
+
+/// Whether sibling `ca` (at index `ia`) paints above sibling `cb` (at index `ib`) under `parent`
+/// in LLP 1083.000's paint order. Fast-paths from `ca`/`cb`'s own rank bounds without walking
+/// subtrees whenever isolation cannot change the ordering, and memoizes full `child_ranks` and
+/// subtree potentials when isolation could matter.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn sibling_paints_above(
+    arena: &NodeArena,
+    parent: u32,
+    ca: u32,
+    ia: usize,
+    cb: u32,
+    ib: usize,
+    rank_cache: &mut crate::id::IdMap<u32, Vec<i64>>,
+    pot_cache: &mut crate::id::IdMap<u32, Potentials>,
+) -> bool {
+    if let Some(ranks) = rank_cache.get(&parent) {
+        return (ranks[ia], ia) > (ranks[ib], ib);
+    }
+    let beside = (arena.node_type(ca) == NodeType::Text || arena.node_type(cb) == NodeType::Text)
+        && beside_exclusion(arena, parent);
+    let own_a = own_beside(arena, ca, beside);
+    let own_b = own_beside(arena, cb, beside);
+    let (min_ra, max_ra) = (rank(&own_a, false), rank(&own_a, true));
+    let (min_rb, max_rb) = (rank(&own_b, false), rank(&own_b, true));
+    if (min_ra, ia) > (max_rb, ib) {
+        return true;
+    }
+    if (max_ra, ia) <= (min_rb, ib) {
+        return false;
+    }
+    let ranks = rank_cache
+        .entry(parent)
+        .or_insert_with(|| child_ranks(arena, parent, pot_cache));
+    (ranks[ia], ia) > (ranks[ib], ib)
+}
+
+/// Twice each child's paint rank under `parent`, in child order (LLP 1083.000 §2.4), matching
+/// [`Kernel::paint_order`]: skips subtrees of stacking/outside children whose potentials neither
+/// `decide` nor `contribution` reads, and memoizes subtree potentials in `pot_cache`.
+pub(crate) fn child_ranks(
+    arena: &NodeArena,
+    parent: u32,
+    pot_cache: &mut crate::id::IdMap<u32, Potentials>,
+) -> Vec<i64> {
+    fn subtree_potentials(
+        arena: &NodeArena,
+        slot: u32,
+        pot_cache: &mut crate::id::IdMap<u32, Potentials>,
+    ) -> Potentials {
+        if let Some(&pot) = pot_cache.get(&slot) {
+            return pot;
+        }
+        let children = arena.children(slot);
+        if children.is_empty() {
+            pot_cache.insert(slot, Potentials::default());
+            return Potentials::default();
+        }
+        let beside = beside_exclusion(arena, slot);
+        let mut records = Vec::with_capacity(children.len());
+        for &c in children {
+            let own = own_beside(arena, c, beside);
+            let pot = if own.stacks || own.outside {
+                Potentials::default()
+            } else {
+                subtree_potentials(arena, c, pot_cache)
+            };
+            records.push((own, pot));
+        }
+        let isolated = decide(&records);
+        let list: Vec<Child> = records
+            .into_iter()
+            .zip(isolated)
+            .map(|((own, potentials), isolated)| Child {
+                own,
+                isolated,
+                potentials,
+            })
+            .collect();
+        let out = potentials(&list);
+        pot_cache.insert(slot, out);
+        out
+    }
+    let children = arena.children(parent);
+    let beside = beside_exclusion(arena, parent);
+    let mut records = Vec::with_capacity(children.len());
+    for &c in children {
+        let own = own_beside(arena, c, beside);
+        let pot = if own.stacks || own.outside {
+            Potentials::default()
+        } else {
+            subtree_potentials(arena, c, pot_cache)
+        };
+        records.push((own, pot));
+    }
+    let isolated = decide(&records);
+    records
+        .iter()
+        .zip(isolated)
+        .map(|(&(own, _), iso)| rank(&own, iso))
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -9,11 +9,13 @@ package struct ScrollTerms: Equatable {
     package var keyboard: [CGFloat] = [0, 0, 0, 0]
     package var bandReaches: [Bool] = [true, true, true, true]
     package var container: [Bool] = [true, true, true, true]
+    package var pinnedDepth: CGFloat? = nil
 
     package init(reach: [CGFloat] = [0, 0, 0, 0], reserved: [CGFloat?] = [nil, nil, nil, nil],
                  keyboard: [CGFloat] = [0, 0, 0, 0], bandReaches: [Bool] = [true, true, true, true],
-                 container: [Bool] = [true, true, true, true]) {
-        (self.reach, self.reserved, self.keyboard, self.bandReaches, self.container) = (reach, reserved, keyboard, bandReaches, container)
+                 container: [Bool] = [true, true, true, true], pinnedDepth: CGFloat? = nil) {
+        (self.reach, self.reserved, self.keyboard, self.bandReaches, self.container, self.pinnedDepth) =
+            (reach, reserved, keyboard, bandReaches, container, pinnedDepth)
     }
 
     /// The terms the runner's `node` reply carries as `scrollTerms`, or `nil` for a box with
@@ -26,8 +28,17 @@ package struct ScrollTerms: Equatable {
               let reaches = object["bandReaches"] as? [Bool], let container = object["container"] as? [Bool],
               [reach.count, reserved.count, keyboard.count, reaches.count, container.count] == [4, 4, 4, 4, 4]
         else { return nil }
+        let pinned: CGFloat?
+        if let raw = object["pinnedDepth"], !(raw is NSNull) {
+            guard let n = raw as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID(),
+                  n.doubleValue.isFinite, n.doubleValue >= 0
+            else { return nil }
+            pinned = CGFloat(n.doubleValue)
+        } else {
+            pinned = nil
+        }
         self.init(reach: reach.map { $0 ?? 0 }, reserved: reserved, keyboard: keyboard.map { $0 ?? 0 },
-                  bandReaches: reaches, container: container)
+                  bandReaches: reaches, container: container, pinnedDepth: pinned)
     }
 
     /// D14's container term on each edge: what Exact reserves there, else the scroller's overlap with

@@ -24,11 +24,13 @@ impl<D: DataSource> Presenter<D> {
                 kernel.node_by_key(key).map(|n| (n.id, reach))
             })
             .collect();
+        let all_terms: exact_kernel::id::IdMap<exact_kernel::NodeKey, exact_kernel::ScrollTerms> =
+            kernel.all_scroll_terms().into_iter().collect();
         let scrollers: Vec<ScrollClaimUpdate> = (kernel.scrollers().into_iter())
             .filter_map(|key| {
                 let node = kernel.node_by_key(key)?;
                 let claim =
-                    (kernel.scroll_terms(key).zip(kernel.scroll_band(key))).map(|(t, band)| {
+                    (all_terms.get(&key).copied().zip(kernel.scroll_band(key))).map(|(t, band)| {
                         let rare = &node.style.rare;
                         let points = |d: &exact_kernel::Dimension| match d {
                             exact_kernel::Dimension::Points(v) => *v,

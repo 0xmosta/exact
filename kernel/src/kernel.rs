@@ -55,6 +55,7 @@ mod session_update;
 pub(crate) mod targets;
 mod window_map;
 pub(crate) use intrinsic::apply_projection;
+mod pinned_depth;
 mod row_memo;
 mod scroll_terms;
 mod sticky;

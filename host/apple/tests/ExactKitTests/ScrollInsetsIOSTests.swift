@@ -201,11 +201,19 @@ final class ScrollInsetsIOSTests: XCTestCase {
     }
 
     func testTheTermsAndRowsAreReadAsTheKernelAndTheHostGiveThem() throws {
-        let json = #"{"id":4,"scrollTerms":{"reach":[47,0,34,0],"reserved":[97,null,74,null],"keyboard":[0,0,328,0],"bandReaches":[true,true,false,true],"container":[true,false,true,true]}}"#
+        let json = #"{"id":4,"scrollTerms":{"reach":[47,0,34,0],"reserved":[97,null,74,null],"keyboard":[0,0,328,0],"bandReaches":[true,true,false,true],"container":[true,false,true,true],"pinnedDepth":56}}"#
         let reply = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
         let terms = try XCTUnwrap(ScrollInsetsIOS.Terms(reply: reply))
         XCTAssertEqual(terms, .init(reach: [47, 0, 34, 0], reserved: [97, nil, 74, nil], keyboard: [0, 0, 328, 0],
-                                    bandReaches: [true, true, false, true], container: [true, false, true, true]))
+                                    bandReaches: [true, true, false, true], container: [true, false, true, true], pinnedDepth: 56))
+        let nullDepth = #"{"id":4,"scrollTerms":{"reach":[0,0,0,0],"reserved":[null,null,null,null],"keyboard":[0,0,0,0],"bandReaches":[true,true,true,true],"container":[true,true,true,true],"pinnedDepth":null}}"#
+        let nullReply = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(nullDepth.utf8)) as? [String: Any])
+        XCTAssertNil(try XCTUnwrap(ScrollInsetsIOS.Terms(reply: nullReply)).pinnedDepth)
+        for bad in ["true", "false", #""56""#, "-1", "{}"] {
+            let badJson = #"{"id":4,"scrollTerms":{"reach":[0,0,0,0],"reserved":[null,null,null,null],"keyboard":[0,0,0,0],"bandReaches":[true,true,true,true],"container":[true,true,true,true],"pinnedDepth":"# + bad + "}}"
+            let badReply = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(badJson.utf8)) as? [String: Any])
+            XCTAssertNil(ScrollInsetsIOS.Terms(reply: badReply), "malformed pinnedDepth \(bad) must be rejected")
+        }
         XCTAssertNil(ScrollInsetsIOS.Terms(reply: ["id": 3]))
         let style: NodeStyle = ["scroll_content_inset_top": .number(10), "scroll_content_inset_bottom": .number(-20),
                                 "scroll_inset_adjustment": .string("never"), "scroll_indicator_adjustment": .string("none"),

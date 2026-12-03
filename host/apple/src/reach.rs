@@ -38,8 +38,8 @@ impl<D: DataSource> Host<D> {
         }
         let sent = &mut self.reach_sent;
         let mut terms = IdMap::default();
-        for key in kernel.scrollers() {
-            let (Some(node), Some(t)) = (kernel.node_by_key(key), kernel.scroll_terms(key)) else {
+        for (key, t) in kernel.all_scroll_terms() {
+            let Some(node) = kernel.node_by_key(key) else {
                 continue;
             };
             if sent.terms.get(&node.id) != Some(&t) {

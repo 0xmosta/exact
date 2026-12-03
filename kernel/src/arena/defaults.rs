@@ -151,10 +151,16 @@ impl NodeArena {
     /// The sets a slot's style puts it in: sticky, a scroller, a box that can reach.
     pub(crate) fn refresh_style_sets(&mut self, slot: u32) {
         // Sticky for layout: a popover's platform start's sticky is not.
-        if crate::style::top_layer::layout_position(self, slot) == crate::PositionType::Sticky {
+        let pos = crate::style::top_layer::layout_position(self, slot);
+        if pos == crate::PositionType::Sticky {
             self.sticky_slots.insert(slot);
         } else {
             self.sticky_slots.remove(slot);
+        }
+        if pos.is_out_of_flow() {
+            self.pinned_slots.insert(slot);
+        } else {
+            self.pinned_slots.remove(slot);
         }
         self.refresh_reach_sets(slot);
         // What moves a box in or out of sticky moves it out of or into the

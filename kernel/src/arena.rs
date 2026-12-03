@@ -115,6 +115,8 @@ pub struct NodeArena {
     pub(crate) table_column_widths: IdMap<u32, f32>,
     /// Slots that are `position: sticky` (LLP 1083 D3).
     pub(crate) sticky_slots: SlotSet,
+    /// Slots whose layout position is `absolute` or `fixed` (LLP 1123 D14, pinned depth).
+    pub(crate) pinned_slots: SlotSet,
     /// Live `Text` slots whose `AccessibilityHeadingLevel` is `Int(1)` (LLP 1208.000 D3).
     pub(crate) heading_slots: IdSet<u32>,
     /// Scrollers, and boxes whose style can reach past their border box (LLP 1123 D13, D14).
@@ -254,6 +256,7 @@ impl Clone for NodeArena {
             bar_symbols: self.bar_symbols.clone(),
             table_column_widths: self.table_column_widths.clone(),
             sticky_slots: self.sticky_slots.clone(),
+            pinned_slots: self.pinned_slots.clone(),
             reach_slots: self.reach_slots.clone(),
             navigation_slots: self.navigation_slots.clone(),
             toolbar_slots: self.toolbar_slots.clone(),
@@ -370,6 +373,7 @@ impl NodeArena {
         self.bar_text.flips.clear();
         self.table_column_widths.clear();
         self.sticky_slots.clear();
+        self.pinned_slots.clear();
         self.reach_slots = Default::default();
         self.top_layer_slots.clear();
         self.navigation_slots.clear();
@@ -894,6 +898,7 @@ impl NodeArena {
         }
         self.scaled.remove(slot);
         self.sticky_slots.remove(slot);
+        self.pinned_slots.remove(slot);
         self.reach_slots.0.remove(slot);
         self.reach_slots.1.remove(slot);
         self.top_layer_slots.remove(slot);
