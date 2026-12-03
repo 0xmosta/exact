@@ -395,7 +395,10 @@ extension NodeView {
     }
     package override var accessibilityTraits: UIAccessibilityTraits {
         get { super.accessibilityTraits.union(derivedAccessibilityTraits) }
-        set { super.accessibilityTraits = newValue.subtracting(derivedAccessibilityTraits) }
+        set {
+            super.accessibilityTraits = newValue.subtracting(derivedAccessibilityTraits)
+            if newValue != [] { a11yTouched = true } // as `accessibilityValue`'s
+        }
     }
     /// A table's children as it draws them, when that is not as written:
     /// its `accessibilityElements`, so that VoiceOver and the containment

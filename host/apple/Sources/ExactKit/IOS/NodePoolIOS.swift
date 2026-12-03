@@ -656,12 +656,15 @@ extension NodeView {
         // getter is UIKit's to answer, and costly. Plain views that never
         // touched accessibility skip these ObjC associated-object lookups.
         if a11yTouched {
-            if isAccessibilityElement { isAccessibilityElement = false }
+            if heldAccessibilityElement { isAccessibilityElement = false }
             if accessibilityTraits != [] { accessibilityTraits = [] }
             if accessibilityValue != nil { accessibilityValue = nil }
             if accessibilityHint != nil { accessibilityHint = nil }
             if accessibilityViewIsModal { accessibilityViewIsModal = false }
+            if #available(iOS 18, tvOS 18, *), accessibilityExpandedStatus != .unsupported { accessibilityExpandedStatus = .unsupported }
         }
+        // The last node's summary of its actions (`childrenWithActions`), which the next one's actions make again
+        actionSummary = nil
         clearPropsForRebind()
         layoutHits = nil
         // The presenter's indexes for the new id (LLP 1068 §4.0): each is

@@ -402,9 +402,6 @@ extension NavigationHost {
         nav.navigationBar.prefersLargeTitles = true
         #endif
         titleInk(nav)
-        #if os(iOS)
-        presenter.menus.focus.watch(nav.navigationBar)
-        #endif
     }
 
     func makeNavigation(first: NodeView?, lazy: Bool = false) -> UINavigationController {
@@ -485,6 +482,11 @@ extension NavigationHost {
         if let nav {
             hatchNavigation(nav)
             if !routes.isEmpty { prepareBar(nav) }
+            #if os(iOS)
+            // A bar item's menu (MenuFocusIOS): the next touch on the page under the bar, a sheet's included, restores
+            // the focus it set aside
+            if stacks[ObjectIdentifier(nav)]?.barPrepared == true { presenter.menus.focus.watch(nav.navigationBar) }
+            #endif
         }
         followTablist(routes, in: stack)
         let presented = isPresented(nav)

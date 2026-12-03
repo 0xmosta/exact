@@ -73,7 +73,10 @@ final class ButtonMeasureCache: @unchecked Sendable {
             var title: NSAttributedString?
             var measured = measure(face, widthKind: widthKind, width: CGFloat(width), traits: current, probe: data, title: &title)
             var reference: Numeral?
-            if needsNumeral, now == key {
+            // A count above or below a symbol or image makes the button as wide as the wider of the two, so the count's
+            // own width change does not tell the button's: that face is measured whole each time
+            let stacked = ["top", "bottom"].contains(face.placement) && (face.symbol != nil || face.image != nil || face.raster)
+            if needsNumeral, now == key, !stacked {
                 // A count can wrap inside its digits. Its reference must fit
                 // unconstrained, including the button's insets, symbol and gap.
                 // Keep definite-offer rounding; intrinsic widths add a pixel.
@@ -165,9 +168,6 @@ final class ButtonMeasureCache: @unchecked Sendable {
                 let otherMinHeight: CGFloat
                 if let cachedRun = metrics?.minRun, let cachedMinH = metrics?.minHeight {
                     otherRun = cachedRun; otherMinHeight = cachedMinH
-                } else if !text.contains(where: \.isWhitespace) {
-                    otherRun = full.width; otherMinHeight = full.height
-                    metrics?.minRun = otherRun; metrics?.minHeight = otherMinHeight
                 } else {
                     let built = other ?? {
                         let s = NSMutableAttributedString(attributedString: title)

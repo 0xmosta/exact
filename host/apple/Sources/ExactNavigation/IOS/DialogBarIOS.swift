@@ -169,6 +169,10 @@ extension NavigationHost {
         // Again each time: a routeless app's navigation clears its covers at every sync (`reset`).
         coverDialogHeader(shape.header.id, .bar)
         if nav.isNavigationBarHidden { nav.setNavigationBarHidden(false, animated: false) }
+        #if os(iOS)
+        // A bar item's menu (MenuFocusIOS): the next touch on the dialog's sheet restores the focus it set aside
+        presenter.menus.focus.watch(nav.navigationBar)
+        #endif
         return true
     }
 

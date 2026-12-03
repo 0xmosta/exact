@@ -230,6 +230,37 @@ final class NodePoolIOSTests: XCTestCase {
         XCTAssertNil(row.materialView, "a parked row keeps no blur")
     }
 
+    /// A rebind for the next row clears the accessibility UIKit holds for the view, whatever wrote it and whatever the
+    /// getters computed: a hint assigned outside the props, the summary of its actions, and the element flag and
+    /// expanded state of a button hidden by its style
+    func testARebindClearsTheAccessibilityTheLastNodeLeft() throws {
+        let p = Presenter()
+        let paint: [String: Any] = ["background_color": [255, 255, 255, 255]]
+        p.apply(wireBatch([
+            ["op": "create", "id": 10, "kind": "view", "style": paint],
+            ["op": "create", "id": 11, "kind": "view", "props": ["accessibilityRole": "button", "accessibilityExpanded": "true"], "handlers": ["press"],
+             "style": paint.merging(["visibility": "hidden"]) { a, _ in a }],
+            ["op": "create", "id": 12, "kind": "text", "props": ["text": "Row"]],
+            ["op": "children", "id": 10, "ids": [11]], ["op": "children", "id": 11, "ids": [12]], ["op": "roots", "ids": [10]],
+        ]))
+        let plain = try XCTUnwrap(p.views[10]), button = try XCTUnwrap(p.views[11])
+        plain.accessibilityHint = "Opens row 10"
+        // The summary on a view whose accessibility nothing else touched
+        let untouched = NodeView(id: 30, kind: "view", presenter: p)
+        XCTAssertFalse(untouched.a11yTouched)
+        untouched.actionSummary = UIAccessibilityElement(accessibilityContainer: untouched)
+        XCTAssertFalse(button.isAccessibilityElement, "hidden, the button shows no element")
+        if #available(iOS 18, *) { XCTAssertEqual(button.accessibilityExpandedStatus, .expanded) }
+        plain.rebind(20)
+        button.rebind(21)
+        XCTAssertNil(plain.accessibilityHint, "the hint goes")
+        untouched.rebind(31)
+        XCTAssertNil(untouched.actionSummary, "the summary of its actions goes")
+        button.applyStyle(["background_color": [255, 255, 255, 255]])
+        XCTAssertFalse(button.isAccessibilityElement, "shown as a plain box, it is no element")
+        if #available(iOS 18, *) { XCTAssertEqual(button.accessibilityExpandedStatus, .unsupported, "and is not expanded") }
+    }
+
     func testAPropTheNewRowLacksIsGoneAndAnotherSymbolIsSet() throws {
         let p = fixture()
         let glyph = try XCTUnwrap(p.views[11])

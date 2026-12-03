@@ -192,7 +192,11 @@ extension NodeView {
         guard kind == "image" else { return }
         presenter?.session?.rasters?.rangeChanged(self)
         if let bitmap = raster?.image {
+            #if os(iOS) || os(tvOS)
+            applyImageRange(bitmap, limit: style["dynamic_range_limit"]?.string)
+            #else
             imageContentLayer?.applyDynamicRange(hdr: bitmap.isHDR, headroom: bitmap.headroom, limit: style["dynamic_range_limit"]?.string)
+            #endif
         }
     }
 

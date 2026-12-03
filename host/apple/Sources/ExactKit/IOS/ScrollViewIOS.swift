@@ -374,7 +374,6 @@ package class ScrollView: UIScrollView, SafeIndicators {
                 if !scrollsY, inside(old.origin.y, -i.top, contentSize.height + i.bottom - newValue.height) { newValue.origin.y = old.origin.y }
             }
             guard old != newValue else { return }
-            if old.origin != newValue.origin { Presenter.scrollOriginEpoch &+= 1 }
             if old.origin.x != newValue.origin.x { noteClamp(from: old.origin.x, to: newValue.origin.x) }
             guard Presenter.animationMayBeOpen, let node = scrollingNode, let presenter = node.presenter else { return super.bounds = newValue }
             presenter.moveOrPlace(node) { super.bounds = newValue }

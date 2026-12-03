@@ -641,12 +641,6 @@ package final class Presenter {
     /// Attached paragraphs that use a raster and lack it whole. Direct drawing owes no raster work.
     var owedText: Set<UInt32> = []
     var movingText: Set<UInt32> = []
-    /// Bumped when a scrollport origin or view visibility moves without changing `NodeView.textGeometry`.
-    static var scrollOriginEpoch: UInt64 = 0
-    /// Epoch at which `paintVisibleText()` last painted every visible unsettled paragraph.
-    var visibleTextPaintedEpoch: UInt64 = 0
-    var visibleTextPaintedValid = false
-    var visibleTextFresh: Bool { visibleTextPaintedValid && visibleTextPaintedEpoch == NodeView.textGeometry &+ Self.scrollOriginEpoch }
     #if DEBUG
     var textSurfaceBuilds = 0, scrollSignpostIntervals = 0
     #endif
@@ -840,7 +834,6 @@ package final class Presenter {
     }
     func apply(_ batch: Batch) {
         NodeView.scrollLayoutEpoch &+= 1
-        visibleTextPaintedValid = false
         defer { NodeView.scrollLayoutEpoch &+= 1 }
         let pressChanged = pressPaintChanges(batch)
         // Keep a GPU surface's explicit transactions inside the batch so capture reads

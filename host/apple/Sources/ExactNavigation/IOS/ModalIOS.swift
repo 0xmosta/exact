@@ -805,6 +805,9 @@ final class ModalHost: NSObject, UIAdaptivePresentationControllerDelegate {
         controller.mount.addSubview(navigation.view)
         #if os(iOS)
         if controller.mount.relay == nil { controller.mount.relay = MountRelay(presenter, mount: controller.mount) }
+        // A bar item's menu (MenuFocusIOS): the sheet, now the bar's page, takes the touch that restores the focus,
+        // from the sheet's first frame, before any later route pass
+        if let navigation = navigation as? UINavigationController { presenter.menus.focus.watch(navigation.navigationBar) }
         #endif
         navigation.view.setPaintForeground(aboveAuthored: false)
         navigation.view.frame = controller.mount.bounds

@@ -20,7 +20,7 @@ extension NodeView {
             guard said?.isEmpty ?? true, actsAsButton || isReorderAccessibilityButton, !isNativeButton, authoredLabel == nil else { return said }
             return onlySymbol?.image?.accessibilityLabel ?? said
         }
-        set { super.accessibilityLabel = newValue }
+        set { super.accessibilityLabel = newValue; if newValue != nil { a11yTouched = true } }
     }
     /// Its one shown symbol, when it holds no words and no other picture.
     private var onlySymbol: UIImageView? {

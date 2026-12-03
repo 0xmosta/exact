@@ -102,13 +102,8 @@ final class NodeLayer: CALayer {
             // the Numerals capability, which drew it on one line, lets go.
             if node.hasContentTransition { NumeralLink.installed?.hide(node) }
             let scale = max(1, node.window?.screen.scale ?? node.traitCollection.displayScale)
-            // When `paintVisibleText()` already painted every visible paragraph for this exact
-            // geometry, an unsettled nil-raster paragraph in `owedText` is off-screen, so skip
-            // the urgent visibility walk and enqueue it as non-urgent background work.
-            let offscreen = !Capture.capturing && node.textRaster == nil && node.window != nil
-                && node.presenter?.visibleTextFresh == true && node.presenter?.owedText.contains(node.id) == true
             if !node.textRasterSettled || node.textRasterScale != scale {
-                node.presenter?.textRasters.ensure(node, urgent: !offscreen && node.presenter?.textIsVisible(node) == true)
+                node.presenter?.textRasters.ensure(node, urgent: node.presenter?.textIsVisible(node) == true)
             }
             if node.textRasterFailed { super.display(); displayGeneration &+= 1; return }
         }
@@ -134,10 +129,22 @@ open class BoxPartLayer: CALayer {
 }
 
 private final class NodeImageLayer: BoxPartLayer {
-    var appliedRendering: String?
-    var appliedHDR = false
-    var appliedHeadroom: Float = 0
-    var appliedLimit: String?
+    private(set) var appliedRendering: String?
+    private(set) var appliedHDR = false
+    private(set) var appliedHeadroom: Float = 0
+    private(set) var appliedLimit: String?
+    /// The pixels' sampling filter and dynamic range, written where they differ from what the layer last took, or
+    /// always when `fresh`: every writer comes here, so what the layer records is what it has
+    func sample(rendering: String?, hdr: Bool, headroom: Float, limit: String?, fresh: Bool = false) {
+        if fresh || appliedRendering != rendering {
+            RasterGeometry.filter(self, rendering: rendering)
+            appliedRendering = rendering
+        }
+        if fresh || appliedHDR != hdr || appliedHeadroom != headroom || appliedLimit != limit {
+            applyDynamicRange(hdr: hdr, headroom: headroom, limit: limit)
+            (appliedHDR, appliedHeadroom, appliedLimit) = (hdr, headroom, limit)
+        }
+    }
 }
 
 extension NodeView {
@@ -171,16 +178,17 @@ extension NodeView {
             }
             CATransaction.begin(); CATransaction.setDisableActions(true)
             defer { CATransaction.commit() }
-            let l = imageLayer ?? NodeImageLayer()
-            if l.superlayer !== pictureHost { imageLayer = l; insertBoxSublayer(l) }
+            let l = (imageLayer as? NodeImageLayer) ?? NodeImageLayer()
+            let mounted = l.superlayer === pictureHost
+            if !mounted { imageLayer = l; insertBoxSublayer(l) }
             l.sublayers?.forEach { $0.removeFromSuperlayer() }
             l.frame = crop.shown
             l.contentsRect = crop.unit
             l.contentsGravity = .resize
             let frame = ImageLink.animated?.frame(for: self) ?? bitmap.image
             if (l.contents as AnyObject?) !== frame { l.contents = frame }
-            RasterGeometry.filter(l, rendering: style["image_rendering"]?.string)
-            l.applyDynamicRange(hdr: bitmap.isHDR, headroom: bitmap.headroom, limit: style["dynamic_range_limit"]?.string)
+            l.sample(rendering: style["image_rendering"]?.string, hdr: bitmap.isHDR, headroom: bitmap.headroom,
+                     limit: style["dynamic_range_limit"]?.string, fresh: !mounted)
             l.cornerRadius = 0
             l.masksToBounds = false
             return
@@ -230,7 +238,8 @@ extension NodeView {
         if let existing = imageLayer as? NodeImageLayer, existing.superlayer === pictureHost,
            existing.frame == clip, existing.cornerRadius == radius, existing.cornerCurve == layer.cornerCurve,
            (radius == 0 || existing.maskedCorners == corners) {
-            if holds, let gravity, existing.sublayers?.isEmpty != false,
+            // A flight's look samples a crop of the pixels (`contentsRect`), which a landed picture leaves
+            if holds, let gravity, existing.sublayers?.isEmpty != false, existing.contentsRect == CGRect(x: 0, y: 0, width: 1, height: 1),
                existing.contentsGravity == gravity, (existing.contents as AnyObject?) === pixels,
                existing.masksToBounds == (gravity == .resizeAspectFill || radius > 0),
                existing.appliedRendering == rendering, existing.appliedHDR == bitmap.isHDR,
@@ -283,14 +292,7 @@ extension NodeView {
             let unit = CGRect(x: 0, y: 0, width: 1, height: 1)
             if l.contentsRect != unit { l.contentsRect = unit }
             if (l.contents as AnyObject?) !== pixels { l.contents = pixels }
-            if l.appliedRendering != rendering || !mounted {
-                RasterGeometry.filter(l, rendering: rendering)
-                l.appliedRendering = rendering
-            }
-            if l.appliedHDR != bitmap.isHDR || l.appliedHeadroom != bitmap.headroom || l.appliedLimit != limit || !mounted {
-                l.applyDynamicRange(hdr: bitmap.isHDR, headroom: bitmap.headroom, limit: limit)
-                l.appliedHDR = bitmap.isHDR; l.appliedHeadroom = bitmap.headroom; l.appliedLimit = limit
-            }
+            l.sample(rendering: rendering, hdr: bitmap.isHDR, headroom: bitmap.headroom, limit: limit, fresh: !mounted)
             // A `cover` image overflows the clip, and a radius rounds it; a `fill` or `contain` one fills it exactly
             let clips = gravity == .resizeAspectFill || radius > 0
             if l.masksToBounds != clips { l.masksToBounds = clips }
@@ -311,14 +313,21 @@ extension NodeView {
         if whole.frame != fitted { whole.frame = fitted }
         CATransaction.setDisableActions(true)
         if l.contents != nil { l.contents = nil }
-        if l.appliedHDR || l.appliedHeadroom != 0 || l.appliedLimit != nil {
-            l.applyDynamicRange(hdr: false, headroom: 0, limit: nil)
-            l.appliedHDR = false; l.appliedHeadroom = 0; l.appliedLimit = nil
-        }
+        l.sample(rendering: l.appliedRendering, hdr: false, headroom: 0, limit: nil)
         let unit = CGRect(x: 0, y: 0, width: 1, height: 1)
         if l.contentsRect != unit { l.contentsRect = unit }
         showFitted(pixels, bitmap, rendering: rendering, limit: limit, in: whole)
         if !l.masksToBounds { l.masksToBounds = true }
+    }
+
+    /// The pixels' dynamic range for `limit` at once, through the image layer's one writer where it is one
+    func applyImageRange(_ bitmap: any ImageBitmap, limit: String?) {
+        guard let layer = imageContentLayer else { return }
+        if let pixels = layer as? NodeImageLayer {
+            pixels.sample(rendering: pixels.appliedRendering, hdr: bitmap.isHDR, headroom: bitmap.headroom, limit: limit)
+        } else {
+            layer.applyDynamicRange(hdr: bitmap.isHDR, headroom: bitmap.headroom, limit: limit)
+        }
     }
 
     /// Whether UIKit is moving or resizing `layer` (`BoxPartLayer`)
@@ -330,14 +339,7 @@ extension NodeView {
     private func showFitted(_ pixels: CGImage, _ bitmap: any ImageBitmap, rendering: String?, limit: String?, in whole: NodeImageLayer) {
         if whole.contentsGravity != .resize { whole.contentsGravity = .resize }
         if (whole.contents as AnyObject?) !== pixels { whole.contents = pixels }
-        if whole.appliedRendering != rendering {
-            RasterGeometry.filter(whole, rendering: rendering)
-            whole.appliedRendering = rendering
-        }
-        if whole.appliedHDR != bitmap.isHDR || whole.appliedHeadroom != bitmap.headroom || whole.appliedLimit != limit {
-            whole.applyDynamicRange(hdr: bitmap.isHDR, headroom: bitmap.headroom, limit: limit)
-            whole.appliedHDR = bitmap.isHDR; whole.appliedHeadroom = bitmap.headroom; whole.appliedLimit = limit
-        }
+        whole.sample(rendering: rendering, hdr: bitmap.isHDR, headroom: bitmap.headroom, limit: limit)
     }
 
     /// The fits Core Animation's gravity says, centred, as a `UIImageView`'s content modes place an image.

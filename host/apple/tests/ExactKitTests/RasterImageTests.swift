@@ -95,6 +95,42 @@ final class RasterImageTests: XCTestCase {
         XCTAssertEqual(to.imageLayer?.frame, CGRect(x: 50, y: 10, width: 60, height: 20))
     }
 
+    #if os(iOS)
+    /// A flight landed halfway, from a `cover` picture to a `fill` one in a box of the same size, leaves the landed
+    /// picture sampling the whole bitmap, not the crop the flight was showing
+    func testALandedFlightSamplesTheWholeBitmap() throws {
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 160, height: 280))
+        defer { window.isHidden = true }
+        let p = Presenter()
+        p.viewport.frame = window.bounds
+        let controller = UIViewController()
+        controller.view = p.viewport
+        window.rootViewController = controller
+        window.makeKeyAndVisible()
+        p.apply(wireBatch([
+            ["op": "create", "id": 1, "kind": "view"],
+            ["op": "create", "id": 2, "kind": "image", "style": ["object_fit": "cover"]],
+            ["op": "create", "id": 3, "kind": "image", "style": ["object_fit": "fill"]],
+            ["op": "children", "id": 1, "ids": [2, 3]], ["op": "roots", "ids": [1]],
+            ["op": "frame", "id": 1, "x": 0, "y": 0, "w": 160, "h": 280],
+            ["op": "frame", "id": 2, "x": 0, "y": 0, "w": 120, "h": 120],
+            ["op": "frame", "id": 3, "x": 0, "y": 140, "w": 120, "h": 120],
+        ]))
+        let from = try XCTUnwrap(p.views[2]), to = try XCTUnwrap(p.views[3])
+        let loader = RasterLoader(), resolver = AssetResolver(root: URL(fileURLWithPath: "/"))
+        defer { loader.shutdown(); withExtendedLifetime(resolver) {} }
+        let source = "data:image/png;base64," + (try fixture(80, 40)).base64EncodedString()
+        for node in [from, to] { XCTAssertTrue(loader.load(node, source: source, resolver: resolver)) }
+        waitFor("both flight rasters") { loader.reconcile(); return from.raster != nil && to.raster != nil }
+        p.apply(wireBatch([["op": "flight", "id": 3, "from": 2]]))
+        let flight = try XCTUnwrap(p.flights[3], "the destination lifted into its window")
+        p.apply(wireBatch([["op": "present", "id": 3, "property": "flight", "x": 0.5, "y": 0.0]]))
+        XCTAssertNotEqual(try XCTUnwrap(to.imageLayer).contentsRect, CGRect(x: 0, y: 0, width: 1, height: 1), "mid-flight it shows a crop")
+        p.landFlight(flight)
+        XCTAssertEqual(to.imageLayer?.contentsRect, CGRect(x: 0, y: 0, width: 1, height: 1), "landed, it shows the whole bitmap")
+    }
+    #endif
+
     func testHalfAlphaPNGViewOverWhiteMatchesChrome() throws {
         // Unassociated RGBA(80, 120, 160, 128), encoded independently of ImageIO.
         let source = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGMIqFjQAAAEbQHpbOjxOAAAAABJRU5ErkJggg=="
