@@ -489,8 +489,11 @@ final class AttachConnection {
             // Checked here, on the main thread, as the effect is made: a revocation or a hangup before now leaves none.
             guard input else { return AttachRequest.raw(id, ["error": "input-not-granted: \(AttachRequest.ungranted)", "refused": "input-not-granted"]) }
             // The dispatch log and a call's record are reads: the runner's own touch may still be down in the log.
+            // A declared tool call runs through the runner's agent door without native event/text delivery, so it
+            // does not require the app to be foreground-active (LLP 1012.000 D3).
             switch form {
             case .log, .called: break
+            case .call: if let refusal = surface.callRefusal() { return AttachRequest.raw(id, refusal) }
             default: if let refusal = surface.inputRefusal() { return AttachRequest.raw(id, refusal) }
             }
             if case let .call(tool, args) = form {

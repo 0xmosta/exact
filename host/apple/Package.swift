@@ -242,7 +242,7 @@ let tests: [Target] = [
     .target(name: "ExactTestsInstall", path: "tests/ExactTestsInstall"),
     .testTarget(name: "ExactKitTests", dependencies: ["ExactWatchSync", "ExactPackage", "CameraImplementation", "RecordingImplementation", "MediaCaptureObjC", "MediaCaptureImplementation", "SignInImplementation", "PasskeysImplementation", "ExactWidgetTimeline", "ExactCore", "ExactSnapshot", "ExactKit", "ExactUpdates", "ExactComposition", "ExactTestsInstall"]
                 + allCapabilities.map { .target(name: $0.target) } + ["ExactFormaBinding", "ExactHeavyLeaves", "ExactAudioHost", "ExactSoundRender", "ExactSoundArm", "ExactNowPlaying", "ExactShare", "ExactSharePlain"], path: "tests/ExactKitTests",
-                resources: [.copy("ColorFixtures"), .copy("SnapshotFixtures")], swiftSettings: devTools + gallerySettings + caltrainSettings),
+                resources: [.copy("ColorFixtures"), .copy("SnapshotFixtures")], swiftSettings: devTools + attachSettings + gallerySettings + caltrainSettings),
 ]
 
 // The iOS and tvOS deployment target every target here compiles for. SwiftPM takes it from `platforms`, not from

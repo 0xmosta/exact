@@ -156,18 +156,55 @@ final class AttachSurface {
         self.label = label
     }
 
-    /// Why input cannot be delivered now, or nil: the app must be active with this window key, since an attached
-    /// session never activates the app or makes a window key; and no button or modifier may be down, a person's
-    /// gesture or chord in progress.
+    /// Why UI input (`tap`/`type`) cannot be delivered now, or nil: the app must be active with this window key,
+    /// since an attached session never activates the app or makes a window key; and no button or modifier may be
+    /// down, a person's gesture or chord in progress.
     func inputRefusal() -> [String: Any]? {
         guard let window else { return ["error": "the attached window closed", "refused": "window"] }
         if !NSApp.isActive || !window.isKeyWindow {
-            return ["error": "background: input reaches only the key window of the active app, which the person brings forward; an attached session never does", "refused": "background"]
+            return ["error": "background: macOS UI input reaches only the key window of the active app, which the person brings forward (an attached session never activates the app); reads and `call <tool>` work while backgrounded, or use a launched `agent macos` session for unattended UI drives", "refused": "background"]
         }
         if window.attachedSheet != nil { return ["error": "background: a sheet is up on the window", "refused": "background"] }
         // A wheel event a quarter second old with no phase is a wheel still turning.
         if NSEvent.pressedMouseButtons != 0 || !NSEvent.modifierFlags.intersection([.shift, .control, .option, .command]).isEmpty
             || gesturing || scrolling || ProcessInfo.processInfo.systemUptime - lastGesture < 0.25 {
+            return ["error": "person-input: a mouse button, a modifier key or a trackpad gesture is down in the app; input waits for the person's own to end", "refused": "person-input"]
+        }
+        return nil
+    }
+
+    /// Why a declared tool `call` cannot run now, or nil: `call` executes through the runner's agent door without
+    /// AppKit event or field-editor paths, so it may run while the app is backgrounded under the Input grant
+    /// (LLP 1012.000 D3). Global mouse and modifier state is checked only while `NSApp.isActive` so activity in
+    /// another app does not refuse a background call.
+    func callRefusal() -> [String: Any]? {
+        Self.callRefusal(
+            hasWindow: window != nil,
+            hasSheet: window?.attachedSheet != nil,
+            isActive: NSApp.isActive,
+            pressedMouseButtons: NSEvent.pressedMouseButtons,
+            modifiers: NSEvent.modifierFlags,
+            gesturing: gesturing,
+            scrolling: scrolling,
+            recentGesture: ProcessInfo.processInfo.systemUptime - lastGesture < 0.25
+        )
+    }
+
+    static func callRefusal(
+        hasWindow: Bool,
+        hasSheet: Bool,
+        isActive: Bool,
+        pressedMouseButtons: Int,
+        modifiers: NSEvent.ModifierFlags,
+        gesturing: Bool,
+        scrolling: Bool,
+        recentGesture: Bool
+    ) -> [String: Any]? {
+        guard hasWindow else { return ["error": "the attached window closed", "refused": "window"] }
+        if hasSheet { return ["error": "background: a sheet is up on the window", "refused": "background"] }
+        let activeInput = isActive
+            && (pressedMouseButtons != 0 || !modifiers.intersection([.shift, .control, .option, .command]).isEmpty)
+        if activeInput || gesturing || scrolling || recentGesture {
             return ["error": "person-input: a mouse button, a modifier key or a trackpad gesture is down in the app; input waits for the person's own to end", "refused": "person-input"]
         }
         return nil
