@@ -646,6 +646,12 @@ export async function perfOp(s, args, line, step) {
   return perfDelta(before, await s.perf(target));
 }
 
+// Session-wide work counters omitted by both hosts while still zero
+// (runner/src/perf.rs, host/web-js/perf.js).
+const ZERO_OMITTED_WORK = new Set([
+  'timersPrecise', 'timersFrame', 'timersUpdate', 'timersScrollend', 'timersIdle', 'timersCap', 'frameTasks',
+]);
+
 /** Two `perf` reads' difference, site by site. Refused by name when they
  * describe different runs: another plan, another incarnation, or counters
  * that went backwards (a runner that restarted in place). */
@@ -690,9 +696,19 @@ export function perfDelta(a, b) {
       throw Error(`perf: ${key} measurement coverage changed between reads; no difference is defined`);
     const counts = {};
     for (const [name, value] of Object.entries(after.counts ?? {})) {
-      if (typeof before.counts?.[name] !== 'number') throw Error(`perf: ${key}.${name} was not measured in the first read`);
-      counts[name] = value - before.counts[name];
+      const zeroOmitted = key === 'work' && ZERO_OMITTED_WORK.has(name);
+      if (typeof before.counts?.[name] !== 'number') {
+        if (!zeroOmitted) throw Error(`perf: ${key}.${name} was not measured in the first read`);
+      }
+      counts[name] = value - (before.counts?.[name] ?? 0);
       if (counts[name] < 0) throw Error(`perf: ${key}.${name} went backwards; counters restarted`);
+    }
+    for (const [name, value] of Object.entries(before.counts ?? {})) {
+      if (value > 0 && typeof after.counts?.[name] !== 'number') {
+        if (key === 'work' && ZERO_OMITTED_WORK.has(name))
+          throw Error(`perf: ${key}.${name} went backwards; counters restarted`);
+        throw Error(`perf: ${key}.${name} was not measured in the second read`);
+      }
     }
     counted[key] = {...after, counts};
   }

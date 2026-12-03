@@ -796,6 +796,21 @@ test('work deltas retain scope and refuse reset measurement windows', () => {
   expect(kept.hostWork.counts).toBeUndefined();
   expect(kept.hostWork.unmeasured).toContain('EXACT_SAMPLE_FRAMES=0');
   expect(renderPerf(kept)).toContain('hostWork: not counted at the first read');
+  // Zero-omitted timer counters that first fire between reads default to 0 (#3021);
+  // optional counters like kernelLayouts still refuse unmeasured first reads.
+  const firstTimer = perfDelta(read(3), {
+    ...read(9),
+    work: { ...read(9).work, counts: { kernelLayouts: 9, timersIdle: 2, frameTasks: 1 } },
+  });
+  expect(firstTimer.work.counts).toEqual({ kernelLayouts: 6, timersIdle: 2, frameTasks: 1 });
+  expect(() => perfDelta(
+    { ...read(3), work: { ...read(3).work, counts: { timersIdle: 2 } } },
+    { ...read(9), work: { ...read(9).work, counts: {} } },
+  )).toThrow('work.timersIdle went backwards');
+  expect(() => perfDelta(
+    { ...read(3), work: { ...read(3).work, counts: {} } },
+    read(9),
+  )).toThrow('work.kernelLayouts was not measured in the first read');
 });
 
 test('resource declarations require the state reply’s own plan digest', async () => {
