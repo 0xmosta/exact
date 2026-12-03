@@ -2,7 +2,7 @@
 //! block-scoped, immutable `let` locals of LLP 1035.005.000 D2.
 
 use super::{calls, checks, err, infer, ComponentTypes, Ref, Scope, Shapes, Sink, Ty, TypeError};
-use contract_syntax::{Component, Expr, Span, Stmt};
+use contract_syntax::{Action, Component, Expr, Span, Stmt};
 
 /// The `let`s a block sees: those in force (declared above, in it or a
 /// block around it) and those declared below, which it may not read yet.
@@ -17,7 +17,7 @@ struct Lets<'a> {
 /// bodies and handlers: a scan for each of them is quadratic in a large root.
 pub(super) struct Names<'c> {
     /// The component the names are of.
-    pub(super) c: &'c Component,
+    c: &'c Component,
     states: std::collections::HashMap<&'c str, usize>,
     mutations: std::collections::HashMap<&'c str, usize>,
     pub(super) actions: std::collections::HashMap<&'c str, usize>,
@@ -42,16 +42,14 @@ impl<'c> Names<'c> {
 }
 
 /// Check an action's body, recording each statement's refusal and moving
-/// on. `lifted` is a child's action expanded into the root: its names were
-/// checked in the child's own scope, where a `let` shadows nothing, and it
-/// may spell a root name the child never saw.
+/// on. A lifted action's `let` may spell a root name its child never saw.
 pub(super) fn check_body(
-    stmts: &[Stmt],
+    action: &Action,
     scope: &Scope,
-    lifted: bool,
     names: &Names<'_>,
     ct: &mut ComponentTypes,
     shapes: &Shapes,
+    bindings: &calls::Bindings<'_>,
     sink: &mut Sink,
 ) -> Vec<usize> {
     let mut cx = Cx {
@@ -60,10 +58,11 @@ pub(super) fn check_body(
         ct,
         shapes,
         sink,
-        lifted,
+        lifted: action.name.contains('#'),
+        bindings,
         written: Vec::new(),
     };
-    cx.block(stmts, scope, &Lets::default());
+    cx.block(&action.body, scope, &Lets::default());
     cx.written
 }
 
@@ -74,6 +73,7 @@ struct Cx<'c, 's> {
     shapes: &'c Shapes,
     sink: &'s mut Sink,
     lifted: bool,
+    bindings: &'c calls::Bindings<'c>,
     written: Vec<usize>,
 }
 
@@ -249,7 +249,15 @@ impl Cx<'_, '_> {
                 return checks::check_command(name, args, scope, shapes, &c.name, *span);
             }
             Stmt::Call { .. } => {
-                return calls::check(stmt, self.lifted, self.names, self.ct, scope, shapes)
+                return calls::check(
+                    stmt,
+                    self.lifted,
+                    self.names,
+                    self.ct,
+                    scope,
+                    shapes,
+                    self.bindings,
+                )
             }
             Stmt::Send {
                 target,

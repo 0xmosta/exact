@@ -1352,12 +1352,12 @@ fn handler_action(
         _ => return None,
     };
     match scope.lookup(name) {
-        Some((Ref::Action(_) | Ref::Prop(_), Ty::Action(params))) => {
+        Some((target @ (Ref::Action(_) | Ref::Prop(_)), Ty::Action(params))) => {
             // A call with any count of arguments, `pick()` too: `infer`
             // would type it as the fn.
             if matches!(value, Expr::Call(..)) && shapes.fns.contains_key(name) {
                 let checked =
-                    super::component::action_call(name, params, args, span, scope, shapes);
+                    super::component::action_call(name, target, params, args, span, scope, shapes);
                 return Some(checked.map(|_| ()));
             }
             None

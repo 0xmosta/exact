@@ -98,6 +98,13 @@ pub struct Expanded {
     pub action_owners: Vec<Owner>,
     /// For each of `root.actions`, the same.
     pub action_instances: Vec<u32>,
+    /// Each curried argument a body call reads that is still, as
+    /// substituted, at the span its calling use wrote
+    /// (`Leaf(go=run("hello"))`; a state or a row's item read there), by the
+    /// hidden parameter that carries it, with that use's owner. A read that
+    /// a prop's or a `derive`'s expression replaced, and an outer binding's
+    /// argument, are at other spans and are not here.
+    pub curried_args: BTreeMap<String, (Expr, Owner)>,
     /// For each of `root.resources`, what owns it (LLP 1035.005.004 D1):
     /// `Root` for the root's own and the device facts hoisted to it; a
     /// child's lifted `name#N`, the instance of its use, as a state's.
@@ -486,6 +493,7 @@ fn expand_with_sites(
             .into_iter()
             .collect(),
         place: place::root(&source.name),
+        curried_args: BTreeMap::new(),
         outer_step: Some(entry),
         steps,
         source_keys: BTreeMap::new(),
@@ -586,7 +594,12 @@ fn expand_with_sites(
         task_instances.push(instance);
         task_args.push(args);
     }
-    calls::resolve(&mut root.actions, &records, &mut ctx.errors);
+    calls::resolve(
+        &mut root.actions,
+        &records,
+        &mut ctx.curried_args,
+        &mut ctx.errors,
+    );
     let mut errors = called_errors;
     errors.append(&mut ctx.errors);
     let expanded = Expanded {
@@ -601,6 +614,7 @@ fn expand_with_sites(
         state_instances,
         action_owners,
         action_instances,
+        curried_args: ctx.curried_args,
         resource_owners,
         resource_instances,
         mutation_owners,
@@ -628,6 +642,7 @@ struct Ctx<'a> {
     path: Vec<String>,
     /// The structural name of the rendering site (LLP 1029.000.002 D1).
     place: String,
+    curried_args: BTreeMap<String, (Expr, Owner)>,
     outer_step: Option<u32>,
     steps: Steps,
     source_keys: BTreeMap<crate::Span, String>,

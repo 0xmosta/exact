@@ -1,13 +1,46 @@
 //! Calls of actions (LLP 1089): a call's arguments against its callee's
-//! parameters, cut where the call's own begin (D8); a call is a statement
+//! parameters, after the callee's captures (D8); a call is a statement
 //! and gives no value, and an action is never an argument (D1, D10).
 
 use super::{checks, err, infer, routes, ComponentTypes, Ref, Scope, Shapes, Ty, TypeError, Types};
 use contract_syntax::inline::calls::{shown, MARK};
-use contract_syntax::{one_spelling_edit, Component, Expr, Span, Stmt, UnOp};
+use contract_syntax::{one_spelling_edit, Action, Component, Expr, Span, Stmt, UnOp};
+use std::collections::HashMap;
 
 /// The prefix of a lifted action's capture parameters.
 pub(crate) const CAPTURE: &str = "@capture:";
+
+/// What the expanded root's check of a call needs from the expansion.
+#[derive(Default)]
+pub(super) struct Bindings<'a> {
+    /// The expression and scope behind each hidden curried parameter.
+    pub(super) curried: HashMap<&'a str, (&'a Expr, &'a Scope)>,
+    /// The types a lifted callee's own component gave its authored parameters.
+    pub(super) component_params: &'a [Option<&'a [Ty]>],
+}
+
+/// How many of a lifted action's parameters are its hidden captures: they lead.
+pub(super) fn capture_count(action: &Action) -> usize {
+    action
+        .params
+        .iter()
+        .take_while(|p| p.name.starts_with(CAPTURE))
+        .count()
+}
+
+impl Scope {
+    pub(super) fn action_captures(&self, target: Ref) -> usize {
+        match target {
+            Ref::Action(i) => self
+                .action_captures
+                .as_deref()
+                .and_then(|counts| counts.get(i as usize))
+                .copied()
+                .unwrap_or(0),
+            _ => 0,
+        }
+    }
+}
 
 /// The action `e` calls for its value, if it is a call of an action, an
 /// action prop or an injected action: what `infer` would type as an action
@@ -119,19 +152,37 @@ fn arg_types(
     shapes: &Shapes,
 ) -> Result<(), TypeError> {
     for (arg, pt) in args.iter().zip(params) {
-        let t = infer(arg, scope, shapes)?;
-        if !checks::accepts_expr(pt, arg, &t, scope, shapes) {
-            return err(
-                "type-argument",
-                format!(
-                    "`{callee}` expects `{pt}`, given `{t}`{}",
-                    super::enums::rejection(pt, arg)
-                ),
-                arg.span(),
-            );
-        }
+        argument_type(callee, arg, pt, scope, shapes, false)?;
     }
     Ok(())
+}
+
+pub(super) fn argument_type(
+    callee: &str,
+    arg: &Expr,
+    pt: &Ty,
+    scope: &Scope,
+    shapes: &Shapes,
+    binding: bool,
+) -> Result<(), TypeError> {
+    let t = infer(arg, scope, shapes)?;
+    if checks::accepts_expr(pt, arg, &t, scope, shapes) {
+        return Ok(());
+    }
+    let note = if binding {
+        super::shadows::note(callee, Some(scope.component()), shapes)
+    } else {
+        String::new()
+    };
+    err(
+        "type-argument",
+        format!(
+            "`{}` expects `{pt}`, given `{t}`{}{note}",
+            shown(callee),
+            super::enums::rejection(pt, arg)
+        ),
+        arg.span(),
+    )
 }
 
 /// A call of an action prop or injected action in its component's scope,
@@ -163,11 +214,62 @@ pub(super) fn prop_args(
     arg_types(name, args, params, scope, shapes)
 }
 
-/// A call's own arguments against its callee's own parameters: a lifted
-/// callee's captures skipped, then the arguments curried where the action
-/// was passed (D8). The callee's body is the callee's, checked as its own
-/// action; a call of the same component in a lifted action was checked in
-/// its component.
+/// Whether two types of the same `option` and `list` structure end in
+/// different scalar kinds: `number`, `bool`, or a string. `string` and every
+/// enum are one kind, because a use can pass a narrower value than its prop
+/// or inject declares: the handler that typed a parameter read that value,
+/// and the lifted body sees the declared type.
+fn different_scalar_kinds(a: &Ty, b: &Ty) -> bool {
+    match (a, b) {
+        (Ty::Option(a), Ty::Option(b)) | (Ty::List(a), Ty::List(b)) => different_scalar_kinds(a, b),
+        (Ty::Number, Ty::Bool) | (Ty::Bool, Ty::Number) => true,
+        (Ty::Number | Ty::Bool, t) | (t, Ty::Number | Ty::Bool) => t.is_string(),
+        _ => false,
+    }
+}
+
+#[test]
+fn only_different_scalar_kinds_under_the_same_wrappers_conflict() {
+    let first = Ty::Enum(crate::EnumTy::unnamed(vec!["first".into()]));
+    let second = Ty::Enum(crate::EnumTy::unnamed(vec!["second".into()]));
+    let option = |t| Ty::Option(Box::new(t));
+    let list = |t| Ty::List(Box::new(t));
+    for (a, b, expected) in [
+        (Ty::Number, Ty::String, true),
+        (Ty::Bool, Ty::String, true),
+        (Ty::Bool, Ty::Number, true),
+        (Ty::Number, first.clone(), true),
+        (option(list(Ty::Bool)), option(list(first.clone())), true),
+        (Ty::Number, Ty::Number, false),
+        (Ty::Bool, Ty::Bool, false),
+        (Ty::String, Ty::String, false),
+        (Ty::String, first.clone(), false),
+        (list(first), list(second), false),
+        (Ty::Bool, Ty::Unknown, false),
+        (Ty::Bool, Ty::Unit, false),
+        (Ty::Bool, Ty::Record("Row".into()), false),
+        (Ty::Bool, Ty::Action(vec![Ty::Number]), false),
+        (Ty::String, option(Ty::Number), false),
+        (option(Ty::String), list(Ty::Number), false),
+        (list(Ty::String), list(Ty::Unknown), false),
+    ] {
+        assert_eq!(different_scalar_kinds(&a, &b), expected, "{a} and {b}");
+        assert_eq!(different_scalar_kinds(&b, &a), expected, "{b} and {a}");
+    }
+}
+
+/// A call's own arguments, then the arguments curried where the action was
+/// passed, against the callee's parameters after its captures (D8). The
+/// callee's body is checked as its own action.
+///
+/// A lifted action's call of its own component was checked in its component.
+/// The expanded root compares an argument of it again only where that can
+/// neither be wrong nor repeat a refusal: the argument was written in the
+/// call (its span is on the call's line; a read replaced by a `derive`'s
+/// expression carries the derive's), and the root types the parameter with
+/// another scalar kind than the component did (`string` for `number`). A
+/// curried argument is compared in its binding's scope, where expansion
+/// recorded it (`Expanded::curried_args`).
 pub(super) fn check(
     stmt: &Stmt,
     lifted: bool,
@@ -175,6 +277,7 @@ pub(super) fn check(
     ct: &ComponentTypes,
     scope: &Scope,
     shapes: &Shapes,
+    bindings: &Bindings<'_>,
 ) -> Result<(), TypeError> {
     let Stmt::Call {
         action,
@@ -189,30 +292,48 @@ pub(super) fn check(
         return Ok(());
     };
     // Expansion could not resolve it, and said why.
-    if action.starts_with(MARK) || (lifted && binding.is_none()) {
+    if action.starts_with(MARK) {
         return Ok(());
     }
+    let lifted_own = lifted && binding.is_none();
     // Look up the callee action directly rather than through `scope.lookup`:
     // before `calls::hygiene` renames locals apart, a lifted child action's
     // own `let`, parameter, or `match` binding may share a root action's name.
     let Some(ci) = names.actions.get(action.as_str()).copied() else {
+        if lifted_own {
+            return Ok(());
+        }
         return err(
             "syntax-call-target",
             format!("`{}` is not an action", shown(action)),
             *span,
         );
     };
-    let callee = &names.c.actions[ci];
     let types = &ct.actions[ci];
+    let captures = scope.action_captures(Ref::Action(ci as u32));
+    let own = &types[captures..];
     let name = shown(action);
     let given = &args[args.len().saturating_sub(*authored)..];
+    if lifted_own {
+        if own.len() == *authored {
+            if let Some(Some(params)) = bindings.component_params.get(ci) {
+                for ((arg, pt), component_pt) in given.iter().zip(own).zip(*params) {
+                    let at = arg.span();
+                    // An argument that does not type is its component's to
+                    // refuse, in the scope its author wrote it in.
+                    if at.source_id == span.source_id
+                        && at.line == span.line
+                        && different_scalar_kinds(component_pt, pt)
+                        && infer(arg, scope, shapes).is_ok()
+                    {
+                        argument_type(name, arg, pt, scope, shapes, false)?;
+                    }
+                }
+            }
+        }
+        return Ok(());
+    }
     action_arg(name, given, scope, shapes)?;
-    let captures = callee
-        .params
-        .iter()
-        .take_while(|p| p.name.starts_with(CAPTURE))
-        .count();
-    let own = &types[captures.min(types.len())..];
     let open = own.len().saturating_sub(*curried);
     if own.len() != curried + authored {
         let message = match binding {
@@ -224,7 +345,15 @@ pub(super) fn check(
         };
         return err("type-call-arity", message, *span);
     }
-    arg_types(name, given, &own[*curried..], scope, shapes)
+    arg_types(name, given, &own[*curried..], scope, shapes)?;
+    for (arg, pt) in args.iter().skip(captures).take(*curried).zip(own) {
+        if let Expr::Ident(n, _) = arg {
+            if let Some((bound, binder)) = bindings.curried.get(n.as_str()) {
+                argument_type(action, bound, pt, binder, shapes, true)?;
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Whether this action can refine a callee, following the same statement
@@ -339,11 +468,7 @@ pub(super) fn refine(c: &Component, ct: &mut ComponentTypes, types: &Types) {
             };
             // The whole list when it fits (a lifted callee's captures are
             // passed too); else the call's own, at the cut.
-            let captures = c.actions[ci]
-                .params
-                .iter()
-                .take_while(|p| p.name.starts_with(CAPTURE))
-                .count();
+            let captures = declarations.action_captures(Ref::Action(ci as u32));
             let (given, from) = if args.len() == ct.actions[ci].len() {
                 (&args[..], 0)
             } else {
