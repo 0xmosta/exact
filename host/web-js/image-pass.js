@@ -199,30 +199,36 @@ const tinted = e => {
   const rules = tints();
   return [...e.classList].some(c => rules.has("." + c));
 };
-// Every class in the selector of a rule that fits a picture by its box, which css.rs writes for `scale-down` as a
-// `--exact-tint-size` that is a `var()`: read from the sheets `tints` read, and again when it reads them again.
+// A selector for every picture a rule of the build can fit by its box: the classes and the valued attributes in the
+// selector of each rule whose `--exact-tint-size` is a `var()`, which css.rs writes for `scale-down`. A breakpoint's
+// rule names its pictures by attribute (`[data-exact-media]`, media.rs); what tells a rule's state is left out, so a
+// picture matches whether or not the rule applies now. Read from the sheets `tints` read, and again when it reads
+// them again.
 let Boxed, BoxedOf;
 const boxed = () => {
   const of = tints();
   if (BoxedOf !== of) {
-    BoxedOf = of; Boxed = new Set();
-    const keep = rules => { for (const r of rules) { if (r.style?.getPropertyValue("--exact-tint-size").includes("var(")) for (const c of r.selectorText?.match(/\.[\w-]+/g) ?? []) Boxed.add(c); if (r.cssRules) keep(r.cssRules); } };
+    BoxedOf = of;
+    const found = new Set();
+    const keep = rules => { for (const r of rules) { if (r.style?.getPropertyValue("--exact-tint-size").includes("var(")) for (const c of r.selectorText?.match(/\.[\w-]+|\[[\w-]+="[^"]*"\]/g) ?? []) found.add(c); if (r.cssRules) keep(r.cssRules); } };
     Sheets.forEach((sh, i) => { if (Counts[i]) keep(sh.cssRules); });
+    Boxed = [...found].join();
   }
   return Boxed;
 };
 /** Whether the rasters' pass must read a tinted raster's computed style to fit its mask. The page's rule (index.html)
  * fits a mask by what a build writes beside `object-fit` and `object-position` (css.rs, style.rs), so most pictures
- * need no pass and a commit that changes them reads nothing. One needs it that fits by its box (`scale-down`), whose
- * written fit or position only computed style resolves (a `var()`, a value the browser refuses), whose mask is its
- * class's, which `tintPass` checks against its source, or that a pass has written a fit to. symbols.js's pass, which
- * reads its symbols whatever they are, reads every tinted raster with them: a plan that draws symbols links none of
- * this. */
+ * need no pass and a commit that changes them reads nothing. One needs it that a rule can fit by its box
+ * (`scale-down`, `boxed`), whatever fit is written on it, since the rule may win or come to apply; whose written fit
+ * or position only computed style resolves (a `var()`, a value the browser refuses); whose mask is its class's, which
+ * `tintPass` checks against its source; or that a pass has written a fit to. symbols.js's pass, which reads its
+ * symbols whatever they are, reads every tinted raster with them: a plan that draws symbols links none of this. */
 function unfit(e) {
   const own = name => e.style.getPropertyValue(name), fit = own("object-fit"), at = own("--exact-object-position");
   const reads = !own("mask-image") || own("mask-size") || own("mask-position")
     // A written fit beside the size the build writes for it (style.rs), which `scale-down`'s and a `var()`'s are not.
-    || (fit ? own("--exact-tint-size") !== ({ fill: "100% 100%", none: "auto" }[fit] ?? fit) : e.classList.length && [...e.classList].some(c => boxed().has("." + c)))
+    || fit && own("--exact-tint-size") !== ({ fill: "100% 100%", none: "auto" }[fit] ?? fit)
+    || boxed() && e.matches(boxed())
     || at && (at.includes("(") || !globalThis.CSS?.supports?.("object-position", at));
   if (!reads) ScaleDown.delete(e);
   return reads;

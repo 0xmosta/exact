@@ -523,21 +523,93 @@ ${picture('down', 'width=(narrow ? 20 : 80) height=40 object-fit="scale-down"', 
     // A script's click in a frame callback, once a timer a press armed is due: the click's handler fires the timer
     // first (events.js), under the press's cause. The frame has called its callbacks, so the pass reads in its own task,
     // before the paint: the timer narrows `down` below its file's width, which changes its fit. The frame after the
-    // press's own, whose pass a commit would join.
+    // press's own, whose pass a commit would join. The page's timeouts are held from the press to the click, so the
+    // browser cannot fire the timer first, and the callback waits past its 30 ms on the clock the handler samples.
     await page.evaluate(() => {
       globalThis.late = new Promise(done => addEventListener('click', event => {
-        if (event.isTrusted && event.target.closest('[data-testid="arm"]')) requestAnimationFrame(() => requestAnimationFrame(() => {
+        if (!event.isTrusted || !event.target.closest('[data-testid="arm"]')) return;
+        const timeout = window.setTimeout, held = [];
+        window.setTimeout = (...call) => (held.push(call), 0);
+        requestAnimationFrame(() => requestAnimationFrame(() => {
           const until = performance.now() + 60, down = document.querySelector('[data-testid="down"]'), read = () => down.getBoundingClientRect().width;
           while (performance.now() < until);
           const before = read();
           order = '';
           document.querySelector('[data-testid="contain"]').click();
+          window.setTimeout = timeout;
+          for (const call of held) timeout(...call);
           queueMicrotask(() => done([before, read(), order, getComputedStyle(down).maskSize]));
         }));
       }, true));
     });
     await page.click('[data-testid="arm"]');
     expect(await page.evaluate(() => late)).toEqual([80, 20, 'd', 'contain']);
+  } finally { await browser?.close(); server?.stop(true); rmSync(dir, { recursive: true, force: true }); }
+}, 60000);
+
+// A fit a breakpoint gives is in a rule no class names (`[data-exact-media]`, media.rs), on its own node or through a
+// `style`. The pass reads a picture such a rule can make `scale-down` at every width, so the picture is fitted when
+// the window crosses the breakpoint: a 40 by 10 file in an 80 by 40 box keeps its own size (`auto`), where the
+// rule's fallback alone (`contain`) would scale it up.
+for (const engine of ['chromium', 'webkit']) engineTest[engine](`a tinted picture a breakpoint makes scale-down is fitted on each side of it (${engine})`, async () => {
+  const dir = mkdtempSync(resolve(root, 'target/tint-media-web-'));
+  let browser, server;
+  try {
+    mkdirSync(resolve(dir, 'assets'));
+    writeFileSync(resolve(dir, 'assets/bar.png'), encodePng({ width: 40, height: 10, data: new Uint8Array(40 * 10 * 4).fill(255) }));
+    const picture = (id, rest = '') => `      image (changed ? "assets/bar.png#changed" : "assets/bar.png") ${rest}width=80 height=40 -exact-tint-color="#ff0000" testId="${id}"`;
+    const at = query => `\n        @media (${query})\n          object-fit="scale-down"`;
+    writeFileSync(resolve(dir, 'app.contract'), `style wide
+  @media (min-width: 600px)
+    object-fit="scale-down"
+component App
+  state changed = false
+  action change
+    changed = not changed
+  view
+    column
+      button "Change" press=change testId="change"
+${picture('own')}${at('min-width: 600px')}
+${picture('classed', 'class=wide ')}
+${picture('below')}${at('max-width: 599px')}
+${picture('fixed', 'object-fit="cover" ')}
+`);
+    const built = spawnSync(compiler, ['js', resolve(dir, 'app.contract'), '-o', dir], { encoding: 'utf8' });
+    expect(built.status, built.stderr).toBe(0);
+    const style = withLook(readFileSync(resolve(root, 'host/web/index.html'), 'utf8')).match(/<style>([\s\S]*?)<\/style>/)[1];
+    server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch(request) {
+      const path = new URL(request.url).pathname.slice(1);
+      if (!path) return new Response(`<style>${style}</style><link rel="stylesheet" href="/app.css"><div id="exact-root"></div>
+        <script type="module">import app from '/app.js';app();window.ready=true;</script>`, { headers: { 'content-type': 'text/html' } });
+      const bases = path.startsWith('web/') ? [resolve(root, 'host')] : [dir, import.meta.dir, resolve(root, 'host/web')];
+      const file = bases.map(base => resolve(base, path)).find(existsSync);
+      return file ? new Response(Bun.file(file)) : new Response('Missing', { status: 404 });
+    } });
+    browser = await suiteBrowser(engine);
+    const page = await browser.newPage({ viewport: { width: 800, height: 600 } });
+    await page.goto(server.url.href);
+    await page.waitForFunction(() => window.ready && document.documentElement.hasAttribute('data-exact-input') && document.images.length === 4 && [...document.images].every(i => i.complete && i.naturalWidth));
+    // Each picture's computed mask size, two frames on: a resize's pass has run by then.
+    const sizes = () => page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() =>
+      done(Object.fromEntries([...document.images].map(i => [i.dataset.testid, getComputedStyle(i).maskSize])))))));
+    const wide = { own: 'auto', classed: 'auto', below: '100% 100%', fixed: 'cover' };
+    expect(await sizes()).toEqual(wide);
+    await page.setViewportSize({ width: 500, height: 600 });
+    expect(await sizes()).toEqual({ own: '100% 100%', classed: '100% 100%', below: 'auto', fixed: 'cover' });
+    await page.setViewportSize({ width: 800, height: 600 });
+    expect(await sizes()).toEqual(wide);
+    // A press that changes every source reads the three a breakpoint can fit by their box, and not the fourth.
+    await page.evaluate(() => {
+      globalThis.reads = '';
+      const computed = window.getComputedStyle;
+      window.getComputedStyle = function (el, ...rest) { if (el?.localName === 'img') reads += el.dataset.testid[0]; return computed.call(this, el, ...rest); };
+    });
+    await page.click('[data-testid="change"]');
+    await page.waitForFunction(() => [...document.images].every(i => i.getAttribute('src').endsWith('#changed') && i.complete));
+    const seen = await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(reads)))));
+    expect([...new Set(seen)].sort().join('')).toBe('bco');
+    expect(await page.evaluate(() => Object.fromEntries([...document.images].map(i => [i.dataset.testid, `${i.style.maskImage} ${getComputedStyle(i).maskSize}`]))))
+      .toEqual(Object.fromEntries(Object.entries(wide).map(([id, size]) => [id, `url("assets/bar.png#changed") ${size}`])));
   } finally { await browser?.close(); server?.stop(true); rmSync(dir, { recursive: true, force: true }); }
 }, 60000);
 
@@ -576,16 +648,19 @@ for (const engine of ['chromium', 'webkit']) engineTest[engine](`a press that ch
     await page.waitForFunction(() => window.ready && document.documentElement.hasAttribute('data-exact-input') && document.images.length === 2 && [...document.images].every(i => i.complete && i.naturalWidth));
     // With symbols.js already fetched, it arrives in the press's task, before the frame the tinted picture's pass waits for.
     await page.evaluate(() => import('/symbols.js'));
-    // After each frame callback and its microtasks: whether the picture's source is a placeholder, and the size of the
-    // picture it shows where that is the placeholder. Until a new source loads, an image shows the one before it and
-    // has its size (HTML, "update the image data": the pending request).
+    // After each frame callback and its microtasks: whether the callback gave the picture its placeholder, and the size
+    // of the picture it shows where that is the placeholder. Until a new source loads, an image shows the one before
+    // it and has its size (HTML, "update the image data": the pending request). A placeholder written in the press's
+    // task may load before the frame or after it, which is the browser's to order and is not judged.
     await page.evaluate(() => {
       globalThis.shown = [];
       const symbol = document.querySelector('[data-testid="symbol"]'), frame = window.requestAnimationFrame.bind(window);
+      const placeholder = () => symbol.getAttribute('src')?.startsWith('data:') ?? false;
       globalThis.sized = () => symbol.currentSrc.startsWith('data:') && `${symbol.naturalWidth}x${symbol.naturalHeight}`;
       window.requestAnimationFrame = callback => frame(time => {
+        const was = placeholder();
         callback(time);
-        queueMicrotask(() => shown.push([symbol.getAttribute('src')?.startsWith('data:') ?? false, sized()]));
+        queueMicrotask(() => shown.push([!was && placeholder(), sized()]));
       });
     });
     await page.click('[data-testid="change"]');
@@ -593,8 +668,7 @@ for (const engine of ['chromium', 'webkit']) engineTest[engine](`a press that ch
     await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
     const [shown, size] = await page.evaluate(() => [shown, sized()]);
     expect(size).not.toBe('40x10');
-    expect(shown.some(([placeholder]) => placeholder)).toBe(true);
-    expect(shown.filter(([placeholder, sized]) => placeholder && sized !== size)).toEqual([]);
+    expect(shown.filter(([written, sized]) => written && sized !== size)).toEqual([]);
     // The pass that draws the symbol fits the tinted picture the frame's would have.
     expect(await page.evaluate(() => { const tinted = document.querySelector('[data-testid="tinted"]'); return [tinted.style.maskImage, getComputedStyle(tinted).maskSize]; }))
       .toEqual(['url("assets/bar.png#changed")', '100% 100%']);
