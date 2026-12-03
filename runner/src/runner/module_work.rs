@@ -297,16 +297,7 @@ impl<D: DataSource> Runner<D> {
         if self.poisoned {
             letting.clear();
         }
-        let in_flight: Vec<InFlight<'_>> = letting
-            .iter()
-            .map(|(p, _)| InFlight {
-                target: p.target,
-                source: &p.source,
-                args: &p.args,
-                fetch: p.fetch,
-                continuation: p.continuation,
-            })
-            .collect();
+        let in_flight: Vec<InFlight<'_>> = letting.iter().map(|(p, _)| p.source_flight()).collect();
         let kept = self.data.keep_sent(&self.store, &in_flight, refused);
         for ((p, authority), token) in letting.iter().zip(kept) {
             if let Some(token) = token {

@@ -256,7 +256,7 @@ function reply(t, name, source, held, f, next, gone) {
     const failed = `request ${t.id} (${name}) failed and is no longer pending: ${next}: ${Refused?.message ?? Refused}`;
     say(failed);
     if (DEVELOPMENT_STORE) console.error(`exact: ${failed}`);
-    gone(Refused.message, Refused.code, Refused.reason);
+    gone(Refused.message, Refused.code, Refused.reason, o.ask?.args);
     recommit(() => {
       if (t.r) again(t);
     }, 'a failed request');
@@ -428,7 +428,7 @@ export function res(
       ...data.uploads.ends(
         r,
         t,
-        (p, o) => {
+        (p, o, a = o.ask?.args ?? t.args) => {
           if (t.call?.seen?.read || p.store) r.store = t.read = true;
           if (t.call?.clockRead || p.clock) r.clock = true;
           if (p.req) {
@@ -460,7 +460,8 @@ export function res(
           }
           // what the first frame showed, said once the answer is taken
           const stood = r.stale && r.stand && [eq(p.v, r.value), r.stand];
-          take(p.v, t.args, t.origin, t.generation, t.madeBy);
+          const ask = o.ask;
+          take(p.v, a, t.origin, ask ? ask.generation : t.generation, ask?.call ?? t.madeBy);
           if (stood) revalidated(name, ...stood);
           r.failed = null;
           r.error = r.code = r.reason = undefined;
@@ -472,11 +473,11 @@ export function res(
           W(ver, ver.n.v + 1);
         },
         'it keeps its last value',
-        (error, code, reason) => {
+        (error, code, reason, a = t.args) => {
           if (t.call?.seen?.read || t.read || data.threwRead?.()) r.store = true;
           if (t.call?.clockRead || data.threwClock?.()) r.clock = true;
           r.ticket = null;
-          r.failed = t.args;
+          r.failed = a;
           r.error = error;
           r.code = code;
           r.reason = reason;
@@ -654,7 +655,7 @@ export function res(
           }
           r.ticket.args = a;
           r.ticket.generation = r.inspection?.request;
-          return data.uploads.kept(r, a); // what it shows meanwhile; an upload's mark covers these arguments too
+          return data.uploads.kept(r, a, ans);
         }
         if (ans && (ans.req || ans.promise || ans.stream)) {
           hold();
@@ -775,6 +776,7 @@ export function res(
       r.landing,
       r.deferred,
       r.ticket?.cause,
+      r.ticket?.madeBy,
     ],
     restore: x => {
       [r.value, r.settled, r.ticket] = x;
@@ -783,6 +785,7 @@ export function res(
         r.ticket.again = x[8];
         r.ticket.generation = x[16];
         if (x[31]) r.ticket.cause = x[31];
+        r.ticket.madeBy = x[32];
       }
       r.store = x[4];
       r.failed = x[5];

@@ -823,7 +823,7 @@ impl<D: DataSource> Runner<D> {
                         .failed_args
                         .as_ref()
                         .is_some_and(failed_for);
-                    // A ticket kept for other arguments (LLP 1054.000.000 D3) takes these, joined.
+                    // The mark lets these arguments share the pending upload.
                     if let Some(super::UploadEnd::Sent(t)) = &mark {
                         self.keep_upload_context(i, *t, &args);
                     }

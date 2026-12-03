@@ -263,8 +263,7 @@ enum Seed<'a> {
     Checkpoint(&'a Checkpoint, Option<&'a Carried>),
 }
 
-/// A request the host is running: the ticket its reply carries, what it
-/// answers, and the arguments it was asked with (what `parse` sees).
+/// A request the host is running.
 #[derive(Clone)]
 #[cfg_attr(test, derive(Debug))]
 struct PendingReq {
@@ -279,6 +278,7 @@ struct PendingReq {
     target: Target,
     source: String,
     args: Vec<Value>,
+    asked_args: Option<Vec<Value>>, // its source's, once an upload's context moved `args` (D10)
     /// The source's continuation token, when the request is one.
     continuation: Option<u64>,
     /// The module's own ticket for the fetch this request is

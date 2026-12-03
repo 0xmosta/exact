@@ -5,6 +5,22 @@
 use super::*;
 
 impl PendingReq {
+    /// The arguments its source was last asked at, which it answers at.
+    pub(super) fn source_args(&self) -> &[Value] {
+        self.asked_args.as_deref().unwrap_or(&self.args)
+    }
+
+    /// The request as its source knows it.
+    pub(super) fn source_flight(&self) -> InFlight<'_> {
+        InFlight {
+            target: self.target,
+            source: &self.source,
+            args: self.source_args(),
+            fetch: self.fetch,
+            continuation: self.continuation,
+        }
+    }
+
     /// An upload the host has not refused at admission, through its reply's
     /// turns. It holds the app open as a request with effects does, but one
     /// let go is aborted, never kept (LLP 1133.008.000 D8).

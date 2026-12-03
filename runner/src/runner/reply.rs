@@ -187,6 +187,10 @@ impl<D: DataSource> Runner<D> {
         }
         self.overrun.replied = false;
         let was_poisoned = self.poisoned;
+        // An upload's reply says it reached the network too (D10), which a
+        // refused commit of it does not undo.
+        let p = &mut self.pending[pos];
+        p.sent |= p.upload && !matches!(outcome, Outcome::Failed { .. });
         let checkpoint = self.checkpoint();
         let p = self.pending.remove(pos);
         self.sync_pending_flags();
@@ -315,7 +319,6 @@ impl<D: DataSource> Runner<D> {
         let turn = std::mem::take(&mut self.mapper_turns.landing);
         let message = p.stream.is_some() && !outcome.messages().is_empty();
         let messages = outcome.messages().len().max(1) as u64;
-        let failed_end = matches!(outcome, Outcome::Failed { .. });
         let ty = match p.target {
             Target::Resource(i) => self.resource_row(i).ty,
             Target::Mutation(m) | Target::Sent(m, _) => self.mutation_row(m).ty,
@@ -483,9 +486,9 @@ impl<D: DataSource> Runner<D> {
                     (self.pending.iter_mut()).filter(|n| n.ticket >= ticket && n.target == p.target)
                 {
                     next.launch = launch;
+                    next.asked_args.clone_from(&p.asked_args);
                     if p.upload {
-                        self.uploads
-                            .continue_at(p.ticket, next, p.sent || !failed_end);
+                        self.uploads.continue_at(p.ticket, next, p.sent);
                     }
                 }
                 return self.update();
@@ -521,12 +524,18 @@ impl<D: DataSource> Runner<D> {
                 self.revalidated(i, shown.as_ref(), &value);
                 self.resources[i].stale = false;
                 self.resources[i].failed_args = None;
-                self.keep_answer(i, &p.args, &value);
-                // An upload's end is the answer it stands on at its arguments;
-                // one that never reached the network is an ordinary answer (D10).
-                if p.upload && !message && !turn {
+                let upload_end = p.upload && !message && !turn;
+                // A sent upload's end answers the arguments its resource asks, as its
+                // mark does (D10); anything else, those its source was asked at.
+                let args = if upload_end && p.sent {
+                    p.args
+                } else {
+                    p.asked_args.unwrap_or(p.args)
+                };
+                self.keep_answer(i, &args, &value);
+                if upload_end {
                     let end = super::UploadEnd::Answered(value.clone());
-                    self.upload_over(p.ticket, p.sent || !failed_end, end);
+                    self.upload_over(p.ticket, p.sent, end);
                 }
                 if p.ask_again.context {
                     self.resources[i].landing_read = true;
@@ -542,7 +551,7 @@ impl<D: DataSource> Runner<D> {
                 }
                 self.resources[i].state = Some(ResourceState {
                     inspection_generation: p.inspection_generation,
-                    args: p.args,
+                    args,
                     value: crate::held::Held::new(value),
                     store_revision: self.store.revision(),
                     placeholder: false,

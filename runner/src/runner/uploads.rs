@@ -1,12 +1,13 @@
 //! The uploads a runner has asked (LLP 1016.000 D10): for each resource,
 //! the identifying arguments an upload was asked at and how it stands.
 //! Nothing asks an upload again at arguments it has a mark for: the
-//! resource shows the answer the upload ended with, or its failure. The
-//! marks last as long as the runner, and a plan reload or a data module's
-//! update carries them by resource, source and arguments; an upload that
-//! one cut off comes back failed, `interrupted`, once its host says it had
-//! begun to go out, and is asked again if it had not. A launch starts with
-//! none: an app records what an upload answered in its store and stops
+//! resource shows the answer the upload ended with, or its failure. A
+//! change of context leaves one in flight answering at the arguments of its
+//! ask. The marks last as long as the runner, and a plan reload or a data
+//! module's update carries them by resource, source and arguments; an upload
+//! that one cut off comes back failed, `interrupted`, once its host says it
+//! had begun to go out, and is asked again if it had not. A launch starts
+//! with none: an app records what an upload answered in its store and stops
 //! showing the resource, or the launch asks it again.
 
 use super::{DataSource, PendingReq, Runner, Target};

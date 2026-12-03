@@ -3,8 +3,10 @@
 // it was asked at (not its `with` context) and how it stands, `t` its
 // ticket while on its way, `v` the answer it ended with, `failed`, or
 // `gone`, an older one that went out and whose answer is no longer kept.
-// Nothing asks an upload again at arguments it has a mark for. The marks
-// last as long as the page. rt.js reaches them through `data.uploads`, the
+// Nothing asks an upload again at arguments it has a mark for, and a change
+// of context leaves one in flight with the arguments and the mapper of its
+// ask; once it ends, the newer context answers from the mark. The marks last
+// as long as the page. rt.js reaches them through `data.uploads`, the
 // `ledger` ts-data.js installs, since only a TypeScript source uploads.
 import { equal } from './shape.js';
 
@@ -44,11 +46,11 @@ export function uploadEnded(r, t, how) {
   let over = marks.filter(m => m.v !== undefined || m.failed).length - ANSWERS_KEPT;
   r.marks = marks.map(m => over > 0 && (m.v !== undefined || m.failed) && over-- ? { args: m.args, gone: true } : m);
 }
-/** What `r` answers at arguments `a` its upload `mark` was asked at, in place of asking its source: its ticket goes on for
- * them (the same request, LLP 1054.000.000 D3), or it answers as it ended, while that still fits, or with its failure, or
- * that it was sent already. */
+/** What `r` answers at arguments `a` its upload `mark` covers, in place of asking its source: what it shows while the
+ * upload goes on, at the arguments it was asked at, or the answer it ended with, while that still fits, or its failure,
+ * or that it was sent already. */
 export function uploadAnswer(r, mark, a, { take, fails, release }) {
-  if (mark.t && mark.t === r.ticket) { r.ticket.args = a; return r.value; }
+  if (mark.t && mark.t === r.ticket) return r.value;
   if (mark.v === undefined) return fails(a, ...(mark.gone ? ALREADY_SENT : mark.failed ?? INTERRUPTED));
   if (!equal(a, r.settled) || r.ticket) {
     try { take(mark.v, a, r.origin, undefined, mark.madeBy); } catch { return fails(a, "the upload's answer no longer fits the resource's shape; it is not sent again at these arguments", 'shape', 'interrupted'); }
@@ -62,16 +64,20 @@ export function uploadAnswer(r, mark, a, { take, fails, release }) {
 function ends(r, t, f, next, gone) {
   const marked = () => uploadSent(r, t.args, t);
   if (t.upload) marked(); else t.uploading = marked;
-  return [(p, o) => { f(p, o); if (t.upload && !o.more) uploadEnded(r, t, { v: p.v, madeBy: globalThis.__exactRender ? t.madeBy : undefined }); }, next,
-    (error, code, reason) => { if (t.upload) uploadEnded(r, t, { failed: [error, code, reason] }); gone(error, code, reason); }];
+  // An upload that reached the network ends at the arguments its resource asks, as its mark answers them; anything
+  // else ends, as every event lands, at those of the ask that mapped it.
+  const asks = () => t.upload && t.ctl?.sent ? r.asked : undefined;
+  return [(p, o) => { f(p, o, o.more ? undefined : asks()); if (t.upload && !o.more) uploadEnded(r, t, { v: p.v, madeBy: globalThis.__exactRender ? o.ask?.call ?? t.madeBy : undefined }); }, next,
+    (error, code, reason, askedArgs) => { if (t.upload) uploadEnded(r, t, { failed: [error, code, reason] }); gone(error, code, reason, asks() ?? askedArgs); }];
 }
 /** What rt.js's `data.uploads` is once a TypeScript source is installed. */
 export const ledger = {
   at: uploadAt,
   answer: uploadAnswer,
   ends,
-  /** The same request goes on for newer arguments `a` (D3): an upload's mark covers them too. What `r` shows meanwhile. */
-  kept: (r, a) => { if (r.ticket.upload) uploadSent(r, a, r.ticket); return r.value; },
+  /** The same request goes on for newer arguments `a` (D3), mapped from now on by their ask `ans`: an upload's mark covers
+   * them too. What `r` shows meanwhile. */
+  kept: (r, a, ans) => { if (r.ticket.upload) { r.ticket.madeBy = ans.madeBy; uploadSent(r, a, r.ticket); } return r.value; },
 };
 /** The identity of an upload's request (`exactUploadProgress`) among `fetch`'s arguments, which the same request for newer
  * arguments shares (D3): its URL, method, headers, body (by length and FNV-1a), file, deadline, cache mode and redirect mode. */

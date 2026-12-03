@@ -23,7 +23,7 @@
 //! a module turn, and the answer's continuation goes out in its place,
 //! landing as a released wait does ([`DataSource::timer_before_reply`]). So
 //! `Promise.race([fetch, timeout])` gives up on time, as a browser's does.
-use super::super::{DataSource, Dispatch, InFlight, RequestOut, Runner};
+use super::super::{DataSource, Dispatch, RequestOut, Runner};
 
 /// What the runner keeps for answers' timers.
 #[derive(Default)]
@@ -217,16 +217,9 @@ impl<D: DataSource> Runner<D> {
             return false;
         };
         let p = &self.pending[pos];
-        let in_flight = InFlight {
-            target: p.target,
-            source: &p.source,
-            args: &p.args,
-            fetch: p.fetch,
-            continuation: None,
-        };
         let Some((token, mut request)) =
             self.data
-                .timer_before_reply(&self.store, in_flight, p.fetch)
+                .timer_before_reply(&self.store, p.source_flight(), p.fetch)
         else {
             return false;
         };

@@ -4283,7 +4283,10 @@ An upload is **asked once for its arguments** while the app runs: nothing
 asks it again at them, in flight, finished or failed (not a store write it
 read, a topic it watches, nor `refresh`), and arguments that come back after
 others answer as their upload ended, without asking the source. Its `with`
-context is not among them: a change there sends nothing. Of a resource's
+context is not among them: a change there sends nothing, and leaves an
+upload in flight with the arguments it was asked at. Its TypeScript mapper
+or Rust `parse` sees the context of that ask, and the newer context shows
+the answer the upload ended with. Of a resource's
 uploads the newest 32 that ended keep their answers; an older one's
 arguments, asked again, fail with `failure(x).reason` `already-sent` and send
 nothing. A plan reload and an update of the data module keep this, but for
@@ -4300,7 +4303,8 @@ request keep the upload already running (LLP 1054.000.000 D3), so a retry
 changes the request itself as well as the arguments: put an attempt number
 in the URL's query or a header. An upload the host refused before it went
 out (a limit, the grants, the local network's rule) was never sent, and
-`refresh` asks it again.
+`refresh` asks it again, as does a `with` context that differs from its
+ask's when it ends.
 
 It must be an `http:` or `https:` request other than GET or HEAD, without
 `exactLongPoll`, and with `redirect` left to follow (XMLHttpRequest can only

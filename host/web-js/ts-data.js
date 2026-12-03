@@ -599,9 +599,9 @@ function storageOf(grants) {
 }
 // A stream (LLP 1016.000; ts-fetch.js), opened by ts-stream.js, loaded on
 // first use. A page whose modules never spell `exactStream` has no ts-stream.js (LLP 1047.003 D5).
-const opener = (stream, conv, name) => (deliver, controller) => {
+const opener = (stream, conv, name) => (deliver, controller, currentAsk) => {
   controller.streamName = name;
-  return import('./ts-stream.js').then(m => m.open(stream, conv, tsGrantSet, deliver, controller))
+  return import('./ts-stream.js').then(m => m.open(stream, conv, tsGrantSet, deliver, controller, currentAsk))
     .catch(e => ({ error: String(e?.message ?? e), code: failureCode(e), reason: failureReason(e) }));
 };
 export function install(data, rustSources = null, modules = null) {

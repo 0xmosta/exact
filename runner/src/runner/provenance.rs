@@ -867,13 +867,17 @@ impl<D: DataSource> Runner<D> {
     /// same arguments it keeps its own lineage; at new ones it takes the
     /// join's outside the data source's activation, and none within it,
     /// where the change is the activation's own work. Its authority joins as
-    /// any kept request's.
+    /// any kept request's. Its source was not asked, so it goes on answering
+    /// at the arguments of its ask (`asked_args`).
     pub(in crate::runner) fn keep_upload_context(&mut self, i: usize, ticket: u64, args: &[Value]) {
         let Some(request) = self.pending.iter_mut().find(|p| p.ticket == ticket) else {
             return;
         };
         let changed = !crate::compare::equivalent_all(&request.args, args);
-        request.args = args.to_vec();
+        if changed {
+            let previous = std::mem::replace(&mut request.args, args.to_vec());
+            request.asked_args.get_or_insert(previous);
+        }
         let target = Target::Resource(i);
         let mut cause = self.cause_for(target);
         cause.independent = match changed {

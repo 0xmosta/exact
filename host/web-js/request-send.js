@@ -38,7 +38,7 @@ export function sendRequest(t, land, out, data, inflight, say) {
       t.ctl.fixtureOpened = () => { if (t.waiting) { t.waiting = false; counted(t, inflight); } }; // an `answer stream` fixture opened with parked rows (LLP 1103): unblocks `clock data` while keeping `pending(r)` true until first mapped value
       t.ctl.finishFixture = o => settle(o, false); // synchronous virtual-clock terminal delivery so later timers in the same jump see the outcome
       t.ctl.asyncMapper = p => { if (p && typeof p.then === 'function') { inflight.n++; p.finally(() => { inflight.n--; }); } }; // pause virtual clock jumps until an async stream mapper settles and commits
-      (t.stream ? t.stream(o => settle(o, true), t.ctl) : data.fetch(t.req, streamed, t.ctl)).then(o => settle(o, false), e => settle({ failed: 1, message: String(e?.message ?? e) }, false));
+      (t.stream ? t.stream(o => settle(o, true), t.ctl, () => ({ args: t.args, call: t.madeBy, generation: t.generation })) : data.fetch(t.req, streamed, t.ctl)).then(o => settle(o, false), e => settle({ failed: 1, message: String(e?.message ?? e) }, false));
     };
     if (t.stream || t.req?.stream || t.req?.cancel) open();
     else if (t.req) data.fetch(t.req, undefined, { active: () => t.held() && !t.r?.gone }).then(done, failed);

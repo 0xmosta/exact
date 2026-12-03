@@ -180,7 +180,7 @@ impl<D: DataSource> Runner<D> {
             p.fetch,
             &mut self.store,
             &p.source,
-            &p.args,
+            p.source_args(),
             outcome,
         );
         let parsed = parsed.map(|answer| {

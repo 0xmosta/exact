@@ -6,8 +6,8 @@ import { webCompiler } from './module.mjs';
 
 // LLP 1016.000 D10 on the JS target, as the runner keeps it: an upload is asked once for its arguments while the page
 // runs. The stand-in counts each upload it is sent, by `n`, and holds `n=2`'s until the test lets it answer.
-//  - New arguments with the same request keep the upload going (`12` asks what `2` asked, LLP 1054.000.000 D3), and a
-//    change of its `with` context, after an upload or during one, sends nothing: the context identifies no upload.
+//  - New call arguments with the same request keep the upload going with the newest ask's mapper (`12` asks what
+//    `2` asked, LLP 1054.000.000 D3). A `with` change leaves the ask and its mapper in place.
 //  - Arguments come back to answer as their upload ended, after another upload's answer or a failed ask between.
 //  - A store write the upload read, a refresh, and a refused commit (in which the arguments answered at once) send none
 //    of them again. A relaunch starts afresh, and sends the upload the view still shows again.
@@ -18,7 +18,7 @@ test('an upload is asked once for its arguments in a session, through new argume
   const root = resolve(import.meta.dir, '../..'), dir = mkdtempSync(resolve(root, 'target/upload-marks-test-'));
   const cors = { 'access-control-allow-origin': '*', 'access-control-allow-methods': 'GET, POST', 'access-control-allow-headers': '*' };
   const asked = {};
-  let answerTwo = () => {};
+  const heldTwo = Promise.withResolvers(), answerTwo = Promise.withResolvers();
   const plain = [];
   const peer = Bun.serve({ hostname: '127.0.0.1', port: 0, idleTimeout: 0, async fetch(req) {
     if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
@@ -29,7 +29,7 @@ test('an upload is asked once for its arguments in a session, through new argume
     }
     asked[n] = (asked[n] ?? 0) + 1;
     await req.arrayBuffer();
-    if (n === '2') await new Promise(answer => { answerTwo = answer; });
+    if (n === '2') { heldTwo.resolve(); await answerTwo.promise; }
     return new Response(`took ${n}`, { status: 201, headers: cors });
   } });
   const origin = `http://127.0.0.1:${peer.port}`;
@@ -67,7 +67,7 @@ export function answer(name: string, args: any[], store: Store): any {
     store.get('marks.token');
     // (12 asks what 2 asks: the same request)
     return fetch(${JSON.stringify(origin)} + '/up?n=' + (n % 10), { method: 'POST', body: 'x', exactUploadProgress: true,
-      exactStream: (e: any) => e.type === 'load' ? 'load ' + e.data : e.type } as RequestInit);
+      exactStream: (e: any) => e.type === 'load' ? 'load ' + e.data + ' ask ' + args.join(' ') : e.type } as RequestInit);
   }
   if (name === 'bad') {
     if (args[0]) throw Object.assign(new Error('refused'), { refuse: true });
@@ -98,27 +98,25 @@ export function answer(name: string, args: any[], store: Store): any {
       expect({ tap, up: state.resources.up, failed: !!state.failed?.up, asked: { ...asked } }).toEqual({ tap, up, failed, asked: sent });
     };
     const until = async what => { for (const end = performance.now() + 10000; !what(); await Bun.sleep(20)) if (performance.now() > end) throw new Error('timed out: ' + JSON.stringify(asked)); };
-    await step(null, 'load took 1', { 1: 1 });
+    const one = 'load took 1 ask 1 0', two = 'load took 2 ask 12 1';
+    await step(null, one, { 1: 1 });
     // A `with` change after the upload: the answer it ended with stands.
-    await step('bump', 'load took 1', { 1: 1 });
+    await step('bump', one, { 1: 1 });
     await browser.tap('two');
-    await until(() => asked[2] === 1);
-    // The same request for newer arguments, and a `with` change: the upload going on is theirs, and nothing more is sent.
+    await heldTwo.promise;
     await browser.tap('twelve');
     await browser.tap('bump');
-    await Bun.sleep(300);
-    expect(asked).toEqual({ 1: 1, 2: 1 });
-    answerTwo();
-    await step(null, 'load took 2', { 1: 1, 2: 1 });
-    await step('one', 'load took 1', { 1: 1, 2: 1 });
-    await step('two', 'load took 2', { 1: 1, 2: 1 });
-    await step('three', 'load took 2', { 1: 1, 2: 1 }, true);
-    await step('one', 'load took 1', { 1: 1, 2: 1 });
-    await step('renew', 'load took 1', { 1: 1, 2: 1 });
-    await step('again', 'load took 1', { 1: 1, 2: 1 });
+    answerTwo.resolve();
+    await step(null, two, { 1: 1, 2: 1 });
+    await step('one', one, { 1: 1, 2: 1 });
+    await step('two', two, { 1: 1, 2: 1 });
+    await step('three', two, { 1: 1, 2: 1 }, true);
+    await step('one', one, { 1: 1, 2: 1 });
+    await step('renew', one, { 1: 1, 2: 1 });
+    await step('again', one, { 1: 1, 2: 1 });
     // A refused commit, in which `up` answered at once: its marks are put back with its value.
-    await step('refused', 'load took 1', { 1: 1, 2: 1 });
-    await step('again', 'load took 1', { 1: 1, 2: 1 });
+    await step('refused', one, { 1: 1, 2: 1 });
+    await step('again', one, { 1: 1, 2: 1 });
     // A plain request in flight, then a refresh: asked again, so the second ask's answer shows.
     await browser.tap('five');
     await until(() => plain.length === 1);
@@ -132,7 +130,7 @@ export function answer(name: string, args: any[], store: Store): any {
     // A relaunch starts afresh: the upload the view shows at launch is sent again.
     await browser.close();
     browser = await launch();
-    await step(null, 'load took 1', { 1: 2, 2: 1 });
+    await step(null, one, { 1: 2, 2: 1 });
   } finally {
     await browser?.close(); server?.stop(true); peer.stop(true); rmSync(dir, { recursive: true, force: true });
   }

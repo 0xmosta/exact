@@ -101,9 +101,16 @@ function feed(id: string): unknown {
 (globalThis as any).exact = {
   abi: 1,
   appId: "test.mapper",
-  grants: "net.websocket wss://mapper.test\n",
+  grants: "net.websocket wss://mapper.test\nnet.fetch https://mapper.test\n",
   answer(source: string, args: unknown[]) {
     if (source === "feed") return feed(String(args[0]));
+    if (source === "sent") {
+      const [key, seq] = args;
+      return fetch("https://mapper.test/upload", {
+        method: "POST", body: "x", exactUploadProgress: true,
+        exactStream: (e: Event) => e.type + " " + key + " " + seq,
+      } as RequestInit);
+    }
     throw new Error("unknown source " + source);
   },
 };

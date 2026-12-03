@@ -275,13 +275,7 @@ impl<D: DataSource> Runner<D> {
                 .pending
                 .iter()
                 .filter(|p| p.reask_at.is_none())
-                .map(|p| InFlight {
-                    target: p.target,
-                    source: &p.source,
-                    args: &p.args,
-                    fetch: p.fetch,
-                    continuation: p.continuation,
-                })
+                .map(PendingReq::source_flight)
                 .collect();
             self.data.forgotten(&self.store, &in_flight);
         }
@@ -1120,6 +1114,7 @@ impl<D: DataSource> Runner<D> {
                     p.ask_again.context = true;
                 }
                 p.args = args;
+                p.asked_args = None;
                 // (new arguments: a new streak after a turn over its budget)
                 p.reasks = 0;
                 p.inspection_generation = self.resources[i].inspection.request;
@@ -1221,6 +1216,7 @@ impl<D: DataSource> Runner<D> {
             target,
             source,
             args,
+            asked_args: None,
             continuation: request.continuation,
             fetch: request.fetch,
             keepable: keepable.then(|| request.clone()),

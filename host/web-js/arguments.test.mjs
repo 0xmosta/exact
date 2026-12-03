@@ -199,6 +199,104 @@ test.each(['startActivity', 'updateActivity', 'endActivity'])('an unlinked %s se
   }
 });
 
+test.each(['sent', 'unsent', 'mapper rejected', 'value refused'])('an upload settles at the arguments of its ask (%s)', async ending => {
+  const sent = ending === 'sent', kept = ending === 'mapper rejected' || ending === 'value refused';
+  const server = runtimeServer();
+  let browser, page;
+  try {
+    browser = await suiteBrowser();
+    page = await browser.newPage();
+    await page.goto(server.url.href);
+    const result = await page.evaluate(async ({ sent, kept, ending }) => {
+      globalThis.__exactRender = true;
+      const rt = await import('/host/web-js/rt.js');
+      rt.data.uploads = (await import('/host/web-js/uploads.js')).ledger;
+      const key = rt.sig('key'), ctx = rt.sig(0);
+      const calls = [];
+      let value, progress, finish;
+      rt.clock.agent = true;
+      rt.data.answer = (_source, args) => {
+        calls.push(args);
+        if (!sent && calls.length === (kept ? 3 : 2)) return { v: 'fresh ' + args[1] };
+        return { upload: 'up', stream: (message, ctl, currentAsk) => {
+          if (sent) {
+            ctl.sent = true;
+            progress = () => message({ v: 'progress ' + args[1], more: true });
+          }
+          const ask = currentAsk();
+          const outcome = sent ? { v: 'load ' + args[1], ask }
+            : ending === 'value refused' ? { v: 1, ask } : { error: 'connection failed', ask };
+          return new Promise(done => { finish = () => done(outcome); });
+        } };
+      };
+      rt.mount(root => {
+        const args = () => [key(), ctx()]; args.context = 1;
+        value = rt.res('value', 'up', args, undefined, undefined, 's', '');
+        rt.hd(root, { headTitle: () => value() });
+      });
+      progress?.();
+      rt.commit(() => { rt.W(ctx, 1); if (kept) rt.W(key, 'next'); });
+      const pending = { args: value.r.ticket?.args, value: value(), pending: value.p(), failed: value.f() };
+      finish();
+      await Promise.resolve();
+      return { pending, ended: { args: value.r.settled, value: value(), pending: value.p(), failed: value.f() }, calls };
+    }, { sent, kept, ending });
+    const firstArgs = ['key', 0], nextArgs = [kept ? 'next' : 'key', 1];
+    expect(result.pending).toMatchObject({ args: kept ? nextArgs : firstArgs, pending: true, failed: false });
+    if (sent) expect(result.pending.value).toBe('progress 0');
+    expect({ ...result.ended, calls: result.calls }).toEqual({
+      args: nextArgs, value: sent ? 'load 0' : 'fresh 1', pending: false, failed: false,
+      calls: sent ? [firstArgs] : kept ? [firstArgs, nextArgs, nextArgs] : [firstArgs, nextArgs],
+    });
+  } finally {
+    await page?.close();
+    await browser?.close();
+    server.stop(true);
+  }
+});
+
+// LLP 1161.002 D2: an upload goes on while its resource's `when` is closed, and is current once it has answered.
+test('an upload that ends at a newer context while its resource is idle is current when it wakes at the first', async () => {
+  const server = runtimeServer();
+  let browser, page;
+  try {
+    browser = await suiteBrowser();
+    page = await browser.newPage();
+    await page.goto(server.url.href);
+    const result = await page.evaluate(async () => {
+      globalThis.__exactRender = true;
+      const rt = await import('/host/web-js/rt.js');
+      rt.data.uploads = (await import('/host/web-js/uploads.js')).ledger;
+      const ctx = rt.sig(0), open = rt.sig(true);
+      let calls = 0, value, finish;
+      rt.clock.agent = true;
+      rt.data.answer = (_source, args) => {
+        calls++;
+        return { upload: 'up', stream: (_message, ctl) => {
+          ctl.sent = true;
+          return new Promise(done => { finish = () => done({ v: 'load ' + args[1] }); });
+        } };
+      };
+      rt.mount(root => {
+        const args = () => ['key', ctx()]; args.context = 1; args.gate = () => open();
+        value = rt.res('value', 'up', args, undefined, undefined, 's', '');
+        rt.hd(root, { headTitle: () => value() });
+      });
+      rt.commit(() => rt.W(ctx, 1));
+      rt.commit(() => rt.W(open, false));
+      finish();
+      await Promise.resolve();
+      rt.commit(() => { rt.W(ctx, 0); rt.W(open, true); });
+      return { value: value(), current: value.c(), args: value.r.settled, calls };
+    });
+    expect(result).toEqual({ value: 'load 0', current: true, args: ['key', 0], calls: 1 });
+  } finally {
+    await page?.close();
+    await browser?.close();
+    server.stop(true);
+  }
+});
+
 test.each([false, true])('a non-finite context cannot reuse an upload (completed: %s)', async completed => {
   const server = runtimeServer();
   let browser, page;

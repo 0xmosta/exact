@@ -179,13 +179,8 @@ component App
                 .unwrap()
                 .layout_invalidated
         );
-        assert_eq!(
-            r.data().reply_args,
-            [
-                Value::str("asset"),
-                Value::Number(if standing_retarget { 40. } else { 0. })
-            ]
-        );
+        let data = r.data();
+        assert_eq!(data.reply_args, data.armed_at);
         let actual = deliver(&mut r);
         results.push(actual);
     }

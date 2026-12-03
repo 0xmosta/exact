@@ -8,10 +8,11 @@
 use exact_js::Module;
 use exact_kernel::Kernel;
 use exact_plan::Value;
-use exact_runner::{Dispatch, Message, Outcome, Runner, SocketOp};
+use exact_runner::{Dispatch, Message, Outcome, Response, Runner, SocketOp};
 use std::time::Instant;
 
 const HBC: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/mapper.hbc"));
+const GRANTS: &str = "net.websocket wss://mapper.test\nnet.fetch https://mapper.test\n";
 
 const SRC: &str = r#"
 component App
@@ -23,18 +24,18 @@ component App
     text feed testId="feed"
 "#;
 
+fn runner(src: &str, budget: Option<f64>) -> Runner<Module> {
+    let mut m = Module::new(HBC.to_vec(), "test.mapper", GRANTS);
+    m.set_budget_ms(budget.unwrap_or(f64::INFINITY));
+    m.load().expect("the fixture loads");
+    let plan = contract::compile(src).expect("the fixture compiles");
+    Runner::boot(plan, m, Kernel::with_monospace(), Default::default(), "/").unwrap()
+}
+
 /// The runner on stream `id`, opened, and its ticket. `budget`: the turn
 /// budget, or none (a functional test's: castle.rs says why).
 fn boot(id: &str, budget: Option<f64>) -> (Runner<Module>, u64) {
-    let mut m = Module::new(
-        HBC.to_vec(),
-        "test.mapper",
-        "net.websocket wss://mapper.test\n",
-    );
-    m.set_budget_ms(budget.unwrap_or(f64::INFINITY));
-    m.load().expect("the fixture loads");
-    let plan = contract::compile(SRC).expect("the fixture compiles");
-    let mut r = Runner::boot(plan, m, Kernel::with_monospace(), Default::default(), "/").unwrap();
+    let mut r = runner(SRC, budget);
     let mut out = r.take_requests();
     if id != "a" {
         r.act("go", vec![Value::str(id)]).unwrap();
@@ -75,6 +76,54 @@ fn binary(r: &mut Runner<Module>, ticket: u64, bytes: Vec<u8>) -> String {
     };
     r.fulfill(ticket, Outcome::Message(m)).unwrap();
     feed(r)
+}
+
+#[test]
+fn an_upload_keeps_its_mapper_when_context_changes() {
+    let mut r = runner(
+        r#"
+component App
+  state key = "a"
+  state seq = 0
+  resource sent = sent(key) with seq as shape string
+  action bump
+    seq = seq + 1
+  view
+    text sent
+"#,
+        None,
+    );
+    let out = r.take_requests();
+    assert_eq!(out.len(), 1);
+    let ticket = out[0].ticket;
+    r.fulfill(ticket, Outcome::Message(Message::upload_start()))
+        .unwrap();
+    r.act("bump", vec![]).unwrap();
+    assert!(r.take_requests().is_empty());
+    r.fulfill(ticket, Outcome::Message(Message::upload_progress(1, 1)))
+        .unwrap();
+    assert_eq!(
+        r.resource("sent"),
+        Some(&Value::str("progress a 0")),
+        "{:?}",
+        r.failed_resources()
+    );
+    r.fulfill(
+        ticket,
+        Outcome::Response(Response {
+            status: 201,
+            headers: vec![],
+            body: vec![],
+        }),
+    )
+    .unwrap();
+    assert!(
+        r.failed_resources().is_empty(),
+        "{:?}",
+        r.failed_resources()
+    );
+    assert_eq!(r.resource("sent"), Some(&Value::str("load a 0")));
+    assert!(r.take_requests().is_empty());
 }
 
 /// Run every request out as a host does a continuation, until none is: the

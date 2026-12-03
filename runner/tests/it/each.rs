@@ -602,6 +602,7 @@ struct Writer {
     show_landed: bool,
     no_overlay: bool,
     overlaid: Vec<String>,
+    upload_parsed: Vec<Vec<Value>>,
 }
 
 impl DataSource for Writer {
@@ -617,6 +618,9 @@ impl DataSource for Writer {
                 args[0].as_str().unwrap()
             )))),
             "save" => Ok(Answer::Later(Request::get("https://example.test/save"))),
+            "upload" => Ok(Answer::stream(
+                Request::post_json("https://example.test/upload", "{}").upload_progress(),
+            )),
             _ => self.query(source, args).map(Answer::Now),
         }
     }
@@ -625,9 +629,12 @@ impl DataSource for Writer {
         &mut self,
         _: &mut Store,
         source: &str,
-        _: &[Value],
+        args: &[Value],
         _: Outcome,
     ) -> Result<Answer, DataError> {
+        if source == "upload" {
+            self.upload_parsed.push(args.to_vec());
+        }
         Ok(Answer::Now(if source == "save" {
             Value::Bool(true)
         } else {
@@ -726,6 +733,48 @@ fn writes_overlay_each_member_and_retire_after_refresh() {
         assert_eq!(page_answers(&r), server);
         assert_eq!(r.carry().resources[0].3, answer);
     }
+}
+
+#[test]
+fn an_upload_ending_at_a_new_context_keeps_a_write_that_landed_in_flight() {
+    let app = r#"component App
+  state ctx = 0
+  resource sent = upload("a") with ctx as shape string else empty()
+  mutation saved as shape bool refreshes sent
+  action bump
+    ctx = ctx + 1
+  action save
+    send saved = save()
+  view
+    text sent
+"#;
+    let mut r = Runner::boot(
+        contract::compile(app).unwrap(),
+        Writer::default(),
+        Kernel::with_monospace(),
+        Default::default(),
+        "/",
+    )
+    .unwrap();
+    let upload = r.take_requests()[0].ticket;
+    r.fulfill(upload, Outcome::Message(Message::upload_start()))
+        .unwrap();
+    r.act("bump", vec![]).unwrap();
+    r.act("save", vec![]).unwrap();
+    let requests = r.take_requests();
+    assert_eq!(requests.len(), 1);
+    r.fulfill(requests[0].ticket, reply(200, "")).unwrap();
+    let landed = r.writes();
+    assert!(matches!(landed.as_slice(), [(_, "saved", true)]));
+    let landed = landed[0].0;
+    assert!(r.take_requests().is_empty());
+    r.fulfill(upload, reply(201, "")).unwrap();
+    assert_eq!(r.resource("sent"), Some(&Value::str("fresh")));
+    assert_eq!(
+        r.data().upload_parsed,
+        [[Value::str("a"), Value::Number(0.)]]
+    );
+    assert_eq!(r.writes(), [(landed, "saved", true)]);
 }
 
 #[test]

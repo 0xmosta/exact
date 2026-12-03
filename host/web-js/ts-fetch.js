@@ -325,7 +325,8 @@ function stream(input, init, redirect, protocols) {
   if (call.stream) return Promise.reject(new Error('an answer streams one request'));
   // Checked and opened by ts-stream.js, which only a streaming module loads. It goes out with the origin of the
   // answer that asked it (LLP 1133.036 D6), taken now: the stream opens after this turn.
-  call.stream = { input, init, redirect, protocols, origin: fetchOrigin() };
+  // `mapper`: taken now too, so a caller that changes `init` afterwards leaves an upload's events to this ask's.
+  call.stream = { input, init, mapper: init.exactStream, redirect, protocols, origin: fetchOrigin() };
   if (later) try { call.late(); } catch (e) { call.stream = null; return Promise.reject(e); }
   return new Promise(() => {});
 }

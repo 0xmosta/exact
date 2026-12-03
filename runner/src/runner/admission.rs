@@ -360,7 +360,12 @@ impl<D: DataSource> Runner<D> {
             .pending
             .iter()
             .find(|p| p.ticket == ticket)
-            .map(|p| (Some(p.args.clone()), p.ask_again, p.write, p.upload, p.sent))
+            .map(|p| {
+                // A sent upload's failure stands at the arguments its resource asks (its
+                // mark's); any other is recorded at those its source was asked at.
+                let args = if p.sent { &p.args } else { p.source_args() };
+                (Some(args.to_vec()), p.ask_again, p.write, p.upload, p.sent)
+            })
             .unwrap_or_default();
         self.pending.retain(|p| p.ticket != ticket);
         self.forget_ticket(target);
