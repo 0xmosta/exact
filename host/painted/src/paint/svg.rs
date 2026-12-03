@@ -867,14 +867,11 @@ impl Painter {
             self.layer_close(layer);
             return;
         }
-        // @ref LLP 1055.000 D19 — a blended element is drawn alone into an
-        // island over the frame, then blended onto what is below it.
         if item.blend != 0 {
             // The reader does not play a blended element (`crate::host::lower`):
             // a layer opened for one anyway closes, and the island draws the
             // element at its values.
             self.layer_close(layer);
-            let (vw, vh) = self.viewport;
             let mut plain = item.clone();
             plain.blend = 0;
             if !self.backend.supports_blend() {
@@ -883,23 +880,36 @@ impl Painter {
                 self.svg_item(&plain, ts, origin);
                 return;
             }
-            if let Some(pixels) = self.island((0.0, 0.0, vw, vh), |p, shift| {
-                p.svg_item(&plain, shift.pre_concat(ts), shift.pre_concat(origin));
-            }) {
-                let rect = (0.0, 0.0, vw, vh);
-                self.backend.island_image(
-                    std::sync::Arc::new(pixels),
-                    rect,
-                    Transform::identity(),
-                    item.blend,
-                );
-            } else {
-                static SAID: std::sync::Once = std::sync::Once::new();
-                SAID.call_once(|| {
-                    eprintln!("exact style-undrawn: mix-blend-mode on SVG #{} could not allocate its picture; the element draws unblended", item.id);
-                });
-                self.svg_item(&plain, ts, origin);
+            // @ref LLP 1055.000 D19 — a blended element is drawn alone into
+            // an island, then blended onto what is below it. An island covers
+            // what its element can show, in the painter's space: its paint
+            // bounds (the active clip when they are unknown), cut to the SVG
+            // clip and, outside a recording, to the viewport. A kept row or
+            // drawing holds the whole element. The backend places the island
+            // by the transform it records with.
+            let area = island::blend_bounds(self, std::slice::from_ref(item), ts, origin)
+                .or_else(|| self.active_svg_clip());
+            if let Some(area) = area {
+                let Some(island) = self.blended_island(area) else {
+                    return;
+                };
+                if let Some(pixels) = island.paint(self, |p, map| {
+                    p.svg_item(&plain, map.pre_concat(ts), map.pre_concat(origin));
+                }) {
+                    self.backend.island_image(
+                        std::sync::Arc::new(pixels),
+                        island.rect,
+                        Transform::identity(),
+                        item.blend,
+                    );
+                    return;
+                }
             }
+            static SAID: std::sync::Once = std::sync::Once::new();
+            SAID.call_once(|| {
+                eprintln!("exact style-undrawn: mix-blend-mode on SVG #{} could not make its picture; the element draws unblended", item.id);
+            });
+            self.svg_item(&plain, ts, origin);
             return;
         }
         let isolate = item.isolate && opacity >= 1.0;
@@ -916,7 +926,8 @@ impl Painter {
             self.backend.push_svg_clip(c, own)
         });
         match &item.mask {
-            // @ref LLP 1055.000 D10 — a mask is an island.
+            // @ref LLP 1055.000 D10 — a mask is an island by D19's rule, within
+            // the scene's budget for one.
             Some(mask) => self.svg_masked(item, mask, own, origin),
             None => self.svg_effects(item, own, origin),
         }

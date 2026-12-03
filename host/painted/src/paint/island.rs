@@ -100,6 +100,12 @@ pub(super) fn blend_bounds(
                         );
                     }
                     let mut rect = bounds(space, rect);
+                    if shape.stroke.is_some() {
+                        // A stroke under a device pixel wide is drawn as a hairline,
+                        // whose antialiasing reaches the next pixel.
+                        let px = painter.scale.recip();
+                        rect = (rect.0 - px, rect.1 - px, rect.2 + 2. * px, rect.3 + 2. * px);
+                    }
                     if !shape.markers.is_empty() {
                         rect = union(rect, blend_bounds(painter, &shape.markers, own, origin)?);
                     }
@@ -109,13 +115,28 @@ pub(super) fn blend_bounds(
             }
         };
         if let Some(clip) = &item.clip {
-            rect = intersect(rect, clip_bounds(clip, own));
+            // Each on whole device pixels first: a fill and a clip that meet
+            // inside a pixel both cover it.
+            let s = painter.scale;
+            rect = intersect(outward(rect, s), outward(clip_bounds(clip, own), s));
         }
         if rect.2 > 0. && rect.3 > 0. {
             area = Some(area.map_or(rect, |a| union(a, rect)));
         }
     }
     Some(area.unwrap_or_default())
+}
+
+/// `r` grown to whole device pixels at `scale`.
+fn outward(r: Rect4, scale: f32) -> Rect4 {
+    let (x, y) = ((r.0 * scale).floor() / scale, (r.1 * scale).floor() / scale);
+    let (right, bottom) = (r.0 + r.2, r.1 + r.3);
+    (
+        x,
+        y,
+        (right * scale).ceil() / scale - x,
+        (bottom * scale).ceil() / scale - y,
+    )
 }
 
 fn intersect(a: Rect4, b: Rect4) -> Rect4 {
@@ -332,6 +353,27 @@ pub(super) fn filter_island(
     })
 }
 
+/// An island for part of an SVG (LLP 1055.000 D10, D19).
+pub(super) struct SvgIsland {
+    /// What it covers in the painter's space, whole device pixels there.
+    pub(super) rect: Rect4,
+    /// Its pixmap in points: smaller than `rect` when it is scaled down.
+    raster_rect: Rect4,
+    /// The painter's space to the pixmap's.
+    map: Transform,
+}
+
+impl SvgIsland {
+    /// Its pixels, `paint` given the map from the painter's space into them.
+    pub(super) fn paint(
+        &self,
+        painter: &mut Painter,
+        paint: impl FnOnce(&mut Painter, Transform),
+    ) -> Option<Pixmap> {
+        painter.island(self.raster_rect, |p, _| paint(p, self.map))
+    }
+}
+
 impl Painter {
     /// Paint into a transparent island covering `rect` (points in the
     /// frame's space, whole device pixels), `paint` given the shift that
@@ -355,61 +397,119 @@ impl Painter {
         child.backend.finish().ok()
     }
 
+    /// The viewport, where the walk is not recorded: a kept row or drawing is
+    /// drawn again elsewhere, so nothing of the frame cuts it.
+    fn frame_cut(&self) -> Option<Rect4> {
+        let (vw, vh) = self.viewport;
+        let live = !self.row_recording() && self.recording().is_none();
+        (live && vw > 0.0 && vh > 0.0).then_some((0.0, 0.0, vw, vh))
+    }
+
     /// Current clip bounds in the painter's coordinate space (points): the
     /// active SVG clip, intersected with the viewport whenever not recording
     /// a retained row or tape.
-    fn active_svg_clip(&self) -> Option<Rect4> {
-        let mut clip = self.svg_clip;
-        if !self.row_recording() && self.recording().is_none() {
-            let (vw, vh) = self.viewport;
-            if vw > 0.0 && vh > 0.0 {
-                let port = (0.0, 0.0, vw, vh);
-                clip = Some(clip.map_or(port, |c| intersect(c, port)));
-            }
+    pub(super) fn active_svg_clip(&self) -> Option<Rect4> {
+        match (self.svg_clip, self.frame_cut()) {
+            (Some(clip), Some(port)) => Some(intersect(clip, port)),
+            (clip, port) => clip.or(port),
         }
-        clip
     }
 
-    /// `rect` clipped to the active SVG clip and sized for a mask island.
-    /// Keeps device resolution within [`MAX_PIXELS`] (allowing wide-shallow
-    /// masks inside a blend picture up to the raster's side cap), or scales
-    /// down uniformly when an unclipped region exceeds the pixel cap.
-    fn mask_island(&self, rect: Rect4) -> Option<(Rect4, u32, u32)> {
-        let rect = match self.active_svg_clip() {
-            Some(clip) => intersect(rect, clip),
-            None => rect,
-        };
+    /// A mask's island over `rect`: the scene's budget counts it at
+    /// [`MAX_PIXELS`] (`exact_kernel::svg::scene::budget`).
+    fn mask_island(&self, rect: Rect4) -> Option<SvgIsland> {
+        self.svg_island(rect, MAX_PIXELS as f64)
+    }
+
+    /// A blended element's island over `rect`. It may take the frame's own
+    /// pixels: the frame is what it is blended onto, and the scene's budget
+    /// does not count it.
+    pub(super) fn blended_island(&self, rect: Rect4) -> Option<SvgIsland> {
         let s = f64::from(self.scale);
-        if !(s.is_finite()
-            && s > 0.0
-            && rect.0.is_finite()
-            && rect.1.is_finite()
-            && rect.2.is_finite()
-            && rect.3.is_finite()
-            && rect.2 > 0.0
-            && rect.3 > 0.0)
-        {
+        let (fw, fh) = (f64::from(self.viewport.0), f64::from(self.viewport.1));
+        self.svg_island(
+            rect,
+            (MAX_PIXELS as f64).max((fw * s).ceil() * (fh * s).ceil()),
+        )
+    }
+
+    /// The island for `rect` (the painter's space): cut to the active SVG
+    /// clip, on whole device pixels, and its pixmap kept within the backend's
+    /// side cap and `pixels` by scaling it down uniformly. `None` when
+    /// nothing of `rect` can show.
+    fn svg_island(&self, rect: Rect4, pixels: f64) -> Option<SvgIsland> {
+        let s = f64::from(self.scale);
+        if !(s.is_finite() && s > 0.0) {
             return None;
         }
-        let x0 = (f64::from(rect.0) * s).floor();
-        let y0 = (f64::from(rect.1) * s).floor();
-        let x1 = ((f64::from(rect.0) + f64::from(rect.2)) * s).ceil();
-        let y1 = ((f64::from(rect.1) + f64::from(rect.3)) * s).ceil();
-        if !(x0.is_finite()
-            && y0.is_finite()
-            && x1.is_finite()
-            && y1.is_finite()
-            && x1 > x0
-            && y1 > y0)
-        {
+        // Left, top, right and bottom in device pixels, snapped outward. Each
+        // rect is snapped before they meet: a fill and a clip that meet
+        // inside a pixel both cover it.
+        let grid = |r: Rect4| {
+            let edges = [
+                (f64::from(r.0) * s).floor(),
+                (f64::from(r.1) * s).floor(),
+                ((f64::from(r.0) + f64::from(r.2)) * s).ceil(),
+                ((f64::from(r.1) + f64::from(r.3)) * s).ceil(),
+            ];
+            edges.iter().all(|e| e.is_finite()).then_some(edges)
+        };
+        let meet = |a: [f64; 4], b: [f64; 4]| {
+            [
+                a[0].max(b[0]),
+                a[1].max(b[1]),
+                a[2].min(b[2]),
+                a[3].min(b[3]),
+            ]
+        };
+        let frame = match self.frame_cut() {
+            Some(frame) => Some(grid(frame)?),
+            None => None,
+        };
+        let mut area = grid(rect)?;
+        if let Some(clip) = self.svg_clip {
+            area = meet(area, grid(clip)?);
+        }
+        if let Some(frame) = frame {
+            area = meet(area, frame);
+        }
+        let (pw, ph) = (area[2] - area[0], area[3] - area[1]);
+        if !(pw > 0.0 && ph > 0.0) {
             return None;
         }
-        let (pw, ph) = (x1 - x0, y1 - y0);
+        // The island is painted into a raster of its own, whatever the backend takes.
+        let max_side = self
+            .backend
+            .max_island_side()
+            .min(crate::raster::MAX_FRAME_SIDE);
+        let cap = f64::from(max_side);
+        let (w, h) = if pw <= cap && ph <= cap && pw <= pixels / ph {
+            // At device resolution, a pixel more on each side that has room
+            // for it: the rasterizer draws a hairline's antialiasing only
+            // where it also has the pixel the stroke lies in. The frame has
+            // none past its own edge.
+            let mut grown = [area[0] - 1.0, area[1] - 1.0, area[2] + 1.0, area[3] + 1.0];
+            if let Some(frame) = frame {
+                grown = meet(grown, frame);
+            }
+            if grown[2] - grown[0] > cap {
+                (grown[0], grown[2]) = (area[0], area[2]);
+            }
+            if grown[3] - grown[1] > cap {
+                (grown[1], grown[3]) = (area[1], area[3]);
+            }
+            if grown[2] - grown[0] <= pixels / (grown[3] - grown[1]) {
+                area = grown;
+            }
+            ((area[2] - area[0]) as u32, (area[3] - area[1]) as u32)
+        } else {
+            fit_dimensions(pw, ph, MAX_SIDE.min(max_side), MAX_PIXELS)?
+        };
         let snapped = (
-            (x0 / s) as f32,
-            (y0 / s) as f32,
-            (pw / s) as f32,
-            (ph / s) as f32,
+            (area[0] / s) as f32,
+            (area[1] / s) as f32,
+            ((area[2] - area[0]) / s) as f32,
+            ((area[3] - area[1]) / s) as f32,
         );
         if !(snapped.0.is_finite()
             && snapped.1.is_finite()
@@ -420,12 +520,17 @@ impl Painter {
         {
             return None;
         }
-        let max_frame = f64::from(crate::raster::MAX_FRAME_SIDE);
-        if pw <= max_frame && ph <= max_frame && pw <= MAX_PIXELS as f64 / ph {
-            return Some((snapped, pw as u32, ph as u32));
+        let (x, y, width, height) = snapped;
+        let scale = self.scale;
+        let (sx, sy) = (w as f32 / (width * scale), h as f32 / (height * scale));
+        if !(sx > 0.0 && sy > 0.0 && sx.is_finite() && sy.is_finite()) {
+            return None;
         }
-        let (w, h) = fit_dimensions(pw, ph, MAX_SIDE, MAX_PIXELS)?;
-        Some((snapped, w, h))
+        Some(SvgIsland {
+            rect: snapped,
+            raster_rect: (0.0, 0.0, w as f32 / scale, h as f32 / scale),
+            map: Transform::from_scale(sx, sy).pre_translate(-x, -y),
+        })
     }
 
     /// A masked item (LLP 1055.000 D10): the element and the mask's content
@@ -438,30 +543,20 @@ impl Painter {
         own: Transform,
         origin: Transform,
     ) {
-        let Some((rect, w, h)) = self.mask_island(bounds(own, mask.region)) else {
+        let Some(island) = self.mask_island(bounds(own, mask.region)) else {
             return;
         };
-        let scale = self.scale;
-        let (sx, sy) = (w as f32 / (rect.2 * scale), h as f32 / (rect.3 * scale));
-        if !(sx > 0.0 && sy > 0.0 && sx.is_finite() && sy.is_finite()) {
-            return;
-        }
-        let map = |t: Transform| {
-            Transform::from_scale(sx, sy)
-                .pre_translate(-rect.0, -rect.1)
-                .pre_concat(t)
-        };
-        let island_rect = (0.0, 0.0, w as f32 / scale, h as f32 / scale);
-        let Some(mut element) = self.island(island_rect, |p, _| {
-            p.svg_effects(item, map(own), map(origin));
+        let Some(mut element) = island.paint(self, |p, map| {
+            p.svg_effects(item, map.pre_concat(own), map.pre_concat(origin));
         }) else {
             return;
         };
-        let Some(mut content) = self.island(island_rect, |p, _| {
-            let at = map(own);
+        let Some(mut content) = island.paint(self, |p, map| {
+            let at = map.pre_concat(own);
+            let origin = map.pre_concat(origin);
             p.backend.push_clip(&Shape::rect(mask.region), at);
             for m in &mask.items {
-                p.svg_item(m, at, map(origin));
+                p.svg_item(m, at, origin);
             }
             p.backend.pop_clip();
         }) else {
@@ -469,7 +564,7 @@ impl Painter {
         };
         exact_svg_raster::mask_coverage(content.data_mut(), mask.luminance);
         exact_svg_raster::apply_coverage(element.data_mut(), content.data(), 4);
-        self.backend.surface_image(Arc::new(element), rect);
+        self.backend.surface_image(Arc::new(element), island.rect);
     }
 
     /// A filtered item (LLP 1055.000 D14): what it draws, rendered into an
@@ -564,4 +659,23 @@ impl Painter {
             opacity: p.opacity,
         })
     }
+}
+
+#[cfg(test)]
+#[test]
+fn a_blended_island_takes_the_frames_pixels_and_a_masks_keeps_to_its_budget() {
+    let backend = Box::new(crate::raster::Raster::transparent());
+    let mut painter = Painter::new(crate::text::fixtures::shared(), 1.0, backend);
+    painter.viewport = (5000.0, 4000.0);
+    let past = (-10.0, -10.0, 9000.0, 9000.0);
+    let frame = (0.0, 0.0, 5000.0, 4000.0);
+    let blended = painter.blended_island(past).unwrap();
+    assert_eq!((blended.rect, blended.raster_rect), (frame, frame));
+    let mask = painter.mask_island(past).unwrap();
+    assert_eq!(mask.rect, frame);
+    let (_, _, w, h) = mask.raster_rect;
+    assert!(w < 5000.0 && (w * h) as u64 <= MAX_PIXELS, "{w} by {h}");
+    // Inside the frame an island has a pixel more around it.
+    let inner = painter.blended_island((10.2, 10.2, 5.0, 5.0)).unwrap();
+    assert_eq!(inner.rect, (9.0, 9.0, 8.0, 8.0));
 }

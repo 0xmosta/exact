@@ -881,69 +881,18 @@ impl Backend for Gpu {
         true
     }
 
+    fn max_island_side(&self) -> u32 {
+        // The side of vello's image atlas at its largest
+        // (`vello_encoding::image_cache`), on a device that has a texture
+        // of it: vello leaves out an image it cannot place.
+        self.device.limits().max_texture_dimension_2d.min(8192)
+    }
+
     fn island_image(&mut self, image: Arc<Pixmap>, dst: Rect4, ts: Transform, mode: u8) {
-        let clips: &[Shape] = &[];
-        struct Pixels(Arc<Pixmap>);
-        impl AsRef<[u8]> for Pixels {
-            fn as_ref(&self) -> &[u8] {
-                self.0.data()
-            }
-        }
-        let (nw, nh) = (image.width() as f64, image.height() as f64);
-        if nw <= 0.0 || nh <= 0.0 || dst.2 <= 0.0 || dst.3 <= 0.0 {
+        if dst.2 <= 0.0 || dst.3 <= 0.0 {
             return;
         }
-        let brush = vello::peniko::ImageBrush::new(vello::peniko::ImageData {
-            data: vello::peniko::Blob::new(Arc::new(Pixels(image.clone()))),
-            format: vello::peniko::ImageFormat::Rgba8,
-            alpha_type: vello::peniko::ImageAlphaType::AlphaPremultiplied,
-            width: image.width(),
-            height: image.height(),
-        });
-        let a = self.affine(ts);
-        for c in clips {
-            self.scene.push_clip_layer(Fill::NonZero, a, &shape(c));
-        }
-        let place = a
-            * Affine::translate((dst.0 as f64, dst.1 as f64))
-            * Affine::scale_non_uniform(dst.2 as f64 / nw, dst.3 as f64 / nh);
-        // @ref LLP 1055.000 D19 — `mix-blend-mode`, as a blended layer.
-        if mode != 0 {
-            use vello::peniko::Mix as M;
-            let mix = [
-                M::Normal,
-                M::Multiply,
-                M::Screen,
-                M::Overlay,
-                M::Darken,
-                M::Lighten,
-                M::ColorDodge,
-                M::ColorBurn,
-                M::HardLight,
-                M::SoftLight,
-                M::Difference,
-                M::Exclusion,
-                M::Hue,
-                M::Saturation,
-                M::Color,
-                M::Luminosity,
-            ][mode.min(15) as usize];
-            let whole = Rect::new(
-                0.0,
-                0.0,
-                (self.width * self.scale) as f64,
-                (self.height * self.scale) as f64,
-            );
-            self.scene
-                .push_layer(Fill::NonZero, mix, 1.0, Affine::IDENTITY, &whole);
-        }
-        self.scene.draw_image(&brush, place);
-        if mode != 0 {
-            self.scene.pop_layer();
-        }
-        for _ in clips {
-            self.scene.pop_layer();
-        }
+        self.draw_island(&backdrop::brush(image), dst, ts, mode);
     }
 
     fn text(
@@ -1101,8 +1050,8 @@ impl Backend for Gpu {
     fn rows_through(&self) -> bool {
         true
     }
-    fn row_reusable(&self, id: u32, _: (f32, f32)) -> bool {
-        self.rows.kept.contains_key(&id)
+    fn row_reusable(&self, id: u32, origin: (f32, f32)) -> bool {
+        self.reusable(id, origin)
     }
     fn row_begin(&mut self, id: u32, origin: (f32, f32), _: Option<u32>) {
         self.record_row(id, origin);

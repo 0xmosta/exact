@@ -212,6 +212,7 @@ pub(crate) struct Recorder {
     ops: Rc<RefCell<Vec<Op>>>,
     planes: bool,
     blends: bool,
+    island_side: Option<u32>,
 }
 
 impl Recorder {
@@ -221,6 +222,7 @@ impl Recorder {
             ops: Rc::default(),
             planes: target.supports_planes(),
             blends: target.supports_blend(),
+            island_side: Some(target.max_island_side()),
         }
     }
 
@@ -355,6 +357,9 @@ impl Backend for Recorder {
     }
     fn supports_blend(&self) -> bool {
         self.blends
+    }
+    fn max_island_side(&self) -> u32 {
+        self.island_side.unwrap_or(crate::raster::MAX_FRAME_SIDE)
     }
     fn supports_island_image(&self) -> bool {
         true

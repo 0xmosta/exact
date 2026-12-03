@@ -263,6 +263,12 @@ pub trait Backend {
     fn supports_blend(&self) -> bool {
         true
     }
+    /// The largest side, in device pixels, of an SVG island it is handed: a
+    /// blended element's ([`Self::island_image`]) or a mask's
+    /// ([`Self::surface_image`]). The painter scales a larger one down.
+    fn max_island_side(&self) -> u32 {
+        crate::raster::MAX_FRAME_SIDE
+    }
     /// An SVG island's pixels over `dst` in `ts`'s space, blended by `mode`.
     fn island_image(&mut self, pixels: Arc<Pixmap>, dst: Rect4, ts: Transform, mode: u8);
     /// Draw through a row-major projective matrix until `plane_end`. A backend
@@ -453,7 +459,8 @@ pub trait Backend {
     fn row_local(&self) -> bool {
         true
     }
-    /// Whether a retained recording remains usable at this viewport origin.
+    /// Whether a retained recording is usable at the origin `row_begin` would
+    /// receive, zero for a row walked in its own coordinates.
     fn row_reusable(&self, _id: u32, _origin: (f32, f32)) -> bool {
         true
     }

@@ -684,6 +684,10 @@ impl Backend for Ink {
         true
     }
 
+    fn max_island_side(&self) -> u32 {
+        self.device.max_texture_dimension()
+    }
+
     fn island_image(&mut self, pixels: Arc<Pixmap>, dst: Rect4, ts: Transform, mode: u8) {
         self.observe_transform(ts);
         let result = self.blended_image(&pixels, dst, ts, mode);

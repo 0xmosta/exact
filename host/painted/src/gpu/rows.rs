@@ -8,6 +8,7 @@ pub(super) enum Op {
     Pop,
     Mask(Shape, Result<GradientPaint, [u8; 4]>, Transform),
     Backdrop(Shape, exact_kernel::style::BackdropFilter, Transform),
+    BlendIsland(ImageBrush, Rect4, Transform, u8),
     Pixelated {
         image: Arc<Bitmap>,
         dst: Rect4,
@@ -19,10 +20,26 @@ pub(super) enum Op {
     Layer(Rc<Drawing>, Affine, f32),
 }
 
-#[derive(Default)]
 pub(super) struct Drawing {
     ops: Vec<Op>,
     _images: Vec<Arc<Bitmap>>,
+    /// Whether it draws a blended island, itself or in a layer it holds.
+    raster_blend: bool,
+}
+
+impl Drawing {
+    fn new(ops: Vec<Op>, images: Vec<Arc<Bitmap>>) -> Rc<Self> {
+        let raster_blend = ops.iter().any(|op| match op {
+            Op::BlendIsland(..) => true,
+            Op::Layer(drawing, ..) => drawing.raster_blend,
+            _ => false,
+        });
+        Rc::new(Self {
+            ops,
+            _images: images,
+            raster_blend,
+        })
+    }
 }
 
 enum Kind {
@@ -47,6 +64,7 @@ struct Slot {
 }
 
 pub(super) struct Row {
+    origin: (f32, f32),
     drawing: Rc<Drawing>,
     slots: HashMap<u32, Slot>,
 }
@@ -124,10 +142,8 @@ impl Gpu {
         self.rows.kept.insert(
             id,
             Rc::new(Row {
-                drawing: Rc::new(Drawing {
-                    ops: c.ops,
-                    _images: c.images,
-                }),
+                origin: c.origin,
+                drawing: Drawing::new(c.ops, c.images),
                 slots: c.slots,
             }),
         );
@@ -169,10 +185,7 @@ impl Gpu {
             return;
         }
         let slot = Slot {
-            drawing: Rc::new(Drawing {
-                ops: c.ops,
-                _images: c.images,
-            }),
+            drawing: Drawing::new(c.ops, c.images),
             origin: c.origin,
         };
         if let Some(row) = row {
@@ -224,6 +237,20 @@ impl Gpu {
         );
         let intersection = bounds.intersect(row);
         intersection.width() <= 0. || intersection.height() <= 0.
+    }
+
+    pub(super) fn reusable(&self, id: u32, origin: (f32, f32)) -> bool {
+        self.rows.kept.get(&id).is_some_and(|row| {
+            // A blended island holds its edges' coverage at the phase it was
+            // recorded at. Moved by a fraction of a device pixel it is
+            // resampled, and an edge that now falls between two pixels keeps
+            // its old coverage as a seam.
+            let same_phase = ((origin.0 - row.origin.0) * self.scale).fract() == 0.
+                && ((origin.1 - row.origin.1) * self.scale).fract() == 0.;
+            same_phase
+                || (!row.drawing.raster_blend
+                    && row.slots.values().all(|slot| !slot.drawing.raster_blend))
+        })
     }
 
     pub(super) fn draw_row(&mut self, id: u32, origin: (f32, f32)) {
@@ -278,6 +305,9 @@ impl Gpu {
                 Op::Mask(shape, mask, own) => self.pop_masked(shape, mask, ts.pre_concat(*own)),
                 Op::Backdrop(shape, filter, own) => {
                     self.filter_backdrop(shape, filter, ts.pre_concat(*own))
+                }
+                Op::BlendIsland(brush, dst, own, mode) => {
+                    self.draw_island(brush, *dst, ts.pre_concat(*own), *mode)
                 }
                 Op::Pixelated {
                     image,
@@ -334,16 +364,63 @@ impl Gpu {
         if self.image_refused {
             return;
         }
-        let drawing = Rc::new(Drawing {
-            ops: c.ops,
-            _images: c.images,
-        });
+        let drawing = Drawing::new(c.ops, c.images);
         if !self.record(Op::Layer(drawing.clone(), ts, alpha)) {
             self.push_recorded(backdrop::Layer::Opacity(alpha));
             self.replay(&drawing, &c.slots, ts);
             self.pop_recorded();
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn a_kept_blended_island_keeps_its_phase_and_image_identity() {
+    use vello::low_level::vello_encoding::Patch;
+
+    let Some(mut gpu) = crate::test_device(Gpu::new()) else {
+        return;
+    };
+    let origin = (1.25, 2.25);
+    let rect = (0., 0., 4., 4.);
+    let mut red = Pixmap::new(8, 8).unwrap();
+    red.fill(tiny_skia::Color::from_rgba8(255, 0, 0, 255));
+    gpu.begin(8., 8., 2.);
+    gpu.row_begin(1, origin, None);
+    gpu.island_image(
+        Arc::new(red),
+        rect,
+        Transform::from_translate(origin.0, origin.1),
+        1,
+    );
+    gpu.row_end(rect);
+    gpu.row_begin(2, origin, None);
+    gpu.fill(&Shape::rect(rect), [255, 0, 0, 255], Transform::identity());
+    gpu.row_end(rect);
+    assert!(gpu.reusable(1, origin));
+    assert!(gpu.reusable(1, (origin.0 + 0.5, origin.1 - 0.5)));
+    assert!(!gpu.reusable(1, (origin.0 + 0.25, origin.1)));
+    assert!(!gpu.reusable(1, (origin.0, origin.1 - 0.25)));
+    assert!(gpu.reusable(2, (3.125, 4.375)));
+
+    let mut draw = |recapture| {
+        gpu.begin(8., 8., 2.);
+        if recapture {
+            gpu.row_begin(3, origin, None);
+            gpu.row_draw(1, origin, rect);
+            gpu.row_end(rect);
+        }
+        gpu.row_draw(if recapture { 3 } else { 1 }, origin, rect);
+        let [Patch::Image { image, .. }] = gpu.scene.encoding().resources.patches.as_slice() else {
+            panic!("expected one image in the frame");
+        };
+        let id = image.data.id();
+        gpu.finish().unwrap();
+        id
+    };
+    let id = draw(false);
+    assert_eq!(draw(false), id, "replayed image");
+    assert_eq!(draw(true), id, "recaptured image");
 }
 
 #[cfg(test)]

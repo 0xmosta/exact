@@ -1133,9 +1133,9 @@ impl Painter {
             !split_sections || row.can_translate_geometry_to(walk.scene.kernel, origin, shown)
         });
         let suspect = self.rows.suspect.contains(&node.key);
+        let at = kept.map_or(origin, |row| if row.local { (0., 0.) } else { origin });
         let can_draw = !geometry
-            && kept
-                .is_some_and(|row| !row.paint_stale && self.backend.row_reusable(row.id, origin));
+            && kept.is_some_and(|row| !row.paint_stale && self.backend.row_reusable(row.id, at));
         let metadata_only = !can_draw
             && !suspect
             && kept.is_some_and(|row| {
