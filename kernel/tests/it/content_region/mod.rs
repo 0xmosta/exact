@@ -82,6 +82,54 @@ fn pending_resize_keeps_old_local_width_artifact_and_new_shell_origin() {
 }
 
 #[test]
+fn fixed_image_decode_restarts_pending_region_text() {
+    let mut k = fixture();
+    let mut image = StyleProps::default();
+    image.mask = mask(&[
+        StyleId::Width,
+        StyleId::Height,
+        StyleId::MinWidth,
+        StyleId::MinHeight,
+    ]);
+    image.width = Dimension::Points(40.);
+    image.height = Dimension::Points(40.);
+    image.min_width = Dimension::Points(0.);
+    image.min_height = Dimension::Points(0.);
+    k.apply(
+        0,
+        0,
+        &[
+            Op::CreateView {
+                id: 7,
+                node_type: NodeType::Image,
+            },
+            Op::SetStyle {
+                id: 7,
+                patch: Box::new(image),
+            },
+            Op::SetChildren {
+                id: 3,
+                children: vec![4, 7],
+            },
+        ],
+    )
+    .unwrap();
+    register(&mut k);
+    ready(&mut k, 400., 1);
+    assert!(!pass(&mut k, 300., 1).current);
+    let stale = k.region_text_request().unwrap().clone();
+
+    assert!(k.set_intrinsic_size(7, Some((120., 60.))).unwrap());
+    assert!(!k
+        .resolve_region_text(&stale, TextMetrics::default(), Rc::new(()))
+        .unwrap());
+    assert!(!pass(&mut k, 300., 1).current);
+    assert_ne!(k.region_text_request().unwrap().ticket(), stale.ticket());
+    let replacement = ready(&mut k, 300., 1);
+    assert!(replacement.current_frame(key(&k, 4)).is_some());
+}
+
+#[test]
 fn unrelated_typing_does_not_invalidate_request_but_source_and_catalog_do() {
     let mut k = fixture();
     register(&mut k);

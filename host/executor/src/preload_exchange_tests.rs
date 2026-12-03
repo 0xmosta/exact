@@ -46,6 +46,74 @@ fn runtime(server: &Server, asynchronous: bool) -> (Core, Receiver<()>) {
 }
 
 #[test]
+fn launch_preloads_reuse_idle_workers_while_the_newest_worker_is_busy() {
+    use ibex2::stdlib::{
+        abort::AbortSignal,
+        fetch::{Request as WireRequest, Response, StreamingResponse, Transport},
+    };
+
+    struct HeldTransport(Sender<(String, Sender<()>)>);
+    impl Transport for HeldTransport {
+        fn open(
+            &self,
+            request: &WireRequest,
+            signal: &AbortSignal,
+        ) -> Result<StreamingResponse, HostError> {
+            let (release, held) = channel();
+            self.0.send((request.url.clone(), release)).unwrap();
+            let _ = held.recv();
+            signal.check()?;
+            Ok(Response {
+                status: 200,
+                status_text: "OK".into(),
+                headers: Default::default(),
+                body: Vec::new(),
+                url: request.url.clone(),
+                redirected: false,
+            }
+            .into_stream(request.body_limit(), signal.clone()))
+        }
+    }
+
+    let grants = "net.fetch https://example.com";
+    let definition = |name: &str| Definition {
+        name: name.into(),
+        request: Request::get(&format!("https://example.com/{name}")),
+        deadline_ms: None,
+        secrets: Vec::new(),
+    };
+    let (started, reached) = channel();
+    let set = Preloads::start(
+        ["first", "second", "third"].map(definition).into(),
+        grants,
+        move || ibex2::host::Host::with_transport(Box::new(HeldTransport(started.clone()))),
+    );
+    let control = set.control();
+    let first: Vec<_> = (0..3)
+        .map(|_| reached.recv_timeout(HANG).unwrap())
+        .collect();
+    let extend = |name| control.extend(vec![definition(name)], grants, Arc::new(|_, _| {}));
+    extend("fourth");
+    let (url, fourth) = reached.recv_timeout(HANG).unwrap();
+    assert!(url.ends_with("/fourth"), "unexpected request: {url}");
+    drop(first);
+    control.wait_ready(3);
+
+    extend("fifth");
+    let before_release = reached.recv_timeout(HANG);
+    drop(fourth);
+    let started_while_fourth_was_held = before_release.is_ok();
+    let (url, _) = before_release
+        .or_else(|_| reached.recv_timeout(HANG))
+        .expect("the fifth preload should reach transport");
+    assert!(url.ends_with("/fifth"), "unexpected request: {url}");
+    assert!(
+        started_while_fourth_was_held,
+        "the fifth preload reached transport only after releasing the fourth, with three workers already idle"
+    );
+}
+
+#[test]
 fn a_redirected_hold_removes_the_original_urls_stale_http_entry() {
     for asynchronous in [false, true] {
         for prefetch in [false, true] {

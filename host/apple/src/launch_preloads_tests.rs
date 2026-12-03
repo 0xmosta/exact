@@ -1447,7 +1447,9 @@ fn manifest_settings_leave_at_launch_and_equal_reads_take_the_reply() {
         class: exact_runner::RequestClass::Read,
         forced: false,
     };
-    let (reply, timing) = launch.answer(&out).expect("equal read takes held reply");
+    let (reply, timing) = launch
+        .answer(&out, &source.grants)
+        .expect("equal read takes held reply");
     assert!(timing.cached);
     assert!(matches!(reply, Outcome::Response(r) if r.body == b"content"));
     assert!(launch
@@ -1489,5 +1491,6 @@ fn unconditional_root_declared_get_source_preloads_automatically() {
     .unwrap();
     let (pending, fulfilled) = (&launch as &dyn LaunchWork).settle(&mut runner).unwrap();
     assert!(pending.is_empty());
-    assert_eq!(fulfilled, vec!["feed"]);
+    assert_eq!(fulfilled, vec![PreloadId(0)]);
+    assert_eq!(launch.mark(0).unwrap().0, "feed");
 }

@@ -30,23 +30,6 @@ extension NodeView {
         }
     }
 
-    /// Whether this image's CSS box size is already determined independently of
-    /// its natural pixel dimensions, so reporting its intrinsic size cannot
-    /// change layout.
-    var hasFixedImageBox: Bool {
-        kind == "image" && buttonRasterView == nil && symbolView == nil && style["fixed_box"] == .bool(true)
-    }
-}
-
-extension Presenter {
-    /// Filter out images whose CSS box size is already fixed so decoding
-    /// fixed-size avatars and banners triggers no redundant layout pass.
-    func neededIntrinsics(_ sizes: [(UInt32, CGSize?)]) -> [(UInt32, CGSize?)] {
-        sizes.filter { id, size in size == nil || views[id]?.hasFixedImageBox != true }
-    }
-}
-
-extension NodeView {
     /// The lease is this load's: shown, its natural size answered for the
     /// loader to report (`RasterLoader.reconcile`, one report per turn).
     package func acceptRaster(_ lease: any ImageLease, generation: Int) -> CGSize? {

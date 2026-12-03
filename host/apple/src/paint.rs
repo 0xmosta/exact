@@ -315,6 +315,32 @@ mod tests {
     }
 
     #[test]
+    fn parent_only_layout_uses_the_raster_size_already_reported_to_apple() {
+        let (mut host, _) = opacity_host(
+            "component App\n  state row = false\n  action flip\n    row = !row\n  view\n    box display=\"block\"\n      button \"Flip\" testId=\"flip\" press=flip\n      box display=\"flex\" flex-direction=(row ? \"row\" : \"column\") width=(row ? 30 : 100)\n        image \"photo.png\" width=80 height=40 testId=\"image\"\n",
+        );
+        let image = test_view(&host, "image");
+        let flip = test_view(&host, "flip");
+        host.set_intrinsics(&[(image, Some((80.0, 80.0)))]);
+        assert_eq!(
+            host.runner().kernel().node(image).unwrap().frame.width,
+            80.0
+        );
+        let row = host.dispatch_at(flip, Event::Press, 0.0);
+        assert_eq!(
+            host.runner().kernel().node(image).unwrap().frame.width,
+            40.0
+        );
+        assert!(last_style(&row, image).is_none());
+        let column = host.dispatch_at(flip, Event::Press, 0.0);
+        assert_eq!(
+            host.runner().kernel().node(image).unwrap().frame.width,
+            80.0
+        );
+        assert!(last_style(&column, image).is_none());
+    }
+
+    #[test]
     fn picture_hold_restores_dynamic_text_colors_during_a_scheme_transition() {
         let (mut host, _) = opacity_host(
             "component App\n  view\n    column color=\"light-dark(#1c1c1e, #f2f2f7)\" transition=\"color 0.2s\"\n      text \"Inherited\" testId=\"inherited\"\n      text \"Role\" testId=\"role\" color=\"-exact-secondary-label\" transition=\"color 0.2s\"\n",

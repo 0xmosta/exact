@@ -787,7 +787,7 @@ public final class ExactSession {
         presenter.controls.radioGroup = { [unowned self] id in runtime.radioGroup(id) }
         presenter.controls.roleKeys = { [unowned self] id, key, focused in runtime.roleKeys(id, key: key, focused: focused) }
         presenter.buttonFace = { [unowned self] id in runtime.buttonFace(id) }
-        presenter.onIntrinsic = { [unowned self] sizes in let needed = presenter.neededIntrinsics(sizes); if !needed.isEmpty { whenIdle(bound: true) { [unowned self] in applyUnlessEmpty(runtime.intrinsics(needed)) } } }
+        presenter.onIntrinsic = { [unowned self] sizes in if !sizes.isEmpty { whenIdle(bound: true) { [unowned self] in applyUnlessEmpty(runtime.intrinsics(sizes)) } } }
         // @ref LLP 1075.003 §3.5, Q3 (c) — what a bar covers reaches layout as an intrinsic
         // size does, on AppKit too (LLP 1115.002 D8.1); the hatches replay once the module connects.
         presenter.onCovers = { [unowned self] covers in tellCovers(covers) }

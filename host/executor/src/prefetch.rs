@@ -22,7 +22,7 @@ impl Core {
             || state
                 .cache
                 .as_ref()
-                .is_some_and(|cache| refresh_underway(state, cache.preload_names, &r.request, ""))
+                .is_some_and(|cache| refresh_underway(state, cache.preload_names, &r.request, None))
         {
             return;
         }

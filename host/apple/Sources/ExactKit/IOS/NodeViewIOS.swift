@@ -1152,11 +1152,7 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
         defer { video?.update(); layoutContent(); applyCssVisibility(); if columnRecord?.columns.isEmpty == false { layoutColumnRules() } }
         let origin = style["transform_origin"]
         let old = style
-        let wasFixedImage = kind == "image" && raster != nil && hasFixedImageBox
         style = s
-        if wasFixedImage && !hasFixedImageBox, let natural = raster?.image.naturalSize {
-            presenter?.intrinsic(id, natural)
-        }
         #if os(iOS)
         // A scroller's rows are among the writer's inputs: new ones write it again with the batch's others (LLP 1123 D14)
         if extras?.scrollTerms != nil, scrollView != nil, ScrollInsetsIOS.Rows(style: old) != ScrollInsetsIOS.Rows(style: s) {

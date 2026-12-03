@@ -236,7 +236,7 @@ pub struct Host<D: DataSource> {
     /// the store they read; none without I/O.
     widget_changed: Option<fn(&str)>,
     boot_requests: Vec<RequestOut>,
-    preload_content: Vec<String>,
+    preload_content: Vec<crate::launch_preloads::PreloadId>,
     preload_accepted: bool,
     runner: Runner<D>,
     reported_router_revision: u64,

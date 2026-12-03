@@ -96,6 +96,7 @@ pub(super) fn run(
     app: &str,
     grants: &str,
     definitions: &[exact_runner::request::Preload],
+    automatic_count: usize,
 ) {
     let running = Arc::new(Running {
         started: Instant::now(),
@@ -152,7 +153,14 @@ pub(super) fn run(
         running.expire(running.started + LAUNCH_DEADLINE);
         return;
     }
-    let mut context = Context::new(launch, app, grants, running.clone(), definitions);
+    let mut context = Context::new(
+        launch,
+        app,
+        grants,
+        running.clone(),
+        definitions,
+        automatic_count,
+    );
     let result =
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| (entry.run)(&mut context)));
     running.expire(running.now());
@@ -204,7 +212,7 @@ struct Context<'a> {
     names: std::collections::BTreeSet<String>,
     accepted: Vec<String>,
     requests: usize,
-    manifest_count: usize,
+    reserved_preloads: usize,
 }
 impl<'a> Context<'a> {
     fn new(
@@ -213,6 +221,7 @@ impl<'a> Context<'a> {
         grants: &'a str,
         running: Arc<Running>,
         definitions: &[exact_runner::request::Preload],
+        automatic_count: usize,
     ) -> Self {
         let backend = || {
             crate::store::launch_backend(grants, app)
@@ -262,7 +271,7 @@ impl<'a> Context<'a> {
             names: definitions.iter().map(|d| d.name.into()).collect(),
             accepted: Vec::new(),
             requests: 0,
-            manifest_count: definitions.len(),
+            reserved_preloads: definitions.len() + automatic_count,
         }
     }
     fn write(&mut self, name: &str, value: Option<&str>) -> Result<(), String> {
@@ -341,7 +350,8 @@ impl LaunchContext for Context<'_> {
                 >= LAUNCH_DEADLINE
         {
             Some((PreloadEvent::Refused, "launch deadline"))
-        } else if !self.names.insert(name.clone()) || self.manifest_count + self.accepted.len() >= 8
+        } else if !self.names.insert(name.clone())
+            || self.reserved_preloads + self.accepted.len() >= MAX_PRELOADS
         {
             Some((PreloadEvent::Refused, "launch preload name or limit"))
         } else if url::Url::parse(&request.url).is_err() {
@@ -392,16 +402,11 @@ impl LaunchContext for Context<'_> {
             }
             return Err(reason.into());
         }
-        self.launch
-            .0
-            .marks
-            .lock()
-            .unwrap()
-            .entries
-            .push((name.clone(), LaunchMark::default()));
-        self.accepted.push(name.clone());
+        let mut marks = self.launch.0.marks.lock().unwrap();
+        marks.add(PreloadKind::Explicit, name.clone());
+        drop(marks);
         let preload = Preload {
-            name,
+            name: name.clone(),
             deadline_ms: request.timeout_ms,
             request,
             secrets: self.used.keys().cloned().collect(),
@@ -421,9 +426,11 @@ impl LaunchContext for Context<'_> {
                 grants: self.grants.into(),
                 versions: self.used.clone(),
             });
-        } else {
-            self.launch.extend_rust(preload, self.grants);
+        } else if !self.launch.extend_rust(preload, self.grants) {
+            self.launch.0.marks.lock().unwrap().entries.pop();
+            return Err("launch preload unavailable".into());
         }
+        self.accepted.push(name);
         Ok(())
     }
     fn fetch(&mut self, request: Request) -> Result<Response, String> {

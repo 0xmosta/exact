@@ -110,12 +110,9 @@ impl Kernel {
             self.arena.set_intrinsic(slot, size);
             return Ok(false);
         }
-        let ignores = self.arena.image_ignores_intrinsic(slot);
         self.arena.set_intrinsic(slot, size);
-        if !ignores {
-            self.intrinsic_changed(slot);
-        }
-        Ok(!ignores)
+        self.intrinsic_changed(slot);
+        Ok(true)
     }
 
     /// A host reported `size` for `slot`. A mark with no size of its own yet
@@ -534,274 +531,231 @@ pub(crate) fn apply_projection(arena: &NodeArena, slot: u32, s: &mut taffy::styl
     }
 }
 
-impl NodeArena {
-    /// Whether an image's layout box is fully determined without its decoded
-    /// natural pixel dimensions, so reporting or clearing its intrinsic size
-    /// cannot move any frame.
-    pub(crate) fn image_ignores_intrinsic(&self, slot: u32) -> bool {
-        use crate::{Dimension, Display, FlexDirection, Overflow};
-        if self.node_type(slot) != NodeType::Image
-            || self.is_inline_image(slot)
-            || crate::replaced::symbol_role(self, slot).is_some()
-            || self.parent(slot).is_some_and(|p| self.is_native_button(p))
-        {
-            return false;
-        }
-        let s = self.style(slot);
-        let definite_pt =
-            |d: &Dimension| matches!(*d, Dimension::Points(v) if v.is_finite() && v >= 0.0);
-        let fixed_bound = |d: &Dimension| matches!(*d, Dimension::Auto) || definite_pt(d);
-        if !definite_pt(&s.height)
-            || !fixed_bound(&s.min_width)
-            || !fixed_bound(&s.max_width)
-            || !fixed_bound(&s.min_height)
-            || !fixed_bound(&s.max_height)
-            || !matches!(s.flex_basis, Dimension::Auto)
-        {
-            return false;
-        }
-        let width_points = definite_pt(&s.width);
-        let width_percent = matches!(s.width, Dimension::Percent(p) if p.is_finite() && p >= 0.0);
-        if !width_points && !width_percent {
-            return false;
-        }
-        if width_percent && !self.has_definite_width_parent(slot) {
-            return false;
-        }
-        let Some(parent) = self.parent(slot) else {
-            return true;
-        };
-        let ps = self.style(parent);
-        match ps.display {
-            Display::Block => true,
-            Display::Flex => match ps.flex_direction {
-                FlexDirection::Row | FlexDirection::RowReverse => {
-                    width_points
-                        && ((s.flex_shrink == 0.0 && s.flex_grow == 0.0)
-                            || definite_pt(&s.min_width)
-                            || s.overflow_x != Overflow::Visible)
-                }
-                FlexDirection::Column | FlexDirection::ColumnReverse => {
-                    (s.flex_shrink == 0.0 && s.flex_grow == 0.0)
-                        || definite_pt(&s.min_height)
-                        || s.overflow_y != Overflow::Visible
-                        || self.has_unconstrained_height_column(parent)
-                }
-            },
-            Display::Grid | Display::None => false,
-        }
-    }
-
-    fn has_definite_width_parent(&self, slot: u32) -> bool {
-        use crate::{Dimension, Display, FlexDirection, PositionType};
-        let mut at = self.parent(slot);
-        while let Some(cur) = at {
-            let s = self.style(cur);
-            if matches!(s.width, Dimension::Points(v) if v.is_finite() && v >= 0.0) {
-                return true;
-            }
-            let out_of_flow = matches!(
-                s.position_type,
-                PositionType::Absolute | PositionType::Fixed
-            );
-            if out_of_flow {
-                let inset_h = !matches!(s.left, Dimension::Auto | Dimension::Keyword(_))
-                    && !matches!(s.right, Dimension::Auto | Dimension::Keyword(_));
-                if !inset_h && !matches!(s.width, Dimension::Percent(p) if p.is_finite()) {
-                    return false;
-                }
-            } else {
-                let ok_display = match s.display {
-                    Display::Block => true,
-                    Display::Flex => matches!(
-                        s.flex_direction,
-                        FlexDirection::Column | FlexDirection::ColumnReverse
-                    ),
-                    Display::Grid | Display::None => false,
-                };
-                if !ok_display {
-                    return false;
-                }
-                if !matches!(s.width, Dimension::Auto | Dimension::Percent(_)) {
-                    return false;
-                }
-            }
-            if self.is_root(cur) {
-                return true;
-            }
-            at = self.parent(cur);
-        }
-        false
-    }
-
-    fn has_unconstrained_height_column(&self, mut cur: u32) -> bool {
-        use crate::{Dimension, Display, FlexDirection, Overflow, PositionType};
-        loop {
-            let s = self.style(cur);
-            if !matches!(s.height, Dimension::Auto)
-                || !matches!(s.max_height, Dimension::Auto)
-                || !matches!(s.flex_basis, Dimension::Auto)
-                || s.flex_grow != 0.0
-                || matches!(
-                    s.position_type,
-                    PositionType::Absolute | PositionType::Fixed
-                )
-            {
-                return false;
-            }
-            let Some(parent) = self.parent(cur) else {
-                return false;
-            };
-            let ps = self.style(parent);
-            if self.node_type(parent) == NodeType::List
-                || matches!(ps.overflow_y, Overflow::Scroll | Overflow::Auto)
-                || ps.display == Display::Block
-            {
-                return true;
-            }
-            if ps.display == Display::Flex
-                && matches!(
-                    ps.flex_direction,
-                    FlexDirection::Column | FlexDirection::ColumnReverse
-                )
-            {
-                cur = parent;
-                continue;
-            }
-            return false;
-        }
-    }
-}
-
-impl<'a> crate::NodeRef<'a> {
-    /// Whether this image's layout box does not depend on its natural pixel size.
-    pub fn image_ignores_intrinsic(&self) -> bool {
-        self.arena.image_ignores_intrinsic(self.slot)
-    }
-}
-
 #[cfg(test)]
 mod image_intrinsic_tests {
-    use crate::{Kernel, MonospaceMeasurer, NodeType, Op, StyleId, StyleProps, StyleValue};
+    use super::super::owner::tests::{children, create, style as set_style};
+    use crate::id::Offer;
+    use crate::{Kernel, NodeType, Op, StyleId};
 
-    fn style(pairs: &[(StyleId, StyleValue)]) -> Box<StyleProps> {
-        let mut s = StyleProps::default();
-        for (id, v) in pairs {
-            s.set_dynamic(*id, v).unwrap();
-        }
-        Box::new(s)
+    #[test]
+    fn clipped_flex_image_recomputes_its_automatic_minimum_after_decode() {
+        use StyleId::*;
+        let mut ops = create([1, 2]);
+        ops.extend([
+            Op::CreateView {
+                id: 3,
+                node_type: NodeType::Image,
+            },
+            set_style(1, &[(Display, "flex"), (Width, "100")]),
+            set_style(2, &[(Width, "70"), (FlexShrink, "0")]),
+            set_style(
+                3,
+                &[
+                    (Width, "80"),
+                    (Height, "40"),
+                    (OverflowX, "clip"),
+                    (OverflowY, "clip"),
+                ],
+            ),
+            children(1, &[2, 3]),
+            Op::AttachRoot { id: 1 },
+        ]);
+        assert_image_width_after_decode(&ops, 3, 100.0, "clipped image");
     }
 
     #[test]
-    fn fixed_size_and_percent_column_images_ignore_intrinsic_size() {
-        let mut k = Kernel::new(Box::new(MonospaceMeasurer::default()));
-        k.apply(
-            0,
-            1,
-            &[
-                Op::CreateView {
-                    id: 1,
-                    node_type: NodeType::View,
-                },
-                Op::SetStyle {
-                    id: 1,
-                    patch: style(&[
-                        (StyleId::Display, StyleValue::Text("flex".into())),
-                        (StyleId::FlexDirection, StyleValue::Text("column".into())),
-                        (StyleId::Width, StyleValue::Number(320.0)),
-                    ]),
-                },
-                Op::CreateView {
+    fn percent_image_resizes_its_centered_auto_width_column_after_decode() {
+        use StyleId::*;
+        let mut ops = create([1, 2]);
+        ops.extend([
+            Op::CreateView {
+                id: 3,
+                node_type: NodeType::Image,
+            },
+            set_style(
+                1,
+                &[
+                    (Display, "flex"),
+                    (FlexDirection, "column"),
+                    (AlignItems, "center"),
+                    (Width, "320"),
+                ],
+            ),
+            set_style(2, &[(Display, "flex"), (FlexDirection, "column")]),
+            set_style(3, &[(Width, "100%"), (Height, "40"), (FlexShrink, "0")]),
+            children(1, &[2]),
+            children(2, &[3]),
+            Op::AttachRoot { id: 1 },
+        ]);
+        assert_image_width_after_decode(&ops, 2, 320.0, "centered column");
+    }
+
+    #[test]
+    fn image_decode_restores_its_minimum_in_a_column_stretched_by_a_scrolling_row() {
+        use StyleId::*;
+        let mut ops = create([1, 2]);
+        ops.extend([
+            Op::CreateView {
+                id: 3,
+                node_type: NodeType::Image,
+            },
+            set_style(1, &[(Display, "flex"), (Height, "50"), (OverflowY, "auto")]),
+            set_style(2, &[(Display, "flex"), (FlexDirection, "column")]),
+            set_style(3, &[(Width, "80"), (Height, "80")]),
+            children(1, &[2]),
+            children(2, &[3]),
+            Op::AttachRoot { id: 1 },
+        ]);
+        let mut kernel = Kernel::with_monospace();
+        kernel.apply(0, 1, &ops).unwrap();
+        let offer = Offer::definite(100.0, 100.0);
+        kernel.compute_layout(1, offer).unwrap();
+        assert_eq!(kernel.node(2).unwrap().frame.height, 50.0);
+        assert_eq!(kernel.node(3).unwrap().frame.height, 50.0);
+
+        let changed = kernel.set_intrinsic_size(3, Some((80.0, 80.0))).unwrap();
+        if changed {
+            kernel.compute_layout(1, offer).unwrap();
+        }
+        assert_eq!(kernel.node(3).unwrap().frame.height, 80.0);
+    }
+
+    #[test]
+    fn image_decode_survives_a_parent_only_change() {
+        use StyleId::*;
+        let mut ops = create([1, 2]);
+        ops.extend([
+            Op::CreateView {
+                id: 3,
+                node_type: NodeType::Image,
+            },
+            set_style(1, &[(Display, "block")]),
+            set_style(2, &[(Display, "flex"), (FlexDirection, "column")]),
+            set_style(3, &[(Width, "80"), (Height, "40")]),
+            children(1, &[2]),
+            children(2, &[3]),
+            Op::AttachRoot { id: 1 },
+        ]);
+        let mut kernel = Kernel::with_monospace();
+        kernel.apply(0, 1, &ops).unwrap();
+        let offer = Offer::definite(100.0, 100.0);
+        kernel.compute_layout(1, offer).unwrap();
+        assert_eq!(kernel.node(3).unwrap().frame.width, 80.0);
+
+        let natural = Some((80.0, 80.0));
+        if kernel.set_intrinsic_size(3, natural).unwrap() {
+            kernel.compute_layout(1, offer).unwrap();
+        }
+        let parent_change = [set_style(2, &[(FlexDirection, "row"), (Width, "30")])];
+        kernel.apply(1, 2, &parent_change).unwrap();
+        kernel.compute_layout(1, offer).unwrap();
+
+        let mut fresh = Kernel::with_monospace();
+        fresh.apply(0, 1, &ops).unwrap();
+        fresh.apply(1, 2, &parent_change).unwrap();
+        fresh.set_intrinsic_size(3, natural).unwrap();
+        fresh.compute_layout(1, offer).unwrap();
+        assert_eq!(fresh.node(3).unwrap().frame.width, 40.0);
+        assert_eq!(kernel.node(3).unwrap().frame, fresh.node(3).unwrap().frame);
+    }
+
+    #[test]
+    fn percent_image_decode_widens_an_auto_table_cell() {
+        use StyleId::*;
+        let mut ops = create([1, 2, 3, 4]);
+        ops.extend(
+            [(2, "table"), (3, "tr"), (4, "td")].map(|(id, tag)| Op::SetProp {
+                id,
+                prop: crate::PropId::SemanticTag,
+                value: tag.into(),
+            }),
+        );
+        ops.extend([
+            Op::CreateView {
+                id: 5,
+                node_type: NodeType::Image,
+            },
+            set_style(4, &[(Width, "30"), (PaddingLeft, "0"), (PaddingRight, "0")]),
+            set_style(5, &[(Width, "100%"), (Height, "40")]),
+            children(1, &[2]),
+            children(2, &[3]),
+            children(3, &[4]),
+            children(4, &[5]),
+            Op::AttachRoot { id: 1 },
+        ]);
+        let mut kernel = Kernel::with_monospace();
+        kernel.apply(0, 1, &ops).unwrap();
+        let offer = Offer::definite(320.0, 100.0);
+        kernel.compute_layout(1, offer).unwrap();
+        assert_eq!(kernel.node(4).unwrap().frame.width, 30.0);
+
+        let changed = kernel.set_intrinsic_size(5, Some((80.0, 40.0))).unwrap();
+        if changed {
+            kernel.compute_layout(1, offer).unwrap();
+        }
+        assert_eq!(kernel.node(4).unwrap().frame.width, 80.0);
+        assert_eq!(kernel.node(5).unwrap().frame.width, 80.0);
+    }
+
+    fn assert_image_width_after_decode(ops: &[Op], measured: u32, width: f32, name: &str) {
+        let mut kernel = Kernel::with_monospace();
+        kernel.apply(0, 1, ops).unwrap();
+        let offer = Offer::definite(width, 100.0);
+        kernel.compute_layout(1, offer).unwrap();
+        let before = kernel.node(measured).unwrap().frame.width;
+        let changed = kernel.set_intrinsic_size(3, Some((80.0, 40.0))).unwrap();
+        if changed {
+            kernel.compute_layout(1, offer).unwrap();
+        }
+        assert_eq!(
+            kernel.node(measured).unwrap().frame.width,
+            80.0,
+            "{name} started at {before}pt and decode requested layout: {changed}"
+        );
+    }
+
+    #[test]
+    fn fixed_image_uses_its_decoded_ratio_when_height_becomes_auto() {
+        use StyleId::*;
+        let mut ops = create([1]);
+        ops.extend([
+            Op::CreateView {
+                id: 2,
+                node_type: NodeType::Image,
+            },
+            set_style(1, &[(Display, "flex"), (AlignItems, "start")]),
+            set_style(
+                2,
+                &[
+                    (Width, "40"),
+                    (Height, "40"),
+                    (MinWidth, "0"),
+                    (MinHeight, "0"),
+                ],
+            ),
+            children(1, &[2]),
+            Op::AttachRoot { id: 1 },
+        ]);
+        let mut kernel = Kernel::with_monospace();
+        kernel.apply(0, 1, &ops).unwrap();
+        let offer = Offer::definite(100.0, 100.0);
+        kernel.compute_layout(1, offer).unwrap();
+        assert!(kernel.set_intrinsic_size(2, Some((120.0, 60.0))).unwrap());
+        kernel.compute_layout(1, offer).unwrap();
+        assert_eq!(kernel.node(2).unwrap().frame.height, 40.0);
+
+        kernel
+            .apply(
+                1,
+                2,
+                &[Op::ClearStyle {
                     id: 2,
-                    node_type: NodeType::List,
-                },
-                Op::CreateView {
-                    id: 3,
-                    node_type: NodeType::View,
-                },
-                Op::SetStyle {
-                    id: 3,
-                    patch: style(&[
-                        (StyleId::Display, StyleValue::Text("flex".into())),
-                        (StyleId::FlexDirection, StyleValue::Text("column".into())),
-                    ]),
-                },
-                Op::CreateView {
-                    id: 4,
-                    node_type: NodeType::View,
-                },
-                Op::SetStyle {
-                    id: 4,
-                    patch: style(&[
-                        (StyleId::Display, StyleValue::Text("flex".into())),
-                        (StyleId::FlexDirection, StyleValue::Text("row".into())),
-                    ]),
-                },
-                Op::CreateView {
-                    id: 5,
-                    node_type: NodeType::Image,
-                },
-                Op::SetStyle {
-                    id: 5,
-                    patch: style(&[
-                        (StyleId::Width, StyleValue::Number(40.0)),
-                        (StyleId::Height, StyleValue::Number(40.0)),
-                        (StyleId::FlexShrink, StyleValue::Number(0.0)),
-                    ]),
-                },
-                Op::CreateView {
-                    id: 6,
-                    node_type: NodeType::Image,
-                },
-                Op::SetStyle {
-                    id: 6,
-                    patch: style(&[
-                        (StyleId::Width, StyleValue::Number(40.0)),
-                        (StyleId::Height, StyleValue::Number(40.0)),
-                    ]),
-                },
-                Op::CreateView {
-                    id: 7,
-                    node_type: NodeType::Image,
-                },
-                Op::SetStyle {
-                    id: 7,
-                    patch: style(&[
-                        (StyleId::Width, StyleValue::Text("100%".into())),
-                        (StyleId::Height, StyleValue::Number(120.0)),
-                    ]),
-                },
-                Op::CreateView {
-                    id: 8,
-                    node_type: NodeType::Image,
-                },
-                Op::SetStyle {
-                    id: 8,
-                    patch: style(&[(StyleId::Width, StyleValue::Number(40.0))]),
-                },
-                Op::SetChildren {
-                    id: 4,
-                    children: vec![5, 6],
-                },
-                Op::SetChildren {
-                    id: 3,
-                    children: vec![4, 7, 8],
-                },
-                Op::SetChildren {
-                    id: 2,
-                    children: vec![3],
-                },
-                Op::SetChildren {
-                    id: 1,
-                    children: vec![2],
-                },
-                Op::AttachRoot { id: 1 },
-            ],
-        )
-        .unwrap();
-        assert!(k.node(5).unwrap().image_ignores_intrinsic());
-        assert!(!k.node(6).unwrap().image_ignores_intrinsic());
-        assert!(k.node(7).unwrap().image_ignores_intrinsic());
-        assert!(!k.node(8).unwrap().image_ignores_intrinsic());
+                    mask: crate::StyleMask::of(Height),
+                    written: false,
+                }],
+            )
+            .unwrap();
+        kernel.compute_layout(1, offer).unwrap();
+        assert_eq!(kernel.node(2).unwrap().frame.height, 20.0);
     }
 }

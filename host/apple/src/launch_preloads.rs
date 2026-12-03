@@ -1,6 +1,8 @@
 //! Process-start requests and their boot handoff (LLP 1162.000 D4).
-use crate::executor::{Io, Preload, PreloadControl, PreloadFact, PreloadObservation, Preloads};
-use exact_executor::preload::preload_url;
+use crate::executor::{
+    Io, Preload, PreloadControl, PreloadFact, PreloadObservation, PreloadObserver, Preloads,
+};
+use exact_executor::preload::{preload_url, MAX_PRELOADS};
 use exact_runner::{request::PreloadWhen, DataSource, Runner};
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
@@ -64,9 +66,36 @@ struct Set {
 }
 #[derive(Default)]
 struct Marks {
-    entries: Vec<(String, LaunchMark)>,
-    tickets: BTreeMap<u64, String>,
+    entries: Vec<MarkEntry>,
+    tickets: BTreeMap<u64, PreloadId>,
 }
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PreloadKind {
+    Explicit,
+    Automatic,
+}
+
+struct MarkEntry {
+    kind: PreloadKind,
+    name: String,
+    mark: LaunchMark,
+}
+
+/// Index of a definition in the launch's timing marks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PreloadId(usize);
+
+impl Marks {
+    fn add(&mut self, kind: PreloadKind, name: String) {
+        self.entries.push(MarkEntry {
+            kind,
+            name,
+            mark: LaunchMark::default(),
+        });
+    }
+}
+
 /// Seconds on CACurrentMediaTime's mach_absolute_time clock; zero means unobserved.
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
@@ -101,6 +130,7 @@ pub trait LaunchWork: Send + Sync {
     fn answer(
         &self,
         request: &exact_runner::RequestOut,
+        grants: &str,
     ) -> Option<(exact_runner::Outcome, exact_runner::CompletionTiming)>;
     /// The app selected an update: the baked plan's definitions are stale.
     fn select_update(&self);
@@ -111,9 +141,9 @@ pub trait LaunchWork: Send + Sync {
     /// What happened to each definition since the last call.
     fn journal(&self) -> Vec<PreloadFact>;
     /// The definition the ticket's request came from, once.
-    fn fulfilled(&self, ticket: u64) -> Option<String>;
-    /// The named definitions' answers reached a batch at `sequence`.
-    fn committed(&self, names: Vec<String>, sequence: u64);
+    fn fulfilled(&self, ticket: u64) -> Option<PreloadId>;
+    /// These definitions' answers reached a batch at `sequence`.
+    fn committed(&self, definitions: Vec<PreloadId>, sequence: u64);
     /// Watch the launch's store writes, `pending` read under the writers' lock.
     fn watch_store(&self, pending: &dyn Fn() -> bool) -> Arc<StoreWatch>;
 }
@@ -125,8 +155,13 @@ impl LaunchWork for LaunchPreloads {
     fn answer(
         &self,
         request: &exact_runner::RequestOut,
+        grants: &str,
     ) -> Option<(exact_runner::Outcome, exact_runner::CompletionTiming)> {
-        self.0.set.get()?.control.settle(request)
+        self.0
+            .set
+            .get()?
+            .control
+            .settle_with_grants(request, grants)
     }
     fn select_update(&self) {
         self.0.selected_update.store(true, Ordering::Release);
@@ -150,11 +185,11 @@ impl LaunchWork for LaunchPreloads {
     fn journal(&self) -> Vec<PreloadFact> {
         LaunchPreloads::journal(self)
     }
-    fn fulfilled(&self, ticket: u64) -> Option<String> {
+    fn fulfilled(&self, ticket: u64) -> Option<PreloadId> {
         LaunchPreloads::fulfilled(self, ticket)
     }
-    fn committed(&self, names: Vec<String>, sequence: u64) {
-        LaunchPreloads::committed(self, names, sequence)
+    fn committed(&self, definitions: Vec<PreloadId>, sequence: u64) {
+        LaunchPreloads::committed(self, definitions, sequence)
     }
     fn watch_store(&self, pending: &dyn Fn() -> bool) -> Arc<StoreWatch> {
         LaunchPreloads::watch_store(self, pending)
@@ -167,13 +202,17 @@ impl dyn LaunchWork {
     pub(crate) fn settle<D: DataSource>(
         &self,
         runner: &mut Runner<D>,
-    ) -> Result<(Vec<exact_runner::RequestOut>, Vec<String>), crate::host::HostError> {
+    ) -> Result<(Vec<exact_runner::RequestOut>, Vec<PreloadId>), crate::host::HostError> {
         if !self.started() {
             return Ok((Vec::new(), Vec::new()));
         }
         let mut pending = Vec::new();
         let mut fulfilled = Vec::new();
         let mut requests = runner.take_requests();
+        if requests.is_empty() {
+            return Ok((pending, fulfilled));
+        }
+        let grants = runner.grants();
         sort_requests(&mut requests);
         let mut requests = requests.into_iter();
         while let Some(request) = requests.next() {
@@ -184,16 +223,16 @@ impl dyn LaunchWork {
                 .request
                 .continuation
                 .is_none()
-                .then(|| self.answer(&request))
+                .then(|| self.answer(&request, &grants))
                 .flatten()
             {
-                let name = self.fulfilled(request.ticket);
+                let definition = self.fulfilled(request.ticket);
                 if runner
                     .fulfill_measured(request.ticket, outcome, Some(timing))
                     .map_err(crate::host::HostError::Runner)?
                     .is_some()
                 {
-                    fulfilled.extend(name);
+                    fulfilled.extend(definition);
                 }
             } else {
                 pending.push(request);
@@ -331,7 +370,8 @@ impl LaunchPreloads {
             .spawn(move || {
                 let pending = DefinitionsPending(launch.0.set.get().unwrap().control.clone());
                 let data = factory();
-                let definitions: Vec<_> = data.preloads().iter().copied().take(8).collect();
+                let definitions: Vec<_> =
+                    data.preloads().iter().copied().take(MAX_PRELOADS).collect();
                 let grants = data.grants().to_owned();
                 let entry = data.launch();
                 let app = data.app_id().to_owned();
@@ -348,61 +388,39 @@ impl LaunchPreloads {
                     let custom = launch.0.reader.lock().unwrap().clone();
                     #[cfg(test)]
                     match custom {
-                        Some(read) => read(&grants, data.app_id(), &definitions),
-                        None => crate::store::launch_secrets(&grants, data.app_id(), &definitions),
+                        Some(read) => read(&grants, &app, &definitions),
+                        None => crate::store::launch_secrets(&grants, &app, &definitions),
                     }
                     #[cfg(not(test))]
-                    crate::store::launch_secrets(&grants, data.app_id(), &definitions)
+                    crate::store::launch_secrets(&grants, &app, &definitions)
                 };
                 drop(data);
                 let mut marks = launch.0.marks.lock().unwrap();
-                marks.entries.extend(
-                    definitions
-                        .iter()
-                        .map(|d| (d.name.into(), LaunchMark::default())),
-                );
-                marks.entries.extend(
-                    declared
-                        .iter()
-                        .map(|d| (d.name.clone(), LaunchMark::default())),
-                );
+                for definition in &definitions {
+                    marks.add(PreloadKind::Explicit, definition.name.into());
+                }
+                for definition in &declared {
+                    marks.add(PreloadKind::Automatic, definition.name.clone());
+                }
                 drop(marks);
                 let control = &launch.0.set.get().unwrap().control;
                 for definition in &definitions {
                     control.defined(definition.name);
                 }
-                for definition in &declared {
-                    control.defined(&definition.name);
-                }
-                let effective_grants = if declared.is_empty() {
-                    &grants
+                launch.start_definitions(&definitions, &secrets, &grants, PreloadWhen::Start);
+                launch.start_definitions(&definitions, &secrets, &grants, PreloadWhen::Foreground);
+                let automatic_count = if declared.is_empty() {
+                    0
                 } else {
-                    &declared_grants
+                    control.extend_automatic(
+                        declared,
+                        &declared_grants,
+                        launch.observer(PreloadKind::Automatic),
+                    )
                 };
-                launch.start_definitions(
-                    &definitions,
-                    &secrets,
-                    effective_grants,
-                    PreloadWhen::Start,
-                );
-                launch.start_definitions(
-                    &definitions,
-                    &secrets,
-                    effective_grants,
-                    PreloadWhen::Foreground,
-                );
-                if !declared.is_empty() {
-                    let weak = Arc::downgrade(&launch.0);
-                    let observer = Arc::new(move |name: &str, observation| {
-                        if let Some(launch) = weak.upgrade().map(LaunchPreloads) {
-                            launch.observe(name, observation);
-                        }
-                    });
-                    control.extend(declared, effective_grants, observer);
-                }
                 if let Some(entry) = entry {
                     control.handed();
-                    rust::run(&launch, entry, &app, &grants, &definitions);
+                    rust::run(&launch, entry, &app, &grants, &definitions, automatic_count);
                 }
                 control.launch_pending(None);
                 drop(pending);
@@ -418,12 +436,6 @@ impl LaunchPreloads {
         grants: &str,
         when: PreloadWhen,
     ) {
-        let weak = Arc::downgrade(&self.0);
-        let observer = Arc::new(move |name: &str, observation| {
-            if let Some(launch) = weak.upgrade().map(LaunchPreloads) {
-                launch.observe(name, observation);
-            }
-        });
         let invalidated = self.0.invalidated.lock().unwrap();
         let mut ready = Vec::new();
         for definition in definitions.iter().filter(|d| d.when == when) {
@@ -457,7 +469,8 @@ impl LaunchPreloads {
             }
         }
         if let Some(set) = self.0.set.get() {
-            set.control.extend(ready, grants, observer);
+            set.control
+                .extend(ready, grants, self.observer(PreloadKind::Explicit));
         }
     }
     fn record_definition(
@@ -477,18 +490,29 @@ impl LaunchPreloads {
             outcome,
         });
     }
-    fn observe(&self, name: &str, observation: PreloadObservation) {
+    fn observer(&self, kind: PreloadKind) -> PreloadObserver {
+        let weak = Arc::downgrade(&self.0);
+        Arc::new(move |name, observation| {
+            if let Some(launch) = weak.upgrade().map(LaunchPreloads) {
+                launch.observe(kind, name, observation);
+            }
+        })
+    }
+    fn observe(&self, kind: PreloadKind, name: &str, observation: PreloadObservation) {
         let at = clock();
         let mut marks = self.0.marks.lock().unwrap();
-        if let PreloadObservation::Taken(ticket) = observation {
-            marks.tickets.insert(ticket, name.into());
+        let Some(index) = marks
+            .entries
+            .iter()
+            .position(|entry| entry.kind == kind && entry.name == name)
+        else {
             return;
-        }
-        if let Some((_, mark)) = marks.entries.iter_mut().find(|(n, _)| *n == name) {
-            match observation {
-                PreloadObservation::Handed => mark.handed = at,
-                PreloadObservation::Complete => mark.completed = at,
-                PreloadObservation::Taken(_) => unreachable!(),
+        };
+        match observation {
+            PreloadObservation::Handed => marks.entries[index].mark.handed = at,
+            PreloadObservation::Complete => marks.entries[index].mark.completed = at,
+            PreloadObservation::Taken(ticket) => {
+                marks.tickets.insert(ticket, PreloadId(index));
             }
         }
     }
@@ -546,19 +570,12 @@ impl LaunchPreloads {
             }
         }
     }
-    fn extend_rust(&self, preload: Preload, grants: &str) {
-        let weak = Arc::downgrade(&self.0);
-        let observer = Arc::new(move |name: &str, observation| {
-            if let Some(launch) = weak.upgrade().map(LaunchPreloads) {
-                launch.observe(name, observation);
-            }
-        });
-        self.0
-            .set
-            .get()
-            .unwrap()
-            .control
-            .extend(vec![preload], grants, observer);
+    fn extend_rust(&self, preload: Preload, grants: &str) -> bool {
+        self.0.set.get().unwrap().control.extend_one(
+            preload,
+            grants,
+            self.observer(PreloadKind::Explicit),
+        )
     }
     fn record_fact(&self, fact: PreloadFact) {
         let mut journal = self.0.journal.lock().unwrap();
@@ -577,24 +594,30 @@ impl LaunchPreloads {
         }
         facts
     }
-    pub(crate) fn fulfilled(&self, ticket: u64) -> Option<String> {
+    pub(crate) fn fulfilled(&self, ticket: u64) -> Option<PreloadId> {
         self.0.marks.lock().unwrap().tickets.remove(&ticket)
     }
-    pub(crate) fn committed(&self, names: Vec<String>, sequence: u64) {
-        if names.is_empty() {
+    pub(crate) fn committed(&self, definitions: Vec<PreloadId>, sequence: u64) {
+        if definitions.is_empty() {
             return;
         }
         let mut marks = self.0.marks.lock().unwrap();
-        for (name, mark) in &mut marks.entries {
-            if mark.committed == 0. && names.iter().any(|n| n.as_str() == name) {
-                mark.committed = clock();
-                mark.sequence = sequence;
+        for PreloadId(index) in definitions {
+            if let Some(entry) = marks
+                .entries
+                .get_mut(index)
+                .filter(|entry| entry.mark.committed == 0.)
+            {
+                entry.mark.committed = clock();
+                entry.mark.sequence = sequence;
             }
         }
     }
     /// Definition order; no request bytes cross the measurement ABI.
     pub fn mark(&self, index: usize) -> Option<(String, LaunchMark)> {
-        self.0.marks.lock().unwrap().entries.get(index).cloned()
+        let marks = self.0.marks.lock().unwrap();
+        let entry = marks.entries.get(index)?;
+        Some((entry.name.clone(), entry.mark))
     }
     /// Number of launch definitions whose marks can be read.
     pub fn count(&self) -> usize {
@@ -662,7 +685,7 @@ fn declared_preloads(
     existing: &[exact_runner::request::Preload],
     grants: &str,
 ) -> (Vec<Preload>, String) {
-    if plan_bytes.is_empty() || existing.len() >= 8 {
+    if plan_bytes.is_empty() || existing.len() >= MAX_PRELOADS {
         return (Vec::new(), String::new());
     }
     let Ok(plan) = exact_plan::Plan::decode(plan_bytes) else {
@@ -671,7 +694,7 @@ fn declared_preloads(
     if plan.fetches.is_empty() {
         return (Vec::new(), String::new());
     }
-    let budget = 8 - existing.len();
+    let budget = MAX_PRELOADS - existing.len();
     let mut out: Vec<Preload> = Vec::new();
     for resource in &plan.resources {
         if out.len() >= budget {

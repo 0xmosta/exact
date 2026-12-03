@@ -5,7 +5,9 @@ use exact_runner::request::{Launch as Entry, LaunchContext, LaunchRequest};
 use exact_runner::{Placement, Request};
 #[path = "launch_rust_fixture.rs"]
 mod fixture;
-use fixture::{begin, composed, definitions, gated, signal, source, Drive};
+use fixture::{app_read, begin, composed, definitions, gated, read, signal, source, Drive};
+#[path = "launch_declared_tests.rs"]
+mod declared;
 #[test]
 fn rust_request_reaches_a_held_server_without_a_runner_and_boot_takes_it_once() {
     for asynchronous in [false, true] {
@@ -856,22 +858,6 @@ impl Executing {
                 self.wakes.recv_timeout(HANG).unwrap();
             }
         }
-    }
-}
-/// The app's own read, as the runner stamps it: a preload answers only those.
-fn app_read(ticket: u64, mut request: Request) -> exact_runner::RequestOut {
-    request.reach.origin = exact_runner::CallOrigin::App;
-    read(ticket, request)
-}
-
-fn read(ticket: u64, request: Request) -> exact_runner::RequestOut {
-    exact_runner::RequestOut {
-        completion: None,
-        ticket,
-        target: "feed".into(),
-        request,
-        class: exact_runner::RequestClass::Read,
-        forced: false,
     }
 }
 

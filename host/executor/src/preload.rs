@@ -14,7 +14,8 @@ use std::time::{Duration, Instant};
 pub(super) const DEFINITIONS_WAIT: Duration = Duration::from_secs(1);
 pub(super) const HOLD: Duration = Duration::from_secs(10);
 const DEFAULT_DEADLINE: Duration = Duration::from_secs(60);
-const MAX_PRELOADS: usize = 8;
+/// Maximum number of launch preload definitions in one launch.
+pub const MAX_PRELOADS: usize = 8;
 const MAX_BODY_BYTES: usize = 64 << 10;
 
 #[derive(Clone, Copy)]
@@ -219,6 +220,7 @@ enum ReplyState {
     Gone,
 }
 pub(super) struct Held {
+    automatic: bool,
     generation: usize,
     pub(super) prefetch: bool,
     fixture: Option<ResponseWork>,
@@ -288,6 +290,7 @@ impl Held {
             .map(|u| u.origin().ascii_serialization())
             .unwrap_or_default();
         Self {
+            automatic: false,
             generation,
             prefetch: false,
             fixture: None,
@@ -310,6 +313,9 @@ impl Held {
                 due: now + deadline,
             },
         }
+    }
+    fn explicit_name(&self) -> Option<&str> {
+        (!self.automatic && !self.prefetch).then_some(self.name.as_str())
     }
     pub(super) fn used(&self) -> Option<usize> {
         match &self.reply {
@@ -610,53 +616,80 @@ impl Control {
     /// Mark a name whose definition is known, including a refused or foreground request.
     pub fn defined(&self, name: &str) {
         update(&self.destination, |cache| {
-            if !cache.preloads.iter().any(|p| p.name == name) {
+            if !cache
+                .preloads
+                .iter()
+                .any(|p| p.explicit_name() == Some(name))
+            {
                 cache.preload_defined.insert(name.into());
             }
         });
     }
     /// Add launch definitions on their launch thread, including after adoption.
     pub fn extend(&self, definitions: Vec<Definition>, grants: &str, observer: Observer) {
-        if let Destination::Staging(cache) = &mut *self.destination.state.lock().unwrap() {
-            cache.grants = grants.into();
+        self.extend_definitions(definitions, grants, observer, false);
+    }
+    /// Add one explicit definition and report whether it was admitted.
+    pub fn extend_one(&self, definition: Definition, grants: &str, observer: Observer) -> bool {
+        self.extend_definitions(vec![definition], grants, observer, false) == 1
+    }
+    /// Hold speculative requests for full-request matching and return how many were admitted.
+    pub fn extend_automatic(
+        &self,
+        definitions: Vec<Definition>,
+        grants: &str,
+        observer: Observer,
+    ) -> usize {
+        self.extend_definitions(definitions, grants, observer, true)
+    }
+    fn extend_definitions(
+        &self,
+        definitions: Vec<Definition>,
+        grants: &str,
+        observer: Observer,
+        automatic: bool,
+    ) -> usize {
+        if definitions.is_empty() {
+            return 0;
         }
         update_state(&self.destination, |cache, state| {
             if !cache.preloads_open {
-                return;
+                return 0;
             }
             let first = cache.preloads.len();
             let count = cache.preloads.iter().filter(|p| !p.prefetch).count();
             for definition in definitions.into_iter().take(MAX_PRELOADS - count) {
-                cache.preload_defined.remove(&definition.name);
                 let now = (cache.clock)();
                 let generation = cache.touch();
-                cache.preloads.push(Held::new(
-                    definition,
-                    now,
-                    Some(observer.clone()),
-                    generation,
-                ));
-                let i = cache.preloads.len() - 1;
-                let held = &cache.preloads[i];
-                if state.is_some_and(|state| {
+                let mut held = Held::new(definition, now, Some(observer.clone()), generation);
+                held.automatic = automatic;
+                let name = held.explicit_name();
+                if let Some(name) = name {
+                    cache.preload_defined.remove(name);
+                }
+                let refreshing = state.is_some_and(|state| {
                     refresh_underway(
                         state,
                         cache.preload_names,
                         held.request.as_ref().expect("new definition"),
-                        &held.name,
+                        name,
                     )
-                }) {
-                    drop_held(cache, i, Event::DroppedByRefresh);
+                });
+                cache.preloads.push(held);
+                if refreshing {
+                    drop_held(cache, cache.preloads.len() - 1, Event::DroppedByRefresh);
                 }
             }
             let indices: Vec<_> = (first..cache.preloads.len())
                 .filter(|i| matches!(cache.preloads[*i].reply, ReplyState::Pending { .. }))
                 .map(|i| (i, cache.preloads[i].generation))
                 .collect();
-            if !indices.is_empty() {
-                self.start(cache, indices, grants);
+            if !indices.is_empty() && !self.start(cache, indices, grants) {
+                return 0;
             }
-        });
+            cache.preloads.len() - first
+        })
+        .unwrap_or(0)
     }
     /// Cancel uses of a changed secret before returning.
     pub fn drop_secret(&self, name: &str) {
@@ -667,7 +700,8 @@ impl Control {
     pub fn cancel_names(&self, names: &[String]) {
         update(&self.destination, |cache| {
             for i in 0..cache.preloads.len() {
-                if names.contains(&cache.preloads[i].name) {
+                let held = &cache.preloads[i];
+                if !held.automatic && names.contains(&held.name) {
                     drop_held(cache, i, Event::Cancelled);
                     cache::drop_preload_copy(cache, i);
                 }
@@ -681,9 +715,24 @@ impl Control {
     }
     /// Settle a complete reply without an executor or a wait.
     pub fn settle(&self, request: &RequestOut) -> Option<(Outcome, CompletionTiming)> {
+        self.settle_in_scope(request, None)
+    }
+    /// Settle a complete reply using the boot runner's effective grants.
+    pub fn settle_with_grants(
+        &self,
+        request: &RequestOut,
+        grants: &str,
+    ) -> Option<(Outcome, CompletionTiming)> {
+        self.settle_in_scope(request, Some(grants))
+    }
+    fn settle_in_scope(
+        &self,
+        request: &RequestOut,
+        grants: Option<&str>,
+    ) -> Option<(Outcome, CompletionTiming)> {
         let mut destination = self.destination.state.lock().unwrap();
         match &mut *destination {
-            Destination::Staging(cache) => settle(cache, request),
+            Destination::Staging(cache) => settle(cache, request, grants),
             _ => None,
         }
     }
@@ -842,11 +891,15 @@ impl Core {
         if state.retired || state.dispatched || state.counts != [0, 0] || state.ordered_barrier {
             return None;
         }
-        settle(state.cache.as_mut()?, r)
+        settle(state.cache.as_mut()?, r, None)
     }
 }
 
-fn settle(cache: &mut cache::Cache, r: &RequestOut) -> Option<(Outcome, CompletionTiming)> {
+fn settle(
+    cache: &mut cache::Cache,
+    r: &RequestOut,
+    grants: Option<&str>,
+) -> Option<(Outcome, CompletionTiming)> {
     if !eligible(&r.request, r.class, r.forced, false) || r.request.timeout_refusal().is_some() {
         return None;
     }
@@ -855,11 +908,12 @@ fn settle(cache: &mut cache::Cache, r: &RequestOut) -> Option<(Outcome, Completi
     if !matches!(cache.preloads[i].reply, ReplyState::Ready(_)) {
         return None;
     }
-    if !can_take(cache, &r.request, i) {
+    let grants = grants.unwrap_or(&cache.grants);
+    if !can_take(cache, &r.request, i, grants) {
         return None;
     }
     let (_, _, limit) = reads::reservation(&r.request, true).ok()?;
-    let outcome = match cache::granted(&cache.grants, &r.request) {
+    let outcome = match cache::granted(grants, &r.request) {
         Err(outcome) => outcome,
         Ok(()) => {
             let ReplyState::Ready(ready) = &cache.preloads[i].reply else {
@@ -905,7 +959,7 @@ fn find(cache: &cache::Cache, request: &Request) -> Option<usize> {
             let url = cache::identity(&request.url);
             let now = (cache.clock)();
             if let Some(i) = cache.preloads.iter().position(|p| {
-                p.name == name.as_ref()
+                p.explicit_name() == Some(name.as_ref())
                     && p.key.method == request.method
                     && p.key.url == url
                     && p.key.redirect == request.redirect
@@ -947,12 +1001,12 @@ fn live_at(held: &Held, now: Instant) -> bool {
         ReplyState::Gone => false,
     }
 }
-fn can_take(cache: &cache::Cache, request: &Request, i: usize) -> bool {
+fn can_take(cache: &cache::Cache, request: &Request, i: usize, grants: &str) -> bool {
     match &cache.preloads[i].reply {
         ReplyState::Ready(ready) => ready
             .visited
             .iter()
-            .all(|url| cache::granted_url(&cache.grants, request, url).is_ok()),
+            .all(|url| cache::granted_url(grants, request, url).is_ok()),
         ReplyState::Pending { .. } => true,
         ReplyState::Gone => false,
     }
@@ -972,7 +1026,10 @@ fn waiting_for_name(cache: &cache::Cache, request: &Request) -> bool {
             NameWait::Definitions(_) | NameWait::Function(_)
         )
         && request.preload.as_ref().is_some_and(|name| {
-            !cache.preloads.iter().any(|p| p.name == name.as_ref())
+            !cache
+                .preloads
+                .iter()
+                .any(|p| p.explicit_name() == Some(name.as_ref()))
                 && !cache.preload_defined.contains(name.as_ref())
         })
 }
@@ -986,7 +1043,7 @@ pub(super) fn waiting(state: &State, job: &Job) -> bool {
         let now = (c.clock)();
         matches!(c.preload_wait, NameWait::Definitions(due) if now < due)
             || waiting_for_name(c, &job.request)
-            || find(c, &job.request).is_some_and(|i| can_take(c, &job.request, i))
+            || find(c, &job.request).is_some_and(|i| can_take(c, &job.request, i, &c.grants))
     })
 }
 // The earliest queued request keeps room to finish before later replies
@@ -1076,7 +1133,7 @@ pub(super) fn serve_ready(state: &mut State) {
             index += 1;
             continue;
         };
-        if !can_take(cache, &job.request, i) {
+        if !can_take(cache, &job.request, i, &cache.grants) {
             index += 1;
             continue;
         }
@@ -1240,11 +1297,9 @@ pub(super) fn refresh(cache: &mut cache::Cache, r: &RequestOut) {
     };
     for i in 0..cache.preloads.len() {
         let held = &cache.preloads[i];
-        if held
-            .request
-            .as_ref()
-            .is_some_and(|request| refresh.drops(cache.preload_names, request, &held.name))
-        {
+        if held.request.as_ref().is_some_and(|request| {
+            refresh.drops(cache.preload_names, request, held.explicit_name())
+        }) {
             cache::drop_preload_copy(cache, i);
             drop_held(cache, i, Event::DroppedByRefresh);
         }
@@ -1272,10 +1327,10 @@ impl Refresh {
             name: request.preload.clone(),
         })
     }
-    fn drops(&self, names: bool, request: &Request, name: &str) -> bool {
+    fn drops(&self, names: bool, request: &Request, name: Option<&str>) -> bool {
         let key = Equal::of(request);
         let named = names
-            && self.name.as_deref() == Some(name)
+            && name.is_some_and(|name| self.name.as_deref() == Some(name))
             && self.key.method == key.method
             && self.key.url == key.url;
         // Refresh equality ignores cache mode, including no-store (LLP 1162.000 D1).
@@ -1288,7 +1343,7 @@ impl Refresh {
 
 // Cache lookup asks only about earlier tickets; a hold must exclude every
 // unfinished refresh, including one behind it (LLP 1162.000 D1, D5).
-fn refresh_underway(state: &State, names: bool, request: &Request, name: &str) -> bool {
+fn refresh_underway(state: &State, names: bool, request: &Request, name: Option<&str>) -> bool {
     // Independent requests are never refreshes: Refresh::of requires is_plain_http (LLP 1162.000 D1).
     reads::pending(state).any(|pending| match pending {
         reads::Pending::Running(r) => r
