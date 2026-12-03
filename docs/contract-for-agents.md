@@ -6601,6 +6601,8 @@ one side. `-exact-hit-slop="12px"` on a 24px icon button takes a tap 12px
 outside it. Where boxes overlap, the front one still takes the pointer, slop
 and all, so a button written after a slopped one keeps its own box. An
 `overflow` other than `visible` on the node or an ancestor clips the slop.
+On the Mac a form row drawn as a push button takes a click on its bezel, so
+its slop grows from the bezel.
 `tap <target>` still aims at the box's middle, and `elementFromPoint` counts the
 slop. On iOS and the JS web target, `verify` counts the slop a press can reach.
 For example, `-exact-hit-slop="4px 0px"` can give a 36 pt pill the 44 pt tap

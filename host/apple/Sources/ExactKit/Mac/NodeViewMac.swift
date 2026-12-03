@@ -637,7 +637,7 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
         defer { NodeView.hitDepth -= 1; if NodeView.hitDepth == 0 { NodeView.hitInert = nil } }
         guard !inert, !held, !isHiddenOrHasHiddenAncestor, placedAncestor?.placementHidden != true, let point = spaceHit(point) else { return nil }
         let local = convert(point, from: superview)
-        if drawsRowBezel, let bezel = rowBezelRect, !bezel.contains(local) { return nil }
+        if let area = rowBezelHitRect, !area.contains(local) { return nil }
         if let clip = presentedClipPath, !clip.contains(local, using: clipRule) { return nil }
         if !fragmentHit(local) { return nil }
         if isSurfaceControl, !cssVisibilityHidden, hitBounds.contains(local) { return self }

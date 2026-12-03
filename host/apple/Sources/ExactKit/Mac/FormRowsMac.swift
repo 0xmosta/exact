@@ -52,6 +52,11 @@ extension NodeView {
         return bezel.alignmentRect(forFrame: bezel.frame)
     }
 
+    /// Where a pointer reaches a row that draws its bezel: the bezel, grown
+    /// by the row's hit slop. The bezel is the button a person sees, so the
+    /// slop is measured from it and not from the row's box.
+    var rowBezelHitRect: NSRect? { drawsRowBezel ? rowBezelRect.map(slopped) : nil }
+
     /// What the driver's `state` says of it: the view, and its box in the row.
     var rowBezelObservation: [String: Any]? {
         guard let box = rowBezelRect else { return nil }
