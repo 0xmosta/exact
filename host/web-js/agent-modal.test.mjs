@@ -339,7 +339,7 @@ for (const engine of ['chromium', 'firefox', 'webkit']) engines[engine](`${engin
     await page.locator('#stay').evaluate(el => el.click());
     expect(await sheet.evaluate(async el => {
       await Promise.resolve();
-      return el.matches(':modal') && !el.hasAttribute('data-exact-dialog-closing');
+      return el.matches(':modal') && !el.hasAttribute('data-exact-dismissing');
     })).toBe(true);
     await page.emulateMedia({ reducedMotion: 'reduce' });
     expect(await sheet.evaluate(el => { document.querySelector('#dismiss').click(); return el.open; })).toBe(false);

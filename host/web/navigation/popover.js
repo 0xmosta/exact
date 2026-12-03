@@ -2,6 +2,7 @@ import { pop, liveById, root } from "./routes.js";
 import { syncDocumentScrollLock } from "./scroll.js";
 import { drop, own } from "./inputs.js";
 import { knowsPopoverOpen, openPopover } from "./facts.js";
+import { closingDialogs, clearDialogExit, leaveDialog } from "./dismissal.js";
 /** A context menu's popover, opened for the `contextmenu` event `e` (LLP 1021 §5.1): `find` answers `[popover, source]` when there is still one to open. It opens once the press that asked is over: a Mac's `contextmenu` comes with the button still down, and Firefox and WebKit take the release that follows, outside a popover just opened, for its light dismiss, so the menu never showed there. And it opens at the pointer (LLP 1115.000 D4.7): where the press was is left on the popover (`--exact-context-x`, `-y`) until it closes, for the page's sheet to place it by (neutral.css; the shell's own reads neither), and `data-exact-context-point` with it, which that sheet finds the popover by: a selector on `style` text is matched again at every inline style change. A menu key has no point, and its menu opens at its row. */
 export function contextAt(e, find) {
   const open = () => {
@@ -45,37 +46,6 @@ export function contextAt(e, find) {
     addEventListener(type, end, true);
   }
 }
-const closingDialogs = new WeakMap();
-const closingMark = "data-exact-dialog-closing";
-
-function clearDialogExit(dialog) {
-  closingDialogs.delete(dialog);
-  dialog.removeAttribute(closingMark);
-}
-
-function leaveDialog(dialog, returnValue) {
-  if (closingDialogs.has(dialog)) return true;
-  const exit = dialog.style.getPropertyValue("--exact-exit-animation").trim();
-  if (!dialog.open || !exit || exit === "none" || matchMedia("(prefers-reduced-motion: reduce)").matches) return false;
-  for (const fn of globalThis.exact?.timelineReleasers ?? []) fn(dialog);
-  // Stop the entrance before starting the exit, even when both use the same named keyframes.
-  dialog.setAttribute(closingMark, "start");
-  dialog.getAnimations();
-  dialog.setAttribute(closingMark, "play");
-  const animations = dialog.getAnimations().filter(a => a.animationName !== undefined && a.effect?.target === dialog);
-  if (!animations.length) { clearDialogExit(dialog); return false; }
-  closingDialogs.set(dialog, animations);
-  Promise.allSettled(animations.map(a => a.finished)).then(() => {
-    if (closingDialogs.get(dialog) !== animations) return;
-    clearDialogExit(dialog);
-    if (dialog.open && dialog.isConnected && !dialog.closest("[data-exiting]")) {
-      dialog.close(returnValue);
-      syncDocumentScrollLock();
-    }
-  });
-  return true;
-}
-
 function requestDialogExit(event) {
   if (event.cancelable && !event.defaultPrevented && leaveDialog(event.currentTarget)) event.preventDefault();
 }

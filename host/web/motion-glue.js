@@ -224,7 +224,7 @@ export function motionController({views,now,generation,request,applyBatch,inert,
   // one element) is the browser's own, as is `scroll()` or `view()`: 'css'.
   const scopes=(el,name)=>{const s=el.style.getPropertyValue('--exact-timeline-scope').trim();return s==='all'?2:s.split(/\s*,\s*/).includes(name)?1:0;};
   const declarations=`${timelineSources},[style*="--exact-scroll-timeline"],[style*="--exact-view-timeline"]`;
-  const exiting=el=>!!el.closest?.('[data-exiting],[data-exact-dialog-closing]');
+  const exiting=el=>!!el.closest?.('[data-exiting],[data-exact-dismissing]');
   const declared=(el,name)=>exiting(el)?undefined:['--exact-scroll-timeline','--exact-view-timeline'].some(p=>el.style.getPropertyValue(p).trim()===name)?'css':timelineName(el)[0]===name?el:undefined;
   const timelineSource=(consumer,name)=>{
     if(!name.startsWith('--'))return 'css';
@@ -297,7 +297,7 @@ export function motionController({views,now,generation,request,applyBatch,inert,
       sources.set(el,{value:axis==='x'?v[0]:v[1],moving});
     }
     let moving=false;
-    for(const el of document.querySelectorAll('[style*="--exact-animation-timeline"]:not([data-exiting],[data-exact-dialog-closing])')) {
+    for(const el of document.querySelectorAll('[style*="--exact-animation-timeline"]:not([data-exiting],[data-exact-dismissing])')) {
       if(exiting(el))continue;
       const name=el.style.getPropertyValue('--exact-animation-timeline').trim();
       const handed=el.style.getPropertyValue('animation-timeline').trim();
@@ -410,7 +410,7 @@ export function motionController({views,now,generation,request,applyBatch,inert,
     const [name,axis='y']=timelineName(el);
     if(!name||op.values.length<2)return;
     const at=op.values.map(v=>axis==='x'?v[0]:v[1]),made=[];let seek=false;
-    for(const c of document.querySelectorAll('[style*="--exact-animation-timeline"]:not([data-exiting],[data-exact-dialog-closing])')) {
+    for(const c of document.querySelectorAll('[style*="--exact-animation-timeline"]:not([data-exiting],[data-exact-dismissing])')) {
       if(exiting(c)||c.style.getPropertyValue('--exact-animation-timeline').trim()!==name||timelineSource(c,name)!==el)continue;
       const [a,b]=c.style.getPropertyValue('--exact-animation-range').trim().split(/\s+/).map(parseFloat);
       if(!Number.isFinite(a)||!Number.isFinite(b)||a===b)continue;
