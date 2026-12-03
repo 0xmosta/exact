@@ -35,6 +35,101 @@ class ScrollingTest {
         fun indicate() = indicate.invoke(scrolling, scroller())
     }
 
+    @Test fun aClaimsRecordMovesAVisibleIndicatorWithItsPort() {
+        // A statement whose claim's record gives the port 30 pixels lower and 150 tall, with no move of its own: the
+        // indicator already shown takes the new port
+        val f = Fixture(2)
+        f.down(); f.under(f.reply(0)); f.told(2); f.indicate()
+        val bar = f.scroller().bar!!
+        assertEquals(200, bar.height)
+        f.scrolling.told(intArrayOf(1f.toBits(), 1, 2 or 1024, 0, 0, 0, 0, 0, 500f.toBits(), 500f.toBits(), 0, 0,
+            0, 0, 0, 30f.toBits(), 200f.toBits(), 150f.toBits()))
+        assertSame(bar, f.scroller().bar)
+        assertEquals(150, bar.height)
+        assertEquals(f.view.top + 30f, bar.translationY)
+        // A record that keeps the port but moves the range and the offset, under a new revision, sets them as stated
+        f.scrolling.told(intArrayOf(1f.toBits(), 1, 2 or 1024, 1, 0, 40f.toBits(), 0, 40f.toBits(), 500f.toBits(), 600f.toBits(), 0, 0,
+            0, 0, 0, 30f.toBits(), 200f.toBits(), 150f.toBits()))
+        assertEquals(750, bar.rangeY)
+        assertEquals(150, bar.extentY)
+        assertEquals(40, bar.atY)
+        // Travel the thumb showed ahead of a statement, which a new revision drops with the same port, range and
+        // offset: the thumb goes back to the stated offset
+        f.scroller().pendY = 20f
+        f.indicate()
+        assertEquals(60, bar.atY)
+        f.scrolling.told(intArrayOf(1f.toBits(), 1, 2 or 1024, 2, 0, 40f.toBits(), 0, 40f.toBits(), 500f.toBits(), 600f.toBits(), 0, 0,
+            0, 0, 0, 30f.toBits(), 200f.toBits(), 150f.toBits()))
+        assertEquals(40, bar.atY)
+    }
+
+    @Test fun aHitReplyReadBeforeAReleaseKeepsTheReleasedPort() {
+        // A claim's record at publication 1, its release at 2 with the port as laid out: a hit reply read at 1 keeps
+        // the released port, as does an ordinary statement after it
+        val f = Fixture(2)
+        f.down(); f.under(f.reply(0)); f.told(2)
+        fun record(top: Float, height: Float, publication: Long) = f.scrolling.told(intArrayOf(1f.toBits(), 1, 2 or 1024,
+            0, 0, 0, 0, 0, 500f.toBits(), 500f.toBits(), 0, 0, 0, 0, 0, top.toBits(), 200f.toBits(), height.toBits()), publication)
+        record(30f, 150f, 1L)
+        record(50f, 100f, 2L)
+        val reply = f.reply(0)
+        f.scrolling.replied(reply, 1L)
+        f.down(); f.under(reply)
+        assertEquals(50f, f.scroller().port.top)
+        f.told(2)
+        assertEquals(50f, f.scroller().port.top)
+        assertEquals(100f, f.scroller().port.height())
+    }
+
+    @Test fun aReleaseTakenAfterANewerHitReplyKeepsTheReplysPort() {
+        // A claim's record at publication 1; a hit reply read after publication 3, which put the port at 80, comes
+        // before the release at 2 is taken: neither the release nor a record of 3 replaces the reply's port, and a
+        // record of 4 does
+        val f = Fixture(2)
+        f.down(); f.under(f.reply(0)); f.told(2)
+        fun record(top: Float, publication: Long) = f.scrolling.told(intArrayOf(1f.toBits(), 1, 2 or 1024,
+            0, 0, 0, 0, 0, 500f.toBits(), 500f.toBits(), 0, 0, 0, 0, 0, top.toBits(), 200f.toBits(), 100f.toBits()), publication)
+        record(30f, 1L)
+        val reply = f.reply(0).also { it[11] = 80f.toBits() }
+        f.scrolling.replied(reply, 3L)
+        f.down(); f.under(reply)
+        assertEquals(80f, f.scroller().port.top)
+        record(50f, 2L)
+        assertEquals(80f, f.scroller().port.top)
+        record(60f, 3L)
+        assertEquals(80f, f.scroller().port.top)
+        record(70f, 4L)
+        assertEquals(70f, f.scroller().port.top)
+    }
+
+    @Test fun aRecordRedrawsAnIndicatorItRefitsInPlace() {
+        // A drawn indicator whose thumb showed travel ahead of a statement; a record with the same port drops that
+        // travel: the indicator is to be drawn again, where nothing else would redraw it before it fades
+        val f = Fixture(2)
+        f.down(); f.under(f.reply(0)); f.told(2)
+        fun record(rev: Int) = f.scrolling.told(intArrayOf(1f.toBits(), 1, 2 or 1024, rev, 0, 40f.toBits(), 0, 40f.toBits(),
+            500f.toBits(), 600f.toBits(), 0, 0, 0, 0, 0, 30f.toBits(), 200f.toBits(), 150f.toBits()))
+        record(0)
+        f.scroller().pendY = 20f
+        f.indicate()
+        val bar = f.scroller().bar!!
+        assertEquals(60, bar.atY)
+        bar.draw(android.graphics.Canvas(android.graphics.Bitmap.createBitmap(bar.width, bar.height, android.graphics.Bitmap.Config.ARGB_8888)))
+        assertFalse(bar.isDirty)
+        record(1)
+        assertEquals(40, bar.atY)
+        assertTrue(bar.isDirty)
+    }
+
+    @Test fun aRecordThatClipsThePortToNothingClearsItsIndicator() {
+        val f = Fixture(2)
+        f.down(); f.under(f.reply(0)); f.told(2); f.indicate()
+        assertNotNull(f.scroller().bar)
+        f.scrolling.told(intArrayOf(1f.toBits(), 1, 2 or 1024, 0, 0, 0, 0, 0, 500f.toBits(), 500f.toBits(), 0, 0,
+            0, 0, 0, 30f.toBits(), 200f.toBits(), 0))
+        assertNull(f.scroller().bar)
+    }
+
     @Test fun hitPolicyIsAFallbackUntilStatementsArrive() {
         for (axis in listOf(1, 2)) {
             val f = Fixture(axis)

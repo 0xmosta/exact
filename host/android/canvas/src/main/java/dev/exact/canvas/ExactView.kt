@@ -309,7 +309,7 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
     /** The hit reply follows the down on the engine's thread. */
     internal fun ask(x: Float, y: Float, then: (IntArray) -> Unit) {
         val o = owner
-        if (o != null) o.under(x, y, then) else then(Native.under(x, y))
+        if (o != null) o.under(x, y) { u, at -> scrolling.replied(u, at); then(u) } else then(Native.under(x, y))
     }
 
     /** [Native.snapsAround], on exact2's thread when it has one. */
@@ -584,7 +584,7 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
             while (sent.isNotEmpty() && sent.first().first <= p.seq) sent.removeFirst()
             // What the reader's own scrolling was told with this stream, in the streams' order.
             scrolling.acked(p.seq)
-            p.scrollers?.let { scrolling.told(it) }
+            p.scrollers?.let { scrolling.told(it, p.publication) }
         }
         val moveOps = move?.ops
         if (moveOps != null) {

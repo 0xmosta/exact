@@ -982,6 +982,7 @@ impl<'a> Replay<'a> {
                             rect: bbox(parent, g.outer.rect),
                             clip,
                             scroll: r.scroll,
+                            claim: None,
                         });
                     }
                     if n.opacity <= 0. {
@@ -1142,6 +1143,7 @@ mod hit_tests {
                 rect: bbox(ts, rect),
                 clip: None,
                 scroll: None,
+                claim: None,
                 projective: None,
                 affine: Some((ts, rect)),
                 unpress: Transform::identity(),

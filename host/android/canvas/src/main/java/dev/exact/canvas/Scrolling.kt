@@ -18,9 +18,10 @@ import kotlin.math.max
 import kotlin.math.roundToInt
 import kotlin.math.sign
 
-/** Where exact2's word for a pair goes ([Scrolling.onPaired]), with the sample it came after: one batched into the
- * call that sent it ([MotionEvent.getHistoricalX]), or -1 for the call's own point. */
-internal typealias Paired = (Int, IntArray) -> Unit
+/** Where exact2's word for a pair goes ([Scrolling.onPaired]), with the sample it came after (one batched into the
+ * call that sent it, [MotionEvent.getHistoricalX], or -1 for the call's own point) and the last publication made
+ * before it was read ([Owner.pairTo]), or null for a word read at once. */
+internal typealias Paired = (Int, IntArray, Long?) -> Unit
 
 /**
  * A finger scrolls (LLP 1115.001 D7.1 to D7.3). The gesture and its physics are the reader's, with the platform's own
@@ -69,6 +70,10 @@ internal class Scrolling(private val view: ExactView) {
         var claimX = 0f; var claimY = 0f
         /** What the reader moved it by that no stream it has taken includes yet. */
         var pendX = 0f; var pendY = 0f
+        /** The publication [port] was last taken from (`Owner`), 0 on the inline path, and whether a reply read after
+         * it gave the port ([link]): such a reply outranks that publication's claim record ([told]). */
+        var portPublication = 0L
+        var portReplied = false
         /** The reader has moved it: its rows are placed here, not by exact2's moves. */
         var own = false
         /** The box it shows in. */
@@ -542,7 +547,12 @@ internal class Scrolling(private val view: ExactView) {
         val policy = (if (s.told) s.flags else w[i + 1]) and SAID
         val axes = (if (s.told) s.flags else w[i + 1]) and 3
         s.flags = axes or policy
-        s.port.set(f(w[i + 7]), f(w[i + 8]), f(w[i + 7]) + f(w[i + 9]), f(w[i + 8]) + f(w[i + 10]))
+        // Keep the port a later publication gave when the reply was read before it; a reply read at once is the newest
+        val read = replied[w]
+        if (read == null || read >= s.portPublication) {
+            s.port.set(f(w[i + 7]), f(w[i + 8]), f(w[i + 7]) + f(w[i + 9]), f(w[i + 8]) + f(w[i + 10]))
+            if (read != null) { s.portPublication = read; s.portReplied = true }
+        }
         return Link(s, w[i + 1] and 1 != 0, w[i + 1] and 2 != 0, w[i + 1] and ZOOM_FLAG != 0, w[i + 1] and DOUBLE_TAP_FLAG != 0)
     }
 
@@ -551,7 +561,7 @@ internal class Scrolling(private val view: ExactView) {
      * as it is when exact2 has a thread of its own ([Owner]). */
     fun heard(list: IntArray?, paired: Paired?, h: Int = -1) {
         if (list != null) heightReleased(serial, list)
-        paired?.let { done -> Native.paired()?.let { w -> view.post { done(h, w) } } }
+        paired?.let { done -> Native.paired()?.let { w -> view.post { done(h, w, null) } } }
     }
 
     /** While the reader waits on exact2's word for a pair, where the word that comes after a sample of the event just
@@ -560,7 +570,7 @@ internal class Scrolling(private val view: ExactView) {
     fun onPaired(own: Int = Int.MAX_VALUE): Paired? {
         val held = awaiting ?: return null
         val touch = serial; val k = held.lastIndex
-        return { h, w -> paired(touch, k, if (h < 0) own else h, w) }
+        return { h, w, at -> at?.let { replied(w, it) }; paired(touch, k, if (h < 0) own else h, w) }
     }
 
     /**
@@ -898,8 +908,17 @@ internal class Scrolling(private val view: ExactView) {
         if (sent.isEmpty()) for (s in scrollers.values) { s.pendX = 0f; s.pendY = 0f }
     }
 
-    /** exact2's statement with a stream ([Native.scrollers]). */
-    fun told(w: IntArray) {
+    /** The publication each reply from exact2's own thread was read after ([Owner.under], [Owner.pairTo]), by the
+     * reply's identity; a reply not here was read at once, so it is the newest. */
+    private val replied = java.util.WeakHashMap<IntArray, Long>()
+
+    fun replied(w: IntArray, publication: Long) {
+        replied[w] = publication
+    }
+
+    /** exact2's statement with a stream ([Native.scrollers]), made in [publication] where exact2 has a thread of its
+     * own ([Owner]) and 0 where it runs here. */
+    fun told(w: IntArray, publication: Long = 0L) {
         scale = f(w[0])
         var i = 1
         val stated = HashSet<Int>()
@@ -916,7 +935,11 @@ internal class Scrolling(private val view: ExactView) {
             // A claimed scroller's record: its content painted past its offset, and its reached port, as the claim
             // moves them, which a touch's answer told only as it began
             s.claimX = if (claimed) f(w[i + 11]) else 0f; s.claimY = if (claimed) f(w[i + 12]) else 0f
-            if (claimed) s.port.set(f(w[i + 13]), f(w[i + 14]), f(w[i + 13]) + f(w[i + 15]), f(w[i + 14]) + f(w[i + 16]))
+            // Keep the port a reply read after this publication gave
+            if (claimed && (publication > s.portPublication || publication == s.portPublication && !s.portReplied)) {
+                s.port.set(f(w[i + 13]), f(w[i + 14]), f(w[i + 13]) + f(w[i + 15]), f(w[i + 14]) + f(w[i + 16]))
+                s.portPublication = publication; s.portReplied = false
+            }
             s.nowX = s.pointsX * scale; s.nowY = s.pointsY * scale
             s.minX = s.minPointsX * scale; s.minY = s.minPointsY * scale
             s.maxX = s.maxPointsX * scale; s.maxY = s.maxPointsY * scale
@@ -930,6 +953,9 @@ internal class Scrolling(private val view: ExactView) {
             }
             s.rev = w[i + 2]
             s.told = true
+            // A claim's record refits the indicators it shows, with the whole statement applied (its port, its range, its
+            // offset and the travel it confirmed or dropped), their fade as it was
+            if (claimed) reframe(s)
             // A refresh this reader's pull began ends when the app's `refreshing` that followed it does.
             s.pull?.takeIf { it.spinning && !it.leaving }?.let { if (s.refreshing) s.seen = true else if (s.seen) unpull(s) }
             i += STATEMENT_WORDS + if (claimed) CLAIM_WORDS else 0
@@ -1322,7 +1348,23 @@ internal class Scrolling(private val view: ExactView) {
         }
     }
 
+    /** [s]'s port moved with no move of its own: the indicators it shows take the port, their fade as it was. */
+    private fun reframe(s: Scroller) {
+        val w = s.port.width().roundToInt(); val h = s.port.height().roundToInt()
+        // A port clipped to nothing shows no indicator
+        if (w <= 0 || h <= 0) return s.clearBar()
+        // Redraw what it shows, which a refit of its range or offset alone does not
+        s.bar?.let { fit(it, s, w, h, it.vertical); it.invalidate() }
+        s.barH?.let { fit(it, s, w, h, it.vertical); it.invalidate() }
+    }
+
     private fun configure(b: Indicator, s: Scroller, w: Int, h: Int, vertical: Boolean) {
+        fit(b, s, w, h, vertical)
+        b.wake()
+    }
+
+    /** [b] sized and placed on [s]'s port, [w] by [h], and its range and position set. */
+    private fun fit(b: Indicator, s: Scroller, w: Int, h: Int, vertical: Boolean) {
         b.vertical = vertical
         b.isVerticalScrollBarEnabled = vertical
         b.isHorizontalScrollBarEnabled = !vertical
@@ -1334,7 +1376,6 @@ internal class Scrolling(private val view: ExactView) {
         b.extentX = if (!vertical) w else 0
         b.extentY = if (vertical) h else 0
         b.atX = (s.at(true) - s.minX).roundToInt(); b.atY = (s.at(false) - s.minY).roundToInt()
-        b.wake()
     }
 
     private fun place(b: Indicator, s: Scroller) {
@@ -1352,7 +1393,7 @@ internal class Scrolling(private val view: ExactView) {
 
     internal companion object {
         private const val STATEMENT_WORDS = 11
-        /** A statement's claimed scroller, whose claim's record of [CLAIM_WORDS] follows (`presenter/scrollers.rs`). */
+        /** A statement's scroller whose claim's record of [CLAIM_WORDS] follows: claimed, or its claim just released (`presenter/scrollers.rs`). */
         const val CLAIMED_FLAG = 1024
         private const val CLAIM_WORDS = 6
         /** A touch's answer: the scroller zooms, and a double tap there zooms it (`presenter/scrollers.rs`). */

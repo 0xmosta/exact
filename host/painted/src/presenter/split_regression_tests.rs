@@ -196,6 +196,34 @@ fn split_detail_text_damages_only_the_pane() {
     }
 }
 
+/// A claim that comes to the list's scroller in the frame a detail's text changes is painted in full: the text's
+/// damage alone would leave the list's pane as it was.
+#[test]
+fn split_detail_text_damage_with_a_claim_on_the_list_paints_in_full() {
+    let source = APP.replace("SPLIT", "")
+        .replace("position=\"absolute\" inset=0", "position=\"absolute\" inset=0 overflow-y=\"auto\"")
+        .replace("list testId=", "list min-height=1200 flex-shrink=0 testId=")
+        .replace(
+            "            input value=value change=change",
+            "            text value width=250 height=40 flex-shrink=0\n            box height=1200 flex-shrink=0",
+        );
+    let mut p = boot_source(1200., &source);
+    tap(&mut p, "a");
+    p.pointer = None;
+    p.blur();
+    p.frame();
+    act(&mut p, "change", vec![Value::str("A changed detail")]);
+    assert!(p.set_scroll_claim(split(&p).root, Some(([30., 0., 0., 0.], [0.; 4]))));
+    let partial = p.frame();
+    p.brush.colors_changed();
+    p.dirty = true;
+    assert_eq!(
+        partial.data(),
+        p.frame().data(),
+        "partial repaint matches a full repaint"
+    );
+}
+
 #[test]
 fn split_detail_text_damage_includes_resized_and_removed_scrollbars() {
     let source = APP

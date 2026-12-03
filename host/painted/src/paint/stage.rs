@@ -874,6 +874,7 @@ impl Painter {
                     rect: *rect,
                     clip: None,
                     scroll: None,
+                    claim: None,
                 }),
             }
         }

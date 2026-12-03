@@ -560,3 +560,28 @@ fn a_claimed_scroller_that_follows_its_end_keeps_it() {
         "short of its end, where it was"
     );
 }
+
+/// Under the owner layout a scroller that reaches nowhere and clears nothing, as on a desktop shell with no band,
+/// keeps no claim: a claim marks its paint as moved, which would repaint each frame whole.
+#[test]
+fn under_the_owner_layout_a_scroller_with_nothing_to_clear_keeps_no_claim() {
+    let (mut p, error) = Presenter::boot_with(
+        &crate::test_plan(SCROLLER),
+        (),
+        (400., 800.),
+        1.,
+        PathBuf::new(),
+        PainterChoice::Cpu,
+    )
+    .unwrap();
+    assert!(error.is_none(), "{error:?}");
+    p.host.runner_mut().kernel_mut().set_owner_layout(true);
+    assert_eq!(p.after_commit(), None);
+    p.frame();
+    let key = p.host().kernel().node(id(&p, "port")).unwrap().key;
+    assert!(
+        p.host().kernel().scroll_terms(key).is_some(),
+        "the kernel gives it terms"
+    );
+    assert!(p.host.safe_area.scroll_claim(key).is_none());
+}

@@ -35,7 +35,7 @@ class ZoomTouchTest {
         val waits = ArrayList<Long>()
         val answers = ArrayDeque<(IntArray) -> Unit>()
         @Implementation fun __constructor__(hwbuf: Boolean, fast: Boolean, priority: Int, intent: (String) -> String?) {}
-        @Implementation fun under(x: Float, y: Float, done: (IntArray) -> Unit) { answers.addLast(done) }
+        @Implementation fun under(x: Float, y: Float, done: (IntArray, Long) -> Unit) { answers.addLast { done(it, 0L) } }
         @Implementation fun touch(action: Int, x: Float, y: Float, tool: Int, waitMs: Long, at: Long, history: MotionEvent?, released: ((IntArray) -> Unit)?, paired: Paired?): Boolean { touches.add(action); return false }
         @Implementation fun finger(action: Int, id: Int, x: Float, y: Float, tool: Int, at: Long, peer: Int, peerX: Float, peerY: Float, waitMs: Long, paired: Paired?) = false
         @Implementation fun touching(on: Boolean) {}

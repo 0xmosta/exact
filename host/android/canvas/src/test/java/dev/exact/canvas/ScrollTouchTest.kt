@@ -46,7 +46,7 @@ class ScrollTouchTest {
         var moveSeq = 0
         val answers = ArrayDeque<(IntArray) -> Unit>()
         @Implementation fun __constructor__(hwbuf: Boolean, fast: Boolean, priority: Int, intent: (String) -> String?) {}
-        @Implementation fun under(x: Float, y: Float, done: (IntArray) -> Unit) { answers.addLast(done) }
+        @Implementation fun under(x: Float, y: Float, done: (IntArray, Long) -> Unit) { answers.addLast { done(it, 0L) } }
         /** Where exact2's word for a pair goes after each touch or finger sent, in order ([Native.paired]). */
         val sent = ArrayList<Paired?>()
         val paired get() = sent.lastOrNull()
@@ -838,7 +838,8 @@ class ScrollTouchTest {
 
     /** exact2 gives its word after [call], the touch or finger the reader sent so numbered (the last by default), at
      * that call's batched sample [h] (-1 its own point). */
-    private fun say(w: IntArray, call: Int = thread.sent.lastIndex, h: Int = -1) = thread.sent[call]!!(h, w)
+    private fun say(w: IntArray, call: Int = thread.sent.lastIndex, h: Int = -1, at: Long? = null) =
+        thread.sent[call]!!(h, w, at)
 
     /** Both fingers down on the photo, at (100, 400) and (220, 400). */
     private fun pair(claims: Int = 1) {
@@ -1002,6 +1003,24 @@ class ScrollTouchTest {
             say(scrolls(-60f, -1, 1, scroller = scroller(1, 0f)))
             assertEquals(60f - slop, thread.moved[1] ?: 0f, 0.01f)
         }
+    }
+
+    @Test fun aPairsWordReadBeforeAReleaseKeepsTheReleasedPort() {
+        // The list's claim record at publication 1, its release at 2 with the port as laid out: the pair's word, read
+        // at 1 with the claimed port, keeps the released one
+        val scrolling = view.scrolling()
+        fun record(top: Float, height: Float, publication: Long) = scrolling.told(intArrayOf(1f.toBits(), 1, 2 or 1024,
+            0, 0, 0, 0, 0, 500f.toBits(), 500f.toBits(), 0, 0, 0, 0, 0, top.toBits(), 400f.toBits(), height.toBits()), publication)
+        touch(MotionEvent.ACTION_DOWN, 100f to 400f)
+        answer(reply(scroller(1, 0f)).also { it[0] = 512 })
+        touch(MotionEvent.ACTION_POINTER_DOWN, 100f to 400f, 220f to 400f, index = 1)
+        record(30f, 700f, 1L)
+        record(0f, 800f, 2L)
+        touch(MotionEvent.ACTION_MOVE, 100f to 340f, 220f to 340f)
+        say(scrolls(-60f, -1, 1, scroller = scroller(1, 0f).also { it[8] = 30f.toBits(); it[10] = 700f.toBits() }), at = 1L)
+        val port = ((ReflectionHelpers.getField<Map<*, *>>(scrolling, "scrollers"))[1] as Scrolling.Scroller).port
+        assertEquals(0f, port.top)
+        assertEquals(800f, port.height())
     }
 
     @Test fun aScrollExact2FindsAtTheLastLiftTakesItsWayAndFlings() {

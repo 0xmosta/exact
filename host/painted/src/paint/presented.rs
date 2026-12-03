@@ -4,7 +4,7 @@
 //! and a layout transition's box (LLP 1063).
 
 use super::shadow::ShadowPaint;
-use super::{bbox, BoxPaint, HitGeometry, PaintedBox, Rect4};
+use super::{bbox, BoxPaint, PaintedBox, ProjectiveHit, Rect4};
 use exact_kernel::StyleProps;
 use exact_motion::{Property, Value};
 use tiny_skia::Transform;
@@ -196,6 +196,16 @@ impl Presented {
 /// `(x, y, w, h)` outset by `[top, right, bottom, left]`.
 pub(super) fn outset((x, y, w, h): Rect4, [top, right, bottom, left]: [f32; 4]) -> Rect4 {
     (x - left, y - top, w + left + right, h + top + bottom)
+}
+
+/// Hit geometry follows the same walk with press translation excluded.
+#[derive(Debug, Clone)]
+pub(super) struct HitGeometry {
+    pub(super) shape_clips: Vec<super::shape::HitClip>,
+    pub(super) rect: Rect4,
+    pub(super) clip: Option<Rect4>,
+    pub(super) affine: Option<(Transform, Rect4)>,
+    pub(super) projective: Option<ProjectiveHit>,
 }
 
 impl PaintedBox {

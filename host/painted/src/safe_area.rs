@@ -108,8 +108,8 @@ impl SafeArea {
         self.scrollers.iter().map(|(k, c)| (*k, *c))
     }
 
-    /// Set or release (`None`) the scroller `key`'s claim; whether it changed. As `set_reach`, each call drops the
-    /// claims of scrollers no longer live.
+    /// Set or release (`None`, or 0 on each edge of its reach and its insets) the scroller `key`'s claim; whether it
+    /// changed. As `set_reach`, each call drops the claims of scrollers no longer live.
     pub(crate) fn set_scroll_claim(
         &mut self,
         kernel: &Kernel,
@@ -119,7 +119,8 @@ impl SafeArea {
         self.scrollers
             .retain(|k, _| kernel.node_by_key(*k).is_some());
         let finite = |c: &ScrollClaim| c.reach.iter().chain(&c.insets).all(|v| v.is_finite());
-        let claim = claim.filter(|c| finite(c) && c.reach.iter().all(|v| *v >= 0.0));
+        let moves = |c: &ScrollClaim| c.reach.iter().chain(&c.insets).any(|v| *v != 0.0);
+        let claim = claim.filter(|c| finite(c) && c.reach.iter().all(|v| *v >= 0.0) && moves(c));
         let changed = match claim {
             Some(c) => self.scrollers.insert(key, c) != Some(c),
             None => self.scrollers.remove(&key).is_some(),

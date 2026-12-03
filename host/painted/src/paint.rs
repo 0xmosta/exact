@@ -320,6 +320,8 @@ pub struct PaintedBox {
     pub clip: Option<Rect4>,
     /// The scroll offset for a scroll container.
     pub scroll: Option<(f32, f32)>,
+    /// A claimed scroller's claim as this picture painted it (LLP 1123 D14).
+    pub(crate) claim: Option<crate::safe_area::ScrollClaim>,
     /// Generic pointer eligibility of this painted scene, including inheritance.
     pub(crate) pointer_hit: bool,
     /// Whether the node showed: by its `visibility` or a ghost's reveal, and
@@ -331,17 +333,7 @@ pub struct PaintedBox {
     projective: Option<ProjectiveHit>,
     affine: Option<(Transform, Rect4)>,
     unpress: Transform,
-    hit: Option<HitGeometry>,
-}
-
-/// Hit geometry follows the same walk with press translation excluded.
-#[derive(Debug, Clone)]
-struct HitGeometry {
-    shape_clips: Vec<shape::HitClip>,
-    rect: Rect4,
-    clip: Option<Rect4>,
-    affine: Option<(Transform, Rect4)>,
-    projective: Option<ProjectiveHit>,
+    hit: Option<presented::HitGeometry>,
 }
 
 mod frame;
@@ -978,7 +970,7 @@ impl Painter {
                     ts,
                     self.scale,
                 ));
-                HitGeometry {
+                presented::HitGeometry {
                     shape_clips: Vec::new(),
                     rect: bbox(hit_ts, reached),
                     clip: hit_clip,
@@ -1000,6 +992,7 @@ impl Painter {
             rect: bbox(ts, (x, y, w, h)),
             clip: clip_rect,
             scroll: scrolls.then(|| walk.scene.scroll.get(&id).copied().unwrap_or((0.0, 0.0))),
+            claim: p.scroll,
         });
         let opacity = if layer.opacity() {
             1.0

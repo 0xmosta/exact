@@ -248,7 +248,7 @@ fn desktop_scrollbars_keep_rows_whose_content_fits() {
     let source = r##"component App
   view
     column width=320 height=240 overflow-y="auto"
-      column width=240 height=80 overflow-y="auto" flex-shrink=0 background-color="#ffffff"
+      column testId="nested" width=240 height=80 overflow-y="auto" flex-shrink=0 background-color="#ffffff"
         box height=40 flex-shrink=0
       box height=450 flex-shrink=0
 "##;
@@ -275,9 +275,23 @@ fn desktop_scrollbars_keep_rows_whose_content_fits() {
     heard.borrow_mut().drawn.clear();
     p.repaint();
     p.frame();
-    let heard = heard.borrow();
-    assert!(heard.begun.is_empty(), "{:?}", heard.begun);
-    assert_eq!(heard.drawn, expected);
+    assert!(
+        heard.borrow().begun.is_empty(),
+        "{:?}",
+        heard.borrow().begun
+    );
+    assert_eq!(heard.borrow().drawn, expected);
+    // A claim that comes to the nested scroller widens its port and leaves its displacement: its row is not replayed
+    heard.borrow_mut().drawn.clear();
+    let nested = p.host.kernel().find_by_test_id("nested")[0];
+    let nested = p.host.kernel().node_by_key(nested).unwrap().id;
+    assert!(p.set_scroll_claim(nested, Some(([0., 20., 0., 0.], [0., 20., 0., 0.]))));
+    p.frame();
+    let drawn = heard.borrow().drawn.clone();
+    assert!(
+        !drawn.contains(&expected[0]) && drawn.contains(&expected[1]),
+        "{drawn:?}"
+    );
 }
 
 #[test]

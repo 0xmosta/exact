@@ -109,8 +109,8 @@ class OwnerTouchTest {
     @Test fun aPairsWordNamesThePointItCameAfter() {
         Host.deciding = "touch 5 3"
         val got = ArrayList<String>()
-        touch(2, 2, moveWith(2, 1)) { h, w -> got.add("first $h ${w[0]}") }
-        touch(2, 4, moveWith(4, 3)) { h, w -> got.add("second $h ${w[0]}") }
+        touch(2, 2, moveWith(2, 1)) { h, w, _ -> got.add("first $h ${w[0]}") }
+        touch(2, 4, moveWith(4, 3)) { h, w, _ -> got.add("second $h ${w[0]}") }
         assertEquals(listOf("touch 5 1", "touch 5 2", "touch 5 3", "touch 2 4"), heard())
         org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
         assertEquals(listOf("second 0 1"), got)
