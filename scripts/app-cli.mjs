@@ -7,7 +7,7 @@ import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realp
 import { constants, tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 import { noteBunLoaded } from '../js/bake/src/__exact_env.mjs';
-import './paths.mjs';
+import { launcherRuns, modulesMissing, modulesRefusal } from './paths.mjs';
 
 /** The hosts a `test`, `agent` or `verify` may name first. */
 const APP_HOSTS = ['web', 'ios', 'macos', 'mac', 'linux', 'windows', 'android'];
@@ -317,6 +317,7 @@ const checksDesign = ([command, ...rest]) => ['check', 'eval', 'ir', 'gen', 'ser
  * A build verb under `--json` (help.mjs `jsonBuilt`) prints exactly one object on stdout however it ends: the artifact
  * the build named, or `{code, error}` with a non-zero status, a refusal or a throw included. */
 export async function run(options) {
+  launcherRuns();
   const { args } = options;
   if (!JSON_BUILDS.includes(args[0]) || !args.includes('--json') || args.includes('--help') || args.includes('-h')) return verbRun(options, null);
   let said = false;
@@ -438,16 +439,17 @@ async function verbRun({ dir, name, game = false, commit = null, exact2, args },
     }).status ?? 1);
   }
   // A verb that builds the app bundles app.ts with rolldown from this checkout's node_modules (the web's build and
-  // every native bake); without it Bun's auto-install spins silently instead of failing. A web drive of a site
-  // already built (`--web-dist`, or a `--url` that is not a path: a path is the app's own, built first, as
-  // `drivesWeb` below) and `serve` of a build build nothing; a native `--url` (live reload) still bakes.
+  // every native bake). Without it the build's own scripts refuse (scripts/installed.mjs); the launcher refuses
+  // first, under the verb's name and as `--json` reports it. A web drive of a site already built (`--web-dist`, or
+  // a `--url` that is not a path: a path is the app's own, built first, as `drivesWeb` below) and `serve` of a
+  // build build nothing, so only their scripts refuse; a native `--url` (live reload) still bakes.
   // (Read as `drivesWeb` reads it, after `--backend <url>` is taken out below.)
   const backend = rest.indexOf('--backend'), driven = backend < 0 ? rest : rest.filter((_, i) => i !== backend && i !== backend + 1);
   const builtSite = (verb === 'test' || verb === 'agent') && host === 'web'
     && driven.some((a, i) => (a === '--url' && !driven[i + 1]?.startsWith('/')) || a === '--web-dist');
   const builds = ['dev', 'web', 'web-build', 'test', 'agent', 'verify', 'ios', 'mac', 'linux', 'windows', 'android'].includes(verb) && !builtSite;
-  if (builds && !['rolldown', 'rolldown.exe'].some((bin) => existsSync(resolve(exact2, 'node_modules/.bin', bin)))) {
-    const error = `exact's node_modules is missing: run \`bun install --frozen-lockfile\` in ${exact2} (every build's type check imports rolldown from it)`;
+  if (builds && modulesMissing(exact2)) {
+    const error = modulesRefusal(exact2);
     console.error(`${verb}: ${error}`);
     // Under `--json` the one object on stdout says so too: a build's `{code, error}`, a drive's or verify's `{error, exit}`.
     if (rest.includes('--json')) { if (reply) reply({ code: 'node_modules_missing', error }); else console.log(JSON.stringify({ error, exit: 1 })); }

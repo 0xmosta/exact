@@ -7,6 +7,19 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const CHECKOUT = resolve(fileURLToPath(new URL('..', import.meta.url)));
+
+/** Whether a checkout's node_modules is missing, read by the shim of rolldown, which every build's type check
+ * imports (Bun on Windows writes `rolldown.exe`). */
+export const modulesMissing = (root = CHECKOUT) => !['rolldown', 'rolldown.exe'].some(bin => existsSync(resolve(root, 'node_modules/.bin', bin)));
+/** What a command that needs node_modules says in its place. */
+export const modulesRefusal = (root = CHECKOUT) => `exact's node_modules is missing: run \`bun install --frozen-lockfile\` in ${root} (every build's type check imports rolldown from it)`;
+let launcher = false;
+/** A launcher (`scripts/exact.mjs`, or an app's `exact.mjs` in `scripts/app-cli.mjs`) calls this before it loads the
+ * build scripts, so that `scripts/installed.mjs` does not stop its process: `setup` is what installs node_modules,
+ * and `scripts/app-cli.mjs` refuses a verb that builds under the verb's name. */
+export const launcherRuns = () => { launcher = true; };
+export const isLauncher = () => launcher;
+
 const sameFile = (a, b) => {
   try { return realpathSync(a) === realpathSync(b); } catch { return false; }
 };

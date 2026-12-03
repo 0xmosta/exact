@@ -1,9 +1,33 @@
 import { expect, test } from 'bun:test';
 import { checkFormat, gateMetric, gateParts, runGate } from './gate.mjs';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+test('a checkout without node_modules stops a script before it loads a package and says to install, and lets a launcher run', () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'exact-gate-')));
+  try {
+    const scripts = join(root, 'scripts'), here = import.meta.dir;
+    for (const dir of ['scripts', 'host/apple', 'node_modules/rolldown']) mkdirSync(join(root, dir), { recursive: true });
+    for (const file of ['affected.mjs', 'gate.mjs', 'installed.mjs', 'paths.mjs']) copyFileSync(join(here, file), join(scripts, file));
+    // The rest of what affected.mjs imports is forwarded to this checkout's. Its package is a stand-in that says when
+    // it is evaluated, with no shim in `.bin`: the copy is not installed, and Bun has nothing to install for itself.
+    for (const file of ['scripts/filesystem.mjs', 'host/apple/xctest.mjs']) writeFileSync(join(root, file), `export * from ${JSON.stringify(pathToFileURL(resolve(here, '..', file)).href)};\n`);
+    writeFileSync(join(root, 'node_modules/rolldown/package.json'), JSON.stringify({ name: 'rolldown', exports: { './parseAst': './parseAst.mjs' } }));
+    writeFileSync(join(root, 'node_modules/rolldown/parseAst.mjs'), "console.log('package evaluated');\nexport const parseAst = () => ({});\n");
+    const run = (entry, ...args) => spawnSync(process.execPath, [join(scripts, entry), ...args], { cwd: root, encoding: 'utf8', timeout: 30000 });
+    for (const entry of ['gate.mjs', 'affected.mjs']) {
+      const stopped = run(entry, '--help');
+      expect([entry, stopped.status, stopped.stdout]).toEqual([entry, 1, '']);
+      expect(stopped.stderr).toContain(`run \`bun install --frozen-lockfile\` in ${root}`);
+    }
+    writeFileSync(join(scripts, 'exact.mjs'), "import { launcherRuns } from './paths.mjs';\nlauncherRuns();\nawait import('./affected.mjs');\nconsole.log('ran');\n");
+    const launcher = run('exact.mjs');
+    expect([launcher.status, launcher.stdout, launcher.stderr]).toEqual([0, 'package evaluated\nran\n', '']);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
 
 test('Windows formatting batches every target, keeps editions, and reports failures without stopping', async () => {
   const targets = Array.from({ length: 400 }, (_, i) => ({

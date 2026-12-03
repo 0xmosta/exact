@@ -1,5 +1,6 @@
 // The release gate of the page's `agent` parameter (LLP 1069.007 D2), apart from glue.mjs so that what imports that
 // loads no parser.
+import '../../scripts/installed.mjs';
 import { parseSync } from 'rolldown/utils';
 
 // Gate sources before bundling: Rolldown can simplify a true branch even with constant inlining disabled. Lazy modules

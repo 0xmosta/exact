@@ -341,7 +341,7 @@ function commandFixture() {
     writeFileSync(resolve(root, file), '');
   }
   copyFileSync(resolve(import.meta.dir, 'affected.mjs'), resolve(root, 'scripts/affected.mjs'));
-  for (const file of ['filesystem.mjs', 'paths.mjs']) {
+  for (const file of ['filesystem.mjs', 'installed.mjs', 'paths.mjs']) {
     symlinkSync(resolve(import.meta.dir, file), resolve(root, 'scripts', file));
   }
   mkdirSync(resolve(root, 'host/apple'), { recursive: true });

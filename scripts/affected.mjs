@@ -44,6 +44,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, posix, relative, resolve } from 'node:path';
+import './installed.mjs';
 import { parseAst } from 'rolldown/parseAst';
 import { classesReached } from '../host/apple/xctest.mjs';
 import { OFFLINE_MISSING } from './filesystem.mjs';

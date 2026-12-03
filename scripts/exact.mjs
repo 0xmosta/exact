@@ -44,6 +44,7 @@ if (import.meta.main && process.argv[2] === 'status' && !process.argv.includes('
   console.log(formatStatus(readStatus(resolve(process.argv[3] ?? '.'))));
   process.exit(0);
 }
+if (import.meta.main) launcherRuns();
 const { BINARYEN, binaryenVersion, binaryenArchive } = await import('../host/web/stages.mjs');
 export { binaryenVersion, binaryenArchive };
 const { freeSpace, ROOM_GB, closeFilesystemReader } = await import('./filesystem.mjs');
@@ -52,7 +53,7 @@ import { basename, delimiter, dirname, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { webCompilesRust } from './app-shells.mjs';
 import { grantAdvice } from './grant-advice.mjs';
-import { checkoutPath, linkCheckout } from './paths.mjs';
+import { checkoutPath, launcherRuns, linkCheckout, modulesMissing, modulesRefusal } from './paths.mjs';
 import { installedFileDependencies } from './file-dependencies.mjs';
 import { addOutside, installIn, outsideSpecifier } from './package-manager.mjs';
 import { builtContract, compilerCargo, contractTool, hostTriple, launch, prebuildCompilerSpawn, prebuiltWebTools, rustMissing, sweepCompilerTarget } from './tools.mjs';
@@ -679,13 +680,6 @@ export function hermesRefusal(bundle, env = process.env) {
     ? `the pinned Hermes bundle for ${bundle.target} is not installed: \`bun ${shellPath(resolve(ROOT, 'scripts/exact.mjs'))} setup\` installs it and the rest a native build needs (a copied checkout or a fresh HOME needs it too); this bundle alone:\n  ${bundle.fix}`
     : `the pinned Hermes bundle for ${bundle.target} is not installed, and exact setup does not install this one: install it once with:\n  ${bundle.fix}`;
 }
-
-/** Whether this checkout's node_modules is missing (Bun on Windows writes `rolldown.exe` and `rolldown.bunx`):
- * every build's type check imports rolldown from it, and without it Bun's auto-install spins at full CPU with no
- * output rather than failing (the chat bench's first 20 minutes). */
-export const modulesMissing = (root = ROOT) => !['rolldown', 'rolldown.exe'].some(bin => existsSync(resolve(root, 'node_modules/.bin', bin)));
-/** What a command that needs node_modules says in its place. */
-export const modulesRefusal = (root = ROOT) => `exact's node_modules is missing: run \`bun install --frozen-lockfile\` in ${root} (every build's type check imports rolldown from it)`;
 
 /** `app.ts` against the plan just built, by the type check every host's build runs (the web JS
  * target's `--check`), so a TypeScript error surfaces at the build an author runs most, not at an

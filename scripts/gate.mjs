@@ -1,5 +1,6 @@
 #!/usr/bin/env bun
 /** The only blocking verification command (LLP 1172.010 E13; Charlie's 30 s gate). */
+import './installed.mjs';
 import { spawn } from 'node:child_process';
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { resolve } from 'node:path';

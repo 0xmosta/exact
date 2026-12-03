@@ -27,6 +27,7 @@ export function hostFixtureModule(name) {
     ? hostFixtureFile(resolve(root, 'host/web', name)) : null;
 }
 
+import '../../../scripts/installed.mjs';
 import { parseSync } from 'rolldown/utils';
 
 const pureDeclarations = new Map(ALWAYS_REAL.flatMap(file => {

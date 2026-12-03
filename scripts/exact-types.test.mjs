@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { dirname, resolve } from 'node:path';
 import { appManifestDigest, publicFileCards } from '../host/web/serve.mjs';
 import { loopWebDist } from './web-build.mjs';
+import { modulesMissing, modulesRefusal } from './paths.mjs';
 
 test('native live reload finds the wasm loop and honors explicit plan and dist paths', async () => {
   const { devPlan } = await import('./exact.mjs');
@@ -222,7 +223,7 @@ catch (error) { console.error(error.message); process.exit(1); }
 }, 60000);
 
 test('a checkout without node_modules refuses the type check before it starts, and says to install', async () => {
-  const { checkTypes, modulesMissing, modulesRefusal } = await import('./exact.mjs');
+  const { checkTypes } = await import('./exact.mjs');
   assert.equal(modulesMissing(), false, 'this checkout is installed');
   inDir((dir) => {
     const root = resolve(dir, 'checkout'), app = resolve(dir, 'app'), ran = resolve(dir, 'ran');

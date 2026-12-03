@@ -3,6 +3,7 @@
 // attribute that neither this code nor the compiled plan (`planTokens`, below) writes, so whatever this cannot read
 // counts as written: a module that begins to write a name costs bytes, not a style. The exception is a writing method
 // used other than by a call that names it (LLP 1047.003 §6.5), which the checks catch.
+import '../../scripts/installed.mjs';
 import { parseSync, Visitor } from 'rolldown/utils';
 import { walkRuntime } from '../../js/bake/src/__exact_portable.mjs';
 

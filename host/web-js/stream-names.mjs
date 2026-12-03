@@ -2,6 +2,7 @@
 // `exactStream`, so a page whose modules never spell that name is built without the stream reader, and its `fetch`
 // refuses a name made at run time. A module spells it in its text, a comment included, or through an escape in a
 // name, a string or a template; a string that holds it counts, since it may be parsed into options.
+import '../../scripts/installed.mjs';
 import { parseSync, Visitor } from 'rolldown/utils';
 
 const NAME = 'exactStream';
