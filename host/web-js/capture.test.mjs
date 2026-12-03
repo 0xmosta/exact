@@ -368,6 +368,45 @@ test('a rendered page connects its page module once after first paint, and its r
   }, files);
 }, 120000);
 
+// A page starts at the browser's first paint entry (Paint Timing, https://w3c.github.io/paint-timing/). A browser records
+// none for a page that draws nothing, and WebKit none while a page's text and images are below the fold of a scroller
+// inside it. Such a page starts after `load`.
+test('a page the browser records no paint entry for starts after load', async () => {
+  const engines = await drivable(['chromium', 'webkit']);
+  await renderedPages(`routes nav
+  idle "/" render=build activate=idle
+  wait "/wait" render=build activate=interaction
+
+component App
+  view
+    column height=100
+`, async (_, html, dist) => {
+    const server = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(req) {
+      const { pathname } = new URL(req.url);
+      if (pathname === '/' || pathname === '/wait') return new Response(html(pathname.slice(1)), { headers: { 'Content-Type': 'text/html' } });
+      const file = Bun.file(resolve(dist, pathname.slice(1)));
+      return await file.exists() ? new Response(file) : new Response(null, { status: 404 });
+    } });
+    try {
+      for (const engine of engines) {
+        const browser = await suiteBrowser(engine);
+        try {
+          // The idle page runs its runtime. The page that waits for its reader connects its page module without one.
+          for (const [path, started] of [['/', () => self.exact.ready === true], ['/wait', () => globalThis.connected === 1]]) {
+            const page = await browser.newPage();
+            await page.addInitScript(() => addEventListener('load', () => { globalThis.atLoad = [!!self.exact.ready, !!self.exact.nativeLoad]; }));
+            await page.goto(new URL(path, server.url).href);
+            await page.waitForFunction(started, null, { timeout: 5000 });
+            expect([engine, path, await page.evaluate(() => [performance.getEntriesByType('paint').length, globalThis.atLoad, self.exact.ready === true])])
+              .toEqual([engine, path, [0, [false, false], path === '/']]);
+            await page.close();
+          }
+        } finally { await browser.close(); }
+      }
+    } finally { server.stop(true); }
+  }, { 'modules/web/index.js': files['modules/web/index.js'] });
+}, 120000);
+
 test('an app with no app.ts connects its page module on a rendered page, a shell and under the agent', async () => {
   await renderedPages(`routes nav
   home "/" render=build activate=interaction

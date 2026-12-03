@@ -14,7 +14,7 @@ const BOTH = ['chromium', 'webkit'], RESTORATIONS = ['manual', 'auto'];
 // Builds `source` with `files`, serves the build, and runs `test` on a new page of it for each of `engines`, each
 // `history.scrollRestoration` of `restorations` (null leaves the browser's) and each of `kinds`. The page is `width` by
 // 600, runs `scripts` before the app's own, and is opened at `path` and waited on until `ready` holds.
-async function drive(source, { files = {}, engines = BOTH, restorations = [null], kinds = [null], width = 390, scripts = [], path = '', ready = () => !!globalThis.exact?.ready }, test) {
+async function drive(source, { files = {}, engines = BOTH, restorations = [null], kinds = [null], width = 390, scripts = [], path = '', ready = () => globalThis.exact?.ready === true }, test) {
   await renderedPages(source, async (_, _html, dist) => {
     const server = await serve(dist);
     try {
@@ -156,7 +156,7 @@ const HOLD = () => {
 const topOf = id => Math.round(document.getElementById(id).getBoundingClientRect().top);
 
 // The app ready and home tall, which it is once its data has arrived
-const tall = () => !!globalThis.exact?.ready && document.documentElement.scrollHeight > 1500;
+const tall = () => globalThis.exact?.ready === true && document.documentElement.scrollHeight > 1500;
 
 // LLP 1048.003 D4: a route opened anew starts at the page's top, and one shown again goes back where the reader left
 // it, also where the stack mounts only its top route, so the page's scroller leaves with the route it was in and comes
@@ -166,9 +166,7 @@ const tall = () => !!globalThis.exact?.ready && document.documentElement.scrollH
 // transition measures such a box without the page's scroll; the app's own `scrollIntoView` of the fixed bar, as Back
 // arrives, changes nothing. With the browser's own restoration off each place is the runtime's alone; on, as a reader
 // has it, the browser restores by its own record first, which the echo of the app's own `back` makes differ.
-// WebKit does not start the runtime of the page whose route's own scroller fills the window, so that one runs in
-// Chromium alone (QUEUE.md).
-for (const [kind, scroller, engines] of [['an authored scroll document', 'scroll document', BOTH], ["the route's own scroller", 'scroll', ['chromium']]]) {
+for (const [kind, scroller] of [['an authored scroll document', 'scroll document'], ["the route's own scroller", 'scroll']]) {
   chromeTest(`a stack that mounts only its top route opens a new route at the page's top and puts back the old one's place on its return (${kind})`, async () => {
     const source = app({
       routes: under('detail', 'plain'),
@@ -193,8 +191,8 @@ else
       button "Close" press=close position="fixed" top=0 right=0 testId="close"`,
       fixed: 'view id="bar" position="fixed" top=0 left=0 width=40 height=40 -exact-layout-transition="2000ms linear" testId="bar"',
     });
-    const ready = () => !!globalThis.exact?.ready && !!globalThis.exact.presenceLive;
-    await drive(source, { engines, restorations: RESTORATIONS, ready }, async ({ page, engine, restoration, at, scrolled }) => {
+    const ready = () => globalThis.exact?.ready === true && !!globalThis.exact.presenceLive;
+    await drive(source, { restorations: RESTORATIONS, ready }, async ({ page, engine, restoration, at, scrolled }) => {
       // The buttons show at 500, so a press scrolls nothing before it
       await scrolled(500);
       await page.click('[data-testid="open"]');
@@ -261,7 +259,7 @@ chromeTest("Back restores a rebuilt page's place once its refetched data makes i
 }, 120000);
 
 // LLP 1153 D5.1: a route's own scroller that says `scroll-restoration="manual"`, which the page scrolls, is not put
-// back by Back: built anew, it starts at its own place, its top. WebKit does not start this page's runtime (QUEUE.md).
+// back by Back: built anew, it starts at its own place, its top.
 chromeTest('a route\'s own scroller that says scroll-restoration="manual" is not put back by Back', async () => {
   const source = app({
     members: `action open
@@ -274,7 +272,7 @@ chromeTest('a route\'s own scroller that says scroll-restoration="manual" is not
   if e.name == "detail"
     column height=1000`,
   });
-  await drive(source, { engines: ['chromium'], restorations: ['manual'] }, async ({ page, engine, settled, scrolled }) => {
+  await drive(source, { restorations: ['manual'] }, async ({ page, engine, settled, scrolled }) => {
     await scrolled(500);
     await page.click('[data-testid="open"]');
     await page.waitForFunction(() => location.pathname === '/detail', null, { timeout: 5000 });
@@ -432,7 +430,7 @@ button "Back and replace" position="fixed" top=0 left=0 press=replaceBack testId
 }, 120000);
 
 // A route's own scroller kept beneath the route shown, moved while covered, goes back to where it is kept, not to the
-// place its entry had as the page left it. WebKit does not start this page's runtime (QUEUE.md).
+// place its entry had as the page left it.
 chromeTest('a covered route\'s own scroller moved while covered goes back to where it is kept', async () => {
   const source = app({
     members: `action open
@@ -446,7 +444,7 @@ action move
     fixed: `button "Open" position="fixed" top=0 right=0 press=open testId="open"
 button "Move covered route" position="fixed" top=0 left=0 press=move testId="move"`,
   });
-  await drive(source, { engines: ['chromium'], restorations: ['manual'] }, async ({ page, engine, settled, scrolled }) => {
+  await drive(source, { restorations: ['manual'] }, async ({ page, engine, settled, scrolled }) => {
     await scrolled(500);
     await page.click('[data-testid="open"]');
     await page.waitForFunction(() => location.pathname === '/detail', null, { timeout: 5000 });
@@ -461,7 +459,7 @@ button "Move covered route" position="fixed" top=0 left=0 press=move testId="mov
 }, 120000);
 
 // A route kept beneath, come back to, goes to where it is kept once; a Back from there between two fragments of its
-// visit goes to that entry's own place. WebKit does not start this page's runtime (QUEUE.md).
+// visit goes to that entry's own place.
 chromeTest('a kept route come back to, then a Back between its fragments, goes to each entry\'s place', async () => {
   const source = app({
     members: `action open
@@ -478,8 +476,8 @@ chromeTest('a kept route come back to, then a Back between its fragments, goes t
 link href="#two" position="fixed" top=0 left=180 testId="two-link"
   text "Two"`,
   });
-  const ready = () => !!globalThis.exact?.ready && !!globalThis.exact?.fragment;
-  await drive(source, { engines: ['chromium'], restorations: RESTORATIONS, path: '#one', ready }, async ({ page, engine, restoration, settled, scrolled }) => {
+  const ready = () => globalThis.exact?.ready === true && !!globalThis.exact?.fragment;
+  await drive(source, { restorations: RESTORATIONS, path: '#one', ready }, async ({ page, engine, restoration, settled, scrolled }) => {
     const where = () => settled(() => [location.pathname + location.hash, scrollY]);
     await where();
     await scrolled(450);
@@ -535,7 +533,7 @@ chromeTest('Forward after a reload takes the entry ahead with no error', async (
     await page.goBack();
     await page.waitForURL(url => new URL(url).pathname === '/');
     await page.reload();
-    await page.waitForFunction(() => !!globalThis.exact?.ready, null, { timeout: 10000 });
+    await page.waitForFunction(() => globalThis.exact?.ready === true, null, { timeout: 10000 });
     await page.goForward();
     await page.getByTestId('page').filter({ hasText: 'detail' }).waitFor();
     const entry = await settled(() => [location.pathname, Number.isInteger(history.state?.exact), history.state?.url]);
@@ -612,7 +610,7 @@ button "Redirect" position="fixed" top=0 left=100 press=redirecting testId="redi
     await page.goBack();
     await page.getByTestId('page').filter({ hasText: 'home' }).waitFor();
     await page.reload();
-    await page.waitForFunction(() => !!globalThis.exact?.ready, null, { timeout: 10000 });
+    await page.waitForFunction(() => globalThis.exact?.ready === true, null, { timeout: 10000 });
     await page.evaluate(() => { globalThis.holdUpdate = true; history.forward(); });
     await page.waitForFunction(() => location.pathname === '/detail', null, { timeout: 5000 });
     // The browser restores its place for the entry while the tree update waits; the runtime scrolls nothing

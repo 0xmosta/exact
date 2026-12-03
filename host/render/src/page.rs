@@ -215,6 +215,11 @@ fn disable_manifest_theme_colors(html: &str) -> String {
 /// (`agent` alone or `agent=1`). Once the browser is idle after first paint
 /// it also loads the page module the head names (`<meta name="exact-native">`,
 /// LLP 1067 D5) and calls its `connect`, on every page not under the agent.
+/// First paint is the browser's first paint entry
+/// ([Paint Timing](https://w3c.github.io/paint-timing/)) or, if it comes
+/// first, 250 ms after the second frame that follows `load`: a browser
+/// records no entry for a page that draws nothing, and WebKit none until a
+/// page draws text or an image.
 pub fn capture_js() -> &'static str {
     concat!(
         include_str!("../../web/scheme.js"),
