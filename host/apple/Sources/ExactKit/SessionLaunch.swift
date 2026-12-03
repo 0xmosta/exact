@@ -4,9 +4,9 @@ import CExact
 import ExactCore
 
 #if os(iOS) || os(tvOS)
-/// Speculative baked boot started on `exact.owner` at the end of
-/// `didFinishLaunching` so plan decoding, preload collection, and initial
-/// layout overlap UIKit scene and window construction.
+/// Speculative baked boot started on `exact.owner` as a scene with no launch
+/// input of its own connects, so plan decoding, preload collection and initial
+/// layout overlap UIKit's construction of its window.
 final class LaunchPreboot: @unchecked Sendable {
     let size: CGSize
     let started: Double
@@ -43,8 +43,10 @@ extension ExactSession {
     package var launchWantsWholeView: Bool { (launchViewportFlags() & 2) != 0 }
 
     /// Begin booting the embedded baked plan on `exact.owner` while UIKit
-    /// creates the initial window scene. Safe only when no launch URL,
-    /// restoration state, or external plan overrides the baked start.
+    /// builds the scene's window. Only for a scene whose launch carries no
+    /// link, activity, notification, shortcut, restoration state or external
+    /// plan: the boot commits (its host, persistence and requests), so it
+    /// cannot be undone for one that arrives later.
     package func startPreboot(size: CGSize, displayScale: Double, marksInputs: Bool) {
         guard !booted, state != .destroyed, app.lastPlan == nil, launchPlan == nil, launchPreboot == nil,
               size.width > 0, size.height > 0 else { return }
@@ -69,16 +71,6 @@ extension ExactSession {
     /// preboot runs on `exact.owner`.
     package func drainPreboot() {
         if launchPreboot != nil { Owner.shared.drainMainCalls() }
-    }
-
-    /// Abandon an in-flight speculative preboot (for example when a launch URL,
-    /// notification, shortcut, restoration state, or external plan arrives).
-    package func cancelPreboot() {
-        guard let box = launchPreboot else { return }
-        launchPreboot = nil
-        Owner.shared.sync {}
-        if box.result?.batch.error != nil { text.restore(box.checkpoint) }
-        _ = ApplyProfile.end()
     }
 
     /// Complete the speculative preboot on the main thread, servicing any
