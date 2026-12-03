@@ -219,6 +219,10 @@ async function releaseSession(session) {
     await session.releasePool?.();
     await session.releaseOpen?.();
     await session.release();
+    // Chromium settles a lock request once it has dropped the lock's handle, before the browser process has let the
+    // lock go, so the page could find the database still open (storage-fs.js `mutateIn`) after its close answered.
+    // The lock manager answers this worker's query after the releases the worker sent before it.
+    await navigator.locks.query();
   }
 }
 
