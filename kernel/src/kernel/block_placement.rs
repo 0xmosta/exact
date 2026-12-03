@@ -127,6 +127,50 @@ pub(crate) fn root_offset(arena: &NodeArena, slot: u32) -> [f32; 4] {
     }
 }
 
+/// A `Content` axis's root percentages, which its answer would decide, as
+/// CSS takes a cyclic percentage (CSS Sizing 3 §5.2.1): `auto` for a
+/// preferred size and `none` for a maximum that holds one, and a minimum's
+/// percentage terms resolved against zero. A length and a sizing keyword
+/// keep theirs.
+pub(super) fn cyclic(block: super::HostBlock, s: &mut taffy::style::Style) {
+    use crate::style::{calc_has_percent, resolve_calc};
+    use taffy::style::CompactLength;
+    use taffy::util::MaybeResolve;
+    let is_cyclic = |d: taffy::Dimension| {
+        let raw = d.into_raw();
+        raw.tag() == CompactLength::PERCENT_TAG
+            || (raw.has_calc() && calc_has_percent(raw.calc_value()))
+    };
+    let clear =
+        |size: &mut taffy::Dimension, min: &mut taffy::Dimension, max: &mut taffy::Dimension| {
+            if is_cyclic(*size) {
+                *size = taffy::Dimension::auto();
+            }
+            if is_cyclic(*min) {
+                // A length, zero included: `auto` would let an aspect ratio's automatic minimum grow the box to its content
+                let floor = min.maybe_resolve(Some(0.0), resolve_calc).unwrap_or(0.0);
+                *min = taffy::Dimension::length(floor.max(0.0));
+            }
+            if is_cyclic(*max) {
+                *max = taffy::Dimension::auto();
+            }
+        };
+    if let BlockAxis::Content(_) = block.width {
+        clear(
+            &mut s.size.width,
+            &mut s.min_size.width,
+            &mut s.max_size.width,
+        );
+    }
+    if let BlockAxis::Content(_) = block.height {
+        clear(
+            &mut s.size.height,
+            &mut s.min_size.height,
+            &mut s.max_size.height,
+        );
+    }
+}
+
 impl crate::Kernel {
     /// Under the owner layout, the allocation rectangle of `view`'s block in its layout space
     /// (`origin` and `used` size) when `view` is a content owner (LLP 1123 D2, D3). Returns `None`

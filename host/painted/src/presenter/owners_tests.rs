@@ -1203,49 +1203,52 @@ fn under_the_owner_layout_rooms_stored_without_a_layout_reach_the_owners() {
     p.host.runner_mut().kernel_mut().set_owner_layout(true);
     p.host.project_bars();
     let _ = p.after_commit();
-    // With edge covers already stripped under owner_layout and no legacy inset readers in APP,
-    // `set_bar_rooms` stores new rooms/bands and returns `Ok(false)`.
-    assert_eq!(
-        p.host.set_bar_rooms(Some((0.0, 0.0, 0.0)), 0.0, (0.0, 0.0)),
-        Ok(false)
-    );
+    // Perturb only `subtitled` and `sheet` rooms (not `bars.bands`, since `APP`'s home route has
+    // no subtitle and no open sheet): `set_bar_rooms` stores them without a layout (`Ok(false)`),
+    // yet owner configurations read them so `fit_bars` must still sync owners once.
+    let kept_room = p.host.navigation.bars.room;
+    assert_eq!(p.host.set_bar_rooms(kept_room, 0.0, (0.0, 0.0)), Ok(false));
     let _ = p.after_commit();
-    let list = id_of(&p, "list");
-    let unbarred_top = p.rect_of(list).unwrap().1;
     let before = p.window.owner_syncs;
     assert_eq!(p.fit_bars(), None);
     assert_eq!(p.window.owner_syncs, before + 1);
-    assert!(
-        (p.rect_of(list).unwrap().1 - (unbarred_top + crate::presenter::bars::look::top_height()))
-            .abs()
-            < 0.5,
-        "restored bar rooms must reach the route's owner band"
-    );
     assert_eq!(p.fit_bars(), None);
     assert_eq!(
         p.window.owner_syncs,
         before + 1,
         "unchanged rooms must not re-sync owners"
     );
+    // Changing `room` itself changes `bars.bands` and restores the route's top bar band.
+    let list = id_of(&p, "list");
+    let barred_top = p.rect_of(list).unwrap().1;
+    let _ = p.host.set_bar_rooms(Some((0.0, 0.0, 0.0)), 0.0, (0.0, 0.0));
+    let _ = p.after_commit();
+    assert!(p.rect_of(list).unwrap().1 < barred_top - 10.0);
+    assert_eq!(p.fit_bars(), None);
+    assert!(
+        (p.rect_of(list).unwrap().1 - barred_top).abs() < 0.5,
+        "restored bar rooms must reach the route's owner band"
+    );
 }
 
 /// Under the owner layout and the default `resizes-content`, a route's content root clears the
 /// keyboard as its animation shows it where the page does not (dismissal: window inset already 0),
 /// clears nothing more where the page already ends at the window's inset (rise: no double
-/// clearance), and switching `interactive-widget` on a commit moves clearance between the content
-/// root and the scroller's claim (LLP 1123 D7).
+/// clearance), and switching `interactive-widget` on a commit between `resizes-content` and
+/// `overlays-content` moves clearance between the content root and `--exact-keyboard-inset-bottom`
+/// readers (LLP 1123 D7).
 #[test]
 fn under_the_owner_layout_resizes_content_follows_progress_without_clearing_twice() {
     let source = r##"routes nav
   home "/"
 component App
-  state visual = false
+  state overlays = false
   action back
     nav = back(nav)
   action toggle
-    visual = !visual
+    overlays = !overlays
   view
-    main navigationKey=`${top(nav).id}` navigationBack="back" viewport-fit="cover" interactive-widget=(visual ? "resizes-visual" : "resizes-content") width="100%" height="100%"
+    main navigationKey=`${top(nav).id}` navigationBack="back" viewport-fit="cover" interactive-widget=(overlays ? "overlays-content" : "resizes-content") width="100%" height="100%"
       for e in stack(nav) key=e.id
         if e.name == "home"
           column navigationKey=`${e.id}` testId="route-home" position="absolute" inset=0
@@ -1253,14 +1256,13 @@ component App
               text "Toggle"
             column testId="list" flex-grow=1 overflow-y="scroll"
               column height=1500 flex-shrink=0
-            column testId="probe" height=20 flex-shrink=0
+            column testId="probe" height="calc(20px + var(--exact-keyboard-inset-bottom, 0px))" flex-shrink=0
 "##;
     let (mut p, _) = barred(source);
     p.host.runner_mut().kernel_mut().set_owner_layout(true);
     p.host.project_bars();
     let _ = p.after_commit();
     let probe = id_of(&p, "probe");
-    let list_key = p.host().kernel().find_by_test_id("list")[0];
     let base_bottom = {
         let r = p.rect_of(probe).unwrap();
         r.1 + r.3
@@ -1303,8 +1305,8 @@ component App
         );
     }
     // 4. Policy flip on commit: back to window keyboard 0 with progress 180 held, toggling from
-    //    `resizes-content` to `resizes-visual` returns the probe to base and moves the 180pt
-    //    keyboard term onto the scroller's claim.
+    //    `resizes-content` to `overlays-content` returns the content root to base and exposes the
+    //    156pt keyboard inset (180 - 24pt bottom bar) to `--exact-keyboard-inset-bottom` readers.
     assert_eq!(p.set_window(base_window), None);
     p.set_keyboard_progress(Some(180.0));
     let lifted = {
@@ -1316,23 +1318,13 @@ component App
     let tr = p.rect_of(toggle).unwrap();
     let _ = p.pointer_down(tr.0 + 10.0, tr.1 + 10.0, 0.0);
     let _ = p.pointer_up(tr.0 + 10.0, tr.1 + 10.0, 0.0);
-    let after_flip_bottom = {
-        let r = p.rect_of(probe).unwrap();
-        r.1 + r.3
-    };
+    let after_flip = p.rect_of(probe).unwrap();
     assert!(
-        (after_flip_bottom - base_bottom).abs() < 0.5,
-        "resizes-visual keeps content root at base: {after_flip_bottom} vs {base_bottom}"
+        ((after_flip.1 + after_flip.3) - base_bottom).abs() < 0.5,
+        "overlays-content keeps content root at base: {after_flip:?} vs {base_bottom}"
     );
-    let claim = p
-        .host()
-        .safe_area
-        .scroll_claim(list_key)
-        .expect("scroller takes keyboard term under resizes-visual");
-    // `list` ends 20pt (probe) + 24pt (bottom bar) above the window's bottom, so 180pt keys
-    // overlap `list` by 180 - 44 = 136pt.
     assert!(
-        (claim.insets[2] - 136.0).abs() < 0.5,
-        "scroller bottom inset under resizes-visual: {claim:?}"
+        (after_flip.3 - (20.0 + (180.0 - 24.0))).abs() < 0.5,
+        "overlays-content delivers keyboard inset to readers: {after_flip:?}"
     );
 }

@@ -42,7 +42,7 @@ use crate::style::calc::{Components, Family, COMPONENTS};
 
 /// The rounds the solve lays its readers out in before it leaves the ones
 /// still off unsettled (D9).
-const MAX_ROUNDS: usize = 24;
+pub(super) const MAX_ROUNDS: usize = 24;
 
 /// The round from which a reader the secant has not settled takes half a step toward its measurement (D9): a third of
 /// the bound, by when the secant has settled a reader alone, so what is left reads others' inputs as well as its own.
@@ -89,6 +89,9 @@ pub(crate) struct Observations {
     unsettled: Vec<u32>,
     /// The layouts the last solve added.
     pub(crate) rounds: usize,
+    /// The round a root's next solve starts at, where a fit spent rounds before it (LLP 1123 D7, "The rounds"): its
+    /// trial's, and the layout that publishes its value; 0 elsewhere.
+    pub(crate) starts: IdMap<u32, usize>,
     /// Each owner's used size when its readers were last measured, which
     /// its band edges.
     spaces: IdMap<u32, (f32, f32)>,
@@ -162,6 +165,24 @@ impl Observations {
             .get(&slot)
             .copied()
             .unwrap_or([Some(0.0); COMPONENTS])
+    }
+
+    /// The inputs of the readers under `root`, which a fitted owner's accepted trial carries to its publication.
+    pub(crate) fn inputs_under(&self, arena: &NodeArena, root: u32) -> Vec<(u32, Observed)> {
+        (self.inputs.iter())
+            .filter(|(s, _)| within(arena, **s, root))
+            .map(|(s, i)| (*s, *i))
+            .collect()
+    }
+
+    /// `inputs` taken as the readers' own, as a trial solved them.
+    pub(crate) fn carry(&mut self, inputs: Vec<(u32, Observed)>) {
+        self.inputs.extend(inputs);
+    }
+
+    /// Whether the last solve left a reader, taker or parent of bars under `root` unsettled.
+    pub(crate) fn unsettled_under(&self, arena: &NodeArena, root: u32) -> bool {
+        self.unsettled.iter().any(|s| within(arena, *s, root))
     }
 
     pub(crate) fn band(&self, owner: u32) -> Option<[f32; 4]> {
@@ -289,6 +310,7 @@ impl Observations {
         self.window_maps.remove(&slot);
         self.max_bands.remove(&slot);
         self.regions.remove(&slot);
+        self.starts.remove(&slot);
         self.stopped_reading(slot);
     }
 
@@ -474,13 +496,50 @@ impl Kernel {
 
     /// The readers the last layout left unsettled, whose inputs are not
     /// within half a device pixel of their measurements, the boxes whose
-    /// taking of the band had not settled, and the parents whose bars'
-    /// slots had not (D9, D4, D12, `exactSafeAreaUnsettled()`).
+    /// taking of the band had not settled, the parents whose bars'
+    /// slots had not (D9, D4, D12), and the fitted owners whose host's last
+    /// transaction did not settle (D7, `set_fit_unsettled`):
+    /// `exactSafeAreaUnsettled()`.
     pub fn safe_area_unsettled(&self) -> Vec<ViewId> {
         let observations = &self.arena.observations;
-        (observations.unsettled.iter())
-            .map(|&s| self.arena.local_id(s))
+        let fitted = (self.arena.blocks.fit_unsettled.iter())
+            .filter(|s| !observations.unsettled.contains(s));
+        (observations.unsettled.iter().copied())
+            .chain(fitted)
+            .map(|s| self.arena.local_id(s))
             .collect()
+    }
+
+    /// The number of owners holding a pending fit start round from [`Kernel::adopt_fit`].
+    #[doc(hidden)]
+    pub fn pending_fit_starts(&self) -> usize {
+        self.arena.observations.starts.len()
+    }
+
+    /// The observation solve rounds the last layout took.
+    #[doc(hidden)]
+    pub fn observation_rounds(&self) -> usize {
+        self.arena.observations.rounds
+    }
+
+    /// The number of boxes currently marked measured in `takings` (adopted or solved).
+    #[doc(hidden)]
+    pub fn measured_takers(&self) -> usize {
+        self.arena.observations.takings.measured.len()
+    }
+
+    /// Whether anything under `slot` reads its owner: a reader of an observation, a native target or an owner
+    /// segment, a box that ignores, or a parent of bars whose slots the band moves, as a fitted owner's value that
+    /// depends on its candidate asks (LLP 1123 D7, "The candidates").
+    pub(super) fn reads_under(&self, slot: u32) -> bool {
+        let (arena, readers) = (&self.arena, &self.arena.readers);
+        let under = |s: u32| within(arena, s, slot);
+        (readers.observers.iter()).any(under)
+            || (readers.segments.iter()).any(under)
+            || readers.targets.keys().any(|s| under(*s))
+            || (arena.ignoring.iter()).any(under)
+            || super::bar::parents(arena).into_iter().any(under)
+            || (arena.blocks.roots()).any(|s| s != slot && under(s))
     }
 
     /// Solve the readers under `slot` (D9), a root or a block's root, adding
@@ -498,6 +557,22 @@ impl Kernel {
         receipt: &mut LayoutReceipt,
     ) -> Result<(), KernelError> {
         self.arena.observations.rounds = 0;
+        // The owners under `slot` whose solve a fit began (LLP 1123 D7, "The rounds"): what lies under one counts its
+        // rounds from where the fit ended, what lies under none from 0
+        let starts: Vec<(u32, usize)> = (self.arena.observations.starts.iter())
+            .filter(|(o, _)| within(&self.arena, **o, slot))
+            .map(|(o, r)| (*o, (*r).min(MAX_ROUNDS)))
+            .collect();
+        for (o, _) in &starts {
+            self.arena.observations.starts.remove(o);
+        }
+        let begun = |arena: &NodeArena, s: u32| {
+            (starts.iter())
+                .filter(|(o, _)| within(arena, s, *o))
+                .map(|(_, r)| *r)
+                .max()
+                .unwrap_or(0)
+        };
         let arena = &self.arena;
         let quiet = arena.readers.observers.is_empty() && arena.ignoring.is_empty();
         if quiet && !super::bar::slotted(arena) {
@@ -540,6 +615,7 @@ impl Kernel {
         let mut solving: IdMap<u32, Samples> = IdMap::default();
         let mut off = Vec::new();
         for round in 0..=MAX_ROUNDS {
+            let at = |arena: &NodeArena, s: u32| round + begun(arena, s);
             let mut moved = Vec::new();
             off.clear();
             for &s in &candidates {
@@ -570,7 +646,8 @@ impl Kernel {
                     continue;
                 }
                 off.push(s);
-                if round == MAX_ROUNDS {
+                let round = at(&self.arena, s);
+                if round >= MAX_ROUNDS {
                     continue;
                 }
                 let samples = solving.entry(s).or_default();
@@ -582,9 +659,18 @@ impl Kernel {
             }
             // The boxes that took more or less lay out again with it (D4),
             // and at the bound are left as they are, unsettled
-            let taking = self.check_taken(&takers, round < MAX_ROUNDS);
+            let (spent, live): (Vec<u32>, Vec<u32>) =
+                (takers.iter()).partition(|&&t| at(&self.arena, t) >= MAX_ROUNDS);
+            off.extend(self.check_taken(&spent, false));
+            let taking = self.check_taken(&live, true);
             // And so do the parents whose bars' slots moved (D12)
-            let slotting = self.check_slots(slot, round < MAX_ROUNDS);
+            let bound: Vec<u32> = (super::bar::parents(&self.arena).into_iter())
+                .filter(|&p| at(&self.arena, p) >= MAX_ROUNDS)
+                .collect();
+            let slotting = self.check_slots(slot, &|p| !bound.contains(&p));
+            let (spent, slotting): (Vec<u32>, Vec<u32>) =
+                (slotting.into_iter()).partition(|p| bound.contains(p));
+            off.extend(spent);
             if round == MAX_ROUNDS {
                 off.extend(taking);
                 off.extend(slotting);
@@ -603,7 +689,8 @@ impl Kernel {
             self.check_spaces(&laid);
             self.check_reservations();
             self.check_scrollers();
-            let solving = solving.keys().copied();
+            // The readers being solved, and those off at their bound, which a layout another reader moved may settle
+            let solving: Vec<u32> = solving.keys().copied().chain(off.iter().copied()).collect();
             candidates = self.readers_due(slot, &laid, solving, skip);
             takers = self.takers_due(slot, &laid);
             merge(receipt, laid);
@@ -1032,36 +1119,49 @@ impl Samples {
                 self.last[e] = None;
                 continue;
             };
-            let r = m - x;
-            next[e] = Some(match self.last[e] {
-                // Keep a settled edge's input while another moves
-                _ if r.abs() <= tolerance => x,
-                _ if round >= DAMPED_FROM => (x + 0.5 * r).clamp(0.0, caps[e]),
-                Some((x0, r0)) if x != x0 && r == r0 => match r > 0.0 {
-                    true => caps[e],
-                    false => 0.0,
-                },
-                Some((x0, r0)) if x != x0 => {
-                    let candidate = x - r * (x - x0) / (r - r0);
-                    // Whether the step goes the way the residual points
-                    let ahead = if r > 0.0 {
-                        candidate > x
-                    } else {
-                        candidate < x
-                    };
-                    match (candidate.is_finite(), ahead) {
-                        (true, true) => candidate.clamp(0.0, caps[e]),
-                        // Take the range's end when the line's root lies behind
-                        (true, false) if r > 0.0 => caps[e],
-                        (true, false) => 0.0,
-                        (false, _) => m,
-                    }
-                }
-                _ => m,
-            });
-            self.last[e] = Some((x, r));
+            next[e] = Some(step(x, m, self.last[e], caps[e], tolerance, round));
+            self.last[e] = Some((x, m - x));
         }
         next
+    }
+}
+
+/// One component's next input `x`, measured `m`, from the input and residual of its round before (`last`), within 0
+/// to `cap`, as [`Samples::step`] says; a fitted owner's candidates step by it too (LLP 1123 D7, "The rounds").
+pub(super) fn step(
+    x: f32,
+    m: f32,
+    last: Option<(f32, f32)>,
+    cap: f32,
+    tolerance: f32,
+    round: usize,
+) -> f32 {
+    let r = m - x;
+    match last {
+        // Keep a settled edge's input while another moves
+        _ if r.abs() <= tolerance => x,
+        _ if round >= DAMPED_FROM => (x + 0.5 * r).clamp(0.0, cap),
+        Some((x0, r0)) if x != x0 && r == r0 => match r > 0.0 {
+            true => cap,
+            false => 0.0,
+        },
+        Some((x0, r0)) if x != x0 => {
+            let candidate = x - r * (x - x0) / (r - r0);
+            // Whether the step goes the way the residual points
+            let ahead = if r > 0.0 {
+                candidate > x
+            } else {
+                candidate < x
+            };
+            match (candidate.is_finite(), ahead) {
+                (true, true) => candidate.clamp(0.0, cap),
+                // Take the range's end when the line's root lies behind
+                (true, false) if r > 0.0 => cap,
+                (true, false) => 0.0,
+                (false, _) => m,
+            }
+        }
+        _ => m,
     }
 }
 

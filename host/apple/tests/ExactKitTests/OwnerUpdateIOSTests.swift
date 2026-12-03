@@ -674,6 +674,7 @@ final class OwnerUpdateIOSTests: XCTestCase {
         update.configuration = 7
         update.regions = [.init(id: 11, kind: 0, frame: CGRect(x: 175, y: 0, width: 40, height: 844), margins: UIEdgeInsets(top: 0, left: 10, bottom: 0, right: 10), active: false)]
         update.paired = .some(CGRect(x: 16, y: 448, width: 370, height: 50))
+        update.bounds = CGSize(width: 402, height: 874)
         var w = [UInt8]()
         func f(_ values: Float...) { for v in values { w += withUnsafeBytes(of: v.bitPattern.littleEndian, Array.init) } }
         func u32(_ v: UInt32) { w += withUnsafeBytes(of: v.littleEndian, Array.init) }
@@ -692,6 +693,7 @@ final class OwnerUpdateIOSTests: XCTestCase {
         w.append(1); u32(1); u64(11); w.append(0); f(175, 0, 40, 844); f(0, 10, 0, 10); w.append(0)
         w += [1, 1]; f(16, 448, 370, 50)
         w.append(0)
+        w.append(1); f(402, 874)
         XCTAssertEqual([UInt8](update.encode()), w)
         // The keyboard's state, after an empty update's band, lists and margins: 0 unreported, 1 dismissed
         XCTAssertEqual([UInt8](OwnerUpdateIOS().encode())[14], 0)

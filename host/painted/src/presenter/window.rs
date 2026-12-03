@@ -155,6 +155,19 @@ impl<D: DataSource> Presenter<D> {
         self.window.window.as_ref()
     }
 
+    /// The keyboard policy the first root declares for the window, for the kernel under owner layout (LLP 1123 D7).
+    /// The painted presenter has no separate visual viewport and resizes on `resizes-visual` (`window_policy`),
+    /// so it reports `ResizesContent` there to match what the stage does.
+    pub(super) fn window_keyboard_policy(&self) -> Option<exact_kernel::KeyboardPolicy> {
+        self.window.window?;
+        Some(match self.window_policy().1 {
+            Keyboard::ResizesContent | Keyboard::ResizesVisual => {
+                exact_kernel::KeyboardPolicy::ResizesContent
+            }
+            Keyboard::Overlays => exact_kernel::KeyboardPolicy::OverlaysContent,
+        })
+    }
+
     /// What the first root says of the window: whether the page covers it
     /// (`viewport-fit="cover"`), and what a keyboard does.
     fn window_policy(&self) -> (bool, Keyboard) {
@@ -173,18 +186,6 @@ impl<D: DataSource> Presenter<D> {
             _ => Keyboard::ResizesContent,
         };
         (prop(PropId::ViewportFit) == Some("cover"), keyboard)
-    }
-
-    /// The first root's `interactive-widget` policy in the kernel's form (LLP 1123 D7).
-    pub(super) fn window_keyboard_policy(&self) -> Option<exact_kernel::KeyboardPolicy> {
-        // A shell that told no window has no software keyboard, and reports no policy for one
-        self.window()?;
-        let (_, policy) = self.window_policy();
-        Some(match policy {
-            Keyboard::Overlays => exact_kernel::KeyboardPolicy::OverlaysContent,
-            Keyboard::ResizesVisual => exact_kernel::KeyboardPolicy::ResizesVisual,
-            Keyboard::ResizesContent => exact_kernel::KeyboardPolicy::ResizesContent,
-        })
     }
 
     /// A TV's screen may overscan its edges: Android TV keeps content 5% in

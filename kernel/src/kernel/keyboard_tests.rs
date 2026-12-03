@@ -286,9 +286,9 @@ fn a_scroller_that_does_not_pass_the_layer_gives_its_content_none() {
 #[test]
 fn a_fitted_sheet_measures_the_keyboard_on_its_bounds() {
     // A sheet that fits 300 points of content over a 34-point band is 334
-    // tall; a keyboard 6 points down that view occupies 328 of it, not the
-    // 794 its 800-point maximum would give, and the sheet grows to hold
-    // its content above it
+    // tall; a keyboard 6 points down that view occupies 328 of it, capping
+    // the content root at 6 without growing the sheet, and dismissing the
+    // keyboard restores the 300-point content root (LLP 1123 D3, D7)
     let mut ops = create(3..=3);
     ops.push(style(2, vec![], &[(StyleId::SafeAreaIgnore, "none")]));
     ops.push(style(3, vec![], &[(StyleId::Height, "300")]));
@@ -301,13 +301,152 @@ fn a_fitted_sheet_measures_the_keyboard_on_its_bounds() {
     k.set_keyboard_policy(Some(KeyboardPolicy::ResizesContent));
     lay_out(&mut k);
     assert_eq!(k.host_block_size(2), Some((390.0, 334.0)));
+    assert_eq!(frame(&k, 2).3, 300.0);
     let keyboard = Keyboard {
         frame: [0.0, 6.0, 390.0, 328.0],
         docked: true,
     };
     k.set_owner_keyboard(2, Some(keyboard)).unwrap();
     lay_out(&mut k);
-    assert_eq!(k.host_block_size(2), Some((390.0, 628.0)));
+    assert_eq!(k.host_block_size(2), Some((390.0, 334.0)));
+    assert_eq!(frame(&k, 2).3, 6.0);
+    k.set_owner_keyboard(2, None).unwrap();
+    lay_out(&mut k);
+    assert_eq!(k.host_block_size(2), Some((390.0, 334.0)));
+    assert_eq!(frame(&k, 2).3, 300.0);
+}
+
+#[test]
+fn a_fitted_sheet_above_a_docked_keyboard_never_grows_past_its_bounds() {
+    // Bounds 334 with a 34-point band and 500-point content: a docked keyboard
+    // reported 50 points below the bounds (as during an Android keyboard rise
+    // where the sheet is already lifted) caps the block at 334 rather than
+    // growing it to the keys' top at 384 (LLP 1123 D3, D7).
+    let mut ops = create(3..=3);
+    ops.push(style(2, vec![], &[(StyleId::SafeAreaIgnore, "none")]));
+    ops.push(style(3, vec![], &[(StyleId::Height, "500")]));
+    ops.extend([children(1, &[2]), children(2, &[3])]);
+    let mut k = owner(390.0, 844.0, ops);
+    let sheet = block(BlockAxis::Is(390.0), BlockAxis::AtMost(800.0));
+    k.set_host_block(2, Some(sheet)).unwrap();
+    k.set_keyboard_policy(Some(KeyboardPolicy::ResizesContent));
+    let below = Keyboard {
+        frame: [0.0, 384.0, 390.0, 300.0],
+        docked: true,
+    };
+    k.update_owner(
+        2,
+        crate::OwnerUpdate {
+            band: Some([0.0, 0.0, 34.0, 0.0]),
+            keyboard: crate::KeyboardReport::Shown(below),
+            bounds: Some((390.0, 334.0)),
+            ..crate::OwnerUpdate::default()
+        },
+    )
+    .unwrap();
+    lay_out(&mut k);
+    assert_eq!(k.host_block_size(2), Some((390.0, 334.0)));
+    assert_eq!(frame(&k, 2).3, 300.0);
+}
+
+#[test]
+fn a_fitted_sheets_percentage_root_keeps_its_no_keyboard_basis_and_caps_above_keys() {
+    // A 20% root in an AtMost(800) sheet over a 34-point band resolves against
+    // the no-keyboard maximum content-root height (800 - 34 = 766 -> 153.2),
+    // caps at the keys' top when a docked keyboard overlaps its shown bounds,
+    // and returns to 153.2 on dismissal (LLP 1123 D7)
+    let mut ops = create(3..=3);
+    ops.push(style(
+        2,
+        vec![],
+        &[(StyleId::SafeAreaIgnore, "none"), (StyleId::Height, "20%")],
+    ));
+    ops.push(style(3, vec![], &[(StyleId::Height, "10")]));
+    ops.extend([children(1, &[2]), children(2, &[3])]);
+    let mut k = owner(390.0, 844.0, ops);
+    let sheet = block(BlockAxis::Is(390.0), BlockAxis::AtMost(800.0));
+    k.set_host_block(2, Some(sheet)).unwrap();
+    k.set_owner_band(2, Some([0.0, 0.0, 34.0, 0.0]), &[])
+        .unwrap();
+    k.set_keyboard_policy(Some(KeyboardPolicy::ResizesContent));
+    lay_out(&mut k);
+    let expected = (800.0 - 34.0) * 0.2;
+    assert!(
+        (frame(&k, 2).3 - expected).abs() < 1e-3,
+        "{:?}",
+        frame(&k, 2)
+    );
+    assert!((k.host_block_size(2).unwrap().1 - (expected + 34.0)).abs() < 1e-3);
+    // A 20-point shortcuts bar (less than the 34-point band) keeps 153.2 untouched
+    let bar = Keyboard {
+        frame: [0.0, expected + 14.0, 390.0, 20.0],
+        docked: true,
+    };
+    k.set_owner_keyboard(2, Some(bar)).unwrap();
+    lay_out(&mut k);
+    assert!(
+        (frame(&k, 2).3 - expected).abs() < 1e-3,
+        "{:?}",
+        frame(&k, 2)
+    );
+    // A 50-point overlap caps the root at (expected + 34) - 50 without changing the 20% basis
+    let overlap = Keyboard {
+        frame: [0.0, expected + 34.0 - 50.0, 390.0, 50.0],
+        docked: true,
+    };
+    k.set_owner_keyboard(2, Some(overlap)).unwrap();
+    lay_out(&mut k);
+    assert!(
+        (frame(&k, 2).3 - (expected - 16.0)).abs() < 1e-3,
+        "{:?}",
+        frame(&k, 2)
+    );
+    assert!((k.host_block_size(2).unwrap().1 - (expected + 34.0)).abs() < 1e-3);
+    // Dismissing restores 153.2
+    k.set_owner_keyboard(2, None).unwrap();
+    lay_out(&mut k);
+    assert!(
+        (frame(&k, 2).3 - expected).abs() < 1e-3,
+        "{:?}",
+        frame(&k, 2)
+    );
+}
+
+#[test]
+fn a_pending_fitted_sheet_opening_over_a_keyboard_takes_its_reported_bounds() {
+    // A pending fitted sheet whose first OwnerUpdate reports its shown bounds
+    // alongside an overlapping docked keyboard caps its content root on its
+    // first layout even though its prior used size is zero (LLP 1123 D2, D7)
+    let mut ops = create(3..=3);
+    ops.push(style(2, vec![], &[(StyleId::SafeAreaIgnore, "none")]));
+    ops.push(style(3, vec![], &[(StyleId::Height, "300")]));
+    ops.extend([children(1, &[2]), children(2, &[3])]);
+    let mut k = owner(390.0, 844.0, ops);
+    k.set_host_block(2, None).unwrap();
+    k.set_pending(2, true).unwrap();
+    k.set_keyboard_policy(Some(KeyboardPolicy::ResizesContent));
+    lay_out(&mut k);
+    k.set_host_block(
+        2,
+        Some(block(BlockAxis::Is(390.0), BlockAxis::AtMost(800.0))),
+    )
+    .unwrap();
+    k.update_owner(
+        2,
+        crate::OwnerUpdate {
+            band: Some([0.0, 0.0, 34.0, 0.0]),
+            keyboard: crate::KeyboardReport::Shown(Keyboard {
+                frame: [0.0, 6.0, 390.0, 328.0],
+                docked: true,
+            }),
+            bounds: Some((390.0, 334.0)),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    lay_out(&mut k);
+    assert_eq!(k.host_block_size(2), Some((390.0, 334.0)));
+    assert_eq!(frame(&k, 2).3, 6.0);
 }
 
 #[test]
@@ -505,15 +644,15 @@ fn the_docked_reading_places_the_keyboard_as_the_occupancy_does() {
         reading(&k, 4, calc::Family::KeyboardUndocked),
         [Some(0.0); 4]
     );
-    // A fitted sheet that grows over the keyboard measures it up from its
-    // bottom, as its occupancy is: its 300-point content, on the keyboard's
-    // top, reads none of it
+    // A fitted sheet capped over the keyboard measures it up from its bottom,
+    // as its occupancy is: its content root ends on the keyboard's top (reading
+    // 0), while a 300-point child overflowing behind the keys reads 294 (300 - 6)
     let mut ops = create(3..=3);
-    ops.push(style(2, vec![], &[(StyleId::SafeAreaIgnore, "none")]));
     let pad = vec![(
         StyleId::PaddingLeft,
         reads(calc::Family::Keyboard, Edge::Bottom),
     )];
+    ops.push(style(2, pad.clone(), &[(StyleId::SafeAreaIgnore, "none")]));
     ops.push(style(3, pad, &[(StyleId::Height, "300")]));
     ops.extend([children(1, &[2]), children(2, &[3])]);
     let mut k = owner(390.0, 844.0, ops);
@@ -529,8 +668,10 @@ fn the_docked_reading_places_the_keyboard_as_the_occupancy_does() {
     };
     k.set_owner_keyboard(2, Some(keyboard)).unwrap();
     lay_out(&mut k);
-    assert_eq!(k.host_block_size(2), Some((390.0, 628.0)));
-    assert_eq!(reading(&k, 3, calc::Family::Keyboard)[2], Some(0.0));
+    assert_eq!(k.host_block_size(2), Some((390.0, 334.0)));
+    assert_eq!(frame(&k, 2).3, 6.0);
+    assert_eq!(reading(&k, 2, calc::Family::Keyboard)[2], Some(0.0));
+    assert_eq!(reading(&k, 3, calc::Family::Keyboard)[2], Some(294.0));
 }
 
 #[test]

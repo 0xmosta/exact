@@ -232,7 +232,7 @@ impl<D: DataSource> Host<D> {
                 .flat_map(|t| t.receipt.created.iter().copied())
                 .collect();
             self.runner.kernel_mut().hold_in_place(&created);
-            self.runner.kernel_mut().hold_presented(&created);
+            self.runner.kernel_mut().hold_presented(&created, false);
         }
         // An advance, a list's feedback, an action, a pump of replies or a
         // module's event whose commits changed no node (state nothing shows;

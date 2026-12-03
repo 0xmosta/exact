@@ -217,13 +217,13 @@ fn a_presented_route_waits_for_its_block_and_never_lies_in_flow() {
         children(1, &[2, 3, 5, 7]),
     ]);
     let receipt = k.apply(1, 1, &ops).unwrap();
-    assert_eq!(k.hold_presented(&receipt.created), vec![5, 7]);
+    assert_eq!(k.hold_presented(&receipt.created, false), vec![5, 7]);
     assert!(k.inside_pending(6) && k.inside_pending(7));
     k.compute_layout(1, Offer::definite(800.0, 700.0)).unwrap();
     assert!(k.laid_out_frame(k.node(6).unwrap().key).is_none());
     let unrelated = k.apply(1, 2, &[children(1, &[2, 3, 5, 7])]).unwrap();
     hold(&mut k, &unrelated);
-    assert!(k.hold_presented(&unrelated.created).is_empty());
+    assert!(k.hold_presented(&unrelated.created, false).is_empty());
     assert!(
         k.inside_pending(6),
         "a commit that changes the stack keeps the wait"
@@ -246,17 +246,17 @@ fn only_a_presented_route_a_commit_makes_waits_under_the_owner_layout() {
     let mut ops = create([5]);
     ops.extend([route(5), presented(5), children(1, &[2, 3, 5])]);
     let receipt = off.apply(1, 1, &ops).unwrap();
-    assert!(off.hold_presented(&receipt.created).is_empty());
+    assert!(off.hold_presented(&receipt.created, false).is_empty());
 
     let mut k = stack(true);
     let receipt = commit(&mut k, &[2, 3, 5], 5, 6);
     assert!(
-        k.hold_presented(&receipt.created).is_empty(),
+        k.hold_presented(&receipt.created, false).is_empty(),
         "a pushed route is laid out in flow"
     );
     let receipt = k.apply(1, 2, &[presented(5)]).unwrap();
     assert!(
-        k.hold_presented(&receipt.created).is_empty(),
+        k.hold_presented(&receipt.created, false).is_empty(),
         "5 was made by an earlier commit"
     );
 
@@ -270,8 +270,13 @@ fn only_a_presented_route_a_commit_makes_waits_under_the_owner_layout() {
     ops.extend([route(5), presented(5), detent, children(1, &[2, 3, 5])]);
     let receipt = fitted.apply(1, 1, &ops).unwrap();
     assert!(
-        fitted.hold_presented(&receipt.created).is_empty(),
+        fitted.hold_presented(&receipt.created, false).is_empty(),
         "a `fit-content` sheet is sized by its laid-out content"
+    );
+    assert_eq!(
+        fitted.hold_presented(&receipt.created, true),
+        vec![5],
+        "or waits where its host measures it in a trial"
     );
 }
 
@@ -281,4 +286,55 @@ fn presented(id: ViewId) -> Op {
         prop: PropId::NavigationPresentation,
         value: "modal".into(),
     }
+}
+
+/// A pushed route its host showed in the page that a commit then presents gives back its page's block and waits for the
+/// one its presentation gives, where its host lays presentations out itself; a route shown in a block of its own, and
+/// one its host has not shown in the page, keep theirs
+#[test]
+fn a_route_presented_over_its_page_block_gives_it_back_and_waits() {
+    let mut k = stack(true);
+    let mut ops = create([5]);
+    ops.extend([route(5), children(1, &[2, 3, 5])]);
+    k.apply(1, 1, &ops).unwrap();
+    k.set_host_block(5, block()).unwrap();
+    k.set_block_space(5, crate::BlockSpace::Document).unwrap();
+    let receipt = k.apply(1, 2, &[presented(5)]).unwrap();
+    assert_eq!(k.hold_newly_presented(&receipt.touched), vec![5]);
+    assert_eq!(k.host_block(5), None);
+    assert!(k.inside_pending(5));
+    // A route pushed above it in its column, which the page held too, waits with it
+    let mut column = stack(true);
+    let mut ops = create([5, 6]);
+    ops.extend([route(5), route(6), children(1, &[2, 3, 5, 6])]);
+    column.apply(1, 1, &ops).unwrap();
+    for id in [5, 6] {
+        column.set_host_block(id, block()).unwrap();
+        column
+            .set_block_space(id, crate::BlockSpace::Document)
+            .unwrap();
+    }
+    let receipt = column.apply(1, 2, &[presented(5)]).unwrap();
+    assert_eq!(column.hold_newly_presented(&receipt.touched), vec![5, 6]);
+    // And so does one the same commit makes above it, which has no block yet
+    let mut made = stack(true);
+    let mut ops = create([5]);
+    ops.extend([route(5), children(1, &[2, 3, 5])]);
+    made.apply(1, 1, &ops).unwrap();
+    made.set_host_block(5, block()).unwrap();
+    made.set_block_space(5, crate::BlockSpace::Document)
+        .unwrap();
+    let mut ops = vec![presented(5)];
+    ops.extend(create([6]));
+    ops.extend([route(6), children(1, &[2, 3, 5, 6])]);
+    let receipt = made.apply(1, 2, &ops).unwrap();
+    assert_eq!(made.hold_newly_presented(&receipt.touched), vec![5, 6]);
+    let mut own = stack(true);
+    let mut ops = create([5]);
+    ops.extend([route(5), children(1, &[2, 3, 5])]);
+    own.apply(1, 1, &ops).unwrap();
+    own.set_host_block(5, block()).unwrap();
+    let receipt = own.apply(1, 2, &[presented(5)]).unwrap();
+    assert!(own.hold_newly_presented(&receipt.touched).is_empty());
+    assert_eq!(own.host_block(5), block());
 }

@@ -55,6 +55,10 @@ pub struct OwnerUpdate {
     /// Whether the owner holds the keyboard's editor, the first responder lying in its view (D7): a
     /// toolbar placed on the keyboard rides the keys only in the owner that holds it.
     pub holds_editor: bool,
+    /// The owner view's bounds `(width, height)` that `keyboard` was converted into, where its host
+    /// reports them (D2, D7): the bounds a keyboard's occupancy and an at-most block's cap are
+    /// measured on.
+    pub bounds: Option<(f32, f32)>,
 }
 
 /// What an owner's host reports of its chrome (D6's `chrome`, D4, D15), which no layout reads:
@@ -182,7 +186,7 @@ impl Kernel {
         owed |= self.set_owner_margins(view, update.margins)?;
         owed |= self.set_owner_segments(view, update.segments)?;
         owed |= self.set_owner_band(view, update.band, &update.contributions)?;
-        owed |= self.set_owner_keyboard_report(view, update.keyboard)?;
+        owed |= self.set_owner_keyboard_report(view, update.keyboard, update.bounds)?;
         owed |= self.set_owner_paired(view, update.paired)?;
         owed |= self.set_owner_holds_editor(view, update.holds_editor)?;
         owed |= self.set_owner_bar_regions(view, update.bar_regions)?;
@@ -222,6 +226,15 @@ impl Kernel {
         }
         if let KeyboardReport::Shown(k) = &update.keyboard {
             super::keyboard::check(k)?;
+        }
+        if let Some((w, h)) = update.bounds {
+            if !w.is_finite() || !h.is_finite() || w < 0.0 || h < 0.0 {
+                return Err(LayoutError::Keyboard(
+                    "the owner bounds are not finite or are negative; report the view's width and \
+                     height in points",
+                )
+                .into());
+            }
         }
         super::keyboard::check_paired(update.paired.as_ref())?;
         if let Some(why) = update.segments.as_ref().and_then(SegmentGrid::refusal) {
@@ -307,7 +320,9 @@ impl OwnerUpdate {
     /// auxiliary areas, top left then top right (a rect each), each optional; then the window map after a presence byte, its six terms `f32` each, the
     /// configuration's identity after one, a `u64`, the reserved regions after one, as
     /// `regions_out` writes them, the paired search after one, its field after another (a rect),
-    /// and whether the owner holds the keyboard's editor, a byte, 0 or 1.
+    /// and whether the owner holds the keyboard's editor, a byte, 0 or 1, and finally the owner
+    /// view's bounds after a presence byte, width and height (`f32` each). The host and runtime
+    /// encode and decode this payload in lockstep, so every trailing presence byte is required.
     pub fn encode(&self) -> Vec<u8> {
         let mut w = Writer::new();
         optional(&mut w, self.band.as_ref(), |w, b| floats(w, b));
@@ -353,6 +368,10 @@ impl OwnerUpdate {
             optional(w, p.field.as_ref(), |w, f| floats(w, f));
         });
         w.u8(u8::from(self.holds_editor));
+        optional(&mut w, self.bounds.as_ref(), |w, (bw, bh)| {
+            w.f32(*bw);
+            w.f32(*bh);
+        });
         w.into_vec()
     }
 }
@@ -472,6 +491,10 @@ fn read(r: &mut Reader<'_>) -> Option<OwnerUpdate> {
         false => None,
     };
     let holds_editor = present(r)?;
+    let bounds = match present(r)? {
+        true => Some((r.f32().ok()?, r.f32().ok()?)),
+        false => None,
+    };
     Some(OwnerUpdate {
         band,
         contributions,
@@ -486,6 +509,7 @@ fn read(r: &mut Reader<'_>) -> Option<OwnerUpdate> {
         regions,
         paired,
         holds_editor,
+        bounds,
     })
 }
 

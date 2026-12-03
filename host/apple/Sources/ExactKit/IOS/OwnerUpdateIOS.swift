@@ -117,6 +117,8 @@ package struct OwnerUpdateIOS: Equatable {
     package var paired: CGRect??
     /// Whether the owner holds the keyboard's editor, as `Presenter.ownsKeyboard(in:)` finds it (D7).
     package var holdsEditor = false
+    /// The owner view's bounds that `keyboard` was converted into (D2, D7).
+    package var bounds: CGSize?
 
     /// What the owner's chrome is: its view's vertical bar edge, as the kernel's
     /// `VerticalBarEdge` takes it, `nil` before iOS 27.1; and whether the sidebar of the tab
@@ -185,6 +187,7 @@ package struct OwnerUpdateIOS: Equatable {
             readableWidth: ReadableWidthIOS.of(in: session.flatMap { $0.window === view.window ? $0 : nil } ?? view))
         // The regions are in the view's bounds; the segments and the keyboard are reported from its origin
         let origin = view.bounds.origin
+        update.bounds = view.bounds.size
         #if os(iOS)
         if let window = view.window, let sampler = KeyboardSampleIOS.existing(in: window) {
             update.keyboard = .dismissed
@@ -338,6 +341,7 @@ package struct OwnerUpdateIOS: Equatable {
         w.regions = regions?.map { .init(id: $0.id, kind: $0.kind, frame: $0.frame, margins: Self.edges($0.margins), active: $0.active) }
         w.paired = paired
         w.holdsEditor = holdsEditor
+        w.bounds = bounds
         return w
     }
 

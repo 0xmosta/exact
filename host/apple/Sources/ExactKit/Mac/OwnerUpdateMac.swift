@@ -39,6 +39,7 @@ enum OwnerUpdateMac {
         update.chrome = chrome(of: view, in: window)
         update.windowMap = map(of: view, in: window)
         update.configuration = configuration(of: window)
+        update.bounds = view.bounds.size
         return update
     }
 

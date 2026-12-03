@@ -249,7 +249,11 @@ impl Kernel {
             slot,
             crate::style::style_in_block(&self.arena, slot, intrinsic),
         );
-        style.size.height = Dimension::auto();
+        // Its content's height, but under a block at most a maximum tall (a fitted sheet's), where the root's own
+        // height stands as written, a percentage of that maximum less its clearance (LLP 1115.002 D8.2, LLP 1123 D7)
+        if !block.is_some_and(|b| matches!(b.height, crate::BlockAxis::AtMost(_))) {
+            style.size.height = Dimension::auto();
+        }
         style.inset.top = LengthPercentageAuto::auto();
         style.inset.bottom = LengthPercentageAuto::auto();
         // The siblings set its width alone: aligned to the start of the
@@ -269,8 +273,12 @@ impl Kernel {
             Some((p, _)) => taffy_style(&self.arena, p),
             None => taffy::style::Style::default(),
         };
+        // A block's content root is its block less the clearance at its sides (LLP 1123 D7)
         let width = match block {
-            Some(b) => b.width.length(),
+            Some(b) => {
+                let cleared = self.arena.blocks.cleared(slot);
+                b.width.length() - cleared[1] - cleared[3]
+            }
             None => holder.map_or(frame.width, |(p, _)| self.arena.frame(p).width),
         };
         if let Some((_, Some(laid))) = holder {
@@ -290,10 +298,23 @@ impl Kernel {
         }
         let width = width.max(0.0);
         outer.box_sizing = taffy::style::BoxSizing::BorderBox;
+        // A block at most a maximum tall (a fitted sheet's, D2) holds its root in that maximum less its clearance, as
+        // its layout does: the root's own height stands as written, a percentage of that maximum (LLP 1115.002 D8.2,
+        // LLP 1123 D7)
+        let ceiling = block
+            .filter(|b| matches!(b.height, crate::BlockAxis::AtMost(_)))
+            .map(|b| {
+                let cleared = crate::kernel::block::clearance_no_keys(&self.arena, slot);
+                (b.height.length() - cleared[0] - cleared[2]).max(0.0)
+            });
         outer.size = taffy::geometry::Size {
             width: Dimension::length(width),
-            height: Dimension::auto(),
+            height: ceiling.map_or(Dimension::auto(), Dimension::length),
         };
+        // A block's root is block-level in it, filling its width, as in its layout (LLP 1115.002 D8.2)
+        if holder.is_none() {
+            outer.display = taffy::style::Display::Block;
+        }
         outer.min_size = taffy::geometry::Size {
             width: Dimension::auto(),
             height: Dimension::auto(),
@@ -319,7 +340,7 @@ impl Kernel {
         }
         let offer = Offer {
             width: AxisOffer::Definite(width),
-            height: AxisOffer::MaxContent,
+            height: ceiling.map_or(AxisOffer::MaxContent, AxisOffer::Definite),
         };
         tree.compute_mapped(
             holder_node,

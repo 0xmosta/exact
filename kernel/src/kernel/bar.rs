@@ -394,7 +394,7 @@ impl crate::Kernel {
     /// is none of them, nor a parent in a content region's branch, which the region lays out
     /// apart from the frames the solve measures, as it does a reader there; a parent without a
     /// layout box keeps what it had.
-    pub(super) fn check_slots(&mut self, root: u32, keep: bool) -> Vec<u32> {
+    pub(super) fn check_slots(&mut self, root: u32, keep: &dyn Fn(u32) -> bool) -> Vec<u32> {
         let arena = &self.arena;
         if arena.observations.bars.styled.is_empty() {
             return Vec::new();
@@ -425,9 +425,7 @@ impl crate::Kernel {
             .collect();
         let held = &mut self.arena.observations.bars.observed;
         held.retain(|p, _| parents.binary_search(p).is_ok());
-        if keep {
-            held.extend(moved.iter().copied());
-        }
+        held.extend(moved.iter().copied().filter(|(p, _)| keep(*p)));
         moved.into_iter().map(|(p, _)| p).collect()
     }
 }

@@ -227,14 +227,51 @@ fn docked_depth(arena: &NodeArena, space: &Space) -> f32 {
 /// It covers the band and the root's additional inset where it is deeper,
 /// and the root's safe-area padding stacks on it ([`super::block`]).
 pub(crate) fn cover(arena: &NodeArena, slot: u32) -> [f32; 4] {
-    let keyboards = &arena.observations.keyboards;
-    let resizes = policy_in(arena, Some(slot)) == Some(KeyboardPolicy::ResizesContent);
-    if !resizes || keyboards.owners.is_empty() {
+    if !resizes_owner(arena, slot) {
         return [0.0; 4];
     }
-    match ignore::edges(arena, slot, SafeAreaIgnore::Keyboard)[2] {
-        true => [0.0; 4],
-        false => [0.0, 0.0, occupancy(arena, slot), 0.0],
+    [0.0, 0.0, occupancy(arena, slot), 0.0]
+}
+
+/// Whether `slot`'s content root clears the keyboard region under `resizes-content`.
+pub(crate) fn resizes_owner(arena: &NodeArena, slot: u32) -> bool {
+    let keyboards = &arena.observations.keyboards;
+    policy_in(arena, Some(slot)) == Some(KeyboardPolicy::ResizesContent)
+        && !keyboards.owners.is_empty()
+        && !ignore::edges(arena, slot, SafeAreaIgnore::Keyboard)[2]
+}
+
+/// Where a docked keyboard is reported at or below an at-most block's top under
+/// `resizes-content`, the bounds it was measured on cap the block so the keys never grow it
+/// and never let the content root extend past them (LLP 1123 D7).
+pub(crate) fn key_cap(arena: &NodeArena, slot: u32, block: super::block::HostBlock) -> Option<f32> {
+    let BlockAxis::AtMost(most) = block.height else {
+        return None;
+    };
+    if !resizes_owner(arena, slot) {
+        return None;
+    }
+    let &(keyboard, (w, h)) = arena.observations.keyboards.owners.get(&slot)?;
+    let [kx, ky, kw, kh] = keyboard.frame;
+    if !keyboard.docked || kx >= w || kx + kw <= 0.0 || ky + kh <= 0.0 {
+        return None;
+    }
+    let cap = most.min(h);
+    (cap < most).then_some(cap)
+}
+
+/// `block` with its `AtMost` height capped by [`key_cap`], where a docked keyboard applies.
+pub(crate) fn above_keys(
+    arena: &NodeArena,
+    slot: u32,
+    block: super::block::HostBlock,
+) -> super::block::HostBlock {
+    match key_cap(arena, slot, block) {
+        Some(cap) => super::block::HostBlock {
+            height: BlockAxis::AtMost(cap),
+            ..block
+        },
+        None => block,
     }
 }
 
@@ -534,15 +571,16 @@ impl Kernel {
         keyboard: Option<Keyboard>,
     ) -> Result<bool, KernelError> {
         let report = keyboard.map_or(KeyboardReport::Dismissed, KeyboardReport::Shown);
-        self.set_owner_keyboard_report(view, report)
+        self.set_owner_keyboard_report(view, report, None)
     }
 
     /// [`Kernel::set_owner_keyboard`], with what the host reports of the keyboard, an unreported
-    /// one laid out as a dismissed one.
+    /// one laid out as a dismissed one, and the owner view's bounds when reported.
     pub(super) fn set_owner_keyboard_report(
         &mut self,
         view: ViewId,
         report: KeyboardReport,
+        bounds: Option<(f32, f32)>,
     ) -> Result<bool, KernelError> {
         let slot = self
             .arena
@@ -558,7 +596,7 @@ impl Kernel {
             _ => reported.insert(slot),
         };
         let (cleared, laid) = (super::block::clearance(&self.arena, slot), self.laid(slot));
-        let bounds = self.view_bounds(slot);
+        let bounds = bounds.unwrap_or_else(|| self.view_bounds(slot));
         let owners = &mut self.arena.observations.keyboards.owners;
         let reported = keyboard.map(|k| (k, bounds));
         if owners.get(&slot).copied() == reported {
@@ -700,22 +738,33 @@ impl Kernel {
         (length(block.width, used.0), length(block.height, used.1))
     }
 
-    /// What `slot`'s keyboard lays out: what its root clears of it, and the
-    /// layer its boxes take.
-    fn laid(&self, slot: u32) -> ([f32; 4], f32) {
-        (cover(&self.arena, slot), layer(&self.arena, slot))
+    /// What `slot`'s keyboard lays out: what its root clears of it, the layer
+    /// its boxes take, and any `AtMost` cap the keys put on it.
+    fn laid(&self, slot: u32) -> ([f32; 4], f32, Option<f32>) {
+        let cap = self
+            .arena
+            .blocks
+            .get(slot)
+            .and_then(|b| key_cap(&self.arena, slot, b));
+        (cover(&self.arena, slot), layer(&self.arena, slot), cap)
     }
 
     /// Whether `slot`'s keyboard laying out something other than `laid`, its
     /// clearance having been `cleared`, owes a layout: it moved the content
     /// root, or some box reads an observation or ignores, whose area or
     /// layer moved. Its readers and takers are measured again where it did.
-    fn laid_again(&mut self, slot: u32, cleared: [f32; 4], laid: ([f32; 4], f32)) -> bool {
-        if self.laid(slot) == laid {
+    fn laid_again(
+        &mut self,
+        slot: u32,
+        cleared: [f32; 4],
+        laid: ([f32; 4], f32, Option<f32>),
+    ) -> bool {
+        let now = self.laid(slot);
+        if now == laid {
             return false;
         }
         self.arena.observations.invalidate_band(Some(slot));
-        super::block::clearance(&self.arena, slot) != cleared || self.band_read()
+        super::block::clearance(&self.arena, slot) != cleared || now.2 != laid.2 || self.band_read()
     }
 }
 

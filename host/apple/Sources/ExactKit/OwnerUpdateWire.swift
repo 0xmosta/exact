@@ -92,6 +92,8 @@ package struct OwnerUpdateWire: Equatable {
     package var paired: CGRect??
     /// Whether the owner holds the keyboard's editor, whose keyboard toolbars ride the keys (LLP 1123 D7).
     package var holdsEditor = false
+    /// The owner view's bounds that `keyboard` was converted into, where reported (LLP 1123 D2, D7).
+    package var bounds: CGSize?
 
     package init() {}
 
@@ -99,6 +101,7 @@ package struct OwnerUpdateWire: Equatable {
         a.band == b.band && a.contributions == b.contributions && a.margins == b.margins && a.keyboard == b.keyboard
             && a.segments == b.segments && a.barRegions == b.barRegions && a.chrome == b.chrome && a.windowMap == b.windowMap
             && a.configuration == b.configuration && a.regions == b.regions && a.paired == b.paired && a.holdsEditor == b.holdsEditor
+            && a.bounds == b.bounds
             && a.chain.map(\.target) == b.chain.map(\.target) && a.chain.map(\.kinds) == b.chain.map(\.kinds)
             && a.relations.map(\.relation) == b.relations.map(\.relation) && a.relations.map(\.target) == b.relations.map(\.target)
     }
@@ -112,7 +115,8 @@ package struct OwnerUpdateWire: Equatable {
     /// optional, the
     /// window map, its six terms in `CGAffineTransform`'s order, the configuration's identity (`u64`) and the reserved
     /// regions after their count, each its identity, kind, frame, margins and an active byte; then the paired search
-    /// after a presence byte, its field after another, and whether the owner holds the keyboard's editor, 0 or 1.
+    /// after a presence byte, its field after another, whether the owner holds the keyboard's editor, 0 or 1, and the
+    /// owner view's bounds after a presence byte, width and height.
     package func encode() -> Data {
         var w = WireOut()
         w.optional(band) { $0.edges($1) }
@@ -150,6 +154,7 @@ package struct OwnerUpdateWire: Equatable {
         w.regions(regions)
         w.optional(paired) { w, field in w.optional(field) { $0.rect($1) } }
         w.u8(holdsEditor ? 1 : 0)
+        w.optional(bounds) { w, s in w.f32(s.width); w.f32(s.height) }
         return w.out
     }
 

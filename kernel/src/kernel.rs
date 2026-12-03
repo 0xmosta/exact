@@ -63,7 +63,10 @@ mod trim;
 mod wide;
 
 pub(crate) use block::{apply as apply_block, publication_start, Blocks};
-pub use block::{BlockAxis, BlockMeasure, BlockShown, BlockSpace, HostBlock};
+pub use block::{
+    BlockAxis, BlockMeasure, BlockShown, BlockSpace, FitCandidate, FitCarry, FitLimits, FitResult,
+    HostBlock,
+};
 pub(crate) use cover::{
     apply as apply_cover, chain_changed as cover_chain_changed,
     children_changed as cover_children_changed, contributed_padding as cover_padding, is_room,
@@ -758,55 +761,57 @@ impl Kernel {
         offer: Offer,
         presented: &[PresentedHeight],
     ) -> Result<LayoutReceipt, KernelError> {
-        self.mirror();
-        engine(&mut self.layout).reset_size_cache_counts();
-        let slot = self.layout_root_slot(root, offer)?;
-        for (i, sample) in presented.iter().enumerate() {
-            self.validate_presented_height(slot, *sample)?;
-            if presented[..i].iter().any(|p| p.node == sample.node) {
-                return Err(LayoutError::DuplicatePresentedHeight(sample.node).into());
+        let out = (|| -> Result<LayoutReceipt, KernelError> {
+            self.mirror();
+            engine(&mut self.layout).reset_size_cache_counts();
+            let slot = self.layout_root_slot(root, offer)?;
+            for (i, sample) in presented.iter().enumerate() {
+                self.validate_presented_height(slot, *sample)?;
+                if presented[..i].iter().any(|p| p.node == sample.node) {
+                    return Err(LayoutError::DuplicatePresentedHeight(sample.node).into());
+                }
             }
-        }
-        self.replace_env(self.arena.env().with_viewport(offer))?;
-        self.imply_blocks();
-        engine(&mut self.layout).present_heights(&self.arena, presented);
-        // The root, then each subtree a host gave a block (LLP 1115.002 D8.2).
-        // The root in the window's aspect-fit guide, where a host fits it to one (LLP 1123 D16)
-        let offer = self.root_offer(slot, offer);
-        let first = self.lay_out_roots(slot, offer);
-        // Measure every observation again after a pass that failed, whose frames no receipt names
-        if first.is_err() {
-            self.arena.observations.invalidate();
-        }
-        let result = match first {
-            ok @ Ok(_) => ok,
-            Err(LayoutError::Engine(_)) => {
-                // The engine tree is derived state: rebuild it from the columns and retry once.
-                self.layout = Some(Box::new(LayoutTree::rebuild(&mut self.arena)));
-                engine(&mut self.layout).present_heights(&self.arena, presented);
-                self.lay_out_roots(slot, offer)
+            self.replace_env(self.arena.env().with_viewport(offer))?;
+            self.imply_blocks();
+            engine(&mut self.layout).present_heights(&self.arena, presented);
+            // The root, then each subtree a host gave a block (LLP 1115.002 D8.2) or aspect-fit guide (LLP 1123 D16)
+            let offer = self.root_offer(slot, offer);
+            let first = self.lay_out_roots(slot, offer);
+            // Measure every observation again after a pass that failed, whose frames no receipt names
+            if first.is_err() {
+                self.arena.observations.invalidate();
             }
-            Err(e) => Err(e),
-        };
-        let mut receipt = match result {
-            Ok(receipt) => receipt,
-            Err(e) => {
-                // Taffy may have cached the safe zero used to contain the bad
-                // callback result. Rebuild derived state so the next valid
-                // measurement retries instead of publishing that cache.
-                self.layout = Some(Box::new(LayoutTree::rebuild(&mut self.arena)));
-                return Err(e.into());
+            let result = match first {
+                ok @ Ok(_) => ok,
+                Err(LayoutError::Engine(_)) => {
+                    // The engine tree is derived state: rebuild it from the columns and retry once.
+                    self.layout = Some(Box::new(LayoutTree::rebuild(&mut self.arena)));
+                    engine(&mut self.layout).present_heights(&self.arena, presented);
+                    self.lay_out_roots(slot, offer)
+                }
+                Err(e) => Err(e),
+            };
+            let mut receipt = match result {
+                Ok(receipt) => receipt,
+                Err(e) => {
+                    // Rebuild derived state so the next valid measurement retries instead of publishing cached zeros.
+                    self.layout = Some(Box::new(LayoutTree::rebuild(&mut self.arena)));
+                    return Err(e.into());
+                }
+            };
+            let relayout = &mut |k: &mut Kernel| Ok(k.lay_out_roots(slot, offer)?);
+            self.solve_observations(slot, relayout, &[], &mut receipt)?;
+            self.layouts += 1;
+            self.reports.laid_out(&self.arena);
+            receipt.epoch = self.epoch;
+            if engine(&mut self.layout).provisional_chrome() {
+                self.provisional_layouts += 1;
             }
-        };
-        let relayout = &mut |k: &mut Kernel| Ok(k.lay_out_roots(slot, offer)?);
-        self.solve_observations(slot, relayout, &[], &mut receipt)?;
-        self.layouts += 1;
-        self.reports.laid_out(&self.arena);
-        receipt.epoch = self.epoch;
-        if engine(&mut self.layout).provisional_chrome() {
-            self.provisional_layouts += 1;
-        }
-        Ok(receipt)
+            Ok(receipt)
+        })();
+        self.arena.observations.takings.adopted.clear();
+        self.arena.observations.starts.clear();
+        out
     }
 
     fn layout_root_slot(&self, root: ViewId, offer: Offer) -> Result<u32, KernelError> {

@@ -82,6 +82,7 @@ fn full() -> OwnerUpdate {
             field: Some([16.0, 448.0, 358.0, 50.0]),
         }),
         holds_editor: true,
+        bounds: Some((390.0, 844.0)),
     }
 }
 
@@ -109,19 +110,20 @@ fn an_owner_update_round_trips_and_a_malformed_one_is_refused() {
     // An operation past the six, at the contribution's byte 25, a relation past the seven, at the
     // first relation's byte 120, a vertical bar edge past the three, before the sidebar's two
     // bytes, the auxiliary areas' 18, the overscan's 2, the window map's 25, the configuration's 9,
-    // the regions' 47, the paired search's 18 and the editor's 1, a region's kind past the two, 53
-    // bytes from the end, and an editor byte past 1
+    // the regions' 47, the paired search's 18, the editor's 1 and the bounds' 9, a region's kind
+    // past the two, 62 bytes from the end, an editor byte past 1, and a bounds presence byte past 1
     assert_eq!(
-        bytes[bytes.len() - 123],
+        bytes[bytes.len() - 132],
         2,
         "the trailing vertical bar edge"
     );
     for (at, unknown) in [
         (25, 6),
         (120, 7),
-        (bytes.len() - 123, 3),
-        (bytes.len() - 53, 2),
-        (bytes.len() - 1, 2),
+        (bytes.len() - 132, 3),
+        (bytes.len() - 62, 2),
+        (bytes.len() - 10, 2),
+        (bytes.len() - 9, 2),
     ] {
         let mut bad = bytes.clone();
         bad[at] = unknown;
@@ -130,7 +132,7 @@ fn an_owner_update_round_trips_and_a_malformed_one_is_refused() {
     // An overscan mode past UIKit's three, before the window map's 25 bytes and those after it,
     // is one this kernel does not know: none, the rest of the update standing
     let overscan = |b: &[u8]| OwnerUpdate::decode(b).map(|u| u.chrome.and_then(|c| c.overscan));
-    let at = bytes.len() - 101;
+    let at = bytes.len() - 110;
     assert_eq!(overscan(&bytes), Ok(Some(Overscan::InsetBounds)));
     let mut later = bytes.clone();
     later[at] = 3;
@@ -242,8 +244,10 @@ fn an_owner_updates_wire_form_is_the_one_hosts_write() {
     // The paired search, its field after a presence byte of its own
     w.extend([1, 1]);
     f(&mut w, &[16.0, 448.0, 358.0, 50.0]);
-    // and whether the owner holds the keyboard's editor
+    // and whether the owner holds the keyboard's editor, and its view's bounds
     w.push(1);
+    w.push(1);
+    f(&mut w, &[390.0, 844.0]);
     assert_eq!(full().encode(), w);
 }
 
@@ -292,7 +296,7 @@ fn an_owner_update_with_one_bad_field_changes_nothing() {
     // One bad value in each field refuses the update, so the target 3 reads and the segment 4
     // reads stay unavailable, and the owner holds no band, margins, keyboard or segments
     type Spoil = fn(&mut OwnerUpdate);
-    let bad: [(&str, Spoil); 6] = [
+    let bad: [(&str, Spoil); 7] = [
         ("band", |u| u.band = Some([f32::NAN, 0.0, 0.0, 0.0])),
         ("contributions", |u| {
             u.contributions.push(u.contributions[0]);
@@ -315,6 +319,7 @@ fn an_owner_update_with_one_bad_field_changes_nothing() {
                 rects: vec![rect(0.0, 0.0, 390.0, 844.0)],
             })
         }),
+        ("bounds", |u| u.bounds = Some((390.0, -1.0))),
     ];
     for (field, spoil) in bad {
         let mut ops = create(3..=4);
