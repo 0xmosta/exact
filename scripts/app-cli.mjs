@@ -87,6 +87,51 @@ export function compilerWarnings(text, cwd = process.cwd()) {
  * surface that shows part of a failed build's output starts at the first, the cause the later ones may follow from. */
 export const compilerError = (line) => /^.+:\d+:\d+ \[[\w-]+\] /.test(line);
 
+const checkWarning = /^(?:(.+):)?(\d+):(\d+) warning \[([\w-]+)\] (.*)/;
+/** Whether `line` of a check's report, with or without its newline, is a warning: the compiler's form, or a
+ * `warning: …` line. */
+export const checkWarningLine = (line) => line.startsWith('warning: ') || checkWarning.test(line);
+const checkDiagnostic = (severity, id, message, file, line = 0, col = 0) => ({ id, severity, message, file, line, col, end_col: col, related: [] });
+
+/** A failed check's report as `build --json` diagnostics: the web compiler's refusals of the plan built from
+ * `source` and, from the type check, TypeScript's of app.ts. A compiler diagnostic that names no file is on `source`,
+ * as is the JS emitter's refusal at no plan node, `<source>: text`, which is `web-target` like one at a node
+ * (LLP 1143 D3). What says no place at all is on app.ts, or on `source` when the check was the target's alone
+ * (`target`). A line that is none of these continues the diagnostic before it. */
+export function typeDiagnostics(report, source, { target = false } = {}) {
+  const at = (file) => relative(process.cwd(), resolve(dirname(source), file));
+  const built = at(source), unplaced = target ? built : at('app.ts'), check = target ? 'web-target' : 'typescript-check';
+  const found = [], add = (id, message, file = unplaced, line, col) => found.push(checkDiagnostic('error', id, message, file, line, col));
+  for (const line of report.split(/\r?\n/)) {
+    if (!line.trim() || checkWarningLine(line)) continue;
+    const located = /^(?:(.+):)?(\d+):(\d+) \[([\w-]+)\] (.*)$/.exec(line);
+    if (located) { const [, file, n, col, id, message] = located; add(id, message, file ? at(file) : built, +n, +col); continue; }
+    if (/^\s*(?:\d+\s*)?\|/.test(line)) continue; // The source excerpt under a Contract diagnostic.
+    if (line.startsWith(`${source}: `)) { add('web-target', line.slice(source.length + 2), built); continue; }
+    const refusal = /^error \[([\w-]+)\]: (.*)$/.exec(line);
+    if (refusal) { add(refusal[1], refusal[2]); continue; }
+    const ts = /^(.+?)\((\d+),(\d+)\): error (TS\d+): (.*)$/.exec(line);
+    if (ts) add(`typescript-${ts[4]}`, ts[5], at(ts[1]), +ts[2], +ts[3]);
+    else if (!/^error: .*: app\.ts failed the type check/.test(line)) {
+      if (found.length) found.at(-1).message += `\n${line}`;
+      else add(check, line);
+    }
+  }
+  if (!found.length) add(check, target ? 'the web JS target\'s compiler failed' : 'app.ts failed the type check every host\'s build runs');
+  return found;
+}
+/** The type check's warnings as `build --json` diagnostics of severity `"warning"`: a diagnostic in the compiler's
+ * form, `file:line:col warning [id] text` (a use of `Function` or `eval`, #128), at its place, or on `source` when it
+ * names no file, and a `warning: …` line (the backend's origin) on app.ts. */
+export function checkWarnings(report, source) {
+  const dir = dirname(source), at = (file) => relative(process.cwd(), resolve(dir, file));
+  return report.split(/\r?\n/).flatMap((line) => {
+    const m = checkWarning.exec(line);
+    if (m) return [checkDiagnostic('warning', m[4], m[5], !m[1] ? at(source) : existsSync(resolve(dir, m[1])) ? at(m[1]) : m[1], +m[2], +m[3])];
+    return line.startsWith('warning: ') ? [checkDiagnostic('warning', 'typescript-warning', line.slice('warning: '.length), at('app.ts'))] : [];
+  });
+}
+
 /** Which Exact checkout an app's command runs, and its commit: the launcher's own answer (`help`, each build). */
 export const checkoutLine = (exact2) => {
   const commit = spawnSync('git', ['-C', exact2, 'rev-parse', '--short=9', 'HEAD'], { encoding: 'utf8' }).stdout?.trim();

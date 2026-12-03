@@ -89,7 +89,7 @@ if (production && devReload) { console.error('--production and --dev are mutuall
 // Its app.ts copy loses a development build's only grant lines (`configure`), which reads the trust.
 if (production && (process.env.EXACT_UPDATE_TRUST ?? 'production') !== 'production') { console.error(`--production builds under EXACT_UPDATE_TRUST=production, not ${process.env.EXACT_UPDATE_TRUST}`); process.exit(2); }
 if (production) process.env.EXACT_UPDATE_TRUST = 'production';
-// `--check` (`exact.mjs contract build app.contract`): app.ts's type check alone, saying nothing else.
+// `--check` (`exact.mjs contract build app.contract`): this target's compile of the plan and app.ts's type check, saying nothing else.
 const checkOnly = args.includes('--check');
 // The wrapper's --check compiles the plan to select artifacts, without building them or checking TypeScript.
 const prerequisitesOnly = args.includes('--prerequisites');
@@ -238,7 +238,7 @@ const unregistered = rust ? [] : unregisteredSurfaces(manifest, 'web').filter(na
 // Where only Cargo could build it and Rust is missing, said as that, not as a failed check (LLP 1174 D5).
 const rustMissing = (error) => { if (!error.rustMissing) throw error; console.error(error.message); process.exit(1); };
 let compiler;
-try { compiler = webCompiler(); } catch (error) { rustMissing(error); }
+try { compiler = webCompiler(checkOnly ? { sayKept() {} } : undefined); } catch (error) { rustMissing(error); }
 let planCosts = ''; // the compiler's line of plan code by component, for the size warning at the end
 function compilePlan(undrawn, source = input) {
   rmSync(resolve(gen, 'canvas2d.flag'), { force: true });

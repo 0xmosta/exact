@@ -399,6 +399,12 @@ same array, one per TypeScript diagnostic (`id` `typescript-TS<n>`). Exit codes 
 0 for success, 1 for compilation/I/O failure, and 2 for invalid arguments.
 `-o <file.plan>` writes the same plan bytes in either output mode.
 
+`bun exact.mjs contract build` also compiles a saved file for the web's JS
+target, and what that target refuses fails the build as `web-target`, at the
+row's source line where the refusal has one. It does not for a plan that
+target never builds: a game's, a widget entry's (`--entry`), or a terminal's
+(`--surface terminal`, or an app's `terminal.contract`).
+
 `--stdin` gives `build` and `symbols` the named file's text on stdin, an
 editor's unsaved buffer, in place of what is saved there:
 
@@ -414,7 +420,8 @@ diagnostics' `file` and ranges and the text form's quoted lines included.
 Only the named file's text is replaced. Unsaved text writes no file but
 `-o`'s: `build` leaves an existing `<file>.d.ts` as it is (so it never says
 it regenerated it), and `bun exact.mjs contract build app.contract --stdin`
-neither refreshes the types `app.ts` imports nor type-checks `app.ts`.
+does not refresh the types `app.ts` imports, type-check `app.ts`, or compile
+for the web's JS target.
 `--stdin` takes no `--entry`.
 
 `build --stdin-as <used.contract>` reads stdin as the text of a file the named

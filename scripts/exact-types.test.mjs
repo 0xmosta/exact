@@ -2,10 +2,11 @@ import { test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, resolve } from 'node:path';
 import { appManifestDigest, publicFileCards } from '../host/web/serve.mjs';
+import { checkWarnings, typeDiagnostics } from './app-cli.mjs';
 import { loopWebDist } from './web-build.mjs';
 import { modulesMissing, modulesRefusal } from './paths.mjs';
 
@@ -116,12 +117,101 @@ test('contract build regenerates app.contract.d.ts when a signature changed, and
   // Unsaved text (`--stdin`, issue #21) is the compiler's reply alone: no types are written from it, and app.ts is
   // not checked against types no file holds.
   const saved = readFileSync(types, 'utf8');
-  r = spawnSync(process.execPath, [resolve(import.meta.dir, 'exact.mjs'), 'contract', 'build', 'app.contract', '--json', '--stdin'], { cwd: dir, input: contract('  extra: number\n'), encoding: 'utf8', timeout: 600_000 });
-  assert.equal(r.status, 0, r.stderr);
-  assert.deepEqual([r.stdout, r.stderr], ['[]\n', '']);
-  assert.equal(readFileSync(types, 'utf8'), saved);
+  // `--stdin-as`, the unsaved text of a file the source uses, is the same, wherever the flag is put.
+  for (const unsaved of [['app.contract', '--stdin'], ['app.contract', '--stdin-as', 'app.contract'], ['--stdin-as', 'app.contract', 'app.contract']]) {
+    r = spawnSync(process.execPath, [resolve(import.meta.dir, 'exact.mjs'), 'contract', 'build', '--json', ...unsaved], { cwd: dir, input: contract('  extra: number\n'), encoding: 'utf8', timeout: 600_000 });
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual([r.stdout, r.stderr], ['[]\n', ''], unsaved.join(' '));
+    assert.equal(readFileSync(types, 'utf8'), saved);
+  }
 }), 600_000); // The first call may compile the compiler.
 
+const refusedContract = `component App
+  view
+    column
+      Notes()
+
+component Notes
+  state kind = "markdown"
+  view
+    textarea markup=kind aria-label="Notes"
+`;
+
+function buildContract(dir, args, input) {
+  return spawnSync(process.execPath, [resolve(import.meta.dir, 'exact.mjs'), 'contract', 'build', ...args], { cwd: dir, input, encoding: 'utf8', timeout: 600_000 });
+}
+
+function assertWebRefusal(result, file) {
+  assert.equal(result.status, 1, result.stdout + result.stderr);
+  assert.equal(result.stderr, '');
+  const diagnostics = JSON.parse(result.stdout);
+  assert.deepEqual(diagnostics.map(({ id, severity, file, line, col }) => ({ id, severity, file, line, col })),
+    [{ id: 'web-target', severity: 'error', file, line: 9, col: 5 }]);
+  assert.match(diagnostics[0].message, /^a dynamic `markup` on a text field is not in the JS target/);
+}
+
+test('a row the JS target refuses fails contract build for an app with app.ts, one without, and a named entry', () => {
+  const typed = { 'app.json': '{"name":"Notes","app":{"id":"test.notes","name":"Notes"}}', 'app.ts': "export const grants = '';\n" };
+  // The named entry is beside an app whose own build passes: the refusal is the entry's, and the app is not checked for it.
+  const beside = { ...typed, 'app.contract': 'component App\n  view\n    text "Ready"\n' };
+  for (const [file, others] of [['app.contract', typed], ['app.contract', {}], ['notes.contract', beside]]) inDir(dir => {
+    for (const [name, body] of Object.entries({ ...others, [file]: refusedContract })) writeFileSync(resolve(dir, name), body);
+    const text = buildContract(dir, [file]);
+    assert.equal(text.status, 1, text.stdout + text.stderr);
+    assert.ok(text.stderr.includes(`${file}:9:5 [web-target]`), text.stderr);
+    assertWebRefusal(buildContract(dir, [file, '--json']), file);
+  });
+}, 600_000);
+
+test('contract build finds its source after a flag that takes a value', () => inDir(dir => {
+  const file = resolve(dir, 'app.contract'), args = ['--surface', 'gui', '--json', 'app.contract'];
+  writeFileSync(resolve(dir, 'app.json'), '{"name":"Notes","app":{"id":"test.notes","name":"Notes"}}');
+  writeFileSync(file, 'component App\n  view\n    text "Ready"\n');
+  // (Its stderr is not read: this build may be the one that compiles the JS target's compiler, and says so.)
+  const ready = buildContract(dir, args);
+  assert.deepEqual([ready.status, ready.stdout], [0, '[]\n'], ready.stderr);
+  writeFileSync(file, refusedContract);
+  assertWebRefusal(buildContract(dir, args), 'app.contract');
+}), 600_000);
+
+// POSIX follows a link before a later `..`, so `link/../notes.contract` is the file beside the link's target.
+test.skipIf(process.platform === 'win32')('the JS target check reads the file the compiler read, through a link and then `..`', () => inDir(dir => {
+  mkdirSync(resolve(dir, 'real/inner'), { recursive: true });
+  symlinkSync(resolve(dir, 'real/inner'), resolve(dir, 'link'));
+  writeFileSync(resolve(dir, 'real/notes.contract'), refusedContract);
+  assertWebRefusal(buildContract(dir, ['link/../notes.contract', '--json']), 'notes.contract');
+}), 600_000);
+
+test('contract build does not compile unsaved text, a terminal plan, a widget or a game for the JS target', () => {
+  const passes = (dir, args, input) => {
+    const result = buildContract(dir, [...args, '--json'], input);
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    assert.deepEqual([result.stdout, result.stderr], ['[]\n', '']);
+  };
+  inDir(dir => {
+    writeFileSync(resolve(dir, 'app.contract'), refusedContract);
+    writeFileSync(resolve(dir, 'terminal.contract'), refusedContract);
+    passes(dir, ['--stdin', 'app.contract'], refusedContract);
+    passes(dir, ['--stdin-as', 'app.contract', 'app.contract'], refusedContract);
+    passes(dir, ['--surface', 'terminal', '-o', 'terminal.plan', 'app.contract']);
+    passes(dir, ['terminal.contract']);
+  });
+  inDir(dir => {
+    mkdirSync(resolve(dir, 'logic/src'), { recursive: true });
+    writeFileSync(resolve(dir, 'logic/src/lib.rs'), `impl Game for Fixture { const ID: &'static str = "fixture-game"; }`);
+    writeFileSync(resolve(dir, 'app.contract'), refusedContract);
+    passes(dir, ['app.contract']);
+  });
+  inDir(dir => {
+    writeFileSync(resolve(dir, 'app.contract'), refusedContract + '\nshape Props\n  title: string\ncomponent Card\n  props\n    title: string\n  view\n    text title\n');
+    writeFileSync(resolve(dir, 'app.json'), JSON.stringify({
+      name: 'Notes', app: { id: 'test.notes', name: 'Notes' },
+      widgets: [{ kind: 'card', families: ['systemSmall'], component: 'Card', props: 'Props', refresh: 'refreshCard', preview: { title: 'Notes' } }],
+    }));
+    passes(dir, ['--entry', 'card', '-o', 'card.plan', 'app.contract']);
+    assert.ok(existsSync(resolve(dir, 'card.plan')));
+  });
+}, 600_000);
 
 const backendApp = dir => {
   writeFileSync(resolve(dir, 'app.json'), JSON.stringify({ name: 'Backend', app: { id: 'test.backend', name: 'Backend' } }));
@@ -170,8 +260,7 @@ test('contract JSON preserves the backend-selection diagnostic id', () => inDir(
   assert.match(errors[0].message, /^EXACT_BACKEND_ORIGIN:/);
 }), 60000);
 
-test("without cargo, a built web compiler or a tool set, app.ts's check says it needs Rust, and its diagnostic keeps that id (#460, LLP 1174 D5)", async () => {
-  const { typeDiagnostics } = await import('./exact.mjs');
+test("without cargo, a built web compiler or a tool set, app.ts's check says it needs Rust, and its diagnostic keeps that id (#460, LLP 1174 D5)", () => {
   inDir(dir => {
     backendApp(dir);
     // No cargo on PATH, and neither this checkout's compiler nor a tool set or one kept for the machine (HOME, the target) to run instead.
@@ -180,7 +269,7 @@ test("without cargo, a built web compiler or a tool set, app.ts's check says it 
     const r = spawnSync(process.execPath, ['host/web-js/build.mjs', 'backend', '--check', '--out', resolve(dir, 'dist')], { cwd: resolve(import.meta.dir, '..'), env, encoding: 'utf8', timeout: 60000 });
     assert.equal(r.status, 1, r.stdout + r.stderr);
     assert.match(r.stderr, /^error \[rust-missing\]: exact-web-js builds with Rust, which this machine does not have .* no tool set on this machine has it .*Install Rust with rustup \(https:\/\/rustup\.rs\)/m);
-    assert.deepEqual(typeDiagnostics(r.stderr, dir).map(d => d.id), ['rust-missing']);
+    assert.deepEqual(typeDiagnostics(r.stderr, resolve(dir, 'app.contract')).map(d => d.id), ['rust-missing']);
   });
 }, 60000);
 
@@ -339,8 +428,28 @@ test('Contract diagnostics do not generate or validate native game shells', () =
   assert.equal(JSON.parse(readFileSync(resolve(dir, '.shells/app.json'), 'utf8')).app.id, 'com.exact.fixture-game');
 }), 600_000);
 
-test('a source diagnostic from the web check keeps its file, id and repair', async () => {
-  const { typeDiagnostics } = await import('./exact.mjs');
+test('a source diagnostic from the web check keeps its file, id and repair', () => {
   const report = 'app.contract:3:14 [lower-attr-value] write `width=30`\n 3 |   box width="30"\n   |       ^^^^^';
-  assert.deepEqual(typeDiagnostics(report, process.cwd()), [{id: 'lower-attr-value', severity: 'error', message: 'write `width=30`', file: 'app.contract', line: 3, col: 14, end_col: 14, related: []}]);
+  assert.deepEqual(typeDiagnostics(report, resolve('app.contract')), [{id: 'lower-attr-value', severity: 'error', message: 'write `width=30`', file: 'app.contract', line: 3, col: 14, end_col: 14, related: []}]);
+});
+
+test('a refusal of the plan that names no source line is on the Contract file, never on app.ts', () => {
+  const source = resolve('app.contract');
+  const unplaced = '`viewport-fit` is bound on the first root: the JS target writes the viewport meta once';
+  const bake = 'resource surface needs a record';
+  const report = `${source}: ${unplaced}\n0:0 [bake-surface-record] ${bake}\n0:0 warning [build-advice] Consider a named surface\n`;
+  const atSource = { file: 'app.contract', line: 0, col: 0, end_col: 0, related: [] };
+  for (const target of [false, true]) assert.deepEqual(typeDiagnostics(report, source, { target }), [
+    { ...atSource, id: 'web-target', severity: 'error', message: unplaced },
+    { ...atSource, id: 'bake-surface-record', severity: 'error', message: bake },
+  ]);
+  assert.deepEqual(checkWarnings(report, source), [{ ...atSource, id: 'build-advice', severity: 'warning', message: 'Consider a named surface' }]);
+});
+
+test('what the JS target check says without a place is on the file it built, under its own id', () => {
+  const source = resolve('notes.contract'), fields = ({ id, file, message }) => [id, file, message];
+  const report = 'error [rust-missing]: the compiler needs Rust\n  Install Rust with rustup\nwarning: use a pinned toolchain';
+  assert.deepEqual(typeDiagnostics(report, source, { target: true }).map(fields), [['rust-missing', 'notes.contract', 'the compiler needs Rust\n  Install Rust with rustup']]);
+  assert.deepEqual(typeDiagnostics('thread main panicked', source, { target: true }).map(fields), [['web-target', 'notes.contract', 'thread main panicked']]);
+  assert.deepEqual(typeDiagnostics(report, source).map(fields), [['rust-missing', 'app.ts', 'the compiler needs Rust\n  Install Rust with rustup']]);
 });

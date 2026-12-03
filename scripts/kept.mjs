@@ -155,7 +155,7 @@ export function keptProducts({ root, cache: name, env, tools = [], skip = [], la
     const file = spec.file ?? spec.product, stored = basename(file);
     const entryOf = (entry) => existsSync(resolve(entry, stored)) ? JSON.parse(text(resolve(entry, 'inputs.json')) ?? 'null') : null;
     return {
-      find() {
+      find(say = console.log) {
         try {
           if (existsSync(spec.product)) return null;
           const last = JSON.parse(text(spec.stamp) ?? 'null'), again = last && entryOf(last.entry);
@@ -173,7 +173,7 @@ export function keptProducts({ root, cache: name, env, tools = [], skip = [], la
             utimesSync(entry, now, now); utimesSync(dir, now, now);
             mkdirSync(dirname(spec.stamp), { recursive: true });
             writeFileSync(spec.stamp, JSON.stringify({ entry, glance: glance(kept, spec) }));
-            console.log(`${label}: ${spec.name ?? spec.crate} as this machine already compiled it from these sources (${entry.replace(homedir(), '~')})`);
+            say(`${label}: ${spec.name ?? spec.crate} as this machine already compiled it from these sources (${entry.replace(homedir(), '~')})`);
             return resolve(entry, stored);
           }
         } catch (error) { console.warn(`${label}: no kept ${spec.name ?? spec.crate} (${error.message}); compiling it`); }

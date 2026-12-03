@@ -25,7 +25,7 @@ import { webPackageBindingChanged } from '../../js/bake/src/package-config.mjs';
 import { proofInputs } from '../../game/inputs.mjs';
 import { keptProducts } from '../../scripts/kept.mjs';
 import { RustMissing, compilerFrom, fromSet, fromSets, fetchedTool, launch, rustMissing, freshCompiler } from '../../scripts/tools.mjs';
-import { EXE, slashRelative, within } from '../../scripts/paths.mjs';
+import { EXE, slashRelative, within, writtenPath } from '../../scripts/paths.mjs';
 // Most tables use only ECMAScript at import time. Detect a host read even under
 // `typeof` or a caught exception, so an answer for the build VM never qualifies a browser-only branch.
 async function scriptModuleTags(dist, base, factoryTags) {
@@ -841,11 +841,11 @@ export const withoutDev = (text) => text.replace(/^[ \t]*\/\/ dev-only \{.*\n[\s
 
 const COMPILER = resolve(TARGET_DIR, `debug/exact-web-js${EXE}`);
 const compilerKept = () => kept({ crate: 'exact-web-js', product: COMPILER, depInfo: depInfoOf(COMPILER), group: ['debug'], buildDirs: [resolve(TARGET_DIR, 'debug/build')], stamp: resolve(MODULES, 'kept', 'exact-web-js.json') });
-export function webCompilerFrom(env = process.env, { rehash = false } = {}) {
+export function webCompilerFrom(env = process.env, { rehash = false, sayKept } = {}) {
   // The dev loop can lend a fresh copy of its optimized design reader to this build.
   const fast = env.EXACT_WEB_COMPILER;
-  if (fast && freshCompiler(fast)) return { path: fast, set: null };
-  return compilerFrom('exact-web-js', COMPILER, env, { rehash, kept: () => rustMissing(env) ? null : compilerKept().find() });
+  if (fast && freshCompiler(fast)) return { path: writtenPath(fast), set: null };
+  return compilerFrom('exact-web-js', COMPILER, env, { rehash, kept: () => rustMissing(env) ? null : compilerKept().find(sayKept) });
 }
 
 /** Launch the compiler selected by LLP 1174 D5, or build it with Cargo when none answers. */

@@ -68,10 +68,16 @@ const writeGameManifest = (dir, app, authored) => {
   writeChanged(resolve(root, 'app-source.sha256'), authored + '\n', false);
 };
 
+/** The source file `contract build <args>` names: the first word that is neither a flag nor a flag's value. */
+export function contractBuildInput(args) {
+  if (args[0] !== 'build') return;
+  return args.slice(1).find((arg, i, rest) => !arg.startsWith('-') && !['-o', '--stdin-as', '--entry', '--surface'].includes(rest[i - 1]));
+}
+
 /** Prepare the same game manifest for a Contract build as for a bake, including unsaved editor input. */
 export function prepareContractGame(args) {
   if (args[0] !== 'build' || args.includes('--help') || args.includes('-h')) return true;
-  const input = args.slice(1).find((arg, i, rest) => !arg.startsWith('-') && !['-o', '--stdin-as', '--entry', '--surface'].includes(rest[i - 1]));
+  const input = contractBuildInput(args);
   if (!input) return true;
   const parent = dirname(resolve(input));
   if (!existsSync(parent)) return true;

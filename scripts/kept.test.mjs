@@ -1,4 +1,4 @@
-import { test } from 'bun:test';
+import { spyOn, test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
@@ -46,7 +46,14 @@ test('keptProducts records rerun-if-env-changed from both nightly two-level run/
     const recorded = JSON.parse(readFileSync(resolve(home, '.cache/exact/test-kept', groupDir, entryDir, 'inputs.json'), 'utf8'));
     assert.deepEqual(recorded.env, [['TEST_NIGHTLY_COLON', 'alpha'], ['TEST_NIGHTLY_VAR', 'one'], ['TEST_STABLE_VAR', 'stable-1']]);
     rmSync(product);
-    assert.ok(existsSync(keptProducts({ root: repo, cache: 'test-kept', env: baseEnv, label: 'test' })(spec).find()));
+    const notices = [], stdout = spyOn(console, 'log');
+    try {
+      const found = keptProducts({ root: repo, cache: 'test-kept', env: baseEnv, label: 'test' })(spec).find(line => notices.push(line));
+      assert.ok(existsSync(found));
+      assert.equal(notices.length, 1);
+      assert.match(notices[0], /^test: probe as this machine already compiled it from these sources /);
+      assert.equal(stdout.mock.calls.length, 0);
+    } finally { stdout.mockRestore(); }
     for (const changed of [{ TEST_NIGHTLY_VAR: 'two' }, { TEST_NIGHTLY_COLON: 'beta' }, { TEST_STABLE_VAR: 'stable-2' }]) {
       rmSync(spec.stamp, { force: true });
       assert.equal(keptProducts({ root: repo, cache: 'test-kept', env: { ...baseEnv, ...changed }, label: 'test' })(spec).find(), null);
