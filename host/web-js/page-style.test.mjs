@@ -19,7 +19,7 @@ test("a page keeps the rules that read its document's direction and language", (
   expect(select(rules, tokens('<p>x</p>'))).toBe(':where([dir="rtl"]){--x:1}[lang="ar"] p{x:2}');
 });
 
-test('the shell gives symbol paint and sizing rules only to pages with symbols', () => {
+test('the shell gives symbol paint and sizing rules only to pages with symbols, and the forced-colours ink to a page with a symbol or a tinted raster', () => {
   const shell = readFileSync(new URL('../web/index.html', import.meta.url), 'utf8');
   const rules = analyze(shell.match(/<style>([\s\S]*?)<\/style>/)[1].replace(/\/\*[\s\S]*?\*\//g, ''));
   const page = image => select(rules, tokens(`<div id="exact-root">${image}</div>`));
@@ -32,7 +32,10 @@ test('the shell gives symbol paint and sizing rules only to pages with symbols',
   expect(symbol).toContain('aspect-ratio: 1');
   expect(symbol).toContain('mask-size: var(--exact-symbol-fit, var(--exact-tint-size))');
   expect(symbol).toContain('mask-position: var(--exact-symbol-position, var(--exact-object-position))');
-  expect(symbol).toContain('@media (forced-colors: active)');
+  const forced = '#exact-root#exact-root img:is([data-exact-tinted], [data-symbol-path])';
+  expect(symbol).toContain(forced);
+  expect(page('<img data-exact-tinted src="raster.png">')).toContain(forced);
+  expect(raster).not.toContain(forced);
   expect(page('<img data-symbol-file src="icon.svg">')).toContain('img[data-symbol-file]');
 });
 

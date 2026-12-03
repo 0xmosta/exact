@@ -296,7 +296,8 @@ export function symbolSheet() {
   const shell = readFileSync(resolve(root, 'host/web/index.html'), 'utf8');
   const lines = shell.split('\n').filter(line =>
     /^  @property --exact-(?:tint|tint-size|object-position|symbol-(?:mask|fit|position)) /.test(line)
-    || /^  (?:@media \(forced-colors: active\) \{ )?:where\(#exact-root[ )] ?img\[data-symbol-(?:path|file)\]/.test(line));
+    || /^  :where\(#exact-root[ )] ?img\[data-symbol-(?:path|file)\]/.test(line)
+    || line.startsWith('  @media (forced-colors: active) { #exact-root#exact-root img:is([data-exact-tinted], [data-symbol-path])'));
   if (lines.length !== 12) throw new Error(`symbol fixture: the shell's symbol rules moved (${lines.length} of 12 lines found)`);
   return lines.join('\n');
 }
