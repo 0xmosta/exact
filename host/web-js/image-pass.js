@@ -181,14 +181,20 @@ const TEMPLATE = ["mask-image", "mask-size", "mask-position", "--exact-tint-fit"
 // from the sheets once, and again when the document holds another sheet (the plan's, in place of a served page's; a
 // loaded piece's) or one holds another count of rules: the scan per image built was 6% of a scrolling feed's task time
 // (LLP 1071.001 A5).
-let Tints = null, Sheets = [], Counts = [];
-const collect = (rules, into) => { for (const r of rules) { if (r.selectorText && r.style?.getPropertyValue("--exact-tint")) into.add(r.selectorText.replace(/^&\s*/, "")); if (r.cssRules) collect(r.cssRules, into); } };
+// `Boxed`, from the same reading: every class in the selector of a rule that fits a picture by its box, which css.rs
+// writes for `scale-down` as a `--exact-tint-size` that is a `var()`.
+let Tints = null, Boxed = null, Sheets = [], Counts = [];
+const collect = rules => { for (const r of rules) {
+  if (r.selectorText && r.style?.getPropertyValue("--exact-tint")) Tints.add(r.selectorText.replace(/^&\s*/, ""));
+  if (r.style?.getPropertyValue("--exact-tint-size").includes("var(")) for (const c of r.selectorText?.match(/\.[\w-]+/g) ?? []) Boxed.add(c);
+  if (r.cssRules) collect(r.cssRules);
+} };
 const count = sh => { try { return sh.cssRules.length; } catch { return 0; } }; // another origin's sheet gives no rule
 const tints = () => {
   const sheets = document.styleSheets;
   if (!Tints || sheets.length !== Sheets.length || Sheets.some((sh, i) => sh !== sheets[i] || Counts[i] !== count(sh))) {
-    Sheets = [...sheets]; Counts = Sheets.map(count); Tints = new Set();
-    Sheets.forEach((sh, i) => { if (Counts[i]) collect(sh.cssRules, Tints); });
+    Sheets = [...sheets]; Counts = Sheets.map(count); Tints = new Set(); Boxed = new Set();
+    Sheets.forEach((sh, i) => { if (Counts[i]) collect(sh.cssRules); });
   }
   return Tints;
 };
@@ -198,6 +204,21 @@ const tinted = e => {
   const rules = tints();
   return [...e.classList].some(c => rules.has("." + c));
 };
+/** Whether a pass must read a tinted raster's computed style to fit its mask. The page's rule (index.html) fits a mask
+ * by what a build writes beside `object-fit` and `object-position` (css.rs, style.rs), so most pictures need no pass
+ * and a commit that changes them reads nothing. One needs it that fits by its box (`scale-down`), whose written fit or
+ * position only computed style resolves (a `var()`, a value the browser refuses), whose mask is its class's, which
+ * `tintPass` checks against its source, that a rule of the page's own fits (`data-symbol-file`), or that a pass has
+ * written a fit to. */
+export function unfit(e) {
+  const own = name => e.style.getPropertyValue(name), fit = own("object-fit"), at = own("--exact-object-position");
+  const reads = !own("mask-image") || own("mask-size") || own("mask-position") || e.hasAttribute("data-symbol-file")
+    // A written fit beside the size the build writes for it (style.rs), which `scale-down`'s and a `var()`'s are not.
+    || (fit ? own("--exact-tint-size") !== ({ fill: "100% 100%", none: "auto" }[fit] ?? fit) : e.classList.length && (tints(), [...e.classList].some(c => Boxed.has("." + c))))
+    || at && (at.includes("(") || !globalThis.CSS?.supports?.("object-position", at));
+  if (!reads) ScaleDown.delete(e);
+  return reads;
+}
 export function template(e, v, literal) {
   if (e.localName !== "img" || !v || !tinted(e)) {
     if (e.$template) {
@@ -220,8 +241,9 @@ export function template(e, v, literal) {
   // The mask's fetch is a CORS one, and so is the picture's, for one response to answer both (element_symbol.rs
   // `image_marks`). The source is written after this, so its fetch starts in that mode.
   if (!e.hasAttribute("crossorigin")) { e.setAttribute("crossorigin", ""); e.$cors = true; }
-  // Its fit is read with the rest's once the tree is whole (`Refresh`): read here, between one picture's writes and
-  // the next's, it would bring style up to date for each. A source that arrives outside a commit asks for that pass.
+  // Where its fit is read at all (`unfit`), it is with the rest's once the tree is whole (`Refresh`): read here,
+  // between one picture's writes and the next's, it would bring style up to date for each. A source that arrives
+  // outside a commit asks for that pass.
   schedule();
 }
 /** Start `refresh`, the pass, after each commit and each change this page's commits do not make. Answers its
@@ -269,7 +291,7 @@ export function rasters() {
   watch(targets => {
     if (typeof window === "undefined" || globalThis.__exactRender) return; // the render host's document computes no style
     const rasters = [];
-    for (const el of targets ?? Images) if (el.isConnected && el.$template) rasters.push(el);
+    for (const el of targets ?? Images) if (el.isConnected && el.$template && unfit(el)) rasters.push(el);
     tintPass(rasters, ScaleDown);
     taken();
   });
