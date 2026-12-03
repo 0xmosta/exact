@@ -15,7 +15,7 @@ package final class PersonAct {
     fileprivate var pending = 0
     /// The input gate refused one of them (`ExactSession.admits`): it ends with no renewal.
     fileprivate(set) var refused = false
-    fileprivate var ended = false
+    fileprivate(set) var ended = false
 }
 
 extension ExactSession {
@@ -78,7 +78,7 @@ extension ExactSession {
 
     /// Whether the dispatch being made is the current act's: its source is making it, not a batch
     /// being applied (a hatch's call it runs) or a script's act (`NavigationMarks.acting`).
-    var marksAct: Bool {
+    package var marksAct: Bool {
         currentAct != nil && !presenter.applying && !NavigationMarks.shared.actingForProgram
     }
 
@@ -114,7 +114,7 @@ extension ExactSession {
 /// and still ends.
 package final class CarriedAct {
     private weak var session: ExactSession?
-    private var act: PersonAct?
+    private(set) var act: PersonAct?
 
     /// The current act's, carried; none outside an act.
     package init(in session: ExactSession?) {

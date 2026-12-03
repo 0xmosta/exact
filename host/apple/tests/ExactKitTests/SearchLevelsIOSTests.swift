@@ -1257,7 +1257,7 @@ final class SearchLevelsIOSTests: XCTestCase {
         }
     }
 
-    private func holdPop(_ fixture: Fixture) throws -> InteractivePop {
+    func holdPop(_ fixture: Fixture) throws -> InteractivePop {
         let pop = ObservedPop()
         let nav = fixture.split.list
         let before = fixture.splitFacts

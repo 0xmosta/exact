@@ -36,6 +36,7 @@ component App
   state heard = ""
   state refocus = false
   state cancelWrites = false
+  state ownBack = true
   derive target = mode == "ordinary" ? "" : (mode == "alternate" ? "alternate" : "found")
   derive resultsShown = mode == "suggestions" or (query.trim() != "" and mode != "hidden")
   action follow(url: string)
@@ -57,6 +58,8 @@ component App
       refocus = true
     else if url == "/cancel-writes"
       cancelWrites = true
+    else if url == "/no-back"
+      ownBack = false
     else if url == "/take-query"
       keep = false
     else if url == "/detail-search"
@@ -188,8 +191,9 @@ component App
             column navigationKey=`${e.id}` position="absolute" inset=0 display="flex" flex-direction="column" testId=`${name}-${e.params.id}`
               header
                 text `${name} ${e.params.id}` role="heading" aria-level=2
-                button id="back" press=back aria-label="Back"
-                  image "symbol:back"
+                if ownBack
+                  button id="back" press=back aria-label="Back"
+                    image "symbol:back"
               scroll flex=1 min-height=0 testId="detail-scroll"
                 text "Reading"
                 if detailSearch and e.name == "book"

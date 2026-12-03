@@ -43,7 +43,8 @@ extension NavigationHost {
 
     private func inFlight(_ route: RouteController) -> Bool {
         guard let last = route.lastStack else { return false }
-        // A paired split's pops are followed by its own projection (`observeSplitPop`)
+        // A paired split's pops are followed by its own projection (`observeSplitPop`), each in the person's act it
+        // is part of (`SplitSearchState.Pop.act`)
         if let split, split.paired, split.holds(last) { return false }
         if tabSplits.values.contains(where: { $0.paired && $0.holds(last) }) { return false }
         return route.held && !route.inStack && stacks[ObjectIdentifier(last)] != nil
@@ -112,11 +113,12 @@ extension NavigationHost {
     /// with other routes than the router's, or a tab UIKit shows that the
     /// router is not on (More's list may show while the router keeps its
     /// tab). A stack UIKit is moving is skipped, as is a tab not built. Nil
-    /// when they agree, during a transition, sync or tap, or while a stack
+    /// when they agree, during a transition, sync or tap, while a paired
+    /// split's projection has a pop of UIKit's to follow, or while a stack
     /// write has a retry scheduled.
     var restDifference: String? {
         guard container != nil, primaryOwner != nil, !syncing, !changing, !pendingSync, !resyncOwed, tapping == nil,
-              !stackWriteRetry, !presenter.modalHost.inTransition, split?.inTransition != true else { return nil }
+              !stackWriteRetry, !presenter.modalHost.inTransition, split?.inTransition != true, !followsSplitPop else { return nil }
         for (index, routes) in routerStacks.enumerated() where !routes.isEmpty {
             let wanted = base(routes)
             guard let holder = tabPanels.isEmpty ? primaryNavigation : routesStack(index),
@@ -151,6 +153,16 @@ extension NavigationHost {
             return "UIKit shows tab \(shown) and the router is on tab \(routerTab)"
         }
         return nil
+    }
+
+    /// Whether a paired split's projection has a pop of UIKit's to follow, or is following it: the router holds the
+    /// popped routes until the pop's Back lands (`drainSplitProjection`).
+    private var followsSplitPop: Bool {
+        #if os(iOS)
+        split.map { $0.paired && ($0.searchState.pop != nil || $0.searchState.draining) } ?? false
+        #else
+        false
+        #endif
     }
 
     private static func routerStackDifference(held: [UIViewController], wanted: [UIViewController]) -> String {

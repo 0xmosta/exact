@@ -38,11 +38,15 @@ final class SplitSearchState {
         let revision: UInt64
         var tracksCompletion = false
         var cancelled: Bool?
+        /// The person's act the pop is part of, in which the projection takes its Back (LLP 1123 D6): the act UIKit
+        /// began the pop in, as its Back button does in the window's dispatch of the tap, or the swipe's own
+        /// (`trackSplitPop`). None for a pop begun outside one.
+        var act: CarriedAct?
         init(in navigation: UINavigationController, origin: String, source: String, to destination: UIViewController,
-             landing: String, returnsToResults: Bool, steps: Int, revision: UInt64) {
+             landing: String, returnsToResults: Bool, steps: Int, revision: UInt64, act: CarriedAct?) {
             (self.navigation, self.destination) = (navigation, destination)
             (self.landing, self.returnsToResults) = (landing, returnsToResults)
-            (self.origin, self.source, self.steps, self.revision) = (origin, source, steps, revision)
+            (self.origin, self.source, self.steps, self.revision, self.act) = (origin, source, steps, revision, act)
         }
     }
 
@@ -59,6 +63,9 @@ final class SplitSearchState {
     var press: Press?
     var reveal: Reveal?
     var pop: Pop?
+    /// A person's act that ends once the owners have told the settled projection's sample (LLP 1123 D6): a pop's,
+    /// once the projection has taken its Back, or that of a swipe that is no Back (`splitWillShow`).
+    var ending: CarriedAct?
     var pending = false
     var draining = false
     var primaryExposed = false
@@ -91,6 +98,13 @@ final class SplitSearchState {
     func showInstalledDetail() {
         concealment?.removeFromSuperview()
         concealment = nil
+    }
+
+    /// Let the person's acts go: the split is out of the window or navigation has left it, and what the projection
+    /// follows once it shows again is no longer theirs.
+    func releaseActs() {
+        pop?.act = nil
+        ending = nil
     }
 }
 
@@ -214,6 +228,28 @@ extension NavigationHost {
         recordPairedActivation(in: split, hasPresenter: presented)
     }
 
+    /// A column begins to show `landing`: observe a pop, which carries its swipe's act (`trackSplitPop`). A swipe that
+    /// is no Back records none (a folded list's can only show the list, LLP 1127 D12), and its act waits for the
+    /// settled projection's sample.
+    func splitWillShow(in split: SplitIOS, from nav: UINavigationController, to landing: UIViewController) {
+        observeSplitPop(in: split, from: nav, to: landing)
+        let state = split.searchState
+        if state.pop == nil, let transition = pushOrPop(on: nav), transition.viewController(forKey: .to) === landing,
+           let swipe = swipeAct(transition, on: nav) {
+            state.ending = swipe
+        }
+    }
+
+    /// The person's act current now, carried to work a later turn runs; nil outside one, and where the session marks
+    /// nothing as theirs (a batch being applied, a script's act).
+    private var carriedAct: CarriedAct? {
+        presenter.session?.marksAct == true ? CarriedAct(in: presenter.session) : nil
+    }
+
+    private func inAct(_ act: CarriedAct?, _ work: () -> Void) {
+        if let act { act.run(work) } else { work() }
+    }
+
     /// Preserve the native endpoints across a fold, including N0's pop of N1.
     func observeSplitPop(in split: SplitIOS, from nav: UINavigationController, to landing: UIViewController, departing: UIViewController? = nil) {
         let state = split.searchState
@@ -253,7 +289,8 @@ extension NavigationHost {
               source.key == NavigationRules.poppedTop(selected: origin, inspecting: poppingInspectorKey, shownKeys: shownKeys),
               let first = shownKeys.firstIndex(of: landingKey), let last = shownKeys.firstIndex(of: source.key), first < last else { return }
         let pop = SplitSearchState.Pop(in: nav, origin: origin, source: source.key, to: landing,
-                                       landing: landingKey, returnsToResults: toResults, steps: last - first, revision: routerRevision)
+                                       landing: landingKey, returnsToResults: toResults, steps: last - first, revision: routerRevision,
+                                       act: carriedAct)
         state.pop = pop
         trackSplitPop(pop, in: split)
         scheduleSplitProjection()
@@ -264,6 +301,8 @@ extension NavigationHost {
         guard !pop.tracksCompletion, let transition = pop.navigation.transitionCoordinator,
               transition.viewController(forKey: .to) === pop.destination else { return }
         pop.tracksCompletion = true
+        // A swipe's transition begins after the window's dispatch of its touch, in no act: the swipe opens its own
+        if let swipe = swipeAct(transition, on: pop.navigation) { pop.act = swipe }
         if transition.isInteractive {
             transition.notifyWhenInteractionChanges { [weak pop] context in pop?.cancelled = context.isCancelled }
         }
@@ -316,7 +355,9 @@ extension NavigationHost {
         state.pending = true
         if !FrameClock.shared.wants(state) {
             FrameClock.shared.want(state, .navigationReveal, rate: FrameClock.full(on: presenter.viewport.window?.screen)) { [weak self, weak presenter = livePresenter, weak split, weak state] _ in
-                guard let self, presenter != nil, let split, let state, self.split === split, split.searchState === state else { return }
+                guard let self, presenter != nil, let split, let state, split.searchState === state else { return }
+                // Navigation has left the split for another tab's
+                guard self.split === split else { return state.releaseActs() }
                 drainSplitProjection(split)
             }
             DispatchQueue.main.async { [weak self, weak presenter = livePresenter, weak split] in
@@ -334,6 +375,7 @@ extension NavigationHost {
         }
         if split.controller.viewIfLoaded?.window == nil {
             state.pending = false
+            state.releaseActs()
             FrameClock.shared.drop(state) // A later mount resyncs the committed tree
             return
         }
@@ -349,17 +391,39 @@ extension NavigationHost {
         state.pending = false
         if let pop = state.pop {
             state.pop = nil
-            followSplitPop(pop, in: split, cancelled: pop.cancelled ?? (pop.navigation.topViewController !== pop.destination))
+            let cancelled = pop.cancelled ?? (pop.navigation.topViewController !== pop.destination)
+            // The Back is the pop's act's, which then waits for the settled projection's sample
+            inAct(pop.act) {
+                followSplitPop(pop, in: split, cancelled: cancelled)
+                if let act = carriedAct { state.ending = act }
+            }
         }
+        // The rest of the pass is that act's too, as the end of a transition is on an unpaired stack
+        // (`completeTransition`). A projection that has not settled keeps the act for its next pass; settled, the act
+        // ends once the owners have told the sample the pass left.
+        let ending = state.ending
+        state.ending = nil
+        inAct(ending) {
+            guard settleSplitProjection(split, state) else { return state.ending = carriedAct }
+            if let act = presenter.session?.carryAct() {
+                presenter.owners.awaitSample(act)
+                presenter.owners.publish()
+            }
+        }
+    }
+
+    /// The rest of a projection's pass over `state`, the split's state as the pass began, once its pop is followed.
+    /// Answers whether no later pass follows: the projection settled, or the split or its state was replaced.
+    private func settleSplitProjection(_ split: SplitIOS, _ state: SplitSearchState) -> Bool {
         if state.ownerMoving, let search = split.pairedSearch, exposesSearchOwner(search) {
             state.ownerMoving = false
         }
         split.pairedSearch?.restoreActivationAfterPosture()
         resync()
-        guard self.split === split, split.searchState === state else { return }
+        guard self.split === split, split.searchState === state else { return true }
         guard !pendingSync, !state.pending, !splitSearchTransition else {
             state.pending = true
-            return
+            return false
         }
         state.showInstalledDetail()
         FrameClock.shared.drop(state)
@@ -368,6 +432,7 @@ extension NavigationHost {
         presenter.flushPendingFocus()
         // Moving the results and laying out the bar can still reset the editor's range during resync.
         if !state.pending { split.pairedSearch?.restoreEditingAfterPosture() }
+        return !state.pending
     }
 
     func publishSplitSearch() {

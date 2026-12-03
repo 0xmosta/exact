@@ -1179,7 +1179,7 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
         guard livePresenter != nil else { return }
         #if os(iOS)
         if let split, split.paired, split.holds(navigationController) {
-            observeSplitPop(in: split, from: navigationController, to: viewController)
+            splitWillShow(in: split, from: navigationController, to: viewController)
             if let transition = pushOrPop(on: navigationController) {
                 transition.animate(alongsideTransition: { [weak presenter = presenterRef] _ in presenter?.paintVisibleText() })
                 startRevealing()
