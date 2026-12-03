@@ -2,6 +2,7 @@
 import Network
 import UIKit
 import XCTest
+@testable import ExactKit
 
 /// The XCTest touch runner (`host/apple/touches.swift`): taps and drags from
 /// the HID system, which reach the app through UIKit's own hit-testing and
@@ -31,6 +32,29 @@ final class TouchRunner {
         let fixed = window.screen.fixedCoordinateSpace.convert(point, from: scene.coordinateSpace)
         return ["point": [point.x, point.y], "screen": [fixed.x, fixed.y],
                 "display": [window.screen.bounds.width, window.screen.bounds.height]]
+    }
+
+    private final class DisplayTicks: NSObject {
+        let window: UIWindow
+        var count = 0
+
+        init(_ window: UIWindow) { self.window = window }
+
+        @objc func tick() { count = Agent.frontRefusal(window) == nil ? count + 1 : 0 }
+    }
+
+    /// Waits for two consecutive frames with `window` key in an active scene. A gesture sent as a new key
+    /// window was shown missed it 16 times in 30, and none in 30 after the two frames (iPhone 17 simulator, iOS 26.5).
+    func waitForWindow(_ window: UIWindow) {
+        let ticks = DisplayTicks(window)
+        let link = CADisplayLink(target: ticks, selector: #selector(DisplayTicks.tick))
+        link.add(to: .main, forMode: .common)
+        defer { link.invalidate() }
+        test.waitFor("the touch window is ready", facts: {
+            "\(ticks.count) consecutive ready frames, \(Agent.frontRefusal(window) ?? "window is key in an active scene")"
+        }) {
+            ticks.count >= 2
+        }
     }
 
     func ask(_ request: [String: Any]) throws -> [String: Any] { try begin(request)() }

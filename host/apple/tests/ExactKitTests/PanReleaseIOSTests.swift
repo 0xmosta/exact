@@ -477,7 +477,7 @@ final class PanReleaseIOSTests: XCTestCase {
         XCTAssertFalse(PinchLift.consume(for: scroll))
     }
 
-    private func hostedPinchSurface(_ scene: UIWindowScene) throws -> (UIWindow, Presenter, ScrollView, () -> [(UInt32, Double, Double, Double)], () -> Void) {
+    private func hostedPinchSurface(_ scene: UIWindowScene, touch: TouchRunner) throws -> (UIWindow, Presenter, ScrollView, () -> [(UInt32, Double, Double, Double)], () -> Void) {
         let p = Presenter()
         let window = UIWindow(windowScene: scene), host = UIViewController()
         window.rootViewController = host
@@ -504,7 +504,7 @@ final class PanReleaseIOSTests: XCTestCase {
             let parts = payload.split(separator: ",").compactMap { Double($0) }
             if parts.count == 3 { events.append((kind, parts[0], parts[1], parts[2])) }
         }
-        waitFor("the pinch window receives touches") { Agent.frontRefusal(window) == nil }
+        touch.waitForWindow(window)
         return (window, p, scroll, { events }, { events.removeAll() })
     }
 
@@ -520,7 +520,7 @@ final class PanReleaseIOSTests: XCTestCase {
             throw missing("touch", "injected pinches reach UIPinchGestureRecognizer and UIScrollView")
         }
         let touch = try TouchRunner(self)
-        let (window, p, scroll, events, clear) = try hostedPinchSurface(scene)
+        let (window, p, scroll, events, clear) = try hostedPinchSurface(scene, touch: touch)
         defer {
             touch.connection.cancel()
             window.isHidden = true
@@ -576,6 +576,75 @@ final class PanReleaseIOSTests: XCTestCase {
         RunLoop.main.run(until: Date().addingTimeInterval(0.2))
         XCTAssertGreaterThan(scroll.contentOffset.y, beforeScroll + 80)
         XCTAssertTrue(events().isEmpty)
+    }
+
+    /// A child bound to `pinch` in the first finger's touchdown, where the second lands later: UIKit gives a
+    /// recognizer added during a touch only the touches that begin after it, so the parent, which holds both,
+    /// reports the pinch and its one release, and the child nothing. The next pinch is the child's alone.
+    func testHostedPinchBoundOnFirstTouchReportsFromTheChildOnTheNextPinch() throws {
+        guard let scene = hostedWindowScene() else { throw missing("scene", "real touches reach UIKit") }
+        guard ProcessInfo.processInfo.environment["EXACT_TOUCH_PORT"] != nil else {
+            throw missing("touch", "injected fingers begin on either side of a listener change")
+        }
+        let touch = try TouchRunner(self)
+        let (window, p, _, _, _) = try hostedPinchSurface(scene, touch: touch)
+        defer { withExtendedLifetime(p) {} }
+        let child = try XCTUnwrap(p.views[3])
+        let cx = window.bounds.midX, cy = window.bounds.midY
+        child.handlers = ["pointerdown"]
+        p.onPointer = { id, kind, sample in
+            guard id == child.id, kind == .down, abs(sample.clientX - Double(cx - 50)) <= 10,
+                  !child.handlers.contains("pinch") else { return }
+            child.handlers = ["pointerdown", "pinch", "pinchrelease"]
+        }
+
+        var events: [(node: UInt32, kind: UInt32, scale: Double)] = []
+        var childIdleAtFirstPinch: Bool?
+        p.onClipboard = { id, kind, payload in
+            guard kind == 67 || kind == 68 else { return }
+            guard let scale = payload.split(separator: ",", omittingEmptySubsequences: false).first.flatMap({ Double($0) }) else {
+                XCTFail("Missing scale in pinch payload: \(payload)")
+                return
+            }
+            if id == 2, kind == 67, !events.contains(where: { $0.node == 2 && $0.kind == 67 }) {
+                childIdleAtFirstPinch = child.extras?.reportingPinch?.idle
+            }
+            events.append((id, kind, scale))
+        }
+
+        let display = [window.screen.bounds.width, window.screen.bounds.height]
+        let screen = try [cx - 50, cx + 50].map { try fixed(CGPoint(x: $0, y: cy), in: window) }
+        let screenTo = try [cx - 100, cx + 100].map { try fixed(CGPoint(x: $0, y: cy), in: window) }
+        let legs: [[String: Any]] = screenTo.map { ["to": $0, "over": 0.25, "hold": 0.05] }
+        let fingers: [[String: Any]] = [
+            ["screen": screen[0], "press": 0.8, "path": [legs[0]]],
+            ["screen": screen[1], "down": 0.5, "press": 0.3, "path": [legs[1]]],
+        ]
+        XCTAssertEqual(try touch.ask(["op": "fingers", "fingers": fingers, "display": display])["done"] as? Bool, true)
+        waitFor("the parent reports pinchrelease", facts: { "\(events)" }) {
+            events.contains { $0.node == 2 && $0.kind == 68 }
+        }
+        waitForMainQueue()
+        XCTAssertTrue(events.contains { $0.node == 2 && $0.kind == 67 }, "\(events)")
+        XCTAssertTrue(events.allSatisfy { $0.node == 2 }, "\(events)")
+        XCTAssertEqual(childIdleAtFirstPinch, false, "\(events)")
+        let releases = events.filter { $0.node == 2 && $0.kind == 68 }
+        XCTAssertEqual(releases.count, 1, "\(events)")
+        XCTAssertEqual(try XCTUnwrap(releases.first, "\(events)").scale, 2.0, accuracy: 0.15, "\(events)")
+
+        events.removeAll()
+        XCTAssertEqual(try touch.ask([
+            "op": "pinch", "screen": screen, "screenTo": screenTo, "over": 0.25, "display": display,
+        ])["done"] as? Bool, true)
+        waitFor("the child reports pinchrelease", facts: { "\(events)" }) {
+            events.contains { $0.node == child.id && $0.kind == 68 }
+        }
+        waitForMainQueue()
+        XCTAssertTrue(events.allSatisfy { $0.node == child.id }, "\(events)")
+        XCTAssertTrue(events.contains { $0.kind == 67 }, "\(events)")
+        let childReleases = events.filter { $0.kind == 68 }
+        XCTAssertEqual(childReleases.count, 1, "\(events)")
+        XCTAssertEqual(try XCTUnwrap(childReleases.first, "\(events)").scale, 2.0, accuracy: 0.15, "\(events)")
     }
 
 }

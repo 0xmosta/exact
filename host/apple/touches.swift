@@ -22,14 +22,17 @@
 //                                → {"done":true,"injected":{"start":ms,"end":ms,"via":…}}
 //                                A drag with `screen` may give `path`, one to eight
 //                                legs {"to":[x,y],"over":s,"hold":s} in place of `to`
-//   {"op":"fingers","fingers":[{"screen":[x,y],"press":s,"path":[leg,…]},…],"display":[w,h]}
-//                                one to five fingers down together, each then
-//                                on its own clock: still for `press`, along its
-//                                legs as a drag's path, and lifted at their end,
-//                                all within 10 s. A finger that should begin
-//                                later waits still: XCTest's synthesizer plays one
-//                                put down later in the record as an instant tap at
-//                                the record's start first (Xcode 27.1)
+//   {"op":"fingers","fingers":[{"screen":[x,y],"down":s?,"press":s,"path":[leg,…]},…],"display":[w,h]}
+//                                one to five fingers in one record, each on its
+//                                own clock: down `down` seconds after the start
+//                                (default 0), still for `press`, along its legs as
+//                                a drag's path, and lifted at their end, all within
+//                                10 s. XCTest also plays a finger that lands later
+//                                as an instant tap at its point as the record
+//                                starts, so give `down` only where that tap is
+//                                harmless. Of two fingers, list first the one that
+//                                lifts last, or their touches trade paths at the
+//                                first lift (`Synthesizer.fingers`, Xcode 27.2)
 //                                → {"done":true,"injected":{"start":ms,"end":ms,"via":"synthesizer"}}
 //   {"op":"foreground"}          → {"state":"runningForeground"|…}
 //   {"op":"orientation","to":O}  turns the device (portrait, portraitUpsideDown,
@@ -183,11 +186,12 @@ final class ExactTouches: XCTestCase {
                 guard let display = Displays.showing(size) else { session.send(["error": "the gesture's display does not match exactly one XCTest display; no touch was injected"]); continue }
                 let fingers = list.compactMap { finger -> Synthesizer.Finger? in
                     guard let at = Displays.points(finger["screen"]), at.count == 1, let press = finger["press"] as? Double,
-                          press.isFinite, press >= 0, let legs = Self.legs(finger["path"]) else { return nil }
-                    return Synthesizer.Finger(at: at[0], press: press, legs: legs)
+                          press.isFinite, press >= 0, let down = finger["down"] == nil ? 0 : finger["down"] as? Double,
+                          down.isFinite, down >= 0, let legs = Self.legs(finger["path"]) else { return nil }
+                    return Synthesizer.Finger(at: at[0], down: down, press: press, legs: legs)
                 }
                 guard fingers.count == list.count, fingers.allSatisfy({ $0.end <= 10 }) else {
-                    session.send(["error": "each finger needs one finite screen point, a non-negative press and one to eight legs, the gesture ending within 10 s; no touch was injected"]); continue
+                    session.send(["error": "each finger needs one finite screen point, a non-negative press, a non-negative down if it has one and one to eight legs, the gesture ending within 10 s; no touch was injected"]); continue
                 }
                 let start = Date().timeIntervalSince1970 * 1000
                 switch Synthesizer.fingers(fingers, display: display, bounds: size) {
@@ -430,24 +434,27 @@ enum Synthesizer {
 
     /// All legs share one pointer path and one lift. Every hold ends with the same resting samples as a straight drag.
     static func path(from: CGPoint, legs: [(CGPoint, Double, Double)], press: Double, display: Int?, bounds: CGSize?) -> Outcome {
-        fingers([Finger(at: from, press: press, legs: legs)], display: display, bounds: bounds)
+        fingers([Finger(at: from, down: 0, press: press, legs: legs)], display: display, bounds: bounds)
     }
 
-    /// A finger of a gesture: down at `at` (portrait screen points) as the gesture starts, still for `press`, then along
-    /// `legs` as `path` moves one, and lifted at their end.
+    /// A finger of a gesture: down at `at` (portrait screen points) `down` seconds after the gesture starts, still for
+    /// `press`, then along `legs` as `path` moves one, and lifted at their end.
     struct Finger {
-        let at: CGPoint, press: Double, legs: [(CGPoint, Double, Double)]
+        let at: CGPoint, down: Double, press: Double, legs: [(CGPoint, Double, Double)]
         /// When it lifts, in seconds from the gesture's start.
-        var end: Double { press + legs.reduce(0) { $0 + $1.1 + $1.2 } }
+        var end: Double { down + press + legs.reduce(0) { $0 + $1.1 + $1.2 } }
     }
 
-    /// Fingers that go down together, then move and lift each on its own clock, in one record, so UIKit sees them on
-    /// the glass together. Each goes down at the record's start: XCTest's synthesizer plays a path that begins later
-    /// as an instant tap at the record's start before the touch itself (Xcode 27.1).
+    /// Fingers in one record, so UIKit sees them on the glass together, each down, moved and lifted on its own clock.
+    /// XCTest's synthesizer also plays a finger that lands after the record's start as an instant tap at its point as
+    /// the record starts, and keeps each touch on its finger's path only until a finger lifts before another: with
+    /// two fingers the touches stay on their paths when the one listed first lifts last, else the other finger's
+    /// touch ends where the first lifts and the first's goes on along the other's path; with three the touches
+    /// trade paths at each lift, in every order tried. Every touch still begins, moves and ends once (Xcode 27.2).
     static func fingers(_ fingers: [Finger], display: Int?, bounds: CGSize?) -> Outcome {
         let paths = fingers.map { finger -> (at: CGPoint, down: Double, moves: [(to: CGPoint, offset: Double)], lift: Double) in
             let moves = waypoints(from: finger.at, legs: finger.legs, press: finger.press, bounds: bounds)
-            return (finger.at, 0, moves.map { (to: $0.0, offset: $0.1) }, finger.end)
+            return (finger.at, finger.down, moves.map { (to: $0.0, offset: finger.down + $0.1) }, finger.end)
         }
         return touches(paths, display: display, bounds: bounds, within: 5 + (fingers.map(\.end).max() ?? 0))
     }

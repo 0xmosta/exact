@@ -339,6 +339,8 @@ In every other run it skips, under `EXACT_REQUIRED=1` too.
 
 Tests that declare `missing("touch", …)` run on the selected simulator without
 clones, so their fixture and the touch runner share one screen.
+A touch test calls `TouchRunner.waitForWindow` on a window it has just shown before
+its first gesture: a gesture sent as the window is shown often misses it.
 A test that needs the device turned asks the touch runner (`{"op":"orientation"}`,
 `TabsIOSTests.turn`) and turns it upright again in its `tearDown`: the next test
 gets the same simulator, and UIKit refuses a scene's own request to turn on an iPad.
