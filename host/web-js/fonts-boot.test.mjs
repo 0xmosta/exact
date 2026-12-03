@@ -14,6 +14,7 @@ import { extname, resolve } from 'node:path';
 import { createHash } from 'node:crypto';
 import { webCompiler } from './module.mjs';
 import { suiteBrowser } from '../../scripts/agent-launch.mjs';
+import { drivable } from '../../scripts/coverage.mjs';
 
 const root = resolve(import.meta.dir, '../..');
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.ttf': 'font/ttf', '.wasm': 'application/wasm' };
@@ -183,8 +184,9 @@ const ONCE = [
 ].join('\n');
 const PIXEL = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
 
-// Each piece as it runs, a task as it is posted (`post`) and as it starts (`task`), and the first render's start
-// (`mount`, which finds the root first).
+// Each piece as it runs, a task as it is posted (`post`) and as it starts (`task`), and the first render's first
+// write (`mount`, which finds the root first). The first render reads the probe before that, for every reader of
+// `exactViewport` its boot answers (facts.js `viewport`).
 const order = () => {
   const log = (globalThis.__order = []);
   const options = Intl.DateTimeFormat.prototype.resolvedOptions;
@@ -201,8 +203,8 @@ const order = () => {
   Document.prototype.getElementById = function (id) { if (id === 'exact-root') log.push('mount'); return byId.call(this, id); };
 };
 
-// What ran before the first render's start, a run of one step as one, and the distinct steps after it. `early` runs in
-// the page before its own scripts.
+// What ran before the first render's `mount`, a run of one step as one, and the distinct steps after it. `early` runs
+// in the page before its own scripts.
 async function steps(browser, url, early = () => {}) {
   const page = await browser.newPage();
   await page.addInitScript(order);
@@ -224,12 +226,12 @@ test("a page's one-time work runs in a task before the first render's, and in th
     server = serve(dir, null);
     // Each piece once and in order, then a task of its own for the first render, which scans no sheet again.
     const reader = await steps(browser, server.url.href);
-    expect(reader.before).toEqual(['intl', 'scan', 'probe', 'post', 'task']);
+    expect(reader.before).toEqual(['intl', 'scan', 'probe', 'post', 'task', 'probe']);
     expect(reader.after).not.toContain('scan');
     // Under the agent the first render is the entry's own task, and does that work itself (the place is the drive's).
     const agent = await steps(browser, server.url.href + '?agent');
-    expect(agent.before).toEqual([]);
-    expect(agent.after).toEqual(expect.arrayContaining(['probe', 'scan']));
+    expect(agent.before).toEqual(['probe']);
+    expect(agent.after).toContain('scan');
   } finally { await browser?.close(); server?.stop(true); rmSync(dir, { recursive: true, force: true }); }
 }, 120000);
 
@@ -251,3 +253,85 @@ test("a page past its language deadline does its one-time work in a task before 
     expect(late.after).not.toContain('scan');
   } finally { release?.(); await browser?.close(); server?.stop(true); rmSync(dir, { recursive: true, force: true }); }
 }, 120000);
+
+// GitHub #3007. A component the boot reaches after it has written asks its `exactViewport` and `exactPage` then: here
+// `Facts`, after the width the page was rendered at (390) is written as the window's.
+const READERS = [
+  'shape Viewport',
+  '  width: number',
+  '  keyboardHeight: number',
+  'shape Page',
+  '  visibilityState: string',
+  'routes nav',
+  '  home "/" render=build activate=idle',
+  'component App',
+  '  resource vp = exactViewport() as shape Viewport',
+  '  view',
+  '    column',
+  '      text `${vp.width}` testId="width"',
+  '      for i in range(300) key=i',
+  '        row',
+  '          text `${i}`',
+  '      Facts()',
+  'component Facts',
+  '  resource vp = exactViewport() as shape Viewport',
+  '  resource page = exactPage() as shape Page',
+  '  view',
+  '    text `${vp.keyboardHeight} ${page.visibilityState}` testId="facts"',
+  '',
+].join('\n');
+
+// `__forced`: each read of the page's layout that follows a write to the document in its own run of script. Such a
+// read brings style and layout up to date with the write, and the browser makes no pass of its own before the run
+// ends, at the microtask checkpoint that empties `written`.
+const forcedReads = () => {
+  const forced = (globalThis.__forced = []), writes = new MutationObserver(() => {});
+  writes.observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
+  let written = 0;
+  const read = name => {
+    if (!written && writes.takeRecords().length) queueMicrotask(() => { written = 0; writes.takeRecords(); });
+    else if (!written) return;
+    written++;
+    forced.push(name);
+  };
+  const computed = globalThis.getComputedStyle;
+  globalThis.getComputedStyle = function (...rest) { read('getComputedStyle'); return computed.apply(this, rest); };
+  for (const [owner, name] of [[globalThis, 'innerWidth'], [globalThis, 'innerHeight'], [Element.prototype, 'clientHeight'], [VisualViewport.prototype, 'height'], [VisualViewport.prototype, 'offsetTop']]) {
+    const property = Object.getOwnPropertyDescriptor(owner, name);
+    Object.defineProperty(owner, name, { ...property, get() { read(name); return property.get.call(this); } });
+  }
+};
+
+test('the boot answers its viewport and page readers from the layout read before its first write', async () => {
+  if (webCompiler().cmd === 'cargo') throw new Error('build the compiler first: cargo build -p exact-web-js');
+  const dir = await built(READERS, false);
+  let server;
+  try {
+    server = serve(dir, null);
+    for (const engine of await drivable(['chromium', 'webkit'])) {
+      const browser = await suiteBrowser(engine);
+      try {
+        // `refused`: the document's last element is not the plan's, so the boot refuses to adopt it and builds afresh.
+        for (const refused of [false, true]) {
+          const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
+          await page.addInitScript(forcedReads);
+          if (refused) await page.route(server.url.href, async route => {
+            const response = await route.fetch();
+            route.fulfill({ response, body: (await response.text()).replace(/<div([^>]*data-testid="facts"[^>]*>[^<]*)<\/div>/, '<span$1</span>') });
+          });
+          await page.goto(server.url.href);
+          await page.waitForFunction(() => globalThis.exact?.views);
+          expect(await page.evaluate(() => ({
+            forced: __forced,
+            shown: ['width', 'facts'].map(id => document.querySelector(`[data-testid="${id}"]`).textContent),
+            boot: exact.journal.map(line => / (adopted the document|adoption abandoned)/.exec(line)?.[1]).find(Boolean),
+          }))).toEqual({ forced: [], shown: ['1280', '0 visible'], boot: refused ? 'adoption abandoned' : 'adopted the document' });
+          // Past the boot an answer reads the page: the window's new width.
+          await page.setViewportSize({ width: 900, height: 720 });
+          await page.waitForFunction(() => document.querySelector('[data-testid="width"]').textContent === '900');
+          await page.close();
+        }
+      } finally { await browser.close(); }
+    }
+  } finally { server?.stop(true); rmSync(dir, { recursive: true, force: true }); }
+}, 180000);

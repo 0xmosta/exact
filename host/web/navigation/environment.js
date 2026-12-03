@@ -549,6 +549,8 @@ export function pageReporter(agent, platform = globalThis) {
   return {
     bits,
     screenReaderCode: () => ["unknown", "off", "on"].indexOf(read()["screen-reader"]),
+    // `read` without the root's font size, a read of computed style, which brings style up to date with the writes before it.
+    fields: read,
     read: () => ({
       ...read(),
       "root-font-size": rootFontSize(),
