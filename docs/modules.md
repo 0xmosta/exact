@@ -89,7 +89,7 @@ recipe when one exists.
 | [`@exact/geolocation`](recipes/permissions.md) | Where the device is. |
 | `@exact/geocoding` | Places for an address or a coordinate, from the platform's geocoder. |
 | `@exact/geofencing` | Regions the platform watches while the app is closed, with an event when the device enters or leaves one. |
-| `@exact/maps` | The `exact-map` view: MapKit on Apple, the Maps SDK on Android, and the app's raster tiles on the web. |
+| `@exact/maps` | The `exact-map` view: MapKit on Apple, the Maps SDK on Android, and the app's raster tiles on the web. A `MapMarker` can carry a `badge` (a text pill with `label`, `backgroundColor`, `color`, `borderColor` and `selected` colours) and a `zIndex` that orders markers. |
 
 ## Camera, media, and speech
 
@@ -98,7 +98,7 @@ recipe when one exists.
 | `@exact/camera` | A viewfinder and photo capture, and a photo or video from the system camera. |
 | `@exact/media-capture` | Camera and microphone streams (`getUserMedia`), which the camera and recording modules share. |
 | `@exact/recording` | Camera and microphone streams recorded to files, and audio levels. |
-| `@exact/photos` | The person's photo library: read photos, and add new photos and movies. |
+| `@exact/photos` | The person's photo library: read photos, read what changed since a token (`photoChanges`), and add new photos and movies. |
 | `@exact/speech-recognition` | Speech to text from the microphone, a stream, or a file. |
 | `@exact/speech-synthesis` | Text spoken aloud. |
 
@@ -148,7 +148,7 @@ recipe when one exists.
 | `@exact/dock` | Ask for the person's attention from the Dock or the taskbar. |
 | `@exact/login-item` | Open the app when the person logs in. |
 | `@exact/global-shortcuts` | A key combination that reaches the app while another app is in front. |
-| [`@exact/window-management`](recipes/displays.md) | The displays, and where the pointer is. |
+| [`@exact/window-management`](recipes/displays.md) | The displays, where the pointer is, and the window's own outer frame (`getWindowBounds`, macOS and the web). |
 | [`@exact/screen-capture`](recipes/screen-capture.md) | Still images of a display, a region, or a window. |
 | `@exact/child-process` | Programs that a desktop app's data code starts. |
 

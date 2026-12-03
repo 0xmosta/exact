@@ -25,7 +25,10 @@ Rust edit rebuilds only the game's module. The game's `AGENTS.md` lists its comm
 | `app.test.contract` | tests that tap the menus and the HUD |
 | `proof.mjs` | the game's proof; `prove` writes its baselines to `pins.json` |
 
-The build writes `.shells/`. Do not edit it.
+The build writes `.shells/`. Do not edit it. A `contract build` of a game's source
+also resolves the game's defaults into `.shells/app.json` before it compiles, so a
+partial `app.json` such as `{"userInterfaceStyle":"dark"}` builds without the error
+`app.id is required`.
 
 ## The loop
 

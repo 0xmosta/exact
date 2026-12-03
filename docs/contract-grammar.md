@@ -167,8 +167,9 @@ state, resources, props, the clock, the locale or a host capability is refused
 by name; evaluation and expansion limits produce compile errors.
 Styles accept literal style attributes and explicitly styleable props (currently
 `backgroundMaterial`, `glassGroup` and `buttonStyle`), not arbitrary expressions
-or event props. In a conditional class, each prop must be set in both styles or
-neither, unless the node supplies its own value. Each arm's literal is checked
+or event props. A conditional class chooses among named styles or `none` with
+nested ternaries (up to 16 arms), and each prop must be set in every arm or in
+no arm, unless the node supplies its own value. Each arm's literal is checked
 as a direct attribute would be.
 
 A part is CSS's pseudo-element as a block: `::placeholder`, `::backdrop`,
@@ -1175,9 +1176,9 @@ line has its source `line` and an `op` (`expect-state`, `only-writes`, `command`
 Values carry a `kind` and, for numbers, strings and bools, a `value`. The device
 runner currently reads the scripts; property checking on a device is a later lane.
 
-`expect refusal "saved"` names a mutation slot, after `clock data` or `clock settle`
-lands its send. It asserts one observed refusal since the previous such assertion for
-that slot. Verify accepts that observed failure; other refusals remain findings. A refused
+`expect refusal "saved"` names a mutation slot or a resource, after `clock data` or
+`clock settle` lands its send or request. It asserts one observed refusal since the previous such assertion for
+that slot or resource. Verify accepts that observed failure; other refusals remain findings. A refused
 send keeps the slot's prior value and skips its `then`; assert the rendered failure code
 or message as well.
 
@@ -1351,7 +1352,9 @@ the source owner. Like `fail fetch`, `fail source` may lead a test or file
 (before the first load) or run mid-test, survives `reload`, fails at its line if
 a counted `times N` fault matched no call, and is counted as an arranged failure
 by `expect no failures`. Unknown sources and runner-owned sources (`exactPage`,
-`exactViewport`, `exactTime`, etc.) are refused at compile time. On a resource
+`exactViewport`, `exactTime`, etc.) are refused at compile time for `fail source`
+(a scripted `answer source` does answer a runner-owned source such as `exactTime`,
+at boot and mid-test). On a resource
 read, the resource keeps its prior settled value, its `else` placeholder, or the
 type's zero value (refusing the commit when a placeholder `else source()` itself
 fails); on a mutation send, the failure is recorded without poisoning the
@@ -1605,6 +1608,9 @@ it takes `true` or `false`, on a radio `true`. A target out of view is scrolled 
 A plain `tap` the host refuses as covered is scrolled into view again and pressed once more when that
 moved it (an Android keyboard leaving between the two gives the navigation bar its room back, which
 can park the target under it); one nothing scrolls clear is refused.
+On iOS a plain `tap`, and on the Mac any `tap`, on page content outside an open modal dialog (a native sheet or a
+painted dialog) is refused: `view <id> is inert under the open modal dialog`. Sent again once the
+dialog has closed, the same `tap` runs.
 An input step ends with what it settled (an answer given in the input's turn,
 and its mutation's `then`; on a native host, not one given while another
 answer's storage is in flight, LLP 1097); otherwise the clock stands still between steps:
@@ -1886,6 +1892,16 @@ too. A source answer outside the declared vocabulary fails its shape check.
 Generated TypeScript uses the corresponding string literal union. An enum's placeholder
 is its first member. Enums use ordinary string values at the data seam.
 
+A top-level `enum Name` declares a named enum: an indented block of one quoted
+string member per line, at least one, each distinct. `use Name from "./file.contract"`
+imports it the same way as a shape. A named enum is interchangeable with an inline
+`enum<…>` of the same members and with string literals. `contract types` exports it as
+`export type Name = "a" | "b";`. `contract rust` emits a `pub enum Name` with a
+variant for each member (the first is the `Default`), `as_str`, `Display`,
+`FromStr` and conversions to and from a value. An inline `enum<…>` stays a
+`String` there. Two members that become one Rust variant name are refused,
+naming both.
+
 `Router`, `Tab`, `Entry`, and `Params` are introduced by routes. The compiler
 also declares `Geometry` (geometry reads), `Failure` (`failure(x)`'s
 `{ code: string, message: string, reason: string }`), `MarkdownSelection` (the `select`
@@ -1973,6 +1989,9 @@ native `foreignObject`.
 On an `iframe`, `zoom` multiplies the frame's own lengths and the guest's page zoom.
 A frame sized by its container keeps that size. On macOS, `zoom` can change where text
 wraps. `scale` preserves the guest's layout and can soften text when enlarged.
+On Android a person's touch reaches the frame. A drag scrolls the frame's page when,
+as the drag starts, that page can scroll the way the finger goes, and keeps to it until
+the drag ends; otherwise it scrolls the page around the frame.
 
 `contract vocab` lists every tag and attribute the compiler admits, including
 `h1`–`h6` and the compile-time attributes `class`, `part` and `-exact-row-look`,
@@ -1990,7 +2009,7 @@ literal arm; `gap` takes its row and column gaps, and `overflow` and
 `overflow="hidden auto"`). A template is split the same way at its own text's white space,
 each interpolation part of one value that also holds text, outside parentheses
 (`` border-radius=`${r}px ${r}px 0 0` ``: the top corners `r`). Another list (`` `${a} ${b}` ``,
-a concatenation, a `fn` that returns one) is refused
+a concatenation, a `fn` or a `derive` that returns one) is refused
 (`lower-css-shorthand`): write the longhands, each of which may be computed. A computed
 single value (`padding=pad`) is every side's.
 An empty or whitespace-only string explicitly clears a style row: it keeps the
@@ -2199,10 +2218,19 @@ makes no network requests.
   has no setext headings, indented code, reference links or HTML, and a list
   item holds one paragraph and its nested lists: an indented code block is
   drawn as a paragraph, and an item's second paragraph at the left margin.
+  A list marker takes 1 to 4 columns of spaces or tabs after it (tab stops every
+  4 columns), and a task's box may be followed by a tab. A quoted link or image
+  title may hold parentheses. A bare URL inside a link's label is not linked on
+  its own: the label opens the link's destination. A blank line between two
+  items, with CRLF line ends or white space on it, keeps the list's gaps.
 - `textarea id="editor" value=draft input=edit markup="markdown"` is the editor:
   on the web, Markdown shown as it reads, with the syntax hidden away from the
   caret; on macOS and iOS, the platform's text view with the syntax dimmed and
-  each link's `](destination)` hidden, as the web hides it. Linux, Windows and
+  each link's `](destination)` hidden, as the web hides it. On macOS and iOS each task
+  item's `- [ ] ` or `- [x] ` prefix is a checkbox, wherever the caret is: a
+  click or tap toggles it as `toggleTask` does (one undo step), reports an
+  `input`, and leaves focus and the selection where they were. A disabled,
+  inert or read-only editor refuses the toggle. Linux, Windows and
   Android edit the source as plain text. `setSelectionRange` selects source
   offsets. `format` and `setRangeText` report a refusal in the app log. Without `markup` the same source is a plain textarea: the
   source mode.
@@ -2224,7 +2252,9 @@ selects inside still take focus when clicked), so putting `retainFocus=true` on
 a toolbar container covers every button in it without repeating the attribute.
 On macOS and iOS a click or tap on a button already leaves focus where it was;
 on the web and painted hosts (Linux, Windows, Android) clicking a button without
-`retainFocus=true` focuses it.
+`retainFocus=true` focuses it. On iOS a press on a row of a grouped list ends the
+editing and hides the keyboard unless the row or an ancestor writes
+`retainFocus=true`.
 
 The editor's `select` hands its action a `MarkdownSelection` when the selection
 or the source changes: `formats`, space-separated (the inline command names,
@@ -2724,7 +2754,8 @@ wherever the router has somewhere to go, and `"back"`, `"forward"` or `"none"`
 withholds the rest. Bind it when the app's own Back and Forward go less far
 than its router's visits (a palette open over the page, a history capped at so
 many visits). On macOS a way withheld is no swipe AppKit tracks, so no
-`historyswipe` either, and no Go ▸ Back or Forward or mouse side button; the
+`historyswipe` either, and no Go ▸ Back or Forward or mouse side button (Command-Left and Command-Right
+run Go ▸ Back and Forward while each item is shown and enabled and the focus is not in an editable text view or field); the
 web's history is the browser's, and the other hosts ignore it. Transform geometry/release
 bindings are required as a pair. See
 [`handler_arity`](../contract/analyze/src/lib.rs) and the corresponding corpus/tests.
@@ -2790,8 +2821,12 @@ action stroke(e: PointerEvent)
 canvas surface=ink(points) pointerdown=begin pointermove=stroke touch-action="none"
 ```
 
-A `contextmenu` (a right-click, a long press) offers the same record: on a Mac
-and in a browser on one it comes on the button's down, after its `pointerdown`.
+A `contextmenu` (a right-click, a long press) offers the same record. On Linux
+and Windows it comes on the secondary button's release, after its `pointerup`,
+with `button` 2, `buttons` 0 and the point in each listener's own box. On Linux a
+release whose press the host no longer held (after Escape or a lost pointer)
+opens no menu. On a Mac and in a browser on one it comes on the button's down, after its
+`pointerdown`.
 A Control-click there is a secondary click too: where a `contextmenu` or
 `contextPopover` answers it, it holds the primary button and Control, and
 nothing presses. A secondary click in a modal dialog reaches an ancestor's
@@ -2860,7 +2895,8 @@ field's, which inserts it, unless the field itself declares `drop`. On the
 web a field takes only plain text, as HTML inserts it, so a link with no
 plain text goes to the `drop` above; a macOS field takes links too. On
 Windows a field takes no drag, so any drag goes to the `drop` above unless
-the field itself declares `drop`. While a drop waits for its files, the
+the field itself declares `drop`. On Android a field keeps a drag only over
+its content box: over its padding the drag goes to the `drop` above. While a drop waits for its files, the
 nodes it was over defer the next drag's `dragenter`, so the waiting drop's
 action cannot clear what the next drag drew: it is heard when the waiting
 drops land or when the next drag drops, and the next drag's leave cancels it. Web, macOS
@@ -3012,7 +3048,10 @@ a caption is one item, and a collection with a file for each member one item
 per member; the system shows the count, and Exact adds none. A receiver takes
 the form it reads, so one that takes the picture leaves its caption, and an
 Exact app's `drop` takes all three. On iOS a first file that is itself text
-keeps the `url` and `text` on an item of their own (LLP 1094.000 D4, D5). A
+keeps the `url` and `text` on an item of their own (LLP 1094.000 D4, D5). When a
+destination asks for an `app:/` file, the copy reports its progress to the
+destination (on iOS the item's `Progress`, on the Mac a file progress for the
+destination's URL), and the destination can cancel it (LLP 1094.000 D17). A
 file the app opens as a database is not one to drag: on Apple and Android the host opens and closes the file as a
 destination asks for it, which drops SQLite's locks on it
 ([How To Corrupt An SQLite Database File, §2.2](https://sqlite.org/howtocorrupt.html#_posix_advisory_locks_canceled_by_a_separate_thread_doing_close_)),
@@ -3054,6 +3093,11 @@ file goes as a copy, never as the app's own file. The drag carries the
 node's picture through `IDragSourceHelper`, and the window displays
 incoming drag pictures through `IDropTargetHelper`; a touch or a pen does
 not lift there yet (LLP 1094.000 D20).
+On the web, a page drags a shipped file as its link. A drop on the same page that
+carries no file item and whose `text/uri-list` holds every link of that drag
+delivers the files in place of their links, each fetched from the page's origin under
+the name the drag offers, with the drag's text and any other link as before. A drop from elsewhere, or after the drag ended, is read as
+any other drop.
 
 `beforeunload` is DOM's: the window is about to close or the app to quit
 (macOS: its close button, File ▸ Close Window, ⌘Q; the web: leaving the page).
@@ -3878,7 +3922,7 @@ argument validation. Use the working implementation when selecting arguments:
 | --- | --- |
 | `observe(name)`, `observe(name, Attributes(...), severity)`, `observeAttributes(Attributes(...))`, `observeError(message)`, `observeError(message, type)` or `observeFeedback(id, message[, rating[, min, max]][, Attributes(...)])`: optional Observe events, attributes merged into later events, error reports and user feedback. Feedback's attributes come last; a rating without a scale is on 0 to 10. Attributes use a shape constructor. Event names contain 1–256 characters and do not start with `expo.`; severity recognizes `trace`, `debug`, `info`, `warn`, `error` and `fatal`, defaulting to `info`. Declare the `observe` launch module and its project configuration to dispatch them. | [Observe configuration](../modules/observe/README.md), [compiler tests](../contract/cli/tests/it/observe_commands.rs) |
 | `postMessage(text, target)`: ordered messages to a canvas by literal surface name, or string replies and host updates to a live iframe by `id` on Apple and both web executors; iframe targets may compute. Missing, ambiguous, replaced or navigation-revoked iframe targets are dropped without entering the canvas queue. A direct Apple iframe or a web iframe reports `close=` once when guest navigation revokes its message channel, including a reload of the same URL. To reopen the app’s original URL, put the iframe in `for mount in [generation] key=mount` and increment `generation` in its close action. The fresh mount can exchange messages after the guest announces it is ready. | LLP 1020 §11, [iframe fixture](../scripts/fixtures/iframe-post-messages.contract), [compiler tests](../contract/cli/tests/it/post_message.rs) |
-| `navigate(id, url)`, `traverseHistory(id, delta)`, `reload(id)` or `reload(id, ignoreCache=true)`, `stopLoading(id)`: move the mounted `iframe` with that `id`, by the Navigation API's and WebDriver BiDi's names; bare `reload()` stays the development host's reboot. The frame reports with `navigate=`, `currententrychange=`, `navigatesuccess=` and `navigateerror=`, each with a `FrameNavigation` record as the action's optional last parameter. On Apple a frame with `partition=` is a top-level page in that partition's own storage (`persist:` names last across launches) and takes them all; an unpartitioned frame refuses the commands (`navigateerror`, `NotSupportedError`). Android keeps a `persist:` partition as a WebView profile where its WebView has profiles and a navigation listener (`exactPage().iframePartition` is then true), refuses every other partition (`navigateerror`, `NotSupportedError`), and there a kept partition takes the events and the commands as on Apple, but for `ignoreCache=true` (`NotSupportedError`: WebView has no reload from origin); a failed load shows Chromium's error page, and a document's title comes with its `navigatesuccess` (LLP 1020.002 §11). The web honours no `partition` (`exactPage().iframePartition` is false) and gives a same-origin frame what the browser lets a page see. A literal id no `iframe` carries is refused here; `partition` beside `sandbox` (`lower-iframe-partition-sandbox`), beside `message=` or a `postMessage` to it (`lower-iframe-partition-message`), or with a literal `src` that is not a web page (`lower-iframe-partition-src`) is refused. A partition is cleared with `clearSiteData` from `@exact/browser`: `send m = clearSiteData(partition=…, types=[…])`, or from data code `await clearSiteData({ partition, types })` once the Contract names the send (LLP 1133.002 D14); Android clears `"cookies"` or all of a partition (`"*"`), and refuses `"storage"` or `"cache"` without `"*"` (`NotSupportedError`). On Apple any frame that handles `newwindow=` asks for windows, with a `FrameNewWindow`: a `new-window` (`window.open` with features) from a partitioned frame has already opened as the platform's popup in the same partition; a `foreground-tab` or `background-tab` (`target=_blank`, ⌘-click), or a `new-window` from an unpartitioned frame (part of the app's page), opened nothing and is the app's; `download=` reports a download with a `FrameDownload`. Dialogs, file inputs, a download's destination and another app's scheme are the platform's sheets and panels, and `requests` under the agent (`dialog`, `open-file`, `save-file`). A guest's `window.print()` prints its own frame (a PDF frame the PDF's pages): on macOS the print panel, a sheet on the window, and the `print` request under the agent, for a web view's main frame or a PDF in a frame below it (another frame below it does not print: no public API prints it); the web prints as the browser does; iOS does not print yet. `captureScreenshot(id, "app:/tmp/shot.png")` writes a PNG of any frame's guest, and `clip=DOMRect(x=…, y=…, width=…, height=…)` a part of it in the guest's CSS pixels, as a pinch or pan leaves it; the frame answers with `capture=` and a `FrameCapture` (`path`, `width`, `height`, or `error` and `message`); a literal path outside `app:/data`, `app:/cache` and `app:/tmp` is refused here (`lower-frame-capture-path`); the web answers `NotSupportedError`. On Apple an unpartitioned, unsandboxed frame of a local PDF (`app:/` or `assets/`) shows it in PDFKit's `PDFView`, `#page=N` opening at that page. Data code that holds the grant `browser.automation` drives a partitioned frame with `@exact/browser-automation` (WebDriver BiDi's `evaluate`, `callFunction`, `addPreloadScript`, `performActions`, `handleUserPrompt`, `setDownloadBehavior`, `captureScreenshot`); while it drives one, the frame's dialogs fire `userpromptopened=` with a `FrameUserPrompt` instead of showing a sheet, until a person's input takes the frame back. On Android a kept partition takes `evaluate`, `callFunction` and `addPreloadScript`: a `sandbox` runs in a WebView execution world in the documents that start after the app first names it (`InvalidStateError` before), and without one a promise is not awaited and a preload script is refused (`NotSupportedError`, naming `sandbox`), since Exact puts nothing in the page's own world; input, prompts, downloads and pictures answer `NotSupportedError` there. `openDevTools(id)` opens the platform's inspector for a frame's guest, as Electron's `<webview>.openDevTools()`: on macOS Safari's Web Inspector in a window of its own (brought to the front when open), through WebKit's private `_inspector`; iOS makes the frame inspectable from a Mac's Safari › Develop; the web refuses it in the log | LLP 1020.002, [fixture](../scripts/fixtures/iframe-partition.contract), [windows](../scripts/fixtures/iframe-windows.contract) |
+| `navigate(id, url)`, `traverseHistory(id, delta)`, `reload(id)` or `reload(id, ignoreCache=true)`, `stopLoading(id)`: move the mounted `iframe` with that `id`, by the Navigation API's and WebDriver BiDi's names; bare `reload()` stays the development host's reboot. The frame reports with `navigate=`, `currententrychange=`, `navigatesuccess=` and `navigateerror=`, each with a `FrameNavigation` record as the action's optional last parameter. On Apple a frame with `partition=` is a top-level page in that partition's own storage (`persist:` names last across launches) and takes them all; an unpartitioned frame refuses the commands (`navigateerror`, `NotSupportedError`). Android keeps a `persist:` partition as a WebView profile where its WebView has profiles and a navigation listener (`exactPage().iframePartition` is then true), refuses every other partition (`navigateerror`, `NotSupportedError`), and there a kept partition takes the events and the commands as on Apple, but for `ignoreCache=true` (`NotSupportedError`: WebView has no reload from origin); a failed load shows Chromium's error page, and a document's title comes with its `navigatesuccess` (LLP 1020.002 §11). Linux has no frame navigation yet: each of `navigate`, `traverseHistory`, `reload(id)` and `stopLoading` fires the frame's `navigateerror` with `NotSupportedError`, `captureScreenshot` answers its `capture=` record with that error, and `openDevTools` writes a line to the journal. Android gives the same answers for a frame outside a kept partition, and to `captureScreenshot` and `openDevTools` for any frame. The web honours no `partition` (`exactPage().iframePartition` is false) and gives a same-origin frame what the browser lets a page see. A literal id no `iframe` carries is refused here; `partition` beside `sandbox` (`lower-iframe-partition-sandbox`), beside `message=` or a `postMessage` to it (`lower-iframe-partition-message`), or with a literal `src` that is not a web page (`lower-iframe-partition-src`) is refused. A partition is cleared with `clearSiteData` from `@exact/browser`: `send m = clearSiteData(partition=…, types=[…])`, or from data code `await clearSiteData({ partition, types })` once the Contract names the send (LLP 1133.002 D14); Android clears `"cookies"` or all of a partition (`"*"`), and refuses `"storage"` or `"cache"` without `"*"` (`NotSupportedError`). On Apple any frame that handles `newwindow=` asks for windows, with a `FrameNewWindow`: a `new-window` (`window.open` with features) from a partitioned frame has already opened as the platform's popup in the same partition; a `foreground-tab` or `background-tab` (`target=_blank`, ⌘-click), or a `new-window` from an unpartitioned frame (part of the app's page), opened nothing and is the app's; `download=` reports a download with a `FrameDownload`. Dialogs, file inputs, a download's destination and another app's scheme are the platform's sheets and panels, and `requests` under the agent (`dialog`, `open-file`, `save-file`). A guest's `window.print()` prints its own frame (a PDF frame the PDF's pages): on macOS the print panel, a sheet on the window, and the `print` request under the agent, for a web view's main frame or a PDF in a frame below it (another frame below it does not print: no public API prints it); the web prints as the browser does; iOS does not print yet. `captureScreenshot(id, "app:/tmp/shot.png")` writes a PNG of any frame's guest, and `clip=DOMRect(x=…, y=…, width=…, height=…)` a part of it in the guest's CSS pixels, as a pinch or pan leaves it; the frame answers with `capture=` and a `FrameCapture` (`path`, `width`, `height`, or `error` and `message`); a literal path outside `app:/data`, `app:/cache` and `app:/tmp` is refused here (`lower-frame-capture-path`); the web answers `NotSupportedError`. On Apple an unpartitioned, unsandboxed frame of a local PDF (`app:/` or `assets/`) shows it in PDFKit's `PDFView`, `#page=N` opening at that page. Data code that holds the grant `browser.automation` drives a partitioned frame with `@exact/browser-automation` (WebDriver BiDi's `evaluate`, `callFunction`, `addPreloadScript`, `performActions`, `handleUserPrompt`, `setDownloadBehavior`, `captureScreenshot`); while it drives one, the frame's dialogs fire `userpromptopened=` with a `FrameUserPrompt` instead of showing a sheet, until a person's input takes the frame back. On Android a kept partition takes `evaluate`, `callFunction` and `addPreloadScript`: a `sandbox` runs in a WebView execution world in the documents that start after the app first names it (`InvalidStateError` before), and without one a promise is not awaited and a preload script is refused (`NotSupportedError`, naming `sandbox`), since Exact puts nothing in the page's own world; input, prompts, downloads and pictures answer `NotSupportedError` there. `openDevTools(id)` opens the platform's inspector for a frame's guest, as Electron's `<webview>.openDevTools()`: on macOS Safari's Web Inspector in a window of its own (brought to the front when open), through WebKit's private `_inspector`; iOS makes the frame inspectable from a Mac's Safari › Develop; the web refuses it in the log | LLP 1020.002, [fixture](../scripts/fixtures/iframe-partition.contract), [windows](../scripts/fixtures/iframe-windows.contract) |
 | `focus(id)` | [Markdown Stress](../apps/markdown-stress/app.contract) |
 | `format(id, command[, argument])`: a Markdown editor's toolbar command ([Markdown](#markdown-markup-format-select)) | [Markdown Stress](../apps/markdown-stress/app.contract) |
 | `blur()`, `blur(id)` | [Messages](../apps/messages/app.contract), [keyboard-bar corpus](../contract/corpus/keyboard-bar.contract) |

@@ -6,6 +6,9 @@ and the stress examples. The overview and quick start are in the [README](../REA
 
 Tooling runs on **Bun 1.4.2**, the version `package.json` pins.
 Run `bun install --frozen-lockfile` to install the dependencies in `bun.lock`.
+Without `node_modules`, a build script that imports a package exits 1 and says to run this
+command. `scripts/exact.mjs` and an app's launcher still run, so `exact.mjs new` and `setup`
+work before the install.
 The web artifacts build with a pinned nightly Rust and its std sources (LLP 1047);
 everything else uses `rust-toolchain.toml`'s stable. `host/web/build.mjs` prints the
 install commands when they're missing:
@@ -575,7 +578,8 @@ requests share that hold's original deadline. SIGKILL cannot run this cleanup.
 `app.json`'s `preload` maps names to requests of shape `{ url: string,
 method?: string, headers?: { [name]: string }, body?: string,
 timeoutMs?: integer, when?: "start" | "foreground" }` (LLP 1162.000 D2).
-`method` defaults to `GET`, `when` to `"start"`. URL, header values and body may
+`method` defaults to `GET`, `when` to `"start"`. The bake refuses `CONNECT`, `TRACE`
+and `TRACK`, which fetch forbids. URL, header values and body may
 reference a kept secret as `{secret:NAME}`, except in a URL’s scheme or authority;
 write `{{` for a literal brace. `{env:NAME}` references a setting declared in the
 manifest's `env`, including in a URL's origin. It must have a build value (a
@@ -792,6 +796,11 @@ segment and an empty one is none: `notes://post/42?x=1`,
 fragment kept (LLP 1038 §3). Expo's `Linking.createURL("/post/42")` writes
 the three-slash form. Android matches the declared spelling and its lowercase form,
 and refuses a scheme declared in both `urlSchemes` and `protocol_handlers`.
+On the painted hosts (Android, Linux, Windows), a warm link that the app
+owns but that matches no route goes to the `notfound` route, with its query
+and fragment kept. A link is the app's under its web mount, on a verified
+link origin, in a declared `urlSchemes` scheme or, on Android, in a
+`protocol_handlers` template. Any other URL is refused, and a cold one opens at the root.
 
 For packaged-only Apple registration, add `"distribution_only": true` to an
 entry, for example `{"protocol":"notes","url":"/open?u=%s","distribution_only":true}`.
@@ -1626,7 +1635,11 @@ and an Apple touch icon (the smallest opaque square PNG of at least 180 px, else
 the largest). Android centres a square `maskable` PNG of at least 432 px at 82.5 dp on
 a 108 dp layer. For fully opaque artwork, a low-resolution copy extends the local edge
 colours into the margin. If any pixel has transparency, the background uses the light
-launch colour, or the top-left pixel’s RGB when none is named. A square `monochrome` supplies the themed layer,
+launch colour, or the top-left pixel’s RGB when none is named.
+`host.android.iconBackgroundColor` (an opaque `#RRGGBB`, with no alpha and no dark-scheme
+colour) sets the background plate of the Android adaptive launcher icon. It wins over the
+colour taken from an opaque icon's artwork and over `background_color` behind a translucent
+icon. Another value or format is refused, and changing it requires a new Android build. A square `monochrome` supplies the themed layer,
 a square `any` of at least 192 px the legacy fallback, and a 16:9 `any` of at least
 640×360 px the TV banner. tvOS takes the brand assets in the app's catalogs, else a 5:3 `any` of
 at least 1280×768 px (an 8:3 and a 29:9 one give the Top Shelf images); the
@@ -1723,6 +1736,11 @@ on it, and the Android launch window is it, with the bars' icons dark over a lig
 three places for the browser's toolbar. The `manifest.json` a browser reads has
 only the W3C members, so a colour named for light alone is not in it.
 
+On iOS, `verify`'s launch note also covers a colour the build read from the app's own
+background when `app.json` names none: where the first screen's ground differs, the note
+says something the build cannot see may cover it and names the `app.json` members to
+write. The note is not a finding and is not counted, even under `--strict`.
+
 From Android 12 the launch window (the starting window) shows the launcher icon
 in its middle, as every app's does. `host.android.launchImage` replaces it:
 `{ "src": "<png>", "width": <dp> }` is a picture `width` dp wide, which the
@@ -1732,7 +1750,8 @@ whose launch window has no icon, the picture is centred on the window. `false`
 shows no icon in either appearance. Both hosts accept a dark PNG inside `launchImage`:
 `{ "src": "mark-light.png", "width": 128, "color_scheme_dark": { "src": "mark-dark.png" } }`.
 Each picture uses the parent's width and its own aspect ratio. Without a dark PNG the
-same picture appears in both schemes. Changing a colour or picture requires a new native build.
+same picture appears in both schemes. Each `src` must name a PNG file inside the app
+directory: an absolute path, a path or link that leaves the app, and a folder are refused. Changing a colour or picture requires a new native build.
 On iOS the picture is in the app's asset catalog, and its light version also lies beside
 the catalog as PNGs at 2x and 3x. The system service that draws launch screens keeps the
 catalog it first read for an app until the service restarts, and finds a picture that
@@ -1796,7 +1815,8 @@ compiled, when the app builds in its own `target/` (`~/.cache/exact/kept-crates`
 crate edited, pulled or switched since compiles again, across Apple, Android, Linux and Windows development-trust builds).
 A generation copies one target directory's units from
 `<profile>/build/<package>/<hash>/` with their fingerprints, outputs and times. An app's own crates are
-never kept; a checkout unused for 14 days, or gone, is forgotten,
+never kept; a build with `CARGO_TARGET_DIR` set keeps no crates, since such a target may be
+shared, and takes only registry crates; a checkout unused for 14 days, or gone, is forgotten,
 `EXACT_KEEP_CHECKOUT=0` (`EXACT_APPLE_KEEP_CHECKOUT=0`) keeps registry crates only, and `EXACT_KEPT_CRATES=0` disables the store. Delete either
 directory to compile everything here. Every production Apple build (`--release`,
 `--archive`, `exact release`, or `EXACT_UPDATE_TRUST=production`) uses the whole-module
@@ -2157,7 +2177,9 @@ The tools origin is a public bucket that `bun scripts/tools.mjs publish --watch`
 the producer's Mac, which holds the signing key. A checkout reads it at the public https URL
 that `scripts/tools.mjs` pins with the producer's public key; `EXACT_TOOLS_ORIGIN` names a
 mirror of it. Until both are pinned, nothing is downloaded, and a machine without Rust uses a
-set `bun scripts/tools.mjs keep` built. The origin keeps each commit's lookup for 90 days; an
+set `bun scripts/tools.mjs keep` built. A set that `keep` built and verified on this checkout wins over
+the checkout's fresh debug build. A fresh debug build still wins under `RUSTFLAGS`,
+`CARGO_ENCODED_RUSTFLAGS` or `CARGO_PROFILE_DEV_*`, and for `exact contract forma serve`. The origin keeps each commit's lookup for 90 days; an
 older checkout finds a set only among the newest, and only if its inputs are that set's.
 
 For a source build, the scoped setup installs the pinned stable and nightly Rust, the nightly's `rust-src`,
@@ -2387,6 +2409,18 @@ requires them; an APK without them uses Android's debug key and cannot be
 submitted to Play. Passwords are passed through the environment, never as
 Gradle command arguments (LLP 1030.003 D6, D8).
 
+`bun exact.mjs lock` checks an existing `gradle.lockfile` through Gradle without building
+an APK and reports `current`, or names the tools it needs; it never rewrites the lock. A
+build refuses a lock that lowers a dependency of the Android shell
+(`Gradle lock lowers shell dependency`), naming the declaration, the locked version and
+the command that refreshes the locks: `--write-locks`.
+
+`--split-bake` on a signed production build (`--bundle`, or `--release` with an
+upload key and `EXACT_UPDATE_TRUST=production`) links the bake into a separate
+image instead of the Canvas library where the host supports it, so Cargo can reuse the
+compiled host across apps. A build with a supplemental Rust bundle keeps the linked
+layout. Any other build refuses the flag.
+
 `--release` selects optimization. For an APK you will distribute, also set
 `EXACT_UPDATE_TRUST=production`; `--bundle` sets it itself. With
 `deploy.store.android` absent or `"0"` the APK has no update store, so every
@@ -2574,6 +2608,11 @@ prefix of it. A prefix that matches no stream or several streams is refused.
 update and publishes nothing. It exits 0 only when every kept stream can take
 it, and it cannot be combined with `--watch`.
 
+If a stream's binary provably cannot run the update, `push` names what the binary lacks,
+leaves that stream as it is and publishes the rest. A new binary that has what the old
+one lacks starts a new stream. Missing, unsigned or mismatched evidence still refuses
+the whole push, as does a push that no stream can take.
+
 When `push` discovers a missing head with signed release history, it stops
 before publishing to any stream. Run `deploy` to repair the head.
 Keep the original production build receipt so `deploy` can restore missing
@@ -2591,8 +2630,9 @@ and `--platform <p>`, repeated, publishes only the platforms named.
 
 `deploy` publishes the commit at `HEAD` of the app's repository and refuses
 when the files it reads differ from that commit. Files git ignores count as
-source too, with two exceptions: the workspace Exact generates for the app
-under `.exact/`, which the snapshot builds again, and what Exact records of
+source too, with two exceptions: the workspaces Exact generates for the app
+under `.exact/` (including `.exact/package-gpu/`, one per package GPU module),
+which the snapshot builds again, and what Exact records of
 its own runs (`app.contract.d.ts`, its logs under `.exact/`). `--dirty`
 publishes the working tree instead; the table is marked `(DIRTY)` and lists
 what differs. An app's first build for a platform edits `app.json`: commit
@@ -2864,6 +2904,10 @@ Exact writes Info.plist keys and entitlements from grants, named manifest fields
 packages and build inputs (LLP 1069.008 D4). Every `host.ios.entitlements` and
 `host.macos.entitlements` key is refused.
 
+`device.geolocation-service` adds a foreground location session: iOS's `location`
+background mode and Android's foreground location service. It needs `device.geolocation`
+and is refused beside `device.geolocation-approximate`.
+
 `host.ios.infoPlist` and `host.macos.infoPlist` take a vendor SDK's configuration
 keys, the ones a library the app links reads from its bundle:
 
@@ -2890,6 +2934,11 @@ keys, the ones a library the app links reads from its bundle:
   updates. The deploy table and the install page list each key under what the app
   can reach.
 
+An App Clip (`host.ios.appClip`) signs on-demand install, so the clip's profile must
+allow it. The app names its clip only when the app's signing profile lists the clip, so
+make that profile after you register the clip's App ID. A distribution build with an
+older app profile says so (ITMS-90876).
+
 For Apple's SKAdNetwork attribution keys on iOS (`SKAdNetworkItems` and
 `NSAdvertisingAttributionReportEndpoint`), use `host.ios.adAttribution` instead of
 `host.ios.infoPlist`:
@@ -2905,6 +2954,14 @@ Each identifier in `skAdNetworkIds` must be unique and lowercase (`<id>.skadnetw
 and `reportEndpoint` must be a bare `https://` origin. Both keys are written only to the
 main iOS/iPadOS app bundle (never tvOS, App Clip, or macOS), listed in the reach table,
 and recorded as binary inputs.
+
+`host.ios.calls` sets the CallKit provider's defaults for a cold VoIP push launch:
+`supportsVideo`, `includesCallsInRecents`, `maximumCallGroups`,
+`maximumCallsPerCallGroup`, `supportedHandleTypes` (`generic`, `phoneNumber`,
+`emailAddress`), `ringtoneSound` and `iconTemplateImage`. The build writes them to the
+main iOS/iPadOS bundle only. The grant `device.calls-push` needs `device.calls`
+beside it, names no purpose, signs `aps-environment`, and wakes the app on a VoIP
+push. The bake refuses the grant without a root `callincoming` handler from `@exact/calls`.
 
 ### Language and direction on macOS
 
@@ -2982,6 +3039,18 @@ Start `bun host/web/dev.mjs` and open a printed URL in your browser. Its build
 outputs belong to that app's loop and target. `test web`, `verify web` and
 automatic builds for `agent web` each use a temporary directory of their own,
 removed when the command exits; they can run beside the loop.
+
+`bun exact.mjs dev` runs the same dev loop in the foreground and prints single-key
+shortcuts: `i` iOS, `I` pick a simulator, `m` macOS, `a` Android, `w` browser, `r` reload,
+`l` logs, `q` quit. `--ios`, `--mac`, `--android` or `--open` launch a platform once the
+server listens; `--no-interactive` turns the keys off.
+
+A development `ios --run` or `mac --run` without `--url` connects to a dev loop already
+running for the app and prints its URL; `--no-live` launches the app standalone instead.
+A development iOS `--run` reuses the existing simulator build when nothing changed since
+that build, or only the Contract or TypeScript did; `--rebuild` forces a full native build.
+`--pick` chooses a simulator on a TTY, and `--logs` streams the simulator app's logs until
+Ctrl-C. `--logs` needs a simulator `--run`, and `--pick` takes neither `--device` nor `--json`.
 
 Build and launch the app's native client with that same address:
 
@@ -3635,7 +3704,9 @@ writes never start.
 On Hermes each turn of an answer has 100 ms of its own time by default: its call, or its
 resumption after a `fetch`, storage step or yield it awaited, until it awaits
 the next. Its own time is the calling thread's CPU clock where the platform keeps
-one, so a turn that waits on a blocked host call spends little of it; a turn may
+one, held to the turn's wall time (a CPU clock that reads more than the wall, as
+a translated simulator's can, counts as the wall time), so a turn that waits on a
+blocked host call spends little of it; a turn may
 still take at most ten budgets (1 s) of foreground wall clock (wall time while
 the page is backgrounded or frozen does not count against this backstop, while
 the CPU budget still applies). A turn over either is refused
@@ -4211,6 +4282,10 @@ and duplicate names are refused by name before opening. Names are case-sensitive
 The mapper's `event.protocol` (Rust `Message::protocol`) reports the selection
 on `open` and each message; receive-only hosts report it on each message.
 An omitted or empty list preserves an ordinary socket with an empty selection.
+Protocols on anything other than a WebSocket stream are refused with
+`exactProtocols: only a WebSocket stream takes protocols`, also when a Rust module
+answers such a request. A Rust module's stream must be independent: an ordered
+stream is refused with `an ordered stream cannot cross the Rust module seam; answer Answer::stream`.
 If protocols were offered, a missing selection fails the connection, as does an
 unoffered selection, following the
 [WebSocket opening handshake](https://websockets.spec.whatwg.org/#opening-handshake).
@@ -5510,7 +5585,9 @@ once no player is left.
 A call keeps its category, mode and options when a sound or player ends, and
 leaves activation to the system until its last claim ends and the system
 deactivates it. Either playback value can continue in the background with
-`"audio"` in `host.ios.backgroundModes`.
+`"audio"` in `host.ios.backgroundModes`. The manifest refuses `"voip"` there: that
+mode comes from `device.calls purpose.<key>` beside `device.microphone purpose.<key>`,
+and production builds admit `device.calls`.
 
 A `video` pauses on Home on iOS and Android by default.
 Set `audiovisualBackgroundPlaybackPolicy="continuesIfPossible"` to keep its
@@ -5842,7 +5919,12 @@ answers again when the displays or the window's display change;
 `getPointerPosition()`, a send, answers `screenX`, `screenY`, `clientX`,
 `clientY` and the display holding the pointer with its `clientRect` in the
 viewport (LLP 1178). The line is `device.window-management`; only the web
-asks, from a press. [Recipe](recipes/displays.md).
+asks, from a press. `getWindowBounds()`, a send, answers a `WindowBounds`:
+the outer frame's `screenX` and `screenY` in the display list's coordinates and
+its `outerWidth` and `outerHeight`, title bar included. macOS and the web answer
+it (on the web from the browser window, else `NotSupportedError`); Linux, Windows,
+iOS, Android and the terminal do not support it. [Recipe](recipes/displays.md);
+[docking a window](recipes/window-bounds.md).
 
 | host | read through |
 | --- | --- |
@@ -5928,7 +6010,8 @@ a canvas's pixels go to a file (below).
 registers `board`: `app.ts` exports `surfaces`, each surface's name and its
 number of arguments, and `draw(surface, args, ctx, frame)`, which draws on `ctx`
 with `CanvasRenderingContext2D`'s names and returns `true` to be asked for
-another frame (LLP 1056).
+another frame (LLP 1056). As in Chrome, `ctx.font` holds a size to 10000px, and
+reads the size back with at most six significant digits.
 
 `args` holds the call's values in order, or an object by the argument names
 when the call names them (`surface=pin(at=spot, label=title)`). On every host
@@ -6856,7 +6939,10 @@ chosen by); a file another program replaced at its name is not the
 document, and the app's own `atomicWriteFile` carries the entry to the file
 it wrote, from Rust or TypeScript. When the kept set cannot be saved, that
 write fails after writing the file, and writing it again keeps it. A path whose entry is gone
-refuses `ENOENT`: ask the person to choose again. Without `doc.keep`
+refuses `ENOENT`: ask the person to choose again. `forgetDocument` refuses
+with `storage: could not save kept documents` and the OS error when the
+kept set cannot be saved; that is not `ENOENT`, and calling it again
+retries. Without `doc.keep`
 both calls are refused. Under the agent on a Mac the kept set is the
 drive's scratch store (`--storage`), never the person's.
 
@@ -7158,7 +7244,10 @@ own `grants`, which the star does not override. Imports resolve through
 Rolldown, to the file the bundle runs.
 Re-exports follow ECMAScript export resolution: a loop through star exports
 keeps searching, ambiguous bindings are refused, and a star never exports
-`default`. A cycle through constant initializers is refused. `app.ts` declares
+`default`. A cycle through constant initializers is refused. A destructured export
+(`export const { LINE } = …`) is no constant the build reads: reading it is
+refused with `require a top-level const`, and an `export *` beside it does not
+supply the name. `app.ts` declares
 the grants explicitly; importing a module adds no grants. The captured export
 becomes the resolved string, so mutating an imported array at run time cannot
 change it. The rewrite preserves initialization of imported and re-exported
@@ -7332,7 +7421,10 @@ module's bytecode into the executable, so an edit to the Contract or the TypeScr
 compiles no Rust; there `module.rs` has no `REVISION`. With a store (`"A"`), a signed update carries the module pair under
 `typescript/` (`app.module.json`, `app.hbc`); it needs the binary's TypeScript runtime
 and exactly its grants. An app with both a TypeScript and a Rust module still sets its
-`deploy.store` entries to `"0"`: signed delivery of both is not implemented.
+`deploy.store` entries to `"0"`: signed delivery of both is not implemented. The exception
+is a composed app whose embedded Rust (`rustMode` `"off"`) owns no Contract sources: it
+takes signed TypeScript updates, and its Rust stays bound by `dataCrate` in the
+compatibility cohort.
 
 The web crate links `exact-js-web`, not Hermes. Include the generated constants
 and artifacts, then use the host macro's factory and paired-artifact arguments:
@@ -7688,6 +7780,11 @@ named in app.json's `rust.module.package` (Update Lab's `logic/`), which supplie
 `app.ts`, that crate also carries the data crate's `RUST_SOURCES`, which the web reads from the module:
 `exact_logic_abi::export_sources!(field_log_data::RUST_SOURCES);` beside its `export!`.
 
+The dev loop (`bun exact.mjs web`) builds the app's Rust module at a `web-dev` profile: opt-level 1, no
+whole-module LTO, 16 codegen units, incremental, and no `wasm-opt`. The module is larger than a production one and
+rebuilds faster. It carries a custom section, `exact.dev-module`, and a production build refuses a module that has
+it: give `--data` or `--plan` a build made without `--dev`.
+
 The crate sits beside app.json and joins the workspace exact2 generates: its `Cargo.toml` sets
 `package.workspace = "../.exact/shells"` and takes exact2's crates as workspace dependencies
 (`exact-runner.workspace = true`; `contract.workspace = true` for a build script). Any other crate of
@@ -7699,6 +7796,10 @@ generated under `.exact/shells/` and link it; without `app.ts` they link no Java
 &[&str]`, TypeScript the rest. `exact new <path> --rust` writes such an app: `data/`, whose type answers
 the starter's source (the view's shapes are generated into it by `contract rust`), and `rust.data`.
 
+`rust.data.packages`, optional, is an array of native module packages (`["@exact/clipboard"]`) that the data crate
+calls directly when neither Contract nor `app.ts` imports them. Host builds link the listed packages, and a name that
+does not resolve to a module package is refused with `app-rust-data-package`.
+
 `cargo test`, `cargo clippy` and rust-analyzer work in `data/` once a verb has written `.exact/shells/`
 (`bun exact.mjs lock` writes it): exact2 also writes `rust-toolchain.toml` and `.cargo/config.toml`
 beside app.json, listed in `.gitignore`, so they use exact2's compiler and the app's `target/`. The
@@ -7707,6 +7808,9 @@ then stops and says to run `bun exact.mjs lock`, which captures `Cargo.lock` bes
 Run it again when a dependency changes: the lock keeps the versions it holds and takes exact2's for each
 package new to it. Cargo treats both as locked: to use a feature such a version lacks, require a version
 that has it.
+
+A web wasm or watchOS build compiles std from source and refuses a Cargo configuration that names a lockfile
+(`resolver.lockfile-path`, or `CARGO_RESOLVER_LOCKFILE_PATH`) before Cargo runs. Unset that setting or variable.
 
 An app that `exact new --rust` made with `apple/` and `web/` crates and a root `Cargo.toml`, or one that
 copied the generated workspace up only for a data or GPU crate, moves by hand:
@@ -8079,6 +8183,12 @@ Apps with heavy per-pixel CPU work outside `tiny-skia` can choose `speed`. Games
 `size` and `balanced` because their generated Cargo workspace has neither
 profile.
 Development builds keep `host-dev` (LLP 1047.001 D9).
+
+Every Android build keeps only the locales of the app's `strings/<locale>.json`
+tables plus `en`, and drops the other translations of AndroidX and libraries. An app
+with no `strings/` keeps them all.
+`host.android.locales` in app.json lists BCP 47 tags to keep instead, and `[]` keeps
+every translation.
 
 An unset `EXACT_UPDATE_TRUST` bakes development trust. A development binary
 admits unsigned heads, so it checks only an origin named by

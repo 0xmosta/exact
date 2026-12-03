@@ -224,10 +224,13 @@ by exact name with `symbols file.contract --name name`.
 After compiling, build and drive the actual app. From an `exact new` app:
 
 ```sh
-bun exact.mjs test web                          # the app's *.test.contract; builds a stale web app first
+bun exact.mjs test web                          # the app's *.test.contract and tests/*.test.contract; builds a stale web app first
 bun exact.mjs agent web tree "tap add" state logs "screenshot out.png"
 bun exact.mjs agent web --size 390x844 "screenshot phone.png"   # a phone-sized viewport
 ```
+
+`test --only <pattern>` runs only the tests whose name contains that text. `verify` runs
+named test files as a partial, unrecorded run.
 
 `bun exact.mjs verify` also checks the app's own Rust crates, such as `data/` and
 `gpu/` (its host crates, such as `ios/` and `web/`, are skipped, and an app with none
@@ -239,6 +242,9 @@ always fails `verify`. Formatting and clippy findings are reported, and they fai
 `bun exact.mjs test rust [-- <cargo test args>]` runs the same three checks alone.
 It needs no UI host build and no `node_modules`, and it fails on any formatting,
 clippy or test failure. It exits 2 when the app has no Rust crates of its own.
+
+`verify ios --touch platform` sends every test tap through XCTest; drags, swipes and taps
+on the app's own native views (its iOS modules and hatches) already go through it. Other hosts refuse the flag.
 
 On macOS and the iOS simulator, `agent` and `test` check the native build once
 at startup and use it for every launch, including an authored test's `reload`
@@ -312,6 +318,8 @@ On a simulator a `window` screenshot's pixels are the display's (`pixels="displa
 glass, blur and the keyboard as the device draws them. So are a plain one's where glass
 or a blur lies in the page; where the display cannot be read (the app not in front, an
 overlay) the reply says its materials are approximate, and why.
+On the web a still `screenshot` holds finite animations at their end, and its reply adds
+a `note` that says so. A timed film (`over <ms> every <ms>`) shows motion in flight.
 
 Inside the Exact checkout, for Caltrain:
 
@@ -567,6 +575,9 @@ component Cart
   and the return type are explicit, after `:` (not `->`). Its body is one expression over
   its parameters and standard calls (including `performanceNow()`), without component-state
   capture or recursion. Pass an app value in; do not invent an ambient reference.
+  Each `fn` call expands inline. A call that nests past 32 levels, or whose expansion passes
+  4096 calls or 32768 expressions, is refused at build time (`lower-fn-depth`, `lower-fn-size`).
+  Move shared work into a `derive`.
   A `fn` named like a standard function (`fn indexOf`) shadows it in every
   free call of the app, so a standard function added later never breaks an
   app that had the name first; an action or a host command keeps its own rule.
@@ -679,6 +690,11 @@ it. An independent tab or a link with `target="_blank"` starts fresh. A named
 window with an opener initially receives a copy and then keeps its own values.
 AppKit and UIKit restore the values when the system restores the window or scene.
 
+On the Mac a named window reopens at the frame it was closed with, and a
+`link href="#keys" target="other"` opens the window `other` at the current route with
+the fragment, as a path does. There a mouse click on a link in a paragraph's text reads the
+`target` written with the link.
+
 ### A remembered setting: `persist`
 
 A root `state` that ends in `persist` is kept across launches (LLP 1116 D5), as
@@ -737,6 +753,9 @@ states. This gives the editor three responsibilities:
   "submit on Return": a form submitting on it submits on a tap away from the
   field (an eye, a "Forgot password?"). Submit on Return with `submit`, which
   runs on Return alone, after the commit (and never for an IME's Return).
+  On iOS, Return in a field whose `enterkeyhint` is `next` moves the focus to the next
+  field, unless the submit action already moved the focus (a `focus("id")` on another
+  field or a `blur()`): then the focus stays where the action put it.
 
 For a live filter, assign the accepted text in
 `input`, including when it equals the previous value. For example:
@@ -1122,6 +1141,11 @@ app=docs/recipes/progressive-tabs
 bun scripts/build-linux.mjs "$app"
 bun scripts/agent.mjs linux --app "$app" 'tap compare' 'tap tab-explore' 'clock until state pending == [] within 60000' logs
 ```
+
+An app's Linux host is the binary its `linux/` crate builds from `src/main.rs`. The build
+refuses an app with none before Cargo runs and exits 1, with `<app> has no Linux host:
+<crate> builds no binary from src/main.rs`. It also exits 1 if the build leaves that
+binary missing.
 
 While B waits, release both replies in A within 60 seconds. After both `Held` lines,
 type `/rows/Stocks 200` and press Return, then `/history/Stocks 503` and Return.
@@ -1524,6 +1548,11 @@ existing rules for opening and replacing its transport.
 
 A native app has 16 network stream slots. Long polls, event feeds, WebSockets, listeners and running uploads each use one. Use one poll carrying changes for all open documents. Desktop apps have 16 additional slots for streaming children.
 
+On Android, Linux and Windows, fetch, transfers, WebSocket upgrades and remote images send a default
+`User-Agent` of the form `<Name>/<version> (<OS>)`, such as `WeatherLight/2.3.4 (Android)`. It has no device model or
+OS build. On Android 14 and later an `https` image is fetched by the platform, which sends its own. A `User-Agent` header the request sets wins. On Android, when the default network is replaced or lost, every
+live WebSocket closes abnormally (code 1006, `wasClean` false), so a `close` handler can reconnect over the new path.
+
 A bidirectional WebSocket uses a resource's TypeScript
 `fetch(url, { exactStream(event, socket) { … } })` (LLP 1016.000 D7).
 Keep the handle in module state by resource identity; after its `open` event,
@@ -1853,7 +1882,11 @@ For a switch that asks for confirmation, call `authenticate(reason=)` from
 `@exact/local-auth` first and wait for it to succeed before calling `store.protect`.
 The store's presence policy controls access to the secret.
 `await store.unprotect(name, { reason })` shows the platform's sheet before turning
-the lock off. `store.set` keeps every write in the name's state, a rotated token's too.
+the lock off. A `store.unlock`, `protect` or `unprotect` call that the app aborts or lets go
+leaves its name's queue and rejects with `AbortError`: a queued call never asks the person,
+a withdrawn agent `presence` ticket ends as cancelled, and the next call on the name runs
+at once. A call whose platform check has already started keeps its place until the platform
+answers. `store.set` keeps every write in the name's state, a rotated token's too.
 Keep the value out of every answer: an answer is kept and shown. The web keeps no
 locked secret yet: a name that must be locked is refused there, and
 `localAuthStatus().presenceSecrets` is false. Under the agent the sheet is a
@@ -2919,7 +2952,10 @@ The list's `reachstart` and `reachend` fire when its content edges (the lead's
 start and the trail's end, when present) come within `reach-margin` of the port
 (one port by default),
 and further ahead while a fling travels toward it; page from them rather than from
-`scroll` (`docs/reference.md`, "Intersection visibility"). A vertical list needs `height`, `max-height`
+`scroll` (`docs/reference.md`, "Intersection visibility"). A `scroll-start="end"` list
+fires no `reachstart` while it is still opening at its end; a short list whose settled
+height leaves its first row within `reach-margin` of the port fires it once, after the
+opening settles. A vertical list needs `height`, `max-height`
 or a growing `flex`, which may be computed (`max-height=(narrow ? "320px" : "640px")`).
 A percentage bounds it only against a definite containing-block height (a plain
 `column` is content-sized), and the bake refuses (`bake-scroll-unbounded`) only a
@@ -2950,6 +2986,14 @@ same forms) is where its `scrollIntoView` aligns a row, as CSS's snapport:
 with `scroll-padding-top` equal to a header's height, the first row's
 `block="start"` is `scrollTop` 0. Any scroll container takes it, not only a
 virtualized list.
+A scroller's `border-radius` clips its content on iOS and macOS as it does on the
+web: at the padding edge, whose corners are the box's less the borders beside them.
+A translucent border shows the box's background under it and none of the content,
+and the scroll indicators stay inside the border. No wrapper with `overflow="hidden"`
+is needed.
+A scroller whose content flows from the end of its axis (`column-reverse`,
+`row-reverse`) opens at `scrollTop` 0 at that end, and its overflow is reached at
+negative offsets, as in CSS, on iOS, macOS, Android and the painted hosts.
 For snapping (LLP 1008 §9), put `scroll-snap-type` on the scroller: `"x
 mandatory"`, `"y mandatory"` or `"both mandatory"`, or the axis alone (`"x"`,
 which is CSS's `x proximity`: it snaps only near an area). Put
@@ -3014,7 +3058,10 @@ type. Each handle names the list with `reorderFor`. A settings row moves within
 its own section. Its action gets the next keyed row in that section, or `none`
 at the end. Both event IDs name the settings list.
 Virtualized lists that share a `reorderGroup` (each with a `reorderdrop` and an
-`id`) exchange rows. The drop fires once on the list the row lands in, with
+`id`) exchange rows. A grouped list builds every row and reorders only within
+itself, so the build refuses a `reorderGroup` on it. Remove `reorderGroup`, or
+write `list appearance="none" virtualized=true` without `listStyle`, with its
+sections flattened into one keyed `for` directly in the list. The drop fires once on the list the row lands in, with
 the dragged row's key, then the key it lands before (`none` at the end) and,
 for an action taking one more parameter, `ReorderEvent { from, to }`.
 The action decides where the row goes: a board whose cards join the bottom
@@ -3033,7 +3080,11 @@ accessibility moves use the same signal. Give each grip `touch-action="none"`
 and no `press`, `pan`, `pointerdown` or `key` of its own, so the host's keys
 (Space, the arrows, Enter, Escape) work on it. The host draws the lifted row,
 holds the drop until the move shows (a second at most) and scrolls the lists
-near their edges; do not build card drags by hand. Lists nest one level deep; an inner vertical list needs a literal
+near their edges; do not build card drags by hand. On the web, a touch or pen
+press on a grip that lets the browser pan vertically scrolls until it is held
+(the browser's long-press, or 500 ms), so a quick swipe scrolls and keeps the
+order. A grip with `touch-action="none"` lifts at once after 8 px of movement,
+as does a mouse. Lists nest one level deep; an inner vertical list needs a literal
 `height` or `max-height`. Do not revive the removed legacy `item-height`
 windowing mechanism. Rows inserted, removed or resized above what the reader
 sees keep the reader's place, as CSS scroll anchoring does; a list at its start
@@ -3073,7 +3124,9 @@ buttons to switch. Its first `text` is the title, its second is the subtitle, an
 its one `image "symbol:…"` is the symbol. Raster faces need
 `appearance="none"`: the graphical plan is shared, and macOS and Linux do not
 paint a native raster face yet. These are semantic face data, not layout
-children. An image-only face needs a nonempty `aria-label`. With
+children. An image-only face needs a nonempty `aria-label`. An image inside a
+title's or a badge's text reads as the image's `aria-label`; an image with no label, or
+one that is `aria-hidden` or not `visibility: visible`, reads as nothing. With
 `flex-direction="row"` (or absent), an image before/after the texts is
 leading/trailing; with `flex-direction="column"` it is top/bottom.
 
@@ -3130,6 +3183,10 @@ row (a dialog's command, a custom one) keeps HTML's own activation. On the web
 the rule takes the row as it is at the click: a press that changes a row from
 naming a popover to naming something else still opens that popover, and one
 changing it the other way leaves the popover nested.
+
+On the web, a menu that a pointer opens highlights no row until the pointer or a key
+moves to one, as on the Mac and iOS (a row with no button style, or any row under forced
+colours, shows the browser's focus ring at once); a menu that a key opens highlights its first row.
 
 On macOS, iOS and the web, an action can call `showModal(id)` or `close(id)`
 for a `dialog`. macOS and the web follow the invoker's modal focus path. On
@@ -3255,9 +3312,11 @@ lists any literal colour, font size or weight an app's `.contract` files still w
 | the same, `listStyle="sidebar"`, a list of places to go (folders, sections) | UIKit's sidebar list (`.sidebar`) at every width: its ground, no separators; the web, the Mac and the painted hosts draw the plain list |
 | a `section`'s `header` holding boxes of your own, not one `text`: `header` › `row gap=8 align-items="center"` › a sized `image` (or a box around one) and a `text` | UIKit's header holding your views (an avatar beside a name), laid out as you wrote them and starting at the cell's margin, so write no padding at its ends; a `padding-left` or `padding-right` you write is from the card's edge, as UIKit's header view spans the card (16 for a hand-built view pinned 16 inside it). Above and below them is UIKit's header inset, 10 points; `padding-top` and `padding-bottom` on the `header` replace it (12 for a hand-built header view's). Pinned in a plain list as a one-text header is, and one VoiceOver heading named by its texts (a header that holds a button keeps each part its own element). Several bare `text`s are refused: put them in a `row` or a `column`. A `footer` holds one `text` |
 | `position="sticky" top=0` on a grouped list's section `header` | UIKit's header pinned to the list's top while its section's rows scroll under it (`pinToVisibleBounds`), as a plain list's are by default; unsaid, an inset grouped list's header scrolls away with its rows, as UIKit's does |
+| `-exact-list-insets-reference`, `-exact-list-section-insets-reference` and `-exact-list-supplementary-insets-reference` on a grouped list, each one of `automatic`, `none`, `content-inset`, `safe-area`, `layout-margins`, `readable-content` | The region the list's layout, its sections, and their headers and footers are inset from, as UIKit's `contentInsetsReference` and `supplementaryContentInsetsReference` (`content-inset` is `none` on the list's layout). A reference the list stops saying returns to `automatic`. These forms are not layout and are not inherited |
+| `-exact-list-cell-margins` and `-exact-list-background-insets` on a grouped list's row, each one to four lengths in `padding`'s order, with no percentages | The row's content margins (`directionalLayoutMargins`) and background insets (`backgroundInsets`), start and end resolved against the list's direction. A row that says neither keeps UIKit's choice |
 | `list` with no `appearance`, its rows down the page (each child is a row) | a plain list's cells: UIKit's separators, the cell's grey ground while a row is pressed, the row selected under the screen it pushed. Draw none of it, and no inset either: a row's content stands at the cell's margin (16 at each end; UIKit's, 20 in an iPhone's landscape) where you write no padding, the row `border-box` (LLP 1138); write a padding to choose your own. The row is your box; a border you write on a row is yours and replaces the separator there (`border-bottom="none"`: none), and `appearance="none"` keeps rows of your own (a transcript, a feed of cards). The Mac shows a table, the web and the Linux desktop one line between rows, Android none (LLP 1115.000 D16) |
 | `delete=remove(id)` on either list's row (`disabled` beside it: no delete) | the cell's swipe action Delete, which a full swipe performs (`contract vocab swipe`) |
-| `input type="checkbox" switch` | `UISwitch`; in a grouped list's row, the row and its switch are one VoiceOver element, as a Settings row is, named by the row's `aria-label`, else the switch's, else the row's text |
+| `input type="checkbox" switch` | `UISwitch`; under Android's Material look, Material 3's switch (52 by 32 dp track); in a grouped list's row, the row and its switch are one VoiceOver element, as a Settings row is, named by the row's `aria-label`, else the switch's, else the row's text |
 | `input type="radio"` (the radios of one `name` are a group) | the SF Symbols circle, filled at its centre when checked, at body size; in a grouped list's row no circle but the row's checkmark, which a tap on the row moves (LLP 1115.000 D13.2) |
 | `input type="range"` (as wide as what holds it; in a `row`, `flex=1 min-width=0` beside its label) | `UISlider`. VoiceOver's swipe up or down moves it by a written `step`; with no `step`, by a twentieth of the span and at least 1; under `step="any"`, by a twentieth of the span. For a move of your own and a free drag (a seek bar: 10 s a swipe), write `step="any"` and a `key` handler that changes the value on the arrows and calls `preventDefault()`. The swipe is that keydown first, as a screen reader's step is on macOS, Android and Windows and as a keyboard's arrow is: ArrowRight raises and ArrowLeft lowers (swapped where the range's `direction` is `rtl`), and a prevented one leaves the move to the handler. In a test on iOS, `type "seek" key "ArrowRight"` (or `"ArrowLeft"`) is the swipe: the slider's own accessibility increment or decrement, whichever sends that key, with the slider's step where nothing prevents it. Its `down` and `up` halves are that step's keydown with the move, then its keyup, and `for <ms>` repeats the move as a held key does. A range with `appearance="none"` shows no `UISlider`, and the arrow at it is a keyboard's: its `key` handlers hear it and the host moves nothing. On the other hosts the same line is a keyboard's arrow, which runs the same handler; there a screen reader's step is covered by the host's own tests, and on a Mac with keyboard navigation off an arrow nothing prevents does not move the slider. On the web, VoiceOver in iOS Safari steps a range itself and sends no key |
 | a box you draw with `role="slider"` or `"spinbutton"`, `aria-valuenow` (and `aria-valuemin`, `aria-valuemax`, `aria-valuetext`), `tabindex=0` and a `key` handler for the arrows | one adjustable element. VoiceOver's swipe up and down (and TalkBack's and Windows' adjust) are a keydown and keyup at it, as Safari sends them to an ARIA slider: ArrowUp and ArrowDown for a spin button or an `aria-orientation="vertical"` slider, else ArrowRight and ArrowLeft (swapped where the slider's `direction` is `rtl`). The handler changes the value, so a screen reader needs no − and + buttons |
@@ -3275,10 +3334,11 @@ lists any literal colour, font size or weight an app's `.contract` files still w
 | `role="radiogroup"` of `button role="radio" aria-checked=…`, each one text or image (a value chosen from a few) | `UISegmentedControl`, as a tablist's; never a tab bar (LLP 1116.004 D5.2). Android draws Material's segmented buttons (two or more radios: equal shares of the row, the checked one filled with a check), and the Linux desktop and Windows the web's track with the checked radio raised on it. Keys of your own design: a radio that paints itself (its own background, border or radius, LLP 1104 D2), or `appearance="none"` on the `radiogroup`, keeps its buttons as you paint them; on the web, iOS, the Mac and the painted hosts (Linux, Windows and Android’s reader), the group keeps one Tab stop (the checked eligible radio, else the first) and arrow keys that press the next or previous eligible radio (Left and Right swapped right to left); on tvOS the focus engine moves between them |
 | a route whose first child is a `header` holding one heading (`text role="heading"`; an `aria-level` alone is not one), a text after it and its buttons | the navigation bar. A level-1 heading (`aria-level=1`) is a large title, in a sheet too. Other levels give an inline title. The first text after the heading in the title's group is the subtitle ("Tabs and stacks") |
 | a readout of that header, outside a box around the heading (`role="status"`: words, symbols, dots and one `progress`) | an item on its side of the heading: `UIBarButtonItem(customView:)` holding the element's own views, laid out as written and live (LLP 1141.004), in the bar's type and ink where it says none, with no glass (`backgroundMaterial` its own) and in UIKit's "⋯" menu its name, dimmed. Any other element there (a spinner or a picture alone, a second text with words, a switch) fails the build of an app that ships iOS (`lower-header-item`), naming the repair. Android's top app bar and tvOS's bar leave a readout out, and the Mac draws the header in the page for one holding a spinner (warning `header-item-left-out` for the targets an app ships); an automatic size at most a third of the bar wide and 44 points high; desktop Linux and the web draw the header as written |
-| a route whose first child is a `header` holding buttons and no heading (readouts, a search field, a tablist and plain boxes around them too, nothing else) | the navigation bar with no title, its buttons trailing and the root's `navigationBack` control leading; a text or an image in it keeps the whole header in the page (`lower-header-no-bar`) |
+| a route whose first child is a `header` holding buttons and no heading (readouts, a search field, a tablist and plain boxes around them too, nothing else) | the navigation bar with no title, its buttons trailing and the root's `navigationBack` control leading; a text or an image in it keeps the whole header in the page (`lower-header-no-bar`); that includes a `text` with no words used as a spacer, so write a spacer as `view flex=1` |
 | a pushed route with no such `header` | a bar holding the system Back button alone (LLP 1115.000 D5.2) |
 | a route with `navigationBar="none"` | no navigation bar: a full-bleed screen that draws its own way back; the edge swipe still goes back unless the route's control named by `navigationBack` is disabled; [disable that control during a run](recipes/navigation-stack.md) to refuse Back |
 | a route with `navigationPresentation="modal"` | a sheet |
+| a route with `navigationPresentation="popover"` | on the web, the browser's own popover (`popover="auto"`, or `"manual"` for `closedby="none"`) beside its drawn anchor, with no scrim and the page under it live; under `auto` a press outside or Escape goes Back once. Without the Popover API, anchor positioning or a drawn anchor outside the route, or while another presentation covers it, the web draws the same sheet as a `modal` route |
 | a route pushed while a sheet is on top, with no `navigationPresentation` of its own | pushed inside the sheet, with the system Back; the sheet's swipe down, or a tap behind a `closedby="any"` one, closes the sheet with every route pushed inside it |
 | a sheet route with `navigationInspector=true` | an expanded split's inspector column beside the detail, iOS 26 (LLP 1127 §7; no decision yet); on the web, a trailing 320 px column with no scrim beside a wide split, when the stack's box is at least the detail's start plus 640 px wide; on macOS, AppKit's trailing inspector column, with no sheet opened; a sheet at a compact or narrow width and on other hosts |
 
@@ -3288,6 +3348,10 @@ For a form that opens tall and can be dragged down to half height, write
 `dialog`. A sheet with several heights shows a grabber by default.
 `navigationGrabber="visible"` or `"hidden"` chooses its visibility.
 A dialog that omits `navigationDetent` fits its content.
+A dialog's sheet with no ground written by the theme is UIKit's glass while it rests
+below its large detent in a compact width, as a modal route's sheet is, and the system
+background otherwise. A dialog that fits its content rests below that detent, so in a
+compact width it is glass. A dialog that paints its own surface keeps that surface.
 
 A native `select` fits its widest option by default, as on the web
 (LLP 1069.001 D3). Write `field-sizing="content"` to fit the shown value, as a
@@ -3392,6 +3456,14 @@ title collapses, so its content moves twice as far as the finger. Give it
 current bars, title mode, size class, orientation and window size; `exactGeometry` still
 reads the band as it is. Until hosts report the route's configuration (LLP 1123's
 activation) it reads the band as it is too.
+`-exact-safe-area-bar` makes a box a bar on one edge: `none`, or an edge (`top`, `right`, `bottom`, `left`,
+`start` or `end`), then `edge-effect` and `region` if wanted, in that order, as in `bottom edge-effect`; any
+other value is refused with `lower-attr-value`. With `region`, a bar of an owner's root on iOS 27.1 and later is to lie on UIKit's
+bar layout region for its edge (`UIView.LayoutRegion.bar(onEdge:extent:)`), between the region's sides and past
+earlier bars on that edge, reserving only how far it reaches past what is reserved before it. The iOS host does not
+report those regions yet, so today, as before iOS 27.1 and on the other native hosts, it lies as any bar. The web has
+no counterpart for `-exact-safe-area-bar` or `-exact-safe-area-track` and writes no CSS for them; the JS build warns
+once for each that an app sets to anything but its initial value.
 A route that does not scroll (a game's canvas at `inset=0`, `width="100%" height="100%"`) is
 likewise drawn from the screen's top edge, its bar items floating over it. On a pushed iOS
 route under the platform bar, the declared Back control's text becomes the bar's back button title
@@ -3577,6 +3649,10 @@ sends, follows and accepts is LLP 1011's: macOS and iOS send no cookie and no
 `Referer`, follow redirects to any host (within App Transport Security), take a
 body up to 64 MiB whatever its `Content-Type` and its status, as a browser's `<img>` does
 (a 404 that is an image draws; one that is not is `HTTP 404`), and keep an HTTP cache on disk;
+the painted hosts (Android, Linux, Windows) keep one too, up to 64 MiB in an `image-cache`
+directory beside the app's `app:/cache`, so a remote image survives a launch, and Android 14
+and later downloads `https` images over one HTTP/2 connection for each origin (older Android
+uses HTTP/1.1);
 the web is the browser's `<img>` (its cookies and `Referer` rules, no size cap). Apple
 and Linux also draw SVG images, with scripts, external references and animation dropped.
 The compiler checks literal `assets/…svg` and `deck/…svg` image sources with that parser:
@@ -3845,6 +3921,7 @@ A video is HTML's `video`, not a native view (LLP 1042):
 playsinline=true object-fit="cover"` is a looping hero, which Apple draws with an
 `AVPlayerLayer`. Give it a `poster` (a still of its first frame): AVPlayer takes 50 ms
 to a second to draw its first frame after launch, and the poster shows until it has.
+On macOS and iOS, when `poster` changes and `src` stays the same, the old poster stays visible until the new image loads or fails to. Removing `poster` clears it at once.
 Its box is a replaced element's: with `width` and `height` auto it is the source's
 natural size (300×150 until the metadata arrives), even when it is absolutely
 positioned with `inset=0`, since opposing insets do not stretch a replaced element
@@ -4470,6 +4547,21 @@ in `android/exact.json`'s `maven` array; an app's own Kotlin uses
 `host.android.maven`. See [Maven libraries](../host/android/README.md#maven-libraries-one-locked-verified-gradle-graph-llp-1133008-d8-item-5)
 for the shared Gradle graph, lock and verification files.
 
+A coordinate that is not on Google's Maven or Maven Central needs a repository declared in
+`host.android.mavenRepositories` in `app.json`, or in `mavenRepositories` in a package's
+`android/exact.json`. Each entry is `{ "url", "groups" }` and nothing else. The `url` is HTTPS
+with no credentials, query, fragment or whitespace. `groups` is a non-empty list of Maven groups
+of at least two segments, exact (`com.mapbox.maps`) or a subgroup prefix (`com.mapbox.*`). The
+repository serves releases of those groups only, after Google's Maven and Maven Central, and its
+coordinates join the locked, verified graph. The build refuses a group that overlaps a reserved
+group (`dev.exact`, `androidx`, `com.android`, `com.google.android`, `org.jetbrains.kotlin`,
+`org.jetbrains.kotlinx`, `junit`, `org.robolectric`), a group that two different URLs claim, and
+any `mavenRepositories` when no pinned `maven` coordinate exists.
+
+A package whose library needs an AndroidX `ComponentActivity` declares an entry in
+`activities` in its `android/exact.json`, with `"private": true`: the activity is unexported,
+takes no `actions`, and has an optional `theme` of `"translucent"` (the default) or `"opaque"`.
+
 ### A package's configuration
 
 A package that needs a value from the app, such as a vendor SDK's API key or a
@@ -4789,6 +4881,11 @@ UIKit's `.intrinsic` dimension measures each pane's authored content under the
 proposed constraints, including text wrapping and resolved pane margins.
 Content and margin changes update the measure; the allocated pane size remains
 UIKit's. Automatic, absolute and fractional dimensions use UIKit's sizing rules.
+Under `.intrinsic`, a pane's percentages on the axis its split sizes along are cyclic:
+a percentage size measures as `auto`, a percentage maximum as `none`, and a percentage
+in a minimum as zero. So `height: 100%` measures as the content's size, not the whole room.
+Inside the pane, the containing block is the size UIKit allocates, and a percentage resolves
+against that size.
 
 Each pane is laid out as a root in the space UIKit gives it: an automatic width fills
 that space and an automatic height is the content's, so a pane scroller without a
@@ -4928,7 +5025,10 @@ name; two pages that would share a file are refused.
 release build as deploy makes one (no agent mode): a page for each `render=build` route
 (rendered under Bun unless the app has a render entry of its own), `404.html` for a `notfound`
 route rendered so, `shell.html`, and `routes.json`, the route table in the plan's order with each
-route's pattern, render policy and `notfound`. A route whose render draws randomness
+route's pattern, render policy and `notfound`. When the app has static media (`img`, `video`
+and `audio` sources, a `video` poster), `routes.json` also holds `mediaAssets`, each media
+file's content hash, and the render server writes the hashed URLs into the pages it renders.
+A route whose render draws randomness
 (`crypto.getRandomValues` or `crypto.randomUUID`, for example) cannot be `render=build`, since
 its page would give every reader the same random values: the build fails, naming the route;
 declare it `render=request` or `render=client` instead. A `notfound` route declared `render=build`
@@ -4958,7 +5058,13 @@ traced to its page, or a thread that holds a request and says nothing for 10 s, 
 not the server: each page the thread held answers 500, or, where its head was already sent, ends as
 a failed render does. Files are still served, and another thread starts. `npm start` runs
 `bun exact.mjs serve`, which with no directory serves the last
-`web-build` without `--out`.
+`web-build` without `--out`. A served app builds again before a page when a source
+changed, and also when a shared Contract package its build consumed changed (its
+entry, its `package.json`, a file it looked up and found missing, or the link
+pointing elsewhere). `bun exact.mjs web-build --sizes` shows the JS launch script's
+minified bytes by source module, its gzip size, and the Contract bytecode by component. It
+needs a JS target build, so it exits 2 for an app that builds the wasm target and under
+`--check`.
 
 On Apple, a launch that no link starts opens at the manifest's `start_url`
 (for example `"/today"`, `/` by default), as an installed web app does; Apple
@@ -5015,7 +5121,11 @@ two nodes: give each screen its own (`list-error`, `detail-error`).
 Content taller than a native route needs a scroll container. An unpresented iOS
 route has a page viewport when its navigation root scrolls, preserving the root's
 scroll axes. Under native chrome, `resizes-visual` also supplies a page viewport
-that accommodates the keyboard without layout reflow. Otherwise put scrolling
+that accommodates the keyboard without layout reflow. On iOS that viewport shows
+the top edge effect of the list the bar follows, in the list's style: it shows
+only while the list is scrolled from its top, and a list that writes nothing
+leaves UIKit's automatic effect. A route node that sets its own edge effect
+stops this. Without a page viewport, put scrolling
 content in a `scroll` or `list` with
 `flex=1 min-height=0` right after its `header`. Use an outer `scroll` when a
 document contains smaller scrollers, so content outside them remains reachable.
@@ -5033,7 +5143,9 @@ route that scrolls vertically. On iOS it goes under the bar and collapses a larg
 title, which happens when it is the route's child right after its `header` (in a route
 with no header, its first child); with content between them (a switcher, a filter, an
 error line) the title keeps still and that content sits below the bar, large title
-included; a tap on the status bar, or on the selected
+included. Under `viewport-fit="cover"` the scroller below that content still
+runs under the tab bar and the home indicator, inset by them, while its top and
+the title keep their places; a tap on the status bar, or on the selected
 tab at its root, scrolls it to the top. A route with several scrollers names a
 different one with `navigationScroll`, by its `id`. The compiler refuses a literal
 name that no element of the route carries, or one whose element is a box that never
@@ -5090,10 +5202,18 @@ On a tab’s keyed route the value must be the literal `"split"`, `"none"` or a 
 width such as `"280"`, or absent.
 To offer both presentations, declare two tabs or two routes. An untabbed route
 can also bind the value. A column width is a whole number of px from 1 to 999999 in digits with no leading zero (a bare number is written as its text first).
+On iOS, a launch that opens at the manifest's `start_url` (no link started it) shows the list when the split is
+folded, even if `start_url` is a detail. Beside the list the detail is shown with its row selected.
 UIKit keeps the tab bar and collapses the columns in a compact window.
 On iPad this also works on an untabbed first route. UIKit chooses the column
 width, including for a custom primary without a list.
 Use `navigationSplit="none"` to keep a stack at every width. [Navigation stack](recipes/navigation-stack.md)
+
+On the web, across two viewport segments side by side, a stack that splits shows its list
+in the segment at the route's inline start and its detail in the other, whatever the
+window's width or a `navigationSplit` width. The band between the segments holds neither
+column. A stack that does not cover both segments, such as one beside a rail, keeps the
+wide-window rule.
 
 On the web, a fold moves the columns to it and back on UIKit's spring, as UIKit moves its own, and the detail
 scrolls the page beside its list. Write `-exact-layout-transition="0s"` on the route that asks for the split to
@@ -5144,7 +5264,11 @@ main navigationKey=`${top(nav).id}` navigationBack="close" navigate=follow displ
   of the header still projects. A title button keeps its contents; an authored Back
   replaces UIKit’s Back. Search or a header tablist can opt out on that element
   (a tab button alone does not opt its parent out of segments). Tabs retain their
-  panels and stacks; other styling alone does not opt a header out. On iOS 26 and
+  panels and stacks; other styling alone does not opt a header out. The `opacity`
+  of the header's heading, a box around it, its avatar or its subtitle (written,
+  bound, transitioned or driven by a scroll timeline) shows on the bar's title
+  without dimming the bar's buttons; the `header`'s own `opacity` does not dim the
+  bar. On iOS 26 and
   later neighbouring bar items share one glass capsule, as UIKit groups them;
   `buttonStyle="glass"` on a header button gives that item a capsule of its own
   (`sharesBackground = false`).
@@ -5161,7 +5285,9 @@ main navigationKey=`${top(nav).id}` navigationBack="close" navigate=follow displ
   on iOS 26 and later) with the box's fill and the text's `color`, falling back to the
   box's `color` when the text writes none. A custom button named from its content speaks
   the count. Before iOS 26 the bar draws a badge only onto a symbol, so the compiler
-  refuses a badge beside a title alone. Write the item's colour on the
+  refuses a badge beside a title alone. On iOS `aria-pressed` on the button gives
+  its item the toggle button trait and the accessibility value 1 (true), 0 (false)
+  or 2 (mixed). It never selects the item, so the bar draws no selected capsule. Write the item's colour on the
   button (`color`, the item's tint), and on a native button its `font-size` or
   `font-weight` (`buttonStyle="glass" font-size=12` is a small "● Clock" chip, its glass
   fitting the words). The button's own fill, border and padding give way to the bar's
@@ -5225,6 +5351,9 @@ main navigationKey=`${top(nav).id}` navigationBack="close" navigate=follow displ
     or `appearance="none"` on `header` and size it in flow (for example `min-height=56`, so
     large text still grows the header while keeping the sheet's native container, scrim,
     detents, drag gestures and TalkBack pane title).
+    On Android, a text button's accent ink, or a destructive button's error ink, on an authored
+    bar background that reads below 4.5:1 (3:1 for a destructive symbol) takes the other scheme's role, and if that is
+    still below, a readable tone of the same hue. A `color` written on the button still wins.
     The Mac's toolbar takes a header only when it has a place for every part: the heading, the first text
     after it (in a box or not) as the window's subtitle, buttons whose face is words,
     symbols, dots and at most one picture, readouts of words, symbols and dots, one
@@ -5275,7 +5404,8 @@ main navigationKey=`${top(nav).id}` navigationBack="close" navigate=follow displ
 - On iOS the panels become a `UITabBarController`: a tab of one symbol over its label
   is its bar item, a filled box holding a text is the item's badge (the tab stays the
   platform's tab; the web draws the box as a badge on the symbol), and the
-  tablist's `accent-color` (inherited, as in CSS) tints the selected item; the unselected
+  tablist's `accent-color` (inherited, as in CSS) tints the selected item; a tab whose
+  symbol has a `.fill` form shows that form, selected or not; the unselected
   colour, the label's font and the badge's colour and size are UIKit's, and nothing
   authored reaches them. `tap tab-…` works on every host. An app's `bun exact.mjs agent ios` and `test ios` drive what a
   person sees (`--chrome platform`; `--chrome agent` paints the authored tablist and
@@ -5352,6 +5482,9 @@ main navigationKey=`${top(nav).id}` navigationBack="close" navigate=follow displ
   "Access hatches"). The routes follow the safe area a minimizing bar changes, and an
   accessory goes inline beside the minimized bar. The hatch owns `bottomAccessory`
   while Exact shows no accessory.
+- A row written above the routes in the navigation root (an app's header over its tabs)
+  shows on iOS as on the web: it paints over the native container, its content clears the
+  status bar, and UIKit lays the navigation bar out below the row.
 - A box written beside the routes in the navigation root (a column the routes are offset
   past) shows on iOS as on the web: the native container that stands for the routes
   paints under a child no route's box meets, and UIKit lays the navigation bar's title
@@ -5472,22 +5605,59 @@ main navigationKey=`${top(nav).id}` navigationBack="close" navigate=follow displ
   content that needs the room (a camera, an editor); `form`, a form sheet on every
   version. On an iPhone the three are the same full-width sheet; macOS, the web,
   Android and Linux ignore it. It is read as the sheet is presented.
+- A sheet route's `navigationUndimmedDetent` names the tallest of its
+  `navigationDetent` words at which the sheet dims nothing. At or below it the
+  screen under the sheet stays live (touches, accessibility, reads), as a map under
+  a search sheet does, and the sheet is no modal dialog:
+  `navigationDetent="medium large" navigationUndimmedDetent="medium"` is modal
+  only at `large`. A word that is none of the sheet's heights is refused. Unsaid,
+  every height dims. iOS only (UIKit's `largestUndimmedDetentIdentifier`).
 - A sheet opens at its first height, the shortest, as UIKit opens one, unless the
   route says `navigationInitialDetent`, one of its `navigationDetent` words:
   `navigationDetent="medium large" navigationInitialDetent="large"` opens tall with a
   half-height stop (React Navigation's `sheetInitialDetentIndex`). It is read when
   the detents are set, so changing it alone does not move an open sheet.
+- A route holds its sheet at one of its `navigationDetent` words with
+  `navigationSelectedDetent`. The sheet moves there whenever the value changes, and
+  between changes the person drags it where they like:
+  `navigationDetent="medium large" navigationSelectedDetent=(expanded ? "large" : "medium")`.
+  Unsaid, the sheet opens at `navigationInitialDetent` or its first height. iOS only.
+- `navigationEdgeAttachedInCompactHeight="true"` makes a sheet rest on the screen's
+  bottom edge in a short window, such as an iPhone's in landscape. `"false"`, the default,
+  is the platform's: the sheet covers the short window's height.
+  `navigationScrollExpands="true"` makes scrolling the sheet's content at its top grow
+  the sheet to its next height; `"false"` keeps its height. Unsaid, the platform's: it
+  grows on a sheet with several detents. Both are iOS only.
 - A sheet's grabber is the platform's unless the route says `navigationGrabber`:
   iOS draws one on a sheet with several detents, which it resizes, and none on a
   sheet of one height; `"visible"` or `"hidden"` says otherwise (UIKit's
-  `prefersGrabberVisible`). Draw no grabber of your own.
+  `prefersGrabberVisible`). Draw no grabber of your own. An Android sheet draws
+  its grabber unless the route says `navigationGrabber="hidden"`, which also
+  removes the room the grabber takes at the sheet's top.
+- On iOS a route sets its controller's allocation and vertical bar with four
+  attributes, which the build refuses anywhere but on a route.
+  `navigationExtendedLayout` is `all` (the default), `none`, or the edges `top`,
+  `left`, `bottom` and `right`, each once: the edges under whose translucent bars
+  the route's view lies (UIKit's `edgesForExtendedLayout`).
+  `navigationExtendsUnderOpaqueBars="true"` lets it lie under opaque bars too
+  (`extendedLayoutIncludesOpaqueBars`; `"false"` is the default). On the iPhone
+  Duo with iOS 27.1, `navigationVerticalBar` (`automatic`, the default, or
+  `disabled`) says whether the route's bars may move into the vertical bar, and
+  `navigationVerticalBarCompression` (`automatic`, `prefers-bar-items` or
+  `prefers-tab-bar`) says which compresses first where the route's bar items and
+  the tab bar share it.
 - On Android, `navigationFullSizeContent="true"` on a `navigationPresentation="modal"`
   route lets a full-height sheet extend to the top of the screen behind the status bar
   (flushing unauthored top corners on full-width phones, offsetting the grabber and
   projected top bar by the status-bar overlap, supplying 1× safe-area clearance, and
   tracking status-bar icon polarity from the sheet's surface; LLP 1115.001 D10). Unset
   or `"false"` keeps the sheet below the status bar. UIKit sheets on iOS and modal
-  sheets on the web ignore it.
+  sheets on the web ignore it. On macOS, a popover route's `navigationFullSizeContent`
+  says whether its content runs under the popover's arrow. On the first route of the
+  window's first root's selected stack, it says whether the window's content runs under
+  the title bar and toolbar, and it wins over the window's own choice (full size under
+  `viewport-fit=cover` or beside a sidebar). It is read only on a route, and takes
+  `"true"` or `"false"`.
 - Without tabs, the routes are the root's own children, laid out the same way.
 - Tests reach a tab by `tap`, or deliver a location as `type <root> "/saved"` (LLP
   1038 D11), which calls the root's `navigate`. `back`, an operation and a test
@@ -5620,6 +5790,11 @@ Computed `url(#id)`, `path()` and `none` remain supported. A computed basic
 shape on native SVG is ignored with a host note. Use a basic shape on a
 surrounding box, or a `url(#id)` clip on the SVG element in `userSpaceOnUse`
 coordinates without percentages instead.
+`transition: clip-path`, and `all`, move a box's `path()` clip. Two clips with the
+same fill rule and the same commands move number by number. On the native hosts any
+other pair, `none` and basic shapes included, changes at once; on the web the browser
+runs the transition, and also moves two basic shapes of one kind. An SVG element refuses
+`clip-path` in its `transition`, and `@keyframes` refuse it; use a surrounding box.
 See [CSS Masking 1 §5](https://www.w3.org/TR/css-masking-1/#the-clip-path).
 
 A task has one `every(ms, action)`, `after(ms, action)`,
@@ -5777,12 +5952,21 @@ function), `-exact-exit-animation`, `-exact-layout-transition`, and presentation
 specific documented behavior;
 they do not admit arbitrary frame callbacks or a second app-state graph.
 
+A window resize, including the commit that answers `exactViewport`, takes new boxes
+without animating and ends the layout transitions under way.
+
 A native list (`list appearance="auto"`) applies a change at once, as UIKit
 does, unless a row carries a layout transition or an exit animation. Then a
 change in which rows it holds, or in their order, animates on iOS: rows slide
 to their new places and rows that come or go fade, with UIKit's own timing,
-not the written duration. Its first rows, a restyle and a list out of a window
-still apply at once.
+not the written duration. A list's first rows,
+a restyle and a list out of a window still apply at once.
+
+On iOS a `list` that is not a grouped native list moves the rows a commit or a row's exit
+shifts from where they showed to their new places on one spring, as a collection view's
+batch update does, once the list has settled. Reduce Motion, a frozen agent clock, a
+scroll under way and an enclosing animation such as the keyboard's make the rows take
+their places at once, and a resize moves none.
 
 macOS and iOS play eligible box `translate`, `scale`, `rotate` and `opacity`
 animations and transitions in Core Animation. A transform stays sampled when
@@ -6016,7 +6200,10 @@ menus.
 #### A lift's outline and ground
 
 On iOS and iPadOS, UIKit lifts a node in its own outline for a drag and for its context menu:
-its `border-radius`, else its `clip-path`, else its rectangle. `-exact-lift-shape` gives that
+its `border-radius`, else its `clip-path` cut to the node's box (on the node's own fill, or
+clear where it has none, so what the path leaves unpainted shows the screen), else its
+rectangle. A node with a `border-radius`, a filter, or content a canvas places lifts as it
+would with no `clip-path`. `-exact-lift-shape` gives that
 outline instead, as one of `clip-path`'s shapes on the border box, and it may reach past the
 box, so a tile with no background lifts on a padded platter without moving its layout:
 
@@ -6033,6 +6220,11 @@ a few frames first. The platter's ground is the node's own fill, or UIKit's whit
 mode) where it has none; `-exact-lift-background` sets it, `transparent` for none. Layout, hit
 testing and accessibility don't change, and other hosts draw no platter. The compiler refuses
 both inside a grouped list's section and on an inline run (LLP 1094.000 D4, LLP 1077 D20).
+
+A drag's `url` (`DataTransfer(url=…)`) must be a web link: it starts with `http://` or
+`https://` (in any letter case), has a host, and holds no space or control character
+(write a space as `%20`). The runner refuses and journals (`drag: refused: …`) a `url`
+that is not one; the journal line gives the reason and not the URL.
 
 #### Tips
 
@@ -6329,7 +6521,9 @@ it beside its row with `position-area="right span-bottom"`; give its items
 `popovertarget="<outer menu id>" popovertargetaction="hide"` so a choice closes
 the whole menu; write no `press` on the row that opens it (a native menu never
 runs it); and draw the web's `›` as an `aria-hidden` text, since the native
-menus draw their own arrow (LLP 1021 §5.2).
+menus draw their own arrow (LLP 1021 §5.2). A Windows flyout row that opens a
+submenu draws WinUI's chevron at its right edge, under `direction: rtl` too; a row that
+opens a dialog draws none.
 
 Use `aria-keyshortcuts="Mod+Shift+O"` for the primary shortcut on every
 host. On Apple platforms it takes Command and files in the Mac menu bar
@@ -6503,7 +6697,8 @@ or `prefer extension camera.clip={"path":"assets/test/walk.mp4"}` for a clip.
 Both name app assets. A clip is decoded once and loops on the session clock,
 from the track's start: `clock +100` advances its frame by 100 ms. The
 viewfinder, a package reading the track's picture and `takePhoto` receive
-the same frame. A screenshot sequence follows that clock too. The journal
+the same frame. On Android a video recording of the track records the clip's
+frames too; without a clip it writes a 300 ms fixture. A screenshot sequence follows that clock too. The journal
 records the clip's SHA-256, not its frames. Clear either preference with
 `=clear` before setting the other; setting both is refused in the journal.
 This works on Android, iOS, macOS and web; Linux has no camera substitute.
@@ -6820,6 +7015,9 @@ following a finger that drags the scroller in an interactive `keyboardDismissMod
 that far above the keys: give a transcript its composer's height, and the keyboard
 and the composer go down together under the finger. Unsaid it is 0, as in UIKit and
 SwiftUI; Android and the web read no padding.
+Besides `"on-drag"` and `"interactive"`, a scroller's `keyboardDismissMode` takes
+`"on-drag-with-accessory"` and `"interactive-with-accessory"`, UIKit's accessory modes
+on iOS; Android reads them as `"on-drag"` and `"interactive"`.
 
 `exactViewport().pointer` and `.hover` are CSS's `pointer` (`fine`, `coarse`,
 `none`) and `hover` (`hover`, `none`) for the primary input: the web's media
@@ -7010,7 +7208,7 @@ device, retired ones awaiting compaction included (render targets are not
 counted) and `geometryMemoryBytes` the renderer's
 vertex and index buffers, on every host once the renderer exists.
 `audioState` is a game's audio output where its host gives it one (the web,
-Apple, Windows): `running`, `suspended` (hidden, or waiting for a gesture),
+Apple, Android, Windows): `running`, `suspended` (hidden, or waiting for a gesture),
 `interrupted` (suspended by the host's interruption: a call or alarm on iOS,
 the window losing focus on Windows) or `closed` (no device: under the
 agent's virtual clock, or not yet opened); `none` on the Linux family and for
@@ -7168,6 +7366,11 @@ clear too, which was not measured.
 A route moved off a window edge is padded there only for the part of the inset its box
 does not clear. Folded like a laptop, a route on the bottom segment still reads the whole
 top inset as `var(--exact-safe-area-inset-top)`.
+
+On an iOS simulator the driver's `fold` returns once the app has taken the pose:
+UIKit's angle, the display, the viewport's size and the segments. A `layout` right after
+it reads the new segments. If the app has not taken the pose within 5 s, the reply says
+`settled: false` with the reason `hinge`, and a test's `fold` step fails.
 
 ## Inspection and testing
 
@@ -7767,6 +7970,8 @@ writes nothing, or only sends a mutation whose reply will write the value,
 shows the choice until the bound value changes. This holds on every host, and
 `type` replies with what the control shows. A checkbox still snaps back to its
 bound `checked`.
+`type` puts no text in a field that is `disabled`, inert or `readonly`, and every host's
+driver says why; the web replies `view <id> is disabled or inert` or `view <id> is readonly`.
 On a text field or textarea `type` inserts the text, one `input` (in a CLI op the
 text is the rest of the op's words, joined by one space, quotes included:
 `"type new-task buy milk"`;
@@ -7776,6 +7981,9 @@ focus leaving it), so an edit saved on `change` needs one of those (on macOS a
 `tap` on a button leaves the focus in the field, and commits the field's `change`
 before the button's `press` runs). A CLI drive's
 input does not wait for a request its action sends; `clock data` lands it.
+A drag starts at a point with `from`, as in `tap stage drag 300 0 from 50 400`.
+`tap stage at 50 400 drag 300 0` is refused. A held contact is `tap stage down at 50 400`,
+then `tap hold <ms>`, `tap move [by] <x> <y> [over <ms>]` and `tap up`.
 `tap <target> drag <dx> <dy> … during "<op>" …` runs the quoted reads after the
 move, with the finger still down, before the hold. Under `--touch platform` the
 lift is scripted, so the reads run inside the hold and `during` needs one
@@ -7890,7 +8098,9 @@ naming the targets that had none.
 A stream counts as landed when its first mapped value commits, so for state it
 reaches later (a socket's READY after HELLO),
 wait with `clock until state <path> == <literal> within <ms>`: real time with the clock frozen, polling `state`
-until it equals the JSON literal; a miss fails naming the last value.
+until it equals the literal; a miss fails naming the last value. The literal is JSON, compared whole: a string
+in double quotes, a number, true, false, null or a list of those (`== "READY"`, `== []`, `== ["a", 1]`); the parser refuses
+anything else.
 `clock settle` also runs the clock to where the last running finite, unpaused
 transition or animation ends, firing the timers due on the way, so a test on a timer's grid moves with it,
 and on past a task due a commit later (`after(1, …)`, which an input or an answer armed) until none is.
@@ -7944,6 +8154,8 @@ lines — `size 1200x800`, `epoch "2026-09-21T12:00:00Z"`, `time-zone
 names, and `fresh` (the Snapback dev server emptied first, `fresh
 "seed.json"` seeded from a file; [Snapback tests](recipes/snapback-tests.md)) —
 written first in the test or, for every test, at the top of the file.
+`secret "<name>" "<value>"`, a launch line, seeds a plain `secret.keep <name>` value in
+the test's store. The app must grant that name, and a presence-locked name is refused.
 
 `prefer prefers-color-scheme dark` sets a media preference before the first
 observation. It can lead the test or the file, or appear later to change the
@@ -8004,6 +8216,9 @@ prefix as `self`, `self/<path>` or `/<path>` for the page's own origin; `--fail-
 takes only `/<path>`. `/<path>` is refused as ambiguous when the app also grants an
 `http` or `https` origin: write `self/<path>` then. Native hosts have no page origin
 and refuse `self` prefixes.
+With only a `net.fetch loopback` grant, a prefix written as a literal loopback URL
+(`http://127.0.0.1:8080/api`) matches. `backend` and `/<path>` are refused,
+because that grant names no port: write the literal URL.
 
 Each HTTP attempt of a long poll can take a matching fault, including an
 attempt with its updated cursor. It retries as after a network failure;
@@ -8346,7 +8561,9 @@ with `min-height=0` and positive shrink fits under a bounded flex column.
 CSS track lists: px, `rem`, %, fr, `auto`, `min-content`, `max-content`, named lines,
 `fit-content(px or %)`, `minmax()` and `repeat()` (fixed counts, `auto-fill`,
 or `auto-fit`). Track lengths also accept `calc()`, `min()`, `max()` and
-`clamp()` over px, `rem` and %, including inside `minmax()` and valid repetitions:
+`clamp()` over px, `rem`, % and viewport units (`vw`, `vh`, `vmin`, `vmax`, `svw`,
+`svh`, `lvw`, `lvh`, `dvw` and `dvh`, not container units),
+including inside `minmax()` and valid repetitions:
 `grid-template-columns="repeat(auto-fill, minmax(min(100%, 12rem), 1fr))"`.
 Percentages use the grid's content box in that axis; when it is indefinite,
 they act as `auto` during intrinsic sizing and resolve against the resulting
@@ -8417,6 +8634,23 @@ the bars as the host lays them out (a rotation, a bar shown or hidden). Any box 
 set it for its subtree, spelled as it is read:
 `--exact-safe-area-inset-bottom="0px"` (a length, no percentage; one that reads
 itself is ignored, as a CSS cycle is).
+`var(--exact-keyboard-inset-top|right|bottom|left)` is how far the docked keyboard
+reaches into the box from that edge, and
+`var(--exact-keyboard-undocked-inset-top|right|bottom|left)` is the same reading that
+also follows an undocked keyboard. Both take a fallback, which applies where the
+reading is unavailable: `padding-bottom="var(--exact-keyboard-inset-bottom, 8px)"`.
+UIKit's default keyboard guide composes as
+`max(var(--exact-keyboard-inset-bottom), var(--exact-safe-area-inset-bottom))`.
+On the web `--exact-keyboard-inset-bottom` is the browser's `env(keyboard-inset-height)`.
+The native hosts report none of these readings yet, so there each takes its fallback:
+write one.
+
+On Android a bar of your own needs neither `cover` nor a negative margin: a box whose
+edge touches an edge of the page paints its background (colour and gradients, not border,
+shadow or content) into the band beyond it: the status bar, the navigation bar or a cutout. It does so only
+where its corners are square, no ancestor clips or scrolls it, and nothing scales, skews
+or rotates it. Layout and `env()` do not change, and under `cover` there is nothing to
+reach.
 
 On the web a route's bar pads its top by the route's top inset, so its title and Back
 clear the status bar under `viewport-fit="cover"`; `padding` or `padding-top` on its
@@ -8460,7 +8694,8 @@ picture under the bar:
   and the boxes beside it stay where they were.
 - Where a scroller fills the route's width: on iOS it reaches the display's sides unasked,
   as UIKit's does, its indicator outside the iPhone Duo's side bar and its content clear of
-  it. Padding around the scroller, a border or rounded corners on it, or a box around it
+  it. `-exact-safe-area-reach` sets the sides it reaches on: `auto`, the default, `none`, or
+  edges such as `left`. Padding around the scroller, a border or rounded corners on it, or a box around it
   that clips keeps it in its own box. To draw its content's background or picture under
   the bar, opt the sides out (`-exact-safe-area="left right"` on the route) and inset the
   rest of the content: `padding-left="var(--exact-safe-area-inset-left)"`, and the same on
@@ -8481,6 +8716,14 @@ clears a bar.
 
 A box outside every route clears the status bar with
 `top="var(--exact-safe-area-inset-top)"`.
+
+`-exact-safe-area-aspect-fit` takes `none` or a ratio written as `aspect-ratio` writes one
+(`auto` and a ratio that is not finite and positive are refused). On iOS and tvOS it
+claims the window's aspect-fit guide, and the root is laid out in the guide's rectangle at
+that ratio, while the viewport and the safe-area insets stay the window's. Write it only on
+the app's first root, with a literal `viewport-fit="cover"` on the same root, and not on a
+navigation root. Elsewhere the build refuses it (`lower-attr-value`). The web writes no CSS
+for it. A window has one claim: a second session's first root keeps the whole view.
 
 Sizes, padding and radii clamp negative results to zero; margins and insets keep
 them. `env(titlebar-area-x|y|width|height)` is the title bar beside a Mac window's
@@ -8530,7 +8773,10 @@ Omit `font-family` for the platform's font. `font-family` accepts literal CSS fa
 whose own italic and bold faces `font-style` and `font-weight` select by CSS's
 matching (a family without the face draws its nearest one, never a synthesized
 slant or smear: LLP 1019 §5). Web, Apple and the painted hosts try authored
-families in order for each glyph, then use platform fallback.
+families in order for each glyph, then use platform fallback. On Android a
+bare symbol (no text or emoji selector) takes the first system family that
+covers it, in Android's own font order, so it can draw as text or as emoji as
+Android would; an explicit selector keeps its presentation.
 Under Charlie's 2026-10-11 ruling, a string from state or data may also name
 an installed or generic family list, as in `font-family=family`. The JS web
 target applies it as CSS; macOS, iOS and Linux register session-scoped stacks
@@ -8757,7 +9003,8 @@ component. A UIKit title-only bar item supports active `color`; image bar items
 and per-item segments do not. Remove the unsupported properties.
 Other native controls refuse state parts.
 A node's own part whose state it never writes (`:disabled` with no
-`disabled`) is warned of (`lower-state-dead`).
+`disabled`) is warned of (`lower-state-dead`). A component's state part is
+warned of only when no use of the component can enter that state.
 
 A native control takes `accent-color` and, a field, the design's `Field`,
 `FieldText` and `placeholder` roles, where its host honours them: the
@@ -9348,7 +9595,7 @@ descendant's over its ancestor's. A type only narrows the manifest's
 `orientation`, and a lock inside a `dialog` is refused (LLP 1133.029;
 `contract vocab orientationlock`).
 `currentcolor` takes the node's `color` on borders, `background-color`,
-`-exact-tint-color`, text stroke and SVG paint. `unset` clears any row, and `inherit`
+`-exact-tint-color`, `box-shadow` (a shadow with no colour takes it too), text stroke and SVG paint. `unset` clears any row, and `inherit`
 an inherited one (`color`, fonts, `fill`…); `inherit` on a row CSS does not
 inherit is refused. `order` places flex and grid items. An image's accessible
 name is `alt` or `aria-label`; `enterkeyhint` labels a soft keyboard's enter

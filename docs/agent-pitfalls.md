@@ -1954,7 +1954,9 @@ price: answers arrive `Later`, outside the action's transaction (LLP 1027.002 D1
   record's fields, not the ones `navigatesuccess` had. The commands (`navigate`,
   `traverseHistory`, `reload(id)`, `stopLoading`) move only a frame with
   `partition=` on Apple; without one they fire `navigateerror` with
-  `NotSupportedError`. `clearSiteData` from Rust data code answers
+  `NotSupportedError`. On Android they move a frame in a `persist:` partition where
+  `exactPage().iframePartition` is true; `reload(id, ignoreCache=true)` answers
+  `NotSupportedError` there. `clearSiteData` from Rust data code answers
   `NotSupportedError` unless `@exact/browser` is in the plan (via `app.json`'s
   `rust.data.packages`, a Contract `use`, or an `app.ts` import): a module call
   is admitted only by a row of the plan (LLP 1133.002 D14).
@@ -2369,8 +2371,9 @@ price: answers arrive `Later`, outside the action's transaction (LLP 1027.002 D1
 
 - **A route that says `activate=interaction` offers a browser's agent no tools at load.** Its page
   registers its faced tools with `document.modelContext` only when its script starts: at the
-  person's first use of a control, on a page with an `intersect` handler at a scroll or when that
-  element shows, or when the viewport differs from one the page's comparisons were rendered for.
+  person's first use of a control or of a key chord that a rendered `button` names in
+  `aria-keyshortcuts` (the page then presses that button once), on a page with an `intersect`
+  handler at a scroll or when that element shows, or when the viewport differs from one the page's comparisons were rendered for.
   Until then `getTools()` is empty. Leave `activate` unsaid on such a route: in an app with a faced
   tool on the web door, an undeclared route whose page would wait for the reader activates `idle`
   instead, and registers its tools once the page has loaded and is idle. (Exact Bistro, a WebMCP
