@@ -752,17 +752,17 @@ impl<D: DataSource> Presenter<D> {
         if repeat && code == "Select" && self.page_inert() {
             return;
         }
-        // An open select's menu takes the keys it uses (`select.rs`).
-        if self.menu_key(name) {
+        // An open select's menu or native shape surface takes every key.
+        if self.menu_key(name) || self.surface_key(name, now_ms) {
             return;
         }
-        // An open surface of the top layer takes every key (`top.rs`).
-        if self.alert_key(name, code, repeat, now_ms) || self.surface_key(name, now_ms) {
-            return;
-        }
-        // The page's shortcuts first, focus or none (`shortcuts.rs`); a
-        // repeat is the shortcut's, and presses nothing.
+        // Shortcuts first (capture order, matching web and Apple), scoped to
+        // the active modal and topmost open layer; repeats stay swallowed.
         if self.shortcut(name, code, repeat, now_ms) {
+            return;
+        }
+        // An open authored dialog or popover takes its keys next (`alert.rs`).
+        if self.alert_key(name, code, repeat, now_ms) {
             return;
         }
         // Then a desktop's Back or Forward key (LLP 1115.000 D5.4, D5.5),

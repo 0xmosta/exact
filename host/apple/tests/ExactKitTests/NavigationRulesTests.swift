@@ -713,23 +713,27 @@ final class MacShortcutTests: XCTestCase {
         }
     }
 
-    func testOptionMatchesProducedCharactersAndDoesNotMatchDeadKeys() {
+    func testOptionMatchesUnoptionedOutsideEditorAndPreservesProducedCharacters() {
         let presenter = Presenter(), window = window(presenter)
         defer { window.close() }
-        let node = button(1, "Context", "Alt+c Alt+e", in: presenter)
+        let node = button(1, "Context", "Alt+c Alt+e Meta+Alt+k Shift+1", in: presenter)
         var presses = 0
         presenter.onPress = { _ in presses += 1 }
         let cedilla = event("ç", window: window, modifiers: .option, code: 8, ignoring: "c")
-        XCTAssertFalse(presenter.shortcuts.perform(cedilla))
-        XCTAssertFalse(presenter.shortcuts.perform(event("", window: window, modifiers: .option, code: 14, ignoring: "e")))
-        node.props["accessibilityKeyShortcuts"] = "Alt+ç"
         XCTAssertTrue(presenter.shortcuts.perform(cedilla))
-        XCTAssertEqual(presses, 1)
+        XCTAssertTrue(presenter.shortcuts.perform(event("", window: window, modifiers: .option, code: 14, ignoring: "e")))
+        XCTAssertTrue(presenter.shortcuts.perform(event("!", window: window, modifiers: .shift, code: 18, ignoring: "!")))
+        XCTAssertEqual(presses, 3)
+        node.props["accessibilityKeyShortcuts"] = "Alt+ç Meta+Alt+k"
+        XCTAssertTrue(presenter.shortcuts.perform(cedilla))
+        XCTAssertEqual(presses, 4)
         let editor = NSTextView(frame: .zero)
         presenter.root.addSubview(editor)
         XCTAssertTrue(window.makeFirstResponder(editor))
         XCTAssertFalse(presenter.shortcuts.perform(cedilla), "Option text still belongs to the editor")
-        XCTAssertEqual(presses, 1)
+        XCTAssertTrue(presenter.shortcuts.perform(event("˚", window: window, modifiers: [.command, .option], code: 40, ignoring: "k")),
+                      "Meta+Alt commands still fire inside an editor")
+        XCTAssertEqual(presses, 5)
     }
 
     func testEditorKeepsTypingAndCompositionButPermitsDeclaredCommands() {

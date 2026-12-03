@@ -1082,7 +1082,7 @@ extension Agent {
             return reply
         }
         #if os(iOS)
-        if let node = presenter.shortcut(key: device.key, held: held, focus: v) {
+        if let node = presenter.shortcut(key: device.key, code: device.code, held: held, focus: v) {
             // A repeat is not a press, as on every host.
             if req["repeat"] as? Bool != true { presenter.pressShortcut(node) }
             reply["shortcut"] = Int(node.id)
@@ -1217,7 +1217,7 @@ extension Agent {
             // The page's shortcuts first, as the web's capture listener and
             // macOS's `routeKey` hear them (gallery F18, ShortcutsIOS).
             #if os(iOS)
-            if phase != "up", let node = presenter.shortcut(key: name, held: held, focus: focus ?? presenter.focusedNode) {
+            if phase != "up", let node = presenter.shortcut(key: name, code: code, held: held, focus: focus ?? presenter.focusedNode) {
                 presenter.supersedePress() // a key, as `keyDown` and `performShortcut` take it
                 if req["repeat"] as? Bool != true { presenter.pressShortcut(node) }
                 return ["typed": Int(v.id), "key": key, "shortcut": Int(node.id), "delivery": "recognized"]

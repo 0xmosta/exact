@@ -197,12 +197,12 @@ test('wasm shown retains the front modal and later popovers in tree order', () =
     return snapshots;
   });
   expect(snapshots).toEqual({
-    page: ['page'], lower: ['lower', 'outer-pop'],
+    page: ['page'], lower: ['lower'],
     upper: ['upper', 'inside', 'inner-pop', 'below'],
     escape: ['upper', 'inside', 'inner-pop', 'below'],
     ownInert: ['upper', 'inside', 'below'], inertModal: [],
-    reopened: ['upper', 'inside', 'inner-pop', 'below', 'outer-pop'],
-    hiddenAncestor: ['outer-pop'], closedUpper: ['lower', 'outer-pop'],
+    reopened: ['upper', 'inside', 'inner-pop', 'below'],
+    hiddenAncestor: [], closedUpper: ['lower'],
     closedAll: ['page', 'outer-pop'], cancelled: ['page', 'outer-pop'], removed: ['page'],
   });
 }), 30000);
@@ -298,9 +298,13 @@ test('keyboard shortcuts respect open modal dialogs when focus is outside them a
     const insideBtn = document.getElementById('inside');
     const dialog = document.getElementById('upper');
     const outerPop = document.getElementById('outer-pop');
-    const popBtn = document.createElement('button');
-    popBtn.id = 'pop-btn'; popBtn.textContent = 'Pop'; popBtn.setAttribute('aria-keyshortcuts', 'Control+P');
-    outerPop.append(popBtn);
+    const innerPop = document.getElementById('inner-pop');
+    const outerBtn = document.createElement('button');
+    outerBtn.id = 'outer-btn'; outerBtn.textContent = 'Outer'; outerBtn.setAttribute('aria-keyshortcuts', 'Control+P');
+    outerPop.append(outerBtn);
+    const innerBtn = document.createElement('button');
+    innerBtn.id = 'inner-btn'; innerBtn.textContent = 'Inner'; innerBtn.setAttribute('aria-keyshortcuts', 'Control+S Control+P');
+    innerPop.append(innerBtn);
     const hiddenSheet = document.createElement('div');
     hiddenSheet.setAttribute('aria-modal', 'true');
     hiddenSheet.style.cssText = 'width:100px;height:100px;visibility:hidden';
@@ -308,7 +312,7 @@ test('keyboard shortcuts respect open modal dialogs when focus is outside them a
     pageBtn.setAttribute('aria-keyshortcuts', 'Control+D');
     insideBtn.setAttribute('aria-keyshortcuts', 'Control+S');
     const clicks = [];
-    for (const b of [pageBtn, insideBtn, popBtn]) b.addEventListener('click', () => clicks.push(b.id));
+    for (const b of [pageBtn, insideBtn, outerBtn, innerBtn]) b.addEventListener('click', () => clicks.push(b.id));
     createInputHandlers({ root, views: new Map(), retiredViews: new WeakSet(), ready: () => true, inertAncestor, dispatch() {} });
     const press = (key, code) => document.dispatchEvent(new KeyboardEvent('keydown', { key, code, ctrlKey: true, bubbles: true, cancelable: true }));
 
@@ -323,20 +327,27 @@ test('keyboard shortcuts respect open modal dialogs when focus is outside them a
     press('s', 'KeyS');
     const afterBlurredModal = clicks.splice(0);
 
-    // Popover opened above the modal dialog: background still blocked; popover shortcut fires.
+    // Sibling popover outside modal dialog stays inert per HTML showModal() (#2772).
     outerPop.showPopover();
-    popBtn.focus();
+    press('p', 'KeyP');
+    const afterSiblingPopover = clicks.splice(0);
+    outerPop.hidePopover();
+
+    // Descendant popover inside modal dialog fires and outranks the dialog's own Control+S (#2773).
+    innerPop.showPopover();
     press('d', 'KeyD');
     press('p', 'KeyP');
-    const afterPopover = clicks.splice(0);
+    press('s', 'KeyS');
+    const afterInnerPopover = clicks.splice(0);
 
-    outerPop.hidePopover();
+    innerPop.hidePopover();
     dialog.close();
-    return { afterHiddenSheet, afterBlurredModal, afterPopover };
+    return { afterHiddenSheet, afterBlurredModal, afterSiblingPopover, afterInnerPopover };
   });
   expect(result).toEqual({
     afterHiddenSheet: ['page'],
     afterBlurredModal: ['inside'],
-    afterPopover: ['pop-btn'],
+    afterSiblingPopover: [],
+    afterInnerPopover: ['inner-btn', 'inner-btn'],
   });
 }), 30000);

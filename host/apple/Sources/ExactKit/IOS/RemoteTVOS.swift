@@ -273,12 +273,24 @@ final class MenuKey: NSObject {
         }
     }
 
-    /// The shown, enabled press target that declares Escape as its key.
+    /// The shown, enabled press target that declares Escape as its key, scoped
+    /// to the active modal boundary and topmost open layer without stealing
+    /// light-dismiss from an open auto popover.
     private var escapeControl: NodeView? {
-        presenter.carrying("accessibilityKeyShortcuts").first {
-            $0.window != nil && !sequence(first: $0 as UIView, next: \.superview).contains(where: \.isHidden) && !$0.disabled && !$0.inert && $0.handlers.contains("press")
-                && ($0.props["accessibilityKeyShortcuts"] ?? "").split(whereSeparator: \.isWhitespace).contains("Escape")
+        let modal = presenter.shortcutModal
+        let autoFloor = presenter.shortcutAutoEscapeFloor()
+        var best: NodeView?
+        var bestRank = -1
+        for node in presenter.carrying("accessibilityKeyShortcuts") {
+            guard node.window != nil && !sequence(first: node as UIView, next: \.superview).contains(where: \.isHidden)
+                && !node.disabled && !node.inert && node.handlers.contains("press")
+                && (node.props["accessibilityKeyShortcuts"] ?? "").split(whereSeparator: \.isWhitespace).contains("Escape")
+                && (modal == nil || presenter.shortcutWithin(node, modal!)) else { continue }
+            let rank = presenter.shortcutLayerRank(of: node)
+            if autoFloor > 0 && rank < autoFloor { continue }
+            if rank > bestRank { best = node; bestRank = rank }
         }
+        return best
     }
 
     @objc private func menu() {

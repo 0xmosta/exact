@@ -78,31 +78,74 @@ const LETTERS: [&str; 26] = [
     "t", "u", "v", "w", "x", "y", "z",
 ];
 
-/// A shortcut's key when `name` is one character outside ASCII and the
-/// Latin script (Russian's с on `KeyC`, Greek, ㅠ on `KeyB` under Korean
-/// 2-Set) and Alt is not held: what its physical key `code` types on a US
-/// layout, with Shift, as input-glue's `physicalKey` answers it. A Latin
-/// character is the key wherever it is (AZERTY, Dvorak, German's ö), so no
-/// chord fires twice.
-pub(crate) fn physical_key(name: &str, code: &str, held: KeyModifiers) -> Option<&'static str> {
-    let mut chars = name.chars();
-    let (Some(c), None) = (chars.next(), chars.next()) else {
-        return None;
+/// Physical-key fallback candidates for `name` at `code` with `held`:
+/// - `Shift+Digit0..9`: matches `"0".."9"` on `Digit0..Digit9` when Shift is held.
+/// - Option/Alt chords outside text fields and `Meta+Alt+*` (when Option yields
+///   `"Dead"` or a non-ASCII char, never under Windows/Linux `AltGr`).
+/// - Non-Latin, non-Alt characters (`с` on `KeyC`, Greek, Korean `ㅠ` on `KeyB`);
+///   Latin letters stay logical so `Control+Z` never double-fires on QWERTZ/AZERTY.
+pub(crate) fn physical_keys(
+    name: &str,
+    code: &str,
+    held: KeyModifiers,
+    editing: bool,
+    alt_graph: bool,
+) -> [Option<&'static str>; 2] {
+    const DIGITS: [&str; 10] = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"];
+    let mut out = [None, None];
+    if held.shift {
+        if let Some(&[digit]) = code.strip_prefix("Digit").map(str::as_bytes) {
+            if digit.is_ascii_digit() {
+                out[0] = Some(DIGITS[usize::from(digit - b'0')]);
+            }
+        }
+    }
+    let single_char = {
+        let mut chars = name.chars();
+        match (chars.next(), chars.next()) {
+            (Some(c), None) => Some(c),
+            _ => None,
+        }
     };
-    if held.alt || c.is_ascii() || c.script() == Script::Latin {
+    let single_non_ascii = single_char.is_some_and(|c| !c.is_ascii());
+    let option_fallback =
+        held.alt && !alt_graph && (!editing || held.meta) && (name == "Dead" || single_non_ascii);
+    let non_latin =
+        !held.alt && single_char.is_some_and(|c| !c.is_ascii() && c.script() != Script::Latin);
+    if option_fallback || non_latin {
+        if let Some(&[letter]) = code.strip_prefix("Key").map(str::as_bytes) {
+            if letter.is_ascii_uppercase() {
+                out[1] = Some(LETTERS[usize::from(letter - b'A')]);
+            }
+        } else if option_fallback {
+            if let Some(&[digit]) = code.strip_prefix("Digit").map(str::as_bytes) {
+                if digit.is_ascii_digit() {
+                    out[1] = Some(DIGITS[usize::from(digit - b'0')]);
+                }
+            } else if let Some(at) = US_CODES.iter().position(|&c| c == code) {
+                out[1] = Some(if held.shift {
+                    US_SHIFTED[at]
+                } else {
+                    US_PLAIN[at]
+                });
+            }
+        } else if let Some(at) = US_CODES.iter().position(|&c| c == code) {
+            out[1] = Some(if held.shift {
+                US_SHIFTED[at]
+            } else {
+                US_PLAIN[at]
+            });
+        }
+    }
+    out
+}
+
+/// Non-Latin physical fallback (without Alt), shared with editing chords (`chord_key`).
+pub(crate) fn physical_key(name: &str, code: &str, held: KeyModifiers) -> Option<&'static str> {
+    if held.alt {
         return None;
     }
-    if let Some(&[letter]) = code.strip_prefix("Key").map(str::as_bytes) {
-        return letter
-            .is_ascii_uppercase()
-            .then(|| LETTERS[usize::from(letter - b'A')]);
-    }
-    let at = US_CODES.iter().position(|&c| c == code)?;
-    Some(if held.shift {
-        US_SHIFTED[at]
-    } else {
-        US_PLAIN[at]
-    })
+    physical_keys(name, code, held, false, false)[1]
 }
 
 /// Whether one chord as ARIA spells it (`Meta+Shift+K`, `Control+Plus`,
@@ -155,27 +198,68 @@ impl<D: DataSource> Presenter<D> {
     /// (a repeat is not a press): true when one took it, and the key goes no
     /// further.
     pub(crate) fn shortcut(&mut self, name: &str, code: &str, repeat: bool, now_ms: f64) -> bool {
+        if self.shape_surface_open() || self.composing_field().is_some() || self.hosted_composing()
+        {
+            return false;
+        }
         let held = self.modifiers();
         let kernel = self.host.kernel();
         let focus = self.focus.and_then(|id| kernel.node(id));
-        if name != "Escape" && !held.meta && !held.ctrl {
-            let editing = std::iter::successors(focus, |n| n.parent.and_then(|id| kernel.node(id)))
-                .any(|n| {
-                    let field = match n.node_type {
-                        NodeType::TextInput => true,
-                        NodeType::Control => !matches!(
-                            n.props.str(PropId::Type),
-                            Some("button" | "select" | "progress")
-                        ),
-                        _ => false,
-                    };
-                    (field && n.props.semantic_element().is_none())
-                        || matches!(
+        let editing = std::iter::successors(focus, |n| n.parent.and_then(|id| kernel.node(id)))
+            .any(|n| {
+                (n.node_type == NodeType::TextInput && n.props.semantic_element().is_none())
+                    || matches!(
+                        n.props.str(PropId::AccessibilityRole),
+                        Some("textbox" | "searchbox" | "combobox")
+                    )
+            });
+        // Windows/Linux AltGr arrives as Control+Alt without Meta (or AltGraph).
+        let alt_graph = name == "AltGraph" || (held.ctrl && held.alt && !held.meta);
+        if editing && name != "Escape" && (alt_graph || (!held.meta && !held.ctrl)) {
+            return false;
+        }
+        if !held.meta
+            && !held.ctrl
+            && !held.alt
+            && matches!(
+                name,
+                "ArrowUp"
+                    | "ArrowDown"
+                    | "ArrowLeft"
+                    | "ArrowRight"
+                    | "Home"
+                    | "End"
+                    | "PageUp"
+                    | "PageDown"
+            )
+        {
+            let on_arrow_control =
+                std::iter::successors(focus, |n| n.parent.and_then(|id| kernel.node(id))).any(
+                    |n| {
+                        matches!(
+                            exact_kernel::ControlKind::of(n.node_type, n.props),
+                            Some(
+                                exact_kernel::ControlKind::Range
+                                    | exact_kernel::ControlKind::Radio
+                                    | exact_kernel::ControlKind::Select
+                            )
+                        ) || matches!(
                             n.props.str(PropId::AccessibilityRole),
-                            Some("textbox" | "searchbox" | "combobox")
+                            Some(
+                                "slider"
+                                    | "spinbutton"
+                                    | "radio"
+                                    | "tab"
+                                    | "menuitem"
+                                    | "menuitemcheckbox"
+                                    | "menuitemradio"
+                                    | "option"
+                                    | "treeitem"
+                            )
                         )
-                });
-            if editing {
+                    },
+                );
+            if on_arrow_control {
                 return false;
             }
         }
@@ -199,15 +283,24 @@ impl<D: DataSource> Presenter<D> {
         true
     }
 
-    /// The buttons that declare a chord taking the key `name`, or the one
-    /// [`physical_key`] names at `code`, with the modifiers held now, in tree
-    /// order: within the frontmost shown `aria-modal` view and what an alert
-    /// allows, and for a plain Enter or Space only the focused one, whose
-    /// own activation it is.
+    /// The buttons that declare a chord taking `name` or a physical fallback
+    /// at `code`, ordered by topmost open layer then tree order: within the
+    /// frontmost shown `aria-modal` view and active modal dialog, letting an
+    /// open `popover="auto"` light-dismiss before behind-popover Escape buttons.
     pub(super) fn shortcut_buttons(&mut self, name: &str, code: &str) -> Vec<ViewId> {
         let held = self.modifiers();
-        let physical = physical_key(name, code, held);
         let kernel = self.host.kernel();
+        let focus = self.focus.and_then(|id| kernel.node(id));
+        let editing = std::iter::successors(focus, |n| n.parent.and_then(|id| kernel.node(id)))
+            .any(|n| {
+                (n.node_type == NodeType::TextInput && n.props.semantic_element().is_none())
+                    || matches!(
+                        n.props.str(PropId::AccessibilityRole),
+                        Some("textbox" | "searchbox" | "combobox")
+                    )
+            });
+        let alt_graph = name == "AltGraph" || (held.ctrl && held.alt && !held.meta);
+        let physical = physical_keys(name, code, held, editing, alt_graph);
         let plain = !(held.meta || held.ctrl || held.alt || held.shift);
         let activates = plain
             && matches!(name, "Enter" | " ")
@@ -231,7 +324,42 @@ impl<D: DataSource> Presenter<D> {
                 && self.host.route_visibility(id) == (false, false)
                 && self.display.allows(kernel, id)
         });
-        preorder
+        let active_modal = self.alerts.iter().rev().find(|a| a.modal).map(|a| a.key);
+        let in_aria_modal = |id: ViewId| {
+            modal.is_none_or(|m| {
+                let mut at = Some(id);
+                while let Some(n) = at {
+                    if n == m {
+                        return true;
+                    }
+                    at = kernel.node(n).and_then(|n| n.parent);
+                }
+                false
+            })
+        };
+        let active_popovers: Vec<(usize, exact_kernel::NodeKey, bool)> = self
+            .alerts
+            .iter()
+            .enumerate()
+            .filter(|(_, a)| !a.modal)
+            .filter_map(|(i, a)| {
+                let id = kernel.node_by_key(a.key)?.id;
+                let within_dialog = active_modal.is_none_or(|mk| self.open_holds_key(mk, id));
+                (within_dialog && in_aria_modal(id))
+                    .then(|| (i + 1, a.key, !self.manual_popover(a)))
+            })
+            .collect();
+        let auto_floor = if plain && name == "Escape" {
+            active_popovers
+                .iter()
+                .filter(|&&(_, _, auto)| auto)
+                .map(|&(rank, _, _)| rank)
+                .max()
+                .unwrap_or(0)
+        } else {
+            0
+        };
+        let mut ranked: Vec<(usize, ViewId)> = preorder
             .into_iter()
             .filter(|&id| self.alert_allows(id))
             .filter(|&id| {
@@ -241,26 +369,29 @@ impl<D: DataSource> Presenter<D> {
                         .is_some_and(|chords| {
                             chords.split_whitespace().any(|c| {
                                 chord_matches(c, name, held)
-                                    || physical.is_some_and(|p| chord_matches(c, p, held))
+                                    || physical
+                                        .into_iter()
+                                        .flatten()
+                                        .any(|p| chord_matches(c, p, held))
                             })
                         })
                         && n.is_button_element()
                 })
             })
             .filter(|&id| !(activates && self.focus != Some(id)))
-            .filter(|&id| {
-                modal.is_none_or(|m| {
-                    let mut at = Some(id);
-                    while let Some(n) = at {
-                        if n == m {
-                            return true;
-                        }
-                        at = kernel.node(n).and_then(|n| n.parent);
-                    }
-                    false
-                })
+            .filter(|&id| in_aria_modal(id))
+            .filter_map(|id| {
+                let rank = active_popovers
+                    .iter()
+                    .filter(|&&(_, key, _)| self.open_holds_key(key, id))
+                    .map(|&(rank, _, _)| rank)
+                    .max()
+                    .unwrap_or(0);
+                (auto_floor == 0 || rank >= auto_floor).then_some((rank, id))
             })
-            .collect()
+            .collect();
+        ranked.sort_by_key(|&(rank, _)| std::cmp::Reverse(rank));
+        ranked.into_iter().map(|(_, id)| id).collect()
     }
 
     /// `name`, or in a Control or Meta chord the key [`physical_key`] names
@@ -301,7 +432,9 @@ impl<D: DataSource> Presenter<D> {
 
 #[cfg(test)]
 mod tests {
-    use super::{chord_matches, physical_key};
+    use super::{chord_matches, physical_key, physical_keys};
+    use crate::presenter::{PainterChoice, Presenter};
+    use exact_kernel::PropId;
     use exact_runner::KeyModifiers;
 
     fn held(meta: bool, ctrl: bool, alt: bool, shift: bool) -> KeyModifiers {
@@ -381,5 +514,188 @@ mod tests {
         assert_eq!(physical_key("с", "Numpad1", control), None);
         assert_eq!(physical_key("сс", "KeyC", control), None);
         assert_eq!(physical_key("Enter", "Enter", control), None);
+    }
+
+    #[test]
+    fn physical_keys_handles_shift_digits_and_option_chords_without_breaking_altgr() {
+        let shift = held(false, false, false, true);
+        let alt = held(false, false, true, false);
+        let meta_alt = held(true, false, true, false);
+        let ctrl_alt = held(false, true, true, false);
+        assert_eq!(
+            physical_keys("!", "Digit1", shift, false, false)[0],
+            Some("1")
+        );
+        assert_eq!(
+            physical_keys("!", "Digit1", held(false, true, false, true), true, false)[0],
+            Some("1")
+        );
+        // Option/Alt non-ASCII and Dead match outside fields and under Meta+Alt.
+        assert_eq!(physical_keys("ç", "KeyC", alt, false, false)[1], Some("c"));
+        assert_eq!(
+            physical_keys("Dead", "KeyE", alt, false, false)[1],
+            Some("e")
+        );
+        assert_eq!(
+            physical_keys("˚", "KeyK", meta_alt, true, false)[1],
+            Some("k")
+        );
+        assert_eq!(physical_keys("ç", "KeyC", alt, true, false)[1], None);
+        // Windows/Linux AltGr never triggers Option fallback.
+        assert_eq!(physical_keys("€", "KeyE", ctrl_alt, true, true)[1], None);
+    }
+
+    #[test]
+    fn shortcut_rules_cover_controls_altgr_ime_popovers_and_modal_escape() {
+        let plan = contract::compile(
+            r#"component App
+  state log = ""
+  state text = ""
+  state slider = 50
+  action hit(what: string)
+    log = `${log}${what};`
+  action edit(v: string)
+    text = v
+  action slide(v: number)
+    slider = v
+  action openAuto
+    showPopover("auto")
+  action openManual
+    showPopover("manual")
+  action openModal
+    showModal("dlg")
+  view
+    column width=320
+      input value=text input=edit testId="field" height=24
+      input type="range" value=slider min=0 max=100 input=slide testId="range" height=24
+      button "PageK" aria-keyshortcuts="Control+K" press=hit("page-k") testId="page-k" height=20
+      button "PageEsc" aria-keyshortcuts="Escape" press=hit("page-esc") testId="page-esc" height=20
+      button "ShiftOne" aria-keyshortcuts="Shift+1" press=hit("shift-1") testId="shift-1" height=20
+      button "AltC" aria-keyshortcuts="Alt+c" press=hit("alt-c") testId="alt-c" height=20
+      button "AltGrC" aria-keyshortcuts="Control+Alt+c" press=hit("altgr-c") testId="altgr-c" height=20
+      button "Right" aria-keyshortcuts="ArrowRight" press=hit("arrow-r") testId="arrow-r" height=20
+      button "OpenAuto" press=openAuto testId="open-auto" height=20
+      button "OpenManual" press=openManual testId="open-manual" height=20
+      button "OpenModal" press=openModal testId="open-modal" height=20
+      column id="auto" popover="auto" role="dialog" width=120 height=60
+        button "AutoK" aria-keyshortcuts="Control+K" press=hit("auto-k") testId="auto-k" height=20
+      column id="manual" popover="manual" role="dialog" width=120 height=60
+        button "ManualK" aria-keyshortcuts="Control+K" press=hit("manual-k") testId="manual-k" height=20
+      dialog id="dlg" width=200 height=80
+        button "DlgEsc" aria-keyshortcuts="Escape" press=hit("dlg-esc") testId="dlg-esc" height=20
+      text log testId="log" height=20
+"#,
+        )
+        .unwrap();
+        let (mut p, boot_error) = Presenter::boot_with_fixture_fonts(
+            &plan.encode(),
+            (),
+            (320.0, 600.0),
+            1.0,
+            std::path::PathBuf::new(),
+            PainterChoice::Cpu,
+        )
+        .unwrap();
+        assert!(boot_error.is_none(), "{boot_error:?}");
+        p.serve_overlays();
+        p.frame();
+        let named = |p: &Presenter<()>, id: &str| {
+            let k = p.host().kernel();
+            k.node_by_key(k.find_by_test_id(id)[0]).unwrap().id
+        };
+        let log = |p: &Presenter<()>| {
+            let k = p.host().kernel();
+            let id = k.node_by_key(k.find_by_test_id("log")[0]).unwrap().id;
+            k.node(id)
+                .unwrap()
+                .props
+                .str(PropId::Text)
+                .unwrap_or("")
+                .to_string()
+        };
+        // Shift+1 via physical Digit1 and Alt+c via non-ASCII ç outside a text field.
+        p.hold_modifier("ShiftLeft", true);
+        p.key_down_with("!", "Digit1", false, 2.0);
+        p.hold_modifier("ShiftLeft", false);
+        p.hold_modifier("AltLeft", true);
+        p.key_down_with("ç", "KeyC", false, 5.0);
+        p.hold_modifier("AltLeft", false);
+        assert_eq!(log(&p), "shift-1;alt-c;");
+
+        // Range slider keeps ArrowRight; AltGr (Control+Alt) stays blocked in text field.
+        let range = named(&p, "range");
+        p.set_focus(Some(range), 6.0);
+        p.key_down_with("ArrowRight", "ArrowRight", false, 7.0);
+        assert_eq!(log(&p), "shift-1;alt-c;");
+
+        let field = named(&p, "field");
+        p.set_focus(Some(field), 7.5);
+        p.hold_modifier("ControlLeft", true);
+        p.hold_modifier("AltLeft", true);
+        p.key_down_with("c", "KeyC", false, 10.0);
+        p.hold_modifier("AltLeft", false);
+        p.hold_modifier("ControlLeft", false);
+        assert_eq!(
+            log(&p),
+            "shift-1;alt-c;",
+            "AltGr stays with focused text field"
+        );
+
+        // IME composition blocks shortcuts (including Escape).
+        let target = p.ime_target().expect("focused field is an IME target");
+        assert!(p.ime_begin(target));
+        p.ime_preedit("한", None);
+        p.key_down_with("Escape", "Escape", false, 14.0);
+        assert_eq!(
+            log(&p),
+            "shift-1;alt-c;",
+            "composition blocks Escape shortcut"
+        );
+        p.ime_end();
+
+        // Open manual popover: its Control+K beats page; manual alone does not block page Escape.
+        let page_k = named(&p, "page-k");
+        p.set_focus(Some(page_k), 15.0);
+        p.tap(named(&p, "open-manual")).unwrap();
+        p.run_commands(|| ());
+        p.frame();
+        p.hold_modifier("ControlLeft", true);
+        p.key_down_with("k", "KeyK", false, 17.0);
+        p.hold_modifier("ControlLeft", false);
+        p.key_down_with("Escape", "Escape", false, 18.0);
+        assert_eq!(log(&p), "shift-1;alt-c;manual-k;page-esc;");
+
+        // Open auto popover above manual: auto's Control+K outranks manual; Escape light-dismisses auto.
+        p.tap(named(&p, "open-auto")).unwrap();
+        p.run_commands(|| ());
+        p.frame();
+        p.hold_modifier("ControlLeft", true);
+        p.key_down_with("k", "KeyK", false, 20.0);
+        p.hold_modifier("ControlLeft", false);
+        assert_eq!(log(&p), "shift-1;alt-c;manual-k;page-esc;auto-k;");
+
+        // Escape light-dismisses the open auto popover instead of firing page-esc behind it.
+        p.key_down_with("Escape", "Escape", false, 22.0);
+        p.frame();
+        assert_eq!(log(&p), "shift-1;alt-c;manual-k;page-esc;auto-k;");
+        // Now only manual popover remains: Control+K falls back to manual and Escape reaches page-esc.
+        p.hold_modifier("ControlLeft", true);
+        p.key_down_with("k", "KeyK", false, 22.5);
+        p.hold_modifier("ControlLeft", false);
+        p.key_down_with("Escape", "Escape", false, 23.0);
+        assert_eq!(
+            log(&p),
+            "shift-1;alt-c;manual-k;page-esc;auto-k;manual-k;page-esc;"
+        );
+
+        // Modal dialog: hardware Escape reaches the dialog's Escape shortcut before alert_key closes it.
+        p.tap(named(&p, "open-modal")).unwrap();
+        p.run_commands(|| ());
+        p.frame();
+        p.key_down_with("Escape", "Escape", false, 24.0);
+        assert_eq!(
+            log(&p),
+            "shift-1;alt-c;manual-k;page-esc;auto-k;manual-k;page-esc;dlg-esc;"
+        );
     }
 }

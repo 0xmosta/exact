@@ -11,7 +11,7 @@ const inputScript = new Script(`${await inputFixtureSource()}\nexact.createInput
 // `shown`: the buttons have boxes; `marked`: each is a Back control's mark (navigation.js): `""` where its route's bar
 // stands for it, `"suppressed"` where it has no Back. A chord given as `[chord, options]` sets them for its button alone,
 // and `name` is what its click records in place of the chord.
-function page(chords, { shown = true, marked = null, modals = [], ariaModals = [] } = {}) {
+function page(chords, { shown = true, marked = null, modals = [], ariaModals = [], activeElement = null, platform = 'MacIntel' } = {}) {
   const clicks = [], listeners = [];
   const buttons = chords.map(given => {
     const [chord, own] = Array.isArray(given) ? given : [given, {}], { shown: boxed = shown, marked: mark = marked, name = chord } = own;
@@ -23,7 +23,9 @@ function page(chords, { shown = true, marked = null, modals = [], ariaModals = [
     : selector === 'dialog:modal,:popover-open' ? modals
     : selector === '[aria-modal="true"]' ? ariaModals : [];
   const context = { exact: {},
-    document: { querySelectorAll, addEventListener(kind, fn, capture) { if (kind === 'keydown' && capture) listeners.push(fn); }, activeElement: { closest: () => null },
+    navigator: { platform },
+    document: { querySelectorAll, addEventListener(kind, fn, capture) { if (kind === 'keydown' && capture) listeners.push(fn); },
+      activeElement: activeElement ?? { closest: () => null },
       getElementById: id => (id === 'exact-snap' ? {} : null), styleSheets: [], documentElement: { dataset: {} } },
     getComputedStyle: el => ({ visibility: el?.visibility ?? 'visible' }),
     // What the input glue reads as it starts that no chord here touches: its sheets' observers, hover, looks.
@@ -49,12 +51,13 @@ test('a non-Latin key matches the chord its physical key names', () => {
   expect(p.clicks).toEqual(['Meta+B', 'Meta+A', 'Meta+1', 'Meta+/', 'Meta+Shift+B', 'Meta+Shift+#']);
 });
 
-test('a Latin key is its own chord, never its physical key\'s', () => {
+test('a Latin key is its own chord, never its physical key\'s, while Option/Alt matches outside fields', () => {
   const p = page(['Meta+A', 'Meta+Q', 'Meta+B', 'Meta+;', 'Meta+2', 'Alt+c']);
-  // AZERTY's q on KeyA, Dvorak's b on KeyN, German's ö on Semicolon, AZERTY's é on Digit2, Option's ç.
+  // AZERTY's q on KeyA, Dvorak's b on KeyN, German's ö on Semicolon, AZERTY's é on Digit2 stay logical;
+  // Option's ç on KeyC matches Alt+c outside text fields (#2773).
   expect([p.key('q', 'KeyA'), p.key('b', 'KeyN'), p.key('x', 'KeyB'), p.key('ö', 'Semicolon'), p.key('é', 'Digit2'),
-    p.key('ç', 'KeyC', { metaKey: false, altKey: true })]).toEqual([true, true, false, false, false, false]);
-  expect(p.clicks).toEqual(['Meta+Q', 'Meta+B']);
+    p.key('ç', 'KeyC', { metaKey: false, altKey: true })]).toEqual([true, true, false, false, false, true]);
+  expect(p.clicks).toEqual(['Meta+Q', 'Meta+B', 'Alt+c']);
 });
 
 test('the fallback keeps the chord\'s modifiers and refuses keys it cannot name', () => {
@@ -150,4 +153,70 @@ test('prefer platform overrides formatShortcut display notation without changing
   expect(() => launchPlatform(new URLSearchParams('agent=1&platform=solaris'))).toThrow(/unknown platform/);
   expect(placeReporter(new URLSearchParams('agent=1&platform=macos'))()).toBe(['en-US', 'UTC', '1', '', 'macos'].join('\0'));
   expect(placeReporter(new URLSearchParams('agent=1'))()).toBe(['en-US', 'UTC', '1', ''].join('\0'));
+});
+
+test('Shift+Digit0..9, Option/Alt, AltGr, arrow controls, repeats and popover layers follow #2773', () => {
+  // Shift+Digit0..9 matches both Shift+1 and Meta+Shift+1 when Shift produces '!'.
+  const digits = page(['Shift+1', 'Meta+Shift+1', 'Control+Shift+9']);
+  expect(digits.key('!', 'Digit1', { metaKey: false, shiftKey: true })).toBe(true);
+  expect(digits.key('!', 'Digit1', { metaKey: true, shiftKey: true })).toBe(true);
+  expect(digits.key('(', 'Digit9', { metaKey: false, ctrlKey: true, shiftKey: true })).toBe(true);
+  expect(digits.clicks).toEqual(['Shift+1', 'Meta+Shift+1', 'Control+Shift+9']);
+
+  // Option dead keys / non-ASCII match outside fields and under Meta+Alt even in fields; plain Alt stays blocked in text inputs.
+  const field = { matches: s => s.includes('textarea'), closest: () => null };
+  const option = page(['Alt+e', 'Meta+Alt+k', 'Alt+ç'], { activeElement: field });
+  expect(option.key('Dead', 'KeyE', { metaKey: false, altKey: true })).toBe(true);
+  expect(option.key('˚', 'KeyK', { metaKey: true, altKey: true, composedPath: () => [field] })).toBe(true);
+  expect(option.key('Dead', 'KeyE', { metaKey: false, altKey: true, composedPath: () => [field] })).toBe(false);
+  expect(option.key('ç', 'KeyC', { metaKey: false, altKey: true, composedPath: () => [field] })).toBe(false);
+  expect(option.key('ç', 'KeyC', { metaKey: false, altKey: true })).toBe(true);
+  expect(option.clicks).toEqual(['Alt+e', 'Meta+Alt+k', 'Alt+ç']);
+
+  // Windows/Linux AltGr (AltGraph or Control+Alt without Meta) stays with text fields; Control+Alt works outside fields.
+  const win = page(['Control+Alt+q', 'Control+Alt+c'], { platform: 'Win32' });
+  expect(win.key('@', 'KeyQ', { metaKey: false, ctrlKey: true, altKey: true, composedPath: () => [field], getModifierState: m => m === 'AltGraph' })).toBe(false);
+  expect(win.key('c', 'KeyC', { metaKey: false, ctrlKey: true, altKey: true, composedPath: () => [field] })).toBe(false);
+  expect(win.key('c', 'KeyC', { metaKey: false, ctrlKey: true, altKey: true })).toBe(true);
+  expect(win.clicks).toEqual(['Control+Alt+c']);
+
+  // Non-text inputs (checkbox, radio, range) do not block plain shortcuts; range/radio/select/menu protect Arrow/Home/End/Page keys.
+  const checkbox = { matches: s => !s.includes(':not([type=checkbox i])') && s.includes('checkbox'), closest: () => null };
+  const range = { matches: s => s.includes('input[type=range i]'), closest: () => null };
+  const menuItem = { matches: () => false, closest: s => s.includes('[role=menu]') ? {} : null };
+  const controls = page(['s', 'ArrowRight', 'Shift+ArrowRight', 'Meta+ArrowRight'], { activeElement: checkbox });
+  expect(controls.key('s', 'KeyS', { metaKey: false, composedPath: () => [checkbox] })).toBe(true);
+  expect(controls.key('ArrowRight', 'ArrowRight', { metaKey: false, composedPath: () => [range] })).toBe(false);
+  expect(controls.key('ArrowRight', 'ArrowRight', { metaKey: false, shiftKey: true, composedPath: () => [range] })).toBe(false);
+  expect(controls.key('ArrowRight', 'ArrowRight', { metaKey: true, composedPath: () => [range] })).toBe(true);
+  expect(controls.key('ArrowRight', 'ArrowRight', { metaKey: false, composedPath: () => [menuItem] })).toBe(false);
+  expect(controls.clicks).toEqual(['s', 'Meta+ArrowRight']);
+
+  // Topmost open popover outranks earlier popovers and page; auto popover lets plain Escape light-dismiss behind-popover buttons.
+  const autoPop = { exactOpened: 1, matches: () => false, getAttribute: k => k === 'popover' ? 'auto' : null, contains: el => el === popK };
+  const manualPop = { exactOpened: 2, matches: () => false, getAttribute: k => k === 'popover' ? 'manual' : null, contains: el => el === manualK };
+  const layered = page([
+    ['Control+K', { name: 'page-k' }],
+    ['Control+K', { name: 'auto-k' }],
+    ['Control+K', { name: 'manual-k' }],
+    ['Escape', { name: 'page-esc' }],
+  ], { modals: [autoPop, manualPop] });
+  const [, popK, manualK] = layered.buttons;
+  expect(layered.key('k', 'KeyK', { metaKey: false, ctrlKey: true })).toBe(true);
+  expect(layered.key('Escape', 'Escape', { metaKey: false })).toBe(false);
+  // Repeats are swallowed (prevented) without firing a second click.
+  expect(layered.key('k', 'KeyK', { metaKey: false, ctrlKey: true, repeat: true })).toBe(true);
+  expect(layered.clicks).toEqual(['manual-k']);
+
+  // An Escape shortcut inside the topmost auto popover still fires; manual popovers alone do not block page Escape.
+  const autoWithEsc = { exactOpened: 1, matches: () => false, getAttribute: k => k === 'popover' ? 'auto' : null, contains: el => el === innerEsc };
+  const escInAuto = page([['Escape', { name: 'page-esc' }], ['Escape', { name: 'inner-esc' }]], { modals: [autoWithEsc] });
+  const [, innerEsc] = escInAuto.buttons;
+  expect(escInAuto.key('Escape', 'Escape', { metaKey: false })).toBe(true);
+  expect(escInAuto.clicks).toEqual(['inner-esc']);
+
+  const manualOnly = { exactOpened: 1, matches: () => false, getAttribute: k => k === 'popover' ? 'manual' : null, contains: () => false };
+  const escWithManual = page([['Escape', { name: 'page-esc' }]], { modals: [manualOnly] });
+  expect(escWithManual.key('Escape', 'Escape', { metaKey: false })).toBe(true);
+  expect(escWithManual.clicks).toEqual(['page-esc']);
 });

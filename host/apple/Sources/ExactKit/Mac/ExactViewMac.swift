@@ -226,8 +226,8 @@ public final class ExactView: NSView {
     }
 
     public override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        if session.presenter.menus.key(event) || session.presenter.dialogs.key(event) { return true }
         if ownsShortcutFocus(), session.presenter.shortcuts.perform(event) { return true }
+        if session.presenter.menus.key(event) || session.presenter.dialogs.key(event) { return true }
         return super.performKeyEquivalent(with: event)
     }
 

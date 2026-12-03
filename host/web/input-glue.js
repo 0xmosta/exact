@@ -1,5 +1,6 @@
-import { navigation, clickFromInput, suppressPointerClick, focusStack, viewChildren, viewParent, modalLayers } from './navigation.js';
+import { navigation, clickFromInput, suppressPointerClick, focusStack, viewChildren, viewParent } from './navigation.js';
 import { dragEvent } from './drag-in.js';
+import { performShortcut } from './shortcut-keys.js';
 // Input-only glue: loaded after the baked first pixel, independently of data readiness.
 import "./prompt-glue.js"; // a prompt's Return
 import "./alert-message.js"; // a grouped alert's message box
@@ -20,18 +21,6 @@ const hearsPress = el => (el.exactHandlers ?? el.dataset?.exactOn?.split(" "))?.
  * JS target's `data-exact-on`). */
 const pressesByKey = el => !el.matches("button, a[href], input, select, textarea, summary")
   && hearsPress(el);
-const shortcutKeys = new Set(["Enter", "Tab", "Escape", "Backspace", "Delete", "Insert", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End", "PageUp", "PageDown"]);
-/** A shortcut's key when `e.key` is one character outside ASCII and the Latin script (ㅠ on KeyB under Korean 2-Set,
- * Russian, Greek): what its physical key (`code`) types on a US layout, with Shift, as web apps match (the macOS host
- * asks the Mac's ASCII-capable layout instead; the web has only `code`). A Latin character is the key wherever it is
- * (AZERTY, Dvorak, German's ö), so no chord fires twice; so are Option's characters (the macOS host's rule). */
-const usCodes = /* @__PURE__ */ "Backquote Digit1 Digit2 Digit3 Digit4 Digit5 Digit6 Digit7 Digit8 Digit9 Digit0 Minus Equal BracketLeft BracketRight Backslash Semicolon Quote Comma Period Slash".split(" ");
-const physicalKey = e => {
-  if (e.altKey || typeof e.key !== "string" || [...e.key].length !== 1 || !/[^\x00-\x7f]/.test(e.key) || /\p{Script=Latin}/u.test(e.key)) return null;
-  if (/^Key[A-Z]$/.test(e.code)) return e.code.slice(3).toLowerCase();
-  const at = usCodes.indexOf(e.code);
-  return at < 0 ? null : (e.shiftKey ? "~!@#$%^&*()_+{}|:\"<>?" : "`1234567890-=[]\\;',./")[at];
-};
 /** The modifiers an event holds, as a chord prefix (a pointer record's last field; glue.js's press writes the same). */
 const modifiers = e => (e.shiftKey ? "Shift+" : "") + (e.ctrlKey ? "Control+" : "") + (e.altKey ? "Alt+" : "") + (e.metaKey ? "Meta+" : "");
 /** A `DragEvent`'s point line: from the content box, then from the viewport (LLP 1094.000 D18), and the modifiers. */
@@ -217,42 +206,7 @@ export function createInputHandlers({ root, views, retiredViews, ready, inertAnc
     // Shortcuts already heard the source event.
     if (event.exactFlowCapture) return;
     if (!SHORTCUTS) return;
-    const editing = event.composedPath().some(el => el?.isContentEditable || el?.matches?.("input, textarea, [role=textbox], [role=searchbox], [role=combobox]"));
-    const physical = physicalKey(event);
-    const matches = (chord) => {
-      const parts = chord.split("+");
-      let key;
-      if (chord === "+") { key = "Plus"; parts.length = 0; }
-      else if (parts.length >= 3 && parts.slice(-2).every(p => p === "")) { key = "Plus"; parts.splice(-2); }
-      else key = parts.pop();
-      if (key === "Plus") key = "+";
-      if (key === "Space") key = " ";
-      const modifiers = new Set(parts);
-      if (editing && key !== "Escape" && !modifiers.has("Meta") && !modifiers.has("Control")) return false;
-      return (key?.length === 1 || shortcutKeys.has(key) || /^F([1-9]|[12][0-9]|3[0-5])$/.test(key))
-        && [...modifiers].every(m => ["Meta", "Control", "Alt", "Shift"].includes(m))
-        && event.metaKey === modifiers.has("Meta") && event.ctrlKey === modifiers.has("Control")
-        && event.altKey === modifiers.has("Alt") && event.shiftKey === modifiers.has("Shift")
-        && (event.key?.toLowerCase() === key.toLowerCase() || physical === key.toLowerCase());
-    };
-    // Nothing behind the frontmost modal — a modal `dialog` (and popovers opened
-    // above it), or the last visible `aria-modal` view (gallery F22) — and never
-    // Enter or Space while the focus is a control they activate (onboarding F27).
-    const layers = modalLayers();
-    const ariaModal = [...root.querySelectorAll('[aria-modal="true"]')].findLast(m => (!layers || layers.some(l => l.contains(m))) && m.getClientRects().length && !inertAncestor(m) && getComputedStyle(m).visibility === "visible");
-    const focus = document.activeElement, activates = focus?.matches?.("button, a[href], summary, input[type=checkbox], input[type=radio], [data-exact-on~=press]");
-    for (const el of root.querySelectorAll("button[aria-keyshortcuts]")) {
-      if (ariaModal ? !ariaModal.contains(el) : layers && !layers.some(l => l.contains(el))) continue;
-      if (activates && focus !== el && (event.key === "Enter" || event.key === " ") && !(event.metaKey || event.ctrlKey || event.altKey || event.shiftKey)) continue;
-      // A hidden Back control takes its shortcut through the visible bar button, in a header or in content.
-      const target = backButton(el) ?? el;
-      if (!target.isConnected || !(target.getClientRects().length || target.getAttribute("data-exact-bar-back") === "") || inertAncestor(el) || getComputedStyle(target).visibility !== "visible") continue;
-      if (!(el.getAttribute("aria-keyshortcuts") ?? "").split(/\s+/).some(matches)) continue;
-      event.preventDefault();
-      event.stopImmediatePropagation();
-      if (!event.repeat && !el.disabled) clickFromInput(target, event.isTrusted);
-      return;
-    }
+    performShortcut(event, root, inertAncestor, backButton);
   }, true);
   // A pressable that is not a button or a link (`tabindex="0"`, written
   // where its handlers are) activates as one, as it does natively: Enter, or

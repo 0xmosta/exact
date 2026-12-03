@@ -130,13 +130,19 @@ fn aria_keyshortcuts_press_their_button_before_the_key_handlers() {
     let before = log(&mut p);
     assert!(!key(&mut p, root, "F13").contains("error"));
     assert_eq!(log(&mut p), format!("{before}f13;"));
-    for (target, chord) in [("anchor", "Enter"), ("editor-child", "s"), ("mark", "s")] {
+    for (target, chord) in [("anchor", "Enter"), ("editor-child", "s")] {
         let before = log(&mut p);
         let id = named(&p, target);
         let reply = key(&mut p, id, chord);
         assert!(!reply.contains("error"), "{target}: {reply}");
         assert_eq!(log(&mut p), format!("{before}kept:{chord};"));
     }
+    // Non-text inputs (checkbox) do not suppress plain shortcuts (#2773).
+    let before = log(&mut p);
+    let mark = named(&p, "mark");
+    let reply = key(&mut p, mark, "s");
+    assert!(!reply.contains("error"), "mark: {reply}");
+    assert_eq!(log(&mut p), format!("{before}s;"));
     // A field keeps its plain keys: `s` is typed, not the shortcut.
     let before = log(&mut p);
     key(&mut p, field, "s");

@@ -95,7 +95,7 @@ fn key_codes(key: &str, shift: bool) -> Vec<String> {
             return vec![format!("Key{}", c.to_ascii_uppercase())];
         }
         ' ' => return vec!["Space".into()],
-        '0'..='9' if shift => return Vec::new(),
+        '0'..='9' if shift => return vec![format!("Digit{c}")],
         '0'..='9' => {
             return vec![format!("Digit{c}"), format!("Numpad{c}")];
         }

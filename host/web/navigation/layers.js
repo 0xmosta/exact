@@ -27,12 +27,22 @@ export function stampOpenings() {
     opening.push(e);
   }, true);
 }
-// Structural reads retain the front modal and presentations opened after it.
-export function modalLayers() {
+// Open top-layer elements in one scan: the frontmost modal dialog (if any),
+// modal-scoped layers (excluding non-descendant popovers outside a modal), and
+// open popovers inside that modal boundary.
+export function openLayers() {
   const top = [...document.querySelectorAll("dialog:modal,:popover-open")];
-  const modals = top.filter((el) => el.matches("dialog:modal"));
+  const modals = top.filter((el) => el.matches?.("dialog:modal"));
+  if (!modals.length) return { modal: null, layers: null, popovers: top };
   const front = Math.max(0, ...modals.map((el) => el.exactOpened ?? 0));
-  return modals.length ? top.filter((el) => (el.exactOpened ?? 0) >= front) : null;
+  const modal = modals.findLast((el) => (el.exactOpened ?? 0) === front);
+  const layers = top.filter((el) => el === modal || (modal.contains(el) && (el.exactOpened ?? 0) >= front));
+  const popovers = layers.filter((el) => el !== modal && !el.matches?.("dialog:modal"));
+  return { modal, layers, popovers };
+}
+// Structural reads retain the front modal and descendant popovers opened after it.
+export function modalLayers() {
+  return openLayers().layers;
 }
 // The nearest inert ancestor (a modal dialog ends the search: its subtree is live).
 export function inertAncestor(el) {

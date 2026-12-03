@@ -22,7 +22,7 @@ impl Kind {
 }
 pub(super) struct Open {
     kind: Kind,
-    modal: bool,
+    pub(super) modal: bool,
     invoker: Option<ViewId>,
     anchor: Option<Rect4>,
     reading_anchor: bool,
@@ -138,7 +138,7 @@ impl<D: DataSource> Presenter<D> {
     pub(crate) fn top_inert(&self, id: ViewId) -> bool {
         self.shape_surface_open() || !self.alert_allows(id)
     }
-    fn open_holds_key(&self, key: NodeKey, id: ViewId) -> bool {
+    pub(super) fn open_holds_key(&self, key: NodeKey, id: ViewId) -> bool {
         let mut at = self.host.kernel().node(id);
         while let Some(node) = at {
             if node.key == key {
@@ -1030,7 +1030,7 @@ impl<D: DataSource> Presenter<D> {
     }
     /// Whether `open` is a manual popover: no light dismiss, no close
     /// request, no focus back. Read as its node is now.
-    fn manual_popover(&self, open: &Open) -> bool {
+    pub(super) fn manual_popover(&self, open: &Open) -> bool {
         !open.modal
             && (self.host.kernel().node_by_key(open.key))
                 .is_some_and(|n| n.props.str(PropId::Popover) == Some("manual"))

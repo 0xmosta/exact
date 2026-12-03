@@ -19,10 +19,13 @@ extension Presenter {
     var shortcutModal: NodeView? {
         #if os(iOS) || os(tvOS)
         // A dialog in its sheet is modal with nothing written (LLP 1115.000 D11.5).
-        if let dialog = dialogs.topDialog { return dialog }
+        let dialog = dialogs.topDialog
+        #else
+        let dialog = dialogs.active
         #endif
-        return chrome.ids("accessibilityModal").sorted().compactMap { views[$0] }
-            .last { $0.props["accessibilityModal"] == "true" && $0.accessibilityVisible }
+        let ariaModal = chrome.ids("accessibilityModal").sorted().compactMap { views[$0] }
+            .last { $0.props["accessibilityModal"] == "true" && $0.accessibilityVisible && (dialog == nil || shortcutWithin($0, dialog!)) }
+        return ariaModal ?? dialog
     }
 
     /// Press `node` as its shortcut: a world's control is a down and an up
@@ -44,12 +47,96 @@ extension Presenter {
         if node.handlers.contains("press") { press(node.id) }
     }
 
+    /// Whether `node` lies inside `ancestor` through logical parents (crossing
+    /// lifted popovers on iOS/tvOS and macOS so descendant popovers inside a
+    /// modal dialog stay live while non-descendant popovers outside it do not).
+    func shortcutWithin(_ node: KeyPlatformView, _ ancestor: KeyPlatformView) -> Bool {
+        var current: KeyPlatformView? = node
+        while let view = current {
+            if view === ancestor { return true }
+            #if os(macOS)
+            if let entry = menus.entries.first(where: { $0.popover === view }) {
+                current = entry.parent
+            } else {
+                current = eventParent(of: view)
+            }
+            #else
+            current = menus.logicalParent(of: view) ?? eventParent(of: view)
+            #endif
+        }
+        return false
+    }
+
+    /// Open popover layer rank for `node` (0 for base/modal layer; higher means
+    /// a more recently opened popover within the active modal boundary).
+    func shortcutLayerRank(of node: NodeView) -> Int {
+        let modal = shortcutModal
+        #if os(macOS)
+        var best = 0
+        for (index, entry) in menus.entries.enumerated() {
+            if let modal, !shortcutWithin(entry.popover, modal) { continue }
+            if node.isDescendant(of: entry.popover) { best = max(best, index + 1) }
+        }
+        return best
+        #else
+        var best = 0
+        for entry in menus.agentOpen.values {
+            guard let popover = entry.popover else { continue }
+            if let modal, !shortcutWithin(popover, modal) { continue }
+            if node.isDescendant(of: popover) { best = max(best, entry.order + 1) }
+        }
+        return best
+        #endif
+    }
+
+    /// Minimum layer rank required for a plain `Escape` shortcut to fire when
+    /// an open auto-dismissing popover is active within the modal boundary (0
+    /// when none is open, or only manual popovers are open).
+    func shortcutAutoEscapeFloor() -> Int {
+        let modal = shortcutModal
+        #if os(macOS)
+        var floor = 0
+        for (index, entry) in menus.entries.enumerated() {
+            guard entry.value != "manual" else { continue }
+            if let modal, !shortcutWithin(entry.popover, modal) { continue }
+            floor = max(floor, index + 1)
+        }
+        return floor
+        #else
+        var floor = 0
+        for entry in menus.agentOpen.values {
+            guard let popover = entry.popover, popover.props["popover"] != "manual" else { continue }
+            if let modal, !shortcutWithin(popover, modal) { continue }
+            floor = max(floor, entry.order + 1)
+        }
+        return floor
+        #endif
+    }
+
+    private static let arrowKeys: Set<String> = [
+        "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End", "PageUp", "PageDown",
+    ]
+    private static let arrowRoles: Set<String> = [
+        "slider", "spinbutton", "radio", "tab", "menuitem", "menuitemcheckbox", "menuitemradio", "option", "treeitem",
+    ]
+
     /// Whether `node`'s shortcut may take `key` (the web's name) with the
     /// modifiers `held` (`KeyCodes.held`), the focus being `focus`.
     func shortcutAdmits(_ node: NodeView, key: String, held: String, focus: NodeView?) -> Bool {
-        if let modal = shortcutModal, !logicallyWithin(node, modal) { return false }
+        if let modal = shortcutModal, !shortcutWithin(node, modal) { return false }
         if held.isEmpty, key == "Enter" || key == " " || key == "Space", let focus, focus !== node,
            focus.isButton || focus.handlers.contains("press") { return false }
+        if (held.isEmpty || held == "Shift+"), Self.arrowKeys.contains(key), let focus {
+            var current: NodeView? = focus
+            while let n = current {
+                let controlType = n.kind == "control" ? n.props["type"] : nil
+                if controlType == "range" || controlType == "radio" || controlType == "select"
+                    || n.props["accessibilityRole"].map(Self.arrowRoles.contains) == true {
+                    return false
+                }
+                current = n.nodeSuperview
+            }
+        }
         return true
     }
 }

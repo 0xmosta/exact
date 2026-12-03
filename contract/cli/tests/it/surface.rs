@@ -734,19 +734,13 @@ fn a_chord_names_its_modifiers_and_the_physical_keys_that_type_it() {
     assert_eq!(codes("Meta++"), (vec!["Meta"], vec!["NumpadAdd".into()]));
     assert_eq!(names("Control+Shift+Plus"), ["Equal", "NumpadAdd"]);
     assert_eq!(names("Shift+!"), ["Digit1"]);
+    assert_eq!(names("Shift+1"), ["Digit1"]);
+    assert_eq!(names("Control+Shift+1"), ["Digit1"]);
     assert_eq!(names("-"), ["Minus", "NumpadSubtract"]);
     assert_eq!(names("Shift+_"), ["Minus"]);
     assert_eq!(names("Shift+-"), ["NumpadSubtract"]);
     // Chords no key types with exactly their modifiers on a US layout.
-    for chord in [
-        "!",
-        "_",
-        "Shift+1",
-        "Control+Shift+1",
-        "F36",
-        "Volume",
-        "Hyper+K",
-    ] {
+    for chord in ["!", "_", "F36", "Volume", "Hyper+K"] {
         assert!(names(chord).is_empty(), "{chord}: {:?}", names(chord));
     }
 }

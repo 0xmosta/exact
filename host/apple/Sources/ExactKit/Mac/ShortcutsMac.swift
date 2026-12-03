@@ -53,6 +53,10 @@ private struct Shortcut {
         if ["Enter", "Tab", "Escape", "Backspace", "Delete", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].contains(key) {
             return NodeView.keyName(event) == key
         }
+        if modifiers.contains(.shift), key.count == 1, let digit = key.first, digit >= "0", digit <= "9",
+           KeyCodes.code(event) == "Digit\(digit)" {
+            return true
+        }
         var characters = event.charactersIgnoringModifiers
         // Command can select another layout and omit Shift from characters.
         // Ask that layout for Shift's glyph first. US omits Shift there too,
@@ -68,13 +72,27 @@ private struct Shortcut {
                 }
             }
         }
-        // Option changes the logical key (Option-C can produce ç). An empty
-        // character is a dead key, not the unmodified letter. Control may
-        // instead emit a control character; retranslate with glyph modifiers.
+        // Option changes the logical key (Option-C produces ç, Option-E is a
+        // dead key ""). Match the produced character first (so Alt+ç still
+        // works), then fall back to the layout's un-Option'd key via public
+        // AppKit API so Alt+C / Alt+E / Meta+Alt+K match outside text fields.
         if modifiers.contains(.option) {
             characters = event.characters
             if modifiers.contains(.control), characters?.unicodeScalars.contains(where: { $0.value < 0x20 }) == true {
                 characters = event.characters(byApplyingModifiers: event.modifierFlags.intersection([.shift, .capsLock, .option]))
+            }
+            if characters?.lowercased() == keyEquivalent.lowercased() { return true }
+            let optionProducedDeadOrNonAscii = characters == nil || characters!.isEmpty
+                || characters!.unicodeScalars.contains(where: { $0.value > 0x7f })
+            if optionProducedDeadOrNonAscii {
+                let unoptioned = event.characters(byApplyingModifiers: event.modifierFlags.intersection([.command, .shift, .capsLock]))
+                    ?? event.charactersIgnoringModifiers
+                if unoptioned?.lowercased() == keyEquivalent.lowercased() { return true }
+                if let unoptioned, Self.typesNonLatin(unoptioned),
+                   let physical = KeyCodes.asciiCharacters(event.keyCode, shift: event.modifierFlags.contains(.shift), option: false),
+                   physical.lowercased() == keyEquivalent.lowercased() {
+                    return true
+                }
             }
         }
         if characters?.lowercased() == keyEquivalent.lowercased() { return true }
@@ -436,18 +454,35 @@ package final class ShortcutHost: NSObject, NSMenuItemValidation {
         }
     }
     func perform(_ event: NSEvent) -> Bool {
-        guard presenter?.session?.acceptsRouting != false else { return false }
+        guard let presenter, presenter.session?.acceptsRouting != false else { return false }
         // Escape belongs to the input method while composition is active.
         if event.keyCode == 53, let editor = event.window?.firstResponder as? NSTextView, editor.hasMarkedText() { return false }
-        let focus = presenter?.keyTarget(event.window?.firstResponder)
         guard event.type == .keyDown,
-              (event.window?.firstResponder as? NSTextInputClient)?.hasMarkedText() != true,
-              let view = nodes().first(where: { node in
-                  !node.inert && node.window === event.window && node.window?.attachedSheet == nil
-                      && declarations(node).contains(where: { $0.matches(event) && $0.permits(event.window?.firstResponder) })
-                      && presenter?.shortcutAdmits(node, key: NodeView.keyName(event), held: KeyCodes.held(event.modifierFlags), focus: focus) == true
-              }) else { return false }
-        if !event.isARepeat && !view.disabled && !(view.id == settingsItem && openSettings(view)) { presenter?.pressShortcut(view) }
+              (event.window?.firstResponder as? NSTextInputClient)?.hasMarkedText() != true else { return false }
+        let focus = presenter.keyTarget(event.window?.firstResponder)
+        let held = KeyCodes.held(event.modifierFlags)
+        let keyName = NodeView.keyName(event)
+        let plainEscape = event.keyCode == 53 && held.isEmpty
+        let autoFloor = plainEscape ? presenter.shortcutAutoEscapeFloor() : 0
+        let sameSessionWindow: (NSWindow?) -> Bool = { viewWindow in
+            guard let viewWindow else { return false }
+            if viewWindow === event.window { return true }
+            guard let eventWindow = event.window else { return false }
+            return presenter.hosts(eventWindow) && presenter.hosts(viewWindow)
+                && (viewWindow === presenter.frontWindow || presenter.menus.entries.contains { $0.native?.window === viewWindow })
+        }
+        var best: NodeView?
+        var bestRank = -1
+        for node in nodes() {
+            guard !node.inert && sameSessionWindow(node.window) && node.window?.attachedSheet == nil
+                && declarations(node).contains(where: { $0.matches(event) && $0.permits(event.window?.firstResponder) })
+                && presenter.shortcutAdmits(node, key: keyName, held: held, focus: focus) else { continue }
+            let rank = presenter.shortcutLayerRank(of: node)
+            if autoFloor > 0 && rank < autoFloor { continue }
+            if rank > bestRank { best = node; bestRank = rank }
+        }
+        guard let view = best else { return false }
+        if !event.isARepeat && !view.disabled && !(view.id == settingsItem && openSettings(view)) { presenter.pressShortcut(view) }
         return true
     }
     fileprivate func menuEquivalent(_ item: NSMenuItem, matching event: NSEvent? = nil) -> String {
