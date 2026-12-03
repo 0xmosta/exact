@@ -2897,9 +2897,8 @@ action took(e: DragEvent)
   paths = e.files
 column dragenter=entered dragleave=left drop=took position="relative"
   textarea placeholder="Message"
-  if over
-    column position="absolute" inset=8 pointer-events="none" border-width=2 border-style="dashed" align-items="center" justify-content="center"
-      text "Drop files to attach" role="status"
+  column position="absolute" inset=8 pointer-events="none" opacity=(over ? 1 : 0) border-width=2 border-style="dashed" align-items="center" justify-content="center"
+    text (over ? "Drop files to attach" : "") role="status"
 ```
 
 The web, macOS, iOS, Android, Linux and Windows support these events; tvOS and the terminal take no drag. The driver's

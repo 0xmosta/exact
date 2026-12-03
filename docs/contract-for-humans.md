@@ -1784,7 +1784,7 @@ component Finished
   view
     main
       if page.hasFocus
-        text "Build finished" role="status"
+        text "Build finished"
 ```
 
 Prefer responsive branches driven by dimensions and actual capabilities to
