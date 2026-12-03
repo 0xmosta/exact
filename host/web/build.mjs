@@ -41,7 +41,7 @@ import { compilerWarnings, oneScheme, webInputDigests, webInputPresent } from '.
 import { webBuildFailure } from '../../scripts/app-cli.mjs';
 import { webPackageBinding, webPackageEntries } from '../../js/bake/src/package-config.mjs';
 import { builtSettings, productionManifestImports, recordSourceInputs, redactSetting, resolutionCandidates } from '../../js/bake/src/__exact_env.mjs';
-import { authoredWebBake, webRendererHost, packageGpuDir, packageGpuInputs, packageGpuManifest, rustDataOf } from '../../scripts/app-shells.mjs';
+import { authoredWebBake, webRendererHost, packageGpuDir, packageGpuInputs, packageGpuManifest, packageGpuRoot, rustDataOf } from '../../scripts/app-shells.mjs';
 import { authClientMetadata, checkModuleRoster, gpuModules, markWorlds, rustPolicy, webGpuArtifacts, webHostFiles, worldSurfaces } from '../../scripts/app.mjs';
 import { webAudioSession, webCspFile, webHead } from '../../scripts/web-head.mjs';
 import { buildRust, rustFiles, rustCards, rustPackage } from '../../scripts/rust.mjs';
@@ -225,7 +225,7 @@ export function webSourceRoots(app, js, render = 'rust') {
     }
   };
   for (const target of targets) scan(target);
-  const packageGpu = resolve(app.dir, '.exact/package-gpu'), source = path => !under(packageGpu, path);
+  const packageGpu = packageGpuRoot(app.dir), source = path => !under(packageGpu, path);
   return [...[...roots].filter(source), ...[...files].filter(source).map(file => ({ file })), ...[...excluded].filter(source).map(exclude => ({ exclude }))];
 }
 

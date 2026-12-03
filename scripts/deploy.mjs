@@ -53,7 +53,7 @@ import { buildRust, publishedSignature, rustBundle, rustPackage } from './rust.m
 import { appleProduction } from '../host/apple/link.mjs';
 import { androidProduction } from './android-abi.mjs';
 import { assertOwnTarget, bakedEntryAssets, bakeOutput, cargoReproducibilityFlags, readManifest, buildBake, bakeTarget, readBake, readBuilds, classifyArtifacts, resolveApp, shaderWatchRoots } from './app.mjs';
-import { BESIDE_APP_MARKER } from './app-shells.mjs';
+import { BESIDE_APP_MARKER, gpuModules, packageGpuDir, packageGpuRoot } from './app-shells.mjs';
 import { gpuShellsDir, shellsDir } from './cargo-check.mjs';
 import { writeAppleBatchReader } from '../kernel/build/apple-batch.mjs';
 import { streamBundle, unbundledTextures } from './texture-families.mjs';
@@ -134,9 +134,11 @@ export function sourcePaths(repo, app, exactRoot) {
     resolve(exactRoot, 'host/apple/.build'), resolve(exactRoot, 'host/apple/macos/.build'), resolve(exactRoot, '.claude/worktrees'),
     // What a build of any app writes into the checkout: the Apple batch reader, and Lake's products for `verify`.
     resolve(exactRoot, 'host/apple/Sources/ExactCore/GeneratedBatch.swift'), resolve(exactRoot, 'semantics/.lake')];
-  // The app being deployed builds in the workspaces Exact generates for it, which the captured checkout writes again
-  // (materializeSnapshot; LLP 1030.007 D3), with the Cargo files beside app.json while their first line is the
-  // generator's. Another app's generated workspace is not written again, so it stays source.
+  // The app being deployed builds in workspaces Exact generates for it, which the captured checkout writes again
+  // (materializeSnapshot; LLP 1030.007 D3): one for each package GPU module, and, when the app authored no workspace,
+  // its host's and its GPU crates', with the Cargo files beside app.json while their first line is the generator's.
+  // Another app's generated workspace is not written again, so it stays source.
+  outputs.push(packageGpuRoot(app.dir));
   if (app.generated) outputs.push(shellsDir(app.dir), gpuShellsDir(app.dir), ...generatedBesideApp(app.dir));
   // Each game owns generated products. A sibling app's cache is no more
   // source than the selected app's cache; its captured Cargo.lock is source.
@@ -678,7 +680,6 @@ export function materializeSnapshot(snapshot, run, app, cache = null) {
   // own). Otherwise keep absolute source paths out of the live target by
   // giving this materialized generation its own cache.
   const target = cache ?? (process.env.CARGO_TARGET_DIR ? canonicalPath(process.env.CARGO_TARGET_DIR) : resolve(run, 'cargo-target'));
-  const manifest = readManifest(dir, app.name);
   // node_modules is an output, never captured: a TypeScript app's bake runs Rolldown from it, ships SQLite WASM out of it,
   // and a module package's crate is under it (LLP 1133.001 D9). Install exactly what the captured bun.lock pins, from
   // Bun's cache, into the captured tree, before the Cargo closure is asserted.
@@ -689,7 +690,10 @@ export function materializeSnapshot(snapshot, run, app, cache = null) {
     if (installed.status !== 0) refuse(`${root}: bun install --frozen-lockfile failed in the captured source: ${(installed.stderr || installed.stdout || installed.error?.message || '').trim()}`);
   }
   for (const root of new Set([exactRoot, workspace, dir])) assertCapturedPackageDependencies(root, sourceRoot);
-  const workspaces = app.generated ? [workspace, gpuShellsDir(dir)] : [];
+  // Read after the install: a package declares its GPU module in node_modules.
+  const manifest = readManifest(dir, app.name);
+  const packageGpu = gpuModules(manifest).filter(module => module.package).map(module => packageGpuDir({ dir }, module));
+  const workspaces = [...(app.generated ? [workspace, gpuShellsDir(dir)] : []), ...packageGpu];
   // A generated workspace is an output, so the capture holds none. The captured checkout writes it, as the
   // publisher run from it will: its paths lead to that checkout, and the closure asserted next is the bake's.
   const inCapture = (script, call, failure) => {
@@ -700,11 +704,12 @@ export function materializeSnapshot(snapshot, run, app, cache = null) {
     });
     if (child.status !== 0) refuse(`${failure} in the captured source: ${(child.stderr || child.error?.message || '').trim()}`);
   };
-  if (app.generated) {
-    inCapture('scripts/app-shells.mjs', `settleShells(${JSON.stringify(dir)}, undefined, ${JSON.stringify(app.name)})`, `${workspace}: could not generate the app's workspace`);
-    // At a stable path, a file written with the live workspace's bytes keeps its time, as a captured file does.
-    if (capture.stable) for (const made of workspaces) keepLiveMtimes(resolve(capture.appDir, relative(dir, made)), made, true);
-  }
+  if (app.generated) inCapture('scripts/app-shells.mjs', `settleShells(${JSON.stringify(dir)}, undefined, ${JSON.stringify(app.name)})`, `${workspace}: could not generate the app's workspace`);
+  if (packageGpu.length) inCapture('scripts/app-shells.mjs', `settlePackageGpu(${JSON.stringify(dir)}, ${JSON.stringify(app.name)})`, `${dir}: could not generate the app's package GPU workspaces`);
+  // The closure check passes over a directory with no manifest, so a package workspace the capture did not write is refused.
+  for (const made of packageGpu) if (!existsSync(resolve(made, 'Cargo.toml'))) refuse(`${made}: the captured source generated no package GPU workspace there`);
+  // At a stable path, a file written with the live workspace's bytes keeps its time, as a captured file does.
+  if (capture.stable) for (const made of workspaces) keepLiveMtimes(resolve(capture.appDir, relative(dir, made)), made, true);
   // A game's workspace is one too, written after the install because its graph can name a module package's crate.
   // Preparing it leaves the lock the bake reads: the game's captured lock, or its subset of the captured SDK lock.
   if (manifest.game) inCapture('game/app/shells.mjs', `prepareGame(${JSON.stringify(dir)}, ${JSON.stringify(manifest.game)})`, `${dir}: could not prepare the game's workspace`);
@@ -715,7 +720,7 @@ export function materializeSnapshot(snapshot, run, app, cache = null) {
   return {
     exactRoot, sourceRoot,
     // What the captured checkout wrote into the capture, which is no more source there than in the live tree.
-    generated: app.generated ? [...workspaces, ...generatedBesideApp(dir)] : [],
+    generated: [...workspaces, ...(app.generated ? generatedBesideApp(dir) : [])],
     // Identity and policy are deliberately not copied from the launcher's
     // already-loaded module graph. The captured deploy process resolves them.
     app: { name: app.name, dir, workspace, target,

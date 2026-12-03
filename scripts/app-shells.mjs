@@ -855,8 +855,10 @@ export function webCompilesRust(app) {
     authoredWebBake(resolve(app.dir, 'web')) || webRendererHost(app.dir, app.name + '-render'));
 }
 
+/** Where `ensurePackageGpu` generates the workspaces of the package modules of the app at `dir`, one directory each. */
+export const packageGpuRoot = dir => resolve(dir, '.exact/package-gpu');
 /** Where `ensurePackageGpu` generates a package module's workspace. */
-export const packageGpuDir = (app, module) => resolve(app.dir, '.exact/package-gpu', module.name);
+export const packageGpuDir = (app, module) => resolve(packageGpuRoot(app.dir), module.name);
 
 /** As package_views.rs does, read only direct dependencies whose main export is an exact.json. */
 export function packageGpuManifest(manifest, dir) {
@@ -1054,9 +1056,13 @@ export function ensurePackageGpu(app, module) {
   const alias = crateName.replaceAll('-', '_');
   for (const spec of Object.values(module.declarations)) if (!spec.factory.startsWith(`${alias}::`)) throw new Error(`${module.package}: factory ${spec.factory} must start with ${alias}::`);
   mkdirSync(resolve(dir, 'src'), { recursive: true });
+  // Relative to the workspace's real directory, as `ensureShells` writes them: a deploy's capture keeps the app's place
+  // relative to the checkout, so it writes the same bytes at its own path. The crate is the path the package declares
+  // under its real root, where Cargo starts the crate's own path dependencies.
+  const exactGpu = JSON.stringify(pathWithin(dir, resolve(ROOT, 'gpu'))), packageCrate = JSON.stringify(`${pathWithin(dir, module.root)}/${module.crate}`);
   const pins = Bun.TOML.parse(readFileSync(resolve(ROOT, 'game/Cargo.toml'), 'utf8')).workspace.dependencies;
   const toml = v => typeof v === 'string' ? JSON.stringify(v) : `{ ${Object.entries(v).map(([k, v]) => `${k} = ${JSON.stringify(v)}`).join(', ')} }`;
-  writeChanged(resolve(dir, 'Cargo.toml'), `[workspace]\nresolver = "2"\n\n[package]\nname = "${app.crate(`gpu-${module.name}`)}"\nversion = "0.1.0"\nedition = "2021"\npublish = false\n\n[lib]\ncrate-type = ["cdylib"]\n\n[dependencies]\nexact-gpu = { path = ${JSON.stringify(resolve(ROOT, 'gpu'))} }\n${alias} = { package = ${JSON.stringify(crateName)}, path = ${JSON.stringify(source)} }\n\n[target.'cfg(target_arch = "wasm32")'.dependencies]\n${['wasm-bindgen', 'wasm-bindgen-futures', 'web-sys'].map(d => `${d} = ${toml(pins[d])}`).join('\n')}\n\n[patch.crates-io]\nexact-gpu = { path = ${JSON.stringify(resolve(ROOT, 'gpu'))} }\n${patchLines(dir, pathWithin).join('\n')}\n`);
+  writeChanged(resolve(dir, 'Cargo.toml'), `[workspace]\nresolver = "2"\n\n[package]\nname = "${app.crate(`gpu-${module.name}`)}"\nversion = "0.1.0"\nedition = "2021"\npublish = false\n\n[lib]\ncrate-type = ["cdylib"]\n\n[dependencies]\nexact-gpu = { path = ${exactGpu} }\n${alias} = { package = ${JSON.stringify(crateName)}, path = ${packageCrate} }\n\n[target.'cfg(target_arch = "wasm32")'.dependencies]\n${['wasm-bindgen', 'wasm-bindgen-futures', 'web-sys'].map(d => `${d} = ${toml(pins[d])}`).join('\n')}\n\n[patch.crates-io]\nexact-gpu = { path = ${exactGpu} }\n${patchLines(dir, pathWithin).join('\n')}\n`);
   writeChanged(resolve(dir, 'src/lib.rs'), `use exact_gpu::Registry;\npub static REGISTRY: Registry = Registry {\n    surfaces: &[${module.surfaces.map(s => `(${JSON.stringify(s)}, ${module.declarations[s].arity}, ${module.declarations[s].factory})`).join(', ')}],\n    shaders: &[],\n};\nexact_gpu::module!(REGISTRY, ${gpuRequirementsSource([module])});\n`);
   for (const file of ['rust-toolchain.toml', '.cargo/config.toml']) writeChanged(resolve(dir, file), readFileSync(resolve(ROOT, file), 'utf8'));
   const sdk = readFileSync(resolve(ROOT, 'Cargo.lock'), 'utf8'), own = readFileSync(lockPath, 'utf8');
@@ -1074,6 +1080,15 @@ export function ensurePackageGpu(app, module) {
   writeChanged(stamp, fingerprint);
   return dir;
 }
+
+/** Writes the workspace of every package GPU module the app at `dir` declares, whichever hosts each names, and returns
+ * them. `name` is the app's crate prefix (`resolveApp`'s `name`). A deploy's capture has none until this runs
+ * (scripts/deploy.mjs `materializeSnapshot`). */
+export function settlePackageGpu(dir, name) {
+  const app = { dir: realpathSync(dir), crate: kind => `${name}-${kind}` };
+  return gpuModules(packageGpuManifest({}, app.dir)).map(module => ensurePackageGpu(app, module));
+}
+
 /** Two workspaces' metadata as one graph: the host's, and its GPU crates' resolved apart from it. A package both
  * hold is one node, with the dependencies either resolved for it. */
 export function joinMetadata(host, gpu) {

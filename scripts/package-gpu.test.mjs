@@ -4,8 +4,8 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, resolve } from 'node:path';
-import { ensurePackageGpu, gpuModules, gpuVersionMatches, gpuView, gpuWorkspaceInputs, joinMetadata, outsideExact2, packageGpuLock, packageGpuManifest, SDK_CRATES, settlePackageGpuLock, unregisteredSurfaces } from './app-shells.mjs';
+import { dirname, isAbsolute, resolve } from 'node:path';
+import { ensurePackageGpu, gpuModules, gpuVersionMatches, gpuView, gpuWorkspaceInputs, joinMetadata, outsideExact2, packageGpuLock, packageGpuManifest, SDK_CRATES, settlePackageGpu, settlePackageGpuLock, unregisteredSurfaces } from './app-shells.mjs';
 import { fresh } from '../host/web-js/module.mjs';
 import { withoutExtensions } from '../host/apple/extensions.mjs';
 import { bakeTarget, HOST_DEV, linuxBinary, linuxBuild, patchLines } from './app.mjs';
@@ -250,18 +250,20 @@ test('web input discovery reads package declarations as they are now and leaves 
 }, 30000);
 
 test('package GPU modules resolve independently from shipped locks and reject incompatible declarations', () => {
-  const dir = mkdtempSync(resolve(import.meta.dir, '../target/gpu-package-'));
-  const root = resolve(import.meta.dir, '../packages/fixtures/sky'), pkg = resolve(dir, 'node_modules/@fixture/sky');
+  const dir = realpathSync(mkdtempSync(resolve(import.meta.dir, '../target/gpu-package-')));
+  const checkout = realpathSync(resolve(import.meta.dir, '..'));
+  const root = resolve(checkout, 'packages/fixtures/sky'), pkg = resolve(dir, 'node_modules/@fixture/sky');
   const put = (path, text) => { mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, text); };
   try {
     for (const file of ['package.json', 'exact.json', 'rust/Cargo.toml', 'rust/Cargo.lock', 'rust/src/lib.rs']) put(resolve(pkg, file), readFileSync(resolve(root, file)));
-    put(resolve(dir, 'package.json'), JSON.stringify({ dependencies: { '@fixture/sky': '1.0.0' } }));
+    put(resolve(dir, 'package.json'), JSON.stringify({ name: 'launcher', dependencies: { '@fixture/sky': '1.0.0' } }));
     const declared = () => gpuModules(packageGpuManifest({}, dir))[0];
     const manifestBeforeFiltering = packageGpuManifest({}, dir);
     assert.deepEqual(gpuModules(withoutExtensions(manifestBeforeFiltering, new Set())), gpuModules(manifestBeforeFiltering));
     const module = declared(), lock = readFileSync(resolve(pkg, 'rust/Cargo.lock'), 'utf8');
     for (const name of ['one', 'two']) {
-      const workspace = ensurePackageGpu({ dir, crate: kind => `${name}-${kind}` }, module);
+      // The crate prefix is the one given, whatever package.json names the app.
+      const [workspace] = settlePackageGpu(dir, name);
       const metadata = spawnSync('cargo', ['metadata', '--locked', '--offline', '--format-version', '1'], { cwd: workspace, encoding: 'utf8' });
       assert.equal(metadata.status, 0, metadata.stderr);
       const packages = JSON.parse(metadata.stdout).packages;
@@ -270,6 +272,22 @@ test('package GPU modules resolve independently from shipped locks and reject in
       assert.equal(packages.find(p => p.name === 'exact-gpu').source, null);
       assert.equal(packages.some(p => p.name === 'exact-js' || p.name === 'contract'), false);
       assert.equal(readFileSync(resolve(pkg, 'rust/Cargo.lock'), 'utf8'), lock);
+
+      // A deploy's capture writes this workspace again at another path, and to the same bytes: its paths are
+      // relative, and nothing else in it names the checkout's directory or the app's.
+      const generated = Bun.TOML.parse(readFileSync(resolve(workspace, 'Cargo.toml'), 'utf8'));
+      for (const [path, expected] of [
+        [generated.dependencies['exact-gpu'].path, resolve(checkout, 'gpu')],
+        [generated.patch['crates-io']['exact-gpu'].path, resolve(checkout, 'gpu')],
+        [generated.dependencies.sky_surface.path, resolve(pkg, 'rust')],
+      ]) {
+        assert.equal(isAbsolute(path), false, path);
+        assert.equal(resolve(workspace, path), expected);
+      }
+      for (const file of ['Cargo.toml', 'Cargo.lock', 'src/lib.rs']) {
+        const bytes = readFileSync(resolve(workspace, file));
+        for (const path of [checkout, dir]) assert.equal(bytes.includes(path), false, `${file} contains ${path}`);
+      }
     }
     const originalCargo = readFileSync(resolve(pkg, 'rust/Cargo.toml'), 'utf8');
     put(resolve(pkg, 'gltf/Cargo.toml'), '[package]\nname="exact-model-gltf"\nversion="1.0.0"\nedition="2021"\n[workspace]\n');
