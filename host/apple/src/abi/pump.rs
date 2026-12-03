@@ -14,10 +14,14 @@ impl<D: DataSource> Bridge<D> {
             if host.take_launch_store_change() {
                 if let Some(executor) = self.executor.as_deref() {
                     executor.begin_pump();
+                } else if let Some(waker) = &self.no_io_waker {
+                    waker.begin_pump();
                 }
                 let out = host.refresh_store_after(false);
                 if let Some(executor) = self.executor.as_deref() {
                     executor.notify();
+                } else if let Some(waker) = &self.no_io_waker {
+                    waker.notify();
                 }
                 return self.emit(out);
             }
@@ -48,6 +52,9 @@ impl<D: DataSource> Bridge<D> {
             // refused for want of it (`without_io`), within the same budget,
             // waking again for the rest.
             (Some(host), None) if self.links.io.is_none() => {
+                if let Some(waker) = &self.no_io_waker {
+                    waker.begin_pump();
+                }
                 host.runner_mut().collect_aborts();
                 let mut pump = Pump::new(clock);
                 let turn = &mut self.refusal_turn;

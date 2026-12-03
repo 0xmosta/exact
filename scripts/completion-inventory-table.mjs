@@ -554,7 +554,7 @@ export const classifications = [
     ["painted:host/painted/src/host.rs", "Host::has_announced"],
     ["painted:host/painted/src/kept.rs", "activate"],
     ["runner:runner/src/runner/module_seam/forward.rs", "Runner::journal_unheard_events Runner::raise_module_event"],
-    ["runner:runner/src/runner/time.rs", "Runner::apply_announced Runner::changed Runner::has_announced Runner::listen Runner::watched_topics"],
+    ["runner:runner/src/runner/time.rs", "Changed::noop Changed::topic Runner::apply_announced Runner::changed Runner::has_announced Runner::listen Runner::watched_topics"],
     ["web:host/web/src/abi.rs", "exact_changed"],
   ]),
   group("module lifecycle", ["subscription"], "module binding, source instance or session configuration", "UI-owned",

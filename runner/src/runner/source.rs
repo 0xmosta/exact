@@ -1,4 +1,5 @@
 //! Data-source boundary (LLP 1004 D4, LLP 1027 D4–D5).
+pub use super::time::Changed;
 use crate::request::{Answer, Dispatch, Outcome, Placement, Work};
 use crate::store::Store;
 use exact_plan::{Plan, Value};
@@ -902,6 +903,13 @@ data_source! {
     /// thread (a worker's let-go): it calls `wake` after it has one to take.
     fn abort_wake(&mut self, wake: std::sync::Arc<dyn Fn() + Send + Sync>) {
         let _ = wake;
+    }
+
+    /// Receive a handle for announcing topic changes from any thread
+    /// (LLP 1016.002). Called once the host installs a wake on the runner.
+    /// A source that wraps another forwards this to its inner source(s).
+    fn changes(&mut self, changed: Changed) {
+        let _ = changed;
     }
 
     /// Activate deferred logic after first pixel; binary-bound sources do nothing.

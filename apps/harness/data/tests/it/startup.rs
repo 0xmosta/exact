@@ -1,6 +1,6 @@
 //! The prompt is usable before Git answers; even a reply before listen is retained.
 use exact_plan::Value;
-use exact_runner::{Answer, DataError, DataSource, Native, Outcome, Response, Store};
+use exact_runner::{Answer, Changed, DataError, DataSource, Outcome, Response, Store};
 use exact_terminal::{
     host::{Host, Mode},
     vt::Vt,
@@ -42,8 +42,8 @@ impl DataSource for Delayed {
     ) -> Result<Answer, DataError> {
         self.data.parse(store, source, args, out)
     }
-    fn native(&self) -> Option<Native> {
-        self.data.native()
+    fn changes(&mut self, changed: Changed) {
+        self.data.changes(changed);
     }
     fn continuation(&mut self, token: u64) -> Option<Box<dyn FnOnce() -> Outcome + Send>> {
         drop(self.data.continuation(token)?);

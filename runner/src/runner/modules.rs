@@ -1430,11 +1430,7 @@ impl<D: DataSource> Runner<D> {
     /// `key` changed: its readers are asked again, through the host's
     /// announcement path, which also wakes the host for released work.
     fn announce(&self, key: &str) {
-        let mut queue = self.announced.lock().unwrap_or_else(|e| e.into_inner());
-        if !queue.iter().any(|t| t == key) {
-            queue.push(key.to_owned());
-        }
-        drop(queue);
+        self.announced.push_native(key);
         self.publish_sync();
         self.native_slot().changed("");
     }

@@ -612,6 +612,10 @@ impl<D: DataSource> exact_runner::DataSourceWrapper for Storage<D> {
         self.source.abort_wake(wake);
     }
 
+    fn changes(&mut self, changed: exact_runner::Changed) {
+        self.source.changes(changed);
+    }
+
     fn continuation(&mut self, token: u64) -> Option<Box<dyn FnOnce() -> Outcome + Send>> {
         if token == exact_runner::BACKGROUND {
             return self.source.continuation(token);

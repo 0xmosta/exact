@@ -34,6 +34,7 @@ pub type Obtain<D> = Box<dyn FnOnce() -> Result<D, DataError> + Send + 'static>;
 /// `Value` is not `Send`, so arguments cross as their canonical bytes.
 enum Job {
     SendReplacers(Vec<String>, Arc<OnceLock<SendReplacers>>),
+    Changes(exact_runner::Changed),
     Answer {
         instance: Option<exact_runner::ModuleInstance>,
         target: Option<Target>,
@@ -334,6 +335,9 @@ pub struct Placed<D> {
     /// The host's wake, which the owner calls when it hands an abort over
     /// with no reply to bring the host (a let-go's).
     abort_wake: Arc<std::sync::Mutex<Option<AbortWake>>>,
+    /// Latest topic announcer passed via [`DataSource::changes`], forwarded to
+    /// a `Spawn::Build` worker on spawn or an existing owner via `Job::Changes`.
+    changes: Option<exact_runner::Changed>,
     storage_changed: Arc<std::sync::atomic::AtomicBool>,
     ambient_clock: Arc<std::sync::atomic::AtomicBool>,
     ambient_entropy: Arc<std::sync::atomic::AtomicBool>,
@@ -424,6 +428,7 @@ impl<D: DataSource + 'static> Placed<D> {
             logs: Vec::new(),
             aborted: Default::default(),
             abort_wake: Default::default(),
+            changes: None,
             told_overlay: Default::default(),
         }
     }
@@ -577,6 +582,15 @@ impl<D: DataSource + 'static> exact_runner::DataSourceWrapper for Placed<D> {
             DataSource::abort_wake(source, wake.clone());
         }
         *self.abort_wake.lock().unwrap_or_else(|e| e.into_inner()) = Some(wake);
+    }
+
+    fn changes(&mut self, changed: exact_runner::Changed) {
+        self.changes = Some(changed.clone());
+        if let Some(owner) = &self.owner {
+            let _ = owner.lock().unwrap().sender.send(Job::Changes(changed));
+        } else if let Some(source) = &mut self.inner {
+            DataSource::changes(source, changed);
+        }
     }
 
     fn parse_tool(
@@ -762,10 +776,11 @@ impl<D: DataSource + 'static> exact_runner::DataSourceWrapper for Placed<D> {
                 "a worker placement is unavailable on this host",
             ));
         }
-        let obtain: Obtain<D> = match self.spawn {
+        let (obtain, initial_changes): (Obtain<D>, Option<exact_runner::Changed>) = match self.spawn
+        {
             Spawn::Build(build) => {
                 let retired = self.retired.clone();
-                build(self.here()?, retired)
+                (build(self.here()?, retired), self.changes.clone())
             }
             Spawn::Move(moved) => {
                 let mut source = self
@@ -782,10 +797,10 @@ impl<D: DataSource + 'static> exact_runner::DataSourceWrapper for Placed<D> {
                     &mut source,
                     self.queued_send_names.clone(),
                 ));
-                moved(source)
+                (moved(source), None)
             }
         };
-        self.spawn_owner(obtain)?;
+        self.spawn_owner(obtain, initial_changes)?;
         if self.queued_send_replacers.get().is_none() {
             self.request_send_replacers();
         }

@@ -9,7 +9,128 @@ use exact_plan::{TypeKind, Value};
 /// its persisted state: no state is named `#locale`, which is the locale
 /// slot's name. JSON text, as a persisted string is.
 pub(crate) const CHOSEN: &str = "exact.state.#locale";
-pub(crate) const SOURCE_CHANGED: &str = "\0source:";
+
+/// One entry waiting in a runner's announcement queue.
+pub(crate) enum Announced {
+    /// A topic announced by a Rust data source ([`Changed::topic`]); never
+    /// interpreted as a host/module control prefix.
+    Topic(String),
+    /// A device topic or module control signal announced through [`super::Native::changed`].
+    Native(String),
+    /// A driver-queued mid-test `answer source` refresh (#2322).
+    Source(String),
+}
+
+struct ListenerState {
+    queue: std::sync::Arc<std::sync::Mutex<Vec<Announced>>>,
+    wake: std::sync::Arc<dyn Fn() + Send + Sync>,
+}
+
+/// Queue and active listener state for off-thread announcements.
+#[derive(Default)]
+pub(crate) struct AnnouncedQueue {
+    queue: std::sync::Arc<std::sync::Mutex<Vec<Announced>>>,
+    listener: Option<std::sync::Arc<ListenerState>>,
+}
+
+impl AnnouncedQueue {
+    pub(crate) fn push_native(&self, topic: &str) {
+        let mut queue = self.queue.lock().unwrap_or_else(|e| e.into_inner());
+        if !queue
+            .iter()
+            .any(|item| matches!(item, Announced::Native(t) if t == topic))
+        {
+            queue.push(Announced::Native(topic.to_owned()));
+        }
+    }
+
+    pub(crate) fn push_source(&self, source: &str) {
+        self.queue
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(Announced::Source(source.to_owned()));
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.queue
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_empty()
+    }
+
+    pub(crate) fn take(&self) -> Vec<Announced> {
+        std::mem::take(&mut *self.queue.lock().unwrap_or_else(|e| e.into_inner()))
+    }
+
+    pub(crate) fn take_sources(&self) -> Vec<String> {
+        let mut pending = Vec::new();
+        let mut announced = self.queue.lock().unwrap_or_else(|e| e.into_inner());
+        let mut keep = Vec::with_capacity(announced.len());
+        for item in announced.drain(..) {
+            match item {
+                Announced::Source(source) => pending.push(source),
+                other => keep.push(other),
+            }
+        }
+        *announced = keep;
+        pending
+    }
+}
+
+/// Handle a Rust [`DataSource`] uses to announce that a topic changed from any
+/// thread (LLP 1016.002). Received once a host installs a wake via
+/// [`DataSource::changes`]. Announcements after the runner closes or replaces
+/// its listener are silent no-ops and retain neither the runner's queue nor
+/// the host's wake.
+#[derive(Clone, Default)]
+pub struct Changed(Option<std::sync::Weak<ListenerState>>);
+
+impl std::fmt::Debug for Changed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Changed")
+            .field(
+                "live",
+                &self.0.as_ref().is_some_and(|w| w.strong_count() > 0),
+            )
+            .finish()
+    }
+}
+
+impl Changed {
+    /// A handle whose announcements do nothing.
+    pub fn noop() -> Self {
+        Self(None)
+    }
+
+    fn live(state: &std::sync::Arc<ListenerState>) -> Self {
+        Self(Some(std::sync::Arc::downgrade(state)))
+    }
+
+    /// Announce that `topic` changed, from any thread (LLP 1016.002).
+    /// Resources whose last answer called [`crate::Store::observe_topic`] with
+    /// `topic` are asked again on the host's next [`Runner::apply_announced`].
+    /// Empty strings and announcements after the runner closes or replaces its
+    /// listener are ignored.
+    pub fn topic(&self, topic: &str) {
+        if topic.is_empty() {
+            return;
+        }
+        let Some(state) = self.0.as_ref().and_then(std::sync::Weak::upgrade) else {
+            return;
+        };
+        let mut queue = state.queue.lock().unwrap_or_else(|e| e.into_inner());
+        let duplicate = queue
+            .iter()
+            .rev()
+            .take_while(|item| matches!(item, Announced::Topic(_)))
+            .any(|item| matches!(item, Announced::Topic(t) if t == topic));
+        if !duplicate {
+            queue.push(Announced::Topic(topic.to_owned()));
+        }
+        drop(queue);
+        (state.wake)();
+    }
+}
 
 /// A tag `setLocale` takes: what [`crate::time::Place::validate`] takes for
 /// the viewer's locale.
@@ -284,22 +405,34 @@ impl<D: DataSource> Runner<D> {
         }
     }
 
-    /// Take the topics the source's native module announces (LLP 1016.002),
+    /// Take the topics the source or its native module announces (LLP 1016.002),
     /// calling `wake` from the announcing thread; the host then calls
-    /// [`Runner::apply_announced`] on its own. A source with no native
-    /// handle announces nothing.
+    /// [`Runner::apply_announced`] on its own.
     pub fn listen(&mut self, wake: std::sync::Arc<dyn Fn() + Send + Sync>) {
         // An abort heard off this thread wakes the host to collect it.
         self.data.abort_wake(wake.clone());
+        let state = std::sync::Arc::new(ListenerState {
+            queue: self.announced.queue.clone(),
+            wake,
+        });
+        let changed = Changed::live(&state);
+        let weak = std::sync::Arc::downgrade(&state);
+        self.announced.listener = Some(state);
+        self.data.changes(changed);
         let native = self.native_slot();
-        let queue = self.announced.clone();
         native.on_changed(Some(std::sync::Arc::new(move |topic: &str| {
-            let mut queue = queue.lock().unwrap_or_else(|e| e.into_inner());
-            if !queue.iter().any(|t| t == topic) {
-                queue.push(topic.to_owned());
+            let Some(state) = weak.upgrade() else {
+                return;
+            };
+            let mut queue = state.queue.lock().unwrap_or_else(|e| e.into_inner());
+            if !queue
+                .iter()
+                .any(|item| matches!(item, Announced::Native(t) if t == topic))
+            {
+                queue.push(Announced::Native(topic.to_owned()));
             }
             drop(queue);
-            wake();
+            (state.wake)();
         })));
     }
 
@@ -319,37 +452,18 @@ impl<D: DataSource> Runner<D> {
 
     /// Whether a topic was announced since the last [`Runner::apply_announced`].
     pub fn has_announced(&self) -> bool {
-        !self
-            .announced
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .is_empty()
+        !self.announced.is_empty()
     }
 
     /// Queue a source-level refresh after a mid-test `answer source` (#2322).
     pub(crate) fn announce_source(&self, source: &str) {
-        self.announced
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .push(format!("{SOURCE_CHANGED}{source}"));
+        self.announced.push_source(source);
     }
 
-    /// Drain only driver-queued `SOURCE_CHANGED` entries so `land_then` applies
+    /// Drain only driver-queued source refreshes so `land_then` applies
     /// mid-test `answer source` updates without disturbing unrelated module topics.
     pub(crate) fn apply_announced_sources(&mut self) -> (Vec<CommitReceipt>, Option<RunnerError>) {
-        let mut pending = Vec::new();
-        {
-            let mut announced = self.announced.lock().unwrap_or_else(|e| e.into_inner());
-            let mut keep = Vec::with_capacity(announced.len());
-            for item in announced.drain(..) {
-                if let Some(source) = item.strip_prefix(SOURCE_CHANGED) {
-                    pending.push(source.to_string());
-                } else {
-                    keep.push(item);
-                }
-            }
-            *announced = keep;
-        }
+        let pending = self.announced.take_sources();
         let mut receipts = Vec::new();
         for source in pending {
             match self.changed(ResourceChange::Source(&source)) {
@@ -369,7 +483,7 @@ impl<D: DataSource> Runner<D> {
         // A module's reply that carried handles may have left its
         // implementation for a request no longer in flight (LLP 1133.009 D6).
         self.dispose_dropped();
-        let topics = std::mem::take(&mut *self.announced.lock().unwrap_or_else(|e| e.into_inner()));
+        let items = self.announced.take();
         let mut receipts = Vec::new();
         let mut changed = Vec::new();
         let said = [
@@ -380,65 +494,79 @@ impl<D: DataSource> Runner<D> {
             super::modules::HYDRATED,
             super::modules::STATED,
             super::modules::CLAIMED,
-            SOURCE_CHANGED,
         ];
-        for topic in self.declaration_topics(topics) {
-            if !said.iter().any(|p| topic.starts_with(p)) {
-                changed.push(topic);
-                continue;
-            }
-            // What a module said is handled in order, after the topics
-            // announced before it.
-            if let Err(error) = self.changed_together(&mut changed, &mut receipts) {
-                return (receipts, Some(error));
-            }
-            if let Some(source) = topic.strip_prefix(SOURCE_CHANGED) {
-                match self.changed(ResourceChange::Source(source)) {
-                    Ok(receipt) => receipts.extend(receipt),
-                    Err(error) => return (receipts, Some(error)),
+        for item in items {
+            match item {
+                Announced::Topic(topic) => {
+                    if !changed.iter().any(|t| t == &topic) {
+                        changed.push(topic);
+                    }
                 }
-                continue;
-            }
-            // An event a bound implementation emitted, said through its
-            // module's `changed` (LLP 1133.004 D6): raised, not a topic.
-            if let Some(event) = topic.strip_prefix(super::modules::EMITTED) {
-                self.raise_emitted(event);
-                continue;
-            }
-            // The platform expired a wake an implementation raised.
-            if let Some(expired) = topic.strip_prefix(super::wakes::EXPIRED) {
-                let (more, error) = self.expire_told_wake(expired);
-                receipts.extend(more);
-                if let Some(error) = error {
-                    return (receipts, Some(error));
+                Announced::Source(source) => {
+                    if let Err(error) = self.changed_together(&mut changed, &mut receipts) {
+                        return (receipts, Some(error));
+                    }
+                    match self.changed(ResourceChange::Source(&source)) {
+                        Ok(receipt) => receipts.extend(receipt),
+                        Err(error) => return (receipts, Some(error)),
+                    }
                 }
-                continue;
-            }
-            // A wake a bound implementation raised (LLP 1133.017 D8).
-            if let Some(wake) = topic.strip_prefix(super::wakes::TOLD) {
-                self.raise_told_wake(wake);
-                continue;
-            }
-            // A host-reported entry hydrated into a runner-kept list before
-            // follow-up wakes or choices arrive (LLP 1133.033 D12).
-            if let Some(entry) = topic.strip_prefix(super::modules::HYDRATED) {
-                self.listed_hydrate(entry);
-                continue;
-            }
-            // A person's act on a bound implementation's own screen, on a
-            // list the runner keeps (LLP 1133.033 §13).
-            if let Some(choice) = topic.strip_prefix(super::modules::CHOSEN) {
-                self.listed_choice(choice);
-                continue;
-            }
-            // An implementation's own objects, for `state.extensions` (LLP 1133.008 D8 item 9).
-            if let Some(state) = topic.strip_prefix(super::modules::STATED) {
-                self.disclosed_told(state);
-                continue;
-            }
-            // A foreground-service claim under the agent (LLP 1133.033 D21).
-            if let Some(claim) = topic.strip_prefix(super::modules::CLAIMED) {
-                self.foreground_service_told(claim);
+                Announced::Native(raw) => {
+                    for topic in self.declaration_topics(vec![raw]) {
+                        if !said.iter().any(|p| topic.starts_with(p)) {
+                            if !changed.iter().any(|t| t == &topic) {
+                                changed.push(topic);
+                            }
+                            continue;
+                        }
+                        // What a module said is handled in order, after the topics
+                        // announced before it.
+                        if let Err(error) = self.changed_together(&mut changed, &mut receipts) {
+                            return (receipts, Some(error));
+                        }
+                        // An event a bound implementation emitted, said through its
+                        // module's `changed` (LLP 1133.004 D6): raised, not a topic.
+                        if let Some(event) = topic.strip_prefix(super::modules::EMITTED) {
+                            self.raise_emitted(event);
+                            continue;
+                        }
+                        // The platform expired a wake an implementation raised.
+                        if let Some(expired) = topic.strip_prefix(super::wakes::EXPIRED) {
+                            let (more, error) = self.expire_told_wake(expired);
+                            receipts.extend(more);
+                            if let Some(error) = error {
+                                return (receipts, Some(error));
+                            }
+                            continue;
+                        }
+                        // A wake a bound implementation raised (LLP 1133.017 D8).
+                        if let Some(wake) = topic.strip_prefix(super::wakes::TOLD) {
+                            self.raise_told_wake(wake);
+                            continue;
+                        }
+                        // A host-reported entry hydrated into a runner-kept list before
+                        // follow-up wakes or choices arrive (LLP 1133.033 D12).
+                        if let Some(entry) = topic.strip_prefix(super::modules::HYDRATED) {
+                            self.listed_hydrate(entry);
+                            continue;
+                        }
+                        // A person's act on a bound implementation's own screen, on a
+                        // list the runner keeps (LLP 1133.033 §13).
+                        if let Some(choice) = topic.strip_prefix(super::modules::CHOSEN) {
+                            self.listed_choice(choice);
+                            continue;
+                        }
+                        // An implementation's own objects, for `state.extensions` (LLP 1133.008 D8 item 9).
+                        if let Some(state) = topic.strip_prefix(super::modules::STATED) {
+                            self.disclosed_told(state);
+                            continue;
+                        }
+                        // A foreground-service claim under the agent (LLP 1133.033 D21).
+                        if let Some(claim) = topic.strip_prefix(super::modules::CLAIMED) {
+                            self.foreground_service_told(claim);
+                        }
+                    }
+                }
             }
         }
         if let Err(error) = self.changed_together(&mut changed, &mut receipts) {

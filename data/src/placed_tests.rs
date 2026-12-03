@@ -675,7 +675,10 @@ fn coalesced_retirements_let_go_what_retiring_each_in_order_does() {
                     parked.push((*ids, (target, source, args.concat())));
                 }
                 Job::Resume { .. } => {}
-                Job::Keep { .. } | Job::KeptReply { .. } | Job::SendReplacers(..) => {
+                Job::Keep { .. }
+                | Job::KeptReply { .. }
+                | Job::SendReplacers(..)
+                | Job::Changes(_) => {
                     unreachable!("this fixture queues only ordinary turns")
                 }
             }

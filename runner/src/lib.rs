@@ -153,7 +153,7 @@ pub use request::{
 pub use runner::{
     canvas_engine, launch_matches, press_writes_router, routing, virtual_frame, Advanced, Announce,
     AuthLinks, BackgroundState, BlockPlacement, CallOrigin, CanvasEngine, CanvasLink, CanvasList,
-    Carried, Checkpoint, Command, Completion, CompletionCapability, CompletionReply,
+    Carried, Changed, Checkpoint, Command, Completion, CompletionCapability, CompletionReply,
     CompletionSubscription, Console, ControlValue, DataError, DataSource, DataSourceWrapper,
     DeviceLinks, DrawReply, DrawRequest, Drawn, DropEffect, DropEvent, DueMode, Event,
     FieldSelection, FormatLink, Geometry, GeometryLink, Hold, HoldAnswer, InFlight, InputCommit,

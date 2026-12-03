@@ -269,6 +269,9 @@ macro_rules! configured {
             fn abort_wake(&mut self, wake: std::sync::Arc<dyn Fn() + Send + Sync>) {
                 $crate::exact_runner::DataSource::abort_wake(&mut self.0, wake)
             }
+            fn changes(&mut self, changed: $crate::exact_runner::Changed) {
+                $crate::exact_runner::DataSource::changes(&mut self.0, changed)
+            }
             fn bind(&mut self, plan: &$crate::exact_plan::Plan) {
                 $crate::exact_runner::DataSource::bind(&mut self.0, plan)
             }

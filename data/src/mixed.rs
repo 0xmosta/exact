@@ -680,6 +680,10 @@ impl<J: DataSource, R: DataSource> exact_runner::DataSourceWrapper for Mixed<J, 
         DataSource::abort_wake(&mut self.javascript, wake.clone());
         DataSource::abort_wake(&mut self.rust, wake);
     }
+    fn changes(&mut self, changed: exact_runner::Changed) {
+        DataSource::changes(&mut self.javascript, changed.clone());
+        DataSource::changes(&mut self.rust, changed);
+    }
 
     fn placement(&self) -> Placement {
         if self.sets.is_empty() {

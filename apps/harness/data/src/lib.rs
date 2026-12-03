@@ -4,7 +4,7 @@
 //!
 //! The session is pushed: its answer watches the topic "session", and the
 //! agent's threads (model streams, tools, timers) change the shared state
-//! and announce the topic through the source's [`Native`] handle; the host
+//! and announce the topic through the source's [`Changed`] handle; the host
 //! wakes and the runner asks again. Nothing starts from a resource's
 //! answer, which bake calls too — only from sends.
 //!
@@ -42,7 +42,7 @@ mod tools;
 mod value;
 
 use exact_plan::Value;
-use exact_runner::{Answer, DataError, DataSource, Native, Outcome, Request, Response, Store};
+use exact_runner::{Answer, Changed, DataError, DataSource, Outcome, Request, Response, Store};
 use state::{Entry, Shared, State};
 use std::sync::{Arc, OnceLock};
 
@@ -55,8 +55,8 @@ pub use providers::mock::FAST as MOCK_FAST;
 // one. Fullscreen keeps its transcript for scrolling.
 const INLINE_ENTRIES: usize = 32;
 
-/// The harness's data source. Clones share one session, as [`Native`]
-/// handles do: a clone kept outside the runner reaches the same state.
+/// The harness's data source. Clones share one session: a clone kept outside
+/// the runner reaches the same state.
 #[derive(Clone)]
 pub struct Harness {
     shared: Arc<Shared>,
@@ -201,7 +201,7 @@ impl Harness {
             ..Entry::default()
         });
         let probe = (!state.keys.has("OLLAMA_HOST")).then(|| providers::ollama_host(&state.keys));
-        let shared = Shared::new(state, Native::default());
+        let shared = Shared::new(state);
         if options.network {
             refresh_catalog(&shared);
             if let Some(host) = probe {
@@ -246,6 +246,7 @@ impl Harness {
             "session" => {
                 // Before the host publishes its first record, mode is
                 // empty and the Contract view already chooses inline.
+                self.shared.mark_read();
                 let mut state = self.shared.lock();
                 // A fact about the host the answer only records: whether
                 // anyone can answer an approval (LLP 1101.003 D8).
@@ -362,8 +363,8 @@ impl DataSource for Harness {
         self.call(source, args).map(Answer::Now)
     }
 
-    fn native(&self) -> Option<Native> {
-        Some(self.shared.native.clone())
+    fn changes(&mut self, changed: Changed) {
+        self.shared.set_changed(changed);
     }
 }
 

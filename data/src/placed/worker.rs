@@ -124,7 +124,11 @@ impl<D: DataSource + 'static> Placed<D> {
 
     /// Start the owner (LLP 1027.002 D2): it obtains its instance, then runs
     /// turns in order until this proxy retires it.
-    pub(super) fn spawn_owner(&mut self, obtain: Obtain<D>) -> Result<(), DataError> {
+    pub(super) fn spawn_owner(
+        &mut self,
+        obtain: Obtain<D>,
+        initial_changes: Option<exact_runner::Changed>,
+    ) -> Result<(), DataError> {
         let (jobs, rx) = channel::<Job>();
         let grants = self.grants.clone();
         let storage_changed = self.storage_changed.clone();
@@ -138,6 +142,9 @@ impl<D: DataSource + 'static> Placed<D> {
             .name("exact-owner".into())
             .spawn(move || {
                 let mut source = obtain();
+                if let (Ok(source), Some(changed)) = (&mut source, initial_changes) {
+                    source.changes(changed);
+                }
                 let sync_taint = |src: &Result<D, DataError>, name: &str| {
                     if let Ok(s) = src {
                         let (c, e) = s.ambient_taint(name);
@@ -174,6 +181,12 @@ impl<D: DataSource + 'static> Placed<D> {
                         Job::SendReplacers(names, rules) => {
                             if let Ok(source) = &mut source {
                                 let _ = rules.set(SendReplacers::read(source, names));
+                            }
+                            continue;
+                        }
+                        Job::Changes(changed) => {
+                            if let Ok(source) = &mut source {
+                                source.changes(changed);
                             }
                             continue;
                         }

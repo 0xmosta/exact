@@ -88,9 +88,10 @@ mod snapshot;
 mod source;
 mod tabs;
 pub use source::{
-    Announce, BackgroundState, DataError, DataSource, DataSourceWrapper, GrantsData, InFlight,
-    Interrupt, Native, NativeCall, NativeHandler, Overlaid, PreloadWake, QueuedSendReplacer,
-    Report, Reporter, ResourceChange, SnapshotModule, Target, Write, BACKGROUND,
+    Announce, BackgroundState, Changed, DataError, DataSource, DataSourceWrapper, GrantsData,
+    InFlight, Interrupt, Native, NativeCall, NativeHandler, Overlaid, PreloadWake,
+    QueuedSendReplacer, Report, Reporter, ResourceChange, SnapshotModule, Target, Write,
+    BACKGROUND,
 };
 mod delivery;
 mod links;
@@ -556,9 +557,9 @@ pub struct Runner<D: DataSource> {
     /// writes since for the host to persist.
     store: Store,
     persist_oversized: std::collections::BTreeMap<usize, String>,
-    /// Topics the source's native module announced since the host last
+    /// Topics the source or its native module announced since the host last
     /// applied them, from any thread ([`Runner::listen`]).
-    announced: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+    announced: time::AnnouncedQueue,
     /// The native slot for a source that has none of its own (a Rust source):
     /// the host installs the app module here too (LLP 1067.000 Q9).
     native: Native,

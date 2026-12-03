@@ -345,6 +345,9 @@ impl exact_runner::DataSourceWrapper for Seeded {
     fn abort_wake(&mut self, wake: std::sync::Arc<dyn Fn() + Send + Sync>) {
         self.module.abort_wake(wake)
     }
+    fn changes(&mut self, changed: exact_runner::Changed) {
+        self.module.changes(changed)
+    }
     fn activate(&mut self) -> Result<(), DataError> {
         self.module.activate()
     }

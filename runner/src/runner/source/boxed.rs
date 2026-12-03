@@ -239,6 +239,9 @@ impl<T: DataSource + ?Sized> DataSourceWrapper for Box<T> {
     fn abort_wake(&mut self, wake: std::sync::Arc<dyn Fn() + Send + Sync>) {
         (**self).abort_wake(wake)
     }
+    fn changes(&mut self, changed: crate::Changed) {
+        (**self).changes(changed)
+    }
     fn activate(&mut self) -> Result<(), DataError> {
         (**self).activate()
     }

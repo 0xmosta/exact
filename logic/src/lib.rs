@@ -660,6 +660,11 @@ impl<D: DataSource> exact_runner::DataSourceWrapper for Swappable<D> {
             embedded.abort_wake(wake);
         }
     }
+    fn changes(&mut self, changed: exact_runner::Changed) {
+        if let Some(embedded) = &mut self.embedded {
+            embedded.changes(changed);
+        }
+    }
     fn bind(&mut self, plan: &Plan) {
         if let Some(embedded) = &mut self.embedded {
             embedded.bind(plan);

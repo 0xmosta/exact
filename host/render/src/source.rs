@@ -504,4 +504,8 @@ impl<D: DataSource> exact_runner::DataSourceWrapper for Anonymous<D> {
     fn abort_wake(&mut self, wake: std::sync::Arc<dyn Fn() + Send + Sync>) {
         self.inner.abort_wake(wake);
     }
+
+    fn changes(&mut self, changed: exact_runner::Changed) {
+        self.inner.changes(changed);
+    }
 }

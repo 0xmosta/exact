@@ -302,6 +302,9 @@ impl<D: DataSource> Bridge<D> {
                         executor.set_app_roots(roots);
                     }
                     host.listen_io(&**executor, self.document_owner);
+                    self.no_io_waker = None;
+                } else {
+                    self.listen_without_io(&mut host, &hooks);
                 }
                 self.presenter_hooks(&mut host, &hooks);
                 self.wake = hooks.wake.map(|w| (w, hooks.wake_ctx));
