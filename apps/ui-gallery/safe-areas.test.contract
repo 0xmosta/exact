@@ -1,0 +1,117 @@
+// The Safe areas section pushes and presents its scenarios over its page, each reading its own safe area. With the
+// browser's insets 47 at the top, 16 at the right, 34 at the bottom and 24 at the left, a pushed route reads all four, as does a
+// full-screen cover; a narrow sheet starts below the status bar, so it reads 0 at its top
+test "the safe areas section opens its scenarios, each with its safe area" on web
+  size 390x844
+  prefer safe-area "47 16 34 24"
+  at "/demo/safe-areas"
+  clock settle
+  expect text "inset-index" == "Safe area: top 47 · right 16 · bottom 34 · left 24"
+  tap "safe-open-cover"
+  clock settle
+  expect text "inset-cover" == "Safe area: top 47 · right 16 · bottom 34 · left 24"
+  tap "safe-done"
+  clock settle
+  tap "safe-open-sheet"
+  clock settle
+  expect focused "safe-done"
+  expect text "inset-sheet" == "Safe area: top 0 · right 16 · bottom 34 · left 24"
+  tap "safe-done"
+  clock settle
+  expect state nav.tabs.0.stack.length == 2
+  // A popover reads the window's four insets, where a narrow sheet would read 0 at its top
+  tap "safe-open-popover-end"
+  clock settle
+  expect text "inset-popover-end" == "Safe area: top 47 · right 16 · bottom 34 · left 24"
+  tap "safe-done"
+  clock settle
+  expect state nav.tabs.0.stack.length == 2
+  tap "safe-open-toolbar"
+  clock settle
+  tap "safe-toolbar-button"
+  clock settle
+  expect text "safe-toolbar-taps" == "The toolbar's button was pressed 1 time."
+  back
+  clock settle
+  expect state nav.tabs.0.stack.length == 2
+  expect state nav.tabs.0.stack.1.url == "/demo/safe-areas"
+  tap "safe-open-transparent-bar"
+  clock settle
+  expect text "inset-transparent-bar" == "Safe area: top 103 · right 16 · bottom 34 · left 24"
+  back
+  clock settle
+  expect state nav.tabs.0.stack.length == 2
+  tap "safe-open-search"
+  clock settle
+  type "safe-search-field" "Row 1"
+  clock settle
+  // Row 1 and rows 10 to 19
+  expect text "safe-row-count" == "11 rows"
+  expect text "safe-row-1" == "Row 1"
+  expect tree has "safe-row-10"
+  expect tree has "safe-row-11"
+  expect tree has "safe-row-12"
+  expect tree has "safe-row-13"
+  expect tree has "safe-row-14"
+  expect tree has "safe-row-15"
+  expect tree has "safe-row-16"
+  expect tree has "safe-row-17"
+  expect tree has "safe-row-18"
+  expect tree has "safe-row-19"
+  expect tree missing "safe-row-2"
+  expect tree missing "safe-row-3"
+  expect tree missing "safe-row-4"
+  expect tree missing "safe-row-5"
+  expect tree missing "safe-row-6"
+  expect tree missing "safe-row-7"
+  expect tree missing "safe-row-8"
+  expect tree missing "safe-row-9"
+  expect tree missing "safe-row-20"
+  expect no failures
+
+// A scenario's address opens it over its section's page, cold or delivered while another section shows, and a section
+// chosen while a scenario shows replaces the section and its scenario. The browser keeps the scenario's entry, as it
+// keeps the page before any link, so its Back returns to the scenario and Forward to the section chosen
+test "a scenario's address opens over its page, and a section replaces both" on web
+  size 1000x700
+  at "/demo/safe-areas/toolbar"
+  clock settle
+  expect state nav.tabs.0.stack.length == 3
+  expect state nav.tabs.0.stack.1.url == "/demo/safe-areas"
+  expect state nav.tabs.0.stack.2.url == "/demo/safe-areas/toolbar"
+  tap "sidebar-typography"
+  clock settle
+  expect state nav.tabs.0.stack.length == 2
+  expect state nav.tabs.0.stack.1.url == "/demo/typography"
+  type "gallery-nav" "/demo/safe-areas/sheet"
+  clock settle
+  expect state nav.tabs.0.stack.length == 3
+  expect state nav.tabs.0.stack.1.url == "/demo/safe-areas"
+  expect state nav.tabs.0.stack.2.url == "/demo/safe-areas/sheet"
+  tap "safe-done"
+  clock settle
+  // A scenario chosen in the index beside the inspector's column takes its place over the section
+  tap "safe-open-inspector"
+  clock settle
+  tap "safe-open-toolbar"
+  clock settle
+  expect state nav.tabs.0.stack.length == 3
+  expect state nav.tabs.0.stack.2.url == "/demo/safe-areas/toolbar"
+  back
+  clock settle
+  expect state nav.tabs.0.stack.length == 2
+  tap "safe-open-toolbar"
+  clock settle
+  tap "sidebar-typography"
+  clock settle
+  expect state nav.tabs.0.stack.1.url == "/demo/typography"
+  tap "gallery-nav" history -1
+  clock settle
+  expect state nav.tabs.0.stack.length == 3
+  expect state nav.tabs.0.stack.1.url == "/demo/safe-areas"
+  expect state nav.tabs.0.stack.2.url == "/demo/safe-areas/toolbar"
+  tap "gallery-nav" history 1
+  clock settle
+  expect state nav.tabs.0.stack.length == 2
+  expect state nav.tabs.0.stack.1.url == "/demo/typography"
+  expect no failures

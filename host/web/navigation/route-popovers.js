@@ -66,6 +66,9 @@ function open(nav, base, content, anchor, back, project) {
     });
   };
   content.addEventListener("toggle", record.toggled);
+  // An anchor a scroller holds out of view, as at an arrival by address, is brought into view first, so the popover
+  // stands beside a control the reader sees; one already in view stays where it is
+  anchor.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
   try {
     content.showPopover({ source: anchor });
   } catch {

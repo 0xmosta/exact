@@ -26,13 +26,30 @@ final class RoutePopoverMacTests: XCTestCase {
             button testId="open-loose" press=open("loose")
               text "Loose"
             text `screen ${screen}` testId="status"
-          if screen == "pick"
+            scroll testId="outer-list" height=120 flex-shrink=0
+              column height=1000 flex-shrink=0
+              scroll testId="far-list" height=120 flex-shrink=0
+                column height=1000 flex-shrink=0
+                button id="far-anchor" testId="open-far" press=open("far")
+                  text "Far"
+          if screen == "pick" or screen == "pick-more"
             column navigationKey="pick" navigationPresentation="popover" navigationPopoverAnchor="anchor" navigationPopoverArrows="down" navigationFullSizeContent="true" testId="pick" padding=12 gap=8
               text "Choose one" testId="pick-body"
               button id="back" press=back testId="pick-done"
                 text "Done"
+              button testId="pick-more-open" press=open("pick-more")
+                text "More"
+          if screen == "pick-more"
+            column navigationKey="pick-more" testId="pick-more" padding=12
+              text "More choices"
+              button id="back" press=back testId="pick-more-done"
+                text "Done"
           if screen == "fixed"
             column navigationKey="fixed" navigationPresentation="popover" navigationPopoverAnchor="anchor" closedby="none" testId="fixed" padding=12
+              button id="back" press=back
+                text "Done"
+          if screen == "far"
+            column navigationKey="far" navigationPresentation="popover" navigationPopoverAnchor="far-anchor" testId="far" padding=12
               button id="back" press=back
                 text "Done"
           if screen == "loose"
@@ -98,6 +115,37 @@ final class RoutePopoverMacTests: XCTestCase {
         XCTAssertEqual(RoutePopover.edge("down left"), .minY, "the first direction")
         XCTAssertEqual(RoutePopover.edge("left"), .maxX)
         XCTAssertEqual(RoutePopover.edge("right"), .minX)
+    }
+
+    /// The anchor lies below the visible part of a scroller that lies below the visible part of another: each scrolls
+    func testAPopoverRouteWhoseAnchorIsScrolledOutOfSightBringsItIntoViewFirst() throws {
+        let f = try make()
+        try f.press("open-far")
+        let shown = try XCTUnwrap(f.presenter.navigationHost.routePopover, "an AppKit popover")
+        XCTAssertTrue(shown.popover.isShown)
+        let anchor = try f.node("open-far")
+        XCTAssertTrue(anchor.visibleRect.height >= anchor.bounds.height - 0.5, "the anchor in view: \(anchor.visibleRect)")
+    }
+
+    func testARefusedPopoverStaysASheetUntilItsPresentationEnds() throws {
+        let f = try make()
+        try f.press("open-pick")
+        let navigation = f.presenter.navigationHost
+        XCTAssertNotNil(navigation.routePopover)
+        // As AppKit's refusal leaves it: the presentation is the window sheet while it lasts
+        navigation.declinedPopovers.insert(try f.node("pick").id)
+        navigation.resync()
+        f.settle()
+        XCTAssertNil(navigation.routePopover)
+        XCTAssertNotNil(f.window.attachedSheet, "the window sheet")
+        // A route pushed inside it shows in the same sheet, the refusal being its presentation's
+        try f.press("pick-more-open")
+        XCTAssertNil(navigation.routePopover)
+        XCTAssertNotNil(f.window.attachedSheet, "still the window sheet")
+        try f.press("pick-more-done")
+        XCTAssertTrue(navigation.declinedPopovers.isEmpty, "the refusal ends with its presentation")
+        try f.press("open-pick")
+        XCTAssertNotNil(navigation.routePopover, "a new presentation is a popover again")
     }
 
     func testAPopoverRouteWhoseAnchorIsNowhereIsTheWindowSheet() throws {

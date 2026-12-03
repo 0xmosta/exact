@@ -12,7 +12,7 @@ final class NavigationHost {
     private var shown: [UInt32: [String]] = [:]
     init(presenter: Presenter) { self.presenter = presenter }
     /// Whether navigation holds per-node bookkeeping for `id`.
-    func tracks(_ id: UInt32) -> Bool { refused[id] != nil || shown[id] != nil || keptSheets[id] != nil }
+    func tracks(_ id: UInt32) -> Bool { refused[id] != nil || shown[id] != nil || keptSheets[id] != nil || declinedPopovers.contains(id) }
     /// LLP 1080.001 D3: a route or tabpanel this host hid (the web's
     /// hide-and-inert rule), which it inerts with it.
     func hides(_ node: NodeView) -> Bool { node.routeInert && (panels.contains(node.id) || node.props["navigationKey"] != nil) }
@@ -50,6 +50,9 @@ final class NavigationHost {
     /// (RoutePopoverMac.swift).
     var poppedRoute: (base: NodeView, route: NodeView)?
     var routePopover: RoutePopover?
+    /// The presentations (their base routes' ids) whose popover AppKit declined to show beside its anchor, which stay
+    /// window sheets while they are presented
+    var declinedPopovers: Set<UInt32> = []
     var keptSheets: [UInt32: String] = [:]
     /// A batch that can have changed a header came since the sheets last showed theirs.
     var sheetsRead = false
@@ -79,7 +82,7 @@ final class NavigationHost {
     /// The page's ground changed colour: the grounds are painted again.
     func groundChanged() { for ground in grounds.values { ground.needsDisplay = true }; split.groundChanged() }
     func reset() {
-        refused.removeAll(); panels.removeAll(); shown.removeAll(); selection = nil; barRoute = false; root = nil; routeless = false
+        refused.removeAll(); panels.removeAll(); shown.removeAll(); declinedPopovers.removeAll(); selection = nil; barRoute = false; root = nil; routeless = false
         oneLocationAsked = nil; sheets = []; keptSheets.removeAll(); sheetsRead = false; crossFading = false; split.reset(); transitions.reset()
         poppedRoute = nil
         if let shown = routePopover { routePopover = nil; shown.closing = true; shown.popover.close(); shown.finish() }
@@ -117,12 +120,12 @@ final class NavigationHost {
         let concerned = concerned ?? presenter.toolbar.mayChangeAHeader(batch)
         if concerned { sheetsRead = true }
         var sheeted: [(base: NodeView, route: NodeView, header: SheetHeader?)] = []
-        let hasTracked = !refused.isEmpty || !shown.isEmpty || !keptSheets.isEmpty
+        let hasTracked = !refused.isEmpty || !shown.isEmpty || !keptSheets.isEmpty || !declinedPopovers.isEmpty
         for op in batch.ops {
             // A row, or a symbol in one, came or changed: the split's painted list is read again (SplitMac.swift `veil`).
             if op.op == .create || op.op == .children || op.op == .props { split.rowsChanged = true }
             if op.op == .style || op.op == .frame, let id = op.nodeID { split.restyled(id) }
-            if hasTracked, op.op == .destroy, let id = op.nodeID { refused.removeValue(forKey: id); shown.removeValue(forKey: id); keptSheets.removeValue(forKey: id) }
+            if hasTracked, op.op == .destroy, let id = op.nodeID { refused.removeValue(forKey: id); shown.removeValue(forKey: id); keptSheets.removeValue(forKey: id); declinedPopovers.remove(id) }
         }
         func gate(_ node: NodeView, hidden: Bool, inert: Bool) {
             if node.isHidden != hidden || node.routeInert != inert { subtrees.insert(node.id) }
@@ -170,7 +173,9 @@ final class NavigationHost {
                 // The stack's root route says whether the window's content is full size (LLP 1123 D16)
                 let stackRoot = found.flatMap { stacks.indices.contains($0) ? stacks[$0].first : nil }
                 presenter.rootFullSizeContent = stackRoot?.props["navigationFullSizeContent"].map { $0 == "true" }
-                // The top presentation, a popover route with its anchor in the window, is an `NSPopover`, not a sheet
+                // The top presentation, a popover route with its anchor in the window, is an `NSPopover`, not a sheet;
+                // a refusal lasts as long as its presentation does
+                declinedPopovers = declinedPopovers.filter { id in sheeted.contains { $0.base.id == id } }
                 poppedRoute = popoverRoute(of: sheeted)
                 sheets = poppedRoute == nil ? sheeted : Array(sheeted.dropLast())
             }
@@ -237,7 +242,7 @@ final class NavigationHost {
                 }
             }
         }
-        if roots.isEmpty { sheets = []; poppedRoute = nil; split.readNone(); transitions.reset() }
+        if roots.isEmpty { sheets = []; poppedRoute = nil; declinedPopovers.removeAll(); split.readNone(); transitions.reset() }
         for id in panels.subtracting(managed) {
             if let panel = presenter.views[id] { gate(panel, hidden: false, inert: false) }
         }

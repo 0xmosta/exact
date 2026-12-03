@@ -1,9 +1,11 @@
 use GalleryDemo, Display, SpaceRow, PicturePair, HdrPicture, NativeFeatures from "./gallery.contract"
 use DragNote, DropPreview from "./drag.contract"
+use SafeAreaScenario from "./safe-areas.contract"
 
 routes nav
   sections "/"
     demo "/demo/:section"
+      safe "/demo/:section/:scenario"
 
 shape Viewport
   width: number
@@ -64,13 +66,17 @@ component AndroidGallery
     droppedFiles = files
     drops = drops + 1
   resource viewport = exactViewport() as shape Viewport
-  state sections = [GallerySection(name="typography", title="Typography", symbol="symbol:document", group="Text"), GallerySection(name="textcolors", title="Text colors", symbol="symbol:compose", group="Text"), GallerySection(name="css", title="CSS color spaces", symbol="symbol:circle", group="Color & images"), GallerySection(name="profiles", title="Platform profiles", symbol="symbol:adjust", group="Color & images"), GallerySection(name="images", title="Image profiles", symbol="symbol:photo", group="Color & images"), GallerySection(name="hdr", title="HDR", symbol="symbol:layers", group="Color & images"), GallerySection(name="effects", title="Effects & controls", symbol="symbol:sparkles", group="UI & media"), GallerySection(name="media", title="Canvas & video", symbol="symbol:play", group="UI & media"), GallerySection(name="menus", title="Context menus", symbol="symbol:messages", group="UI & media"), GallerySection(name="drag", title="Drag and drop", symbol="symbol:share", group="UI & media")]
+  state sections = [GallerySection(name="typography", title="Typography", symbol="symbol:document", group="Text"), GallerySection(name="textcolors", title="Text colors", symbol="symbol:compose", group="Text"), GallerySection(name="css", title="CSS color spaces", symbol="symbol:circle", group="Color & images"), GallerySection(name="profiles", title="Platform profiles", symbol="symbol:adjust", group="Color & images"), GallerySection(name="images", title="Image profiles", symbol="symbol:photo", group="Color & images"), GallerySection(name="hdr", title="HDR", symbol="symbol:layers", group="Color & images"), GallerySection(name="effects", title="Effects & controls", symbol="symbol:sparkles", group="UI & media"), GallerySection(name="media", title="Canvas & video", symbol="symbol:play", group="UI & media"), GallerySection(name="menus", title="Context menus", symbol="symbol:messages", group="UI & media"), GallerySection(name="drag", title="Drag and drop", symbol="symbol:share", group="UI & media"), GallerySection(name="safe-areas", title="Safe areas", symbol="symbol:layers", group="UI & media")]
   action back()
     nav = back(nav)
+  action openSafe(name: string)
+    nav = open(nav, path("safe", "safe-areas", name))
   action follow(url: string)
-    nav = top(nav).name == "demo" ? replace(nav, url) : go(nav, url)
+    // A section's or scenario's address opens its declared chain over the sections' list, replacing what shows, as a
+    // sidebar's row does; any other location (the browser's Back to the list) goes there
+    nav = url.startsWith("/demo/") ? open(nav, url) : go(nav, url)
   view
-    main navigationKey=`${top(nav).id}` navigationBack="back" navigate=follow width="100%" height="100%" background-color="light-dark(#ffffff, #121212)" color="light-dark(#1d1b20, #e6e1e5)"
+    main navigationKey=`${top(nav).id}` navigationBack="back" navigate=follow testId="gallery-nav" width="100%" height="100%" background-color="light-dark(#ffffff, #121212)" color="light-dark(#1d1b20, #e6e1e5)"
       for e in stack(nav) key=e.id
         if e.name == "sections"
           column navigationKey=`${e.id}` navigationBar="none" navigationSplit="280" navigationScroll="gallery-sidebar" position="absolute" inset=0 display="flex" flex-direction="column" background-color="light-dark(#f7f2fa, #211f26)"
@@ -90,4 +96,6 @@ component AndroidGallery
               text "Choose a demo" font-size=22 font-weight=600 padding-top=16
               text "Explore text, color, images and controls." font-size=14 padding-top=8 color="light-dark(#49454f, #cac4d0)"
         if e.name == "demo"
-          GalleryDemo(section=e.params.section, navigationId=`${e.id}`, authoredHeader=true, compact=viewport.width < 840, back=back, display=display, css=css, platform=platform, pictures=pictures, hdr=hdr, hiddenPictures=hiddenPictures, hiddenHdr=hiddenHdr, caveat=caveat, host=host, tallText=tallText, nativeFeatures=nativeFeatures, sidebarBarHeight=0, one=one, four=four, limit=limit, moved=moved, textMoved=textMoved, videoSource=videoSource, videoPlaying=videoPlaying, liftPicked=liftPicked, os=page.platform, dragNote=dragNote, dragDevice="", dropPreviews=dropPreviews, dropFiles=dropFiles, active=true, chooseVideo=chooseVideo, toggleVideo=toggleVideo, choose=choose, toggleMoved=toggleMoved, toggleText=toggleText, pickLift=pickLift)
+          GalleryDemo(section=e.params.section, navigationId=`${e.id}`, authoredHeader=true, compact=viewport.width < 840, back=back, display=display, css=css, platform=platform, pictures=pictures, hdr=hdr, hiddenPictures=hiddenPictures, hiddenHdr=hiddenHdr, caveat=caveat, host=host, tallText=tallText, nativeFeatures=nativeFeatures, sidebarBarHeight=0, one=one, four=four, limit=limit, moved=moved, textMoved=textMoved, videoSource=videoSource, videoPlaying=videoPlaying, liftPicked=liftPicked, os=page.platform, dragNote=dragNote, dragDevice="", dropPreviews=dropPreviews, dropFiles=dropFiles, openSafe=openSafe, active=true, chooseVideo=chooseVideo, toggleVideo=toggleVideo, choose=choose, toggleMoved=toggleMoved, toggleText=toggleText, pickLift=pickLift)
+        if e.name == "safe"
+          SafeAreaScenario(scenario=(e.params.section == "safe-areas" ? e.params.scenario : ""), navigationId=`${e.id}`, host=page.platform, authoredHeader=true, keyboardHeight=display.keyboardHeight, back=back)

@@ -33,12 +33,25 @@ final class PopoverRoute: NSObject, UIPopoverPresentationControllerDelegate {
             .min { $0.id < $1.id }
     }
 
+    /// `view` brought into view in each scroll view it lies in, innermost first, so a popover stands beside a control the
+    /// reader sees, as at an arrival by address whose anchor a scroller holds out of sight
+    static func reveal(_ view: UIView) {
+        var child: UIView = view
+        while let parent = child.superview {
+            if let scroll = parent as? UIScrollView {
+                scroll.scrollRectToVisible(view.convert(view.bounds, to: scroll), animated: false)
+            }
+            child = parent
+        }
+    }
+
     /// Give `source` the anchor and the route's choices, UIKit's defaults where it says none: its
     /// arrows any, its margins UIKit's, no overlap of the anchor, and the size UIKit gives a popover
     /// unless the route's box says its width and height in points.
     func configure(_ source: UIPopoverPresentationController) {
         guard let route, let presenter = host?.presenter else { return }
         if let anchor = Self.anchor(of: route, in: presenter), source.sourceView !== anchor {
+            Self.reveal(anchor)
             source.sourceView = anchor
             source.sourceRect = .null
         }

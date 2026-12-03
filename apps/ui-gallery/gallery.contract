@@ -1,9 +1,11 @@
 use TextStyles from "./text-styles.contract"
 use DragDrop, DragNote, DropPreview from "./drag.contract"
+use SafeAreasIndex from "./safe-areas.contract"
 
 shape Display
   colorGamut: string
   dynamicRange: string
+  keyboardHeight: number
 
 shape NativeFeatures
   reference: bool
@@ -98,7 +100,7 @@ style Page
   margin-left="auto"
   margin-right="auto"
 
-fn sectionTitle(s: string): string = s == "typography" ? "Typography" : s == "textcolors" ? "Text colors" : s == "css" ? "CSS color spaces" : s == "profiles" ? "Platform profiles" : s == "images" ? "Image profiles" : s == "hdr" ? "HDR" : s == "effects" ? "Effects & controls" : s == "media" ? "Canvas & video" : s == "menus" ? "Context menus" : s == "drag" ? "Drag and drop" : ""
+fn sectionTitle(s: string): string = s == "typography" ? "Typography" : s == "textcolors" ? "Text colors" : s == "css" ? "CSS color spaces" : s == "profiles" ? "Platform profiles" : s == "images" ? "Image profiles" : s == "hdr" ? "HDR" : s == "effects" ? "Effects & controls" : s == "media" ? "Canvas & video" : s == "menus" ? "Context menus" : s == "drag" ? "Drag and drop" : s == "safe-areas" ? "Safe areas" : ""
 
 component GalleryDemo
   props
@@ -132,6 +134,7 @@ component GalleryDemo
     dragDevice: string
     dropPreviews: DropPreview[]
     dropFiles: action
+    openSafe: action
     active: bool
     chooseVideo: action
     toggleVideo: action
@@ -154,7 +157,7 @@ component GalleryDemo
           text sectionTitle(section) role="heading" aria-level=1 font-size=22 font-weight=600
         if sectionTitle(section) != "" and not authoredHeader
           text sectionTitle(section) role="heading" aria-level=1
-      if section != "hdr" and section != "menus" and section != "drag" and (host != "web" or section == "images" or section == "media") and (section != "media" or nativeFeatures.video)
+      if section != "hdr" and section != "menus" and section != "drag" and section != "safe-areas" and (host != "web" or section == "images" or section == "media") and (section != "media" or nativeFeatures.video)
         // Keep it as tall as the list column's inline navigation bar at least, while the split is expanded, so
         // both columns' headers end level once scrolled and the page's bar hides (the Duo, iOS 27.1); a wrapped
         // label or a larger text size makes it taller.
@@ -400,6 +403,8 @@ component GalleryDemo
           if section == "drag"
             text "Try dragging a card into another app." font="-exact-subheadline" color="-exact-secondary-label" padding-bottom=8 testId=`intro-${section}`
             DragDrop(host=os, device=dragDevice, note=dragNote, previews=dropPreviews, dropFiles=dropFiles)
+          if section == "safe-areas"
+            SafeAreasIndex(host=os, open=openSafe)
 
 component LimitControl
   props

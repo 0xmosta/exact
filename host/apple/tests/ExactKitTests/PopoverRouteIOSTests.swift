@@ -94,6 +94,16 @@ final class PopoverRouteIOSTests: XCTestCase {
         until("its route left the stack") { self.node(session, "pop") == nil }
     }
 
+    func testAPopoverRouteWhoseAnchorIsScrolledOutOfSightBringsItIntoViewFirst() throws {
+        guard let scene = hostedWindowScene() else { throw missing("scene", "UIKit presents a popover from a window a scene holds") }
+        let session = try fixture(scene)
+        try press(session, "far-anchor")
+        until("the popover is presented") { self.presented?.popoverPresentationController?.sourceView === self.node(session, "far-anchor") }
+        let anchor = try XCTUnwrap(node(session, "far-anchor"))
+        let scroll = try XCTUnwrap(sequence(first: anchor.superview, next: { $0?.superview }).compactMap { $0 as? UIScrollView }.first)
+        XCTAssertTrue(scroll.bounds.contains(anchor.convert(anchor.bounds, to: scroll)), "the anchor in view: \(scroll.bounds)")
+    }
+
     func testAPopoverRouteWaitsForItsAnchor() throws {
         guard let scene = hostedWindowScene() else { throw missing("scene", "UIKit presents a popover from a window a scene holds") }
         let session = try fixture(scene)
