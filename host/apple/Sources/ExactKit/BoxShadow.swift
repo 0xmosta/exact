@@ -4,7 +4,9 @@
 // grown by the spread, through `shadowPath` (no offscreen pass to find a
 // shape); they share one container masked to what lies outside the border
 // box, since CSS clips an outer shadow there, so it never shows through a
-// translucent background, and a lone one is the container's own. The container is the node's lowest sublayer,
+// translucent background, and a lone one is the container's own. Where iOS
+// can paint an opaque box's fill again over the shadows (`cover`), the
+// container takes no mask. The container is the node's lowest sublayer,
 // under its children, as CSS paints it. An inset shadow casts a frame
 // whose hole is the padding box shrunk by the spread, inward; they share a
 // container masked to the padding box, over the background and under the
@@ -48,8 +50,8 @@ package struct BoxShadowSpec: Equatable {
     package var reach: CGFloat { 1.5 * blur + max(abs(offset.width), abs(offset.height)) + abs(spread) + 1 }
 }
 
-/// The outer shadows: a container masked to outside the border box, one
-/// casting sublayer per shadow.
+/// The outer shadows: a container masked to outside the border box, or with
+/// the box's opaque fill over them (`cover`), one casting sublayer per shadow.
 package final class ShadowCaster: CALayer {
     private let outside = CAShapeLayer()
     private var fill: CAShapeLayer?

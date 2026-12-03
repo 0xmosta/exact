@@ -261,8 +261,8 @@ what it holds.
 
 `known` holds the recorder's inventory and a stopped recording's (`RenderInventoryIOS.swift`) to one vocabulary on the
 screen of known counts (`Known` in `app.contract`): one each of group opacity, a rounded corner that clips, a mask
-image and a material, a box shadow (which Exact casts through a path from a container masked to outside the border
-box: a second `mask`, and no `shadow`), text, and content below the port. The screen records itself from 1.5 s to 3 s
+image and a material, a box shadow (which Exact casts through a path and covers with this box's opaque fill in place
+of a mask: no second `mask`, no `shadow`), text, and content below the port. The screen records itself from 1.5 s to 3 s
 after it shows. `run.mjs` waits for that recording's trace in the app's temporary directory and then asks the recorder
 for an inventory, so neither the recording's own layers nor a touch's are in either walk. It exits 1 unless the
 recorder's inventory settles and its `mounted`, `layers`, `bounds`, `features` and `private` equal the stopped

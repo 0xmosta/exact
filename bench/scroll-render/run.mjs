@@ -37,9 +37,9 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // ---- known counts (D6) ---------------------------------------------------------------------------------------------
 
-/** The features the screen of known counts has (app.contract, `Known`): the box shadow's mask beside the mask image,
- * and no `shadow`, since Exact casts a box shadow through a path */
-export const KNOWN_FEATURES = { mask: 2, group: 1, shadow: 0, corner: 1, filter: 0, rasterize: 0, material: 1 };
+/** The features the screen of known counts has (app.contract, `Known`): one mask, the mask image's, and no `shadow`,
+ * since Exact casts a box shadow through a path and covers it with this box's opaque fill in place of a mask */
+export const KNOWN_FEATURES = { mask: 1, group: 1, shadow: 0, corner: 1, filter: 0, rasterize: 0, material: 1 };
 
 /** Where the recorder's inventory and the stopped recording's differ, and where either differs from the screen's
  * known features or finds no backdrop layer in its material: a list of sentences, empty when they agree. */
