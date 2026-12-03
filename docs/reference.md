@@ -2403,8 +2403,10 @@ iOS simulator, then a macOS library. A route whose xcframework has no slice
 for it, or whose probe does not compile, load or run, falls through to the
 next. The simulator route uses the simulator `--sim` or `EXACT_SIM` names,
 else a booted one, else boots one and shuts it down again, which needs an
-installed iOS runtime. When every route fails, an archive or a `--release`
-build stops; a development build warns and keeps the manifest's
+installed iOS runtime. A tvOS build has one route, an Apple TV simulator
+chosen the same way on an installed tvOS runtime: Swift compiled for a Mac
+leaves out what `#if os(tvOS)` holds. When every route fails, an archive or a
+`--release` build stops; a development build warns and keeps the manifest's
 roster. From the app's directory:
 
 ```sh

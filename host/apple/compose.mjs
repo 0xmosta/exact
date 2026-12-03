@@ -139,6 +139,8 @@ export function composedModule(packages, ownModule, config = new Map()) {
  * without a build-time link cycle (LLP 1067.000.001 D1, D5). */
 export function packageCompiler({ packages, packageDir, packageTargets, packageCopies, seam, packagesRoot, swiftc, production, distribution, ios, tv, frameworkBundles = ios && production, minimum, app, extensions, swiftInputs }) {
   const destination = tv ? 'tvos' : ios ? 'ios' : 'macos';
+  // The OS a package directory compiles for: the build's own, or a roster probe route's, which its triple names.
+  const osOf = (dir, flags = packageTargets.get(dir)[1]) => dir === packageDir ? destination : /-apple-(tvos|ios)/.exec(flags[flags.indexOf('-target') + 1])?.[1] ?? 'macos';
   const cache = { snapshots: new Map(), manifests: new Map(), destination };
   const graph = app ? appSwiftPackageGraph(app, packages, extensions, cache) : swiftPackageGraph(app, packages, cache);
   if (swiftInputs) {
@@ -439,8 +441,8 @@ export function packageCompiler({ packages, packageDir, packageTargets, packageC
     try {
     mkdirSync(dir, { recursive: true });
     const wrapped = dir === packageDir && frameworkBundles;
-    const os = packageTargets.get(dir)[1].some(arg => /-apple-(ios|tvos)/.test(arg)) ? 'ios' : 'macos';
-    const platform = dir === packageDir ? destination : packageTargets.get(dir)[1].some(arg => arg.endsWith('-macabi')) ? 'maccatalyst' : os;
+    const os = osOf(dir) === 'macos' ? 'macos' : 'ios'; // tvOS reads the manifest's iOS section
+    const platform = dir !== packageDir && packageTargets.get(dir)[1].some(arg => arg.endsWith('-macabi')) ? 'maccatalyst' : osOf(dir);
     const traitChecks = [];
     const declarations = swiftPackageGraph({ dir: app?.dir, manifest: { host: { [os]: app?.manifest.host?.[os] } } }, packages, { ...cache, traitChecks }, platform);
     verifySwiftCopies(cache.snapshots);
@@ -542,8 +544,7 @@ export function packageCompiler({ packages, packageDir, packageTargets, packageC
       const swiftObjPath = resolve(dir, `${p.module}.o`);
       const swiftObjDepPath = resolve(dir, `${p.module}.d`);
       const object = [...objectArgs(p.module, sources, dir, cp), ...objcImports, ...sdkImports, ...swiftDepArgs, ...buildCondition];
-      const pkgOs = dir === packageDir ? (ios ? tv ? 'tvos' : 'ios' : 'macos')
-        : packageTargets.get(dir)[1].some(arg => arg.includes('-apple-ios')) ? 'ios' : 'macos';
+      const pkgOs = osOf(dir);
       const floor = minimum && typeof minimum === 'object' ? minimum[pkgOs] : minimum;
       const link = [...flags(dir, cp), '-emit-library', swiftObjPath, ...objcObjects,
         '-L', dir, '-lexact_modules', ...systemFrameworks([p], pkgOs, floor),

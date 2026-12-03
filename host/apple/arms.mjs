@@ -219,16 +219,16 @@ export function keepRoster(copy, text) {
 }
 
 /** The routes an iOS or tvOS build reads its module roster on (LLP 1024 D3, "First-frame tags"), in order: Mac Catalyst,
- * an iOS simulator, macOS; tvOS has macOS alone. A route lacks only an xcframework slice (`missingSlice(variant)`).
- * The Swift packages are sources, so each route compiles them for its own target into `packages`: the build's own
- * directory where the targets are the same (a simulator build's simulator route), else one beside it. */
+ * an iOS simulator, macOS. tvOS has an Apple TV simulator alone: a Mac compiles `#if os(tvOS)` out and `#if os(macOS)`
+ * in, so its roster is not the Apple TV's. A route lacks only an xcframework slice (`missingSlice(variant)`).
+ * The Swift packages are sources, so each route compiles them for its own target, in a directory the build names
+ * after `packages`: after its own directory where the targets are the same (a simulator build's simulator route),
+ * else after one beside it. */
 export function rosterRoutes({ tv, device, packageDir, missingSlice, platform = process.platform }) {
-  // On Linux only the iOS Simulator probe can be qualified via EXACT_NATIVE_ROSTERS (build.mjs writes native-probes.json
+  // On Linux only a simulator probe can be qualified via EXACT_NATIVE_ROSTERS (build.mjs writes native-probes.json
   // for variant === true alone); Mac Catalyst and macOS cannot run and would only compile dead probes.
-  if (!tv && platform === 'linux') {
-    return [{ via: 'iOS Simulator', variant: true, lacking: missingSlice(true), packages: !device ? packageDir : `${packageDir}-simulator` }];
-  }
-  return [...(tv ? [] : [['Mac Catalyst', 'maccatalyst'], ['iOS Simulator', true]]), ['macOS', false]].map(([via, variant]) => ({
+  const simulator = [tv ? 'tvOS Simulator' : 'iOS Simulator', true];
+  return (tv || platform === 'linux' ? [simulator] : [['Mac Catalyst', 'maccatalyst'], simulator, ['macOS', false]]).map(([via, variant]) => ({
     via, variant, lacking: missingSlice(variant),
     packages: variant === true && !device ? packageDir : `${packageDir}-${variant === true ? 'simulator' : variant || 'macos'}`,
   }));

@@ -77,9 +77,11 @@ test("a device build's roster routes each take the packages compiled for that ro
     ['iOS Simulator', undefined, '/b/packages-simulator'],
     ['macOS', undefined, '/b/packages-macos'],
   ]);
-  // A simulator build's simulator route links the build's own package objects.
+  // A simulator build's simulator route is named after the build's own package directory.
   assert.deepEqual(routes({ tv: false, device: false }).map(r => r[2]), ['/b/packages-maccatalyst', '/b/packages', '/b/packages-macos']);
-  assert.deepEqual(routes({ tv: true, device: true }), [['macOS', undefined, '/b/packages-macos']]);
+  // An Apple TV's roster is read on an Apple TV simulator alone: a Mac compiles `#if os(tvOS)` out.
+  assert.deepEqual(routes({ tv: true, device: true }), [['tvOS Simulator', undefined, '/b/packages-simulator']]);
+  assert.deepEqual(routes({ tv: true, device: false }), [['tvOS Simulator', undefined, '/b/packages']]);
   // Only an xcframework without the route's slice makes it lack.
   const lacking = rosterRoutes({ tv: false, device: true, packageDir: '/b/packages', missingSlice: (v) => v === 'maccatalyst' ? '/app/modules/apple/Map.xcframework' : undefined, platform: 'darwin' });
   assert.deepEqual(lacking.map(r => r.lacking ?? null), ['/app/modules/apple/Map.xcframework', null, null]);
@@ -261,11 +263,11 @@ test('workspace relocation keeps module-cache, ObjC, root, app, sound-object, an
     expect(pkgKey('ws-a')).toEqual(pkgKey('ws-b'));
     expect(pkgKey('ws-a', { pathSensitive: true })).not.toEqual(pkgKey('ws-b', { pathSensitive: true }));
 
-    // Linux non-tvOS iOS builds emit only the iOS Simulator route; darwin keeps all three.
+    // A Linux build emits only its simulator route; an iOS build on darwin keeps all three.
     expect(rosterRoutes({ tv: false, device: true, packageDir: '/b/packages', missingSlice: () => undefined, platform: 'linux' }))
       .toEqual([{ via: 'iOS Simulator', variant: true, lacking: undefined, packages: '/b/packages-simulator' }]);
-    expect(rosterRoutes({ tv: true, device: true, packageDir: '/b/packages', missingSlice: () => undefined, platform: 'linux' })
-      .map(r => r.via)).toEqual(['macOS']);
+    expect(rosterRoutes({ tv: true, device: true, packageDir: '/b/packages', missingSlice: () => undefined, platform: 'linux' }))
+      .toEqual([{ via: 'tvOS Simulator', variant: true, lacking: undefined, packages: '/b/packages-simulator' }]);
     expect(rosterRoutes({ tv: false, device: true, packageDir: '/b/packages', missingSlice: () => undefined, platform: 'darwin' })
       .map(r => r.via)).toEqual(['Mac Catalyst', 'iOS Simulator', 'macOS']);
 
