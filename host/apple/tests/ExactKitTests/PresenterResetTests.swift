@@ -287,14 +287,16 @@ final class PresenterResetTests: XCTestCase {
             ["op": "create", "id": 1, "kind": "view"],
             ["op": "create", "id": 2, "kind": "view", "props": ["accessibilityRole": "tablist"]],
             ["op": "create", "id": 3, "kind": "view", "props": ["accessibilityRole": "tab", "accessibilityLabel": "One"], "handlers": ["press"]],
-            ["op": "children", "id": 2, "ids": [3]],
+            ["op": "create", "id": 4, "kind": "view", "props": ["accessibilityRole": "tab", "accessibilityLabel": "Two"], "handlers": ["press"]],
+            ["op": "children", "id": 2, "ids": [3, 4]],
             ["op": "children", "id": 1, "ids": [2]],
             ["op": "roots", "ids": [1]],
             ["op": "frame", "id": 1, "x": 0.0, "y": 0.0, "w": 300.0, "h": 100.0],
             ["op": "frame", "id": 2, "x": 0.0, "y": 0.0, "w": 200.0, "h": 40.0],
             ["op": "frame", "id": 3, "x": 0.0, "y": 0.0, "w": 80.0, "h": 30.0],
-        ])
-        let needle = "tablist #2: kept as authored: fewer than two pressable tabs"
+            ["op": "frame", "id": 4, "x": 80.0, "y": 0.0, "w": 80.0, "h": 30.0],
+        ], segments: [segmented(2, [3, 4])])
+        let needle = "tablist #2: projected to NSSegmentedControl (2 segments)"
         p.apply(tablistBatch)
         XCTAssertEqual(logCount(session, containing: needle), 1)
 
