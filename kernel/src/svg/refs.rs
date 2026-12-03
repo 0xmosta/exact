@@ -30,6 +30,27 @@ impl Kernel {
             )
             .map(|slot| arena.local_id(slot))
     }
+
+    /// [`Self::resolve_id`] among the nodes `keep` admits, for a host whose document names only some of
+    /// them by this id.
+    pub fn resolve_id_among(
+        &self,
+        from: ViewId,
+        id: &str,
+        keep: impl Fn(ViewId) -> bool,
+    ) -> Option<ViewId> {
+        let arena = self.arena();
+        let named = self.selectors.lookup_id(id).iter().copied();
+        IdIndex::default()
+            .resolve(
+                id,
+                arena.slot_of(from),
+                || named.filter(|s| arena.is_live(*s) && keep(arena.local_id(*s))),
+                |slot| arena.parent(slot),
+                |slot| arena.children(slot).iter().copied(),
+            )
+            .map(|slot| arena.local_id(slot))
+    }
 }
 
 /// [`Kernel::resolve_id`]'s rule over any tree, including a kernel-free

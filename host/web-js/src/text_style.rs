@@ -41,6 +41,12 @@ pub(super) fn style_map(styles: &[(String, String)], map: &str) -> String {
     )
 }
 
+/// Whether the element's leading is its shell's: a `select` that is no list, or a date or time field.
+pub(super) fn shell_leading(parts: &Parts) -> bool {
+    parts.tag == "select" && !parts.props.get("multiple").is_some_and(|v| v == "true")
+        || parts.props.contains_key("data-exact-field")
+}
+
 pub(super) fn font_size(
     plan: &Plan,
     row: &NodesRow,
@@ -69,9 +75,7 @@ pub(super) fn font_size(
             continue;
         }
         let map = share(style_map(styles, map));
-        let shell_leading = id == StyleId::LineHeight
-            && (parts.tag == "select" && !parts.props.get("multiple").is_some_and(|v| v == "true")
-                || parts.props.contains_key("data-exact-field"));
+        let shell_leading = id == StyleId::LineHeight && shell_leading(parts);
         let fill = if shorthand {
             map.clone()
         } else {

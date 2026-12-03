@@ -219,6 +219,27 @@ impl DocTree {
             },
         )
     }
+
+    /// [`Self::resolve_id`] among the nodes `keep` admits (`Kernel::resolve_id_among`).
+    pub fn resolve_id_among(
+        &self,
+        from: ViewId,
+        id: &str,
+        keep: &dyn Fn(ViewId) -> bool,
+    ) -> Option<ViewId> {
+        let named = self.ids.get(id).into_iter().flatten().copied();
+        exact_kernel::svg::refs::IdIndex::default().resolve(
+            id,
+            self.node(from).map(|n| n.id),
+            || named.filter(|node| keep(*node)),
+            |node| self.node(node).and_then(|n| n.parent),
+            |node| {
+                self.node(node)
+                    .into_iter()
+                    .flat_map(|n| n.children.iter().copied())
+            },
+        )
+    }
 }
 
 impl Tree {

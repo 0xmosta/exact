@@ -3,21 +3,30 @@
 //! `NodeTables`). Its served element then has the class and marks adoption would have written (LLP 1048.000 D6).
 
 use exact_plan::Plan;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Default)]
 pub(crate) struct Table(
     BTreeMap<u32, serde_json::Value>,
-    BTreeMap<u32, Vec<(u16, String)>>,
+    BTreeMap<u32, Vec<(u16, String, bool)>>,
+    BTreeSet<u32>,
 );
 
 impl Table {
     /// Node `node`'s runtime writes `name` beside its bound style row `row`: a mark, or the property a bound font
-    /// size keeps a text style's fill in. In the order the runtime's bindings run.
-    pub(crate) fn bind(&mut self, node: u32, row: u16, name: &str) {
+    /// size keeps a text style's fill in, `shell` where that fill is conditional on the control's shell. In the
+    /// order the runtime's bindings run.
+    pub(crate) fn bind(&mut self, node: u32, row: u16, name: &str, shell: bool) {
         let bound = self.1.entry(node).or_default();
-        if !bound.iter().any(|(r, n)| *r == row && n == name) {
-            bound.push((row, name.into()));
+        if !bound.iter().any(|(r, n, _)| *r == row && n == name) {
+            bound.push((row, name.into(), shell));
+        }
+    }
+
+    /// Node `node`'s runtime writes `prop` from a binding. The table keeps it of an `id` alone.
+    pub(crate) fn prop(&mut self, node: u32, prop: exact_kernel::PropId) {
+        if prop == exact_kernel::PropId::Id {
+            self.2.insert(node);
         }
     }
 
@@ -39,11 +48,16 @@ impl Table {
     /// without the app it names, which a reader whose plan names none checks.
     pub(crate) fn json(&self, plan: &Plan, media: &BTreeMap<u32, usize>, sites: bool) -> String {
         let mut nodes = self.0.clone();
-        for (node, bound) in &self.1 {
+        let mut entry = |node: u32, key: &str, value: serde_json::Value| {
             nodes
-                .entry(*node)
-                .or_insert_with(|| serde_json::json!({ "class": 0, "attrs": [] }))["bound"] =
-                serde_json::json!(bound);
+                .entry(node)
+                .or_insert_with(|| serde_json::json!({ "class": 0, "attrs": [] }))[key] = value;
+        };
+        for (node, bound) in &self.1 {
+            entry(*node, "bound", serde_json::json!(bound));
+        }
+        for node in &self.2 {
+            entry(*node, "id", true.into());
         }
         let mut table = serde_json::json!({
             "plan": exact_web::document::plan_digest(plan),
@@ -94,54 +108,92 @@ mod tests {
         assert_eq!(dev["sites"], true, "{dev}");
     }
 
-    /// The render host's element carries what the runtime writes beside a bound row, so adopting it writes none:
-    /// the mark of a declared row, the sizing mark of an image once for its two bound rows, and the property a
-    /// bound font size keeps its text style's fill in while the filled row is bound as well. A row that holds
-    /// nothing brings no mark.
-    #[test]
-    fn a_served_element_carries_what_the_runtime_writes_beside_its_bound_rows() {
-        let plan = contract::compile(
-            "component App\n  state size = \"-exact-title1\"\n  state lead = 2\n  state edge = 1\n  state ar = 2\n  state on = false\n  view\n    column\n      text \"a\" font-size=size line-height=lead\n      column border-top-width=edge border-top-style=\"solid\" border-bottom-width=(on ? 1 : none)\n        text \"c\"\n      image \"assets/x.png\" width=32 aspect-ratio=ar flex-grow=ar\n",
-        )
-        .unwrap();
+    /// `source`'s first page as the render host writes it with the build's table, from a kernel and from the
+    /// tree a render without one holds, and as the wasm runtime's document has it, which is written with none.
+    fn served(source: &str) -> (String, String) {
+        use exact_web::document::{project_for_js_with, project_tree, NodeTables, Writing};
+        let plan = contract::compile(source).unwrap();
         let out = crate::emit::emit(&plan, false, false).unwrap();
-        let tables = exact_web::document::NodeTables::parse(out.nodes.as_bytes()).unwrap();
+        let tables = NodeTables::parse(out.nodes.as_bytes()).unwrap();
         exact_web::link(exact_web_capabilities::ALL);
-        let (host, _) = exact_web::Host::boot(&plan.encode(), (), Default::default(), "/").unwrap();
-        let root = exact_web::document::project_for_js_with(host.runner(), Some(&tables))
+        let (mut host, _) =
+            exact_web::Host::boot(&plan.encode(), (), Default::default(), "/").unwrap();
+        let root = project_for_js_with(host.runner(), Some(&tables))
             .unwrap()
             .root;
+        // A page the tree cannot hold is rendered with a kernel.
+        if let Ok(tree) = host.runner_mut().document_tree() {
+            let writing = Writing {
+                tables: Some(&tables),
+                ..Default::default()
+            };
+            let (free, _) = project_tree(&tree, host.runner(), writing).unwrap();
+            assert_eq!(free.root, root);
+        }
+        (root, host.document().unwrap().root)
+    }
+
+    /// The render host's element carries what the runtime writes beside a bound row, so adopting it writes none:
+    /// the mark of a declared row, the sizing mark of an image while one of its bound rows holds a value or a
+    /// literal row sizes it, and the property a bound font size keeps its text style's fill in while the filled
+    /// row is bound as well. A row that holds nothing brings no mark.
+    #[test]
+    fn a_served_element_carries_what_the_runtime_writes_beside_its_bound_rows() {
+        let (root, bare) = served(
+            "component App\n  state size = \"-exact-title1\"\n  state lead = 2\n  state edge = 1\n  state ar = 2\n  state on = false\n  view\n    column\n      text \"a\" font-size=size line-height=lead\n      column border-top-width=edge border-top-style=\"solid\" border-bottom-width=(on ? 1 : none)\n        text \"c\"\n      image \"assets/x.png\" width=32 aspect-ratio=ar flex-grow=(on ? 1 : none)\n      image \"symbol:star\" aspect-ratio=1 flex-grow=(on ? 1 : none)\n",
+        );
         for (written, times) in [
             ("--exact-style-line-height:var(--exact-said-line-height,", 1),
             (" data-exact-top-width ", 1),
-            (" data-symbol-sized ", 1),
+            (" data-symbol-sized ", 2),
             ("data-exact-bottom-width", 0),
         ] {
             assert_eq!(root.matches(written).count(), times, "{written}: {root}");
         }
         // Without the table the document has none of them, as the wasm runtime's has not.
-        let bare = host.document().unwrap().root;
         assert!(
             !bare.contains("--exact-style-") && !bare.contains("data-exact-top-width"),
             "{bare}"
         );
     }
 
+    /// A row that waits to adopt is decided by its served paint summary, which says that a bound row makes it
+    /// stack. A `z-index` beside that row does not stand for it: it applies only to a positioned node or a flex
+    /// or grid item, which the runtime decides from the summary's other facts.
+    #[test]
+    fn a_served_summary_says_a_bound_row_stacks_beside_a_z_index() {
+        let (root, _) = served(
+            "component App\n  state fade = 0.5\n  view\n    view\n      view opacity=fade z-index=1\n        view position=\"absolute\" z-index=-1 width=10 height=10\n",
+        );
+        let bits = root
+            .split("data-exact-paint=\"[")
+            .filter_map(|summary| summary.split_once(','))
+            .find(|(_, z)| z.starts_with("&quot;1&quot;]"))
+            .and_then(|(bits, _)| bits.parse::<u32>().ok());
+        assert_eq!(bits.map(|bits| bits & 2), Some(2), "{root}");
+    }
+
+    /// And that a bound `position` takes it out of flow, which with its `wrap-flow` makes it the exclusion the
+    /// paragraph beside it stacks for (paint.js `excludes`).
+    #[test]
+    fn a_served_summary_says_a_bound_position_is_out_of_flow() {
+        let (root, _) = served(
+            "component App\n  state pos = \"absolute\"\n  view\n    view\n      view position=pos wrap-flow=\"both\" width=10 height=10\n      text \"beside\"\n",
+        );
+        let summaries: Vec<u32> = root
+            .split("data-exact-paint=\"[")
+            .filter_map(|summary| summary.split_once(',')?.0.parse().ok())
+            .collect();
+        assert!(summaries.iter().any(|bits| bits & 1537 == 1537), "{root}");
+    }
+
     /// An SVG element's bound `id` is served as the runtime writes it, its value, and a paint or an `href` that
     /// names it as its author wrote it. A literal `id` stays the element's own, and a reference to it that one.
     #[test]
     fn a_served_svg_element_has_its_bound_id_and_a_reference_names_it() {
-        let plan = contract::compile(
+        let (root, bare) = served(
             "component App\n  state gid = \"shade\"\n  view\n    svg viewBox=\"0 0 24 24\"\n      defs\n        linearGradient id=gid\n          stop offset=0 stop-color=\"#000000\"\n        linearGradient id=\"again\" href=\"#shade\"\n      path d=\"M0 0H24V24H0Z\" fill=\"url(#shade)\"\n      path d=\"M0 0H24V24H0Z\" fill=\"url(#again)\"\n",
-        )
-        .unwrap();
-        let out = crate::emit::emit(&plan, false, false).unwrap();
-        let tables = exact_web::document::NodeTables::parse(out.nodes.as_bytes()).unwrap();
-        exact_web::link(exact_web_capabilities::ALL);
-        let (host, _) = exact_web::Host::boot(&plan.encode(), (), Default::default(), "/").unwrap();
-        let root = exact_web::document::project_for_js_with(host.runner(), Some(&tables))
-            .unwrap()
-            .root;
+        );
         let again = root.split(" data-exact-id=\"again\"").next().unwrap();
         let again = &again[again.rfind(" id=\"").unwrap() + 5..again.len() - 1];
         assert!(again.starts_with('x'), "{root}");
@@ -150,10 +202,59 @@ mod tests {
         }
         assert!(root.contains(&format!("fill:url(#{again})")), "{root}");
         // The wasm runtime's document names every element by its DOM id.
-        let bare = host.document().unwrap().root;
         assert!(
             !bare.contains("shade") && bare.contains("fill:url(#x"),
             "{bare}"
+        );
+        // An SVG that is itself named by a bound id is an instance's target under that name.
+        let (root, _) = served(
+            "component App\n  state name = \"icon\"\n  view\n    column\n      svg id=name viewBox=\"0 0 24 24\"\n        path d=\"M0 0H24V24H0Z\"\n      svg viewBox=\"0 0 24 24\"\n        use href=\"#icon\"\n",
+        );
+        assert!(
+            root.contains(" id=\"icon\"") && root.contains(" href=\"#icon\""),
+            "{root}"
+        );
+    }
+
+    /// The runtime's template names a reference's target among the literal ids alone, so a bound `id` that holds
+    /// a literal one's name takes no reference from it, however near: the paint and the `href` are the literal's.
+    #[test]
+    fn a_reference_names_a_literal_id_before_a_bound_one_of_its_value() {
+        let (root, _) = served(
+            "component App\n  state gid = \"shade\"\n  view\n    svg viewBox=\"0 0 24 24\"\n      defs\n        linearGradient id=\"shade\"\n          stop offset=0 stop-color=\"#000000\"\n      g\n        linearGradient id=gid\n          stop offset=0 stop-color=\"#ffffff\"\n        linearGradient id=\"again\" href=\"#shade\"\n        path d=\"M0 0H24V24H0Z\" fill=\"url(#shade)\"\n",
+        );
+        let literal = root.split(" data-exact-id=\"shade\"").next().unwrap();
+        let literal = &literal[literal.rfind(" id=\"").unwrap() + 5..literal.len() - 1];
+        assert!(
+            literal.starts_with('x') && root.contains(" id=\"shade\""),
+            "{root}"
+        );
+        for written in [
+            format!(" href=\"#{literal}\""),
+            format!("fill:url(#{literal})"),
+        ] {
+            assert_eq!(root.matches(&written).count(), 1, "{written}: {root}");
+        }
+    }
+
+    /// A bound font size's fill is conditional on what the runtime's template is: on the shell's leading for a
+    /// `select` whose bound `multiple` makes it a list, as for one that is none. And a filled row that is bound
+    /// and holds nothing is written as the property the fill is kept in, which the runtime's binding writes.
+    #[test]
+    fn a_served_fill_is_the_templates_and_an_unheld_row_names_it() {
+        let (root, _) = served(
+            "component App\n  state many = true\n  state size = \"-exact-title1\"\n  state lead = 2\n  state on = false\n  view\n    column\n      select multiple=many font-size=size line-height=lead\n        option \"A\" value=\"a\"\n      text \"t\" font-size=size line-height=(on ? 2 : none)\n      text \"u\" font-size=lead font-weight=(on ? 600 : none)\n",
+        );
+        for written in [
+            "--exact-style-line-height:var(--exact-shell-line-height,",
+            "line-height:var(--exact-style-line-height);--exact-style-line-height:var(--exact-said-line-height,",
+            "font-weight:var(--exact-style-font-weight);--exact-style-font-weight:initial;",
+        ] {
+            assert_eq!(root.matches(written).count(), 1, "{written}: {root}");
+        }
+        assert!(
+            !root.contains(";line-height:var(--exact-said-line-height,"),
+            "{root}"
         );
     }
 

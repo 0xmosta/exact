@@ -175,8 +175,10 @@ for (const how of ['js', 'rust']) chromeTest(`adopting a page ${how === 'js' ? "
 // bound row's paint fact is no attribute, and a bound `gap` writes a native button's face rows on that button alone:
 // not on a box, nor on a button whose appearance is `none`. What the
 // runtime writes beside a bound row is served with it: the property a bound font size keeps its text style's leading
-// in while the line height is bound too, a bound top border's mark, and the sizing mark of a picture. An SVG element's
-// bound `id` is the id it is served with, and a reference to it its author's.
+// in while the line height is bound too (conditional on a control's shell where the runtime's template has one, and
+// the row's own value while the row holds none), a bound top border's mark, and the sizing mark of a picture, once
+// for rows that disagree. An element's bound `id` is the id it is served with, and a reference to it its author's
+// unless a literal id has that name.
 const BOUND = `routes nav
   home "/" render=build activate=idle
 
@@ -190,6 +192,12 @@ component Page
   state edge = 1
   state ar = 2
   state gid = "shade"
+  state sid = "icon"
+  state tid = "tone"
+  state many = true
+  state plain = "none"
+  state pick = "a"
+  state day = "2026-01-02"
   action press
     s = "b"
     turn = "45deg"
@@ -209,7 +217,7 @@ component Page
       text "styled" font-size=size line-height=lead
       column border-top-width=edge border-top-style="solid"
         text "edged"
-      image "assets/caltrain.png" width=32 aspect-ratio=ar
+      image "assets/caltrain.png" width=32 aspect-ratio=ar flex-grow=(off ? 1 : none)
       svg viewBox="0 0 24 24" width=16 height=16
         defs
           linearGradient id=gid testId="shade"
@@ -217,6 +225,20 @@ component Page
             stop offset=1 stop-color="#ffffff"
           linearGradient id="again" href="#shade" testId="again"
         path d="M0 0H24V24H0Z" fill="url(#shade)" testId="shaded"
+      svg id=sid viewBox="0 0 24 24" width=16 height=16 testId="icon"
+        defs
+          linearGradient id="tone" testId="literal"
+            stop offset=0 stop-color="#000000"
+        g
+          linearGradient id=tid testId="taken"
+            stop offset=0 stop-color="#ffffff"
+          path d="M0 0H24V24H0Z" fill="url(#tone)" testId="toned"
+      svg viewBox="0 0 24 24" width=16 height=16
+        use href="#icon" testId="instance"
+      select value=pick multiple=many font-size=size line-height=lead aria-label="many"
+        option "A" value="a"
+      input type="date" value=day appearance=plain font-size=size line-height=lead aria-label="day"
+      text "unheld" font-size=size line-height=(off ? 2 : none) font-weight=(off ? 600 : none)
 `;
 
 for (const how of ['js', 'rust']) chromeTest(`adopting a link, a head and bound rows ${how === 'js' ? "Bun's renderer" : 'the render host'} served writes nothing`, async () => {
@@ -235,12 +257,15 @@ for (const how of ['js', 'rust']) chromeTest(`adopting a link, a head and bound 
       await page.waitForFunction(() => !!globalThis.exact?.ready, null, { timeout: 10000 });
       await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
       expect([how, await page.evaluate(() => __writes)]).toEqual([how, {}]);
-      // A paint and an `href` that name the bound id reach its element.
+      // A paint and an `href` that name a bound id reach its element, an SVG included. A literal id answers before
+      // a bound one of its value.
       const named = await page.evaluate(() => {
         const to = url => document.getElementById(/#([^"')]+)/.exec(url)?.[1])?.dataset.testid;
-        return [to(getComputedStyle(document.querySelector('[data-testid="shaded"]')).fill), to(document.querySelector('[data-testid="again"]').getAttribute('href'))];
+        const fill = id => to(getComputedStyle(document.querySelector(`[data-testid="${id}"]`)).fill);
+        const href = id => to(document.querySelector(`[data-testid="${id}"]`).getAttribute('href'));
+        return [fill('shaded'), href('again'), fill('toned'), href('instance')];
       });
-      expect([how, named]).toEqual([how, ['shade', 'shade']]);
+      expect([how, named]).toEqual([how, ['shade', 'shade', 'literal', 'icon']]);
       // The adopted head and rows follow their state: the served `template` is the head's, the lowered rows give
       // way to their arm's class, and the angle is the bound one.
       await page.getByTestId('press').click();
@@ -257,15 +282,21 @@ for (const how of ['js', 'rust']) chromeTest(`adopting a link, a head and bound 
 
 // Rows that wait for a later slice of adoption are decided by their served paint summaries (paint.js `paintWait`). A
 // filled button that a bound `disabled` dims stacks by the host's policy, which its summary says: the passes before it
-// adopts leave its served `data-exact-policy` and `isolation` alone.
+// adopts leave its served `data-exact-policy` and `isolation` alone. A row that a bound `opacity` stacks says so
+// beside a `z-index` that does not apply to it, and is given no `isolation` to trap its child's.
 const WAITING = `routes nav
   home "/" render=build activate=idle
 
 component Page
   state off = true
+  state fade = 0.5
   state items = ${JSON.stringify(Array.from({ length: 80 }, (_, i) => `r${i}`))}
   view
     column
+      view
+        for item in items key=item
+          view opacity=fade z-index=1 height=2
+            view position="absolute" z-index=-1 width=2 height=2
       for item in items key=item
         button item disabled=off buttonStyle="filled"
 `;

@@ -112,17 +112,18 @@ pub fn fills(node: &NodeFacts<'_>, out: &mut String) {
     }
 }
 
-/// The value of `--exact-style-<name>` on `node`: where the JavaScript runtime keeps what a bound font size
-/// fills `name`'s row with while that row is bound as well, whatever the row holds (host/web-js
+/// The row `name` and the value of `--exact-style-<name>` on `node`: where the JavaScript runtime keeps what a
+/// bound font size fills that row with while the row is bound as well, whatever the row holds (host/web-js
 /// `text_style.rs` `font_size`). It is the fill [`fills`] writes, and the row's start where the size names
-/// no text style. `None` for a name no text style fills.
-pub fn bound_fill(node: &NodeFacts<'_>, name: &str) -> Option<String> {
+/// no text style. `shell` is the runtime's answer to whether the leading is the control's shell's: it reads
+/// the node's literal rows, where [`placing`] reads the ones it holds. `None` for a name no text style fills.
+pub fn bound_fill(node: &NodeFacts<'_>, name: &str, shell: bool) -> Option<(StyleId, String)> {
     let (id, _) = ROWS.into_iter().find(|(_, row)| *row == name)?;
-    let (shorthand, _, _, shell_leading) = placing(node);
-    let shell = id == StyleId::LineHeight && shell_leading;
-    Some(match node.style.relative.get(StyleId::FontSize) {
+    let (shorthand, ..) = placing(node);
+    let value = match node.style.relative.get(StyleId::FontSize) {
         Some((Unit::TextStyle(style), _)) => fill(style, id, name, shorthand, shell),
         _ if shell => format!("var({CONTROL_LEADING})"),
         _ => "initial".into(),
-    })
+    };
+    Some((id, value))
 }

@@ -1252,6 +1252,7 @@ impl Em<'_> {
                         f.clone()
                     };
                     let p = self.uses.rt("P");
+                    self.nodes.prop(i, prop);
                     let _ = write!(
                         self.out,
                         "{p}({e},{},{f});",

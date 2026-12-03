@@ -330,6 +330,27 @@ impl Em<'_> {
         // screen's tab keeps its padding even under an authored cap.
         let button = kind == NodeType::Control && parts.props.contains_key("data-button-style");
         let image = kind == NodeType::Image;
+        // The rows that size an image beside its width and height (host/web `element_symbol.rs`).
+        let sizes = |b: &BindingsRow| {
+            use StyleId::{
+                AlignSelf, AspectRatio, Bottom, BoxSizing, FlexBasis, FlexGrow, Left, Right, Top,
+            };
+            let sizing = matches!(
+                StyleId::from_bit(b.id as u32),
+                Some(
+                    AspectRatio
+                        | BoxSizing
+                        | Top
+                        | Right
+                        | Bottom
+                        | Left
+                        | FlexGrow
+                        | FlexBasis
+                        | AlignSelf
+                )
+            );
+            b.kind == BindingKind::Style && b.written && sizing
+        };
         let mark = match id {
             StyleId::BorderWidthTop if b.written => Some("data-exact-top-width"),
             StyleId::BorderStyleTop if b.written => Some("data-exact-top-style"),
@@ -345,37 +366,49 @@ impl Em<'_> {
             StyleId::Width if b.written && (button || image) => Some("data-exact-width"),
             StyleId::Height if b.written && (button || image) => Some("data-exact-height"),
             StyleId::MaxHeight if b.written && button => Some("data-exact-max-height"),
-            StyleId::AspectRatio
-            | StyleId::BoxSizing
-            | StyleId::Top
-            | StyleId::Right
-            | StyleId::Bottom
-            | StyleId::Left
-            | StyleId::FlexGrow
-            | StyleId::FlexBasis
-            | StyleId::AlignSelf
-                if b.written && image =>
-            {
-                Some("data-symbol-sized")
-            }
             StyleId::PaddingTop if b.written && button => Some("data-exact-padding-top"),
             StyleId::PaddingRight if b.written && button => Some("data-exact-padding-right"),
             StyleId::PaddingBottom if b.written && button => Some("data-exact-padding-bottom"),
             StyleId::PaddingLeft if b.written && button => Some("data-exact-padding-left"),
+            // A literal sizing row holds a value always, and its mark is the template's.
+            _ if sizes(b) && image && !parts.props.contains_key("data-symbol-sized") => {
+                Some("data-symbol-sized")
+            }
             _ => None,
         };
         if let Some(name) = mark {
-            self.nodes.bind(i, b.id, name);
+            self.nodes.bind(i, b.id, name, false);
             let p = self.uses.rt("P");
-            let when = if id == StyleId::Display {
-                "v===\"none\"?\"\":null"
+            if name == "data-symbol-sized" {
+                // An image's sizing rows share this mark, which is there while any of them holds a value: the
+                // first one's binding asks them all, and the others write nothing.
+                let rows: Vec<_> = (row.bindings.iter().map(|b| plan.binding(b)))
+                    .filter(|b| sizes(b) && style::literal(plan, plan.code(b.expr)).is_none())
+                    .collect();
+                if rows.first().is_some_and(|first| first.id == b.id) {
+                    let mut unheld = Vec::new();
+                    for other in &rows {
+                        let f = if other.id == b.id {
+                            f.to_string()
+                        } else {
+                            self.bound(i, e, other, scope)?
+                        };
+                        unheld.push(format!("({f})()==null"));
+                    }
+                    let unheld = unheld.join("&&");
+                    let _ = write!(self.out, "{p}({e},\"{name}\",()=>{unheld}?null:\"\");");
+                }
             } else {
-                "v==null?null:\"\""
-            };
-            let _ = write!(
-                self.out,
-                "{p}({e},\"{name}\",()=>{{const v=({f})();return {when}}});"
-            );
+                let when = if id == StyleId::Display {
+                    "v===\"none\"?\"\":null"
+                } else {
+                    "v==null?null:\"\""
+                };
+                let _ = write!(
+                    self.out,
+                    "{p}({e},\"{name}\",()=>{{const v=({f})();return {when}}});"
+                );
+            }
         }
         let refuse = |why: &str| Err(format!("node {i}: {why} is not in the JS target"));
         // @ref LLP 1077 D13 — a bound colour may name a system colour, which
@@ -560,7 +593,8 @@ impl Em<'_> {
                 let styles = self.answers.styles();
                 let writes = text_style::font_size(plan, row, parts, styles, &mut |map| self.uses.share('m', map));
                 for (name, _, _) in writes.iter().filter(|(name, _, _)| name.starts_with("--exact-style-")) {
-                    self.nodes.bind(i, b.id, name);
+                    let shell = name.ends_with("-line-height") && text_style::shell_leading(parts);
+                    self.nodes.bind(i, b.id, name, shell);
                 }
                 writes
             }

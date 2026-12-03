@@ -16,8 +16,11 @@ pub struct NodeMarks {
     pub attrs: Vec<(String, String)>,
     /// What the runtime writes beside a bound style row, by the row and in the runtime's order: a mark
     /// (`data-exact-top-width`), or the property a bound font size keeps a text style's fill in
-    /// (`--exact-style-line-height`).
-    pub bound: Vec<(u16, String)>,
+    /// (`--exact-style-line-height`). The flag says that fill is conditional on the control's shell
+    /// (`css::text_style::SHELL_LEADING`), which the runtime decides from the node's literal rows.
+    pub bound: Vec<(u16, String, bool)>,
+    /// Whether the runtime writes the element's `id` from a binding.
+    pub id: bool,
 }
 
 /// A plan as a short text: the hash, by the document digest's function, of
@@ -76,17 +79,19 @@ impl NodeTables {
                     Some(bound) => bound
                         .as_array()?
                         .iter()
-                        .map(|pair| {
-                            let row = u16::try_from(pair.get(0)?.as_u64()?).ok()?;
-                            Some((row, pair.get(1)?.as_str()?.into()))
+                        .map(|entry| {
+                            let row = u16::try_from(entry.get(0)?.as_u64()?).ok()?;
+                            let shell = entry.get(2).and_then(|shell| shell.as_bool());
+                            Some((row, entry.get(1)?.as_str()?.into(), shell == Some(true)))
                         })
-                        .collect::<Option<Vec<(u16, String)>>>()?,
+                        .collect::<Option<Vec<(u16, String, bool)>>>()?,
                     None => Vec::new(),
                 };
                 let marks = NodeMarks {
                     class,
                     attrs,
                     bound,
+                    id: marks.get("id").and_then(|id| id.as_bool()) == Some(true),
                 };
                 Some((node.parse().ok()?, marks))
             })
@@ -141,31 +146,21 @@ impl NodeTables {
         }
     }
 
-    /// Whether `node`, the element of plan node `site`, is an SVG element whose `id` its author bound. The
-    /// JavaScript runtime gives that element the id's value (tree.js `P`), where a literal `id` is the element's
-    /// own DOM id beside `data-exact-id`, the name its author wrote (host/web-js `rows.rs` `exact_id`). So the
-    /// document writes a bound id as it is held, and a reference that names it (`url(#…)`, `href="#…"`) as its
-    /// author wrote it: no element has the DOM id it would be rewritten to. False without a table.
-    pub fn binds_id(
-        tables: Option<&Self>,
-        site: Option<exact_plan::NodesId>,
-        node: Option<&exact_kernel::NodeFacts<'_>>,
-    ) -> bool {
-        let (Some(tables), Some(site), Some(node)) = (tables, site, node) else {
-            return false;
-        };
-        let literal =
-            |marks: &NodeMarks| marks.attrs.iter().any(|(name, _)| name == "data-exact-id");
-        node.node_type.is_svg_element()
-            && node.props.str(exact_kernel::PropId::Id).is_some()
-            && !tables.nodes.get(&site.0).is_some_and(literal)
+    /// Whether the element of plan node `site` has an `id` its author bound. The JavaScript runtime gives that
+    /// element the id's value (tree.js `P`), where a literal `id` of an SVG element is the element's own DOM
+    /// id beside `data-exact-id`, the name its author wrote (host/web-js `rows.rs` `exact_id`), and the
+    /// runtime's template names a reference's target among the literal ids alone. So the document writes a
+    /// bound id as it is held, and a reference (`url(#…)`, `href="#…"`) that no literal id answers as its
+    /// author wrote it. Two bound ids that hold one value are two elements of one DOM id, as in the runtime.
+    pub fn binds_id(&self, site: exact_plan::NodesId) -> bool {
+        self.nodes.get(&site.0).is_some_and(|marks| marks.id)
     }
 
     /// [`NodeTables::mark`], and then what the runtime writes on the element beside its bound style rows
     /// (host/web-js `rows.rs` `style_row`), as `node` holds them. A mark is there while its row is declared,
-    /// a clear included, and `data-exact-hidden` while the display is `none`; rows that share a mark each
-    /// set or clear it in turn, as the runtime's bindings do, so the last one decides. A bound font size
-    /// adds to `style` the property its text style's fill is kept in.
+    /// a clear included, and `data-exact-hidden` while the display is `none`; rows that share a mark share
+    /// one answer, which is there while any of them says so. A bound font size adds to `style` the property
+    /// its text style's fill is kept in, and a filled row that holds nothing is written as that property.
     pub fn write(
         &self,
         site: u32,
@@ -175,23 +170,38 @@ impl NodeTables {
     ) {
         use exact_kernel::StyleId;
         self.mark(site, attrs);
-        for (row, name) in self.nodes.get(&site).map_or(&[][..], |marks| &marks.bound) {
-            let Some(id) = StyleId::from_bit(u32::from(*row)) else {
-                continue;
-            };
+        let bound = self.nodes.get(&site).map_or(&[][..], |marks| &marks.bound);
+        let says = |row: u16| match StyleId::from_bit(u32::from(row)) {
+            Some(StyleId::Display) => node.style.display == exact_kernel::Display::None,
+            Some(id) => node.style.written.has(id),
+            None => false,
+        };
+        for (at, (_, name, shell)) in bound.iter().enumerate() {
             if let Some(filled) = name.strip_prefix("--exact-style-") {
-                if let Some(value) = crate::css::text_style::bound_fill(node, filled) {
-                    style.push_str(&format!("{name}:{value};"));
+                let Some((id, value)) = crate::css::text_style::bound_fill(node, filled, *shell)
+                else {
+                    continue;
+                };
+                if !node.style.mask.has(id) && !node.style.written.has(id) {
+                    // The document's own declaration of the row is its fill, said directly.
+                    let own = match style.starts_with(&format!("{filled}:")) {
+                        true => Some(0),
+                        false => style.find(&format!(";{filled}:")).map(|at| at + 1),
+                    };
+                    if let Some(own) = own {
+                        let end = style[own..]
+                            .find(';')
+                            .map_or(style.len(), |end| own + end + 1);
+                        style.replace_range(own..end, "");
+                    }
+                    style.push_str(&format!("{filled}:var({name});"));
                 }
-                continue;
-            }
-            let said = match id {
-                StyleId::Display => node.style.display == exact_kernel::Display::None,
-                _ => node.style.written.has(id),
-            };
-            attrs.retain(|(n, _)| n != name);
-            if said {
-                attrs.push((name.clone(), None));
+                style.push_str(&format!("{name}:{value};"));
+            } else if !bound[..at].iter().any(|(_, earlier, _)| earlier == name) {
+                attrs.retain(|(n, _)| n != name);
+                if bound.iter().any(|(row, n, _)| n == name && says(*row)) {
+                    attrs.push((name.clone(), None));
+                }
             }
         }
     }

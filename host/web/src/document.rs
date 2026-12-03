@@ -165,6 +165,13 @@ pub trait Source {
     fn children(&self, id: ViewId) -> Cow<'_, [ViewId]>;
     /// The element an SVG reference from `from` names.
     fn resolve(&self, from: ViewId, id: &str) -> Option<ViewId>;
+    /// [`Self::resolve`] among the nodes `keep` admits.
+    fn resolve_among(
+        &self,
+        from: ViewId,
+        id: &str,
+        keep: &dyn Fn(ViewId) -> bool,
+    ) -> Option<ViewId>;
     /// `style`, node `id`'s, with the weight and leading a text style named
     /// on it gives the wasm host (LLP 1115.000 D12.2), and its animation row
     /// held for a prefetched row (LLP 1055 D13). JavaScript's fills and holds
@@ -202,6 +209,14 @@ impl Source for KernelSource<'_> {
     fn resolve(&self, from: ViewId, id: &str) -> Option<ViewId> {
         self.kernel.resolve_id(from, id)
     }
+    fn resolve_among(
+        &self,
+        from: ViewId,
+        id: &str,
+        keep: &dyn Fn(ViewId) -> bool,
+    ) -> Option<ViewId> {
+        self.kernel.resolve_id_among(from, id, keep)
+    }
     fn with_style_rows<'s>(
         &self,
         id: ViewId,
@@ -227,6 +242,14 @@ impl Source for DocTree {
     }
     fn resolve(&self, from: ViewId, id: &str) -> Option<ViewId> {
         self.resolve_id(from, id)
+    }
+    fn resolve_among(
+        &self,
+        from: ViewId,
+        id: &str,
+        keep: &dyn Fn(ViewId) -> bool,
+    ) -> Option<ViewId> {
+        self.resolve_id_among(from, id, keep)
     }
 }
 
@@ -380,12 +403,10 @@ fn walk<D: DataSource>(
         .keys()
         .filter_map(|id| runner.press_writes_router(*id).map(|writes| (*id, writes)))
         .collect();
+    let site_of = |id: ViewId| runner.plan_site_of(id);
     let lazy = |id: ViewId| {
-        runner
-            .site_of(id)
-            .is_some_and(|(site, _)| exact_runner::rows::repeated(runner.plan(), site))
+        site_of(id).is_some_and(|site| exact_runner::rows::repeated(runner.plan(), site))
     };
-    let site_of = |id: ViewId| runner.site_of(id).map(|(site, _)| site);
     let (out, keyframes, scroll_document, computed, _, hero_image, controls) = write(
         &src,
         &roots,
@@ -775,8 +796,15 @@ impl<S: Source> Walk<'_, '_, S> {
             "button" if self.buttons > 0 => return Err(refuse("a button inside a button")),
             _ => {}
         }
-        let own = |v| NodeTables::binds_id(self.tables, (self.site_of)(v), src.facts(v).as_ref());
-        let resolve = |from: ViewId, target: &str| src.resolve(from, target).filter(|to| !own(*to));
+        // The runtime's template names a reference's target among the literal ids (`NodeTables::binds_id`).
+        let own = |v| {
+            self.tables
+                .is_some_and(|t| (self.site_of)(v).is_some_and(|site| t.binds_id(site)))
+        };
+        let resolve = |from: ViewId, target: &str| match src.resolve(from, target) {
+            Some(to) if own(to) => src.resolve_among(from, target, &|v| !own(v)),
+            to => to,
+        };
         let mut props = props_of(&node);
         let symbol_style = symbol_style.at(&node, tag, &props);
         // A decoration's and an atom kind's paint rows as CSS text by name (LLP 1114.007, 1045.000 D3).
@@ -787,7 +815,8 @@ impl<S: Source> Walk<'_, '_, S> {
             }
         }
         super::element::router_press(&mut props, self.presses.get(&id).copied());
-        svg_props_of(&resolve, &node, &mut props, !own(id));
+        let own_id = !(node.props.str(exact_kernel::PropId::Id).is_some() && own(id));
+        svg_props_of(&resolve, &node, &mut props, own_id);
         // A page scroller in a route `navigation.project` hides is off the
         // page (`markDocument`): an inner scroller, not the document's.
         let route_hidden = self.routes.get(&id).is_some_and(|r| r.hidden);
@@ -1072,14 +1101,17 @@ impl<S: Source> Walk<'_, '_, S> {
             true => {
                 // A bound row's fact is in no attribute (tree.js `Pf`), and a row that waits to adopt is
                 // decided by this summary alone. So it says what the kernel, which holds the bound rows,
-                // decided of the node and the template's facts do not: that it is positioned, that it stacks
-                // (told from a z-index only where the node has none), or that it stacks by the host's policy
-                // (`given`: the policy paint.js `own` reads from the facts).
+                // decided of the node and the template's facts do not: that it is positioned, out of flow or
+                // an exclusion, that it stacks (by a row other than a z-index that applies, which paint.js `own`
+                // decides from the summary's z-index), or that it stacks by the host's policy (`given`: the
+                // policy `own` reads from the facts).
                 let given = said & 4 != 0
                     || said & 24576 == 24576 && (said & 32768 != 0 || said & 196608 == 196608);
                 let bound = u32::from(waiting.positioned)
-                    | u32::from(waiting.stacks && !waiting.policy && z == "null") << 1
-                    | u32::from(waiting.policy && !given) << 2;
+                    | u32::from(waiting.stacks && !waiting.policy && waiting.z.is_none()) << 1
+                    | u32::from(waiting.policy && !given) << 2
+                    | u32::from(node.style.position_type.is_out_of_flow()) << 9
+                    | u32::from(node.style.wrap_flow == exact_kernel::WrapFlow::Both) << 10;
                 said | bound
                     | u32::from(paint.potentials.z) << 4
                     | u32::from(paint.potentials.level0) << 5

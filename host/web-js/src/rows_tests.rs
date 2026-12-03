@@ -471,6 +471,34 @@ fn only_a_native_button_writes_its_face_rows() {
     }
 }
 
+/// An image's sizing mark is there while any of its sizing rows holds a value, so its bound sizing rows share
+/// one binding that asks them all, and a literal sizing row, which holds one always, leaves none to write.
+#[test]
+fn an_image_sets_its_sizing_mark_once_from_all_its_bound_rows() {
+    let js = |image: &str| {
+        let source = format!(
+            "component App\n  state ar = 2\n  state on = false\n  view\n    image {image} flex-grow=(on ? 1 : none)\n"
+        );
+        crate::emit::emit(&contract::compile(&source).unwrap(), false, false)
+            .unwrap()
+            .js
+    };
+    let both = js("\"assets/x.png\" aspect-ratio=ar");
+    let bound = "\"data-symbol-sized\",";
+    assert_eq!(both.matches(bound).count(), 1, "{both}");
+    let mark = both.split(bound).nth(1).unwrap();
+    assert_eq!(
+        mark.split(';').next().unwrap().matches("==null").count(),
+        2,
+        "{both}"
+    );
+    let literal = js("\"symbol:star\" aspect-ratio=1");
+    assert!(
+        literal.contains("\"data-symbol-sized\":") && !literal.contains(bound),
+        "{literal}"
+    );
+}
+
 /// A bound row's paint fact is kept on the element (tree.js `Pf`), under its binding's kind and row, and in no
 /// attribute: a page is served none, so adopting one would write it.
 #[test]
