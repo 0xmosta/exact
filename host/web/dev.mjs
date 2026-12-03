@@ -22,10 +22,10 @@ import { currentGpuModules, gpuView } from '../../scripts/app-shells.mjs';
 import { injectedProfiles, gpuModules, shaderWatchRoots, rustPolicy, rebuildPolicy } from '../../scripts/app.mjs';
 import { HOST_DEV, webDist, cargoReproducibilityFlags, compilerPaths, developmentBuildEnv, developmentCandidate, devBinRun, pendingBuildInputs, resolveApp } from '../../scripts/app.mjs';
 import { developmentLinks } from '../apple/build.mjs';
-import { acceptsHTML, webRequestURL } from '../../scripts/origin.mjs';
+import { webRequestURL } from '../../scripts/origin.mjs';
 import { guardFlags } from '../../scripts/help.mjs';
 import { webPortRange } from '../../scripts/agent-launch.mjs';
-import { localInstaller } from './local-install.mjs';
+import { developmentOpenPage, localInstaller } from './local-install.mjs';
 import { attachDevControls, createLaunchGate, parseDevLaunchFlags } from './dev-keys.mjs';
 import { childTreeOptions, claimDevLoop, runBuildTree, startupBuilds, stopBuildTree } from './dev-startup.mjs';
 import { loopWebDist } from '../../scripts/web-build.mjs';
@@ -33,8 +33,9 @@ import { designPath, frameOnlyByTool, formaServer } from '../../scripts/forma-se
 import { pluginOnLoopback, remoteArgs } from '../../scripts/forma-remote.mjs'; import { openRemoteCanvas } from '../../scripts/forma-canvas.mjs';
 import { designDigest, patchDesign } from '../../scripts/forma-patch.mjs';
 import { relayChannel, serveCommands, serveReport, streamFrame } from '../../scripts/forma-builds.mjs';
-import { captureAssets, assetCards, alsoOnIPv6Loopback, freePort, listenDelay, applyShaderTreeChange, sendStaticBody, watchLauncher, applyStaticChange, applyStaticTreeChange, builtAppMatches, developmentOpenPage, readDevGenerationAsync, readStaticFileAsync, readWebRequest, readModuleFile, reflectShaderFiles, saveTrace, retainDevGeneration, shaderInterfaceDigests, syncStaticTree, watchStaticTrees, webContentType, webEnvelope, devGenerationDigest, MODULE_FILES, moduleCards } from './serve.mjs';
+import { captureAssets, assetCards, alsoOnIPv6Loopback, freePort, listenDelay, applyShaderTreeChange, sendStaticBody, watchLauncher, applyStaticChange, applyStaticTreeChange, builtAppMatches, readDevGenerationAsync, readStaticFileAsync, readWebRequest, readModuleFile, reflectShaderFiles, saveTrace, retainDevGeneration, shaderInterfaceDigests, syncStaticTree, watchStaticTrees, webContentType, webEnvelope, devGenerationDigest, MODULE_FILES, moduleCards } from './serve.mjs';
 import { sendDevBody } from './compression.mjs';
+import { sendNoFile } from './hosting-rule.mjs';
 import { fileURLToPath } from 'node:url';
 const argv = guardFlags('web', process.argv.slice(2)); // --help, or a flag it does not take, before anything starts
 const devFlags = parseDevLaunchFlags(argv);
@@ -1441,12 +1442,14 @@ const serve = async (req, res) => {
     res.writeHead(204); res.end();
     return;
   }
+  const file = url.pathname === '/' ? '/index.html' : url.pathname;
+  if (file === '/dev.js') { res.writeHead(200, { 'content-type': 'text/javascript', 'cache-control': 'no-store' }); res.end(await bundleHostModule(root, 'dev.js')); return; }
+  // The module artifact as it is now, not as the last build copied it: a reload picks up an edit (LLP 1067 D5).
+  if (file.startsWith('/modules/') && app.modules.web) { const body = readModuleFile(app.modules.web, file); res.writeHead(body ? 200 : 404, { 'content-type': 'text/javascript', 'cache-control': 'no-store' }); res.end(body); return; }
   // Negotiate the live envelope from current plan bytes (LLP 1023 D1–D2).
-  // Resolve files and extensionless locations first (LLP 1038 D7).
-  const { found, index } = await readWebRequest(dist, url.pathname, acceptsHTML(req.headers.accept) ? 'text/html' : '', current?.files.get('app.plan'));
-  const wantsEnvelope = url.pathname === '/exact.json'
-    || (index && (req.headers.accept ?? '').includes('application/vnd.exact.envelope+json'));
-  if (wantsEnvelope) {
+  const result = await readWebRequest(dist, url.pathname, req.headers.accept, { admittedPlan: current?.files.get('app.plan'), liveEnvelope: true });
+  const { found, index, status, envelope } = result;
+  if (url.pathname === '/exact.json' || envelope) {
     try {
       refreshNativePending();
       // A host may have been built after this loop's last generation. Keep
@@ -1460,19 +1463,15 @@ const serve = async (req, res) => {
     } catch { res.writeHead(404); res.end(); }
     return;
   }
-  const file = url.pathname === '/' ? '/index.html' : url.pathname;
-  if (file === '/dev.js') { res.writeHead(200, { 'content-type': 'text/javascript', 'cache-control': 'no-store' }); res.end(await bundleHostModule(root, 'dev.js')); return; }
-  // The module artifact as it is now, not as the last build copied it: a reload picks up an edit (LLP 1067 D5).
-  if (file.startsWith('/modules/') && app.modules.web) { const body = readModuleFile(app.modules.web, file); res.writeHead(body ? 200 : 404, { 'content-type': 'text/javascript', 'cache-control': 'no-store' }); res.end(body); return; }
   try {
-    if (!found) { res.writeHead(404); res.end(); return; }
+    if (!found) { await sendNoFile(req, res, url, result); return; }
     let body = found.body;
     // The page's first boot is the current generation, named here for
     // dev.js to fetch (LLP 1007 §6), never app.wasm's older baked plan.
     const first = current ? `<meta name="exact-dev-generation" content="${JSON.stringify(announcement()).replace(/[&"<>]/g, c => `&#${c.charCodeAt(0)};`)}">\n` : '';
     if (index) body = body.toString().replace('<script type="module" src="./glue.js"></script>', `${first}<script type="module" src="./glue.js"></script>\n<script type="module" src="./dev.js"></script>`);
     body = installer.page(found.route, body, access);
-    sendDevBody(req, res, found.route, body, { 'content-type': webContentType(found.route), ...(index ? { vary: 'Accept' } : {}) }, sendStaticBody);
+    sendDevBody(req, res, found.route, body, { 'content-type': webContentType(found.route), ...(index ? { vary: 'Accept' } : {}) }, sendStaticBody, status);
   } catch { try { res.writeHead(404); res.end(); } catch { /* mid-write */ } }
 };
 const server = early?.server ?? createServer({ maxHeaderSize: 128 * 1024 }, serve);

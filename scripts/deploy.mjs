@@ -1118,8 +1118,7 @@ export function webRelease(web) {
       if (!file.body.toString('utf8').includes('<base ')) file.body = Buffer.from(`<base href="${prefix}">\n${html}`);
       file.body = Buffer.from(file.body.toString().replace('href="./exact.json"', `href="${prefix}exact.json"`));
     } else if (file.name.endsWith('.html') && /<base\s+href=["']\/["']\s*\/?\s*>/i.test(file.body.toString('utf8'))) {
-      // A JS-target root's other documents (its rendered pages, the shell)
-      // anchor in the release as index.html does.
+      // The shell and rendered pages resolve their assets within the release.
       file.body = Buffer.from(file.body.toString('utf8').replace(/<base\s+href=["']\/["']\s*\/?\s*>/i, `<base href="${prefix}">`));
     } else if (file.name === 'manifest.json') {
       const manifest = JSON.parse(file.body.toString('utf8'));

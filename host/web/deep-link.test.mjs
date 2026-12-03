@@ -16,12 +16,12 @@ import {createApp} from '../../game/new.mjs';
 import {HOST_DEV, developmentBuildEnv} from '../../scripts/app.mjs';
 import {tmpdir} from 'node:os';
 import {resolve} from 'node:path';
-import {acceptsHTML, appDocumentPath, DirectoryOrigin, prefersMarkdown, webRootPath} from '../../scripts/origin.mjs';
+import {acceptsHTML, appDocumentPath, DirectoryOrigin, parseWebRoot, prefersMarkdown, sha256, webReleasePath, webRootPath} from '../../scripts/origin.mjs';
 import {publishRoot} from '../../scripts/deploy.mjs';
 import {canonical, locationOf, matchPattern} from '../web-js/route-pattern.js';
-import {buildTreeFile, buildTreeFileAsync, planRouteTable, readWebRequest, readModuleFile, serveBuildTree} from './serve.mjs';
+import {buildTreeFile, buildTreeFileAsync, listPublicFiles, planRouteTable, readWebRequest, readModuleFile, serveBuildTree, serveStatic} from './serve.mjs';
 
-test('a navigation to a dotted deep link is the document; a fetch of one is not', async () => {
+test('a dotted location can be a page on an HTML navigation', async () => {
   const dist = mkdtempSync(resolve(tmpdir(), 'exact-deep-link-'));
   try {
     writeFileSync(resolve(dist, 'index.html'), '<!doctype html><title>app</title>');
@@ -35,7 +35,8 @@ test('a navigation to a dotted deep link is the document; a fetch of one is not'
     expect(appDocumentPath('/profile/jay.bsky.team', true)).toBe(true);
     expect(appDocumentPath('/.exact/x', true)).toBe(false);
     expect(appDocumentPath('/profile/photos.zip', true)).toBe(false);
-    expect((await readWebRequest(dist, '/profile/jay.bsky.team', html)).found?.route).toBe('/index.html');
+    const { found, status } = await readWebRequest(dist, '/profile/jay.bsky.team', html);
+    expect([found?.route, status]).toEqual(['/shell.html', 404]);
     expect((await readWebRequest(dist, '/profile/jay.bsky.team')).found).toBe(null);
     expect((await readWebRequest(dist, '/assets/app.css', html)).found?.route).toBe('/assets/app.css');
     expect(buildTreeFile(dist, '/profile/jay.bsky.team', html)?.route).toBe('/shell.html');
@@ -131,12 +132,11 @@ test('declared routes disambiguate file extensions on both serving paths and fol
     plan(dist, '/profile/:handle');
     const published = resolve(dist, 'origin'), origin = new DirectoryOrigin(published);
     await publishRoot({origin, row: {}, web: dist});
-    // A static origin's document is index.html; a JS-target build's tree serves a route's shell.html.
-    for (const [read, page] of [[async (path, accept) => (await readWebRequest(dist, path, accept)).found, '/index.html'],
-      [async (path, accept) => buildTreeFile(dist, path, accept), '/shell.html'],
-      [async (path, accept) => (await readWebRequest(published, path, accept)).found, '/index.html']]) {
+    for (const read of [async (path, accept) => (await readWebRequest(dist, path, accept)).found,
+      (path, accept) => buildTreeFile(dist, path, accept),
+      async (path, accept) => (await readWebRequest(published, path, accept)).found]) {
       for (const path of ['/profile/photos.zip', '/profile/photos%2Ezip', '/profile/a%2Fb.zip', '/caf%C3%A9/report.pdf']) {
-        expect((await read(path, 'text/html'))?.route, path).toBe(page);
+        expect((await read(path, 'text/html'))?.route, path).toBe('/shell.html');
         expect(await read(path, '*/*'), path).toBe(null);
       }
       for (const path of ['/deck/missing.html', '/missing.pdf', '/profile/photos.zip/', '/profile//photos.zip',
@@ -145,22 +145,157 @@ test('declared routes disambiguate file extensions on both serving paths and fol
         expect(await read(path, 'text/html'), path).toBe(null);
       }
       expect((await read('/assets/real.pdf', 'text/html'))?.route).toBe('/assets/real.pdf');
-      expect((await read('/assets/missing.pdf', 'text/html'))?.route).toBe(page);
+      expect((await read('/assets/missing.pdf', 'text/html'))?.route).toBe('/shell.html');
     }
     expect((await readWebRequest(published, '/profile/photos.zip', 'text/html')).found?.immutable).toBe(false);
     plan(dist, '/changed/:handle');
     await publishRoot({origin, row: {}, web: dist});
     for (const path of ['/profile/photos.zip', '/changed/photos.zip']) {
-      const expected = path.startsWith('/changed/') ? '/index.html' : undefined;
+      const expected = path.startsWith('/changed/') ? '/shell.html' : undefined;
       expect((await readWebRequest(dist, path, 'text/html')).found?.route).toBe(expected);
       expect(buildTreeFile(dist, path, 'text/html')?.route).toBe(expected && '/shell.html');
       expect((await readWebRequest(published, path, 'text/html')).found?.route).toBe(expected);
     }
     writeFileSync(resolve(dist, 'app.plan'), 'invalid plan');
     writeFileSync(resolve(dist, 'routes.json'), 'invalid route table');
-    expect((await readWebRequest(dist, '/changed/photos.zip', 'text/html')).found).toBe(null);
+    // A plan the server cannot parse leaves it a single fallback page: the shell for every page, no file for a dotted path.
+    expect(await readWebRequest(dist, '/changed/alice', 'text/html')).toMatchObject({found: {route: '/shell.html'}, status: 200});
+    expect(await readWebRequest(dist, '/changed/photos.zip', 'text/html')).toMatchObject({found: null, status: 404});
     expect(buildTreeFile(dist, '/changed/photos.zip', 'text/html')).toBe(null);
   } finally { rmSync(dist, {recursive: true, force: true}); }
+});
+
+test('local and published roots serve the shell, the 404 page and exact files', async () => {
+  const dir = mkdtempSync(resolve(tmpdir(), 'exact-static-pages-'));
+  const dist = resolve(dir, 'dist'), published = resolve(dir, 'origin');
+  const origin = new DirectoryOrigin(published);
+  let root = dist, server;
+  try {
+    mkdirSync(resolve(dist, 'assets'), {recursive: true});
+    plan(dist, '/profile/:handle');
+    const alternate = '<link rel="alternate" href="./exact.json">';
+    const home = '<base href="/"><title>home</title>' + alternate;
+    const shell = '<base href="/"><title>shell</title>' + alternate;
+    const missing = '<base href="/"><title>missing</title>' + alternate;
+    const asset = '<title>HTML asset</title>';
+    const envelope = 'application/vnd.exact.envelope+json';
+    writeFileSync(resolve(dist, 'index.html'), home);
+    writeFileSync(resolve(dist, 'shell.html'), shell);
+    writeFileSync(resolve(dist, '404.html'), missing);
+    writeFileSync(resolve(dist, 'assets/page.html'), asset);
+    const bytes = readFileSync(resolve(dist, 'app.plan'));
+    const card = {url: './app.plan', bytes: bytes.length, sha256: sha256(bytes)};
+    writeFileSync(resolve(dist, 'exact.json'), JSON.stringify({plan: card}));
+    server = httpServer((req, res) => serveStatic(root, req, res));
+    await new Promise(ok => server.listen(0, '127.0.0.1', ok));
+    const get = async (path, accept = 'text/html') => {
+      const response = await fetch(`http://127.0.0.1:${server.address().port}${path}`, {headers: {accept}, redirect: 'manual'});
+      return {status: response.status, body: await response.text(), headers: response.headers};
+    };
+    for (const files of ['both', 'shell', 'index']) {
+      if (files === 'shell') rmSync(resolve(dist, '404.html'));
+      if (files === 'index') rmSync(resolve(dist, 'shell.html'));
+      for (const shape of ['JS release', 'wasm release', 'local wasm']) {
+        const wasm = resolve(dist, 'app.wasm');
+        if (shape === 'JS release') rmSync(wasm, {force: true});
+        else writeFileSync(wasm, 'wasm');
+        root = shape === 'local wasm' ? dist : published;
+        const documentFiles = files === 'both' ? ['404.html', 'shell.html'] : files === 'shell' ? ['shell.html'] : [];
+        if (shape !== 'JS release') expect(listPublicFiles(dist).filter(name => name === '404.html' || name === 'shell.html')).toEqual(documentFiles);
+        let base = '/';
+        if (root === published) {
+          await publishRoot({origin, row: {}, web: dist});
+          const pointer = parseWebRoot(await origin.get(webRootPath));
+          expect(pointer.files.map(card => card.name).filter(name => name === '404.html' || name === 'shell.html')).toEqual(documentFiles);
+          base = `/${webReleasePath(pointer.id)}/`;
+        }
+        // A file as its release holds it, and a document at a location, whose link names the envelope from the root.
+        const exact = html => html.replace('<base href="/">', `<base href="${base}">`);
+        const page = html => exact(html).replace('href="./exact.json"', `href="${base}exact.json"`);
+        const client = page(files === 'index' ? home : shell);
+        const notfound = files === 'both' ? page(missing) : client;
+        const tell = "/profile/alice is a page: ask for it as a browser does, with Accept: text/html (curl -H 'Accept: text/html' …).\n";
+        for (const [path, accept, status, body] of [
+          ['/', 'text/html', 200, page(home)],
+          ['/profile/alice', 'text/html', 200, client],
+          ['/unknown/page', 'text/html', 404, notfound],
+          ['/missing.png', 'text/html', 404, files === 'both' ? notfound : ''],
+          ['/profile/alice', '*/*', 404, files === 'both' ? notfound : tell],
+          ['/assets/page.html', 'text/html', 200, asset],
+          ...documentFiles.map(name => ['/' + name, 'text/html', 200, exact(name === 'shell.html' ? shell : missing)]),
+          ...['/.git/config', '/.exact/missing', '/__dev/missing', '/profile/%2Eprivate'].map(path => [path, 'text/html', 404, '']),
+        ]) {
+          const answer = await get(path, accept);
+          expect([answer.status, answer.body], `${shape}, ${files}, ${path}, ${accept}`).toEqual([status, body]);
+          if (status === 404) expect(answer.headers.get('cache-control')).toBe('no-store');
+          if (path === '/profile/alice' && status === 200) {
+            expect(answer.headers.get('vary')).toBe('Accept');
+            expect(answer.headers.get('cache-control')).toBe('no-cache');
+            expect(answer.headers.get('etag')).toBeTruthy();
+          }
+          if (status === 404 && body === notfound) {
+            expect(answer.headers.get('content-type')).toBe('text/html');
+            expect(answer.headers.get('vary')).toBe('Accept');
+          }
+        }
+        for (const path of ['/profile/alice/', '/profile//alice']) {
+          const answer = await get(path + '?from=link');
+          expect([answer.status, answer.headers.get('location'), answer.headers.get('cache-control'), answer.body])
+            .toEqual([301, '/profile/alice?from=link', 'no-store', '']);
+        }
+      }
+    }
+    // A native client's envelope, at a route, a dotted route and an unknown location, whichever release holds it.
+    const release = `/${webReleasePath(parseWebRoot(await origin.get(webRootPath)).id)}/`;
+    for (const [tree, url] of [[dist, '/app.plan'], [published, release + 'app.plan']]) {
+      root = tree;
+      for (const suffix of ['', ', text/html;q=0.9']) for (const path of ['/profile/alice', '/profile/photos.zip', '/unknown/page']) {
+        const answer = await get(path, envelope + suffix);
+        expect([answer.status, answer.headers.get('content-type'), answer.headers.get('vary'), JSON.parse(answer.body)], `${url}, ${path}, ${suffix}`)
+          .toEqual([200, envelope, 'Accept', {plan: {...card, url}}]);
+      }
+      const absent = await get('/absent/index.html', envelope);
+      expect([absent.status, absent.headers.get('content-type')], tree).toEqual([404, null]);
+    }
+    // The shell is the release's whose route table matched, though a publish moves the head before it is read.
+    writeFileSync(resolve(dist, 'shell.html'), shell);
+    await publishRoot({origin, row: {}, web: dist});
+    const first = `/${webReleasePath(parseWebRoot(await origin.get(webRootPath)).id)}/`, original = filesystem.filesystemRead;
+    let planRead = false, moved = false;
+    const reads = spyOn(filesystem, 'filesystemRead').mockImplementation(async request => {
+      // The head moves at the first read after the plan's, whatever that read asks for.
+      if (planRead && !moved) {
+        moved = true;
+        writeFileSync(resolve(dist, 'shell.html'), shell.replace('shell', 'next'));
+        await publishRoot({origin, row: {}, web: dist});
+      }
+      planRead ||= request.path.endsWith('/app.plan');
+      return original(request);
+    });
+    try {
+      root = published;
+      expect((await get('/profile/alice')).body).toBe(shell.replace('<base href="/">', `<base href="${first}">`).replace('./exact.json', `${first}exact.json`));
+      expect([moved, (await get('/profile/alice')).body.includes('<title>next</title>')]).toEqual([true, true]);
+    } finally { reads.mockRestore(); }
+    // A shell that is there and cannot be served is no answer yet, never the home page in its place.
+    rmSync(resolve(dist, 'shell.html'));
+    symlinkSync(resolve(dist, 'index.html'), resolve(dist, 'shell.html'));
+    root = dist;
+    expect((await get('/profile/alice')).status).toBe(503);
+    // No plan declares no route: a directory with none, and a published inventory that lists none.
+    const bare = resolve(dir, 'bare'), bareOrigin = resolve(dir, 'bare-origin');
+    mkdirSync(bare);
+    writeFileSync(resolve(bare, 'index.html'), home);
+    await publishRoot({origin: new DirectoryOrigin(bareOrigin), row: {}, web: bare});
+    for (const [tree, title] of [[dir, false], [bareOrigin, true]]) {
+      root = tree;
+      const noPlan = await get('/unknown/page');
+      expect([noPlan.status, noPlan.body.includes('<title>home</title>'), noPlan.headers.get('retry-after')], tree).toEqual([404, title, null]);
+    }
+  } finally {
+    if (server) { server.closeAllConnections(); await new Promise(ok => server.close(ok)); }
+    rmSync(dir, {recursive: true, force: true});
+  }
 });
 
 // LLP 1153 D3: a JS-target build is served as any static host serves it: a file, else for an HTML navigation a declared
@@ -444,7 +579,7 @@ test('HTTP route caches read each plan asynchronously once and refresh after edi
     await new Promise(ok => server.listen(0, '127.0.0.1', ok));
     const url = `http://127.0.0.1:${server.address().port}`;
     const tree = async path => (await fetch(url + path, {headers: {accept: 'text/html'}})).status;
-    const staticRead = async path => (await readWebRequest(dist, path, 'text/html')).found ? 200 : 404;
+    const staticRead = async path => (await readWebRequest(dist, path, 'text/html')).status;
     // A build's tree reads its route table from routes.json; a static origin from the plan.
     for (const [read, table] of [[tree, 'routes.json'], [staticRead, 'app.plan']]) {
       sync.mockClear(); reads.mockClear();
@@ -478,34 +613,42 @@ test('HTTP route caches read each plan asynchronously once and refresh after edi
 });
 
 
-for (const failure of ['published plan', 'published pointer', 'local plan', 'tree plan']) {
-  test(`route lookup retries a failed ${failure} read without a file change`, async () => {
+for (const failure of ['published plan', 'published head', 'published pointer', 'published shell', 'local plan', 'local shell', 'tree plan']) {
+  test(`a failed ${failure} read is no answer yet, and is asked again without a file change`, async () => {
     const dist = mkdtempSync(resolve(tmpdir(), 'exact-route-read-failure-'));
     const original = filesystem.filesystemRead;
-    let reads;
+    let reads, server;
     try {
       writeFileSync(resolve(dist, 'index.html'), '<title>app</title>');
       plan(dist, '/profile/:handle');
       const published = failure.startsWith('published');
       const root = published ? resolve(dist, 'origin') : dist;
       if (published) await publishRoot({origin: new DirectoryOrigin(root), row: {}, web: dist});
+      const serve = failure === 'tree plan' ? serveBuildTree : serveStatic;
+      server = httpServer((req, res) => serve(root, req, res));
+      await new Promise(ok => server.listen(0, '127.0.0.1', ok));
       // Local static reads and a build tree's route table retry four times inside one request; published reads fail
       // closed immediately.
-      let remaining = failure === 'local plan' || failure === 'tree plan' ? 4 : 1, pointers = 0;
+      let remaining = failure.startsWith('local') || failure === 'tree plan' ? 4 : 1, pointers = 0;
       reads = spyOn(filesystem, 'filesystemRead').mockImplementation(request => {
-        const selected = failure === 'published pointer' ? request.path === webRootPath && ++pointers === 2
+        // The head's first read is the file's, its second the plan's.
+        const selected = failure === 'published head' || failure === 'published pointer' ? request.path === webRootPath && ++pointers === (failure === 'published head' ? 1 : 2)
           : failure === 'tree plan' ? request.path === 'routes.json'
-            : request.path === 'app.plan' || request.path.endsWith('/app.plan');
-        if (remaining && selected) { remaining--; throw new Error('injected EMFILE'); }
+            : failure.endsWith('shell') ? request.path.endsWith('shell.html')
+              : request.path === 'app.plan' || request.path.endsWith('/app.plan');
+        // A release's file that its inventory lists and the read does not find is not read either.
+        if (remaining && selected) { remaining--; if (failure === 'published shell') return null; throw new Error('injected EMFILE'); }
         return original(request);
       });
+      const unavailable = await fetch(`http://127.0.0.1:${server.address().port}/profile/photos.zip`, {headers: {accept: 'text/html'}});
+      expect([unavailable.status, unavailable.headers.get('retry-after'), unavailable.headers.get('cache-control'), await unavailable.text()])
+        .toEqual([503, '1', 'no-store', '']);
+      expect(remaining).toBe(0);
       const read = async path => failure === 'tree plan'
         ? (await buildTreeFileAsync(root, path, 'text/html'))?.route
         : (await readWebRequest(root, path, 'text/html')).found?.route;
-      expect(await read('/profile/photos.zip')).toBe(undefined);
-      expect(remaining).toBe(0);
       expect(await read('/index.html')).toBe('/index.html');
-      expect(await read('/profile/photos.zip')).toBe(failure === 'tree plan' ? '/shell.html' : '/index.html');
+      expect(await read('/profile/photos.zip')).toBe('/shell.html');
       expect(await read('/deck/missing.html')).toBe(undefined);
       if (failure === 'tree plan') {
         // A route table that stays unreadable is no answer yet when serving (503), never a page's miss; one read that
@@ -519,6 +662,7 @@ for (const failure of ['published plan', 'published pointer', 'local plan', 'tre
       }
     } finally {
       reads?.mockRestore();
+      if (server) { server.closeAllConnections(); await new Promise(ok => server.close(ok)); }
       rmSync(dist, {recursive: true, force: true});
     }
   });

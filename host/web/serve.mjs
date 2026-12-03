@@ -16,9 +16,9 @@ import { filesystem, filesystemRead, filesystemTree } from '../../scripts/filesy
 import { withLock } from './build-lock.mjs';
 import { linkedSourcesChanged } from '../../scripts/web-build.mjs';
 import { canonicalBytes, readAssetIndex } from '../../scripts/deploy-signing.mjs';
-import { copyShaders, developmentURLScheme, resolveApp, webDist, webHostFiles } from '../../scripts/app.mjs';
+import { copyShaders, resolveApp, webDist, webHostFiles } from '../../scripts/app.mjs';
 import { settingChanges } from '../../js/bake/src/__exact_env.mjs';
-import { acceptsHTML, appDocumentPath, hasOriginStreams, prefersMarkdown, webRequestURL, parseWebRoot, sha256, webReleasePath, webRootPath } from '../../scripts/origin.mjs';
+import { acceptsHTML, appDocumentPath, hasOriginStreams, prefersMarkdown, reservedPath, webRequestURL, parseWebRoot, sha256, webReleasePath, webRootPath } from '../../scripts/origin.mjs';
 import { canonical, filePathOf, matchPattern, withoutBase, withBase } from '../web-js/route-pattern.js';
 import { guardFlags } from '../../scripts/help.mjs';
 import { slashRelative, within } from '../../scripts/paths.mjs';
@@ -26,6 +26,7 @@ import { slashRelative, within } from '../../scripts/paths.mjs';
 import { INSTALL_FILES, INSTALL_PUBLIC, INSTALL_ROOT, installRoute, installNetworkPage } from '../../scripts/install-page.mjs';
 import { compressible, acceptedEncodings, bodyDigest, byteRange, compressionCache, matchesETag } from './compression.mjs';
 import { buildBase, foreignBeside, generationPath, keepGeneration, reapGenerations, servedFile, treeNames } from './generations.mjs';
+import { hostedPage, sendNoFile } from './hosting-rule.mjs';
 import { builtFile } from '../web-js/content-names.mjs';
 
 const PUBLIC_FILES = new Set([
@@ -33,7 +34,7 @@ const PUBLIC_FILES = new Set([
   ...Object.keys(webHostFiles()).map(name => '/' + name),
   '/app.js', '/app.hbc', '/app.module.json', '/app.plan', '/app.wasm', '/assets.json', '/exact.json',
   '/gpu.js', '/gpu_bg.wasm', '/markup-editor.wasm', '/textflow.wasm', '/index.html', '/manifest.json',
-  '/robots.txt', '/sitemap.xml',
+  '/shell.html', '/404.html', '/robots.txt', '/sitemap.xml',
   // The one dot path a static origin serves: the deep-link association
   // file the web build writes (LLP 1030 D1), read by Apple's CDN over HTTPS.
   '/.well-known/apple-app-site-association', '/.well-known/assetlinks.json',
@@ -51,30 +52,6 @@ const UPDATE_TREE = '/.exact/';
 // The web's auth callback page and its script (LLP 1069.006 D4), under the
 // update tree: never stored, and sent with no referrer.
 export const AUTH_CALLBACK = '/.exact/auth/callback';
-
-/** Dev-only opening instructions. Never infers installation or publishes a
- * build. `links` are the token-bearing opening links this Mac's development
- * clients admit for the page's origin (`developmentLinks`, LLP 1030.000 §7). */
-export function developmentOpenPage(app, links = [], page = '/') {
-  const escape = value => String(value).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-  const name = escape(app.displayName), crate = escape(app.crate('apple')), url = escape(page);
-  const scheme = developmentURLScheme(app.id);
-  const labels = { macos: 'Open in the Mac client', 'ios-simulator': 'Open in the Simulator client', ios: 'Open in the iPhone or iPad client' };
-  const native = links.map(link => `<a class="native" href="${escape(link.href)}">${escape(labels[link.destination] ?? 'Open in native client')}</a>`).join('');
-  return `<!doctype html><html lang="${escape(app.manifest.lang ?? 'en')}"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="referrer" content="no-referrer"><title>Open ${name}</title>
-<style>body{font:17px/1.5 system-ui;margin:0;background:#f4f5f8;color:#172033}main{max-width:620px;margin:6vh auto;padding:28px}h1{line-height:1.15}a{color:#164bc4}nav{display:flex;flex-wrap:wrap;gap:14px;margin:28px 0}nav a{padding:12px 18px;border:1px solid #164bc4;border-radius:10px;text-decoration:none}nav a.native{background:#164bc4;color:white}input{box-sizing:border-box;width:100%;padding:12px;font:14px ui-monospace,monospace}pre{overflow:auto;background:#e7eaf0;padding:12px;border-radius:8px}small{color:#4b566b}</style>
-<main><small>Exact · development</small><h1>Open ${name}</h1>
-<p>One app URL. Use the browser here, or hand it to this app’s installed native development client.</p>
-<nav>${native}<a id="browser" href="${url}">Continue in browser</a></nav>
-${native ? '' : '<p id="status" role="status">No development client built on this Mac admits this server yet; build one with <code>--url</code> as below.</p>'}
-<label for="url">App URL — also works in the native menu’s Open Project</label><input id="url" readonly value="${url}">
-<details${native ? '' : ' open'}><summary>Need a native client?</summary><p>Build this app’s client from its source workspace against this server. A client built with <code>--url</code> opens <code>${scheme}://open?url=…&amp;token=…</code> links for that server only, with a token made for that build.</p>
-<h2>macOS</h2><pre>bun host/apple/build.mjs ${crate} --bundle --url ${url}</pre><p>Open the printed <code>.app</code> once, then return here. This is a local development bundle, not a notarized download.</p>
-<h2>iPhone / iPad</h2><pre>bun host/apple/build.mjs --device ${crate} --url ${url}</pre><p>Connect an unlocked, paired device to the signing Mac. Developer Mode and a matching provisioning profile are required. Allow Local Network access and keep the app visible; the dev server needs <code>--lan</code>.</p>
-<p>For an external app, use its existing <code>EXACT_APP_DIR</code> setup. A cloud workspace needs a device-reachable URL and a Mac builder; automatic cloud builds, downloads and Exact2 Go are not available in this flow yet.</p></details>
-<p><small>Open only a development server you trust. This page cannot detect whether a client is installed; it lists the clients built on this Mac. The native loader still checks compatibility and may refuse the app. LAN addresses require the same network.</small></p></main></html>`;
-}
 
 function staticRelative(name) {
   if (typeof name !== 'string' || !name || name.startsWith('/') || name.includes('\\') || name.includes('\0')) throw new Error(`not a relative static-file path: ${JSON.stringify(name)}`);
@@ -457,7 +434,7 @@ const stillBuild = (dist, was) => { const now = buildRoot(dist); return !!now &&
 /** Resolve and read together, retrying when a build rename moved the path
  * between those operations. The opened response is wholly old or wholly
  * new; a request never observes the rename window as a synthetic 404. */
-function* publishedFile(dist, pathname) {
+function* publishedFile(dist, pathname, unread) {
   let route;
   try { route = installRoute(decodeURIComponent(pathname === '/' ? '/index.html' : pathname)); }
   catch { return null; }
@@ -471,7 +448,7 @@ function* publishedFile(dist, pathname) {
   if (release) {
     const name = release[2] || 'index.html';
     if (!releaseFile(name)) return null;
-    staticRelative(name);
+    try { staticRelative(name); } catch { return null; }
     const rel = `${webReleasePath(release[1])}/${name}`;
     const body = (yield { op: 'get', root: resolve(dist), path: rel });
     return body === null ? null : { path: resolve(dist, rel), route: '/' + name, body: Buffer.from(body, 'base64'), immutable: true, published: true };
@@ -484,17 +461,20 @@ function* publishedFile(dist, pathname) {
   if (!card || !releaseFile(card.name)) return null;
   const rel = `${webReleasePath(root.id)}/${card.name}`;
   const value = (yield { op: 'get', root: resolve(dist), path: rel });
-  if (value === null) return null;
+  if (value === null) return unread;
   const body = Buffer.from(value, 'base64');
-  if (body.length !== card.bytes || sha256(body) !== card.sha256) return null;
-  return { path: resolve(dist, rel), route, body, immutable: false, published: true };
+  if (body.length !== card.bytes || sha256(body) !== card.sha256) return unread;
+  return { path: resolve(dist, rel), route, body, immutable: false, published: true, inventory: root.files };
 }
 
-function* staticRead(dist, pathname) {
+/** The file at a path, or null. `unread` is the answer for a file that is there and was not read (a read that failed,
+ * a published file that is not its card's bytes, a pointer that does not parse), for a caller that tells that from
+ * a file that is absent. */
+function* staticRead(dist, pathname, unread = null) {
   try {
-    const published = yield* publishedFile(dist, pathname);
+    const published = yield* publishedFile(dist, pathname, unread);
     if (published !== undefined) return published;
-  } catch { return null; } // a malformed pointer or unsafe path never falls back to stale files
+  } catch { return unread; } // a malformed pointer or a failed read never falls back to stale files
   for (let attempt = 0; attempt < 4; attempt++) {
     // (staticFile asks again itself while a build is put in place.)
     const found = staticFile(dist, pathname);
@@ -505,7 +485,7 @@ function* staticRead(dist, pathname) {
     }
     catch { /* retry against dist or dist.previous */ }
   }
-  return null;
+  return unread;
 }
 
 // One route/integrity policy, driven synchronously by build tooling and through
@@ -578,10 +558,13 @@ const planFormatDigest = createHash('sha256').update('EXACT.PLAN.FORMAT.SHA256.V
 const routeBuffers = new WeakMap();
 function planRoutes(bytes) {
   if (!routeBuffers.has(bytes)) {
-    try { routeBuffers.set(bytes, planRouteTable(bytes)); } catch { routeBuffers.set(bytes, []); }
+    try { routeBuffers.set(bytes, planRouteTable(bytes)); } catch { routeBuffers.set(bytes, null); }
   }
   return routeBuffers.get(bytes);
 }
+/** A plan's route table for the hosting rule. A plan this server cannot parse (another format's) is `single`: it is
+ * served as a host with a single fallback page serves a site (LLP 1153 D3.2). */
+const routePlan = (bytes, read = {}) => { const routes = planRoutes(bytes); return { routes: routes ?? [], single: routes === null, ...read }; };
 /** The ordered routes for routes.json (LLP 1153 D3). An unknown plan format throws. */
 export const planRouteTable = bytes => planRows(bytes, 'routes', ['name', 'pattern', 'render', 'notfound']);
 /** The package views placed by this plan, including tags in conditional branches. */
@@ -655,7 +638,8 @@ function routeFileIdentity(dist, files) {
       return [s.dev, s.ino, s.size, s.mtimeNs, s.ctimeNs, s.mode].join(':');
     } catch (error) { if (error.code === 'ENOENT') return '-'; throw error; }
   };
-  return [was.root, was.at.dev, was.at.ino, ...files.map(stamp)].join('|');
+  const stamps = files.map(stamp);
+  return { key: [was.root, was.at.dev, was.at.ino, ...stamps].join('|'), missing: stamps.every(value => value === '-') };
 }
 /** The route table of a JS-target build, from the `routes.json` its build writes from the plan: `[]` for none, or
  * for one this does not parse (no route is then declared), and null when it cannot be read: a read that fails, or
@@ -665,12 +649,12 @@ function* servedRouteTable(dist) {
   for (let attempt = 0; attempt < 4; attempt++) {
     let identity, bytes;
     try {
-      identity = routeFileIdentity(dist, ['routes.json']);
+      identity = routeFileIdentity(dist, ['routes.json'])?.key;
       if (!identity) return [];
       const cached = servedRoutePlans.get(key);
       if (cached?.identity === identity) return cached.plan;
       bytes = yield {op: 'get', root: resolve(dist), path: 'routes.json'};
-      if (routeFileIdentity(dist, ['routes.json']) !== identity) continue;
+      if (routeFileIdentity(dist, ['routes.json'])?.key !== identity) continue;
     } catch { continue; }
     let routes = [], kept = new Set();
     try {
@@ -690,21 +674,31 @@ function* servedContentRoutes(dist) {
   yield* servedRouteTable(dist);
   return servedRoutePlans.get(`routes:${resolve(dist)}`)?.kept ?? new Set();
 }
-// Check the build, plan and published head before reading. A producer may
-// rewrite a local plan without replacing its build directory.
+/** The route table a static root's plan declares, with where it was read (`path`; for a release's, `published` and
+ * the release's `inventory`). `{ routes: [] }` where there is no plan: a directory with neither a plan nor a published pointer, and a published
+ * inventory that lists none. Null for a plan that is there and was not read. The build, the plan and the published
+ * head are checked before and after the read: a producer may rewrite a local plan without replacing its build
+ * directory. */
 function* servedRoutePlan(dist) {
   const key = `plan:${resolve(dist)}`;
+  const files = ['app.plan', webRootPath];
   for (let attempt = 0; attempt < 4; attempt++) {
     try {
-      const identity = routeFileIdentity(dist, ['app.plan', webRootPath]);
-      if (!identity) return null;
+      const snapshot = routeFileIdentity(dist, files);
+      // No build root just now (one is being put in place): asked again.
+      if (!snapshot) continue;
+      if (snapshot.missing) return { routes: [] };
+      const identity = snapshot.key;
       const cached = servedRoutePlans.get(key);
       if (cached?.identity === identity) return cached.plan;
       let plan = yield* staticRead(dist, '/app.plan');
-      if (routeFileIdentity(dist, ['app.plan', webRootPath]) !== identity) continue;
-      // Static reads return null for both absence and failure; neither should suppress a retry.
-      if (!plan) return null;
-      plan = {routes: planRoutes(plan.body), path: plan.path, published: plan.published};
+      if (routeFileIdentity(dist, files)?.key !== identity) continue;
+      if (!plan) {
+        const head = yield {op: 'get', root: resolve(dist), path: webRootPath};
+        const root = head === null ? null : parseWebRoot(Buffer.from(head, 'base64'));
+        return root && !root.files.some((file) => file.name === 'app.plan') ? {routes: [], path: resolve(dist, webReleasePath(root.id), 'app.plan'), published: true, inventory: root.files} : null;
+      }
+      plan = routePlan(plan.body, {path: plan.path, published: plan.published, inventory: plan.inventory});
       if (servedRoutePlans.size >= 32) servedRoutePlans.delete(servedRoutePlans.keys().next().value);
       servedRoutePlans.set(key, {identity, plan});
       return plan;
@@ -807,26 +801,6 @@ export function replaceBuild(stage, dist) {
   });
 }
 
-/** The lines `web-build --out` ends with (LLP 1153 D3): the routes the browser draws, each route a static root
- * cannot render on request, which `serve` renders, then the directory and the rule any static host serves it by, which `serve` applies
- * (`buildTreeFile`). */
-export function hostingNotes(dist, serve = 'bun exact.mjs serve') {
-  const shown = relative(process.cwd(), dist) || '.', routes = JSON.parse(readFileSync(resolve(dist, 'routes.json'), 'utf8')).routes;
-  const base = buildBase(dist);
-  const missing = existsSync(resolve(dist, '404.html')) ? '404.html with status 404' : 'status 404, a page with shell.html as its body (the client draws the notfound route)';
-  // A public page left at the default reaches its reader last, after the runtime and then its data.
-  const client = routes.filter((r) => r.render === 'client' && !r.notfound).map((r) => r.pattern);
-  return [
-    ...(base === '/' ? [] : [`Mount this directory at ${base}; paths outside it are not this site's. Strip that prefix before applying the file and route rules below.`]),
-    ...client.length ? [`${client.join(', ')}: render=client, the default, so the browser draws the page only once app.js and its data have loaded; a page every reader sees alike arrives whole sooner as render=request, which serve renders with the API's answer at each request (docs/recipes/website.md)`] : [],
-    ...routes.filter((r) => r.render === 'request' || r.render === 'cached').map((r) => `${r.notfound ? 'notfound' : r.pattern}: render=${r.render}, so serve renders its page ${r.render === 'cached' ? 'and keeps it 60 s' : 'for each request'}; a static host serves its shell, and the client draws it`),
-    `${shown}: the site, for any static host. ${serve} ${shown} serves it by the rule a host applies:`,
-    `  a file at the path; else, for a browser's navigation to a path a route in routes.json matches, shell.html with status 200; else ${missing}.`,
-    '  A host with a single fallback page serves shell.html for every page it lacks; the client then draws the notfound route.',
-    '  routes.json `files` names the files named by their content: a host may cache them for good (Cache-Control: public, max-age=31536000, immutable), and keeps those of earlier builds for pages still open (LLP 1153.004).',
-  ];
-}
-
 const realDirectory = (path) => { try { return lstatSync(path).isDirectory(); } catch { return false; } };
 let exchangeCall, exchangeSaid = false;
 /** Whether builds are put in place in one step in directory `dir` (a
@@ -889,7 +863,7 @@ function* treeFile(dist, pathname, accept, miss) {
   // install pages and their data (LLP 1030.003 D6a), or the deep-link association file (`PUBLIC_FILES`).
   if (!path.startsWith('/') || path.includes('\\') || path.includes('\0') || path.split('/').some(part => part === '.' || part === '..')) return null;
   const hidden = !PUBLIC_FILES.has(path) && path.replace(/^\/\.exact\/auth\//, '/').split('/').some(part => part.startsWith('.'));
-  const navigation = acceptsHTML(accept), page = navigation && appDocumentPath(pathname, true);
+  const navigation = acceptsHTML(accept);
   // Asked again, three times at most: a build put in place as it was looked up
   // moves the tree it resolved away under it (its files then resolve to
   // where the old tree went).
@@ -918,30 +892,12 @@ function* treeFile(dist, pathname, accept, miss) {
       if (!stillBuild(dist, was)) continue;
       return kept.has(exact.route) ? { ...exact, immutable: true } : exact;
     }
-    // Only a navigation gets the shell; a dotted last segment is a page only when it is no file's extension or a
-    // route matches it (`appDocumentPath`).
-    if (navigation) {
-      const routes = yield* servedRouteTable(root);
-      if (!stillBuild(dist, was)) continue;
-      // A route table that cannot be read is no answer yet (503 when serving), never "no route" (a 404 for a page).
-      if (routes === null) return miss ? { status: 503 } : null;
-      const at = appDocumentPath(pathname, true, routes) ? matchPattern(routes, canonical(pathname)) : -1;
-      // One URL per page: a path with an empty segment redirects to the page's (LLP 1048.000 D11), except a directory's own page.
-      const one = '/' + pathname.split('/').filter(Boolean).join('/'), own = routes[matchPattern(routes, canonical(one))];
-      if (miss && at < 0 && one !== pathname && own && (!index || own.render === 'build') && appDocumentPath(one, true, routes)) return { status: 301, location: one };
-      const render = at >= 0 ? routes[at].render : null, shell = file('/shell.html'), served = (policy) => policy === 'request' || policy === 'cached';
-      // The shell, with its route's render policy, which `serve` renders in its place (`render=request` or `cached`):
-      // before a directory's index.html for such a route, since the root's is the shell too; a page built for its
-      // path (`render=build`) is served as built.
-      if (shell && served(render)) return { ...shell, render };
-      if (index) return index;
-      if (shell && at >= 0) return { ...shell, render };
-      // A miss: the notfound route's page, with 404, rendered per request where it is declared so.
-      const notfound = routes.find((r) => r.notfound);
-      if (miss && page && shell && served(notfound?.render)) return { ...shell, status: 404, render: notfound.render };
-    } else if (index) return index;
-    const missed = miss && (file('/404.html') ?? (page ? file('/shell.html') : null));
-    if (missed) return { ...missed, status: 404 };
+    const routes = navigation ? yield* servedRouteTable(root) : [];
+    if (navigation && !stillBuild(dist, was)) continue;
+    const result = yield* hostedPage(pathname, {
+      navigation, miss, routes, index, renderRequests: true, file: function* (route) { return file(route); },
+    });
+    if (result || routes === null) return result;
     // None there: asked again only if the build moved meanwhile.
     if (stillBuild(dist, was)) return null;
   }
@@ -963,9 +919,9 @@ export async function serveBuildTree(dist, req, res, { base = buildBase(dist), p
   if (target && base !== '/' && target.pathname === base.slice(0, -1)) {
     res.writeHead(308, { location: base + target.search, 'cache-control': 'no-store' }); res.end(); return;
   }
-  // Crawlers and association protocols discover these files at the origin root.
+  // Crawlers and association protocols discover these files at the origin root: a file there, never the site's page for a miss.
   if (target && base !== '/' && /^(?:\/\.well-known\/(?:apple-app-site-association|assetlinks\.json)|\/robots\.txt)$/.test(target.pathname)) {
-    return serveStatic(dist, req, res, undefined, compression);
+    return serveStatic(dist, req, res, undefined, compression, { pages: false });
   }
   if (target && withoutBase(target.pathname, base) === null) { res.writeHead(404, { 'cache-control': 'no-store' }); res.end(); return; }
   const renderFailed = error => {
@@ -989,7 +945,7 @@ export async function serveBuildTree(dist, req, res, { base = buildBase(dist), p
     const missing = await servedFile(dist, `${prefix}/404.md`, req.headers.accept, { pinned, base });
     if (missing.status === 200 && missing.route === '/404.md') r = { ...missing, status: 404 };
   }
-  if (r.status === 301) { res.writeHead(...(['GET', 'HEAD'].includes(req.method) ? [301, { location: r.location + target.search, 'cache-control': 'no-store' }] : [404])); res.end(); return; }
+  if (r.status === 301) return sendNoFile(req, res, target, r);
   if (r.status === 410) { res.writeHead(410, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' }); res.end(`build generation ${r.id} is no longer kept here: load the page again\n`); return; }
   if (pages && [200, 404].includes(r.status) && r.route === '/shell.html' && ['request', 'cached'].includes(r.render) && ['GET', 'HEAD'].includes(req.method)) {
     let page = null;
@@ -1019,14 +975,8 @@ export async function serveBuildTree(dist, req, res, { base = buildBase(dist), p
       return;
     }
   }
-  // A request that does not ask for HTML (`curl`'s `*/*`) gets no page, and a site without a 404 page sends nothing:
-  // where a browser's would get a page, that empty 404 says how to ask for it.
-  if (r.status === 404 && !r.body && target && !acceptsHTML(req.headers.accept) && (await servedFile(dist, target.pathname, 'text/html', { pinned, base })).status === 200) {
-    res.writeHead(404, { 'cache-control': 'no-store', 'content-type': 'text/plain; charset=utf-8' });
-    res.end(`${target.pathname} is a page: ask for it as a browser does, with Accept: text/html (curl -H 'Accept: text/html' …).\n`);
-    return;
-  }
-  if (!r.body) { res.writeHead(r.status, { 'cache-control': 'no-store', ...(r.status === 503 ? { 'retry-after': '1' } : {}) }); res.end(); return; }
+  if (!r.body) return sendNoFile(req, res, target, r,
+    async () => (await servedFile(dist, target.pathname, 'text/html', { pinned, base })).status);
   const type = webContentType(r.route);
   if (!compression || r.status !== 200) { sendStaticBody(req, res, r.body, { 'content-type': type, 'cache-control': 'no-store', ...(negotiated ? { vary: 'Accept' } : {}) }, r.status); return; }
   const body = Buffer.isBuffer(r.body) ? r.body : Buffer.from(r.body), digest = bodyDigest(body);
@@ -1162,33 +1112,40 @@ export async function warmCompression(dist, compression, js = false) {
   return warmed;
 }
 
-// @ref LLP 1038 D7 — preserve file precedence and negotiate the app
-// document after resolving the shared extensionless-location fallback.
-export async function readWebRequest(dist, pathname, accept = '', admittedPlan = undefined) {
-  if (!webRequestURL(pathname)) return { found: null, index: false };
-  let route = pathname;
-  let found = await readStaticFileAsync(dist, route);
-  if (!found) {
-    const navigation = acceptsHTML(accept), ordinary = appDocumentPath(route, navigation);
-    // Dev generations can carry a plan newer than the build on disk.
-    let plan = null;
-    if (!ordinary && navigation) {
-      if (admittedPlan === undefined) plan = await runReadsAsync(servedRoutePlan(dist));
-      else if (admittedPlan !== null) plan = {routes: planRoutes(admittedPlan)};
-    }
-    if (ordinary || appDocumentPath(route, navigation, plan?.routes ?? [])) {
-      route = '/index.html';
-      // A published route table belongs to that immutable release, even if
-      // another publish moves the head before the document is read.
-      const document = plan?.published ? '/' + relative(resolve(dist), resolve(dirname(plan.path), 'index.html')).split(sep).join('/') : route;
-      found = await readStaticFileAsync(dist, document);
-      if (found && plan?.published) found = {...found, immutable: false};
-    }
+/** In place of a file that is there and was not read (`staticRead`). */
+const UNREAD = new Error('a file that is there was not read');
+// @ref LLP 1038 D7 — resolve exact files before negotiating a page or its native envelope.
+/** A static root's answer for a request path, by the hosting rule (`hostedPage`): a published root's, or a build
+ * directory's. `found` is the file to send with `status`, and null for an answer with no body (`sendNoFile`: `location`
+ * with a 301, and `page` where a navigation here gets a page). `index`: the path is the app's document or one of its
+ * locations, so the answer varies by `Accept`. The dev loop passes the plan it admitted and answers the envelope
+ * itself (`liveEnvelope`). Without `pages` the answer is a file at the path or none. */
+export async function readWebRequest(dist, pathname, accept = '', { admittedPlan, liveEnvelope = false, pages = true } = {}) {
+  if (!webRequestURL(pathname)) return { found: null, index: false, status: 404 };
+  let found = await runReadsAsync(staticRead(dist, pathname, UNREAD));
+  // A file that is there and was not read is no answer yet (503), and never another page in its place.
+  const unread = found === UNREAD;
+  if (unread) found = null;
+  if (!pages) return { found, index: false, status: found ? 200 : unread ? 503 : 404 };
+  if (!found && !unread && reservedPath(decodeURIComponent(pathname))) return { found: null, index: false, status: 404 };
+  const navigation = acceptsHTML(accept), wantsEnvelope = accept.includes('application/vnd.exact.envelope+json');
+  let index = pathname === '/' || pathname === '/index.html' || found?.route === '/index.html'
+    || (!found && !unread && appDocumentPath(pathname, navigation));
+  // Dev generations can carry a plan newer than the build on disk.
+  const routePlanHere = async () => admittedPlan === undefined ? runReadsAsync(servedRoutePlan(dist)) : admittedPlan === null ? { routes: [] } : routePlan(admittedPlan);
+  let plan = null, page = false;
+  if (!found && !unread && (navigation || wantsEnvelope) && !(index && wantsEnvelope)) {
+    plan = await routePlanHere();
+    // A plan that is there and was not read is no answer yet for a request its routes decide.
+    if (!plan) return { found: null, index, status: 503 };
+    // A declared route makes a dotted path a location: for a navigation as `appDocumentPath` says, and for a request
+    // that takes the envelope alone where a route matches it.
+    index ||= navigation ? appDocumentPath(pathname, true, plan.routes) : matchPattern(plan.routes, canonical(pathname)) >= 0;
   }
-  const index = route === '/' || route === '/index.html' || found?.route === '/index.html';
-  if (index && accept.includes('application/vnd.exact.envelope+json')) {
+  if (index && wantsEnvelope) {
+    if (liveEnvelope) return { found: null, index, status: 200, envelope: true };
     const release = found?.immutable && /^\/\.exact\/root\/web\/releases\/[0-9a-f]{64}\//.exec(decodeURIComponent(pathname));
-    route = release ? release[0] + 'exact.json' : '/exact.json';
+    const route = release ? release[0] + 'exact.json' : '/exact.json';
     found = await readStaticFileAsync(dist, route);
     // An envelope resolves against its response URL, not HTML's <base>.
     // A deep location must still name the root's payloads (1023 D2).
@@ -1200,11 +1157,52 @@ export async function readWebRequest(dist, pathname, accept = '', admittedPlan =
       });
       found = { ...found, body: Buffer.from(body) };
     }
-  } else if (index && found && !found.published) {
-    // Native HTML discovery scans the alternate link without executing HTML.
+    return { found, index, status: found ? 200 : 404 };
+  }
+  if (unread) return { found: null, index, status: 503 };
+  if (!found) {
+    // A published route table belongs to that immutable release, even if another publish moves the head before the
+    // document is read: the shell and the 404 page are that release's, each by the release's own inventory.
+    const releaseOf = (file) => '/' + slashRelative(resolve(dist), dirname(file.path));
+    const release = plan?.published ? releaseOf(plan) : '';
+    // A document of the root: null where it has none, `UNREAD` where it is there and was not read.
+    const document = function* (name) {
+      if (!release) {
+        const held = yield* staticRead(dist, name, UNREAD);
+        return held === null && existsSync(resolve(dist, name.slice(1))) ? UNREAD : held;
+      }
+      const card = plan.inventory.find((file) => '/' + file.name === name);
+      if (!card) return null;
+      const held = yield* staticRead(dist, release + name, UNREAD);
+      return held && held !== UNREAD && held.body.length === card.bytes && sha256(held.body) === card.sha256 ? { ...held, immutable: false } : UNREAD;
+    };
+    const rule = (asked) => hostedPage(pathname, { routes: plan?.routes ?? null, single: plan?.single, ...asked });
+    let result;
+    try {
+      result = await runReadsAsync(rule({ navigation, miss: true, file: function* (route) {
+        let held = yield* document(route);
+        // A build that rendered no page, and a release published without its shell, have the shell as index.html.
+        if (held === null && route === '/shell.html') held = yield* document('/index.html');
+        if (held === UNREAD) throw UNREAD;
+        if (!held) return null;
+        // Native HTML discovery scans the alternate link without executing HTML, so at a location the link names
+        // the envelope from the root: a published document's in its release, as `webRelease` writes index.html's.
+        const body = held.body.toString().replace('href="./exact.json"', `href="${held.published ? releaseOf(held) : ''}/exact.json"`);
+        return { ...held, body: Buffer.from(body) };
+      } }));
+    } catch (error) { if (error !== UNREAD) throw error; return { found: null, index, status: 503 }; }
+    if (result && !result.body) return { found: null, index, ...result };
+    found = result;
+    if (!found && !navigation) {
+      // Whether a navigation here gets a page, for the server to say so to a request that does not ask for HTML.
+      plan ??= await routePlanHere();
+      page = !!plan && await runReadsAsync(rule({ navigation: true, miss: false, file: function* () { return {}; } })) !== null;
+      index ||= page;
+    }
+  } else if (index && !found.published) {
     found = { ...found, body: Buffer.from(found.body.toString().replace('href="./exact.json"', 'href="/exact.json"')) };
   }
-  return { found, index };
+  return { found, index, page, status: found?.status ?? (found ? 200 : 404) };
 }
 
 /** The production directory origin and diagnostic server share actual HTTP
@@ -1230,13 +1228,15 @@ export function sendStaticBody(req, res, body, headers = {}, status = 200) {
   res.end(req.method === 'HEAD' ? undefined : bytes);
 }
 
-export async function serveStatic(dist, req, res, listener, compression = null) {
+export async function serveStatic(dist, req, res, listener, compression = null, reading = {}) {
   const target = webRequestURL(req.url);
   if (!target) { res.writeHead(404, { 'cache-control': 'no-store' }); res.end(); return; }
   if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405, { 'cache-control': 'no-store' }); res.end(); return; }
-  const route = target.pathname;
-  const { found, index } = await readWebRequest(dist, route, req.headers.accept);
-  if (!found) { res.writeHead(404, { 'cache-control': 'no-store', ...(index ? { vary: 'Accept' } : {}) }); res.end(); return; }
+  const result = await readWebRequest(dist, target.pathname, req.headers.accept, reading);
+  const { found, index, status } = result;
+  if (!found) return sendNoFile(req, res, target, result, () => (result.page ? 200 : 404));
+  if (status === 404) return sendStaticBody(req, res, found.body,
+    { 'content-type': webContentType(found.route), 'cache-control': 'no-store', vary: 'Accept' }, status);
   let body = !found.immutable && INSTALL_FILES.includes(found.route) ? found.body.toString().replace('<!-- exact-serving -->Static hosting<!-- /exact-serving -->', found.published ? 'Hosted release' : 'Development server') : found.body;
   if (!found.immutable && !found.published && INSTALL_FILES.includes(found.route)) body = installNetworkPage(body, listener ?? {host:req.socket.localAddress,port:req.socket.localPort});
   body = Buffer.isBuffer(body) ? body : Buffer.from(body);

@@ -17,15 +17,25 @@ const dir = process.env.EXACT_ROUTER_TEST, dist = resolve(dir, 'dist');
 // sources), its fixture a script ahead of the runtime; else the wasm host,
 // the plan substituted at its boot.
 const js = process.env.EXACT_ROUTER_TARGET === 'js';
+// `script` goes ahead of the runtime's `entry` in every document a navigation can be answered with: the root's, the
+// shell a declared deep route gets and the miss's, where the build wrote them (host/web/hosting-rule.mjs). `source`
+// holds the pages to start from; the answer puts the documents back.
+function injectDocuments(out, entry, script, source = out) {
+  const originals = new Map();
+  for (const name of ['index.html', 'shell.html', '404.html']) {
+    const path = resolve(out, name);
+    if (!existsSync(path)) continue;
+    originals.set(path, readFileSync(path));
+    const page = readFileSync(resolve(source, name), 'utf8'), injected = page.replace(entry, match => script + match);
+    assert.notEqual(injected, page, `${name} has no runtime entry to put the fixture ahead of`);
+    writeFileSync(path, injected);
+  }
+  return () => { for (const [path, body] of originals) writeFileSync(path, body); };
+}
 const jsBuild = (plan, out) => {
   const b = spawnSync(process.execPath, ['host/web-js/build.mjs', 'caltrain', '--plan', resolve(dir, plan), '--out', out, '--render', 'none'], { encoding: 'utf8' });
   if (b.status !== 0) throw new Error(`${plan}: its JS build failed: ${b.stderr}`);
-  // Into every document a navigation can be answered with: the root's, the shell a declared deep route gets
-  // (serve.mjs `buildTreeFile`), and the miss's, where the build wrote one.
-  for (const name of ['index.html', 'shell.html', '404.html'].filter((name) => existsSync(`${out}/${name}`))) {
-    const page = readFileSync(`${out}/${name}`, 'utf8');
-    writeFileSync(`${out}/${name}`, page.replace(/<script type="module" data-entry src="[^"]*"><\/script>/, entry => `<script>(${jsFixture})(${plan === 'fragment.plan'})</script>${entry}`));
-  }
+  injectDocuments(out, /<script type="module" data-entry src="[^"]*"><\/script>/, `<script>(${jsFixture})(${plan === 'fragment.plan'})</script>`);
   writeFileSync(out + '/navigation.js', navigationModule); // the host-seam cases import it
   // A bare plan has no bake to copy `manifest.json` from; the link-file case needs a file there.
   writeFileSync(out + '/manifest.json', '{}\n');
@@ -34,12 +44,6 @@ if (js) jsBuild('app.plan', dist);
 else cpSync(process.env.EXACT_ROUTER_DIST, dist, { recursive: true });
 if (!js) for (const name of ['motion-glue.js', 'touch-action.js', 'collection-glue.js']) cpSync('host/web/' + name, dist + '/' + name);
 const bytes = [...readFileSync(dir + '/app.plan')];
-if (!js) {
-  const plan = Buffer.from(bytes), envelope = JSON.parse(readFileSync(dist + '/exact.json', 'utf8'));
-  writeFileSync(dist + '/app.plan', plan);
-  envelope.plan.sha256 = sha256(plan); envelope.plan.bytes = plan.length;
-  writeFileSync(dist + '/exact.json', JSON.stringify(envelope));
-}
 const noNavigate = [...readFileSync(dir + '/no-navigate.plan')];
 const noNotfound = [...readFileSync(dir + '/no-notfound.plan')];
 const noRoot = [...readFileSync(dir + '/no-root.plan')];
@@ -116,11 +120,17 @@ function jsFixture(blockDocument = false) {
   globalThis.popEvents = [];
   addEventListener('popstate', e => popEvents.push({ state: e.state, url: location.pathname + location.search }));
 }
-if (!js) {
-  let html = readFileSync(dist + '/index.html', 'utf8');
-  html = html.replace('<script type="module" src="./glue.js"></script>', `<script>(${fixture})(${JSON.stringify(bytes)})</script><script type="module" src="./glue.js"></script>`);
-  writeFileSync(dist + '/index.html', html);
+// The wasm host's fixture: `plan` ahead of the runtime in every document, and on disk with its envelope's card, since
+// the server reads its routes from the plan it serves. The answer puts back what was there.
+function wasmFixture(plan, blockDocument = false, source = dist) {
+  const kept = ['app.plan', 'exact.json'].map(name => [resolve(dist, name), readFileSync(resolve(dist, name))]);
+  const body = Buffer.from(plan), envelope = JSON.parse(kept[1][1]);
+  envelope.plan.sha256 = sha256(body); envelope.plan.bytes = body.length;
+  writeFileSync(kept[0][0], body); writeFileSync(kept[1][0], JSON.stringify(envelope));
+  const documents = injectDocuments(dist, '<script type="module" src="./glue.js"></script>', `<script>(${fixture})(${JSON.stringify(plan)}, ${blockDocument})</script>`, source);
+  return () => { documents(); for (const [path, was] of kept) writeFileSync(path, was); };
 }
+if (!js) wasmFixture(bytes);
 const published = resolve(dir, 'origin');
 await publishRoot({ origin: new DirectoryOrigin(published), row: {}, web: dist });
 let served = dist;
@@ -703,8 +713,7 @@ try {
       await record('extension route', '/post/photos.zip', n, 2, 0);
       for (const [path, accept, status] of [
         ['/post/photos.zip', 'text/html', 200], ['/post/a%2Fb.zip', 'text/html', 200],
-        // The JS build's server sends a page's other spelling to the page (LLP 1048.000 D11).
-        ['/post/photos.zip/', 'text/html', js && tree === dist ? 301 : 404], ['/post/photos.zip', '*/*', 404],
+        ['/post/photos.zip/', 'text/html', 301], ['/post/photos.zip', '*/*', 404],
         ['/deck/missing.html', 'text/html', 404], ['/missing.pdf', 'text/html', 404],
         ['/manifest.json', 'text/html', 200],
       ]) {
@@ -720,17 +729,22 @@ try {
     served = published;
     const n = await fresh('/post/42'); await record('published /post/42', '/post/42', n, 2, 0);
     await fresh('/prompt/5/write'); const s = await state(); assert.deepEqual(s.navigation.stack, ['1','5','6']);
+    const shell = existsSync(dist + '/shell.html') ? '/shell.html' : '/index.html';
+    // At a location the shell's envelope link names its release's, as index.html's does (a JS-target build has none).
+    const shellFile = await fetch(url + shell).then(response => response.text());
+    const shellBody = shellFile.replace('href="./exact.json"', `href="${/<base href="([^"]+)">/.exec(shellFile)[1]}exact.json"`);
     // A JS-target build carries no envelope (a deploy's root takes the bake's, deploy.mjs); both carry the install pages.
-    for (const path of ['/post/42', '/prompt/5/write', '/.exact/install/', '/missing.png', '/__dev/missing', '/.exact/missing', '/.git/config']) {
-      const response = await fetch(url + path), body = await response.text();
+    for (const path of ['/post/42', '/prompt/5/write', '/.exact/install/', '/no/such/page', '/missing.png', '/__dev/missing', '/.exact/missing', '/.git/config']) {
+      const response = await fetch(url + path, {headers: {accept: 'text/html'}}), body = await response.text();
       const entry = { name: 'published HTTP', path, status: response.status, type: response.headers.get('content-type'), vary: response.headers.get('vary') }; rows.push(entry); console.log(JSON.stringify(entry));
       assert.equal(response.status, path === '/post/42' || path === '/prompt/5/write' || path === '/.exact/install/' ? 200 : 404);
       if (response.status === 200) assert.equal(entry.type, 'text/html');
       if (path.startsWith('/.exact/install')) assert.ok(body.includes('Install') && !body.includes('exact-root'));
+      else if (response.status === 200) assert.equal(body, shellBody, path);
     }
     if (!js) for (const path of ['/__dev/missing/index.html', '/.exact/missing/index.html', '/absent/index.html']) {
       const absent = await readWebRequest(dist, path, 'application/vnd.exact.envelope+json');
-      assert.equal(absent.index, false); assert.equal(absent.found, null);
+      assert.equal(absent.index, false); assert.equal(absent.status, 404); assert.notEqual(absent.found?.route, '/exact.json');
     }
     if (!js) {
     const envelope = await fetch(url + '/post/42', { headers: { accept: 'application/vnd.exact.envelope+json' } });
@@ -743,7 +757,7 @@ try {
       assert.equal(native.found?.route, '/exact.json');
     }
     for (const path of ['/post/42', '/prompt/5/write']) {
-      const { found, index } = await readWebRequest(dist, path); assert.equal(index, true); assert.equal(found.route, '/index.html');
+      const { found, index } = await readWebRequest(dist, path, 'text/html'); assert.equal(index, true); assert.equal(found.route, shell);
       const native = await readWebRequest(dist, path, 'application/vnd.exact.envelope+json');
       assert.equal(new URL(JSON.parse(native.found.body).plan.url, url + path).pathname, '/app.plan');
       assert.ok(found.body.toString().includes('href="/exact.json"'));
@@ -774,11 +788,11 @@ try {
   // computed. Back to an entry whose router is the router shown puts back the place it had; a newer destination and the
   // app's own scrollIntoView win over the hold while a picture loads.
   await run('a fragment scrolls once per navigation the router is assigned, and gives way to the person, the app and Back', async () => {
-    const original = js ? null : readFileSync(dist + '/index.html', 'utf8');
+    let restore;
     if (js) { served = dir + '/fragment'; jsBuild('fragment.plan', served); }
-    else writeFileSync(dist + '/index.html', readFileSync(process.env.EXACT_ROUTER_DIST + '/index.html', 'utf8').replace('<script type="module" src="./glue.js"></script>',
-      `<script>(${fixture})(${JSON.stringify([...readFileSync(dir + '/fragment.plan')])}, true)</script><script type="module" src="./glue.js"></script>`));
+    else { served = dist; restore = wasmFixture([...readFileSync(dir + '/fragment.plan')], true, process.env.EXACT_ROUTER_DIST); }
     try {
+      assert.equal((await fetch(url + '/item/7', {headers: {accept: 'text/html'}, redirect: 'manual'})).status, 200, 'the launch is at a route the served plan declares');
       const port = () => evaluate(`document.querySelector('[data-testid="port"]').scrollTop`);
       const offset = id => evaluate(`(()=>{const p=document.querySelector('[data-testid="port"]'),e=document.getElementById('${id}');return Math.round(e.getBoundingClientRect().top-p.getBoundingClientRect().top+p.scrollTop);})()`);
       const centre = id => evaluate(`(()=>{const r=document.querySelector('[data-testid="${id}"]').getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2};})()`);
@@ -862,17 +876,13 @@ try {
       await landPicture();
       assert.equal(await port(), row, "the picture landed, and the app's place stands");
       console.log(`fragment (${js ? 'JS' : 'wasm'}): launch, image alignment, cancellation and history passed`);
-    } finally { releasePictures(); served = dist; if (original !== null) writeFileSync(dist + '/index.html', original); }
+    } finally { releasePictures(); served = dist; restore?.(); }
   });
   await run('autofocus preserves existing focus, and a reload keeps it at its place', async () => {
     served = dist;
     const plan = [...readFileSync(dir + '/accessibility.plan')];
     if (js) { served = dir + '/accessibility'; jsBuild('accessibility.plan', served); }
-    else {
-      const page = readFileSync(process.env.EXACT_ROUTER_DIST + '/index.html', 'utf8');
-      writeFileSync(dist + '/index.html', page.replace('<script type="module" src="./glue.js"></script>',
-        `<script>(${fixture})(${JSON.stringify(plan)})</script><script type="module" src="./glue.js"></script>`));
-    }
+    else wasmFixture(plan, false, process.env.EXACT_ROUTER_DIST);
     await call('Page.navigate', {url:url+'/?agent=1'});
     await until(`globalThis.exact?.ready?.then(()=>!!document.querySelector('[data-testid="first"]'))`);
     await evaluate('exact.ready');
