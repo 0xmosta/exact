@@ -152,6 +152,7 @@ mod grouped_page;
 mod grouped_section_layout;
 mod grouped_separators;
 mod grouped_title;
+mod header_class;
 mod header_item;
 mod headings;
 mod health;

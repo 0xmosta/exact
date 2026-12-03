@@ -1,23 +1,23 @@
 //! The face `BadgeFace` draws of a filled box: the title's avatar on iOS and a
 //! button's badge on the Mac.
 use super::{
-    computed, empty_box, filled, has, has_face_source, has_spoken_text, literal, opted_out, part,
-    Part, Place,
+    computed, empty_box, filled, has_face_source, has_spoken_text, literal, opted_out, part, Part,
+    Place,
 };
+use super::{HeaderNode, HeaderRegion};
 use crate::prose::lowers_to_text;
-use contract_checking::{Structure, Visit};
 use contract_syntax::Span;
 
 /// Whether `BadgeFace` draws a face of `node`, a filled box: it reads the box
 /// for a shown text with characters, a symbol or a picture. `Taken`: however
 /// the box's `if`s go; `Maybe`: on some arms. With it, what each arm that
 /// has no face shows, which a title's avatar does not draw.
-pub(super) fn badge_face(node: Visit<'_>, allow_class: bool) -> (Place, Vec<(Span, String)>) {
+pub(super) fn badge_face(node: HeaderNode<'_>) -> (Place, Vec<(Span, String)>) {
     let mut unplaced = Vec::new();
     let Some((_, _, attrs)) = node.element() else {
         return (Place::Free, unplaced);
     };
-    if !filled(node) && !(allow_class && has(attrs, "class")) {
+    if !filled(node) {
         return (Place::Free, unplaced);
     }
     let visible = !matches!(literal(attrs, "visibility"), Some("hidden" | "collapse"));
@@ -25,7 +25,7 @@ pub(super) fn badge_face(node: Visit<'_>, allow_class: bool) -> (Place, Vec<(Spa
     (place, unplaced)
 }
 
-fn content(region: Structure<'_>, visible: bool, unplaced: &mut Vec<(Span, String)>) -> Place {
+fn content(region: HeaderRegion<'_>, visible: bool, unplaced: &mut Vec<(Span, String)>) -> Place {
     region.roots().fold(Place::Free, |place, child| {
         let face = if child.is_choice() {
             Place::join(child.regions().map(|arm| {

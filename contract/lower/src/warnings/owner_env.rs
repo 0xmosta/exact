@@ -26,6 +26,7 @@ use std::collections::BTreeSet;
 pub(super) fn env_in_owner(
     route: Visit<'_>,
     no_bar: bool,
+    candidates: &[header_bar::RouteHeader<'_>],
     styles: &[StyleDecl],
     seen: &mut BTreeSet<(u32, u32, u32)>,
     out: &mut Vec<LowerError>,
@@ -35,7 +36,7 @@ pub(super) fn env_in_owner(
     {
         BTreeSet::new()
     } else {
-        header_bar::projected_headers(route, styles)
+        header_bar::projected_headers(candidates)
     };
     let exempt = |node: Visit<'_>| {
         headers.contains(&node.site())

@@ -25,11 +25,13 @@ final class BarHostedIOSTests: XCTestCase {
     /// A route whose header holds a level-2 heading "Log" (id 3) and then
     /// `rest`, created as given; `kids` are the header's children after the
     /// heading, `more` any further `children` ops.
-    private func route(_ rest: [[String: Any]], kids: [Int], more: [[String: Any]] = [], header: [Int]? = nil) -> Presenter {
+    private func route(_ rest: [[String: Any]], kids: [Int], more: [[String: Any]] = [], header: [Int]? = nil,
+                       faces: [UInt32: ButtonFace] = [:]) -> Presenter {
         // A session's presenter: a face's texts are set by its text engine.
         let session = ExactApp.shared.makeSession(label: "hosted-\(UUID().uuidString)")
         sessions.append(session)
         let p = session.presenter
+        if !faces.isEmpty { p.buttonFace = { faces[$0] ?? ButtonFace() } }
         window = UIWindow(frame: CGRect(x: 0, y: 0, width: 400, height: 400))
         p.viewport.frame = window.bounds
         window.addSubview(p.viewport)
@@ -256,6 +258,23 @@ final class BarHostedIOSTests: XCTestCase {
                       kids: [4, 6], more: [["op": "children", "id": 4, "ids": [5]], ["op": "children", "id": 6, "ids": [7]]])
         let shape = try bar(p)
         for item in shape.trailing { XCTAssertEqual(Array(item.tint?.first?.prefix(3) ?? []), [255, 0, 0], "item \(item.id)") }
+    }
+
+    /// A native button's face is its title and symbol: a `color` written on
+    /// the title is the item's tint where the symbol has none, over the
+    /// button's own.
+    func testANativeButtonsTitleColourTintsItsUncolouredSymbol() throws {
+        var face = ButtonFace()
+        face.title = "Stop"
+        face.symbol = "stop"
+        face.rows.title["text_color"] = .array([.number(255), .number(0), .number(0), .number(255)])
+        face.rows.title["written"] = .array([.string("text_color")])
+        let blue: [String: Any] = ["text_color": [0, 0, 255, 255], "written": ["text_color"]]
+        let p = route([["op": "create", "id": 4, "kind": "control", "props": ["type": "button"],
+                        "handlers": ["press"], "style": blue]], kids: [4], faces: [4: face])
+        let item = try XCTUnwrap(try bar(p).trailing.first { $0.id == 4 })
+        XCTAssertEqual(item.symbol, "stop")
+        XCTAssertEqual(Array(item.tint?.first?.prefix(3) ?? []), [255, 0, 0])
     }
 
     /// A title wrapper that opts out after the bar lifted its readout keeps
@@ -1044,7 +1063,7 @@ final class BarHostedIOSTests: XCTestCase {
     /// What a link item and a readout do (LLP 1141.004 D1, D3): a link is
     /// UIKit's item and follows its `href` under the agent's tap and under a
     /// tap on the item; a readout is hosted, its entry in UIKit's overflow
-    /// menu its name, dimmed. On History a native button's `color` is its
+    /// menu its name, dimmed. On History a native button's own `color` is its
     /// item's tint, and a filled button of one compiled text is UIKit's item.
     /// On About a readout's unsaid colour is the label's in the bar's traits:
     /// in a light bar over a dark window, the words of a readout under a
@@ -1069,10 +1088,10 @@ final class BarHostedIOSTests: XCTestCase {
         let history = try XCTUnwrap(nav.topViewController)
         let stop = try item("stop", on: history)
         XCTAssertNotNil(stop.image)
-        let red = try XCTUnwrap(stop.tintColor, "the title's colour").resolvedColor(with: history.traitCollection)
+        let red = try XCTUnwrap(stop.tintColor, "the button's colour is its item's tint").resolvedColor(with: history.traitCollection)
         var (r, g, b, a) = (CGFloat(0), CGFloat(0), CGFloat(0), CGFloat(0))
         red.getRed(&r, green: &g, blue: &b, alpha: &a)
-        XCTAssertTrue(r > 0.8 && g < 0.4 && b < 0.4, "system red, not the bar's tint: \(red)")
+        XCTAssertTrue(r > 0.8 && g < 0.4 && b < 0.4, "the button writes system red: \(red)")
         XCTAssertNil(try item("note-button", on: history).customView, "UIKit's own item")
         try XCTUnwrap(item("about-link", on: history).target as? BarPress).press()
         until("a tap on the item followed the link") { nav.viewControllers.count == 3 }

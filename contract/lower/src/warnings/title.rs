@@ -5,6 +5,7 @@
 //! heading sits under the header that says it. Trivia, in rounds 6 and 7,
 //! put "Trivia Quiz" in both (round 5's said "Timed Trivia" under it).
 
+use super::header_rows::HeaderNode;
 use super::{computed, has, literal};
 use crate::prose::lowers_to_text;
 use crate::LowerError;
@@ -21,8 +22,7 @@ enum Says {
 }
 
 /// A heading's words, from its first positional argument.
-fn says(node: Visit<'_>) -> Option<Says> {
-    let (_, positional, _) = node.element()?;
+fn says(positional: &[Expr]) -> Option<Says> {
     let words = |s: &str| Says::Words(s.split_whitespace().collect::<Vec<_>>().join(" "));
     match positional.first()? {
         Expr::Str(s, _) => Some(words(s)),
@@ -71,7 +71,7 @@ impl Walk<'_> {
             for _ in root.subtree().walk_regions_with(
                 (false, false, passed.clone()),
                 |node, (bound, section, passed)| {
-                    if let Some((tag, _, attrs)) = node.element() {
+                    if let Some((tag, positional, attrs)) = node.element() {
                         if literal(attrs, "display") == Some("none")
                             || computed(attrs, "display")
                             || has(attrs, "popover")
@@ -81,7 +81,7 @@ impl Walk<'_> {
                             return [None, None];
                         }
                         if heading(tag, attrs) {
-                            let same = says(node).is_some_and(|s| {
+                            let same = says(positional).is_some_and(|s| {
                                 &s == self.title && (matches!(s, Says::Words(_)) || !bound)
                             });
                             if same && !passed.get() && !section {
@@ -111,19 +111,17 @@ impl Walk<'_> {
 /// `lower-title-twice`: `title` is the heading of a route's `header` that
 /// is its iOS bar (one heading, by `route_header`'s rule), `content` the
 /// route's nodes after that header.
-pub(super) fn title_twice(title: Visit<'_>, content: &[Visit<'_>], out: &mut Vec<LowerError>) {
-    let Some(says_title) = says(title) else {
+pub(super) fn title_twice(title: HeaderNode<'_>, content: &[Visit<'_>], out: &mut Vec<LowerError>) {
+    let Some((_, positional, attrs)) = title.element() else {
         return;
     };
-    let large = match title.element() {
-        Some((_, _, attrs)) => {
-            matches!(
-                attrs.iter().rev().find(|a| a.name == "aria-level").map(|a| &a.value),
-                Some(Expr::Number(n, _)) if *n == 1.0
-            ) || literal(attrs, "aria-level") == Some("1")
-        }
-        _ => false,
+    let Some(says_title) = says(positional) else {
+        return;
     };
+    let large = matches!(
+        attrs.iter().rev().find(|a| a.name == "aria-level").map(|a| &a.value),
+        Some(Expr::Number(n, _)) if *n == 1.0
+    ) || literal(attrs, "aria-level") == Some("1");
     let words = match &says_title {
         Says::Words(w) => format!("\"{w}\""),
         Says::Bound(_) => "the same value".into(),

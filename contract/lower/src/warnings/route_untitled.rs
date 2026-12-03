@@ -50,10 +50,16 @@ pub(super) fn head_before_header(children: Structure<'_>, out: &mut Vec<LowerErr
 
 /// Whether a route has no static name for Back's history: no heading names it (it is blank or missing, or no bar
 /// shows it, `no_bar`), and no `head title` could.
-pub(super) fn unnamed(route: Visit<'_>, no_bar: bool) -> bool {
+pub(super) fn unnamed(
+    route: Visit<'_>,
+    no_bar: bool,
+    headers: &[header_bar::RouteHeader<'_>],
+) -> bool {
     let (_, _, attrs) = route.element().expect("a route element");
     let children = route.regions()[0];
-    if !no_bar && (computed(attrs, "navigationBar") || !header_bar::blank_heading(children)) {
+    if !no_bar
+        && (computed(attrs, "navigationBar") || !header_bar::blank_heading(children, headers))
+    {
         return false;
     }
     let mut title = None;

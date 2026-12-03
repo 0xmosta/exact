@@ -2,7 +2,7 @@
 // BarHostedIOSTests): a readout before the heading, link items, which follow
 // their `href`, and a readout of a spinner and its words, each readout hosted,
 // its entry in UIKit's overflow menu its name, in a header that hears `press`;
-// on History, a native button whose `color` is its item's tint, and a filled
+// on History, a native button whose own `color` is its item's tint, and a filled
 // button of one text, UIKit's own item, beside a native button `visibility`
 // hides; on About, a link `visibility` hides until Show link and from Hide
 // link, a link to a fragment, a readout that says no scheme, in a box written
@@ -12,9 +12,6 @@ routes nav
   home "/"
     history "/history"
       about "/history/about"
-
-style StopInk
-  color="-exact-system-red"
 
 component BarHosted
   state retried = 0
@@ -58,9 +55,9 @@ component BarHosted
             if e.name == "history"
               link href="/history/about" aria-label="About" testId="about-link"
                 image "symbol:info" width=20 height=20
-              button buttonStyle="glass" press=note color="-exact-system-blue" testId="stop"
+              button buttonStyle="glass" press=note color="-exact-system-red" testId="stop"
                 image "symbol:stop"
-                text "Stop" class=StopInk
+                text "Stop"
               button press=note background-color="-exact-fill" testId="note-button"
                 text "Note"
               button buttonStyle="glass" press=note visibility="hidden" testId="hidden-button"

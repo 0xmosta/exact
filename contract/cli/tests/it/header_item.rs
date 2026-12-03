@@ -1,7 +1,5 @@
-//! `lower-header-item` (LLP 1141.004 D1) where the iOS bar reads more than
-//! an element's own rows: a badge beside a button's symbol, the title's
-//! group, and a text that presses. `header-item-left-out` for that badge
-//! in the Mac's toolbar.
+//! The iOS bar's item badges, title groups and pressable text (LLP 1141.004 D1).
+//! `header-item-left-out` for item badges in the Mac's toolbar.
 
 use crate::navigation_bar::{compile_header, indent_header, warned_header};
 use crate::source::{boxed, NoData};
@@ -58,8 +56,9 @@ fn a_kept_search_field_or_tablist_takes_no_place_in_a_bar_with_no_title() {
         ]);
     }
     cases.push(("kept-only".into(), format!(r#"{search} appearance="none""#)));
-    // A class that writes `appearance="none"` may keep one of two, so
-    // neither is called hidden, under a heading either.
+    // A class's rows are read as written on the element. A field its class
+    // keeps takes no place, first or second, and a box or tablist a class's
+    // choice may keep leaves neither called hidden, under a heading either.
     cases.extend([
         (
             "classed-second-search".into(),
@@ -68,11 +67,11 @@ fn a_kept_search_field_or_tablist_takes_no_place_in_a_bar_with_no_title() {
         // A button in a box a class may keep is not read as a bar item.
         (
             "classed-box-of-a-search-and-a-button".into(),
-            format!("{search}|row class=Kept|  {search}|  button press=go|    progress"),
+            format!("{search}|row class=(on ? Kept : AvatarBox)|  {search}|  button press=go|    progress"),
         ),
         (
             "titled-classed-second-tabs".into(),
-            format!("{HEADING}|{tabs}|  {tab}|{tabs} class=Kept|  {tab}"),
+            format!("{HEADING}|{tabs}|  {tab}|{tabs} class=(on ? Kept : AvatarBox)|  {tab}"),
         ),
         (
             "classed-search".into(),
@@ -84,11 +83,52 @@ fn a_kept_search_field_or_tablist_takes_no_place_in_a_bar_with_no_title() {
         ),
         (
             "titled-classed-tabs".into(),
-            format!("{HEADING}|{tabs} class=Kept|  {tab}|{tabs}|  {tab}"),
+            format!("{HEADING}|{tabs} class=(on ? Kept : AvatarBox)|  {tab}|{tabs}|  {tab}"),
         ),
     ]);
     for (name, parts) in cases {
         assert_eq!(said(&name, &parts), (vec![], vec![]), "{name}");
+    }
+}
+
+/// A component's header is read at each use: what fills its slot differs.
+#[test]
+fn each_use_of_a_component_with_a_header_is_read() {
+    let chrome = "Chrome()|    progress";
+    let hidden = "Chrome()|    progress display=\"none\"";
+    for (name, first, second, refusals) in [
+        ("hidden-first", hidden, chrome, 1),
+        ("hidden-second", chrome, hidden, 1),
+        ("both-hidden", hidden, hidden, 0),
+        ("both-shown", chrome, chrome, 2),
+        ("same-twice", "Fixed()", "Fixed()", 1),
+    ] {
+        let dir = crate::scratch::Scratch::new(format!(
+            "exact2-header-uses-{name}-{}",
+            std::process::id()
+        ));
+        std::fs::write(
+            dir.join("app.json"),
+            r#"{"app":{"id":"dev.test.bar","name":"Bar"},"host":{"ios":{}}}"#,
+        )
+        .unwrap();
+        let route = indent_header(&format!("if on|  {first}|else|  {second}"), 10);
+        std::fs::write(
+            dir.join("app.contract"),
+            format!("routes nav\n  home \"/\"\ncomponent App\n  state on = true\n  view\n    main navigationKey=`${{top(nav).id}}`\n      for e in stack(nav) key=e.id\n        column navigationKey=`${{e.id}}`\n{route}          text \"Body\"\ncomponent Chrome\n  slot\n  view\n    header\n      {HEADING}\n      children\ncomponent Fixed\n  view\n    header\n      {HEADING}\n      progress\n"),
+        )
+        .unwrap();
+        let errors = contract::compile_path_all_warned(&dir.at("app.contract"), false)
+            .0
+            .err()
+            .unwrap_or_default();
+        assert!(
+            errors
+                .iter()
+                .all(|e| e.id == "lower-header-item" && e.message.starts_with("this `progress`")),
+            "{name}: {errors:?}"
+        );
+        assert_eq!(errors.len(), refusals, "{name}: {errors:?}");
     }
 }
 
@@ -533,7 +573,7 @@ fn a_text_outside_the_titles_group_is_no_subtitle() {
             0,
         ),
         (
-            "class-that-may-hide-a-subtree",
+            "class-that-hides-a-subtree",
             format!("row|  column|    {HEADING}|  column class=Gone|    button press=go|      text \"Edit\"|  text \"On time\""),
             0,
             0,
@@ -563,10 +603,9 @@ fn a_text_outside_the_titles_group_is_no_subtitle() {
             1,
             0,
         ),
-        // The class keeps the button's face out of the face check.
         (
             "heading-inside-an-item",
-            format!("button popovertarget=\"m\"|  text \"Menu\" role=\"heading\" class=AvatarBox|column|  {HEADING}|text \"On time\""),
+            format!("button popovertarget=\"m\"|  if on|    text \"Menu\" role=\"heading\"|column|  {HEADING}|text \"On time\""),
             0,
             0,
         ),
