@@ -14,6 +14,7 @@ mod sized;
 mod svg;
 #[path = "element_symbol.rs"]
 pub(super) mod symbol;
+pub use button_css::{button_size_words, is_native_button};
 use exact_kernel::svg::Paint;
 use exact_kernel::SortedMap;
 use exact_kernel::{Kernel, NodeFacts, NodeRef, NodeType, PropId, PropValue, StyleId};
@@ -1258,24 +1259,8 @@ pub fn props_of(node: &NodeFacts<'_>) -> SortedMap<String, String> {
             }
         }
     }
-    // Mark authored size and padding so neutral.css can remove the platform
-    // minimum on that axis; CSS minimums otherwise outrank the author's size. A
-    // written cap is marked so a touch screen's tab keeps its padding even
-    if node.node_type == NodeType::Control && node.props.str(PropId::Type) == Some("button") {
-        use StyleId::{
-            Height, MaxHeight, PaddingBottom, PaddingLeft, PaddingRight, PaddingTop, Width,
-        };
-        let written = |ids: &[StyleId]| ids.iter().any(|id| node.style.written.has(*id));
-        let said: Vec<&str> = [
-            (written(&[Width]), "width"),
-            (written(&[Height]), "height"),
-            (written(&[MaxHeight]), "max-height"),
-            (written(&[PaddingLeft, PaddingRight]), "padding-inline"),
-            (written(&[PaddingTop, PaddingBottom]), "padding-block"),
-        ]
-        .into_iter()
-        .filter_map(|(on, word)| on.then_some(word))
-        .collect();
+    if is_native_button(node.node_type, node.props) {
+        let said: Vec<&str> = button_size_words(node.style.written).collect();
         if !said.is_empty() {
             out.insert("data-exact-said".into(), said.join(" "));
         }
@@ -1332,7 +1317,7 @@ pub fn props_of(node: &NodeFacts<'_>) -> SortedMap<String, String> {
         out.get_or_insert_with("type".into(), || "button".into());
     }
     // A native button's look, its default named too (LLP 1069.011 D8).
-    if node.node_type == NodeType::Control && node.props.str(PropId::Type) == Some("button") {
+    if is_native_button(node.node_type, node.props) {
         out.get_or_insert_with("data-button-style".into(), || "bordered".into());
         out.insert("data-native".into(), String::new());
     }

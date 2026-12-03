@@ -748,6 +748,10 @@ component App
       @media (600px <= width < 900px)
         padding=24
       text "Responsive"
+      button "Held" height=20
+      button "Responsive button"
+        @media (min-width: 900px)
+          height=20
 `;
   await builtPages(source, null, ({ status, output, dist }) => {
     expect(status, output).toBe(0);
@@ -758,5 +762,9 @@ component App
     expect(html).toContain('flex-direction:row');
     expect(html).toContain('@media (min-width:600px) and (width < 900px)');
     expect(html).toContain('padding-left:24px');
+    expect(html).toMatch(/data-exact-said="height"/);
+    expect(html).toMatch(/min-height:\s*var\(--exact-said-height,\s*var\(--exact-button-floor\)\)/);
+    expect(html).toMatch(/\[data-exact-height\]\)\s*\{\s*--exact-said-height:\s*;?\s*\}/);
+    expect(html).toMatch(/@media \(min-width:900px\)\{[^{}]*\{height:20px;--exact-said-height:\s*;?\}/);
   });
 }, 120000);

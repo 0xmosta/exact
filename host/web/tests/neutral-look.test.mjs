@@ -70,18 +70,18 @@ test('the neutral sheet\'s lengths and ratios are the metric table\'s neutral co
   const length = (name) => { const v = value.get(name); return typeof v === 'number' ? `${v}px` : v.replace(/^0\./, '.'); };
   // The properties each length is written on.
   const WHERE = {
-    'control-height': ['min-height', 'min-width', 'height', 'padding-inline-end'], 'control-height-coarse': ['min-height', 'min-width', 'height'],
+    'control-height': ['min-height', 'height', 'padding-inline-end', '--exact-button-floor'], 'control-height-coarse': ['min-height', 'height', '--exact-button-floor'],
     'control-radius': ['border-radius'], 'surface-radius': ['border-radius'], 'sheet-wide-radius': ['border-radius'], 'mark-radius': ['border-radius'], 'segment-radius': ['border-radius'],
-    'control-line': ['border', 'border-top', 'border-bottom', 'border-inline-start', 'border-inline-end', '--exact-raised', '--exact-modal', 'box-shadow'], // a list row's separator is a line in its box
+    'control-line': ['border', 'border-top', 'border-bottom', 'border-inline-start', 'border-inline-end', 'border-block-width', 'border-inline-width', '--exact-raised', '--exact-modal', 'box-shadow'], // a list row's separator is a line in its box
     'focus-ring-offset': ['outline-offset'],
     'mark-size': ['width', 'height', 'background'], 'mark-size-coarse': ['width', 'height'],
     'switch-width': ['width'], 'switch-height': ['height'], 'range-height': ['height'], 'range-track': ['height'], 'range-thumb-line': ['border'],
-    'button-padding-block': ['padding'], 'button-padding-inline': ['padding'], 'button-padding-inline-symbol': ['padding-inline'],
+    'button-padding-block': ['padding-block'], 'button-padding-inline': ['padding', 'padding-inline'], 'button-padding-inline-symbol': ['padding-inline'],
     'field-padding-block': ['padding'], 'field-padding-block-coarse': ['padding-block'], 'field-padding-inline': ['padding'],
     'file-padding-block': ['padding'], 'file-gap': ['margin-inline-end'],
-    'segmented-padding': ['padding'], 'segment-padding-block': ['padding'], 'segment-padding-inline': ['padding'], 'segment-height-coarse': ['min-height'],
+    'segmented-padding': ['padding'], 'segment-padding-block': ['padding-block'], 'segment-padding-inline': ['padding-inline'], 'segment-height-coarse': ['min-height'],
     'segment-shadow-y': ['box-shadow'], 'segment-shadow-blur': ['box-shadow'],
-    'tabbar-height': ['min-height'], 'tabbar-padding-block': ['padding', 'padding-block', 'padding-top', 'min-height'], 'tabbar-padding-inline': ['padding'], 'tabbar-clearance': ['--exact-tab-bar-lift'], 'tabbar-font': ['font-size'],
+    'tabbar-height': ['min-height'], 'tabbar-padding-block': ['padding-block', 'min-height', '--exact-tab-padding-block'], 'tabbar-padding-inline': ['padding-inline'], 'tabbar-clearance': ['--exact-tab-bar-lift'], 'tabbar-font': ['font-size'],
     'tabbar-badge-height': ['min-width', 'height'], 'tabbar-badge-padding': ['padding-inline', 'margin-inline-start'], 'tabbar-badge-font': ['font-size'],
     'button-image-gap': ['--exact-button-column-gap', '--exact-button-row-gap'],
     'tabbar-symbol': ['width', 'height'], 'tabbar-gap': ['--exact-button-space-height'],
@@ -90,7 +90,7 @@ test('the neutral sheet\'s lengths and ratios are the metric table\'s neutral co
     'alert-width': ['width'], 'alert-margin': ['width'], 'alert-padding': ['padding'], 'alert-gap': ['gap'], 'alert-action-gap': ['gap'],
     'alert-title': ['font-size'], 'alert-message-gap': ['margin-bottom', 'margin-top'], 'alert-scroll-gutter': ['padding-inline-end'],
     'menu-min-width': ['min-width'], 'menu-max-width': ['max-width'], 'menu-margin': ['max-width', 'max-height'], 'menu-padding': ['padding'], 'menu-offset': ['margin'], 'popover-padding': ['padding'], 'popover-margin': ['margin', 'margin-left'],
-    'menu-row-height': ['min-height'], 'menu-row-padding-block': ['padding'], 'menu-row-padding-inline': ['padding', 'padding-inline-start'], 'menu-row-gap': ['--exact-button-space-width', 'margin-inline-end', 'padding-inline-start', 'margin-inline-start'],
+    'menu-row-height': ['min-height'], 'menu-row-padding-block': ['padding', 'padding-block'], 'menu-row-padding-inline': ['padding', 'padding-inline', 'padding-inline-start'], 'menu-row-gap': ['--exact-button-space-width', 'margin-inline-end', 'padding-inline-start', 'margin-inline-start'],
     'sheet-wide': ['@media'], 'sheet-width': ['width'], 'sheet-height': ['height', 'max-height'], 'sheet-margin': ['width', 'height', 'max-height', '--exact-sheet-stack-room'], 'sheet-top': ['inset', 'max-height', 'top'], 'sheet-stack-offset': ['top', '--exact-sheet-stack-offset', '--exact-sheet-step-rise', 'grid-template-rows'], 'sheet-wide-step-inset': ['--exact-sheet-step-scale'], 'sheet-compact-height': ['@media'],
     'sheet-padding': ['padding', 'margin', 'margin-inline-end', 'padding-inline-end'], 'sheet-gap': ['padding', 'margin'], 'sheet-action-gap': ['margin'],
     'list-row-inset': ['padding-left', 'padding-right'],
@@ -112,7 +112,7 @@ test('the neutral sheet\'s lengths and ratios are the metric table\'s neutral co
     'font-size': ['1em'], // an alert's message is the body size
     'margin-block': [`${largeTitle / 16}rem`], // a bar's level-1 title takes the large title's line
     'margin': ['.5em', '1rem', '1em', half('menu-margin', 'px')], '--exact-symbol-away': ['.5em'], '--exact-symbol-toward': ['.5em'], // a button's symbol overhangs its 1em place by half its growth (a bar item's, its 1rem place); a menu keeps half its viewport margin on each side
-    'padding-block': ['.125em'], // a written height keeps room for a titled button's symbol's ink past its place
+    '--exact-button-block-inset': ['.125em'], // a written height keeps room for a titled button's symbol's ink past its place
     'width': ['1em'], 'height': ['1em'], // a bar item's symbol is its em square times its scale, as a button face's is
     'overflow-clip-margin': ['.5em'], // a generated sheet title keeps the same ink margin as a text title
     'mask': ['1em'], // a checked menu row's checkmark is drawn in its font's em square

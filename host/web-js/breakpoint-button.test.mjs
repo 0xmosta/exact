@@ -1,0 +1,117 @@
+// A compiled app whose buttons and root bar tabs write a height, a cap or a padding edge only in a breakpoint
+// (LLP 1048.003 D3). Inside it each computes what the same node with the row written outright does, and outside it
+// what an unsaid one does, with and without a coarse pointer.
+import { expect } from 'bun:test';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { suiteBrowser } from '../../scripts/agent-launch.mjs';
+import { engineTests } from '../../scripts/coverage.mjs';
+import { EXE } from '../../scripts/paths.mjs';
+import { withLook } from '../web/look.mjs';
+
+const engineTest = await engineTests(['chromium']);
+const ROOT = resolve(import.meta.dir, '../..');
+const STYLES = {
+  button: { height: 'height=20', cap: 'max-height=22', padding: 'padding-top=2' },
+  tab: { height: 'height=56', cap: 'max-height=56', padding: 'padding-top=4' },
+};
+const buttons = (kind, indent, attributes, face) => [
+  ['unsaid', '', ''],
+  ...Object.entries(STYLES[kind]).flatMap(([name, style]) => [
+    [`${name}-literal`, style, ''], [`${name}-media`, '', style],
+  ]),
+].map(([name, literal, media]) => {
+  const id = `${kind}-${name}`;
+  return `${indent}button testId="${id}" ${attributes(id)} ${literal}
+${media ? `${indent}  @media (min-width: 900px)
+${indent}    ${media}
+` : ''}${face}`;
+}).join('');
+
+const SOURCE = `component App
+  view
+    main navigationKey="home" navigationBack="" display="flex" flex-direction="column" width="100%" height="100%" position="relative"
+      column role="tabpanel" id="panel" flex=1 min-height=0 position="relative"
+        column navigationKey="home" position="absolute" inset=0
+${buttons('button', '          ', () => '', '            text "Go"\n')}
+      row role="tablist" position="sticky" bottom=0
+${buttons('tab', '        ', id => `role="tab" aria-controls="${id === 'tab-unsaid' ? 'panel' : id}" aria-selected=${id === 'tab-unsaid'} flex="0 0 52px"`,
+  '          image "symbol:book"\n          text "First Second"\n')}`;
+
+engineTest.chromium('breakpoint sizes and padding match literal button and tab geometry as the window resizes', async () => {
+  const dir = mkdtempSync(resolve(ROOT, 'target/breakpoint-button-'));
+  let server, browser;
+  try {
+    const source = resolve(dir, 'app.contract');
+    writeFileSync(source, SOURCE);
+    const built = spawnSync(resolve(ROOT, `target/debug/exact-web-js${EXE}`), ['js', source, '-o', dir], { encoding: 'utf8' });
+    expect(built.status, built.stderr).toBe(0);
+    const shell = withLook(readFileSync(resolve(ROOT, 'host/web/index.html'), 'utf8'));
+    const style = shell.match(/<style>([\s\S]*?)<\/style>/)[1];
+    server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch(request) {
+      const path = new URL(request.url).pathname.slice(1);
+      if (!path) return new Response(`<!doctype html><style>${style}</style><link rel="stylesheet" href="/app.css">
+        <div id="exact-root"></div><script type="module">import app from '/app.js'; app(); window.ready = true;</script>`,
+      { headers: { 'content-type': 'text/html' } });
+      const bases = path.startsWith('web/') ? [resolve(ROOT, 'host')] : [dir, import.meta.dir, resolve(ROOT, 'host/web')];
+      const file = bases.map(base => resolve(base, path)).find(existsSync);
+      return file ? new Response(Bun.file(file)) : new Response('Not found', { status: 404 });
+    } });
+
+    browser = await suiteBrowser('chromium');
+    const page = await browser.newPage();
+    await page.goto(server.url.href);
+    await page.waitForFunction(() => window.ready && document.querySelector('[data-exact-tab-bar]'));
+    const cdp = await page.context().newCDPSession(page);
+    for (const touch of [false, true]) {
+      await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: touch, maxTouchPoints: 1 });
+      for (const width of [390, 1000, 390]) {
+        await page.setViewportSize({ width, height: 800 });
+        const wide = width >= 900;
+        const result = await page.evaluate(() => {
+          const buttons = [...document.querySelectorAll('button[data-testid]')];
+          const geometry = Object.fromEntries(buttons.map(button => {
+            const css = getComputedStyle(button), box = button.getBoundingClientRect();
+            const result = [css.minHeight, css.maxHeight, css.paddingTop, css.paddingBottom, box.height];
+            return [button.dataset.testid, result];
+          }));
+          const face = kind => {
+            const tab = document.querySelector(`[data-testid="tab-height-${kind}"]`);
+            const box = tab.getBoundingClientRect(), image = tab.querySelector('img').getBoundingClientRect();
+            const range = document.createRange();
+            range.selectNodeContents(tab.querySelector('[data-exact-text]'));
+            const lines = [...new Set([...range.getClientRects()].map(line => line.top))];
+            const relative = y => Math.round((y - box.top) * 100) / 100;
+            return [relative(image.top), relative(range.getBoundingClientRect().bottom), lines.length];
+          };
+          return {
+            geometry, literalFace: face('literal'), mediaFace: face('media'),
+            wide: matchMedia('(min-width: 900px)').matches, touch: matchMedia('(any-pointer: coarse)').matches,
+            attributes: buttons.filter(button => button.dataset.testid.endsWith('-media'))
+              .flatMap(button => [...button.attributes].map(attr => attr.name))
+              .filter(name => /^data-exact-(said|height|max-height|padding-)/.test(name)),
+          };
+        });
+        expect([result.wide, result.touch, result.attributes]).toEqual([wide, touch, []]);
+        for (const [kind, styles] of Object.entries(STYLES)) {
+          for (const name of Object.keys(styles)) {
+            const expected = result.geometry[wide ? `${kind}-${name}-literal` : `${kind}-unsaid`];
+            expect(result.geometry[`${kind}-${name}-media`], `${kind} ${name}, width ${width}, touch ${touch}`).toEqual(expected);
+          }
+        }
+        expect(result.geometry['button-unsaid'][0]).toBe(touch ? '44px' : '36px');
+        expect(result.geometry['button-height-literal']).toEqual(['auto', 'none', '0px', '0px', 20]);
+        expect(result.geometry['tab-height-literal']).toEqual(['56px', 'none', '6px', '6px', 56]);
+        if (wide) {
+          expect(result.literalFace[2]).toBe(2);
+          expect(result.mediaFace).toEqual(result.literalFace);
+        }
+      }
+    }
+  } finally {
+    await browser?.close();
+    server?.stop(true);
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

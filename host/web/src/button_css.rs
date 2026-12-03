@@ -1,3 +1,27 @@
+/// Whether the node uses the platform button face.
+pub fn is_native_button(node_type: exact_kernel::NodeType, props: &exact_kernel::PropList) -> bool {
+    node_type == exact_kernel::NodeType::Control
+        && props.str(exact_kernel::PropId::Type) == Some("button")
+}
+
+/// The words for what a native button's author wrote of its size and padding, which the neutral
+/// look reads: `data-exact-said`'s, and the tokens of a breakpoint's rule (the JS build's
+/// `--exact-said-<word>`).
+pub fn button_size_words(written: exact_kernel::StyleMask) -> impl Iterator<Item = &'static str> {
+    use exact_kernel::StyleId::{
+        Height, MaxHeight, PaddingBottom, PaddingLeft, PaddingRight, PaddingTop, Width,
+    };
+    [
+        ("width", &[Width][..]),
+        ("height", &[Height][..]),
+        ("max-height", &[MaxHeight][..]),
+        ("padding-inline", &[PaddingLeft, PaddingRight][..]),
+        ("padding-block", &[PaddingTop, PaddingBottom][..]),
+    ]
+    .into_iter()
+    .filter_map(move |(word, ids)| ids.iter().any(|id| written.has(*id)).then_some(word))
+}
+
 /// Face layout metadata beside the authored CSS; reset on each native button so
 /// a parent's gap/direction/alignment never configures its semantic children.
 pub(super) fn rows(
@@ -71,8 +95,8 @@ pub(super) fn rows(
 
 /// Project a native button and its semantic face rows before browser layout.
 pub(super) fn face(node: &exact_kernel::NodeFacts<'_>, mut css: String) -> String {
-    use exact_kernel::{NodeType, PropId, StyleId};
-    if node.node_type == NodeType::Control && node.props.str(PropId::Type) == Some("button") {
+    use exact_kernel::{NodeType, StyleId};
+    if is_native_button(node.node_type, node.props) {
         let authored_css = css.clone();
         rows(node.style, &mut css, &|out, id| {
             let property = match id {

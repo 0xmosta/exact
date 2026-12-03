@@ -348,18 +348,15 @@ pub fn project(
             bound_press,
         )
         .ok_or("a view the kernel lost")?;
-        let positioned = |n: exact_kernel::NodeRef<'_>| n.style.written.has(StyleId::PositionType);
+        let node_ref = kernel.node(view(i)).ok_or("a view the kernel lost")?;
         bound::popover_position(
             plan,
             &node,
-            kernel.node(view(i)).is_some_and(positioned),
+            node_ref.style.written.has(StyleId::PositionType),
             &mut parts.css,
         );
-        crate::media::populate(plan, i, &mut parts)?;
-        if kernel
-            .node(view(i))
-            .is_some_and(|n| n.style.rare.animation_trigger == exact_kernel::AnimationTrigger::None)
-        {
+        crate::media::populate(plan, i, node_ref, &mut parts)?;
+        if node_ref.style.rare.animation_trigger == exact_kernel::AnimationTrigger::None {
             parts
                 .props
                 .insert("data-exact-animation-trigger".into(), "none".into());
