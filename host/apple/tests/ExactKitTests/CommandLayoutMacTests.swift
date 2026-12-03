@@ -69,7 +69,7 @@ final class CommandLayoutMacTests: XCTestCase {
         node.makeTextArea()
         node.props["markup"] = "markdown"
         node.props["value"] = "hello"
-        node.applyTextArea()
+        node.applyTextArea(value: node.props["value"])
         node.layoutTextArea()
         let window = window(node)
         defer { window.close() }

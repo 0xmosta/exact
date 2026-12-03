@@ -92,6 +92,26 @@ final class FieldCompositionIOSTests: XCTestCase {
         f.changed()
     }
 
+    func testOnlyAValueWriteReplacesAnUncommittedDraft() throws {
+        for kind in ["input", "textarea"] {
+            let f = try fixture(kind, value: "saved", echo: nil)
+            defer { _ = f.keep }
+            choose(f, " draft")
+            let selection = f.node.liveSelection
+            XCTAssertEqual(f.heard(), ["saved draft"], kind)
+
+            f.node.applyProps(set: ["accessibilityLabel": "Editing"], clear: [])
+            XCTAssertEqual(text(f.node), "saved draft", kind)
+            XCTAssertEqual(f.node.liveSelection, selection, kind)
+
+            f.node.applyProps(set: ["value": "saved"], clear: [])
+            XCTAssertEqual(text(f.node), "saved", kind)
+
+            f.node.applyProps(set: [:], clear: ["value"])
+            XCTAssertEqual(text(f.node), "", kind)
+        }
+    }
+
     func testFilteredRangeKeepsItsBackwardDirection() throws {
         for kind in ["input", "textarea"] {
             let f = try fixture(kind, value: "ab47cd", echo: { $0.filter(\.isNumber) })

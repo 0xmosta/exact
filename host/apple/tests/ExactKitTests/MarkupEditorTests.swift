@@ -21,7 +21,7 @@ final class MarkupEditorTests: XCTestCase {
         node.props["markup"] = "markdown"
         node.props["value"] = source
         node.handlers = ["input"] // each source change; `change` is the commit (LLP 1069.001)
-        node.applyTextArea()
+        node.applyTextArea(value: node.props["value"])
         node.layoutTextArea()
         let window = NSWindow(contentRect: node.frame, styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
@@ -39,7 +39,7 @@ final class MarkupEditorTests: XCTestCase {
         presenter.session = session
         defer { window.close(); session.destroy() }
         node.props["markup"] = "none"
-        node.applyTextArea()
+        node.applyTextArea(value: nil)
         XCTAssertNil(field.markup)
         var changes: [String] = []
         presenter.onInput = { _, value in changes.append(value) }
@@ -73,7 +73,7 @@ final class MarkupEditorTests: XCTestCase {
         let (node, first, window, presenter) = editor("", selection: NSRange(location: 0, length: 0))
         defer { window.close(); _ = presenter }
         node.props["markup"] = "none"
-        node.applyTextArea()
+        node.applyTextArea(value: nil)
         first.insertText("first", replacementRange: NSRange(location: 0, length: 0))
         first.breakUndoCoalescing()
         let second = TextArea(usingTextLayoutManager: true)
@@ -140,7 +140,7 @@ final class MarkupEditorTests: XCTestCase {
         presenter.onInput = { _, value in
             reported.append(value)
             node.props["value"] = value
-            node.applyTextArea()
+            node.applyTextArea(value: node.props["value"])
             node.styleTextArea()
         }
         XCTAssertTrue(node.formatMarkup("bold"))
@@ -222,7 +222,7 @@ final class MarkupEditorTests: XCTestCase {
         XCTAssertTrue(f.hasMarkedText())
         let composing = f.string
         node.props["value"] = "external"
-        node.applyTextArea()
+        node.applyTextArea(value: node.props["value"])
         XCTAssertEqual(f.string, composing)
         XCTAssertEqual(f.markedRange(), NSRange(location: 5, length: 1), "the composition stands")
         XCTAssertEqual(node.pendingValue, "external")
@@ -294,13 +294,13 @@ final class MarkupEditorTests: XCTestCase {
         (f.markup as! MarkupEditor).restyle(f.textStorage!, selection: f.selectedRange(), look: look)
         XCTAssertNotNil(f.textStorage!.attribute(.link, at: 10, effectiveRange: nil))
         node.props["markup"] = "none"
-        node.applyTextArea()
+        node.applyTextArea(value: nil)
         XCTAssertNil(f.markup)
         XCTAssertNil(f.textStorage!.attribute(.link, at: 10, effectiveRange: nil))
         XCTAssertFalse(node.formatMarkup("italic"))
         XCTAssertEqual(f.string, "**bold** [link](https://example.com)")
         node.props["markup"] = "markdown"
-        node.applyTextArea()
+        node.applyTextArea(value: nil)
         XCTAssertNotNil(f.markup)
         XCTAssertTrue(node.formatMarkup("italic"))
     }
@@ -374,7 +374,7 @@ final class MarkupEditorTests: XCTestCase {
         p.fieldSelections.onReplacement = { id, value, s in
             replaced.append("\(value) \(s.start)-\(s.end) \(p.fieldSelections.input(id)?.data ?? "nil")")
             node.props["value"] = value
-            node.applyTextArea()
+            node.applyTextArea(value: node.props["value"])
         }
         window.makeFirstResponder(f)
         let manager = try XCTUnwrap(f.undoManager)
@@ -453,7 +453,7 @@ final class MarkupEditorTests: XCTestCase {
             let s = p.fieldSelections.reported(id, value)
             heard.append("input \(value) \(s?.start ?? -1) \(p.fieldSelections.input(id)?.inputType ?? "")")
             node.props["value"] = value
-            node.applyTextArea()
+            node.applyTextArea(value: node.props["value"])
         }
         window.makeFirstResponder(f)
         f.setSelectedRange(NSRange(location: 5, length: 0))
@@ -571,7 +571,7 @@ final class MarkupEditorTests: XCTestCase {
         XCTAssertEqual(directions(field, starts), [.leftToRight, .leftToRight, .leftToRight])
         XCTAssertLessThan(react(), 100)
         node.props["paragraphDirs"] = "ltr rtl"
-        node.applyTextArea()
+        node.applyTextArea(value: nil)
         XCTAssertEqual(directions(field, starts), [.leftToRight, .rightToLeft, .rightToLeft])
         XCTAssertGreaterThan(react(), 250, "a right-to-left line starts at the right")
         // The caret on the empty last line types, and draws a placeholder, in its line's direction.
@@ -584,14 +584,14 @@ final class MarkupEditorTests: XCTestCase {
         XCTAssertEqual(drawn.base, .rightToLeft)
         XCTAssertEqual(drawn.runs.map(\.range), [NSRange(location: 0, length: 4)])
         node.props["paragraphDirs"] = "rtl"
-        node.applyTextArea()
+        node.applyTextArea(value: nil)
         XCTAssertEqual(directions(field, starts), [.rightToLeft, .rightToLeft, .rightToLeft])
         XCTAssertTrue(try XCTUnwrap(field.markup as? MarkupEditor).directions.runs.isEmpty, "one word is one pass")
         node.props["paragraphDirs"] = "rtl sideways"
-        node.applyTextArea()
+        node.applyTextArea(value: nil)
         XCTAssertEqual(directions(field, starts), [.rightToLeft, .leftToRight, .leftToRight])
         node.props["paragraphDirs"] = nil
-        node.applyTextArea()
+        node.applyTextArea(value: nil)
         XCTAssertEqual(directions(field, starts), [.leftToRight, .leftToRight, .leftToRight])
         XCTAssertEqual(field.string, source)
     }
@@ -604,10 +604,10 @@ final class MarkupEditorTests: XCTestCase {
         node.applyStyle(["direction": .string("rtl")])
         XCTAssertEqual(directions(field, [0, 6]), [.rightToLeft, .rightToLeft])
         node.props["paragraphDirs"] = "ltr"
-        node.applyTextArea()
+        node.applyTextArea(value: nil)
         XCTAssertEqual(directions(field, [0, 6]), [.leftToRight, .leftToRight])
         node.props["paragraphDirs"] = "ltr x"
-        node.applyTextArea()
+        node.applyTextArea(value: nil)
         XCTAssertEqual(directions(field, [0, 6]), [.leftToRight, .rightToLeft])
     }
 
@@ -619,7 +619,7 @@ final class MarkupEditorTests: XCTestCase {
         let editor = try XCTUnwrap(field.markup)
         XCTAssertEqual(editor.direction(at: 0), .leftToRight)
         node.props["paragraphDirs"] = "rtl"
-        node.applyTextArea()
+        node.applyTextArea(value: nil)
         XCTAssertEqual(editor.direction(at: 0), .rightToLeft)
     }
 
@@ -632,7 +632,7 @@ final class MarkupEditorTests: XCTestCase {
         node.props["atoms"] = #"[{"name":"mention","prefix":"@"}]"#
         node.props["atomFaces"] = #"[{"source":"@src/a.ts","label":"a.ts","icon":"","title":""}]"#
         node.props["paragraphDirs"] = "auto"
-        node.applyTextArea()
+        node.applyTextArea(value: nil)
         let starts = [0, 20, 28, 60]
         XCTAssertEqual(directions(field, starts), [.rightToLeft, .leftToRight, .rightToLeft, .leftToRight])
     }
@@ -643,7 +643,7 @@ final class MarkupEditorTests: XCTestCase {
         let (node, field, window, presenter, session) = styled("A\nب\nC", caret: 1)
         defer { window.close(); session.destroy(); _ = presenter }
         node.props["paragraphDirs"] = "ltr rtl ltr"
-        node.applyTextArea()
+        node.applyTextArea(value: nil)
         let manager = try XCTUnwrap(field.undoManager)
         manager.removeAllActions()
         field.setSelectedRange(NSRange(location: 1, length: 4))
@@ -674,7 +674,7 @@ final class MarkupEditorTests: XCTestCase {
             let (node, field, window, presenter, session) = styled("A\nب\nC", caret: 1)
             defer { window.close(); session.destroy(); _ = presenter }
             node.props["paragraphDirs"] = "ltr rtl ltr"
-            node.applyTextArea()
+            node.applyTextArea(value: nil)
             let manager = try XCTUnwrap(field.undoManager)
             manager.removeAllActions()
             field.setSelectedRange(NSRange(location: 1, length: 4))
@@ -691,7 +691,7 @@ final class MarkupEditorTests: XCTestCase {
             let (node, field, window, presenter, session) = styled("A\nQ", caret: 1)
             defer { window.close(); session.destroy(); _ = presenter }
             node.props["paragraphDirs"] = "ltr rtl"
-            node.applyTextArea()
+            node.applyTextArea(value: nil)
             field.setSelectedRange(NSRange(location: 1, length: 2))
             field.deleteBackward(nil)
             field.insertNewline(nil)
@@ -703,13 +703,13 @@ final class MarkupEditorTests: XCTestCase {
             let (node, field, window, presenter, session) = styled("A\nB", caret: 3)
             defer { window.close(); session.destroy(); _ = presenter }
             node.props["paragraphDirs"] = "ltr"
-            node.applyTextArea()
+            node.applyTextArea(value: nil)
             let manager = try XCTUnwrap(field.undoManager)
             manager.removeAllActions()
             field.insertText("C", replacementRange: typed)
             node.props["value"] = field.string
             node.props["paragraphDirs"] = "rtl"
-            node.applyTextArea()
+            node.applyTextArea(value: node.props["value"])
             field.breakUndoCoalescing()
             manager.undo()
             XCTAssertEqual(field.string, "A\nB")
@@ -723,18 +723,18 @@ final class MarkupEditorTests: XCTestCase {
         let (node, field, window, presenter, session) = styled("A\rب\r\nC")
         defer { window.close(); session.destroy(); _ = presenter }
         node.props["paragraphDirs"] = "ltr rtl ltr"
-        node.applyTextArea()
+        node.applyTextArea(value: nil)
         XCTAssertEqual(field.string, "A\rب\r\nC")
         XCTAssertEqual(directions(field, [0, 2, 5]), [.leftToRight, .rightToLeft, .leftToRight])
         node.props["paragraphDirs"] = "auto"
-        node.applyTextArea()
+        node.applyTextArea(value: nil)
         XCTAssertEqual(directions(field, [0, 2, 5]), [.leftToRight, .rightToLeft, .leftToRight])
         node.props["paragraphDirs"] = "ltr rtl"
         node.props["value"] = "\u{E9}\nب"
-        node.applyTextArea()
+        node.applyTextArea(value: node.props["value"])
         XCTAssertEqual(directions(field, [0, 2]), [.leftToRight, .rightToLeft])
         node.props["value"] = "e\u{301}\nب"
-        node.applyTextArea()
+        node.applyTextArea(value: node.props["value"])
         XCTAssertEqual(field.string.utf16.count, 4)
         XCTAssertEqual(directions(field, [0, 3]), [.leftToRight, .rightToLeft])
     }
@@ -746,7 +746,7 @@ final class MarkupEditorTests: XCTestCase {
             let (node, field, window, presenter, session) = styled("A\nب\nC", caret: 1)
             defer { window.close(); session.destroy(); _ = presenter }
             node.props["paragraphDirs"] = "ltr rtl ltr"
-            node.applyTextArea()
+            node.applyTextArea(value: nil)
             let manager = try XCTUnwrap(field.undoManager)
             manager.removeAllActions()
             let none = NSRange(location: NSNotFound, length: 0)
@@ -785,7 +785,7 @@ final class MarkupEditorTests: XCTestCase {
         let (node, field, window, presenter, session) = styled("A\nب\nC", caret: 1)
         defer { window.close(); session.destroy(); _ = presenter }
         node.props["paragraphDirs"] = "ltr rtl ltr"
-        node.applyTextArea()
+        node.applyTextArea(value: nil)
         let manager = try XCTUnwrap(field.undoManager)
         manager.removeAllActions()
         field.setSelectedRange(NSRange(location: 1, length: 2))
@@ -807,7 +807,7 @@ final class MarkupEditorTests: XCTestCase {
         let (node, field, window, presenter, session) = styled("A\nب\nC", caret: 3)
         defer { window.close(); session.destroy(); _ = presenter }
         node.props["paragraphDirs"] = "ltr rtl ltr"
-        node.applyTextArea()
+        node.applyTextArea(value: nil)
         let manager = try XCTUnwrap(field.undoManager)
         manager.removeAllActions()
         field.setSelectedRange(NSRange(location: 3, length: 0))
@@ -815,7 +815,7 @@ final class MarkupEditorTests: XCTestCase {
         XCTAssertEqual(field.string, "A\nب\n\nC")
         node.props["value"] = field.string
         node.props["paragraphDirs"] = "ltr ltr rtl ltr"
-        node.applyTextArea()
+        node.applyTextArea(value: node.props["value"])
         field.setSelectedRange(NSRange(location: 2, length: 2))
         turn(manager) { field.deleteBackward(nil) }
         XCTAssertEqual(field.string, "A\n\nC")
@@ -858,7 +858,7 @@ final class MarkupEditorTests: XCTestCase {
         defer { window.close(); session.destroy(); _ = presenter }
         node.applyStyle(["direction": .string("rtl")])
         node.props["paragraphDirs"] = "auto"
-        node.applyTextArea()
+        node.applyTextArea(value: nil)
         for caret in [20, 2] {
             field.setSelectedRange(NSRange(location: caret, length: 0))
             node.restyleMarkup()
@@ -872,7 +872,7 @@ final class MarkupEditorTests: XCTestCase {
         let (node, field, window, presenter, session) = styled("A\nب\nC", caret: 1)
         defer { window.close(); session.destroy(); _ = presenter }
         node.props["paragraphDirs"] = "ltr rtl ltr"
-        node.applyTextArea()
+        node.applyTextArea(value: nil)
         XCTAssertEqual(directions(field, [0, 2, 4]), [.leftToRight, .rightToLeft, .leftToRight])
         // Return at the end of the first line: the new line takes the word above it, and ب keeps its own.
         field.setSelectedRange(NSRange(location: 1, length: 0))
@@ -897,7 +897,7 @@ final class MarkupEditorTests: XCTestCase {
         // The app's next words go by line number again.
         node.props["value"] = field.string
         node.props["paragraphDirs"] = "rtl"
-        node.applyTextArea()
+        node.applyTextArea(value: node.props["value"])
         XCTAssertEqual(directions(field, [0, 2, 6]), [.rightToLeft, .rightToLeft, .rightToLeft])
     }
 }
@@ -944,7 +944,7 @@ final class MarkupEditorIOSTests: XCTestCase {
         p.fieldSelections.onReplacement = { id, value, s in
             replaced.append("\(value) \(s.start)-\(s.end) \(p.fieldSelections.input(id)?.data ?? "nil")")
             node.props["value"] = value
-            node.applyTextArea()
+            node.applyTextArea(value: node.props["value"])
         }
         XCTAssertTrue(f.becomeFirstResponder())
         let manager = try XCTUnwrap(f.undoManager)
@@ -1006,7 +1006,7 @@ final class MarkupEditorIOSTests: XCTestCase {
         p.onInput = { id, value in
             heard.append("input \(value) \(p.fieldSelections.reported(id, value)?.start ?? -1) \(p.fieldSelections.input(id)?.inputType ?? "")")
             node.props["value"] = value
-            node.applyTextArea()
+            node.applyTextArea(value: node.props["value"])
         }
         XCTAssertTrue(f.becomeFirstResponder())
         f.selectedRange = NSRange(location: 5, length: 0)

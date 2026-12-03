@@ -133,7 +133,7 @@ final class AtomPictureMacTests: XCTestCase {
         node.props["value"] = "Ask " + cite + " now"
         node.props["atoms"] = atoms
         node.props["atomFaces"] = faces
-        node.applyTextArea()
+        node.applyTextArea(value: node.props["value"])
         node.layoutTextArea()
         let window = NSWindow(contentRect: node.frame, styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false

@@ -34,7 +34,7 @@ extension NodeView {
         fieldWaits = false
         makeField()
         applyFieldStyle()
-        if let field { applyField(field, set: props, clear: []) }
+        if let field { applyField(field, value: props["value"]) }
         layoutField()
     }
     /// HTML's `enterkeyhint` as UIKit's return key, for an `input` and a
@@ -50,14 +50,13 @@ extension NodeView {
         default: unsaid
         }
     }
-    /// The props an `input`'s field shows: `set` and `clear` are what changed.
-    func applyField(_ f: UITextField, set: [String: String], clear: [String]) {
+    func applyField(_ f: UITextField, value: String?, emojiPickerChanged: Bool = false) {
         #if os(iOS)
         f.pasteDelegate = FieldSelections.tracks(self) ? self : nil
         #endif
         f.tintColor = fieldTint
-        if (set["emojiPicker"] != nil || clear.contains("emojiPicker")), f.isFirstResponder { f.reloadInputViews() }
-        if let v = props["value"] { writeValue(v, into: f) }
+        if emojiPickerChanged, f.isFirstResponder { f.reloadInputViews() }
+        if let value { writeValue(value, into: f) }
         applyPlaceholder(f); applyFieldName(f)
         // The web's `type` and `inputmode`, as UIKit spells them.
         let type = props["type"] ?? "text"
@@ -102,7 +101,7 @@ extension NodeView {
         // the web's keyboard stays its own.
         f.returnKeyType = NodeView.returnKey(props["enterKeyHint"], unsaid: type == "search" ? .search : .done)
         f.isEnabled = !disabled
-        if headerField != nil { presenter?.menus.promptInputChanged(self) } // a prompt's field stands in for it (PromptFieldIOS.swift)
+        if headerField != nil { presenter?.menus.promptInputChanged(self, value: value) }
         if isNativeTextControl { styleNativeField() }
         updateNumberStepper() // the platform's stepping control for `type="number"` (LLP 1116.007 D4)
     }

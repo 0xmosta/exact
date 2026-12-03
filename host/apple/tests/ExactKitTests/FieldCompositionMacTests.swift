@@ -62,6 +62,25 @@ final class FieldCompositionMacTests: XCTestCase {
         editor.setMarkedText("", selectedRange: NSRange(location: 0, length: 0), replacementRange: none)
     }
 
+    func testOnlyAValueWriteReplacesAnUncommittedDraft() throws {
+        for kind in ["input", "textarea"] {
+            let (node, editor, heard) = try fixture(kind, props: ["value": "saved"], echo: nil)
+            editor.insertText(" draft", replacementRange: none)
+            let selection = editor.selectedRange()
+            XCTAssertEqual(heard.inputs, ["saved draft"], kind)
+
+            node.applyProps(set: ["accessibilityLabel": "Editing"], clear: [])
+            XCTAssertEqual(editor.string, "saved draft", kind)
+            XCTAssertEqual(editor.selectedRange(), selection, kind)
+
+            node.applyProps(set: ["value": "saved"], clear: [])
+            XCTAssertEqual(editor.string, "saved", kind)
+
+            node.applyProps(set: [:], clear: ["value"])
+            XCTAssertEqual(editor.string, "", kind)
+        }
+    }
+
     func testFilteredRangeKeepsItsBackwardDirection() throws {
         for kind in ["input", "textarea"] {
             let (node, _, _) = try fixture(kind, props: ["value": "ab47cd"], echo: { $0.filter(\.isNumber) })

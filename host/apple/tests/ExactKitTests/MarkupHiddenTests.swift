@@ -40,7 +40,7 @@ final class MarkupHiddenTests: XCTestCase {
         node.props["markup"] = "markdown"
         node.props["value"] = text
         node.handlers = ["input"]
-        node.applyTextArea()
+        node.applyTextArea(value: node.props["value"])
         node.layoutTextArea()
         let window = NSWindow(contentRect: node.frame, styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false

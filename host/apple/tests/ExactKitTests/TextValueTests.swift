@@ -55,12 +55,12 @@ final class TextValueTests: XCTestCase {
         let node = NodeView(id: 3, kind: "textarea", presenter: p)
         node.makeTextArea()
         let f = node.textArea!
-        node.props["value"] = "hello world"; node.applyTextArea()
+        node.applyProps(set: ["value": "hello world"], clear: [])
         f.setSelectedRange(NSRange(location: 5, length: 0))
-        node.props["value"] = "hello world!"; node.applyTextArea()
+        node.applyProps(set: ["value": "hello world!"], clear: [])
         XCTAssertEqual(f.string, "hello world!")
         XCTAssertEqual(f.selectedRange(), NSRange(location: 5, length: 0))
-        node.props["value"] = "Well, hello world!"; node.applyTextArea()
+        node.applyProps(set: ["value": "Well, hello world!"], clear: [])
         XCTAssertEqual(f.selectedRange(), NSRange(location: 11, length: 0))
     }
     #endif

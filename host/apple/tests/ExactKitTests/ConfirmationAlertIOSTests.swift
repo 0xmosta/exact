@@ -386,7 +386,11 @@ final class ConfirmationAlertIOSTests: XCTestCase {
         field.text = "Kick"
         field.sendActions(for: .editingChanged)
         XCTAssertEqual(events, ["input 20 Kick"])
-        p.apply(wireBatch([["op": "props", "id": 4, "set": ["disabled": "true"]]]))
+        p.apply(wireBatch([
+            ["op": "props", "id": 20, "set": ["accessibilityLabel": "Edited name"]],
+            ["op": "props", "id": 4, "set": ["disabled": "true"]],
+        ]))
+        XCTAssertEqual(field.text, "Kick")
         XCTAssertNotNil(p.menus.observation(), "still presented")
         XCTAssertFalse(alert.actions[1].isEnabled, "Save follows its author's disabled")
         p.apply(wireBatch([["op": "props", "id": 4, "clear": ["disabled"]]]))

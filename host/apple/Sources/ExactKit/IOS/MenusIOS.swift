@@ -1279,8 +1279,8 @@ package final class MenuHost {
     }
     /// The input `node`'s props were written: the prompt field standing in
     /// for it, if one shows, takes them (`PromptField.write`).
-    func promptInputChanged(_ node: NodeView) {
-        confirmation?.fields.first { $0.node === node }?.write()
+    func promptInputChanged(_ node: NodeView, value: String?) {
+        confirmation?.fields.first { $0.node === node }?.write(value: value)
     }
     /// A prompt: an alertdialog with a text field (`PromptField`). Every
     /// action may be disabled while it opens (Save, until a name is typed):

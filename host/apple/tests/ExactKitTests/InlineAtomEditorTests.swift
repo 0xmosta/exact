@@ -132,7 +132,7 @@ final class InlineAtomEditorMacTests: XCTestCase {
         node.props["atoms"] = kinds
         node.props["atomFaces"] = face
         node.handlers = ["input", "atompress"]
-        node.applyTextArea()
+        node.applyTextArea(value: node.props["value"])
         node.layoutTextArea()
         let window = NSWindow(contentRect: node.frame, styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
@@ -291,7 +291,7 @@ final class InlineAtomEditorMacTests: XCTestCase {
         node.props["atoms"] = kinds
         node.props["atomFaces"] = faces
         node.handlers = ["input", "atompress"]
-        node.applyTextArea()
+        node.applyTextArea(value: node.props["value"])
         node.layoutTextArea()
         let f = node.textArea as! TextArea
         node.restyleMarkup()
@@ -677,7 +677,7 @@ final class InlineAtomEditorMacTests: XCTestCase {
             let (node, f, window) = editor(faces: iconFace(direction))
             defer { window.close() }
             node.props["paragraphDirs"] = "rtl"
-            node.applyTextArea()
+            node.applyTextArea(value: nil)
             let manager = try XCTUnwrap(f.textLayoutManager)
             var drawn: (AtomAttachment, [NSAttributedString.Key: Any])?
             manager.enumerateTextLayoutFragments(from: manager.documentRange.location, options: [.ensuresLayout]) { fragment in
@@ -845,7 +845,7 @@ final class InlineAtomEditorMacTests: XCTestCase {
         defer { window.close() }
         XCTAssertEqual(f.atomElements.count, 1)
         node.props["markup"] = nil
-        node.applyTextArea()
+        node.applyTextArea(value: nil)
         XCTAssertNil(f.markup)
         XCTAssertTrue(f.atomElements.isEmpty, "no element for an atom that is not drawn")
         XCTAssertEqual(f.view(f, stringForToolTip: 0, point: .zero, userData: nil), "")
@@ -890,7 +890,7 @@ final class InlineAtomEditorMacTests: XCTestCase {
         window.makeFirstResponder(nil)
         f.setSelectedRange(NSRange(location: 0, length: 0))
         node.props["disabled"] = "true"
-        node.applyTextArea()
+        node.applyTextArea(value: nil)
         XCTAssertFalse(f.pressAtom(atomRange))
         XCTAssertFalse(staleElement.accessibilityPerformPress())
         XCTAssertFalse(window.firstResponder === f)
@@ -898,7 +898,7 @@ final class InlineAtomEditorMacTests: XCTestCase {
 
         node.props["disabled"] = nil
         node.props["inert"] = "true"
-        node.applyTextArea()
+        node.applyTextArea(value: nil)
         presenter.inputGates.refresh([node])
         XCTAssertFalse(f.isSelectable, "inert clears isSelectable on macOS")
         XCTAssertFalse(f.pressAtom(atomRange))
@@ -908,13 +908,13 @@ final class InlineAtomEditorMacTests: XCTestCase {
         // Synchronous focus handler clearing the value must not throw NSRangeException.
         node.props["inert"] = nil
         node.handlers.insert("focus")
-        node.applyTextArea()
+        node.applyTextArea(value: nil)
         presenter.inputGates.refresh([node])
         XCTAssertTrue(f.isSelectable)
         presenter.onFocus = { [weak node] id in
             guard id == 3, let node else { return }
             node.props["value"] = ""
-            node.applyTextArea()
+            node.applyTextArea(value: node.props["value"])
         }
         XCTAssertFalse(f.pressAtom(atomRange))
 

@@ -115,9 +115,9 @@ final class PromptField: NSObject, UITextFieldDelegate {
 
     /// The input's props were written (`NodeView.applyProps`): its value, as
     /// into its own field (a composition stands), and its enablement.
-    func write() {
+    func write(value: String?) {
         guard let node, let field, presenter?.views[node.id] === node else { return }
-        if let value = node.props["value"] { node.writeValue(value, into: field) }
+        if let value { node.writeValue(value, into: field) }
         field.isEnabled = !node.disabled
     }
 
