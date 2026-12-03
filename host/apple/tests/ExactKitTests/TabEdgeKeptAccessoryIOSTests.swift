@@ -7,6 +7,63 @@ import XCTest
 /// LLP 1083.000 D4 and LLP 1075.003 §9.17 over `scripts/fixtures/tab-edge.contract`: the rows below the panels and
 /// the accessory UIKit keeps where the tab bar was while the bar hides.
 extension TabEdgeIOSTests {
+    /// The colour the window shows at `point` of `view`: as the screen has it, or with what this turn changed
+    /// (`settled`).
+    func shown(_ view: UIView, at point: CGPoint, settled: Bool = false) throws -> [Int] {
+        let window = try XCTUnwrap(view.window), format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        var drew = false
+        let pixel = UIGraphicsImageRenderer(bounds: CGRect(origin: view.convert(point, to: window), size: CGSize(width: 1, height: 1)), format: format).image { _ in
+            drew = window.drawHierarchy(in: window.bounds, afterScreenUpdates: settled)
+        }
+        let paint = try XCTUnwrap(drew ? pixel.cgImage.flatMap { SharePictureCase.rgba($0, x: 0, y: 0) } : nil, "the window drew nothing")
+        return [Int(paint.0), Int(paint.1), Int(paint.2)]
+    }
+
+    /// Waits until the screen shows the accessory's brown row and UIKit's fade of it in has ended. The accessory's
+    /// cover is the screen's picture of the row, and a drawing of the row's layers holds the fade's opacity.
+    func waitForTheScreen(toShow content: UIView) {
+        let point = CGPoint(x: content.bounds.maxX - 20, y: content.bounds.midY)
+        waitFor("the screen shows the row", facts: { "\((try? self.shown(content, at: point)) ?? []), \(content.layer.animationKeys() ?? [])" }) {
+            content.layer.animationKeys()?.isEmpty != false && (try? self.shown(content, at: point)) == [101, 67, 33]
+        }
+    }
+
+    /// The colour the accessory's cover shows at `point` in its bounds, over green in the window. The screen's
+    /// picture shows the same wherever it is, and keeps no pixels a test can read.
+    func paint(of cover: UIView, at point: CGPoint) throws -> [Int] {
+        let under = UIView(frame: cover.bounds)
+        under.backgroundColor = .green
+        under.addSubview(cover)
+        try XCTUnwrap(window).addSubview(under)
+        defer { under.removeFromSuperview() }
+        return try shown(cover, at: point, settled: true)
+    }
+
+    /// The accessory's cover is the screen's picture of it, which shows what a drawing of the row's layers leaves
+    /// out: a video, a Metal surface, the colour UIKit gives text on its glass. The screen has none of a row out
+    /// of the window, whose layers are drawn, its own transform included.
+    func testTheCoverIsTheScreensPictureAndADrawingWhereItHasNone() throws {
+        guard #available(iOS 26.0, *) else { throw XCTSkip("bottomAccessory is iOS 26") }
+        guard hostedWindowScene() != nil else { throw missing("scene", "UIKit lays the accessory out as in an app only in a scene's window") }
+        _ = try fixture(wholeScreen: true)
+        let (_, content, mini) = try accessory()
+        waitForTheScreen(toShow: content)
+        let accessory = try XCTUnwrap(content as? TabAccessoryContent)
+        accessory.freeze()
+        XCTAssertFalse(try XCTUnwrap(accessory.picture) is UIImageView, "the screen's picture of a row it shows")
+        accessory.thaw()
+        content.removeFromSuperview()
+        mini.transform = CGAffineTransform(scaleX: 0.5, y: 0.5)
+        accessory.freeze()
+        let drawn = try XCTUnwrap(accessory.picture as? UIImageView, "a drawing of a row the screen does not show: \(content.subviews)")
+        let image = try XCTUnwrap(drawn.image?.cgImage), scale = try XCTUnwrap(drawn.image?.scale)
+        let edge = try XCTUnwrap(SharePictureCase.rgba(image, x: Int((drawn.bounds.maxX - 20) * scale), y: Int(drawn.bounds.midY * scale)))
+        let middle = try XCTUnwrap(SharePictureCase.rgba(image, x: Int(drawn.bounds.midX * scale), y: Int(drawn.bounds.midY * scale)))
+        XCTAssertEqual(edge.3, 0, "outside the row at half its size")
+        XCTAssertEqual([Int(middle.0), Int(middle.1), Int(middle.2)], [101, 67, 33], "inside it")
+    }
+
     /// While the bar hides, by select mode's hidden tablist or an app's hatch, UIKit moves the accessory into the
     /// bar's place and the tablist keeps its room: the rows end at the accessory's top, each takes its own touches,
     /// the accessory takes its own, and the route's stack ends at the highest row. The room is the shown bar's again

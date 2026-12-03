@@ -72,9 +72,18 @@ final class TabAccessoryContent: UIView, RelayMount {
     /// element away calls this before its ops hide or dismantle it.
     func freeze() {
         guard picture == nil, let node, holds, !node.isHidden, !bounds.isEmpty else { return }
-        // The content view's layers as shown now, within the bounds UIKit clips to, the element's transform and
-        // running animations included: the render server has no snapshot of a view it has not shown yet
-        let picture = GlassDeparture.picture(of: self)
+        // The render server's snapshot of the tab container across the content view: the page behind, UIKit's
+        // glass and the element as the screen shows them, which stay as they were for the exit. Only there is
+        // the element whole: UIKit colours text on its glass in the render server, which also draws a video and
+        // a Metal surface, so a snapshot of the content view alone has no text, and a drawing of its layers has
+        // white text and no video. A content view out of the window has no snapshot: its layers are drawn, within
+        // the bounds UIKit clips to, the element's transform and running animations included
+        let screen = controller?.viewIfLoaded.flatMap { tabs in
+            window != nil && isDescendant(of: tabs)
+                ? tabs.resizableSnapshotView(from: NativeGeometry.bounds(of: self, in: tabs), afterScreenUpdates: false, withCapInsets: .zero) : nil
+        }
+        let picture = screen ?? GlassDeparture.picture(of: self)
+        picture.isUserInteractionEnabled = false
         picture.accessibilityElementsHidden = true
         addSubview(picture)
         self.picture = picture

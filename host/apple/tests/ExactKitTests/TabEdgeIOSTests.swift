@@ -12,7 +12,7 @@ import XCTest
 /// screen's bottom. A plain `scroll`, a plain `list` and a grouped `list`,
 /// each at a tab's root and pushed inside a tab.
 final class TabEdgeIOSTests: XCTestCase {
-    private var window: UIWindow?
+    var window: UIWindow?
     private var session: ExactSession?
 
     override func tearDown() {
@@ -444,7 +444,7 @@ final class TabEdgeIOSTests: XCTestCase {
 
     /// The mini player the tablist names (`navigationTabAccessory`) as UIKit's tab bar accessory (LLP 1075.003 §9.17).
     @available(iOS 26.0, *)
-    private func accessory(_ name: String = "mini-player", by button: String = "use-accessory") throws -> (tabs: UITabBarController, content: UIView, mini: NodeView) {
+    func accessory(_ name: String = "mini-player", by button: String = "use-accessory") throws -> (tabs: UITabBarController, content: UIView, mini: NodeView) {
         let navigation = try XCTUnwrap(session).presenter.navigationHost
         try tap("tab-grid", route: "grid")
         try press(button, route: "grid")
@@ -607,11 +607,11 @@ final class TabEdgeIOSTests: XCTestCase {
         guard hostedWindowScene() != nil else { throw missing("scene", "UIKit lays the accessory out as in an app only in a scene's window") }
         let session = try fixture(wholeScreen: true), tabs = try XCTUnwrap(session.presenter.navigationHost.tabController)
         let (_, content, mini) = try accessory()
-        // The batch destroys the row, which the accessory drew before its ops ran
+        // The batch destroys the row, which the accessory pictured before its ops ran
         try press("drop-accessory", route: "grid")
         waitFor("the accessory goes with its row") { tabs.bottomAccessory == nil && session.presenter.views[mini.id] == nil }
         let left = content.subviews.filter { !($0 is NodeView) }
-        XCTAssertTrue(left.count == 1 && left[0] is UIImageView && left[0].accessibilityElementsHidden, "the row's picture stays for UIKit's exit: \(content.subviews)")
+        XCTAssertTrue(left.count == 1 && left[0].accessibilityElementsHidden, "the row's picture stays for UIKit's exit: \(content.subviews)")
         XCTAssertTrue(!content.isUserInteractionEnabled && content.accessibilityElementsHidden, "the leaving accessory takes no touch and VoiceOver passes it")
     }
 
@@ -622,31 +622,32 @@ final class TabEdgeIOSTests: XCTestCase {
         guard hostedWindowScene() != nil else { throw missing("scene", "UIKit lays the accessory out as in an app only in a scene's window") }
         let tabs = try XCTUnwrap(try fixture(wholeScreen: true).presenter.navigationHost.tabController)
         let (_, content, _) = try accessory("exit-player", by: "use-exit-accessory")
+        waitForTheScreen(toShow: content)
         try press("drop-exit-row", route: "grid")
         waitFor("the accessory goes as the row's exit begins") { tabs.bottomAccessory == nil }
-        let picture = try XCTUnwrap(content.subviews.compactMap { $0 as? UIImageView }.first, "\(content.subviews)")
-        let image = try XCTUnwrap(picture.image?.cgImage), scale = try XCTUnwrap(picture.image?.scale)
-        let paint = try XCTUnwrap(SharePictureCase.rgba(image, x: Int((picture.bounds.maxX - 20) * scale), y: Int(picture.bounds.midY * scale)))
-        XCTAssertEqual([Int(paint.0), Int(paint.1), Int(paint.2)], [101, 67, 33], "the row as it was, not its exit's first frame")
+        let picture = try XCTUnwrap((content as? TabAccessoryContent)?.picture, "\(content.subviews)")
+        XCTAssertEqual(try paint(of: picture, at: CGPoint(x: picture.bounds.maxX - 20, y: picture.bounds.midY)), [101, 67, 33], "the row as it was, not its exit's first frame")
     }
 
-    /// The picture is the content view's layers as shown, the row's own transform included.
+    /// The picture is the accessory as the screen shows it, the row's own transform included.
     func testThePictureKeepsTheRowsTransform() throws {
         guard #available(iOS 26.0, *) else { throw XCTSkip("bottomAccessory is iOS 26") }
         guard hostedWindowScene() != nil else { throw missing("scene", "UIKit lays the accessory out as in an app only in a scene's window") }
         _ = try fixture(wholeScreen: true)
         let (_, content, mini) = try accessory()
-        let accessory = try XCTUnwrap(content as? TabAccessoryContent)
+        waitForTheScreen(toShow: content)
+        let accessory = try XCTUnwrap(content as? TabAccessoryContent), edge = CGPoint(x: content.bounds.maxX - 20, y: content.bounds.midY)
         mini.transform = CGAffineTransform(scaleX: 0.5, y: 0.5)
+        waitFor("the screen shows the row at half its size", facts: { "\((try? self.shown(content, at: edge)) ?? [])" }) {
+            (try? self.shown(content, at: edge)).map { $0 != [101, 67, 33] } ?? false
+        }
         accessory.freeze()
         mini.transform = .identity
         defer { accessory.thaw() }
-        let picture = try XCTUnwrap(content.subviews.compactMap { $0 as? UIImageView }.first, "\(content.subviews)")
-        let image = try XCTUnwrap(picture.image?.cgImage), scale = try XCTUnwrap(picture.image?.scale)
-        let edge = try XCTUnwrap(SharePictureCase.rgba(image, x: Int((picture.bounds.maxX - 20) * scale), y: Int(picture.bounds.midY * scale)))
-        let middle = try XCTUnwrap(SharePictureCase.rgba(image, x: Int(picture.bounds.midX * scale), y: Int(picture.bounds.midY * scale)))
-        XCTAssertEqual(edge.3, 0, "outside the row at half its size")
-        XCTAssertEqual([Int(middle.0), Int(middle.1), Int(middle.2)], [101, 67, 33], "inside it")
+        let picture = try XCTUnwrap(accessory.picture, "\(content.subviews)")
+        let past = try paint(of: picture, at: edge)
+        XCTAssertFalse([[101, 67, 33], [0, 255, 0]].contains(past), "the tab container's glass past the row at half its size, where a picture of the content view alone is clear: \(past)")
+        XCTAssertEqual(try paint(of: picture, at: CGPoint(x: picture.bounds.midX, y: picture.bounds.midY)), [101, 67, 33], "inside it")
     }
 
     /// While UIKit's content view is out of the window, the claimed row shows nowhere: it stays an open box with no
@@ -832,16 +833,15 @@ final class TabEdgeIOSTests: XCTestCase {
         guard hostedWindowScene() != nil else { throw missing("scene", "UIKit lays the accessory out as in an app only in a scene's window") }
         let tabs = try XCTUnwrap(try fixture(wholeScreen: true).presenter.navigationHost.tabController)
         let (_, content, _) = try accessory()
-        // The batch hides the row and paints it black: the picture is drawn before its ops ran
+        waitForTheScreen(toShow: content)
+        // The batch hides the row and paints it black: the picture is taken before its ops ran
         try press("hide-player", route: "grid")
         waitFor("the accessory goes with the row's box") { tabs.bottomAccessory == nil }
-        let picture = try XCTUnwrap(content.subviews.compactMap { $0 as? UIImageView }.first, "\(content.subviews)")
-        let image = try XCTUnwrap(picture.image?.cgImage), scale = try XCTUnwrap(picture.image?.scale)
-        let paint = try XCTUnwrap(SharePictureCase.rgba(image, x: Int((picture.bounds.maxX - 20) * scale), y: Int(picture.bounds.midY * scale)))
-        XCTAssertEqual([Int(paint.0), Int(paint.1), Int(paint.2)], [101, 67, 33], "the row as it was, before the batch")
+        let picture = try XCTUnwrap((content as? TabAccessoryContent)?.picture, "\(content.subviews)")
+        XCTAssertEqual(try paint(of: picture, at: CGPoint(x: picture.bounds.maxX - 20, y: picture.bounds.midY)), [101, 67, 33], "the row as it was, before the batch")
     }
 
-    /// A batch that projects nothing (a scroller's rows) still reaches the accessory once it ends: a picture drawn for
+    /// A batch that projects nothing (a scroller's rows) still reaches the accessory once it ends: a picture taken for
     /// it goes, and the accessory follows its authored ancestors' `aria-hidden` and inertness.
     func testABatchThatProjectsNothingStillReachesTheAccessory() throws {
         guard #available(iOS 26.0, *) else { throw XCTSkip("bottomAccessory is iOS 26") }
@@ -849,7 +849,7 @@ final class TabEdgeIOSTests: XCTestCase {
         let presenter = try fixture(wholeScreen: true).presenter
         let (_, content, mini) = try accessory()
         let area = try node("player-area"), nothing = Batch(ops: [], timers: false, motion: false, clock: nil, error: nil)
-        let pictured = { content.subviews.contains { $0 is UIImageView } }
+        let pictured = { content.subviews.contains { !($0 is NodeView) } }
         try XCTUnwrap(content as? TabAccessoryContent).freeze()
         XCTAssertTrue(pictured(), "a picture covers the row")
         presenter.apply(nothing)
