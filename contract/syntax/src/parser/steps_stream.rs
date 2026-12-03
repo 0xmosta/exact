@@ -48,6 +48,51 @@ impl StreamRow {
 }
 
 impl Parser {
+    /// Parse `hold fetch "<prefix>" [method <METHOD>]` or `release fetch "<prefix>" [method <METHOD>]` (LLP 1158.000).
+    pub(super) fn hold_or_release_fetch(&mut self, hold: bool, span: Span) -> R<Step> {
+        let verb = if hold { "hold fetch" } else { "release fetch" };
+        self.expect_word("fetch")?;
+        let prefix = self.launch_str(verb, "a URL prefix")?;
+        if prefix.contains(['\t', '\r', '\n']) {
+            return Err(SyntaxError {
+                id: "syntax-expected-step",
+                message: format!("{verb}: URL prefix cannot contain tabs or newlines"),
+                span,
+            });
+        }
+        let method = if self.at_ident("method") {
+            self.next();
+            let (name, mspan) = self.ident()?;
+            if name.is_empty()
+                || !name
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+.^_`|~-".contains(&b))
+            {
+                return Err(SyntaxError {
+                    id: "syntax-expected-step",
+                    message: format!("{verb}: method must be an HTTP token"),
+                    span: mspan,
+                });
+            }
+            Some(name.to_ascii_uppercase())
+        } else {
+            None
+        };
+        Ok(if hold {
+            Step::HoldFetch {
+                prefix,
+                method,
+                span,
+            }
+        } else {
+            Step::ReleaseFetch {
+                prefix,
+                method,
+                span,
+            }
+        })
+    }
+
     /// Parse `answer stream "<prefix>" [method <METHOD>] with <status> [header "<k>" "<v>"]…`
     /// with either an optional indented schedule block (streaming 2xx) or an inline buffered body.
     pub(super) fn answer_stream(&mut self, span: Span) -> R<Step> {

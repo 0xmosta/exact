@@ -17,7 +17,7 @@ import { perfDelta } from './agent-inspect.mjs';
 import { compareWithFreshBuild } from './agent-rebuild.mjs';
 import { backendClock, backendClockNote, backendHead } from './agent-backend-clock.mjs';
 import { driveStore, faultSpecOf, launchFacts, unsupportedPlatformView } from './agent-launch.mjs';
-import { NO_FAILURES, failureMark, unarranged, churnLines } from './agent-launch-facts.mjs';
+import { NO_FAILURES, failureMark, unarranged, churnLines, leadingFaultStep, runFaultStep } from './agent-launch-facts.mjs';
 export { NO_FAILURES, failureMark, unarranged, churnLines } from './agent-launch-facts.mjs';
 import { macAppGroup, macSandboxed } from './agent-build.mjs';
 import { resolveApp, webDist as defaultWebDist } from './app.mjs';
@@ -799,7 +799,7 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
     // Advice beside the verdict, never a failure: a `fail fetch` armed before the app's data first loaded (app farm
     // round 2: six builds read the failed first load as a broken app; a client that must sync once cannot open offline).
     const notes = [], shots = []; // `shots`: the paths of the test's own `screenshot` steps (verify --shots copies them)
-    for (const st of granted.length ? t.steps : []) if (['fail-fetch', 'pass-fetch', 'answer-stream', 'pass-stream'].includes(st.op) && !prefixMatchesGrants(st.prefix, granted)) notes.push(`line ${st.line}: \`${st.op.replace('-', ' ')} ${JSON.stringify(st.prefix)}\` names no origin app.ts fetches (its net.fetch grants: ${granted.join(', ')}), so it changes nothing`);
+    for (const st of granted.length ? t.steps : []) if (['fail-fetch', 'pass-fetch', 'hold-fetch', 'release-fetch', 'answer-stream', 'pass-stream'].includes(st.op) && !prefixMatchesGrants(st.prefix, granted)) notes.push(`line ${st.line}: \`${st.op.replace('-', ' ')} ${JSON.stringify(st.prefix)}\` names no origin app.ts fetches (its net.fetch grants: ${granted.join(', ')}), so it changes nothing`);
     const early = (st) => notes.push(`line ${st.line}: \`fail fetch ${JSON.stringify(st.prefix)}\` is armed before the app has loaded its data, so every first load to it fails; a client that must sync once before it works offline (Snapback4's) cannot open its data at all. To test going offline after a load, put \`clock data\` before it; a launch with no network is what it tests as written`);
     for (const st of t.steps) {
       if (st.op === 'before-data') beforeData = true;
@@ -807,15 +807,7 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
       else if (st.op === 'signed-in') sessions.push(st);
       else if (st.op === 'secret') secrets.push(st);
       else if (st.op === 'stored') stored.push([st.window ? '#window.' + st.name : st.name, st.json]);
-      else if (st.op === 'fail-fetch') { early(st); facts.failFetch = [facts.failFetch, st.times == null ? st.prefix : `${st.prefix}\t${st.times}`].filter(Boolean).join('\n'); if (st.times != null) armed.set(st.prefix, st.line); }
-      else if (st.op === 'fail-source') {
-        facts.failFetch = [facts.failFetch, faultSpecOf([{ family: 'source', prefix: st.source, ...(st.message != null ? { message: st.message } : {}), times: st.times ?? null, left: st.times ?? null, hits: 0, failureHits: 0, armed: true }])].filter(Boolean).join('\n');
-        if (st.times != null) armedSources.set(st.source, st.line);
-      }
-      else if (st.op === 'answer-source') {
-        facts.failFetch = [facts.failFetch, faultSpecOf([{ family: 'source', prefix: st.source, hasAnswer: true, answer: JSON.parse(st.json), times: null, left: null, hits: 0, failureHits: 0, armed: true }])].filter(Boolean).join('\n');
-      }
-      else if (st.op === 'answer-fetch' || st.op === 'answer-stream') facts.failFetch = [facts.failFetch, faultSpecOf([st.op === 'answer-stream' ? { family: 'stream', prefix: st.prefix, method: st.method, hits: 0, armed: true, stream: st.stream } : { prefix: st.prefix, method: st.method, hits: 0, armed: true, response: st.response }])].filter(Boolean).join('\n');
+      else if (leadingFaultStep(st, facts, armed, armedSources, early)) {}
       else if (st.op === 'size') facts.size = [st.width, st.height];
       else if (st.op === 'at') opensAt = st.value;
       else if (st.op === 'prefer-extension') retainSubstitute(st);
@@ -1070,52 +1062,13 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
             }
             break;
           case 'prefer': if (n >= leading) await prefer(st); break;
-          // A driver fault (LLP 1103): a leading one was a launch line; a later one arms (or re-arms) now, a `pass` stops it.
-          case 'fail-fetch': {
-            if (n < leading) break;
-            // Under `before data` nothing has loaded until a clock step (or a reload) waits for it.
-            if (beforeData && !loaded) early(st);
-            await unfired(st.prefix);
-            const r = await s.op({ op: 'prefer', faults: { fail: st.prefix, ...(st.times != null ? { times: st.times } : {}) } });
-            if (r?.error) throw new Error(r.error);
-            if (st.times != null) armed.set(st.prefix, st.line);
+          // Driver faults, fixtures and holds (LLP 1103, LLP 1158.000).
+          case 'fail-fetch': case 'answer-fetch': case 'pass-fetch':
+          case 'hold-fetch': case 'release-fetch':
+          case 'fail-source': case 'pass-source': case 'answer-source':
+          case 'answer-stream': case 'pass-stream': case 'drop-stream':
+            await runFaultStep(st, { s, n, leading, beforeData, loaded, host, early, unfired, unfiredSource, armed, armedSources, data });
             break;
-          }
-          case 'answer-fetch': {
-            if (n < leading) break;
-            if (st.method === undefined) await unfired(st.prefix);
-            const r = await s.op({ op: 'prefer', faults: { answer: st.prefix, method: st.method, response: st.response } });
-            if (r?.error) throw new Error(r.error);
-            break;
-          }
-          case 'pass-fetch': { const r = await s.op({ op: 'prefer', faults: { pass: st.prefix } }); if (r?.error) throw new Error(r.error); break; }
-          case 'fail-source': {
-            if (n < leading) break;
-            await unfiredSource(st.source);
-            const r = await s.op({ op: 'prefer', faults: { failSource: st.source, ...(st.message != null ? { message: st.message } : {}), ...(st.times != null ? { times: st.times } : {}) } });
-            if (r?.error) throw new Error(r.error);
-            if (st.times != null) armedSources.set(st.source, st.line);
-            break;
-          }
-          case 'pass-source': { const r = await s.op({ op: 'prefer', faults: { passSource: st.source } }); if (r?.error) throw new Error(r.error); break; }
-          case 'answer-source': {
-            if (n < leading) break;
-            const r = await s.op({ op: 'prefer', faults: { answerSource: st.source, value: JSON.parse(st.json) } });
-            if (r?.error) throw new Error(r.error);
-            if (!beforeData || loaded) await data();
-            break;
-          }
-          case 'answer-stream': { if (n < leading) break; const r = await s.op({ op: 'prefer', faults: { answerStream: st.prefix, method: st.method, stream: st.stream } }); if (r?.error) throw new Error(r.error); break; }
-          case 'pass-stream': { const r = await s.op({ op: 'prefer', faults: { passStream: st.prefix } }); if (r?.error) throw new Error(r.error); break; }
-          case 'drop-stream': {
-            const r = await s.op({ op: 'prefer', faults: { dropStream: st.prefix } }).catch(e => {
-              if (e.reply?.error) throw new Error(e.reply.error);
-              throw e;
-            });
-            if (r?.error) throw new Error(r.error);
-            if (r?.dropped !== true) throw new Error(`drop stream is unavailable on ${host}`);
-            break;
-          }
           case 'scroll': {
             const node = await s.find(st.target);
             await s.reveal(node.id);

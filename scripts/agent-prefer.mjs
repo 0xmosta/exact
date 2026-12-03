@@ -244,6 +244,16 @@ export async function preferWeb({ media, page, fold = {}, mode = {}, emulated, c
 }
 
 export function faultRequest(op, args) {
+  if (op === 'hold' || op === 'release') {
+    if (args[0] !== 'fetch' || !args[1] || /[\t\r\n]/.test(args[1])) {
+      throw new MalformedOperation(`${op} fetch <url-prefix> [method <METHOD>]`);
+    }
+    if (args.length === 2) return { op: 'prefer', faults: { [op]: args[1] } };
+    if (args.length === 4 && args[2] === 'method' && /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/.test(args[3])) {
+      return { op: 'prefer', faults: { [op]: args[1], method: args[3].toUpperCase() } };
+    }
+    throw new MalformedOperation(`${op} fetch <url-prefix> [method <METHOD>]`);
+  }
   if (args[0] === 'source' && args[1]) {
     if (op === 'pass') {
       if (args.length > 2) throw new MalformedOperation('pass source <name> takes nothing after the source name');

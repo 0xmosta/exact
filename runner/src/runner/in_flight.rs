@@ -188,15 +188,18 @@ impl<D: DataSource> Runner<D> {
     /// (`data_timers.rs`). The module's background round is (LLP 1097 D9).
     pub fn has_pending(&self) -> bool {
         self.background_ticket().is_some()
-            || (self.tool_tickets().iter()).any(|(_, t)| !self.data_timer_held(*t))
-            || !self.module_work_tickets().is_empty()
+            || (self.tool_tickets().iter())
+                .any(|(_, t)| !self.data_timer_held(*t) && !self.is_held_fetch(*t))
+            || (self.module_work_tickets().iter()).any(|(_, t)| !self.is_held_fetch(*t))
             || !self.mapper_turn_tickets().is_empty()
             // A child's outcomes its work owes on the agent's clock (LLP 1133.007 §7).
             || self.work_owed()
-            || self
-                .pending
-                .iter()
-                .any(|p| p.waited() && !self.held_for_agent(p) && !self.data_timer_held(p.ticket))
+            || self.pending.iter().any(|p| {
+                p.waited()
+                    && !self.held_for_agent(p)
+                    && !self.data_timer_held(p.ticket)
+                    && !self.is_held_fetch(p.ticket)
+            })
     }
 
     /// Whether one-shot work is armed (LLP 1101.003 D2): an `after` timer
@@ -245,7 +248,12 @@ impl<D: DataSource> Runner<D> {
         let mut out: Vec<(String, u64)> = self
             .pending
             .iter()
-            .filter(|p| p.waited() && !self.held_for_agent(p) && !self.data_timer_held(p.ticket))
+            .filter(|p| {
+                p.waited()
+                    && !self.held_for_agent(p)
+                    && !self.data_timer_held(p.ticket)
+                    && !self.is_held_fetch(p.ticket)
+            })
             .map(|p| (self.target_name(p.target), p.ticket))
             .collect();
         // Child processes' outcomes their work owes on the agent's clock
@@ -257,8 +265,15 @@ impl<D: DataSource> Runner<D> {
             self.background_ticket()
                 .map(|t| (super::background::NAME.to_string(), t)),
         );
-        out.extend((self.tool_tickets().into_iter()).filter(|(_, t)| !self.data_timer_held(*t)));
-        out.extend(self.module_work_tickets());
+        out.extend(
+            (self.tool_tickets().into_iter())
+                .filter(|(_, t)| !self.data_timer_held(*t) && !self.is_held_fetch(*t)),
+        );
+        out.extend(
+            self.module_work_tickets()
+                .into_iter()
+                .filter(|(_, t)| !self.is_held_fetch(*t)),
+        );
         out.extend(self.mapper_turn_tickets());
         out
     }

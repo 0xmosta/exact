@@ -86,6 +86,20 @@ test('delayed fixtures preserve other I/O and stop on abort or the earlier timeo
       expect(clock.timers).toHaveLength(0);
       expect(call.timers).toBe(0);
     }
+    // Timeout credited failureHits once (from 0 -> 1); user abort credited 0 (stayed 1).
+    expect(faultsJson().find(f => f.prefix === url)).toMatchObject({ failureHits: 1 });
+    // Delayed 500 timing out on exactTimeout credits failureHits ONCE (not twice!).
+    expect(faultOp({ answer: url, response: { status: 500, headers: {}, body: 'err', afterMs: 200 } }).error).toBeUndefined();
+    const call = { plain: 1 };
+    let waiting;
+    const parked = new Promise(resolve => { waiting = resolve; });
+    call.recount = () => { if (call.timers) waiting(); };
+    const timed500 = fetchWith(set, url, { exactTimeout: 80 }, null, undefined, undefined, 'app', false, undefined, { call, kind: 'plain' }).catch(e => e);
+    await parked;
+    clock.now = clock.timers[0].due;
+    clock.timers[0].action();
+    expect((await timed500).kind).toBe('Timeout');
+    expect(faultsJson().find(f => f.prefix === url).failureHits).toBe(2);
   } finally { rt.clock = previous; }
 });
 
@@ -770,5 +784,89 @@ test('fail source / pass source round-trip TSV, isolate from fetch faults, and d
     expect(Mutations.length).toBeGreaterThan(0);
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('hold fetch / release fetch parks requests, honors virtual timeouts, let-go, FIFO release, reload, and refuses wasm', async () => {
+  const prefix = 'https://hold.example.test/api', urlA = `${prefix}/a`, urlB = `${prefix}/b`;
+  const set = normalized('net.fetch https://hold.example.test');
+  const prevClock = rt.clock, prevLetGo = rt.LetGo;
+  const clock = rt.clock = { now: 10, agent: true, timers: [] };
+  const LetGo = rt.LetGo = [];
+  try {
+    // 1. Arm hold orthogonally alongside an answer on the same prefix; fetchMatches sees hold.
+    expect(faultOp({ hold: prefix }).error).toBeUndefined();
+    expect(faultOp({ answer: prefix, response: { status: 200, headers: {}, body: 'answered' } }).error).toBeUndefined();
+    expect(faultMatches(urlA)).toBe(true);
+
+    // 2. Wasm web host explicitly refuses hold rules instead of silently ignoring them.
+    const wasmRefused = await request({ method: 'GET', url: urlA, headers: [] }, { grantSet: set, controllers: new Set() });
+    expect(wasmRefused.kind).toBe(2);
+    expect(new TextDecoder().decode(wasmRefused.body)).toContain('wasm web host');
+
+    // 3. SSR __exactRender defers held fetches without parking or hitting.
+    globalThis.__exactRender = true;
+    try {
+      expect(await fetchWith(set, urlA).catch(e => e)).toMatchObject({ renderDeferred: true });
+      expect(faultsJson().find(f => f.family === 'hold').hits).toBe(0);
+    } finally { delete globalThis.__exactRender; }
+
+    // 4. Ungranted fetch fails immediately without parking.
+    const badGrant = await fetchWith(set, 'https://other.example.test/x').catch(e => e);
+    expect(badGrant.kind).toBe('Refused');
+
+    // 5. Park two requests (A then B) and verify FIFO release against a newly armed answer.
+    const order = [];
+    const callA = { plain: 1 }, callB = { plain: 1 };
+    const pA = fetchWith(set, urlA, {}, null, undefined, undefined, 'app', false, undefined, { call: callA, kind: 'plain' })
+      .then(async r => { order.push('A:' + await r.text()); });
+    const pB = fetchWith(set, urlB, {}, null, undefined, undefined, 'app', false, undefined, { call: callB, kind: 'plain' })
+      .then(async r => { order.push('B:' + await r.text()); });
+    await Promise.resolve();
+    expect(callA.plain).toBe(0);
+    expect(callA.parked).toBe(1);
+    expect(faultsJson().find(f => f.family === 'hold')).toMatchObject({ armed: true, hits: 2, failureHits: 0, parked: 2 });
+    // Replace answer while held; release must consult the NEW table in FIFO order.
+    expect(faultOp({ answer: urlA, response: { status: 200, headers: {}, body: 'first' } }).error).toBeUndefined();
+    expect(faultOp({ answer: urlB, response: { status: 200, headers: {}, body: 'second' } }).error).toBeUndefined();
+    expect(faultOp({ release: prefix }).error).toBeUndefined();
+    await Promise.all([pA, pB]);
+    expect(order).toEqual(['A:first', 'B:second']);
+    expect(callA.parked).toBe(0);
+
+    // 6. Empty release fails explicitly.
+    expect(faultOp({ release: prefix }).error).toContain('matched no armed hold or parked fetch');
+
+    // 7. Virtual exactTimeout while held: timer has data=false, fetchHold=true (excluded from clock settle),
+    //    fires on explicit clock advance and credits failureHits ONCE.
+    expect(faultOp({ hold: prefix }).error).toBeUndefined();
+    const callT = { plain: 1 };
+    const timed = fetchWith(set, urlA, { exactTimeout: 100 }, null, undefined, undefined, 'app', false, undefined, { call: callT, kind: 'plain' }).catch(e => e);
+    await Promise.resolve();
+    expect(clock.timers).toHaveLength(1);
+    expect(clock.timers[0]).toMatchObject({ due: 110, data: false, fetchHold: true });
+    clock.now = 110;
+    clock.timers[0].action();
+    expect((await timed).kind).toBe('Timeout');
+    expect(faultsJson().find(f => f.family === 'hold')).toMatchObject({ failureHits: 1, parked: 0 });
+
+    // 8. Safe-request let-go prunes parked fetch immediately; TSV launch round-trip carries armed hold.
+    const owner = { parallel: false, ticket: { id: 1 }, gone: false };
+    owner.ticket.owner = owner;
+    const callLG = { plain: 1, ticket: owner.ticket };
+    const lg = fetchWith(set, urlA, {}, null, undefined, undefined, 'app', false, undefined, { call: callLG, kind: 'plain' }).catch(e => e);
+    await Promise.resolve();
+    expect(faultsJson().find(f => f.family === 'hold').parked).toBe(1);
+    owner.gone = true;
+    for (const f of [...LetGo]) f();
+    expect((await lg).kind).toBe('Aborted');
+    expect(faultsJson().find(f => f.family === 'hold').parked).toBe(0);
+
+    const { faultSpec } = await import('../../scripts/agent-launch-facts.mjs');
+    const carried = parseFaults(faultSpec(faultSpecOf(faultsJson())));
+    expect(carried.find(f => f.family === 'hold')).toMatchObject({ family: 'hold', prefix, armed: true, failureHits: 1 });
+  } finally {
+    rt.clock = prevClock;
+    rt.LetGo = prevLetGo;
   }
 });

@@ -421,10 +421,12 @@ signalDeadline.arm = (signal, before) => {
   // The signal aborts in the turn of the answer that fetched, as natively, while that answer still answers
   const call = answering.call;
   return after(left, () => {
+    if (Armed.get(t.id)?.entry?.holdCount > 0) return;
     disarm(t.id);
     if (call && answers(call)) runAs(call, t.abort); else t.abort();
   });
 };
+signalDeadline.inspect = signal => (signal && !signal.aborted ? Deadlines.get(signal) ?? null : null);
 // `run` once `ms` of real time have passed, by the page's monotonic clock, waited in steps of at most the browser
 // timers' longest delay, 2^31 - 1 ms (HTML, "timer initialization steps"); answers `cancel`, after which it never
 // runs, and `overdue`, which runs it at once when it is due though its timer has not fired yet
@@ -490,9 +492,36 @@ const GuardedAbortSignal = PageAbortSignal && new Proxy(PageAbortSignal, { get(t
   return function timeout(ms) {
     const n = Number(ms);
     if (!(n >= 0 && n <= Number.MAX_SAFE_INTEGER)) throw new TypeError('AbortSignal.timeout(): the delay is a number of milliseconds from 0');
-    const controller = new AbortController(), abort = () => controller.abort(new DOMException('signal timed out', 'TimeoutError'));
+    let timedOut = false;
+    const controller = new AbortController(), abort = () => { timedOut = true; controller.abort(new DOMException('signal timed out', 'TimeoutError')); };
     const id = arm('AbortSignal.timeout()', abort, Math.floor(n), []);
-    Deadlines.set(controller.signal, { id, due: Armed.get(id).entry.due, abort });
+    const entry = Armed.get(id).entry;
+    Deadlines.set(controller.signal, {
+      id,
+      due: entry.due,
+      abort,
+      signal: controller.signal,
+      fired: () => timedOut,
+      expire() {
+        if (!timedOut && !controller.signal.aborted) {
+          disarm(id);
+          abort();
+        }
+      },
+      suspend() {
+        entry.holdCount = (entry.holdCount ?? 0) + 1;
+        entry.data = false;
+        entry.fetchHold = true;
+      },
+      resume() {
+        if (!entry.holdCount) return;
+        entry.holdCount -= 1;
+        if (entry.holdCount === 0) {
+          entry.data = true;
+          entry.fetchHold = false;
+        }
+      },
+    });
     return controller.signal;
   };
 } });

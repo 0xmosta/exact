@@ -1,6 +1,6 @@
 import { rt } from './rt-link.js';
 import { bundledAsset, admittingGrant, admitsFetchHop, isSelfGrant, sameOriginRequest, selfWithoutPage, admitsNetwork, admitsSecret, coversPath, createGrantSet, grantError, grantWords, hasGrant, rawGrantText, scopedGrantSet, unionGrantSets } from '../web/grant-admission.js';
-import { answeredFetch, countFault, delayFixture, faultMessage, matchFault } from '../web/faults.js';
+import { answeredFetch, countFault, countHoldTimeout, delayFixture, faultMessage, matchFault, matchHold, parkFetch } from '../web/faults.js';
 import { redirectFor, reachRefusal, UNATTRIBUTED } from '../web/address-space.js';
 import { loadOnce } from '../web/load-once.js';
 
@@ -39,7 +39,7 @@ function deadlineOf(init) {
   const ms = init.exactTimeout;
   if (ms === undefined) return null;
   if (!Number.isInteger(ms) || ms < 1 || ms > 3600000) throw new TypeError('exactTimeout must be an integer number of milliseconds from 1 to 3600000');
-  return { ms, signal: AbortSignal.timeout(ms) };
+  return { ms };
 }
 
 // `exactIndependentHttp.maxResponseBytes`: the largest body the fetch takes,
@@ -92,17 +92,21 @@ export function ownWithout(init, skip) {
 /** Where a request takes the deadline of the `AbortSignal.timeout` it carries (ts-fetch.js sets `arm`): called with
  * the signal the request reads and its `exactTimeout`, `arm` answers the function that ends that deadline once the
  * request is done, or nothing when the request has no such deadline. */
-export const signalDeadline = { arm: null };
+export const signalDeadline = { arm: null, inspect: null };
 
 // `read`: how the body is taken before the fetch answers, within the deadline (`exactBodyTo`'s writes it to a file).
 // `origin`: who asked it (LLP 1133.036 D6); a tool's, a wake's or the device's reach to a less public space is checked.
 // `decided`: `fetchOf` has already armed the signal's deadline before the file work, or found the request has none
 // (ts-fetch.js), so it is not weighed again.
 export async function fetchWith(set, input, init = {}, expires = null, redirect = redirectOf(input, init), read = within, origin = 'app', decided = false, forced, wait) {
-  let value, asset, deadline, signal, own, armed;
+  let value, asset, deadline, signal, own, armed, relay;
   init ??= {};
-  deadline = deadlineOf(init);
-  let until = expires ?? (deadline ? { at: performance.now() + deadline.ms, ms: deadline.ms } : null);
+  const rawDeadline = deadlineOf(init);
+  const timeoutReportMs = expires?.ms ?? rawDeadline?.ms ?? null;
+  const clockNow = () => rt.clock?.now ?? 0;
+  const askedAt = clockNow();
+  const exactDeadlineAt = rawDeadline ? askedAt + rawDeadline.ms : null;
+  let until = expires ?? (rawDeadline ? { at: performance.now() + rawDeadline.ms, ms: rawDeadline.ms } : null);
   const ceiling = ceilingOf(init);
   try {
     asset = hostAsset(input, init);
@@ -122,15 +126,8 @@ export async function fetchWith(set, input, init = {}, expires = null, redirect 
     if (globalThis.__exactFetchSelf !== false && selfWithoutPage(set, value)) throw new FetchError('Refused', "outside the app's grants (net.fetch): net.fetch self needs a trusted HTTP(S) page URL");
     throw new FetchError('Refused', refusal('net.fetch'));
   }
-  // @ref LLP 1103 D1, D2 — a driver fault: the refused connection's failure, never sent.
   const suppliedMethod = init.method;
   const method = suppliedMethod === undefined ? input?.method ?? 'GET' : String(suppliedMethod);
-  const fixture = AGENT_ADMITTED && !asset ? matchFault(value, true, /^(get|post|put|head|delete|options)$/i.test(method) ? method.toUpperCase() : method) : null;
-  const delay = fixture?.response?.afterMs ?? 0;
-  const timeout = delay && deadline && deadline.ms <= delay ? deadline.ms : 0;
-  const due = delay && (rt.clock?.now ?? 0) + (timeout || delay);
-  if (delay) { deadline = until = null; }
-  if (fixture && !fixture.response) { countFault(value, fixture); throw new FetchError('Network', faultMessage(value)); }
   const unreached = asset ? null : reachRefusal(value, origin);
   if (unreached) throw new FetchError('Refused', `NotAllowedError: ${unreached}`);
   redirect = redirectFor(origin, redirect);
@@ -147,33 +144,77 @@ export async function fetchWith(set, input, init = {}, expires = null, redirect 
     const given = init.signal;
     if (given !== undefined) rest.signal = given;
     own = given !== undefined ? given : typeof Request === 'function' && input instanceof Request ? input.signal : undefined;
-    if (!decided) armed = signalDeadline.arm?.(own, deadline?.ms);
-    // The signal's deadline replaces an `exactTimeout` no earlier, as natively (time.js `timers`: `left`)
-    if (armed) deadline = until = null;
-    // The deadline reaches the request only until its body is read: a
-    // response that arrived in time stays readable after the deadline.
-    let relay;
-    if (deadline) {
-      const ended = new AbortController();
-      relay = () => ended.abort(deadline.signal.reason);
-      deadline.signal.addEventListener('abort', relay, { once: true });
-      signal = own ? AbortSignal.any([own, ended.signal]) : ended.signal;
-    } else signal = rest.signal;
-    // By the clock, just before it goes out: grant work and a body read that
-    // held the event loop past the deadline fire no timer first.
-    if (until && performance.now() >= until.at) throw new FetchError('Timeout', `the request timed out after ${until.ms} ms`);
     if (own?.aborted) throw own.reason;
     const requestInput = typeof Request === 'function' && input instanceof Request ? input : value;
-    const options = { ...rest, ...(signal ? { signal } : {}), redirect };
-    // The browser validates the request even when the driver supplies its response.
+    const options = { ...rest, redirect };
+    // The browser validates the request even when a hold or driver fixture intercepts it.
     const asked = new Request(requestInput, options);
     const checked = self && !globalThis.__exactRender ? sameOriginRequest(asked) : asked;
     // An admitted non-safe HTTP fetch (RFC 9110 §9.2.1; `Request::has_effects`) outlives a let-go answer.
-    if (wait?.keep && !asset && /^https?:\/\//i.test(asked.url) && !['GET', 'HEAD', 'OPTIONS', 'TRACE'].includes(asked.method.toUpperCase())) wait.effects = true;
+    const safeMethod = ['GET', 'HEAD', 'OPTIONS', 'TRACE'].includes(asked.method.toUpperCase());
+    if (wait?.keep && !asset && /^https?:\/\//i.test(asked.url) && !safeMethod) wait.effects = true;
+    const normMethod = /^(get|post|put|head|delete|options)$/i.test(asked.method) ? asked.method.toUpperCase() : asked.method;
+    const sigMeta = signalDeadline.inspect?.(own);
+    const isLetGo = () => {
+      const t = wait?.call?.ticket, o = t?.owner;
+      return !!t && (!(o.parallel ? o.tickets?.includes(t) : o.ticket === t) || !!o.gone);
+    };
+    let wasHeld = false;
+    if (AGENT_ADMITTED && !asset) {
+      for (;;) {
+        const holdRule = matchHold(value, normMethod);
+        if (!holdRule) break;
+        if (globalThis.__exactRender) {
+          throw Object.assign(new Error('held HTTP fetch'), { renderDeferred: true, unavailable: 'the test clock' });
+        }
+        wasHeld = true;
+        await parkFetch(
+          { clock: rt.clock, drive: rt.drive, LetGo: rt.LetGo },
+          wait, holdRule, value, normMethod,
+          exactDeadlineAt, timeoutReportMs,
+          own, sigMeta,
+          safeMethod && !wait?.effects, isLetGo,
+        );
+        if (own?.aborted) throw own.reason;
+        if (exactDeadlineAt !== null && clockNow() >= exactDeadlineAt) {
+          countHoldTimeout(holdRule, value);
+          throw new FetchError('Timeout', `the request timed out after ${timeoutReportMs} ms`);
+        }
+      }
+    }
+    const now = clockNow();
+    const remExactMs = exactDeadlineAt === null ? null : Math.max(0, exactDeadlineAt - now);
+    const remSigMs = sigMeta && !own?.aborted ? Math.max(0, sigMeta.due - now) : null;
+    // @ref LLP 1103 D1, D2 — consult the current fault table (after any `release fetch`).
+    const fixture = AGENT_ADMITTED && !asset ? matchFault(value, true, normMethod) : null;
+    if (fixture && !fixture.response) { countFault(value, fixture); throw new FetchError('Network', faultMessage(value)); }
+    const delay = fixture?.response?.afterMs ?? 0;
+    let liveInit;
+    if (!fixture) {
+      const realExactMs = wasHeld ? (remExactMs === null ? null : Math.max(1, Math.ceil(remExactMs))) : rawDeadline?.ms ?? null;
+      if (wasHeld && realExactMs !== null) until = { at: performance.now() + realExactMs, ms: timeoutReportMs };
+      if (!decided) armed = signalDeadline.arm?.(own, realExactMs ?? undefined);
+      // The signal's deadline replaces an `exactTimeout` no earlier, as natively (time.js `timers`: `left`)
+      if (armed) { deadline = until = null; }
+      else if (realExactMs !== null) {
+        deadline = { ms: realExactMs, signal: AbortSignal.timeout(realExactMs) };
+        const ended = new AbortController();
+        relay = () => ended.abort(deadline.signal.reason);
+        deadline.signal.addEventListener('abort', relay, { once: true });
+        signal = own ? AbortSignal.any([own, ended.signal]) : ended.signal;
+        liveInit = { signal };
+      } else signal = rest.signal;
+      // By the clock, just before it goes out: grant work and a body read that
+      // held the event loop past the deadline fire no timer first.
+      if (until && performance.now() >= until.at) throw new FetchError('Timeout', `the request timed out after ${until.ms} ms`);
+      if (own?.aborted) throw own.reason;
+    } else if (delay) {
+      until = null;
+    }
     const admits = (url, render) => asset && bundledAsset(input, value, url) || admitsFetchHop(set, url, self, render, value);
     const response = fixture ? answeredFetch(fixture.response, checked) : await (globalThis.__exactRender
-      ? browserFetch(checked, undefined, admits)
-      : browserFetch(checked));
+      ? browserFetch(checked, liveInit, admits)
+      : liveInit ? browserFetch(checked, liveInit) : browserFetch(checked));
     // A no-cors response hides its destination; a manual redirect is the browser's opaque-redirect result.
     if (!response.url && response.type !== 'opaqueredirect') {
       response.body?.cancel().catch(() => {});
@@ -190,29 +231,41 @@ export async function fetchWith(set, input, init = {}, expires = null, redirect 
     // (`failure(x)`'s `offline`, LLP 1109 D3); one over its ceiling is
     // Refused, and the response is let go. The response keeps its URL,
     // type and null body, and its own read is served from what the clone took.
-    if (fixture && delay && init.exactBodyTo !== undefined) {
-      if (until && performance.now() >= until.at) throw new FetchError('Timeout', `the request timed out after ${until.ms} ms`);
+    if (fixture && delay) {
       if (own?.aborted) throw own.reason;
       if (globalThis.__exactRender) {
-        throw Object.assign(new Error('delayed HTTP fixture'), { renderDeferred: true, unavailable: "the test clock" });
+        throw Object.assign(new Error('delayed HTTP fixture'), { renderDeferred: true, unavailable: 'the test clock' });
       }
-      await delayFixture({ clock: rt.clock, drive: rt.drive }, wait, due, own);
-      if (timeout) throw new FetchError('Timeout', `the request timed out after ${timeout} ms`);
-      await read(response, ceiling);
-      countFault(value, fixture);
+      if (init.exactBodyTo === undefined) await read(response, ceiling);
+      const exactBeats = remExactMs !== null && remExactMs <= delay;
+      const sigBeats = remSigMs !== null && remSigMs <= delay;
+      const sigWins = sigBeats && (!exactBeats || remSigMs <= remExactMs);
+      const due = sigWins ? sigMeta.due : exactBeats ? exactDeadlineAt : now + delay;
+      try {
+        await delayFixture({ clock: rt.clock, drive: rt.drive }, wait, due, own);
+      } catch (e) {
+        if (sigMeta && sigMeta.fired() && own?.aborted && own.reason === sigMeta.signal.reason) {
+          countFault(value, fixture, true);
+        }
+        throw e;
+      }
+      if (sigWins) {
+        sigMeta.expire();
+        countFault(value, fixture, true);
+        throw own.reason;
+      }
+      if (exactBeats) {
+        countFault(value, fixture, true);
+        throw new FetchError('Timeout', `the request timed out after ${timeoutReportMs} ms`);
+      }
+      if (init.exactBodyTo !== undefined) await read(response, ceiling);
+      countFault(value, fixture, false);
     } else {
       await read(response, ceiling);
       if (fixture) {
         if (until && performance.now() >= until.at) throw new FetchError('Timeout', `the request timed out after ${until.ms} ms`);
         if (own?.aborted) throw own.reason;
-        if (delay && globalThis.__exactRender) {
-          throw Object.assign(new Error('delayed HTTP fixture'), { renderDeferred: true, unavailable: "the test clock" });
-        }
-        countFault(value, fixture);
-        if (delay) {
-          await delayFixture({ clock: rt.clock, drive: rt.drive }, wait, due, own);
-          if (timeout) throw new FetchError('Timeout', `the request timed out after ${timeout} ms`);
-        }
+        countFault(value, fixture, false);
       }
     }
     if (deadline) deadline.signal.removeEventListener('abort', relay);
@@ -221,6 +274,7 @@ export async function fetchWith(set, input, init = {}, expires = null, redirect 
   catch (error) {
     if (globalThis.__exactRender && error?.renderDeferred) throw error;
     if (error instanceof FetchError) throw error;
+    if (error?.kind === 'Timeout' || error?.kind === 'Aborted') throw new FetchError(error.kind, error.message);
     if (globalThis.__exactRender && error?.kind === 'Refused') throw new FetchError('Refused', error.message);
     if (deadline && signal?.aborted && signal.reason === deadline.signal.reason) throw new FetchError('Timeout', `the request timed out after ${until.ms} ms`);
     // The caller's own abort rejects with its signal's reason, as Fetch and the native prelude do: an
@@ -229,7 +283,10 @@ export async function fetchWith(set, input, init = {}, expires = null, redirect 
     if (error?.name === 'AbortError') throw new FetchError('Aborted', error?.message ?? error);
     throw new FetchError('Network', error?.message ?? error);
   }
-  finally { armed?.cancel(); }
+  finally {
+    if (deadline && relay) deadline.signal.removeEventListener('abort', relay);
+    armed?.cancel();
+  }
 }
 
 export function fetchHostAsset(input, init = {}) {

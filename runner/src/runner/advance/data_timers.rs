@@ -55,6 +55,7 @@ impl<D: DataSource> Runner<D> {
         requests: Vec<RequestOut>,
     ) -> Vec<RequestOut> {
         self.prune_fixture_replies();
+        self.prune_held_fetches();
         self.prune_stream_fixtures();
         let now = self.now_ms;
         let mut out = Vec::with_capacity(requests.len());
@@ -67,7 +68,11 @@ impl<D: DataSource> Runner<D> {
                 (Some(wake), Some(token)) => {
                     self.clock.data.wakes.push((r.ticket, token, wake as f64))
                 }
-                (Some(wake), None) => self.clock.data.races.push((r.ticket, wake as f64)),
+                (Some(wake), None) => {
+                    if !self.clock.data.races.iter().any(|(t, _)| *t == r.ticket) {
+                        self.clock.data.races.push((r.ticket, wake as f64));
+                    }
+                }
                 _ => {}
             }
             out.push(r);

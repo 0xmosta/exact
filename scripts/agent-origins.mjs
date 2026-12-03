@@ -132,7 +132,7 @@ export function prefixMatchesGrants(prefix, granted) {
 export function backendFetchPrefixes(tests, origins, opts = {}) {
   const unique = [...new Set(origins.map(o => o.replace(/\/+$/, '')))];
   for (const t of tests) for (const step of t.steps) {
-    if (!['fail-fetch', 'answer-fetch', 'pass-fetch', 'answer-stream', 'pass-stream'].includes(step.op)) continue;
+    if (!['fail-fetch', 'answer-fetch', 'pass-fetch', 'hold-fetch', 'release-fetch', 'answer-stream', 'pass-stream'].includes(step.op)) continue;
     step.prefix = resolveFaultPrefix(step.prefix, unique, console.warn, opts);
   }
   return tests;

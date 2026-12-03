@@ -596,7 +596,7 @@ export async function waitForInflight(waiting, deadline) {
 }
 
 import { bundledAsset, admitsNetwork, admittingGrant, admitsFetchHop, isSelfGrant, sameOriginRequest, fetchConnectSrc, selfWithoutPage, coversPath, grantError, scopedGrantSet } from './grant-admission.js';
-import { answeredFetch, countFault, countStreamFailureByPrefix, countStreamFault, decodeBase64, faultMessage, immutableHeaders, matchFault, matchStreamFault, takeFault } from './faults.js';
+import { answeredFetch, countFault, countStreamFailureByPrefix, countStreamFault, decodeBase64, faultMessage, immutableHeaders, matchFault, matchHold, matchStreamFault, takeFault } from './faults.js';
 import { reachRefusal, redirectFor, UNATTRIBUTED } from './address-space.js';
 
 // Network and page-module requests share admission and the byte ceiling.
@@ -962,6 +962,9 @@ export async function request(op, { grantSet, loadPageNative, moduleLoader, loca
     const early = !asset && !self && moduleLoader?.claim?.(url, init);
     // @ref LLP 1103 D1, D2 — a driver fault is a refused connection, never sent; a GET
     // `fetchEarly` already sent (before the fault was armed) is not one it decides.
+    if (!early && !asset && !op.stream && matchHold(url, method)) {
+      return failed(2, 'hold fetch / release fetch is not supported on the wasm web host; use the JS web host or a native host');
+    }
     const fixture = !early && !asset && !op.stream && matchFault(url, true, method);
     if (fixture && !fixture.response) { countFault(url, fixture); return failed(1, faultMessage(url)); }
     if (!early && expired()) return failed(10, `the request timed out after ${op.timeoutMs} ms`);

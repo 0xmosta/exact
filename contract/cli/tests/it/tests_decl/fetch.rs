@@ -147,3 +147,56 @@ test "overrides stream and uses buffered error"
         assert!(contract::tests(bad).is_err(), "expected refusal for:\n{bad}");
     }
 }
+
+#[test]
+fn hold_fetch_and_release_fetch_parse_inherit_and_refuse() {
+    let source = r#"hold fetch "https://api.test/items"
+hold fetch "https://api.test/items" method post
+answer fetch "https://api.test/items" with 200 {"ok":true}
+test "inherits hold orthogonally alongside answer"
+  clock settle
+  release fetch "https://api.test/items" method post
+  release fetch "https://api.test/items"
+  clock data
+test "overrides only matching hold method and arms mid-test"
+  hold fetch "https://api.test/items" method POST
+  clock settle
+  hold fetch "https://api.test/other"
+  release fetch "https://api.test/other"
+"#;
+    let tests = contract::tests(source).unwrap();
+    let json: serde_json::Value = serde_json::from_str(&contract::tests_json(&tests)).unwrap();
+    let s0 = json[0]["steps"].as_array().unwrap();
+    assert_eq!(s0[0]["op"], "hold-fetch");
+    assert_eq!(s0[0]["prefix"], "https://api.test/items");
+    assert!(s0[0].get("method").is_none());
+    assert_eq!(s0[1]["op"], "hold-fetch");
+    assert_eq!(s0[1]["method"], "POST");
+    assert_eq!(s0[2]["op"], "answer-fetch");
+    assert_eq!(s0[4]["op"], "release-fetch");
+    assert_eq!(s0[4]["method"], "POST");
+    assert_eq!(s0[5]["op"], "release-fetch");
+    assert!(s0[5].get("method").is_none());
+
+    let s1 = json[1]["steps"].as_array().unwrap();
+    let leading_holds: Vec<_> = s1
+        .iter()
+        .take_while(|st| st["op"] == "hold-fetch" || st["op"] == "answer-fetch")
+        .filter(|st| st["op"] == "hold-fetch")
+        .collect();
+    assert_eq!(leading_holds.len(), 2);
+
+    // Refusals: top-level release fetch, empty prefix, duplicate leading hold on same (prefix, method),
+    // missing fetch keyword, trailing tokens.
+    for bad in [
+        "release fetch \"/api\"\ntest \"t\"\n  clock data\n",
+        "hold fetch \"\"\ntest \"t\"\n  clock data\n",
+        "hold fetch \"/api\" method get\nhold fetch \"/api\" method GET\ntest \"t\"\n  clock data\n",
+        "test \"t\"\n  hold \"/api\"\n",
+        "test \"t\"\n  release \"/api\"\n",
+        "test \"t\"\n  hold fetch \"/api\" extra\n",
+        "test \"t\"\n  release fetch \"/api\" extra\n",
+    ] {
+        assert!(contract::tests(bad).is_err(), "expected refusal for:\n{bad}");
+    }
+}

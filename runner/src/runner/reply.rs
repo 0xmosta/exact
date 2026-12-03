@@ -97,6 +97,7 @@ impl<D: DataSource> Runner<D> {
         timing: Option<crate::CompletionTiming>,
     ) -> Result<Option<CommitReceipt>, RunnerError> {
         self.hear_aborted();
+        self.remove_held_fetch(ticket);
         if let Some(message) = self.failed_tickets.remove(&ticket) {
             let result = self.executor_failed(ticket, message);
             self.data.dropped_reply(&mut self.store, &outcome);

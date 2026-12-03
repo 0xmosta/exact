@@ -123,6 +123,7 @@ impl Parser {
                         | Step::AnswerFetch { .. }
                         | Step::AnswerStream { .. }
                         | Step::AnswerSource { .. }
+                        | Step::HoldFetch { .. }
                         | Step::Prefer { .. }
                         | Step::PreferExtension { .. }
                 )
@@ -1123,6 +1124,8 @@ impl Parser {
                 let prefix = self.launch_str("drop stream", "a URL prefix")?;
                 Step::DropStream { prefix, span }
             }
+            "hold" => self.hold_or_release_fetch(true, span)?,
+            "release" => self.hold_or_release_fetch(false, span)?,
             "answer" if self.at_ident("source") => {
                 self.next();
                 let source = self.ident()?.0;

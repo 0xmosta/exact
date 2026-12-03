@@ -403,7 +403,7 @@ export const classifications = [
       "exact_frame_health_applied exact_frame_health_capture exact_frame_health_context exact_frame_health_create exact_frame_health_destroy " +
       "exact_frame_health_distribution exact_frame_health_history_status exact_frame_health_hitch exact_frame_health_record exact_frame_health_requested_period " +
       "exact_frame_health_reset exact_frame_health_snapshot exact_frame_health_stop exact_frame_health_take_maxima exact_frame_health_worked"],
-    ["painted:host/painted/src/agent/held.rs", "held_named name_pending"],
+    ["painted:host/painted/src/agent/held.rs", "faults held_named name_pending"],
     ["painted:host/painted/src/agent/sensors.rs", "framed"],
     ["painted:host/painted/src/bars.rs", "Host::authored_visibility"],
     ["painted:host/painted/src/canvas.rs", "CanvasHost::animating CanvasHost::fds CanvasHost::image CanvasHost::next_due"],
@@ -775,7 +775,7 @@ export const classifications = [
   ]),
   group("sockets and listens", ["subscription"], "source stream/watch and pending subscription in a session", "UI-owned",
     "runner/src/runner/sockets.rs and listen.rs associate reader facts with source requests; retirement of the source removes the UI observer.", [
-    ["runner:runner/src/agent.rs", "drop_stream"],
+    ["runner:runner/src/agent/faults.rs", "drop_stream release_fetch"],
     ["runner:runner/src/runner/listen.rs", "Runner::listen_standing Runner::listen_view Runner::set_listen_reader"],
     ["runner:runner/src/runner/sockets.rs", "Runner::publish_sockets Runner::retrying Runner::set_retry_reader Runner::set_socket_reader Runner::socket_buffered Runner::socket_published Runner::take_socket_sends"],
   ]),
@@ -1129,7 +1129,7 @@ export const classifications = [
     ["runner:runner/src/runner/apply.rs", "Runner::apply#batch:1 Runner::apply#batch:2"],
     ["runner:runner/src/runner/background.rs", "Runner::background_landed#rounds:1"],
     ["runner:runner/src/runner/canvas2d.rs", "Canvases::reply#draws:1"],
-    ["runner:runner/src/runner/faults.rs", "Faults::take_method#hits:1 Faults::take_method#failure_hits:1 Faults::take_source#hits:1 Faults::take_source#failure_hits:1 Faults::count_stream_hit#hits:1 Faults::count_stream_hit#failure_hits:1 Faults::count_stream_failure#failure_hits:1 Runner::fault_dispatch#hits:1 Runner::fault_dispatch#failure_hits:1"],
+    ["runner:runner/src/runner/faults.rs", "Faults::take_method#hits:1 Faults::take_method#failure_hits:1 Faults::take_source#hits:1 Faults::take_source#failure_hits:1 Faults::count_stream_hit#hits:1 Faults::count_stream_hit#failure_hits:1 Faults::count_stream_failure#failure_hits:1 Faults::count_fetch_delivery#hits:1 Faults::count_fetch_delivery#failure_hits:1 Faults::count_hold_hit#hits:1 Faults::count_hold_timeout#failure_hits:1 Runner::fault_dispatch#hits:1 Runner::fault_dispatch#failure_hits:1"],
     ["runner:runner/src/runner/into_view.rs",
       "Runner::update_into_views_inner#batch:1 Runner::update_into_views_inner#bindings_evaluated:1 Runner::update_into_views_inner#derives_evaluated:1 " +
       "Runner::update_into_views_inner#nodes_visited:1 Runner::update_into_views_inner#regions_skipped:1 Runner::update_into_views_inner#rows_keyed:1 " +
@@ -1400,7 +1400,7 @@ export const classifications = [
       "exact_frame_health_worked history_status hitch record record_at requested_period reset snapshot stop take_maxima worked"],
     ["runner:runner/src/perf.rs", "reply"],
     ["runner:runner/src/runner/console.rs", "Console::mark Console::name Console::named"],
-    ["runner:runner/src/runner/faults.rs", "Faults::answer Faults::answer_method Faults::answer_stream_method Faults::arm Faults::from_env Faults::holds Faults::is_empty Faults::json Faults::parse Faults::pass Faults::pass_stream Faults::spec Faults::take"],
+    ["runner:runner/src/runner/faults.rs", "Faults::answer Faults::answer_method Faults::answer_stream_method Faults::arm Faults::from_env Faults::hold_method Faults::holds Faults::is_empty Faults::json Faults::parse Faults::pass Faults::pass_stream Faults::spec Faults::take Runner::faults_json"],
     ["runner:runner/src/stream_timing.rs", "committed decoded entered received report start"],
   ]),
   group("identity bookkeeping", ["one-shot"], "local cursor, metric, cache generation or diagnostic count; not a request ticket", "UI-owned",

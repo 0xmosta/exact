@@ -223,6 +223,7 @@ impl<D: DataSource> Runner<D> {
             let ticket = self.module_aborts.remove(0);
             // A pump may answer the abort before it takes queued requests.
             self.requests.retain(|r| r.ticket != ticket);
+            self.remove_held_fetch(ticket);
             self.explicit_aborts.push(ticket);
             // Kept module work is answered aborted too: its cancelled reply
             // never comes, and the let-go answer's continuation hears this

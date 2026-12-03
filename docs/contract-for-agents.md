@@ -7926,7 +7926,12 @@ fallback use the same fixture. A web response and its clones keep the request UR
 and read-only headers.
 Unmatched URLs still go to the network. `answer fetch` covers buffered HTTP
 responses (including `exactBodyTo`, writing 2xx bodies to the destination file
-and leaving it untouched on non-2xx); redirects are not supported. For HTTP(S)
+and leaving it untouched on non-2xx); redirects are not supported. To inspect
+loading UI or test `exactTimeout` / `AbortSignal.timeout` deterministically
+without a live server, use `hold fetch "<prefix>" [method <M>]` to park matching
+admitted requests across `clock data` and `clock settle`, then advance virtual
+time with `clock +<ms>` or dispatch parked requests against the current fault
+table with `release fetch "<prefix>" [method <M>]` (LLP 1158.000). For HTTP(S)
 `exactStream` event and byte streams, use `answer stream "<prefix>" [method POST]
 with 200` followed by indented `event`, `bytes`, `end` or `fail` lines with
 cumulative `after <ms>` delays, and `pass stream "<prefix>"` to disarm it.

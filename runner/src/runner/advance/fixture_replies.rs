@@ -3,9 +3,16 @@
 //! reply already selected for a ticket.
 
 use super::super::*;
-use crate::{CompletionTiming, FailureKind, Outcome};
+use crate::{CompletionTiming, FailureKind, Outcome, Response};
+use std::sync::Arc;
 
 type Reply = (Outcome, Option<CompletionTiming>);
+
+pub(in crate::runner) struct FetchCredit {
+    pub(in crate::runner) prefix: String,
+    pub(in crate::runner) fixture: Arc<Response>,
+    pub(in crate::runner) url: String,
+}
 
 struct StreamCredit {
     prefix: String,
@@ -20,6 +27,7 @@ pub(super) struct Delayed {
     due: f64,
     timeout: Option<u32>,
     reply: Option<Reply>,
+    fetch_credit: Option<FetchCredit>,
     stream_credit: Option<StreamCredit>,
 }
 
@@ -33,6 +41,17 @@ impl<D: DataSource> Runner<D> {
         delay_ms: u32,
         timeout_ms: Option<u32>,
     ) {
+        self.delay_fetch_fixture_credit(ticket, asked_at, delay_ms, timeout_ms, None);
+    }
+
+    pub(in crate::runner) fn delay_fetch_fixture_credit(
+        &mut self,
+        ticket: u64,
+        asked_at: f64,
+        delay_ms: u32,
+        timeout_ms: Option<u32>,
+        fetch_credit: Option<FetchCredit>,
+    ) {
         if delay_ms == 0 || !asked_at.is_finite() || !self.holds(ticket) {
             return;
         }
@@ -42,6 +61,7 @@ impl<D: DataSource> Runner<D> {
             due: asked_at + f64::from(timeout.unwrap_or(delay_ms)),
             timeout,
             reply: None,
+            fetch_credit,
             stream_credit: None,
         });
     }
@@ -67,6 +87,7 @@ impl<D: DataSource> Runner<D> {
             due: asked_at + f64::from(delay_ms),
             timeout: None,
             reply: None,
+            fetch_credit: None,
             stream_credit: Some(StreamCredit {
                 prefix,
                 method,
@@ -102,6 +123,7 @@ impl<D: DataSource> Runner<D> {
             return Some((outcome, timing));
         }
         let f = &mut self.clock.fixtures[i];
+        let timed_out = f.timeout.is_some();
         let outcome = match f.timeout {
             Some(ms) => Outcome::Failed {
                 kind: FailureKind::Timeout,
@@ -110,7 +132,15 @@ impl<D: DataSource> Runner<D> {
             None => outcome,
         };
         if f.due <= self.now_ms {
-            self.clock.fixtures.remove(i);
+            let f = self.clock.fixtures.remove(i);
+            if let Some(credit) = f.fetch_credit {
+                self.faults.count_fetch_delivery(
+                    &credit.prefix,
+                    &credit.fixture,
+                    timed_out,
+                    &credit.url,
+                );
+            }
             return Some((outcome, timing));
         }
         if f.reply.is_none() {
@@ -154,6 +184,14 @@ impl<D: DataSource> Runner<D> {
             let f = self.clock.fixtures.remove(i);
             if !self.holds(f.ticket) {
                 continue;
+            }
+            if let Some(credit) = f.fetch_credit {
+                self.faults.count_fetch_delivery(
+                    &credit.prefix,
+                    &credit.fixture,
+                    f.timeout.is_some(),
+                    &credit.url,
+                );
             }
             if let Some(credit) = f.stream_credit {
                 self.record_stream_credit(

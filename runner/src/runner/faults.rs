@@ -95,6 +95,8 @@ pub enum FaultFamily {
     /// Plain HTTP fetches (`fail fetch`, `answer fetch`, `pass fetch`).
     #[default]
     Fetch,
+    /// Parked HTTP fetches (`hold fetch`, `release fetch`; LLP 1158.000).
+    Hold,
     /// HTTP(S) `exactStream` requests (`answer stream`, `pass stream`).
     Stream,
     /// Source-boundary failures (`fail source`, `pass source`).
@@ -150,15 +152,24 @@ fn response_json(response: &Response, after_ms: u32) -> serde_json::Value {
     value
 }
 
-fn check_method(method: &str) -> Result<String, String> {
-    if method.is_empty()
-        || !method
-            .bytes()
+fn is_http_token(s: &str) -> bool {
+    !s.is_empty()
+        && s.bytes()
             .all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b))
-    {
+}
+
+fn check_method(method: &str) -> Result<String, String> {
+    if !is_http_token(method) {
         return Err("answer fetch: method must be an HTTP token".into());
     }
     Ok(method.into())
+}
+
+pub(super) fn check_hold_method(method: &str) -> Result<String, String> {
+    if !is_http_token(method) {
+        return Err("hold fetch: method must be an HTTP token".into());
+    }
+    Ok(method.to_ascii_uppercase())
 }
 
 fn parse_response(value: &serde_json::Value) -> Result<(Response, u32), String> {
@@ -198,7 +209,9 @@ fn table_spec(entries: &[Fault]) -> String {
     entries
         .iter()
         .map(|f| {
-            let payload = if f.family == FaultFamily::Source {
+            let payload = if f.family == FaultFamily::Hold {
+                r#"{"hold":true}"#.to_string()
+            } else if f.family == FaultFamily::Source {
                 if let Some(answer) = &f.source_value {
                     serde_json::json!({ "source": true, "answer": answer }).to_string()
                 } else {
@@ -249,13 +262,26 @@ fn table_fits(entries: &[Fault]) -> Result<(), String> {
 
 impl Fault {
     fn has_payload(&self) -> bool {
-        self.response.is_some() || self.stream.is_some() || self.source_value.is_some()
+        self.family == FaultFamily::Hold
+            || self.response.is_some()
+            || self.stream.is_some()
+            || self.source_value.is_some()
     }
 
     fn matches(&self, url: &str, method: &str, answers: bool) -> bool {
         self.family == FaultFamily::Fetch
             && self.live()
             && (answers || self.response.is_none())
+            && url.starts_with(&self.prefix)
+            && self
+                .method
+                .as_deref()
+                .is_none_or(|m| m.eq_ignore_ascii_case(method))
+    }
+
+    fn matches_hold(&self, url: &str, method: &str) -> bool {
+        self.family == FaultFamily::Hold
+            && self.live()
             && url.starts_with(&self.prefix)
             && self
                 .method
@@ -358,6 +384,9 @@ impl Faults {
                 .transpose()?;
             let (family, response, after_ms, stream, message, source_value) = match payload {
                 None => (FaultFamily::Fetch, None, 0, None, None, None),
+                Some(v) if v.get("hold") == Some(&serde_json::Value::Bool(true)) => {
+                    (FaultFamily::Hold, None, 0, None, None, None)
+                }
                 Some(v) if v.get("source") == Some(&serde_json::Value::Bool(true)) => {
                     if let Some(answer) = v.get("answer") {
                         (
@@ -401,6 +430,7 @@ impl Faults {
                         0
                     }
                 }
+                FaultFamily::Hold => 0,
                 FaultFamily::Stream => {
                     if stream
                         .as_deref()
@@ -420,10 +450,20 @@ impl Faults {
                 }
             };
             let failure_hits = count(fields.next())?.unwrap_or(default_failures);
-            let method = fields.next().map(check_method).transpose()?;
+            let method = fields
+                .next()
+                .map(|m| {
+                    if family == FaultFamily::Hold {
+                        check_hold_method(m)
+                    } else {
+                        check_method(m)
+                    }
+                })
+                .transpose()?;
             if fields.next().is_some()
                 || (method.is_some()
-                    && (family == FaultFamily::Source || (response.is_none() && stream.is_none())))
+                    && (family == FaultFamily::Source
+                        || (family != FaultFamily::Hold && response.is_none() && stream.is_none())))
             {
                 return Err("answer fetch: invalid method in launch fixture".into());
             }
@@ -610,6 +650,103 @@ impl Faults {
         table_fits(&next)?;
         *table = next;
         Ok(())
+    }
+
+    /// Arm a prefix-scoped fetch hold (`hold fetch "<prefix>" [method <M>]`; LLP 1158.000).
+    /// Lives in `FaultFamily::Hold`, orthogonal to `answer`/`fail`/`pass` fetch rules.
+    pub fn hold_method(&self, prefix: &str, method: Option<&str>) -> Result<(), String> {
+        let method = method.map(check_hold_method).transpose()?;
+        if prefix.is_empty() || prefix.contains(['\t', '\r', '\n']) {
+            return Err("hold fetch needs a URL prefix without tabs or newlines".into());
+        }
+        let mut table = self.table();
+        let mut next = table.clone();
+        next.retain(|f| f.family != FaultFamily::Hold || f.prefix != prefix || f.method != method);
+        next.push(Fault {
+            family: FaultFamily::Hold,
+            prefix: prefix.into(),
+            method: method.clone(),
+            after_ms: 0,
+            times: None,
+            left: None,
+            hits: 0,
+            failure_hits: table
+                .iter()
+                .find(|f| f.family == FaultFamily::Hold && f.prefix == prefix && f.method == method)
+                .map_or(0, |f| f.failure_hits),
+            armed: true,
+            response: None,
+            stream: None,
+            message: None,
+            source_value: None,
+        });
+        table_fits(&next)?;
+        *table = next;
+        Ok(())
+    }
+
+    /// Disarm armed `hold fetch` rule(s) for exact `prefix` (and optional `method`).
+    pub(super) fn disarm_hold(&self, prefix: &str, method: Option<&str>) -> bool {
+        let mut table = self.table();
+        let mut found = false;
+        for entry in table.iter_mut().filter(|f| {
+            f.family == FaultFamily::Hold
+                && f.armed
+                && f.prefix == prefix
+                && method.is_none_or(|m| f.method.as_deref() == Some(m))
+        }) {
+            entry.armed = false;
+            found = true;
+        }
+        found
+    }
+
+    pub(super) fn match_hold(&self, url: &str, method: &str) -> Option<(String, Option<String>)> {
+        self.table()
+            .iter()
+            .filter(|f| f.matches_hold(url, method))
+            .max_by_key(|f| f.priority())
+            .map(|f| (f.prefix.clone(), f.method.clone()))
+    }
+
+    pub(super) fn count_hold_hit(&self, prefix: &str, method: Option<&str>) {
+        if let Some(entry) = self.table().iter_mut().find(|f| {
+            f.family == FaultFamily::Hold && f.prefix == prefix && f.method.as_deref() == method
+        }) {
+            entry.hits += 1;
+        }
+    }
+
+    pub(super) fn count_hold_timeout(&self, prefix: &str, method: Option<&str>) {
+        if let Some(entry) = self.table().iter_mut().find(|f| {
+            f.family == FaultFamily::Hold && f.prefix == prefix && f.method.as_deref() == method
+        }) {
+            entry.failure_hits += 1;
+        }
+    }
+
+    pub(super) fn count_fetch_delivery(
+        &self,
+        prefix: &str,
+        fixture: &Arc<Response>,
+        timed_out: bool,
+        url: &str,
+    ) {
+        if let Some(entry) = self.table().iter_mut().find(|f| {
+            f.family == FaultFamily::Fetch
+                && f.prefix == prefix
+                && f.response.as_ref().is_some_and(|r| Arc::ptr_eq(r, fixture))
+        }) {
+            entry.hits += 1;
+            if timed_out || counts_as_failure(Some(fixture)) {
+                entry.failure_hits += 1;
+            }
+        }
+        self.push_log(if timed_out {
+            format!("fetch timed out (driver fixture): {url}")
+        } else {
+            format!("fetch answered (driver fixture): {url}")
+        });
     }
 
     /// Stops `prefix` failing or answering plain fetches; its hits stay for the test's check.
@@ -820,6 +957,10 @@ impl Faults {
     /// (`null` without a count), `hits`, cumulative `failureHits`, `armed`
     /// and, for an answer, `response`.
     pub fn json(&self) -> String {
+        self.json_with_parked(|_, _| 0)
+    }
+
+    pub(super) fn json_with_parked(&self, parked: impl Fn(&str, Option<&str>) -> u32) -> String {
         let n = |c: Option<u32>| c.map_or("null".to_string(), |n| n.to_string());
         let mut out = String::from("[");
         for (i, f) in self.table().iter().enumerate() {
@@ -828,7 +969,9 @@ impl Faults {
             }
             out.push_str("{\"prefix\":");
             crate::json::quote(&f.prefix, &mut out);
-            if f.family == FaultFamily::Stream {
+            if f.family == FaultFamily::Hold {
+                out.push_str(",\"family\":\"hold\"");
+            } else if f.family == FaultFamily::Stream {
                 out.push_str(",\"family\":\"stream\"");
             } else if f.family == FaultFamily::Source {
                 out.push_str(",\"family\":\"source\"");
@@ -849,6 +992,12 @@ impl Faults {
                 f.armed
             ));
             out.push_str(&format!(",\"failureHits\":{}", f.failure_hits));
+            if f.family == FaultFamily::Hold {
+                out.push_str(&format!(
+                    ",\"parked\":{}",
+                    parked(&f.prefix, f.method.as_deref())
+                ));
+            }
             if let Some(response) = &f.response {
                 out.push_str(&format!(
                     ",\"response\":{}",
@@ -873,6 +1022,61 @@ impl<D: DataSource> Runner<D> {
     /// The session's driver faults (LLP 1103).
     pub fn faults(&self) -> &Faults {
         &self.faults
+    }
+
+    /// `state.faults` JSON including live `parked` counts for `hold fetch` entries.
+    pub fn faults_json(&self) -> String {
+        self.faults
+            .json_with_parked(|prefix, method| self.held_fetch_parked_count(prefix, method))
+    }
+
+    fn request_admits_hold(&self, request: &Request, answers: bool) -> bool {
+        if !answers
+            || request.storage.is_some()
+            || request.continuation.is_some()
+            || (!request.url.starts_with("http://") && !request.url.starts_with("https://"))
+        {
+            return false;
+        }
+        if !is_http_token(&request.method)
+            || ["CONNECT", "TRACE", "TRACK"]
+                .iter()
+                .any(|m| request.method.eq_ignore_ascii_case(m))
+        {
+            return false;
+        }
+        if request.headers.iter().any(|(name, value)| {
+            !is_http_token(name) || value.bytes().any(|b| matches!(b, 0 | b'\r' | b'\n'))
+        }) {
+            return false;
+        }
+        if request.body_from_refusal().is_some()
+            || request.body_to_refusal().is_some()
+            || request.long_poll_refusal().is_some()
+        {
+            return false;
+        }
+        if let Some(path) = request.body_from.as_deref() {
+            if !self.covers_in(&self.grants(), "fs.read", path)
+                || request
+                    .grants
+                    .as_deref()
+                    .is_some_and(|g| !self.covers_in(g, "fs.read", path))
+            {
+                return false;
+            }
+        }
+        if let Some(path) = request.body_to.as_deref() {
+            if !self.covers_in(&self.grants(), "fs.write", path)
+                || request
+                    .grants
+                    .as_deref()
+                    .is_some_and(|g| !self.covers_in(g, "fs.write", path))
+            {
+                return false;
+            }
+        }
+        true
     }
 
     /// Share the live fault table with the executor's long-poll attempts.
@@ -935,6 +1139,17 @@ impl<D: DataSource> Runner<D> {
         let answers = self.links.grants.is_some_and(|link| {
             (link.admitting)(&self.grants(), request.grants.as_deref(), &request.url).is_some()
         });
+        // `hold fetch` sits in its own orthogonal family and wins before `answer`/`fail`,
+        // after grants and request validation pass (LLP 1158.000, #2899).
+        if let Some((hold_prefix, hold_method)) =
+            self.faults.match_hold(&request.url, &request.method)
+        {
+            if !self.request_admits_hold(request, answers) {
+                return None;
+            }
+            self.park_held_fetch(r.clone(), hold_prefix, hold_method);
+            return Some(Dispatch::Held);
+        }
         let (prefix, response, after_ms) = self
             .faults
             .table()
@@ -943,7 +1158,20 @@ impl<D: DataSource> Runner<D> {
             .max_by_key(|f| f.priority())
             .map(|f| (f.prefix.clone(), f.response.clone(), f.after_ms))?;
         if let Some(fixture) = response {
-            self.delay_fetch_fixture(r.ticket, self.now_ms, after_ms, request.timeout_ms);
+            let deferred = after_ms > 0 && self.now_ms.is_finite() && self.holds(r.ticket);
+            if deferred {
+                self.delay_fetch_fixture_credit(
+                    r.ticket,
+                    self.now_ms,
+                    after_ms,
+                    request.timeout_ms,
+                    Some(super::advance::fixture_replies::FetchCredit {
+                        prefix: prefix.clone(),
+                        fixture: fixture.clone(),
+                        url: request.url.clone(),
+                    }),
+                );
+            }
             let will_timeout = after_ms > 0 && request.timeout_ms.is_some_and(|ms| ms <= after_ms);
             let (faults, request) = (self.faults.clone(), request.clone());
             return Some(Dispatch::Run(Work::HttpResponse(Arc::new(move || {
@@ -980,22 +1208,11 @@ impl<D: DataSource> Runner<D> {
                         message: format!("the request timed out after {ms} ms"),
                     };
                 }
-                // A replacement entry owns fresh counters; an older in-flight answer cannot increment them.
-                if let Some(entry) = faults.table().iter_mut().find(|f| {
-                    f.prefix == prefix
-                        && f.response
-                            .as_ref()
-                            .is_some_and(|r| Arc::ptr_eq(r, &fixture))
-                }) {
-                    entry.hits += 1;
-                    if counts_as_failure(Some(&fixture)) {
-                        entry.failure_hits += 1;
-                    }
-                }
-                let mut lines = faults.lines.lock().unwrap_or_else(|e| e.into_inner());
-                lines.push_back(format!("fetch answered (driver fixture): {}", request.url));
-                if lines.len() > super::JOURNAL_RING {
-                    lines.pop_front();
+                // Immediate fixtures credit hits/failures now; delayed fixtures
+                // defer accounting until delivery/timeout in `fixture_replies.rs`
+                // so a timeout credits `failureHits` once and an abort credits 0.
+                if !deferred {
+                    faults.count_fetch_delivery(&prefix, &fixture, false, &request.url);
                 }
                 Outcome::Response(response)
             }))));
@@ -1014,469 +1231,5 @@ impl<D: DataSource> Runner<D> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn method_specific_answers_share_a_prefix_and_survive_reload() {
-        let f = Faults::default();
-        let url = "https://goals.example.test/goal";
-        for (method, text) in [
-            (Some("GET"), "old"),
-            (Some("PUT"), "saved"),
-            (None, "fallback"),
-        ] {
-            f.answer_method(
-                url,
-                method,
-                &serde_json::json!({"status":200,"headers":{},"body":text}),
-            )
-            .unwrap();
-        }
-        let f = Faults::parse(&f.spec()).unwrap();
-        for (method, text) in [("GET", "old"), ("PUT", "saved"), ("POST", "fallback")] {
-            let response = f.take_method(url, method, true).unwrap().unwrap();
-            assert_eq!(response.body, text.as_bytes());
-        }
-        assert!(f.pass(url));
-        assert!(f.take_method(url, "GET", true).is_none());
-    }
-
-    #[test]
-    fn failure_counts_survive_replacement_and_reload() {
-        let f = Faults::default();
-        let prefix = "https://api.test/";
-        f.arm(prefix, None).unwrap();
-        assert!(f.take(prefix));
-        f.answer(
-            prefix,
-            &serde_json::json!({"status":200,"headers":{},"body":"ok"}),
-        )
-        .unwrap();
-        assert!(f.take_response(prefix, true).is_some());
-        let f = Faults::parse(&f.spec()).unwrap();
-        {
-            let table = f.table();
-            assert_eq!((table[0].hits, table[0].failure_hits), (1, 1));
-        }
-        f.arm(prefix, None).unwrap();
-        assert!(f.take(prefix));
-        let f = Faults::parse(&f.spec()).unwrap();
-        {
-            let table = f.table();
-            assert_eq!((table[0].hits, table[0].failure_hits), (1, 2));
-        }
-    }
-
-    #[test]
-    fn a_live_drive_loads_launch_faults_before_boot() {
-        const CHILD: &str = "EXACT_FAULT_PARSE_CHILD";
-        const PREFIX: &str = "https://api.test/";
-        if let Ok(fixture) = std::env::var(CHILD) {
-            let mut builder = exact_plan::builder::PlanBuilder::new(exact_kernel::SCHEMA_DIGEST, 1);
-            builder.node(
-                exact_kernel::NodeType::View as u8,
-                None,
-                None,
-                0,
-                &[],
-                &[],
-                None,
-            );
-            let result = Runner::boot(
-                builder.finish().unwrap(),
-                (),
-                exact_kernel::Kernel::with_monospace(),
-                Default::default(),
-                "/",
-            );
-            if fixture == "invalid" {
-                assert!(result.is_err(), "invalid launch fixtures must refuse boot");
-            } else {
-                assert!(result.unwrap().faults().take("https://api.test/first"));
-            }
-            return;
-        }
-        for mode in ["1", "live"] {
-            for (fixture, spec) in [
-                ("valid", PREFIX),
-                ("invalid", "https://api.test/\t-\t-\t0\t1\t{"),
-            ] {
-                let output = std::process::Command::new(std::env::current_exe().unwrap())
-                    .args([
-                        "--exact",
-                        "runner::faults::tests::a_live_drive_loads_launch_faults_before_boot",
-                    ])
-                    .env(CHILD, fixture)
-                    .env("EXACT_AGENT", mode)
-                    .env("EXACT_AGENT_FAIL_FETCH", spec)
-                    .output()
-                    .unwrap();
-                assert!(
-                    output.status.success(),
-                    "{mode} {fixture}: {}{}",
-                    String::from_utf8_lossy(&output.stdout),
-                    String::from_utf8_lossy(&output.stderr)
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn unicode_launch_fixture_has_the_same_byte_budget_as_javascript() {
-        let head = "https://api.test/\t-\t-\t0\t1\t";
-        let mut body = "\u{2028}".to_string();
-        let json = |body: &str| format!("{{\"status\":200,\"headers\":{{}},\"body\":\"{body}\"}}");
-        body.push_str(&"a".repeat(65514 - head.len() - json(&body).len()));
-        let spec = format!("{head}{}", json(&body));
-        assert_eq!(spec.len(), 65514);
-        let faults = Faults::parse(&spec).unwrap();
-        assert_eq!(faults.spec().len(), 65517);
-        assert!(Faults::parse(&faults.spec()).is_ok());
-        body.push_str("aa");
-        assert!(Faults::parse(&format!("{head}{}", json(&body))).is_err());
-    }
-
-    #[test]
-    fn response_fixtures_refuse_an_unreloadable_table_without_replacing_it() {
-        let faults = Faults::default();
-        let response = serde_json::json!({"status":200,"headers":{},"body":"a".repeat(40000)});
-        faults.answer("https://api.test/a", &response).unwrap();
-        let before = faults.json();
-        assert!(faults.answer("https://api.test/b", &response).is_err());
-        assert_eq!(faults.json(), before);
-        let escaped = serde_json::json!({"status":200,"headers":{},"body":"\n".repeat(40000)});
-        assert!(faults.answer("https://api.test/a", &escaped).is_err());
-        assert_eq!(faults.json(), before);
-        assert!(Faults::parse(&faults.spec()).is_ok());
-    }
-
-    #[test]
-    fn response_header_limit_is_checked_before_arming() {
-        let faults = Faults::default();
-        let prefix = "https://api.test/";
-        let headers = (0..1024)
-            .map(|i| (format!("x-{i}"), serde_json::json!("v")))
-            .collect::<serde_json::Map<_, _>>();
-        let mut response = serde_json::json!({"status":200,"headers":headers,"body":"ok"});
-        faults.answer(prefix, &response).unwrap();
-        let before = faults.json();
-        response["headers"]["x-excess"] = serde_json::json!("v");
-        assert!(faults.answer(prefix, &response).is_err());
-        assert_eq!(faults.json(), before);
-        assert!(Faults::parse(&format!("{prefix}\t-\t-\t0\t1\t{response}")).is_err());
-        assert!(faults.lines.lock().unwrap().is_empty());
-    }
-
-    #[test]
-    fn response_fixtures_refuse_oversized_bodies_and_preserve_duplicate_set_cookie_headers() {
-        let faults = Faults::default();
-        let oversized = serde_json::json!({"status":200,"headers":{},"body":"a".repeat(70 * 1024)});
-        assert!(
-            faults.answer("https://api.test/", &oversized).is_err(),
-            "accepted oversized fixture"
-        );
-        assert!(Faults::parse(&format!("https://api.test/\t-\t-\t0\t1\t{oversized}")).is_err());
-        assert!(faults.is_empty());
-
-        let with_cookies = serde_json::json!({
-            "status": 200,
-            "headers": [
-                ["Set-Cookie", "sid=1; HttpOnly"],
-                ["Set-Cookie", "csrf=2; SameSite=Strict"],
-                ["Set-Cookie2", "old=3"],
-                ["Content-Type", "application/json"]
-            ],
-            "body": "{}"
-        });
-        faults.answer("https://api.test/", &with_cookies).unwrap();
-        let reloaded = Faults::parse(&faults.spec()).unwrap();
-        assert_eq!(reloaded.json(), faults.json());
-        let answer = reloaded
-            .take_response("https://api.test/login", true)
-            .unwrap()
-            .unwrap();
-        assert_eq!(
-            answer.headers,
-            vec![
-                ("set-cookie".into(), "sid=1; HttpOnly".into()),
-                ("set-cookie".into(), "csrf=2; SameSite=Strict".into()),
-                ("set-cookie2".into(), "old=3".into()),
-                ("content-type".into(), "application/json".into()),
-            ]
-        );
-    }
-
-    #[test]
-    fn response_fixtures_validate_before_replacing_and_round_trip_at_launch() {
-        let faults = Faults::default();
-        let response = serde_json::json!({"status": 200, "headers": {"Content-Type": "application/json"}, "body": "{\"text\":\"Hello 🌍\\n\"}"});
-        faults.answer("https://api.test/", &response).unwrap();
-        assert_eq!(Faults::parse(&faults.spec()).unwrap().json(), faults.json());
-        assert!(
-            !faults.take("https://api.test/"),
-            "long polls leave answers unused"
-        );
-        for bad in [
-            serde_json::json!({"status": 302, "headers": {}, "body": ""}),
-            serde_json::json!({"status": 204, "headers": {}, "body": "not empty"}),
-            serde_json::json!({"status": 200, "headers": {"x": "one\r\ntwo"}, "body": ""}),
-            serde_json::json!({"status": 200, "headers": {}, "body": "x".repeat(1024 * 1024 + 1)}),
-        ] {
-            assert!(faults.answer("https://api.test/", &bad).is_err());
-        }
-        let answer = faults
-            .take_response("https://api.test/greeting", true)
-            .unwrap()
-            .unwrap();
-        assert_eq!(answer.status, 200);
-        assert_eq!(answer.headers[0].0, "content-type");
-        faults.arm("https://api.test/", None).unwrap();
-        assert!(faults
-            .take_response("https://api.test/greeting", true)
-            .unwrap()
-            .is_none());
-    }
-
-    #[test]
-    fn poll_attempts_share_live_faults_but_other_streams_do_not_take_them() {
-        let mut builder = exact_plan::builder::PlanBuilder::new(exact_kernel::SCHEMA_DIGEST, 1);
-        builder.node(
-            exact_kernel::NodeType::View as u8,
-            None,
-            None,
-            0,
-            &[],
-            &[],
-            None,
-        );
-        let mut runner = Runner::boot(
-            builder.finish().unwrap(),
-            (),
-            exact_kernel::Kernel::with_monospace(),
-            Default::default(),
-            "/",
-        )
-        .unwrap();
-        let fault = runner.fetch_fault();
-        let url = "https://api.test/changes?since=0";
-        runner.faults().arm("https://api.test/", None).unwrap();
-        runner.faults().arm(url, Some(1)).unwrap();
-        for kind in 0..5 {
-            let mut request = crate::Request::get(url);
-            request.stream = true;
-            match kind {
-                1 => request.bytes = true,
-                2 => request.socket = true,
-                3 => request.upload_progress = true,
-                4 => request = request.long_poll("since", "seq"),
-                _ => {}
-            }
-            let out = RequestOut {
-                completion: None,
-                ticket: 1,
-                target: "live".into(),
-                request,
-                class: Default::default(),
-                forced: false,
-            };
-            assert!(runner.fault_dispatch(&out).is_none());
-        }
-        assert!(runner.faults().json().contains("\"left\":1,\"hits\":0"));
-        assert!(fault(url).unwrap().contains(url));
-        assert!(
-            fault(url).is_some(),
-            "the spent prefix lets the shorter one decide"
-        );
-        runner.faults().pass("https://api.test/");
-        assert!(fault(url).is_none());
-        assert!(fault("https://other.test/").is_none());
-        runner.take_requests();
-        assert_eq!(
-            runner
-                .journal()
-                .filter(|l| l.contains("fetch failed (driver fault)"))
-                .count(),
-            2
-        );
-    }
-
-    #[test]
-    fn answers_do_not_hide_shorter_failures_from_polls_or_presence() {
-        let faults = Faults::default();
-        faults.arm("https://api.test/", Some(2)).unwrap();
-        faults
-            .answer(
-                "https://api.test/items",
-                &serde_json::json!({"status": 200, "headers": {}, "body": "fixture"}),
-            )
-            .unwrap();
-        assert!(!faults.holds("https://api.test/items"));
-        assert!(faults.take("https://api.test/items/stream"));
-        assert!(faults.take("https://api.test/items/stream"));
-        assert!(!faults.take("https://api.test/items/stream"));
-        let table = faults.table();
-        assert_eq!(table[0].hits, 2);
-        assert_eq!(table[1].hits, 0);
-    }
-
-    #[test]
-    fn the_longest_prefix_decides_counts_run_out_and_pass_keeps_hits() {
-        let f = Faults::default();
-        f.arm("https://api.test/", None).unwrap();
-        f.arm("https://api.test/recipes", Some(1)).unwrap();
-        assert!(f.take("https://api.test/recipes/3"));
-        let json = f.json();
-        assert!(
-            json.contains("\"prefix\":\"https://api.test/recipes\""),
-            "{json}"
-        );
-        assert!(json.contains("\"left\":0"), "{json}");
-        // Its count spent, the shorter prefix decides.
-        assert!(f.take("https://api.test/recipes/3"));
-        assert!(!f.take("https://other.test/"));
-        assert!(f.pass("https://api.test/"));
-        assert!(!f.take("https://api.test/x"));
-        assert!(
-            f.json()
-                .contains("\"left\":null,\"hits\":1,\"armed\":false"),
-            "{}",
-            f.json()
-        );
-        // Arming again replaces the entry.
-        f.arm("https://api.test/", Some(2)).unwrap();
-        assert!(f.json().contains("\"left\":2,\"hits\":0"), "{}", f.json());
-        assert!(f.arm("", None).is_err());
-        assert!(f.arm("x", Some(0)).is_err());
-    }
-
-    #[test]
-    fn a_reload_carries_the_table_as_it_is() {
-        let f = Faults::default();
-        f.arm("https://a.test/", Some(1)).unwrap();
-        assert!(f.take("https://a.test/1"));
-        f.arm("https://b.test/", None).unwrap();
-        f.pass("https://b.test/");
-        let carried = Faults::parse(&f.spec()).unwrap();
-        assert_eq!(carried.json(), f.json());
-        assert!(
-            !carried.take("https://a.test/2"),
-            "a spent count stays spent"
-        );
-        assert!(
-            !carried.take("https://b.test/"),
-            "a passed prefix stays passed"
-        );
-        assert!(Faults::parse("\t2").is_err());
-        assert!(Faults::parse("x\t0").is_err());
-        assert!(Faults::parse("x\tmany").is_err());
-        let launch = Faults::parse("https://c.test/\nhttps://d.test/\t2\n").unwrap();
-        assert!(launch
-            .json()
-            .contains("\"prefix\":\"https://d.test/\",\"times\":2,\"left\":2"));
-    }
-
-    #[test]
-    fn error_status_response_fixtures_count_as_failures_in_both_paths() {
-        let mut builder = exact_plan::builder::PlanBuilder::new(exact_kernel::SCHEMA_DIGEST, 1);
-        builder.node(
-            exact_kernel::NodeType::View as u8,
-            None,
-            None,
-            0,
-            &[],
-            &[],
-            None,
-        );
-        struct Granted;
-        impl DataSource for Granted {
-            fn query(
-                &mut self,
-                source: &str,
-                _: &[exact_plan::Value],
-            ) -> Result<exact_plan::Value, crate::DataError> {
-                Err(crate::DataError::UnknownSource(source.into()))
-            }
-            fn grants(&self) -> &str {
-                "net.fetch https://api.test"
-            }
-        }
-        let mut runner = Runner::boot(
-            builder.finish().unwrap(),
-            Granted,
-            exact_kernel::Kernel::with_monospace(),
-            Default::default(),
-            "/",
-        )
-        .unwrap();
-        let faults = runner.faults().clone();
-        faults
-            .answer(
-                "https://api.test/ok",
-                &serde_json::json!({"status": 200, "headers": {}, "body": "ok"}),
-            )
-            .unwrap();
-        faults
-            .answer(
-                "https://api.test/missing",
-                &serde_json::json!({"status": 404, "headers": {}, "body": "nope"}),
-            )
-            .unwrap();
-        faults
-            .answer(
-                "https://api.test/broken",
-                &serde_json::json!({"status": 500, "headers": {}, "body": "boom"}),
-            )
-            .unwrap();
-        // Path 1: `take_response`.
-        assert_eq!(
-            faults
-                .take_response("https://api.test/ok", true)
-                .unwrap()
-                .unwrap()
-                .status,
-            200
-        );
-        assert_eq!(
-            faults
-                .take_response("https://api.test/missing", true)
-                .unwrap()
-                .unwrap()
-                .status,
-            404
-        );
-        // Path 2: `Runner::fault_dispatch` (the normal HTTP dispatch closure).
-        let out = RequestOut {
-            completion: None,
-            ticket: 7,
-            target: "items".into(),
-            request: crate::Request::get("https://api.test/broken"),
-            class: Default::default(),
-            forced: false,
-        };
-        let work = runner.fault_dispatch(&out).expect("matched 500 answer");
-        match work {
-            Dispatch::Run(Work::HttpResponse(run)) => match run() {
-                Outcome::Response(response) => assert_eq!(response.status, 500),
-                other => panic!("expected Response outcome, got {other:?}"),
-            },
-            _ => panic!("expected Dispatch::Run(Work::HttpResponse)"),
-        }
-        let table = faults.table();
-        let counts: Vec<_> = table
-            .iter()
-            .map(|f| (f.prefix.as_str(), f.hits, f.failure_hits))
-            .collect();
-        assert_eq!(
-            counts,
-            vec![
-                ("https://api.test/ok", 1, 0),
-                ("https://api.test/missing", 1, 1),
-                ("https://api.test/broken", 1, 1),
-            ]
-        );
-        drop(table);
-        let carried = Faults::parse(&faults.spec()).unwrap();
-        assert_eq!(carried.json(), faults.json());
-    }
-}
+#[path = "faults_tests.rs"]
+mod tests;

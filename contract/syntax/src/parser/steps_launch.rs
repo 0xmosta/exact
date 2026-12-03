@@ -12,7 +12,7 @@ pub const PLATFORMS: [&str; 10] = [
 
 /// The words of a test's launch lines, which a test file may also write at
 /// its top level for every test in it (habits F7, calendar F13).
-pub(super) const LAUNCH: [&str; 14] = [
+pub(super) const LAUNCH: [&str; 15] = [
     "size",
     "at",
     "epoch",
@@ -26,6 +26,7 @@ pub(super) const LAUNCH: [&str; 14] = [
     "before",
     "fail",
     "answer",
+    "hold",
     "prefer",
 ];
 
@@ -51,6 +52,7 @@ pub(super) fn launch_word(step: &Step) -> &'static str {
         Step::AnswerFetch { .. } => "answer fetch",
         Step::AnswerStream { .. } => "answer stream",
         Step::AnswerSource { .. } => "answer source",
+        Step::HoldFetch { .. } => "hold fetch",
         _ => "",
     }
 }
@@ -72,6 +74,14 @@ pub fn same_launch(a: &Step, b: &Step) -> bool {
             _ => None,
         }
     }
+    fn hold_rule(step: &Step) -> Option<(&str, Option<String>)> {
+        match step {
+            Step::HoldFetch { prefix, method, .. } => {
+                Some((prefix, method.as_deref().map(str::to_ascii_uppercase)))
+            }
+            _ => None,
+        }
+    }
     fn stream_rule(step: &Step) -> Option<(&str, Option<String>)> {
         match step {
             Step::AnswerStream { prefix, method, .. } => {
@@ -88,6 +98,9 @@ pub fn same_launch(a: &Step, b: &Step) -> bool {
         }
     }
     if let (Some(x), Some(y)) = (fetch_rule(a), fetch_rule(b)) {
+        return x == y;
+    }
+    if let (Some(x), Some(y)) = (hold_rule(a), hold_rule(b)) {
         return x == y;
     }
     if let (Some(x), Some(y)) = (stream_rule(a), stream_rule(b)) {

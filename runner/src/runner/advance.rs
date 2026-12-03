@@ -6,7 +6,8 @@
 use super::*;
 
 mod data_timers;
-mod fixture_replies;
+pub(in crate::runner) mod fixture_replies;
+mod held_fetches;
 mod inputs;
 pub(in crate::runner) mod stream_fixtures;
 
@@ -83,6 +84,7 @@ pub(super) struct Clock {
     /// Answers waiting on their own timers (`data_timers.rs`)
     data: data_timers::DataTimers,
     fixtures: Vec<fixture_replies::Delayed>,
+    held_fetches: Vec<held_fetches::HeldFetch>,
     stream_fixtures: Vec<stream_fixtures::ActiveStreamFixture>,
     /// Wasm-handoff stream fixture credits `(prefix, method, url, count_hit, count_failure)`
     /// queued for the page's fault table (never populated on native sessions).
@@ -811,10 +813,14 @@ impl<D: DataSource> Runner<D> {
                 .stream_fixture_due_ms()
                 .map(|at| self.seek_cutoff(at))
                 .filter(|at| timers && *at <= now_ms);
-            let next_data = match (data_at, stream_at) {
-                (Some(a), Some(b)) => Some(a.min(b)),
-                (a, b) => a.or(b),
-            };
+            let held_at = self
+                .held_fetch_due_ms()
+                .map(|at| self.seek_cutoff(at))
+                .filter(|at| timers && *at <= now_ms);
+            let next_data = [data_at, stream_at, held_at]
+                .into_iter()
+                .flatten()
+                .reduce(f64::min);
             let before_data = |at: f64| next_data.is_none_or(|data| at <= data);
             let ended = Some(self.seek_cutoff(self.audio_due()[1]))
                 .filter(|at| timers && *at <= now_ms && before_wake(*at) && before_data(*at))
@@ -1161,6 +1167,18 @@ impl<D: DataSource> Runner<D> {
                         needs_apply: false,
                     };
                 }
+                let held_fired = match self.fire_held_fetch_timeouts(at, &mut receipts) {
+                    Ok(fired) => fired,
+                    Err(error) => {
+                        return Advanced {
+                            receipts,
+                            now_ms: self.now_ms,
+                            error: Some(error),
+                            stopped_on_request: false,
+                            needs_apply: false,
+                        };
+                    }
+                };
                 let stream_fired = match self.release_stream_fixtures(at, &mut receipts) {
                     Ok(fired) => fired,
                     Err(error) => {
@@ -1173,7 +1191,7 @@ impl<D: DataSource> Runner<D> {
                         };
                     }
                 };
-                if !stream_fired {
+                if !stream_fired && !held_fired {
                     if (self.release_data_timers(at) || self.next_ticket != ticket) && until_request
                     {
                         landed = self.now_ms;

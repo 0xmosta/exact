@@ -1061,3 +1061,284 @@ component App
         "live upload must remain waited after exact:sending"
     );
 }
+
+#[test]
+fn hold_fetch_parks_times_out_releases_and_fixes_delayed_answer_failure_hits() {
+    use exact_kernel::Kernel;
+    use exact_runner::{
+        agent, Answer, DataError, DataSource, Outcome, Request, Runner, Store, Value,
+    };
+    use std::collections::BTreeMap;
+
+    const APP: &str = r#"shape Item
+  value: string
+component App
+  state mode = "basic"
+  state rev = 0
+  resource item = fetch_item(mode, rev) as shape Item
+  action go_timed
+    mode = "timed"
+    rev = rev + 1
+  action go_other
+    mode = "other"
+    rev = rev + 1
+  action go_ungranted
+    mode = "ungranted"
+    rev = rev + 1
+  action go_basic
+    mode = "basic"
+    rev = rev + 1
+  view
+    column
+      if pending(item)
+        text "loading" testId="out"
+      else if failed(item)
+        text "failed" testId="out"
+      else
+        text item.value testId="out"
+      button "timed" press=go_timed testId="timed"
+      button "other" press=go_other testId="other"
+      button "ungranted" press=go_ungranted testId="ungranted"
+      button "basic" press=go_basic testId="basic"
+"#;
+
+    struct HoldSource;
+    impl DataSource for HoldSource {
+        fn grants(&self) -> &str {
+            "net.fetch https://api.hold.invalid"
+        }
+        fn query(&mut self, _: &str, _: &[Value]) -> Result<Value, DataError> {
+            Err(DataError::Unavailable("request".into()))
+        }
+        fn answer(&mut self, _: &mut Store, _: &str, args: &[Value]) -> Result<Answer, DataError> {
+            let mode = args.first().and_then(|v| v.as_str()).unwrap_or("");
+            let req = match mode {
+                "ungranted" => Request::get("https://ungranted.invalid/x"),
+                "timed" => Request::get("https://api.hold.invalid/item").timeout(250),
+                "other" => Request::get("https://api.hold.invalid/other"),
+                _ => Request::get("https://api.hold.invalid/item"),
+            };
+            Ok(Answer::Later(req))
+        }
+        fn parse(
+            &mut self,
+            _: &mut Store,
+            _: &str,
+            _: &[Value],
+            outcome: Outcome,
+        ) -> Result<Answer, DataError> {
+            match outcome {
+                Outcome::Response(r) => Ok(Answer::Now(Value::record(vec![Value::str(&format!(
+                    "{}:{}",
+                    r.status,
+                    String::from_utf8_lossy(&r.body)
+                ))]))),
+                Outcome::Failed { kind, message } => {
+                    Ok(Answer::Now(Value::record(vec![Value::str(&format!(
+                        "{kind:?}:{message}"
+                    ))])))
+                }
+                _ => Ok(Answer::Now(Value::record(vec![Value::str("unexpected")]))),
+            }
+        }
+    }
+
+    let mut r = Runner::boot(
+        contract::compile(APP).unwrap(),
+        boxed(HoldSource),
+        Kernel::with_monospace(),
+        Default::default(),
+        "/",
+    )
+    .unwrap();
+    r.faults()
+        .hold_method("https://api.hold.invalid/", None)
+        .unwrap();
+    r.faults()
+        .answer(
+            "https://api.hold.invalid/item",
+            &serde_json::json!({"status": 200, "headers": {}, "body": "from-answer"}),
+        )
+        .unwrap();
+
+    let read_out = |r: &Runner<Source>| {
+        let key = r.kernel().find_by_test_id("out")[0];
+        r.kernel()
+            .node_by_key(key)
+            .unwrap()
+            .props
+            .str(exact_kernel::PropId::Text)
+            .unwrap_or("")
+            .to_string()
+    };
+    let press = |r: &mut Runner<Source>, tid: &str| {
+        let key = r.kernel().find_by_test_id(tid)[0];
+        let id = r.kernel().node_by_key(key).unwrap().id;
+        r.dispatch(id, exact_runner::Event::Press).unwrap();
+    };
+    let pump_faults = |r: &mut Runner<Source>| {
+        for req in r.take_requests() {
+            if let Some(work) = r.fault_dispatch(&req) {
+                match work {
+                    exact_runner::Dispatch::Held => {}
+                    exact_runner::Dispatch::Run(exact_runner::Work::HttpResponse(f)) => {
+                        let o = f();
+                        r.fulfill(req.ticket, o).unwrap();
+                    }
+                    _ => panic!("unexpected dispatch"),
+                }
+            }
+        }
+    };
+
+    // 1. Initial GET is parked by `hold fetch` before `answer fetch`; `has_pending()` is false
+    //    while `pending(item)` UI stays "loading" and `state.faults` shows parked=1, failureHits=0.
+    pump_faults(&mut r);
+    assert!(
+        !r.has_pending(),
+        "parked fetch must not block clock data/settle"
+    );
+    assert_eq!(read_out(&r), "loading");
+    let state: serde_json::Value =
+        serde_json::from_str(&agent::handle(&r, r#"{"op":"state"}"#)).unwrap();
+    let hold_entry = state["faults"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["family"] == "hold")
+        .unwrap();
+    assert_eq!(hold_entry["parked"], 1);
+    assert_eq!(hold_entry["hits"], 1);
+    assert_eq!(hold_entry["failureHits"], 0);
+
+    // 2. Release disarms hold and dispatches parked GET against the current `answer fetch`.
+    agent::release_fetch(
+        &mut r,
+        r#"{"op":"prefer","faults":{"release":"https://api.hold.invalid/"}}"#,
+    )
+    .unwrap()
+    .unwrap();
+    pump_faults(&mut r);
+    assert_eq!(read_out(&r), "200:from-answer");
+
+    // 3. Empty release fails explicitly.
+    let empty_rel = agent::release_fetch(
+        &mut r,
+        r#"{"op":"prefer","faults":{"release":"https://api.hold.invalid/"}}"#,
+    )
+    .unwrap();
+    assert!(empty_rel.is_err());
+
+    // 4. Ungranted request fails immediately without parking even when a hold matches its URL.
+    r.faults()
+        .hold_method("https://ungranted.invalid/", None)
+        .unwrap();
+    press(&mut r, "ungranted");
+    let reqs = r.take_requests();
+    assert_eq!(reqs.len(), 1);
+    assert!(
+        r.fault_dispatch(&reqs[0]).is_none(),
+        "ungranted request must not park under hold"
+    );
+
+    // 5. Held request with `exactTimeout: 250`: `clock settle` (`data_timer_due_ms`) excludes it,
+    //    while explicit `clock +250` fires Timeout at exact due time and credits failureHits ONCE.
+    r.faults()
+        .hold_method("https://api.hold.invalid/", None)
+        .unwrap();
+    press(&mut r, "timed");
+    pump_faults(&mut r);
+    assert!(!r.has_pending());
+    assert_eq!(
+        r.data_timer_due_ms(),
+        None,
+        "clock settle must not advance past a held fetch's timeout"
+    );
+    r.advance(200.0).unwrap();
+    assert_eq!(read_out(&r), "loading");
+    r.advance(250.0).unwrap();
+    assert!(
+        read_out(&r).contains("Timeout:the request timed out after 250 ms"),
+        "got: {}",
+        read_out(&r)
+    );
+    let state: serde_json::Value =
+        serde_json::from_str(&agent::handle(&r, r#"{"op":"state"}"#)).unwrap();
+    let hold_entry = state["faults"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["family"] == "hold" && f["prefix"] == "https://api.hold.invalid/")
+        .unwrap();
+    assert_eq!(hold_entry["parked"], 0);
+    assert_eq!(hold_entry["failureHits"], 1);
+
+    // 6. Safe-request let-go prunes parked fetch immediately; releasing after let-go does not revive it.
+    press(&mut r, "basic");
+    pump_faults(&mut r);
+    // Switch args to "other" -> lets go the parked "basic" GET.
+    press(&mut r, "other");
+    // Drop the "other" request without parking it so only disarm remains.
+    let _other_reqs = r.take_requests();
+    let state: serde_json::Value =
+        serde_json::from_str(&agent::handle(&r, r#"{"op":"state"}"#)).unwrap();
+    let hold_entry = state["faults"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["family"] == "hold" && f["prefix"] == "https://api.hold.invalid/")
+        .unwrap();
+    assert_eq!(hold_entry["parked"], 0);
+
+    // 7. Release preserves remaining deadline against a delayed `answer fetch` (and credits failureHits ONCE).
+    press(&mut r, "timed");
+    pump_faults(&mut r);
+    // Advance 100 ms while held (now=350, remaining=150 ms).
+    r.advance(350.0).unwrap();
+    assert_eq!(read_out(&r), "loading");
+    // Arm a delayed 200 answer (after 300 ms > remaining 150 ms) and release.
+    r.faults()
+        .answer(
+            "https://api.hold.invalid/item",
+            &serde_json::json!({"status": 200, "headers": {}, "body": "too-late", "afterMs": 300}),
+        )
+        .unwrap();
+    agent::release_fetch(
+        &mut r,
+        r#"{"op":"prefer","faults":{"release":"https://api.hold.invalid/"}}"#,
+    )
+    .unwrap()
+    .unwrap();
+    pump_faults(&mut r);
+    // Remaining timeout is 150 ms -> due at 350 + 150 = 500 ms.
+    assert_eq!(r.data_timer_due_ms(), Some(500.0));
+    r.advance(500.0).unwrap();
+    assert!(read_out(&r).contains("Timeout:the request timed out after 150 ms"));
+
+    // 8. Standalone delayed 500 `answer fetch` timing out on `exactTimeout` credits failureHits ONCE (not twice!).
+    r.faults()
+        .answer(
+            "https://api.hold.invalid/item",
+            &serde_json::json!({"status": 500, "headers": {}, "body": "err", "afterMs": 400}),
+        )
+        .unwrap();
+    press(&mut r, "timed");
+    pump_faults(&mut r);
+    r.advance(750.0).unwrap();
+    let state: serde_json::Value =
+        serde_json::from_str(&agent::handle(&r, r#"{"op":"state"}"#)).unwrap();
+    let by_prefix: BTreeMap<_, _> = state["faults"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|f| f.get("family").is_none())
+        .map(|f| {
+            (
+                f["prefix"].as_str().unwrap(),
+                f["failureHits"].as_u64().unwrap(),
+            )
+        })
+        .collect();
+    // Both #7 (200 delayed timeout) and #8 (500 delayed timeout) credited 1 each = 2 total (NOT 3).
+    assert_eq!(by_prefix.get("https://api.hold.invalid/item"), Some(&2));
+}

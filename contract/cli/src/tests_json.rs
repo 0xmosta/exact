@@ -375,6 +375,22 @@ fn step_json(step: &Step, s: &mut String) {
             s.push_str("{\"op\":\"pass-fetch\",\"prefix\":");
             q(prefix, s);
         }
+        Step::HoldFetch { prefix, method, .. } => {
+            s.push_str("{\"op\":\"hold-fetch\",\"prefix\":");
+            q(prefix, s);
+            if let Some(method) = method {
+                s.push_str(",\"method\":");
+                q(method, s);
+            }
+        }
+        Step::ReleaseFetch { prefix, method, .. } => {
+            s.push_str("{\"op\":\"release-fetch\",\"prefix\":");
+            q(prefix, s);
+            if let Some(method) = method {
+                s.push_str(",\"method\":");
+                q(method, s);
+            }
+        }
         Step::PassSource { source, .. } => {
             s.push_str("{\"op\":\"pass-source\",\"source\":");
             q(source, s);

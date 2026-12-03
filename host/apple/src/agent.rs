@@ -31,11 +31,18 @@ impl<D: DataSource> Host<D> {
             return Some(Ok(self.set_picture_hold(held)));
         }
         self.drop_stream(request)
+            .or_else(|| self.release_fetch(request))
     }
 
     pub(crate) fn drop_stream(&mut self, request: &str) -> Option<Result<String, String>> {
         exact_runner::agent::drop_stream(&mut self.runner, request).map(|result| {
             result.map(|drop| self.commit(&drop.receipts, drop.error.map(|e| format!("{e:?}"))))
+        })
+    }
+
+    pub(crate) fn release_fetch(&mut self, request: &str) -> Option<Result<String, String>> {
+        exact_runner::agent::release_fetch(&mut self.runner, request).map(|result| {
+            result.map(|adv| self.commit(&adv.receipts, adv.error.map(|e| format!("{e:?}"))))
         })
     }
 

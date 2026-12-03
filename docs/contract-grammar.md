@@ -1359,6 +1359,23 @@ where `fail fetch` is a rejected connection. `answer fetch` covers buffered HTTP
 requests, including a worker's and `exactBodyTo`; streams, long polls, redirects
 and response files are not supported.
 
+`hold fetch "<prefix>" [method GET]` parks admitted matching buffered HTTP
+requests before transport without opening a connection or selecting a reply
+fixture (LLP 1158.000). It may lead a test or the file, or run mid-test; holds
+live in their own namespace (`family: "hold"`), so a test can arm both
+`hold fetch` and `answer fetch` on the same prefix. Request validation, grants,
+and file-body preparation still run before parking. Parked fetches do not block
+`clock data` or `clock settle` (so loading UI stays visible and testable) and
+their virtual `exactTimeout` or `AbortSignal.timeout` deadlines advance only on
+explicit `clock +<ms>`, timing out in chronological order and counting as
+arranged failures for `expect no failures`. Aborts and safe-request let-go prune
+parked fetches immediately. `release fetch "<prefix>" [method GET]` (mid-test
+only) disarms matching holds and dispatches matching parked fetches in FIFO
+issue order against the current fault table with remaining deadlines preserved;
+a release that matches neither an armed hold nor a parked fetch fails the step.
+`reload` keeps armed holds and drops ended-session parked fetches. Held fetches
+are not supported on the wasm web host.
+
 `answer stream "<prefix>" [method POST] with <status> [header "<name>" "<value>"]…`
 answers matching HTTP(S) `exactStream` requests (event streams and byte streams)
 without opening the network (LLP 1103). Like `answer fetch`, it may lead a test

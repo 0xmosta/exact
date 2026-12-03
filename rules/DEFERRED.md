@@ -2536,6 +2536,15 @@ at most `<ms>`, and a miss names the last value it saw. It is for state that a
 stream reaches after its first message, which settlement does not wait for
 (LLP 1016.000 D5).
 
+**Admitted (2026-12-02, panel 5–0; LLP 1158.000, #2899), development builds
+only:** prefix-scoped `hold fetch "<prefix>" [method <M>]` and `release fetch
+"<prefix>" [method <M>]` as a form of `prefer` on native hosts and the web JS
+host (refused on the web wasm host). Parks matching fetches in an orthogonal
+`hold` family without advancing virtual time or holding `clock settle`, while
+preserving `exactTimeout`/`AbortSignal.timeout` on `clock +N`, abort/let-go
+pruning, and FIFO release against the current fault table. Per-ticket network
+holds (`@t`) and request-body matching remain deferred.
+
 **Admitted (Charlie, 2026-11-18; LLP 1012.000, expo/exact#689), local development
 builds only:** an agent attaches to the development app a person already has open, once
 that person enables attach in the app and allows each connection in the window, and reads

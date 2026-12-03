@@ -42,3 +42,38 @@ pub(super) fn name_pending<D: DataSource>(p: &Presenter<D>, tree: &mut serde_jso
         tree["pending"] = pending.into();
     }
 }
+
+/// Handle `prefer` with `faults` on painted hosts, routing mutable stream drops
+/// and fetch releases (`drop_stream`, `release_fetch`) through commit + pump.
+pub(super) fn faults<D: DataSource>(p: &mut Presenter<D>, line: &str) -> String {
+    if let Some(res) = exact_runner::agent::drop_stream(p.host_mut().runner_mut(), line) {
+        return match res {
+            Ok(drop) => {
+                let host_error = p
+                    .host_mut()
+                    .commit(&drop.receipts, drop.error.map(|e| format!("{e:?}")));
+                let present_error = p.after_commit();
+                host_error
+                    .or(present_error)
+                    .map_or_else(|| r#"{"dropped":true}"#.into(), |e| error(&e))
+            }
+            Err(e) => error(&e),
+        };
+    }
+    if let Some(res) = exact_runner::agent::release_fetch(p.host_mut().runner_mut(), line) {
+        return match res {
+            Ok(adv) => {
+                let host_error = p
+                    .host_mut()
+                    .commit(&adv.receipts, adv.error.map(|e| format!("{e:?}")));
+                let present_error = p.after_commit();
+                host_error.or(present_error).map_or_else(
+                    || format!("{{\"faults\":{}}}", p.host().runner().faults_json()),
+                    |e| error(&e),
+                )
+            }
+            Err(e) => error(&e),
+        };
+    }
+    p.host().agent(line)
+}

@@ -384,6 +384,8 @@ export async function main(argv, injected = {}) {
             "prefer permission.<name> granted|denied|prompt (the permission of a module; --permission <name>=<state> sets it at launch, --bind <extension> answers it from its implementation on Apple and Android; its tickets are `tap @t allow|deny|cancel` and `type @t <value>`, LLP 1133.002 §6; a module's listed entry, `state.notifications`, is `tap @ref`, and --notification '<entry>' hands a relaunch one, LLP 1133.004 §7)",
             'fail fetch <url-prefix> [times <n>]',
             'pass fetch <url-prefix> (LLP 1103: a matching fetch fails as a refused connection; --fail-fetch <url-prefix> arms one before the first data load)',
+            'hold fetch <url-prefix> [method <METHOD>]',
+            'release fetch <url-prefix> [method <METHOD>] (LLP 1158.000: park admitted fetches before transport until released or timed out)',
             "call <tool> <json> [--door <door>] (a system's call of a tool, as its door hands it, LLP 1133.023 §10: state.intents lists the tools and the calls, state intents.entities <kind> [<text>] answers as the content index's query; --call '<tool> <json>' is a cold one at launch)",
             'perf [<target>] [during "<op>" …]',
             'perf world:<surface> [during "<op>" …] (tick spans; during refuses a remount, restore or recording replacement)',
@@ -655,6 +657,8 @@ export async function main(argv, injected = {}) {
       }
       case 'fail':
       case 'pass':
+      case 'hold':
+      case 'release':
         r = await s.op(
           faultRequest(op, args, fetchOrigins(resolve(flags.webDist ?? defaultWebDist(resolveApp(flags.app)))), console.warn, { host }),
         );
@@ -682,7 +686,7 @@ export async function main(argv, injected = {}) {
         );
       default:
         throw new MalformedOperation(
-          `unknown op: ${op} (tree, layout, state, logs, check, screenshot, sample, tap, type, post, pick, reload, clock, background, fold, rotate, resize, close, back, session, prefer, call, perf, fail fetch, pass fetch)`,
+          `unknown op: ${op} (tree, layout, state, logs, check, screenshot, sample, tap, type, post, pick, reload, clock, background, fold, rotate, resize, close, back, session, prefer, call, perf, fail fetch, pass fetch, hold fetch, release fetch)`,
         );
     }
     return [op, r, how];

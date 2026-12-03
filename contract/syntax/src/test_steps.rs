@@ -298,6 +298,27 @@ pub enum Step {
         /// Where.
         span: Span,
     },
+    /// `hold fetch "<prefix>" [method <M>]` (LLP 1158.000): park admitted
+    /// matching fetches before transport until `release fetch` or deadline.
+    HoldFetch {
+        /// What a matching fetch's URL starts with.
+        prefix: String,
+        /// An explicit HTTP method restricts the hold to that method.
+        method: Option<String>,
+        /// Where.
+        span: Span,
+    },
+    /// `release fetch "<prefix>" [method <M>]` (LLP 1158.000): disarm matching
+    /// hold rule(s) and dispatch matching parked fetches against the current
+    /// fault table.
+    ReleaseFetch {
+        /// The prefix to disarm and release.
+        prefix: String,
+        /// An explicit HTTP method restricts the release to that method.
+        method: Option<String>,
+        /// Where.
+        span: Span,
+    },
     /// `pass source <name>`: the source stops failing.
     PassSource {
         /// The source name a `fail source` armed.
