@@ -15,6 +15,7 @@ use std::collections::BTreeSet;
 /// Infer and unify a list literal's items in source order.
 pub(super) fn literal(
     items: &[Expr],
+    shapes: &Shapes,
     mut infer_item: impl FnMut(usize, &Expr) -> Result<Ty, TypeError>,
 ) -> Result<Ty, TypeError> {
     let mut item = Ty::Unknown;
@@ -27,9 +28,10 @@ pub(super) fn literal(
                 return err(
                     "type-list-item",
                     format!(
-                    "a list's items have one type: item {} is `{t}`, the items before it `{item}`",
-                    i + 1
-                ),
+                        "a list's items have one type: item {} is `{t}`, the items before it `{item}`{}",
+                        i + 1,
+                        crate::records::nominal_note(&t, &item, shapes)
+                    ),
                     x.span(),
                 )
             }
@@ -245,7 +247,7 @@ fn infer_built(
     }
     let first = match (args, f) {
         ([Expr::List(items, at), needle @ Expr::Str(..)], Stdlib::Includes | Stdlib::IndexOf) => {
-            let ty = literal(items, |_, item| {
+            let ty = literal(items, shapes, |_, item| {
                 crate::enums::operand(item, needle, scope, shapes)
             })?;
             shapes.bounded(&ty, *at)?;
@@ -271,7 +273,8 @@ fn infer_built(
                 (Ty::List(_), Ty::List(_)) => first.unify(&second).ok_or_else(|| TypeError {
                     id: "type-argument",
                     message: format!(
-                        "`concat` joins two lists of one item type, given `{first}` and `{second}`"
+                        "`concat` joins two lists of one item type, given `{first}` and `{second}`{}",
+                        crate::records::nominal_note(&first, &second, shapes)
                     ),
                     span: args[1].span(),
                 }),
@@ -325,7 +328,15 @@ fn infer_built(
                         ),
                         args[1].span(),
                     ),
-                    None => argument(1, &item.to_string(), &second),
+                    None => err(
+                        "type-argument",
+                        format!(
+                            "{} expects `{item}`, given `{second}`{}",
+                            contract_syntax::idioms::argument(name, 1),
+                            crate::records::nominal_note(item, &second, shapes)
+                        ),
+                        args[1].span(),
+                    ),
                 },
                 other => argument(0, "string | list", other),
             }

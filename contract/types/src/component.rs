@@ -438,7 +438,7 @@ pub(crate) fn check_component(
             let result = crate::each::answer(r, &ct.resources[i]);
             let own = shapes.widget_sources.contains(&r.source);
             sink.keep_unit(record_source(
-                &mut ct, &r.source, params, result, own, r.span,
+                &mut ct, &r.source, params, result, own, r.span, shapes,
             ));
         }
         // @ref LLP 1048.003 D6 — a placeholder is a source call over values:
@@ -495,7 +495,7 @@ pub(crate) fn check_component(
             let result = crate::each::answer(r, &ct.resources[i]);
             let own = shapes.widget_sources.contains(&p.source);
             sink.keep_unit(record_source(
-                &mut ct, &p.source, params, result, own, p.span,
+                &mut ct, &p.source, params, result, own, p.span, shapes,
             ));
         }
     }
@@ -874,10 +874,15 @@ fn refine_params_from_view(
                                     return err(
                                         "type-argument",
                                         format!(
-                                            "`{}` expects `{}`, given `{t}`{}",
+                                            "`{}` expects `{}`, given `{t}`{}{}",
                                             shown(name),
                                             ct.actions[ai][i],
-                                            super::enums::rejection(&ct.actions[ai][i], arg)
+                                            super::enums::rejection(&ct.actions[ai][i], arg),
+                                            super::records::nominal_note(
+                                                &ct.actions[ai][i],
+                                                &t,
+                                                shapes,
+                                            )
                                         ),
                                         arg.span(),
                                     );
@@ -1202,7 +1207,11 @@ pub(crate) fn state_type(s: &Binding, scope: &Scope, shapes: &Shapes) -> Result<
     let t = infer(value, scope, shapes)?;
     super::fits(&declared, &t, value, scope, shapes).ok_or_else(|| TypeError {
         id: "type-state-initializer",
-        message: super::enums::initializer_error(&s.name, &declared, value, &t),
+        message: format!(
+            "{}{}",
+            super::enums::initializer_error(&s.name, &declared, value, &t),
+            super::records::nominal_note(&declared, &t, shapes)
+        ),
         span: value.span(),
     })
 }

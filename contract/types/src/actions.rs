@@ -183,11 +183,7 @@ impl Cx<'_, '_> {
                         let t = infer(expr, scope, shapes)?;
                         let mt = Ty::Option(Box::new(self.ct.mutations[mi].clone()));
                         if !super::enums::accepts_expr(&mt, expr, &t, scope, shapes) {
-                            return err(
-                                "type-assign",
-                                super::enums::assignment_error(target, &mt, expr, &t),
-                                *span,
-                            );
+                            return assign_error(target, &mt, expr, &t, *span, shapes);
                         }
                         return Ok(());
                     }
@@ -200,11 +196,7 @@ impl Cx<'_, '_> {
                 let t = infer(expr, scope, shapes)?;
                 if super::enums::contains(&self.ct.slots[si]) {
                     if !super::enums::accepts_expr(&self.ct.slots[si], expr, &t, scope, shapes) {
-                        return err(
-                            "type-assign",
-                            super::enums::assignment_error(target, &self.ct.slots[si], expr, &t),
-                            *span,
-                        );
+                        return assign_error(target, &self.ct.slots[si], expr, &t, *span, shapes);
                     }
                     self.written.push(si);
                     return Ok(());
@@ -215,11 +207,7 @@ impl Cx<'_, '_> {
                         self.written.push(si);
                     }
                     None => {
-                        return err(
-                            "type-assign",
-                            super::enums::assignment_error(target, &self.ct.slots[si], expr, &t),
-                            *span,
-                        )
+                        return assign_error(target, &self.ct.slots[si], expr, &t, *span, shapes)
                     }
                 }
             }
@@ -231,7 +219,15 @@ impl Cx<'_, '_> {
                     for arg in args {
                         params.push(crate::source_argument(arg, name, scope, shapes)?);
                     }
-                    return crate::record_source(self.ct, name, params, Ty::Unit, false, *span);
+                    return crate::record_source(
+                        self.ct,
+                        name,
+                        params,
+                        Ty::Unit,
+                        false,
+                        *span,
+                        shapes,
+                    );
                 }
                 // An action prop or injected action, called anywhere (LLP
                 // 1089 D1, D7): its arguments here, against its declared
@@ -296,7 +292,7 @@ impl Cx<'_, '_> {
                     });
                 }
                 let result = self.ct.mutations[mi].clone();
-                crate::record_source(self.ct, source, params, result, false, *span)?;
+                crate::record_source(self.ct, source, params, result, false, *span, shapes)?;
             }
             Stmt::Refresh { target, span } => {
                 if !c.resources.iter().any(|r| &r.name == target) {
@@ -408,4 +404,23 @@ fn names<'e>(e: &'e Expr, bound: &mut Vec<&'e str>, out: &mut Vec<(&'e str, Span
         names(child, bound, out);
         bound.truncate(depth);
     }
+}
+
+fn assign_error(
+    target: &str,
+    want: &Ty,
+    expr: &Expr,
+    have: &Ty,
+    span: Span,
+    shapes: &Shapes,
+) -> Result<(), TypeError> {
+    err(
+        "type-assign",
+        format!(
+            "{}{}",
+            super::enums::assignment_error(target, want, expr, have),
+            super::records::nominal_note(want, have, shapes)
+        ),
+        span,
+    )
 }

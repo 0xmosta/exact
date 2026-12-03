@@ -193,7 +193,7 @@ pub(crate) fn check_root_uses(
         &mut UseErrors::new(&mut found),
     );
     for e in found.errors {
-        if !e.message.contains("`?`") {
+        if !Sink::is_provisional(&e) {
             sink.push(e);
         }
     }
@@ -253,9 +253,10 @@ fn check_argument(
         err(
             "type-prop",
             format!(
-                "`{}` expects `{expected}`, given `{given}`{}",
+                "`{}` expects `{expected}`, given `{given}`{}{}",
                 arg.name,
-                super::enums::rejection(expected, &arg.value)
+                super::enums::rejection(expected, &arg.value),
+                super::records::nominal_note(expected, &given, &types.shapes)
             ),
             arg.span,
         )

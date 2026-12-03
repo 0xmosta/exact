@@ -381,6 +381,27 @@ fn incomplete_derive_diagnostics_keep_cycles_and_independent_causes() {
 }
 
 #[test]
+fn a_rejected_enum_initializer_is_independent_of_another_state_error() {
+    let file = contract_syntax::parse(
+        r#"component App
+  state bad: number = "wrong"
+  state mode: enum<"on", "off"> = "`?`"
+  view
+    text "ok"
+"#,
+    )
+    .unwrap();
+    let errors = crate::check_all(&file, false, |_| false, None)
+        .err()
+        .expect("expected initializer refusals");
+    assert_eq!(errors.len(), 2, "{errors:?}");
+    assert_eq!(errors[1].id, "type-state-initializer");
+    assert!(errors[1]
+        .message
+        .contains(r#""`?`" is not a declared member"#));
+}
+
+#[test]
 fn typed_arms_and_state_writes_still_complete_derives() {
     for expr in [
         "true ? none : some(1)",

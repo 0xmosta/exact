@@ -271,23 +271,39 @@ fn money_is_format_decimal_and_a_measure_is_to_fixed() {
     for (call, given) in [
         ("(1.5).toFixed(101)", "given `101`"),
         ("(1.5).toFixed(2.5)", "given `2.5`"),
+        ("(1.5).toFixed(-1)", "given `-1`"),
         ("(1.5).toFixed(1 + 1)", "given an expression"),
         ("formatDecimal(5, 21)", "given `21`"),
+        ("formatDecimal(5, -1)", "given `-1`"),
         (r#"formatNumber(1, "decimal", 101)"#, "given `101`"),
         (r#"formatNumber(1, "decimal", 1.5)"#, "given `1.5`"),
+        (r#"formatNumber(1, "decimal", -1)"#, "given `-1`"),
+        (
+            r#"formatNumber(1, "decimal", 1 + 1)"#,
+            "given an expression",
+        ),
     ] {
         let e = contract::compile(&format!("component A\n  view\n    text {call}\n")).unwrap_err();
         assert_eq!(e.id, "type-literal-digits", "{call}: {e}");
         assert!(e.message.contains(given), "{call}: {e}");
     }
-    let e = contract::compile("component A\n  view\n    text (1.5).toFixed(-1)\n").unwrap_err();
-    assert_eq!(e.id, "type-literal-digits", "{e}");
     // A wrapper can't forward the digits: its parameter is an expression.
     let e = contract::compile(
         "fn money(v: number, d: number): string = v.toFixed(d)\ncomponent A\n  view\n    text money(1, 2)\n",
     )
     .unwrap_err();
     assert_eq!(e.id, "type-literal-digits", "{e}");
+    let e = contract::compile(
+        "fn dec(v: number, d: number): string = formatNumber(v, \"decimal\", d)\ncomponent A\n  view\n    text dec(1, 2)\n",
+    )
+    .unwrap_err();
+    assert_eq!(e.id, "type-literal-digits", "{e}");
+    assert!(
+        e.message
+            .contains(r#"argument 3 of `formatNumber` with `"decimal"`"#)
+            && !e.message.contains("USD"),
+        "{e}"
+    );
     let e = contract::compile("component A\n  view\n    text \"1.5\".toFixed(2)\n").unwrap_err();
     assert_eq!(e.id, "type-argument", "{e}");
 }
@@ -362,6 +378,18 @@ fn a_total_its_currency_and_a_share() {
         e.message.contains(
             r#"formatNumber(number, "compact" | "decimal" | "currency" | "percent", "USD" | "EUR" | … | 0..=100?)"#
         ),
+        "{e}"
+    );
+    // Listed currency codes in backticks are string literals, never shape type mismatches.
+    let e = contract::compile(
+        "shape USD\n  amount: number\nshape EUR\n  amount: number\ncomponent App\n  view\n    text formatNumber(1.5, \"currency\", 2)\n",
+    )
+    .unwrap_err();
+    assert_eq!(e.id, "type-format-style", "{e}");
+    assert!(
+        e.message
+            .contains(r#"fraction digit count only with `"decimal"`"#)
+            && !e.message.contains("have the same fields"),
         "{e}"
     );
 }

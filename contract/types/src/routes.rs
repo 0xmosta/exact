@@ -458,6 +458,7 @@ pub(super) fn pages_source(
     row: &contract_syntax::RouteDecl,
     field: &contract_syntax::Attr,
     ct: &mut ComponentTypes,
+    shapes: &Shapes,
 ) -> Result<(), TypeError> {
     let params = row
         .pattern
@@ -503,5 +504,5 @@ pub(super) fn pages_source(
         });
     }
     let list = Ty::List(Box::new(Ty::String));
-    record_source(ct, source, params, list, false, field.span)
+    record_source(ct, source, params, list, false, field.span, shapes)
 }

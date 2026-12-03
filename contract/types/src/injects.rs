@@ -168,8 +168,9 @@ fn check_inject_nodes<'a>(
                         errors.sink.push(TypeError {
                             id: "type-provide",
                             message: format!(
-                                "the provided `{}` is `{got}`, but `{name}` injects `{want}`",
-                                inject.name
+                                "the provided `{}` is `{got}`, but `{name}` injects `{want}`{}",
+                                inject.name,
+                                super::records::nominal_note(got, want, &types.shapes)
                             ),
                             span: binding.span,
                         });

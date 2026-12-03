@@ -177,9 +177,10 @@ pub(super) fn argument_type(
     err(
         "type-argument",
         format!(
-            "`{}` expects `{pt}`, given `{t}`{}{note}",
+            "`{}` expects `{pt}`, given `{t}`{}{note}{}",
             shown(callee),
-            super::enums::rejection(pt, arg)
+            super::enums::rejection(pt, arg),
+            super::records::nominal_note(pt, &t, shapes)
         ),
         arg.span(),
     )

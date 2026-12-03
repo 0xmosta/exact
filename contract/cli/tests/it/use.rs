@@ -11,6 +11,8 @@ use std::os::unix::fs::symlink as symlink_file;
 use std::os::windows::fs::symlink_file;
 use std::path::{Path, PathBuf};
 
+const NOMINAL_SHAPE_NOTE: &str = ". The two shapes have the same fields and are distinct types.";
+
 #[derive(Default)]
 struct Stations;
 
@@ -122,8 +124,8 @@ fn an_unknown_name_an_unreadable_file_and_a_cycle_are_refused_by_name() {
 }
 
 /// The euxy port: `Port` here and an identical `PortRow` in a used file
-/// met `expects PortRow[], given Port[]` alone. A shape is its name; the
-/// refusal says so and keeps the shared one, and that edit compiles.
+/// met `expects PortRow[], given Port[]` alone. The refusal explains the
+/// mismatch, and passing a value of the shared shape compiles.
 #[test]
 fn two_shapes_with_the_same_fields_are_told_a_shape_is_its_name() {
     let dir = temp_dir("nominal");
@@ -137,17 +139,118 @@ fn two_shapes_with_the_same_fields_are_told_a_shape_is_its_name() {
     };
     std::fs::write(
         dir.join("app.contract"),
-        app("shape Port\n  name: string\n  on: bool\n\n", ""),
+        app(
+            "shape Port\n  name: string\n  on: bool\n\nshape PortRow\n  label: string\n\n",
+            "",
+        ),
     )
     .unwrap();
     let e = contract::compile_path(&dir.join("app.contract")).unwrap_err();
     assert_eq!(
-        e.message,
-        "`rows` expects `PortRow[]`, given `Port[]`; `PortRow` and `Port` have the same fields, but a shape matches only itself, by name: write `PortRow` for `Port`, naming `PortRow` in the `use` of the file that declares it, and delete `shape Port`"
+        e.message.strip_suffix(NOMINAL_SHAPE_NOTE),
+        Some("`rows` expects `PortRow__lib[]`, given `Port[]`"),
+        "{e}"
     );
     std::fs::write(dir.join("app.contract"), app("", ", PortRow")).unwrap();
     contract::compile_path(&dir.join("app.contract")).unwrap_or_else(|e| panic!("{e}"));
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn nominal_shape_notes_after_aliasing() {
+    let dir = temp_dir("nominal-alias");
+    std::fs::write(dir.join("row.contract"), "shape Station\n  id: number\n").unwrap();
+    let app = dir.join("app.contract");
+    let cases = [
+        (
+            "type-branches",
+            "OtherStation",
+            "fn choose(a: Station, b: OtherStation): Station = true ? a : b",
+        ),
+        (
+            "type-argument",
+            "OtherStation",
+            "fn convert(a: OtherStation): number = id(a)",
+        ),
+        (
+            "type-fn-return",
+            "OtherStation",
+            "fn convert(a: Station): OtherStation = a",
+        ),
+        (
+            "type-argument",
+            "OtherStation",
+            "fn search(a: Station, b: OtherStation): bool = [b].includes(a)",
+        ),
+        (
+            "type-argument",
+            "OtherStation",
+            "fn search(a: Station, b: OtherStation): number = [b].indexOf(a)",
+        ),
+        (
+            "type-fn-return",
+            "number",
+            "fn convert(): Station = number(id=1)",
+        ),
+    ];
+    for (id, alias, function) in cases {
+        let error = contract::compile_path_source(
+            &app,
+            &format!(
+                r#"use Station as {alias} from "./row.contract"
+shape Station
+  id: number
+fn id(s: Station): number = s.id
+{function}
+component App
+  view
+    text "ok"
+"#
+            ),
+        )
+        .unwrap_err();
+        assert_eq!(error.id, id, "{error}");
+        assert!(
+            error.message.ends_with(NOMINAL_SHAPE_NOTE),
+            "{function}\n{error}"
+        );
+    }
+}
+
+#[test]
+fn nominal_shape_note_for_an_imported_function_returning_a_hidden_shape() {
+    let dir = temp_dir("nominal-return");
+    std::fs::write(
+        dir.join("records-options.contract"),
+        "shape P\n  x: number\n  y: number\nfn origin(): P = P(x=0, y=0)\n",
+    )
+    .unwrap();
+    let error = contract::compile_path_source(
+        &dir.join("app.contract"),
+        "use origin from \"./records-options.contract\"\nshape P\n  label: string\nshape Local\n  x: number\n  y: number\n\
+         fn make(): Local = origin()\ncomponent App\n  view\n    text \"ok\"\n",
+    )
+    .unwrap_err();
+    assert_eq!(error.id, "type-fn-return", "{error}");
+    assert!(error.message.ends_with(NOMINAL_SHAPE_NOTE), "{error}");
+}
+
+#[test]
+fn nominal_shape_note_for_a_prop_with_local_and_library_shapes_of_the_same_name() {
+    let dir = temp_dir("nominal-prop");
+    std::fs::write(
+        dir.join("lib.contract"),
+        "shape Row\n  name: string\ncomponent List\n  props\n    rows: Row[]\n  view\n    text \"ok\"\n",
+    )
+    .unwrap();
+    let error = contract::compile_path_source(
+        &dir.join("app.contract"),
+        "use List from \"./lib.contract\"\nshape Row\n  name: string\n\
+         component App\n  state rows = [Row(name=\"a\")]\n  view\n    List(rows=rows)\n",
+    )
+    .unwrap_err();
+    assert_eq!(error.id, "type-prop", "{error}");
+    assert!(error.message.ends_with(NOMINAL_SHAPE_NOTE), "{error}");
 }
 
 #[test]

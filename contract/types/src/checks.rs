@@ -1396,7 +1396,7 @@ fn glass_group_value(e: &Expr, scope: &Scope, shapes: &Shapes) -> Result<Ty, Typ
             match ta.unify(&tb) {
                 Some(t) => Ok(t),
                 None if either(&ta, &tb) => Ok(Ty::Unknown),
-                None => Err(disagree(e, &ta, &tb)),
+                None => Err(disagree(e, &ta, &tb, shapes)),
             }
         }
         Expr::Let {
@@ -1457,7 +1457,7 @@ fn style_value(e: &Expr, scope: &Scope, shapes: &Shapes) -> Result<Ty, TypeError
     match ta.unify(&tb) {
         Some(t) => Ok(t),
         None if dimension(&ta) && dimension(&tb) => Ok(Ty::Unknown),
-        None => Err(disagree(e, &ta, &tb)),
+        None => Err(disagree(e, &ta, &tb, shapes)),
     }
 }
 
