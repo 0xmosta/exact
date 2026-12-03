@@ -134,9 +134,11 @@ export function helperClassifications(group) {
     ["runner:runner/src/runner/reorder_codec.rs", "Event::reorder_drop_bytes Event::reorder_drop_payload"],
   ]),
   group("timer fires", ["subscription"], "session timer generation/deadline or one frame task", "UI-owned",
-    "runner/src/runner/native_timers.rs fire_native_timer checks timer index/generation; gates.rs changes generations when task ownership changes. Advance/frame can also pump replies and deferred thens.", [
+    "runner/src/runner/native_timers.rs fire_native_timer checks timer index/generation; gates.rs changes generations when task ownership changes. Advance/frame can also pump replies and deferred thens. The work revision records progress within one session during the hidden launch's timer and command passes.", [
+    ["painted:host/painted/src/presenter/commands.rs", "Presenter::settle_hidden_turn"],
+    ["runner:runner/src/runner/advance.rs", "Runner::start_commit#work_revision:1 Runner::work_revision"],
     ["runner:runner/src/runner/live_time.rs", "refresh#due:1 refresh#due:2"],
-    ["runner:runner/src/runner/waits.rs", "Runner::fire_timer#k:1"],
+    ["runner:runner/src/runner/waits.rs", "Runner::fire_timer#k:1 Runner::fire_timer#work_revision:1"],
   ]),
   group("native callbacks", ["one-shot", "subscription"], "module instance and granted handle or anchored invocation", "UI-owned",
     "The named public runner-crate source is the native callbacks API or its value/admission helper. runner/src/runner/modules/invoke.rs:1-22 anchors callbacks to handles/pending sends; Running::drop answers AbortError on session replacement. Final handlers may temporarily retain their anchor.", [

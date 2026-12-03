@@ -17,20 +17,33 @@ impl<D: DataSource> Presenter<D> {
     /// readable, the agent when it waits. A source may also wake it to
     /// release held work without a reply.
     pub fn pump(&mut self, now_ms: f64) -> Option<String> {
-        self.pump_with_clock(now_ms, Instant::now)
+        self.pump_with_clock(now_ms, true, Instant::now)
     }
 
-    fn pump_with_clock(&mut self, now_ms: f64, clock: impl Fn() -> Instant) -> Option<String> {
+    /// Acknowledge the executor's wake and drain replies while leaving data
+    /// activation to the host's later first-pixel probe.
+    pub fn pump_without_activation(&mut self, now_ms: f64) -> Option<String> {
+        self.pump_with_clock(now_ms, false, Instant::now)
+    }
+
+    fn pump_with_clock(
+        &mut self,
+        now_ms: f64,
+        retry_activation: bool,
+        clock: impl Fn() -> Instant,
+    ) -> Option<String> {
         // Completion during the readiness probe must keep its wake, even
         // when there is no request reply to deliver.
         self.agent_reader_turn();
         self.poll_surfaces();
         self.executor.begin_pump();
         self.host.runner_mut().take_fault_logs();
-        if self.unshown {
-            self.activate_unshown();
-        } else if self.painted && self.data_activating() {
-            self.first_pixel();
+        if retry_activation {
+            if self.unshown {
+                self.activate_unshown();
+            } else if self.painted && self.data_activating() {
+                self.first_pixel();
+            }
         }
         let performance_error = self.poll_canvas_performance();
         let region_error = self.poll_content_region().or(performance_error);

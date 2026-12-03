@@ -499,7 +499,12 @@ impl<D: DataSource + Default> ApplicationHandler<Event> for App<'_, D> {
             view.input.finish_ime_events(&mut session.presenter);
         }
 
-        session.turn(now);
+        let hidden = self.lifecycle.hidden;
+        debug_assert_eq!(hidden, self.view.is_none());
+        let generation_before = session.presenter.host().runner().generation();
+        session.turn(now, hidden);
+        let mut replaced_while_hidden =
+            hidden && session.presenter.host().runner().generation() != generation_before;
 
         if let Some(view) = self.view.as_mut() {
             if let Some(drops) = view.drops.as_mut() {
@@ -532,8 +537,21 @@ impl<D: DataSource + Default> ApplicationHandler<Event> for App<'_, D> {
         let Some(session) = self.session.as_mut() else {
             return;
         };
-        if let Some(plan) = &mut self.local_plan {
-            plan.poll(&mut session.presenter, D::default);
+        let hidden = self.lifecycle.hidden;
+        debug_assert_eq!(hidden, self.view.is_none());
+        if self.local_plan.as_mut().is_some_and(|plan| {
+            spec::poll_local_plan(plan, &mut session.presenter, hidden, D::default)
+        }) {
+            session.title.update(session.presenter.host().runner());
+            if let Some(tray) = self.tray.as_mut() {
+                tray.sync(&mut session.presenter, dark_panel);
+            }
+            replaced_while_hidden = true;
+        }
+        if hidden && replaced_while_hidden {
+            // A local replacement needs the next hidden turn's first-pixel probe.
+            // A replacement activated this turn may already have queued more work.
+            let _ = self.proxy.send_event(Event::Wake);
         }
 
         let mut wait = session.presenter.turn_due_ms(now);
@@ -632,7 +650,10 @@ impl<D: DataSource + Default> ApplicationHandler<Event> for App<'_, D> {
                     self.lifecycle.pending_token.store(&token, Instant::now());
                 }
                 self.bring_forward(events);
-                self.deliver_instance_arguments(arguments, now);
+                if !self.lifecycle.ended {
+                    debug_assert!(!self.lifecycle.hidden);
+                    self.deliver_instance_arguments(arguments, now);
+                }
                 return;
             }
             Event::Access(event) => {
@@ -828,19 +849,13 @@ impl<D: DataSource + Default> ApplicationHandler<Event> for App<'_, D> {
 }
 
 impl<D: DataSource + Default> Session<D> {
-    fn turn(&mut self, now: f64) {
-        let p = &mut self.presenter;
-        warn(p.pump(now));
-        p.poll_update();
-        p.run_commands(D::default);
-        warn(p.admit_idle_timer(now));
-        p.hatch_turn();
-        if p.wake_due_ms().is_some_and(|due| due <= now) {
-            warn(p.follow_local_offset());
-            warn(p.advance(now));
-        }
-        p.poll_images();
-        p.poll_development(D::default);
+    fn turn(&mut self, now: f64, hidden: bool) {
+        warn(spec::desktop_turn(
+            &mut self.presenter,
+            now,
+            hidden,
+            D::default,
+        ));
     }
 }
 

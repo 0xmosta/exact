@@ -3795,12 +3795,17 @@ the virtual clock).
   icon and likewise leaves the page: a left click or a keyboard
   selection runs `press`, or opens the menu when there is none, and a right
   click opens the menu, which ends with Exit unless `status-quit` is removed.
+  On Wayland Linux the button leaves the page and becomes a desktop tray
+  item. The panel draws its menu, which ends with Quit unless `status-quit`
+  is removed.
   Every other host keeps the button an ordinary button in the window. With
   `host.macos.activationPolicy: "accessory"` the app has no Dock tile and
   opens no window at launch. Bare `focus()` is the window's, as the web's
   `window.focus()`: on macOS and Windows it shows the session's window if
-  hidden, brings it forward and activates the app; Linux brings no window
-  forward and logs it as unsupported. `focus(id)` stays an element's.
+  hidden, brings it forward and activates the app. On Wayland Linux it
+  recreates a hidden window and passes along any activation token. For a
+  window already shown, it asks the compositor to activate it with an
+  available token or requests attention. `focus(id)` focuses an element.
   `hideWindow()` puts the session's window away as the person's close does
   under `keepRunning`, or on macOS while a status item is placed, and the
   app keeps running; the next `focus()` shows it.

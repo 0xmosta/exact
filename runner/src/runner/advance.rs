@@ -59,6 +59,7 @@ pub struct Advanced {
 #[derive(Default)]
 pub(super) struct Clock {
     pub(super) deadline: std::cell::RefCell<super::gates::Deadline>,
+    pub(super) work_revision: u64,
     /// The host presents frames: frame tasks fire only at `frame` (LLP 1073 D4)
     pub(super) presenting: bool,
     pub(super) native_timers: bool,
@@ -142,6 +143,11 @@ impl<D: DataSource> Runner<D> {
         self.advance_within(self.seek_cutoff(now_ms), false, true)
     }
 
+    /// Changes when a firing is consumed or a commit starts, even if it leaves no receipt.
+    pub fn work_revision(&self) -> u64 {
+        self.clock.work_revision
+    }
+
     /// Give the runner the host's live clock, or `None` (the default) for a
     /// seek clock: the agent's, a test's, a replay's (the timers RFC, D1). On
     /// a live clock every commit observes `sample()`, the clock as it starts,
@@ -187,6 +193,7 @@ impl<D: DataSource> Runner<D> {
 
     /// Before a commit: sample the clock, and keep when it started.
     pub(super) fn start_commit(&mut self) {
+        self.clock.work_revision = self.clock.work_revision.wrapping_add(1);
         self.sample();
         if self.clock.admitting {
             self.clock.instant = Some(self.now_ms);

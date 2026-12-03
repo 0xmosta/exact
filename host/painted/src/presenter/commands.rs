@@ -20,6 +20,8 @@ type FrameCommand = (
 );
 
 impl<D: DataSource> Presenter<D> {
+    pub(super) const COMMAND_DRAIN_PASSES: usize = 16;
+
     /// Close the carrier's window for a bare `close()`, without asking `beforeunload` again.
     pub fn set_window_closer(&mut self, close: impl Fn() + 'static) {
         self.window_closer = Some(Box::new(close));
@@ -41,17 +43,47 @@ impl<D: DataSource> Presenter<D> {
     /// Run the last commits' commands (LLP 1005 §3): delivery belongs to the
     /// store (LLP 1030 D7); `setScheme` chooses this painter's `light-dark()`
     /// appearance (LLP 1034 D2); anything else is named.
-    pub fn run_commands(&mut self, mut data: impl FnMut() -> D) {
+    pub fn run_commands(&mut self, data: impl FnMut() -> D) {
+        self.run_turn_commands(data);
+    }
+
+    /// A command can unblock a timer whose handler issues more commands. A
+    /// hidden launch holds its document as long as passes keep making progress.
+    pub fn settle_hidden_turn(
+        &mut self,
+        now: f64,
+        data: impl Fn() -> D,
+        mut record: impl FnMut(Option<String>),
+    ) -> bool {
+        let revision = |p: &Self| {
+            let runner = p.host.runner();
+            (runner.generation(), runner.work_revision())
+        };
+        for _ in 0..Self::COMMAND_DRAIN_PASSES {
+            let before = revision(self);
+            let (error, timer_yielded) = self.advance_yielding(now);
+            record(error);
+            let (error, idle_yielded) = self.admit_idle_timer_yielding(now);
+            record(error);
+            let ran_commands = self.run_turn_commands(&data);
+            if !timer_yielded && !idle_yielded && !ran_commands && revision(self) == before {
+                return true;
+            }
+        }
+        false
+    }
+
+    fn run_turn_commands(&mut self, mut data: impl FnMut() -> D) -> bool {
         // Every loop runs this each turn, and a reader's shell is served
         // before its first: whether a shell keeps the screen on is known.
         self.wakelock_unavailable();
         self.orientation_unavailable();
         self.package_turn();
-        self.run_queued_commands();
+        let ran_commands = self.run_queued_commands();
         self.resume_reload();
         if self.update_ready() && !self.activation_deferred() {
             let Some(Waiting::Update { explicit, .. }) = self.waiting.take() else {
-                return;
+                return ran_commands;
             };
             let waits = |hold| {
                 Some(Waiting::Update {
@@ -67,6 +99,7 @@ impl<D: DataSource> Presenter<D> {
                 Err(e) => eprintln!("exact update: activate: {e}"),
             }
         }
+        ran_commands
     }
 
     /// The packages' part of a turn: the pads' effects due by now start or
@@ -99,9 +132,11 @@ impl<D: DataSource> Presenter<D> {
 
     /// [`Presenter::run_commands`] but for activating a staged update, which
     /// waits for the next full run: it needs a data source.
-    pub(super) fn run_queued_commands(&mut self) {
+    pub(super) fn run_queued_commands(&mut self) -> bool {
         let (mut floats, mut frames) = (Vec::new(), Vec::new());
-        for c in std::mem::take(&mut self.commands) {
+        let commands = std::mem::take(&mut self.commands);
+        let ran_commands = !commands.is_empty();
+        for c in commands {
             let lineage = c.lineage;
             self.issued(lineage, |p| p.run_command(c, &mut floats, &mut frames));
         }
@@ -117,6 +152,7 @@ impl<D: DataSource> Presenter<D> {
             p.drain_field_select_tasks();
             p.dispatch_toggles();
         });
+        ran_commands
     }
 
     /// Run `f`, a command's work, so that what the command dispatches keeps the issuing commit's

@@ -237,7 +237,7 @@ impl<D: DataSource> Presenter<D> {
     /// The commands a handler's commits issue, run as the web runs them,
     /// at once, and theirs in turn; 16 rounds bound a handler that loops.
     pub(super) fn run_commands_now(&mut self) {
-        for _ in 0..16 {
+        for _ in 0..Self::COMMAND_DRAIN_PASSES {
             self.run_queued_commands();
             if self.commands.is_empty() {
                 break;

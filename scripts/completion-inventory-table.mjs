@@ -687,7 +687,7 @@ export const classifications = [
     ["runner:runner/src/runner/commit.rs", "Runner::append_request#next_ticket:1"],
     ["runner:runner/src/runner/reply.rs", "Runner::fulfill Runner::fulfill_measured"],
     ["web:host/web/src/abi.rs", "exact_fulfill"],
-    ["painted:host/painted/src/presenter/pump.rs", "Presenter::pump Presenter::pump_with_clock"],
+    ["painted:host/painted/src/presenter/pump.rs", "Presenter::pump Presenter::pump_without_activation Presenter::pump_with_clock"],
   ], "durable when the ticket names background/tool work or retained effectful module work; see reply.rs:70-88 and module_work.rs. Not all tool handlers survive session teardown."),
   group("request lifecycle", ["one-shot", "subscription", "durable operation"], "pending ticket, queued turn or held executor request", "UI-owned",
     "runner/src/runner/admission.rs and in_flight.rs tie admission, aborts and retirement to pending tickets. queue.rs restores a refused commit's queued-send deadlines with their owners. Retained effectful work is separately represented by module_work.rs. presenter/pump.rs release_held_work resumes requests retained by runner.holds.", [
@@ -808,9 +808,9 @@ export const classifications = [
     ["painted:host/painted/src/presence.rs", "Host::advance_in_layout_steps"],
     ["painted:host/painted/src/presenter/clock.rs", "Presenter::tick Presenter::tick_turn"],
     ["painted:host/painted/src/presenter/clock.rs",
-      "Presenter::admit_idle_timer Presenter::admit_timer_waits Presenter::advance Presenter::advance_yielding Presenter::animation_frame Presenter::land_yielding Presenter::clock Presenter::clock_until_request " +
+      "Presenter::admit_idle_timer Presenter::admit_idle_timer_yielding Presenter::admit_timer_waits Presenter::advance Presenter::advance_yielding Presenter::animation_frame Presenter::land_yielding Presenter::clock Presenter::clock_until_request " +
       "Presenter::fire_native_timer Presenter::land_due_queues Presenter::land_then Presenter::native_timer_generation Presenter::set_live_clock Presenter::timer_observation " +
-      "Presenter::timer_visibility Presenter::use_native_timers"],
+      "Presenter::request_turn Presenter::timer_visibility Presenter::use_native_timers"],
     ["painted:host/painted/src/presenter/collection.rs", "Presenter::sync_authored_scroll"],
     ["painted:host/painted/src/presenter/hatch.rs", "Presenter::timer_due_ms"],
     ["painted:host/painted/src/presenter/painter.rs", "Presenter::present_statistics Presenter::screenshot"],

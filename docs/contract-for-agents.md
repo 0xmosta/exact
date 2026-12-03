@@ -6569,28 +6569,29 @@ Two more presentations of a button reach past the window
 (LLP 1133.025 D4, D5). `dock` beside a menu
 id, or alone, also files the button in the app's Dock menu:
 `-exact-menu="file dock"` is New Conversation in File and in the Dock menu.
-`-exact-menu="status"`, alone, makes the button the app's status item: a menu
-bar item on macOS, a notification-area icon on Windows. Its text or
+`-exact-menu="status"`, alone, places the button in the macOS menu bar, the
+Windows notification area or the Wayland Linux tray. Its text or
 `aria-label` is the item's title and tooltip, one `img` or `svg` child its
 image, and its `popovertarget` menu the item's menu. On macOS the image is
 a template. On Windows a `symbol:` uses the taskbar's text colour, an `svg`
 is drawn as authored, and a file-backed `img` is contained at the current
 display's small-icon size and reloaded when its DPI changes. The app's icon
 is the fallback when the image is absent, still loading or fails to load.
-On macOS a click opens that menu, or
-runs `press` when there is none; on Windows a left click runs `press`, or
-opens the menu when there is none, and a right click opens the menu. On both
-the button takes no room in the page; elsewhere it is an ordinary button. An
-accessory app's status menu ends with the host's Quit, and a Windows status
-menu with Exit; `-exact-menu-remove="status-quit"` removes either. On Windows
+On macOS a click opens the menu or runs `press` when there is no menu. On
+Windows a left click runs `press` or opens the menu when there is no `press`
+handler, and a right click opens the menu. On Wayland Linux the panel draws
+the menu and item activation runs `press` when the button declares it.
+On these hosts the button takes no room in the page. Other hosts keep it as
+an ordinary button. The menu ends with Quit on Wayland Linux and in a macOS
+accessory app, or with Exit on Windows. `-exact-menu-remove="status-quit"`
+removes that item. On Windows
 a placed status item leaves the close button closing the app, as Windows'
-guidelines advise; only `keepRunning` makes it hide the window. Bare `focus()` brings the
-window forward on macOS and Windows, showing it if it was hidden (Linux logs
-it as unsupported); `hideWindow()` puts it away again with the app still
-running, as the person's close does under `keepRunning`, or on macOS while a
-status item is placed (refused in the journal elsewhere, and where
-the app would end without its window); the agent lists the items as
-`state.statusItems` and `state.dockMenu`.
+guidelines advise; only `keepRunning` makes it hide the window. Bare `focus()`
+shows a hidden window on macOS, Windows and Wayland Linux. On those hosts,
+`hideWindow()` puts it away again with the app still running under
+`keepRunning`. A one-window macOS app with a placed status item can also
+hide its window. The host logs a refusal where the app cannot hide its
+window. The agent lists the items as `state.statusItems` and `state.dockMenu`.
 
 
 `frame(id)` and `measure("literal-id")` are action-only geometry reads returning

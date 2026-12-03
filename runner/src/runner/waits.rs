@@ -330,6 +330,7 @@ impl<D: DataSource> Runner<D> {
             execution
         };
         self.timers[i].next_ms = next_ms;
+        self.clock.work_revision = self.clock.work_revision.wrapping_add(1);
         let kind = if frame {
             6
         } else if admitted || (!live && waiting) {

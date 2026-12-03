@@ -368,15 +368,22 @@ impl<D: DataSource> Presenter<D> {
 
     /// Sample idle after applying ordinary and admitted batches, before the loop sleeps.
     pub fn admit_idle_timer(&mut self, now: f64) -> Option<String> {
+        self.admit_idle_timer_yielding(now).0
+    }
+
+    /// Sample idle and report whether this batch yielded with more runner work to apply.
+    pub(super) fn admit_idle_timer_yielding(&mut self, now: f64) -> (Option<String>, bool) {
         self.idle_timer_retry = false;
-        self.live_clock.as_ref()?;
+        if self.live_clock.is_none() {
+            return (None, false);
+        }
         let pending = self.host.runner().waits();
         if pending.frame.held || pending.update.held || pending.scrollend.held {
             self.admit_timer_waits(now, false);
         }
         let waits = self.host.runner().waits();
         if !waits.idle.held {
-            return None;
+            return (None, false);
         }
         let idle = exact_runner::IdleObservation {
             scrolling: !self.timers_hidden && self.scroll_activity(),
@@ -411,17 +418,23 @@ impl<D: DataSource> Presenter<D> {
                 .reduce(f64::min),
         };
         if !idle.allows(now) {
-            return None;
+            return (None, false);
         }
         let batch = self
             .host
             .runner_mut()
             .release_waits(exact_runner::WaitKinds::IDLE, now);
+        let needs_apply = batch.advanced.needs_apply;
         let (e, paint) = self.host.advanced(batch.advanced);
         self.dirty |= paint;
         let result = e.or(self.finish_commit());
         self.idle_timer_retry = result.is_none() && self.host.runner().waits().idle.held;
-        result
+        (result, needs_apply)
+    }
+
+    /// Schedule another turn without waiting for a deadline or reply.
+    pub fn request_turn(&self) {
+        self.executor.notify();
     }
 
     fn clocked(&mut self, e: Option<String>) -> (f64, Option<String>) {
