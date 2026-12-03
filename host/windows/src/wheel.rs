@@ -1,8 +1,6 @@
 //! Mouse notches use Windows preferences; precision deltas already name pixels.
 use exact_painted::presenter::Scroller;
-#[cfg(windows)]
 use exact_painted::Presenter;
-#[cfg(windows)]
 use exact_runner::DataSource;
 #[cfg(windows)]
 use winit::event::MouseScrollDelta;
@@ -18,15 +16,41 @@ pub(super) fn dispatch<D: DataSource>(
     delta: MouseScrollDelta,
     scale: f64,
 ) {
-    let (dx, dy) = match delta {
-        MouseScrollDelta::PixelDelta(at) => pixels(at, scale),
-        MouseScrollDelta::LineDelta(x, y) => {
-            let counts = preferences();
-            let chain = presenter.scrollers_at(at.0, at.1).chain;
-            notches((-x, -y), counts, &chain, presenter.viewport())
+    match delta {
+        MouseScrollDelta::PixelDelta(position) => {
+            let (dx, dy) = pixels(position, scale);
+            presenter.touchpad_at(at.0, at.1, dx, dy);
         }
-    };
-    presenter.wheel_at(at.0, at.1, dx, dy);
+        MouseScrollDelta::LineDelta(x, y) => dispatch_lines(presenter, at, (x, y), preferences()),
+    }
+}
+
+fn dispatch_lines<D: DataSource>(
+    presenter: &mut Presenter<D>,
+    at: (f32, f32),
+    (x, y): (f32, f32),
+    counts: [u32; 2],
+) {
+    let chain = presenter.scrollers_at(at.0, at.1).chain;
+    let (dx, dy) = notches((-x, -y), counts, &chain, presenter.viewport());
+    if whole_lines(x, y) {
+        presenter.wheel_at(at.0, at.1, dx, dy);
+    } else {
+        presenter.touchpad_at(at.0, at.1, dx, dy);
+    }
+}
+
+// winit gives `WM_MOUSEWHEEL`'s distance in notches (it divides by
+// `WHEEL_DELTA`). A notched wheel sends whole numbers and a precision touchpad
+// mostly fractions, so a fraction is taken for a touchpad's tick and a whole
+// number for a wheel's.
+// https://learn.microsoft.com/windows/win32/inputdev/wm-mousewheel
+// The message does not say which device sent it: a high-resolution wheel's
+// fractions rest a snapping scroller as a touchpad's do, and a touchpad's tick
+// of exactly a notch is read as a wheel's. Chromium tells the devices apart by
+// reading the touchpad through Direct Manipulation.
+fn whole_lines(x: f32, y: f32) -> bool {
+    x.fract() == 0. && y.fract() == 0.
 }
 
 #[cfg(windows)]
@@ -109,6 +133,13 @@ mod tests {
         assert_eq!(notches((1., 1.), [0, 0], &[], viewport), (0., 0.));
         assert_eq!(notches((1., 1.), [0, 2], &[], viewport), (0., 32.));
         assert_eq!(notches((1., 1.), [2, 0], &[], viewport), (32., 0.));
+    }
+
+    #[test]
+    fn a_line_delta_is_whole_when_both_components_are_integers() {
+        assert!(whole_lines(1., -2.));
+        assert!(!whole_lines(1. / 12., 0.));
+        assert!(!whole_lines(0., 0.25));
     }
 
     #[test]
@@ -237,9 +268,7 @@ mod tests {
             for _ in 0..ticks {
                 t += 8.;
                 p.advance(t);
-                let chain = p.scrollers_at(200., y).chain;
-                let delta = notches((0., lines), counts, &chain, p.viewport());
-                p.wheel_at(200., y, delta.0, delta.1);
+                dispatch_lines(&mut p, (200., y), (0., -lines), counts);
                 p.frame();
                 seen.push(p.scroll_of(id).1);
             }
@@ -266,6 +295,14 @@ mod tests {
         assert_eq!(seen.first().copied(), Some(4.));
         assert_eq!(seen.last().copied(), Some(240.));
         assert_eq!(rested, 400.);
+        // Mandatory: a nudge of 5 touchpad ticks (20 pt) springs back to 0.
+        let (seen, rested) = run(pager, 600., 1. / 12., [3, 3], 5);
+        assert_eq!(seen, [4., 8., 12., 16., 20.]);
+        assert_eq!(rested, 0.);
+        // Mandatory: a touchpad tick as long as a notch (44 pt) is no notch.
+        let (seen, rested) = run(pager, 600., 11. / 12., [3, 3], 1);
+        assert_eq!(seen, [44.]);
+        assert_eq!(rested, 0.);
         // Mandatory: 6 notches at 1 line scroll freely to 96, then settle once to 400.
         let (seen, rested) = run(pager, 600., 1., [1, 1], 6);
         assert_eq!(seen, [16., 32., 48., 64., 80., 96.]);

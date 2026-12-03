@@ -101,7 +101,8 @@ impl<D: DataSource> Presenter<D> {
         }
     }
 
-    /// A wheel at a point (the web's sign: a positive `dy` scrolls down).
+    /// A wheel at a point (the web's sign: a positive `dy` scrolls down): a
+    /// mouse wheel's tick, or one whose device the host does not know.
     /// A phase-less tick is its own gesture and is not split (LLP 1070 G2,
     /// Chrome's measured tick): the innermost scroll container under the point
     /// that can take ANY of its components takes those it can, clamped, and
@@ -109,6 +110,18 @@ impl<D: DataSource> Presenter<D> {
     /// up, then the page, unless its `overscroll-behavior` is `contain` or
     /// `none` on an axis the tick moves along: it keeps (drops) the tick.
     pub fn wheel_at(&mut self, x: f32, y: f32, dx: f32, dy: f32) {
+        self.wheel_tick_at(x, y, dx, dy, false);
+    }
+
+    /// [`Presenter::wheel_at`] for a tick the host knows is a touchpad's
+    /// (precise deltas). On a snapping scroller it is never a notch, however
+    /// long, and its run rests at the position nearest where it stopped
+    /// (`Presenter::settle_wheel_snaps`).
+    pub fn touchpad_at(&mut self, x: f32, y: f32, dx: f32, dy: f32) {
+        self.wheel_tick_at(x, y, dx, dy, true);
+    }
+
+    fn wheel_tick_at(&mut self, x: f32, y: f32, dx: f32, dy: f32, touchpad: bool) {
         if ![x, y, dx, dy].iter().all(|v| v.is_finite())
             || (dx == 0.0 && dy == 0.0)
             || !self.display.contains(x, y)
@@ -178,7 +191,7 @@ impl<D: DataSource> Presenter<D> {
                     .then_some(node.parent)
                     .flatten()
             });
-            if self.scroll_container_by(id, bounds, dx, dy) {
+            if self.scroll_container_by(id, bounds, dx, dy, touchpad) {
                 self.last_wheel = Some(id);
                 return;
             }
@@ -215,6 +228,7 @@ impl<D: DataSource> Presenter<D> {
         bounds: crate::paint::ScrollBounds,
         dx: f32,
         dy: f32,
+        touchpad: bool,
     ) -> bool {
         let dx = if self
             .brush
@@ -264,6 +278,7 @@ impl<D: DataSource> Presenter<D> {
                 off,
                 (nx, ny),
                 (if take_x { dx } else { 0.0 }, if take_y { dy } else { 0.0 }),
+                touchpad,
             )
         } else {
             ((nx, ny), false)

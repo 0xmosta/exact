@@ -480,6 +480,132 @@ fn fine_wheel_ticks_settle_by_proximity_reversal_glide_and_scrollend() {
 }
 
 #[test]
+fn touchpad_ticks_settle_where_chromium_rests_the_gesture() {
+    // Chromium 159 rests touchpad gestures (precise wheel deltas with phases) at these offsets.
+    let mandatory: &[(f32, f32, f32)] = &[
+        (0., 20., 0.),
+        (0., 100., 0.),
+        (0., 150., 0.),
+        (0., 199., 0.),
+        (0., 200., 0.),
+        (0., 201., 400.),
+        (0., 300., 400.),
+        (400., -20., 400.),
+        (400., -150., 400.),
+        (400., -201., 0.),
+    ];
+    let proximity = &[
+        (0., 20., 0.),
+        (0., 100., 0.),
+        (0., 133., 0.),
+        (0., 134., 134.),
+        (0., 266., 266.),
+        (0., 267., 400.),
+        (0., 300., 400.),
+        (400., -20., 400.),
+        (400., -150., 250.),
+    ];
+    let mut p = boot(TOUCHPAD_SNAPPERS);
+    let mut t = p.host.now();
+    for (name, points) in [("pager", mandatory), ("near", proximity)] {
+        let view = id(&p, name);
+        let (left, top, width, height) = p.box_of(view).unwrap().rect;
+        let (x, y) = (left + width / 2., top + height / 2.);
+        for &(from, travel, rest) in points {
+            for (size, gap) in [(4., 16.), (20., 8.), (42., 16.)] {
+                p.scroll_to(view, (from, 0.));
+                let mut remaining = travel.abs();
+                while remaining > 0. {
+                    let tick = remaining.min(size);
+                    t += gap;
+                    p.advance(t);
+                    p.touchpad_at(x, y, tick * travel.signum(), 0.);
+                    remaining -= tick;
+                }
+                assert_eq!(
+                    p.scroll_of(view).0,
+                    from + travel,
+                    "{name}, from {from}, travel {travel}, tick {size}: before settling"
+                );
+                t += 100.;
+                p.advance(t);
+                assert_eq!(
+                    p.scroll_of(view).0,
+                    rest,
+                    "{name}, from {from}, travel {travel}, tick {size}: after settling"
+                );
+            }
+        }
+    }
+}
+
+const TOUCHPAD_SNAPPERS: &str = r#"component App
+  view
+    column width=400 height=600
+      scroll testId="pager" width=400 height=200 overflow-x="scroll" overflow-y="hidden" scroll-snap-type="x mandatory"
+        row
+          for i in [0, 1, 2, 3, 4] key=i
+            view width=400 height=200 flex-shrink=0 scroll-snap-align="start"
+      scroll testId="near" width=400 height=200 overflow-x="scroll" overflow-y="hidden" scroll-snap-type="x"
+        row
+          for i in [0, 1, 2, 3, 4] key=i
+            view width=400 height=200 flex-shrink=0 scroll-snap-align="start"
+"#;
+
+#[test]
+fn the_last_tick_that_moved_an_axis_names_that_axis_rule() {
+    // `wide` snaps along x and scrolls freely along y; `grid` snaps along both.
+    let mut p = boot(
+        r#"component App
+  view
+    column width=400 height=600
+      scroll testId="wide" width=400 height=200 overflow-x="scroll" overflow-y="scroll" scroll-snap-type="x mandatory"
+        row height=600
+          for i in [0, 1, 2] key=i
+            view width=400 height=600 flex-shrink=0 scroll-snap-align="start"
+      scroll testId="grid" width=400 height=200 overflow-x="scroll" overflow-y="scroll" scroll-snap-type="both mandatory"
+        column
+          for j in [0, 1, 2] key=j
+            row
+              for i in [0, 1, 2] key=i
+                view width=400 height=200 flex-shrink=0 scroll-snap-align="start"
+"#,
+    );
+    let mut t = p.host.now();
+    // Each run: its ticks as (a touchpad's, dx, dy), then where it rests.
+    type Tick = (bool, f32, f32);
+    let pad = |dx, dy| -> Tick { (true, dx, dy) };
+    let wheel = |dx, dy| -> Tick { (false, dx, dy) };
+    let runs: [(&str, &[Tick], (f32, f32)); 6] = [
+        ("wide", &[pad(20., 0.), wheel(4., 0.)], (400., 0.)),
+        ("wide", &[wheel(4., 0.), pad(20., 0.)], (0., 0.)),
+        // A tick along the axis that does not snap leaves the run's rule.
+        ("wide", &[pad(20., 0.), wheel(0., 4.)], (0., 4.)),
+        ("wide", &[wheel(20., 0.), pad(0., 4.)], (400., 4.)),
+        ("grid", &[wheel(20., 0.), pad(0., 20.)], (400., 0.)),
+        ("grid", &[pad(20., 0.), wheel(0., 20.)], (0., 200.)),
+    ];
+    for (name, ticks, rest) in runs {
+        let view = id(&p, name);
+        let (left, top, width, height) = p.box_of(view).unwrap().rect;
+        let (x, y) = (left + width / 2., top + height / 2.);
+        p.scroll_to(view, (0., 0.));
+        for &(touchpad, dx, dy) in ticks {
+            t += 8.;
+            p.advance(t);
+            if touchpad {
+                p.touchpad_at(x, y, dx, dy);
+            } else {
+                p.wheel_at(x, y, dx, dy);
+            }
+        }
+        t += 100.;
+        p.advance(t);
+        assert_eq!(p.scroll_of(view), rest, "{name}: {ticks:?}");
+    }
+}
+
+#[test]
 fn fine_wheel_snap_edge_cases_perpendicular_resize_and_preemption() {
     let mut p = boot(
         r#"component App

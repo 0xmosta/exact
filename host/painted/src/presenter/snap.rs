@@ -113,7 +113,8 @@ const WHEEL_SNAP_QUIET_MS: f64 = 100.0;
 /// that cancels its forward flick direction.
 const WHEEL_PULLBACK_SLOP: f32 = 8.0;
 
-/// An unsettled fine-tick wheel gesture on a snapping scroller.
+/// An unsettled run of wheel or touchpad ticks on a snapping scroller. Each
+/// axis settles as a touchpad's when the last tick that moved it was one.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct WheelSnap {
     key: exact_kernel::NodeKey,
@@ -122,12 +123,13 @@ pub(super) struct WheelSnap {
     min: (f32, f32),
     max: (f32, f32),
     moved: (bool, bool),
+    touchpad: (bool, bool),
     due: f64,
 }
 
-/// A browser's wheel notch, in points (the Linux host's `input::LINE`): a whole
-/// notch on an idle scroller moves one snap position at once; finer ticks
-/// scroll freely and settle once the wheel goes quiet.
+/// A browser's wheel notch, in points (the Linux host's `input::LINE`): a tick
+/// this long on an idle scroller moves one snap position at once, unless the
+/// host names it a touchpad's.
 const WHEEL_NOTCH: f32 = 40.0;
 
 /// How near a `proximity` snap's position must be to where the scroll would
@@ -912,17 +914,19 @@ impl<D: DataSource> Presenter<D> {
     }
 
     /// A wheel moved scroller `id` from `from` to `to` with input delta `delta`.
-    /// A whole notch (`>= WHEEL_NOTCH`) on an idle scroller moves one snap
-    /// position at once, as a browser's mouse wheel does. Finer ticks — and
-    /// later ticks during an open fine-tick run — scroll freely and settle once
-    /// the wheel goes quiet for `WHEEL_SNAP_QUIET_MS`. Returns the new offset
-    /// and whether a fine-tick wheel gesture remains open on `id`.
+    /// A whole notch (`>= WHEEL_NOTCH`, not a touchpad's) on an idle scroller
+    /// moves one snap position at once, as a browser's mouse wheel does. A
+    /// touchpad's ticks, a wheel's finer ticks and later ticks during an open
+    /// run scroll freely and settle once the wheel goes quiet for
+    /// `WHEEL_SNAP_QUIET_MS`. Returns the new offset and whether a run remains
+    /// open on `id`.
     pub(super) fn wheel_snapped(
         &mut self,
         id: ViewId,
         from: (f32, f32),
         to: (f32, f32),
         delta: (f32, f32),
+        touchpad: bool,
     ) -> ((f32, f32), bool) {
         let Some((key, axes)) = self
             .host
@@ -952,7 +956,7 @@ impl<D: DataSource> Presenter<D> {
             if *target == release {
                 continue;
             }
-            if active.is_none() && raw.abs() >= WHEEL_NOTCH {
+            if !touchpad && active.is_none() && raw.abs() >= WHEEL_NOTCH {
                 snapped_notch = true;
                 if let Some(snap) = self.snap(id, vertical) {
                     let way = raw.signum();
@@ -1016,6 +1020,10 @@ impl<D: DataSource> Presenter<D> {
                         },
                     ),
                     moved: (w.moved.0 || fine.0, w.moved.1 || fine.1),
+                    touchpad: (
+                        if fine.0 { touchpad } else { w.touchpad.0 },
+                        if fine.1 { touchpad } else { w.touchpad.1 },
+                    ),
                     due,
                 },
                 None => WheelSnap {
@@ -1025,6 +1033,7 @@ impl<D: DataSource> Presenter<D> {
                     min: (from.0.min(rests.0), from.1.min(rests.1)),
                     max: (from.0.max(rests.0), from.1.max(rests.1)),
                     moved: fine,
+                    touchpad: (touchpad, touchpad),
                     due,
                 },
             };
@@ -1041,7 +1050,13 @@ impl<D: DataSource> Presenter<D> {
         }
     }
 
-    /// Settle any fine-tick wheel gestures whose quiet window has elapsed.
+    /// Settle the runs whose quiet window has passed. A touchpad's run rests at
+    /// the position nearest where it stopped, whatever its direction and speed,
+    /// as Chromium rests a touchpad's gesture: `CreateSnapStrategy` in
+    /// `cc/input/input_handler.cc` snaps precise wheel deltas by their end
+    /// position and a mouse wheel's by their direction. Any other run is a
+    /// flick its way unless it pulled back. Proximity snaps only within a
+    /// third of the snapport.
     pub(super) fn settle_wheel_snaps(&mut self) {
         if self.wheel_snap.is_empty() {
             return;
@@ -1069,14 +1084,28 @@ impl<D: DataSource> Presenter<D> {
                 let Some(snap) = self.snap(id, vertical) else {
                     continue;
                 };
-                let (start, cur, lo, hi, out) = if vertical {
-                    (w.start.1, at.1, w.min.1, w.max.1, &mut target.1)
+                let (start, cur, lo, hi, touchpad, out) = if vertical {
+                    (
+                        w.start.1,
+                        at.1,
+                        w.min.1,
+                        w.max.1,
+                        w.touchpad.1,
+                        &mut target.1,
+                    )
                 } else {
-                    (w.start.0, at.0, w.min.0, w.max.0, &mut target.0)
+                    (
+                        w.start.0,
+                        at.0,
+                        w.min.0,
+                        w.max.0,
+                        w.touchpad.0,
+                        &mut target.0,
+                    )
                 };
                 let total = cur - start;
                 let pullback = if total > 0.0 { hi - cur } else { cur - lo };
-                let way = if total.abs() > 0.5 && pullback < WHEEL_PULLBACK_SLOP {
+                let way = if !touchpad && total.abs() > 0.5 && pullback < WHEEL_PULLBACK_SLOP {
                     total.signum()
                 } else {
                     0.0

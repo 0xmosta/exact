@@ -896,7 +896,7 @@ impl<D: DataSource> Presenter<D> {
             "End" => (0., bounds.max.1 - bounds.min.1),
             _ => return false,
         };
-        self.scroll_container_by(id, bounds, dx, dy);
+        self.scroll_container_by(id, bounds, dx, dy, false);
         true
     }
 
