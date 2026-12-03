@@ -753,8 +753,9 @@ fn android_s_capture_permissions_come_from_getusermedia_under_their_lines() {
 
 /// The names that open the microphone on Android are `getUserMedia` and
 /// `startSpeechRecognition`; a recorder and a call use a track the first
-/// opened. The build reads them from the app's files, so the line alone
-/// writes no permission.
+/// opened. The build reads them from the app's Contract and the scripts its
+/// data module imports, so the line alone writes no permission, and neither
+/// does a script nothing imports.
 #[test]
 fn android_derives_one_audio_permission_when_the_app_opens_the_microphone() {
     let app = App::with_source(
@@ -817,19 +818,58 @@ component App
         );
     }
 
-    let quiet = App::with_source(
-        "microphone-files",
-        "component App\n  view\n    text \"App\"\n",
-    );
-    let out = quiet.0.join("out");
+    let quiet = app.0.join("quiet");
+    let out = quiet.join("out");
     std::fs::create_dir_all(&out).unwrap();
+    std::fs::write(
+        quiet.join("app.contract"),
+        "component App\n  view\n    text \"App\"\n",
+    )
+    .unwrap();
     let ceiling = format!(r#"{{"inputs":{{"grantCeiling":"{mic}"}}}}"#);
     std::fs::write(out.join("compat.json"), ceiling).unwrap();
     let written = || {
-        contract::native::android_reach(&quiet.0, &plan, &out).unwrap();
+        contract::native::android_reach(&quiet, &plan, &out).unwrap();
         std::fs::read_to_string(out.join("permissions.txt")).unwrap()
     };
     assert_eq!(written(), "", "the line alone");
-    std::fs::write(quiet.0.join("capture.ts"), capture).unwrap();
-    assert_eq!(written(), audio[0]);
+    let entry = quiet.join("app.ts");
+    std::fs::write(&entry, "export {};").unwrap();
+    std::fs::create_dir(quiet.join("dist")).unwrap();
+    for path in ["capture.ts", "dist/capture.js"] {
+        let file = quiet.join(path);
+        std::fs::write(&file, capture).unwrap();
+        assert_eq!(written(), "", "{path}, which app.ts does not import");
+        std::fs::remove_file(file).unwrap();
+    }
+
+    let local = quiet.join("capture.mjs");
+    std::fs::write(&local, capture).unwrap();
+    std::fs::write(&entry, "import './capture.mjs';").unwrap();
+    assert_eq!(written(), audio[0], "the imported capture.mjs");
+    std::fs::remove_file(local).unwrap();
+
+    let shared = app.0.join("shared");
+    std::fs::create_dir(&shared).unwrap();
+    std::fs::write(shared.join("open.ts"), capture).unwrap();
+    std::fs::write(
+        quiet.join("app.json"),
+        r#"{"typescript":{"sources":{"core":"../shared"}}}"#,
+    )
+    .unwrap();
+    std::fs::write(&entry, "import './core/open.ts';").unwrap();
+    assert_eq!(written(), audio[0], "the mounted script");
+
+    std::fs::create_dir(quiet.join("lib")).unwrap();
+    std::fs::write(quiet.join("lib/capture.ts"), capture).unwrap();
+    std::fs::write(
+        quiet.join("tsconfig.json"),
+        r#"{
+          // Paths used by the app's data module.
+          "compilerOptions": {"paths": {"@/*": ["./lib/*"]}}
+        }"#,
+    )
+    .unwrap();
+    std::fs::write(&entry, "import '@/capture';").unwrap();
+    assert_eq!(written(), audio[0], "the script imported through a path");
 }

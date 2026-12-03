@@ -173,19 +173,19 @@ fn relative(
     })
 }
 
-/// `path` with its `.` and `..` segments folded as written, the way a
-/// watcher names the file (Node's `resolve`): the path to watch, not the
-/// file to read, which resolution canonicalizes.
+/// `path` with its `.` and `..` segments folded as written, no link followed.
 pub(crate) fn lexical(path: &Path) -> PathBuf {
     let mut out = PathBuf::new();
     for component in path.components() {
         match component {
             std::path::Component::CurDir => {}
-            std::path::Component::ParentDir => {
-                if !out.pop() {
-                    out.push("..");
+            std::path::Component::ParentDir => match out.components().next_back() {
+                Some(std::path::Component::Normal(_)) => {
+                    out.pop();
                 }
-            }
+                Some(std::path::Component::RootDir) => {}
+                _ => out.push(".."),
+            },
             other => out.push(other),
         }
     }
@@ -473,6 +473,12 @@ fn condition(target: &serde_json::Value) -> Option<String> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn lexical_preserves_leading_parent_segments() {
+        assert_eq!(lexical(Path::new("../../a/../b")), Path::new("../../b"));
+        assert_eq!(lexical(Path::new("a/../../b")), Path::new("../b"));
+    }
 
     #[test]
     fn exports_map_a_subpath_through_a_string_an_object_or_a_condition() {

@@ -1,13 +1,17 @@
 //! The declarations needed by TypeScript imports and package views. Data
 //! imports retain their module rows for admission (LLP 1133 D6 rule 1);
 //! a view's rows are retained only if the expanded root places that view.
-//! The TypeScript walk matches the bake's `usedPackages`
-//! (`js/bake/src/typescript.mjs`).
+//! The data module's import walk reads specifiers as the bake's
+//! `usedPackages` does (`js/bake/src/typescript.mjs`) and resolves them in
+//! the captured app (`script_paths`).
+
+mod script_paths;
 
 use super::{Loader, Package};
-use crate::resolve::{lexical, resolve, Origin};
+use crate::resolve::{resolve, Origin};
 use contract_syntax::Span;
-use std::collections::BTreeSet;
+use script_paths::ScriptPaths;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 impl Loader<'_> {
@@ -237,61 +241,72 @@ impl Loader<'_> {
     }
 }
 
-/// The package names TypeScript reached from `app.ts` through relative
-/// imports, in name order: a bare specifier (`@scope/name/subpath` or `name`), never `exact:` or `node:`, and not a type-only import's.
+/// The packages the data module imports, in name order: each specifier of a
+/// script [`walk_imports`] reaches that names no file of the app
+/// (`@scope/name/subpath` or `name`), never `exact:` or `node:`, and not a
+/// type-only import's.
 fn imported(app: &Path) -> BTreeSet<String> {
+    walk_imports(app).0
+}
+
+/// The text of the data module's scripts, in captured path order. A script
+/// nothing imports is not in it.
+pub(crate) fn script_text(app: &Path) -> String {
+    let mut text = String::new();
+    for script in walk_imports(app).1.into_values() {
+        text.push_str(&script);
+        text.push('\n');
+    }
+    text
+}
+
+/// The data module's package specifiers, and its scripts' text by captured
+/// path: `app.ts`, the entry every build requires, and each script it reaches
+/// through a relative import or a `tsconfig.json` path ([`ScriptPaths`]).
+/// JSON and TypeScript declaration files hold no code and are skipped.
+fn walk_imports(app: &Path) -> (BTreeSet<String>, BTreeMap<PathBuf, String>) {
     let mut names = BTreeSet::new();
-    let mut seen = BTreeSet::new();
-    let mut next: Vec<PathBuf> = ts_file(&app.join("app")).into_iter().collect();
+    let mut scripts = BTreeMap::new();
+    let Ok(app) = app.canonicalize() else {
+        return (names, scripts);
+    };
+    let entry = app.join("app.ts");
+    if !entry.is_file() {
+        return (names, scripts);
+    }
+    let paths = ScriptPaths::new(app);
+    let mut next = vec![entry];
     while let Some(file) = next.pop() {
-        if !seen.insert(file.clone()) || file.components().any(|c| c.as_os_str() == "node_modules")
+        let path = file.as_os_str().as_encoded_bytes();
+        if scripts.contains_key(&file)
+            || path.ends_with(b".d.ts")
+            || path.ends_with(b".d.mts")
+            || path.ends_with(b".d.cts")
+            || !matches!(
+                file.extension().and_then(|ext| ext.to_str()),
+                Some("ts" | "tsx" | "mts" | "cts" | "js" | "jsx" | "mjs" | "cjs")
+            )
         {
             continue;
         }
-        let Ok(text) = std::fs::read_to_string(&file) else {
+        let Some(source) = paths.source(&file) else {
             continue;
         };
-        let dir = file.parent().unwrap_or(app);
+        let Ok(text) = std::fs::read_to_string(source) else {
+            continue;
+        };
         for spec in specifiers(&text) {
             if spec.starts_with('.') {
-                next.extend(ts_file(&lexical(&dir.join(&spec))));
+                next.extend(paths.relative(&file, &spec));
+            } else if let Some(resolved) = paths.mapped(&spec) {
+                next.push(resolved);
             } else if !spec.starts_with("exact:") && !spec.starts_with("node:") {
                 names.insert(spec);
             }
         }
+        scripts.insert(file, text);
     }
-    names
-}
-
-/// The file an import of `base` names, as the bake finds it: as written,
-/// with a TypeScript or JavaScript extension, as a directory's index, or a
-/// `.js` or `.mjs` name for the `.ts` or `.tsx` file it is emitted from.
-fn ts_file(base: &Path) -> Option<PathBuf> {
-    let text = base.to_string_lossy();
-    let mut candidates: Vec<String> = [
-        "",
-        ".ts",
-        ".tsx",
-        ".mts",
-        ".js",
-        ".mjs",
-        "/index.ts",
-        "/index.js",
-    ]
-    .iter()
-    .map(|e| format!("{text}{e}"))
-    .collect();
-    let stem = text
-        .strip_suffix(".mjs")
-        .or_else(|| text.strip_suffix(".js"));
-    candidates.extend(
-        stem.into_iter()
-            .flat_map(|s| [format!("{s}.ts"), format!("{s}.tsx")]),
-    );
-    candidates
-        .into_iter()
-        .map(PathBuf::from)
-        .find(|p| p.is_file())
+    (names, scripts)
 }
 
 /// A token of JavaScript as ECMA-262 §12 reads source text, to the degree
@@ -508,6 +523,285 @@ fn specifiers(code: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
+
+    struct Fixture(PathBuf);
+
+    impl Fixture {
+        fn new(name: &str) -> Self {
+            let root =
+                std::env::temp_dir().join(format!("exact-script-{name}-{}", std::process::id()));
+            let _ = fs::remove_dir_all(&root);
+            fs::create_dir(&root).unwrap();
+            Self(root.canonicalize().unwrap())
+        }
+
+        fn write(&self, files: &[(&str, &str)]) {
+            for (file, text) in files {
+                let path = self.0.join(file);
+                fs::create_dir_all(path.parent().unwrap()).unwrap();
+                fs::write(path, text).unwrap();
+            }
+        }
+
+        fn scripts(&self, app: &Path) -> Vec<PathBuf> {
+            walk_imports(app)
+                .1
+                .into_keys()
+                .map(|path| path.strip_prefix(&self.0).unwrap().to_path_buf())
+                .collect()
+        }
+    }
+
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn script_text_starts_at_app_ts_and_reads_reachable_scripts_in_path_order() {
+        let fixture = Fixture::new("text");
+        let app = &fixture.0;
+        fixture.write(&[
+            ("app.js", "import 'stray';"),
+            ("app/index.ts", "import 'stray';"),
+        ]);
+        assert_eq!(walk_imports(app), Default::default());
+
+        let entry = "import './z.mjs'; import './node_modules/vendor.js'; import './labels.json'; \
+                     import { type T } from './types.d.ts'; \
+                     import { type M } from './types.d.mts'; \
+                     import { type C } from './types.d.cts';";
+        fixture.write(&[
+            ("app.ts", entry),
+            ("z.mjs", "import './a.ts'; import './app.ts';"),
+            ("a.ts", "// a"),
+            ("labels.json", r#"{"label":"getUserMedia"}"#),
+            ("node_modules/vendor.js", "import 'vendor';"),
+            (
+                "types.d.ts",
+                "import { type U } from 'declaration-dependency'; export type T = U;",
+            ),
+            ("types.d.mts", "export type M = string;"),
+            ("types.d.cts", "export type C = string;"),
+            ("unused.ts", "import 'unused';"),
+        ]);
+        let app = app.join("node_modules/..");
+        assert_eq!(
+            script_text(&app),
+            format!("// a\n{entry}\nimport './a.ts'; import './app.ts';\n")
+        );
+        assert!(imported(&app).is_empty());
+    }
+
+    #[test]
+    fn config_paths_select_scripts_before_package_names() {
+        let fixture = Fixture::new("paths");
+        let app = &fixture.0;
+        fixture.write(&[
+            (
+                "app.ts",
+                "import '@/capture'; import '@/explicit'; import '@/features/lens/live'; \
+                 import 'grab'; import '@/lens/live'; \
+                 import 'base-only'; import 'fallback/stream'; import '@/missing'; import 'unmapped/path';",
+            ),
+            ("settings/first.json", r#"{"compilerOptions":{"baseUrl":"./old"}}"#),
+            ("settings/second.json", r#"{"compilerOptions":{"baseUrl":"../src","paths":{"@/*":["./old/*"]}}}"#),
+            (
+                "tsconfig.json",
+                r#"{
+                  // A later config supplies the baseUrl.
+                  "extends": ["./settings/first", "./settings/second"],
+                  "compilerOptions": {
+                    "paths": {
+                      "@/*": ["./absent/*", "./lib/*"],
+                      "@/explicit": ["./different.ts"],
+                      "@/features/*/live": ["./preferred/*"],
+                      "*ab": ["./preferred/*"],
+                      "*b": ["./generic/*"],
+                      "@/*/live": ["./preferred-live/*"],
+                      "@/*live": ["./generic/*live"],
+                      "fallback/*": ["./absent/*"], /* Fall through to baseUrl. */
+                    },
+                  },
+                }"#,
+            ),
+            ("src/lib/capture.ts", "import '@exact/media-capture/runtime';"),
+            ("src/lib/explicit.ts", "import 'generic';"),
+            ("src/lib/features/lens/live.ts", "import 'generic';"),
+            ("src/generic/gra.ts", "import 'generic';"),
+            ("src/generic/lens/live.ts", "import 'generic';"),
+            ("src/different.ts", "export {};"),
+            ("src/preferred-live/lens.ts", "export {};"),
+            ("src/preferred/gr.ts", "export {};"),
+            ("src/preferred/lens.ts", "export {};"),
+            ("src/base-only.ts", "export {};"),
+            ("src/fallback/stream.ts", "export {};"),
+        ]);
+        assert_eq!(
+            fixture.scripts(app),
+            [
+                "app.ts",
+                "src/base-only.ts",
+                "src/different.ts",
+                "src/fallback/stream.ts",
+                "src/lib/capture.ts",
+                "src/preferred/gr.ts",
+                "src/preferred/lens.ts",
+                "src/preferred-live/lens.ts",
+            ]
+            .map(PathBuf::from)
+        );
+        assert_eq!(
+            imported(app),
+            BTreeSet::from([
+                "@/missing".into(),
+                "@exact/media-capture/runtime".into(),
+                "unmapped/path".into()
+            ])
+        );
+    }
+
+    #[test]
+    fn config_paths_use_the_declaring_directory_or_base_url() {
+        let fixture = Fixture::new("config");
+        let app = &fixture.0;
+        fixture.write(&[
+            ("app.ts", "import 'helper';"),
+            ("settings/lib/helper.ts", "export {};"),
+            (
+                "settings/local.json",
+                r#"{"compilerOptions":{"paths":{"helper":["./lib/helper"]}}}"#,
+            ),
+            (
+                "target.json",
+                r#"{"compilerOptions":{"paths":{"helper":["./settings/lib/helper"]}}}"#,
+            ),
+            (
+                "settings.json",
+                r#"{"compilerOptions":{"paths":{"helper":["./settings/lib/helper"]}}}"#,
+            ),
+        ]);
+        // The capture leaves `target/` out, so `./target` is `target.json`;
+        // `./settings` is the captured directory, which is no config.
+        fs::create_dir(app.join("target")).unwrap();
+        for config in [
+            r#"{"extends":"./settings/local"}"#,
+            r#"{"extends":"./target"}"#,
+            r#"{"compilerOptions":{"baseUrl":"./settings/lib"}}"#,
+        ] {
+            fixture.write(&[("tsconfig.json", config)]);
+            assert_eq!(
+                fixture.scripts(app),
+                ["app.ts", "settings/lib/helper.ts"].map(PathBuf::from),
+                "{config}"
+            );
+            assert!(imported(app).is_empty(), "{config}");
+        }
+        for config in [
+            r#"{"extends":"./tsconfig","compilerOptions":{"baseUrl":"./settings/lib"}}"#,
+            r#"{"extends":"settings/local","compilerOptions":{"baseUrl":"./settings/lib"}}"#,
+            r#"{"extends":"./settings"}"#,
+            r#"{"compilerOptions":{"baseUrl":"./settings/lib","paths":{"helper":["/helper"]}}}"#,
+            r#"{"compilerOptions":{"baseUrl":"./settings/lib"}"#,
+        ] {
+            fixture.write(&[("tsconfig.json", config)]);
+            assert_eq!(fixture.scripts(app), [PathBuf::from("app.ts")], "{config}");
+            assert_eq!(imported(app), BTreeSet::from(["helper".into()]), "{config}");
+        }
+    }
+
+    #[test]
+    fn config_paths_skip_dot_directories_and_read_dot_files() {
+        let fixture = Fixture::new("dot-paths");
+        let app = &fixture.0;
+        fixture.write(&[
+            ("app.ts", "import 'capture'; import './src/.visible.ts';"),
+            (
+                "tsconfig.json",
+                r#"{"compilerOptions":{"paths":{"capture":["./.cache/capture.ts","./src/capture.ts"]}}}"#,
+            ),
+            (".cache/capture.ts", "import 'hidden';"),
+            ("src/capture.ts", "export {};"),
+            ("src/.visible.ts", "export {};"),
+        ]);
+        assert_eq!(
+            fixture.scripts(app),
+            ["app.ts", "src/.visible.ts", "src/capture.ts"].map(PathBuf::from)
+        );
+    }
+
+    #[test]
+    fn mounted_scripts_resolve_imports_in_the_captured_layout() {
+        let fixture = Fixture::new("mount");
+        let app = fixture.0.join("app");
+        fixture.write(&[
+            ("app/app.json", r#"{"typescript":{"sources":{"core":"../shared/core"}}}"#),
+            ("app/tsconfig.json", r#"{"compilerOptions":{"paths":{"@/*":["../shared/core/*"]}}}"#),
+            (
+                "app/app.ts",
+                "import './core/open.ts'; import '@/open'; import '@/alias'; import '../shared/core/outside.ts';",
+            ),
+            ("app/app-file.ts", "export {};"),
+            ("shared/core/open.ts", "import './sibling'; import '../app-file';"),
+            ("shared/core/sibling.ts", "export {};"),
+            ("shared/core/alias.ts", "import 'mounted-package';"),
+            ("shared/core/outside.ts", "import 'outside';"),
+            ("shared/app-file.ts", "import 'outside';"),
+        ]);
+        let files = [
+            "app/app-file.ts",
+            "app/app.ts",
+            "app/core/alias.ts",
+            "app/core/open.ts",
+            "app/core/sibling.ts",
+        ]
+        .map(PathBuf::from);
+        assert_eq!(fixture.scripts(&app), files);
+        assert_eq!(imported(&app), BTreeSet::from(["mounted-package".into()]));
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(fixture.0.join("shared/core"), app.join("core")).unwrap();
+            assert_eq!(fixture.scripts(&app), files);
+        }
+    }
+
+    #[test]
+    fn a_refused_mount_configuration_discards_every_mount() {
+        let fixture = Fixture::new("refused-mounts");
+        let app = fixture.0.join("deep/app");
+        fixture.write(&[
+            ("deep/app/app.ts", "import './core/open.ts';"),
+            ("deep/app/lib/inside.ts", "export {};"),
+            ("shared/core/open.ts", "import 'mounted-package';"),
+            ("shared/core/nested/more.ts", "export {};"),
+            ("other/more.ts", "export {};"),
+            ("note.txt", ""),
+        ]);
+        let core = "../../shared/core";
+        for sources in [
+            serde_json::json!({"core": core, "other": fixture.0.join("other")}),
+            serde_json::json!({"core": core, "fonts": "../../other"}),
+            serde_json::json!({"core": core, "Other": "../../other"}),
+            serde_json::json!({"core": core, "note": "../../note.txt"}),
+            serde_json::json!({"core": core, "inside": "./lib"}),
+            serde_json::json!({"core": core, "parent": ".."}),
+            serde_json::json!({"core": core, "nested": "../../shared/core/nested"}),
+        ] {
+            let manifest = serde_json::json!({"typescript": {"sources": sources}});
+            fixture.write(&[("deep/app/app.json", &manifest.to_string())]);
+            assert_eq!(
+                fixture.scripts(&app),
+                [PathBuf::from("deep/app/app.ts")],
+                "{sources}"
+            );
+            assert!(imported(&app).is_empty(), "{sources}");
+        }
+        let manifest = serde_json::json!({"typescript": {"sources": {"core": core}}});
+        fixture.write(&[("deep/app/app.json", &manifest.to_string())]);
+        assert_eq!(imported(&app), BTreeSet::from(["mounted-package".into()]));
+    }
 
     #[test]
     fn imports_are_read_as_the_bake_reads_them() {
