@@ -13,6 +13,8 @@ import { binaryInputFile } from './deploy-heads.mjs';
 import { binaryInputChanges } from './publisher.mjs';
 import { receiptChanges } from './agent-launch.mjs';
 import { pinned } from './test-workspace.mjs';
+import { need, notApplicable } from './coverage.mjs';
+import { spawnSync as appleSpawnSync } from '../host/apple/toolchain.mjs';
 
 // These cases run cargo (the filesystem tool, bakes, locks). A shell whose PATH
 // omits rustup's bin directory still finds it there; without cargo, say so.
@@ -21,6 +23,11 @@ if (!(process.env.PATH ?? '').split(delimiter).includes(cargoBin)) process.env.P
 if (!Bun.which('cargo', { PATH: process.env.PATH })) throw new Error(`these tests need cargo: put it on PATH or in ${cargoBin}`);
 // The fixtures name their apps; a caller's EXACT_APP_DIR would redirect every one.
 delete process.env.EXACT_APP_DIR;
+const TARGET = resolve(import.meta.dir, '../target'); mkdirSync(TARGET, { recursive: true }); // a checkout that has built nothing has none
+// An Apple receipt lists the host's Swift sources as SwiftPM describes them (`completeBuild`). A Mac builds one, and so does Linux where SwiftPM is installed (README, "Building for iOS on Linux and WSL").
+const swiftpm = appleSpawnSync('swift', ['package', '--version'], { encoding: 'utf8' });
+const swiftMissing = swiftpm.status === 0 ? null : `\`swift package --version\` fails: ${(swiftpm.stderr || swiftpm.error?.message || `exit ${swiftpm.status}`).trim()}`;
+const appleReceiptTest = process.platform === 'darwin' ? need('swift', swiftMissing) : notApplicable(process.platform !== 'linux' ? 'an Apple receipt is built on a Mac or on Linux' : swiftMissing && 'SwiftPM, optional on Linux, does not run here');
 
 function notificationServiceIdentity(service) {
   const path = 'NotificationService.swift', bytes = readFileSync(resolve(service, path));
@@ -29,12 +36,12 @@ function notificationServiceIdentity(service) {
     files: [{ path, sha256: createHash('sha256').update(bytes).digest('hex') }] };
 }
 
-function productionAppleReceiptFixture() {
-  const root = pinned(realpathSync(mkdtempSync(resolve(import.meta.dir, '../target/production-apple-receipt-'))));
+function receiptFixture(platform = 'ios') {
+  const root = pinned(realpathSync(mkdtempSync(resolve(TARGET, 'receipt-'))));
   const target = bakeTarget('linux'), id = 'com.exact.receipt';
   const write = (name, bytes) => { const path = resolve(root, name); mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, bytes); };
   write('package.json', '{}\n');
-  write('app.json', JSON.stringify({ name: 'receipt', app: { id, name: 'Receipt' }, host: { ios: {} }, rust: false }));
+  const manifest = { name: 'receipt', app: { id, name: 'Receipt' }, host: { ios: {} }, rust: false }; write('app.json', JSON.stringify(manifest));
   write('app.contract', 'component App\n  view\n    text "Receipt"\n');
   write('Cargo.toml', '[workspace]\nmembers=["linux"]\nresolver="2"\n');
   write('linux/Cargo.toml', '[package]\nname="receipt-linux"\nversion="0.1.0"\nedition="2021"\n');
@@ -50,15 +57,14 @@ function productionAppleReceiptFixture() {
     const result = spawnSync('git', args, { cwd: root, encoding: 'utf8' });
     assert.equal(result.status, 0, result.stderr);
   }
-  const manifest = { name: 'receipt', app: { id, name: 'Receipt' }, host: { ios: {} }, rust: false };
   const app = { dir: root, workspace: root, target: resolve(root, 'target'), name: 'receipt', displayName: 'Receipt', id, manifest,
     crate: kind => `receipt-${kind}` };
   const bake = ({ selected = false } = {}) => {
     const service = resolve(root, 'modules/apple/notification-service');
     const notificationService = selected ? notificationServiceIdentity(service) : null;
-    const compat = { target, delivery: {}, inputs: { platform: 'ios', app: id, store: { L: '0' }, keys: {}, notificationService } };
-    return buildBake(app, 'ios', target, { kind: 'linux', profile: 'dev', output: resolve(root, 'bakes'),
-      env: { CARGO_NET_OFFLINE: 'true', EXACT_UPDATE_TRUST: 'development', EXACT_APPLE_EXTENSIONS: selected ? 'notifications' : '', FIXTURE_COMPAT: JSON.stringify(compat) } });
+    const compat = { target, delivery: {}, inputs: { platform, app: id, store: { L: '0' }, keys: {}, notificationService } };
+    return buildBake(app, platform, target, { kind: 'linux', profile: 'dev', output: resolve(root, 'bakes'),
+      env: { CARGO_NET_OFFLINE: 'true', EXACT_UPDATE_TRUST: 'development', FIXTURE_COMPAT: JSON.stringify(compat), ...(platform === 'ios' && { EXACT_APPLE_EXTENSIONS: selected ? 'notifications' : '' }) } });
   };
   const evidence = receipt => JSON.parse(binaryInputFile(receipt).bytes);
   const localChanges = receipt => {
@@ -84,7 +90,7 @@ function productionAppleReceiptFixture() {
 }
 
 test('receipts resolve GPU sources and build scripts in their own Cargo workspace', () => {
-  const fixture = productionAppleReceiptFixture(), { root, app, write, bake } = fixture;
+  const fixture = receiptFixture('linux'), { root, app, write, bake } = fixture;
   try {
     app.gpuWorkspace = resolve(root, 'module');
     app.manifest.gpu = { modules: { sky: ['sky'] } };
@@ -96,17 +102,15 @@ test('receipts resolve GPU sources and build scripts in their own Cargo workspac
     const locked = spawnSync('cargo', ['generate-lockfile', '--offline'], { cwd: app.gpuWorkspace, encoding: 'utf8' });
     assert.equal(locked.status, 0, locked.stderr);
     const receipt = bake();
-    for (const path of ['src/lib.rs', 'src/color.rs', 'build.rs', 'helper.rs', 'Cargo.toml', 'Cargo.lock']) {
-      assert.ok(receipt.binary.inputs.some(input => input.path === resolve(app.gpuWorkspace, path)), path);
-    }
+    for (const path of ['src/lib.rs', 'src/color.rs', 'build.rs', 'helper.rs', 'Cargo.toml', 'Cargo.lock']) assert.ok(receipt.binary.inputs.some(input => input.path === resolve(app.gpuWorkspace, path)), path);
     assert.deepEqual(pendingBuildInputs(receipt), []);
     write('module/src/color.rs', '43');
-    assert.ok(pendingBuildInputs(receipt).some(name => name.endsWith('/src/color.rs')));
+    assert.deepEqual(pendingBuildInputs(receipt), [receipt.binary.inputs.find(input => input.path === resolve(app.gpuWorkspace, 'src/color.rs')).name]);
   } finally { fixture.dispose(); }
 }, 30000);
 
-test.skipIf(process.platform === 'win32')('production Apple receipts retain main module-root link behavior', async () => {
-  const fixture = productionAppleReceiptFixture(), { root, bake, evidence, localChanges, relocatedChanges } = fixture;
+appleReceiptTest('production Apple receipts retain main module-root link behavior', async () => {
+  const fixture = receiptFixture(), { root, bake, evidence, localChanges, relocatedChanges } = fixture;
   try {
     const moduleRoot = resolve(root, 'modules/apple'), platformRoot = resolve(root, 'ios/modules');
     const clean = () => {
@@ -190,8 +194,8 @@ test.skipIf(process.platform === 'win32')('production Apple receipts retain main
   } finally { fixture.dispose(); }
 }, 180_000);
 
-test('production Apple receipts retain compiler dependencies inside the notification service folder', async () => {
-  const fixture = productionAppleReceiptFixture(), { root, bake, evidence, localChanges, relocatedChanges, write } = fixture;
+appleReceiptTest('production Apple receipts retain compiler dependencies inside the notification service folder', async () => {
+  const fixture = receiptFixture(), { root, bake, evidence, localChanges, relocatedChanges, write } = fixture;
   const hidden = resolve(root, 'modules/apple/notification-service/.shared-data'), name = 'app/modules/apple/notification-service/.shared-data';
   try {
     write('modules/apple/notification-service/NotificationService.swift', 'class NotificationService {}\n');
@@ -213,9 +217,7 @@ test('production Apple receipts retain compiler dependencies inside the notifica
 }, 180_000);
 
 async function fixture(body) {
-  const scratch = resolve(import.meta.dir, '../target');
-  mkdirSync(scratch, {recursive:true});
-  const root = mkdtempSync(resolve(scratch, 'shell-repair-'));
+  const root = mkdtempSync(resolve(TARGET, 'shell-repair-'));
   const previous = process.env.EXACT_APP_DIR;
   const previousTarget = process.env.CARGO_TARGET_DIR;
   const write = (path, bytes) => { mkdirSync(dirname(resolve(root, path)), {recursive:true}); writeFileSync(resolve(root, path), bytes); };
@@ -285,9 +287,7 @@ test('shell fixture includes Apple build info', () => fixture(({root}) => {
 }), 60_000);
 
 test('the Hermes installer owns its workspace in ordinary and nested checkouts', () => {
-  const root = resolve(import.meta.dir, '..'), scratch = resolve(root, 'target');
-  mkdirSync(scratch, {recursive:true});
-  const outer = realpathSync(mkdtempSync(resolve(scratch, 'hermes-workspace-')));
+  const root = resolve(import.meta.dir, '..'), outer = realpathSync(mkdtempSync(resolve(TARGET, 'hermes-workspace-')));
   const installer = 'vendor/ibex/crates/hermes-lean-sys-installer';
   try {
     const nested = resolve(outer, '.claude/worktrees/lane');
@@ -1298,7 +1298,7 @@ test('a crate beside app.json joins the generated workspace by naming it, and on
 
 test('host data and GPU lock refreshes preserve compatible captured versions', async () => {
   const { GPU_LOCK, lockShells, staleLock } = await import('./app-shells.mjs');
-  const dir = pinned(realpathSync(mkdtempSync(resolve(import.meta.dir, '../target/lock-refresh-'))));
+  const dir = pinned(realpathSync(mkdtempSync(resolve(TARGET, 'lock-refresh-'))));
   try {
     for (const [kind, file] of [['data', 'Cargo.lock'], ['gpu', GPU_LOCK]]) {
       const workspace = resolve(dir, kind), member = resolve(workspace, 'member'), captured = resolve(dir, file);
