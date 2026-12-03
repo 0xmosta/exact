@@ -419,9 +419,11 @@ pub fn binding_with_props(
         }
         StyleId::Perspective => "v!=null&&parseFloat(v)>0",
         StyleId::PressTranslate => return flag(POLICY, "v!=null&&String(v).trim()!==\"\"&&!/^(none|unset|initial|inherit|revert|revert-layer)$/i.test(String(v).trim())"),
+        // A `rotate` row stacks at any angle, as the kernel counts it (paint_order.rs `own_from`): `none` is the
+        // zero angle, which rows.rs writes as `0deg`.
+        StyleId::Rotate => "v!=null",
         StyleId::Translate
         | StyleId::Scale
-        | StyleId::Rotate
         | StyleId::Transform
         | StyleId::Filter
         | StyleId::BackdropFilter

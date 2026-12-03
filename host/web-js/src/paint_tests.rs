@@ -261,6 +261,7 @@ component Paint
       box testId="backdrop-pair" backdrop-filter=(changed ? "blur(4px) saturate(1.8)" : "saturate(0) blur(4px)")
       box testId="backdrop-refused" backdrop-filter="saturate(" + (changed ? -1 : 0).toString() + ")"
       box testId="identity" scale=(changed ? 1 : 2)
+      box testId="turned" rotate=(changed ? "none" : "45deg")
       box testId="copies"
         for n in keys.filter(n => n != (changed ? 2 : 4)) key=n
           box testId=`row-${n}`
