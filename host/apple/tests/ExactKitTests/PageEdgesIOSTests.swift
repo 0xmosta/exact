@@ -830,6 +830,34 @@ final class PageEdgesIOSTests: XCTestCase {
         XCTAssertEqual(opener.pageBand.top, band, "and once the dialog is back in the row")
     }
 
+    /// LLP 1131 D2: a `dialog` up in its sheet is not among its parent's children. One its author positions in
+    /// flow, written between a row of buttons and the list in a route read through a spacer drawn as a layer,
+    /// leaves the row the list's bar.
+    func testADialogUpInItsSheetIsNoSibling() throws {
+        guard UIApplication.shared.connectedScenes.first is UIWindowScene else { throw missing("scene", "the bars and the safe area are a scene window's") }
+        guard #available(iOS 26.0, *) else { throw XCTSkip("control bars are iOS 26's, where UIKit draws the edge effect over them") }
+        let (session, _) = try fixture("CONTROL_BARS")
+        let p = session.presenter
+        p.press(try node(session, "pick-sheet-sibling").id)
+        // Not `node`: its XCTUnwrap records a failure while the shape is on its way
+        until("the shape is laid out") { p.views.values.contains { $0.props["testId"] == "sibling-list" && $0.frame.height > 0 && $0.scrollView != nil } }
+        let list = try node(session, "sibling-list"), row = try node(session, "sibling-bar"), dialog = try node(session, "sibling-sheet")
+        let route = try node(session, "route")
+        XCTAssertNotNil(p.flats.children(of: route.id), "the route's children are read through its spacer")
+        p.reachPageEdges()
+        let band = list.pageBand.top
+        XCTAssertGreaterThan(band, 0, "the row is a bar over the list")
+        p.press(try node(session, "sibling-open").id)
+        until("the dialog is up in its sheet") { p.dialogs.isOpen(dialog) && !p.dialogs.inTransition }
+        XCTAssertTrue(RouteGeometry.inFlow(dialog), "the dialog is in flow, as its author positioned it")
+        XCTAssertEqual(ControlBars(p).bars(of: list, in: route, top: true)?.map(\.id), [row.id], "only the row is between the list and the route's top")
+        p.reachPageEdges()
+        XCTAssertEqual(list.pageBand.top, band, "the list keeps its band while the dialog is up")
+        XCTAssertTrue(row.bandOver === list, "and the row its lift")
+        p.dialogs.close(dialog, animated: false)
+        until("the sheet is gone") { !p.dialogs.owns(dialog) && !p.dialogs.inTransition }
+    }
+
     /// LLP 1131 D1: a scroll view that scrolls nothing makes no control content. A tablist UIKit draws as its
     /// segmented control, written `overflow-x: auto`, and a button whose label truncates (`overflow-x: hidden`
     /// gives the text a scroll view) are bars over the list.

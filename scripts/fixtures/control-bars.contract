@@ -13,10 +13,12 @@
 // spacer drawn as a layer; `preview-hidden`, the column holding a label and a
 // hidden list (a bar); `sheet-opener`: a row of a button, a spacer drawn as a
 // layer and a dialog holding a list, over a list (the row stays a bar while
-// the dialog is up in its sheet); `tabs-scroll`: a switcher written
-// `overflow-x="auto"`, and `truncating`: a button whose label truncates (bars:
-// neither scroll view scrolls anything). The buttons that pick a shape are
-// placed absolutely, out of flow, so they are nobody's bar.
+// the dialog is up in its sheet); `sheet-sibling`: a row of a button, a dialog
+// its author positions in flow, a list and a spacer drawn as a layer (the row
+// stays the list's bar while the dialog is up in its sheet); `tabs-scroll`: a
+// switcher written `overflow-x="auto"`, and `truncating`: a button whose label
+// truncates (bars: neither scroll view scrolls anything). The buttons that pick
+// a shape are placed absolutely, out of flow, so they are nobody's bar.
 // `thread` is pushed: the chat recipe's virtualized transcript over a composer,
 // shown when its messages arrive while the push runs, as a fetched thread's are.
 routes nav
@@ -151,6 +153,16 @@ component ControlBars
               scroll testId="lower-list" flex=1 min-height=0
                 for i in [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] key=i
                   text `Card ${i}` padding=16
+            else if shape == "sheet-sibling"
+              row testId="sibling-bar" gap=8 margin="8px 16px"
+                button commandfor="sibling-sheet" command="show-modal" testId="sibling-open"
+                  text "Open"
+              dialog id="sibling-sheet" closedby="any" testId="sibling-sheet" position="relative"
+                text "Sheet" padding=16
+              scroll testId="sibling-list" flex=1 min-height=0
+                for i in [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] key=i
+                  text `Card ${i}` padding=16
+              column height=4 box-shadow="0 1px 2px rgba(0, 0, 0, 0.2)"
             else
               scroll testId="list" flex=1 min-height=0
                 text "list top" testId="list-top" padding=16
@@ -168,6 +180,8 @@ component ControlBars
                 text "chat"
               button press=pick("sheet-opener") testId="pick-sheet-opener"
                 text "sheet"
+              button press=pick("sheet-sibling") testId="pick-sheet-sibling"
+                text "sibling"
               button press=pick("caption") testId="pick-caption"
                 text "caption"
               button press=pick("painted") testId="pick-painted"

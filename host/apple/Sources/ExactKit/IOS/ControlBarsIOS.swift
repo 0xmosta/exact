@@ -23,7 +23,9 @@ package final class ControlBars {
         var k = Kids()
         let shown = { (v: NodeView) in !v.isHidden && RouteGeometry.inFlow(v) }
         if let ids = presenter.flats.children(of: p.id) {
-            k.all = ids.compactMap { id in presenter.flats.leaves[id] != nil ? .some(nil) : presenter.views[id].flatMap { shown($0) ? .some($0) : nil } }
+            // The saved ids keep a child that has left the box (a dialog up in its sheet), which its subviews do not.
+            let here = { (v: NodeView) in shown(v) && v.isDescendant(of: p.container) }
+            k.all = ids.compactMap { id in presenter.flats.leaves[id] != nil ? .some(nil) : presenter.views[id].flatMap { here($0) ? .some($0) : nil } }
         } else { k.all = p.container.subviews.compactMap { $0 as? NodeView }.filter(shown) }
         for (i, v) in k.all.enumerated() { if let v { k.at[ObjectIdentifier(v)] = i } }
         let bar = k.all.map { $0.map(isBar) ?? false }
@@ -46,10 +48,10 @@ package final class ControlBars {
 
     /// D1: a shown, in-flow box with only its bar ride as a transform, with no
     /// background of the author's, holding at least one control and nothing
-    /// else but wrappers and captions. A control is taken whole, unless it
-    /// scrolls or holds a shown scroller; that control, or an image, a picture,
-    /// a native view, a scroller or a painted wrapper outside a control, makes
-    /// the box no bar.
+    /// else but wrappers, captions and `progress`es. A control is taken whole,
+    /// unless it scrolls or holds a shown scroller; that control, or an image
+    /// (one among a caption's runs too), a picture, a native view, a scroller
+    /// or a painted wrapper outside a control, makes the box no bar.
     func isBar(_ box: NodeView) -> Bool {
         if let known = bars[ObjectIdentifier(box)] { return known }
         let placed = !box.isHidden && RouteGeometry.inFlow(box) && Self.onlyRide(box)
@@ -84,11 +86,14 @@ package final class ControlBars {
         // A control that scrolls or holds a shown scroller is content scrolled on its own, not a bar's control.
         // UIKit's segmented control or tab bar is one control, whatever the tablist behind it says.
         else if isControl(n) { answer = !presenter.segments.projects(n.id) && (Self.scrolls(n) || holdsScroller(n)) ? nil : 1 }
-        // A wrapper is a plain box with no paint of its own: a text, an image, a picture, a canvas, a native
-        // view or a scroller is not.
+        // A `progress` shows the state of a control's work, as a caption does: allowed beside one, and none
+        // itself. Its background is its own, as a control's is (a progress bar's tints its track).
+        else if Self.isProgress(n) { answer = Self.scrolls(n) ? nil : 0 }
+        // A wrapper is a plain box with no paint of its own: an image, a picture, a canvas, a native view or a
+        // scroller is not.
         else if n.wrote("background_color") || Self.scrolls(n) { answer = nil }
-        else if n.isParagraph { answer = 0 }
-        else if n.kind != "view" { answer = nil }
+        // A text holds what stands among its runs, each image there a view of its own (LLP 1011.002).
+        else if n.kind != "view", !n.isParagraph { answer = nil }
         else if let ids = presenter.flats.children(of: n.id) { answer = ids.reduce(0) { sum, id in sum.flatMap { s in leaf(id).map { s + $0 } } } }
         else { answer = n.container.subviews.reduce(0) { sum, v in sum.flatMap { s in (v as? NodeView).map { contents($0).map { s + $0 } } ?? s } } }
         held[ObjectIdentifier(n)] = answer
@@ -113,19 +118,23 @@ package final class ControlBars {
 
     /// A button, a link, a field, a `select`, a switch or a checkbox, a tab,
     /// or a group UIKit draws as its segmented control (taken whole: its own
-    /// tabs are hidden behind it).
+    /// tabs are hidden behind it). A `progress` takes no press, so it is none.
     func isControl(_ n: NodeView) -> Bool {
         n.actsAsButton || n.props["href"] != nil || presenter.segments.projects(n.id)
-            || ["button", "control", "input", "textarea", "radio", "switch", "range", "date", "time", "select"].contains(n.kind)
+            || ["button", "control", "input", "textarea", "radio", "switch", "range", "date", "time", "select"].contains(n.kind) && !Self.isProgress(n)
             || n.props["accessibilityRole"] == "tab"
     }
+
+    /// The platform's activity indicator or progress bar, which lowers to the host kind of the controls.
+    private static func isProgress(_ n: NodeView) -> Bool { n.kind == "control" && n.props["type"] == "progress" }
 
     /// The control bars between `s` and `c`'s edge on one side (D2): at each
     /// level from `s` up to `c`, the box's shown in-flow siblings on that
     /// side, every one a bar placed wholly beyond it, which spans its parent's
     /// width and fills what they leave; a box with none is at its parent's
     /// edge. No parent transforms, scrolls or hides, and none below `c` clips. Empty
-    /// when nothing is between them; nil when anything else is, or when `s` hides its
+    /// when nothing is between them; nil when anything else is, when a bar is ranked
+    /// under the sibling it would be lifted over (D3, `over`), or when `s` hides its
     /// edge effect on that side, as content must not run sharp under a bar there
     /// (LLP 1123 D14, `edgeEffectHidden`).
     package func bars(of s: NodeView, in c: NodeView, top: Bool) -> [NodeView]? { lifts(of: s, in: c, top: top)?.map(\.bar) }
@@ -172,7 +181,15 @@ package final class ControlBars {
             }
             x = p
         }
-        return found
+        return Self.over(found) ? found : nil
+    }
+
+    /// A bar ranked under the sibling it is lifted over by a nonzero `z-index`
+    /// written on either cannot be over it (D3). A scroller inside that sibling
+    /// is ranked only among its own siblings.
+    private static func over(_ lifts: [Lift]) -> Bool {
+        let orders = { (n: NodeView) in n.wrote("z_index") && (n.style["z_index"]?.number ?? 0) != 0 }
+        return lifts.allSatisfy { $0.bar.paintRank >= $0.over.paintRank || !orders($0.bar) && !orders($0.over) }
     }
 
     /// `p`'s content box less the cover a route's containers give it, as
