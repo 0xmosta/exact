@@ -336,10 +336,8 @@
   /* Where its touch targets do not fit, as at a large text size on a phone, it scrolls, so every tab stays in reach. */
   @media (any-pointer: coarse) { :where(#exact-root [role="tablist"][data-exact-tab-bar]) { overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; } #exact-root :is([role="tablist"][data-exact-tab-bar], [role="tablist"][data-exact-tab-bar] > :where([data-exact-list-item])) > [role="tab"]:focus-visible { outline-offset: -2px; } }
   /* The box before that bar in the root's flow ends above the home indicator, so its own bottom inset is 0 (LLP 1123
-     D17). A dialog or popover in the top layer is laid over the window wherever it sits in the tree, so it reads the
-     window's insets on every edge (CSS Position 4, "Top layer"), unless it is a sheet, whose own rule follows. */
+     D17). */
   :where(#exact-root [data-exact-above-tab-bar]) { --exact-safe-area-inset-bottom: 0px; }
-  :where(#exact-root :is(:modal, :popover-open)) { --exact-safe-area-inset-top: env(safe-area-inset-top, 0px); --exact-safe-area-inset-right: env(safe-area-inset-right, 0px); --exact-safe-area-inset-bottom: env(safe-area-inset-bottom, 0px); --exact-safe-area-inset-left: env(safe-area-inset-left, 0px); }
   #exact-root :is([role="tablist"], [role="tablist"] > :where([data-exact-list-item])) > button[role="tab"][aria-controls]:is([data-button-style="bordered"], [data-button-style="gray"]) { min-height: 3.5rem; border: none; padding: .375rem .5rem; font-size: .75rem; --exact-button-leading-areas: "image" "space" "title"; --exact-button-columns: minmax(var(--exact-button-title-min, min-content), auto); --exact-button-space: var(--exact-button-row-space); --exact-button-space-width: 0px; --exact-button-space-height: 2px; justify-items: center; }
   /* In the root's bar along the bottom, the bar's bottom padding is the room below a tab's label, so the look's tab
      gives up as much of its padding as the inset covers of its bottom padding: its minimum height (3.5rem at a zero
@@ -357,6 +355,40 @@
      so even padding leaves the face high between the bar's line and Safari's bar. A tab whose author holds its height
      keeps the even split, so a face that fills it is clipped no more than where no pointer is coarse. */
   @media (any-pointer: coarse) { #exact-root :is([role="tablist"][data-exact-tab-bar], [role="tablist"][data-exact-tab-bar] > :where([data-exact-list-item])) > button[role="tab"][aria-controls]:is([data-button-style="bordered"], [data-button-style="gray"]):not([data-exact-said~="padding-block"], [data-exact-padding-top], [data-exact-padding-bottom]):not([data-exact-said~="height"], [data-exact-said~="max-height"], [data-exact-height], [data-exact-max-height]) { padding-top: calc(2 * .375rem - min(.375rem, env(safe-area-inset-bottom, 0px))); padding-bottom: 0; } }
+  /* A page rendered ahead of its runtime (`render=build`) is painted before `placeTabBar` has marked anything, and one
+     that waits for its reader's first press stays so until then. For a root not yet marked placed, the rules above
+     that follow the marks hold for the bar the page's structure names, in a window that is not wide (`wide`,
+     routes.js: 840 px, and on a fold every segment that wide, which no window under two such widths has), where the
+     runtime makes a bar the sidebar instead. That bar is the root's one tablist child, with panel tabs, the
+     platform's look and no vertical orientation; not hidden (its inline `display`, or the JS build's mark of one in
+     a class); a row in the flow, as far as its own literal `flex-direction` and `position` say (element.rs); and
+     with nothing after it in the root but what has no box there: a dialog, a popover, a `head`'s `template`. The box
+     above it is the one before it, past one of those. A root inside a tab panel ends above the bar of that panel's
+     root, so it is left to the runtime.
+     Structure cannot say whether the root is a flex column that ends at the window's bottom, whether the box before
+     the bar is in the root's flow, or what a style bound as the page runs or written under a media query is: the
+     runtime's marks, read from layout, replace these rules when it places the bar. Nor do the rules find a bar in a
+     `nav` with its footer, or the bar a wide window keeps for its sticky `position`.
+     The marked bar is named here too. A page still on its own sheet when the runtime places it (the plan's sheet
+     late or failed, build.mjs) has these rules and none of those above, which need a mark its markup lacks
+     (page-style.mjs). The declarations are the marked rules' own; wide.test.mjs holds the two sets equal.
+     Each rule's subject asks only its next sibling or its children, and the root's conditions are asked of the root:
+     a rule that looked along an element's siblings would be asked of every element of the page. */
+  @media (width < 840px), ((horizontal-viewport-segments >= 2) and (width < 1680px)) {
+    :where(#exact-root [navigationBack]:not([data-exact-tab-bar-placed], [role="tabpanel"] *):not(:has(> [role="tablist"] ~ :not(dialog, [popover], template), > [role="tablist"]:is([aria-orientation="vertical"], [data-exact-said~="appearance"], [data-exact-said~="position"], [data-exact-said~="flex-direction"], [data-exact-hidden], [style*="display:none"]))) > :has(+ [role="tablist"] > [role="tab"][aria-controls], + [role="tablist"] > :where([data-exact-list-item]) > [role="tab"][aria-controls], + :is(dialog, [popover], template) + [role="tablist"] > [role="tab"][aria-controls], + :is(dialog, [popover], template) + [role="tablist"] > :where([data-exact-list-item]) > [role="tab"][aria-controls]), #exact-root [data-exact-above-tab-bar]) { --exact-safe-area-inset-bottom: 0px; }
+    :where(#exact-root [navigationBack]:not([data-exact-tab-bar-placed], [role="tabpanel"] *):not(:has(> [role="tablist"] ~ :not(dialog, [popover], template), > [role="tablist"]:is([aria-orientation="vertical"], [data-exact-said~="appearance"], [data-exact-said~="position"], [data-exact-said~="flex-direction"], [data-exact-hidden], [style*="display:none"])))) > [role="tablist"]:not([aria-orientation="vertical"]):where(:has(> [role="tab"][aria-controls], > :where([data-exact-list-item]) > [role="tab"][aria-controls])), :where(#exact-root) [role="tablist"][data-exact-tab-bar] {
+      :where(&) { --exact-tab-bar-lift: calc(max(0px, env(safe-area-inset-bottom, 0px) - 20px) / 2); padding-top: var(--exact-tab-bar-lift); padding-right: env(safe-area-inset-right, 0px); padding-bottom: calc(env(safe-area-inset-bottom, 0px) - var(--exact-tab-bar-lift)); padding-left: env(safe-area-inset-left, 0px); }
+      #exact-root :is(&, & > :where([data-exact-list-item])) > button[role="tab"][aria-controls]:is([data-button-style="bordered"], [data-button-style="gray"]):not([data-exact-said~="padding-block"], [data-exact-padding-top], [data-exact-padding-bottom]) { min-height: calc(3.5rem - min(.375rem, env(safe-area-inset-bottom, 0px))); padding-block: calc(.375rem - min(.375rem, env(safe-area-inset-bottom, 0px)) / 2); }
+      @media (any-pointer: coarse) {
+        :where(&) { overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; }
+        #exact-root :is(&, & > :where([data-exact-list-item])) > [role="tab"]:focus-visible { outline-offset: -2px; }
+        #exact-root :is(&, & > :where([data-exact-list-item])) > button[role="tab"][aria-controls]:is([data-button-style="bordered"], [data-button-style="gray"]):not([data-exact-said~="padding-block"], [data-exact-padding-top], [data-exact-padding-bottom]):not([data-exact-said~="height"], [data-exact-said~="max-height"], [data-exact-height], [data-exact-max-height]) { padding-top: calc(2 * .375rem - min(.375rem, env(safe-area-inset-bottom, 0px))); padding-bottom: 0; }
+      }
+    }
+  }
+  /* A dialog or popover in the top layer is laid over the window wherever it sits in the tree, so it reads the
+     window's insets on every edge (CSS Position 4, "Top layer"), unless it is a sheet, whose own rule follows. */
+  :where(#exact-root :is(:modal, :popover-open)) { --exact-safe-area-inset-top: env(safe-area-inset-top, 0px); --exact-safe-area-inset-right: env(safe-area-inset-right, 0px); --exact-safe-area-inset-bottom: env(safe-area-inset-bottom, 0px); --exact-safe-area-inset-left: env(safe-area-inset-left, 0px); }
   #exact-root :is([role="tablist"], [role="tablist"] > :where([data-exact-list-item])) > button[role="tab"][aria-controls]:is([data-button-style="bordered"], [data-button-style="gray"]) > img { width: 1.375rem; height: 1.375rem; }
   #exact-root :is([role="tablist"], [role="tablist"] > :where([data-exact-list-item])) > button[role="tab"][aria-controls]:is([data-button-style="bordered"], [data-button-style="gray"]):enabled { color: var(--exact-secondary-label); }
   #exact-root :is([role="tablist"], [role="tablist"] > :where([data-exact-list-item])) > button[role="tab"][aria-controls]:is([data-button-style="bordered"], [data-button-style="gray"]):enabled[aria-selected="true"] { color: var(--exact-accent, AccentColor); }

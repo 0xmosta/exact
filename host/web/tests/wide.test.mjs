@@ -198,6 +198,72 @@ check('the root bar along the bottom follows its edges and leaves the window its
   }, 390);
 }, 60000);
 
+check('the unplaced root tab bar clears the bottom inset on narrow and folded windows and keeps its layout at activation', () => {
+  return inChrome(page(tabs(BAR), [], true), async (evaluate, size, click, call, reopen) => {
+    await call('Emulation.setSafeAreaInsetsOverride', { insets: { top: 0, left: 0, right: 0, bottom: 34 } });
+    const styles = await evaluate(`{
+      const flatten = rules => [...rules].flatMap(rule => [rule, ...(rule.cssRules ? flatten(rule.cssRules) : [])]);
+      const rules = flatten(document.styleSheets[0].cssRules);
+      const staticBar = rules.find(rule => rule.conditionText?.includes('horizontal-viewport-segments') && rule.conditionText.includes('1680px'));
+      const unplaced = flatten(staticBar.cssRules);
+      const marked = rules.filter(rule => !unplaced.includes(rule) && /\\[data-exact-(above-)?tab-bar\\]/.test(rule.selectorText));
+      const declarations = rules => rules.flatMap(rule => rule.style?.cssText ? [rule.style.cssText] : []).sort();
+      [declarations(marked), declarations(unplaced)];
+    }`);
+    expect(styles[0]).toHaveLength(6);
+    expect(styles[1]).toEqual(styles[0]);
+    const layout = `(() => {
+      const nav = document.getElementById('nav'), bar = document.getElementById('bar'), panels = document.getElementById('panels');
+      const { paddingTop, paddingBottom } = getComputedStyle(bar);
+      return {
+        placed: nav.hasAttribute('data-exact-tab-bar-placed'), bottomBar: bar.hasAttribute('data-exact-tab-bar'),
+        padding: paddingTop + ' ' + paddingBottom,
+        inset: getComputedStyle(panels).getPropertyValue('--exact-safe-area-inset-bottom').trim(),
+        boxes: [bar, panels].map(el => el.getBoundingClientRect().toJSON()),
+      };
+    })()`;
+    const excluded = await evaluate(`[
+      ['vertical', bar => bar.setAttribute('aria-orientation', 'vertical')],
+      ['authored appearance', bar => bar.setAttribute('data-exact-said', 'appearance')],
+      ['authored position', bar => bar.setAttribute('data-exact-said', 'position')],
+      ['a column of tabs', bar => bar.setAttribute('data-exact-said', 'flex-direction')],
+      ['hidden', bar => bar.setAttribute('style', 'display:none;flex-direction:row')],
+      ['hidden by a class', bar => bar.setAttribute('data-exact-hidden', '')],
+      ['after another tablist', bar => { const first = bar.cloneNode(true); first.removeAttribute('id'); bar.before(first); }],
+      ['followed by a footer', bar => bar.after(Object.assign(document.createElement('footer'), { textContent: 'After' }))],
+      ['no panel tab', bar => bar.querySelectorAll('[role="tab"]').forEach(tab => tab.removeAttribute('role'))],
+      ['nested', bar => { const wrapper = document.createElement('div'); bar.before(wrapper); wrapper.append(bar); }],
+    ].map(([name, edit]) => {
+      const nav = document.getElementById('nav'), fixture = nav.cloneNode(true);
+      edit(fixture.querySelector('#bar'));
+      nav.replaceWith(fixture);
+      const { placed, padding, inset } = ${layout};
+      fixture.replaceWith(nav);
+      return { name, placed, padding, inset };
+    })`);
+    for (const { name, ...layout } of excluded) expect(layout, name).toEqual({ placed: false, padding: '0px 0px', inset: '34px' });
+    // A root inside a tab panel ends above the bar of that panel's root
+    expect(await evaluate(`{ const root = document.getElementById('exact-root'); root.setAttribute('role', 'tabpanel'); const seen = ${layout}; root.removeAttribute('role'); [seen.padding, seen.inset] }`)).toEqual(['0px 0px', '34px']);
+
+    const activationKeepsLayout = async () => {
+      const before = await evaluate(layout);
+      expect(before).toMatchObject({ placed: false, bottomBar: false, padding: '7px 27px', inset: '0px' });
+      await evaluate('activate()');
+      expect(await evaluate(layout)).toEqual({ ...before, placed: true, bottomBar: true });
+    };
+    // What has no box in the root, before the bar or after it, leaves it the bar and the panels the box above it
+    await evaluate(`{ const bar = document.getElementById('bar'); bar.before(document.createElement('dialog')); bar.after(document.createElement('dialog'), Object.assign(document.createElement('div'), { popover: 'auto' }), document.createElement('template')); }`);
+    await activationKeepsLayout();
+    await size(1280);
+    await reopen();
+    expect(await evaluate(layout)).toMatchObject({ placed: false, bottomBar: false, padding: '0px 0px', inset: '34px' });
+    await call('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false,
+      displayFeature: { orientation: 'vertical', offset: 640, maskLength: 0 } });
+    await reopen();
+    await activationKeepsLayout();
+  }, 390);
+}, 60000);
+
 // Safari's keys shrink only the visual viewport, which the fitted root follows (`fitVisualViewport`); here a visual
 // viewport shorter by `window.keys` stands in for them. While they are up the bar along the fitted root's bottom has no
 // box, one shown, replaced or wrapped meanwhile included, and the panels end at the keys with a zero bottom inset. A

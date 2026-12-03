@@ -2,6 +2,7 @@ import { beforeAll, test, expect } from 'bun:test';
 import { resolve } from 'node:path';
 import { open } from '../../scripts/agent.mjs';
 import { suiteBrowser } from '../../scripts/agent-launch.mjs';
+import { drivable } from '../../scripts/coverage.mjs';
 import { renderedPages, warmRustRenderer } from './rendered-pages.mjs';
 
 beforeAll(warmRustRenderer, 1_800_000);
@@ -82,6 +83,120 @@ component CanvasDocument
     } finally {
       await browser?.close(); await suite?.close(); server.stop(true);
     }
+  }, {}, {}, renderer);
+}, 180000);
+
+test('rendered root tabs clear the bottom inset on first paint and keep their layout at adoption', async () => {
+  const source = `routes nav
+  tab first "/" render=build activate=interaction
+  tab second "/second" render=build activate=interaction
+
+component Tabs
+  state pressed = false
+  action start
+    pressed = true
+  action pick(name: string)
+    nav = select(nav, name)
+  action back
+    nav = back(nav)
+  view
+    main navigationKey=\`\${top(nav).id}\` navigationBack="back" viewport-fit="cover" height="100%" display="flex" flex-direction="column"
+      column flex=1 min-height=0 position="relative" padding-bottom="var(--exact-safe-area-inset-bottom)" testId="panels"
+        for t in nav.tabs key=t.name
+          column role="tabpanel" id=\`panel-\${t.name}\` position="absolute" inset=0
+            for e in t.stack key=e.id
+              column navigationKey=\`\${e.id}\`
+                if t.name == "first"
+                  button press=start testId="start"
+                    text (pressed ? "Started" : "Start")
+                  row role="tablist" position="fixed" testId="positioned"
+                  row role="tablist" display="none" testId="hidden"
+                else
+                  text "Second panel"
+      row role="tablist" testId="bar"
+        button role="tab" aria-controls="panel-first" aria-selected=(nav.tab == "first") press=pick("first") flex=1
+          text "First"
+        button role="tab" aria-controls="panel-second" aria-selected=(nav.tab == "second") press=pick("second") flex=1
+          text "Second"
+      dialog id="about" aria-label="About"
+        text "About"
+`;
+  const engines = await drivable(['chromium', 'webkit']);
+  for (const renderer of ['js', 'rust']) await renderedPages(source, async (_, html, dist) => {
+    expect(html(''), renderer).toContain('data-activate="interaction"');
+    expect(html(''), renderer).not.toMatch(/\sdata-exact-tab-bar-placed(?:[=\s>])/);
+    const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch(req) {
+      const path = new URL(req.url).pathname;
+      return new Response(Bun.file(resolve(dist, path === '/' ? 'index.html' : path.slice(1))));
+    } });
+    const layout = () => {
+      const bar = document.querySelector('[data-testid="bar"]'), panels = document.querySelector('[data-testid="panels"]');
+      const box = el => el.getBoundingClientRect().toJSON();
+      const { padding, overflowX } = getComputedStyle(bar);
+      return {
+        bar: { box: box(bar), padding, overflowX },
+        panels: { box: box(panels), inset: getComputedStyle(panels).getPropertyValue('--exact-safe-area-inset-bottom').trim() },
+        tabs: [...bar.querySelectorAll('[role="tab"]')].map(tab => ({ box: box(tab), padding: getComputedStyle(tab).padding })),
+      };
+    };
+    const unstarted = () => !globalThis.exact?.ready && !document.querySelector('[data-exact-tab-bar-placed]');
+    const inset = async page => {
+      const cdp = await page.context().newCDPSession(page);
+      await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: { top: 0, left: 0, right: 0, bottom: 34 } });
+      return cdp;
+    };
+    try {
+      for (const engine of engines) {
+        const suite = await suiteBrowser(engine), label = `${renderer} in ${engine}`;
+        try {
+          const chromium = engine === 'chromium';
+          const page = await suite.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true, ...(chromium ? { isMobile: true } : {}) });
+          if (chromium) await inset(page);
+          await page.goto(server.url.href);
+          expect(await page.evaluate(unstarted), label).toBe(true);
+          expect(await page.evaluate(() => matchMedia('(any-pointer: coarse)').matches), label).toBe(true);
+          expect(await page.getByTestId('positioned').getAttribute('data-exact-said'), label).toBe('position');
+          expect(await page.getByTestId('hidden').getAttribute('data-exact-hidden'), label).toBe('');
+          const before = await page.evaluate(layout);
+          expect(before.bar.overflowX, label).toBe('auto');
+          expect(before.panels.inset, label).toBe('0px');
+          if (chromium) expect(before.bar.padding, label).toBe('7px 0px 27px');
+          expect(await page.getByRole('tab').first().evaluate(tab => getComputedStyle(tab).paddingBottom), label).toBe('0px');
+          const placed = () => globalThis.exact?.journal?.some(line => line.endsWith('adopted the document')) &&
+            !!document.querySelector('main[data-exact-tab-bar-placed]');
+          await page.getByTestId('start').tap();
+          await page.waitForFunction(placed);
+          expect(await page.evaluate(layout), label).toEqual(before);
+
+          // A page whose plan's sheet fails keeps its own, which holds the placed bar's rules too
+          const own = await suite.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true, ...(chromium ? { isMobile: true } : {}) });
+          if (chromium) await inset(own);
+          await own.route('**/style-*.css', route => route.abort());
+          await own.goto(server.url.href);
+          expect(await own.evaluate(layout), label).toEqual(before);
+          await own.getByTestId('start').tap();
+          await own.waitForFunction(placed);
+          expect(await own.evaluate(() => !!document.querySelector('style[data-exact-page]')), label).toBe(true);
+          expect(await own.evaluate(layout), label).toEqual(before);
+
+          // A wide window, where the runtime makes the bar the sidebar, has none of the bar's rules
+          const wide = await suite.newPage({ viewport: { width: 1000, height: 844 }, hasTouch: true });
+          const cdp = chromium && await inset(wide);
+          await wide.goto(server.url.href);
+          expect(await wide.evaluate(unstarted), label).toBe(true);
+          expect(await wide.evaluate(layout), label).toMatchObject({ bar: { overflowX: 'visible' }, tabs: [{ padding: '6px 8px' }, { padding: '6px 8px' }] });
+          if (chromium) {
+            expect(await wide.evaluate(layout), label).toMatchObject({ bar: { padding: '0px' }, panels: { inset: '34px' } });
+            // Folded down its middle, neither half is wide, so it is the bar along the bottom
+            await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1000, height: 844, deviceScaleFactor: 1, mobile: false,
+              displayFeature: { orientation: 'vertical', offset: 500, maskLength: 0 } });
+            await wide.reload();
+            expect(await wide.evaluate(unstarted), label).toBe(true);
+            expect(await wide.evaluate(layout), label).toMatchObject({ bar: { padding: '7px 0px 27px' }, panels: { inset: '0px' } });
+          }
+        } finally { await suite.close(); }
+      }
+    } finally { server.stop(true); }
   }, {}, {}, renderer);
 }, 180000);
 

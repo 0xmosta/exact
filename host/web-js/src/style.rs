@@ -391,9 +391,11 @@ pub fn project(
         crate::emit::commands::authored_link(plan, &node, kernel.node(view(i)), &mut parts);
         // @ref LLP 1084 D7 — a grouped row (a native button's too) its
         // author hid is no row the page's sheet counts (index.html); a bound
-        // `display` says so as it runs (rows.rs).
+        // `display` says so as it runs (rows.rs). A hidden tablist is no tab
+        // bar for the sheet to find before the runtime places one (neutral.css).
         if (parts.props.contains_key("data-groupedrowseparator")
-            || parts.props.contains_key("data-native"))
+            || parts.props.contains_key("data-native")
+            || parts.props.get("role").is_some_and(|r| r == "tablist"))
             && parts.css.split(';').any(|d| d.trim() == "display:none")
         {
             parts

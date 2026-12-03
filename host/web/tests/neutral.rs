@@ -23,6 +23,10 @@ fn a_web_boot_uses_neutral_roles_and_marks_without_a_look_fact() {
     column border-color="-exact-separator"
       input type="checkbox" testId="check"
       input type="checkbox" appearance="none" testId="own"
+      row role="tablist" position="fixed" testId="fixed-tabs"
+      row role="tablist" position="absolute" appearance="none" testId="absolute-tabs"
+      row role="tablist" position="relative" testId="relative-tabs"
+      column role="tablist" testId="column-tabs"
       input type="radio" testId="radio"
       input type="range" testId="range"
       input type="file" testId="file"
@@ -119,6 +123,12 @@ fn a_web_boot_uses_neutral_roles_and_marks_without_a_look_fact() {
         "{}",
         created(&neutral, "own")
     );
+    assert!(created(&neutral, "fixed-tabs").contains("\"data-exact-said\":\"position\""));
+    assert!(
+        created(&neutral, "absolute-tabs").contains("\"data-exact-said\":\"position appearance\"")
+    );
+    assert!(!created(&neutral, "relative-tabs").contains("data-exact-said"));
+    assert!(created(&neutral, "column-tabs").contains("\"data-exact-said\":\"flex-direction\""));
     // The rows the author wrote where the sheet would draw over them.
     assert!(!created(&neutral, "spinner").contains("data-exact-said"));
     assert!(

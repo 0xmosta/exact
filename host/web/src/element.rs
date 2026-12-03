@@ -1292,6 +1292,27 @@ pub fn props_of(node: &NodeFacts<'_>) -> SortedMap<String, String> {
         };
         out.insert("data-exact-said".into(), words);
     }
+    // A tablist says what of its own style keeps it from being its root's tab bar: a
+    // position its author wrote that takes it out of the flow, or a direction that is
+    // no row (tab-bar.js `place`). Before the runtime places that bar, the sheet finds
+    // it by the page's structure (neutral.css), which says neither. A JS build sees
+    // only a literal value here.
+    if node.props.str(PropId::AccessibilityRole) == Some("tablist") {
+        use exact_kernel::FlexDirection::{Column, ColumnReverse};
+        let positioned = node.style.written.has(StyleId::PositionType)
+            && node.style.position_type.is_out_of_flow();
+        let turned = matches!(node.style.flex_direction, Column | ColumnReverse);
+        for (_, word) in [(positioned, "position"), (turned, "flex-direction")]
+            .into_iter()
+            .filter(|(on, _)| *on)
+        {
+            let words = match out.get("data-exact-said") {
+                Some(said) if !said.is_empty() => format!("{said} {word}"),
+                _ => word.to_string(),
+            };
+            out.insert("data-exact-said".into(), words);
+        }
+    }
     // @ref LLP 1075.003 §9.10 — what else its author wrote `appearance: none`
     // on says so too: in a route's header it is no bar item (navigation.js),
     // as iOS projects none of it, and a Back control so written is the

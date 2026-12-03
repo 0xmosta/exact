@@ -1,5 +1,7 @@
 // The root's tab bar (LLP 1115.002 item 5): wide, a sidebar; along the window's bottom, a bar whose tabs keep clear of
 // the home indicator while the box that ends at its top has no bottom inset (LLP 1123 D9; the rules are neutral.css's).
+// A page painted before the runtime places its bar has no marks, so the sheet finds the bar there by the page's
+// structure, for each root not yet marked placed (`data-exact-tab-bar-placed`).
 // While a software keyboard covers the layout viewport below the fitted root (`fitVisualViewport`, environment.js), the
 // bar along that root's bottom is hidden, as the keys cover UIKit's tab bar, and the box above it ends at the keys.
 import { live, liveChildren, viewParent } from "./lists.js";
@@ -22,6 +24,10 @@ export const barUnderKeys = root => !!placed.get(root)?.underKeys;
 // Only the nav containing the root tabs and their footer belongs to the sidebar. Another nav, or a footer inside a
 // route, keeps its place in the document.
 export function placeTabBar(root, list, wide, moved = false) {
+  const last = placed.get(root);
+  // From here the marks say where this root's bar is, so the sheet's rule for a root not yet placed lets go before any
+  // edge is read
+  if (!last) root.setAttribute("data-exact-tab-bar-placed", "");
   const parent = viewParent(list);
   const children = parent?.localName === "nav" && viewParent(parent) === root ? liveChildren(parent) : [];
   const footer = children.length === 2 ? children.find(el => el !== list && el.localName === "footer") : null;
@@ -31,7 +37,6 @@ export function placeTabBar(root, list, wide, moved = false) {
   const siblings = liveChildren(root), placement = [wide, parent === root, orientation, ...[root, wrapper, list, footer, ...siblings].map(el => el && [
     el.className, el.style.display, el.style.flexDirection, el.style.position, el.style.appearance, el.style.order, el.style.paddingBottom
   ].join("|")), ...(fitted ? ["keys", ...[wrapper, list, footer].map(el => el?.style.cssText)] : [])].join("/");
-  const last = placed.get(root);
   if (!moved && last?.placement === placement && last.list === list && last.wrapper === wrapper && last.siblings.length === siblings.length && last.siblings.every((el, i) => el === siblings[i])) return;
 
   // Read authored placement without our own CSS. An unrelated commit must not restyle the page. A leaving view keeps
