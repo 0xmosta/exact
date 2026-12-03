@@ -193,6 +193,10 @@ final class NavigationCollapseIOSTests: XCTestCase {
         return (session, try XCTUnwrap(tabs.selectedViewController as? UINavigationController))
     }
 
+    /// Whether `nav` shows a large title, which collapses with its scroller. UIKit shows none where it places a
+    /// vertical bar (an iPhone Duo upright or closed), whose bar keeps its height.
+    private func hasLargeTitle(_ nav: UINavigationController) -> Bool { !nav.traitCollection.placesVerticalBar }
+
     private func node(_ session: ExactSession, _ testId: String) throws -> NodeView {
         try XCTUnwrap(session.presenter.views.values.first { $0.props["testId"] == testId }, "no \(testId)")
     }
@@ -1193,7 +1197,7 @@ final class NavigationCollapseIOSTests: XCTestCase {
         }
         assign(80)
         XCTAssertEqual(css(), 80, accuracy: 0.5, "80 lands at 80")
-        XCTAssertLessThan(nav.navigationBar.frame.height, expanded, "and the title collapsed")
+        if hasLargeTitle(nav) { XCTAssertLessThan(nav.navigationBar.frame.height, expanded, "and the title collapsed") }
         assign(300)
         XCTAssertEqual(css(), 300, accuracy: 0.5, "the middle lands")
         assign(0)
@@ -1207,6 +1211,35 @@ final class NavigationCollapseIOSTests: XCTestCase {
         let layout = Agent(session: session).layout([:])
         let row = (layout["nodes"] as? [[String: Any]])?.first { ($0["id"] as? Int) == Int(node.id) }
         XCTAssertEqual(row?["sy"] as? Double ?? -1, 30, accuracy: 0.5)
+    }
+
+    /// A smooth `scrollTop` write (`scroll-behavior: smooth`) scrolls the list to the written position. From the top
+    /// under the open large title, the scroll collapses the title in flight and narrows the inset the write was aimed
+    /// under: UIKit's animation lands short by what collapsed, and the write applied again as it lands arrives
+    /// (`writeScrollPosition`). From down the list the title stays collapsed, and the first animation arrives.
+    func testASmoothScrollTopArrivesUnderAnOpenAndUnderACollapsedLargeTitle() throws {
+        guard let scene = hostedWindowScene() else {
+            throw missing("scene", "UIKit on iOS 26.5 leaves a tab selected in code out of a window that has no scene")
+        }
+        guard #available(iOS 17.4, *) else { throw XCTSkip("`isScrollAnimating` tells the write's flight") }
+        let (session, nav) = try second("collapse-smooth", in: scene)
+        let node = try self.node(session, "list-second"), sv = try XCTUnwrap(node.scroll)
+        let route = try XCTUnwrap(nav.topViewController as? RouteController)
+        let css = { sv.contentOffset.y + sv.adjustedContentInset.top }
+        let still = { !sv.isDecelerating && !sv.isScrollAnimating && !Agent(session: session).nativeInFlight() }
+        waitFor("the list rests at its top under the title") { route.collapseScroll === node && node.scrollOrigin > 0 && abs(css()) < 0.5 && still() }
+        let large = hasLargeTitle(nav), bar = nav.navigationBar, expanded = bar.frame.height
+        var smooth = node.style
+        smooth["scroll_behavior"] = .string("smooth")
+        node.applyStyle(smooth)
+        for (top, title) in [(300.0, "the open title"), (600.0, "the collapsed title")] {
+            node.applyProps(set: ["scrollTop": "\(Int(top))"], clear: [])
+            node.applyPendingScroll()
+            XCTAssertTrue(sv.isScrollAnimating, "the write under \(title) animates")
+            waitFor("the list rests at \(Int(top)) under the collapsed title, written under \(title)") {
+                abs(css() - top) < 0.5 && still() && (!large || bar.frame.height < expanded)
+            }
+        }
     }
 
     /// A scroller replaced in place by a taller one, then a shorter one, as
@@ -1229,7 +1262,7 @@ final class NavigationCollapseIOSTests: XCTestCase {
         list.applyPendingScroll()
         spin(0.3)
         let collapsed = nav.navigationBar.frame.height
-        XCTAssertLessThan(collapsed, expanded, "the title collapsed over the first page's end")
+        if hasLargeTitle(nav) { XCTAssertLessThan(collapsed, expanded, "the title collapsed over the first page's end") }
         for (press, page) in [("second-taller", "taller"), ("second-shorter", "shorter")] {
             _ = Agent(session: session).tap(["id": Int(try node(session, press).id)])
             until("the \(page) scroller in place") { session.presenter.views.values.contains { $0.props["testId"] == "list-second-\(page)" } }
