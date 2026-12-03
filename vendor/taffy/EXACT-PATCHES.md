@@ -2985,3 +2985,25 @@ percentage of padding as a flex, block and grid item, in flow and absolute,
 as a leaf and as a container, at the root, along a flex line, and in
 `content-box` sizing; and `kernel/tests/segmented_native.rs`, the segmented
 groups the kernel sizes through it.
+
+## Patch 98: a calculation with no basis is resolved against 0 — to upstream
+
+`ResolveOrZero` resolves a calculation against a basis of 0 where it is given
+none, as a percentage alone already counts 0 there. A cyclic percentage in a
+padding or margin resolves against 0 for an intrinsic size contribution
+([CSS Box Sizing 3 §5.2.1](https://www.w3.org/TR/css-sizing-3/#cyclic-percentage-contribution)),
+so in a box sized by its content `calc(10% + 8px)` counts 8 and
+`min(10%, 8px)` 0. Upstream counts 0 for the whole calculation. `MaybeResolve`
+still answers `None`, so an inset or a size with no basis stays `auto`.
+
+A grid's calculated gap is not covered: its gutter is a track, which
+`definite_value` sizes, and counts 0 in the grid's intrinsic size. The kernel
+lowers a gap to a length, so none reaches the engine from it.
+
+**Held by** `kernel/tests/it/browser_intrinsic.rs` (the calculated padding
+and margin cases of `fixtures/browser_intrinsic.tsv`, measured in Chromium
+159: under a block, a flex row, a flex column and a grid, each sized as a
+row's item and as a `max-content` box),
+`kernel/src/kernel/reservation_tests.rs`
+`a_reservation_added_to_a_percentage_padding_counts_in_an_intrinsic_width`,
+and `util::resolve::tests::calc_without_basis` for each of the three types.

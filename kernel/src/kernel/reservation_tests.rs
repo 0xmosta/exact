@@ -100,6 +100,41 @@ fn a_box_lays_its_children_out_clear_of_what_it_reserves() {
 }
 
 #[test]
+fn a_reservation_added_to_a_percentage_padding_counts_in_an_intrinsic_width() {
+    // 4, a row's item, is as wide as its content: 5 pads its left by 10% and
+    // reserves 8 there, and holds the 50-wide 6. The percentage is cyclic
+    // (CSS Box Sizing 3 §5.2.1), so 4's width counts the 8 and none of the
+    // 10%; laid out in those 58, the padding is 5.8 and the 8.
+    let mut ops = create(3..=6);
+    ops.extend([
+        style(3, vec![], &[(StyleId::Display, "flex")]),
+        style(4, vec![], &[(StyleId::FlexShrink, "0")]),
+        style(
+            5,
+            vec![],
+            &[
+                (StyleId::PaddingLeft, "10%"),
+                (StyleId::SafeAreaPaddingLeft, "8"),
+            ],
+        ),
+        style(
+            6,
+            vec![],
+            &[(StyleId::Width, "50"), (StyleId::Height, "20")],
+        ),
+        children(1, &[2]),
+        children(2, &[3]),
+        children(3, &[4]),
+        children(4, &[5]),
+        children(5, &[6]),
+    ]);
+    let mut k = owner(300.0, 844.0, ops);
+    lay_out(&mut k);
+    assert_eq!(frame(&k, 4), (0.0, 0.0, 58.0, 20.0));
+    assert!((frame(&k, 6).0 - 13.8).abs() < 0.01);
+}
+
+#[test]
 fn a_box_clear_of_the_band_starts_its_own_area() {
     // 3, 100 below the root's top and clear of the band, adds 20: the area
     // it passes runs from its own edge, so the absolute 5, 50 above that

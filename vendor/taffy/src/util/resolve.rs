@@ -20,9 +20,12 @@ pub trait MaybeResolve<In, Out> {
 /// potentially context-dependent size or dimension into
 /// a context-independent size or dimension.
 ///
-/// Will return a default value if it unable to resolve.
+/// Will return zero if it is unable to resolve.
+///
+/// EXACT PATCH 98: a calculation with no context is resolved against zero, as a
+/// cyclic percentage is for an intrinsic size contribution (CSS Box Sizing 3 §5.2.1).
 pub trait ResolveOrZero<TContext, TOutput: TaffyZero> {
-    /// Resolve a dimension that might be dependent on a context, with a default fallback value
+    /// Resolve a dimension that might be dependent on a context, with zero as the fallback value
     fn resolve_or_zero(self, context: TContext, calc: impl Fn(CalcHandle, f32) -> f32) -> TOutput;
 }
 
@@ -99,22 +102,31 @@ impl<In, Out, T: MaybeResolve<In, Out>> MaybeResolve<Size<In>, Size<Out>> for Si
 }
 
 impl ResolveOrZero<Option<f32>, f32> for LengthPercentage {
-    /// Will return a default value of result is evaluated to `None`
     fn resolve_or_zero(self, context: Option<f32>, calc: impl Fn(CalcHandle, f32) -> f32) -> f32 {
+        #[cfg(feature = "calc")]
+        if context.is_none() && self.0.is_plain_calc() {
+            return calc(self.0.calc_value(), 0.0);
+        }
         self.maybe_resolve(context, calc).unwrap_or(0.0)
     }
 }
 
 impl ResolveOrZero<Option<f32>, f32> for LengthPercentageAuto {
-    /// Will return a default value of result is evaluated to `None`
     fn resolve_or_zero(self, context: Option<f32>, calc: impl Fn(CalcHandle, f32) -> f32) -> f32 {
+        #[cfg(feature = "calc")]
+        if context.is_none() && self.0.is_plain_calc() {
+            return calc(self.0.calc_value(), 0.0);
+        }
         self.maybe_resolve(context, calc).unwrap_or(0.0)
     }
 }
 
 impl ResolveOrZero<Option<f32>, f32> for Dimension {
-    /// Will return a default value of result is evaluated to `None`
     fn resolve_or_zero(self, context: Option<f32>, calc: impl Fn(CalcHandle, f32) -> f32) -> f32 {
+        #[cfg(feature = "calc")]
+        if context.is_none() && self.0.is_plain_calc() {
+            return calc(self.0.calc_value(), 0.0);
+        }
         self.maybe_resolve(context, calc).unwrap_or(0.0)
     }
 }
@@ -192,6 +204,33 @@ mod tests {
         Out: PartialEq + Debug + TaffyZero,
     {
         assert_eq!(input.resolve_or_zero(context, |_, _| 42.42), expected);
+    }
+
+    #[cfg(feature = "calc")]
+    mod calc_without_basis {
+        use super::{MaybeResolve, ResolveOrZero};
+        use crate::style::{CalcHandle, Dimension, LengthPercentage, LengthPercentageAuto};
+
+        fn check(value: impl Copy + MaybeResolve<Option<f32>, Option<f32>> + ResolveOrZero<Option<f32>, f32>) {
+            let calc = |_, basis| basis * 0.1 + 8.0;
+            assert_eq!(value.maybe_resolve(None, calc), None);
+            assert_eq!(value.resolve_or_zero(None, calc), 8.0);
+        }
+
+        #[test]
+        fn length_percentage_uses_zero_basis() {
+            check(LengthPercentage::calc(CalcHandle::from_bits(8)));
+        }
+
+        #[test]
+        fn length_percentage_auto_uses_zero_basis() {
+            check(LengthPercentageAuto::calc(CalcHandle::from_bits(8)));
+        }
+
+        #[test]
+        fn dimension_uses_zero_basis() {
+            check(Dimension::calc(CalcHandle::from_bits(8)));
+        }
     }
 
     mod maybe_resolve_dimension {

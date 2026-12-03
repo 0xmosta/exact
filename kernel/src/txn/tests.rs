@@ -97,7 +97,7 @@ fn subtree_reservation_uses_the_staged_tree() {
     // A preceding op moves a sibling and its children under this target.
     staged.parents.insert(2, Some(3));
     staged.children.insert(3, vec![2]);
-    staged.destroy(3);
+    staged.destroy(3, &mut Vec::new());
     assert_eq!(staged.destroyed.len(), 1_002);
     assert!(!staged.destroyed.contains(&1));
     assert_eq!(staged.parent_of(3), None);
