@@ -97,8 +97,10 @@ export function fitVisualViewport(root, resizes) {
   const vv = globalThis.visualViewport;
   const fit = !!resizes && vv?.scale === 1 && !document.documentElement.hasAttribute("data-scrolldocument") && globalThis.navigator?.virtualKeyboard?.overlaysContent !== true;
   const above = fit && document.documentElement.clientHeight - vv.height >= 1, was = parseFloat(root.style.height);
+  // Read before the mark is written: a read after it would lay the page out for the mark alone
+  const height = fit ? `${Math.min(innerHeight, vv.height)}px` : "";
   root.toggleAttribute("data-exact-above-keys", above);
-  root.style.height = fit ? `${Math.min(innerHeight, vv.height)}px` : "";
+  root.style.height = height;
   // A root that was not fitted has no height to compare (`NaN`), and is taken as made shorter
   if (above && !(parseFloat(root.style.height) >= was)) {
     requestAnimationFrame(() => {
@@ -122,8 +124,9 @@ export function onVisualViewport(fit) {
 // `env(viewport-segment-*)` places none, until the frame's media queries are evaluated. Both read together would be two
 // segments with no rectangles, which ends a split for that moment.
 const r2 = (x) => Math.round(x * 100) / 100;
+const readPosture = () => globalThis.navigator?.devicePosture?.type ?? (foldMedia("(device-posture: folded)") ? "folded" : "continuous");
 function readFold() {
-  const posture = globalThis.navigator?.devicePosture?.type ?? (foldMedia("(device-posture: folded)") ? "folded" : "continuous");
+  const posture = readPosture();
   const segments = globalThis.viewport?.segments;
   if (Array.isArray(segments) && segments.length < 2) {
     return { posture, cols: 1, rows: 1, rects: [] };
@@ -246,8 +249,9 @@ export function onFold(changed) {
   // answers the read: a fold or an unfold that keeps the window's size fires no resize, and the posture's change can
   // come before the segments change, so these queries' `change` reports a change in the segments' count. No event
   // reports a fold that moves while the count, the window's size and the posture stay, or a containing block that moves
-  // without a resize: the columns follow either at the next projection
-  readFold();
+  // without a resize: the columns follow either at the next projection. The segments are not read here: where
+  // only CSS tells of them a read writes a probe (`foldRects`), and a caller that boots has already written
+  readPosture();
   foldCount("horizontal");
   foldCount("vertical");
   foldListeners.add(changed);

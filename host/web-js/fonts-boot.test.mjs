@@ -313,8 +313,21 @@ for (const fitted of [false, true]) test(`the boot answers its viewport and page
       const browser = await suiteBrowser(engine);
       try {
         // `refused`: the document's last element is not the plan's, so the boot refuses to adopt it and builds afresh.
-        for (const refused of fitted ? [false] : [false, true]) {
+        // `keys`: what the keyboard covers of the visual viewport as the page boots, which the fit marks on the root.
+        // `folded`: two viewport segments that only CSS tells of, which the page reads from a probe it writes for each
+        // (environment.js `foldRects`): once, before the fit, whose own four reads then follow the probe's write and
+        // none a write of the boot's. Chromium emulates the fold.
+        for (const { refused = false, keys = 0, folded = false } of fitted ? [{}, { keys: 300 }, { folded: true }] : [{}, { refused: true }]) {
+          if (folded && engine !== 'chromium') continue;
           const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
+          if (folded) {
+            await (await page.context().newCDPSession(page)).send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 720, deviceScaleFactor: 1, mobile: false, displayFeature: { orientation: 'vertical', offset: 630, maskLength: 20 } });
+            await page.addInitScript(() => Object.defineProperty(window, 'viewport', { get: () => undefined }));
+          }
+          await page.addInitScript(keys => {
+            const height = Object.getOwnPropertyDescriptor(VisualViewport.prototype, 'height');
+            if (keys) Object.defineProperty(VisualViewport.prototype, 'height', { ...height, get() { return height.get.call(this) - keys; } });
+          }, keys);
           await page.addInitScript(forcedReads);
           if (refused) await page.route(server.url.href, async route => {
             const response = await route.fetch();
@@ -323,10 +336,12 @@ for (const fitted of [false, true]) test(`the boot answers its viewport and page
           await page.goto(server.url.href);
           await page.waitForFunction(() => globalThis.exact?.views);
           expect(await page.evaluate(() => ({
-            forced: __forced,
+            forced: [...__forced],
             shown: ['width', 'facts'].map(id => document.querySelector(`[data-testid="${id}"]`).textContent),
             boot: exact.journal.map(line => / (adopted the document|adoption abandoned)/.exec(line)?.[1]).find(Boolean),
-          }))).toEqual({ forced: [], shown: ['1280', '0 visible'], boot: refused ? 'adoption abandoned' : 'adopted the document' });
+            above: document.getElementById('exact-root').hasAttribute('data-exact-above-keys'),
+            segments: exact.fold.env()['horizontal-viewport-segments'],
+          }))).toEqual({ forced: folded ? ['getComputedStyle', 'getComputedStyle', 'clientHeight', 'height', 'innerHeight', 'height'] : [], shown: ['1280', `${keys} visible`], boot: refused ? 'adoption abandoned' : 'adopted the document', above: keys > 0, segments: folded ? 2 : 1 });
           // Past the boot an answer reads the page: the window's new width.
           await page.setViewportSize({ width: 900, height: 720 });
           await page.waitForFunction(() => document.querySelector('[data-testid="width"]').textContent === '900');

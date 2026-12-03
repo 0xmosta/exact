@@ -29,14 +29,16 @@ const byName = (readers, name, v) => readers[name][0].map(n => v[n]);
 
 const CONTRAST = ["no-preference", "more", "less", "custom"];
 const GAMUT = ["srgb", "p3", "rec2020", "rec2020"];
-/** What `viewportFacts` reads of the page's layout: the window's size, what the keys cover (LLP 1039 D9) and, with
- * `geometry`, the safe-area insets. Reading one brings style and layout up to date with the writes before it. */
-const layoutFacts = geometry => ({ width: innerWidth, height: innerHeight, keyboardHeight: keyboardInset(), env: geometry && globalThis.document?.body ? environment() : {} });
+/** What `viewportFacts` reads of the page's layout: the window's size, what the keys cover (LLP 1039 D9), the fold
+ * (LLP 1078 D6) and, with `geometry`, the safe-area insets. Reading one brings style and layout up to date with the
+ * writes before it. The fold is read last: where only CSS tells of its segments, each is read from a probe written for
+ * it (environment.js `foldRects`). */
+const layoutFacts = geometry => ({ width: innerWidth, height: innerHeight, keyboardHeight: keyboardInset(), env: geometry && globalThis.document?.body ? environment() : {}, f: fold() });
 const safeArea = name => name.startsWith("safeArea");
 /** Every viewport fact, by the runner's names, as the page reads them now, its layout as `layout` read it. */
 export function viewportFacts(geometry = false, layout = layoutFacts(geometry)) {
-  const p = preferences(), f = fold(), orientation = screenOrientation();
-  const { width, height, keyboardHeight, env } = layout;
+  const p = preferences(), orientation = screenOrientation();
+  const { width, height, keyboardHeight, f, env } = layout;
   const [safeAreaTop, safeAreaRight, safeAreaBottom, safeAreaLeft] = ["top", "right", "bottom", "left"].map(edge => env[`safe-area-inset-${edge}`] ?? 0);
   const segments = (f.cols === 1 && f.rows === 1 ? [[0, 0, width, height]] : f.rects ?? [])
     .map(([x, y, width, height]) => ({ x, y, width, height }));
