@@ -9,7 +9,7 @@ use crate::parser::SyntaxError;
 use crate::Span;
 use exact_motion::animation::{is_easing, Role, Slots};
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 /// Status intrinsics resolve their target before looking up a function.
@@ -168,17 +168,6 @@ impl Scope {
         Ok(None)
     }
 
-    /// A resource's or a `send`'s source: a module name in scope takes its
-    /// program-unique name; any other is the data seam's, left as written.
-    fn rename_source(&self, name: &mut String) {
-        if let Some(to) = self
-            .get(Kind::Call, name)
-            .filter(|to| self.modules.contains(*to))
-        {
-            *name = to.to_owned();
-        }
-    }
-
     fn rename(&self, kind: Kind, name: &mut String, span: Span) -> Result<(), SyntaxError> {
         if let Some(to) = self.resolve(kind, name, span)? {
             if to != name {
@@ -241,15 +230,8 @@ struct Seen {
 }
 
 fn walk(file: &mut File, scope: &Scope, seen: Option<&mut Seen>) -> Result<(), SyntaxError> {
-    let mut r = Rewriter {
-        scope,
-        locals: Vec::new(),
-        bound: HashMap::new(),
-        callable: Vec::new(),
-        seen,
-    };
     let File {
-        names: _,
+        names,
         routes,
         uses: _,
         fonts: _,
@@ -283,6 +265,14 @@ fn walk(file: &mut File, scope: &Scope, seen: Option<&mut Seen>) -> Result<(), S
         // Decided by the loader once the component is whole.
         deferred: _,
     } = file;
+    let mut r = Rewriter {
+        scope,
+        written: &mut names.written,
+        locals: Vec::new(),
+        bound: HashMap::new(),
+        callable: Vec::new(),
+        seen,
+    };
     for m in modules {
         r.scope.rename(Kind::Call, &mut m.name, m.span)?;
         let words = m.words.iter_mut().flat_map(|w| &mut w.words);
@@ -384,6 +374,7 @@ fn walk(file: &mut File, scope: &Scope, seen: Option<&mut Seen>) -> Result<(), S
 
 struct Rewriter<'a> {
     scope: &'a Scope,
+    written: &'a mut BTreeMap<Span, String>,
     /// The bindings in scope where the rewrite stands — a component's
     /// members, an action's or `fn`'s parameters, `for`, `match`, arrow and
     /// `let` binders. A call of one is the binding's, never a top-level name.
@@ -457,8 +448,7 @@ impl Rewriter<'_> {
             self.expr(&mut b.expr)?;
         }
         for res in resources {
-            self.source(&res.source);
-            self.scope.rename_source(&mut res.source);
+            self.rename_source(&mut res.source, res.span);
             // Over a list, the arguments and the key read the element.
             let inner = match &mut res.each {
                 Some(each) => {
@@ -617,6 +607,21 @@ impl Rewriter<'_> {
         }
     }
 
+    /// A resource's or a send's source, at the construct `span`: a module
+    /// name in scope takes its program-unique name, and the name it replaces
+    /// is kept in `written`; any other is the data seam's, left as written.
+    fn rename_source(&mut self, name: &mut String, span: Span) {
+        self.source(name);
+        if let Some(to) = self
+            .scope
+            .get(Kind::Call, name)
+            .filter(|&to| to != name && self.scope.modules.contains(to))
+        {
+            self.written
+                .insert(span, std::mem::replace(name, to.to_owned()));
+        }
+    }
+
     fn stmts(&mut self, stmts: &mut [Stmt]) -> R {
         let mark = self.locals.len();
         for stmt in stmts {
@@ -627,14 +632,14 @@ impl Rewriter<'_> {
                 }
                 Stmt::Assign { expr, .. } => self.expr(expr)?,
                 // A send that answers nothing is a statement (LLP 1133.004 D5).
-                Stmt::Command { name, args, .. } => {
-                    self.source(name);
-                    self.scope.rename_source(name);
+                Stmt::Command { name, args, span } => {
+                    self.rename_source(name, *span);
                     self.exprs(args)?
                 }
-                Stmt::Send { source, args, .. } => {
-                    self.source(source);
-                    self.scope.rename_source(source);
+                Stmt::Send {
+                    source, args, span, ..
+                } => {
+                    self.rename_source(source, *span);
                     self.exprs(args)?
                 }
                 Stmt::Refresh { .. } => {}

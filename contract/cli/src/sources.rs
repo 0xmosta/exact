@@ -1290,10 +1290,10 @@ impl Loader<'_> {
         let mut files: Vec<File> = self.units.drain(..).map(|unit| unit.file).collect();
         let mut names = NameSpans::default();
         for file in &mut files {
-            names.names.extend(std::mem::take(&mut file.names.names));
-            names
-                .sources
-                .extend(std::mem::take(&mut file.names.sources));
+            let from = std::mem::take(&mut file.names);
+            names.names.extend(from.names);
+            names.sources.extend(from.sources);
+            names.written.extend(from.written);
         }
         let faces = |font: &contract_syntax::FontDecl| {
             let mut faces: Vec<_> = font

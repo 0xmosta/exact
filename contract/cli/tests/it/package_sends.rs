@@ -18,12 +18,15 @@ impl App {
             "comments",
             r#"{"source": "commentsLoad", "options": {"post": "string"}, "answers": "Thread"},
     {"send": "commentsPost", "options": {"post": "string"}, "answers": "Thread"},
-    {"send": "commentsSeen", "options": {"post": "string"}, "answers": null}"#,
+    {"send": "commentsSeen", "options": {"post": "string"}, "answers": null},
+    {"send": "ping", "options": {"post": "string"}, "answers": null}"#,
         );
         app.package(
             "other",
-            r#"{"send": "otherPost", "options": {"post": "string"}, "answers": "Thread"},
-    {"send": "otherSeen", "options": {"post": "string"}, "answers": null}"#,
+            r#"{"source": "otherLoad", "options": {"post": "string"}, "answers": "Thread"},
+    {"send": "otherPost", "options": {"post": "string"}, "answers": "Thread"},
+    {"send": "otherSeen", "options": {"post": "string"}, "answers": null},
+    {"send": "ping", "options": {"post": "string"}, "answers": null}"#,
         );
         app.write(
             "app/app.contract",
@@ -105,26 +108,61 @@ fn a_package_component_sends_through_its_own_packages_sends() {
 #[test]
 fn a_package_component_sends_through_no_other_module() {
     let app = App::new("foreign");
-    for (uses, name, args) in [
-        ("use Thread from \"@scratch/comments\"", "appPost", "post"),
+    let undeclared = "which `@scratch/comments`'s module does not declare";
+    let declare =
+        |name: &str| format!("Declare `{name}` in `@scratch/comments`'s `exact.json`, or make");
+    let other = format!("`@scratch/other`'s `otherPost`, {undeclared}");
+    for (uses, declarations, body, call, asked, repair) in [
+        (
+            "use Thread from \"@scratch/comments\"",
+            POSTED,
+            "send posted = appPost(post)",
+            "send posted = appPost(…)",
+            format!("`appPost`, {undeclared}"),
+            declare("appPost"),
+        ),
         (
             "use otherPost, Thread from \"@scratch/other\"",
-            "otherPost",
-            "post=post",
+            POSTED,
+            "send posted = otherPost(post=post)",
+            "send posted = otherPost(…)",
+            other.clone(),
+            declare("otherPost"),
+        ),
+        // Renamed by its `use`: the call as written, the send as declared.
+        (
+            "use otherPost as publish, Thread from \"@scratch/other\"",
+            POSTED,
+            "send posted = publish(post=post)",
+            "send posted = publish(…)",
+            other,
+            declare("otherPost"),
         ),
         // Its package's send, without the `use` that makes it the module's.
         (
             "use Thread from \"@scratch/comments\"",
-            "commentsPost",
-            "post",
+            POSTED,
+            "send posted = commentsPost(post)",
+            "send posted = commentsPost(…)",
+            "`commentsPost`, which no `use` makes `@scratch/comments`'s own".to_owned(),
+            "Use `@scratch/comments`'s own `commentsPost`, or make".to_owned(),
+        ),
+        // A resource's refusal reads the same way.
+        (
+            "use otherLoad as load, Thread from \"@scratch/other\"",
+            "resource thread = load(post=post) as shape Thread",
+            "busy = true",
+            "resource thread = load(…)",
+            format!("`@scratch/other`'s `otherLoad`, {undeclared}"),
+            declare("otherLoad"),
         ),
     ] {
-        let e = app
-            .compile(uses, POSTED, &format!("send posted = {name}({args})"))
-            .unwrap_err();
+        let e = app.compile(uses, declarations, body).unwrap_err();
         assert_eq!(e.id, "type-package-source", "{e}");
-        let begins = format!("`Comments` comes from the package `@scratch/comments`, and its `send posted` asks `{name}`");
-        assert!(e.message.starts_with(&begins), "{}", e.message);
+        assert_eq!(
+            e.message,
+            format!("`Comments` comes from the package `@scratch/comments`, and its `{call}` asks {asked}: a package's component owns requests only to its own package's sources, which the app grants. {repair} the request in the app and pass `Comments` its answer as a prop")
+        );
     }
 }
 
@@ -133,8 +171,9 @@ fn a_package_components_bare_send_stays_in_its_own_package() {
     let app = App::new("foreign-bare");
     for (uses, name) in [
         ("use otherSeen from \"@scratch/other\"", "otherSeen"),
+        // Renamed twice: the refusal quotes the name the call wrote.
         (
-            "use otherSeen as markSeen from \"@scratch/other\"",
+            "use otherSeen as markSeen, otherSeen as last from \"@scratch/other\"",
             "markSeen",
         ),
     ] {
@@ -146,7 +185,12 @@ fn a_package_components_bare_send_stays_in_its_own_package() {
             let e = app.compile(uses, "", &body).unwrap_err();
             assert_eq!(e.id, "type-package-source", "{body}: {e}");
             assert!(
-                e.message.starts_with("`Comments` comes from the package `@scratch/comments`, and its `otherSeen(…)` asks `otherSeen`"),
+                e.message.starts_with(&format!("`Comments` comes from the package `@scratch/comments`, and its `{name}(…)` asks `@scratch/other`'s `otherSeen`")),
+                "{e}"
+            );
+            assert!(
+                e.message
+                    .contains("Declare `otherSeen` in `@scratch/comments`'s `exact.json`"),
                 "{e}"
             );
             assert!(e.message.ends_with("an action prop that sends it"), "{e}");
@@ -158,6 +202,56 @@ fn a_package_components_bare_send_stays_in_its_own_package() {
         "local()\n    markSeen(post=post)",
     )
     .unwrap_or_else(|e| panic!("{e}"));
+    // Both packages declare `ping` and the app has a `Comments` of its own, so
+    // the loader generates a name for one of each (`ping__exact`,
+    // `Comments__ui`): the refusal shows neither, and its repair is the
+    // package's own `ping`.
+    app.write(
+        "app/app.contract",
+        r#"use Comments as PackageComments from "@scratch/comments/ui"
+component App
+  view
+    PackageComments(post="p1")
+component Comments
+  view
+    text "Local comments"
+"#,
+    );
+    let e = app
+        .compile(
+            "use ping as mine from \"@scratch/comments\"\nuse ping from \"@scratch/other\"",
+            "",
+            "mine(post=post)\n    ping(post=post)",
+        )
+        .unwrap_err();
+    assert_eq!(e.id, "type-package-source", "{e}");
+    assert_eq!((e.span.line, e.span.col), (10, 5), "{e}");
+    assert!(
+        e.message.starts_with("`Comments` comes from the package `@scratch/comments`, and its `ping(…)` asks `@scratch/other`'s `ping`, not `@scratch/comments`'s own: "),
+        "{e}"
+    );
+    assert!(
+        e.message.ends_with("Use `@scratch/comments`'s own `ping`, or make the request in the app and pass `Comments` an action prop that sends it"),
+        "{e}"
+    );
+    assert!(!e.message.contains("__"), "{e}");
+    // Only data code calls a `"contract": false` send: its own package's
+    // `ping` then fits no call, and an interface declares a name once.
+    app.package(
+        "comments",
+        r#"{"send": "ping", "options": {"post": "string"}, "answers": null, "contract": false}"#,
+    );
+    let e = app
+        .compile(
+            "use Thread from \"@scratch/comments\"\nuse ping from \"@scratch/other\"",
+            "",
+            "ping(post=post)",
+        )
+        .unwrap_err();
+    assert!(
+        e.message.ends_with("which the app grants. Make the request in the app and pass `Comments` an action prop that sends it"),
+        "{e}"
+    );
     // Apply the diagnostic's repair: the app sends through an action prop.
     app.write(
         "app/node_modules/@scratch/comments/ui.contract",

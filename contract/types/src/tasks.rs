@@ -193,7 +193,9 @@ pub(crate) fn repeated_owner(
 /// A package's component that owns a request to a source or send its own
 /// package's module does not declare (LLP 1035.005.004 D7): the app grants what
 /// a package's module declares, so a package asks and sends only through its
-/// own.
+/// own. The refusal quotes the call by the name its file wrote, and names the
+/// component and what it asks as they are declared: a program-unique name may
+/// be generated (`Comments__ui`, `ping__exact`).
 pub(crate) fn foreign_source(file: &contract_syntax::File, child: &Component) -> Option<TypeError> {
     use contract_syntax::ModuleKind;
     let package = child.params.package.as_deref()?;
@@ -212,39 +214,83 @@ pub(crate) fn foreign_source(file: &contract_syntax::File, child: &Component) ->
         .filter(|m| m.kind == ModuleKind::Send && m.answers.is_none())
         .map(|m| m.name.as_str())
         .collect();
-    let name = &child.name;
-    let foreign = |what: String, source: &str, span| {
+    let written = |span| file.names.written.get(&span).map(String::as_str);
+    let name = (child.params.identity.as_deref())
+        .and_then(|identity| identity.rsplit_once('#'))
+        .map_or(child.name.as_str(), |(_, name)| name);
+    // `kind` and `answers` are what the call needs of a module: a resource
+    // reads a source, a `send` a send that answers, a statement one that
+    // answers nothing.
+    let foreign = |what: String, source: &str, span, kind: ModuleKind, answers: bool| {
+        let module = file.modules.iter().find(|m| m.name == source);
+        let declared = module.map_or(source, |m| m.declared.as_str());
+        let asked = match module {
+            Some(m) => format!("`{}`'s `{declared}`", m.package),
+            None => format!("`{source}`"),
+        };
+        // The package's own module of that declared name, which the call does
+        // not reach: it names another package's, or writes the name without
+        // a `use`.
+        let same = own().find(|o| o.declared == declared);
+        let not = match (same, module) {
+            (None, _) => format!("which `{package}`'s module does not declare"),
+            (Some(_), Some(_)) => format!("not `{package}`'s own"),
+            (Some(_), None) => format!("which no `use` makes `{package}`'s own"),
+        };
+        let fits = |o: &contract_syntax::ModuleDecl| {
+            o.kind == kind && o.answers.is_some() == answers && !o.data_only
+        };
+        let repair = match same {
+            Some(o) if fits(o) => format!("Use `{package}`'s own `{declared}`, or make"),
+            // An interface declares a name once, so only the app is left.
+            Some(_) => "Make".to_owned(),
+            None => format!("Declare `{declared}` in `{package}`'s `exact.json`, or make"),
+        };
         let passed = if effects.contains(source) {
             "an action prop that sends it"
         } else {
             "its answer as a prop"
         };
         TypeError {
-        id: "type-package-source",
-        message: format!(
-            "`{name}` comes from the package `{package}`, and its {what} asks `{source}`, which `{package}`'s module does not declare: a package's component owns requests only to its own package's sources, which the app grants. Declare `{source}` in `{package}`'s `exact.json`, or make the request in the app and pass `{name}` {passed}"
-        ),
-        span,
-    }
+            id: "type-package-source",
+            message: format!(
+                "`{name}` comes from the package `{package}`, and its {what} asks {asked}, {not}: a package's component owns requests only to its own package's sources, which the app grants. {repair} the request in the app and pass `{name}` {passed}"
+            ),
+            span,
+        }
     };
     if let Some(r) = child.resources.iter().find(|r| {
         !contract_syntax::inline::DEVICE_FACTS.contains(&r.source.as_str()) && !reads(&r.source)
     }) {
-        return Some(foreign(format!("`resource {}`", r.name), &r.source, r.span));
+        let written = written(r.span).unwrap_or(&r.source);
+        return Some(foreign(
+            format!("`resource {} = {written}(…)`", r.name),
+            &r.source,
+            r.span,
+            ModuleKind::Source,
+            true,
+        ));
     }
     child.actions.iter().find_map(|a| {
-        let (what, source, span) = first_send(&a.body, &|source| !sends(source), &effects)?;
-        Some(foreign(what, source, span))
+        let (target, source, span) = first_send(&a.body, &|source| !sends(source), &effects)?;
+        let written = written(span).unwrap_or(source);
+        let what = match target {
+            Some(target) => format!("`send {target} = {written}(…)`"),
+            None => format!("`{written}(…)`"),
+        };
+        let answers = target.is_some();
+        Some(foreign(what, source, span, ModuleKind::Send, answers))
     })
 }
 
 /// The first send in `stmts` whose source `pick` takes, including a module's
-/// no-answer send written as a command: its description, source and span.
+/// no-answer send written as a command: its target (a command has none),
+/// source and span.
 fn first_send<'a>(
     stmts: &'a [contract_syntax::Stmt],
     pick: &dyn Fn(&str) -> bool,
     effects: &BTreeSet<&str>,
-) -> Option<(String, &'a str, contract_syntax::Span)> {
+) -> Option<(Option<&'a str>, &'a str, contract_syntax::Span)> {
     use contract_syntax::Stmt;
     stmts.iter().find_map(|st| match st {
         Stmt::Send {
@@ -252,9 +298,9 @@ fn first_send<'a>(
             source,
             span,
             ..
-        } if pick(source) => Some((format!("`send {target}`"), source.as_str(), *span)),
+        } if pick(source) => Some((Some(target.as_str()), source.as_str(), *span)),
         Stmt::Command { name, span, .. } if effects.contains(name.as_str()) && pick(name) => {
-            Some((format!("`{name}(…)`"), name.as_str(), *span))
+            Some((None, name.as_str(), *span))
         }
         Stmt::If {
             then, otherwise, ..

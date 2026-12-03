@@ -120,7 +120,7 @@ macro_rules! structs {
     )* };
 }
 structs! {
-    NameSpans { names, sources, view_ranges }
+    NameSpans { names, sources, written, view_ranges }
     File { names, routes, uses, fonts, sounds, shapes, enums, styles, decorations, decoration_scopes, atoms, atom_scopes, keyframes, timelines, color_profiles, theme, design, package_designs, library, library_packages, fns, sources, modules, tests, properties, launch, components, members, deferred }
     KeyframesDecl { name, frames, span }
     TimelineDecl { name, span }

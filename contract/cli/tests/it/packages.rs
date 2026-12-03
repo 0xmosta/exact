@@ -1417,7 +1417,7 @@ fn a_package_component_owns_requests_to_its_own_packages_sources() {
     let e = contract::compile_path(&root).unwrap_err();
     assert_eq!(e.id, "type-package-source", "{e}");
     assert!(
-        e.message.starts_with("`Comments` comes from the package `@scratch/comments`, and its `resource thread` asks `appThreads`"),
+        e.message.starts_with("`Comments` comes from the package `@scratch/comments`, and its `resource thread = appThreads(…)` asks `appThreads`"),
         "{}",
         e.message
     );
@@ -1429,7 +1429,7 @@ fn a_package_component_owns_requests_to_its_own_packages_sources() {
     let e = contract::compile_path(&root).unwrap_err();
     assert_eq!(e.id, "type-package-source", "{e}");
     assert!(
-        e.message.starts_with("`Comments` comes from the package `@scratch/comments`, and its `send posted` asks `appPost`"),
+        e.message.starts_with("`Comments` comes from the package `@scratch/comments`, and its `send posted = appPost(…)` asks `appPost`"),
         "{}",
         e.message
     );

@@ -7,14 +7,18 @@ pub use crate::test_steps::{
 use crate::Span;
 use std::collections::BTreeMap;
 use std::sync::Arc;
-/// Identifier ranges that are distinct from their AST construct's diagnostic span.
-/// Compiler tooling consumes these; they never enter an executable plan.
+/// Identifier ranges that are distinct from their AST construct's diagnostic
+/// span, and the names scoping replaced. Compiler tooling and diagnostics
+/// consume these; they never enter an executable plan.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct NameSpans {
     /// Declaration, local binding, or target name, keyed by its construct.
     pub names: BTreeMap<Span, Span>,
     /// Data source name in a resource or send, keyed by its construct.
     pub sources: BTreeMap<Span, Span>,
+    /// The module name a resource or send wrote, where scoping gave it the
+    /// module's program-unique name, keyed by its construct.
+    pub written: BTreeMap<Span, String>,
     /// Authored view ranges for focused symbol lookups, keyed by control
     /// keyword, attribute name or positional expression span.
     pub view_ranges: BTreeMap<Span, (Span, Span)>,
@@ -44,7 +48,7 @@ pub struct Hidden {
 /// One source file.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct File {
-    /// Parser-owned identifier ranges for navigation.
+    /// Identifier ranges for navigation, and the names scoping replaced.
     pub names: NameSpans,
     /// The app's router declaration. @ref LLP 1038 D2/D3.
     pub routes: Option<RoutesDecl>,
