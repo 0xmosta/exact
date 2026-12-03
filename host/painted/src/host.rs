@@ -1184,7 +1184,7 @@ impl<D: DataSource> Host<D> {
             cols,
             rows,
         };
-        self.set_window_view(None, None, None, Some((fold, rects)))
+        self.set_window_view(None, None, None, None, None, Some((fold, rects)))
             .err()
     }
 

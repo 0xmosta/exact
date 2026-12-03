@@ -228,6 +228,14 @@ impl<D: DataSource> Host<D> {
                 .filter(|name| !name.is_empty());
             let pressed = |id: ViewId| self.runner.handlers_of(id).contains(&EventKind::Press);
             let (found, all) = crate::navigation::stacks(kernel, root);
+            let authored_tablist = found.as_ref().and_then(|tabs| {
+                kernel.node(tabs.tablist).and_then(|n| {
+                    (n.style.appearance == Appearance::None
+                        && n.style.written.has(StyleId::Appearance)
+                        && n.style.display != Display::None)
+                        .then_some(tabs.tablist)
+                })
+            });
             let platform_tabs = found.filter(|tabs| {
                 kernel.node(tabs.tablist).is_some_and(|n| {
                     !(n.style.appearance == Appearance::None
@@ -255,21 +263,53 @@ impl<D: DataSource> Host<D> {
                 }
             }
             let env = kernel.arena().env();
+            let safe = self
+                .navigation
+                .bars
+                .window_safe
+                .unwrap_or([env.top, env.right, env.bottom, env.left]);
             let (width, height) = self.viewport();
             let (sheet_margin, _) = crate::presenter::sheet_span(width);
             let split = self.navigation.split.active.as_ref();
+            let page_origin = |id: ViewId| -> (f32, f32) {
+                let (mut x, mut y) = (0.0, 0.0);
+                let mut at = Some(id);
+                while let Some(cur) = at {
+                    let Some(n) = kernel.node(cur) else { break };
+                    x += n.frame.x;
+                    y += n.frame.y;
+                    at = n.parent;
+                }
+                (x, y)
+            };
             let sides = |x: f32, end: f32| {
                 (
-                    (env.left - x.max(0.)).max(0.),
-                    (env.right - (width - end).max(0.)).max(0.),
+                    (safe[3] - x.max(0.)).max(0.),
+                    (safe[1] - (width - end).max(0.)).max(0.),
                 )
             };
             let vertical = |y: f32, end: f32| {
                 (
-                    (env.top - y.max(0.)).max(0.),
-                    (env.bottom - (height - end).max(0.)).max(0.),
+                    (safe[0] - y.max(0.)).max(0.),
+                    (safe[2] - (height - end).max(0.)).max(0.),
                 )
             };
+            // Under `viewport-fit="auto"` with a navigation root covering the
+            // whole window, clear an authored custom tablist (`appearance="none"`)
+            // of the window's unsafe edges it reaches, as iOS does (LLP 1123 D1).
+            if self.navigation.bars.whole_auto {
+                if let Some(tablist) = authored_tablist {
+                    if let Some(n) = kernel.node(tablist) {
+                        let (x, y) = page_origin(tablist);
+                        let (left, right) = sides(x, x + n.frame.width);
+                        let (top, bottom) = vertical(y, y + n.frame.height);
+                        let cover = [top, right, bottom, left];
+                        if cover != [0.0; 4] {
+                            wanted.insert(tablist, HostCover::Edges(cover));
+                        }
+                    }
+                }
+            }
             if let Some((s, id)) = split.and_then(|s| Some((s, s.placeholder?))) {
                 if let Some(n) = kernel.node(id) {
                     let (px, py, _, _) = s.pane();
@@ -329,9 +369,9 @@ impl<D: DataSource> Host<D> {
                             .unwrap_or(0.0);
                         let cover = [
                             top_inset + crate::presenter::sheet_handle(&modal) + bar_top,
-                            (env.right - sheet_margin).max(0.0),
+                            (safe[1] - sheet_margin).max(0.0),
                             foot,
-                            (env.left - sheet_margin).max(0.0),
+                            (safe[3] - sheet_margin).max(0.0),
                         ];
                         locals.insert(*route, cover);
                         bands.insert(*route, cover);
@@ -368,11 +408,12 @@ impl<D: DataSource> Host<D> {
                         });
                     }
                     let frame = node.frame;
-                    // A split route's frame is local to its column. Other route frames are in the page.
-                    let column = split
-                        .and_then(|s| s.column(*route))
-                        .map_or((0., 0.), |c| (c.0, c.1));
-                    let (x, y) = (frame.x + column.0, frame.y + column.1);
+                    // A split route's frame is local to its column; other routes
+                    // accumulate ancestor offsets (such as a tabpanel) into page space.
+                    let (x, y) = match split.and_then(|s| s.column(*route)) {
+                        Some(c) => (frame.x + c.0, frame.y + c.1),
+                        None => page_origin(*route),
+                    };
                     let (left, right) = sides(x, x + frame.width);
                     let (unsafe_top, unsafe_bottom) = vertical(y, y + frame.height);
                     let transparent = node.props.str(PropId::NavigationBar) == Some("transparent");
@@ -388,11 +429,10 @@ impl<D: DataSource> Host<D> {
                     // The page supplies the local sides used to position a route.
                     // Feeding its resulting overlap back into those lengths can
                     // move the route straight back under the cutout.
-                    let band_top = if transparent { 0.0 } else { top.max(env.top) };
-                    let band = [band_top, env.right, below.max(env.bottom), env.left];
+                    let band = [top.max(safe[0]), safe[1], below.max(safe[2]), safe[3]];
                     bands.insert(*route, band);
                     chrome.insert(*route, [top, 0.0, below, 0.0]);
-                    if top > 0.0 || below > 0.0 {
+                    if band != [0.0; 4] {
                         locals.insert(*route, band);
                     }
                 }

@@ -897,8 +897,10 @@ fn a_refusal_names_the_edges_outside_the_column() {
     );
 }
 
-/// In a page fitted inside the window's safe area, a split's blocks take no
-/// band from the cutouts it is fitted away from, on their edges or the others.
+/// Under `viewport-fit="auto"` with shell bars (LLP 1123 D1), the navigation
+/// document covers the whole window, so a split's detail placeholder clears
+/// only the cutouts reaching its pane edges (top here, not the list column's
+/// left cutout).
 #[test]
 fn under_the_owner_layout_a_fitted_pages_split_takes_no_band_from_its_cutouts() {
     let mut p = owners(boot(1200., ""));
@@ -914,7 +916,11 @@ fn under_the_owner_layout_a_fitted_pages_split_takes_no_band_from_its_cutouts() 
     assert!(!state(&mut p).is_null());
     let pane = split(&p).pane();
     let empty = p.box_of(id(&p, "empty")).unwrap().rect;
-    assert_eq!((empty.2, empty.3), (pane.2, pane.3), "{empty:?} {pane:?}");
+    assert_eq!(
+        empty,
+        (pane.0, 52., pane.2, pane.3 - 52.),
+        "{empty:?} {pane:?}"
+    );
 }
 
 /// A list that fits its column only by the band of a cutout its column meets

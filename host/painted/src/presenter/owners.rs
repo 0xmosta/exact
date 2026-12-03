@@ -119,8 +119,10 @@ impl<D: DataSource> Presenter<D> {
         };
         let page = self.page_origin();
         let (ox, oy) = (page.0 + x, page.1 + y);
-        let mut band =
-            (bars.bands.get(&route).copied()).unwrap_or([env.top, env.right, env.bottom, env.left]);
+        let safe = bars
+            .window_safe
+            .unwrap_or([env.top, env.right, env.bottom, env.left]);
+        let mut band = (bars.bands.get(&route).copied()).unwrap_or(safe);
         // A split's block takes the window's unsafe strips only as far as its allocation, where the window shows it,
         // reaches into them, and its own bars' room besides
         if column.is_some() {
@@ -138,22 +140,18 @@ impl<D: DataSource> Presenter<D> {
             // A strip reaches an allocation that lies across the window on the other axis
             let across = (ox < window.0 && ox + w > 0.0, oy < window.1 && oy + h > 0.0);
             let system = [
-                if across.0 { strip(env.top, oy, h) } else { 0.0 },
+                if across.0 { strip(safe[0], oy, h) } else { 0.0 },
                 if across.1 {
-                    strip(env.right, window.0 - ox - w, w)
+                    strip(safe[1], window.0 - ox - w, w)
                 } else {
                     0.0
                 },
                 if across.0 {
-                    strip(env.bottom, window.1 - oy - h, h)
+                    strip(safe[2], window.1 - oy - h, h)
                 } else {
                     0.0
                 },
-                if across.1 {
-                    strip(env.left, ox, w)
-                } else {
-                    0.0
-                },
+                if across.1 { strip(safe[3], ox, w) } else { 0.0 },
             ];
             let chrome = bars.chrome.get(&route).copied().unwrap_or_default();
             band = std::array::from_fn(|e| chrome[e].max(system[e]));

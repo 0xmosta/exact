@@ -190,8 +190,27 @@ impl<D: DataSource> Presenter<D> {
         let overscan = self.tv_margin(window.size);
         let safe: [f32; 4] =
             std::array::from_fn(|i| window.bars[i].max(window.cutout[i]).max(overscan[i]));
-        let (mut frame, mut env) = match cover {
-            true => ([0.0, 0.0, window.size.0, window.size.1], safe),
+        // LLP 1123 D1 rule 3: under `viewport-fit="auto"` with a primary
+        // navigation container served by the shell's bars, the document covers
+        // the whole window while `env()` stays 0; routes clear their own bands
+        // and the session root exposes the window safe area as local insets.
+        let wants_whole = self.has_bars()
+            && self.host.kernel().has_prop(PropId::NavigationBack)
+            && !self
+                .host
+                .kernel()
+                .preorder_where(&self.host.roots(), |_, props| {
+                    props.str(PropId::NavigationBack).is_some()
+                })
+                .is_empty();
+        let whole = cover || wants_whole;
+        let whole_auto = whole && !cover;
+        let (mut frame, mut env, mut window_safe) = match whole {
+            true => (
+                [0.0, 0.0, window.size.0, window.size.1],
+                if cover { safe } else { [0.0; 4] },
+                safe,
+            ),
             false => (
                 [
                     safe[3],
@@ -199,6 +218,7 @@ impl<D: DataSource> Presenter<D> {
                     (window.size.0 - safe[3] - safe[1]).max(1.0),
                     (window.size.1 - safe[0] - safe[2]).max(1.0),
                 ],
+                [0.0; 4],
                 [0.0; 4],
             ),
         };
@@ -214,10 +234,11 @@ impl<D: DataSource> Presenter<D> {
             frame[3] = (frame[3] - keyboard).max(1.0);
             // The keyboard's edge has no inset of its own (the web's reading).
             env[2] = 0.0;
+            window_safe[2] = 0.0;
         }
-        // The bands an edge box's background reaches into (D3.7): none under
-        // `cover`, and none at a keyboard's edge.
-        let bands = match cover {
+        // The bands an edge box's background reaches into (D3.7): none when the
+        // document covers the window, and none at a keyboard's edge.
+        let bands = match whole {
             true => [0.0; 4],
             false => [
                 safe[0],
@@ -229,6 +250,7 @@ impl<D: DataSource> Presenter<D> {
                 safe[3],
             ],
         };
+        let root_local = (whole_auto && window_safe != [0.0; 4]).then_some(window_safe);
         let rose = keyboard > self.window.keyboard;
         let moved = self.window.keyboard != keyboard;
         self.dirty |= self.window.frame != Some(frame) || moved || self.brush.bands != bands;
@@ -253,7 +275,14 @@ impl<D: DataSource> Presenter<D> {
                 })
                 .unwrap_or_default()
         });
-        let mut error = self.fit_view(size, env, moved.then_some(keyboard), segments);
+        let mut error = self.fit_view(
+            size,
+            env,
+            root_local,
+            (window_safe, whole_auto),
+            moved.then_some(keyboard),
+            segments,
+        );
         // The shell's bars take their room of the page as it is now placed.
         error = error.or(self.fit_bars());
         // The field being edited stays above the keyboard, or the frame
@@ -281,11 +310,17 @@ impl<D: DataSource> Presenter<D> {
         &mut self,
         size: Option<(f32, f32)>,
         insets: [f32; 4],
+        root_local: Option<[f32; 4]>,
+        bar_safe: ([f32; 4], bool),
         keyboard: Option<f32>,
         segments: Option<folding::Segments>,
     ) -> Option<String> {
         let env = self.host.kernel().env();
-        let insets_moved = [env.top, env.right, env.bottom, env.left] != insets;
+        let bars = self.host.bars();
+        let insets_moved = [env.top, env.right, env.bottom, env.left] != insets
+            || env.root_local != root_local
+            || bars.window_safe != Some(bar_safe.0)
+            || bars.whole_auto != bar_safe.1;
         let segments = segments.filter(|s| {
             s.fold != self.host.runner().viewport().fold
                 || s.rects.as_ref().map_or(&[][..], |r| &r[..]) != env.segments
@@ -294,10 +329,14 @@ impl<D: DataSource> Presenter<D> {
             return None;
         }
         let segments = segments.map(|s| (s.fold, s.rects.map(Vec::from).unwrap_or_default()));
-        match self
-            .host
-            .set_window_view(size, Some(insets), keyboard, segments)
-        {
+        match self.host.set_window_view(
+            size,
+            Some(insets),
+            root_local,
+            Some(bar_safe),
+            keyboard,
+            segments,
+        ) {
             Ok(false) => return None,
             Ok(true) => {}
             Err(e) => return Some(e),

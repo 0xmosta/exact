@@ -244,6 +244,13 @@ pub struct Projection {
     pub stacks: Vec<Vec<ViewId>>,
     /// What the bars cover of the tree, as the kernel was last told.
     pub(crate) covers: BTreeMap<ViewId, exact_kernel::HostCover>,
+    /// Safe-area insets overlapping the document frame when a window is attached
+    /// (top, right, bottom, left; bottom zeroed while a keyboard resizes content).
+    /// `None` when no window was set, so callers fall back to `kernel.env()`.
+    pub(crate) window_safe: Option<[f32; 4]>,
+    /// True under `viewport-fit="auto"` when a navigation root causes the document
+    /// to cover the whole window while `env()` stays 0 (LLP 1123 D1 rule 3).
+    pub(crate) whole_auto: bool,
     /// Each barred or sheeted route's local insets (LLP 1123 D9), top right
     /// bottom left, as the kernel was last told.
     pub(crate) locals: BTreeMap<ViewId, [f32; 4]>,

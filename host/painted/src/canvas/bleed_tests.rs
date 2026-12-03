@@ -102,16 +102,18 @@ component App
     p.brush.replace_backend(Box::new(Recorder::new()));
     p.frame();
     let fills = fills();
-    // The page is 754 from y 30: the scrim covers the 30 above and the 16
-    // below it, and the sheet drawn on it runs on under the gesture bar to
-    // the window's foot, at y 770.
+    // The navigation root covers the whole 400x800 window (LLP 1123 D1): the
+    // scrim covers [0, 0, 400, 800], and the sheet starts under the 30 pt
+    // status bar and runs under the 16 pt gesture bar to the window's foot.
     let scrim = fills
         .iter()
         .position(|f| f.0 == 0x5200_0000)
         .expect("a scrim");
-    assert_eq!(fills[scrim].1, [0., -30., 400., 800.], "{fills:?}");
+    assert_eq!(fills[scrim].1, [0., 0., 400., 800.], "{fills:?}");
+    let (_, sheet) = p.top_sheet().expect("a sheet");
     let body = fills[scrim + 1].1;
-    assert_eq!(body[1] + body[3], 770., "{fills:?}");
+    assert_eq!(sheet.1, 30., "{sheet:?}");
+    assert_eq!(sheet.1 + body[3], 800., "{fills:?}");
 }
 
 /// The fills, with their colour, in the frame the reader was last sent.

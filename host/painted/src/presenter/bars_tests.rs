@@ -278,19 +278,19 @@ fn shelfs_library_is_a_top_app_bar_and_a_navigation_bar() {
         .collect();
     assert_eq!(cells, [(0.0, 136.0), (136.0, 140.0), (276.0, 136.0)]);
     // Out of the page: the heading, the button and the tablist take no box.
-    // The search field stays, under the bar; the list ends at the
-    // navigation bar. The page is the window less the system's bars.
-    assert_eq!(p.viewport(), (412.0, 916.0 - 52.0 - 24.0));
+    // The page covers the whole window (LLP 1123 D1); each route clears its
+    // own bars and system insets.
+    assert_eq!(p.viewport(), (412.0, 916.0));
     for gone in ["add-book", "tabs", "tab-library"] {
         let view = id(&p, gone);
         assert_eq!(p.rect_of(view), None, "{gone} is in a bar");
     }
     let search = id(&p, "search");
     let field = p.rect_of(search).expect("the search field is in the page");
-    assert!(near(field.1, 64.0 + 8.0), "under the bar: {field:?}");
+    assert!(near(field.1, 52.0 + 64.0 + 8.0), "under the bar: {field:?}");
     let list = id(&p, "library-list");
     let list = p.rect_of(list).unwrap();
-    assert!(near(list.1 + list.3, 840.0 - 80.0), "{list:?}");
+    assert!(near(list.1 + list.3, 916.0 - 24.0 - 80.0), "{list:?}");
 }
 
 #[test]
@@ -336,9 +336,9 @@ fn shelfs_add_form_and_its_other_tabs() {
 #[test]
 fn an_absolute_footer_over_the_routes_scroller_rests_on_the_navigation_bar() {
     let (mut p, _) = barred(APP);
-    // The bar's top in the page's points, below the status bar's 52.
+    // The bar's top in the page's points (whole-window coordinates).
     let bar = p.bars().1.expect("the navigation bar shows").frame;
-    let top = bar[1] - WINDOW.bars[0];
+    let top = bar[1];
     let (footer, list) = (id(&p, "home-footer"), id(&p, "list"));
     let footer = p.rect_of(footer).unwrap();
     let list = p.rect_of(list).unwrap();
@@ -426,9 +426,8 @@ fn a_route_with_no_header_or_that_says_no_bar_has_none() {
     // Pushed with no header: no bar. Android's Back is the system's.
     tap(&mut p, "open-bare").unwrap();
     assert!(p.bar_plans().0.is_none());
-    let body = id(&p, "bare-body");
-    let body = p.rect_of(body).unwrap();
-    assert!(near(body.1, 0.0), "nothing is taken of its top: {body:?}");
+    let body = p.rect_of(id(&p, "bare-body")).unwrap();
+    assert!(near(body.1, WINDOW.bars[0]), "clears status bar: {body:?}");
     assert!(p.bar_plans().1.is_some(), "the navigation bar stays");
     assert!(p.system_back(0.0));
     // `navigationBar="none"`: its header paints in the page, as written.
@@ -667,18 +666,16 @@ fn a_keyboard_covers_the_navigation_bar_and_the_page_ends_at_the_keyboard() {
     let (mut p, _) = barred(APP);
     let list = id(&p, "list");
     let at_rest = p.rect_of(list).unwrap();
-    assert!(near(at_rest.1 + at_rest.3, 840.0 - 80.0), "{at_rest:?}");
+    assert!(near(at_rest.1 + at_rest.3, 812.0), "{at_rest:?}");
     let mut window = WINDOW;
     window.keyboard = [0.0, 0.0, 320.0, 0.0];
     assert_eq!(p.set_window(window), None);
-    // The page ends at the keyboard's top; the navigation bar stays where
-    // it was, under the keyboard, and takes nothing of the page.
-    assert_eq!(p.viewport(), (412.0, 916.0 - 52.0 - 320.0));
-    let (_, bottom) = p.bars();
-    assert_eq!(bottom.unwrap().frame, [0.0, 812.0, 412.0, 104.0]);
+    // The page ends at the keyboard's top; the navigation bar stays under it.
+    assert_eq!(p.viewport(), (412.0, 596.0));
+    assert_eq!(p.bars().1.unwrap().frame, [0.0, 812.0, 412.0, 104.0]);
     let list = p.rect_of(list).unwrap();
-    assert!(near(list.1 + list.3, 544.0), "{list:?}");
-    assert!(near(list.1, 64.0), "the top bar's room stands: {list:?}");
+    assert!(near(list.1 + list.3, 596.0), "{list:?}");
+    assert!(near(list.1, 116.0), "top bar room stands: {list:?}");
 }
 
 #[test]
