@@ -663,12 +663,8 @@ impl<'a> Update<'a> {
         code: exact_plan::Code,
         frames: &[Frame],
     ) -> Result<Value, Trap> {
-        self.sites.data.projections[binding.0 as usize].eval(
-            self.env.plan.code(code),
-            &self.env,
-            frames,
-            &mut self.scratch,
-        )
+        let code = self.env.plan.code(code);
+        (self.sites.data).eval_binding(binding, code, &self.env, frames, &mut self.scratch)
     }
 
     /// Whether anything `reads` reads may differ from what the tree shows.

@@ -37,6 +37,10 @@ pub(crate) struct SiteData {
     pub(super) region_contains_collections: Vec<bool>,
     pub(super) deps: Deps,
     pub(super) projections: Vec<vm::Prepared>,
+    /// Deduplicated pre-compiled fast programs, bounded per plan.
+    pub(crate) fast_progs: Vec<vm::FastProg>,
+    /// Index into `fast_progs` per binding, or `u32::MAX` when uncompiled.
+    pub(crate) binding_fast_prog: Vec<u32>,
     /// Per node: style rows that have more than one binding on the node.
     pub(super) layered_styles: Vec<exact_kernel::StyleMask>,
     /// Per-node binding metadata, concatenated in node order.
@@ -55,6 +59,25 @@ pub(crate) struct SiteData {
 }
 
 impl SiteData {
+    /// A binding's value: through its compiled program when it has one,
+    /// otherwise through its recognized shape or the general VM.
+    pub(super) fn eval_binding(
+        &self,
+        binding: exact_plan::BindingsId,
+        code: &[u8],
+        env: &Env<'_>,
+        frames: &[Frame],
+        scratch: &mut vm::Scratch,
+    ) -> Result<Value, vm::Trap> {
+        match self.binding_fast_prog[binding.0 as usize] {
+            u32::MAX => self.projections[binding.0 as usize].eval(code, env, frames, scratch),
+            at => {
+                let env = Env { frames, ..*env };
+                vm::eval_compiled(&self.fast_progs[at as usize], code, &env, scratch)
+            }
+        }
+    }
+
     #[inline]
     pub(super) fn node_binding(&self, node: NodesId, local: usize) -> NodeBindingMeta {
         let range = &self.node_binding_ranges[node.0 as usize];
@@ -179,6 +202,42 @@ impl SiteIndex {
             .map(|r| plan.str(r.name).into())
             .collect();
         varying_type.sort_unstable();
+        let projections: Vec<vm::Prepared> = plan
+            .bindings
+            .iter()
+            .map(|b| vm::Prepared::new(plan.code(b.expr)))
+            .collect();
+        let mut fast_progs: Vec<vm::FastProg> = Vec::new();
+        let mut binding_fast_prog: Vec<u32> = Vec::with_capacity(plan.bindings.len());
+        let mut compiled_by_code: std::collections::HashMap<(u32, u32), u32> =
+            std::collections::HashMap::new();
+        let mut total_fast_ops: usize = 0;
+        for (b, p) in plan.bindings.iter().zip(&projections) {
+            if !matches!(p, vm::Prepared::General) {
+                binding_fast_prog.push(u32::MAX);
+                continue;
+            }
+            let key = (b.expr.offset, b.expr.len);
+            let idx = if let Some(&cached) = compiled_by_code.get(&key) {
+                cached
+            } else {
+                // Decoding stops at the budget left, so no program larger
+                // than the plan's remaining share is ever built.
+                let left = vm::MAX_FAST_OPS - total_fast_ops;
+                let compiled = match vm::FastProg::compile(plan.code(b.expr), plan, left) {
+                    Some(prog) => {
+                        total_fast_ops += prog.len();
+                        let id = fast_progs.len() as u32;
+                        fast_progs.push(prog);
+                        id
+                    }
+                    _ => u32::MAX,
+                };
+                compiled_by_code.insert(key, compiled);
+                compiled
+            };
+            binding_fast_prog.push(idx);
+        }
         let has_intersect = plan
             .handlers
             .iter()
@@ -205,11 +264,9 @@ impl SiteIndex {
                 contains_collections,
                 region_contains_collections,
                 deps: Deps::default(),
-                projections: plan
-                    .bindings
-                    .iter()
-                    .map(|b| vm::Prepared::new(plan.code(b.expr)))
-                    .collect(),
+                projections,
+                fast_progs,
+                binding_fast_prog,
                 layered_styles: Vec::new(),
                 node_bindings: Vec::new(),
                 node_binding_ranges: Vec::new(),

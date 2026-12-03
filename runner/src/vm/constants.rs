@@ -3,6 +3,7 @@
 use super::{
     decode,
     decoded::{CODE, KEPT},
+    fast::{FastOp, FastTag},
     Instruction,
 };
 use exact_plan::{bytes::Reader, Plan};
@@ -11,6 +12,7 @@ use exact_plan::{bytes::Reader, Plan};
 pub(crate) struct Constants {
     at: Box<[u16]>,
     list: Vec<(Instruction, usize)>,
+    fast: Box<[FastOp]>,
 }
 
 impl Constants {
@@ -20,15 +22,28 @@ impl Constants {
             return Self::default();
         }
         let mut pool = Self {
-            at: vec![0; code.len()].into_boxed_slice(),
+            at: vec![0; code.len() + 1].into_boxed_slice(),
             list: Vec::new(),
+            fast: Box::new([]),
         };
+        let mut fast: Vec<FastOp> = Vec::new();
+        let mut prev_end: Option<usize> = None;
         let mut cursor = Reader::new(code);
         while !cursor.is_empty() && pool.list.len() < KEPT {
             let pos = cursor.position();
             match decode(&mut cursor) {
                 Ok(ins) => {
-                    pool.list.push((ins, cursor.position() - pos));
+                    let next = cursor.position();
+                    if let Some(end) = prev_end {
+                        if end != pos {
+                            if let Some(prev) = fast.last_mut() {
+                                prev.tag = FastTag::Unsupported;
+                            }
+                        }
+                    }
+                    fast.push(FastOp::from_instruction(&ins, plan));
+                    prev_end = Some(next);
+                    pool.list.push((ins, next - pos));
                     pool.at[pos] = pool.list.len() as u16;
                 }
                 Err(_) => {
@@ -39,6 +54,10 @@ impl Constants {
                 }
             }
         }
+        if cursor.is_empty() {
+            pool.at[code.len()] = pool.list.len() as u16 + 1;
+        }
+        pool.fast = fast.into_boxed_slice();
         pool
     }
 
@@ -46,6 +65,17 @@ impl Constants {
         self.list.is_empty()
     }
 
+    #[inline(always)]
+    pub(super) fn at(&self) -> &[u16] {
+        &self.at
+    }
+
+    #[inline(always)]
+    pub(super) fn fast(&self) -> &[FastOp] {
+        &self.fast
+    }
+
+    #[inline(always)]
     pub(super) fn get(&self, base: usize, pos: usize, len: usize) -> Option<(Instruction, usize)> {
         let index = self.at.get(base.checked_add(pos)?)?.checked_sub(1)?;
         let (mut ins, width) = *self.list.get(index as usize)?;

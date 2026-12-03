@@ -15,7 +15,9 @@ mod column;
 pub use column::Column;
 mod constants;
 mod decoded;
+mod fast;
 pub(crate) use constants::Constants;
+pub(crate) use fast::{FastProg, MAX_FAST_OPS};
 mod list_call;
 mod prepared;
 use decoded::Decoded;
@@ -602,6 +604,7 @@ pub(crate) struct Scratch {
     machine: Machine<Value, Extent>,
     extents: Extents,
     decoded: Decoded,
+    fast: fast::FastScratch,
 }
 
 impl Default for Scratch {
@@ -612,6 +615,7 @@ impl Default for Scratch {
             machine,
             extents: Extents::default(),
             decoded: Decoded::default(),
+            fast: fast::FastScratch::default(),
         }
     }
 }
@@ -639,6 +643,36 @@ pub(crate) fn eval_value_reusing(
     env: &Env<'_>,
     scratch: &mut Scratch,
 ) -> Result<Value, Trap> {
+    if let Some(value) = prepare_projection(code, env, scratch)? {
+        return Ok(value);
+    }
+    if scratch.machine.pos == 0 {
+        if let Some(value) = fast::eval(code, env, &mut scratch.fast) {
+            return Ok(value);
+        }
+    }
+    Ok(eval_machine(code, env, &[], scratch)?.value)
+}
+
+/// A binding's value through its compiled program, or, when the program
+/// declines, through the general VM alone, which gives the value or the trap.
+#[inline]
+pub(crate) fn eval_compiled(
+    prog: &FastProg,
+    code: &[u8],
+    env: &Env<'_>,
+    scratch: &mut Scratch,
+) -> Result<Value, Trap> {
+    if let Some(value) = prog.eval(env, scratch) {
+        return Ok(value);
+    }
+    eval_value_general(code, env, scratch)
+}
+
+/// General-VM fallback for callers that already tried a pre-compiled `FastProg`,
+/// avoiding a second fast-path pass on miss.
+#[inline]
+fn eval_value_general(code: &[u8], env: &Env<'_>, scratch: &mut Scratch) -> Result<Value, Trap> {
     if let Some(value) = prepare_projection(code, env, scratch)? {
         return Ok(value);
     }
@@ -906,8 +940,16 @@ impl Val for Value {
     #[inline]
     fn concat(a: &Value, b: &Value) -> Option<Value> {
         let (a, b) = (a.as_str()?, b.as_str()?);
-        if a.len() + b.len() > MAX_STRING {
+        let len = a.len() + b.len();
+        if len > MAX_STRING {
             return None;
+        }
+        if len <= exact_plan::InlineStr::CAP {
+            let mut buf = [0u8; exact_plan::InlineStr::CAP];
+            buf[..a.len()].copy_from_slice(a.as_bytes());
+            buf[a.len()..len].copy_from_slice(b.as_bytes());
+            // Both `a` and `b` are valid UTF-8, so their concatenation is valid UTF-8.
+            return std::str::from_utf8(&buf[..len]).ok().map(Value::str);
         }
         Some(stdlib::assembled(|s| {
             s.push_str(a);
@@ -1262,10 +1304,44 @@ impl<const CONSTANT: bool> Host<Value> for Run<'_, '_, CONSTANT> {
         Ok(f.arity())
     }
 
+    #[inline]
     fn call(&mut self, f: u64, stack: &[Value], at: usize, pc: usize) -> Result<Value, Trap> {
         let f = Stdlib::from_wire(f as u8).ok_or(Trap::Malformed { pc })?;
         let op = Opcode::Call;
         let call_args = &stack[at..];
+        match f {
+            Stdlib::Floor => {
+                return match call_args {
+                    [Value::Number(n)] => Ok(Value::Number(n.floor())),
+                    _ => Err(Trap::TypeMismatch { pc, op }),
+                };
+            }
+            Stdlib::Max => {
+                return match call_args {
+                    [Value::Number(a), Value::Number(b)] => {
+                        Ok(Value::Number(stdlib::js_max(*a, *b)))
+                    }
+                    _ => Err(Trap::TypeMismatch { pc, op }),
+                };
+            }
+            Stdlib::Min => {
+                return match call_args {
+                    [Value::Number(a), Value::Number(b)] => {
+                        Ok(Value::Number(stdlib::js_min(*a, *b)))
+                    }
+                    _ => Err(Trap::TypeMismatch { pc, op }),
+                };
+            }
+            Stdlib::ToString => {
+                return match call_args {
+                    [Value::Number(n)] => Ok(fast::format_number_fast(*n)),
+                    [Value::Bool(b)] => Ok(Value::str(if *b { "true" } else { "false" })),
+                    [v] if v.is_str() => Ok(v.clone()),
+                    _ => Err(Trap::TypeMismatch { pc, op }),
+                };
+            }
+            _ => {}
+        }
         if f == Stdlib::Join {
             if let Some(Value::List(items)) = call_args.first() {
                 step(&mut self.steps, items.len(), pc)?;
@@ -1414,5 +1490,7 @@ impl Trap {
         }
     }
 }
+#[cfg(test)]
+mod fast_tests;
 #[cfg(test)]
 mod unsettled_tests;
