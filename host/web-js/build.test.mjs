@@ -305,7 +305,8 @@ test.each([
   const root = resolve(import.meta.dir, '../..');
   mkdirSync(resolve(root, 'target'), { recursive: true });
   const dir = mkdtempSync(resolve(root, 'target/module-grants-')), path = resolve(dir, 'app.module.wasm');
-  writeFileSync(path, new Uint8Array());
+  // The smallest module, its magic and version: it imports nothing, so the import check passes it.
+  writeFileSync(path, new Uint8Array([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0]));
   const memory = new WebAssembly.Memory({ initial: 1 }), out = 1024, bytes = [];
   const u32 = n => bytes.push(n & 255, n >>> 8 & 255, n >>> 16 & 255, n >>> 24 & 255);
   const string = s => { const b = new TextEncoder().encode(s); u32(b.length); bytes.push(...b); };
@@ -313,20 +314,22 @@ test.each([
   new Uint8Array(memory.buffer, out, bytes.length).set(bytes);
   const output = mock(() => out);
   let abi = 13;
-  const instantiate = spyOn(WebAssembly, 'instantiate').mockResolvedValue({ instance: { exports: {
+  // Given a compiled module, `instantiate` answers the instance itself.
+  const instantiate = spyOn(WebAssembly, 'instantiate').mockResolvedValue({ exports: {
     memory, exact_logic_abi: () => abi, exact_logic_create: () => 1, exact_logic_alloc: () => 16,
     exact_logic_call(_session, pointer, length) {
       const request = new DataView(memory.buffer, pointer, length);
       return length === 5 && request.getUint32(0, true) === 13 && request.getUint8(4) === 0 ? 0 : 1;
     },
     exact_logic_output: output, exact_logic_output_len: () => bytes.length,
-  } } });
+  } });
   try {
     const actual = await moduleGrants(path);
+    expect(instantiate.mock.calls[0][0]).toBeInstanceOf(WebAssembly.Module);
     expect(output).toHaveBeenCalledTimes(1);
     expect(actual).toBe(grants);
     abi = 9;
-    await expect(moduleGrants(path)).rejects.toThrow('Rust module ABI 9 is not 12');
+    await expect(moduleGrants(path)).rejects.toThrow('Rust module ABI 9 is not 13');
   } finally {
     instantiate.mockRestore();
     rmSync(dir, { recursive: true, force: true });
