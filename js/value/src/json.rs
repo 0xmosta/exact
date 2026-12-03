@@ -727,15 +727,70 @@ impl Json {
     }
 }
 
+const DIGITS200: &[u8; 200] = b"\
+0001020304050607080910111213141516171819\
+2021222324252627282930313233343536373839\
+4041424344454647484950515253545556575859\
+6061626364656667686970717273747576777879\
+8081828384858687888990919293949596979899";
+
+#[inline]
+fn write_u64_fast(mut n: u64, dot_zero: bool, out: &mut String) {
+    let mut buf = [0u8; 24];
+    let mut i = buf.len();
+    if dot_zero {
+        i -= 2;
+        buf[i] = b'.';
+        buf[i + 1] = b'0';
+    }
+    while n >= 100 {
+        let rem = ((n % 100) as usize) * 2;
+        n /= 100;
+        i -= 2;
+        buf[i] = DIGITS200[rem];
+        buf[i + 1] = DIGITS200[rem + 1];
+    }
+    if n >= 10 {
+        let rem = (n as usize) * 2;
+        i -= 2;
+        buf[i] = DIGITS200[rem];
+        buf[i + 1] = DIGITS200[rem + 1];
+    } else {
+        i -= 1;
+        buf[i] = b'0' + (n as u8);
+    }
+    // SAFETY: `buf[i..]` contains only ASCII digits and optional ASCII `".0"`.
+    out.push_str(unsafe { std::str::from_utf8_unchecked(&buf[i..]) });
+}
+
 impl Number {
     fn write(&self, out: &mut String) {
         match *self {
-            Number::PosInt(n) => n.push_to(out),
-            Number::NegInt(n) => n.push_to(out),
+            Number::PosInt(n) => write_u64_fast(n, false, out),
+            Number::NegInt(n) => {
+                if n < 0 {
+                    out.push('-');
+                }
+                write_u64_fast(n.unsigned_abs(), false, out);
+            }
             // serde_json writes a non-finite float as `null`, as
             // JSON.stringify does; none is ever made here.
             Number::Float(n) if !n.is_finite() => out.push_str("null"),
             Number::Float(n) => {
+                if n == 0.0 {
+                    out.push_str(if n.is_sign_negative() { "-0.0" } else { "0.0" });
+                    return;
+                }
+                if n.fract() == 0.0
+                    && (-9_007_199_254_740_991.0..=9_007_199_254_740_991.0).contains(&n)
+                {
+                    let i = n as i64;
+                    if i < 0 {
+                        out.push('-');
+                    }
+                    write_u64_fast(i.unsigned_abs(), true, out);
+                    return;
+                }
                 let start = out.len();
                 exact_num::Shortest(n).push_to(out);
                 // A float stays a float read back, as serde_json writes one.
@@ -979,6 +1034,46 @@ impl From<&serde_json::Value> for Json {
                     .map(|(k, v)| (k.clone(), Json::from(v)))
                     .collect(),
             ),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fast_number_write_matches_exact_num_for_integers_and_edges() {
+        for n in [
+            0.0,
+            -0.0,
+            1.0,
+            -1.0,
+            9.0,
+            10.0,
+            99.0,
+            100.0,
+            -99.0,
+            -100.0,
+            1234567890.0,
+            -1234567890.0,
+            9_007_199_254_740_991.0,
+            -9_007_199_254_740_991.0,
+            9_007_199_254_740_992.0,
+            -9_007_199_254_740_992.0,
+            1e20,
+            -1e20,
+            0.5,
+            -122.4194,
+        ] {
+            let mut actual = String::new();
+            Number::Float(n).write(&mut actual);
+            let mut expected = String::new();
+            exact_num::Shortest(n).push_to(&mut expected);
+            if !expected.contains(['.', 'e']) {
+                expected.push_str(".0");
+            }
+            assert_eq!(actual, expected, "n={n:?}");
         }
     }
 }

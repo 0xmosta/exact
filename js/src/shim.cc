@@ -145,6 +145,12 @@ jsi::String make_js_string(jsi::Runtime &rt, const uint8_t *p, size_t len) {
   }
   size_t i = 0;
 #if defined(__aarch64__)
+  while (i + 32 <= len) {
+    uint8x16_t a = vld1q_u8(p + i);
+    uint8x16_t b = vld1q_u8(p + i + 16);
+    if (vmaxvq_u8(vorrq_u8(a, b)) >= 0x80) break;
+    i += 32;
+  }
   while (i + 16 <= len) {
     uint8x16_t v = vld1q_u8(p + i);
     if (vmaxvq_u8(v) >= 0x80) break;

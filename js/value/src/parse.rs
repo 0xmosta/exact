@@ -158,18 +158,32 @@ fn has_zero_byte(x: u64) -> u64 {
 #[inline]
 pub(crate) fn scan_string_plain(bytes: &[u8], mut i: usize) -> usize {
     let len = bytes.len();
-    while i + 8 <= len {
-        let chunk = [
-            bytes[i],
-            bytes[i + 1],
-            bytes[i + 2],
-            bytes[i + 3],
-            bytes[i + 4],
-            bytes[i + 5],
-            bytes[i + 6],
-            bytes[i + 7],
-        ];
-        let w = u64::from_le_bytes(chunk);
+    #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+    {
+        use std::arch::aarch64::*;
+        // SAFETY: NEON (ASIMD) is baseline on AArch64; `len - i >= 16` bounds every load.
+        unsafe {
+            let v_quote = vdupq_n_u8(b'"');
+            let v_slash = vdupq_n_u8(b'\\');
+            let v_ctrl = vdupq_n_u8(0x20);
+            while len - i >= 16 {
+                let v = vld1q_u8(bytes.as_ptr().add(i));
+                let m = vorrq_u8(
+                    vorrq_u8(vceqq_u8(v, v_quote), vceqq_u8(v, v_slash)),
+                    vcltq_u8(v, v_ctrl),
+                );
+                if vmaxvq_u8(m) != 0 {
+                    let nibbles = vget_lane_u64::<0>(vreinterpret_u64_u8(vshrn_n_u16::<4>(
+                        vreinterpretq_u16_u8(m),
+                    )));
+                    return i + (nibbles.trailing_zeros() >> 2) as usize;
+                }
+                i += 16;
+            }
+        }
+    }
+    while len - i >= 8 {
+        let w = u64::from_le_bytes(bytes[i..i + 8].try_into().unwrap());
         let ctrl = w.wrapping_sub(0x2020_2020_2020_2020) & !w & 0x8080_8080_8080_8080;
         let quote = has_zero_byte(w ^ 0x2222_2222_2222_2222);
         let slash = has_zero_byte(w ^ 0x5c5c_5c5c_5c5c_5c5c);
@@ -471,17 +485,29 @@ impl<'a> Parser<'a> {
             }
         }
         let mut float = overflowed;
+        let mut exact_sig = !overflowed;
+        let mut frac_exp = 0i32;
+        const MAX_EXACT_SIG: u64 = (1u64 << 53) - 1;
         if bytes.get(i) == Some(&b'.') {
             float = true;
             i += 1;
             let mut any = false;
             while let Some(&b) = bytes.get(i) {
-                if !b.is_ascii_digit() {
+                let d = b.wrapping_sub(b'0');
+                if d > 9 {
                     break;
                 }
                 i += 1;
                 any = true;
-                zero &= b == b'0';
+                zero &= d == 0;
+                if exact_sig {
+                    if significand <= (MAX_EXACT_SIG - u64::from(d)) / 10 && frac_exp > -1_000_000 {
+                        significand = significand * 10 + u64::from(d);
+                        frac_exp -= 1;
+                    } else if d != 0 {
+                        exact_sig = false;
+                    }
+                }
             }
             if !any {
                 self.at = i;
@@ -491,6 +517,7 @@ impl<'a> Parser<'a> {
                 });
             }
         }
+        let mut sci_exp = 0i32;
         if matches!(bytes.get(i), Some(b'e' | b'E')) {
             float = true;
             i += 1;
@@ -541,6 +568,11 @@ impl<'a> Parser<'a> {
                 }
                 exponent = exponent * 10 + d;
             }
+            sci_exp = if positive_exponent {
+                exponent
+            } else {
+                -exponent
+            };
         }
         self.at = i;
         if !float {
@@ -553,6 +585,29 @@ impl<'a> Parser<'a> {
             } else {
                 Number::Float(-(significand as f64))
             });
+        }
+        if zero {
+            return Ok(Number::Float(if positive { 0.0 } else { -0.0 }));
+        }
+        // Clinger's exact fast path: `significand <= 2^53 - 1` and `10^|e|`
+        // (`|e| <= 22`) are both exact in binary64, so a single IEEE-754
+        // multiply or divide is bit-for-bit identically rounded.
+        if exact_sig && significand <= MAX_EXACT_SIG {
+            if let Some(exp10) = frac_exp.checked_add(sci_exp) {
+                if (-22..=22).contains(&exp10) {
+                    const POW10: [f64; 23] = [
+                        1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13,
+                        1e14, 1e15, 1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22,
+                    ];
+                    let mut v = significand as f64;
+                    if exp10 > 0 {
+                        v *= POW10[exp10 as usize];
+                    } else if exp10 < 0 {
+                        v /= POW10[(-exp10) as usize];
+                    }
+                    return Ok(Number::Float(if positive { v } else { -v }));
+                }
+            }
         }
         // The text is JSON number syntax, which is ASCII and which the
         // decimal reader accepts.
@@ -568,11 +623,26 @@ impl<'a> Parser<'a> {
 
     /// A string after its opening quote: borrowed from the input when it has
     /// no escapes. Its UTF-8 is checked; escapes must pair their surrogates.
+    #[inline]
     fn string(&mut self) -> Result<&str, Error> {
+        let start = self.at;
+        let end = scan_string_plain(self.bytes, start);
+        if self.bytes.get(end) == Some(&b'"') {
+            self.at = end + 1;
+            if let Some(src) = self.source {
+                return Ok(&src[start..end]);
+            }
+            return std::str::from_utf8(&self.bytes[start..end])
+                .map_err(|_| self.error_at(self.at, Code::InvalidUnicodeCodePoint));
+        }
+        self.string_slow(start, end)
+    }
+
+    #[cold]
+    fn string_slow(&mut self, mut start: usize, mut at: usize) -> Result<&str, Error> {
         self.scratch.clear();
-        let mut start = self.at;
+        self.at = at;
         loop {
-            self.at = scan_string_plain(self.bytes, self.at);
             match self.peek() {
                 None => return Err(self.error(Code::EofWhileParsingString)),
                 Some(b'"') => {
@@ -594,6 +664,8 @@ impl<'a> Parser<'a> {
                     self.at += 1;
                     self.escape()?;
                     start = self.at;
+                    at = scan_string_plain(self.bytes, start);
+                    self.at = at;
                 }
                 Some(_) => {
                     self.at += 1;
@@ -706,6 +778,12 @@ impl Items<'_, '_> {
         self.parser.value(visit)
     }
 
+    /// Remaining unparsed bytes in the input.
+    #[inline(always)]
+    pub(crate) fn bytes_remaining(&self) -> usize {
+        self.parser.bytes.len().saturating_sub(self.parser.at)
+    }
+
     /// Past the separator before the next element: false at the closing bracket.
     fn separator(&mut self) -> Result<bool, Error> {
         let parser = &mut *self.parser;
@@ -761,6 +839,49 @@ impl Members<'_, '_> {
         parser.string().map(Some)
     }
 
+    /// Fast path for compact JSON objects whose next member matches `expected`
+    /// verbatim (`"key":` on the first member, `,"key":` thereafter). `expected`
+    /// must contain no `"`, `\`, or control bytes `< 0x20`. Leaves the parser
+    /// untouched on mismatch so `key()` / `value()` handles whitespace, escapes,
+    /// out-of-order fields, closing `}`, and syntax errors identically.
+    #[inline(always)]
+    pub(crate) fn try_expected_key(&mut self, expected: &[u8]) -> bool {
+        let bytes = self.parser.bytes;
+        let at = self.parser.at;
+        let klen = expected.len();
+        let rem = bytes.len() - at;
+        if self.first {
+            if rem >= 3
+                && klen <= rem - 3
+                && bytes[at] == b'"'
+                && bytes[at + 1 + klen] == b'"'
+                && bytes[at + 2 + klen] == b':'
+                && &bytes[at + 1..at + 1 + klen] == expected
+            {
+                self.first = false;
+                self.parser.at = at + klen + 3;
+                return true;
+            }
+        } else if rem >= 4
+            && klen <= rem - 4
+            && bytes[at] == b','
+            && bytes[at + 1] == b'"'
+            && bytes[at + 2 + klen] == b'"'
+            && bytes[at + 3 + klen] == b':'
+            && &bytes[at + 2..at + 2 + klen] == expected
+        {
+            self.parser.at = at + klen + 4;
+            return true;
+        }
+        false
+    }
+
+    /// Visit the member's value after `try_expected_key` already consumed `:`.
+    #[inline(always)]
+    pub(crate) fn value_after_colon<V: Visit>(&mut self, visit: V) -> Result<V::Out, Error> {
+        self.parser.value(visit)
+    }
+
     /// The value of the key just read, visited.
     pub(crate) fn value<V: Visit>(&mut self, visit: V) -> Result<V::Out, Error> {
         let parser = &mut *self.parser;
@@ -770,5 +891,76 @@ impl Members<'_, '_> {
             None => return Err(parser.peek_error(Code::EofWhileParsingObject)),
         }
         parser.value(visit)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scan_string_plain_matches_scalar_for_all_lengths_and_positions() {
+        for len in 0..=48 {
+            let plain = vec![b'a'; len];
+            assert_eq!(scan_string_plain(&plain, 0), len, "plain len={len}");
+            for pos in 0..len {
+                for special in [b'"', b'\\', 0x00, 0x0a, 0x1f] {
+                    let mut buf = vec![b'x'; len];
+                    buf[pos] = special;
+                    assert_eq!(
+                        scan_string_plain(&buf, 0),
+                        pos,
+                        "len={len} pos={pos} special={special:#x}"
+                    );
+                }
+                for ok in [0x20u8, 0x7f, 0x80, 0xff] {
+                    let mut buf = vec![b'x'; len];
+                    buf[pos] = ok;
+                    assert_eq!(
+                        scan_string_plain(&buf, 0),
+                        len,
+                        "len={len} pos={pos} ok={ok:#x}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn clinger_float_fast_path_matches_exact_num_bit_for_bit() {
+        for text in [
+            "0.0",
+            "-0.0",
+            "0.0000000000000000000001",
+            "-0.0000000000000000000001",
+            "0.00000000000000000000001",
+            "1e0",
+            "1e22",
+            "-1e22",
+            "1e-22",
+            "1e23",
+            "1e-23",
+            "0.1",
+            "0.2",
+            "0.3",
+            "-122.4194",
+            "37.7749",
+            "12.34000000000000000000000",
+            "9007199254740991.0",
+            "-9007199254740991.0",
+            "9007199254740991e-22",
+            "9007199254740991e22",
+            "9007199254740992.5",
+            "1.7976931348623157e308",
+            "5e-324",
+            "0e999999999999999999",
+            "-0e999999999999999999",
+        ] {
+            let Json::Number(Number::Float(actual)) = parse(text.as_bytes()).unwrap() else {
+                panic!("expected float for {text}");
+            };
+            let expected = exact_num::parse_f64(text).unwrap();
+            assert_eq!(actual.to_bits(), expected.to_bits(), "text={text}");
+        }
     }
 }

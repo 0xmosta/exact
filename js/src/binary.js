@@ -725,72 +725,58 @@
     if (type === "object") return value === null || container(value, 0, false);
     return type !== "function" && type !== "bigint";
   }
+  var plainRem = 0;
+  function plainObjDirect(v, depth, arrayItem) {
+    if (depth > 64 || (anyProxy && proxies.has(v)) || (arrayItem && !isExtensible(v))) return false;
+    var proto = protoOf(v);
+    if (proto !== ObjectProto && proto !== null) return false;
+    if ("toJSON" in v || (toStringTag && toStringTag in v)) return false;
+    // A box can be given a plain prototype. The Symbol.toStringTag check above makes this brand read inert.
+    if (rawToString.call(v) !== "[object Object]") return false;
+    for (var key in v) {
+      if (--plainRem < 0 || rawLookupGetter.call(v, key) !== undefined) return false;
+      var item = v[key], type = typeof item;
+      if (type === "string") {
+        if (item.length >= REPLY_STRING_LIMIT) return false;
+      } else if (type === "object") {
+        if (item !== null && !(arrayIsArray(item) ? plainArrDirect(item, depth + 1, false) : plainObjDirect(item, depth + 1, false))) return false;
+      } else if (type === "function" || type === "bigint") return false;
+    }
+    return true;
+  }
+  function plainArrDirect(v, depth, arrayItem) {
+    if (depth > 64 || (anyProxy && proxies.has(v)) || (arrayItem && !isExtensible(v))) return false;
+    var proto = protoOf(v);
+    if (proto !== ArrayProto && proto !== null) return false;
+    if ("toJSON" in v) return false;
+    var length = v.length;
+    plainRem -= length;
+    if (plainRem < 0) return false;
+    for (var i = 0; i < length; i++) {
+      if (rawLookupGetter.call(v, i) !== undefined) return false;
+      var item = v[i];
+      if (item === undefined && !(i in v)) return false;
+      var type = typeof item;
+      if (type === "object") {
+        if (item !== null && !(arrayIsArray(item) ? plainArrDirect(item, depth + 1, true) : plainObjDirect(item, depth + 1, true))) return false;
+      } else if (type === "string") {
+        if (item.length >= REPLY_STRING_LIMIT) return false;
+      } else if (type === "function" || type === "bigint") return false;
+    }
+    return true;
+  }
   function plainReply(value) {
     // The fallback runs the serializer's hooks once. A preflight may inspect only data descriptors.
     // Every value must be checked before writing inline. A late string can exhaust the heap.
     var env = plainEnv();
     if (env < 0) return false;
-    if (env === 1) return plainReplySlow(value);
-    var direct = env === 3,
-      remaining = 250000;
-    function checkObject(v, depth, arrayItem) {
-      if (depth > 64 || (anyProxy && proxies.has(v)) || (arrayItem && !isExtensible(v))) return false;
-      var proto = protoOf(v);
-      if (proto !== ObjectProto && proto !== null) return false;
-      if ("toJSON" in v || (toStringTag && toStringTag in v)) return false;
-      // A box can be given a plain prototype. The Symbol.toStringTag check above makes this brand read inert.
-      if ((direct ? rawToString.call(v) : objectTag(v)) !== "[object Object]") return false;
-      for (var key in v) {
-        if (--remaining < 0) return false;
-        if ((direct ? rawLookupGetter.call(v, key) : boundLookupGetter(v, key)) !== undefined) return false;
-        var item = v[key],
-          type = typeof item;
-        if (type === "string") {
-          if (item.length >= REPLY_STRING_LIMIT) return false;
-        } else if (type === "object") {
-          if (item !== null) {
-            if (arrayIsArray(item)) {
-              if (!checkArray(item, depth + 1, false)) return false;
-            } else if (!checkObject(item, depth + 1, false)) return false;
-          }
-        } else if (type === "function" || type === "bigint") {
-          return false;
-        }
-      }
-      return true;
-    }
-    function checkArray(v, depth, arrayItem) {
-      if (depth > 64 || (anyProxy && proxies.has(v)) || (arrayItem && !isExtensible(v))) return false;
-      var proto = protoOf(v);
-      if (proto !== ArrayProto && proto !== null) return false;
-      if ("toJSON" in v) return false;
-      var length = v.length;
-      remaining -= length;
-      if (remaining < 0) return false;
-      for (var i = 0; i < length; i++) {
-        if (!(i in v)) return false;
-        if ((direct ? rawLookupGetter.call(v, i) : boundLookupGetter(v, i)) !== undefined) return false;
-        var item = v[i],
-          type = typeof item;
-        if (type === "object") {
-          if (item !== null) {
-            if (arrayIsArray(item)) {
-              if (!checkArray(item, depth + 1, true)) return false;
-            } else if (!checkObject(item, depth + 1, true)) return false;
-          }
-        } else if (type === "string") {
-          if (item.length >= REPLY_STRING_LIMIT) return false;
-        } else if (type === "function" || type === "bigint") {
-          return false;
-        }
-      }
-      return true;
-    }
+    if (env < 3) return plainReplySlow(value);
     var type = typeof value;
     if (type === "string") return value.length < REPLY_STRING_LIMIT;
     if (type === "object") {
       if (value === null) return true;
-      return arrayIsArray(value) ? checkArray(value, 0, false) : checkObject(value, 0, false);
+      plainRem = 250000;
+      return arrayIsArray(value) ? plainArrDirect(value, 0, false) : plainObjDirect(value, 0, false);
     }
     return type !== "function" && type !== "bigint";
   }
@@ -1258,6 +1244,10 @@
           });
         s.used = true;
         body = s.body;
+        // Release the body payload once claimed so large response strings/buffers
+        // do not stay pinned by Response state while the parsed result is processed;
+        // keep a non-null sentinel so `bodyUsed`, `body`, and `clone` stay exact.
+        s.body = true;
       } catch (e) {
         return Promise.reject(e);
       }

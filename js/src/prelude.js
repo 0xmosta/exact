@@ -845,6 +845,60 @@
     r = f(args, store, storage);
     return r && typeof r.then === "function" ? r.then(text) : text(r);
   }
+  var nativeObject = Object.freeze({
+    get available() {
+      return host(6, "available", "") === "native";
+    },
+    call: nativeCall,
+    // This answer depends on a device topic the module announces when it
+    // changes (a level, a step, new words): the host asks it again then,
+    // instead of the app polling (LLP 1016.002).
+    watch: function (topic) {
+      if (overlaying) throw inOverlay("native.watch()");
+      if (!currentCall || currentCall.status !== "pending") throw new Error("native.watch outside an answer");
+      host(6, "watch", String(topic));
+    },
+    // Long work: off the source's thread and outside its budget, settled
+    // when the module's own work replies. It travels as a request the
+    // host hands to the module (on the web, the app's page module), so
+    // the answer waits for it as for a fetch. A module that takes no
+    // long calls answers through `call`, now.
+    later: function (request) {
+      if (overlaying) return Promise.reject(inOverlay("native.later()"));
+      if (host(6, "later", "") !== "later") {
+        try {
+          return Promise.resolve(nativeCall(request));
+        } catch (e) {
+          return Promise.reject(e);
+        }
+      }
+      return rawThen(
+        global.fetch("exact-native:", {
+          method: "POST",
+          body: JSON.stringify(request),
+          exactIndependentHttp: { maxResponseBytes: 1048576 },
+        }),
+        function (r) {
+          return rawThen(r.text(), function (t) {
+            if (r.status === 200) return JSON.parse(t);
+            if ((r.headers.get("content-type") || "").split(";", 1)[0].trim().toLowerCase() === "application/json") {
+              var refusal;
+              try { refusal = JSON.parse(t); } catch (_) {}
+              if (refusal && typeof refusal.error === "string") {
+                var error = new Error(refusal.message || refusal.error);
+                error.name = refusal.error;
+                throw error;
+              }
+            }
+            throw new Error(t || "native call failed");
+          });
+        }
+      );
+    },
+  });
+  Object.freeze(Object.getOwnPropertyDescriptor(nativeObject, "available").get);
+  Object.freeze(nativeObject.watch);
+  Object.freeze(nativeObject.later);
   global.__exact_call = function (source, argsJson, mutation) {
     initializing = false;
     var call = {
@@ -864,60 +918,7 @@
       // object; whether a module is linked is the device's fact, not the
       // build's, so asking `available` marks the answer as the device's: the
       // bake leaves it uncompiled and the host asks it again.
-      var native =
-        host(6, "kind", "") !== "native"
-          ? null
-          : Object.freeze({
-              get available() {
-                return host(6, "available", "") === "native";
-              },
-              call: nativeCall,
-              // This answer depends on a device topic the module announces when it
-              // changes (a level, a step, new words): the host asks it again then,
-              // instead of the app polling (LLP 1016.002).
-              watch: function (topic) {
-                if (overlaying) throw inOverlay("native.watch()");
-                if (!currentCall || currentCall.status !== "pending") throw new Error("native.watch outside an answer");
-                host(6, "watch", String(topic));
-              },
-              // Long work: off the source's thread and outside its budget, settled
-              // when the module's own work replies. It travels as a request the
-              // host hands to the module (on the web, the app's page module), so
-              // the answer waits for it as for a fetch. A module that takes no
-              // long calls answers through `call`, now.
-              later: function (request) {
-                if (overlaying) return Promise.reject(inOverlay("native.later()"));
-                if (host(6, "later", "") !== "later") {
-                  try {
-                    return Promise.resolve(nativeCall(request));
-                  } catch (e) {
-                    return Promise.reject(e);
-                  }
-                }
-                return rawThen(
-                  global.fetch("exact-native:", {
-                    method: "POST",
-                    body: JSON.stringify(request),
-                    exactIndependentHttp: { maxResponseBytes: 1048576 },
-                  }),
-                  function (r) {
-                    return rawThen(r.text(), function (t) {
-                      if (r.status === 200) return JSON.parse(t);
-                      if ((r.headers.get("content-type") || "").split(";", 1)[0].trim().toLowerCase() === "application/json") {
-                        var refusal;
-                        try { refusal = JSON.parse(t); } catch (_) {}
-                        if (refusal && typeof refusal.error === "string") {
-                          var error = new Error(refusal.message || refusal.error);
-                          error.name = refusal.error;
-                          throw error;
-                        }
-                      }
-                      throw new Error(t || "native call failed");
-                    });
-                  }
-                );
-              },
-            });
+      var native = host(6, "kind", "") !== "native" ? null : nativeObject;
       call.sync = true;
       try {
         result =
