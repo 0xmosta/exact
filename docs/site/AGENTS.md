@@ -147,7 +147,7 @@ them for readers.
 
 ## Descriptions
 
-A page's description is in `llms.txt`, `sitemap.md`, the page's head and the top of its Markdown.
+A page's description is under its title, and in `llms.txt`, `sitemap.md`, the page's head and the top of its Markdown.
 `constants/navigation.ts` holds a written one: `description` on a page's row, the map given to
 `pagesFromFolder` for a recipe, and `sectionDescriptions`, keyed by the section's anchor, for a
 section of a split guide. A page with none takes its first sentence of 40 characters or more. A

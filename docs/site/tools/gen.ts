@@ -475,7 +475,6 @@ pages.forEach(page => {
     title: page.title,
     headTitle: headTitleOf(page),
     description: page.description,
-    subtitle: page.part ? '' : page.description,
     updated: dateOf(page.source),
     prev,
     next,

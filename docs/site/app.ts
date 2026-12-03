@@ -131,7 +131,6 @@ const missing: Page = {
   title: 'Page Not Found',
   headTitle: 'Page Not Found',
   description: 'No page of the Exact docs is at this address.',
-  subtitle: '',
   updated: '',
   prev: none,
   next: none,
