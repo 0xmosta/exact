@@ -1286,7 +1286,6 @@ tar -czf "$2" -C bundle .
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }, 30_000);
 
-
 for (const intl of [false, true]) hermesBundleTest(`the local Hermes installer authenticates every receipt file with Intl ${intl}`, () => {
   const dir = mkdtempSync(resolve(tmpdir(), 'exact-hermes-manifest-'));
   try {
@@ -1341,7 +1340,6 @@ for (const intl of [false, true]) hermesBundleTest(`the local Hermes installer a
     expect(failures).toEqual([]);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }, 180_000);
-
 
 for (const [form, dependencies, api, bundleApi = 30] of [
   ['API-29 Hermes', '[dependencies.exact-js]\npath = "../js"', 29, 29],
@@ -1435,11 +1433,9 @@ import { appendFileSync, existsSync, writeFileSync } from 'node:fs';
 const args = process.argv.slice(2);
 appendFileSync(${JSON.stringify(calls)}, JSON.stringify(args) + '\\n');
 if (!existsSync(${JSON.stringify(shells)})) { console.error('shells missing before tree'); process.exit(1); }
-if (args[0] === 'fetch') writeFileSync(${JSON.stringify(resolve(dir, 'fetched'))}, '');
-else if (${cold} && !existsSync(${JSON.stringify(resolve(dir, 'fetched'))})) {
-  console.error('attempting to make an HTTP request, but --offline was specified'); process.exit(1);
-} else if (args[0] === 'tree') console.log('fixture-android v0.1.0');
-else console.log(JSON.stringify({ packages: [{ id: 'app', name: 'fixture-android' }], resolve: { nodes: [{ id: 'app', deps: [] }] } }));
+if (args[0] === 'fetch') writeFileSync('fetched', '');
+else if (${cold} && !existsSync('fetched')) { console.error('attempting to make an HTTP request, but --offline was specified'); process.exit(1); }
+else if (args[0] === 'tree') console.log('fixture-android v0.1.0');
 `, { mode: 0o755 });
     if (cold) mkdirSync(shells);
     expect(existsSync(shells)).toBe(cold);
@@ -1458,25 +1454,30 @@ else console.log(JSON.stringify({ packages: [{ id: 'app', name: 'fixture-android
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-for (const failure of ['cold', 'still cold', 'stale lock']) test(`the Android game query preserves its captured lock when ${failure}`, () => {
-  const dir = mkdtempSync(resolve(tmpdir(), 'exact-android-game-query-')), calls = resolve(dir, 'calls');
+for (const [title, failure, captured = true, render = false] of [['preserves its captured lock when cold', 'cold'], ['preserves its captured lock when still cold', 'still cold'],
+  ['refuses a stale captured lock without fetching', 'stale lock'], ['derives a lock when its cache is missing a crate', 'cold', false], ["fetches every target's crates for a render crate", 'cold', true, true],
+]) test(`the Android game query ${title}`, () => {
+  const dir = mkdtempSync(resolve(tmpdir(), 'exact-android-game-query-')), calls = resolve(dir, 'calls'), lock = 'version = 4\n', own = resolve(dir, 'Cargo.lock');
   try {
-    mkdirSync(resolve(dir, 'logic/src'), { recursive: true });
+    for (const folder of render ? ['logic/src', 'render'] : ['logic/src']) mkdirSync(resolve(dir, folder), { recursive: true });
     writeFileSync(resolve(dir, 'logic/src/lib.rs'), `impl Game for Fixture { const ID: &'static str = "fixture"; }`);
     writeFileSync(resolve(dir, 'app.contract'), 'app "Fixture"\n');
-    const lock = 'version = 4\n';
-    writeFileSync(resolve(dir, 'Cargo.lock'), lock);
+    if (render) for (const [file, text] of [['app.json', JSON.stringify({ game: { render: { crate: 'fixture-render', hooks: 'Hooks' } } })],
+      ['render/Cargo.toml', '[package]\nname = "fixture-render"\nversion = "0.1.0"\nworkspace = "../.shells"\n']]) writeFileSync(resolve(dir, file), text);
+    if (captured) writeFileSync(own, lock);
     writeFileSync(resolve(dir, 'cargo'), `#!${process.execPath}
 import { appendFileSync, existsSync, writeFileSync } from 'node:fs';
-const args = process.argv.slice(2);
+const args = process.argv.slice(2), members = ['logic', 'render', 'gpu', 'web', 'apple', 'linux', 'windows', 'android'].map(kind => 'fixture-' + kind);
 appendFileSync(${JSON.stringify(calls)}, JSON.stringify(args) + '\\n');
-if (args[0] === 'fetch') writeFileSync(${JSON.stringify(resolve(dir, 'fetched'))}, '');
-else if (args[0] === 'metadata') {
+if (args[0] === 'fetch') {
+  if (!${captured}) writeFileSync('Cargo.lock', ${JSON.stringify(lock)});
+  writeFileSync('fetched', '');
+} else if (args[0] === 'metadata') {
   if (${failure === 'stale lock'}) { console.error('cannot update the lock file because --locked was passed'); process.exit(1); }
-  if (${failure === 'still cold'} || !existsSync(${JSON.stringify(resolve(dir, 'fetched'))})) {
+  if (${failure === 'still cold'} || !existsSync('fetched')) {
     console.error('failed to download jni-sys: attempting to make an HTTP request, but --offline was specified'); process.exit(1);
   }
-  console.log(JSON.stringify({ packages: [], resolve: { nodes: [] } }));
+  console.log(JSON.stringify({ packages: members.map(id => ({ id, name: id, source: 'fixture' })), workspace_members: members, resolve: { nodes: members.map(id => ({ id, deps: [] })) } }));
 } else if (args[0] === 'tree') console.log('fixture-android v0.1.0');
 `, { mode: 0o755 });
     const child = spawnSync(process.execPath, ['--eval', `
@@ -1484,17 +1485,16 @@ else if (args[0] === 'metadata') {
       import { usesHermes } from ${JSON.stringify(resolve(import.meta.dir, 'agent-android.mjs'))};
       console.log(usesHermes(resolveApp(${JSON.stringify(dir)}), 'android'));
     `], { encoding: 'utf8', env: { ...process.env, PATH: dir + delimiter + process.env.PATH } });
-    expect(child.status).toBe(failure === 'cold' ? 0 : 1);
-    if (failure === 'cold') expect(child.stdout.trim()).toBe('false');
+    const succeeds = failure === 'cold';
+    expect(child.status).toBe(succeeds ? 0 : 1);
+    if (succeeds) expect(child.stdout.trim()).toBe('false');
     else expect(child.stderr).toContain(failure === 'stale lock' ? 'lock file' : '--offline was specified');
-    expect(readFileSync(resolve(dir, 'Cargo.lock'), 'utf8')).toBe(lock);
+    if (captured) expect(readFileSync(own, 'utf8')).toBe(lock); else expect(existsSync(own)).toBe(false);
     expect(readFileSync(resolve(dir, '.shells/Cargo.lock'), 'utf8')).toBe(lock);
-    const commands = readFileSync(calls, 'utf8').trim().split('\n').map(JSON.parse);
-    expect(commands.map(args => args[0])).toEqual(failure === 'stale lock' ? ['metadata']
-      : failure === 'cold' ? ['metadata', 'fetch', 'metadata', 'tree'] : ['metadata', 'fetch', 'metadata']);
-    for (const args of commands.filter(args => args[0] === 'metadata')) {
-      expect(args).toEqual(['metadata', '--offline', '--locked', '--filter-platform', 'aarch64-linux-android', '--format-version', '1']);
-    }
-    if (failure !== 'stale lock') expect(commands[1]).toEqual(['fetch', '--locked', '--target', 'aarch64-linux-android']);
+    const commands = readFileSync(calls, 'utf8').trim().split('\n').map(JSON.parse), target = 'aarch64-linux-android', metadata = ['--filter-platform', target, '--format-version', '1'];
+    const locked = ['metadata', '--offline', '--locked', ...metadata], fetch = ['fetch', ...(captured ? ['--locked'] : []), ...(render ? [] : ['--target', target])]; // A render crate's check reads every target's packages.
+    const tree = ['tree', '-p', 'fixture-android', '--target', target, '-e', 'normal,no-proc-macro', '--prefix', 'none', '--format', '{p}', '--locked', '--offline'];
+    expect(commands).toEqual(failure === 'stale lock' ? [locked] : !captured ? [['metadata', '--offline', ...metadata], fetch, locked, tree]
+      : render ? [locked, fetch, locked, ['metadata', '--offline', '--locked', '--format-version', '1'], tree] : succeeds ? [locked, fetch, locked, tree] : [locked, fetch, locked]);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });

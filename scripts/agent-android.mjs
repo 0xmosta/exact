@@ -260,24 +260,24 @@ export const crateManifest = (app, kind) => [resolve(app.dir, kind, 'Cargo.toml'
 export function usesHermes(app, kind, target = ANDROID_TARGET) {
   const env = cargoEnvironment();
   const options = { cwd: app.workspace, env, encoding: 'utf8', maxBuffer: 1 << 26 };
+  const missingCrate = error => /--offline was specified|attempting to make an HTTP request|in the offline mode|offline mode \(via `--offline`\)/.test(error ?? '');
   let fetched = false;
-  const fetchMissing = error => {
-    if (fetched || !/--offline was specified|attempting to make an HTTP request|in the offline mode|offline mode \(via `--offline`\)/.test(error ?? '')) return false;
-    fetched = true;
-    const result = spawnSync('cargo', ['fetch', '--locked', '--target', target], options);
-    if (result.status !== 0) throw new Error(`${error}\ncargo fetch --locked --target ${target}:\n${result.stderr || result.error?.message}`);
-    return true;
-  };
-  // Game preparation resolves the captured lock too, before the package query can run.
+  // A game's preparation resolves its lock before the package query can run. Its own fetch derives the lock of a
+  // game that has captured none: `cargo fetch --locked` refuses the SDK lock such a game's shell starts from.
   try { app.prepare(false, { target, env }); }
   catch (error) {
-    if (!fetchMissing(error.message)) throw error;
-    app.prepare(false, { target, env });
+    if (!missingCrate(error.message)) throw error;
+    fetched = true;
+    app.prepare(false, { target, env, fetch: true });
   }
   const args = ['tree', '-p', app.crate(kind), '--target', target, '-e', 'normal,no-proc-macro',
     '--prefix', 'none', '--format', '{p}', '--locked', '--offline'];
   let result = spawnSync('cargo', args, options);
-  if (result.status !== 0 && fetchMissing(result.stderr)) result = spawnSync('cargo', args, options);
+  if (result.status !== 0 && !fetched && missingCrate(result.stderr)) {
+    const download = spawnSync('cargo', ['fetch', '--locked', '--target', target], options);
+    if (download.status !== 0) throw new Error(`${result.stderr}\ncargo fetch --locked --target ${target}:\n${download.stderr || download.error?.message}`);
+    result = spawnSync('cargo', args, options);
+  }
   if (result.status !== 0) throw new Error(`cargo tree for ${target}: ${result.stderr || result.error?.message}`);
   return /^exact-js v/m.test(result.stdout);
 }
