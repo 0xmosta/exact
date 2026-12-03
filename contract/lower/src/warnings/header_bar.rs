@@ -525,16 +525,19 @@ pub(super) fn route_headers<'a>(
 /// one spinner, one search field, one tablist and the title's own parts.
 /// Uncertain parts get the benefit.
 ///
-/// Runs `refusals` for apps that ship iOS, after lowering has read the app's
-/// targets. Terminal entries skip this check because the terminal host has
-/// no navigation bar regardless of the app's other targets.
+/// Runs `refusals` over the main entry of an app that ships iOS, after
+/// lowering has read the app's targets. A terminal entry and a watch entry
+/// are not checked, whatever the app ships: the terminal has no navigation
+/// bar, and the watch's driver draws a header as written.
 pub(crate) fn refused(
     checked: &contract_types::Checked<'_>,
     profile: crate::Profile,
 ) -> Vec<LowerError> {
-    if matches!(profile, crate::Profile::Terminal)
-        || !crate::icons::shipped().iter().any(|t| t.name == "ios")
-    {
+    let ios_bar = match profile {
+        crate::Profile::Web => crate::icons::shipped().iter().any(|t| t.name == "ios"),
+        crate::Profile::Terminal | crate::Profile::Watch => false,
+    };
+    if !ios_bar {
         return Vec::new();
     }
     refusals(

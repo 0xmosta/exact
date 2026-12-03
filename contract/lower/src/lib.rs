@@ -520,7 +520,8 @@ fn lower_with_sites(
             // LLP 1101.003 D9: the plan says which medium it was written for.
             plan.surface = match profile {
                 Profile::Terminal => "terminal",
-                Profile::Web => "gui",
+                // The watch runs the GUI's runner and kernel.
+                Profile::Web | Profile::Watch => "gui",
             }
             .into();
             Ok((plan, l.sites))

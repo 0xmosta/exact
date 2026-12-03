@@ -8,7 +8,8 @@ use exact_kernel::StyleId;
 use exact_plan::{BindingKind, BindingsRow};
 
 /// The surface a plan is lowered for. Field appearance is the same on
-/// every surface; terminal admission is checked by the compiler driver.
+/// every surface; the compiler driver checks what the terminal and the
+/// watch admit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Profile {
     /// The web and native GUI hosts.
@@ -16,6 +17,9 @@ pub enum Profile {
     Web,
     /// The terminal host (LLP 1101).
     Terminal,
+    /// An app's watchOS entry (LLP 1126.002 D4): a GUI plan that the watch's
+    /// driver alone draws, whatever other targets the app ships.
+    Watch,
 }
 
 const TYPES: &[&str] = &[

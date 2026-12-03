@@ -1456,7 +1456,10 @@ impl crate::Lowerer<'_> {
         let run =
             tag == "text" && parent_tag.is_some_and(crate::prose::text_container) && href.is_some();
         let block = tag == "link"
-            && self.profile != crate::Profile::Terminal
+            && match self.profile {
+                crate::Profile::Web | crate::Profile::Watch => true,
+                crate::Profile::Terminal => false,
+            }
             && !has("role")
             && !children.is_empty()
             && children.iter().all(words);

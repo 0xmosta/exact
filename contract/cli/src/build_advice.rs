@@ -99,12 +99,16 @@ pub fn compile_path_advised(
         (Err(refused.errors.clone()), Vec::new())
     };
     let mut warnings = Vec::new();
-    if profile == contract_lower::Profile::Terminal {
-        let unadmitted = crate::terminal::check(&file).err().unwrap_or_default();
-        warnings.extend(unadmitted.into_iter().map(|e| CompileError {
-            pass: "warning",
-            ..sources.resolve(e)
-        }));
+    match profile {
+        contract_lower::Profile::Terminal => {
+            let unadmitted = crate::terminal::check(&file).err().unwrap_or_default();
+            warnings.extend(unadmitted.into_iter().map(|e| CompileError {
+                pass: "warning",
+                ..sources.resolve(e)
+            }));
+        }
+        // What the watch does not admit is a refusal, in `crate::compile_watch`.
+        contract_lower::Profile::Web | contract_lower::Profile::Watch => {}
     }
     let compiled = compile_loaded(
         path,

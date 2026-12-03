@@ -1030,9 +1030,12 @@ fn check_modules(
         })
         .collect();
     if roster.0.iter().any(|(_, hosts)| hosts.is_some()) {
-        let other = matches!(profile, contract_lower::Profile::Terminal)
-            || app_root.join("terminal.contract").is_file()
-            || manifest.json.get("watch").is_some();
+        let other = match profile {
+            contract_lower::Profile::Terminal | contract_lower::Profile::Watch => true,
+            contract_lower::Profile::Web => {
+                app_root.join("terminal.contract").is_file() || manifest.json.get("watch").is_some()
+            }
+        };
         check_platforms(
             file,
             &roster,

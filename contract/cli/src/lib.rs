@@ -642,8 +642,9 @@ pub fn compile_path_terminal(path: &Path) -> Result<Plan, Vec<CompileError>> {
 
 /// Compile an app's watch entry (LLP 1126.002 D4): its own file, whose first
 /// component is the root, refused by the watch's admission (D9) and then
-/// compiled as a whole live plan with the main plan's checks, as a terminal
-/// entry is its own file (LLP 1101 D2).
+/// compiled as a whole live plan with the main plan's checks, less the iOS
+/// navigation bar's (LLP 1141.004 D1), as a terminal entry is its own file
+/// (LLP 1101 D2).
 pub fn compile_watch(app: &Path, entry: &manifest::WatchEntry) -> Result<Plan, Vec<CompileError>> {
     let path = app.join(&entry.source);
     let src = read_source(&path).map_err(|e| vec![e])?;
@@ -666,8 +667,7 @@ pub fn compile_watch(app: &Path, entry: &manifest::WatchEntry) -> Result<Plan, V
             related: Box::default(),
         }]);
     }
-    // The app's own plan's profile: the watch runs the same runner and kernel.
-    compile_path_checked(&path, &src, false, true, contract_lower::Profile::Web)
+    compile_path_checked(&path, &src, false, true, contract_lower::Profile::Watch)
         .map(|(plan, _)| plan)
 }
 

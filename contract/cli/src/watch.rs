@@ -398,4 +398,22 @@ mod tests {
         ]);
         assert_eq!(app.compile("Root"), ["watch-tag"]);
     }
+
+    /// The watch draws a route's `header` as written, so the iOS navigation
+    /// bar's rule (`lower-header-item`) is the app's main entry's alone.
+    #[test]
+    fn a_watch_entry_keeps_the_route_header_the_ios_bar_refuses() {
+        let src = "routes nav\n  home \"/\"\ncomponent Root\n  view\n    main navigationKey=`${top(nav).id}`\n      for e in stack(nav) key=e.id\n        column navigationKey=`${e.id}`\n          header\n            text \"Car\" role=\"heading\" aria-level=1\n            progress\n          text \"body\"\n";
+        let app = App::new(&[
+            (
+                "app.json",
+                r#"{"name":"W","app":{"id":"dev.exact.w","name":"W"},"host":{"ios":{}}}"#,
+            ),
+            ("app.contract", src),
+            ("watch.contract", src),
+        ]);
+        assert_eq!(app.compile("Root"), Vec::<String>::new());
+        let phone = crate::compile_path(&app.0.join("app.contract")).unwrap_err();
+        assert_eq!(phone.id, "lower-header-item");
+    }
 }
