@@ -82,7 +82,7 @@ extension TextSelectionMacTests {
         p.root.addSubview(swatch)
         func painted(_ color: NSColor) throws -> NSColor {
             swatch.color = color
-            return try XCTUnwrap(Capture.picture(of: swatch)?.paintedColorAt(x: 2, y: 2)?.usingColorSpace(.sRGB))
+            return try XCTUnwrap(Capture.picture(of: swatch)?.paintedColorAt(x: 2, y: 2))
         }
         func near(_ got: NSColor, _ want: NSColor, _ by: CGFloat = 0.03) -> Bool {
             abs(got.redComponent - want.redComponent) < by && abs(got.greenComponent - want.greenComponent) < by
@@ -99,7 +99,7 @@ extension TextSelectionMacTests {
         func picture(_ node: NodeView) throws -> (Glyph, CGFloat) -> NSColor {
             let rep = try XCTUnwrap(Capture.picture(of: node))
             let scale = CGFloat(rep.pixelsWide) / rep.size.width
-            return { glyph, y in rep.colorAt(x: Int((glyph.x + glyph.width / 2) * scale), y: Int(y * scale))?.usingColorSpace(.sRGB) ?? .clear }
+            return { glyph, y in rep.sRGBColorAt(x: Int((glyph.x + glyph.width / 2) * scale), y: Int(y * scale)) ?? .clear }
         }
         // Whether a paragraph's layer shows the surface it is owed.
         func shows(_ node: NodeView) -> Bool {
@@ -211,10 +211,10 @@ extension TextSelectionMacTests {
         for appearance in [NSAppearance.Name.aqua, .darkAqua] {
             window.appearance = NSAppearance(named: appearance)
             swatch.color = TextSelection.fill(focused: PageFacts.hasFocus(window))
-            let fill = try XCTUnwrap(Capture.picture(of: swatch)?.paintedColorAt(x: 2, y: 2)?.usingColorSpace(.sRGB))
+            let fill = try XCTUnwrap(Capture.picture(of: swatch)?.paintedColorAt(x: 2, y: 2))
             let rep = try XCTUnwrap(Capture.picture(of: node))
             let scale = CGFloat(rep.pixelsWide) / rep.size.width
-            let drawn = try XCTUnwrap(rep.colorAt(x: Int((space.x + space.width / 2) * scale), y: Int(10 * scale))?.usingColorSpace(.sRGB))
+            let drawn = try XCTUnwrap(rep.sRGBColorAt(x: Int((space.x + space.width / 2) * scale), y: Int(10 * scale)))
             XCTAssertEqual(drawn.alphaComponent, 1, accuracy: 0.01, "at full strength: the page does not show through it")
             for (got, want) in [(drawn.redComponent, fill.redComponent), (drawn.greenComponent, fill.greenComponent), (drawn.blueComponent, fill.blueComponent)] {
                 XCTAssertEqual(got, want, accuracy: 0.01, "\(appearance): \(drawn) is not \(fill)")

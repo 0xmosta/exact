@@ -53,7 +53,7 @@ final class AgentWebWindowMacTests: XCTestCase {
         }
         wait(for: [captured], timeout: 10)
         let bitmap = try XCTUnwrap(NSBitmapImageRep(data: try XCTUnwrap(image?.tiffRepresentation)))
-        let pixel = try XCTUnwrap(bitmap.colorAt(x: bitmap.pixelsWide / 2, y: bitmap.pixelsHigh / 2)?.usingColorSpace(.deviceRGB))
+        let pixel = try XCTUnwrap(bitmap.sRGBColorAt(x: bitmap.pixelsWide / 2, y: bitmap.pixelsHigh / 2))
         XCTAssertGreaterThan(pixel.greenComponent, 0.9)
         XCTAssertLessThan(pixel.redComponent, 0.1)
         let windows = try XCTUnwrap(CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]])

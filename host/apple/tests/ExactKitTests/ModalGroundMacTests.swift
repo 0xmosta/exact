@@ -50,7 +50,7 @@ final class ModalGroundMacTests: XCTestCase {
         let page = try XCTUnwrap(p.views[1])
         let rep = try XCTUnwrap(Capture.picture(of: page))
         let scale = CGFloat(rep.pixelsWide) / rep.size.width
-        let c = try XCTUnwrap(rep.colorAt(x: Int(x * scale), y: Int(y * scale))?.usingColorSpace(.sRGB))
+        let c = try XCTUnwrap(rep.sRGBColorAt(x: Int(x * scale), y: Int(y * scale)))
         switch [c.redComponent, c.greenComponent, c.blueComponent].map({ $0 > 0.6 }) {
         case [true, true, true]: return "white"
         case [true, false, false]: return "red"

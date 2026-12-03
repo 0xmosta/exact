@@ -356,7 +356,7 @@ final class HeaderMacTests: XCTestCase {
             let bitmap = try pixels(image, appearance: name)
             var dot = 0, text = 0, wrong = 0
             for y in 0..<bitmap.pixelsHigh { for x in 0..<bitmap.pixelsWide {
-                let c = try XCTUnwrap(bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB))
+                let c = try XCTUnwrap(bitmap.sRGBColorAt(x: x, y: y))
                 guard c.alphaComponent > 0.5 else { continue }
                 let green = c.greenComponent > c.redComponent * 2
                 let red = c.redComponent > c.greenComponent * 2
@@ -413,7 +413,7 @@ final class HeaderMacTests: XCTestCase {
         XCTAssertEqual(image.size.width, 8 + textWidth)
         XCTAssertNotEqual(textWidth, ceil(("Clock" as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 28)]).width))
         let bitmap = try pixels(image, appearance: .aqua)
-        let dot = try XCTUnwrap(bitmap.colorAt(x: 3, y: bitmap.pixelsHigh / 2)?.usingColorSpace(.sRGB))
+        let dot = try XCTUnwrap(bitmap.sRGBColorAt(x: 3, y: bitmap.pixelsHigh / 2))
         XCTAssertEqual(dot.greenComponent, 200 / 255, accuracy: 0.01)
         XCTAssertEqual(dot.redComponent, 20 / 255, accuracy: 0.01)
         XCTAssertEqual(item.title, "")

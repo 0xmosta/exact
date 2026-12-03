@@ -72,7 +72,7 @@ final class SymbolColorMacTests: XCTestCase {
             let rep = try XCTUnwrap(Capture.picture(of: page))
             let scale = CGFloat(rep.pixelsWide) / page.bounds.width
             func rgb(_ x: CGFloat) throws -> [Int] {
-                let c = try XCTUnwrap(rep.paintedColorAt(x: Int(x * scale), y: Int(32 * scale))?.usingColorSpace(.sRGB))
+                let c = try XCTUnwrap(rep.paintedColorAt(x: Int(x * scale), y: Int(32 * scale)))
                 return [c.redComponent, c.greenComponent, c.blueComponent].map { Int(($0 * 255).rounded()) }
             }
             let path = try rgb(32), sf = try rgb(72)
@@ -119,7 +119,7 @@ final class SymbolColorMacTests: XCTestCase {
         NSGraphicsContext.restoreGraphicsState()
         var count = 0, drawn = 0
         for y in 0..<rep.pixelsHigh { for x in 0..<rep.pixelsWide {
-            guard let c = rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
+            guard let c = rep.sRGBColorAt(x: x, y: y) else { continue }
             if c.alphaComponent > 0.3 { drawn += 1 }
             if c.alphaComponent > 0.3, c.greenComponent > 0.6, c.redComponent < 0.35, c.blueComponent < 0.35 { count += 1 }
         } }

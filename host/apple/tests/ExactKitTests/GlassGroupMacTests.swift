@@ -87,7 +87,7 @@ final class GlassGroupMacTests: XCTestCase {
     private func color(_ picture: NSBitmapImageRep, _ point: NSPoint) throws -> NSColor {
         let x = CGFloat(picture.pixelsWide) / picture.size.width
         let y = CGFloat(picture.pixelsHigh) / picture.size.height
-        return try XCTUnwrap(picture.paintedColorAt(x: Int(point.x * x), y: Int(point.y * y))?.usingColorSpace(.sRGB))
+        return try XCTUnwrap(picture.paintedColorAt(x: Int(point.x * x), y: Int(point.y * y)))
     }
 
     private func assertColor(_ picture: NSBitmapImageRep, at point: NSPoint,
@@ -183,7 +183,7 @@ final class GlassGroupMacTests: XCTestCase {
         let inWindow = root.convert(point, to: nil)
         let x = CGFloat(rep.pixelsWide) / window.frame.width
         let y = CGFloat(rep.pixelsHigh) / window.frame.height
-        return try XCTUnwrap(rep.paintedColorAt(x: Int(inWindow.x * x), y: Int((window.frame.height - inWindow.y) * y))?.usingColorSpace(.sRGB))
+        return try XCTUnwrap(rep.paintedColorAt(x: Int(inWindow.x * x), y: Int((window.frame.height - inWindow.y) * y)))
     }
 
     private func assertSignature(_ sampled: NSColor, matches expected: NSColor, _ message: String,
@@ -647,8 +647,8 @@ final class GlassGroupMacTests: XCTestCase {
         let live = try waitForWindowPicture(of: root) { (try? self.color($0, NSPoint(x: 70, y: 70)).redComponent) ?? 0 > 0.8 }
         let picture = try XCTUnwrap(Capture.windowServerPicture(of: root))
         let scale = CGFloat(picture.pixelsWide) / picture.size.width
-        let centre = try XCTUnwrap(picture.paintedColorAt(x: Int(70 * scale), y: Int(70 * scale))?.usingColorSpace(.sRGB))
-        let corner = try XCTUnwrap(picture.paintedColorAt(x: Int(22 * scale), y: Int(22 * scale))?.usingColorSpace(.sRGB))
+        let centre = try XCTUnwrap(picture.paintedColorAt(x: Int(70 * scale), y: Int(70 * scale)))
+        let corner = try XCTUnwrap(picture.paintedColorAt(x: Int(22 * scale), y: Int(22 * scale)))
         XCTAssertTrue(centre.redComponent > 0.9 && centre.blueComponent < 0.1, "\(centre)")
         XCTAssertTrue(corner.blueComponent > 0.9 && corner.redComponent < 0.1, "\(corner)")
         try assertPicturesAgree(picture, live, in: NSRect(x: 60, y: 60, width: 20, height: 20))

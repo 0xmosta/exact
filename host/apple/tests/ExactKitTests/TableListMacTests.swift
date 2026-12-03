@@ -543,7 +543,7 @@ extension TableListMacTests {
         // The author's three red pixels remain; the gap below them stays clear.
         let x = picture.pixelsWide / 2
         for y in Int(end.rounded()) - 3..<Int(end.rounded()) {
-            let color = try XCTUnwrap(picture.colorAt(x: x, y: y)?.usingColorSpace(.sRGB))
+            let color = try XCTUnwrap(picture.sRGBColorAt(x: x, y: y))
             XCTAssertGreaterThan(color.alphaComponent, 0.95, name)
             XCTAssertGreaterThan(color.redComponent, 0.95, name)
             XCTAssertLessThan(color.greenComponent, 0.05, name)

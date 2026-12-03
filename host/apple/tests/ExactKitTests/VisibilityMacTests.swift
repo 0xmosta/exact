@@ -25,7 +25,7 @@ final class VisibilityMacTests: XCTestCase {
 
     private func rgba(_ rep: NSBitmapImageRep, _ x: CGFloat, _ y: CGFloat) -> [CGFloat] {
         let scale = CGFloat(rep.pixelsWide) / rep.size.width
-        let c = rep.colorAt(x: Int(x * scale), y: Int(y * scale))!.usingColorSpace(.sRGB)!
+        let c = rep.sRGBColorAt(x: Int(x * scale), y: Int(y * scale))!
         return [c.redComponent, c.greenComponent, c.blueComponent, c.alphaComponent]
     }
 

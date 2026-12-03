@@ -17,7 +17,7 @@ final class FieldSmoothingMacTests: XCTestCase {
         view.cacheDisplay(in: view.bounds, to: rep)
         var sum = 0
         for y in 0..<rep.pixelsHigh { for x in 0..<rep.pixelsWide {
-            guard let c = rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
+            guard let c = rep.sRGBColorAt(x: x, y: y) else { continue }
             sum += Int(((1 - c.brightnessComponent) * c.alphaComponent * 255).rounded())
         } }
         XCTAssertGreaterThan(sum, 0, "the field draws ink")

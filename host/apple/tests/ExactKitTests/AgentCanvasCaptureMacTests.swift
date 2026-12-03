@@ -91,8 +91,8 @@ final class AgentCanvasCaptureMacTests: XCTestCase {
         for point in [NSPoint(x: 50, y: 20), NSPoint(x: 50, y: 80)] {
             let x = Int(point.x * CGFloat(actual.pixelsWide) / 100)
             let y = Int(point.y * CGFloat(actual.pixelsHigh) / 100)
-            let got = try XCTUnwrap(actual.paintedColorAt(x: x, y: y)?.usingColorSpace(.sRGB))
-            let want = try XCTUnwrap(reference.paintedColorAt(x: x, y: y)?.usingColorSpace(.sRGB))
+            let got = try XCTUnwrap(actual.paintedColorAt(x: x, y: y))
+            let want = try XCTUnwrap(reference.paintedColorAt(x: x, y: y))
             XCTAssertEqual(got.redComponent, want.redComponent, accuracy: 0.02, "\(point)")
             XCTAssertEqual(got.greenComponent, want.greenComponent, accuracy: 0.02, "\(point)")
             XCTAssertEqual(got.blueComponent, want.blueComponent, accuracy: 0.02, "\(point)")
@@ -162,7 +162,7 @@ final class AgentCanvasCaptureMacTests: XCTestCase {
             let scale = CGFloat(rep.pixelsWide) / window.frame.width
             func pixel(_ x: CGFloat, _ y: CGFloat) throws -> NSColor {
                 let point = content.convert(NSPoint(x: x, y: content.bounds.height - y), to: nil)
-                return try XCTUnwrap(rep.paintedColorAt(x: Int(point.x * scale), y: Int((window.frame.height - point.y) * scale))?.usingColorSpace(.sRGB))
+                return try XCTUnwrap(rep.paintedColorAt(x: Int(point.x * scale), y: Int((window.frame.height - point.y) * scale)))
             }
             for (index, x) in [CGFloat(30), 150].enumerated() {
                 let top = try pixel(x, 23), bottom = try pixel(x, 105), overlay = try pixel(x, 70)
@@ -198,12 +198,13 @@ final class AgentCanvasCaptureMacTests: XCTestCase {
         let before = NSBitmapImageRep(cgImage: original)
         let after = try XCTUnwrap(NSBitmapImageRep(data: Data(contentsOf: path)))
         XCTAssertEqual(after.pixelsWide, original.width); XCTAssertEqual(after.pixelsHigh, original.height)
+        XCTAssertEqual(after.colorSpace, .sRGB)
         // At 2x the rounded corners' outermost pixels too; on a 1x display (a headless Mac's virtual one) a corner's single
         // antialiased pixel varies by a few 255ths from capture to capture, so the top edge's middle alone.
         let points = window.backingScaleFactor >= 2 ? [(0, 0), (original.width / 2, 5), (original.width - 1, 0)] : [(original.width / 2, 5)]
         for (x, y) in points {
-            let actual = try XCTUnwrap(after.colorAt(x: x, y: y))
-            let expected = try XCTUnwrap(before.colorAt(x: x, y: y))
+            let actual = try XCTUnwrap(after.sRGBColorAt(x: x, y: y))
+            let expected = try XCTUnwrap(before.sRGBColorAt(x: x, y: y))
             let actualInside = actual.alphaComponent >= 0.5
             let expectedInside = expected.alphaComponent >= 0.5
             XCTAssertEqual(actualInside, expectedInside, "window shape")
@@ -230,7 +231,7 @@ final class AgentCanvasCaptureMacTests: XCTestCase {
             let image = Agent.drawingWindows(children, over: parent, in: frame)
             let rep = NSBitmapImageRep(cgImage: image)
             func pixel(_ x: CGFloat, _ y: CGFloat) throws -> NSColor {
-                try XCTUnwrap(rep.colorAt(x: Int(x * parentScale), y: Int(y * parentScale))?.usingColorSpace(.sRGB))
+                try XCTUnwrap(rep.sRGBColorAt(x: Int(x * parentScale), y: Int(y * parentScale)))
             }
             let yellow = try pixel(95, 5), blue = try pixel(30, 70), white = try pixel(45, 55)
             XCTAssertGreaterThan(yellow.redComponent, 0.95)

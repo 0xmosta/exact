@@ -189,7 +189,7 @@ final class PopoverSurfaceMacTests: XCTestCase {
         scroll.contentView.scroll(to: NSPoint(x: 0, y: 20))
         func isRed(_ x: Int, _ y: Int) throws -> Bool {
             let rep = try XCTUnwrap(Capture.picture(of: pop, scale: 1))
-            let c = try XCTUnwrap(rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB))
+            let c = try XCTUnwrap(rep.sRGBColorAt(x: x, y: y))
             return c.redComponent > 0.8 && c.greenComponent < 0.3 && c.blueComponent < 0.3 && c.alphaComponent > 0.8
         }
         XCTAssertTrue(try isRed(80, 20), "the row, scrolled against the top edge")

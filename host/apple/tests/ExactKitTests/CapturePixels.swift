@@ -49,8 +49,19 @@ import AppKit
 import IOSurface
 
 extension NSBitmapImageRep {
+    /// The pixel's colour in sRGB. `colorAt(x:y:)` returns an RGB pixel's
+    /// components as calibrated RGB whatever colour space the picture is in,
+    /// and a window server picture is in its display's.
+    func sRGBColorAt(x: Int, y: Int) -> NSColor? {
+        guard let labelled = colorAt(x: x, y: y) else { return nil }
+        var components = [CGFloat](repeating: 0, count: labelled.numberOfComponents)
+        labelled.getComponents(&components)
+        return NSColor(colorSpace: colorSpace, components: components, count: components.count).usingColorSpace(.sRGB)
+    }
+
+    /// The pixel's colour in sRGB, or nil where nothing is painted.
     func paintedColorAt(x: Int, y: Int) -> NSColor? {
-        guard let color = colorAt(x: x, y: y), color.alphaComponent > 0 else { return nil }
+        guard let color = sRGBColorAt(x: x, y: y), color.alphaComponent > 0 else { return nil }
         return color
     }
 }

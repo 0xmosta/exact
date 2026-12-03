@@ -83,5 +83,19 @@ final class CapturePixelsTests: XCTestCase {
         XCTAssertEqual(picture.paintedColorAt(x: 1, y: 0)?.alphaComponent, 1)
         XCTAssertEqual(try XCTUnwrap(picture.paintedColorAt(x: 2, y: 0)).alphaComponent, 0.5, accuracy: 1.0 / 255)
     }
+
+    func testAPixelsColourIsSRGBInAnSRGBAndADisplayP3Picture() throws {
+        for name in [CGColorSpace.sRGB, CGColorSpace.displayP3] {
+            let context = try XCTUnwrap(CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                space: try XCTUnwrap(CGColorSpace(name: name)), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            context.setFillColor(CGColor(srgbRed: 1, green: 0, blue: 0, alpha: 1))
+            context.fill(CGRect(x: 0, y: 0, width: 1, height: 1))
+            let red = try XCTUnwrap(NSBitmapImageRep(cgImage: try XCTUnwrap(context.makeImage())).paintedColorAt(x: 0, y: 0))
+            XCTAssertEqual(red.colorSpace, .sRGB, "\(name)")
+            for (channel, wanted) in zip([red.redComponent, red.greenComponent, red.blueComponent], [1, 0, 0] as [CGFloat]) {
+                XCTAssertEqual(channel, wanted, accuracy: 2.0 / 255, "\(name): \(red)")
+            }
+        }
+    }
     #endif
 }

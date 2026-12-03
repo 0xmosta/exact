@@ -57,7 +57,7 @@ final class MaterialTableTests: XCTestCase {
             answered = true
             let candidate = NSBitmapImageRep(cgImage: image)
             seen = try? colour(candidate, x: marker.frame.midX, y: top + content.bounds.midY, width: window.frame.width)
-            // WindowServer colour management moves even an opaque sRGB marker in device space.
+            // The bands only tell the marker's ink from what was there before it: the picture trails the commit.
             let matchesMarker = seen.map { sampled in
                 zip(sampled, target).allSatisfy { value, intended in
                     intended >= 128 ? value >= 200 : value <= 96
@@ -74,7 +74,7 @@ final class MaterialTableTests: XCTestCase {
 
     private func colour(_ rep: NSBitmapImageRep, x: CGFloat, y: CGFloat, width: CGFloat) throws -> [Int] {
         let scale = CGFloat(rep.pixelsWide) / width
-        let c = try XCTUnwrap(rep.paintedColorAt(x: Int(x * scale), y: Int(y * scale))?.usingColorSpace(.sRGB))
+        let c = try XCTUnwrap(rep.paintedColorAt(x: Int(x * scale), y: Int(y * scale)))
         return [c.redComponent, c.greenComponent, c.blueComponent].map { Int(($0 * 255).rounded()) }
     }
 

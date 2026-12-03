@@ -481,7 +481,7 @@ final class BoxLayerMacTests: XCTestCase {
         /// What a capture of the scroller painted at a point: "none", the red child, the blue ground under it, or the
         /// half green border over that ground. The child covers the whole box, so it shows wherever nothing clips it.
         func ink(_ x: Int, _ y: Int) throws -> String {
-            let c = try XCTUnwrap(try XCTUnwrap(Capture.picture(of: node, scale: 1)).colorAt(x: x, y: y)?.usingColorSpace(.sRGB))
+            let c = try XCTUnwrap(try XCTUnwrap(Capture.picture(of: node, scale: 1)).sRGBColorAt(x: x, y: y))
             guard c.alphaComponent > 0.5 else { return "none" }
             return c.redComponent > 0.3 ? "child" : c.greenComponent > 0.45 ? "border" : "ground"
         }

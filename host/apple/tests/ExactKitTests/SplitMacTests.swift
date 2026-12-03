@@ -337,7 +337,7 @@ final class SplitMacTests: XCTestCase {
         let scale = CGFloat(image.pixelsWide) / CGFloat(try XCTUnwrap(capture["w"] as? Double))
         var right = 0, top = image.pixelsHigh
         for py in 0..<image.pixelsHigh { for px in 0..<image.pixelsWide {
-            guard let c = image.colorAt(x: px, y: py)?.usingColorSpace(.sRGB),
+            guard let c = image.sRGBColorAt(x: px, y: py),
                   c.redComponent > 0.9, c.greenComponent > 0.5, c.greenComponent < 0.8, c.blueComponent < 0.05 else { continue }
             right = max(right, px); top = min(top, py)
         } }

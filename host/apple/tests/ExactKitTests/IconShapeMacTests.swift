@@ -373,7 +373,7 @@ final class IconShapeMacTests: XCTestCase {
         image.contentTintColor = .black; image.cell?.backgroundStyle = .emphasized
         let rep = try XCTUnwrap(image.bitmapImageRepForCachingDisplay(in: image.bounds))
         image.cacheDisplay(in: image.bounds, to: rep)
-        let drawn = try XCTUnwrap(rep.paintedColorAt(x: rep.pixelsWide / 2, y: 2)?.usingColorSpace(.sRGB))
+        let drawn = try XCTUnwrap(rep.paintedColorAt(x: rep.pixelsWide / 2, y: 2))
         XCTAssertEqual([drawn.redComponent, drawn.greenComponent, drawn.blueComponent].map { Int(($0 * 255).rounded()) }, rgb(selected),
                        "an emphasized template cell image is the selected item's ink whatever tinted it")
     }

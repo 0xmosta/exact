@@ -52,7 +52,7 @@ final class BackdropShadowMacTests: XCTestCase {
 
     private func red(_ rep: NSBitmapImageRep, _ x: CGFloat, _ y: CGFloat) throws -> CGFloat {
         let scale = CGFloat(rep.pixelsWide) / 200
-        return try XCTUnwrap(rep.paintedColorAt(x: Int(x * scale), y: Int(y * scale))?.usingColorSpace(.sRGB)).redComponent
+        return try XCTUnwrap(rep.paintedColorAt(x: Int(x * scale), y: Int(y * scale))).redComponent
     }
 
     func testABackdropBoxCastsItsShadowOutsideItsBox() throws {

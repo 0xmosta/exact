@@ -600,7 +600,7 @@ final class IframePartitionTests: XCTestCase {
     #if os(macOS)
     private static func centre(_ image: NSImage) -> [UInt8]? {
         guard let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil),
-              let colour = NSBitmapImageRep(cgImage: cg).colorAt(x: cg.width / 2, y: cg.height / 2)?.usingColorSpace(.sRGB) else { return nil }
+              let colour = NSBitmapImageRep(cgImage: cg).sRGBColorAt(x: cg.width / 2, y: cg.height / 2) else { return nil }
         return [colour.redComponent, colour.greenComponent, colour.blueComponent].map { UInt8(max(0, min(255, $0 * 255))) }
     }
     #else

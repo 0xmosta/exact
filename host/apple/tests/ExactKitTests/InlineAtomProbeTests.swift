@@ -315,7 +315,7 @@ final class InlineAtomProbeMacTests: XCTestCase {
         let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds)!
         view.cacheDisplay(in: view.bounds, to: rep)
         let scale = CGFloat(rep.pixelsWide) / view.bounds.width, o = view.textContainerOrigin
-        guard let c = rep.colorAt(x: Int((p.x + o.x) * scale), y: Int((p.y + o.y) * scale))?.usingColorSpace(.sRGB) else { return false }
+        guard let c = rep.sRGBColorAt(x: Int((p.x + o.x) * scale), y: Int((p.y + o.y) * scale)) else { return false }
         return c.redComponent > 0.85 && c.greenComponent < 0.4 && c.blueComponent < 0.4
     }
 

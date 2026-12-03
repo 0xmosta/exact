@@ -66,7 +66,7 @@ final class TextAreaLeadingMacTests: XCTestCase {
         let scale = CGFloat(rep.pixelsHigh) / rect.height
         for y in 0..<rep.pixelsHigh {
             for x in 0..<rep.pixelsWide {
-                guard let c = rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB), (1 - c.brightnessComponent) * c.alphaComponent > 0.5 else { continue }
+                guard let c = rep.sRGBColorAt(x: x, y: y), (1 - c.brightnessComponent) * c.alphaComponent > 0.5 else { continue }
                 return CGFloat(y) / scale
             }
         }
