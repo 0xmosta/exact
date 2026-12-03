@@ -42,21 +42,22 @@ pub(crate) fn paints_over(node: &NodeRef<'_>, property: exact_motion::Property) 
             .any(|(_, l)| l.mask.union(l.written).has(row))
 }
 
-/// `json`, a node's style dictionary, with its looks as `"looks"`, one
-/// object keyed by state (`hover`, `focus_visible`), each its rows as the
-/// style's own are written (colour pairs, roles; `currentcolor` as the node's
-/// `current` colour), its opacity, which a style never carries, a number,
-/// and a row it clears null (an opacity 1), so the base's goes; unchanged
-/// for a node with none.
-pub(crate) fn with_looks(
-    json: String,
+/// Append `"looks":{…}` to `out` when `node` carries `:hover` or
+/// `:focus-visible` looks, setting `*first = false` when written.
+pub(crate) fn push_looks(
+    out: &mut String,
+    first: &mut bool,
     node: &NodeRef<'_>,
     env: &Env,
     current: ColorValue,
-) -> String {
+) {
     use StyleId::*;
+    let node_looks = node.looks();
+    if node_looks.is_empty() {
+        return;
+    }
     let mut looks = serde_json::Map::new();
-    for (state, look) in node.looks() {
+    for (state, look) in node_looks {
         let mut look = look.env_resolved(env).into_owned();
         // A side it clears is CSS's initial `currentcolor`, the node's colour.
         for id in [
@@ -113,13 +114,16 @@ pub(crate) fn with_looks(
         looks.insert(name.into(), rows.into());
     }
     if looks.is_empty() {
-        return json;
+        return;
     }
-    let head = format!("{{\"looks\":{}", serde_json::Value::Object(looks));
-    match json.as_str() {
-        "{}" => head + "}",
-        _ => head + "," + &json[1..],
+    if !*first {
+        out.push(',');
     }
+    *first = false;
+    let _ = std::fmt::Write::write_fmt(
+        out,
+        format_args!("\"looks\":{}", serde_json::Value::Object(looks)),
+    );
 }
 
 #[cfg(test)]

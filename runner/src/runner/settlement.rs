@@ -31,6 +31,8 @@ struct Progress<'a> {
     resource_changed: &'a [bool],
     pending_res: &'a [bool],
     current_res: &'a [bool],
+    // Lazily cached slot equivalence against `settled`: 0 = unknown, 1 = same, 2 = changed
+    slot_unchanged: &'a [std::cell::Cell<u8>],
 }
 
 enum RequestEffect {
@@ -176,7 +178,15 @@ impl<D: DataSource> Runner<D> {
             return false;
         };
         self.sites.deps().inputs(reads).all(|input| match input {
-            Input::Slot(k) => crate::compare::equivalent(&base.slots[k], &self.slots[k]),
+            Input::Slot(k) => match now.slot_unchanged[k].get() {
+                1 => true,
+                2 => false,
+                _ => {
+                    let same = crate::compare::equivalent(&base.slots[k], &self.slots[k]);
+                    now.slot_unchanged[k].set(if same { 1 } else { 2 });
+                    same
+                }
+            },
             Input::Derive(j) => now.derives[j].is_some() && !now.derive_changed[j],
             Input::Resource(r) => {
                 now.resources[r]
@@ -233,6 +243,8 @@ impl<D: DataSource> Runner<D> {
         let mut retired = super::writes::Retired::new();
         let mut passes = 0;
         let mut limit = None;
+        let slot_unchanged = vec![std::cell::Cell::new(0u8); self.slots.len()];
+        let mut scratch = vm::Scratch::default();
         loop {
             passes += 1;
             // Over a list (`each.rs`), read anew in each pass: each family's
@@ -282,6 +294,7 @@ impl<D: DataSource> Runner<D> {
                         resource_changed: &resource_changed,
                         pending_res: &pending_res,
                         current_res: &current_res,
+                        slot_unchanged: &slot_unchanged,
                     };
                     if self.derives[i].is_some()
                         && self.unchanged(&self.sites.deps().derives[i], &now)
@@ -323,7 +336,7 @@ impl<D: DataSource> Runner<D> {
                                 |row| &row.store_reader,
                             ),
                         };
-                        vm::eval(self.plan.code(code), &env, &[])
+                        vm::eval_reusing(self.plan.code(code), &env, &[], &mut scratch)
                     };
                     match result {
                         Ok(o) => {
@@ -575,7 +588,7 @@ impl<D: DataSource> Runner<D> {
                                         |row| &row.store_reader,
                                     ),
                                 };
-                                vm::eval(self.plan.code(code), &env, &[])
+                                vm::eval_reusing(self.plan.code(code), &env, &[], &mut scratch)
                             };
                             match result {
                                 Ok(o) => o.value == Value::Bool(true),
@@ -678,6 +691,7 @@ impl<D: DataSource> Runner<D> {
                         resource_changed: &resource_changed,
                         pending_res: &pending_res,
                         current_res: &current_res,
+                        slot_unchanged: &slot_unchanged,
                     };
                     let kept_args = self
                         .settled
@@ -721,7 +735,7 @@ impl<D: DataSource> Runner<D> {
                                     |row| &row.store_reader,
                                 ),
                             };
-                            vm::eval(self.plan.code(code), &env, &[])
+                            vm::eval_reusing(self.plan.code(code), &env, &[], &mut scratch)
                         };
                         match result {
                             Ok(o) => {

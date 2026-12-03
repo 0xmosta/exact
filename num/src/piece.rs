@@ -11,11 +11,20 @@ use std::rc::Rc;
 pub trait Piece {
     /// Append this value's text.
     fn push_to(&self, out: &mut String);
+
+    /// Lower-bound byte length hint for reserving output capacity once.
+    fn len_hint(&self) -> usize {
+        8
+    }
 }
 
 impl<T: Piece + ?Sized> Piece for &T {
     fn push_to(&self, out: &mut String) {
         (**self).push_to(out);
+    }
+
+    fn len_hint(&self) -> usize {
+        (**self).len_hint()
     }
 }
 
@@ -23,11 +32,19 @@ impl Piece for str {
     fn push_to(&self, out: &mut String) {
         out.push_str(self);
     }
+
+    fn len_hint(&self) -> usize {
+        self.len()
+    }
 }
 
 impl Piece for String {
     fn push_to(&self, out: &mut String) {
         self.as_str().push_to(out);
+    }
+
+    fn len_hint(&self) -> usize {
+        self.len()
     }
 }
 
@@ -35,17 +52,33 @@ impl Piece for Rc<str> {
     fn push_to(&self, out: &mut String) {
         (**self).push_to(out);
     }
+
+    fn len_hint(&self) -> usize {
+        self.len()
+    }
 }
 
 impl Piece for char {
     fn push_to(&self, out: &mut String) {
         out.push(*self);
     }
+
+    fn len_hint(&self) -> usize {
+        self.len_utf8()
+    }
 }
 
 impl Piece for bool {
     fn push_to(&self, out: &mut String) {
         out.push_str(if *self { "true" } else { "false" });
+    }
+
+    fn len_hint(&self) -> usize {
+        if *self {
+            4
+        } else {
+            5
+        }
     }
 }
 
@@ -102,6 +135,8 @@ fn push_i64(out: &mut String, v: i64) {
 /// `format!`'s pieces do, so a line costs no more code than it did.
 #[inline(never)]
 pub fn fill_into(out: &mut String, template: &str, args: &[&dyn Piece]) {
+    let extra = args.iter().map(|a| a.len_hint()).sum::<usize>();
+    out.reserve(template.len().saturating_sub(args.len() * 2) + extra);
     // Braces are ASCII: every cut falls on a character boundary.
     let bytes = template.as_bytes();
     let (mut start, mut at, mut next) = (0, 0, 0);

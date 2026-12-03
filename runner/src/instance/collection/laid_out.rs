@@ -21,9 +21,11 @@ impl Tree {
                         changed |= collection.measure_laid_out(kernel)?;
                         collection.add_children_mut(&mut stack);
                     }
-                    stack.extend(node.children.iter_mut());
+                    if node.contains_collections {
+                        stack.extend(node.children.iter_mut());
+                    }
                 }
-                Child::Region(region) => match &mut region.active {
+                Child::Region(region) if region.contains_collections => match &mut region.active {
                     Active::Arm { roots, .. } => stack.extend(roots.iter_mut()),
                     Active::Rows { rows } => {
                         for row in rows {
@@ -31,6 +33,7 @@ impl Tree {
                         }
                     }
                 },
+                Child::Region(_) => {}
             }
         }
         Ok(changed)

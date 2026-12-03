@@ -652,6 +652,7 @@ fn open_panel(
     let roots = realize(u, None, Some(contents), &with_frame(frames, frame.scope()))?;
     Ok(Children::one(Child::Region(RegionInst {
         region,
+        contains_collections: u.sites.data.region_contains_collections[region.0 as usize],
         subject: None,
         active: Active::Arm {
             arm: Some(0),

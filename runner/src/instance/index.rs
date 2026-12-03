@@ -18,6 +18,10 @@ pub(crate) struct SiteData {
     groups: Vec<(SiteParent, std::ops::Range<usize>)>,
     sites: Vec<(u32, Site)>,
     pub(super) contains_regions: Vec<bool>,
+    pub(super) may_be_list: Vec<bool>,
+    pub(super) contains_collections: Vec<bool>,
+    pub(super) region_contains_collections: Vec<bool>,
+    pub(super) nonconst_prefix: Vec<u32>,
     pub(super) deps: Deps,
     pub(super) projections: Vec<vm::Prepared>,
     /// The type and family tokens that vary by an app axis, sorted.
@@ -76,6 +80,61 @@ impl SiteIndex {
                 parent = plan.node(node).parent;
             }
         }
+        let mut may_be_list = vec![false; plan.nodes.len()];
+        let mut contains_collections = vec![false; plan.nodes.len()];
+        let mut region_contains_collections = vec![false; plan.regions.len()];
+        let mut list_work: Vec<Site> = Vec::new();
+        for (i, n) in plan.nodes.iter().enumerate() {
+            let mut has_virtualized = false;
+            for b in n.bindings.iter() {
+                let b = plan.binding(b);
+                if b.kind == BindingKind::Prop {
+                    if b.id == exact_kernel::PropId::Virtualized as u16 {
+                        may_be_list[i] = true;
+                        has_virtualized = true;
+                    } else if matches!(
+                        b.id,
+                        id if id == exact_kernel::PropId::ReachMargin as u16
+                            || id == exact_kernel::PropId::InitialItemCount as u16
+                            || id == exact_kernel::PropId::ScrollFollowEnd as u16
+                            || id == exact_kernel::PropId::KeepMounted as u16
+                            || id == exact_kernel::PropId::ScrollStart as u16
+                            || id == exact_kernel::PropId::EstimatedItemHeight as u16
+                            || id == exact_kernel::PropId::EstimatedItemWidth as u16
+                    ) {
+                        may_be_list[i] = true;
+                    }
+                }
+            }
+            if has_virtualized {
+                list_work.push(Site::Node(NodesId(i as u32)));
+            }
+        }
+        while let Some(site) = list_work.pop() {
+            let (parent, arm) = match site {
+                Site::Node(n) => {
+                    let row = plan.node(n);
+                    (row.parent, row.arm)
+                }
+                Site::Region(r) => {
+                    let row = plan.region(r);
+                    (row.parent, row.arm)
+                }
+            };
+            if let Some(p) = parent {
+                if !contains_collections[p.0 as usize] {
+                    contains_collections[p.0 as usize] = true;
+                    list_work.push(Site::Node(p));
+                }
+            }
+            if let Some(a) = arm {
+                let r = plan.arm(a).region;
+                if !region_contains_collections[r.0 as usize] {
+                    region_contains_collections[r.0 as usize] = true;
+                    list_work.push(Site::Region(r));
+                }
+            }
+        }
         use exact_kernel::style::theme::Kind;
         let mut varying_type: Vec<Box<str>> = plan
             .theme
@@ -91,6 +150,10 @@ impl SiteIndex {
                 groups,
                 sites,
                 contains_regions,
+                may_be_list,
+                contains_collections,
+                region_contains_collections,
+                nonconst_prefix: Vec::new(),
                 deps: Deps::default(),
                 projections: plan
                     .bindings
@@ -104,7 +167,18 @@ impl SiteIndex {
             constants: RefCell::default(),
         };
         let deps = Deps::new(plan, &index);
-        std::sync::Arc::get_mut(&mut index.data).unwrap().deps = deps;
+        let mut nonconst_prefix = Vec::with_capacity(plan.bindings.len() + 1);
+        let mut acc = 0u32;
+        nonconst_prefix.push(0);
+        for b in 0..plan.bindings.len() {
+            if !deps.bindings[b].is_constant() {
+                acc += 1;
+            }
+            nonconst_prefix.push(acc);
+        }
+        let data = std::sync::Arc::get_mut(&mut index.data).unwrap();
+        data.deps = deps;
+        data.nonconst_prefix = nonconst_prefix;
         index
     }
 

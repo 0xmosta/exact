@@ -364,6 +364,14 @@ impl Collection {
             end_travel: 0,
             end_sent: f64::NAN,
             reuse,
+            row_slots: {
+                let arm = plan.region(region).arms.iter().next();
+                plan.slots
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, s)| (s.owner.is_some() && s.owner == arm).then_some(i as u32))
+                    .collect()
+            },
             live: false,
         });
         this.update_data(u, frames, true, false)?;

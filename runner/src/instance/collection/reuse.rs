@@ -27,7 +27,8 @@ use exact_kernel::StyleId;
 /// What a collection may rebind: the sites of its row body that refuse.
 #[derive(Debug, Default)]
 pub(super) struct Reuse {
-    refused: std::collections::HashSet<NodesId>,
+    refused: Vec<NodesId>,
+    may_hold_collection: bool,
 }
 
 const REFUSED_TYPES: &[NodeType] = &[
@@ -102,7 +103,10 @@ impl Reuse {
             match site {
                 Site::Node(node) => {
                     if site_refused(plan, node) {
-                        this.refused.insert(node);
+                        this.refused.push(node);
+                    }
+                    if sites.data.may_be_list[node.0 as usize] {
+                        this.may_hold_collection = true;
                     }
                     let arm = plan.node(node).arm;
                     stack.extend(sites.children(Some(node), arm).iter().map(|(_, s)| *s));
@@ -121,20 +125,29 @@ impl Reuse {
         }) {
             return None;
         }
+        this.refused.sort_unstable();
+        this.refused.dedup();
         Some(Rc::new(this))
     }
 
     /// Whether this mounted row holds nothing a rebind refuses.
     pub(super) fn admits(&self, roots: &[Child]) -> bool {
+        if self.refused.is_empty() && !self.may_hold_collection {
+            return true;
+        }
+        self.admits_walk(roots)
+    }
+
+    fn admits_walk(&self, roots: &[Child]) -> bool {
         roots.iter().all(|c| match c {
             Child::Node(n) => {
-                n.collection().is_none()
-                    && !self.refused.contains(&n.node)
-                    && self.admits(&n.children)
+                (!self.may_hold_collection || n.collection().is_none())
+                    && self.refused.binary_search(&n.node).is_err()
+                    && self.admits_walk(&n.children)
             }
             Child::Region(r) => match &r.active {
-                Active::Arm { roots, .. } => self.admits(roots),
-                Active::Rows { rows } => rows.iter().all(|row| self.admits(&row.roots)),
+                Active::Arm { roots, .. } => self.admits_walk(roots),
+                Active::Rows { rows } => rows.iter().all(|row| self.admits_walk(&row.roots)),
             },
         })
     }
@@ -216,14 +229,14 @@ impl Collection {
     pub(super) fn build_needed(
         &mut self,
         u: &mut Update<'_>,
-        needed: Vec<(usize, String)>,
+        needed: Vec<(usize, Rc<str>)>,
         mut retiring: Vec<Mounted>,
-        mut kept: Vec<(f64, String, Mounted)>,
+        mut kept: Vec<(f64, Rc<str>, Mounted)>,
         hold: Option<(f64, f64)>,
         more: usize,
         far_viewports: f64,
         frames: &[Frame],
-    ) -> Result<Vec<(f64, String, Mounted)>, InstanceError> {
+    ) -> Result<Vec<(f64, Rc<str>, Mounted)>, InstanceError> {
         let mut gone = Vec::new();
         let mut spares = Vec::new();
         // Nearest the port first: a rebind takes the last.
@@ -266,7 +279,7 @@ impl Collection {
         };
         for mut mounted in spares.drain(..held) {
             mounted.held = true;
-            let text = super::super::ident(&mounted.row.key, mounted.row.dup).expect("validated");
+            let text = Rc::clone(&mounted.ident);
             self.settle_mounted(u, mounted, &text)?;
         }
         gone.extend(spares.into_iter().map(|m| {
@@ -297,7 +310,7 @@ impl Collection {
         u: &mut Update<'_>,
         mut mounted: Mounted,
         position: usize,
-        text: &str,
+        text: &Rc<str>,
         frames: &[Frame],
     ) -> Result<Mounted, InstanceError> {
         let plan = u.env.plan;
@@ -311,10 +324,10 @@ impl Collection {
             region: Some(self.region.0),
             row: Some(slots.clone()),
         };
-        let inner = with_frame(frames, row.frame.clone());
-        let arm = plan.region(self.region).arms.iter().next();
-        for (i, s) in plan.slots.iter().enumerate() {
-            if s.owner.is_some() && s.owner == arm {
+        if !self.row_slots.is_empty() {
+            let inner = with_frame(frames, row.frame.clone());
+            for &i in &self.row_slots {
+                let s = &plan.slots[i as usize];
                 let value = u
                     .eval_named(s.init, &inner, || {
                         crate::RunnerError::state_initializer(plan.str(s.name))
@@ -337,12 +350,13 @@ impl Collection {
                         plan.str(s.name),
                     ));
                 }
-                slots.borrow_mut().slots.insert(i as u32, value);
+                slots.borrow_mut().slots.insert(i, value);
             }
         }
         row.slots = Some(slots);
         row.key = self.keys[position].clone();
         row.dup = self.dups.get(&position).copied().unwrap_or(0);
+        mounted.ident = Rc::clone(text);
         if row.dup > 0 {
             u.notes.push(super::super::repeated(
                 self.region,

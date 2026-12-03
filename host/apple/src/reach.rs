@@ -134,39 +134,54 @@ impl Batch {
     /// reply carries them (`exact_runner::json::scroll_terms`), or `{"op":"scrollTerms","id":…}`
     /// when it has none.
     pub(crate) fn scroll_terms(&mut self, id: ViewId, terms: Option<&ScrollTerms>) {
-        let mut s = format!("{{\"op\":\"scrollTerms\",\"id\":{id}");
-        if let Some(t) = terms {
-            s.push_str(",\"scrollTerms\":");
-            exact_runner::json::scroll_terms(t, &mut s);
-        }
-        s.push('}');
-        self.ops.push(s);
+        self.ops.write_with(|s| {
+            s.push_str("{\"op\":\"scrollTerms\",\"id\":");
+            crate::style::push_int(s, i64::from(id));
+            if let Some(t) = terms {
+                s.push_str(",\"scrollTerms\":");
+                exact_runner::json::scroll_terms(t, s);
+            }
+            s.push('}');
+        });
     }
 
     /// `{"op":"edgeScrollers","id":…,"edges":[top,bottom]}`, the scroller an owner registers on its
     /// top and on its bottom, `null` for none (`Kernel::edge_scrollers`), or
     /// `{"op":"edgeScrollers","id":…}` once it is no owner's root.
     pub(crate) fn edge_scrollers(&mut self, id: ViewId, edges: Option<[Option<ViewId>; 2]>) {
-        let mut s = format!("{{\"op\":\"edgeScrollers\",\"id\":{id}");
-        if let Some([top, bottom]) = edges {
-            let one = |v: Option<ViewId>| v.map_or_else(|| "null".to_owned(), |v| v.to_string());
-            s.push_str(&format!(",\"edges\":[{},{}]", one(top), one(bottom)));
-        }
-        s.push('}');
-        self.ops.push(s);
+        self.ops.write_with(|s| {
+            s.push_str("{\"op\":\"edgeScrollers\",\"id\":");
+            crate::style::push_int(s, i64::from(id));
+            if let Some([top, bottom]) = edges {
+                s.push_str(",\"edges\":[");
+                match top {
+                    Some(v) => crate::style::push_int(s, i64::from(v)),
+                    None => s.push_str("null"),
+                }
+                s.push(',');
+                match bottom {
+                    Some(v) => crate::style::push_int(s, i64::from(v)),
+                    None => s.push_str("null"),
+                }
+                s.push(']');
+            }
+            s.push('}');
+        });
     }
 
     /// `{"op":"rootOffset","id":…,"offset":[…]}`, how far in from each edge of its block an owner's
     /// root lies by its own placement, top right bottom left (`Kernel::root_offsets`), or
     /// `{"op":"rootOffset","id":…}` once it is no owner's root.
     pub(crate) fn root_offset(&mut self, id: ViewId, offset: Option<[f32; 4]>) {
-        let mut s = format!("{{\"op\":\"rootOffset\",\"id\":{id}");
-        if let Some(o) = offset {
-            s.push_str(",\"offset\":");
-            exact_runner::json::edges(o, &mut s);
-        }
-        s.push('}');
-        self.ops.push(s);
+        self.ops.write_with(|s| {
+            s.push_str("{\"op\":\"rootOffset\",\"id\":");
+            crate::style::push_int(s, i64::from(id));
+            if let Some(o) = offset {
+                s.push_str(",\"offset\":");
+                exact_runner::json::edges(o, s);
+            }
+            s.push('}');
+        });
     }
 
     /// `{"op":"reach","id":…,"reach":[…]}`, how far a box that does not scroll reaches past its
@@ -180,12 +195,16 @@ impl Batch {
     }
 
     fn reach_op(&mut self, name: &str, id: ViewId, reach: Option<[f32; 4]>) {
-        let mut s = format!("{{\"op\":\"{name}\",\"id\":{id}");
-        if let Some(r) = reach {
-            s.push_str(",\"reach\":");
-            exact_runner::json::edges(r, &mut s);
-        }
-        s.push('}');
-        self.ops.push(s);
+        self.ops.write_with(|s| {
+            s.push_str("{\"op\":\"");
+            s.push_str(name);
+            s.push_str("\",\"id\":");
+            crate::style::push_int(s, i64::from(id));
+            if let Some(r) = reach {
+                s.push_str(",\"reach\":");
+                exact_runner::json::edges(r, s);
+            }
+            s.push('}');
+        });
     }
 }

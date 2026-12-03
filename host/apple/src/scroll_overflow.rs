@@ -166,33 +166,34 @@ pub(crate) fn content_extent(node: &NodeRef<'_>, kernel: &Kernel) -> (f32, f32, 
     )
 }
 
-pub(crate) fn format_content_op(
+pub(crate) fn push_content_op(
+    out: &mut String,
     id: u32,
     x: f32,
     y: f32,
     w: f32,
     h: f32,
     fit_height: Option<f32>,
-) -> String {
-    let mut out = format!("{{\"op\":\"content\",\"id\":{id}");
+) {
+    out.push_str("{\"op\":\"content\",\"id\":");
+    crate::style::push_int(out, i64::from(id));
     if x != 0.0 {
         out.push_str(",\"x\":");
-        crate::style::push_num(&mut out, x);
+        crate::style::push_num(out, x);
     }
     if y != 0.0 {
         out.push_str(",\"y\":");
-        crate::style::push_num(&mut out, y);
+        crate::style::push_num(out, y);
     }
     out.push_str(",\"w\":");
-    crate::style::push_num(&mut out, w);
+    crate::style::push_num(out, w);
     out.push_str(",\"h\":");
-    crate::style::push_num(&mut out, h);
+    crate::style::push_num(out, h);
     if let Some(fh) = fit_height {
         out.push_str(",\"fitHeight\":");
-        crate::style::push_num(&mut out, fh);
+        crate::style::push_num(out, fh);
     }
     out.push('}');
-    out
 }
 
 #[cfg(test)]

@@ -22,7 +22,7 @@ impl Collection {
         visible: std::ops::Range<usize>,
         middle: f64,
         limit: u32,
-        mounted: &std::collections::BTreeMap<String, Mounted>,
+        mounted: &std::collections::BTreeMap<std::rc::Rc<str>, Mounted>,
     ) -> Vec<std::ops::Range<usize>> {
         let mut fresh: Vec<(f64, usize)> = visible
             .filter(|&p| !mounted.contains_key(self.index.key(p).unwrap()))

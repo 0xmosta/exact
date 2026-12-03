@@ -158,12 +158,16 @@ pub fn equivalent_opt(a: &Option<Value>, b: &Option<Value>) -> bool {
 /// are records of one length.
 pub fn changed_fields(a: &Option<Value>, b: &Option<Value>) -> u64 {
     match (a, b) {
-        (Some(Value::Record(a)), Some(Value::Record(b))) if a.len() == b.len() => a
-            .iter()
-            .zip(b.iter())
-            .enumerate()
-            .filter(|(_, (a, b))| !equivalent(a, b))
-            .fold(0, |mask, (k, _)| mask | 1 << k.min(63)),
+        (Some(Value::Record(a)), Some(Value::Record(b))) if a.len() == b.len() => {
+            if Items::ptr_eq(a, b) {
+                return 0;
+            }
+            a.iter()
+                .zip(b.iter())
+                .enumerate()
+                .filter(|(_, (a, b))| !equivalent(a, b))
+                .fold(0, |mask, (k, _)| mask | 1 << k.min(63))
+        }
         _ if equivalent_opt(a, b) => 0,
         _ => !0,
     }
@@ -179,9 +183,9 @@ pub(crate) fn unchanged_arguments(a: &[Value], b: &[Value]) -> bool {
     fn unchanged(a: &Value, b: &Value) -> bool {
         match (a, b) {
             (Value::Number(a), Value::Number(b)) => a == b || (a.is_nan() && b.is_nan()),
-            (Value::Option(Some(a)), Value::Option(Some(b))) => unchanged(a, b),
+            (Value::Option(Some(a)), Value::Option(Some(b))) => Rc::ptr_eq(a, b) || unchanged(a, b),
             (Value::List(a), Value::List(b)) | (Value::Record(a), Value::Record(b)) => {
-                unchanged_arguments(a, b)
+                Items::ptr_eq(a, b) || unchanged_arguments(a, b)
             }
             _ => a == b,
         }

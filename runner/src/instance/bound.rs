@@ -6,8 +6,10 @@ impl NodeInst {
     /// bindings before it that can change. A plan's bindings are mostly
     /// constant (euxy's first screen: 3,652 of 3,974), and those are kept once
     /// for the plan's life in [`SiteIndex::constants`], not per instance.
+    #[inline]
     pub(super) fn slot(sites: &SiteIndex, row: &exact_plan::NodesRow, i: usize) -> usize {
-        (0..i).filter(|&j| !Self::constant(sites, row, j)).count()
+        let start = row.bindings.start as usize;
+        (sites.data.nonconst_prefix[start + i] - sites.data.nonconst_prefix[start]) as usize
     }
 
     pub(super) fn constant(sites: &SiteIndex, row: &exact_plan::NodesRow, i: usize) -> bool {

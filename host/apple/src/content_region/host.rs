@@ -155,10 +155,11 @@ impl<D: DataSource> Host<D> {
                     })
                 })
                 .collect();
-            let handlers = self.runner.handlers();
+            let mut handlers = Vec::new();
             for id in &order {
                 if self.mirror.get(id).is_none_or(|m| m.style.is_empty()) {
-                    self.create(*id, handlers.get(id).map_or(&[], Vec::as_slice), batch);
+                    self.handlers_into(*id, &mut handlers);
+                    self.create(*id, &handlers, batch);
                 } else {
                     self.update(*id, batch);
                 }

@@ -1178,11 +1178,8 @@ impl<D: DataSource> Runner<D> {
     /// Append a line to the journal and nowhere else: an alert, which its
     /// own queue carries to the platform's log.
     pub(crate) fn journal_only(&mut self, line: String) {
-        self.journal.push_back(lines::stamped(self.now_ms, &line));
-        if self.journal.len() > JOURNAL_RING {
-            self.journal.pop_front();
-            self.journal_start += 1;
-        }
+        let (journal, start, now) = (&mut self.journal, &mut self.journal_start, self.now_ms);
+        lines::push_stamped(journal, start, JOURNAL_RING, now, &line);
     }
 
     /// Report unsupported auto-height flow once per leaf per boot.

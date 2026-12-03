@@ -196,9 +196,11 @@ impl Tree {
                         ));
                         collection.add_children(&mut stack);
                     }
-                    stack.extend(node.children.iter());
+                    if node.contains_collections {
+                        stack.extend(node.children.iter());
+                    }
                 }
-                Child::Region(region) => match &region.active {
+                Child::Region(region) if region.contains_collections => match &region.active {
                     Active::Arm { roots, .. } => stack.extend(roots.iter()),
                     Active::Rows { rows } => {
                         for row in rows {
@@ -206,6 +208,7 @@ impl Tree {
                         }
                     }
                 },
+                Child::Region(_) => {}
             }
         }
         out
@@ -223,9 +226,11 @@ impl Tree {
                         out.push(collection.snapshot_rows(rows));
                         collection.add_children(&mut stack);
                     }
-                    stack.extend(node.children.iter());
+                    if node.contains_collections {
+                        stack.extend(node.children.iter());
+                    }
                 }
-                Child::Region(region) => match &region.active {
+                Child::Region(region) if region.contains_collections => match &region.active {
                     Active::Arm { roots, .. } => stack.extend(roots.iter()),
                     Active::Rows { rows } => {
                         for row in rows {
@@ -233,6 +238,7 @@ impl Tree {
                         }
                     }
                 },
+                Child::Region(_) => {}
             }
         }
         out.sort_by_key(|c| c.view);
@@ -568,9 +574,13 @@ fn feedback_walk(
                         }
                     }
                 }
-                feedback_walk(&mut node.children, u, frames, feedback, by_view, fill)?
+                if node.contains_collections {
+                    feedback_walk(&mut node.children, u, frames, feedback, by_view, fill)?
+                } else {
+                    None
+                }
             }
-            Child::Region(region) => match &mut region.active {
+            Child::Region(region) if region.contains_collections => match &mut region.active {
                 Active::Arm { roots, frame, .. } => {
                     let mut inner = frames.to_vec();
                     inner.push(frame.scope());
@@ -589,6 +599,7 @@ fn feedback_walk(
                     None
                 }
             },
+            Child::Region(_) => None,
         };
         if found.is_some() {
             return Ok(found);
@@ -608,9 +619,11 @@ fn find_collection(children: &[Child], view: ViewId) -> Option<&Collection> {
                     }
                     collection.add_children(&mut stack);
                 }
-                stack.extend(node.children.iter());
+                if node.contains_collections {
+                    stack.extend(node.children.iter());
+                }
             }
-            Child::Region(region) => match &region.active {
+            Child::Region(region) if region.contains_collections => match &region.active {
                 Active::Arm { roots, .. } => stack.extend(roots.iter()),
                 Active::Rows { rows } => {
                     for row in rows {
@@ -618,6 +631,7 @@ fn find_collection(children: &[Child], view: ViewId) -> Option<&Collection> {
                     }
                 }
             },
+            Child::Region(_) => {}
         }
     }
     None
@@ -633,13 +647,13 @@ fn find_collection_mut(children: &mut [Child], view: ViewId) -> Option<&mut Coll
                 }
                 // A nested collection lives in a mounted row (LLP 1070 N1).
                 if let Some(collection) = super::state::list_mut(&mut node.rare) {
-                    for row in &mut collection.mounted {
-                        stack.extend(row.row.roots.iter_mut());
-                    }
+                    collection.add_children_mut(&mut stack);
                 }
-                stack.extend(node.children.iter_mut());
+                if node.contains_collections {
+                    stack.extend(node.children.iter_mut());
+                }
             }
-            Child::Region(region) => match &mut region.active {
+            Child::Region(region) if region.contains_collections => match &mut region.active {
                 Active::Arm { roots, .. } => stack.extend(roots.iter_mut()),
                 Active::Rows { rows } => {
                     for row in rows {
@@ -647,6 +661,7 @@ fn find_collection_mut(children: &mut [Child], view: ViewId) -> Option<&mut Coll
                     }
                 }
             },
+            Child::Region(_) => {}
         }
     }
     None
@@ -677,9 +692,12 @@ fn release_other_pins(
                             release_other_pins(&mut row.row.roots, u, &inner, target, categories)?;
                     }
                 }
-                changed |= release_other_pins(&mut node.children, u, frames, target, categories)?;
+                if node.contains_collections {
+                    changed |=
+                        release_other_pins(&mut node.children, u, frames, target, categories)?;
+                }
             }
-            Child::Region(region) => match &mut region.active {
+            Child::Region(region) if region.contains_collections => match &mut region.active {
                 Active::Arm { roots, frame, .. } => {
                     let mut inner = frames.to_vec();
                     inner.push(frame.scope());
@@ -694,6 +712,7 @@ fn release_other_pins(
                     }
                 }
             },
+            Child::Region(_) => {}
         }
     }
     Ok(changed)

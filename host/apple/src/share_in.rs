@@ -13,10 +13,14 @@ impl crate::batch::Batch {
     /// on the Apple host coordinator (LLP 1133.024 D3, D4). Uses `shareId` instead of
     /// `id` because Swift's adapter batch decoder reserves `id` for numeric node IDs.
     pub fn share_ack(&mut self, ticket: u64, id: &str) {
-        let mut s = format!("{{\"op\":\"shareAck\",\"ticket\":{ticket},\"shareId\":");
-        exact_runner::json::quote(id, &mut s);
-        s.push('}');
-        self.ops.push(s);
+        self.ops.write_with(|s| {
+            let _ = std::fmt::Write::write_fmt(
+                s,
+                format_args!("{{\"op\":\"shareAck\",\"ticket\":{ticket},\"shareId\":"),
+            );
+            exact_runner::json::quote(id, s);
+            s.push('}');
+        });
     }
 
     /// Cancel a `shareAck` whose ticket the runner let go.

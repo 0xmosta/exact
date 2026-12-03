@@ -97,6 +97,9 @@ impl NodeInst {
         u: &mut Update<'_>,
         frames: &[Frame],
     ) -> Result<(), InstanceError> {
+        if !u.sites.data.may_be_list[self.node.0 as usize] {
+            return Ok(());
+        }
         if let Some(lists) = u.env.lists {
             debug_assert!(self.children.is_empty());
             let mut children = Children::default();

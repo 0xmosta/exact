@@ -8,6 +8,7 @@ impl RegionInst {
     ) -> Result<RegionInst, InstanceError> {
         let mut inst = RegionInst {
             region,
+            contains_collections: u.sites.data.region_contains_collections[region.0 as usize],
             subject: None,
             active: match u.env.plan.region(region).kind {
                 RegionKind::Each => Active::Rows { rows: Vec::new() },

@@ -157,6 +157,8 @@ pub struct NodeInst {
     colour_moved: bool,
     /// Whether a region can appear under this node.
     contains_regions: bool,
+    /// Whether a virtualized collection can appear in `children` under this node.
+    contains_collections: bool,
     /// The tuple around it when its rows were last set.
     around: u32,
 }
@@ -171,6 +173,8 @@ enum Child {
 #[derive(Debug, Clone)]
 pub struct RegionInst {
     region: RegionsId,
+    /// Whether a virtualized collection can appear inside this region.
+    contains_collections: bool,
     active: Active,
     /// A `for` subject as last keyed: the same object again, with the key's
     /// other inputs unchanged, is the same keys.
@@ -861,6 +865,7 @@ impl NodeInst {
             themed: theme::Themed::default(),
             colour_moved: false,
             contains_regions: u.sites.data.contains_regions[node.0 as usize],
+            contains_collections: u.sites.data.contains_collections[node.0 as usize],
             around: u.theme.tuple,
         };
         inst.emit_bindings(u, frames, true)
