@@ -811,6 +811,7 @@ package final class Presenter {
         // A view made later may have this one's identifier: its `autofocus` is its own to offer.
         if let view = views[id] { autofocusProcessed.remove(ObjectIdentifier(view)) }
         let gone = views.removeValue(forKey: id)
+        ownerTerms.forget(id)
         if let retiring { retiring.pointee.insert(id) } else { chrome.forget(id) }
         // Only a scroller reports what covers it.
         if scrollers.remove(id) != nil || gone?.scroll != nil { covers.report("scroller-\(id)", [:]) }
@@ -1182,6 +1183,7 @@ package final class Presenter {
                 v.applyStyle(v.presented(op.style))
                 v.refreshPressInheritance()
                 anchorChanges.note(id, from: old, to: v.style, popover: v.props["popover"] != nil)
+                if views[id] === v { ownerTerms.styleChanged(id, from: old, to: v.style) }
                 if v.surface != nil { v.applySurface() }
                 // Paint motion re-sends a style per frame (LLP 1055.000 D6);
                 // a view that paints in an appearance of its own says so
@@ -1248,7 +1250,7 @@ package final class Presenter {
         if let stage { retirePlainDescendants(stage, retiring: &retired) }
         if languageChanged { invalidateHyphenatedParagraphsForLanguage() }
         // Ids a later op made again keep their index entries.
-        if !retired.isEmpty { let gone = retired.filter { views[$0] == nil }; chrome.forget(all: gone); inputGates.forget(all: gone) }
+        if !retired.isEmpty { let gone = retired.filter { views[$0] == nil }; chrome.forget(all: gone); inputGates.forget(all: gone); ownerTerms.forget(all: gone) }
         fixedOverlay.sync(in: self); regridMoved(); if !renewing.isEmpty { renewsApplied() }
         for top in stage.map({ Array($0.tops.keys) }) ?? [] { if let v = views[top] { v.releaseOffstage(); reparented.insert(top) } }
         NodeView.inkPlaced(reparented.compactMap { views[$0] })
@@ -1274,7 +1276,7 @@ package final class Presenter {
         // Unset, the platform's window background (LLP 1115 D2).
         paintCanvas(canvasColor())
         insetScrollersFromChrome()
-        ownerTerms.writeScrollers()
+        ownerTerms.writeScrollers(geometryChanged: structureChanged || stage != nil || batch.ops.contains { $0.op == .frame })
         let first = root.subviews.first as? NodeView
         let fit = first?.props["viewportFit"]
         if fit != viewportFit { viewportFit = fit; onViewportFit?() }

@@ -1006,10 +1006,10 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
             sv.autoresizingMask = [.width, .height]
             GlassGroups.moving(in: self) {
                 let children = structuralChildren
+                scroll = sv
                 addSubview(sv)
                 for child in children { sv.documentView?.addSubview(child) }
             }
-            scroll = sv
             presenter?.scrollers.insert(id)
         }
         if ox != "scroll" && ox != "auto" && oy != "scroll" && oy != "auto", let sv = scroll {
