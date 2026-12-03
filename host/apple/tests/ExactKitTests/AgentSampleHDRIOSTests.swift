@@ -21,7 +21,8 @@ final class AgentSampleHDRIOSTests: XCTestCase {
         guard let scene = hostedWindowScene() else { throw missing("scene", "no hosted window scene") }
         let session = ExactApp.shared.makeSession(label: "ios-sample-hdr")
         sessions.append(session)
-        let size = CGSize(width: 300, height: 200)
+        // Taller than the 200 points drawn, so every sample is in the page's area, which is the view's less its safe area (LLP 1130 D1)
+        let size = CGSize(width: 300, height: 400)
         XCTAssertNil(session.boot(size: size).error)
         let win = UIWindow(windowScene: scene)
         win.frame = CGRect(origin: .zero, size: size)
@@ -53,7 +54,7 @@ final class AgentSampleHDRIOSTests: XCTestCase {
             ["op": "frame", "id": 8003, "x": 100.0, "y": 120.0, "w": 60.0, "h": 12.0],
         ]))
 
-        let reply = Agent(session: session).sample(["points": [[30, 40], [120, 40], [210, 40], [130, 118], [130, 126], [130, 170]]])
+        let reply = Agent(session: session).sample(["strict": true, "points": [[30, 40], [120, 40], [210, 40], [130, 118], [130, 126], [130, 170]]])
         XCTAssertNil(reply["error"], "\(reply)")
         let values = try XCTUnwrap(reply["values"] as? [[Double]], "\(reply)")
         XCTAssertEqual(values.count, 6, "\(reply)")

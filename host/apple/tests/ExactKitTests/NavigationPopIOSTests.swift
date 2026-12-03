@@ -8,9 +8,10 @@ import XCTest
 /// swipe's end in `completeTransition`): the app follows a pop UIKit
 /// committed, whatever became of the source's key or of a route the app
 /// selected again meanwhile, and a cancelled swipe dispatches no Back. The
-/// tree is the test's own, written to the presenter as the runner writes
-/// it; a Back is the press of the route's `navigationBack` control, which
-/// the test answers as the app would, in the same turn.
+/// tree is the test's own, written through the session as the runner's
+/// batches are, so what a layout reports while a batch applies waits for the
+/// batch's end; a Back is the press of the route's `navigationBack` control,
+/// which the test answers as the app would, in the same turn.
 final class NavigationPopIOSTests: XCTestCase {
     private var window: UIWindow?
     private var sessions: [ExactSession] = []
@@ -56,7 +57,7 @@ final class NavigationPopIOSTests: XCTestCase {
         view.frame = host.view.bounds
         self.window = window
         session.presenter.viewport.frame = host.view.bounds
-        let apply = { (ops: [[String: Any]]) in session.presenter.apply(wireBatch(ops)) }
+        let apply = { (ops: [[String: Any]]) in session.apply(wireBatch(ops)) }
         apply([
             ["op": "create", "id": 1, "kind": "view", "props": root.merging(["navigationBack": "back", "navigationKey": "log"]) { $1 }], frame(1),
             ["op": "create", "id": 2, "kind": "view", "props": ["navigationKey": "settings"]], frame(2),
@@ -153,7 +154,7 @@ final class NavigationPopIOSTests: XCTestCase {
 
     /// The app writes Log anew, under the same key, during a pop UIKit's
     /// back button started: the source's node is gone, and the app still goes
-    /// back once UIKit's pop is over, through the new Log's Back.
+    /// back, through the new Log's Back.
     func testAFinishedBackButtonPopTakesTheAppBackAfterTheSourceWasWrittenAnew() throws {
         guard hasScene else { throw missing("scene", "UIKit animates a pop only in a window a scene holds") }
         let s = try stack("pop-source-anew")
@@ -494,7 +495,7 @@ final class NavigationPopIOSTests: XCTestCase {
         self.window = window
         let p = session.presenter
         p.viewport.frame = host.view.bounds
-        let apply = { (ops: [[String: Any]]) in p.apply(wireBatch(ops)) }
+        let apply = { (ops: [[String: Any]]) in session.apply(wireBatch(ops)) }
 
         // Root screen with a focused text field AND a second pending-autofocus field (not yet shown).
         apply([
