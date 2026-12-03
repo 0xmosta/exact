@@ -22,7 +22,7 @@ impl Painter {
         ts: Transform,
     ) -> [f32; 4] {
         let moved = ts.sx != 1.0 || ts.sy != 1.0 || ts.kx != 0.0 || ts.ky != 0.0;
-        if self.bands == [0.0; 4] || moved || !unclipped(kernel, id) {
+        if self.bands == [0.0; 4] || moved {
             return [0.0; 4];
         }
         let (x, y, w, h) = outer.rect;
@@ -37,9 +37,17 @@ impl Painter {
             true => (self.bands[i] - past[i].max(0.0)).max(0.0),
             false => 0.0,
         });
+        if bleed == [0.0; 4] || !unclipped(kernel, id) {
+            return [0.0; 4];
+        }
         // What it paints in a band is outside the box, where damage never looks.
-        self.damage.unsupported |= bleed != [0.0; 4];
+        self.damage.unsupported = true;
         bleed
+    }
+
+    #[cfg(test)]
+    pub(crate) fn damage_unsupported(&mut self) -> &mut bool {
+        &mut self.damage.unsupported
     }
 }
 

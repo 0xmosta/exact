@@ -134,23 +134,29 @@ fn a_box_at_an_edge_paints_its_background_into_the_band_beyond_it() {
             .unwrap()
             .id
     };
-    let mut bleed = |name, rect, radius, ts| {
-        let id = id(&p, name);
+    let bleed = |p: &mut Presenter<()>, name, rect, radius, ts| {
+        let id = id(p, name);
         let kernel = p.host.kernel();
         p.brush
             .bleed(kernel, id, &Shape::new(rect, [radius; 4]), ts)
     };
     let one = Transform::identity();
     let top = (0., 0., 400., 56.);
+    *p.brush.damage_unsupported() = false;
+    assert_eq!(bleed(&mut p, "bar", (0., 1., 400., 56.), 0., one), [0.; 4]);
+    assert_eq!(bleed(&mut p, "row", top, 0., one), [0.; 4]);
+    assert!(!*p.brush.damage_unsupported());
     assert_eq!(
-        bleed("root", (0., 0., 400., 754.), 0., one),
+        bleed(&mut p, "root", (0., 0., 400., 754.), 0., one),
         [30., 0., 16., 0.]
     );
-    assert_eq!(bleed("bar", top, 0., one), [30., 0., 0., 0.]);
+    assert!(*p.brush.damage_unsupported());
+    assert_eq!(bleed(&mut p, "bar", top, 0., one), [30., 0., 0., 0.]);
     // Placed there by a translation it reaches too; not below the edge, not
     // rounded there and not turned.
     assert_eq!(
         bleed(
+            &mut p,
             "bar",
             (0., -20., 400., 56.),
             0.,
@@ -158,19 +164,22 @@ fn a_box_at_an_edge_paints_its_background_into_the_band_beyond_it() {
         ),
         [30., 0., 0., 0.]
     );
-    assert_eq!(bleed("bar", (0., 1., 400., 56.), 0., one), [0.; 4]);
+    assert_eq!(bleed(&mut p, "bar", (0., 1., 400., 56.), 0., one), [0.; 4]);
     // Moved 10 past the bottom edge, it reaches the rest of the band.
     assert_eq!(
-        bleed("tabs", (0., 708., 400., 56.), 0., one),
+        bleed(&mut p, "tabs", (0., 708., 400., 56.), 0., one),
         [0., 0., 6., 0.]
     );
-    assert_eq!(bleed("tabs", (0., 698., 400., 56.), 12., one), [0.; 4]);
     assert_eq!(
-        bleed("bar", top, 0., Transform::from_scale(1.1, 1.)),
+        bleed(&mut p, "tabs", (0., 698., 400., 56.), 12., one),
+        [0.; 4]
+    );
+    assert_eq!(
+        bleed(&mut p, "bar", top, 0., Transform::from_scale(1.1, 1.)),
         [0.; 4]
     );
     // A scroller's row, recorded apart at its own origin, is under a scroller.
-    assert_eq!(bleed("row", top, 0., one), [0.; 4]);
+    assert_eq!(bleed(&mut p, "row", top, 0., one), [0.; 4]);
     // A keyboard's edge has no band, and a page that covers the window has none.
     let typing = Window {
         keyboard: [0., 0., 300., 0.],
