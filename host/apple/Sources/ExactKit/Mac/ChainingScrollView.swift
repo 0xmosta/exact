@@ -6,7 +6,9 @@ import AppKit
 /// a wheel event is. One this view cannot take in its dominant direction —
 /// nothing to scroll, or a gesture that begins at that edge — goes to the
 /// next responder, so an inner `scroll` node never traps the page
-/// (`overscroll-behavior: auto`; AppKit's default is to swallow it).
+/// (`overscroll-behavior: auto`; AppKit's default is to swallow it). A
+/// gesture that begins at an edge with nothing around to take it stays
+/// here, where AppKit bands it.
 package final class ChainingScrollView: NSScrollView {
     /// Empty document and clip hits take this view. The node owns their
     /// mouse contact, even if a handler removes the scroll view mid-press.
@@ -241,9 +243,10 @@ package final class ChainingScrollView: NSScrollView {
     package var scrollsY = true
     /// How far `documentView`'s bounds origin is shifted (`>= 0`) so reversed overflow lies in `0..<document.size`.
     package var contentShift = CGPoint.zero
-    /// `overscroll-behavior` per axis: what happens to a gesture this view
-    /// has run out of room for. `auto` hands the rest to the enclosing
-    /// scroller (CSS scroll chaining); `contain` and `none` keep it here.
+    /// `overscroll-behavior` per axis. Under `auto`, a gesture that begins
+    /// where this view has no room goes to what around it can take it (CSS
+    /// scroll chaining), and stays here where nothing can; `contain` and
+    /// `none` keep it here.
     package var containX = false
     package var containY = false
     /// Whether a contained axis shows the platform's overscroll affordance —
@@ -268,7 +271,7 @@ package final class ChainingScrollView: NSScrollView {
         /// Scroll this view by hand, at once: the agent's wheel
         /// (`appliesAtOnce`).
         case here
-        /// Pass it to the enclosing scroller (CSS scroll chaining).
+        /// Pass it to the next responder (CSS scroll chaining or swipe tracking).
         case chain
         /// Nothing here wants it, and nothing else may have it.
         case drop
@@ -280,14 +283,49 @@ package final class ChainingScrollView: NSScrollView {
         var maxX: CGFloat
         var maxY: CGFloat
         var origin: CGPoint
+        /// Whether a pull of `delta` along an axis, passed on by this view,
+        /// has somewhere to go. Asked only when the answer decides the
+        /// routing: finding it can ask the runtime where Forward goes
+        /// (`ExactView`).
+        var chains: (_ axis: NSEvent.GestureAxis, _ delta: CGFloat) -> Bool = { _, _ in false }
     }
 
     var extent: Extent {
-        let document = documentView?.frame.size ?? .zero
-        let visible = contentView.bounds.size
-        return Extent(maxX: max(0, document.width - visible.width),
-                      maxY: max(0, document.height - visible.height),
-                      origin: contentView.bounds.origin)
+        let overflow = documentOverflow
+        return Extent(maxX: max(0, overflow.width), maxY: max(0, overflow.height),
+                      origin: contentView.bounds.origin, chains: hasChainDestination(on:delta:))
+    }
+
+    /// Whether a pull of `delta` on `axis` that this view passes up the responders would be taken: by a scroll
+    /// view with a range there, or by a responder that asks for a pinned scroll view's gesture, which
+    /// `NSScrollView` asks before it bands one (`wantsForwardedScrollEvents(for:)`,
+    /// `wantsScrollEventsForSwipeTracking(on:)`). `ExactView` is asked by the pull's direction: Back's swipe takes
+    /// only a pull toward a side history can go. The search ends where the gesture would: at a pane that contains
+    /// the axis and has nothing to scroll on it, which drops it, and at a dialog's backdrop, which swallows every
+    /// wheel.
+    private func hasChainDestination(on axis: NSEvent.GestureAxis, delta: CGFloat) -> Bool {
+        let vertical = axis == .vertical
+        let tracksSwipes = NSEvent.isSwipeTrackingFromScrollEventsEnabled
+        var responder = nextResponder
+        while let current = responder {
+            if current is DialogBackdrop { return false }
+            if let scroll = current as? ChainingScrollView {
+                let overflow = scroll.documentOverflow
+                if vertical ? scroll.scrollsY && overflow.height > 0 : scroll.scrollsX && overflow.width > 0 { return true }
+                if vertical ? scroll.containY : scroll.containX { return false }
+            } else if let scroll = current as? NSScrollView, scroll.documentView != nil {
+                // How far its clip travels: the document and the clip's content insets, in the clip's bounds' units.
+                let overflow = scroll.documentOverflow, insets = scroll.contentView.contentInsets
+                let range = vertical ? overflow.height + insets.top + insets.bottom : overflow.width + insets.left + insets.right
+                if range > 0.5 { return true }
+            }
+            if let view = current as? ExactView {
+                if view.tracksSwipe(on: axis, delta: delta) { return true }
+            } else if current.wantsForwardedScrollEvents(for: axis)
+                || (tracksSwipes && current.wantsScrollEventsForSwipeTracking(on: axis)) { return true }
+            responder = current.nextResponder
+        }
+        return false
     }
 
     /// Where `dx`/`dy` goes. `phased` is whether the event carries a gesture
@@ -323,7 +361,9 @@ package final class ChainingScrollView: NSScrollView {
         }
         // The dominant axis decides who owns a gesture: a gesture is one thing.
         let vertical = abs(dy) >= abs(dx)
-        let room = vertical ? (scrollsY && extent.maxY > 0) : (scrollsX && extent.maxX > 0)
+        let scrolls = vertical ? scrollsY : scrollsX
+        let limit = vertical ? extent.maxY : extent.maxX
+        let room = scrolls && limit > 0
         // A contained axis never hands a gesture to an ancestor. Contained
         // with nowhere to go, it stops here: passing it on is exactly what
         // `contain` forbids. With room the gesture is AppKit's, under the
@@ -333,12 +373,17 @@ package final class ChainingScrollView: NSScrollView {
         }
         // Per axis: can this view move in the delta's direction? (Flipped
         // document: origin grows as content scrolls up; a negative delta
-        // scrolls content up.) A gesture that begins at this view's end goes
-        // to the scroller around it.
-        return take(vertical ? dy : dx,
-                    scrolls: vertical ? scrollsY : scrollsX,
-                    limit: vertical ? extent.maxY : extent.maxX,
-                    at: vertical ? extent.origin.y : extent.origin.x) ? taken : .chain
+        // scrolls content up.)
+        if take(vertical ? dy : dx, scrolls: scrolls, limit: limit,
+                at: vertical ? extent.origin.y : extent.origin.x) {
+            return taken
+        }
+        // A gesture that begins at this view's end goes to what around it
+        // can take it. With nothing there it stays, and AppKit bands it, as
+        // it does a scroll view pulled at its end in any Mac app. The
+        // agent's own wheel chains even so: AppKit releases a band only for
+        // a gesture it tracked from the window server.
+        return room && taken == .appKit && !extent.chains(vertical ? .vertical : .horizontal, vertical ? dy : dx) ? .appKit : .chain
     }
 
     static func handedDriverWheel(_ view: NSScrollView) {
@@ -371,10 +416,10 @@ package final class ChainingScrollView: NSScrollView {
     /// on, choosing this view as the owner when it is the first to take it.
     /// Pure over the latch, so `ScrollRoutingTests` can drive a gesture.
     static func latched(_ latch: inout Latch, view: ChainingScrollView, began: Bool, over: Bool,
-                        moving: Bool, routing: Routing) -> Routing {
+                        moving: Bool, routing: @autoclosure () -> Routing) -> Routing {
         if began { latch = Latch(owner: nil, chosen: false, active: true) }
         defer { if over { latch = Latch() } }
-        guard latch.active else { return routing }
+        guard latch.active else { return routing() }
         if latch.chosen {
             guard let owner = latch.owner else { return .drop }
             if owner !== view { return view.isDescendant(of: owner) ? .chain : .drop }
@@ -386,13 +431,15 @@ package final class ChainingScrollView: NSScrollView {
             if latch.appKit { return .appKit }
             // Scrolled by hand, the owner keeps what it cannot take: the
             // rest is dropped, never chained.
-            return routing == .chain ? .drop : routing
+            let route = routing()
+            return route == .chain ? .drop : route
         }
-        guard moving, routing != .chain else { return routing }
+        let route = routing()
+        guard moving, route != .chain else { return route }
         latch.owner = view
         latch.chosen = true
-        latch.appKit = routing == .appKit
-        return routing
+        latch.appKit = route == .appKit
+        return route
     }
 
     /// The phase a scroll track records for a move this scroller's wheel handler makes (`FrameHealth.trackScrolled`):
@@ -416,6 +463,10 @@ package final class ChainingScrollView: NSScrollView {
     var snapWheel: (origin: CGPoint, work: DispatchWorkItem)?
 
     package override func scrollWheel(with event: NSEvent) {
+        // On its empty chrome this view is the event's first receiver (`NodeView.hitTest`): its node's
+        // `wheel` listeners hear it here, once per event, and may prevent a move. A lift has no move to
+        // prevent, and the gesture it ends needs it.
+        if pointerOwner?.wheel(event) == true, event.scrollingDeltaX != 0 || event.scrollingDeltaY != 0 { return }
         let moving: NSEvent.Phase = [.began, .changed]
         trackPhase = !event.momentumPhase.intersection(moving).isEmpty ? "d" : !event.phase.intersection(moving).isEmpty ? "t" : "-"
         defer { trackPhase = "-" }
@@ -440,14 +491,15 @@ package final class ChainingScrollView: NSScrollView {
         let phased = !(event.phase.isEmpty && event.momentumPhase.isEmpty)
         let extent = self.extent
         let driver = event.cgEvent?.getIntegerValueField(.eventSourceUserData) == Self.driverMark
-        var route = routing(dx: dx, dy: dy, phased: phased, in: extent, driver: driver)
+        let route: Routing
         if phased {
             let began = event.phase.contains(.began) && event.momentumPhase.isEmpty
             let over = event.momentumPhase.contains(.ended) || event.momentumPhase.contains(.cancelled)
                 || event.phase.contains(.cancelled)
             let owned = Self.latch.chosen
             route = Self.latched(&Self.latch, view: self, began: began, over: over,
-                                 moving: dx != 0 || dy != 0, routing: route)
+                                 moving: dx != 0 || dy != 0,
+                                 routing: self.routing(dx: dx, dy: dy, phased: true, in: extent, driver: driver))
             // A `began` with no delta is nobody's yet and is dropped where it
             // lands. The scroller that comes to own the gesture hands it to
             // AppKit first, so the gesture AppKit runs has its beginning; the
@@ -463,6 +515,8 @@ package final class ChainingScrollView: NSScrollView {
                 return
             }
             if over { Self.unsentBegan = nil }
+        } else {
+            route = routing(dx: dx, dy: dy, phased: false, in: extent, driver: driver)
         }
         noteDrag(event, delta: CGPoint(x: dx, y: dy), taken: route == .appKit || route == .here)
         let unphased = event.phase.isEmpty && event.momentumPhase.isEmpty, before = contentView.bounds.origin
@@ -538,6 +592,12 @@ final class EveryEventClipView: RangeClipView {
 }
 
 extension NSScrollView {
+    fileprivate var documentOverflow: CGSize {
+        let document = documentView?.frame.size ?? .zero
+        let visible = contentView.bounds.size
+        return CGSize(width: document.width - visible.width, height: document.height - visible.height)
+    }
+
     /// Whether every event of a gesture comes through `scrollWheel(with:)` on
     /// the main thread.
     var takesEveryWheelEvent: Bool { contentView is EveryEventClipView }

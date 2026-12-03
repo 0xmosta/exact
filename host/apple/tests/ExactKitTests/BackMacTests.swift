@@ -16,13 +16,14 @@ final class BackMacTests: XCTestCase {
     /// order from id 3, each `(key, presentation)`; the root names
     /// `selected`. Every route holds a text; `control` puts an authored
     /// Back control (id 20) in the last route.
-    private func fixture(routes: [(String, String?)] = [("b", nil)], selected: String, control: Bool = false, toolbar: Bool = false) -> Presenter {
+    private func fixture(routes: [(String, String?)] = [("b", nil)], selected: String, control: Bool = false,
+                         toolbar: Bool = false, session: ExactSession? = nil) -> Presenter {
         _ = NSApplication.shared
-        let p = Presenter()
+        let p = session?.presenter ?? Presenter()
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.titled, .closable], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.title = "Original"
-        window.contentView = p.viewport
+        window.contentView = session.map { ExactView(session: $0) as NSView } ?? p.viewport
         var ops: [[String: Any]] = [
             ["op": "create", "id": 1, "kind": "view", "props": ["navigationBack": "back", "navigationKey": selected]],
             ["op": "frame", "id": 1, "x": 0, "y": 0, "w": 400, "h": 300],
@@ -399,6 +400,66 @@ final class BackMacTests: XCTestCase {
         select("a", in: p)
         XCTAssertFalse(p.backSwipeHost.swiped(deltaX: 1), "nowhere to go back to")
         XCTAssertFalse(p.backSwipeHost.scroll(began, enabled: true))
+    }
+
+    /// A sideways strip inside a vertical scroller: with no history it keeps
+    /// a pull back from its start and AppKit bands it; with a way back that
+    /// pull goes up to the swipe's tracking, as AppKit's own scroll view
+    /// passes it (`wantsScrollEventsForSwipeTracking(on:)`), while a pull on
+    /// from its far end, with nothing ahead, is still AppKit's to band.
+    func testAHorizontalStripAtItsStartChainsToBackSwipeTracking() throws {
+        _ = NSApplication.shared
+        let session = ExactApp.shared.makeSession(label: "strip-back")
+        defer { session.destroy() }
+        let p = fixture(selected: "a", control: true, session: session)
+        p.apply(wireBatch([
+            ["op": "create", "id": 40, "kind": "scroll", "style": ["overflow_x": "hidden", "overflow_y": "scroll"]],
+            ["op": "create", "id": 41, "kind": "scroll", "style": ["overflow_x": "scroll", "overflow_y": "hidden"]],
+            ["op": "children", "id": 2, "ids": [40]], ["op": "children", "id": 40, "ids": [41]],
+            ["op": "frame", "id": 40, "x": 0, "y": 50, "w": 350, "h": 220],
+            ["op": "frame", "id": 41, "x": 0, "y": 0, "w": 300, "h": 100],
+            ["op": "content", "id": 40, "w": 350, "h": 600],
+            ["op": "content", "id": 41, "w": 600, "h": 100]]))
+        let strip = try XCTUnwrap(p.views[41]?.scroll)
+        let root = strip.extent
+        XCTAssertFalse(p.navigationHost.canGoBack)
+        XCTAssertFalse(p.navigationHost.canGoForward)
+        XCTAssertGreaterThan(root.maxX, 0)
+        XCTAssertEqual(root.origin.x, 0)
+        XCTAssertTrue(root.chains(.vertical, 20))
+        XCTAssertFalse(root.chains(.horizontal, 20))
+        XCTAssertEqual(strip.routing(dx: 20, dy: 0, phased: true, in: root), .appKit)
+
+        p.apply(wireBatch([["op": "children", "id": 2, "ids": []], ["op": "children", "id": 3, "ids": [20, 40]]]))
+        select("b", in: p)
+        XCTAssertTrue(p.navigationHost.canGoBack)
+        let pushed = strip.extent
+        XCTAssertEqual(pushed.origin.x, 0)
+        let enabled = NSEvent.isSwipeTrackingFromScrollEventsEnabled
+        XCTAssertEqual(pushed.chains(.horizontal, 20), enabled)
+        XCTAssertEqual(strip.routing(dx: 20, dy: 0, phased: true, in: pushed), enabled ? .chain : .appKit)
+        var far = pushed
+        far.origin.x = far.maxX
+        XCTAssertFalse(p.navigationHost.canGoForward)
+        XCTAssertFalse(far.chains(.horizontal, -20))
+        XCTAssertEqual(strip.routing(dx: -20, dy: 0, phased: true, in: far), .appKit)
+        guard enabled else { throw XCTSkip("Swipe between pages is disabled in System Settings") }
+
+        var tracked = 0, pressed: [UInt32] = []
+        p.onPress = { pressed.append($0) }
+        p.backSwipeHost.track = { _, _, _, handler in
+            tracked += 1
+            handler(0.4, .changed, false); handler(0.8, .ended, false); handler(1, [], true)
+        }
+        defer { ChainingScrollView.latch = .init() }
+        window.orderFrontRegardless()
+        let at = strip.convert(NSPoint(x: strip.bounds.midX, y: strip.bounds.midY), to: nil)
+        let began: Int64 = 1, changed: Int64 = 2, ended: Int64 = 4
+        let previousWheel = strip.wheelAt
+        XCTAssertTrue(Agent.wheel([(began, -20, 0), (changed, -40, 0), (ended, 0, 0)], gesture: true, at: at, in: window, flags: []))
+        XCTAssertGreaterThan(strip.wheelAt, previousWheel, "the window delivered the gesture to the strip")
+        XCTAssertEqual(tracked, 1)
+        XCTAssertEqual(pressed, [20])
     }
 
     /// AppKit's button numbers as DOM's (UI Events): left, right, middle,

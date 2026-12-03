@@ -214,9 +214,17 @@ public final class ExactView: NSView {
     /// The trackpad's swipe back from a pushed route, or forward to where
     /// Back left (LLP 1115.000 D5.1, D5.5, `BackSwipe`): the page's scroll
     /// view passes a sideways gesture up here when it is pinned for it and
-    /// this says a swipe may be tracked.
+    /// this says a swipe may be tracked. Under the agent none is
+    /// (`BackSwipe.scroll`), so a scroller pulled at its edge keeps the pull.
     public override func wantsScrollEventsForSwipeTracking(on axis: NSEvent.GestureAxis) -> Bool {
-        axis == .horizontal && (session.presenter.navigation.canGoBack || session.presenter.navigation.canGoForward)
+        !ExactEnv.agentMode && axis == .horizontal
+            && (session.presenter.navigation.canGoBack || session.presenter.navigation.canGoForward)
+    }
+    /// Whether a pull of `delta` on `axis` would begin a swipe `BackSwipe` tracks: sideways, toward a side
+    /// history can go (a positive delta is Back's, `BackSwipe.way`). AppKit's question above has no direction.
+    func tracksSwipe(on axis: NSEvent.GestureAxis, delta: CGFloat) -> Bool {
+        guard !ExactEnv.agentMode, NSEvent.isSwipeTrackingFromScrollEventsEnabled, axis == .horizontal else { return false }
+        return delta > 0 ? session.presenter.navigation.canGoBack : session.presenter.navigation.canGoForward
     }
     public override func scrollWheel(with event: NSEvent) {
         if !session.presenter.backSwipe.scroll(event) { super.scrollWheel(with: event) }

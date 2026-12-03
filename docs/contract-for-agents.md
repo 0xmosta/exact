@@ -7816,7 +7816,9 @@ past the end, and `wheel 0 0 release` lifts it; a drive that ends with a hold
 open lifts it too. These need the terminal's Accessibility grant (System
 Settings › Privacy & Security) and a window that is on screen; without either
 the operation fails and says why. A pull that starts at a scroller's end goes to
-the scroller around it, so one from the end of the outermost moves nothing.
+the scroller around it that scrolls on that axis (`overscroll-behavior: auto`);
+with none around, or under `contain`, the scroller bands where it is, and under
+`none` nothing moves.
 
 `tap <scroller> wheel 0 600 paced` plays a fling inside the app instead, one
 continuous wheel event per frame at the screen's rate: the finger's travel over
