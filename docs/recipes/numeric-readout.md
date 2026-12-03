@@ -50,5 +50,8 @@ test "the total grows"
 - Android follows the default text paint at the displayed size. On Android 10 with Roboto at 12 sp and 320 dpi, the native `8` advances 14 px and the other tabular digits advance 13 px.
 - Tabular digits stabilize equal-length digit changes, not `99` → `100`; reserve
   space for the formatted range when adjacent content must stay still.
+- `-exact-content-transition="numeric"` rolls the digits that changed, as SwiftUI's
+  numeric text does: see [rolling digits](../contract-for-agents.md#rolling-digits)
+  for the hosts that roll.
 - Give the readout an `aria-label` that says what the number is; VoiceOver reads the
   label, not the digits alone.

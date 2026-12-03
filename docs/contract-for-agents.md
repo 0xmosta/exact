@@ -1190,6 +1190,32 @@ Check the actual font, locale and host, including fallback digits, `11` → `88`
 locale-aware formatting and accessible labels. See
 [a numeric readout](recipes/numeric-readout.md) for sizing.
 
+### Rolling digits
+
+`-exact-content-transition="numeric"` on a `text` rolls each digit that changed when
+its string changes, as SwiftUI's numeric text does (LLP 1077 D15). When the number
+rose, each new digit comes in from above as the old one leaves below; when it fell, it
+comes in from below. Under `numeric-countdown` a new digit always comes in from below.
+The host compares the number it drew last with the new one, so the app states no
+direction and writes no animation.
+
+```contract
+component App
+  state count = 124
+  action add
+    count = count + 1
+  view
+    column gap=12 padding=24
+      text `${count}` font-variant-numeric="tabular-nums" -exact-content-transition="numeric" testId="count"
+      button "Add" press=add testId="add"
+```
+
+Use it for a value that changes in place, with `tabular-nums` so that the digits which
+stay keep their place. iOS, tvOS, Android, Linux and Windows roll each digit. macOS and
+the web change the number in place, as every host does under Reduce Motion. Android,
+Linux and Windows also change in place a paragraph of more than one line and
+right-to-left text.
+
 ### Content components: `exact:content`
 
 The platform answers the controls and the chrome; the app's own content is the
