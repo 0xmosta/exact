@@ -136,8 +136,14 @@ pub enum BlockShown {
     /// As its stack shows it: live when it is the top.
     #[default]
     InStack,
-    /// Beside the top, live: a split's list column beside its detail.
+    /// Beside the top, live: a split's list column beside its detail, which a
+    /// point meets in front of the stack's last route, whose view spans the
+    /// list's column on iOS 26.
     Beside,
+    /// Beside the top, live, in a column of its own that the top's does not
+    /// span: a painted split's list beside its detail's pane, which a point
+    /// meets in its place among its siblings, as the host draws it.
+    Alongside,
     /// Under a pane shown over it, not live though shown: a split's detail
     /// under the list that overlays it, and a split's columns under a sheet.
     Under,
@@ -840,6 +846,32 @@ impl Kernel {
         Ok(changed)
     }
 
+    /// Why [`Kernel::set_host_block`] would refuse `block` for the box `slot`: nonfinite or
+    /// negative lengths, a root, an inline run, or an ordinary box while a content region is
+    /// registered.
+    pub(super) fn check_host_block(&self, slot: u32, block: HostBlock) -> Result<(), KernelError> {
+        let lengths = [block.width.length(), block.height.length()];
+        if !lengths.iter().all(|l| l.is_finite() && *l >= 0.0) {
+            return Err(LayoutError::InvalidOffer.into());
+        }
+        let refused = if self.arena.is_root(slot) {
+            Some("a root is laid out in its offer")
+        } else if self.arena.in_paragraph(slot) {
+            Some("an inline run or image has no box of its own")
+        } else if self.region.is_some()
+            && !self.arena.top_layer_slots.contains(slot)
+            && self.arena.props(slot).str(crate::PropId::SemanticTag) != Some("dialog")
+        {
+            Some("only a top-layer or dialog block while a content region is registered")
+        } else {
+            None
+        };
+        match refused {
+            Some(why) => Err(LayoutError::HostBlock(why).into()),
+            None => Ok(()),
+        }
+    }
+
     /// Give `view` a containing block, or take it back (`None`): at the next
     /// layout its subtree is laid out in the block, or in its parent again
     /// (in the viewport for a top-layer box, the block the kernel implies).
@@ -856,25 +888,7 @@ impl Kernel {
             .slot_of(view)
             .ok_or(LayoutError::UnknownView(view))?;
         if let Some(b) = block {
-            let lengths = [b.width.length(), b.height.length()];
-            if !lengths.iter().all(|l| l.is_finite() && *l >= 0.0) {
-                return Err(LayoutError::InvalidOffer.into());
-            }
-            let refused = if self.arena.is_root(slot) {
-                Some("a root is laid out in its offer")
-            } else if self.arena.in_paragraph(slot) {
-                Some("an inline run or image has no box of its own")
-            } else if self.region.is_some()
-                && !self.arena.top_layer_slots.contains(slot)
-                && self.arena.props(slot).str(crate::PropId::SemanticTag) != Some("dialog")
-            {
-                Some("only a top-layer or dialog block while a content region is registered")
-            } else {
-                None
-            };
-            if let Some(why) = refused {
-                return Err(LayoutError::HostBlock(why).into());
-            }
+            self.check_host_block(slot, b)?;
         }
         let before = self.arena.blocks.get(slot);
         let hosted = self.arena.hosted_readout(slot);

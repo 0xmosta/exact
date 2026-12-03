@@ -854,20 +854,30 @@ impl<D: DataSource> Presenter<D> {
         out
     }
 
+    /// The bounds of each zoom's route, as the stage last drew it, and those the crossing under way started from.
+    #[cfg(test)]
+    pub(in crate::presenter) fn zoom_bounds(&self) -> (Vec<Rect4>, Option<Rect4>) {
+        let crossing =
+            (self.stage.shift.as_ref()).and_then(|s| s.container.as_ref().map(|c| c.route));
+        (
+            self.stage.zooms.iter().map(|z| z.bounds).collect(),
+            crossing,
+        )
+    }
+
     /// What the painter's stage draws this frame.
     pub(super) fn stage_paint(&mut self) -> Stage {
         let mut stage = Stage::default();
-        let kernel = self.host.kernel();
-        for source in &mut self.stage.zooms {
-            if let Some(n) = kernel.node_by_key(source.route) {
-                source.bounds = (
-                    n.frame.x - self.page.0,
-                    n.frame.y - self.page.1,
-                    n.frame.width,
-                    n.frame.height,
-                );
+        // Each zoom's route where it lies in the page, through a split's column where it lies in one
+        let frames: Vec<_> = (self.stage.zooms.iter())
+            .map(|z| (self.host.kernel().node_by_key(z.route)).and_then(|n| self.pane_frame(n.id)))
+            .collect();
+        for (source, frame) in self.stage.zooms.iter_mut().zip(frames) {
+            if let Some(f) = frame {
+                source.bounds = (f.x - self.page.0, f.y - self.page.1, f.width, f.height);
             }
         }
+        let kernel = self.host.kernel();
         let stack: Vec<ViewId> = self
             .host
             .shown_stack()

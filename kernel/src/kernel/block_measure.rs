@@ -1,6 +1,7 @@
 //! `Kernel::measure_block`: the size a block root would take in another block, laid out in a copy.
 
 use super::*;
+use crate::{HostCover, OwnerUpdate};
 
 impl Kernel {
     /// The used size `view`'s subtree would have in `block`, had its host
@@ -25,6 +26,35 @@ impl Kernel {
         view: ViewId,
         block: HostBlock,
     ) -> Result<BlockMeasure, KernelError> {
+        self.measure_in(view, block, None)
+    }
+
+    /// [`Kernel::measure_block`] for the owner `view` would root in `block`, with what its host
+    /// would change with that block (LLP 1123 D9, "Moving edges"): `update`, the owner update it
+    /// would send, which the copy takes whole as [`Kernel::update_owner`] takes it, and `covers`,
+    /// the covers it would set or clear ([`Kernel::set_host_cover`]). A host deciding whether to
+    /// show an owner in an allocation weighs it so, and then gives the block, the covers and the
+    /// update together: until then the owner keeps every field, its largest band and its readers'
+    /// inputs, and the geometry facts never read the copy (D6). `view` may hold no block yet, as a
+    /// route the host has not made an owner. Refuses what [`Kernel::check_owner_update`] refuses.
+    pub fn measure_owner(
+        &mut self,
+        view: ViewId,
+        block: HostBlock,
+        update: OwnerUpdate,
+        covers: &[(ViewId, Option<HostCover>)],
+    ) -> Result<BlockMeasure, KernelError> {
+        self.check_owner_update(view, &update)?;
+        self.measure_in(view, block, Some((update, covers)))
+    }
+
+    /// [`Kernel::measure_block`], with a candidate owner update and covers applied in the copy.
+    fn measure_in(
+        &mut self,
+        view: ViewId,
+        block: HostBlock,
+        candidate: Option<(OwnerUpdate, &[(ViewId, Option<HostCover>)])>,
+    ) -> Result<BlockMeasure, KernelError> {
         let slot = self
             .arena
             .slot_of(view)
@@ -33,7 +63,8 @@ impl Kernel {
         if !lengths.iter().all(|l| l.is_finite() && *l >= 0.0) {
             return Err(LayoutError::InvalidOffer.into());
         }
-        if !self.arena.blocks.holds(slot) {
+        // An owner is weighed from no block too: its first is the copy's
+        if candidate.is_none() && !self.arena.blocks.holds(slot) {
             return Err(
                 LayoutError::HostBlock("only a block's root is measured in a block").into(),
             );
@@ -63,10 +94,16 @@ impl Kernel {
             return Err(LayoutError::HostBlock("a layout is due first").into());
         }
         let placing = self.arena.blocks.given(slot).is_none();
+        // A candidate's block is refused where its host's would be, before the copy, which holds no content region
+        if candidate.is_some() {
+            self.check_host_block(slot, block)?;
+        }
         let (mut arena, mut trial) = (self.arena.trial_copy(), tree.clone());
-        arena.blocks.set(slot, Some(block));
-        trial.restyle(&arena, slot, node);
-        trial.mark_dirty(node);
+        if candidate.is_none() {
+            arena.blocks.set(slot, Some(block));
+            trial.restyle(&arena, slot, node);
+            trial.mark_dirty(node);
+        }
         // Lay the copies out in place of the kernel's own, so that the
         // readers under the root solve as a layout solves them (LLP 1123
         // D9), and with no content region, whose accepted content a
@@ -76,16 +113,30 @@ impl Kernel {
             self.layout.replace(Box::new(trial)),
             self.region.take(),
         );
+        // A candidate's block is given in the copy as its host gives it (`set_host_block`), the
+        // readers a holder it changes moves measured again
+        let given = match &candidate {
+            Some(_) => self.set_host_block(view, Some(block)),
+            None => Ok(()),
+        };
         // Derive in the copies what giving the block derives below a box the trial starts
         // placing: the readers of native targets and owner segments where it becomes an owner,
         // else those of owner segments alone
-        if placing {
+        if placing && given.is_ok() {
             match owns(&self.arena, slot) {
                 true => self.targets_moved(slot),
                 false => self.segments_moved(slot),
             }
         }
-        let measured = self.measure_trial(slot, node, block);
+        let measured = match candidate {
+            Some((update, covers)) => given
+                .and_then(|_| {
+                    (covers.iter()).try_for_each(|(id, cover)| self.set_host_cover(*id, *cover))
+                })
+                .and_then(|_| self.apply_owner_update(view, update))
+                .and_then(|_| self.measure_trial(slot, node, block)),
+            None => self.measure_trial(slot, node, block),
+        };
         let trial = std::mem::replace(&mut self.arena, kept.0);
         (self.layout, self.region) = (kept.1, kept.2);
         // A measurer may hold what the trial measured under the text
@@ -130,6 +181,7 @@ impl Kernel {
         let clear = self.arena.blocks.held(slot).map_or([0.0; 4], |b| b.cleared);
         Ok(BlockMeasure {
             used: used_in(block, clear, &l),
+            origin: (clear[3] + l.location.x, clear[0] + l.location.y),
             border: (l.size.width, l.size.height),
             margin: [l.margin.top, l.margin.right, l.margin.bottom, l.margin.left],
         })
@@ -142,6 +194,8 @@ impl Kernel {
 pub struct BlockMeasure {
     /// The used size, as `host_block_size` reads it.
     pub used: (f32, f32),
+    /// Where the border box lies in the block, from the block's top left corner.
+    pub origin: (f32, f32),
     /// The border box's width and height.
     pub border: (f32, f32),
     /// The margins, top, right, bottom and left.

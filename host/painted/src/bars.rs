@@ -219,7 +219,8 @@ impl<D: DataSource> Host<D> {
             wanted.extend(placed.into_iter().map(|id| (id, HostCover::Whole)));
         }
         let (mut routes, mut tabs, mut stacks) = (Vec::new(), None, Vec::new());
-        let (mut locals, mut bands) = (BTreeMap::new(), BTreeMap::new());
+        let (mut locals, mut bands, mut chrome) =
+            (BTreeMap::new(), BTreeMap::new(), BTreeMap::new());
         if let (Some(root), Some((above, below, foot))) = (root, room) {
             let back = kernel
                 .node(root)
@@ -367,11 +368,11 @@ impl<D: DataSource> Host<D> {
                         });
                     }
                     let frame = node.frame;
-                    // A detail's frame is local to its pane. Other route frames are in the page.
-                    let pane = split
-                        .filter(|s| s.block(*route))
-                        .map_or((0., 0.), |s| (s.pane().0, s.pane().1));
-                    let (x, y) = (frame.x + pane.0, frame.y + pane.1);
+                    // A split route's frame is local to its column. Other route frames are in the page.
+                    let column = split
+                        .and_then(|s| s.column(*route))
+                        .map_or((0., 0.), |c| (c.0, c.1));
+                    let (x, y) = (frame.x + column.0, frame.y + column.1);
                     let (left, right) = sides(x, x + frame.width);
                     let (unsafe_top, unsafe_bottom) = vertical(y, y + frame.height);
                     let transparent = node.props.str(PropId::NavigationBar) == Some("transparent");
@@ -390,6 +391,7 @@ impl<D: DataSource> Host<D> {
                     let band_top = if transparent { 0.0 } else { top.max(env.top) };
                     let band = [band_top, env.right, below.max(env.bottom), env.left];
                     bands.insert(*route, band);
+                    chrome.insert(*route, [top, 0.0, below, 0.0]);
                     if top > 0.0 || below > 0.0 {
                         locals.insert(*route, band);
                     }
@@ -420,7 +422,7 @@ impl<D: DataSource> Host<D> {
         }
         let bars = &mut self.navigation.bars;
         (bars.root, bars.routes, bars.tabs, bars.stacks) = (root, routes, tabs, stacks);
-        bars.bands = bands;
+        (bars.bands, bars.chrome) = (bands, chrome);
         let held_locals = std::mem::replace(&mut bars.locals, locals);
         let before = std::mem::replace(&mut bars.covers, wanted);
         self.navigation.lifted = (self.navigation.bars.covers.iter())

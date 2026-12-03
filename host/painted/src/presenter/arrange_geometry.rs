@@ -91,11 +91,11 @@ impl<D: DataSource> Presenter<D> {
             (list.frame.height - top - bottom).max(0.),
         );
         let mut clip = intersect(port, (0., 0., self.viewport.0, self.viewport.1));
-        if self.pane_root(list.id).is_some() {
+        if let Some(root) = self.pane_root(list.id) {
             let split = self.host.navigation.split.active.as_ref()?;
             let parent = kernel.node(split.within)?;
             let base = self.arrange_base(parent.key)?;
-            let pane = split.pane();
+            let pane = split.column(root)?;
             // The pane scrolls with the routes' parent, as paint and placement move it.
             let (sx, sy) = self.scroll_of(split.within);
             clip = intersect(

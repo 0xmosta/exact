@@ -165,6 +165,19 @@ impl Kernel {
             .reports
             .owner_changes(view, &update)
             .then(|| update.clone());
+        let owed = self.apply_owner_update(view, update)?;
+        if let Some(kept) = kept {
+            self.reports.owner(view, kept, owed);
+        }
+        Ok(owed)
+    }
+
+    /// Every field of `update`, checked, set for `view`'s owner; whether a layout is owed.
+    pub(super) fn apply_owner_update(
+        &mut self,
+        view: ViewId,
+        update: OwnerUpdate,
+    ) -> Result<bool, KernelError> {
         let mut owed = self.set_owner_targets(view, update.targets)?;
         owed |= self.set_owner_margins(view, update.margins)?;
         owed |= self.set_owner_segments(view, update.segments)?;
@@ -179,9 +192,6 @@ impl Kernel {
         owed |= slot.is_some_and(|s| self.track_band(Some(s), update.configuration));
         if let Some(s) = slot {
             self.set_regions(Some(s), update.regions);
-        }
-        if let Some(kept) = kept {
-            self.reports.owner(view, kept, owed);
         }
         Ok(owed)
     }

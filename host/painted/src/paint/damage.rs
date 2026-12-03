@@ -165,17 +165,16 @@ impl Painter {
             let pane = self.split.as_ref().and_then(|s| {
                 std::iter::successors(Some(n.id), |id| kernel.node(*id)?.parent)
                     .find(|id| s.block(*id) || *id == s.root)
-                    .map(|root| (s, s.block(root)))
+                    .map(|root| (s, root))
             });
-            let clip = pane.map(|(s, detail)| {
-                if detail {
-                    let pane = s.pane();
-                    f.x += pane.0;
-                    f.y += pane.1;
-                    pane
-                } else {
-                    (s.rect.0, s.rect.1, s.list_width, s.rect.3)
+            // A split route in a block of its own lies at its frame in its column; the list without one, in the page
+            let clip = pane.map(|(s, root)| match s.column(root) {
+                Some(column) => {
+                    f.x += column.0;
+                    f.y += column.1;
+                    column
                 }
+                None => s.list(),
             });
             let mut rects = vec![(f.x, f.y, f.width, f.height)];
             // A paragraph may overflow its box or resize a scrollbar outside

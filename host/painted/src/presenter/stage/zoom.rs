@@ -179,11 +179,13 @@ impl<D: DataSource> Presenter<D> {
                 .str(PropId::NavigationSource)
                 .filter(|s| !s.is_empty())?
                 .to_owned();
+            // In the page, through a split's column where the route lies in one
+            let frame = self.pane_frame(route.id)?;
             let bounds = (
-                route.frame.x - self.page.0,
-                route.frame.y - self.page.1,
-                route.frame.width,
-                route.frame.height,
+                frame.x - self.page.0,
+                frame.y - self.page.1,
+                frame.width,
+                frame.height,
             );
             if bounds.2 <= 0.0 || bounds.3 <= 0.0 {
                 return None;

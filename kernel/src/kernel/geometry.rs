@@ -427,7 +427,7 @@ impl Kernel {
 
     /// Used margins from the last layout, including percentages resolved
     /// against the containing block's content width (CSS 2.1 §8.3).
-    pub(crate) fn resolved_margins(&self, key: NodeKey) -> Option<[f32; 4]> {
+    pub fn resolved_margins(&self, key: NodeKey) -> Option<[f32; 4]> {
         let slot = self.arena.resolve(key)?;
         let tree = self.layout.as_deref().and_then(LayoutMirror::tree_ref)?;
         let margin = tree.layout(self.arena.taffy(slot)?).margin;

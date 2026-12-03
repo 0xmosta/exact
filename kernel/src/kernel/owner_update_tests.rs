@@ -583,6 +583,95 @@ fn an_observed_max_reader_keeps_the_largest_band_of_its_configuration() {
 }
 
 #[test]
+fn an_owner_weighed_in_another_allocation_takes_its_update_there_and_keeps_its_own() {
+    // 3, 10 points tall, pads by its top observation under `observed-max` in 2, whose height
+    // follows it in a block of at most 844. Configuration 1 holds 100 while the band is 50; in a
+    // copy with configuration 2 and a 20-point band it pads by 20, and with configuration 1 by
+    // the 100 that configuration holds; the owner keeps its own, and nothing is reported. A cover in
+    // the copy and a box weighed from no block of its own change nothing either
+    let mut ops = create(3..=3);
+    let track = [
+        (StyleId::Height, "10"),
+        (StyleId::SafeAreaTrack, "observed-max"),
+    ];
+    ops.push(style(
+        3,
+        vec![(StyleId::PaddingTop, observed(Edge::Top, None))],
+        &track,
+    ));
+    ops.extend([children(1, &[2]), children(2, &[3])]);
+    let mut k = owner(390.0, 844.0, ops);
+    let band = |top: f32, configuration: u64| OwnerUpdate {
+        band: Some([top, 0.0, 0.0, 0.0]),
+        configuration: Some(configuration),
+        ..OwnerUpdate::default()
+    };
+    k.update_owner(2, band(100.0, 1)).unwrap();
+    k.update_owner(2, band(50.0, 1)).unwrap();
+    lay_out(&mut k);
+    assert_eq!(top(&k, 3), 100.0);
+    let revision = k.facts_revision();
+    let candidate = block(BlockAxis::Is(320.0), BlockAxis::AtMost(844.0));
+    let elsewhere = k.measure_owner(2, candidate, band(20.0, 2), &[]).unwrap();
+    assert_eq!(
+        elsewhere.border.1, 30.0,
+        "its configuration starts from its band"
+    );
+    let here = k.measure_owner(2, candidate, band(20.0, 1), &[]).unwrap();
+    assert_eq!(here.border.1, 110.0, "the owner's holds its largest");
+    // Its covers too, and a box that holds no block yet, which the copy gives one
+    let covered = k.measure_owner(
+        2,
+        candidate,
+        band(20.0, 2),
+        &[(3, Some(crate::HostCover::Whole))],
+    );
+    assert_eq!(
+        covered.unwrap().border.1,
+        0.0,
+        "a box the cover replaces takes no room"
+    );
+    let unblocked = k.measure_owner(
+        3,
+        block(BlockAxis::Is(200.0), BlockAxis::AtMost(844.0)),
+        band(20.0, 3),
+        &[],
+    );
+    assert_eq!(unblocked.unwrap().border.0, 200.0);
+    assert_eq!(k.host_block(3), None, "and keeps none");
+    assert_eq!(k.facts_revision(), revision, "nothing is reported");
+    lay_out(&mut k);
+    assert_eq!(top(&k, 3), 100.0, "the owner keeps its own");
+    assert_eq!(k.observation(3).map(|o| o[0]), Some(Some(50.0)));
+}
+
+#[test]
+fn an_owner_weighed_from_no_block_reads_its_own_band_not_its_holders() {
+    // 3, at 0 in 2, is 300 points wide plus its left observation, which 2's 40-point band gives
+    // it: 340. Weighed in a block of its own with a band of 0 it is 300, its reading of 2's band
+    // gone with 2 as its holder
+    let width = Node::Sum(vec![px(300.0), observed(Edge::Left, None)]);
+    let mut ops = create(3..=3);
+    ops.push(style(
+        3,
+        vec![(StyleId::Width, width)],
+        &[(StyleId::Height, "10")],
+    ));
+    ops.extend([children(1, &[2]), children(2, &[3])]);
+    let mut k = owner(390.0, 844.0, ops);
+    let band = |left: f32| OwnerUpdate {
+        band: Some([0.0, 0.0, 0.0, left]),
+        ..OwnerUpdate::default()
+    };
+    k.update_owner(2, band(40.0)).unwrap();
+    lay_out(&mut k);
+    assert_eq!(frame(&k, 3).2, 340.0);
+    let candidate = block(BlockAxis::Is(320.0), BlockAxis::AtMost(844.0));
+    let weighed = k.measure_owner(3, candidate, band(0.0), &[]).unwrap();
+    assert_eq!(weighed.border.0, 300.0);
+}
+
+#[test]
 fn a_reserved_region_of_negative_size_refuses_the_update() {
     let mut k = owner(390.0, 844.0, create(3..=3));
     lay_out(&mut k);

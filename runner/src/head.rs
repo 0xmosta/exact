@@ -282,8 +282,12 @@ fn beside_a_pane(kernel: &Kernel, root: &HeadNode<'_>, route: ViewId) -> bool {
     };
     // A host that lays a route out in a block of its own and shows it beside
     // the stack's top says so: on iOS a split's list, and the detail beside
-    // its inspector (LLP 1127).
-    if kernel.host_block_shown(route) == BlockShown::Beside {
+    // its inspector (LLP 1127); on the painted hosts a split's list in its
+    // column.
+    if matches!(
+        kernel.host_block_shown(route),
+        BlockShown::Beside | BlockShown::Alongside
+    ) {
         return true;
     }
     let mut stack = parent

@@ -251,6 +251,8 @@ pub struct Projection {
     /// top right bottom left, barred or not: the room its local insets
     /// carry, or the window's insets where it has no bar.
     pub(crate) bands: BTreeMap<ViewId, [f32; 4]>,
+    /// Each stacked route's room its own bars take, top right bottom left, without the window's insets.
+    pub(crate) chrome: BTreeMap<ViewId, [f32; 4]>,
 }
 
 impl Navigation {
@@ -396,6 +398,11 @@ impl Navigation {
                 })
             })
             .collect()
+    }
+
+    /// Hidden and inert for the route `id` as the stacks' projection last left it, before a split speaks for its list.
+    pub(crate) fn projected(&self, id: ViewId) -> (bool, bool) {
+        self.routes.get(&id).copied().unwrap_or_default()
     }
 
     pub fn visibility(&self, kernel: &Kernel, id: ViewId) -> (bool, bool) {

@@ -129,8 +129,10 @@ impl<D: DataSource> Presenter<D> {
         if let Some(said) = node.props.bool(PropId::AccessibilityDisabled) {
             scope.disabled = said;
         }
-        // A split's list route keeps the window's width; what shows of it is
-        // its column, the clip paint gave its box, which no scroll inside it moves.
+        // What shows of a split's list route is its column, the clip paint gave
+        // its box, which no scroll inside it moves: on the legacy layout the
+        // route keeps the page's width, and under the owner layout its block is
+        // the column.
         if self.host.navigation.split.active.as_ref().map(|s| s.root) == Some(id) {
             if let Some((x, y, w, h)) = b.boxes.get(&id).and_then(|p| p.clip) {
                 let column = (x + scope.shift.0, y + scope.shift.1, w, h);
