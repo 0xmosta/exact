@@ -276,6 +276,7 @@ export const searchSuggestions: { title: string; routes: string[] }[] = [
 ];
 
 export const headTitles: Record<string, string> = {
+  '/recipes/authenticated-images': 'Recipe: Authenticated images and presigned URLs',
   '/recipes/declared-source': 'Recipe: a read declared in Contract',
   '/recipes/keep-a-playing-video': 'Recipe: a video that keeps playing into its detail',
   '/recipes/porting-and-release': 'Recipe: porting an app and its release build',
