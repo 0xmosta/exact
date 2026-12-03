@@ -651,7 +651,7 @@ public final class Agent {
     /// empty, is a fixed mark whatever its length — the runner's
     /// `agent::MASKED`, by its rule (`agent::shown_value`).
     static func shownValue(_ value: String, of v: NodeView) -> String {
-        v.props["type"] == "password" && v.kind != "textarea" && !value.isEmpty ? "•••" : value
+        v.isPasswordField && !value.isEmpty ? "•••" : value
     }
 
     /// A field's or a text area's row with its editor's text as its `value`,

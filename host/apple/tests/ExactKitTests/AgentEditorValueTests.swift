@@ -48,17 +48,17 @@ final class AgentEditorValueTests: XCTestCase {
             try XCTUnwrap(agent.decorateTree(["nodes": rows])["nodes"] as? [[String: Any]]).map { try XCTUnwrap(($0["props"] as? [String: Any])?["value"] as? String) }
         }
         XCTAssertEqual(try values(), ["A", "A", "A", "•••", "A", "A"])
-        for field in fields { try type("abc", in: try XCTUnwrap(p.views[UInt32(field.id)]), window) }
+        for field in fields { try Self.type("abc", in: try XCTUnwrap(p.views[UInt32(field.id)]), window) }
         XCTAssertEqual(try values(), ["abc", "abc", "abc", "•••", "A", "A"])
         XCTAssertEqual(fields.map { p.views[UInt32($0.id)]?.props["value"] }, ["A", "A", "A", "A"], "the bound values stand")
         // An input method's marked text is in the value, as it is in `input.value`.
         for field in fields.prefix(2) {
             let node = try XCTUnwrap(p.views[UInt32(field.id)])
-            try type("abc", in: node, window, marking: "に")
+            try Self.type("abc", in: node, window, marking: "に")
             XCTAssertEqual(try values()[field.id - 2], "abcに", field.kind)
             XCTAssertTrue(node.fieldComposing, field.kind)
         }
-        try type("", in: try XCTUnwrap(p.views[5]), window)
+        try Self.type("", in: try XCTUnwrap(p.views[5]), window)
         XCTAssertEqual(try values()[3], "", "an emptied password has no mask")
         #if os(iOS)
         // UIKit's field standing in for the input (a navigation bar's search field, a prompt's) is the editor.
@@ -72,7 +72,7 @@ final class AgentEditorValueTests: XCTestCase {
     /// `text` typed over the whole of `node`'s editor, then `marking` as an
     /// input method's marked text at its end.
     #if os(macOS)
-    @MainActor private func type(_ text: String, in node: NodeView, _ window: NSWindow, marking: String? = nil) throws {
+    @MainActor fileprivate static func type(_ text: String, in node: NodeView, _ window: NSWindow, marking: String? = nil) throws {
         XCTAssertTrue(window.makeFirstResponder(try XCTUnwrap(node.field ?? node.textArea)))
         let editor = try XCTUnwrap(window.firstResponder as? NSTextView)
         editor.selectAll(nil)
@@ -80,7 +80,7 @@ final class AgentEditorValueTests: XCTestCase {
         if let marking { editor.setMarkedText(marking, selectedRange: NSRange(location: marking.utf16.count, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0)) }
     }
     #else
-    @MainActor private func type(_ text: String, in node: NodeView, _ window: UIWindow, marking: String? = nil) throws {
+    @MainActor fileprivate static func type(_ text: String, in node: NodeView, _ window: UIWindow, marking: String? = nil) throws {
         let input: UITextInput & UIResponder = try XCTUnwrap(node.field ?? node.textArea)
         XCTAssertTrue(input.becomeFirstResponder())
         input.selectedTextRange = input.textRange(from: input.beginningOfDocument, to: input.endOfDocument)
@@ -89,4 +89,62 @@ final class AgentEditorValueTests: XCTestCase {
         if node.field != nil { node.fieldChanged() } // a field sends its control event only for a keyboard's edit
     }
     #endif
+}
+
+/// The session's state and saved trace mask text from unbound password editors.
+/// The clipboard's and an alert prompt's `type` replies mask the field's value.
+final class AgentPasswordStateTests: XCTestCase {
+    @MainActor func testStateMasksTextStoredByAnUnboundPasswordField() throws {
+        let plan = try fixturePlan("AGENT_PASSWORD_STATE")
+        #if os(macOS)
+        _ = NSApplication.shared
+        #endif
+        let session = ExactApp.shared.makeSession(label: "agent-password-state")
+        defer { session.destroy() }
+        let bounds = CGRect(x: 0, y: 0, width: 300, height: 240)
+        #if os(macOS)
+        let window = NSWindow(contentRect: bounds, styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = ExactView(session: session)
+        window.orderFront(nil)
+        defer { window.makeFirstResponder(nil); window.close() }
+        #else
+        let window = UIWindow(frame: bounds)
+        window.addSubview(session.presenter.viewport)
+        session.presenter.viewport.frame = bounds
+        window.makeKeyAndVisible()
+        defer { window.endEditing(true); window.isHidden = true }
+        #endif
+        XCTAssertNil(session.boot(plan: plan, size: bounds.size).error)
+        let presenter = session.presenter, agent = Agent(session: session)
+        func node(_ name: String) throws -> NodeView {
+            try XCTUnwrap(presenter.views.values.first { $0.props["testId"] == name })
+        }
+        func state(_ reveal: Bool) throws -> [String: String] {
+            let reply = session.agent("""
+            {"op":"state","reveal":\(reveal),"passwords":["visible"]}
+            """)
+            let object = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(reply.utf8)) as? [String: Any])
+            return try XCTUnwrap(object["slots"] as? [String: String])
+        }
+        let field = try node("pw")
+        try AgentEditorValueTests.type("hunter2", in: field, window)
+        XCTAssertNil(field.props["value"])
+        let masked = ["secret": "•••", "bound": "•••", "displayed": "•••", "publicText": "visible"]
+        XCTAssertEqual(try state(false), masked)
+        XCTAssertEqual(try state(true), ["secret": "hunter2", "bound": "pa\nss", "displayed": "pass", "publicText": "visible"])
+        let trace = try XCTUnwrap(session.traceSnapshot()["state"] as? [String: Any])
+        XCTAssertEqual(trace["slots"] as? [String: String], masked)
+        XCTAssertEqual(agent.clipboardType(field, "copy", nil)["value"] as? String, "•••")
+
+        #if os(macOS)
+        defer { presenter.alerts.reset() }
+        presenter.press(try node("open").id)
+        _ = try XCTUnwrap(presenter.alerts.presented)
+        let prompt = try node("prompt-field")
+        let typed = agent.type(["id": Int(prompt.id), "text": "prompt-secret"])
+        XCTAssertEqual(typed["value"] as? String, "•••")
+        XCTAssertEqual(prompt.editorText, "prompt-secret")
+        #endif
+    }
 }

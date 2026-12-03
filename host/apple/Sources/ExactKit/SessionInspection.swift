@@ -1,4 +1,5 @@
 import CExact
+import ExactCore
 import Foundation
 
 /// An accessibility object standing for one Exact view it is not itself.
@@ -43,12 +44,30 @@ extension ExactSession {
               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             return "{\"error\":\"malformed agent request\"}"
         }
-        if obj["op"] as? String == "pictureHold" {
+        let op = obj["op"] as? String
+        if op == "pictureHold" {
             return "{\"error\":\"pictureHold is internal to the agent\"}"
+        }
+        if op == "state" {
+            return stateReply(obj, via: exact_agent)
         }
         return runtime.ask(exact_agent, request)
     }
     #endif
+
+    /// The runner's `state` for `request` through `export`, with the text in
+    /// each live password field's editor as `passwords`: the runner shows every
+    /// string equal to one as the mark (LLP 1156.001 D6). A caller's own
+    /// `passwords` is replaced.
+    func stateReply(_ request: [String: Any] = [:], via export: (ExactRuntime, Int) -> UInt32 = exact_state) -> String {
+        var forward = request
+        forward["passwords"] = Owner.shared.callMain { presenter.passwordEditorTexts }
+        guard let data = try? JSONSerialization.data(withJSONObject: forward) else {
+            return "{\"error\":\"unencodable state request\"}"
+        }
+        return runtime.ask(export, String(decoding: data, as: UTF8.self))
+    }
+
     /// A line for the runner's journal (LLP 1012 §3; LLP 1035.001 D6).
     public func log(_ line: String) { runtime.log(line) }
     /// The number of live views the presenter holds.

@@ -208,6 +208,57 @@ async function check(dist, serve, plan) {
 engine.chromium('a JS text field shows what its input action assigned', () =>
   renderedPages(source, (_, __, dist) => check(dist, serveBuildTree)), 180000);
 
+engine.chromium('JS state masks password text until the field is removed', () => renderedPages(String.raw`
+keyframes leave
+  to opacity=0
+
+component App
+  state bound = "pa\nss"
+  state displayed = "pass"
+  state edited = ""
+  state parked = "par\nked"
+  state shown = true
+  action keep(v: string)
+    edited = v
+  action hide
+    shown = false
+  view
+    column
+      button "Hide" press=hide testId="hide"
+      input type="password" value=parked portal="nowhere"
+      if shown
+        column testId="panel" -exact-exit-animation="leave 2000ms linear both"
+          input type="password" testId="password" value=bound input=keep
+`, async (_, __, dist) => {
+  const server = createServer((req, res) => serveBuildTree(dist, req, res));
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const browser = await suiteBrowser();
+  try {
+    const page = await browser.newPage();
+    await page.goto('http://127.0.0.1:' + server.address().port + '/?agent');
+    await page.waitForFunction(() => typeof globalThis.exact?.agentSettled === 'function');
+    const field = page.locator('[data-testid="password"]');
+    const state = reveal => page.evaluate(async reveal => (await exact.agentSettled({ op: 'state', reveal })).slots, reveal);
+    expect(await field.inputValue()).toBe('pass');
+    expect(await state(false)).toMatchObject({ bound: '•••', displayed: '•••', edited: '', parked: '•••' });
+    await field.fill('draft');
+    expect(await field.inputValue()).toBe('draft');
+    expect(await state(false)).toMatchObject({ bound: '•••', displayed: '•••', edited: '•••' });
+    expect(await state(true)).toMatchObject({ bound: 'pa\nss', displayed: 'pass', edited: 'draft' });
+    const duringExit = await page.evaluate(async () => {
+      document.querySelector('[data-testid="hide"]').click();
+      const slots = (await exact.agentSettled({ op: 'state' })).slots;
+      const exiting = !!document.querySelector('[data-testid="panel"][data-exiting] input');
+      return { exiting, slots };
+    });
+    expect(duringExit.exiting).toBe(true);
+    expect(duringExit.slots).toMatchObject({ bound: 'pa\nss', displayed: 'pass', edited: 'draft' });
+  } finally {
+    await browser.close();
+    await new Promise(resolve => server.close(resolve));
+  }
+}), 180000);
+
 const wasm = process.env.EXACT_WEB_DIST;
 need('fixture', wasm ? null : 'name a whole-linked wasm build with EXACT_WEB_DIST', { test: engine.chromium })(
   'a wasm text field shows what its input action assigned', async () => {

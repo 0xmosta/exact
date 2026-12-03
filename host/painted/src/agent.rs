@@ -15,6 +15,7 @@ mod held;
 mod sensors;
 #[cfg(any(target_os = "android", test))]
 pub(crate) use sensors::hold_framed;
+mod state;
 mod stdio;
 
 use crate::presenter::Presenter;
@@ -183,9 +184,7 @@ fn answer_line<D: DataSource>(p: &mut Presenter<D>, line: &str) -> String {
             p.tell_replacement_pending();
             // Host-only sections report `unavailable` instead of disappearing
             // (LLP 1035.002 D2), distinguishing no keyboard from no report.
-            let runner = p.host().runner();
-            let observed = p.live_time().unwrap_or_else(|| runner.now_ms());
-            let mut s = exact_runner::agent::state_at(runner, line, observed);
+            let mut s = state::reply(p, line, p.live_time());
             if s.ends_with('}') && !s.starts_with("{\"error\"") {
                 s.pop();
                 s.push_str(&p.state_sections());

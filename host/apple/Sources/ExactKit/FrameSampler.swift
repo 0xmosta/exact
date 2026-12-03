@@ -659,11 +659,11 @@ extension ExactSession {
     /// Direct observations bypass the carrier's drain and guest scripting.
     /// The saved frame ring ends before these reads, which never settle or seek.
     func traceSnapshot() -> [String: Any] {
-        let read = { (export: (ExactRuntime, Int) -> UInt32) -> Any in
-            (try? JSONSerialization.jsonObject(with: Data(self.runtime.ask(export, "{}").utf8))) ?? ["error": "unreadable reply"]
+        let read = { (reply: String) -> Any in
+            (try? JSONSerialization.jsonObject(with: Data(reply.utf8))) ?? ["error": "unreadable reply"]
         }
         let started = ExactEnv.wall()
-        let tree = read(exact_tree), state = read(exact_state), layout = AgentLink.layout(self)
+        let tree = read(runtime.ask(exact_tree, "{}")), state = read(stateReply()), layout = AgentLink.layout(self)
         return ["tree": tree, "state": state, "layout": layout,
                 "observation": executionObservation().merging([
                                 "wallFrom": started, "wallTo": ExactEnv.wall(), "timebase": "milliseconds since process main",

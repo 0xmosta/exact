@@ -330,7 +330,7 @@ extension Agent {
             if !v.fieldClipboard(action, text: text ?? "", board: board), edit == "paste" {
                 v.presenter?.fieldSelections.withIntent(v, "insertFromPaste") { v.insertAtFieldSelection(text ?? "") }
             }
-            return ["typed": Int(v.id), "clipboard": edit, "delivery": "recognized", "value": v.fieldText]
+            return ["typed": Int(v.id), "clipboard": edit, "delivery": "recognized", "value": Agent.shownValue(v.fieldText, of: v)]
         }
         v.clipboard(action, text: text ?? "", board: board)
         return ["typed": Int(v.id), "clipboard": edit, "delivery": "recognized"]

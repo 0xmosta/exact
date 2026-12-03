@@ -214,7 +214,8 @@ export function fieldValue(e, f) {
     if (writeValue(e, accepted, e.$field?.replace)) e.exactDecorations?.sync();
   };
   const binding = effect(() => {
-    const value = fieldText(e, String(f() ?? ''));
+    // the bound value, which an input shows without its line breaks: the agent's `state` masks a password's (agent.js `masked`)
+    const value = fieldText(e, (e.$value = String(f() ?? '')));
     if (accepted === value) return;
     accepted = value;
     show();
@@ -264,6 +265,7 @@ export function P(e, name, f) {
         e.$value = v ?? '';
         e.$set = true;
       }
+      // an input's bound value, which the browser shows without its line breaks: the agent's `state` masks a password's (agent.js `masked`)
       // a cleared option's value is its label again
       if (v == null && e.localName === 'option') e.removeAttribute('value');
       else writeValue(e, v ?? '');

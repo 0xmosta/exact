@@ -71,6 +71,19 @@ test('the wasm tree keeps navigation props and reports an authored projection op
   expect(f.exact.agent({ op: 'tree' }).nodes[1].style).toBeUndefined();
 });
 
+test('wasm state supplies only live password editors to the runner', () => {
+  const f = fixture();
+  f.views.set(2, Object.assign(new f.HTMLInputElement(), { type: 'password', value: 'draft' }));
+  f.views.set(3, Object.assign(new f.HTMLInputElement(), { type: 'password', value: '' }));
+  f.views.set(4, Object.assign(new f.HTMLInputElement(), { type: 'text', value: 'visible' }));
+  f.views.set(5, Object.assign(new f.HTMLTextAreaElement(), { type: 'password', value: 'area' }));
+  f.views.set(6, Object.assign(new f.HTMLInputElement(), { type: 'password', value: 'x\ud800y' }));
+  const requests = [];
+  f.ask = request => { requests.push(request); return { slots: {} }; };
+  expect(f.exact.agent({ op: 'state', passwords: ['forged'] })).toHaveProperty('slots');
+  expect(requests).toEqual([{ op: 'state', passwords: ['draft', 'x\ufffdy'] }]);
+});
+
 test('layout joins a bare reason only to the matching plan site on every carrier', () => {
   const digest = 'a'.repeat(64), reader = sourceMapReader(null);
   const at = { file: '/app/app.contract', line: 4, col: 5, end_col: 11, component: 'App', chain: [], bindings: [] };

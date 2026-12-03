@@ -976,7 +976,7 @@ extension Agent {
         if presenter.alerts.presented != nil {
             // A prompt's field is the alert's own (`AlertHost.prompt`), typed as a person types it.
             if req["key"] == nil, let v = view(req), let value = presenter.alerts.type(v, req["text"] as? String ?? "") {
-                return ["typed": Int(v.id), "value": value, "delivery": "host-activation", "native": "NSAlert"]
+                return ["typed": Int(v.id), "value": Agent.shownValue(value, of: v), "delivery": "host-activation", "native": "NSAlert"]
             }
             guard let key = req["key"] as? String else { return ["error": "an alert is up: only a key or its prompt's field reaches it"] }
             let typed = req["id"] ?? NSNull()

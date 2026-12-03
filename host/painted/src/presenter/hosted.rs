@@ -207,6 +207,11 @@ impl<D: DataSource> Presenter<D> {
         !self.hosted.composing.is_empty()
     }
 
+    /// The shell editor's text while it holds a composition.
+    pub(crate) fn hosted_composing_text(&self, id: ViewId) -> Option<&str> {
+        self.hosted.composing.get(&id).map(String::as_str)
+    }
+
     /// The live text fields the shell hosts, in tree order.
     fn hosted_ids(&self) -> Vec<ViewId> {
         let kernel = self.host.kernel();

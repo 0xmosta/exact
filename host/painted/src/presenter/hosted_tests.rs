@@ -626,6 +626,32 @@ fn a_value_the_app_writes_while_a_field_composes_is_held_until_it_ends() {
 }
 
 #[test]
+fn a_password_masks_the_composing_text_and_the_value_the_app_writes() {
+    let (_shell, _hosting) = shell();
+    let source = FORM
+        .replace(
+            "state low = \"\"",
+            "state low = \"\"\n  derive upper = low.toUpperCase()",
+        )
+        .replace(
+            "input testId=\"low\"",
+            "input type=\"password\" testId=\"low\"",
+        );
+    let mut p = boot(&source);
+    p.serve_requests();
+    p.reader_fields(1.0);
+    let low = id(&p, "low");
+    p.reader_field_focused(low, 0, true, 1.0);
+    p.reader_field_composing(low, 0, true, "AB");
+    p.reader_field_edited(low, (0, 2), "AB", (2, 2), 2.0);
+    assert_eq!(p.field_text(low), "ab");
+    let state = crate::agent::handle(&mut p, r#"{"op":"state"}"#);
+    let state: serde_json::Value = serde_json::from_str(&state).unwrap();
+    assert_eq!(state["slots"]["low"], "•••");
+    assert_eq!(state["derives"]["upper"], "•••");
+}
+
+#[test]
 fn the_action_key_does_what_it_says() {
     let (_shell, _hosting) = shell();
     let mut p = boot(FORM);
