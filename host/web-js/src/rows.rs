@@ -685,6 +685,20 @@ impl Em<'_> {
                 })
                 .collect(),
         };
+        // A native button's face reads these rows' copies from the button itself, where the sheet resets each
+        // (button_css.rs `rows`, index.html): no other element writes them.
+        if parts.tag != "button"
+            && matches!(
+                id,
+                StyleId::ColumnGap
+                    | StyleId::RowGap
+                    | StyleId::FlexDirection
+                    | StyleId::WhiteSpace
+                    | StyleId::TextAlign
+            )
+        {
+            writes.retain(|(name, _, _)| !name.starts_with("--exact-button-"));
+        }
         // A progress's or canvas's alignment, and its parent's (sized.rs).
         let sized = crate::sized::writes(id, parts);
         if !sized.is_empty() {

@@ -123,9 +123,12 @@ fn r3_a_custom_property_a_reader_finds_inline_keeps_its_effects() {
     );
     // A companion only `var()` reads is refused too, while the type companions are not (the feed's).
     refused(
-        "column gap=(s == \"a\" ? 1 : 2)\n        text \"x\"",
+        "column accent-color=(s == \"a\" ? \"#ff0000\" : \"#0000ff\")\n        text \"x\"",
         Refusal::CustomProperty,
     );
+    // A native button's face rows are the button's alone (rows.rs), so a box's gap is one declaration.
+    let gap = lowered("column gap=(s == \"a\" ? 1 : 2)\n        text \"x\"");
+    assert!(!gap.contains("--exact-button-"), "{gap}");
 }
 
 #[test]
