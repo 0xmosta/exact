@@ -412,7 +412,7 @@ impl<D: DataSource> Presenter<D> {
             let dismissed = (sheet.dismissed.take()).filter(|exit| self.brush.kept(exit.shown));
             let mut exit = dismissed.unwrap_or_else(|| self.sheet_exit(&sheet, now));
             exit.top.start = now;
-            if !still && self.brush.kept(exit.shown) {
+            if !still && !sheet.covered && self.brush.kept(exit.shown) {
                 self.stage.closing.push(exit);
             }
             if matches!(&self.stage.gesture, Some(touch::Gesture::Drag { modal, .. }) if *modal == sheet.modal)
@@ -781,13 +781,32 @@ impl<D: DataSource> Presenter<D> {
         self.stage_presents() && self.front_sheets().next().is_some()
     }
 
+    fn sheet_visible(&self, kernel: &Kernel, shows: &[ViewId], sheet: &Sheet) -> bool {
+        !sheet.covered
+            || kernel
+                .node_by_key(sheet.shown)
+                .is_some_and(|n| !self.host.route_hidden_but(n.id, shows))
+    }
+
+    /// Whether any covered sheet in `self.stage.sheets` is visible beneath what covers it
+    /// (for example under a translucent full-screen route or during an exit crossing).
+    fn has_visible_covered_sheet(&self) -> bool {
+        let (kernel, shows) = (self.host.kernel(), self.stage_shows());
+        self.stage
+            .sheets
+            .iter()
+            .any(|s| s.covered && self.sheet_visible(kernel, &shows, s))
+    }
+
     pub(super) fn sheet_bar_slots(&self) -> SheetBarSlots {
         let (_, width) = self.sheet_span();
         let top_modal = self.front_sheets().last().map(|s| s.modal);
+        let (kernel, shows) = (self.host.kernel(), self.stage_shows());
         let sheets = self
             .stage
             .sheets
             .iter()
+            .filter(|s| self.sheet_visible(kernel, &shows, s))
             .map(|s| (s.modal, s.shown))
             .collect();
         let crossing = (self.stage.shift.as_ref())
@@ -952,55 +971,57 @@ impl<D: DataSource> Presenter<D> {
                 self.stage.bar = Some((route, tape.clone(), *frame));
             }
         }
-        if !self.stage_draws_bars() {
-            return stage;
-        }
-        let page_shift = self.stage.shift.as_ref().filter(|s| s.sheet.is_none());
-        // The page's crossing, or its predictive Back, with each route's bar.
-        let page_pair = page_shift
-            .map(|s| (s.outgoing, s.incoming))
-            .or_else(|| (self.stage.preview.as_ref()).and_then(|p| p.page_pair()));
+        let draws_bars = self.stage_draws_bars();
         let mut over_sheets = None;
-        if let Some((outgoing, incoming)) = page_pair {
-            let (out_pose, in_pose) = self.shift_poses(now, None);
-            let forward = page_shift.is_some_and(|s| s.forward);
-            // A crossing kept the leaving route's bar; under a preview the bar is still the leaving
-            // route's, and the one beneath shows the bar it kept where the leaving route has none.
-            let kept =
-                (self.stage.bar.clone()).and_then(|(r, t, f)| (r == incoming).then_some((t, f)));
-            let (out_bar, in_bar) = match page_shift {
-                Some(s) => (s.bar.clone(), bar_top.clone()),
-                None => (bar_top.clone(), kept),
-            };
-            let order = match forward {
-                true => [(outgoing, out_pose, out_bar), (incoming, in_pose, in_bar)],
-                false => [(incoming, in_pose, in_bar), (outgoing, out_pose, out_bar)],
-            };
-            // Under an owner alone, the other route is its sheet's to draw.
-            let alone_exit = page_shift.is_some_and(|s| s.alone && !s.forward);
-            let skip = page_shift.filter(|s| s.alone).map(|_| order[0].0);
-            for (key, pose, bar) in order {
-                if Some(key) == skip {
-                    continue;
+        if draws_bars {
+            let page_shift = self.stage.shift.as_ref().filter(|s| s.sheet.is_none());
+            // The page's crossing, or its predictive Back, with each route's bar.
+            let page_pair = page_shift
+                .map(|s| (s.outgoing, s.incoming))
+                .or_else(|| (self.stage.preview.as_ref()).and_then(|p| p.page_pair()));
+            if let Some((outgoing, incoming)) = page_pair {
+                let (out_pose, in_pose) = self.shift_poses(now, None);
+                let forward = page_shift.is_some_and(|s| s.forward);
+                // A crossing kept the leaving route's bar; under a preview the bar is still the leaving
+                // route's, and the one beneath shows the bar it kept where the leaving route has none.
+                let kept = (self.stage.bar.clone())
+                    .and_then(|(r, t, f)| (r == incoming).then_some((t, f)));
+                let (out_bar, in_bar) = match page_shift {
+                    Some(s) => (s.bar.clone(), bar_top.clone()),
+                    None => (bar_top.clone(), kept),
+                };
+                let order = match forward {
+                    true => [(outgoing, out_pose, out_bar), (incoming, in_pose, in_bar)],
+                    false => [(incoming, in_pose, in_bar), (outgoing, out_pose, out_bar)],
+                };
+                // Under an owner alone, the other route is its sheet's to draw.
+                let alone_exit = page_shift.is_some_and(|s| s.alone && !s.forward);
+                let skip = page_shift.filter(|s| s.alone).map(|_| order[0].0);
+                for (key, pose, bar) in order {
+                    if Some(key) == skip {
+                        continue;
+                    }
+                    if alone_exit && key == outgoing {
+                        over_sheets = Some((key, pose, bar));
+                    } else {
+                        self.stage_page_route(&mut stage, key, pose, bar, None);
+                    }
                 }
-                if alone_exit && key == outgoing {
-                    over_sheets = Some((key, pose, bar));
-                } else {
-                    self.stage_page_route(&mut stage, key, pose, bar, None);
-                }
+            } else if let Some((tape, frame)) = &bar_top {
+                stage
+                    .items
+                    .push(Item::Picture(tape.clone(), self.window_to_page(*frame)));
             }
-        } else if let Some((tape, frame)) = &bar_top {
-            stage
-                .items
-                .push(Item::Picture(tape.clone(), self.window_to_page(*frame)));
+            if let Some((tape, frame)) = &bar_bottom {
+                stage
+                    .items
+                    .push(Item::Picture(tape.clone(), self.window_to_page(*frame)));
+            }
         }
-        if let Some((tape, frame)) = &bar_bottom {
-            stage
-                .items
-                .push(Item::Picture(tape.clone(), self.window_to_page(*frame)));
+        if draws_bars || self.has_visible_covered_sheet() {
+            let crossing_bars = self.prepare_sheet_bars();
+            self.stage_sheets(&mut stage, now, &crossing_bars);
         }
-        let crossing_bars = self.prepare_sheet_bars();
-        self.stage_sheets(&mut stage, now, &crossing_bars);
         if let Some((key, pose, bar)) = over_sheets {
             let live = self
                 .host
@@ -1152,13 +1173,14 @@ impl<D: DataSource> Presenter<D> {
             Item::Fill(shape, [r, g, b, (0.4 * 255.0) as u8], ts)
         };
         let (x, width) = self.sheet_span();
+        let shows = self.stage_shows();
         for sheet in &self.stage.sheets {
             let Some(shown) = kernel.node_by_key(sheet.shown) else {
                 continue;
             };
             // A sheet a full-screen route covers is drawn beneath it where
             // that route lets it show, and takes no touch.
-            if sheet.covered && self.host.route_hidden_but(shown.id, &self.stage_shows()) {
+            if sheet.covered && self.host.route_hidden_but(shown.id, &shows) {
                 continue;
             }
             let mut items = Vec::new();
@@ -1257,7 +1279,7 @@ impl<D: DataSource> Presenter<D> {
                 None => {
                     stage.skip.push(shown.id);
                     stage.bare.push(shown.id);
-                    let tape = !self.motion_off();
+                    let tape = !sheet.covered && !self.motion_off();
                     items.push(Item::Route {
                         id: shown.id,
                         place: Place::Block {

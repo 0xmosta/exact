@@ -476,51 +476,57 @@ impl<D: DataSource> Presenter<D> {
         })
     }
 
-    /// Keep lifted top-bar badge pictures loading while their header is outside
-    /// the page, and return their decoded bitmap identities so a load replaces
-    /// the fallback face in place.
+    /// Keep lifted top-bar badge pictures loading while their header is outside the page, and
+    /// return their decoded bitmap identities so a load replaces the fallback face in place.
     fn sync_bar_badge_images(&mut self) -> Vec<(ViewId, usize)> {
         let side = (badge::BADGE_SIZE * self.brush.scale.max(1.0))
             .round()
             .max(1.0) as u32;
         let mut sizes = BTreeMap::new();
-        let sheet_header = self
-            .top_sheet()
-            .and_then(|(route, _)| self.sheet_route_header(route));
-        for r in self.bar_header().into_iter().chain(sheet_header) {
-            let kernel = self.host.kernel();
-            for id in r
-                .shape
-                .leading
-                .iter()
-                .chain(&r.shape.trailing)
-                .filter(|id| r.shape.items.contains(id))
-            {
-                if let Some(pic_id) = kernel.header_badge(*id).and_then(|b| b.picture) {
-                    if let Some(pic_node) = kernel.node(pic_id) {
-                        sizes.insert(pic_id, (side, crate::paint::object_fit_of(&pic_node)));
-                    }
+        let (_, _, sheets, crossing) = self.sheet_bar_slots();
+        let k = self.host.kernel();
+        let sheet_h = |key| {
+            k.node_by_key(key)
+                .and_then(|n| self.sheet_route_header(n.id))
+        };
+        let mut headers: Vec<_> = self.bar_header().into_iter().collect();
+        headers.extend(
+            sheets
+                .into_iter()
+                .map(|(_, s)| s)
+                .chain(crossing)
+                .filter_map(sheet_h),
+        );
+        for r in headers {
+            for id in r.shape.leading.iter().chain(&r.shape.trailing) {
+                let pic = if r.shape.items.contains(id) {
+                    k.header_badge(*id)
+                        .and_then(|b| b.picture)
+                        .and_then(|p| k.node(p))
+                } else {
+                    None
+                };
+                if let Some(p) = pic {
+                    sizes.insert(p.id, (side, crate::paint::object_fit_of(&p)));
                 }
             }
         }
         if self.images.bar_sizes != sizes {
-            self.images.bar_sizes = sizes;
-            self.images.settled = None;
+            (self.images.bar_sizes, self.images.settled) = (sizes, None);
             if let Some(error) = self.sync_images() {
                 self.host.log(error);
             }
         }
+        let bitmaps = &self.images.bitmaps;
+        let ptr = |id| {
+            bitmaps
+                .get(id)
+                .map_or(0, |b| std::sync::Arc::as_ptr(b) as usize)
+        };
         self.images
             .bar_sizes
             .keys()
-            .map(|id| {
-                let ptr = self
-                    .images
-                    .bitmaps
-                    .get(id)
-                    .map_or(0, |b| std::sync::Arc::as_ptr(b) as usize);
-                (*id, ptr)
-            })
+            .map(|id| (*id, ptr(id)))
             .collect()
     }
 
@@ -1353,12 +1359,7 @@ impl<D: DataSource> Presenter<D> {
                     .filter(|i| !shape.leading.contains(i) && !shape.trailing.contains(i))
                     .any(|i| stands(*i))
             });
-        let channels: &[i32] = if sheet_open {
-            &[SHEET_TOP]
-        } else {
-            &[TOP, BOTTOM]
-        };
-        channels.iter().copied().find_map(|which| {
+        self.bar_channels().iter().copied().find_map(|which| {
             let (targets, _) = self.bar_targets(which)?;
             (targets.iter().copied())
                 .find(|t| match t.what {
@@ -1390,16 +1391,19 @@ impl<D: DataSource> Presenter<D> {
     /// D4): each enabled header button and destination, by its authored
     /// node, with its box in the page's coordinates. The Up arrow has no
     /// node; Back does what it does.
+    fn bar_channels(&self) -> &'static [i32] {
+        if self.sheet_open() {
+            &[SHEET_TOP]
+        } else {
+            &[TOP, BOTTOM]
+        }
+    }
+
     pub(super) fn bar_stops(&mut self) -> Vec<(ViewId, Rect4)> {
         self.sync_bars();
         let page = self.page_origin();
         let mut stops = Vec::new();
-        let channels: &[i32] = if self.sheet_open() {
-            &[SHEET_TOP]
-        } else {
-            &[TOP, BOTTOM]
-        };
-        for which in channels.iter().copied() {
+        for which in self.bar_channels().iter().copied() {
             let Some((targets, frame)) = self.bar_targets(which) else {
                 continue;
             };
@@ -1416,17 +1420,13 @@ impl<D: DataSource> Presenter<D> {
     /// Light the bar target the focus is on, and tell the shell the bar
     /// again when that changed.
     fn sync_bar_focus(&mut self) {
-        let channels: &[i32] = if self.sheet_open() {
-            &[SHEET_TOP]
-        } else {
-            &[TOP, BOTTOM]
-        };
         let focused = self.focus.filter(|_| self.remote()).and_then(|id| {
-            channels.iter().copied().find_map(|which| {
+            self.bar_channels().iter().copied().find_map(|which| {
                 let (targets, _) = self.bar_targets(which)?;
-                (targets.iter())
-                    .position(|t| matches!(t.what, What::Item(n) | What::Tab(n) if n == id))
-                    .map(|index| (which, index))
+                let at = targets
+                    .iter()
+                    .position(|t| matches!(t.what, What::Item(n) | What::Tab(n) if n == id))?;
+                Some((which, at))
             })
         });
         if focused != self.bars.focused {
@@ -1448,8 +1448,7 @@ impl<D: DataSource> Presenter<D> {
         if !target.enabled {
             return Some(Err(format!("view {id} is disabled in the {name} bar")));
         }
-        let now = self.host.now();
-        self.bar_choose(target.what, now);
+        self.bar_choose(target.what, self.host.now());
         Some(Ok(format!("{{\"tapped\":{id},\"bar\":\"{name}\"}}")))
     }
 
