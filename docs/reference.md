@@ -2676,8 +2676,10 @@ and select it with `--variant dev` (or `EXACT_VARIANT=dev`; the flag wins): `bun
 - `env` gives values to settings the manifest's `env` declares. The order is the environment, the variant's
   `env`, `.env.local`, then `.env`.
 
-A data source that names its own id (a Rust `fn app_id`, an app.ts `appId`) keeps naming the base app; the
-build admits it as the variant's. A device build needs a signing profile for each of the variant's ids, as for
+A data source that names its own id (a Rust `fn app_id`, an app.ts `appId`) names the base app or the variant; the
+build admits either as the variant's. An app that composes its Rust source beside app.ts itself
+(`exact_data::Mixed::new`) names it there, as the generated crates do: `exact_data::Placed::named(app, APP_BASE)`.
+A device build needs a signing profile for each of the variant's ids, as for
 the app's; a Mac development build with extensions needs a team for them (`EXACT_IDENTITY=-` builds without
 them). `deploy` and `push` take `--variant` and publish the variant's own update streams from the app's
 deploy policy, never the web root or the association files, which list the app alone. `exact run`, `install`,
@@ -7125,10 +7127,11 @@ cargo run -q -p exact-js-bake -- path/to/app --out path/to/new-generation
 ```
 
 The app exports `grants` and an `Answer`-typed `answer`, and may export `appId`,
-which must then be `app.json`'s `app.id` (the build supplies that id when it does
-not); `appId` and `grants` are constants the build reads from syntax without
-running the module: a string, a template or `+` of constants, an array of them
-`.join('\n')`, or a top-level `const` holding one. Numbers keep their type:
+which must then be `app.json`'s `app.id` or, under a variant, the variant's id (the
+build supplies the app's id when it does not); `appId` and `grants` are constants
+the build reads from syntax without running the module, in app.ts or an app-local
+module it imports or re-exports from: a string, a template or `+` of constants, an
+array of them `.join('\n')`, or a top-level `const` holding one. Numbers keep their type:
 `1 + 2` is `3`, while `'a' + 1 + 2` is `'a12'`. Conditional expressions are refused.
 
 Plain `grants` may also use constants imported from app-local modules, including

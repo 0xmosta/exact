@@ -1035,8 +1035,8 @@ export async function configure(stage, incremental=false, parse, web=false, buil
       throw Object.assign(new Error(`${selection.source}: ${error.message.replace(/^EXACT_BACKEND_ORIGIN: /,'')}`),{code:'backend-selection'});
     }
     checkPreloadBackend(app,settings.record,literalBackendOrigin(settings.code,parse),selection);
-    inspectMetadata=moduleMetadata(injected,parse,{load,source:authored},resolve(stage,'app.contract.d.ts'));
     const facts=staticFacts(injected,parse,{load,locations:true,source:authored});
+    inspectMetadata=moduleMetadata(injected,parse,{load,source:authored,appId:facts.appId,unread:syntaxError},resolve(stage,'app.contract.d.ts'));
     const declaration=grantsDeclaration(parse('app.ts',injected).program.body);
     const launched=Object.keys(settings.record).filter(name=>settings.record[name].launch);
     if (launched.length && !declaration) launchGrants(injected,parse,launched);

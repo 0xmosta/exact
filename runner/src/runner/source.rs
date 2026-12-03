@@ -4,6 +4,31 @@ use crate::request::{Answer, Dispatch, Outcome, Placement, Work};
 use crate::store::Store;
 use exact_plan::{Plan, Value};
 
+/// Whether a data source whose own id is `named` (a Rust `fn app_id`, app.ts's
+/// `appId`) is the app `app` (LLP 1030.008 D2): it names none, the app, or
+/// under a selected variant its `base`, the unsuffixed `app.id`. Such a
+/// source takes `app` as its id; any other id is another app's. The web
+/// build's rule is `namesApp` (scripts/variants.mjs), held to this one by the
+/// cases they share.
+pub fn names_app(named: &str, app: &str, base: Option<&str>) -> bool {
+    named.is_empty() || named == app || base == Some(named)
+}
+
+#[cfg(test)]
+#[test]
+fn rust_and_javascript_share_app_identity_cases() {
+    let cases: serde_json::Value =
+        serde_json::from_str(include_str!("../../../scripts/fixtures/app-identity.json")).unwrap();
+    for case in cases.as_array().unwrap() {
+        let id = |key: &str| case[key].as_str();
+        assert_eq!(
+            names_app(id("named").unwrap(), id("app").unwrap(), id("base")),
+            case["namesApp"].as_bool().unwrap(),
+            "{case}"
+        );
+    }
+}
+
 /// Selects the resources to refresh after a host announcement.
 #[derive(Clone, Copy)]
 pub enum ResourceChange<'a> {

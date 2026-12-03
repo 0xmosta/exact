@@ -1,0 +1,13 @@
+[
+  {"named": "", "app": "test.mixed", "base": null, "namesApp": true},
+  {"named": "", "app": "test.mixed.dev", "base": "test.mixed", "namesApp": true},
+  {"named": "test.mixed", "app": "test.mixed", "base": null, "namesApp": true},
+  {"named": "test.mixed", "app": "test.mixed.dev", "base": "test.mixed", "namesApp": true},
+  {"named": "test.mixed.dev", "app": "test.mixed.dev", "base": "test.mixed", "namesApp": true},
+  {"named": "test.mixed.dev", "app": "test.mixed", "base": null, "namesApp": false},
+  {"named": "test.other", "app": "test.mixed", "base": null, "namesApp": false},
+  {"named": "test.other", "app": "test.mixed.dev", "base": "test.mixed", "namesApp": false},
+  {"named": "\ufefftest.mixed.dev", "app": "test.mixed.dev", "base": "test.mixed", "namesApp": false},
+  {"named": "test.mix", "app": "test.mixed.dev", "base": "test.mixed", "namesApp": false},
+  {"named": "mixed.dev", "app": "test.mixed.dev", "base": "test.mixed", "namesApp": false}
+]

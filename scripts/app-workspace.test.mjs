@@ -1424,8 +1424,8 @@ test('rust.data generates host crates over the data crate, composed with app.ts 
     assert.equal(ensureShells(dir).wrote, true);
     assert.match(read('web/build.rs'), /let source = \|\| -> pins_data::Pins \{ pins_data::Pins::new\(3\) \};\n\s*let rust = exact_js_bake::named!\(pins_data::Pins, source\(\)\);\n\s*exact_js_bake::build_beside\([^]*&rust,\n\s*exact_js_bake::hands_out_work!\(rust\),\n\s*pins_data::RUST_SOURCES,/);
     assert.match(read('apple/src/lib.rs'), /exact_data::Mixed::new\([^]*TYPESCRIPT_SOURCES,\n\s*pins_data::RUST_SOURCES,/);
-    // A data crate that names no app takes the module's identity, which `Mixed` requires both sides to share.
-    for (const [file, expr] of [['web/build.rs', 'source()'], ['apple/src/lib.rs', 'pins_data::Pins::new(3)']]) assert.match(read(file), new RegExp(`Placed::new\\(${expr.replace(/[()]/g, '\\$&')}, [^)]+\\)\\.named\\(&app\\)`));
+    // The data crate takes the module's identity when it names none or, under a variant, the base the bake gives.
+    for (const [file, named] of [['web/build.rs', '(&app, base)'], ['apple/src/lib.rs', '(&app, APP_BASE)'], ['apple/src/lib.rs', '(app, APP_BASE)']]) assert.ok(read(file).includes(`.named${named}`), file);
     assert.match(read('linux/Cargo.toml'), /^exact-js = /m);
     // Without rust.data, the module member goes with it.
     writeFileSync(resolve(dir, 'app.json'), JSON.stringify(manifest, null, 2));

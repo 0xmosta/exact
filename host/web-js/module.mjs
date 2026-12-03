@@ -16,6 +16,7 @@ import { fileURLToPath } from 'node:url';
 // them, so a prebuild optimizes and keeps what an app's build would.
 import { awaitBuildOutput, cargoCheckout, refuseStdLockfile, WEB_STD, WEB_SIZE, WEB_TOOLCHAIN, shaderRoots, shaderPreludeFiles, injectedProfiles, resolveApp, wasmRemapFlags, webToolchainEnv } from '../../scripts/app.mjs';
 import { rustDataOf, undeclaredDataCrate } from '../../scripts/app-shells.mjs';
+import { namesApp } from '../../scripts/variants.mjs';
 import { appCrates, linkedCrate } from '../../scripts/cargo-check.mjs';
 import { SETUP_FETCHES, filesystemRead, withHostDeployment } from '../../scripts/filesystem.mjs';
 import { withoutBase } from './route-pattern.js';
@@ -627,8 +628,7 @@ export async function moduleGrants(path, { production = false } = {}) {
 
 /** The sources a module beside app.ts answers, as its `exact_logic_abi::export_sources!` carries them, or null for a
  * module that carries none. The module is refused what a native host's composition refuses (`exact_data::Mixed::new`
- * over `Placed::named`): a source named twice or empty, and data whose app id is neither empty nor app.ts's, which is
- * `manifest.app.id` (the selected variant's) as the page runs it. */
+ * over `Placed::named`): a source named twice or empty, and data whose app id is not the app (`namesApp`). */
 export async function moduleSources(path, manifest) {
   const module = checkWasmModuleImports(readFileSync(path), path);
   const instance = await WebAssembly.instantiate(module, INSPECT_IMPORTS);
@@ -636,9 +636,9 @@ export async function moduleSources(path, manifest) {
   if (!section) return null;
   const names = JSON.parse(new TextDecoder().decode(section)), bad = names.find((name, i) => !name || names.indexOf(name) !== i);
   if (bad !== undefined) throw new Error(`RUST_SOURCES names ${bad ? `\`${bad}\` twice` : 'an empty source'}: name each source once`);
-  const meta = moduleMeta(instance, path), id = manifest.app.id;
+  const meta = moduleMeta(instance, path);
   if (!meta) throw new Error('its Rust module did not answer `meta`, the seam\'s first call');
-  if (meta.appId && meta.appId !== id) throw new Error(`its Rust data's app_id is ${JSON.stringify(meta.appId)}, but app.ts's is ${JSON.stringify(id)}${manifest.variant ? ` (variant ${manifest.variant.name})` : ''}: the two halves of a mixed app declare one identity, so return the same id or an empty one`);
+  if (!namesApp(meta.appId, manifest)) throw new Error(`its Rust data's app_id is ${JSON.stringify(meta.appId)}, but app.ts's is ${JSON.stringify(manifest.app.id)}${manifest.variant ? ` (a variant of ${JSON.stringify(manifest.variant.base)})` : ''}: the two halves of a mixed app declare one identity, so return ${manifest.variant ? 'either id' : 'the same id'} or an empty one`);
   return names;
 }
 

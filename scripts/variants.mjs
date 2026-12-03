@@ -13,6 +13,14 @@ export { takeVariant } from './help.mjs';
 /** The app declaration this install was resolved from, used to generate the shared workspace. */
 export const baseManifest = Symbol('base app manifest');
 
+/** Whether a data source whose own id is `named` (a Rust `fn app_id`, app.ts's `appId`) is the app `manifest` resolves
+ * (LLP 1030.008 D2): it names none, the app, or under a selected variant its base. The page runs `manifest.app.id`
+ * either way. The hosts' rule is `exact_runner::names_app`; scripts/fixtures/app-identity.json holds the two to the
+ * same cases. */
+export function namesApp(named = '', manifest) {
+  return named === '' || named === manifest.app.id || named === manifest.variant?.base;
+}
+
 /** Makes a requested variant (EXACT_VARIANT) this app's selection, unless another app already claimed it, and returns
  * the manifest `read` reads then: the verb that resolves the app (`resolveApp`) calls it, and every process below
  * inherits EXACT_VARIANT_APP. A selection names one app, so a variant exported in a shell neither renames nor refuses

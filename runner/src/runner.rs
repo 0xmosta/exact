@@ -88,8 +88,8 @@ mod snapshot;
 mod source;
 mod tabs;
 pub use source::{
-    Announce, BackgroundState, Changed, DataError, DataSource, DataSourceWrapper, GrantsData,
-    InFlight, Interrupt, Native, NativeCall, NativeHandler, Overlaid, PreloadWake,
+    names_app, Announce, BackgroundState, Changed, DataError, DataSource, DataSourceWrapper,
+    GrantsData, InFlight, Interrupt, Native, NativeCall, NativeHandler, Overlaid, PreloadWake,
     QueuedSendReplacer, Report, Reporter, ResourceChange, SnapshotModule, Target, Write,
     BACKGROUND,
 };
@@ -772,19 +772,7 @@ impl<D: DataSource> Runner<D> {
         // data crate naming another is a poisoned boot — the seam's names
         // and shapes cannot be trusted to line up.
         if !plan.is_app(data.app_id()) {
-            return Err(RunnerError::AppMismatch {
-                plan: plan.app_id.clone(),
-                host: data.app_id().to_string(),
-                fix: format!(
-                    "the plan names {plan:?} and this binary's data source {host:?}. If the plan is this app's own \
-                     (baked from its app.json), the data source is wrong: a Rust data crate's `fn app_id` (one copied \
-                     from a sample keeps the sample's) or app.ts's `appId`, its own or one it re-exports from shared \
-                     code, must say {plan:?}, or not be exported, to take app.json's. If the plan came from elsewhere (another app's dev server, \
-                     update or link), the plan is the wrong one: change nothing in the app",
-                    plan = plan.app_id,
-                    host = data.app_id()
-                ),
-            });
+            return Err(RunnerError::app_mismatch(&plan.app_id, data.app_id()));
         }
         let roots = plan
             .nodes

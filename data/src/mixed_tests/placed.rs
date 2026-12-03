@@ -40,27 +40,53 @@ fn a_built_worker_keeps_its_template_here_and_builds_its_instance_on_the_owner()
     ));
 }
 
-/// A data crate that names no app, as `exact new --rust` writes one.
-struct Unnamed;
+struct Rust(&'static str);
 
-impl DataSource for Unnamed {
+impl DataSource for Rust {
+    fn app_id(&self) -> &str {
+        self.0
+    }
+
     fn query(&mut self, _: &str, _: &[Value]) -> Result<Value, DataError> {
         Ok(Value::Number(4.0))
+    }
+
+    /// The candidate names what `receipt` says: this source's id again, the base app, or another app.
+    fn replacement(&self, _: &[u8], receipt: &str, _: Vec<u8>) -> Result<Self, DataError> {
+        Ok(Self(match receipt {
+            "same" => self.0,
+            "base" => "com.exact.test",
+            _ => "com.example.other",
+        }))
     }
 }
 
 #[test]
-fn an_unnamed_source_placed_under_the_modules_name_composes_beside_it() {
+fn a_placed_source_composes_under_the_modules_resolved_id() {
     let js = Source::new("js");
-    let unnamed = Placed::new(Unnamed, Placement::Main);
+    let unnamed = Placed::new(Rust(""), Placement::Main);
     assert!(Mixed::new(js.clone(), unnamed, &["js"], &["rust"]).is_err());
-    let named = Placed::new(Unnamed, Placement::Main).named("com.exact.test");
-    let mut mixed = Mixed::new(js, named, &["js"], &["rust"]).unwrap();
+    let named = Placed::new(Rust(""), Placement::Main).named("com.exact.test", None);
+    let mut mixed = Mixed::new(js.clone(), named, &["js"], &["rust"]).unwrap();
     assert_eq!(mixed.app_id(), "com.exact.test");
     assert_eq!(mixed.query("rust", &[]).unwrap(), Value::Number(4.0));
-    let calls = Default::default();
-    let own = Placed::new(Threaded { calls }, Placement::Main).named("com.example.other");
-    assert_eq!(own.app_id(), "com.exact.test");
+    let mut js = js;
+    js.id = "com.exact.test.dev".into();
+    let placed = |id| Placed::new(Rust(id), Placement::Main).named(&js.id, Some("com.exact.test"));
+    let mixed = Mixed::new(js.clone(), placed("com.exact.test"), &["js"], &["rust"]).unwrap();
+    assert_eq!(mixed.app_id(), js.id);
+    // A replacement naming the base or the variant keeps the variant's id, and one naming another app its own.
+    let replaced = |id, receipt| placed(id).replacement(&[], receipt, Vec::new()).unwrap();
+    assert_eq!(replaced("com.exact.test", "same").app_id(), js.id);
+    assert_eq!(replaced("com.exact.test.dev", "base").app_id(), js.id);
+    assert_eq!(replaced("", "base").app_id(), js.id);
+    assert_eq!(
+        replaced("com.exact.test", "other").app_id(),
+        "com.example.other"
+    );
+    let other = placed("com.example.other");
+    assert_eq!(other.app_id(), "com.example.other");
+    assert!(Mixed::new(js, other, &["js"], &["rust"]).is_err());
 }
 
 #[test]

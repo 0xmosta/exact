@@ -146,7 +146,7 @@ impl<D: DataSource> Swappable<D> {
     /// agent drive's named store (`--storage`) would be memory. A source that
     /// names its own id keeps it: its users' files are already under it.
     pub fn named(mut self, app: &str) -> Self {
-        if self.app_id.is_empty() {
+        if exact_runner::names_app(&self.app_id, app, None) {
             self.app_id = app.into();
         }
         self
@@ -155,7 +155,7 @@ impl<D: DataSource> Swappable<D> {
     /// variant's identity and `base` the app's, which a source naming its own
     /// id names. Both take the variant's, so its storage is its own.
     pub fn named_variant(mut self, app: &str, base: &str) -> Self {
-        if self.app_id.is_empty() || self.app_id == base {
+        if exact_runner::names_app(&self.app_id, app, Some(base)) {
             self.app_id = app.into();
         }
         self.base = Some(base.into());

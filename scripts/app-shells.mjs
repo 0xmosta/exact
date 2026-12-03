@@ -284,12 +284,12 @@ ${platform === 'apple' ? `    let platform = match std::env::var("CARGO_CFG_TARG
         &rust,
         exact_js_bake::hands_out_work!(rust),
         ${data.lib}::RUST_SOURCES,
-        |javascript, typescript| {
+        |javascript, typescript, base| {
             let app = exact_runner::DataSource::app_id(&javascript).to_owned();
             Box::new(
                 exact_data::Mixed::new(
                     javascript,
-                    exact_data::Placed::new(source(), exact_runner::Placement::Main).named(&app),
+                    exact_data::Placed::new(source(), exact_runner::Placement::Main).named(&app, base),
                     typescript,
                     ${data.lib}::RUST_SOURCES,
                 )
@@ -305,7 +305,8 @@ ${platform === 'apple' ? `    let platform = match std::env::var("CARGO_CFG_TARG
 }
 `;
   // The TypeScript module and the data crate's source as one, in host storage: the composition the bake made. A
-  // data crate that names no app takes the module's identity, which is app.json's.
+  // data crate that names no app, or under a variant the base app (the bake's APP_BASE), takes the module's identity,
+  // which is app.json's (LLP 1030.008 D2).
   const mixed = (web, javascript) => `type ExactEmbeddedData = exact_data_host::Storage<
     exact_data::Mixed<${web ? 'exact_js_web::Module' : 'exact_js::Placed<exact_js::Module>'}, exact_data::Placed<${data.ty}>>,
 >;
@@ -316,14 +317,14 @@ ${javascript.replace(/^/gm, '    ').trimEnd()};
     exact_data_host::Storage::new(
         exact_data::Mixed::new(
             javascript,
-            exact_data::Placed::new(${data.source}, RUST_PLACEMENT).named(&app),
+            exact_data::Placed::new(${data.source}, RUST_PLACEMENT).named(&app, APP_BASE),
             TYPESCRIPT_SOURCES,
             ${data.lib}::RUST_SOURCES,
         )
         .expect("app.ts and the data crate answer different sources, for one app")
         .with_embedded_rust(|placed| {
             let app = exact_runner::DataSource::app_id(placed);
-            Ok(exact_data::Placed::new(${data.source}, placed.given_placement()).named(app))
+            Ok(exact_data::Placed::new(${data.source}, placed.given_placement()).named(app, APP_BASE))
         }),
     )
 }

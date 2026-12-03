@@ -63,16 +63,22 @@ function moduleFacts(file, code, parse, source = code) {
 function constantBindings(code, parse, { load, source = code } = {}) {
   const root = moduleFacts('app.ts', code, parse, source), modules = new Map([['app.ts', root]]);
   const refuse = (m, node, name, why = syntax) => { throw new Error(`${m.file}:${m.at((m.original.get(node) ?? node)?.start ?? 0)}: ${name} ${why}`); };
-  // `own`: app.ts's star export, looked through for the export `name` itself.
-  const imported = (m, source, node, name, own = false) => {
-    if (!load || !['grants', 'turnBudgets'].includes(name)) refuse(m, node, name);
+  // `own`: app.ts's star export, looked through for the export `name` itself. `optional`: a star looked through for
+  // the export `appId`, which a module need not have: one the build cannot read is passed over, and `moduleMetadata`
+  // refuses it if it exports one.
+  const imported = (m, source, node, name, { own = false, optional = false } = {}) => {
+    if (!load) refuse(m, node, name);
     // A star over a package is where an app.ts that re-exports shared code would find them: say where they belong.
-    const next = load(source, m.file, message => refuse(m, node, name, own && message.startsWith('cannot use package binding')
+    const next = load(source, m.file, message => optional ? undefined : refuse(m, node, name, own && message.startsWith('cannot use package binding')
       ? `cannot come from ${JSON.stringify(source)} through \`export *\`, as a package's bindings are never read for them: declare ${name} in app.ts, where it wins over the star`
       : message));
+    if (!next) return undefined;
     if (!modules.has(next.file)) modules.set(next.file, moduleFacts(next.file, next.code, parse, next.source ?? next.code));
     const result = modules.get(next.file);
-    if (result.parsed.errors?.length) refuse(m, node, name, `cannot read ${next.file}: the module does not parse`);
+    if (result.parsed.errors?.length) {
+      if (optional) return undefined;
+      refuse(m, node, name, `cannot read ${next.file}: the module does not parse`);
+    }
     return result;
   };
   const active = new Set();
@@ -113,7 +119,9 @@ function constantBindings(code, parse, { load, source = code } = {}) {
     if (key === 'default') return undefined;
     let found;
     for (const s of m.stars) {
-      const next = resolveExport(imported(m, s.source.value, s, name, m === root && key === name), key, name, resolveSet);
+      const source = imported(m, s.source.value, s, name, { own: m === root && key === name, optional: key === name && name === 'appId' });
+      if (!source) continue;
+      const next = resolveExport(source, key, name, resolveSet);
       if (next === ambiguous) return ambiguous;
       if (!next) continue;
       if (found && (found.m !== next.m || (found.local ? found.local !== next.local : found.node !== next.node)))
@@ -138,17 +146,23 @@ function constantBindings(code, parse, { load, source = code } = {}) {
   return { root, refuse, imported, binding, exported, resolveBinding };
 }
 
-/** Freeze the optional source budgets into the bytecode. The checker's source
- * roster covers every Contract entry and excludes sources owned by Rust. */
+/** The module's value exports by name, the `appId` the build read (`options.appId`, `staticFacts`' with `load`) and
+ * the optional source budgets, frozen into the bytecode. An `appId` the module exports and the build did not read is
+ * refused: the web would run app.json's id where a native bake runs the export. A module that does not parse
+ * (`options.unread`) is the checker's and the bundler's to refuse. The checker's source roster covers every Contract
+ * entry and excludes sources owned by Rust. */
 export function moduleMetadata(code, parse, options, declaration) {
   return async (checker, type, _api, program) => {
     const names = (await checker.getPropertiesOfType(type)).map(symbol => symbol.name);
-    if (!names.includes('turnBudgets')) return { names };
+    const { appId } = options;
+    if (names.includes('appId') && appId === undefined && !options.unread)
+      throw new Error('app.ts: appId is exported from a package or a file outside the app, which the build never reads for it: declare it in app.ts, where it wins over an `export *`, or in an app-local module');
+    if (!names.includes('turnBudgets')) return { names, appId };
     const file = await program.getSourceFile(declaration);
     const exports = await checker.getExportsOfModule(await checker.getSymbolAtLocation(file));
     const sources = exports.find(symbol => symbol.name === 'TypeScriptSources');
     const rows = await checker.getPropertiesOfType(await checker.getDeclaredTypeOfSymbol(sources));
-    return { names, budgets: sourceTurnBudgets(code, parse, options, new Set(rows.map(row => row.name))) };
+    return { names, appId, budgets: sourceTurnBudgets(code, parse, options, new Set(rows.map(row => row.name))) };
   };
 }
 
@@ -209,7 +223,8 @@ export function grantsInitializer(code, parse, options) {
   return { node, authored: target.m.original.get(bare(node)) ?? node, file: target.m.file };
 }
 
-/** appId stays local; grants may follow imports through `load`, which returns captured app-local syntax. */
+/** `grants` and `appId` as app.ts's syntax gives them. Both follow imports and re-exports through `load`, which
+ * returns captured app-local syntax. Without `load`, `grants` is read from app.ts alone and `appId` is not read. */
 export function staticFacts(code, parse, { load, locations = false, source = code } = {}) {
   const { root, refuse, imported, binding, exported, resolveBinding } = constantBindings(code, parse, { load, source });
   if (root.parsed.errors?.length) return { appId: undefined, grants: undefined, exported: [], ...(locations ? { grantSources: [] } : {}) };
@@ -274,8 +289,6 @@ export function staticFacts(code, parse, { load, locations = false, source = cod
     refuse(m, node, name, why);
   };
   const value = name => {
-    const entry = root.exported.get(name);
-    if (name !== 'grants' && (!entry || entry.source)) return undefined;
     const result = exported(root, name, name, constant, true);
     if (!result) return undefined;
     if (Array.isArray(result)) {
@@ -285,7 +298,7 @@ export function staticFacts(code, parse, { load, locations = false, source = cod
     if (typeof result.value !== 'string') throw new Error(`app.ts: ${name} must be a string; it is the number ${result.value}`);
     return result;
   };
-  const appId = value('appId'), grants = value('grants');
+  const appId = load && value('appId'), grants = value('grants');
   const result = { appId: appId?.value, grants: grants?.value, exported: [...root.exported.keys()] };
   if (locations) {
     const lines = [];
@@ -332,17 +345,17 @@ export function freezeGrants(code, parse, grants) {
   return `${code}\nconst ${local} = ${value};\nexport { ${local} as grants };\n`;
 }
 
-/** A `load` for grants over a build's recorded import graph (`__exact_inputs.json` edges, `resolveImport`): each
+/** A `load` over a build's recorded import graph (`__exact_inputs.json` edges, `resolveImport`): each
  * import's app-local code module, as `code(file)` holds it and as `source(file)` was authored, else a refusal. */
 export function recordedConstants(resolveImport, code, source = code) {
   return (specifier, importer, refuse) => {
     const file = resolveImport(importer, specifier) || null;
     const packageCode = file?.split('/').includes('node_modules') || file?.startsWith('__exact_modules/');
-    if (packageCode || !specifier.startsWith('.') && (!file || file.startsWith('../'))) refuse(`cannot use package binding ${JSON.stringify(specifier)}; import an app-local literal constant`);
-    if (!file || file.startsWith('../')) refuse(`cannot resolve ${JSON.stringify(specifier)} inside the captured app`);
-    if (!/\.[cm]?[jt]sx?$/.test(file) || /\.d\.[cm]?ts$/.test(file)) refuse(`require literal constants in an app-local code module, received ${file}`);
+    if (packageCode || !specifier.startsWith('.') && (!file || file.startsWith('../'))) return refuse(`cannot use package binding ${JSON.stringify(specifier)}; import an app-local literal constant`);
+    if (!file || file.startsWith('../')) return refuse(`cannot resolve ${JSON.stringify(specifier)} inside the captured app`);
+    if (!/\.[cm]?[jt]sx?$/.test(file) || /\.d\.[cm]?ts$/.test(file)) return refuse(`require literal constants in an app-local code module, received ${file}`);
     const text = code(file);
-    if (text === undefined) refuse(`cannot resolve ${JSON.stringify(specifier)} inside the captured app`);
+    if (text === undefined) return refuse(`cannot resolve ${JSON.stringify(specifier)} inside the captured app`);
     return { file, code: text, source: source(file) ?? text };
   };
 }

@@ -5,7 +5,22 @@ import { parseSync } from 'rolldown/utils';
 import { rolldown } from 'rolldown';
 import { runInNewContext } from 'node:vm';
 import { configure, dataBundle, staticFacts } from '../src/typescript.mjs';
-import { sourceTurnBudgets } from '../src/__exact_facts.mjs';
+import { recordedConstants, sourceTurnBudgets } from '../src/__exact_facts.mjs';
+
+test('appId follows captured imports and exports', () => {
+  const load = recordedConstants((_file, specifier) => specifier === './identity' ? 'identity.ts' : null,
+    () => "export const appId = 'test.app';");
+  for (const code of [
+    "export { appId } from './identity';",
+    "export * from './identity';",
+    "import { appId } from './identity'; export { appId };",
+    "import { appId as ID } from './identity'; export const appId = ID;",
+  ]) expect(staticFacts(code, parseSync, { load }).appId, code).toBe('test.app');
+  expect(staticFacts("export * from 'some-package'; export const grants = '';", parseSync, { load }).appId).toBeUndefined();
+  // Only the export `appId` itself is passed over in a star the build cannot read: a constant it names is not.
+  const star = recordedConstants((_file, specifier) => specifier === './identity' ? 'identity.ts' : null, () => "export * from 'some-package';");
+  expect(() => staticFacts("import { ID } from './identity'; export const appId = ID;", parseSync, { load: star })).toThrow('appId cannot use package binding "some-package"');
+});
 
 test('a source budget is a finite duration for a source owned by TypeScript', () => {
   const names = new Set(['low', 'high']);

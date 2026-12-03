@@ -163,6 +163,23 @@ impl RunnerError {
     }
 }
 
+impl RunnerError {
+    /// The identity gate's refusal (LLP 1023 D5) of a plan that names `plan` for a data source that names `host`.
+    pub fn app_mismatch(plan: &str, host: &str) -> Self {
+        Self::AppMismatch {
+            plan: plan.into(),
+            host: host.into(),
+            fix: format!(
+                "the plan names {plan:?} and this binary's data source {host:?}. If the plan is this app's own \
+                 (baked from its app.json), the data source is wrong: a Rust data crate's `fn app_id` (one copied \
+                 from a sample keeps the sample's) or app.ts's `appId`, its own or one it re-exports from shared \
+                 code, must say {plan:?}, or not be exported, to take app.json's. If the plan came from elsewhere (another app's dev server, \
+                 update or link), the plan is the wrong one: change nothing in the app"
+            ),
+        }
+    }
+}
+
 impl std::fmt::Debug for RunnerError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {

@@ -57,7 +57,7 @@ wrote:
   `name`, `logo`, `greeting: Greeting`).
 - **Grants are each app's**: a package's are never read, and `app.ts`'s own
   export wins over the star. The shared code exports no `appId`; each app takes
-  its `app.json` id, and a native build refuses one naming another brand.
+  its `app.json` id, and a build refuses an `appId` a package exports.
 - **Tokens**: `brand-ui.card` is declared in the package's `brand-ui.forma`;
   each `app.forma` replaces it by full name.
 - **Only a brand's own `assets/` ship**; its logo reaches the screen as a path.

@@ -750,7 +750,7 @@ export const classifications = [
     ["render:host/render/src/serve.rs", "document expire_renders Server::addr Server::bind Server::bind_named Server::run Server::stopper Stopper::stop"],
     ["render:host/render/src/source.rs", "Anonymous::new"],
     ["runner:runner/src/page.rs", "Platform::boot"],
-    ["runner:runner/src/runner.rs", "Runner::auth_mut Runner::boot Runner::data Runner::kernel_mut Runner::set_full_evaluation Runner::set_row_reuse"],
+    ["runner:runner/src/runner.rs", "Runner::auth_mut Runner::boot Runner::data Runner::kernel_mut Runner::set_full_evaluation Runner::set_row_reuse"], ["runner:runner/src/runner/errors.rs", "RunnerError::app_mismatch"],
     ["runner:runner/src/runner/carry.rs", "Runner::boot_carrying Runner::carry Runner::reboot_sequence Carried::with_validated_answers"],
     ["runner:runner/src/runner/checkpoint.rs", "Runner::boot_checkpoint Runner::boot_checkpoint_linked"],
     ["runner:runner/src/runner/commit.rs", "Runner::set_inline_geometry"],

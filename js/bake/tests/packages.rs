@@ -790,12 +790,16 @@ fn app_facts_are_read_without_running_the_module_and_aliases_replay() {
     let app = App::new("facts");
     app.put("src/helper.ts", "export const helper = 'aliased';\n");
     app.put(
+        "src/identity.ts",
+        "export const appId = 'test.exact.logic';\n",
+    );
+    app.put(
         "tsconfig.json",
         r#"{"compilerOptions":{"paths":{"@app/*":["./src/*"]}}}"#,
     );
     app.put(
         "app.ts",
-        "import type { Sources, Answer } from './app.contract.d.ts';\nimport { helper } from '@app/helper';\nconst origin = 'http://127.0.0.1:4400';\nexport const appId = 'test.exact.logic';\nexport const grants = [`net.fetch ${origin}`, 'secret.keep logic.key'].join('\\n');\nconst sources: Sources = { message: ([count]) => helper + count };\nexport const answer: Answer = (source, args, store, storage) => sources[source](args, store, storage);\n",
+        "import type { Sources, Answer } from './app.contract.d.ts';\nimport { helper } from '@app/helper';\nconst origin = 'http://127.0.0.1:4400';\nexport { appId } from './src/identity';\nexport const grants = [`net.fetch ${origin}`, 'secret.keep logic.key'].join('\\n');\nconst sources: Sources = { message: ([count]) => helper + count };\nexport const answer: Answer = (source, args, store, storage) => sources[source](args, store, storage);\n",
     );
     for result in every(&app) {
         result.unwrap();
@@ -817,6 +821,60 @@ fn app_facts_are_read_without_running_the_module_and_aliases_replay() {
             error.contains("app.ts:6:23: grants cannot call code; only a literal array .join(separator) is allowed"),
             "{error}"
         );
+    }
+    app.put("app.ts", &code);
+    app.put("src/identity.ts", "export const appId = 'test.wrong';\n");
+    for result in every(&app) {
+        let error = result.expect_err("a re-exported id naming another app");
+        assert!(
+            error.contains("test.wrong") && error.contains("test.exact.logic"),
+            "{error}"
+        );
+    }
+
+    app.put(
+        "app.ts",
+        &code.replace(
+            "export { appId } from './src/identity';",
+            "export * from 'identity';",
+        ),
+    );
+    app.put("node_modules/identity/package.json", r#"{"name":"identity","version":"1.0.0","type":"module","main":"index.js","types":"index.d.ts"}"#);
+    app.put(
+        "node_modules/identity/index.js",
+        "export const other = 'test.wrong';",
+    );
+    app.put(
+        "node_modules/identity/index.d.ts",
+        "export declare const other: string;",
+    );
+    for result in every(&app) {
+        result.unwrap();
+    }
+    app.put(
+        "node_modules/identity/index.js",
+        "export const appId = 'test.exact.logic';",
+    );
+    app.put(
+        "node_modules/identity/index.d.ts",
+        "export declare const appId: string;",
+    );
+    for result in every(&app) {
+        let error = result.expect_err("an appId exported by a package star");
+        assert!(
+            error.contains("app.ts: appId is exported from a package or a file outside the app, which the build never reads for it"),
+            "{error}"
+        );
+    }
+    // A module that does not parse is refused for that, and not for an appId the build could not read in it.
+    app.put(
+        "src/identity.ts",
+        "export const appId = 'test.exact.logic';\n",
+    );
+    app.put("app.ts", &format!("{code}export const broken = (1 + ;\n"));
+    for result in every(&app) {
+        let error = result.expect_err("a module that does not parse");
+        assert!(!error.contains("appId is exported from"), "{error}");
     }
 }
 
