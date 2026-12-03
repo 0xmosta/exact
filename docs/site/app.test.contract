@@ -4,6 +4,7 @@ test "the home page has the hero, the agent prompt, the setup prompt and a card 
   expect tree has "agent-pill"
   expect tree has "setup-prompt"
   expect tree missing "setup-prompt-full"
+  expect tree has "setup-markdown"
   tap "setup-more"
   expect tree has "setup-prompt-full"
   expect text "setup-more" == "Show less"
