@@ -230,8 +230,8 @@ func exactJSON(_ value: Any) -> Data? {
     return try? JSONSerialization.data(withJSONObject: value, options: .fragmentsAllowed)
 }
 
-/// The answer to one `native.later` call. Only the first `send` or `fail`
-/// answers; one dropped unanswered fails the call.
+/// The answer to one `native.later` call. Only the first answer counts;
+/// one dropped unanswered fails the call.
 public final class ExactReply: @unchecked Sendable {
     private let lock = NSLock()
     private var ctx: UnsafeMutableRawPointer?
@@ -259,6 +259,11 @@ public final class ExactReply: @unchecked Sendable {
 
     /// Reject the TypeScript promise with a message.
     public func fail(_ message: String) { answer(500, message) }
+
+    /// Refuse the call with an error named `name`, as the runner refuses one no package takes: status 600 carries the error's record.
+    func refuse(_ name: String, _ message: String? = nil) {
+        answer(600, String(decoding: exactJSON(["error": name, "message": message].compactMapValues { $0 }) ?? Data(), as: UTF8.self))
+    }
 
     deinit { if ctx != nil { fail("the module dropped the reply") } }
 }

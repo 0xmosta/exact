@@ -7,7 +7,7 @@
 //! the runner admits the body as it admits a Contract call. Rust has no
 //! synchronous form (D14).
 
-use exact_runner::{DataError, Outcome, Request};
+use exact_runner::{DataError, Outcome, Request, Response};
 pub use serde_json;
 use serde_json::{Map, Value as Json};
 
@@ -168,8 +168,10 @@ pub fn request(extension: &str, verb: &str, name: &str, args: Json) -> Request {
 }
 
 /// The reply to `extension.name`'s request: its JSON, or the module's error.
-/// A module's failure is a 200 whose body is `{"error": code}` alone; a
-/// reply that is no module's at all (a host with none) is `NotSupportedError`.
+/// A module's failure is a 200 whose body is `{"error": code}` alone. A
+/// host's refusal is that record in a 500 whose content type is JSON
+/// (`Outcome::module_refusal`), as the TypeScript binding reads it. Any
+/// other reply that is no module's (a host with none) is `NotSupportedError`.
 pub fn reply(name: &str, outcome: &Outcome) -> Result<Json, ModuleError> {
     let unsupported = |why: String| {
         ModuleError::new(
@@ -177,27 +179,37 @@ pub fn reply(name: &str, outcome: &Outcome) -> Result<Json, ModuleError> {
             format!("{name}: NotSupportedError ({why})"),
         )
     };
-    let body = match outcome {
-        Outcome::Response(r) if r.status == 200 => &r.body,
-        Outcome::Response(r) => return Err(unsupported(format!("status {}", r.status))),
-        Outcome::Failed { message, .. } => return Err(unsupported(message.clone())),
-        other => return Err(unsupported(other.summary())),
+    let error = |json: &Json| {
+        let record =
+            (json.as_object()).filter(|o| o.keys().all(|k| ERROR_KEYS.contains(&k.as_str())))?;
+        let code = record.get("error")?.as_str()?;
+        let said = (record.get("message").and_then(Json::as_str)).filter(|said| !said.is_empty());
+        Some(match said {
+            Some(said) => ModuleError::new(code, format!("{name}: {code}: {said}")),
+            None => ModuleError::new(code, format!("{name}: {code}")),
+        })
     };
-    let json: Json = serde_json::from_slice(body)
-        .map_err(|e| unsupported(format!("the reply is not JSON: {e}")))?;
-    let error = (json.as_object())
-        .filter(|o| o.keys().all(|k| ERROR_KEYS.contains(&k.as_str())))
-        .and_then(|o| {
-            Some((
-                o.get("error")?.as_str()?,
-                o.get("message").and_then(Json::as_str),
-            ))
-        });
-    match error {
-        Some((code, Some(said))) => Err(ModuleError::new(code, format!("{name}: {code}: {said}"))),
-        Some((code, None)) => Err(ModuleError::new(code, format!("{name}: {code}"))),
-        None => Ok(json),
+    match outcome {
+        Outcome::Response(r) if r.status == 200 => {
+            let json: Json = serde_json::from_slice(&r.body)
+                .map_err(|e| unsupported(format!("the reply is not JSON: {e}")))?;
+            error(&json).map_or(Ok(json), Err)
+        }
+        Outcome::Response(r) => Err(refusal(r)
+            .and_then(|json| error(&json))
+            .unwrap_or_else(|| unsupported(format!("status {}", r.status)))),
+        Outcome::Failed { message, .. } => Err(unsupported(message.clone())),
+        other => Err(unsupported(other.summary())),
     }
+}
+
+/// The body of a 500 whose content type is JSON.
+fn refusal(r: &Response) -> Option<Json> {
+    let json = (r.headers.iter()).any(|(name, value)| {
+        let media = value.split(';').next().unwrap_or_default().trim();
+        name.eq_ignore_ascii_case("content-type") && media.eq_ignore_ascii_case("application/json")
+    });
+    (r.status == 500 && json).then(|| serde_json::from_slice(&r.body).ok())?
 }
 
 /// The keys of a module's error answer: its code, what it says, and each
@@ -215,6 +227,39 @@ pub fn malformed(name: &str, why: String) -> ModuleError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_hosts_refusal_keeps_its_code_and_message_and_any_other_failure_is_unsupported() {
+        let failed = |outcome: Outcome| reply("geo.where", &outcome).unwrap_err();
+        assert_eq!(
+            failed(Outcome::module_refusal("NotSupportedError", None)),
+            ModuleError::new("NotSupportedError", "geo.where: NotSupportedError")
+        );
+        assert_eq!(
+            failed(Outcome::module_refusal("Error", Some("no image"))),
+            ModuleError::new("Error", "geo.where: Error: no image")
+        );
+        let replied = |media: &str, body: &str| {
+            failed(Outcome::Response(Response {
+                status: 500,
+                headers: vec![("Content-Type".into(), media.into())],
+                body: body.into(),
+            }))
+        };
+        let offline = r#"{"error":"Offline","message":""}"#;
+        assert_eq!(
+            replied("Application/JSON; charset=utf-8", offline),
+            ModuleError::new("Offline", "geo.where: Offline")
+        );
+        // No refusal: a message that reads as a record, and JSON that is no record.
+        let unsupported = ModuleError::new(
+            "NotSupportedError",
+            "geo.where: NotSupportedError (status 500)",
+        );
+        assert_eq!(replied("text/plain", offline), unsupported);
+        assert_eq!(replied("application/jsonp", offline), unsupported);
+        assert_eq!(replied("application/json", r#"{"detail":1}"#), unsupported);
+    }
 
     #[test]
     fn a_json_null_is_sent_and_an_absent_option_is_omitted() {

@@ -356,7 +356,7 @@ public final class Member: ExactPackage, ExactCredentialMember {
     const main = write('Fixture.swift', `import Foundation
 import MachO
 private var answer: [String: Any] = [:]
-private var loadReports = 0
+private var loadReports = 0, said: UInt32 = 0
 @_cdecl("fixture_run") public func fixtureRun() {
 func loaded(_ name: String) -> Bool {
     (0..<_dyld_image_count()).contains { String(cString: _dyld_get_image_name($0)).hasSuffix("/lib\\(name).dylib") }
@@ -364,21 +364,21 @@ func loaded(_ name: String) -> Bool {
 func session() -> ExactModule {
     ExactComposedModule(context: ExactModuleContext(json: [:], host: nil, changed: { _, _, _ in }, now: { _ in 0 }))
 }
+func later(_ module: ExactModule, _ body: [String: Any]) -> UInt32 {
+    said = 0
+    precondition(ExactExtensions.later(module, body, reply: ExactReply(ctx: UnsafeMutableRawPointer(bitPattern: 1)) { _, status, bytes, count in
+        (said, answer) = (status, try! JSONSerialization.jsonObject(with: Data(bytes: bytes!, count: count)) as! [String: Any])
+    }))
+    return said
+}
 func ask(_ module: ExactModule, _ value: String) -> String {
-    let reply = ExactReply(ctx: UnsafeMutableRawPointer(bitPattern: 1)) { _, status, bytes, count in
-        precondition(status == 200)
-        answer = try! JSONSerialization.jsonObject(with: Data(bytes: bytes!, count: count)) as! [String: Any]
-    }
-    precondition(ExactExtensions.later(module, ["extension": "passkeys", "send": "get", "args": ["publicKey": [:], "identity": value]], reply: reply))
-    precondition(answer["identity"] as? String == value)
+    precondition(later(module, ["extension": "passkeys", "send": "get", "args": ["publicKey": [:], "identity": value]]) == 200 && answer["identity"] as? String == value)
     return answer["session"] as! String
 }
 let first = session(), second = session()
 ExactExtensions.created(first)
 precondition(!loaded("Owner") && !loaded("Member") && !loaded("Starting"))
-func tell(_ body: [String: Any]) {
-    precondition(ExactExtensions.later(first, body, reply: ExactReply(ctx: nil) { _, status, _, _ in precondition(status == 200) }))
-}
+func tell(_ body: [String: Any]) { precondition(later(first, body) == 200) }
 tell(["extension": "passkeys", "preferred": ["status": "old"], "permissions": ["access": "denied"]])
 tell(["extension": "passkeys", "preferred": ["status": "latest"], "permissions": ["access": "granted"]])
 tell(["extension": "passkeys", "foreground": false])
@@ -412,9 +412,9 @@ precondition((status["preferred"] as? [String: String])?["status"] == "latest")
 precondition((status["permissions"] as? [String: String])?["access"] == "granted")
 precondition(status["foreground"] as? Bool == false && status["initialForeground"] as? Bool == false)
 precondition(status["angle"] as? Double == 90)
-let failed = try! ExactExtensions.call(first, ["extension": "missing", "sync": "status"])!
-precondition(failed["error"] as? String == "NotSupportedError")
-precondition((failed["message"] as? String)?.contains("libMissing.dylib") == true)
+for name in ["absent", "passkeys"] { precondition(later(first, ["extension": name, "op": "ping"]) == 600 && answer as? [String: String] == ["error": "NotSupportedError"]) }
+let failures = [later(first, ["extension": "missing", "source": "status"]) == 600 ? answer : [:], try! ExactExtensions.call(first, ["extension": "missing", "sync": "status"])!]
+for failed in failures { precondition(failed["error"] as? String == "NotSupportedError" && (failed["message"] as? String)?.contains("libMissing.dylib") == true) }
 precondition(!loaded("Missing"))
 let a = ask(first, "first"), b = ask(second, "second")
 precondition(loaded("Owner") && loaded("Member"))

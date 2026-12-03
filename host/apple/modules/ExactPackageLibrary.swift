@@ -74,7 +74,7 @@ private final class RefusedPackageAdapter: ExactExtensionAdapter {
     let message: String
     init(_ message: String) { self.message = message }
     private var answer: [String: Any] { ["error": "NotSupportedError", "message": message] }
-    override func later(_ name: String, _ args: [String: Any], preferred: Any?, origin: String, request: Int?, reply: ExactReply) { reply.send(answer) }
+    override func later(_ name: String, _ args: [String: Any], preferred: Any?, origin: String, request: Int?, reply: ExactReply) { reply.refuse("NotSupportedError", message) }
     override func ask(_ name: String, _ args: [String: Any], answer: @escaping ([String: Any]) -> Void) { answer(self.answer) }
     override func call(_ name: String, _ args: [String: Any]) throws -> [String: Any] { answer }
     override func view(_ tag: String, id: String, props: [String: String], events: ExactNativeEvents) throws -> ExactNativeInstance {

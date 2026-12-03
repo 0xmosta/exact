@@ -510,7 +510,9 @@ void exact_set_fonts(ExactRuntime rt, ExactFontsFn fonts, void *ctx);
  * called on the executor's thread with a long native call's JSON body; the
  * host dispatches it to the main thread and returns. Each reply is answered
  * exactly once, from any thread, with exact_app_reply: status 200 carries
- * the JSON answer, any other status a refusal message. call(ctx, body, len,
+ * the JSON answer, status 600 a refusal's error record ({"error": name,
+ * "message"?}), which rejects with an error of that name, and any other
+ * status a refusal message. call(ctx, body, len,
  * slot) is a native.call on the source's thread: the host answers it on the
  * main thread with exact_app_answer before returning. An interim status 102
  * reports library-load seconds as UTF-8 before the final answer (LLP 1067.000.001 D7).

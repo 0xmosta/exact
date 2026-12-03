@@ -31,7 +31,10 @@
 // A picture of a package's `img` scheme comes through the table's `image`
 // entry instead (`ExactExtensions.image`), since its answer is an image.
 //
-// An error is answered as `{"error": code}`. At the session's end each
+// An implementation answers an error as `{"error": code}`. A long call no
+// implementation takes (no package registered the extension, its image
+// did not load, or the request has no form above) is refused
+// `NotSupportedError` (`ExactReply.refuse`). At the session's end each
 // adapter's `destroy` is called and waited for, a second at most (item 1).
 // An interface that declares events (LLP 1133.004 D6) gives its init two
 // more: `emit: @escaping (String, [Any]) -> Void`, which raises one with the
@@ -50,7 +53,7 @@ import ExactPackage
 open class ExactExtensionAdapter {
     public init() {}
     open func later(_ name: String, _ args: [String: Any], preferred: Any?, origin: String, request: Int?, reply: ExactReply) {
-        reply.send(["error": "NotSupportedError"])
+        reply.refuse("NotSupportedError")
     }
     /// The implementation's own answer to `name`, read by the host itself
     /// (the permission's status, before a call not the app's).
@@ -221,7 +224,7 @@ enum ExactExtensions {
     static func later(_ m: ExactModule, _ request: [String: Any], reply: ExactReply) -> Bool {
         guard let extensionName = request["extension"] as? String else { return false }
         guard exactExtensions[extensionName] != nil else {
-            reply.send(["error": "NotSupportedError"])
+            reply.refuse("NotSupportedError")
             return true
         }
         let key = ObjectIdentifier(m)
@@ -256,7 +259,7 @@ enum ExactExtensions {
             }
         }
         guard let a = adapter(m, extensionName) else {
-            reply.send(["error": "NotSupportedError"])
+            reply.refuse("NotSupportedError")
             return true
         }
         let args = request["args"] as? [String: Any]
@@ -301,7 +304,7 @@ enum ExactExtensions {
         } else if let name = (request["source"] ?? request["send"]) as? String {
             a.later(name, args ?? [:], preferred: request["preferred"], origin: request["origin"] as? String ?? "app", request: request["request"] as? Int, reply: reply)
         } else {
-            reply.send(["error": "NotSupportedError"])
+            reply.refuse("NotSupportedError")
         }
         return true
     }

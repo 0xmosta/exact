@@ -101,11 +101,18 @@ pub fn answer(slot: *mut c_void, status: u32, bytes: *const u8, len: usize) {
     }
 }
 
-/// Answer one long native call: `status` 200 carries the JSON reply, any
-/// other status a refusal message that rejects the TypeScript promise.
-/// Consumes `reply`, which came from a [`LaterFn`] call and has not been
-/// answered; `bytes` is null or valid for `len` bytes. The Swift side calls
-/// it once per `later` (`exact_app_reply`, [`app_module_exports!`]).
+/// The status of a refusal that carries an error record (`{"error": name,
+/// "message"?}`). It is no HTTP status, so a module that passes a
+/// response's status on never sends it by accident.
+pub const REFUSED: u32 = 600;
+
+/// Answer one long native call: `status` 200 carries the JSON reply,
+/// [`REFUSED`] an error record, which fails the call with an error of its
+/// name as a call the runner refuses does (`Outcome::module_refusal`), and
+/// any other status a message that fails it. Consumes `reply`, which came
+/// from a [`LaterFn`] call and has not been answered; `bytes` is null or
+/// valid for `len` bytes. The Swift side calls it once per `later`
+/// (`exact_app_reply`, [`app_module_exports!`]).
 pub fn reply(reply: *mut c_void, status: u32, bytes: *const u8, len: usize) {
     if reply.is_null() {
         return;
@@ -118,9 +125,16 @@ pub fn reply(reply: *mut c_void, status: u32, bytes: *const u8, len: usize) {
         // SAFETY: the caller passes `len` valid bytes for this call.
         unsafe { std::slice::from_raw_parts(bytes, len) }.to_vec()
     };
+    let (status, headers) = match status {
+        REFUSED => (
+            500,
+            vec![("content-type".into(), "application/json".into())],
+        ),
+        _ => (u16::try_from(status).unwrap_or(500), Vec::new()),
+    };
     reply.send(exact_runner::Outcome::Response(exact_runner::Response {
-        status: u16::try_from(status).unwrap_or(500),
-        headers: Vec::new(),
+        status,
+        headers,
         body,
     }));
 }
@@ -189,6 +203,41 @@ mod tests {
     }
 
     extern "C" fn silent(_: *mut c_void, _: *const u8, _: usize, _: *mut c_void) {}
+
+    /// Answers the body with the status its context names.
+    extern "C" fn refuse(status: *mut c_void, body: *const u8, len: usize, reply: *mut c_void) {
+        super::reply(reply, status as usize as u32, body, len);
+    }
+
+    #[test]
+    fn a_refusals_error_record_rejects_as_the_runners_refusal_does_and_a_message_stays_one() {
+        let refused = |status: u32, refusal: &str| {
+            let (tx, rx) = mpsc::channel();
+            handler(refuse, status as usize as *mut c_void)(
+                refusal.into(),
+                exact_runner::Reply::new(move |o| tx.send(o).unwrap()),
+            );
+            rx.recv().unwrap()
+        };
+        assert_eq!(
+            refused(600, r#"{"error":"NotSupportedError"}"#),
+            exact_runner::Outcome::module_refusal("NotSupportedError", None)
+        );
+        assert_eq!(
+            refused(600, r#"{"error":"NotSupportedError","message":"no image"}"#),
+            exact_runner::Outcome::module_refusal("NotSupportedError", Some("no image"))
+        );
+        // A module's own message that reads as a record is still its message.
+        let message = r#"{"error":"Offline","message":"retry"}"#;
+        assert_eq!(
+            refused(500, message),
+            exact_runner::Outcome::Response(exact_runner::Response {
+                status: 500,
+                headers: Vec::new(),
+                body: message.into(),
+            })
+        );
+    }
 
     #[test]
     fn a_call_answers_on_the_callers_thread_or_refuses() {
