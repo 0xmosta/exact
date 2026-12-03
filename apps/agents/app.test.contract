@@ -1,6 +1,7 @@
 test "a new conversation takes the chosen model and effort"
   size 1100x720
   tap "new"
+  clock settle
   tap "new-effort-high"
   tap "model-anthropic/claude-sonnet-5.5"
   tap "new-start"
@@ -12,6 +13,7 @@ test "a new conversation takes the chosen model and effort"
 test "a sent message lands, the composer clears, and the sidebar lists it"
   size 1100x720
   tap "new"
+  clock settle
   tap "new-start"
   clock data
   type "composer" "What is liquid glass?"
@@ -24,6 +26,7 @@ test "a sent message lands, the composer clears, and the sidebar lists it"
 test "a search finds a model beyond the featured ones"
   size 1100x720
   tap "new"
+  clock settle
   type "model-search" "haiku"
   clock data
   expect tree has "model-anthropic/claude-haiku-5.5"
