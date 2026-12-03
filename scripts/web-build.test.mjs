@@ -496,24 +496,24 @@ test('paired module capture includes bytecode named only by the embedded receipt
 });
 
 test('JS Rust producers generate privately and read grants from their captured module', async () => {
-  const { cpSync } = await import('node:fs');
+  const { copyBytes } = await import('../host/web-js/glue.mjs');
   const source = readFileSync(resolve(import.meta.dir, '../host/web-js/build.mjs'), 'utf8');
   const start = source.indexOf('if (rustLinked) {\n  mkdirSync');
   const body = source.slice(start, source.indexOf('// The granted secrets:', start));
   const dir = mkdtempSync(resolve(tmpdir(), 'exact-js-rust-owner-')), out = resolve(dir, 'out'), gen = resolve(out, '.gen');
   try {
-    mkdirSync(gen, { recursive: true }); writeFileSync(resolve(gen, 'app.bind.plan'), 'plan');
-    const env = { resolve, mkdirSync, existsSync, dirname: path => resolve(path, '..'), cpSync, readFileSync, createHash,
-      rustLinked: true, root: dir, sep: '/', moduleSourceDirs: () => [], devReload: true, production: false, devLogic: [], opt: () => null, out, gen, app: 'fixture', canvas2d: false, appDir: dir, ts: false,
+    let read;
+    const env = { resolve, mkdirSync, existsSync, copyBytes, readFileSync, createHash,
+      rustLinked: true, root: dir, sep: '/', moduleSourceDirs: () => [], devReload: true, production: false, devLogic: [], out, gen, appDir: dir, ts: false,
       normalizeGrants: () => ({ entries: [] }),
       builtModule() {
         const at = resolve(gen, 'rust-module'); mkdirSync(at, { recursive: true });
         const path = resolve(at, 'app.module.wasm'); writeFileSync(path, 'captured'); return path;
       },
-      async moduleGrants(path) { expect(path).toBe(resolve(out, 'rust/wasm/app.module.wasm')); return ''; },
+      async moduleGrants(path) { read = [path, readFileSync(path, 'utf8')]; return ''; },
     };
     await new Function('env', `return (async () => {const {${Object.keys(env).join(',')}} = env; let moduleStorage, rustGrants, rustGrantSet; ${body}})();`)(env);
-    expect(readFileSync(resolve(out, 'rust/wasm/app.module.wasm'), 'utf8')).toBe('captured');
+    expect(read).toEqual([resolve(out, 'rust/wasm/app.module.wasm'), 'captured']);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
@@ -521,16 +521,24 @@ test('a Rust module holds its Cargo product claim from writing inputs through ca
   const { awaitBuildOutput } = await import('./app.mjs');
   const { lockHeld } = await import('../host/web/build-lock.mjs');
   const source = readFileSync(resolve(import.meta.dir, '../host/web-js/module.mjs'), 'utf8');
-  const body = source.slice(source.indexOf('function module('), source.indexOf('\nexport function buildModule'));
+  // A top-level function's source runs to the first line that is only `}`, its own closing brace.
+  const body = ['module', 'prepareModule'].map((name) => {
+    const start = source.indexOf(`\nfunction ${name}(`);
+    expect(start).toBeGreaterThan(-1);
+    return source.slice(start, source.indexOf('\n}\n', start) + 2);
+  }).join('');
   const dir = mkdtempSync(resolve(tmpdir(), 'exact-js-rust-cargo-')), out = resolve(dir, 'private');
-  const lock = resolve(dir, '.claims/fixture.lock.flock');
+  const lock = resolve(dir, '.claims/fixture.lock.flock'), manifest = resolve(dir, 'Cargo.toml');
   try {
-    const env = { TARGET: dir, WEB: 'fixture', createHash, readFileSync, writeFileSync,
+    const env = { TARGET: dir, createHash, readFileSync, writeFileSync,
       WASM_OPT: () => 'fixture', OPT: [],
-      moduleMetadata: () => ({ metadata: { packages: [] }, locked: false }), refreshCargoRustBindings() {},
-      resolve, dirname: path => resolve(path, '..'), realpathSync, mkdirSync, cpSync, existsSync, statSync, awaitBuildOutput, moduleDepInfo: new Map(),
-      fresh: () => false, cargoWasm() {
+      moduleMetadata: () => ({ metadata: { packages: [] }, locked: false }), refreshCargoRustBindings() {}, usesWasmGetrandom: () => false,
+      checkWasmModuleImports() { expect(lockHeld(lock)).toBe(true); },
+      resolve, dirname: path => resolve(path, '..'), realpathSync, mkdirSync, existsSync, awaitBuildOutput, moduleDepInfo: new Map(),
+      cpSync(...args) { expect(lockHeld(lock)).toBe(true); cpSync(...args); },
+      cargoWasm() {
         expect(lockHeld(lock)).toBe(true);
+        expect(readFileSync(manifest, 'utf8')).toBe('wrapper manifest');
         const wasm = resolve(dir, 'wasm32-unknown-unknown/release/fixture.wasm');
         mkdirSync(resolve(wasm, '..'), { recursive: true }); writeFileSync(wasm, 'module');
         return { status: 0 };
@@ -538,7 +546,6 @@ test('a Rust module holds its Cargo product claim from writing inputs through ca
       replace: (path, write) => write(path), optimize(from, to) { expect(lockHeld(lock)).toBe(true); writeFileSync(to, 'captured module'); },
     };
     const build = new Function('env', `const {${Object.keys(env).join(',')}} = env; ${body}; return module;`)(env);
-    const manifest = resolve(dir, 'Cargo.toml');
     const built = build(manifest, 'fixture', out, 'fixture', () => {
       expect(lockHeld(lock)).toBe(true);
       writeFileSync(manifest, 'wrapper manifest');
