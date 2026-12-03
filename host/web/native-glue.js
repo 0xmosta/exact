@@ -208,13 +208,15 @@ globalThis.exact.pageNative = async (present, { changed, ready, generation, agen
   };
   // A rendered JavaScript page connects the module before its runtime loads
   // (web-js/capture.js), so `connect` runs once for the page: the session
-  // takes that connection, and first the topics announced before it.
+  // takes that connection, and first the topics announced before it. A module
+  // connected here heard no act that the runtime dispatches a copy of
+  // (web-js/page-checkpoint.js `early`), so its `replayed()` is false.
   const early = globalThis.exact.nativeTopics;
   if (early) {
     globalThis.exact.nativeChanged = announce;
     for (const topic of early) announce(topic);
     early.clear();
-  } else module.connect?.({ agent, now, changed: announce });
+  } else module.connect?.({ agent, now, changed: announce, replayed: () => false });
   const decoder = new TextDecoder();
   return {
     drain,

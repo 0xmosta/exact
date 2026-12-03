@@ -746,9 +746,10 @@ writeFileSync(resolve(gen, 'main.js'), [
   `for (const name of __EXACT_DEFERRED_CHUNKS__) document.head.append(Object.assign(document.createElement('link'), { rel: 'modulepreload', fetchPriority: 'low', href: new URL(name, import.meta.url).href }));`,
 ].join('\n'));
 for (const f of ['agent.js', 'check.js', 'perf.js', 'seam.js', 'ts-seed.js', 'rust-data.js', 'canvas-capture.js', 'list.js', 'list-slack.js', 'list-text.js', 'facts.js', 'output.js', 'store.js', 'fetches.js', 'modules.js', 'declared-values.js', 'permissions.js', 'sheets.js', 'samples.js', 'wakes.js', 'reach.js', 'devices.js', 'members.js', 'arrival.js', 'calls.js', 'update.js', 'spans.js', 'package-session.js', 'views.js', 'pictures.js', 'markdown.js', 'image-link.js', 'symbols-link.js', 'symbols.js', 'image-source.js', 'image-pass.js', 'motion.js', 'drag-target.js', 'transform.js', 'svg-transform.js', 'dataset.js', 'format.js', 'format-locale.js', 'hatches.js', 'arrange.js', 'reorder.js', 'flow.js', 'native.js', 'shared.js', 'store-reader.js', 'iframes.js', 'list-items.js', 'button-fill.js']) stageJs(f);
-const checkpointSource = readFileSync(resolve(here, 'page-checkpoint.js'), 'utf8'), checkpointFaultImport = "import { checkpointFaults } from '../web/faults.js';";
-if (!checkpointSource.includes(checkpointFaultImport)) throw new Error('page-checkpoint.js no longer imports checkpointFaults');
-writeFileSync(resolve(gen, 'page-checkpoint.js'), localImports(production ? checkpointSource.replace(checkpointFaultImport, 'const checkpointFaults = () => [];') : checkpointSource));
+const checkpointSource = readFileSync(resolve(here, 'page-checkpoint.js'), 'utf8'), checkpointFaultImport = "import { checkpointFaults } from '../web/faults.js';", checkpointModule = 'const PAGE_MODULE = true;';
+for (const [line, what] of [[checkpointFaultImport, 'imports checkpointFaults'], [checkpointModule, 'says whether the app has a page module']]) if (!checkpointSource.includes(line)) throw new Error(`page-checkpoint.js no longer ${what}`);
+// A plan with no page module links no `replay` (page-checkpoint.js), which marks an early act's copy for one.
+writeFileSync(resolve(gen, 'page-checkpoint.js'), localImports((production ? checkpointSource.replace(checkpointFaultImport, 'const checkpointFaults = () => [];') : checkpointSource).replace(checkpointModule, `const PAGE_MODULE = ${pageModules};`)));
 // Code other than the compiled plan and Exact's own that writes inside #exact-root, where the page has any: it may
 // write any element, so the page keeps all that the plan alone would leave out.
 const otherWriter = pageModules ? 'its page module (modules/web/index.js), which hatches go through,'

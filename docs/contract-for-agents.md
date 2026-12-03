@@ -6459,7 +6459,7 @@ was set on its window (expo/exact#1596).
 See the [native module recipe](recipes/native-module.md).
 
 On the web the page module, `modules/web/index.js`, answers. It exports `later(request)` for
-`native.later` (the web has no `call`) and may export `connect({ changed, agent, now })`.
+`native.later` (the web has no `call`) and may export `connect({ changed, agent, now, replayed })`.
 `connect` runs once for each page load, when the browser is idle after first paint. A page
 rendered ahead connects it without waiting for the runtime, whatever the route's `activate=`,
 so it is where to record a page view or web vitals. `changed(topic)` refreshes
@@ -6469,10 +6469,17 @@ reads the module as it is. `now()` is the page's clock, which starts with the ru
 Until then it is the time since navigation
 ([`performance.now()`](https://developer.mozilla.org/en-US/docs/Web/API/Performance/now)),
 so it steps back once, when the runtime loads. Under the agent, `connect` runs once the
-runtime has loaded, with `agent` true and `now()` the driver's clock. A press or an edit
-the reader makes before the runtime loads is replayed
-when it has. A listener the module added hears both, and the replay is a synthetic event:
-its [`isTrusted`](https://developer.mozilla.org/en-US/docs/Web/API/Event/isTrusted) is false.
+runtime has loaded, with `agent` true and `now()` the driver's clock.
+
+A press or an edit the reader makes before the runtime loads is kept, and the runtime
+dispatches a copy of it once it has loaded. A listener the module adds in `connect` hears
+the reader's event and then the copy. `replayed()` is true while it hears the copy of an
+event it heard after `connect`, and false for every other event, so a listener that starts
+with `if (replayed()) return;` takes each act once. Two copies are the first the module
+hears of their act, with `replayed()` false: the click that stands for Enter or Space on a
+pressable that is not a button, where the module heard a key, and the copy of an act made
+before the module connected. Where the runtime starts before the module has connected,
+the module hears neither that act nor its copy.
 
 Put vendor `.xcframework` bundles beside an Apple native module's Swift files
 (`modules/apple`, or its platform-local replacement). The Apple build selects

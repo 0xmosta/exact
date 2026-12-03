@@ -31,12 +31,14 @@ test('an announcement-only page module connects without a native.later export', 
   await expect(page.later(btoa('{}'))).rejects.toThrow('exports no later');
 });
 
-test('connect receives the agent flag and the page clock (LLP 1067.000 Q7)', async () => {
+test('connect receives the agent flag, the page clock and a `replayed` that is false (LLP 1067.000 D7)', async () => {
   let seen = null;
   const h = host({ connect(context) { seen = context; } });
   await h.exact.pageNative(true, { changed() {}, ready: () => true, generation: () => 1, agent: true, now: () => 1234 });
   expect(seen.agent).toBe(true);
   expect(seen.now()).toBe(1234);
+  // The runtime dispatches no copy of an act to a module it connected itself.
+  expect(seen.replayed()).toBe(false);
   const plain = host({ connect(context) { seen = context; } });
   await plain.exact.pageNative(true, { changed() {}, ready: () => true, generation: () => 1 });
   expect(seen.agent).toBe(false);
