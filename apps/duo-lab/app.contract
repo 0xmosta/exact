@@ -1,4 +1,4 @@
-use ArrangementScreen, PaneViewport, Head, foldSpring from "./arrangement.contract"
+use ArrangementScreen, PaneViewport, Head, foldSpring, foldPaddingX, foldPaddingY from "./arrangement.contract"
 use ArrangementView, ArrangementSettings from "./arrangement-view.contract"
 
 // Duo Lab (LLP 1078 D8): the iPhone Duo's layout cases, the first consumer of `device-posture` and the viewport
@@ -199,7 +199,9 @@ component DuoLab
   derive gutter = "max(0px, calc((100% - 480px) / 2))"
   derive paneLeft = twoAcross ? "env(viewport-segment-left 1 0)" : gutter
   derive paneRight = twoAcross ? "0px" : gutter
-  derive panePadLeft = `max(0px, calc(env(-exact-readable-content-corners-inset-left) - 16px - ${paneLeft}))`
+  // The column adds any readable corner inset left after its margin and its children's own 16-point padding; on a book
+  // fold, the larger of that and what `foldPaddingX` asks beyond those 16 points
+  derive panePadLeft = twoAcross ? `max(calc(env(-exact-readable-content-corners-inset-left) - 16px - ${paneLeft}), calc(${foldPaddingX(paneViewport)} - 16px))` : `max(0px, calc(env(-exact-readable-content-corners-inset-left) - 16px - ${paneLeft}))`
   derive panePadRight = twoAcross ? safeRight : `max(0px, calc(env(-exact-readable-content-corners-inset-right) - 16px - ${gutter}))`
   // Fold and the note screen clear no edge of their routes and pad as `Safe` does
   derive safeTop = "max(env(-exact-safe-area-corners-inset-top), var(--exact-safe-area-inset-top))"
@@ -213,6 +215,17 @@ component DuoLab
   // short.
   derive sheetLift = "max(0px, (env(viewport-segment-top 0 1) - (100% - 140px)) * 1000000)"
   derive sheetBottom = twoDown ? `min(calc(100% - min(100%, env(viewport-segment-bottom 0 0))), ${sheetLift})` : "0px"
+  // The handle and the fields keep 16 points from the sheet's sides, past the corners' insets; the handle keeps 16 below
+  // the sheet's top, and the fields 16 above its bottom, past the route's bottom inset where the keyboard leaves it.
+  // Both keep off a fold as Panes does. Folded like a laptop, the sheet's top meets the fold when it fills the lower
+  // segment, and its bottom when it is lifted to the fold; a padding cannot tell which, as its percentages are of the
+  // width, so both ends keep `foldPaddingY`, the bottom even where the keyboard ends the route above the fold.
+  derive sheetPadTop = twoDown ? foldPaddingY(paneViewport) : "16px"
+  derive sheetPadBottomBase = viewport.keyboardHeight > 0 ? "16px" : `calc(${safeBottom} + 16px)`
+  derive sheetPadBottom = twoDown ? `max(${sheetPadBottomBase}, ${foldPaddingY(paneViewport)})` : sheetPadBottomBase
+  derive sheetPadRight = `calc(max(0px, env(-exact-safe-area-corners-inset-right) - ${paneRight}) + 16px)`
+  derive sheetPadLeftBase = `calc(max(0px, env(-exact-safe-area-corners-inset-left) - ${paneLeft}) + 16px)`
+  derive sheetPadLeft = twoAcross ? `max(${sheetPadLeftBase}, ${foldPaddingX(paneViewport)})` : sheetPadLeftBase
   action choose(id: number)
     selected = id
   action selectTab(name: string)
@@ -488,18 +501,24 @@ component DuoLab
                     // segment cannot hold its handle and a field, it moves above the fold
                     // (`sheetBottom`). The keyboard covers the lower segment and ends the route above
                     // it; the segment keeps its top, 0 tall (LLP 1078, the keyboard), and the sheet
-                    // riding the keyboard takes the room below the header. Its bottom pads by the
-                    // route's own inset, but for the keyboard's, which covers the home indicator.
-                    column id="note-sheet" testId="note-sheet" position="absolute" bottom=sheetBottom left=paneLeft right=paneRight height=sheetPx max-height=(twoDown ? `min(calc(100% - ${sheetBottom} - ${safeTop} - 72px), max(calc(100% - env(viewport-segment-top 0 1)), ${sheetLift}))` : "calc(100% - 72px)") box-sizing="border-box" padding=16 padding-right=`calc(max(0px, env(-exact-safe-area-corners-inset-right) - ${paneRight}) + 16px)` padding-bottom=(viewport.keyboardHeight > 0 ? "16px" : `calc(${safeBottom} + 16px)`) padding-left=`calc(max(0px, env(-exact-safe-area-corners-inset-left) - ${paneLeft}) + 16px)` gap=12 background-color="-exact-secondary-background" border-top-left-radius=20 border-top-right-radius=20 transition="height -exact-spring(300, 30, 1)"
-                      column heightDragFor="note-sheet" heightrelease=snapSheet touch-action="none" testId="sheet-handle" aria-label="Resize the note sheet" gap=3
+                    // riding the keyboard takes the room below the header. Its fields pad by the
+                    // route's own bottom inset, but for the keyboard's, which covers the home indicator.
+                    column id="note-sheet" testId="note-sheet" position="absolute" bottom=sheetBottom left=paneLeft right=paneRight height=sheetPx max-height=(twoDown ? `min(calc(100% - ${sheetBottom} - ${safeTop} - 72px), max(calc(100% - env(viewport-segment-top 0 1)), ${sheetLift}))` : "calc(100% - 72px)") box-sizing="border-box" padding-top=sheetPadTop gap=12 background-color="-exact-secondary-background" border-top-left-radius=20 border-top-right-radius=20 transition="height -exact-spring(300, 30, 1)"
+                      column heightDragFor="note-sheet" heightrelease=snapSheet touch-action="none" testId="sheet-handle" aria-label="Resize the note sheet" margin-left=sheetPadLeft margin-right=sheetPadRight gap=3
                         text "Note" font-size=18 font-weight=600
                         text "Drag to resize" font-size=11 color="-exact-secondary-label"
-                      row gap=12 align-items="center"
-                        button press=dismiss testId="note-dismiss" padding=10 border-radius=8 background-color="-exact-tertiary-fill"
-                          text "Dismiss the keyboard" font-size=14 font-weight=600
-                        text (noteFocused ? "editing" : "idle") testId="note-state" font-size=13 color="-exact-secondary-label"
-                      input appearance="none" value=title input=writeTitle focus=focusIn blur=focusOut placeholder="Title" testId="note-title-input" aria-label="Title" width="100%" box-sizing="border-box" padding=10 border-width=1 border-style="solid" border-color="-exact-separator" border-radius=10 font-size=16
-                      textarea appearance="none" value=draft input=write focus=focusIn blur=focusOut placeholder="Write, then fold" testId="note-textarea" aria-label="Note" width="100%" min-height=96 box-sizing="border-box" padding=12 border-width=1 border-style="solid" border-color="-exact-separator" border-radius=10 font-size=16 line-height="22px"
+                      // The fields scroll when they are taller than the room the sheet leaves them, as in a short window's
+                      // lifted sheet. When the lifted sheet ends at a bandless fold's crease, the scroller's bottom edge
+                      // meets it: at the end of the scroll range the bottom padding keeps the last field clear of it,
+                      // and at other scroll positions a field can reach it
+                      scroll flex=1 min-height=0 box-sizing="border-box" padding-left=sheetPadLeft padding-right=sheetPadRight padding-bottom=sheetPadBottom testId="note-fields"
+                        column gap=12
+                          row gap=12 align-items="center"
+                            button press=dismiss testId="note-dismiss" padding=10 border-radius=8 background-color="-exact-tertiary-fill"
+                              text "Dismiss the keyboard" font-size=14 font-weight=600
+                            text (noteFocused ? "editing" : "idle") testId="note-state" font-size=13 color="-exact-secondary-label"
+                          input appearance="none" value=title input=writeTitle focus=focusIn blur=focusOut placeholder="Title" testId="note-title-input" aria-label="Title" width="100%" box-sizing="border-box" padding=10 border-width=1 border-style="solid" border-color="-exact-separator" border-radius=10 font-size=16
+                          textarea appearance="none" value=draft input=write focus=focusIn blur=focusOut placeholder="Write, then fold" testId="note-textarea" aria-label="Note" width="100%" min-height=96 box-sizing="border-box" padding=12 border-width=1 border-style="solid" border-color="-exact-separator" border-radius=10 font-size=16 line-height="22px"
       // Hidden on the note screen, an editor, as the guide hides a route's tab bar
       // (docs/contract-for-agents.md, "Hide the tab bar on a route").
       row role="tablist" testId="tab-bar" position="sticky" bottom=0 display=(current.name == "note" ? "none" : "flex") padding-left="env(safe-area-inset-left, 0px)"

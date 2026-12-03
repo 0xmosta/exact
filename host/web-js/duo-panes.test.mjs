@@ -32,15 +32,17 @@ test('Duo panes retain state and avoid book and laptop hinges in both reading di
     const cdp = await page.context().newCDPSession(page);
     for (const direction of ['ltr', 'rtl']) {
       await page.evaluate(direction => { document.documentElement.dir = direction; }, direction);
-      for (const [width, height, orientation, offset] of [[1280, 800, 'vertical', 620], [1280, 800, 'vertical', 400], [1280, 800, 'vertical', 840], [800, 1000, 'horizontal', 480]]) {
+      // A band of 0 is a fold as Safari on the iPhone Duo can report it
+      for (const [width, height, orientation, offset, band] of [[1280, 800, 'vertical', 620, 40], [1280, 800, 'vertical', 400, 40], [1280, 800, 'vertical', 840, 40],
+        [800, 1000, 'horizontal', 480, 40], [1280, 800, 'vertical', 640, 0], [800, 1000, 'horizontal', 500, 0]]) {
         await cdp.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false,
-          displayFeature: { orientation, offset, maskLength: 40 } });
-        const paneWidth = Math.min(offset, width - offset - 40);
+          displayFeature: { orientation, offset, maskLength: band } });
+        const paneWidth = Math.min(offset, width - offset - band);
         await page.waitForFunction(([axis, expected, width]) => {
           const pane = document.querySelector('[data-testid="panes-activity-pane"]');
           const rect = pane.getBoundingClientRect();
           return Math.abs(rect[axis] - expected) < 1 && (axis !== 'left' || Math.abs(rect.width - width) < 1) && globalThis.originalPanes.every(pane => !pane.getAnimations().length);
-        }, [orientation === 'vertical' ? 'left' : 'top', orientation === 'vertical' ? (direction === 'rtl' ? 0 : width - paneWidth) : offset + 40, paneWidth]);
+        }, [orientation === 'vertical' ? 'left' : 'top', orientation === 'vertical' ? (direction === 'rtl' ? 0 : width - paneWidth) : offset + band, paneWidth]);
         const bounds = await page.evaluate(() => globalThis.originalPanes.map((pane, i) => {
           const r = pane.getBoundingClientRect();
           return { retained: pane === document.querySelector(`[data-testid="panes-${i ? 'activity' : 'workspace'}-pane"]`), scrolls: pane.scrollHeight > pane.clientHeight,
@@ -50,7 +52,25 @@ test('Duo panes retain state and avoid book and laptop hinges in both reading di
         const start = orientation === 'vertical' ? 'left' : 'top', end = orientation === 'vertical' ? 'right' : 'bottom';
         const first = orientation === 'vertical' && direction === 'rtl' ? 1 : 0;
         expect(bounds[first][end]).toBeLessThanOrEqual(offset + 1);
-        expect(bounds[1 - first][start]).toBeGreaterThanOrEqual(offset + 39);
+        expect(bounds[1 - first][start]).toBeGreaterThanOrEqual(offset + band - 1);
+        // Each pane pads the edge that meets the fold 16 pixels past a band and 20 from a crease with none, so its content
+        // keeps at least 20 pixels off the fold's middle: side by side its draft, and above the fold its last row, scrolled
+        // to its end
+        const fold = await page.evaluate(([vertical, middle]) => globalThis.originalPanes.map((pane, i) => {
+          const column = pane.firstElementChild, style = getComputedStyle(column);
+          if (vertical) {
+            const draft = pane.querySelector('input').getBoundingClientRect();
+            return { padding: [style.paddingLeft, style.paddingRight], clear: Math.max(middle - draft.right, draft.left - middle) };
+          }
+          const scrolled = pane.scrollTop;
+          pane.scrollTop = i ? 0 : pane.scrollHeight;
+          const edge = i ? column.firstElementChild.getBoundingClientRect().top - middle : middle - column.lastElementChild.getBoundingClientRect().bottom;
+          pane.scrollTop = scrolled;
+          return { padding: [i ? style.paddingTop : style.paddingBottom], clear: edge };
+        }), [orientation === 'vertical', offset + band / 2]);
+        const pad = band ? '16px' : '20px';
+        expect({ direction, offset, band, fold: fold.map(f => ({ padding: f.padding, clear: f.clear >= 19.99 })) })
+          .toEqual({ direction, offset, band, fold: fold.map(f => ({ padding: f.padding.map(() => pad), clear: true })) });
         // A drawn line runs along the panes in the middle of the band
         const line = await page.evaluate(across => {
           const line = document.querySelector('[data-testid="panes-hinge-line"]'), r = line.getBoundingClientRect(), style = getComputedStyle(line);
@@ -58,7 +78,7 @@ test('Duo panes retain state and avoid book and laptop hinges in both reading di
         }, orientation === 'vertical');
         const [along, alongEnd] = orientation === 'vertical' ? ['top', 'bottom'] : ['left', 'right'];
         expect({ direction, offset, middle: line[start], along: [line[along], line[alongEnd]], drawn: line.drawn })
-          .toEqual({ direction, offset, middle: offset + 20, along: [bounds[0][along], bounds[0][alongEnd]], drawn: true });
+          .toEqual({ direction, offset, middle: offset + band / 2, along: [bounds[0][along], bounds[0][alongEnd]], drawn: true });
         expect(await page.getByTestId('panes-workspace-echo').textContent()).toBe('Keep this draft');
         expect(await page.getByTestId('panes-activity-count').textContent()).toBe('1');
       }
@@ -137,6 +157,11 @@ test('Duo panes retain state and avoid book and laptop hinges in both reading di
     }
     await page.evaluate(() => { document.documentElement.dir = 'ltr'; });
     expect(await echo()).toEqual({ overflow: 0, wrapped: true });
+    // Flat, as one segment, the panes pad their content 16 pixels on every side
+    expect(await page.evaluate(() => globalThis.originalPanes.map(pane => {
+      const style = getComputedStyle(pane.firstElementChild);
+      return [style.paddingTop, style.paddingRight, style.paddingBottom, style.paddingLeft];
+    }))).toEqual([['16px', '16px', '16px', '16px'], ['16px', '16px', '16px', '16px']]);
     await page.getByTestId('panes-activity-draft').fill('');
     await page.evaluate(() => {
       document.documentElement.style.removeProperty('--exact-safe-area-inset-left');
@@ -322,13 +347,62 @@ test('Duo panes retain state and avoid book and laptop hinges in both reading di
       const sheet = document.querySelector('[data-testid="note-sheet"]');
       return !sheet.getAnimations().length && Math.round(sheet.getBoundingClientRect().bottom) === bottom;
     }, bottom, { timeout: 5000 });
-    for (const [offset, bottom] of [[480, 480], [300, 600]]) {
-      await cdp.send('Emulation.setDeviceMetricsOverride', { width: 800, height: 600, deviceScaleFactor: 1, mobile: false,
-        displayFeature: { orientation: 'horizontal', offset, maskLength: 40 } });
+    // Either way it pads its ends 16 pixels past a band and 20 from a crease with none, and its content keeps at least 20
+    // pixels off the fold's middle: its handle below a fold it fills the lower segment up to, and its fields, scrolled
+    // to their end, above a fold it is lifted to, as in a window too short for them
+    const sheetClear = middle => page.evaluate(middle => {
+      const at = id => document.querySelector(`[data-testid="${id}"]`), fields = at('note-fields'), scrolled = fields.scrollTop;
+      fields.scrollTop = fields.scrollHeight;
+      const r = id => at(id).getBoundingClientRect(), sheet = r('note-sheet');
+      const clear = sheet.bottom <= middle ? middle - r('note-textarea').bottom : r('sheet-handle').top - middle;
+      fields.scrollTop = scrolled;
+      return { padding: [getComputedStyle(at('note-sheet')).paddingTop, getComputedStyle(fields).paddingBottom], clear: clear >= 19.99 };
+    }, middle);
+    for (const [height, offset, band, bottom] of [[600, 480, 40, 480], [600, 300, 40, 600], [600, 480, 0, 480], [600, 300, 0, 600], [340, 220, 0, 220]]) {
+      await cdp.send('Emulation.setDeviceMetricsOverride', { width: 800, height, deviceScaleFactor: 1, mobile: false,
+        displayFeature: { orientation: 'horizontal', offset, maskLength: band } });
       await sheetRests(bottom);
+      const pad = band ? '16px' : '20px';
+      expect({ height, offset, band, ...await sheetClear(offset + band / 2) }).toEqual({ height, offset, band, padding: [pad, pad], clear: true });
       await page.getByTestId('note-title-input').click({ timeout: 5000 });
       expect(await page.evaluate(() => document.activeElement?.dataset.testid)).toBe('note-title-input');
       await page.getByTestId('note-title-input').blur();
+    }
+    // With a bottom inset of 32 pixels the fields pad 48 above the crease; with the keys up 100 pixels, which cover the
+    // inset, where they would pad only 16, the lifted sheet still ends at the crease and its fields keep 20 off it
+    await page.evaluate(() => document.documentElement.style.setProperty('--exact-safe-area-inset-bottom', '32px'));
+    await page.waitForFunction(() => getComputedStyle(document.querySelector('[data-testid="note-fields"]')).paddingBottom === '48px', null, { timeout: 5000 });
+    expect(await sheetClear(220)).toEqual({ padding: ['20px', '48px'], clear: true });
+    await page.evaluate(() => {
+      const height = globalThis.duoHeight = Object.getOwnPropertyDescriptor(VisualViewport.prototype, 'height');
+      Object.defineProperty(VisualViewport.prototype, 'height', { configurable: true, get() { return height.get.call(this) - 100; } });
+      visualViewport.dispatchEvent(new Event('resize'));
+    });
+    // The root fits the visual viewport, so the route ends 100 pixels higher, 20 below the crease
+    const routeEnds = bottom => page.waitForFunction(bottom => Math.round(document.querySelector('[data-testid="note-sheet"]').offsetParent.getBoundingClientRect().bottom) === bottom, bottom, { timeout: 5000 });
+    await routeEnds(240);
+    await sheetRests(220);
+    expect(await sheetClear(220)).toEqual({ padding: ['20px', '20px'], clear: true });
+    await page.evaluate(() => {
+      Object.defineProperty(VisualViewport.prototype, 'height', globalThis.duoHeight);
+      visualViewport.dispatchEvent(new Event('resize'));
+    });
+    await routeEnds(340);
+    await page.evaluate(() => document.documentElement.style.removeProperty('--exact-safe-area-inset-bottom'));
+    // Flat, as one segment, the sheet pads its top 16 pixels and its fields' bottom 16
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width: 800, height: 600, deviceScaleFactor: 1, mobile: false });
+    await sheetRests(600);
+    expect((await sheetClear(-1000)).padding).toEqual(['16px', '16px']);
+    // Folded like a book, the note screen takes the trailing segment, its content at least 20 pixels off the fold's middle
+    for (const band of [40, 0]) {
+      const offset = 475 - band / 2;
+      await cdp.send('Emulation.setDeviceMetricsOverride', { width: 950, height: 669, deviceScaleFactor: 1, mobile: false,
+        displayFeature: { orientation: 'vertical', offset, maskLength: band } });
+      await page.waitForFunction(left => Math.abs(document.querySelector('[data-testid="note-sheet"]').getBoundingClientRect().left - left) < 0.5, offset + band);
+      expect({ band, starts: await page.evaluate(() => {
+        const at = id => document.querySelector(`[data-testid="${id}"]`);
+        return [at('note-back'), at('sheet-handle'), at('note-title-input'), at('note-textarea')].map(e => e.getBoundingClientRect().left);
+      }) }).toEqual({ band, starts: Array(4).fill(band ? 511 : 495) });
     }
     await page.getByTestId('note-back').click();
     await page.getByTestId('open-note').waitFor();
