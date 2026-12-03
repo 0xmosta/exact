@@ -740,7 +740,7 @@ fn a_javascript_page_preloads_its_runtime_and_runs_it_after_first_paint(mut r: R
     let root = strip_view_ids(&r.document.root);
     assert!(r.document.root.contains(" data-view=\""));
     assert!(html.ends_with(&format!(
-        "<div id=\"exact-root\">{root}</div>\n<script type=\"application/vnd.exact.checkpoint\" data-digest=\"{}\" data-activate=\"eager\" data-entry=\"./app.js\">{}</script>\n",
+        "<div id=\"exact-root\">{root}</div>\n<script type=\"application/vnd.exact.checkpoint\" data-digest=\"{}\" data-activate=\"eager\" data-path=\"/post/7\" data-entry=\"./app.js\">{}</script>\n",
         r.digest, r.checkpoint
     )), "{html}");
     // The head goes first, as a server flushes it before the render: the

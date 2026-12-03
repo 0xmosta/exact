@@ -5,6 +5,7 @@ import { drivable } from '../../scripts/coverage.mjs';
 import { suiteBrowser } from '../../scripts/agent-launch.mjs';
 import { decodePng } from '../../scripts/png.mjs';
 import { renderedPages, warmRustRenderer } from './rendered-pages.mjs';
+import { canonical, documentPath } from './route-pattern.js';
 
 beforeAll(warmRustRenderer, 1_800_000);
 
@@ -12,32 +13,38 @@ const source = `routes nav
   home "/" render=build activate=interaction
   docs "/docs" render=build activate=interaction
   start "/docs/guide/start" render=build activate=interaction
+  idle "/idle" render=build activate=idle
+  live "/live" render=client
+  notfound render=build activate=interaction
 
 component App
   state count = 0
   action add
     count = count + 1
   view
-    button press=add
-      text \`Count \${count}\`
+    main
+      text \`At \${top(nav).name}\`
+      if top(nav).name != "notfound"
+        button press=add
+          text \`Count \${count}\`
 `;
 
-test('a direct visit loads its runtime from the asset base and replays the first press', async () => {
+// A page's checkpoint element names its path (`data-path`), and the capture script starts the runtime at once where the
+// browser's path is another (LLP 1048.000 D6): a static host's `404.html`, or another page, served at a client route
+// draws that route with no act, whatever the page's policy and with no control on it. At its own path, with a trailing
+// or repeated slash, a query or a base, a page waits, and its first press loads the runtime from the asset base and is
+// replayed. On a path whose characters the engines escape differently, the script still agrees with the runtime's
+// comparison (page-checkpoint.js `read`).
+test('a rendered page waits at its own path and starts at once when served at another path', async () => {
   const engines = await drivable(['chromium', 'firefox', 'webkit']);
-  for (const base of ['/', '/site/']) await renderedPages(source, async (_, html, dist) => {
-    // Serve both spellings directly, as a static host that does not redirect directory URLs.
-    const routes = ['', 'docs', 'docs/guide/start'];
-    const pages = new Map();
-    for (const route of routes) {
-      const page = html(route);
-      pages.set(base + route, page);
-      if (route) pages.set(base + route + '/', page);
-    }
-    if (base !== '/') pages.set(base.slice(0, -1), html(''));
+  if (!engines.length) return;
+  const drive = async (renderer, base, dist, pages, odd) => {
+    const entry = base + JSON.parse(readFileSync(resolve(dist, 'routes.json'), 'utf8')).files['app.js'];
     const server = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(req) {
-      const path = new URL(req.url).pathname;
-      if (pages.has(path)) return new Response(pages.get(path), { headers: { 'Content-Type': 'text/html' } });
-      const file = path.startsWith(base) && Bun.file(resolve(dist, path.slice(base.length)));
+      const { pathname, search } = new URL(req.url);
+      const row = pathname.startsWith(base + 'odd/') ? pages.get(odd) : pages.get(pathname + search);
+      if (row) return new Response(row[0], { headers: { 'Content-Type': 'text/html' } });
+      const file = pathname.startsWith(base) && Bun.file(resolve(dist, pathname.slice(base.length)));
       return file && await file.exists() ? new Response(file) : new Response(null, { status: 404 });
     } });
     try {
@@ -45,17 +52,80 @@ test('a direct visit loads its runtime from the asset base and replays the first
         const browser = await suiteBrowser(engine);
         try {
           const page = await browser.newPage();
-          for (const path of pages.keys()) {
-            await page.goto(new URL(path, server.url).href);
-            await page.getByRole('button', { name: 'Count 0' }).click();
-            await page.getByRole('button', { name: 'Count 1' }).waitFor({ timeout: 5000 });
-            expect(await page.evaluate(() => !!self.exact.ready)).toBe(true);
+          await page.addInitScript(() => {
+            // The capture script asks for an idle callback, for the page module, as soon as it has decided whether to
+            // start the runtime: a page with no runtime once that callback has run is waiting. An `idle` page's own
+            // start is withheld (`?from=idle`), so only its path can have started it.
+            const idle = self.requestIdleCallback ?? self.setTimeout;
+            self.requestIdleCallback = callback => location.search === '?from=idle' ? 0 : idle.call(self, (...args) => {
+              callback(...args);
+              self.captureDecided = true;
+            });
+          });
+          const requests = [];
+          page.on('request', req => requests.push(new URL(req.url()).pathname));
+          for (const [target, [, name, starts]] of pages) {
+            const at = `${renderer}/${engine} ${target}`;
+            requests.length = 0;
+            await page.goto(server.url.origin + target);
+            await page.getByText(`At ${name}`, { exact: true }).waitFor({ timeout: 5000 });
+            if (starts) {
+              expect(await page.evaluate(() => !!self.exact.ready), at).toBe(true);
+              continue;
+            }
+            await page.waitForFunction(() => self.captureDecided, null, { timeout: 5000 });
+            const [waiting, pathname, path] = await page.evaluate(() => [self.exact.ready === undefined, location.pathname,
+              document.querySelector('script[type="application/vnd.exact.checkpoint"]').dataset.path]);
+            expect(path, at).toBe(documentPath(canonical(pathname)));
+            expect([waiting, requests.includes(entry)], at).toEqual([true, false]);
+            if (name === 'notfound') {
+              expect(await page.getByRole('button').count(), at).toBe(0);
+            } else {
+              await page.getByRole('button', { name: 'Count 0' }).click();
+              await page.getByRole('button', { name: 'Count 1' }).waitFor({ timeout: 5000 });
+            }
           }
         } finally { await browser.close(); }
       }
     } finally { server.stop(true); }
+  };
+  for (const renderer of ['js', 'rust']) await renderedPages(source, async (_, html, dist) => {
+    const home = html(''), docs = html('docs'), start = html('docs/guide/start');
+    const notfound = readFileSync(resolve(dist, '404.html'), 'utf8');
+    await drive(renderer, '/', dist, new Map([
+      ['/live', [notfound, 'live', true]],
+      ['/live?from=index', [home, 'live', true]],
+      ['/live?from=idle', [html('idle'), 'live', true]],
+      ['/live/', [home, 'notfound', true]],
+      ['/nowhere', [docs, 'notfound', true]],
+      ['/', [home, 'home']],
+      ['/docs', [docs, 'docs']],
+      ['/docs/', [docs, 'docs']],
+      ['/docs//?topic=paths', [docs, 'docs']],
+      ['/docs/guide/start', [start, 'start']],
+      ['/docs/guide/start/', [start, 'start']],
+      ['/404.html', [notfound, 'notfound']],
+    ]));
+  }, {}, {}, renderer);
+  const base = '/site/';
+  const { renderer } = await import('./render.mjs');
+  await renderedPages(source.replace('notfound render=build', 'notfound render=request'), async (_, html, dist) => {
+    const home = html(''), docs = html('docs'), start = html('docs/guide/start');
+    const odd = '/site/odd/a|b^c/{d}&amp;"<>`-é [%2f%ff]';
+    const missing = await renderer(dist)(odd);
+    expect(missing.status).toBe(404);
+    await drive('js', base, dist, new Map([
+      ['/site/live', [home, 'live', true]],
+      ['/site', [home, 'home']],
+      ['/site/', [home, 'home']],
+      ['/site/docs', [docs, 'docs']],
+      ['/site/docs/', [docs, 'docs']],
+      ['/site/docs/guide/start', [start, 'start']],
+      ['/site/docs/guide/start/', [start, 'start']],
+      [odd, [missing.html, 'notfound']],
+    ]), odd);
   }, {}, { host: { web: { base } } });
-}, 120000);
+}, 300_000);
 
 // A served page draws its symbols with no script (LLP 1048.000 §1): the page's sheet holds their rule and each one's
 // style its mask, at the weight, direction and fit the document's tree says. The runtime's pass draws them from computed

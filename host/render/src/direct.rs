@@ -251,7 +251,7 @@ pub(crate) fn render_js<D: DataSource + 'static, F: Fn() -> D>(
         &digest,
         activate,
         &wake,
-        &checkpoint,
+        (&state.location, &checkpoint),
         checkpoints,
     );
     let to = boot.as_ref().map(|boot| boot.to(&document.controls));

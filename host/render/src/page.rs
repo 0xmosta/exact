@@ -211,7 +211,9 @@ fn disable_manifest_theme_colors(html: &str) -> String {
 /// the document is parsed; an `idle` page's when the browser is idle after
 /// `load`; an `interaction` page's at the first press, edit or such key, or
 /// at once where the device keeps a secret (LLP 1048.003 D5); every page's
-/// at a press or such a key that comes first; and, in a development build,
+/// at a press or such a key that comes first; that of a page served at a
+/// path that is not its own (`data-path` on its checkpoint, LLP 1048.000
+/// D6) as an `eager` page's, whatever its policy; and, in a development build,
 /// whose head says it admits agent mode (`<meta name="exact-agent">`, LLP
 /// 1069.007 D2), every page's once the document is parsed where the query
 /// asks for agent mode (`agent` alone or `agent=1`). If the load fails, the
@@ -628,7 +630,7 @@ pub(crate) fn body_after_boot_js(
         &rendered.digest,
         rendered.activate,
         &rendered.wake,
-        &rendered.checkpoint,
+        (&rendered.state.location, &rendered.checkpoint),
         checkpoints,
     );
     out.push_str(&crate::direct::close_after_boot(
@@ -702,17 +704,26 @@ pub(crate) fn body_open_js(
 }
 
 /// [`body_js`] from the root's `</div>`: the rest of the shell, with the
-/// checkpoint in the entry's place.
+/// checkpoint in the entry's place. Its element names the page's path
+/// (`data-path`: the checkpoint's `location` as the runtime compares it
+/// with the browser's, [`canonical_location`](exact_web::document::canonical_location)
+/// without its query), which the capture script reads.
 pub(crate) fn body_close_js(
     shell: &str,
     js: &Js,
     digest: &str,
     activate: exact_plan::ActivatePolicy,
     wake: &str,
-    checkpoint: &str,
+    (location, checkpoint): (&str, &str),
     checkpoints: Option<&Checkpoints>,
 ) -> String {
     let (src, checkpoint) = deferred::checkpoint(checkpoint, activate, checkpoints);
+    let canonical = exact_web::document::canonical_location(location);
+    let path = escape_attr(
+        canonical
+            .split_once('?')
+            .map_or(&canonical, |(path, _)| path),
+    );
     let at = &js.at;
     let mut out = String::with_capacity(shell.len() - at.root + checkpoint.len() + 256);
     out.push_str("</div>");
@@ -731,7 +742,7 @@ pub(crate) fn body_close_js(
     let _ = std::fmt::Write::write_fmt(
         &mut out,
         format_args!(
-            "<script type=\"application/vnd.exact.checkpoint\" data-digest=\"{}\" data-activate=\"{}\" data-entry=\"{}\"{}{src}>{}</script>",
+            "<script type=\"application/vnd.exact.checkpoint\" data-digest=\"{}\" data-activate=\"{}\" data-path=\"{path}\" data-entry=\"{}\"{}{src}>{}</script>",
             digest,
             activate_js(activate),
             &shell[at.entry_url.clone()],
@@ -1180,6 +1191,30 @@ pub(crate) const LAUNCH: &str = " data-exact-launch>";
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_js_pages_checkpoint_names_its_document_path() {
+        let shell = "<!doctype html>\n<html lang=\"en\">\n<meta charset=\"utf-8\">\n<base href=\"/\">\n<title>Blog</title>\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<div id=\"exact-root\"></div>\n<script type=\"module\" data-entry src=\"./app.js\"></script>\n";
+        let js = Js::of(shell).unwrap();
+        for (location, path) in [
+            ("/", "/"),
+            ("/site/docs", "/site/docs"),
+            ("/site//docs/?q=guide", "/site/docs"),
+            ("/books/a&b|c", "/books/a&amp;b%7Cc"),
+        ] {
+            let checkpoint = serde_json::json!({ "location": location }).to_string();
+            let html = body_close_js(
+                shell,
+                &js,
+                "0",
+                exact_plan::ActivatePolicy::Interaction,
+                "",
+                (location, &checkpoint),
+                None,
+            );
+            assert!(html.contains(&format!(" data-path=\"{path}\" ")), "{html}");
+        }
+    }
 
     /// A streamed page's head went before its render found the page's
     /// scroller: the rest marks `<html>` with the one script the CSP admits.
