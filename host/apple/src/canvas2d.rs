@@ -42,8 +42,9 @@ impl<D: DataSource> Host<D> {
     }
 
     /// This turn's canvas work, after layout: geometry, then due draws and
-    /// their lists, unless draws are deferred (LLP 1072 §8.5): then the batch
-    /// says whether a draw is owed, and `exact_canvas_draw` runs it.
+    /// their lists, unless draws are deferred (LLP 1072 §8.5): then only the
+    /// canvases mounted in this turn are drawn, and the batch says whether
+    /// another draw is owed, which `exact_canvas_draw` runs.
     pub(crate) fn canvas_turn(&mut self, batch: &mut Batch) {
         if self.holds_told.quit_drain {
             return;
@@ -56,6 +57,8 @@ impl<D: DataSource> Host<D> {
             return;
         }
         self.runner.layout_canvases(self.canvas_scale);
+        // A canvas mounted in this turn is drawn in it: its first frame shows it drawn
+        self.canvas_draws_onto(batch, true);
         self.canvas_owed_onto(batch);
     }
 
@@ -111,8 +114,18 @@ impl<D: DataSource> Host<D> {
             return;
         }
         self.runner.layout_canvases(self.canvas_scale);
+        self.canvas_draws_onto(batch, false);
+    }
+
+    /// The due draws, or with `mounted_only` the first draws of canvases mounted since the last draw, their lists
+    /// and the image handles they name, onto the batch.
+    fn canvas_draws_onto(&mut self, batch: &mut Batch, mounted_only: bool) {
         let held = &self.canvas_held;
-        self.runner.draw_canvases(&|v| !held.contains(&v));
+        if mounted_only {
+            self.runner.draw_mounted_canvases(&|v| !held.contains(&v));
+        } else {
+            self.runner.draw_canvases(&|v| !held.contains(&v));
+        }
         let lists = self.runner.take_canvas_lists();
         for c in &lists {
             batch.canvas2d(c);

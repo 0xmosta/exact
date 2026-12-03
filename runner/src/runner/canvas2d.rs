@@ -390,11 +390,14 @@ pub trait CanvasEngine {
     /// Drop the canvases `alive` denies, and take the generations retired
     /// since the last take, for the source.
     fn take_retired(&mut self, alive: &dyn Fn(ViewId) -> bool) -> Vec<(u64, u32)>;
-    /// [`Runner::draw_canvases`]: every due draw, through `draw`.
+    /// [`Runner::draw_canvases`]: every due draw, through `draw`; with
+    /// `mounted_only`, only the first draws of canvases mounted since the
+    /// last draw ([`Runner::draw_mounted_canvases`]).
     #[allow(clippy::too_many_arguments)]
     fn draw(
         &mut self,
         ready: bool,
+        mounted_only: bool,
         now: f64,
         on_screen: &dyn Fn(ViewId) -> bool,
         style: NodeStyle<'_>,
@@ -699,6 +702,7 @@ impl CanvasEngine for Canvases {
     fn draw(
         &mut self,
         ready: bool,
+        mounted_only: bool,
         now: f64,
         on_screen: &dyn Fn(ViewId) -> bool,
         style: NodeStyle<'_>,
@@ -714,6 +718,10 @@ impl CanvasEngine for Canvases {
                 .flat_map(|c| c.lists.iter().map(Vec::len))
                 .sum();
             let r = self.records.get_mut(&view).expect("listed");
+            // A redraw's fresh bitmap waits for its draw: announced alone it would clear what shows
+            if mounted_only && !r.causes.has(Causes::MOUNT) {
+                continue;
+            }
             if r.fresh {
                 // The host learns the new generation even before a draw, so
                 // an empty or refused store clears the old bitmap.
@@ -1346,6 +1354,19 @@ impl<D: DataSource> Runner<D> {
     /// geometry. `on_screen` is the host's judgement; a frame request waits
     /// for it, every other cause draws regardless (D4).
     pub fn draw_canvases(&mut self, on_screen: &dyn Fn(ViewId) -> bool) {
+        self.draw_canvases_where(on_screen, false);
+    }
+
+    /// Run the first draw of each canvas mounted since the last draw, as
+    /// [`Runner::draw_canvases`] would: a host that runs its other draws in a
+    /// turn of their own (LLP 1072 §8.5) shows a new canvas drawn in the
+    /// frame that first shows it, as a browser's first paint of a canvas
+    /// holds what its script drew before it.
+    pub fn draw_mounted_canvases(&mut self, on_screen: &dyn Fn(ViewId) -> bool) {
+        self.draw_canvases_where(on_screen, true);
+    }
+
+    fn draw_canvases_where(&mut self, on_screen: &dyn Fn(ViewId) -> bool, mounted_only: bool) {
         self.retire_canvas_generations();
         let (kernel, dark) = (&self.kernel, self.page_dark());
         let ready = self.data_source_ready();
@@ -1362,6 +1383,7 @@ impl<D: DataSource> Runner<D> {
         let style = |view: ViewId| canvas_node_style(kernel, view, dark);
         c.draw(
             ready,
+            mounted_only,
             now,
             on_screen,
             &style,
@@ -1465,35 +1487,7 @@ impl<D: DataSource> Runner<D> {
     }
 }
 
-/// A canvas's node `color` and `direction` (LLP 1056 D3, D8):
-/// `currentColor` and `direction = "inherit"` resolve to them. The colour is
-/// its scheme's: the nearest `color-scheme`, else the page's (`dark`).
-fn canvas_node_style(
-    kernel: &exact_kernel::Kernel,
-    view: ViewId,
-    dark: bool,
-) -> (Option<Rgba>, bool) {
-    let Some(node) = kernel.node(view) else {
-        return (None, false);
-    };
-    let c = node
-        .text_color()
-        .resolve(node.color_scheme_dark().unwrap_or(dark))
-        .0;
-    let [r, g, b, a] = c.to_be_bytes();
-    let rtl = node
-        .computed_style(exact_kernel::StyleMask::INHERITED)
-        .direction
-        == exact_kernel::Direction::Rtl;
-    (
-        Some(Rgba {
-            r,
-            g,
-            b,
-            a: a as f64 / 255.0,
-        }),
-        rtl,
-    )
-}
-
 mod completion;
+mod style;
+
+use style::canvas_node_style;

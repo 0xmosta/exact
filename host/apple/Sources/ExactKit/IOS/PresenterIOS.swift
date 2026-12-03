@@ -930,6 +930,7 @@ package final class Presenter {
                 }
                 reaimFixedGradients()
                 ApplyProfile.time("pass.text") { paintPresentedText(); paintChangedText() }
+                landShownCanvases()
                 if let boxFilters, !boxFilters.isEmpty { boxFilters.render() }
                 ImageLink.pixelated?.refresh(in: self)
                 videoVisibility?.changed()

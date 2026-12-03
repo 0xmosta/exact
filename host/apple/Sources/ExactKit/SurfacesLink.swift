@@ -159,6 +159,8 @@ package protocol Canvas2DCanvases: AnyObject {
     /// Lets go handles no mounted canvas asks for any more.
     func drop(_ srcs: [String])
     func pictureChanged(_ src: String)
+    /// Lands before the frame commits the first pixels of each canvas that `shows` and has shown none.
+    func landFirstPixels(where shows: (UInt32) -> Bool)
     func waitForReplays(timeout: TimeInterval)
     /// The kept bitmap of canvas `id` encoded as `type` at `quality`, or as a
     /// PNG where ImageIO cannot write that type; nil when it cannot be encoded
@@ -289,6 +291,7 @@ final class NoCanvas2D: Canvas2DCanvases {
     func load(_ srcs: [String]) {}
     func drop(_ srcs: [String]) {}
     func pictureChanged(_ src: String) {}
+    func landFirstPixels(where shows: (UInt32) -> Bool) {}
     func waitForReplays(timeout: TimeInterval) {}
     func capture(_ id: UInt32, lifetime: UInt64, generation: UInt32, sequence: UInt64, width: Int, height: Int, type: String, quality: Double?, snapshot: @escaping (() -> Bool) -> Bool, done: @escaping (Data?) -> Void) { done(nil) }
 }

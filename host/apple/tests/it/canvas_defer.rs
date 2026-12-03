@@ -1,6 +1,6 @@
 //! LLP 1072 §8.5: where canvas draws are deferred, the turns main waits on
-//! lay canvases out and say a draw is owed; `canvas_draw` runs it, and a
-//! frame's tick draws in its own turn.
+//! lay canvases out, draw the ones they mount and say another draw is owed;
+//! `canvas_draw` runs it, and a frame's tick draws in its own turn.
 use exact_apple::Host;
 use exact_kernel::MonospaceMeasurer;
 use exact_runner::exact_canvas::{Context2d, DrawError, Frame};
@@ -46,7 +46,11 @@ const APP: &str = r#"component App
 "#;
 
 fn boot() -> Host<Dots> {
-    let plan = contract::compile(APP).unwrap();
+    boot_app(APP)
+}
+
+fn boot_app(app: &str) -> Host<Dots> {
+    let plan = contract::compile(app).unwrap();
     let (host, first) = Host::boot(
         &plan.encode(),
         Dots,
@@ -108,6 +112,51 @@ fn a_tick_draws_a_frame_request_in_its_own_turn() {
         "the frame request is drawn by the tick: {tick}"
     );
     assert!(!tick.contains("canvasOwed"), "{tick}");
+}
+
+#[test]
+fn a_deferred_turn_draws_the_canvas_it_mounts_and_owes_the_rest() {
+    let mut host = boot_app(
+        r#"component App
+  state n = 2
+  state shown = false
+  action step
+    n = n + 2
+    shown = true
+  view
+    column
+      button press=step testId="step"
+        text "Step"
+      canvas surface=dot(n) width=40 height=40 testId="dot"
+      if shown
+        canvas surface=dot(4) width=40 height=40 testId="new"
+"#,
+    );
+    host.set_canvas_deferred(true);
+    let turn = step(&mut host, 10.0);
+    let id = |test_id: &str| {
+        let k = host.runner().kernel();
+        k.node_by_key(k.find_by_test_id(test_id)[0]).unwrap().id
+    };
+    let (new, old) = (id("new"), id("dot"));
+    let ops = |view| {
+        turn.matches(&format!("\"op\":\"canvas2d\",\"id\":{view},"))
+            .count()
+    };
+    assert_eq!(
+        ops(new),
+        2,
+        "the new canvas's fresh bitmap and its lists: {turn}"
+    );
+    assert_eq!(
+        ops(old),
+        0,
+        "the changed one waits for the draw turn: {turn}"
+    );
+    assert!(turn.contains("\"canvasOwed\":true"), "{turn}");
+    let drawn = host.canvas_draw();
+    assert_eq!(draws(&drawn), 1, "{drawn}");
+    assert!(drawn.contains(&format!("\"id\":{old},")), "{drawn}");
 }
 
 #[test]

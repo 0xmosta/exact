@@ -13,7 +13,7 @@ impl DataSource for Dot {
         Err(DataError::UnknownSource(name.into()))
     }
     fn canvas_surfaces(&self) -> Vec<(String, usize)> {
-        vec![("dot".into(), 0)]
+        vec![("dot".into(), 1)]
     }
     fn draw_2d(
         &mut self,
@@ -44,8 +44,9 @@ fn preserves_state(refuse: impl FnOnce(&mut Bridge<Dot>, u32) -> u32, error: &st
       button press=show testId="show"
         text "Show"
       box opacity=(shown ? 0.5 : 1) transition="opacity 200ms linear"
+      canvas surface=dot(shown) width=40 height=40 testId="dot"
       if shown
-        canvas surface=dot() width=40 height=40 testId="dot"
+        text "Shown"
 "#,
     )
     .unwrap()

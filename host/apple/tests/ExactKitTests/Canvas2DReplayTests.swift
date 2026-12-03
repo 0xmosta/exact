@@ -1,4 +1,7 @@
 import XCTest
+#if os(macOS)
+import AppKit
+#endif
 import CoreGraphics
 import QuartzCore
 @testable import ExactKit
@@ -97,5 +100,79 @@ final class Canvas2DReplayTests: XCTestCase {
         XCTAssertEqual(full.count, 2)
         XCTAssertEqual(Canvas2DReplayer.fonts(in: d), full)
         XCTAssertEqual(Canvas2DReplayer.fonts(in: d.prefix(d.count - 8)), [full[0]], "a truncated record ends the scan")
+    }
+
+    /// A canvas that shows gets its first pixels before the frame commits: `landFirstPixels` returns with them on
+    /// its layer, no turn of the main queue later. One that does not show waits for nothing.
+    func testTheFirstPixelsOfACanvasThatShowsLandBeforeTheFrame() throws {
+        let host = Canvas2DHost(), shown = CALayer(), hidden = CALayer()
+        host.apply(7, op([list((255, 0, 0))], fresh: true), layer: shown)
+        host.apply(8, op([list((0, 255, 0))], fresh: true), layer: hidden)
+        host.landFirstPixels { $0 == 7 }
+        XCTAssertEqual(try pixel(try XCTUnwrap(shown.sublayers?.first)), [255, 0, 0], "drawn as the call returns")
+        host.waitForReplays(timeout: 30)
+        XCTAssertEqual(try pixel(try XCTUnwrap(hidden.sublayers?.first)), [0, 255, 0], "the other lands a turn later")
+    }
+
+    /// A capture copies on main from the replay queue (`CanvasRuntime.captureCanvas`), so while one is on its way
+    /// main does not wait on that queue, which would wait on main: the first pixels land a turn later.
+    func testMainDoesNotWaitOnTheReplaysBehindACapture() throws {
+        let host = Canvas2DHost(), parent = CALayer()
+        var captured = false
+        host.capture(7, lifetime: 1, generation: 0, sequence: 1, width: 300, height: 200,
+                     snapshot: { copy in DispatchQueue.main.sync { copy() } }) { _ in captured = true }
+        host.apply(7, op([list((255, 0, 0))], fresh: true), layer: parent)
+        host.landFirstPixels { _ in true }
+        XCTAssertNil(parent.sublayers?.first?.contents, "not waited for")
+        host.waitForReplays(timeout: 30)
+        XCTAssertEqual(try pixel(try XCTUnwrap(parent.sublayers?.first)), [255, 0, 0])
+        XCTAssertTrue(captured)
+    }
+
+    /// A batch that brings a shown canvas its first lists, after the batch that made it, has its pixels on screen when
+    /// it has applied: one that moves nothing, as when the canvas's module became active after its mount.
+    func testABatchShowsTheFirstPixelsOfACanvasItDraws() throws {
+        let p = Presenter()
+        p.viewport.frame = CGRect(x: 0, y: 0, width: 300, height: 200)
+        // What shows is in a window: on the Mac what its page's clip view shows
+        #if os(macOS)
+        let window = NSWindow(contentRect: p.viewport.frame, styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = p.viewport
+        defer { window.close() }
+        #else
+        guard let scene = hostedWindowScene() else { throw missing("scene", "only a window a scene shows reaches the screen") }
+        let window = UIWindow(windowScene: scene)
+        window.frame = p.viewport.frame
+        window.addSubview(p.viewport)
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        #endif
+        p.apply(wireBatch([
+            ["op": "create", "id": 1, "kind": "view"],
+            ["op": "roots", "ids": [1]],
+            ["op": "frame", "id": 1, "x": 0.0, "y": 0.0, "w": 300.0, "h": 200.0],
+        ]))
+        #if os(macOS)
+        p.viewport.layoutSubtreeIfNeeded()
+        #else
+        p.viewport.layoutIfNeeded()
+        #endif
+        p.apply(wireBatch([
+            ["op": "create", "id": 5, "kind": "canvas2d"],
+            ["op": "children", "id": 1, "ids": [5]],
+            ["op": "frame", "id": 5, "x": 0.0, "y": 0.0, "w": 150.0, "h": 100.0],
+            ["op": "canvas2d", "id": 5, "lifetime": 1, "generation": 0, "seq": 0, "fresh": true, "w": 300, "h": 200,
+             "scale": 2.0, "stretch": false, "lists": [String]()],
+        ]))
+        var batch = wireBatch([
+            ["op": "canvas2d", "id": 5, "lifetime": 1, "generation": 0, "seq": 1, "fresh": false, "w": 300, "h": 200,
+             "scale": 2.0, "stretch": false],
+        ])
+        // The lists as the reader copies them out of the runtime's memory (`BatchReader.canvasLists`)
+        batch.ops[0].payload["lists"] = [list((255, 0, 0))]
+        p.apply(batch)
+        let layer = try XCTUnwrap(p.views[5]?.layer)
+        XCTAssertEqual(try pixel(try XCTUnwrap(layer.sublayers?.first { $0.contents != nil }, "a bitmap shows")), [255, 0, 0])
     }
 }

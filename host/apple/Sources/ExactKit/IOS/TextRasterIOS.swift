@@ -964,6 +964,8 @@ extension Presenter {
     /// during a refresh what the next frames' travel will show.
     func textUrgentRect(_ node: NodeView) -> CGRect { textBand(node, reach: textClips?.soon ?? 0) }
     func textIsVisible(_ node: NodeView) -> Bool { !textScrollportRect(node).isEmpty }
+    /// A canvas that shows without pixels gets its first ones before the frame commits, as a paragraph does.
+    func landShownCanvases() { canvas2d.landFirstPixels { views[$0].map(textIsVisible) == true } }
     func textPreparationRect(_ node: NodeView) -> CGRect {
         let visible = textScrollportRect(node)
         guard visible.isEmpty else { return visible }
@@ -987,6 +989,7 @@ extension Presenter {
     @discardableResult
     package func paintVisibleText() -> Bool {
         guard !applying else { return true }
+        landShownCanvases()
         // UIKit may paint a transition after changing the window but before
         // delivering the descendants’ didMoveToWindow callbacks.
         for id in movingText {

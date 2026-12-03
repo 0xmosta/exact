@@ -1129,6 +1129,8 @@ package final class Presenter {
                 ShadowStand.followAll()
                 leaves?.batchApplied(moved: moved)
                 flushFragment()
+                // A canvas that shows without pixels gets its first ones before the frame commits, as a paragraph does
+                canvas2d.landFirstPixels { views[$0].map(textIsVisible) == true }
             }
             // Only scheduled: the hit-test is the next display frame's, and so is a drag's look after a commit (LLP 1094.000 D18).
             if relaid { followPointer() }

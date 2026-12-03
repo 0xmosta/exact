@@ -136,6 +136,14 @@ final class Canvas2DHost: Canvas2DEnv {
     /// takes it).
     private var waiting: [UInt32: Canvas2DJob] = [:]
     private let lock = NSLock()
+    /// Each ended replay's work on main, under `lock`, in the order the replays ended: run by the turn after, or at
+    /// once by `landFirstPixels`.
+    private var landings: [() -> Void] = []
+    /// Canvases whose first lists are on their way, with nothing shown yet (`landFirstPixels`).
+    private var unshown: Set<UInt32> = []
+    /// Captures not yet done: each copies on main (`DispatchQueue.main.sync`) from the replay queue, which main does
+    /// not wait on meanwhile.
+    private var capturing = 0
     /// A canvas's replay is waiting (true) or has started (false): the
     /// runner holds its frame request meanwhile (`exact_canvas_held`).
     var onHeld: ((UInt32, Bool) -> Void)?
@@ -349,6 +357,7 @@ final class Canvas2DHost: Canvas2DEnv {
         let joined = waiting[id]?.absorb(job) ?? false
         if !joined { waiting[id] = job }
         lock.unlock()
+        if !lists.isEmpty, shown[id] == nil { unshown.insert(id) }
         Canvas2DStats.arrival(joined: joined)
         if joined { return }
         pending += 1
@@ -437,7 +446,7 @@ final class Canvas2DHost: Canvas2DEnv {
                 contents = r.image()
             }
             let (drawn, missed) = Canvas2DSnapshot.taken([env, gpuEnv])
-            DispatchQueue.main.async { [weak self] in
+            land { [weak self] in
                 guard let self else { return }
                 self.pending -= 1
                 guard job.seq > self.resetSeq else { return }
@@ -496,7 +505,7 @@ final class Canvas2DHost: Canvas2DEnv {
         // or kept past the bound, starts again at its next cover.
         if !k.bounded || (!job.animating && k.recording == nil) { k.drop() }
         withExtendedLifetime(env) {}
-        DispatchQueue.main.async { [weak self] in
+        land { [weak self] in
             guard let self else { return }
             self.pending -= 1
             guard job.seq > self.resetSeq else { return }
@@ -527,6 +536,7 @@ final class Canvas2DHost: Canvas2DEnv {
     func capture(_ id: UInt32, lifetime: UInt64, generation: UInt32, sequence: UInt64, width: Int, height: Int, type: String = "image/png", quality: Double? = nil, snapshot: @escaping (() -> Bool) -> Bool = { $0() }, done: @escaping (Data?) -> Void) {
         // A later resize must not replace lists the capture is waiting to read.
         lock.lock(); waiting.removeValue(forKey: id); lock.unlock()
+        capturing += 1
         replay.async { [weak self] in
             #if DEBUG
             self?.beforeCaptureCopy?()
@@ -540,7 +550,7 @@ final class Canvas2DHost: Canvas2DEnv {
             if copied { self?.beforeCaptureEncode?() }
             #endif
             let encoded = copied ? image.flatMap { canvas2DEncode($0, type: type, quality: quality) } : nil
-            DispatchQueue.main.async { done(encoded) }
+            DispatchQueue.main.async { self?.capturing -= 1; done(encoded) }
         }
     }
 
@@ -566,6 +576,29 @@ final class Canvas2DHost: Canvas2DEnv {
             }
         }
         return image
+    }
+
+    /// Lands the first pixels of each canvas that `shows` and has shown none before the frame commits: main waits for
+    /// the replays dispatched so far and lands what they drew, as a paragraph that shows gets its pixels then (LLP
+    /// 1050.000 D1), and as a browser's first paint of a canvas holds what its script drew. A canvas `shows` denies (a
+    /// list's row ahead of the scrollport) waits for nothing, and its pixels land a turn later.
+    func landFirstPixels(where shows: (UInt32) -> Bool) {
+        guard !unshown.isEmpty else { return }
+        unshown = unshown.filter { shown[$0] == nil }
+        guard capturing == 0, unshown.contains(where: shows) else { return }
+        replay.sync {}
+        drainLandings()
+    }
+
+    /// `work` runs on main in order with every other replay's: by the turn after, or by `landFirstPixels`.
+    private func land(_ work: @escaping () -> Void) {
+        lock.lock(); landings.append(work); lock.unlock()
+        DispatchQueue.main.async { [weak self] in self?.drainLandings() }
+    }
+
+    private func drainLandings() {
+        lock.lock(); let due = landings; landings.removeAll(); lock.unlock()
+        for work in due { work() }
     }
 
     /// An agent's picture waits for the replays already dispatched to show.
@@ -603,6 +636,7 @@ final class Canvas2DHost: Canvas2DEnv {
         naturalSizes.removeValue(forKey: id)
         guard sequence.removeValue(forKey: id) != nil else { return }
         shown.removeValue(forKey: id)
+        unshown.remove(id)
         born.removeValue(forKey: id)
         lock.lock(); waiting.removeValue(forKey: id)?.cancelled = true; lock.unlock()
         recorders.removeValue(forKey: id)
@@ -623,6 +657,7 @@ final class Canvas2DHost: Canvas2DEnv {
         naturalSizes.removeAll()
         sequence.removeAll()
         shown.removeAll()
+        unshown.removeAll()
         born.removeAll()
         lifetimes.removeAll()
         recorders.removeAll()

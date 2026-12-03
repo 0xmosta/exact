@@ -4,10 +4,10 @@ import XCTest
 @testable import ExactKit
 @testable import ExactSurfaces
 
-/// LLP 1072 §8.5: canvas draws run in a turn of their own on the owner, not in
-/// the turns main waits on. A list of 2D canvas rows is scrolled down and
-/// back with its slices and its draws on the owner, retiring canvases and
-/// making new ones, while main reads each draw's lists and replays them.
+/// LLP 1072 §8.5: canvas draws run on the owner. A list of 2D canvas rows is
+/// scrolled down and back with its slices on the owner, each slice drawing the
+/// canvases it mounts, retiring canvases and making new ones, while main
+/// reads each draw's lists and replays them.
 /// The macOS host draws synchronously in the app; the test turns the
 /// asynchronous path on, so the Thread Sanitizer (`swift test
 /// --sanitize=thread`) sees the owner drawing while main applies.
@@ -54,13 +54,11 @@ final class OwnerCanvasMacTests: XCTestCase {
         ExactSession.asyncFills = true
         let session = ExactApp.shared.makeSession(label: "owner-canvas")
         defer { session.destroy() }
-        // Batches are decoded on the owner: count, under a lock, the turns
-        // that left a draw owed and the ones that drew.
+        // Batches are decoded on the owner: count, under a lock, the turns that drew.
         let counts = NSLock()
-        var owed = 0, drew = 0
+        var drew = 0
         session.runtime.observeBatch = { _, batch in
             counts.lock(); defer { counts.unlock() }
-            if batch.canvasOwed { owed += 1 }
             if batch.ops.contains(where: { $0.op == .canvas2d }) { drew += 1 }
         }
         defer { session.runtime.observeBatch = nil }
@@ -92,9 +90,8 @@ final class OwnerCanvasMacTests: XCTestCase {
             spin(0.02)
             session.presenter.canvas2d.waitForReplays()
         } while (session.canvasInFlight || canvases().contains { !$0.showsBitmap }) && Date() < settle
-        counts.lock(); let (owedTurns, drawTurns) = (owed, drew); counts.unlock()
-        XCTAssertGreaterThan(owedTurns, 0, "turns main waited on left their draws owed")
-        XCTAssertGreaterThan(drawTurns, 0, "draws ran in turns of their own")
+        counts.lock(); let drawTurns = drew; counts.unlock()
+        XCTAssertGreaterThan(drawTurns, 0, "the slices drew the canvases they mounted")
         let shown = canvases()
         XCTAssertGreaterThanOrEqual(shown.count, 2, "the list still shows canvas rows")
         for c in shown { XCTAssertTrue(c.showsBitmap, "canvas \(c.id) shows its bitmap") }
