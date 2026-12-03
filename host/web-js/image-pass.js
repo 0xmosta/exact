@@ -139,7 +139,8 @@ function flush() {
 // pass and the commits before it share one (GitHub #2647). Those callbacks must run before the paint that shows the
 // commit, which is known in two cases: the pass already waits for a frame, or a reader's input is being dispatched,
 // which a browser does in a task of its own or at a frame's start, ahead of its callbacks. The click the input piece
-// dispatches for a reader's key is not trusted, and its handler's cause says it is input. Nothing tells a timer's
+// dispatches for a reader's key is not trusted, and is told by its own mark (`isInputClick`): a cause says only who
+// armed what runs, and a timer a press armed can fire in a script's click. Nothing tells a timer's
 // or an answer's task from a frame callback or an observer, whose frame has called its callbacks, and script moves
 // focus from those too: every other commit, a focus event's included, is read in its own task. So is one under the
 // agent's clock, whose jump expects the pass within it, and one in a hidden document, which gets no frame. A pass
@@ -151,7 +152,7 @@ function framed() {
   if (!Images.size || clock.agent || document.visibilityState !== "visible") return false;
   if (Framed) return true;
   const e = globalThis.event;
-  if (!(e instanceof UIEvent) || e instanceof FocusEvent || !e.isTrusted && !rt.Origin.input) return false;
+  if (!(e instanceof UIEvent) || e instanceof FocusEvent || !e.isTrusted && !rt.isInputClick(e)) return false;
   if (Refresh.plain) return true;
   if (Sized === undefined) {
     const probe = new Image();
