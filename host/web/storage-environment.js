@@ -74,27 +74,55 @@ export function agentSeed(href = launchHref()) {
 // itself (its private key non-extractable, so its bytes never reach script)
 // in the realm's IndexedDB, under a handle `secret.keep` holds. `name` is
 // storageKey's: the app's, a drive's scratch store, or null for a drive
-// with none, which keeps its keys in this page's memory only.
-const memoryKeys = new Map();
-export function keyStore(name, indexedDB) {
+// with none, which keeps its keys in the store's memory only. So does a
+// browser that clones no CryptoKey (Playwright's WebKit; Safari clones
+// one), and `say` journals that once. A store's memory ends with its
+// realm: a key of a replaced iframe realm is no CryptoKey to the next.
+const snapshotPair = ({ privateKey, publicKey }) => ({ privateKey, publicKey });
+// By the platform's own check, which a key of an iframe realm passes and a proxy of a key does not.
+const keyType = Object.getOwnPropertyDescriptor(globalThis.CryptoKey?.prototype ?? {}, 'type')?.get;
+const isCryptoKey = key => { try { keyType.call(key); return true; } catch { return false; } };
+export function keyStore(name, indexedDB, say) {
+  const memory = new Map();
+  const putMemory = (handle, pair) => { memory.set(handle, snapshotPair(pair)); };
+  const getMemory = handle => {
+    const pair = memory.get(handle);
+    return pair ? snapshotPair(pair) : null;
+  };
   if (name === null || !indexedDB) {
-    return { put: async (handle, pair) => { memoryKeys.set(handle, pair); }, get: async handle => memoryKeys.get(handle) ?? null };
+    return { put: async (handle, pair) => putMemory(handle, pair), get: async handle => getMemory(handle) };
   }
-  let opened = null;
+  let opened = null, told = false;
   const open = () => opened ??= new Promise((resolve, reject) => {
     const request = indexedDB.open(`exact.keys:${name}`, 1);
     request.onupgradeneeded = () => request.result.createObjectStore('keys');
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => { opened = null; reject(request.error); };
   });
-  const run = (mode, act) => open().then(db => new Promise((resolve, reject) => {
+  const run = (db, mode, act) => new Promise((resolve, reject) => {
     const tx = db.transaction('keys', mode), request = act(tx.objectStore('keys'));
     tx.oncomplete = () => resolve(request.result);
     tx.onerror = tx.onabort = () => reject(tx.error ?? request.error);
-  }));
+  });
   return {
-    put: (handle, pair) => run('readwrite', keys => keys.put({ privateKey: pair.privateKey, publicKey: pair.publicKey }, handle)).then(() => {}),
-    get: handle => run('readonly', keys => keys.get(handle)).then(pair => pair ?? null),
+    async put(handle, pair) {
+      const keys = snapshotPair(pair);
+      const db = await open();
+      try {
+        await run(db, 'readwrite', store => store.put(keys, handle));
+      } catch (error) {
+        // Any value that cannot be cloned throws this; only a pair of keys is the browser's refusal.
+        if (error?.name !== 'DataCloneError' || !isCryptoKey(keys.privateKey) || !isCryptoKey(keys.publicKey)) throw error;
+        putMemory(handle, keys);
+        if (!told) {
+          told = true;
+          say(`store.keepKey: not kept: this browser stores no CryptoKey (${error.name}), so the key is held in memory and does not outlast the page`);
+        }
+      }
+    },
+    async get(handle) {
+      return getMemory(handle) ?? (await run(await open(), 'readonly', store => store.get(handle))) ?? null;
+    },
   };
 }
 

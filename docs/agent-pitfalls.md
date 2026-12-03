@@ -2198,6 +2198,14 @@ price: answers arrive `Later`, outside the action's transaction (LLP 1027.002 D1
   `app.ts` exports.
   (LLP 1116.004 D8, bake-off round 6 contacts.)
 
+- **A key kept with `store.keepKey` is gone after a reload on the WebKit carrier.**
+  Cause: Playwright's WebKit stores no `CryptoKey` (IndexedDB's `put` throws
+  `DataCloneError`; Safari and Chrome store one), so the web host holds the pair
+  in memory and `logs` says `store.keepKey: not kept: …` once. After a reload
+  `store.key(name)` answers `null`. Fix: drive a kept key across a reload on
+  Chrome, and have the app treat a `null` key as signed out.
+  (LLP 1069.005 D1b.)
+
 - **A save that fails in the background is lost to the person.** An answer that
   saves unawaited has replied before the write fails, so no answer reports it;
   `logs` has `storage failed: …`, but the person sees nothing. Fix: keep the

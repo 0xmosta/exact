@@ -1,11 +1,14 @@
 // The authored Cancel releases the real mutation, so closing a popup never strands sign-in.
-import { afterAll, beforeAll, expect, test } from 'bun:test';
+import { afterAll, beforeAll, expect } from 'bun:test';
 import { createServer } from 'node:http';
 import { rmSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { suiteBrowser } from '../../scripts/agent-launch.mjs';
+import { engineTests } from '../../scripts/coverage.mjs';
 import { serveBuildTree } from './serve.mjs';
 
+const engines = ['chromium', 'webkit'];
+const engineTest = await engineTests(engines);
 const dist = resolve(import.meta.dir, '../../target/auth-fixture-web-test');
 const devDist = resolve(import.meta.dir, '../../target/auth-fixture-web-dev-test');
 const issuer = 'http://127.0.0.1:4331';
@@ -40,9 +43,9 @@ afterAll(async () => {
   rmSync(devDist, { recursive: true, force: true });
 });
 
-test('chromium: close the auth popup, Cancel, then sign in successfully', async () => {
+for (const engine of engines) engineTest[engine](`${engine}: close the auth popup, Cancel, then sign in successfully`, async () => {
   await fetch(`${issuer}/fixture/reset`);
-  const browser = await suiteBrowser();
+  const browser = await suiteBrowser(engine);
   const page = await browser.newPage();
   page.setDefaultTimeout(10000);
   const node = id => page.locator(`[data-testid="${id}"]`);
@@ -52,6 +55,10 @@ test('chromium: close the auth popup, Cancel, then sign in successfully', async 
     await page.waitForFunction(() => globalThis.exact?.ready);
     await node('prepare').click();
     await page.waitForFunction(() => document.querySelector('[data-testid=prepared]')?.textContent === 'Ready to sign in');
+    const keptLines = await page.evaluate(() => globalThis.exact.journal.filter(l => l.includes('store.keepKey')));
+    expect(keptLines.map(line => line.replace(/^t=\S+ /, ''))).toEqual(engine === 'webkit' ? [
+      'store.keepKey: not kept: this browser stores no CryptoKey (DataCloneError), so the key is held in memory and does not outlast the page',
+    ] : []);
     const start = async () => {
       const opened = page.waitForEvent('popup');
       await node('sign-in').click();
@@ -81,9 +88,9 @@ test('chromium: close the auth popup, Cancel, then sign in successfully', async 
   } finally { await browser.close(); }
 }, 30000);
 
-test('chromium: cancelling a pending sign-in closes the popup, retires the agent hold, and ignores late callbacks', async () => {
+for (const engine of engines) engineTest[engine](`${engine}: cancelling a pending sign-in closes the popup, retires the agent hold, and ignores late callbacks`, async () => {
   await fetch(`${issuer}/fixture/reset`);
-  const browser = await suiteBrowser();
+  const browser = await suiteBrowser(engine);
   const page = await browser.newPage();
   page.setDefaultTimeout(10000);
   const node = id => page.locator(`[data-testid="${id}"]`);

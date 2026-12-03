@@ -247,7 +247,7 @@ export async function prepare(payload, admitted, id = nextId++) {
     // the dev protocol's, as module integrity's is (LLP 1069.005 D1).
     if (!win.crypto.subtle && globalThis.exact.moduleDigest) win.__exact_digest = bytes => globalThis.exact.moduleDigest(bytes);
     // Kept keys (LLP 1069.005 D1b): the CryptoKeyPair in this realm's IndexedDB.
-    win.__exact_keys = keyStore(storageKey(admitted.appId), win.indexedDB);
+    win.__exact_keys = keyStore(storageKey(admitted.appId), win.indexedDB, line => journal.push(line));
     for (const source of [helpers, before, decoder.decode(payload.script)]) {
       const script = win.document.createElement('script'); script.textContent = source; win.document.head.append(script);
       if (initializationError) throw new Error(initializationError);
@@ -575,11 +575,13 @@ function getDocumentProcessId(seed) {
 // page's main thread (module-worker.js). Same interface as the iframe realm.
 async function prepareWorker(payload, admitted, id, before, meta, helpers) {
   const worker = new Worker(new URL('./module-worker.js', import.meta.url), { type: 'module' });
-  const waiting = new Map(), aborted = []; // `aborted`: the worker's door-23 tickets, as it posts them
+  // `aborted`: the worker's door-23 tickets, and `lines`: its key store's journal lines, as it posts them
+  const waiting = new Map(), aborted = [], lines = [];
   let disposed = false;
   const fail = message => { forgetSecretTurns(id); for (const w of waiting.values()) w.reject(new Error(message)); waiting.clear(); };
   worker.onmessage = ({ data }) => {
     if (data.op === 'aborted') { aborted.push(data.ticket); globalThis.exact?.abortWake?.(); return; }
+    if (data.op === 'journal') { lines.push(data.line); return; }
     // The worker's SHA-256 on a LAN dev page, which has no `crypto.subtle`
     // (LLP 1069.005 D1): the dev protocol's, here on the page.
     if (data.op === 'digest') {
@@ -600,6 +602,7 @@ async function prepareWorker(payload, admitted, id, before, meta, helpers) {
   try { overlayAtLoad = (await ready).hasOverlay; } catch (error) { worker.terminate(); throw error; }
   const realm = { frame: null, meta, grantSet: admitted.grantSet, id, placement: 'worker',
     hasOverlay: () => overlayAtLoad,
+    journal: () => lines.splice(0),
     aborted: () => aborted.splice(0),
     forget(inFlight) {
       forgetSecretTurns(id, new Set(inFlight.map(workerKey)));

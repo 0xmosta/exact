@@ -635,7 +635,8 @@ export function install(data, rustSources = null, modules = null) {
     },
   });
   const kept = () => loadOnce(keyLoads, "keys", () => import('./storage-environment.js').then(({ keyStore, storageKey }) =>
-    keyStore(typeof location === 'object' && appId ? storageKey(appId) : null, globalThis.indexedDB)));
+    keyStore(typeof location === 'object' && appId ? storageKey(appId) : null, globalThis.indexedDB,
+      line => rt.journal.push(`t=${rt.clock.now} ${line}`))));
   const SHARE_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
   globalThis.acknowledgeShare = id => {
     if (typeof id !== 'string' || !SHARE_UUID.test(id)) {
