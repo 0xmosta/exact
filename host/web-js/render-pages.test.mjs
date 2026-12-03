@@ -471,6 +471,57 @@ ${Object.entries(rejections).map(([route, rejection]) => `  if (route === '${rou
   }).finally(() => api.stop(true));
 }, 120000);
 
+// LLP 1153.001 D9.
+test('the render server ends a thread a render holds without yielding, and not one busy with a queue of renders', async () => {
+  // The page that never yields asks the API first, so the test knows its render is in the thread.
+  const asked = Promise.withResolvers();
+  const api = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch() { asked.resolve(); return new Response('', { headers: { 'cache-control': 'no-store' } }); } });
+  await builtPages(`routes nav
+  home "/" render=request
+  busy "/busy" render=request
+  spin "/spin" render=request
+
+component App
+  resource value = value(top(nav).name) as shape string
+  view
+    main
+      text value testId="value"
+`, `export const grants = 'net.fetch ${api.url.origin}';
+export function answer(_: string, [route]: string[]): string | Promise<string> {
+  if (route === 'busy') return Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 900);
+  if (route === 'spin') return fetch('${api.url.href}').then(() => { for (;;) {} });
+  return route;
+}
+`, async ({ status, output, dist }) => {
+    expect(status, output).toBe(0);
+    const entry = new URL(/data-entry src="([^"]+)"/.exec(readFileSync(resolve(dist, 'shell.html'), 'utf8'))[1], 'http://render.invalid/').pathname;
+    const errors = await renderServer(dist, async (get, child) => {
+      const page = path => get(path, { accept: 'text/html' }, AbortSignal.timeout(60000));
+      const value = async response => /data-testid="value"[^>]*>([^<]*)</.exec(await response.text())?.[1];
+      // Twelve renders that each hold the thread 900 ms (`timed-out` is what the wait answers), asked at once, are
+      // 10.8 s of work: longer than the 10 s a silent thread is given, and each is answered.
+      const busy = await Promise.all(Array.from({ length: 12 }, (_, i) => page(`/busy?i=${i}`)));
+      for (const response of busy) {
+        expect(response.status).toBe(200);
+        expect(await value(response)).toBe('timed-out');
+      }
+      // While the render holds the thread, a file is served. The page is then refused.
+      const spin = page('/spin');
+      expect(await Promise.race([asked.promise.then(() => 'asked'), spin])).toBe('asked');
+      const file = get(entry, {}, AbortSignal.timeout(20000));
+      expect(await Promise.race([spin, file])).toBe(await file);
+      expect((await file).status).toBe(200);
+      const refused = await spin;
+      expect([refused.status, await refused.text()]).toEqual([500, 'This page could not be rendered.\n']);
+      // The next thread renders.
+      const home = await page('/');
+      expect([home.status, await value(home)]).toEqual([200, 'home']);
+      expect(child.exitCode).toBeNull();
+    });
+    expect(errors).toContain('render /spin: the render thread ended: it held a request and said nothing for 10 s');
+  }).finally(() => api.stop(true));
+}, 120000);
+
 test('build-time prerender succeeds without a CSS global for bound line-height, translate, scale and url() refs', async () => {
   const source = `routes nav
   home "/" render=build

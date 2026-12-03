@@ -9,6 +9,8 @@ const pages = sitePages(workerData);
 const told = error => { try { return String(error?.message ?? error); } catch { return 'the render threw a value that has no text'; } };
 self.onmessage = async ({ data: { type, id, generation, location, headers, path } }) => {
   const send = (type, value) => postMessage({ type, id, value });
+  // Before any work, so the server hears from a thread that goes from one computing render to the next.
+  send('begun');
   try {
     if (type === 'answers') return send('result', pages.answers(path));
     const page = await pages(generation, location, name => headers[name]);

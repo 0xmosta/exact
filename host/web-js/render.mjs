@@ -732,9 +732,14 @@ export function sitePages(dist, { pageServer: makeServer = (read, id) => pageSer
   return pages;
 }
 
+// How long a thread that holds a request may say nothing (LLP 1153.001 D9). A healthy thread is silent while a render
+// waits out its deadline for an API, and while the renders an API answered together compute, which they do as one task.
+const SILENCE = DEADLINE + 7000;
+
 /** `sitePages` for `serve`, held in a worker thread (LLP 1153.001 D9). The thread has every generation's page server, so
  * the HTTP cache of its renders' fetches, the pages it keeps, the deferred answers and the realm made ahead are the
- * thread's. A rejection no render owns ends the thread, not the server: each page the thread held is refused, which
+ * thread's. Two things end the thread, not the server: a rejection no render owns, and saying nothing for `SILENCE`
+ * while it holds a request, as it does when a render never yields. Each page the thread held is then refused, which
  * `serve` answers with a 500, a navigation whose head had gone ends as a failed render's does, and another thread
  * starts. What the ended thread kept is gone: a checkpoint it deferred is a 404, and its page builds itself afresh. */
 export function workerPages(dist) {
@@ -750,11 +755,12 @@ export function workerPages(dist) {
     // The global Worker: a `node:worker_threads` one sends its output through this thread's `process.stdout`, whose
     // write throws here, uncaught, once a reader of the log has closed its pipe (Bun 1.4.2).
     const worker = new Worker(new URL('./render-worker.mjs', import.meta.url), { workerData: dist });
-    const requests = new Map(), started = thread = { worker, requests };
-    let ready = false;
+    const requests = new Map(), started = thread = { post, requests };
+    let ready = false, held = 0, timer;
     const end = why => {
       if (thread !== started) return;
       thread = null;
+      clearTimeout(timer);
       worker.terminate();
       const error = new Error(`the render thread ended: ${why}`);
       for (const request of requests.values()) lost(request, error);
@@ -762,12 +768,31 @@ export function workerPages(dist) {
       // A thread that ended before it was ready would end so again: the next request starts one.
       if (ready) warm();
     };
+    // The thread is ended for its silence while it holds a request, not for a page's lateness: it takes up every
+    // request waiting for it, saying `begun` at each, before it answers one, so a healthy thread answers a page later
+    // the more are asked with it. The last second is a wait of its own: when this process has been stopped, the first
+    // wait may be over as it resumes, and a healthy thread says something within the second.
+    const silent = () => end(`it held a request and said nothing for ${SILENCE / 1000} s`);
+    const watch = () => {
+      clearTimeout(timer);
+      if (held) timer = setTimeout(() => { timer = setTimeout(silent, 1000).unref(); }, SILENCE - 1000).unref();
+    };
+    function post(message) {
+      worker.postMessage(message);
+      if (++held === 1) watch();
+    }
     worker.addEventListener('error', event => end(event.message || 'an uncaught error'));
     worker.addEventListener('close', event => end(`exit code ${event.code}`));
     worker.addEventListener('message', ({ data: { type, id, value } }) => {
+      if (thread !== started) return;
+      // Counted by the thread's last message for a request: a navigation whose reader left is in `requests` no more,
+      // and its render is still the thread's.
+      if (type === 'result' || type === 'end' || type === 'error') held--;
+      watch();
       if (type === 'ready') { ready = true; return; }
+      if (type === 'begun') return;
       const request = requests.get(id);
-      if (thread !== started || !request) return;
+      if (!request) return;
       if (type === 'rest') { request.rest = true; request.out.enqueue(value); return; }
       // A navigation: its fields come with its head, so the page `serve` answers 200 for has one.
       if (type === 'head') {
@@ -785,8 +810,8 @@ export function workerPages(dist) {
   // A thread that cannot be started is logged here; a request that needs one is refused with the same error.
   const warm = () => { try { start(); } catch (error) { console.error(`render thread: ${error.message}`); } };
   const ask = message => new Promise((resolve, reject) => {
-    const { worker, requests } = thread ?? start();
-    worker.postMessage({ ...message, id: asked });
+    const { post, requests } = thread ?? start();
+    post({ ...message, id: asked });
     requests.set(asked++, { resolve, reject, location: message.location });
   });
   if (existsSync(resolve(dist, '.gen/server.js'))) warm();
