@@ -436,7 +436,8 @@ impl Painter {
         if !self.nest_kept(walk, id, ts, offset) {
             match self.crossing(id) {
                 Some(cross) => self.cross_node(walk, cross, id, ts, offset, clip),
-                None => self.node_at(walk, id, ts, offset, clip),
+                None if pane.is_some() => self.node_at(walk, id, ts, offset, clip),
+                None => self.node_at_in_scheme(walk, id, ts, offset, clip),
             }
         }
         if pane.is_some() {

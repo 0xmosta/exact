@@ -235,6 +235,10 @@ impl Decoration {
 pub(super) struct Decorations(Vec<Decoration>);
 
 impl Decorations {
+    pub(super) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
     /// Whether a box with a painted line ends just before `run`.
     pub(super) fn ends_at(&self, run: usize) -> bool {
         self.0.iter().any(|d| d.foreground && d.last_run + 1 == run)
@@ -435,9 +439,11 @@ impl Painter {
         // atomic controls stop propagation from ancestors above them. Keep
         // covered lines for their shadows; only the nearest box's foreground
         // line shows.
+        let runs = paragraph.runs();
+        let has_marked_run = runs.iter().any(|run| run.mark & (UNDERLINE | STRIKE) != 0);
         let mut run_ranges = HashMap::new();
-        let mut flags: Vec<Option<Vec<DeclaredBox>>> = vec![None; palette.len()];
-        let mut underline_offsets: Vec<Option<f32>> = vec![None; palette.len()];
+        let mut flags: Vec<Option<Vec<DeclaredBox>>> = Vec::new();
+        let mut underline_offsets: Vec<Option<f32>> = Vec::new();
         let mut end = selected.start;
         // Adjacent runs of a field or Markdown paragraph share one source box.
         for group in palette[selected].chunk_by(|a, b| a.source == b.source) {
@@ -490,6 +496,13 @@ impl Painter {
                 }
                 current = parent;
             }
+            if boxes.is_empty() && !has_marked_run {
+                continue;
+            }
+            if flags.is_empty() {
+                flags.resize_with(palette.len(), || None);
+                underline_offsets.resize(palette.len(), None);
+            }
             let leaf_size = kernel
                 .node(source)
                 .map_or(16.0, |n| n.computed_row(StyleId::FontSize, |s| s.font_size));
@@ -525,9 +538,12 @@ impl Painter {
                 *flag = Some(declarations);
             }
         }
-        let runs = paragraph.runs();
-        if run_ranges.is_empty() && runs.iter().all(|run| run.mark & (UNDERLINE | STRIKE) == 0) {
+        if run_ranges.is_empty() && !has_marked_run {
             return Decorations(Vec::new());
+        }
+        if flags.is_empty() {
+            flags.resize_with(palette.len(), || None);
+            underline_offsets.resize(palette.len(), None);
         }
         let underlines = flags
             .iter()

@@ -191,7 +191,7 @@ pub fn reduced(radii: [(f32, f32); 4], w: f32, h: f32) -> [(f32, f32); 4] {
     })
 }
 
-fn normalized_radii(radii: [(f32, f32); 4], w: f32, h: f32) -> [(f32, f32); 4] {
+pub(crate) fn normalized_radii(radii: [(f32, f32); 4], w: f32, h: f32) -> [(f32, f32); 4] {
     // Direct internal Shapes can bypass the constructors' CSS reduction.
     // Sanitize before either the cubic arcs or corner-shape outline is built.
     let radius = |r: f32| if r.is_finite() && r >= 0.0 { r } else { 0.0 };

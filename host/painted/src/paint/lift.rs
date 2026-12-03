@@ -71,11 +71,15 @@ impl Painter {
             node.node_type == NodeType::Control && node.props.str(PropId::Type) == Some("button");
         // @ref LLP 1123 D12 — a scroller's own bars, painted after its content and in place
         let bars = walk.scene.kernel.scrollport_bars(node.id);
-        let mut children: Vec<_> = node
-            .children()
-            .into_iter()
-            .filter(|id| Some(*id) != lift && !native && !bars.contains(id))
-            .collect();
+        let mut children = if native {
+            Vec::new()
+        } else {
+            let mut raw = node.children();
+            if lift.is_some() || !bars.is_empty() {
+                raw.retain(|id| Some(*id) != lift && !bars.contains(id));
+            }
+            raw
+        };
         // @ref LLP 1083.000 D5 — a canvas's placed children first, by
         // projective depth, as the web gives them negative indices by
         // depth; then every other child by its rank, then tree order.

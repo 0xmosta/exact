@@ -564,21 +564,27 @@ pub(super) fn face_layout(
     } else {
         floor(said_height || padding_block)
     };
-    let natural = [
-        (face.title.as_deref(), Some(&title_style)),
-        (face.subtitle.as_deref(), subtitle_style.as_ref()),
-    ]
-    .into_iter()
-    .filter_map(|(text, style)| text.zip(style))
-    .map(|(t, s)| engine.paragraph(&super::text_spec(s, t), None).width)
-    .fold(0.0f32, f32::max);
+    let title_spec = face
+        .title
+        .as_deref()
+        .map(|t| super::text_spec(&title_style, t));
+    let subtitle_spec = face
+        .subtitle
+        .as_deref()
+        .zip(subtitle_style.as_ref())
+        .map(|(t, s)| super::text_spec(s, t));
+    let natural = [title_spec.as_ref(), subtitle_spec.as_ref()]
+        .into_iter()
+        .flatten()
+        .map(|spec| engine.paragraph(spec, None).width)
+        .fold(0.0f32, f32::max);
     let room = offer.map(|w| {
         (w - padding[1] - padding[3] - check - if column { 0.0 } else { sw + gap }).max(0.0)
     });
     let room = room.map(|room| room.min(natural));
-    let mut paragraph = |text: Option<&str>, style: &StyleProps| {
-        text.map(|t| {
-            let p = engine.paragraph(&super::text_spec(style, t), room);
+    let mut paragraph = |spec: Option<&_>, style: &StyleProps| {
+        spec.map(|spec| {
+            let p = engine.paragraph(spec, room);
             if style.white_space == WhiteSpace::Nowrap {
                 room.and_then(|w| p.ellipsized(w)).unwrap_or(p)
             } else {
@@ -586,10 +592,10 @@ pub(super) fn face_layout(
             }
         })
     };
-    let title = paragraph(face.title.as_deref(), &title_style);
+    let title = paragraph(title_spec.as_ref(), &title_style);
     let subtitle = subtitle_style
         .as_ref()
-        .and_then(|s| paragraph(face.subtitle.as_deref(), s));
+        .and_then(|s| paragraph(subtitle_spec.as_ref(), s));
     let extent = title
         .as_ref()
         .map_or(0.0, |p| p.width)

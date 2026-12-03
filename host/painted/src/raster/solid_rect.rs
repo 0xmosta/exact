@@ -261,12 +261,25 @@ impl Raster {
         let Some(edges) = edges.finish() else {
             return false;
         };
-        // Keep `mask` on opaque (255) antialiased edges under a clip: tiny-skia
-        // switches `SourceOver` to `Source` only when `mask.is_none()`.
-        let edges_mask = if !self.has_active_clip() || (inside_rect_clip && color[3] < 255) {
+        if self.has_active_clip()
+            && !inside_rect_clip
+            && self.fill_path_under_pure_rect_clip(&edges, Transform::identity(), color)
+        {
+            self.fill_solid_block(left, top, right, bottom, color);
+            return true;
+        }
+        // Keep tiny-skia on lowp `SourceOver` (not `Source`) for opaque AA
+        // edges inside an active clip without materializing a lazy clip mask.
+        let clip_source_over = self.has_active_clip() && inside_rect_clip && color[3] == 255;
+        let edges_mask = if !self.has_active_clip() || inside_rect_clip {
             None
         } else {
             self.active_clip().cloned()
+        };
+        let edges_paint = if clip_source_over {
+            solid_source_over(color)
+        } else {
+            solid(color)
         };
         let dirty_bounds = if let Some(&(cx, cy, cw, ch)) = self.text_clips.last() {
             let pb = path.bounds();
@@ -288,7 +301,7 @@ impl Raster {
         };
         target.fill_path(
             &edges,
-            &solid(color),
+            &edges_paint,
             FillRule::Winding,
             Transform::identity(),
             edges_mask.as_deref(),

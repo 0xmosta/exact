@@ -90,6 +90,7 @@ pub struct StreamDedup {
     last: Option<Vec<u32>>,
     moved: Vec<u32>,
     drawn: Option<Vec<u32>>,
+    scratch: Vec<u32>,
 }
 
 impl StreamDedup {
@@ -99,6 +100,7 @@ impl StreamDedup {
             last: None,
             moved: Vec::new(),
             drawn: None,
+            scratch: Vec::new(),
         }
     }
 
@@ -107,6 +109,7 @@ impl StreamDedup {
         self.last = None;
         self.moved.clear();
         self.drawn = None;
+        self.scratch.clear();
     }
 
     /// Called after a move-only frame, so the next full paint is delivered.
@@ -133,11 +136,23 @@ impl StreamDedup {
         }
         // What the reader draws already, with nothing to define (a touch down
         // after a stream that defined rows): no frame.
-        let now = super::drawing(&ops);
-        let same = matches!((&now, &self.drawn), (Some((n, false)), Some(o)) if n == o);
-        self.drawn = now.map(|(n, _)| n);
-        if same && !keep {
-            return None;
+        match super::stream::drawing_into(&ops, &mut self.scratch) {
+            Some(defs) => {
+                let same = !defs
+                    && self
+                        .drawn
+                        .as_deref()
+                        .is_some_and(|o| o == self.scratch.as_slice());
+                let mut next = self.drawn.take().unwrap_or_default();
+                std::mem::swap(&mut next, &mut self.scratch);
+                self.drawn = Some(next);
+                if same && !keep {
+                    return None;
+                }
+            }
+            None => {
+                self.drawn = None;
+            }
         }
         Some(self.last.insert(ops))
     }

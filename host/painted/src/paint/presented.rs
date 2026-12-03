@@ -85,10 +85,24 @@ impl Presented {
 
     /// The committed style's values (what the engine starts from).
     pub fn from_style(s: &StyleProps) -> Presented {
-        let rotation = exact_motion::rotation::presented(exact_motion::rotation::value(
-            s.rotate as f64,
-            s.rotate_axis.0.map(f64::from),
-        ));
+        let (rotate, rotate_axis) = if s.rotate.to_bits() == 0
+            && s.rotate_axis.0[0].to_bits() == 0
+            && s.rotate_axis.0[1].to_bits() == 0
+            && s.rotate_axis.0[2] == 1.0
+        {
+            (0.0, s.rotate_axis)
+        } else {
+            let rotation = exact_motion::rotation::presented(exact_motion::rotation::value(
+                s.rotate as f64,
+                s.rotate_axis.0.map(f64::from),
+            ));
+            (
+                rotation.x as f32,
+                exact_kernel::style::space::RotateAxis(
+                    exact_motion::rotation::axis(rotation).map(|v| v as f32),
+                ),
+            )
+        };
         Presented {
             dark: None,
             translate: (s.translate.x, s.translate.y),
@@ -98,10 +112,8 @@ impl Presented {
             press_translate: [0.; 4],
             press_background: 0.0,
             press_color: 0.0,
-            rotate: rotation.x as f32,
-            rotate_axis: exact_kernel::style::space::RotateAxis(
-                exact_motion::rotation::axis(rotation).map(|v| v as f32),
-            ),
+            rotate,
+            rotate_axis,
             opacity: s.opacity,
             svg: [None; 8],
             colors: PaintValues::NONE,

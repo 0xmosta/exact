@@ -111,7 +111,11 @@ impl Painter {
             .unwrap_or_else(|| paragraph.clone());
         // An ellipsized line changes in place.
         let roll = roll.filter(|_| Rc::ptr_eq(&shown, &paragraph));
-        let backgrounds = text_backgrounds(kernel, node, self.dark, walk.reveal);
+        let backgrounds = if node.props.str(PropId::Text).is_some() {
+            Vec::new()
+        } else {
+            text_backgrounds(kernel, node, self.dark, walk.reveal)
+        };
         let groups = inline_opacity::Groups::capture(kernel, node.id, &palette, |id| {
             (walk.scene.presented)(id).opacity
         });

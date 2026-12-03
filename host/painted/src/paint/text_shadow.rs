@@ -46,6 +46,29 @@ impl Painter {
             })
     }
 
+    fn run_look(&self, kernel: &Kernel, run: &RunPaint, reveal: Option<ViewId>) -> RunLook {
+        let Some(node) = kernel.node(run.source) else {
+            return RunLook::default();
+        };
+        // A shadow or stroke is the run's own paint. `only` would
+        // redraw a hidden run in the shadow colour if the look stayed.
+        if !super::paints(kernel, run.source, reveal) {
+            return RunLook::default();
+        }
+        // Each row where it is set: no whole style copied per run,
+        // under the run's own accent.
+        let _accent = super::accent_scope(&node);
+        let shadow = self.text_shadow(&node, run.color);
+        let width = node.computed_row(StyleId::TextStrokeWidth, |s| s.text_stroke_width);
+        let stroke = (width > 0.0 && width.is_finite()).then(|| {
+            let color = node
+                .computed_row(StyleId::TextStrokeColor, |s| s.text_stroke_color)
+                .map_or(run.color, |c| super::rgba(c.resolve(self.dark)));
+            (width, color)
+        });
+        RunLook { shadow, stroke }
+    }
+
     fn run_looks(
         &self,
         kernel: &Kernel,
@@ -54,28 +77,7 @@ impl Painter {
     ) -> Vec<RunLook> {
         palette
             .iter()
-            .map(|run| {
-                let Some(node) = kernel.node(run.source) else {
-                    return RunLook::default();
-                };
-                // A shadow or stroke is the run's own paint. `only` would
-                // redraw a hidden run in the shadow colour if the look stayed.
-                if !super::paints(kernel, run.source, reveal) {
-                    return RunLook::default();
-                }
-                // Each row where it is set: no whole style copied per run,
-                // under the run's own accent.
-                let _accent = super::accent_scope(&node);
-                let shadow = self.text_shadow(&node, run.color);
-                let width = node.computed_row(StyleId::TextStrokeWidth, |s| s.text_stroke_width);
-                let stroke = (width > 0.0 && width.is_finite()).then(|| {
-                    let color = node
-                        .computed_row(StyleId::TextStrokeColor, |s| s.text_stroke_color)
-                        .map_or(run.color, |c| super::rgba(c.resolve(self.dark)));
-                    (width, color)
-                });
-                RunLook { shadow, stroke }
-            })
+            .map(|run| self.run_look(kernel, run, reveal))
             .collect()
     }
 
@@ -95,7 +97,39 @@ impl Painter {
         roll: Option<&(Roll, f64)>,
         range: std::ops::Range<usize>,
     ) {
-        let ink = self.capture_text_ink(kernel, paragraph, palette, reveal, range.clone());
+        let ink = if !palette.is_empty()
+            && range.start == 0
+            && range.end == palette.len()
+            && palette
+                .iter()
+                .all(|run| self.run_look(kernel, run, reveal) == RunLook::default())
+        {
+            let decorations = self.text_decorations(
+                kernel,
+                paragraph,
+                palette,
+                reveal,
+                range.clone(),
+                None,
+                None,
+            );
+            if decorations.is_empty() {
+                self.glyph_pass(paragraph, roll, palette, origin, ts, |p, text, ink, at| {
+                    p.text_clip(node, kernel, text, ink, at, rect, ts, reveal, range.clone());
+                });
+                self.glyph_pass(paragraph, roll, palette, origin, ts, |p, text, ink, at| {
+                    p.fill_pass(text, ink, at, ts);
+                });
+                return;
+            }
+            TextInk {
+                palette: palette.to_vec(),
+                looks: vec![RunLook::default(); palette.len()],
+                decorations,
+            }
+        } else {
+            self.capture_text_ink(kernel, paragraph, palette, reveal, range.clone())
+        };
         let selected = range;
         // The box's background, clipped to the glyphs, is under all of its
         // inline content, shadows included.

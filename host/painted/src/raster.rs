@@ -6,6 +6,8 @@
 
 mod backdrop;
 mod border;
+pub(crate) use border::tiny_path;
+use border::{multiply, solid, solid_source_over};
 mod canvas;
 mod geometry;
 mod image;
@@ -81,6 +83,7 @@ pub struct Raster {
     cached_clip: Option<(ClipKey, Rc<Mask>)>,
     spare_clip: std::cell::RefCell<Option<Mask>>,
     frame_clips: std::cell::RefCell<Vec<mask::PooledMask>>,
+    clip_strip_scratch: Vec<u8>,
     #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
     image_samples: Vec<image_sample::Sample>,
     image_area: image_area::Scratch,
@@ -335,34 +338,6 @@ impl Raster {
     }
 }
 
-/// `mask` times `other`, coverage by coverage: an intersection.
-fn multiply(mask: &mut Mask, other: &Mask) {
-    for (a, b) in mask.data_mut().iter_mut().zip(other.data()) {
-        *a = ((*a as u16 * *b as u16 + 127) / 255) as u8;
-    }
-}
-
-fn solid(c: [u8; 4]) -> Paint<'static> {
-    let mut p = Paint::default();
-    p.set_color(Color::from_rgba8(c[0], c[1], c[2], c[3]));
-    p.anti_alias = true;
-    p
-}
-
-/// A border part's path for tiny-skia.
-pub(crate) fn tiny_path(ops: &[PathOp]) -> Option<Path> {
-    let mut b = PathBuilder::new();
-    for op in ops {
-        match *op {
-            PathOp::Move(x, y) => b.move_to(x, y),
-            PathOp::Line(x, y) => b.line_to(x, y),
-            PathOp::Cubic(a, c, d, e, f, g) => b.cubic_to(a, c, d, e, f, g),
-            PathOp::Close => b.close(),
-        }
-    }
-    b.finish()
-}
-
 /// The largest frame side, in device pixels, either painter draws.
 pub(crate) const MAX_FRAME_SIDE: u32 = 16384;
 
@@ -530,15 +505,32 @@ impl Backend for Raster {
                 .clear(Color::from_rgba8(color[0], color[1], color[2], color[3]));
             return;
         }
-        let Some(mut path) = rounded_rect(shape) else {
-            return;
-        };
+        let shape_owned;
+        let mut shape = shape;
         let mut dev = self.device(ts);
+        let mut path = match rounded_rect(shape) {
+            Some(path) => path,
+            None => return,
+        };
         let inside_rect_clip = if let Some(clip_rect) = self.pure_rect_clip() {
             match self.test_rect_clip(path.bounds(), dev, clip_rect) {
                 mask::RectClipTest::Outside => return,
                 mask::RectClipTest::Inside => true,
-                mask::RectClipTest::Crosses => false,
+                mask::RectClipTest::Crosses => {
+                    if let Some(trimmed) = self.trim_shape_to_pure_rect_clip(shape, dev, clip_rect)
+                    {
+                        if let Some(trimmed_path) = rounded_rect(&trimmed) {
+                            shape_owned = trimmed;
+                            shape = &shape_owned;
+                            path = trimmed_path;
+                        }
+                    }
+                    match self.test_rect_clip(path.bounds(), dev, clip_rect) {
+                        mask::RectClipTest::Outside => return,
+                        mask::RectClipTest::Inside => true,
+                        mask::RectClipTest::Crosses => false,
+                    }
+                }
             }
         } else if let Some(core) = self.active_clip_core() {
             matches!(
@@ -584,12 +576,18 @@ impl Backend for Raster {
         if self.fill_solid_interior(shape, color, &path, dev, inside_rect_clip) {
             return;
         }
-        // Keep `mask` on opaque (255) antialiased fills under a clip: tiny-skia's
-        // blitter strength-reduces `SourceOver` to `Source` only when `mask.is_none()`.
-        if inside_rect_clip && color[3] < 255 {
+        if inside_rect_clip {
+            let paint = if self.has_active_clip() && color[3] == 255 {
+                solid_source_over(color)
+            } else {
+                solid(color)
+            };
             if let Some(t) = self.target.bounded_pixels(path.bounds(), dev) {
-                t.fill_path(&path, &solid(color), FillRule::Winding, dev, None);
+                t.fill_path(&path, &paint, FillRule::Winding, dev, None);
             }
+            return;
+        }
+        if self.fill_path_under_pure_rect_clip(&path, dev, color) {
             return;
         }
         // Avoid shading a large background outside the active mask. Keep the

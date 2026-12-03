@@ -150,10 +150,10 @@ fn defines(op: u32) -> bool {
     )
 }
 
-/// The stream's drawing (its definitions left out), and whether it defines
-/// anything; `None` for a stream this walk does not know (never skipped).
-pub fn drawing(b: &[u32]) -> Option<(Vec<u32>, bool)> {
-    let mut out = Vec::with_capacity(b.len());
+/// Write the stream's drawing (its definitions left out) into `out` and report
+/// whether it defines anything; `None` for a stream this walk does not know.
+pub(super) fn drawing_into(b: &[u32], out: &mut Vec<u32>) -> Option<bool> {
+    out.clear();
     let mut defs = false;
     let mut i = 0;
     while i < b.len() {
@@ -165,6 +165,14 @@ pub fn drawing(b: &[u32]) -> Option<(Vec<u32>, bool)> {
         }
         i = j;
     }
+    Some(defs)
+}
+
+/// The stream's drawing (its definitions left out), and whether it defines
+/// anything; `None` for a stream this walk does not know (never skipped).
+pub fn drawing(b: &[u32]) -> Option<(Vec<u32>, bool)> {
+    let mut out = Vec::with_capacity(b.len());
+    let defs = drawing_into(b, &mut out)?;
     Some((out, defs))
 }
 

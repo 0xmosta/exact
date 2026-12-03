@@ -94,6 +94,38 @@ pub(super) struct Placement {
     pub height: u32,
 }
 
+#[derive(Default)]
+struct GlyphHasher(u64);
+
+impl std::hash::Hasher for GlyphHasher {
+    #[inline(always)]
+    fn finish(&self) -> u64 {
+        self.0
+    }
+    #[inline(always)]
+    fn write(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.0 = (self.0.rotate_left(5) ^ u64::from(b)).wrapping_mul(0x517cc1b727220a95);
+        }
+    }
+    #[inline(always)]
+    fn write_u8(&mut self, i: u8) {
+        self.0 = (self.0.rotate_left(5) ^ u64::from(i)).wrapping_mul(0x517cc1b727220a95);
+    }
+    #[inline(always)]
+    fn write_u16(&mut self, i: u16) {
+        self.0 = (self.0.rotate_left(5) ^ u64::from(i)).wrapping_mul(0x517cc1b727220a95);
+    }
+    #[inline(always)]
+    fn write_u32(&mut self, i: u32) {
+        self.0 = (self.0.rotate_left(5) ^ u64::from(i)).wrapping_mul(0x517cc1b727220a95);
+    }
+    #[inline(always)]
+    fn write_u64(&mut self, i: u64) {
+        self.0 = (self.0.rotate_left(5) ^ i).wrapping_mul(0x517cc1b727220a95);
+    }
+}
+
 pub(super) struct Catalog {
     pub(super) fonts: FontContext,
     pub(super) layout: LayoutContext<u32>,
@@ -107,7 +139,7 @@ pub(super) struct Catalog {
     scale: ScaleContext,
     pub(super) ink_catalog: Rc<()>,
     pub(super) envelopes: ink::Envelopes,
-    glyphs: HashMap<(GlyphKey, u32), Option<Rc<Glyph>>>,
+    glyphs: HashMap<(GlyphKey, u32), Option<Rc<Glyph>>, std::hash::BuildHasherDefault<GlyphHasher>>,
     placements: HashMap<GlyphKey, Option<Placement>>,
     normal: HashMap<(u16, u32, u16, bool, u32), FontMetrics>,
     raw: HashMap<FaceId, Option<shaping::RawFontMetrics>>,
@@ -251,7 +283,7 @@ impl Catalog {
             scale: ScaleContext::new(),
             ink_catalog: Rc::new(()),
             envelopes: ink::Envelopes::default(),
-            glyphs: HashMap::new(),
+            glyphs: HashMap::default(),
             placements: HashMap::new(),
             normal: HashMap::new(),
             raw: HashMap::new(),

@@ -310,11 +310,15 @@ pub(super) fn blit_glyph_identity(
                 let d_off = (y0 as usize + row) * dst_stride + dx0 * 4;
                 let src_row = &src_data[s_off..s_off + count * 4];
                 let dst_row = &mut dst_data[d_off..d_off + count * 4];
-                for (dst_px, src_px) in dst_row
+                #[cfg(target_arch = "aarch64")]
+                let i = blit_row_highp_neon(dst_row, src_row, count);
+                #[cfg(not(target_arch = "aarch64"))]
+                let i = 0;
+                for (dst_px, src_px) in dst_row[i * 4..]
                     .as_chunks_mut::<4>()
                     .0
                     .iter_mut()
-                    .zip(src_row.as_chunks::<4>().0)
+                    .zip(src_row[i * 4..].as_chunks::<4>().0)
                 {
                     if u32::from_ne_bytes(*src_px) == 0 {
                         continue;
@@ -356,6 +360,71 @@ pub(super) fn blit_glyph_identity(
         }
     }
     true
+}
+
+#[cfg(target_arch = "aarch64")]
+#[inline(always)]
+fn blit_row_highp_neon(dst_row: &mut [u8], src_row: &[u8], count: usize) -> usize {
+    use std::arch::aarch64::*;
+    let mut i = 0;
+    // SAFETY: NEON (ASIMD) is baseline on AArch64; `i + 4 <= count` bounds
+    // every 16-byte load/store within `dst_row` and `src_row`.
+    #[allow(unsafe_code)]
+    unsafe {
+        let factor = vdupq_n_f32(1.0 / 255.0);
+        let one = vdupq_n_f32(1.0);
+        let zero = vdupq_n_f32(0.0);
+        let scale255 = vdupq_n_f32(255.0);
+        let zero16 = vdup_n_u16(0);
+        let to_f32 = |v: uint8x8_t| {
+            let u32x4 = vmovl_u16(vget_low_u16(vmovl_u8(v)));
+            vmulq_f32(vcvtq_f32_u32(u32x4), factor)
+        };
+        let to_u8 = |v: float32x4_t| {
+            let clamped = vminq_f32(vmaxq_f32(v, zero), one);
+            let u32x4 = vcvtnq_u32_f32(vmulq_f32(clamped, scale255));
+            vqmovn_u16(vcombine_u16(vqmovn_u32(u32x4), zero16))
+        };
+        while i + 4 <= count {
+            let s_ptr = src_row.as_ptr().add(i * 4);
+            let d_ptr = dst_row.as_mut_ptr().add(i * 4);
+            let src_raw = vld1q_u8(s_ptr);
+            if vmaxvq_u32(vreinterpretq_u32_u8(src_raw)) == 0 {
+                i += 4;
+                continue;
+            }
+            let sr_sb = vuzp1q_u8(src_raw, src_raw);
+            let sg_sa = vuzp2q_u8(src_raw, src_raw);
+            let sa_u8 = vuzp2_u8(vget_low_u8(sg_sa), vget_low_u8(sg_sa));
+            if vminv_u8(sa_u8) == 255 {
+                vst1q_u8(d_ptr, src_raw);
+                i += 4;
+                continue;
+            }
+            let sr = to_f32(vuzp1_u8(vget_low_u8(sr_sb), vget_low_u8(sr_sb)));
+            let sb = to_f32(vuzp2_u8(vget_low_u8(sr_sb), vget_low_u8(sr_sb)));
+            let sg = to_f32(vuzp1_u8(vget_low_u8(sg_sa), vget_low_u8(sg_sa)));
+            let sa = to_f32(sa_u8);
+            let dst_raw = vld1q_u8(d_ptr);
+            let dr_db = vuzp1q_u8(dst_raw, dst_raw);
+            let dg_da = vuzp2q_u8(dst_raw, dst_raw);
+            let dr = to_f32(vuzp1_u8(vget_low_u8(dr_db), vget_low_u8(dr_db)));
+            let db = to_f32(vuzp2_u8(vget_low_u8(dr_db), vget_low_u8(dr_db)));
+            let dg = to_f32(vuzp1_u8(vget_low_u8(dg_da), vget_low_u8(dg_da)));
+            let da = to_f32(vuzp2_u8(vget_low_u8(dg_da), vget_low_u8(dg_da)));
+            let inv = vsubq_f32(one, sa);
+            let ur = to_u8(vaddq_f32(vmulq_f32(dr, inv), sr));
+            let ug = to_u8(vaddq_f32(vmulq_f32(dg, inv), sg));
+            let ub = to_u8(vaddq_f32(vmulq_f32(db, inv), sb));
+            let ua = to_u8(vaddq_f32(vmulq_f32(da, inv), sa));
+            let rg = vreinterpret_u16_u8(vzip1_u8(ur, ug));
+            let ba = vreinterpret_u16_u8(vzip1_u8(ub, ua));
+            let out = vreinterpretq_u8_u16(vcombine_u16(vzip1_u16(rg, ba), vzip2_u16(rg, ba)));
+            vst1q_u8(d_ptr, out);
+            i += 4;
+        }
+    }
+    i
 }
 
 #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
@@ -481,22 +550,55 @@ pub(super) fn draw_glyph_rect_clipped(
     }
 }
 
+#[derive(Clone)]
+pub(super) enum FaceSlots {
+    Inline([u32; 4], usize),
+    Heap(Vec<u32>),
+}
+
+impl std::ops::Index<usize> for FaceSlots {
+    type Output = u32;
+    fn index(&self, i: usize) -> &u32 {
+        match self {
+            Self::Inline(arr, len) => &arr[..*len][i],
+            Self::Heap(vec) => &vec[i],
+        }
+    }
+}
+
 /// Each face of `lines` as this catalog's raster slot.
-pub(super) fn slots(catalog: &mut Catalog, lines: &Lines) -> Vec<u32> {
-    lines
-        .faces
-        .iter()
-        .map(|f| {
-            catalog.slot(
+pub(super) fn slots(catalog: &mut Catalog, lines: &Lines) -> FaceSlots {
+    if lines.faces.len() <= 4 {
+        let mut arr = [0u32; 4];
+        for (slot, f) in arr.iter_mut().zip(&lines.faces) {
+            *slot = catalog.slot(
                 &f.font,
                 &FaceKey {
                     face: f.id(),
                     coords: f.coords.clone(),
                     skew: f.skew,
                 },
-            )
-        })
-        .collect()
+            );
+        }
+        FaceSlots::Inline(arr, lines.faces.len())
+    } else {
+        FaceSlots::Heap(
+            lines
+                .faces
+                .iter()
+                .map(|f| {
+                    catalog.slot(
+                        &f.font,
+                        &FaceKey {
+                            face: f.id(),
+                            coords: f.coords.clone(),
+                            skew: f.skew,
+                        },
+                    )
+                })
+                .collect(),
+        )
+    }
 }
 
 /// A glyph's raster key and whole-pixel origin at `scale`, the pen at

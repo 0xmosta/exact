@@ -122,12 +122,28 @@ impl Painter {
         offset: PaintOffset,
         clip: Option<Rect4>,
     ) {
-        let hit_space = walk.hit_space;
         // A subtree painted out of its ancestors (a stage's route, a split's
         // pane) keeps the scheme they give it.
         let previous = self.dark;
         self.dark =
             super::scheme_of(walk.scene.kernel, walk.scene.presented, id).unwrap_or(previous);
+        self.node_at_in_scheme(walk, id, ts, offset, clip);
+        self.dark = previous;
+    }
+
+    pub(super) fn node_at_in_scheme(
+        &mut self,
+        walk: &mut Walk<'_, '_>,
+        id: ViewId,
+        ts: Transform,
+        offset: PaintOffset,
+        clip: Option<Rect4>,
+    ) {
+        let previous = self.dark;
+        if let Some(dark) = (walk.scene.presented)(id).dark {
+            self.dark = dark;
+        }
+        let hit_space = walk.hit_space;
         self.without_grid(grid::changes_axes(ts), |painter| {
             let offset = if painter.flatten == Some(id) {
                 offset
@@ -138,8 +154,8 @@ impl Painter {
                 painter.node_at_inner(walk, id, ts, offset, clip);
             });
         });
-        self.dark = previous;
         walk.hit_space = hit_space;
+        self.dark = previous;
     }
 
     fn node_at_inner(
@@ -176,7 +192,7 @@ impl Painter {
         let node = name.expect("named live node");
         let shown = (walk.scene.presented)(id);
         let rect = self.node_rect(&node, offset, &shown);
-        let paint = BoxPaint::capture(&node, walk.scene.kernel, self.dark);
+        let paint = BoxPaint::capture(&node, walk.scene.kernel, shown.dark.unwrap_or(self.dark));
         let geometry = paint.geometry(rect);
         let transform = if shown.lowered & crate::host::lower::LOWER_TRANSFORM == 0 {
             ts.pre_concat(
@@ -239,7 +255,7 @@ impl Painter {
                 .props
                 .str(PropId::ImageSource)
                 .is_some_and(|s| s.starts_with("symbol:"))
-            && image_tint(&node, &shown, self.dark).is_none()
+            && image_tint(&node, &shown, shown.dark.unwrap_or(self.dark)).is_none()
             && image.is_none_or(|i| i.animation_file().is_none())
             && node.style.filter.is_none()
             && node.computed_row(StyleId::ImageRendering, |s| s.image_rendering)
