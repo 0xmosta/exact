@@ -288,8 +288,8 @@ fn probe_view_pass_on_a_small_stack() {
     let stack_kib: usize =
         std::env::var("EXACT_STACK_KIB").map_or(2048, |value| value.parse().unwrap());
     let source = match std::env::var("EXACT_STACK_KIND").as_deref() {
-        Ok("match") => nested_branch_source(sites, "match", false),
-        Ok("when") => nested_branch_source(sites, "when", false),
+        Ok("match") => nested_branch_source(sites, "match", true),
+        Ok("when") => nested_branch_source(sites, "when", true),
         Ok("slot") => deep_slot_fill_source(),
         _ => nested_view_source(sites),
     };
