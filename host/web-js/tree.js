@@ -99,7 +99,8 @@ function adopt(p, tag, cls, attrs) {
   e.$paintFacts = null;
   // Inline rows stay, except spinner alignment: its class follows the live parent.
   if (attrs?.['data-exact-progress'] !== undefined) e.style.removeProperty('justify-self');
-  if (e.hasAttribute('data-view')) e.removeAttribute('data-view');
+  // A renderer's view id goes. A link's `data-view` is among its `attrs`, which give it its value below.
+  if (attrs?.['data-view'] === undefined && e.hasAttribute('data-view')) e.removeAttribute('data-view');
   // With the paint piece, this commit's flush decides the served `isolation` (paint.js `paintFlush`).
   if (
     !Paint &&

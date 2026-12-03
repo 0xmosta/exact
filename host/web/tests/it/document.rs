@@ -505,20 +505,25 @@ component App
     );
 }
 
-/// An element has a mark once when the node table and the document's own paint summary both give it.
+/// An element has a mark once when the node table and the document both give it: the paint summary's policy
+/// mark, and a link's `data-view`, which the table holds as the link's template is built with it.
 #[test]
 fn a_mark_the_node_table_and_the_document_both_give_is_written_once() {
-    let src = "component App\n  state items = [\"a\"]\n  view\n    list virtualized=true height=300\n      for item in items key=item\n        text item\n";
-    let host = host(src, Says(""), "/");
-    let tables = exact_web::document::NodeTables::parse(
-        br#"{"plan":"","sites":false,"media":{},"nodes":{"0":{"class":0,"attrs":[["data-exact-policy",""]]}}}"#,
-    )
-    .unwrap();
-    let root = exact_web::document::project_for_js_with(host.runner(), Some(&tables))
-        .unwrap()
-        .root;
-    let list = &root[..root.find('>').unwrap()];
-    assert_eq!(list.matches("data-exact-policy").count(), 1, "{root}");
+    for (src, mark) in [
+        ("component App\n  state items = [\"a\"]\n  view\n    list virtualized=true height=300\n      for item in items key=item\n        text item\n", "data-exact-policy"),
+        ("component App\n  view\n    link href=\"/x\"\n      text \"x\"\n", "data-view"),
+    ] {
+        let host = host(src, Says(""), "/");
+        let table = format!(
+            r#"{{"plan":"","sites":false,"media":{{}},"nodes":{{"0":{{"class":0,"attrs":[["{mark}",""]]}}}}}}"#
+        );
+        let tables = exact_web::document::NodeTables::parse(table.as_bytes()).unwrap();
+        let root = exact_web::document::project_for_js_with(host.runner(), Some(&tables))
+            .unwrap()
+            .root;
+        let first = &root[..root.find('>').unwrap()];
+        assert_eq!(first.matches(mark).count(), 1, "{root}");
+    }
 }
 
 /// The root of `src`'s document as the JavaScript runtime's renderer writes it.
