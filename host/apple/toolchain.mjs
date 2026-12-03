@@ -211,6 +211,7 @@ export function appleCommand(command, args, { macDevelopmentSign, ...options } =
     return ['zip', ['-q', '-r', '-y', output, 'Payload'], { ...options, cwd: dirname(source) }];
   }
   if (command === 'codesign' && args.includes('--sign')) return [...portableSigning(args, env), options];
+  if (command === 'codesign' && args.includes('--verify')) return [process.execPath, [fileURLToPath(new URL('./sections.mjs', import.meta.url)), '--verify-codesign', ...args], options];
   if (command === 'plutil') return [...plistCommand(args), options];
   if (command === 'swift' && args[0] === 'build') {
     const triple = valueAfter(args, '--triple'), name = sdkForTriple(triple);

@@ -253,6 +253,17 @@ export function recordMinimumOS(executable, version) {
   writeFileSync(executable, bytes);
 }
 
+/** The SDK version(s) recorded in an executable's `LC_BUILD_VERSION` commands, one per slice
+ * (`major.minor`, plus `.patch` when non-zero, as vtool prints it), or `null` for a slice lacking one. */
+export function linkedSdks(executable) {
+  return machoCommands(executable).map(commands => {
+    const versions = commands.filter(({ cmd }) => cmd === 0x32);
+    const command = versions.length === 1 ? versions[0].bytes : null;
+    const sdk = command?.length >= 24 ? command.readUInt32LE(16) : null;
+    return sdk == null ? null : `${sdk >>> 16}.${(sdk >>> 8) & 255}${sdk & 255 ? `.${sdk & 255}` : ''}`;
+  });
+}
+
 /** The SDK the linker recorded in an executable (`LC_BUILD_VERSION`) is the
  * one asked for: AppKit draws its design by that number, so a link that
  * records another (as SwiftPM's did, LLP 1069.011 §7) changes every app's
@@ -260,12 +271,7 @@ export function recordMinimumOS(executable, version) {
  * directly so the same check runs on Linux and accepts names ending in parentheses. */
 export function assertLinkedSdk(executable, expected) {
   const majorMinor = (v) => String(v).split('.').slice(0, 2).map(Number).join('.');
-  for (const commands of machoCommands(executable)) {
-    const versions = commands.filter(({ cmd }) => cmd === 0x32);
-    const command = versions.length === 1 ? versions[0].bytes : null;
-    const sdk = command?.length >= 24 ? command.readUInt32LE(16) : null;
-    // As vtool prints it: the patch only when it is not 0.
-    const recorded = sdk == null ? null : `${sdk >>> 16}.${(sdk >>> 8) & 255}${sdk & 255 ? `.${sdk & 255}` : ''}`;
+  for (const recorded of linkedSdks(executable)) {
     if (!recorded || majorMinor(recorded) !== majorMinor(expected)) {
       throw new Error(`host/apple: ${basename(executable)} records SDK ${recorded ?? '(none)'}, not ${expected}: AppKit would draw it in another design`);
     }

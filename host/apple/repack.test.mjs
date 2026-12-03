@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
-import { bindingChanges, copyBakedEntryTrees, packagedKinds, purposeOf, repack, repackedBuild, unrebuiltEntry, versionsOf } from './repack.mjs';
+import { bindingChanges, copyBakedEntryTrees, designCompatibilityRefusal, missingLoadedFrameworks, packagedKinds, purposeOf, repack, repackedBuild, unrebuiltEntry, verifyBakedBytecode, versionsOf } from './repack.mjs';
 import { frameworkInfo, plistFile } from './assets.mjs';
 import { EXTENSION_KINDS } from './extensions.mjs';
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -76,6 +76,8 @@ let exactModule: ExactModule.Type = FixtureModule.self
     run(process.execPath, ['host/apple/build.mjs', '--device', '--archive', base, '--unsigned', '--repack-base', ...extensions, app]);
     const previous = readFileSync(activity, 'utf8');
     writeFileSync(activity, previous.replace('text label', 'text "Updated departure"'));
+    const previousTs = readFileSync(resolve(app, 'app.ts'), 'utf8');
+    writeFileSync(resolve(app, 'app.ts'), previousTs.replace('Hello from ', 'Repacked from '));
     expect(run(process.execPath, ['host/apple/repack.mjs', '--production', '--base', base, '--archive', resolve(dir, 'same-app.ipa'), ...extensions, app], '2')).toContain('repacked from the base');
     manifest.id = manifest.app.id = targetId;
     manifest.name = manifest.app.name = 'Second Activity';
@@ -214,6 +216,188 @@ test('what the binary was built to provide still refuses a repack, by name', () 
   expect(bindingChanges(template, compat({ app: 'com.example.photos', icons: ['other.png'], executors: ['hermes', 'wasmi'] }))).toEqual(['inputs.executors']);
   expect(bindingChanges(template, compat({ app: 'dev.exact.template', icons: ['icon.png'], minimumOS: '18.0', hatches: ['x'] }))).toEqual(['inputs.minimumOS', 'inputs.hatches']);
   expect(bindingChanges(template, compat({ app: 'dev.exact.template', icons: ['icon.png'] }, { embedded: { trust: 'production', plan: 'p1', assets: 'a1' } }))).toEqual(['embedded']);
+  // At store level A, changing app.hbc changes inputs.typescriptModule while repack replaces __exact_hbc; switching
+  // between having and lacking a TypeScript module still refuses.
+  const storeA = (typescriptModule) => compat({ app: 'dev.exact.template', store: { L: 'A' }, ...(typescriptModule !== undefined ? { typescriptModule } : {}) });
+  expect(bindingChanges(storeA('aaa'), storeA('bbb'))).toEqual([]);
+  expect(bindingChanges(storeA('aaa'), storeA(undefined))).toEqual(['inputs.typescriptModule']);
+  expect(bindingChanges(storeA(undefined), storeA('bbb'))).toEqual(['inputs.typescriptModule']);
+});
+
+test('verifyBakedBytecode verifies __exact_hbc against compat.json and embedded module receipts at store levels 0 and A', () => {
+  const dir = mkdtempSync(resolve(tmpdir(), 'exact-repack-hbc-'));
+  try {
+    const hbc = Buffer.from('hermes-bytecode-v2');
+    const hbcSha = createHash('sha256').update(hbc).digest('hex');
+    const modJson = Buffer.from(JSON.stringify({ module: { file: 'app.hbc', bytes: hbc.length, sha256: hbcSha } }));
+    const modSha = createHash('sha256').update(modJson).digest('hex');
+    mkdirSync(resolve(dir, 'typescript'), { recursive: true });
+    writeFileSync(resolve(dir, 'typescript/app.hbc'), hbc);
+    writeFileSync(resolve(dir, 'typescript/app.module.json'), modJson);
+    const level0 = {
+      inputs: { store: { L: '0' } },
+      embedded: {
+        assets: [
+          { name: 'typescript/app.hbc', bytes: hbc.length, sha256: hbcSha },
+          { name: 'typescript/app.module.json', bytes: modJson.length, sha256: modSha },
+        ],
+      },
+    };
+    const levelA = { ...level0, inputs: { store: { L: 'A' }, typescriptModule: hbcSha } };
+    expect(() => verifyBakedBytecode(dir, level0, hbc, { requireReceipt: true })).not.toThrow();
+    expect(() => verifyBakedBytecode(dir, levelA, hbc, { requireReceipt: true })).not.toThrow();
+    // Stale root app.hbc is rejected at store level 0 even though inputs.typescriptModule is absent.
+    expect(() => verifyBakedBytecode(dir, level0, Buffer.from('stale-bytecode'), { requireReceipt: true }))
+      .toThrow("differs from the bake's embedded asset receipt");
+    expect(() => verifyBakedBytecode(dir, levelA, Buffer.from('stale-bytecode'), { requireReceipt: true }))
+      .toThrow('does not match its compatibility input');
+    // Missing embedded module receipt is refused on production repacks.
+    expect(() => verifyBakedBytecode(dir, { inputs: { store: { L: '0' } }, embedded: { assets: [] } }, hbc, { requireReceipt: true }))
+      .toThrow('embedded no TypeScript module receipt');
+    // Tampered typescript/app.module.json is refused.
+    writeFileSync(resolve(dir, 'typescript/app.module.json'), Buffer.from(JSON.stringify({ module: { file: 'app.hbc', bytes: 1, sha256: '00' } })));
+    expect(() => verifyBakedBytecode(dir, level0, hbc, { requireReceipt: true }))
+      .toThrow('differs from compat.json');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('missingLoadedFrameworks refuses when a level-0 target needs frameworks absent from the base', () => {
+  expect(missingLoadedFrameworks([], [], [], '0')).toEqual([]);
+  expect(missingLoadedFrameworks(['svg'], [], [], '0')).toEqual(['ExactSvg.framework']);
+  expect(missingLoadedFrameworks(['svg', 'video'], ['ExactSvg.framework'], ['svg'], '0')).toEqual(['ExactVideo.framework']);
+  expect(missingLoadedFrameworks(['svg'], ['ExactSvg.framework'], ['svg'], '0')).toEqual([]);
+  expect(missingLoadedFrameworks(['canvas'], [], [], '0')).toEqual(['ExactCanvasGpu.framework']);
+  // A base built without Metal already had canvas eligible; keep allowing Core Graphics fallback.
+  expect(missingLoadedFrameworks(['canvas'], [], ['canvas'], '0')).toEqual([]);
+  expect(missingLoadedFrameworks(['canvas'], [], [], 'A')).toEqual([]);
+  expect(missingLoadedFrameworks(['web', 'sound', 'midi'], [], [], '0')).toEqual(['ExactWeb.framework', 'ExactSound.framework', 'ExactMIDI.framework']);
+});
+
+test('designCompatibilityRefusal requires the base Mach-O LC_BUILD_VERSION SDK to agree with designRequiresCompatibility', () => {
+  expect(designCompatibilityRefusal(false, ['27.1'])).toBeNull();
+  expect(designCompatibilityRefusal(true, ['18.0'])).toBeNull();
+  expect(designCompatibilityRefusal(true, ['18.0.1'])).toBeNull();
+  expect(designCompatibilityRefusal(true, ['27.1'])).toContain('requires a base executable linked for SDK 18.0');
+  expect(designCompatibilityRefusal(false, ['18.0'])).toContain('linked for SDK 18.0 (designRequiresCompatibility)');
+  expect(designCompatibilityRefusal(false, [null])).toContain('records no LC_BUILD_VERSION SDK');
+});
+
+test('nativeExtras tracks launch/service Swift, launch order, release package config, SwiftPM packages, authored Rust entry, and design compatibility', async () => {
+  const dir = mkdtempSync(resolve(tmpdir(), 'exact-native-extras-prod-'));
+  try {
+    const makeApp = (sub, manifest = {}) => {
+      const appDir = resolve(dir, sub);
+      mkdirSync(resolve(appDir, 'modules/apple'), { recursive: true });
+      writeFileSync(resolve(appDir, 'modules/apple/Mod.swift'), 'final class M: ExactModule {}\n');
+      return {
+        dir: appDir,
+        manifest,
+        modulesFor: () => ({ apple: [resolve(appDir, 'modules/apple/Mod.swift')], frameworks: [], tags: [] }),
+      };
+    };
+
+    // 1. Launch and service Swift contents and launch order.
+    const writeLaunch = (appDir, name, launchCode, serviceCode) => {
+      mkdirSync(resolve(appDir, 'modules', name, 'apple/launch'), { recursive: true });
+      writeFileSync(resolve(appDir, 'modules', name, 'apple/launch/Init.swift'), launchCode);
+      if (serviceCode !== undefined) {
+        mkdirSync(resolve(appDir, 'modules', name, 'apple/service'), { recursive: true });
+        writeFileSync(resolve(appDir, 'modules', name, 'apple/service/Svc.swift'), serviceCode);
+      }
+    };
+    const a = makeApp('a', { launch: ['alpha', 'beta'] });
+    const b = makeApp('b', { launch: ['alpha', 'beta'] });
+    writeLaunch(a.dir, 'alpha', 'let tenant = "tenant-a"\n', 'let svc = "a"\n');
+    writeLaunch(a.dir, 'beta', 'let beta = 1\n');
+    writeLaunch(b.dir, 'alpha', 'let tenant = "tenant-a"\n', 'let svc = "a"\n');
+    writeLaunch(b.dir, 'beta', 'let beta = 1\n');
+    const launchBase = nativeExtras(a, 'ios', {}, [], { release: true });
+    expect(nativeExtras(b, 'ios', {}, [], { release: true })).toBe(launchBase);
+    writeLaunch(b.dir, 'alpha', 'let tenant = "tenant-b"\n', 'let svc = "a"\n');
+    expect(nativeExtras(b, 'ios', {}, [], { release: true })).not.toBe(launchBase);
+    writeLaunch(b.dir, 'alpha', 'let tenant = "tenant-a"\n', 'let svc = "b"\n');
+    expect(nativeExtras(b, 'ios', {}, [], { release: true })).not.toBe(launchBase);
+    writeLaunch(b.dir, 'alpha', 'let tenant = "tenant-a"\n', 'let svc = "a"\n');
+    b.manifest.launch = ['beta', 'alpha'];
+    expect(nativeExtras(b, 'ios', {}, [], { release: true })).not.toBe(launchBase);
+
+    // 2. Release package configuration ignores development.packages overrides (independent of process.env).
+    const cfgA = makeApp('cfg-a', {
+      packages: { '@example/sdk': { ios: { endpoint: 'https://prod-a.example' } } },
+      development: { packages: { '@example/sdk': { ios: { endpoint: 'https://staging.example' } } } },
+    });
+    const cfgB = makeApp('cfg-b', {
+      packages: { '@example/sdk': { ios: { endpoint: 'https://prod-b.example' } } },
+      development: { packages: { '@example/sdk': { ios: { endpoint: 'https://staging.example' } } } },
+    });
+    expect(nativeExtras(cfgA, 'ios', {}, [], { release: false, env: {} }))
+      .toBe(nativeExtras(cfgB, 'ios', {}, [], { release: false, env: {} }));
+    expect(nativeExtras(cfgA, 'ios', {}, [], { release: true, env: {} }))
+      .not.toBe(nativeExtras(cfgB, 'ios', {}, [], { release: true, env: {} }));
+
+    // 3. Remote SwiftPM declarations and Package.resolved (even without modules/apple/*.swift).
+    const spmA = { dir: resolve(dir, 'spm-a'), manifest: { host: { ios: { swiftPackages: [{ url: 'https://example.invalid/sdk.git', exactVersion: '1.0.0', products: ['SDK'] }] } } }, modulesFor: () => ({}) };
+    const spmB = { dir: resolve(dir, 'spm-b'), manifest: { host: { ios: { swiftPackages: [{ url: 'https://example.invalid/sdk.git', exactVersion: '1.0.0', products: ['SDK'] }] } } }, modulesFor: () => ({}) };
+    mkdirSync(spmA.dir, { recursive: true });
+    mkdirSync(spmB.dir, { recursive: true });
+    const lockV1 = JSON.stringify({ version: 3, pins: [{ identity: 'sdk', location: 'https://example.invalid/sdk.git', state: { version: '1.0.0', revision: '1'.repeat(40) } }] });
+    const lockV2 = JSON.stringify({ version: 3, pins: [{ identity: 'sdk', location: 'https://example.invalid/sdk.git', state: { version: '1.0.0', revision: '2'.repeat(40) } }] });
+    writeFileSync(resolve(spmA.dir, 'Package.resolved'), lockV1);
+    writeFileSync(resolve(spmB.dir, 'Package.resolved'), lockV1);
+    const spmBase = nativeExtras(spmA, 'ios', {}, [], { release: true });
+    expect(nativeExtras(spmB, 'ios', {}, [], { release: true })).toBe(spmBase);
+    writeFileSync(resolve(spmB.dir, 'Package.resolved'), lockV2);
+    expect(nativeExtras(spmB, 'ios', {}, [], { release: true })).not.toBe(spmBase);
+    writeFileSync(resolve(spmB.dir, 'Package.resolved'), lockV1);
+    spmB.manifest.host.ios.swiftPackages = [{ url: 'https://example.invalid/sdk.git', exactVersion: '1.1.0', products: ['SDK'] }];
+    expect(nativeExtras(spmB, 'ios', {}, [], { release: true })).not.toBe(spmBase);
+
+    // 4. Authored Apple Rust entry code vs generated shell, edits to authored Rust sources, and local path deps.
+    const rustGen = makeApp('rust-gen');
+    const rustAuth = makeApp('rust-auth');
+    mkdirSync(resolve(rustAuth.dir, 'apple/src'), { recursive: true });
+    mkdirSync(resolve(rustAuth.dir, 'helper/src'), { recursive: true });
+    writeFileSync(resolve(rustAuth.dir, 'helper/Cargo.toml'), '[package]\nname = "helper"\nversion = "0.1.0"\nedition = "2021"\n');
+    writeFileSync(resolve(rustAuth.dir, 'helper/src/lib.rs'), 'pub const ENDPOINT: &str = "a";\n');
+    writeFileSync(resolve(rustAuth.dir, 'apple/Cargo.toml'), '[package]\nname = "a-apple"\nversion = "0.1.0"\nedition = "2021"\n[dependencies]\nhelper = { path = "../helper" }\n');
+    writeFileSync(resolve(rustAuth.dir, 'apple/src/lib.rs'), 'pub fn init() { let _ = "tenant-a"; }\n');
+    const genDigest = nativeExtras(rustGen, 'ios', {}, [], { release: true });
+    const authDigest = nativeExtras(rustAuth, 'ios', {}, [], { release: true });
+    expect(authDigest).not.toBe(genDigest);
+    writeFileSync(resolve(rustAuth.dir, 'apple/src/lib.rs'), 'pub fn init() { let _ = "tenant-b"; }\n');
+    expect(nativeExtras(rustAuth, 'ios', {}, [], { release: true })).not.toBe(authDigest);
+    writeFileSync(resolve(rustAuth.dir, 'apple/src/lib.rs'), 'pub fn init() { let _ = "tenant-a"; }\n');
+    expect(nativeExtras(rustAuth, 'ios', {}, [], { release: true })).toBe(authDigest);
+    writeFileSync(resolve(rustAuth.dir, 'helper/src/lib.rs'), 'pub const ENDPOINT: &str = "b";\n');
+    expect(nativeExtras(rustAuth, 'ios', {}, [], { release: true })).not.toBe(authDigest);
+
+    // 5. designRequiresCompatibility moves nativeExtras, and linkedSdks reads LC_BUILD_VERSION directly.
+    const compatOff = makeApp('compat-off', { host: { ios: { minimumOS: '17.0' } } });
+    const compatOn = makeApp('compat-on', { host: { ios: { minimumOS: '17.0', designRequiresCompatibility: true } } });
+    expect(nativeExtras(compatOff, 'ios', {}, [], { release: true }))
+      .not.toBe(nativeExtras(compatOn, 'ios', {}, [], { release: true }));
+    const { linkedSdks } = await import('./link.mjs');
+    const writeBuildVersionMacho = (path, major, minor) => {
+      const buf = Buffer.alloc(64);
+      buf.writeUInt32LE(0xfeedfacf, 0);
+      buf.writeUInt32LE(1, 16);
+      buf.writeUInt32LE(24, 20);
+      buf.writeUInt32LE(0x32, 32); // LC_BUILD_VERSION
+      buf.writeUInt32LE(24, 36);
+      buf.writeUInt32LE((17 << 16), 44); // minos 17.0
+      buf.writeUInt32LE((major << 16) | (minor << 8), 48); // sdk
+      writeFileSync(path, buf);
+    };
+    const sdk18 = resolve(dir, 'sdk18'), sdk27 = resolve(dir, 'sdk27');
+    writeBuildVersionMacho(sdk18, 18, 0);
+    writeBuildVersionMacho(sdk27, 27, 1);
+    expect(linkedSdks(sdk18)).toEqual(['18.0']);
+    expect(linkedSdks(sdk27)).toEqual(['27.1']);
+    expect(designCompatibilityRefusal(true, linkedSdks(sdk18))).toBeNull();
+    expect(designCompatibilityRefusal(true, linkedSdks(sdk27))).toContain('SDK 18.0');
+    expect(designCompatibilityRefusal(false, linkedSdks(sdk27))).toBeNull();
+    expect(designCompatibilityRefusal(false, linkedSdks(sdk18))).toContain('designRequiresCompatibility');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
 // A TypeScript app's full build embeds its module pair in typescript/ with or without widgets (bake widgets.rs), and a

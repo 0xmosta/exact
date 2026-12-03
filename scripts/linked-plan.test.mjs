@@ -223,6 +223,44 @@ test('production repack and Cargo identify the same native inputs across app IDs
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
+test.skipIf(process.platform === 'win32')('a cached Apple bake is stale when root app.hbc differs from typescript/app.hbc', async () => {
+  const { bakeOutside } = await import('./linked-plan.mjs');
+  const dir = mkdtempSync(resolve(import.meta.dir, '../target/linked-stale-hbc-'));
+  try {
+    const baked = resolve(dir, 'bakes/ios-aarch64-apple-ios.baked'), executable = resolve(dir, 'baker');
+    const source = resolve(dir, 'app.ts');
+    mkdirSync(baked, { recursive: true }); mkdirSync(resolve(dir, 'data'));
+    writeFileSync(resolve(dir, 'data/Cargo.toml'), ''); writeFileSync(source, 'export const v = 1;\n');
+    const hbc = Buffer.from('fresh-hbc');
+    const hbcSha = createHash('sha256').update(hbc).digest('hex');
+    const compat = JSON.stringify({ embedded: { assets: [{ name: 'typescript/app.hbc', bytes: hbc.length, sha256: hbcSha }] } });
+    writeFileSync(executable, `#!/bin/sh
+set -e
+mkdir -p "$OUT_DIR/typescript"
+printf 'plan' > "$OUT_DIR/app.plan"
+printf '%s' ${JSON.stringify(compat)} > "$OUT_DIR/compat.json"
+printf 'fresh-hbc' > "$OUT_DIR/app.hbc"
+printf 'fresh-hbc' > "$OUT_DIR/typescript/app.hbc"
+echo ran >> "$OUT_DIR/runs"
+echo 'cargo:rerun-if-changed=${source}'
+`, { mode: 0o755 });
+    writeFileSync(resolve(baked, 'rust-baker.json'), JSON.stringify({ executable, cwd: dir, env: {}, started: 0 }));
+    writeFileSync(resolve(baked, 'rust-output.txt'), `cargo:rerun-if-changed=${source}\n`);
+    const env = { EXACT_BAKED: baked, EXACT_BAKE_OUTPUT: resolve(dir, 'bakes') };
+    const bake = () => bakeOutside({ dir, name: 'fixture' }, 'ios', 'aarch64-apple-ios', env);
+    bake();
+    expect(readFileSync(resolve(baked, 'runs'), 'utf8')).toBe('ran\n');
+    // Unchanged cache is reused.
+    bake();
+    expect(readFileSync(resolve(baked, 'runs'), 'utf8')).toBe('ran\n');
+    // Stale root app.hbc (with typescript/app.hbc still matching compat.json) invalidates cache freshness.
+    writeFileSync(resolve(baked, 'app.hbc'), 'stale-hbc');
+    bake();
+    expect(readFileSync(resolve(baked, 'runs'), 'utf8')).toBe('ran\nran\n');
+    expect(readFileSync(resolve(baked, 'app.hbc'), 'utf8')).toBe('fresh-hbc');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
 // A new app's first Apple build writes the copy after its start; the driver refused that build as stale.
 test("the compiled copy of a linked bake, written during the build, is not newer than the build; the sources are", async () => {
   const {depInfoNewer} = await import('./agent-launch.mjs');

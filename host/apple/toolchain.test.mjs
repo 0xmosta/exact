@@ -374,8 +374,16 @@ test('Linux ad-hoc signing seals each bundle without re-signing its already sign
   expect(appleCommand('codesign', args, options, 'darwin')).toEqual(['codesign', args, options]);
   expect(() => appleCommand('codesign', ['--sign', 'keychain-only-identity', '/App.app'], options, 'linux')).toThrow('macOS Keychain');
   expect(() => appleCommand('codesign', ['--sign', '-', '--unknown', '/App.app'], options, 'linux')).toThrow('unsupported portable codesign');
-  const verify = ['--verify', '--strict', '/App.app'];
-  expect(appleCommand('codesign', verify, options, 'linux')).toEqual(['codesign', verify, options]);
+  const verify = ['--verify', '--deep', '--strict', '/App.app'];
+  const [verifyCmd, verifyArgs, verifyOpts] = appleCommand('codesign', verify, options, 'linux');
+  expect(verifyCmd).toBe(process.execPath);
+  expect(verifyArgs).toEqual([resolve(import.meta.dir, 'sections.mjs'), '--verify-codesign', ...verify]);
+  expect(verifyOpts).toEqual(options);
+  expect(appleCommand('codesign', verify, options, 'darwin')).toEqual(['codesign', verify, options]);
+  // Requirement queries (-R) fail cleanly in the verifier process rather than throwing inside appleCommand.
+  const req = spawnSync(...appleCommand('codesign', ['--verify', '--strict', '-R', '=certificate leaf = H"00"', '/App.app'], { ...options, encoding: 'utf8' }, 'linux'));
+  expect(req.status).not.toBe(0);
+  expect(req.stderr).toContain('does not support requirement queries');
 });
 
 test.skipIf(process.platform !== 'darwin' || !process.env.EXACT_APPLE_CODESIGN)('portable signatures pass Apple strict verification, preserve nested signatures, and detect changed resources', () => {

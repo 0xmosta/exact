@@ -1,9 +1,11 @@
 import { afterEach, expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
-import { ENTITLEMENTS_SECTION, fitEntitlements, fitLinkedSections, occurrencesOutsideLinked, readLinkedSections, reserveEntitlements, reserveLinkedPlan, reservedSize, textSections } from './sections.mjs';
+import { ENTITLEMENTS_SECTION, fitEntitlements, fitLinkedSections, occurrencesOutsideLinked, readLinkedSections, reserveEntitlements, reserveLinkedPlan, reservedSize, textSections, verifyCodeSignature } from './sections.mjs';
+import { plistFile } from './assets.mjs';
 
 const dirs = []; afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
 const temp = () => { const d = mkdtempSync(resolve(tmpdir(), 'sections-')); dirs.push(d); return d; };
@@ -140,4 +142,203 @@ test.skipIf(process.platform !== 'darwin')('a linked local symbol named for the 
   };
   expect(build(false)).toBe(0);
   expect(build(true)).toBeGreaterThanOrEqual(1);
+});
+
+/** Synthesize a thin 64-bit Mach-O with a valid LC_CODE_SIGNATURE SuperBlob and SHA-256 CodeDirectory. */
+function writeSignedMacho(path, { id = 'com.example.fixture', infoBytes = null, codeResourcesBytes = null, adhoc = true, cmsPayload = null, codeFill = 0x42 } = {}) {
+  const sha256 = (buf) => createHash('sha256').update(buf).digest();
+  const codeLimit = 4096, segSize = 72 + 80, sigCmdSize = 16, sizeofcmds = segSize + sigCmdSize;
+  const prefix = Buffer.alloc(codeLimit);
+  prefix.writeUInt32LE(0xfeedfacf, 0);
+  prefix.writeUInt32LE(0x0100000c, 4);
+  prefix.writeUInt32LE(2, 12);
+  prefix.writeUInt32LE(2, 16);
+  prefix.writeUInt32LE(sizeofcmds, 20);
+  prefix.writeUInt32LE(0x19, 32);
+  prefix.writeUInt32LE(segSize, 36);
+  prefix.write('__TEXT', 40, 'latin1');
+  prefix.writeBigUInt64LE(0n, 72);
+  prefix.writeBigUInt64LE(BigInt(codeLimit), 80);
+  prefix.writeUInt32LE(1, 96);
+  prefix.write('__text', 104, 'latin1');
+  prefix.write('__TEXT', 120, 'latin1');
+  prefix.writeBigUInt64LE(BigInt(codeLimit - 512), 144);
+  prefix.writeUInt32LE(512, 152);
+  prefix.fill(codeFill, 512, codeLimit);
+
+  const ident = Buffer.from(`${id}\0`, 'utf8');
+  const nSpecialSlots = 3, nCodeSlots = 1, hashSize = 32;
+  const identOffset = 44, hashOffset = identOffset + ident.length + nSpecialSlots * hashSize;
+  const cdLen = hashOffset + nCodeSlots * hashSize;
+  const blobs = [[0, Buffer.alloc(cdLen)]];
+  if (cmsPayload) {
+    const cms = Buffer.alloc(8 + cmsPayload.length);
+    cms.writeUInt32BE(0xfade0b01, 0);
+    cms.writeUInt32BE(cms.length, 4);
+    cmsPayload.copy(cms, 8);
+    blobs.push([0x10000, cms]);
+  }
+  const sbHeader = 12 + blobs.length * 8;
+  const sbLength = sbHeader + blobs.reduce((sum, [, blob]) => sum + blob.length, 0);
+  // LC_CODE_SIGNATURE sits inside the hashed prefix, so write its size before hashing code pages.
+  const sigAt = 32 + segSize;
+  prefix.writeUInt32LE(0x1d, sigAt);
+  prefix.writeUInt32LE(sigCmdSize, sigAt + 4);
+  prefix.writeUInt32LE(codeLimit, sigAt + 8);
+  prefix.writeUInt32LE(sbLength, sigAt + 12);
+
+  const cd = blobs[0][1];
+  cd.writeUInt32BE(0xfade0c02, 0);
+  cd.writeUInt32BE(cdLen, 4);
+  cd.writeUInt32BE(0x20001, 8);
+  cd.writeUInt32BE(adhoc ? 0x2 : 0x0, 12);
+  cd.writeUInt32BE(hashOffset, 16);
+  cd.writeUInt32BE(identOffset, 20);
+  cd.writeUInt32BE(nSpecialSlots, 24);
+  cd.writeUInt32BE(nCodeSlots, 28);
+  cd.writeUInt32BE(codeLimit, 32);
+  cd[36] = hashSize;
+  cd[37] = 2; // SHA-256
+  cd[39] = 12; // 4096-byte pages
+  ident.copy(cd, identOffset);
+  if (infoBytes) sha256(infoBytes).copy(cd, hashOffset - 1 * hashSize);
+  if (codeResourcesBytes) sha256(codeResourcesBytes).copy(cd, hashOffset - 3 * hashSize);
+  sha256(prefix).copy(cd, hashOffset);
+
+  const superBlob = Buffer.alloc(sbLength);
+  superBlob.writeUInt32BE(0xfade0cc0, 0);
+  superBlob.writeUInt32BE(sbLength, 4);
+  superBlob.writeUInt32BE(blobs.length, 8);
+  let cursor = sbHeader;
+  blobs.forEach(([type, blob], i) => {
+    superBlob.writeUInt32BE(type, 12 + i * 8);
+    superBlob.writeUInt32BE(cursor, 16 + i * 8);
+    blob.copy(superBlob, cursor);
+    cursor += blob.length;
+  });
+
+  writeFileSync(path, Buffer.concat([prefix, superBlob]));
+  return sha256(cd).subarray(0, 20);
+}
+
+function writeCodeResources(bundleDir, files2) {
+  const xml = plistFile({
+    files2,
+    rules2: {
+      '^.*': true,
+      '^Info\\.plist$': { omit: true, weight: 20 },
+      '^_CodeSignature/': { omit: true, weight: 20 },
+      '^(Frameworks|PlugIns)/': { nested: true, weight: 10 },
+    },
+  });
+  // plistFile encodes strings; rewrite base64 hash2/cdhash slots as plist <data> tags matching Apple CodeResources.
+  const dataXml = xml.replace(/<key>(hash2|cdhash)<\/key>\s*<string>([^<]+)<\/string>/g, '<key>$1</key><data>$2</data>');
+  mkdirSync(resolve(bundleDir, '_CodeSignature'), { recursive: true });
+  const bytes = Buffer.from(dataXml, 'utf8');
+  writeFileSync(resolve(bundleDir, '_CodeSignature/CodeResources'), bytes);
+  return bytes;
+}
+
+test('verifyCodeSignature verifies ad-hoc nested iOS bundles, catches tampering, and delegates CMS signatures', async () => {
+  const root = temp();
+  const sha256B64 = (buf) => createHash('sha256').update(buf).digest('base64');
+  const app = resolve(root, 'Fixture.app');
+  const fw = resolve(app, 'Frameworks/ExactCore.framework');
+  const ext = resolve(app, 'PlugIns/ExactWidgets.appex');
+  const dylib = resolve(app, 'Frameworks/libexact_web.dylib');
+  mkdirSync(fw, { recursive: true });
+  mkdirSync(ext, { recursive: true });
+
+  const fwResource = Buffer.from('framework-data');
+  writeFileSync(resolve(fw, 'data.txt'), fwResource);
+  const fwInfo = Buffer.from(plistFile({ CFBundleExecutable: 'ExactCore', CFBundleIdentifier: 'com.example.core' }));
+  writeFileSync(resolve(fw, 'Info.plist'), fwInfo);
+  const fwCr = writeCodeResources(fw, { 'data.txt': { hash2: sha256B64(fwResource) } });
+  const fwCdHash = writeSignedMacho(resolve(fw, 'ExactCore'), { id: 'com.example.core', infoBytes: fwInfo, codeResourcesBytes: fwCr, codeFill: 0x11 });
+
+  const extInfo = Buffer.from(plistFile({ CFBundleExecutable: 'ExactWidgets', CFBundleIdentifier: 'com.example.widgets' }));
+  writeFileSync(resolve(ext, 'Info.plist'), extInfo);
+  const extCr = writeCodeResources(ext, {});
+  const extCdHash = writeSignedMacho(resolve(ext, 'ExactWidgets'), { id: 'com.example.widgets', infoBytes: extInfo, codeResourcesBytes: extCr, codeFill: 0x22 });
+
+  const dylibCdHash = writeSignedMacho(dylib, { id: 'libexact_web', codeFill: 0x33 });
+
+  const receipt = Buffer.from('{"build":{"productionRepack":true}}');
+  writeFileSync(resolve(app, 'receipt.json'), receipt);
+  const appInfo = Buffer.from(plistFile({ CFBundleExecutable: 'Fixture', CFBundleIdentifier: 'com.example.fixture' }));
+  writeFileSync(resolve(app, 'Info.plist'), appInfo);
+  const appCr = writeCodeResources(app, {
+    'receipt.json': { hash2: sha256B64(receipt) },
+    'Frameworks/ExactCore.framework': { cdhash: fwCdHash.toString('base64'), requirement: `cdhash H"${fwCdHash.toString('hex')}"` },
+    'PlugIns/ExactWidgets.appex': { cdhash: extCdHash.toString('base64'), requirement: `cdhash H"${extCdHash.toString('hex')}"` },
+    'Frameworks/libexact_web.dylib': { cdhash: dylibCdHash.toString('base64'), requirement: `cdhash H"${dylibCdHash.toString('hex')}"` },
+  });
+  writeSignedMacho(resolve(app, 'Fixture'), { id: 'com.example.fixture', infoBytes: appInfo, codeResourcesBytes: appCr, codeFill: 0x44 });
+
+  expect(() => verifyCodeSignature(app, { deep: true, strict: true })).not.toThrow();
+
+  // Exercise the exact Linux adapter subprocess path (`appleCommand('codesign', ['--verify', '--deep', '--strict', ...])`).
+  const { appleCommand } = await import('./toolchain.mjs');
+  const cliOk = spawnSync(...appleCommand('codesign', ['--verify', '--deep', '--strict', app], { encoding: 'utf8' }, 'linux'));
+  expect(cliOk.status, cliOk.stderr).toBe(0);
+
+  // Tampered sealed resource fails both directly and through the Linux CLI adapter.
+  writeFileSync(resolve(app, 'receipt.json'), '{"build":{"productionRepack":false}}');
+  expect(() => verifyCodeSignature(app, { deep: true, strict: true })).toThrow('sealed resource modified: receipt.json');
+  const cliBad = spawnSync(...appleCommand('codesign', ['--verify', '--deep', '--strict', app], { encoding: 'utf8' }, 'linux'));
+  expect(cliBad.status).not.toBe(0);
+  expect(cliBad.stderr).toContain('sealed resource modified: receipt.json');
+  writeFileSync(resolve(app, 'receipt.json'), receipt);
+
+  // Unsealed extra resource fails under --strict.
+  writeFileSync(resolve(app, 'injected.txt'), 'unsealed');
+  expect(() => verifyCodeSignature(app, { deep: true, strict: true })).toThrow('unsealed resource: injected.txt');
+  rmSync(resolve(app, 'injected.txt'));
+
+  // Tampered nested framework resource fails under --deep.
+  writeFileSync(resolve(fw, 'data.txt'), 'tampered');
+  expect(() => verifyCodeSignature(app, { deep: true, strict: true })).toThrow('sealed resource modified: data.txt');
+  writeFileSync(resolve(fw, 'data.txt'), fwResource);
+
+  // Tampered nested extension executable fails under --deep.
+  const extBytes = readFileSync(resolve(ext, 'ExactWidgets'));
+  extBytes[600] ^= 0xff;
+  writeFileSync(resolve(ext, 'ExactWidgets'), extBytes);
+  expect(() => verifyCodeSignature(app, { deep: true, strict: true })).toThrow('modified code at page 0');
+  extBytes[600] ^= 0xff;
+  writeFileSync(resolve(ext, 'ExactWidgets'), extBytes);
+
+  // Tampered loose dylib fails under --deep.
+  const dylibBytes = readFileSync(dylib);
+  dylibBytes[600] ^= 0xff;
+  writeFileSync(dylib, dylibBytes);
+  expect(() => verifyCodeSignature(app, { deep: true, strict: true })).toThrow('modified code at page 0');
+  dylibBytes[600] ^= 0xff;
+  writeFileSync(dylib, dylibBytes);
+
+  // Tampered Info.plist fails.
+  writeFileSync(resolve(app, 'Info.plist'), plistFile({ CFBundleExecutable: 'Fixture', CFBundleIdentifier: 'com.example.tampered' }));
+  expect(() => verifyCodeSignature(app, { deep: true, strict: true })).toThrow('Info.plist does not match sealed signature');
+  writeFileSync(resolve(app, 'Info.plist'), appInfo);
+
+  // Tampered main executable code fails.
+  const appBytes = readFileSync(resolve(app, 'Fixture'));
+  appBytes[600] ^= 0xff;
+  writeFileSync(resolve(app, 'Fixture'), appBytes);
+  expect(() => verifyCodeSignature(app, { deep: true, strict: true })).toThrow('modified code at page 0');
+  appBytes[600] ^= 0xff;
+  writeFileSync(resolve(app, 'Fixture'), appBytes);
+
+  // Unsigned Mach-O fails.
+  expect(() => verifyCodeSignature(macho())).toThrow('code object is not signed at all');
+
+  // Non-ad-hoc CMS signature delegates to EXACT_APPLE_CODESIGN (`rcodesign verify --config-file /dev/null <path>`).
+  const cmsBin = resolve(root, 'CmsSigned');
+  writeSignedMacho(cmsBin, { id: 'com.example.cms', adhoc: false, cmsPayload: Buffer.from('cms-bytes') });
+  const okSigner = resolve(root, 'rcodesign-ok'), failSigner = resolve(root, 'rcodesign-fail');
+  writeFileSync(okSigner, '#!/bin/sh\ntest "$1" = "verify" && test "$2" = "--config-file" && test "$3" = "/dev/null" && test -f "$4"\n');
+  writeFileSync(failSigner, '#!/bin/sh\necho "bad cms" >&2; exit 1\n');
+  chmodSync(okSigner, 0o755); chmodSync(failSigner, 0o755);
+  expect(() => verifyCodeSignature(cmsBin, { env: { ...process.env, EXACT_APPLE_CODESIGN: okSigner } })).not.toThrow();
+  expect(() => verifyCodeSignature(cmsBin, { env: { ...process.env, EXACT_APPLE_CODESIGN: failSigner } })).toThrow('bad cms');
 });

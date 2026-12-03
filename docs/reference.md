@@ -2414,17 +2414,25 @@ EXACT_EXPERIMENTAL=1 bun /path/to/exact/host/apple/repack.mjs --production --bas
 
 Use `--extensions` with the same selection on both commands when you limit
 what the archive embeds. The repack writes a new IPA with matching dSYMs beside
-it. Sign the result for distribution as you would a full production archive.
+it. Sign the result for distribution as you would a full unsigned archive: for
+an app with widgets or Live Activities, replace the unsigned placeholder
+`ExactKeychainAccessGroup` (`SIMULATORX.<app-id>`) in both the app's
+`Info.plist` and `PlugIns/ExactWidgets.appex/Info.plist` with
+`<AppIdentifierPrefix>.<app-id>` from the signing profiles'
+`keychain-access-groups` before signing.
 
 Add `--cross-app` to the production repack command to use the archive for a
-different app ID. It uses the target app and widget extension IDs, App Group,
-Keychain group and baked data. Use the target app's provisioning profiles when
-signing. Widget and Live Activity declarations and other native inputs have
-to match the base. Prebuilt device frameworks from the app's native-module
-XCFrameworks keep their vendor identifiers and versions when their input
-slices match. Repack writes the target's TypeScript bytecode and compares
-the generated Rust that Cargo compiled. Changed native inputs, a compiled
-reference to the base app ID, or a different app privacy manifest require a full build.
+different app ID. It writes the target app and widget extension IDs, App Group,
+placeholder Keychain group and baked data. Use the target app's provisioning
+profiles when signing. Widget and Live Activity declarations, Swift and
+launch/service modules, release package configuration, Swift packages and
+`Package.resolved`, `designRequiresCompatibility`, loaded frameworks, and the
+authored Rust entry have to match the base. Prebuilt device frameworks from
+the app's native-module XCFrameworks keep their vendor identifiers and
+versions when their input slices match. Repack writes and verifies the target's
+TypeScript bytecode against its bake receipt and compares the generated Rust
+that Cargo compiled. Changed native inputs, a compiled reference to the base
+app ID, or a different app privacy manifest require a full build.
 For an app with an update store, pass the target stream's publisher receipt
 or explicitly start at genesis, just as for a full archive. Repack produces
 the IPA and symbols. To seed a new stream with `exact push`, supply the

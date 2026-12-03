@@ -234,6 +234,11 @@ function pairOf(dir, android) {
         const bytes = readFileSync(resolve(dir, card.name));
         if (bytes.length !== card.bytes || createHash('sha256').update(bytes).digest('hex') !== card.sha256) return null;
         hash.update(card.name).update('\0').update(bytes);
+        if (card.name === 'typescript/app.hbc') {
+          const rootHbc = readFileSync(resolve(dir, 'app.hbc'));
+          if (rootHbc.length !== card.bytes || !rootHbc.equals(bytes)) return null;
+          hash.update('app.hbc\0').update(rootHbc);
+        }
       }
     }
     return hash.digest('hex');
