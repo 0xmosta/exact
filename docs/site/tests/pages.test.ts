@@ -180,7 +180,10 @@ test('Markdown, the worker and the files it does not see', async () => {
 
   const file = await fetch(`${origin}/app.plan`);
   expect([file.status, file.headers.get('X-Robots-Tag')]).toEqual([200, null]);
-  expect((await get('/.exact/install.json')).status).toBe(200);
+  const json = await fetch(`${origin}/.exact/install.json`);
+  expect([json.status, json.headers.get('X-Robots-Tag')]).toEqual([200, null]);
+  expect(await get('/openapi.json', { Accept: 'application/json' })).toEqual({ status: 404, type: 'application/json', location: null });
+  expect(await get('/.well-known/mcp.json')).toEqual({ status: 404, type: 'application/json', location: null });
   const install = await fetch(`${origin}/.exact/install/`);
   expect([install.status, install.headers.get('X-Robots-Tag')]).toEqual([200, 'noindex']);
 });

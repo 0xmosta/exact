@@ -160,8 +160,14 @@ test('JSON wins a missing page when it ranks above Markdown', async () => {
   expect(await get('/start', { Accept: 'application/json, text/markdown;q=0.5' })).toMatchObject({ status: 200, type: MARKDOWN['Content-Type'], body: '# Start' });
 });
 
-test('a JSON request for a missing file gets the asset response', async () => {
-  expect(await get('/nope.png', asksJson)).toMatchObject({ status: 404, type: HTML['Content-Type'], vary: null, body: 'not found page' });
+test('a missing file is answered as a missing page is, and a missing .json path with JSON when Accept prefers no type', async () => {
+  const json = await get('/nope.png', asksJson);
+  expect([json.status, json.type, json.vary, JSON.parse(json.body).error.code]).toEqual([404, JSON_TYPE, 'Accept', 'not_found']);
+  expect(await get('/nope.png', asksMarkdown)).toMatchObject({ status: 404, type: MARKDOWN['Content-Type'], vary: 'Accept', body: '# Page not found' });
+  expect(await get('/nope.png')).toMatchObject({ status: 404, type: HTML['Content-Type'], vary: 'Accept', body: 'not found page' });
+  for (const headers of [{}, { Accept: '*/*' }]) expect(await get('/.well-known/mcp.json', headers)).toMatchObject({ status: 404, type: JSON_TYPE, vary: 'Accept' });
+  expect(await get('/openapi.json', asksHtml)).toMatchObject({ status: 404, type: HTML['Content-Type'], body: 'not found page' });
+  expect(await get('/app.plan', asksJson)).toMatchObject({ status: 200, vary: null, body: 'plan' });
 });
 
 test('a request that is not a GET or a HEAD is not negotiated', async () => {

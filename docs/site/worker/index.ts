@@ -3,7 +3,7 @@ import { type AnalyticsEnv, collect, EVENT_PATH } from './analytics.ts';
 
 // The Pages worker (dist.pages/_worker.js, which tools/pages.ts bundles from this file with the build's page
 // paths). It serves a page's Markdown when requested, as `bun exact.mjs serve` does, and also offers it at
-// the page's own path to a chat fetcher. A missing page can return 404.md or a JSON 404. It forwards the
+// the page's own path to a chat fetcher. A missing page or file can return 404.md or a JSON 404. It forwards the
 // events assets/analytics.js posts (analytics.ts). _routes.json keeps the site's other files away from it.
 
 export type Env = AnalyticsEnv & { ASSETS: { fetch(request: Request): Promise<Response> } };
@@ -87,20 +87,22 @@ async function answer(request: Request, env: Env, url: URL, paths: ReadonlySet<s
     copy.headers.append('Link', `<${site.origin}${page}>; rel="canonical"`);
     return copy;
   }
-  // A page's path has no extension; a file's answer does not depend on Accept.
-  if (/\.[^/]+$/.test(url.pathname)) return env.ASSETS.fetch(request);
-
+  // A page's path has no extension. A file's answer does not depend on Accept, but a missing file is answered
+  // as a missing page is, and a missing .json path with JSON when Accept names no type.
+  const file = /\.[^/]+$/.test(url.pathname);
   const vary = { Vary: canonical ? 'Accept, User-Agent' : 'Accept' };
   const accept = request.headers.get('Accept') ?? '';
-  const { markdown: asked, json: wantsJson, servable } = preferences(accept);
+  const { markdown: asked, json, servable } = preferences(accept);
+  const wantsJson = json || (url.pathname.endsWith('.json') && /^\s*(\*\/\*)?\s*$/.test(accept));
   const offered = canonical && !asked && AI_USER_AGENTS.test(request.headers.get('User-Agent') ?? '');
   const markdownPath = `${url.pathname.replace(/\/+$/, '') || '/index'}.md`;
-  if (asked || offered) {
+  if (!file && (asked || offered)) {
     const markdown = await asset(markdownPath);
     // 304 answers a conditional request for the Markdown.
     if (markdown.ok || markdown.status === 304) return withHeaders(markdown, markdown.status, vary);
   }
   const page = await env.ASSETS.fetch(request);
+  if (file && page.status !== 404) return page;
   if (canonical && page.status !== 404 && !offered && !servable && accept.trim()) {
     const links = { html: `${url.origin}${url.pathname}`, markdown: `${url.origin}${markdownPath}` };
     const message = 'This page is available as text/html and text/markdown only. Send an Accept header that includes one of them.';

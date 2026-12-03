@@ -14,8 +14,9 @@ const DIST = resolve(SITE, process.argv[2] ?? 'dist');
 const OUT = resolve(SITE, process.argv[3] ?? 'dist.pages');
 const HEADER_RULES = 100;
 // Requests for these never reach the worker: a page's path and a .md file's do, and so does the installation
-// page under .exact/, which the worker keeps out of an index on a host that is not the site's.
-const FILES = ['/assets/*', '/*.js', '/*.css', '/*.json', '/*.plan', '/*.svg', '/*.xml', '/*.html'];
+// page under .exact/, which the worker keeps out of an index on a host that is not the site's. The build's JSON
+// files are named one by one, not matched by /*.json, so a missing .json path reaches the worker's JSON 404.
+const FILES = ['/assets/*', '/*.js', '/*.css', '/*.plan', '/*.svg', '/*.xml', '/*.html'];
 
 type Page = { path: string };
 const pages: Page[] = JSON.parse(readFileSync(join(SITE, 'content/pages.json'), 'utf8'));
@@ -62,6 +63,7 @@ const worker = await Bun.build({
   define: { 'process.env.SITE_ORIGIN': process.env.SITE_ORIGIN ? JSON.stringify(process.env.SITE_ORIGIN) : 'undefined' },
 });
 writeFileSync(join(OUT, '_worker.js'), await worker.outputs[0].text());
-writeFileSync(join(OUT, '_routes.json'), `${JSON.stringify({ version: 1, include: ['/*'], exclude: FILES }, null, 2)}\n`);
+const jsonFiles = readdirSync(OUT, { recursive: true, encoding: 'utf8' }).map(f => f.split('\\').join('/')).filter(f => f.endsWith('.json') && !f.startsWith('assets/')).map(f => `/${f}`);
+writeFileSync(join(OUT, '_routes.json'), `${JSON.stringify({ version: 1, include: ['/*'], exclude: [...FILES, ...jsonFiles] }, null, 2)}\n`);
 
 console.log(`${OUT}: ${moved} pages as <path>.html, _headers (${kept.length} rules), _worker.js, _routes.json`);

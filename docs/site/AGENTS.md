@@ -54,7 +54,10 @@ keeps them: run it, not `build:pages`, before `bun exact.mjs test web`. The work
 page's path, an `Accept` header that gives HTML and Markdown a quality of 0 gets a 406 that lists both
 URLs (RFC 9110 §15.5.7). A request with no `Accept` header gets the HTML. A
 page's `.md` copy carries `Link: <page URL>; rel="canonical"`, because a Markdown file has no `<head>` to
-name its page in; other `.md` files carry none. `bun
+name its page in; other `.md` files carry none. A missing path, with or without a file extension, gets a
+JSON 404 when the request prefers JSON, and so does a missing `.json` path when `Accept` is absent or `*/*`.
+`_routes.json` keeps the build's files away from the worker by pattern, and its JSON files by path, so a
+missing `.json` path such as `/openapi.json` still reaches it. `bun
 run test:worker` tests the worker, and `bun run test:pages` the tree under `wrangler pages dev`.
 
 `constants/redirects.ts` holds the redirects. A moved page goes in `redirects`. A page split from a
