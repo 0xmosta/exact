@@ -2,7 +2,7 @@
 import { test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { PassThrough } from 'node:stream';
@@ -1263,15 +1263,17 @@ test('a tap that opens a menu the agent paints says UIKit presents it, under --t
   } finally { console.error = quiet; }
 });
 
-test('a native store is one drive\'s at a time: a second is refused until the first closes', async () => {
+test('a native store is one drive\'s at a time, under a symlinked cache: a second is refused until the first closes, and a lock that cannot be taken says why', async () => {
   const { exclusiveNativeStore } = await import('./agent-launch.mjs');
-  const { mkdtempSync, rmSync } = await import('node:fs');
-  const { tmpdir } = await import('node:os');
-  const root = mkdtempSync(resolve(tmpdir(), 'store-lock-test-')), key = { host: 'ios', device: 'simulator X', appId: 'com.example.a', storage: 's1' };
+  const base = mkdtempSync(resolve(tmpdir(), 'store-lock-test-')), root = resolve(base, 'cache/locks'), key = { host: 'ios', device: 'simulator X', appId: 'com.example.a', storage: 's1' };
   try {
+    // The store s3 has a directory where its lock file goes, which no drive can lock.
+    mkdirSync(resolve(base, 'disk/locks/ios/simulator_X/com.example.a/s3/.lock'), { recursive: true });
+    symlinkSync(resolve(base, 'disk'), resolve(base, 'cache'), process.platform === 'win32' ? 'junction' : 'dir');
     let closed = 0;
     const first = await exclusiveNativeStore(key, async () => ({ close: async () => { closed++; } }), root);
-    await assert.rejects(exclusiveNativeStore(key, async () => ({ close: async () => {} }), root), /another drive of this store is open on simulator X/);
+    for (const named of [root, resolve(base, 'disk/locks')]) await assert.rejects(exclusiveNativeStore(key, async () => ({ close: async () => {} }), named), /^Error: --storage s1: another drive of this store is open on simulator X; close it, or name another store$/);
+    await assert.rejects(exclusiveNativeStore({ ...key, storage: 's3' }, async () => ({ close: async () => {} }), root), /^Error: --storage s3: its lock .*[\\/]disk[\\/]locks[\\/].*[\\/]s3[\\/]\.lock was not taken \(.+\)$/);
     const other = await exclusiveNativeStore({ ...key, storage: 's2' }, async () => ({ close: async () => {} }), root);
     await other.close();
     await first.close();
@@ -1281,7 +1283,7 @@ test('a native store is one drive\'s at a time: a second is refused until the fi
     // A launch that fails releases the lock.
     await assert.rejects(exclusiveNativeStore(key, async () => { throw new Error('no app'); }, root), /no app/);
     await (await exclusiveNativeStore(key, async () => ({ close: async () => {} }), root)).close();
-  } finally { rmSync(root, { recursive: true, force: true }); }
+  } finally { rmSync(base, { recursive: true, force: true }); }
 });
 
 notApplicable(process.platform === 'win32' ? 'POSIX executable permissions' : null)('a native launch failure returns its error and releases the store for another drive', () => {

@@ -348,6 +348,12 @@ export function filesystemTree(root, limit = 64 * 1024 * 1024) {
   }
   return null;
 }
+/** `path`, a lock directory in this machine's own cache, made and resolved to its real path: the helper follows no
+ * link (a rule for an app's files and a publish origin), and `~/.cache/exact` may be a link to another disk. */
+export function cacheLockRoot(path) {
+  mkdirSync(path, { recursive: true });
+  return realpathSync(path);
+}
 /** One child owns the root and OS lock throughout the asynchronous callback. */
 export async function filesystemLock(root, path, fn) {
   const child = spawn(executable(), [], { stdio: ['pipe', 'pipe', 'pipe'] });

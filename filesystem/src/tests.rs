@@ -524,6 +524,26 @@ fn held_parent_cannot_be_redirected_after_validation() {
 }
 
 #[test]
+fn a_held_lock_is_told_apart_from_a_lock_the_os_refuses() {
+    let fixture = Fixture::new();
+    let root = fixture.dir("root");
+    let _held = Lock::acquire(&root, "store/.lock", TOKEN).unwrap();
+    let error = Lock::acquire(&root, "store/.lock", TOKEN).err().unwrap();
+    assert_eq!(error.to_string(), "stream is locked by another publisher");
+    // Linux refuses to lock a descriptor opened as a path only, whoever holds the file's lock.
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        let file = fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_PATH)
+            .open(fixture.path("root/store/.lock"))
+            .unwrap();
+        assert_eq!(hold(&file).unwrap_err().raw_os_error(), Some(libc::EBADF));
+    }
+}
+
+#[test]
 #[cfg(unix)]
 fn replaced_lock_and_head_are_refused_before_commit() {
     let fixture = Fixture::new();

@@ -26,7 +26,7 @@ import { fileURLToPath } from 'node:url';
 import { compilerPaths, cargoInputPaths, depInfoOf, freshCompiler } from './cargo-dep-info.mjs';
 export { freshCompiler } from './cargo-dep-info.mjs';
 import { cargoEnvironment, cargoOnPath } from './cargo-check.mjs';
-import { builtFilesystemHelper, filesystemLock, offlineMiss } from './filesystem.mjs';
+import { builtFilesystemHelper, cacheLockRoot, filesystemLock, offlineMiss } from './filesystem.mjs';
 import { digest, lockClosure, seen, workspaceManifest } from './kept.mjs';
 import { EXE, within } from './paths.mjs';
 import { canonicalBytes } from './deploy-signing.mjs';
@@ -812,7 +812,7 @@ async function openToolsOrigin(spec) {
 /** Every publisher holds the producer key, so all run on the producer's Mac (D4.2). There they and the pruner of one
  * origin take turns through this lock, so a pruning pass never sees a set half-published. */
 export async function withPublication(origin, fn, env = process.env) {
-  const root = resolve(home(env), '.cache/exact/tools/.publish'), name = sha(origin.describe()).slice(0, 32);
+  const root = cacheLockRoot(resolve(home(env), '.cache/exact/tools/.publish')), name = sha(origin.describe()).slice(0, 32);
   mkdirSync(resolve(root, name), { recursive: true });
   for (let waited = 0; ; waited += 1000) {
     let started = false;

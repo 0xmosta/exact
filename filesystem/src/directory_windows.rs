@@ -129,7 +129,8 @@ pub fn identity(file: &File) -> io::Result<(u64, u64)> {
         u64::from(info.nFileIndexHigh) << 32 | u64::from(info.nFileIndexLow),
     ))
 }
-pub fn lock_exclusive(file: &File) -> io::Result<()> {
+/// Takes the file's exclusive lock without waiting; `false` when another handle holds it.
+pub fn lock_exclusive(file: &File) -> io::Result<bool> {
     let mut position = OVERLAPPED::default();
     // Locking outside the token permits verify() to read it on another handle.
     position.Anonymous.Anonymous.Offset = u32::MAX - 1;
@@ -146,9 +147,14 @@ pub fn lock_exclusive(file: &File) -> io::Result<()> {
         )
     } == 0
     {
-        return Err(io::Error::last_os_error());
+        let error = io::Error::last_os_error();
+        return if error.raw_os_error() == Some(ERROR_LOCK_VIOLATION as i32) {
+            Ok(false)
+        } else {
+            Err(error)
+        };
     }
-    Ok(())
+    Ok(true)
 }
 
 pub struct Directory(pub File);

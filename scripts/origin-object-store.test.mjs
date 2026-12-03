@@ -2,7 +2,7 @@
 // request's SigV4 signature itself, and the pruning pass on it and on a directory origin.
 import { afterAll, expect, test } from 'bun:test';
 import { createHash, createHmac, generateKeyPairSync } from 'node:crypto';
-import { mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { lockClosure, digest, workspaceManifest } from './kept.mjs';
@@ -214,9 +214,11 @@ for (const [kind, open, age] of [
   }, 60000);
 }
 
-test('publishers and the pruner of one origin take turns on this machine', async () => {
+test('publishers and the pruner of one origin take turns on this machine, under a symlinked cache', async () => {
   const home = mkdtempSync(resolve(tmpdir(), 'exact-tools-turns-')), origin = bucketOrigin(), order = [];
   try {
+    mkdirSync(resolve(home, 'disk')); mkdirSync(resolve(home, '.cache'));
+    symlinkSync(resolve(home, 'disk'), resolve(home, '.cache/exact'), process.platform === 'win32' ? 'junction' : 'dir');
     const turn = (name) => withPublication(origin, async () => { order.push(`${name} in`); await Bun.sleep(200); order.push(`${name} out`); }, { HOME: home });
     await Promise.all([turn('a'), turn('b')]);
     expect(order[1]).toEndWith(' out');

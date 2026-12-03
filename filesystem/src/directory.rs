@@ -14,10 +14,14 @@ pub fn identity(file: &File) -> io::Result<(u64, u64)> {
     let info = file.metadata()?;
     Ok((info.dev(), info.ino()))
 }
-pub fn lock_exclusive(file: &File) -> io::Result<()> {
+/// Takes the file's exclusive lock without waiting; `false` when another open file holds it.
+pub fn lock_exclusive(file: &File) -> io::Result<bool> {
     // SAFETY: the descriptor belongs to the live file; the lock ends on close.
-    checked(unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) })?;
-    Ok(())
+    match checked(unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) }) {
+        Ok(_) => Ok(true),
+        Err(error) if error.kind() == io::ErrorKind::WouldBlock => Ok(false),
+        Err(error) => Err(error),
+    }
 }
 fn name(value: &str) -> io::Result<CString> {
     CString::new(value).map_err(|_| refuse("NUL in path"))

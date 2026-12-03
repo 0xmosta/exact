@@ -16,7 +16,7 @@ import { chromeHere, slashRelative, systemChrome, within } from './paths.mjs';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { types as utilTypes } from 'node:util';
-import { filesystemLock } from './filesystem.mjs';
+import { cacheLockRoot, filesystemLock } from './filesystem.mjs';
 import { webPackageBindingChanged } from '../js/bake/src/package-config.mjs';
 import { boundSettings, isSettingInput, settingInputs, sourceInputChanges } from '../js/bake/src/__exact_env.mjs';
 export { bakedSettingChanges, builtSettingLines } from '../js/bake/src/__exact_env.mjs';
@@ -253,14 +253,17 @@ export function noteDefaultStore({ host, device, appId, dir }, root = resolve(ho
  * the drive names it (`device`: a simulator, a phone, an Android device, or this machine), the app's id and the store,
  * so a second drive is refused while the first is open. The OS releases the lock if the driver dies. */
 export async function exclusiveNativeStore({ host, device, appId, storage }, launch, root = resolve(homedir(), '.cache/exact/agent-store-locks')) {
-  const part = (s) => String(s).replace(/[^\w.-]/g, '_');
-  mkdirSync(root, { recursive: true });
+  const part = (s) => String(s).replace(/[^\w.-]/g, '_'), lock = `${[host, device, appId, storage].map(part).join('/')}/.lock`;
+  root = cacheLockRoot(root);
   let release, acquired;
   const ready = new Promise((done) => { acquired = done; });
   const lifetime = new Promise((done) => { release = done; });
-  const holding = filesystemLock(root, `${[host, device, appId, storage].map(part).join('/')}/.lock`, async () => { acquired(); await lifetime; });
+  const holding = filesystemLock(root, lock, async () => { acquired(); await lifetime; });
   try { await Promise.race([ready, holding]); }
-  catch (error) { throw new Error(`--storage ${storage}: another drive of this store is open on ${device} (${error.message}); close it, or name another store`); }
+  catch (error) {
+    if (error.message.includes('stream is locked by another publisher')) throw new Error(`--storage ${storage}: another drive of this store is open on ${device}; close it, or name another store`);
+    throw new Error(`--storage ${storage}: its lock ${resolve(root, lock)} was not taken (${error.message})`, { cause: error });
+  }
   const unlock = async () => { release(); await holding; };
   try {
     const carrier = await launch(), close = carrier.close.bind(carrier);
@@ -302,12 +305,12 @@ function refuseBrowserOwner(profile, lock, readOwner) {
 export async function exclusiveWebStore(options, launch) {
   if (options.storage === undefined || options.browser !== 'chrome') return launch(options);
   const app = resolveApp(options.app), store = driveStore(app, options.storage, options.env);
-  const owner = resolve(store.base + '-locks', options.storage, 'browser-owner');
   mkdirSync(store.base, {recursive: true});
+  const locks = cacheLockRoot(store.base + '-locks'), owner = resolve(locks, options.storage, 'browser-owner');
   let release, acquired;
   const ready = new Promise(resolve => { acquired = resolve; });
   const lifetime = new Promise(resolve => { release = resolve; });
-  const holding = filesystemLock(store.base + '-locks', `${options.storage}/.lock`, async () => { acquired(); await lifetime; });
+  const holding = filesystemLock(locks, `${options.storage}/.lock`, async () => { acquired(); await lifetime; });
   try { await Promise.race([ready, holding]); }
   catch (error) { throw new Error(`--storage ${options.storage}: profile lock failed (${error.message}); close any drive of this store or use another name`); }
   const unlock = async () => { release(); await holding; };

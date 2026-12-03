@@ -428,6 +428,16 @@ fn operate(root: &Directory, input: &Value, locked: Option<&Lock>) -> io::Result
         _ => Err(refuse("unknown filesystem operation")),
     }
 }
+/// Takes `file`'s lock. A lock another process holds is refused as held; a lock the OS cannot give
+/// keeps the OS's error.
+fn hold(file: &File) -> io::Result<()> {
+    // Locks are host-independent OS ownership, not wall-clock/PID leases.
+    if lock_exclusive(file)? {
+        Ok(())
+    } else {
+        Err(refuse("stream is locked by another publisher"))
+    }
+}
 struct Lock {
     file: File,
     dir: Directory,
@@ -441,10 +451,7 @@ impl Lock {
     fn acquire(root: &Directory, path: &str, token: &str) -> io::Result<Self> {
         let (dir, leaf) = root.parent(path, true)?;
         let mut file = dir.file(&leaf, libc::O_RDWR | libc::O_CREAT)?;
-        // Locks are host-independent OS ownership, not wall-clock/PID leases.
-        if lock_exclusive(&file).is_err() {
-            return Err(refuse("stream is locked by another publisher"));
-        }
+        hold(&file)?;
         let old = file.metadata()?;
         let named = dir.kind(&leaf)?;
         if identity(&file)? != named.identity {
