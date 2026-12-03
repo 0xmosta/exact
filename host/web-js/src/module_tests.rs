@@ -437,6 +437,98 @@ fn widget_snapshots(extra_field: bool, values: &[Json]) -> Json {
     json!({"js":js,"runner":runner})
 }
 
+const NFC_APP: &str = r#"use write, makeReadOnly, NDEFWriteResult, NDEFMessageInit, NDEFRecordInit from "@exact/nfc"
+
+component App
+  mutation written as shape NDEFWriteResult
+  mutation locked as shape NDEFWriteResult
+  action writeUrl
+    send written = write(message=NDEFMessageInit(records=[NDEFRecordInit(recordType="url", mediaType=none, id=none, encoding=none, lang=none, data=some("https://example.com/"))]))
+  action lock
+    send locked = makeReadOnly()
+  view
+    text "nfc"
+"#;
+
+/// An app that writes and locks through `@exact/nfc`, whose lock asks a
+/// permission of its own, `nfc-lock`: separate permissions let a test grant a
+/// write before an earlier lock.
+fn nfc_plan() -> exact_plan::Plan {
+    let dir = fixture_dir();
+    let package = dir.join("node_modules/@exact/nfc");
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/nfc");
+    let files = [
+        "package.json",
+        "apple/exact.json",
+        "android/exact.json",
+        "web/exact.json",
+    ];
+    for file in files {
+        std::fs::create_dir_all(package.join(file).parent().unwrap()).unwrap();
+        std::fs::copy(source.join(file), package.join(file)).unwrap();
+    }
+    let mut interface: Json =
+        serde_json::from_slice(&std::fs::read(source.join("exact.json")).unwrap()).unwrap();
+    let nfc = interface["permission"].take();
+    let lock = json!({"name": "nfc-lock", "denied": nfc["denied"], "targets": nfc["targets"]});
+    interface["permission"] = json!([nfc, lock]);
+    for name in interface["names"].as_array_mut().unwrap() {
+        if name["request"] == true {
+            let lock = name["send"] == "makeReadOnly";
+            name["permission"] = json!(if lock { "nfc-lock" } else { "nfc" });
+        }
+    }
+    std::fs::write(package.join("exact.json"), interface.to_string()).unwrap();
+    let entry = dir.join("app.contract");
+    std::fs::write(&entry, NFC_APP).unwrap();
+    let compiled = contract::compile_path_all(&entry, false);
+    std::fs::remove_dir_all(dir).unwrap();
+    compiled.unwrap_or_else(|e| panic!("{e:?}")).0
+}
+
+const NFC_DRIVE: &str = r#"
+rt.data.grants = 'device.nfc';
+modules(rows);
+const ext = exact.extensions, replies = [], writes = [];
+const message = {records: [{recordType: 'url', data: 'https://example.com/'}]};
+const send = (send, args = {}) => rt.Origin.run('app', () => ext.call({extension: 'nfc', send, args})).then(v => replies.push([send, v]));
+const waiting = async () => {
+  await Promise.resolve();
+  writes.push(ext.holds().filter(h => h.device.capability === 'write').map(h => h.device.args.request));
+};
+const allow = permission => {
+  const v = ext.answer({op: 'tap', ticket: ext.holds().find(h => h.device.args.capability === permission).ticket, choice: 'allow'});
+  if (v.error) throw Error(v.error);
+  return waiting();
+};
+send('makeReadOnly');
+send('write', {message});
+await allow('nfc');
+await allow('nfc-lock');
+ext.prefer({permission: {nfc: 'prompt'}});
+send('write', {message});
+await waiting();
+await allow('nfc');
+send('makeReadOnly');
+await waiting();
+console.log(JSON.stringify({writes, replies}));
+"#;
+
+/// The JS target's half of `module_nfc.rs`'s test of this name, then a lock
+/// held outright, which replaces the write as it is held.
+#[test]
+fn a_call_claims_the_reader_when_its_permission_is_granted() {
+    let abort = json!({"error": "AbortError"});
+    let (write, lock) = (json!(["write"]), json!(["makeReadOnly"]));
+    assert_eq!(
+        run_js(&nfc_plan(), NFC_DRIVE),
+        json!({
+            "writes": [write, lock, lock, write, lock],
+            "replies": [["write", abort], ["makeReadOnly", abort], ["write", abort]],
+        })
+    );
+}
+
 /// Readers whose type codes are equal are each answered in their own field order.
 #[test]
 fn placed_widgets_decode_equal_type_codes_in_reader_order() {

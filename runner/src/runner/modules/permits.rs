@@ -350,6 +350,7 @@ impl<D: DataSource> Runner<D> {
                                     h.waits = waits;
                                     h.deadline = deadline;
                                 }
+                                self.arrival_claimed(&row, token);
                             }
                         }
                     }

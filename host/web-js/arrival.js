@@ -144,13 +144,13 @@ export function arrivals({ rows, held, preferred, release, raise, say, valueOf }
       });
       return busy ? { now: { error: "InvalidStateError", message: "busy" } } : { hold: "value" };
     },
-    /** A claim of `row` was just held: a newer write replaces the waiting one. */
-    claimed(row) {
-      const a = arrivalOf(row);
+    /** Call `h` was just held, or its permission granted: a write or lock that now waits on its ticket replaces every other that does. */
+    claimed(h) {
+      const row = h.row, a = arrivalOf(row);
       if (!a || ![a.write, a.lock].includes(declaredOf(row))) return;
       const writes = claims(extensionOf(row), [a.write, a.lock]);
-      writes.pop();
-      for (const c of writes) { say(`${extensionOf(row)}.${declaredOf(c.row)}: replaced by a newer write`); release(c, { error: "AbortError" }); }
+      if (!writes.includes(h)) return;
+      for (const c of writes) if (c !== h) { say(`${extensionOf(row)}.${declaredOf(c.row)}: replaced by a newer write`); release(c, { error: "AbortError" }); }
     },
     /** A send that `stops` the session's claims of its names; false for any other. */
     stops(row) {

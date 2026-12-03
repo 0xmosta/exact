@@ -270,7 +270,7 @@ export function modules(rows, bound = {}, views = {}, events = {}) {
       h.kept = () => !h.superseded && kept();
       held.push(h);
       if (!queued) say(`device ${capability(h)} ${h.ticket} held (agent)`);
-      ar.claimed(row);
+      ar.claimed(h);
       if (waits === "ceremony") ceremonies.record(h, queued ? "queued" : "held");
       if (!queued && row.sub.ceremony?.asks) paySheets.opened(h);
     });
@@ -1086,7 +1086,7 @@ export function modules(rows, bound = {}, views = {}, events = {}) {
       }
       if (h.forward) { releaseForward(h); continue; }
       const d = decideTimed(h.row, h.send, h.timeout, h.args);
-      if (d.hold) { h.waits = d.hold; h.ticket = nextTicket(); h.deadline = d.hold === "value" && h.timeout != null ? clock.now + h.timeout : null; say(`device ${capability(h)} ${h.ticket} held (agent)`); ar.claimed(h.row); } else release(h, d.now);
+      if (d.hold) { h.waits = d.hold; h.ticket = nextTicket(); h.deadline = d.hold === "value" && h.timeout != null ? clock.now + h.timeout : null; say(`device ${capability(h)} ${h.ticket} held (agent)`); ar.claimed(h); } else release(h, d.now);
     }
     settleEffects(name, state);
     reask([...byKey.values()].filter(r => permissionNamed(r, name)).map(r => r.key));

@@ -884,7 +884,7 @@ impl<D: DataSource> Runner<D> {
             request: None,
             queued,
         });
-        self.arrival_claimed(&row);
+        self.arrival_claimed(&row, token);
         if waits == Waits::Ceremony && !queued {
             self.sheet_opened(token);
         }
@@ -1253,7 +1253,7 @@ impl<D: DataSource> Runner<D> {
                         queued,
                     });
                     this.note_data_hold(token, body);
-                    this.arrival_claimed(&row);
+                    this.arrival_claimed(&row, token);
                     if waits == Waits::Ceremony {
                         this.record_ceremony(
                             token,

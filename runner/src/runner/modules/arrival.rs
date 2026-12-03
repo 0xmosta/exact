@@ -186,10 +186,11 @@ impl<D: DataSource> Runner<D> {
         })
     }
 
-    /// A claim of `row` was just held: a write or lock replaces any that
-    /// waits, which fails `AbortError` (Web NFC: a write "replaces all
+    /// Call `token` of `row` was just held, or its permission granted. A
+    /// write or lock that now waits on its ticket replaces every other that
+    /// does, which fails `AbortError` (Web NFC: a write "replaces all
     /// previously configured write operations").
-    pub(super) fn arrival_claimed(&mut self, row: &ModulesRow) {
+    pub(super) fn arrival_claimed(&mut self, row: &ModulesRow, token: u64) {
         let Some((extension, arrival)) = self.arrival_of(row) else {
             return;
         };
@@ -198,15 +199,16 @@ impl<D: DataSource> Runner<D> {
         if declared != name("write") && declared != name("lock") {
             return;
         }
-        let mut writes = self.claims(&extension, &[&name("write"), &name("lock")]);
-        writes.pop();
-        for c in writes {
-            self.log(format!(
-                "{extension}.{}: replaced by a newer write",
-                c.declared
-            ));
-            self.retire_hold(c.hold);
-            self.release(c.token, json!({ "error": "AbortError" }));
+        let writes = self.claims(&extension, &[&name("write"), &name("lock")]);
+        if writes.iter().any(|c| c.token == token) {
+            for c in writes.into_iter().filter(|c| c.token != token) {
+                self.log(format!(
+                    "{extension}.{}: replaced by a newer write",
+                    c.declared
+                ));
+                self.retire_hold(c.hold);
+                self.release(c.token, json!({ "error": "AbortError" }));
+            }
         }
         self.native_slot().changed("");
     }

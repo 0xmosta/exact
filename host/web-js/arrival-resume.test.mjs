@@ -29,6 +29,6 @@ test('an implementation-owned write replaces the waiting one', () => {
   const a = arrivals({ rows: () => [write], held, preferred: new Map(), release: (h, json) => released.push([h.ticket, json]), raise() {}, say() {}, valueOf: () => null });
   expect(a.decide(write, true, { message })).toEqual({ hold: 'value' });
   held.push({ row: write, args: { message }, waits: 'value', ticket: 2 });
-  a.claimed(write);
+  a.claimed(held[1]);
   expect(released).toEqual([[1, { error: 'AbortError' }]]);
 });
