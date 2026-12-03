@@ -146,7 +146,9 @@ impl Em<'_> {
     }
 
     /// A bound paint fact for the CSS sibling-order rule. The expression is
-    /// pure; the same effect scope as its style owns this attribute.
+    /// pure; the same effect scope as its style owns it. Its bits are kept
+    /// on the element (tree.js `Pf`), under the binding's kind and row; a
+    /// bound `z-index` is the `data-exact-zi` attribute paint.js reads.
     pub(super) fn paint_binding(&mut self, kind: NodeType, b: &BindingsRow, e: &str, f: &str) {
         if !self.paint || kind.is_svg_element() || kind.is_metadata() {
             return;
@@ -169,7 +171,10 @@ impl Em<'_> {
             } else {
                 f.to_string()
             };
-            let p = self.uses.rt("P");
+            let (p, name) = match name.strip_prefix("data-exact-f-") {
+                Some(fact) => (self.uses.rt("Pf"), fact),
+                None => (self.uses.rt("P"), &*name),
+            };
             let _ = write!(
                 self.out,
                 "{p}({e},\"{name}\",()=>{{const v=({f})();return {value}}});"

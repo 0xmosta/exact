@@ -9,8 +9,14 @@ const dirty = new Set();
 const get = (e, n) => e.getAttribute("data-exact-" + n);
 const record = e => e.$paint ??= { z: false, level0: false, isolated: false, cz: false, c0: false };
 // src/paint.rs folds literals and emits only each binding's contribution.
-// A row clearing its flag never clears another row's stacking contribution.
-const said = e => e.getAttributeNames().reduce((bits, k) => k === "data-exact-f" || k.startsWith("data-exact-f-") ? bits | Number(e.getAttribute(k)) : bits, 0);
+// A row clearing its flag never clears another row's stacking contribution. The template's facts are the element's
+// `data-exact-f`, and each bound row's are on the element itself (tree.js `Pf`).
+const template = e => Number(get(e, "f"));
+const said = e => {
+  let bits = template(e);
+  for (const k in e.$pf) bits |= e.$pf[k];
+  return bits;
+};
 const facts = e => e.$paintWaiting ? record(e).bits : e.$paintFacts ??= said(e);
 const item = e => e?.hasAttribute('data-exact-list-item') ? listRow(e) : e;
 const children = e => viewChildren(e).filter(c => !c.hasAttribute('data-exiting'));
@@ -91,9 +97,9 @@ export function paintFlush() {
       Object.assign(r, { own: o, isolated, policy: o.policy, cz, c0 });
       if (globalThis.__exactRender) {
         // Same compact summary as the Rust document emitter, which paintWait
-        // reads; left out when it says only the template facts.
+        // reads; left out when it says only the template facts, which the page serves.
         const bits = facts(c) | (+r.z << 4) | (+r.level0 << 5) | (+holdsLayout(c) << 2), zi = Z ? get(c, "zi") : null;
-        if (bits === said(c) && zi === null) c.removeAttribute("data-exact-paint");
+        if (bits === template(c) && zi === null) c.removeAttribute("data-exact-paint");
         else c.setAttribute("data-exact-paint", JSON.stringify([bits, zi]));
       }
       z ||= cz; level0 ||= c0;

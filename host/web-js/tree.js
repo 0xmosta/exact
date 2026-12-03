@@ -26,7 +26,7 @@ export function h(p, tag, cls, attrs, text, ns) {
   e.$exactTree = true;
   e.authoredInert = attrs?.inert !== undefined;
   // `bits`, below: the paint facts the compiler wrote, kept as paint.js `facts` reads them rather than read back from
-  // the attribute names; a bound fact's `P` clears them (LLP 1071.001 A6)
+  // the attribute names; a bound fact's `Pf` clears them (LLP 1071.001 A6)
   if (cls !== 0) e.setAttribute('class', 'c' + cls);
   let bits = 0;
   if (attrs) {
@@ -231,6 +231,17 @@ const navigable = v => {
     return false;
   }
 };
+/** A bound paint fact (src/paint.rs `binding_with_props`): its bits, kept on the element under `k`, where paint.js
+ * `said` reads them with the template's. An attribute would be a write on every element that adopts a page. */
+export function Pf(e, k, f) {
+  effect(() => {
+    const bits = f(),
+      said = (e.$pf ??= {});
+    if ((said[k] ?? 0) === bits) return;
+    said[k] = bits;
+    Paint?.facts(e);
+  });
+}
 /** A dynamic prop, by the DOM name the live host uses (`applyProps`). */
 export function P(e, name, f) {
   if (PrepareTasks && ['navigationKey', 'navigationBack', 'aria-selected', 'aria-controls', 'id'].includes(name))

@@ -443,3 +443,23 @@ fn a_native_button_marks_a_bound_cap() {
     let js = crate::emit::emit(&plan, false, false).unwrap().js;
     assert!(js.contains("\"data-exact-max-height\""), "{js}");
 }
+
+/// A bound row's paint fact is kept on the element (tree.js `Pf`), under its binding's kind and row, and in no
+/// attribute: a page is served none, so adopting one would write it.
+#[test]
+fn a_bound_paint_fact_is_no_attribute() {
+    let plan = contract::compile(
+        "component App\n  state off = false\n  state z = 2\n  view\n    column position=\"relative\"\n      button \"b\" disabled=off z-index=z\n",
+    )
+    .unwrap();
+    let js = crate::emit::emit(&plan, false, false).unwrap().js;
+    let fact = format!(
+        "\"{}-{}\",",
+        exact_plan::BindingKind::Prop as u8,
+        exact_kernel::PropId::Disabled as u16
+    );
+    let bound = js.split("Pf(").nth(1).unwrap_or_default();
+    assert!(bound.contains(&fact), "{fact}: {js}");
+    assert!(!js.contains("data-exact-f-"), "{js}");
+    assert!(js.contains("\"data-exact-zi\""), "{js}");
+}
