@@ -58,6 +58,7 @@ fn errors_render_up_to_the_last_good_segment() {
         "a path must start with a move"
     );
     assert_eq!(parse_d("M0 0 L10").0.len(), 1);
+    assert_eq!(parse_d("M5 5 L10 5 Z L x").0.len(), 3);
     // Drawing after a close starts again at the subpath's start.
     let p = parse_d("M5 5 L10 5 Z L5 10");
     assert_eq!(p.0[3], Seg::Move(5.0, 5.0));
@@ -87,6 +88,117 @@ fn arcs_become_cubics_on_the_ellipse() {
     close(q.length(), std::f64::consts::PI * 10.0, 0.01);
     // A zero radius is a line.
     assert_eq!(parse_d("M0 0 A0 5 0 0 1 10 0").0[1], Seg::Line(10.0, 0.0));
+}
+
+fn coordinates(path: &Path) -> Vec<f32> {
+    let mut all = Vec::new();
+    for seg in &path.0 {
+        match *seg {
+            Seg::Move(x, y) | Seg::Line(x, y) => all.extend([x, y]),
+            Seg::Cubic(x1, y1, x2, y2, x, y) => all.extend([x1, y1, x2, y2, x, y]),
+            Seg::Close => {}
+        }
+    }
+    all
+}
+
+#[test]
+fn an_arc_scaled_too_far_draws_a_line() {
+    for (d, end) in [
+        // One radius is near zero, and spanning the ends scales the other
+        // past `f32`: in the first to 10 × 50 / 1e-40.
+        ("M0 0 A1e-40 10 0 0 1 100 0", Seg::Line(100.0, 0.0)),
+        ("M0 0 A10 1e-40 0 0 1 0 100", Seg::Line(0.0, 100.0)),
+        ("M0 0 A1e-40 10 30 1 0 100 0", Seg::Line(100.0, 0.0)),
+        // A radius written past the range, scaled to 1e29.
+        ("M0 0 A1e-20 2e7 0 0 1 100 0", Seg::Line(100.0, 0.0)),
+        // 10 × 50 / 0.000029 is 17,241,379: outside ±2^24, and more than
+        // 2^24 past the 150 the ends reach, 50 from the centre and 100 from
+        // the origin.
+        ("M0 0 A0.000029 10 0 0 1 100 0", Seg::Line(100.0, 0.0)),
+    ] {
+        assert_eq!(parse_d(d).0, [Seg::Move(0.0, 0.0), end], "{d}");
+    }
+    // 10 × 50 / 0.00003 is 16,666,667, inside it: the half ellipse draws.
+    let tall = parse_d("M0 0 A0.00003 10 0 0 1 100 0");
+    assert_eq!(tall.0.len(), 3);
+    let (_, top, _, _) = tall.bounds().unwrap();
+    close(top as f64, -500.0 / 0.00003, 4.0);
+    for d in [
+        // Outside ±2^24 and no further than the ends reach: a circle on its
+        // chord, and an ellipse twice as tall.
+        "M0 0 A1 1 0 0 1 40000000 0",
+        "M0 0 A1 2 0 0 1 100000000 0",
+        // Scaled to 19,798,990, past the 19,191,430 its ends allow, and
+        // inside ±2^24 at 45°.
+        "M-1000000 -1000000 A1 14 45 0 1 1000000 1000000",
+    ] {
+        assert_eq!(parse_d(d).0.len(), 3, "{d}");
+    }
+}
+
+#[test]
+fn a_moving_arc_stays_drawable_as_its_radius_passes_through_zero() {
+    // The ends reach 50 from the centre and 100 from the origin.
+    let reach = exact_motion::PathValue::LIMIT as f32 + 150.0;
+    let samples = [0.0, 1e-10, 0.25, 0.5 - 1e-9, 0.5, 0.5 + 1e-12, 0.75, 1.0];
+    for (from, to, curved) in [
+        // `rx` runs from 5 through 0 to -5, which draws as 5 does.
+        (
+            "M0 0A5 10 0 0 1 100 0",
+            "M0 0A-5 10 0 0 1 100 0",
+            &[0.0, 1e-10, 0.25, 0.75, 1.0][..],
+        ),
+        // `rx` runs from 0 to 1e-30: at 1e-10 it scales `ry` past `f32`.
+        ("M0 0A0 10 0 0 1 100 0", "M0 0A1e-30 10 0 0 1 100 0", &[]),
+    ] {
+        let (from, to) = (parse_d_motion(from).unwrap(), parse_d_motion(to).unwrap());
+        for progress in samples {
+            let d = from.lerp(&to, progress).to_d();
+            let path = parse_d(&d);
+            if curved.contains(&progress) {
+                assert!(
+                    matches!(path.0[..], [Seg::Move(..), Seg::Cubic(..), Seg::Cubic(..)]),
+                    "{d}: {path:?}"
+                );
+            } else {
+                assert_eq!(path.0, [Seg::Move(0.0, 0.0), Seg::Line(100.0, 0.0)], "{d}");
+            }
+            assert!(
+                coordinates(&path).iter().all(|v| v.abs() <= reach),
+                "{d}: {path:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_coordinate_f32_cannot_hold_ends_the_path() {
+    for (d, kept) in [
+        // A relative sum.
+        ("M3e38 0 l3e38 0 L1 1", 1),
+        // After a close, with the move that would have restarted the subpath.
+        ("M3e38 0 Z l3e38 0", 2),
+        // A smooth command's reflected control point.
+        ("M0 0 C0 0 -3e38 0 3e38 0 S1 1 2 2 L3 3", 2),
+        // An arc's far side.
+        ("M3e38 3e38 A3e38 3e38 0 1 1 3e38 2.9e38 L1 1", 1),
+    ] {
+        let path = parse_d(d);
+        assert_eq!(path.0.len(), kept, "{d}: {path:?}");
+        assert!(coordinates(&path).iter().all(|v| v.is_finite()), "{d}");
+        assert!(parse_d_whole(d).is_none(), "{d}");
+    }
+    // Points `f32` holds draw, though twice a coordinate or a difference of
+    // two is past it.
+    for d in [
+        "M0 0 C0 0 3e38 0 3e38 0 S1 1 2 2",
+        "M-3e38 0 Q3e38 0 0 0 T3e38 0",
+    ] {
+        let path = parse_d_whole(d).unwrap();
+        assert_eq!(path.0.len(), 3, "{d}");
+        assert!(coordinates(&path).iter().all(|v| v.is_finite()), "{d}");
+    }
 }
 
 #[test]
