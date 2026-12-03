@@ -7,13 +7,13 @@ impl NodeInst {
     /// constant (euxy's first screen: 3,652 of 3,974), and those are kept once
     /// for the plan's life in [`SiteIndex::constants`], not per instance.
     #[inline]
-    pub(super) fn slot(sites: &SiteIndex, row: &exact_plan::NodesRow, i: usize) -> usize {
-        let start = row.bindings.start as usize;
-        (sites.data.nonconst_prefix[start + i] - sites.data.nonconst_prefix[start]) as usize
+    pub(super) fn slot(sites: &SiteIndex, node: NodesId, i: usize) -> usize {
+        sites.data.node_binding(node, i).slot as usize
     }
 
-    pub(super) fn constant(sites: &SiteIndex, row: &exact_plan::NodesRow, i: usize) -> bool {
-        sites.data.deps.bindings[(row.bindings.start + i as u32) as usize].is_constant()
+    #[inline]
+    pub(super) fn constant(sites: &SiteIndex, node: NodesId, i: usize) -> bool {
+        sites.data.node_binding(node, i).slot == u32::MAX
     }
 
     /// Record what a nonconstant binding last emitted.
@@ -23,12 +23,12 @@ impl NodeInst {
 
     /// The value binding `i` last emitted.
     pub(super) fn emitted(&self, plan: &Plan, sites: &SiteIndex, i: usize) -> Option<Value> {
-        let row = plan.node(self.node);
-        if Self::constant(sites, &row, i) {
+        if Self::constant(sites, self.node, i) {
+            let row = plan.node(self.node);
             let b = row.bindings.start + i as u32;
             return sites.constants.borrow().get(&b).cloned();
         }
-        self.last.as_ref().expect("binding slots")[Self::slot(sites, &row, i)].clone()
+        self.last.as_ref().expect("binding slots")[Self::slot(sites, self.node, i)].clone()
     }
 
     /// The value a style binding last emitted.
@@ -77,29 +77,6 @@ impl NodeInst {
         fallback
     }
 
-    /// Style rows that have more than one binding on `row` (an implied
-    /// fallback under an authored conditional binding).
-    pub(super) fn layered_styles(
-        plan: &Plan,
-        row: &exact_plan::NodesRow,
-    ) -> exact_kernel::StyleMask {
-        let mut seen = exact_kernel::StyleMask::default();
-        let mut layered = exact_kernel::StyleMask::default();
-        for b in row.bindings.iter() {
-            let b = plan.binding(b);
-            if b.kind == BindingKind::Style {
-                if let Some(style) = exact_kernel::StyleId::from_bit(b.id as u32) {
-                    if seen.has(style) {
-                        layered.set(style);
-                    } else {
-                        seen.set(style);
-                    }
-                }
-            }
-        }
-        layered
-    }
-
     /// Emit one evaluated style binding (`i`) onto `patch` or `u.ops`.
     pub(super) fn apply_style_binding(
         &mut self,
@@ -138,7 +115,7 @@ impl NodeInst {
             self.unthemed(u, i, style);
             return Ok(());
         }
-        let p = patch.get_or_insert_with(Box::default);
+        let p = patch.get_or_insert_with(|| u.patch_pool.pop().unwrap_or_default());
         let (family_value, family_id) =
             bridge::family_binding(plan, u.fonts.as_deref(), binding, value);
         // A row a runtime family or a refusal sets reads no token:
@@ -303,6 +280,110 @@ impl NodeInst {
     }
 }
 
+impl NodeInst {
+    /// The order `emit_bindings` visits node `node`'s bindings in: a `mode`
+    /// binding first, then every other one, or only the dynamic ones when
+    /// nothing forces the constants again (`redo`).
+    pub(super) fn binding_order<'s>(
+        sites: &'s SiteIndex,
+        node: NodesId,
+        row: &exact_plan::NodesRow,
+        mode: Option<usize>,
+        redo: bool,
+    ) -> impl Iterator<Item = usize> + 's {
+        let dyn_only = !redo && mode.is_none();
+        let dynamic: &'s [u32] = if dyn_only {
+            &sites.data.dynamic_bindings[sites.data.node_dynamic[node.0 as usize].clone()]
+        } else {
+            &[]
+        };
+        let all = if dyn_only {
+            0..0
+        } else {
+            0..row.bindings.len as usize
+        };
+        mode.into_iter()
+            .chain(dynamic.iter().map(|i| *i as usize))
+            .chain(all.filter(move |i| Some(*i) != mode))
+    }
+
+    /// A dynamic binding's value on this pass: the value an earlier binding
+    /// of the node with the same bytecode evaluated to (`dup_last`), or its
+    /// own evaluation, kept in `dup_last` when a later binding reuses it.
+    pub(super) fn eval_shared(
+        &mut self,
+        u: &mut Update<'_>,
+        b: exact_plan::BindingsId,
+        i: usize,
+        meta: super::index::NodeBindingMeta,
+        frames: &[Frame],
+        dup_last: &mut Option<(u32, Value)>,
+    ) -> Result<Evaluated, InstanceError> {
+        let cached = dup_last
+            .as_ref()
+            .filter(|(k, _)| meta.dup_of != u32::MAX && *k == meta.dup_of)
+            .map(|(_, v)| v.clone());
+        if let Some(value) = cached {
+            if let Some(rare) = self.rare.as_mut() {
+                rare.trapped.retain(|t| *t != b.0);
+            }
+            return Ok(Evaluated::Value(value));
+        }
+        u.work.bindings_evaluated += 1;
+        let res = self.eval_row(u, b, frames)?;
+        if meta.dup_source {
+            if let Evaluated::Value(val) = &res {
+                *dup_last = Some((i as u32, val.clone()));
+            }
+        }
+        Ok(res)
+    }
+}
+
+impl NodeInst {
+    /// True when nothing forces the row again (`redo`), a `TranslatePercent`
+    /// or `TranslateZ` row shares its bytecode with this node's `Translate`
+    /// row (`dup_translate`), `Translate` already set
+    /// its patch on this pass, and both the prior and new raw strings are 2D
+    /// pixel translates, so percent and z stay `(0, 0)` / `0` with their mask
+    /// bits already set and no theme tokens to unregister.
+    pub(super) fn skip_zero_translate(
+        &self,
+        redo: bool,
+        meta: super::index::NodeBindingMeta,
+        patch: Option<&StyleProps>,
+        value: &Value,
+        slot: Option<usize>,
+    ) -> bool {
+        let skip = !redo
+            && meta.dup_translate
+            && patch.is_some_and(|p| p.mask.has(exact_kernel::StyleId::Translate))
+            && value.as_str().is_some_and(is_plain_2d_translate)
+            && slot.is_some_and(|s| {
+                self.last.as_ref().expect("binding slots")[s]
+                    .as_ref()
+                    .and_then(Value::as_str)
+                    .is_some_and(is_plain_2d_translate)
+            });
+        #[cfg(test)]
+        if skip {
+            tests::SKIPPED.with(|n| n.set(n.get() + 1));
+        }
+        skip
+    }
+}
+
+/// True when `s` is one or two lengths the kernel parses as pixels alone: no
+/// percentage, no math function, no z. The kernel's own parser decides, so a
+/// spelling it refuses (`1.px`, a keyword, a token or metric name) is never
+/// taken for one.
+pub(super) fn is_plain_2d_translate(s: &str) -> bool {
+    !s.contains('(')
+        && (1..=2).contains(&s.split_ascii_whitespace().count())
+        && exact_kernel::style::space::translate(s)
+            .is_some_and(|(_, percent)| percent == exact_kernel::style::Vec2::default())
+}
+
 /// The string node `n`'s `prop` is bound to, when that binding is a literal.
 pub(super) fn literal_str(plan: &Plan, n: NodesId, prop: exact_kernel::PropId) -> Option<&str> {
     plan.node(n).bindings.iter().find_map(|b| {
@@ -312,4 +393,210 @@ pub(super) fn literal_str(plan: &Plan, n: NodesId, prop: exact_kernel::PropId) -
         }
         crate::uses::constant_str(plan, plan.code(b.expr))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    std::thread_local! {
+        /// The rows `skip_zero_translate` left alone on this thread.
+        pub(super) static SKIPPED: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    }
+
+    #[test]
+    fn plain_2d_translate_classifier_rejects_empty_percent_calc_and_3d() {
+        assert!(is_plain_2d_translate("10px"));
+        assert!(is_plain_2d_translate("10px 20px"));
+        assert!(is_plain_2d_translate("  -12.5px\t4.0px "));
+        assert!(is_plain_2d_translate("0"));
+        assert!(is_plain_2d_translate("0 0"));
+        assert!(is_plain_2d_translate("10px 0"));
+        assert!(!is_plain_2d_translate(""));
+        assert!(!is_plain_2d_translate("   "));
+        assert!(!is_plain_2d_translate("10px 20px 30px"));
+        assert!(!is_plain_2d_translate("50% 0px"));
+        assert!(!is_plain_2d_translate("calc(10px + 2px) 0px"));
+        assert!(!is_plain_2d_translate("unset"));
+        assert!(!is_plain_2d_translate("none"));
+        assert!(!is_plain_2d_translate("bad-value"));
+        assert!(!is_plain_2d_translate("shift"));
+        assert!(!is_plain_2d_translate("-exact-grouped-section-width"));
+        assert!(!is_plain_2d_translate("10 20"));
+        assert!(!is_plain_2d_translate("1.px"));
+        assert!(!is_plain_2d_translate("1e-50"));
+    }
+
+    #[test]
+    fn dynamic_translate_deduplicates_skips_zero_percent_z_and_recycles_patch() {
+        use crate::{DataError, DataSource, Event, Runner};
+        use exact_kernel::style::Vec2;
+        use exact_kernel::Kernel;
+
+        struct NoData;
+        impl DataSource for NoData {
+            fn query(&mut self, s: &str, _: &[Value]) -> Result<Value, DataError> {
+                Err(DataError::UnknownSource(s.into()))
+            }
+        }
+
+        let make_src = |init_step: i32| {
+            format!(
+                r#"
+component App
+  state step = {init_step}
+  derive tx = step == 0 ? "10px 20px" : step == 1 ? "30px 40px" : step == 2 ? "50% 0px" : step == 3 ? "5px 6px" : step == 4 ? "bad-value" : step == 5 ? "12px 14px" : step == 6 ? "unset" : step == 7 ? "18px 22px" : step == 8 ? "1.px" : "20px 24px"
+
+  action next
+    step = step + 1
+
+  view
+    column
+      view testId="box" translate=tx
+      button testId="go" press=next
+        text "go"
+"#
+            )
+        };
+        let boot_at = |step: i32| {
+            let plan = contract::compile(&make_src(step)).unwrap();
+            Runner::boot(
+                plan,
+                NoData,
+                Kernel::with_monospace(),
+                Default::default(),
+                "/",
+            )
+            .unwrap()
+        };
+        let box_style = |r: &Runner<NoData>| {
+            let k = r.kernel().find_first_by_test_id("box").unwrap();
+            let id = r.kernel().node_by_key(k).unwrap().id;
+            r.kernel().node(id).unwrap().style.clone()
+        };
+        let mut r = boot_at(0);
+        let go_id = {
+            let k = r.kernel().find_first_by_test_id("go").unwrap();
+            r.kernel().node_by_key(k).unwrap().id
+        };
+        let press = |r: &mut Runner<NoData>| {
+            r.dispatch(go_id, Event::Press).unwrap();
+            r.last_instance_work()
+        };
+        // Percent and z rows the shortcut left alone since the last call.
+        let skipped = || SKIPPED.with(|n| n.replace(0));
+        skipped();
+
+        // 0 -> 1: px -> px: 1 evaluation (Translate/TranslatePercent/TranslateZ deduped),
+        // TranslatePercent/TranslateZ skipped, scalar patch box recycled into patch_pool.
+        let work = press(&mut r);
+        assert_eq!(work.bindings_evaluated, 1);
+        assert_eq!(box_style(&r), box_style(&boot_at(1)));
+        assert_eq!(box_style(&r).translate, Vec2 { x: 30.0, y: 40.0 });
+        assert_eq!(skipped(), 2);
+        assert!(!r.patch_pool.is_empty());
+
+        // Pin that the next update reuses the recycled patch box from `patch_pool`
+        // rather than growing the pool with a second allocation.
+        let pool_ptr = &*r.patch_pool[0] as *const StyleProps;
+        let pool_len_before = r.patch_pool.len();
+
+        // 1 -> 2: px -> 50% 0px: translate_percent updates to 50 and matches fresh mount.
+        let work = press(&mut r);
+        assert_eq!(work.bindings_evaluated, 1);
+        assert_eq!(box_style(&r), box_style(&boot_at(2)));
+        assert_eq!(box_style(&r).translate_percent, Vec2 { x: 50.0, y: 0.0 });
+        assert_eq!(skipped(), 0);
+        assert_eq!(r.patch_pool.len(), pool_len_before);
+        assert_eq!(&*r.patch_pool[0] as *const StyleProps, pool_ptr);
+
+        // 2 -> 3: 50% 0px -> 5px 6px: translate_percent resets to 0.
+        let work = press(&mut r);
+        assert_eq!(work.bindings_evaluated, 1);
+        assert_eq!(box_style(&r), box_style(&boot_at(3)));
+
+        // 3 -> 4: style refusal clears rows; 4 -> 5: recovery matches fresh mount (including mask).
+        let _ = press(&mut r);
+        assert!(!box_style(&r).mask.has(exact_kernel::StyleId::Translate));
+        let work = press(&mut r);
+        assert_eq!(work.bindings_evaluated, 1);
+        assert_eq!(box_style(&r), box_style(&boot_at(5)));
+
+        // 5 -> 6: `unset` clears Translate/TranslatePercent/TranslateZ mask bits;
+        // 6 -> 7: plain px recovery restores all three mask bits to match a fresh mount.
+        let _ = press(&mut r);
+        assert_eq!(box_style(&r), box_style(&boot_at(6)));
+        let work = press(&mut r);
+        assert_eq!(work.bindings_evaluated, 1);
+        assert_eq!(box_style(&r), box_style(&boot_at(7)));
+        assert_eq!(skipped(), 0, "`unset` is not a pixel translate");
+
+        // 7 -> 8: `1.px`, which the kernel refuses, clears the rows; 8 -> 9:
+        // the percent and z rows are set again, as a fresh mount sets them.
+        let _ = press(&mut r);
+        assert!(!box_style(&r)
+            .mask
+            .has(exact_kernel::StyleId::TranslatePercent));
+        let _ = press(&mut r);
+        assert_eq!(box_style(&r), box_style(&boot_at(9)));
+        assert_eq!(skipped(), 0);
+    }
+
+    #[test]
+    fn overlapping_node_binding_ranges_do_not_collide_in_site_index() {
+        use exact_plan::{
+            asm::Asm, builder::PlanBuilder, BindingKind, BindingsRange, BindingsRow, Opcode,
+            TypeKind,
+        };
+
+        let mut b = PlanBuilder::new(exact_kernel::SCHEMA_DIGEST, 1);
+        let ty = b.primitive(TypeKind::Number);
+        let init = b.constant(&Value::Number(0.5));
+        let slot = b.slot("x", ty, init);
+        let mut asm = Asm::new();
+        asm.load_slot(slot).op(Opcode::Return, &[]);
+        let expr = b.code(asm);
+        let rows = [
+            BindingsRow {
+                kind: BindingKind::Style,
+                id: exact_kernel::StyleId::Opacity as u16,
+                expr,
+                written: true,
+            },
+            BindingsRow {
+                kind: BindingKind::Style,
+                id: exact_kernel::StyleId::ZIndex as u16,
+                expr,
+                written: true,
+            },
+        ];
+        let n0 = b.node(
+            exact_kernel::NodeType::View as u8,
+            None,
+            None,
+            0,
+            &rows,
+            &[],
+            None,
+        );
+        let n1 = b.node(
+            exact_kernel::NodeType::View as u8,
+            None,
+            None,
+            1,
+            &[],
+            &[],
+            None,
+        );
+        let mut plan = b.finish().unwrap();
+        // Give n1 a binding range that overlaps n0's second binding (1..2).
+        plan.nodes.to_mut()[n1.0 as usize].bindings = BindingsRange { start: 1, len: 1 };
+
+        let index = SiteIndex::new(&plan);
+        assert_eq!(index.data.node_binding(n0, 0).slot, 0);
+        assert_eq!(index.data.node_binding(n0, 1).slot, 1);
+        assert_eq!(index.data.node_binding(n0, 1).dup_of, 0);
+        assert_eq!(index.data.node_binding(n1, 0).slot, 0);
+        assert_eq!(index.data.node_binding(n1, 0).dup_of, u32::MAX);
+    }
 }

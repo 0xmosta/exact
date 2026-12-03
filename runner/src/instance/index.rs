@@ -13,6 +13,20 @@ pub struct SiteIndex {
     pub(super) constants: RefCell<BTreeMap<u32, Value>>,
 }
 
+/// Per-node binding metadata, indexed by `(node, local_index)` so overlapping
+/// `row.bindings` ranges across nodes never collide.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct NodeBindingMeta {
+    /// Dense index in `NodeInst::last`, or `u32::MAX` if constant.
+    pub(super) slot: u32,
+    /// Earlier local binding index on this node with identical bytecode, or `u32::MAX`.
+    pub(super) dup_of: u32,
+    /// True if a later binding on this node reuses this binding's evaluated value.
+    pub(super) dup_source: bool,
+    /// True when this is `TranslatePercent` or `TranslateZ` duplicating this node's `Translate`.
+    pub(super) dup_translate: bool,
+}
+
 #[derive(Debug)]
 pub(crate) struct SiteData {
     groups: Vec<(SiteParent, std::ops::Range<usize>)>,
@@ -21,14 +35,31 @@ pub(crate) struct SiteData {
     pub(super) may_be_list: Vec<bool>,
     pub(super) contains_collections: Vec<bool>,
     pub(super) region_contains_collections: Vec<bool>,
-    pub(super) nonconst_prefix: Vec<u32>,
     pub(super) deps: Deps,
     pub(super) projections: Vec<vm::Prepared>,
+    /// Per node: style rows that have more than one binding on the node.
+    pub(super) layered_styles: Vec<exact_kernel::StyleMask>,
+    /// Per-node binding metadata, concatenated in node order.
+    node_bindings: Vec<NodeBindingMeta>,
+    /// Range in `node_bindings` for each node.
+    node_binding_ranges: Vec<std::ops::Range<usize>>,
+    /// Non-constant local binding indices per node, concatenated.
+    pub(super) dynamic_bindings: Vec<u32>,
+    /// Range in `dynamic_bindings` for each node.
+    pub(super) node_dynamic: Vec<std::ops::Range<usize>>,
     /// The type and family tokens that vary by an app axis, sorted.
     varying_type: Vec<Box<str>>,
     /// Whether each plan node handles `EventKind::Intersect`; empty when no
     /// handler in the plan does.
     intersect_nodes: Vec<bool>,
+}
+
+impl SiteData {
+    #[inline]
+    pub(super) fn node_binding(&self, node: NodesId, local: usize) -> NodeBindingMeta {
+        let range = &self.node_binding_ranges[node.0 as usize];
+        self.node_bindings[range.start + local]
+    }
 }
 
 impl SiteIndex {
@@ -173,13 +204,17 @@ impl SiteIndex {
                 may_be_list,
                 contains_collections,
                 region_contains_collections,
-                nonconst_prefix: Vec::new(),
                 deps: Deps::default(),
                 projections: plan
                     .bindings
                     .iter()
                     .map(|b| vm::Prepared::new(plan.code(b.expr)))
                     .collect(),
+                layered_styles: Vec::new(),
+                node_bindings: Vec::new(),
+                node_binding_ranges: Vec::new(),
+                dynamic_bindings: Vec::new(),
+                node_dynamic: Vec::new(),
                 varying_type,
                 intersect_nodes,
             }),
@@ -188,18 +223,75 @@ impl SiteIndex {
             constants: RefCell::default(),
         };
         let deps = Deps::new(plan, &index);
-        let mut nonconst_prefix = Vec::with_capacity(plan.bindings.len() + 1);
-        let mut acc = 0u32;
-        nonconst_prefix.push(0);
-        for b in 0..plan.bindings.len() {
-            if !deps.bindings[b].is_constant() {
-                acc += 1;
+        let mut layered_styles = Vec::with_capacity(plan.nodes.len());
+        let mut node_bindings: Vec<NodeBindingMeta> = Vec::with_capacity(plan.bindings.len());
+        let mut node_binding_ranges = Vec::with_capacity(plan.nodes.len());
+        let mut dynamic_bindings = Vec::new();
+        let mut node_dynamic = Vec::with_capacity(plan.nodes.len());
+        let mut seen_code: std::collections::HashMap<&[u8], (u32, u16)> =
+            std::collections::HashMap::new();
+        for row in plan.nodes.iter() {
+            let mut seen = exact_kernel::StyleMask::default();
+            let mut layered = exact_kernel::StyleMask::default();
+            let mut slot = 0u32;
+            let meta_start = node_bindings.len();
+            let dyn_start = dynamic_bindings.len();
+            let len = row.bindings.len as usize;
+            seen_code.clear();
+            for i in 0..len {
+                let bi = (row.bindings.start + i as u32) as usize;
+                let b = plan.binding(exact_plan::BindingsId(bi as u32));
+                let is_mode =
+                    b.kind == BindingKind::Style && b.id == exact_kernel::StyleId::Mode as u16;
+                if b.kind == BindingKind::Style {
+                    if let Some(style) = exact_kernel::StyleId::from_bit(b.id as u32) {
+                        if seen.has(style) {
+                            layered.set(style);
+                        } else {
+                            seen.set(style);
+                        }
+                    }
+                }
+                let reads = &deps.bindings[bi];
+                let mut meta = NodeBindingMeta {
+                    slot: u32::MAX,
+                    dup_of: u32::MAX,
+                    dup_source: false,
+                    dup_translate: false,
+                };
+                if !reads.is_constant() {
+                    meta.slot = slot;
+                    slot += 1;
+                    dynamic_bindings.push(i as u32);
+                    if b.kind == BindingKind::Style && !reads.opaque && !is_mode {
+                        let code_i = plan.code(b.expr);
+                        if let Some(&(first_j, first_id)) = seen_code.get(code_i) {
+                            meta.dup_of = first_j;
+                            node_bindings[meta_start + first_j as usize].dup_source = true;
+                            if first_id == exact_kernel::StyleId::Translate as u16
+                                && (b.id == exact_kernel::StyleId::TranslatePercent as u16
+                                    || b.id == exact_kernel::StyleId::TranslateZ as u16)
+                            {
+                                meta.dup_translate = true;
+                            }
+                        } else {
+                            seen_code.insert(code_i, (i as u32, b.id));
+                        }
+                    }
+                }
+                node_bindings.push(meta);
             }
-            nonconst_prefix.push(acc);
+            layered_styles.push(layered);
+            node_binding_ranges.push(meta_start..node_bindings.len());
+            node_dynamic.push(dyn_start..dynamic_bindings.len());
         }
         let data = std::sync::Arc::get_mut(&mut index.data).unwrap();
         data.deps = deps;
-        data.nonconst_prefix = nonconst_prefix;
+        data.layered_styles = layered_styles;
+        data.node_bindings = node_bindings;
+        data.node_binding_ranges = node_binding_ranges;
+        data.dynamic_bindings = dynamic_bindings;
+        data.node_dynamic = node_dynamic;
         index
     }
 

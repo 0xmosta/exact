@@ -399,8 +399,7 @@ pub struct Runner<D: DataSource> {
     kernel: Kernel,
     generation: u64,
     replacement: Option<carry::Replacement>,
-    /// What a waiting replacement waits for, as the host says
-    /// ([`Runner::set_replacement_pending`]).
+    /// What a waiting replacement waits for ([`Runner::set_replacement_pending`]).
     replacement_pending: Option<&'static str>,
     slots: Vec<Value>,
     derives: Vec<Option<Value>>,
@@ -409,6 +408,7 @@ pub struct Runner<D: DataSource> {
     reorder_owner: Option<exact_kernel::NodeKey>,
     reorder_target: Option<exact_kernel::NodeKey>,
     reorder_ops: Vec<exact_kernel::Op>,
+    pub(crate) patch_pool: Vec<Box<exact_kernel::StyleProps>>,
     /// The wide colours the queued patches hold, kept from the table's sweep.
     reorder_kept: exact_kernel::style::wide::Keep,
     /// The design digest a live batch left (LLP 1121 stage 4); `None`: its plan's own.
@@ -920,6 +920,7 @@ impl<D: DataSource> Runner<D> {
             reorder_owner: None,
             reorder_target: None,
             reorder_ops: Vec::new(),
+            patch_pool: Vec::new(),
             reorder_kept: Default::default(),
             design: None,
             live: Default::default(),

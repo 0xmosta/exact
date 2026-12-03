@@ -116,11 +116,13 @@ impl<D: DataSource> Runner<D> {
         let mut tree = self.tree.take().expect("booted");
         let mut ids = std::mem::take(&mut self.ids);
         let rows = std::mem::take(&mut self.row_writes);
+        let patch_pool = std::mem::take(&mut self.patch_pool);
         let result = {
             let cell_margins = |view| cell_margins(&self.kernel, view);
             let scroll_margin = |view| scroll_margin(&self.kernel, view);
             let scroll_padding = |view, port| scroll_padding(&self.kernel, view, port);
             let mut u = self.instance_update(&mut ids);
+            u.patch_pool = patch_pool;
             u.scroll_padding = Some(&scroll_padding);
             u.scroll_margin = Some(&scroll_margin);
             if self.kernel.arena().env().cell_spaces {
@@ -132,9 +134,12 @@ impl<D: DataSource> Runner<D> {
             u.owned = owned;
             u.owned_sends = owned_sends;
             u.reuse = self.reuse;
-            update(&mut tree, &mut u)
-                .map(|_| (u.ops, u.surfaces, u.notes, u.renewed, u.shown, u.work))
+            let r = update(&mut tree, &mut u)
+                .map(|_| (u.ops, u.surfaces, u.notes, u.renewed, u.shown, u.work));
+            (r, u.patch_pool)
         };
+        let (result, patch_pool) = result;
+        self.patch_pool = patch_pool;
         self.ids = ids;
         self.tree = Some(tree);
         let (ops, surfaces, work) = match result {
