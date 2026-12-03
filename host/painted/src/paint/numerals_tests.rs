@@ -119,7 +119,8 @@ fn inherited_decorations_stay_at_rest_while_digits_roll() {
                     .collect::<Vec<_>>()
             };
             let expected = red(&pixels(&mut still));
-            assert!(expected.iter().filter(|covered| **covered).count() > 40);
+            // The font's line is about a pixel thick: it spans at least one digit.
+            assert!(expected.iter().filter(|covered| **covered).count() >= 20);
             for elapsed in [0., 100., 400., 500.] {
                 p.clock(1000. + elapsed);
                 let actual = red(&pixels(&mut p));

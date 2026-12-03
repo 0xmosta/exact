@@ -721,17 +721,25 @@ fn a_nearer_decoration_does_not_remove_an_ancestors_shadow() {
 
 #[test]
 fn nested_decoration_shadows_paint_in_declaring_box_order() {
-    for (ancestor, child, offset) in [
-        ("line-through", "underline", "45.5px"),
-        ("underline", "line-through", "74.5px"),
-    ] {
+    // The first row a line covers fully: where it sits comes from the font's metrics.
+    let row = |line: &str| {
+        let frame = decoration_frame(&format!(
+            "      text color=\"#000000\" font-size=40 text-decoration-line=\"{line}\"\n        text \"HHHH\" color=\"transparent\"\n"
+        ));
+        let pixels = frame.data().as_chunks::<4>().0;
+        let solid = pixels.iter().position(|p| *p == [0, 0, 0, 255]);
+        solid.expect("the line paints") / frame.width() as usize
+    };
+    for (ancestor, child) in [("line-through", "underline"), ("underline", "line-through")] {
+        // The child's shadow lands on the ancestor's, 60 px below the ancestor's line.
+        let offset = row(ancestor) + 60 - row(child);
         let draw = |ancestor_shadow, child_shadow| {
             decoration_frame(&format!(
                 "      text color=\"transparent\" font-size=40 text-decoration-line=\"{ancestor}\" text-shadow=\"{ancestor_shadow}\"\n        text text-decoration-line=\"{child}\" text-shadow=\"{child_shadow}\"\n          text \"HHHH\" text-shadow=\"none\"\n"
             ))
         };
         let red = "0px 60px 0px #ff0000";
-        let green = format!("0px {offset} 0px #00ff00");
+        let green = format!("0px {offset}px 0px #00ff00");
         let earlier = draw(red, "none");
         let later = draw("none", &green);
         let combined = draw(red, &green);
