@@ -8,7 +8,7 @@
 //! operation, or potential trap returns `None` so the caller falls back to the
 //! full interpreter with identical semantics and exact trap program counters.
 
-use super::{decode, Env, Scratch, MAX_STRING};
+use super::{decode, Constants, Env, Scratch, MAX_STRING};
 use crate::stdlib;
 use exact_plan::{bytes::Reader, Opcode, Stdlib, Value};
 
@@ -410,16 +410,8 @@ fn clear_vals(vals: &mut [Option<Value>], mut mask: u32) {
 /// the general interpreter.
 #[inline]
 pub(super) fn eval(code: &[u8], env: &Env<'_>, scratch: &mut FastScratch) -> Option<Value> {
-    let pool = env.strings.constants.as_deref()?;
-    let plan_code = env.plan.code.as_ref();
-    let base = code
-        .as_ptr()
-        .addr()
-        .checked_sub(plan_code.as_ptr().addr())?;
-    let end_byte = base.checked_add(code.len())?;
-    if end_byte > plan_code.len() || code.is_empty() {
-        return None;
-    }
+    let (pool, base) = Constants::for_code(env, code)?;
+    let end_byte = base + code.len();
     let at = pool.at();
     let ops = pool.fast();
     let idx = at.get(base)?.checked_sub(1)? as usize;

@@ -125,9 +125,7 @@ pub(crate) fn literal<'p>(
     plan: &'p exact_plan::Plan,
     b: &exact_plan::BindingsRow,
 ) -> Option<&'p str> {
-    let code = plan
-        .code
-        .get(b.expr.offset as usize..(b.expr.offset + b.expr.len) as usize)?;
+    let code = plan.code(b.expr);
     (code.len() == 6 && code[0] == 2)
         .then(|| u32::from_le_bytes([code[1], code[2], code[3], code[4]]) as usize)
         .and_then(|i| plan.strings.get(i))

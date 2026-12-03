@@ -209,15 +209,14 @@ impl SiteIndex {
             .collect();
         let mut fast_progs: Vec<vm::FastProg> = Vec::new();
         let mut binding_fast_prog: Vec<u32> = Vec::with_capacity(plan.bindings.len());
-        let mut compiled_by_code: std::collections::HashMap<(u32, u32), u32> =
-            std::collections::HashMap::new();
+        let mut compiled_by_code = std::collections::HashMap::new();
         let mut total_fast_ops: usize = 0;
         for (b, p) in plan.bindings.iter().zip(&projections) {
             if !matches!(p, vm::Prepared::General) {
                 binding_fast_prog.push(u32::MAX);
                 continue;
             }
-            let key = (b.expr.offset, b.expr.len);
+            let key = b.expr;
             let idx = if let Some(&cached) = compiled_by_code.get(&key) {
                 cached
             } else {

@@ -26,11 +26,11 @@ fn component_form_stays_within_ten_percent_of_its_root_twin_and_edits_identicall
     let child = plan("components.contract");
     let root = plan("root.contract");
     assert!(child.derives.iter().any(|d| d.unsettled));
+    let child_code_bytes = child.wire_code_pool().len();
+    let root_code_bytes = root.wire_code_pool().len();
     assert!(
-        child.code.len() * 100 <= root.code.len() * 110,
-        "child {} / root {}",
-        child.code.len(),
-        root.code.len()
+        child_code_bytes * 100 <= root_code_bytes * 110,
+        "child {child_code_bytes} / root {root_code_bytes} code bytes"
     );
     assert!(
         child.encode().len() * 100 <= root.encode().len() * 110,
@@ -133,7 +133,10 @@ fn sharing_dependencies_does_not_depend_on_declaration_order() {
         &[declarations[1], declarations[2], declarations[0]].concat(),
     ))
     .unwrap();
-    assert_eq!(forward.code.len(), reverse.code.len());
+    assert_eq!(
+        forward.wire_code_pool().len(),
+        reverse.wire_code_pool().len()
+    );
     assert_eq!(forward.encode().len(), reverse.encode().len());
 }
 
@@ -213,7 +216,7 @@ fn transitive_derives_share_without_a_direct_view_read() {
         assert_eq!(loads, [filter_id]);
     }
     assert_eq!(
-        instructions(&indirect.code)
+        instructions(indirect.wire_code_pool())
             .map(Result::unwrap)
             .filter(|ins| ins.op == Opcode::Filter)
             .count(),

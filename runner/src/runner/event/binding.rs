@@ -238,9 +238,8 @@ impl<D: DataSource> Runner<D> {
     ) -> Result<(), ActionBindingRefusal> {
         use ActionBindingRefusal::{Limit, Unsupported};
         let action = self.plan.action(id);
-        if action.body.len > 1024
-            || action.params.len as usize > BINDING_ARGS
-            || action.writes.len > 8
+        let bytes = self.plan.code(action.body);
+        if bytes.len() > 1024 || action.params.len as usize > BINDING_ARGS || action.writes.len > 8
         {
             return Err(Limit);
         }
@@ -263,7 +262,7 @@ impl<D: DataSource> Runner<D> {
                 return Err(Unsupported);
             }
         }
-        let mut r = crate::vm::instructions(self.plan.code(action.body)).peekable();
+        let mut r = crate::vm::instructions(bytes).peekable();
         let mut stack = Vec::with_capacity(BINDING_ARGS);
         let (mut instructions, mut stores, mut literal_bytes) = (0, 0, 0usize);
         while r.peek().is_some() {

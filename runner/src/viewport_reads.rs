@@ -133,17 +133,17 @@ impl Reads {
         let mut returned = vec![Operand::Other; plan.derives.len()];
         let mut entries = BTreeMap::new();
         plan.each_code(&mut |code| {
-            *entries.entry((code.offset, code.len)).or_insert(0_usize) += 1;
+            *entries.entry(code).or_insert(0_usize) += 1;
         });
         for (at, row) in plan.derives.iter().enumerate() {
             if row.unsettled {
                 returned[at] = reads.scan(plan, row.body, &fields, &returned);
-                *entries.get_mut(&(row.body.offset, row.body.len)).unwrap() -= 1;
+                *entries.get_mut(&row.body).unwrap() -= 1;
             }
         }
-        for ((offset, len), uses) in entries {
+        for (code, uses) in entries {
             if uses != 0 {
-                let result = reads.scan(plan, Code { offset, len }, &fields, &returned);
+                let result = reads.scan(plan, code, &fields, &returned);
                 reads.whole(result, &fields);
             }
         }

@@ -66,6 +66,32 @@ fn sample() -> Plan {
     b.finish().unwrap()
 }
 
+fn decode_with_body(
+    plan: &Plan,
+    body: &[u8],
+    assign: impl FnOnce(&mut Plan, Code),
+) -> Result<(), PlanError> {
+    assert!(!body.is_empty());
+    let mut builder = PlanBuilder::from_plan(plan.clone());
+    let mut placeholder = Asm::new();
+    for _ in 1..body.len() {
+        placeholder.simple(Opcode::Unit);
+    }
+    let handle = builder.code(placeholder);
+    let mut plan = builder.finish().unwrap();
+    assign(&mut plan, handle);
+    let mut bytes = plan.encode();
+    let pool = plan.wire_code_pool();
+    let mut locations = bytes
+        .windows(pool.len())
+        .enumerate()
+        .filter_map(|(at, window)| (window == pool).then_some(at));
+    let end = locations.next().unwrap() + pool.len();
+    assert!(locations.next().is_none());
+    bytes[end - body.len()..end].copy_from_slice(body);
+    Plan::decode(&bytes).map(drop)
+}
+
 #[test]
 fn a_plan_round_trips_and_its_bytes_are_canonical() {
     let plan = sample();
@@ -176,8 +202,9 @@ fn a_static_plan_lends_pools_and_rows_until_mutated() {
     assert!(matches!(decoded.data, std::borrow::Cow::Borrowed(_)));
     assert!(bytes.as_ptr_range().contains(&decoded.data.as_ptr()));
     assert!(matches!(owned.data, std::borrow::Cow::Owned(_)));
-    assert!(matches!(decoded.code, std::borrow::Cow::Borrowed(_)));
-    assert!(bytes.as_ptr_range().contains(&decoded.code.as_ptr()));
+    assert!(bytes
+        .as_ptr_range()
+        .contains(&decoded.wire_code_pool().as_ptr()));
     assert!(!decoded.bindings.is_empty());
     assert!(!decoded.nodes.is_empty());
     assert_eq!(decoded.bindings.iter().len(), owned.bindings.len());
@@ -466,23 +493,10 @@ fn loading_is_a_validation_pass() {
         "encoded dangling reference is refused on load"
     );
 
+    let with_body = |body: &[u8]| decode_with_body(&plan, body, |p, c| p.derives[0].body = c);
     // A code body that indexes a missing slot is refused by pc and table.
-    let mut bad_code = plan.clone();
-    let start = bad_code.code.len() as u32;
-    bad_code.code.to_mut().extend_from_slice(&[
-        Opcode::LoadSlot as u8,
-        7,
-        0,
-        0,
-        0,
-        Opcode::Return as u8,
-    ]);
-    bad_code.derives[0].body = Code {
-        offset: start,
-        len: 6,
-    };
     assert_eq!(
-        bad_code.validate(),
+        with_body(&[Opcode::LoadSlot as u8, 7, 0, 0, 0, Opcode::Return as u8]),
         Err(PlanError::BadCode {
             table: "derives",
             row: 0,
@@ -496,15 +510,8 @@ fn loading_is_a_validation_pass() {
     );
 
     // A body without a terminating Return is refused.
-    let mut no_return = plan.clone();
-    let start = no_return.code.len() as u32;
-    no_return.code.to_mut().push(Opcode::Unit as u8);
-    no_return.derives[0].body = Code {
-        offset: start,
-        len: 1,
-    };
     assert!(matches!(
-        no_return.validate(),
+        with_body(&[Opcode::Unit as u8]),
         Err(PlanError::BadCode {
             error: CodeError::NoReturn,
             ..
@@ -512,18 +519,8 @@ fn loading_is_a_validation_pass() {
     ));
 
     // An unknown opcode byte is refused.
-    let mut unknown = plan.clone();
-    let start = unknown.code.len() as u32;
-    unknown
-        .code
-        .to_mut()
-        .extend_from_slice(&[250, Opcode::Return as u8]);
-    unknown.derives[0].body = Code {
-        offset: start,
-        len: 2,
-    };
     assert!(matches!(
-        unknown.validate(),
+        with_body(&[250, Opcode::Return as u8]),
         Err(PlanError::BadCode {
             error: CodeError::UnknownOpcode { pc: 0, byte: 250 },
             ..
@@ -683,56 +680,31 @@ fn the_assembler_resolves_forward_jumps() {
 #[test]
 fn control_flow_is_forward_only_and_instruction_aligned() {
     let plan = sample();
+    let with_body = |body: &[u8]| decode_with_body(&plan, body, |p, c| p.slots[0].init = c);
     // A backward jump (`Jump 0; Return`) would loop forever at boot.
-    let mut looping = plan.clone();
-    let start = looping.code.len() as u32;
-    looping.code.to_mut().extend_from_slice(&[
-        Opcode::Jump as u8,
-        0,
-        0,
-        0,
-        0,
-        Opcode::Return as u8,
-    ]);
-    looping.slots[0].init = Code {
-        offset: start,
-        len: 6,
-    };
     assert!(matches!(
-        looping.validate(),
+        with_body(&[Opcode::Jump as u8, 0, 0, 0, 0, Opcode::Return as u8]),
         Err(PlanError::BadCode {
             error: CodeError::BadJump { pc: 0, target: 0 },
             ..
         })
     ));
-    // A jump into the middle of an instruction.
-    let mut misaligned = plan.clone();
-    let start = misaligned.code.len() as u32;
     // Jump 7 lands inside the Number operand (Number is at 5, 9 bytes long).
     let mut body = vec![Opcode::Jump as u8, 7, 0, 0, 0, Opcode::Number as u8];
     body.extend_from_slice(&1.0f64.to_le_bytes());
     body.push(Opcode::Return as u8);
-    let len = body.len() as u32;
-    misaligned.code.to_mut().extend_from_slice(&body);
-    misaligned.slots[0].init = Code { offset: start, len };
     assert!(matches!(
-        misaligned.validate(),
+        with_body(&body),
         Err(PlanError::BadCode {
             error: CodeError::BadJump { pc: 0, target: 7 },
             ..
         })
     ));
     // A forward jump to the Return is fine.
-    let mut fine = plan.clone();
-    let start = fine.code.len() as u32;
-    fine.code
-        .to_mut()
-        .extend_from_slice(&[Opcode::Jump as u8, 5, 0, 0, 0, Opcode::Return as u8]);
-    fine.slots[0].init = Code {
-        offset: start,
-        len: 6,
-    };
-    assert_eq!(fine.validate(), Ok(()));
+    assert_eq!(
+        with_body(&[Opcode::Jump as u8, 5, 0, 0, 0, Opcode::Return as u8]),
+        Ok(())
+    );
 }
 
 #[test]
@@ -1037,14 +1009,7 @@ fn a_site_is_in_its_parents_arm() {
 #[test]
 fn a_callback_body_is_entered_and_left_only_at_its_ends() {
     let plan = sample();
-    let with = |body: Vec<u8>| {
-        let mut p = plan.clone();
-        let start = p.code.len() as u32;
-        let len = body.len() as u32;
-        p.code.to_mut().extend_from_slice(&body);
-        p.slots[0].init = Code { offset: start, len };
-        p.validate()
-    };
+    let with_body = |body: &[u8]| decode_with_body(&plan, body, |p, c| p.slots[0].init = c);
     let u32le = |v: u32| v.to_le_bytes();
     let bad = |pc: usize, target: u32| {
         Err(PlanError::BadCode {
@@ -1061,12 +1026,12 @@ fn a_callback_body_is_entered_and_left_only_at_its_ends() {
     fine.push(Opcode::Jump as u8);
     fine.extend(u32le(12));
     fine.push(Opcode::Return as u8);
-    assert_eq!(with(fine.clone()), Ok(()));
+    assert_eq!(with_body(&fine), Ok(()));
     // The same jump past the end leaves the body.
     let mut leaves = fine.clone();
     leaves[8..12].copy_from_slice(&u32le(13));
     leaves.push(Opcode::Return as u8);
-    assert_eq!(with(leaves), bad(7, 13));
+    assert_eq!(with_body(&leaves), bad(7, 13));
     // Jump@0 11 into Filter@6's body [Unit@11], which ends at 12.
     let mut enters = vec![Opcode::Jump as u8];
     enters.extend(u32le(11));
@@ -1075,7 +1040,7 @@ fn a_callback_body_is_entered_and_left_only_at_its_ends() {
     enters.extend(u32le(12));
     enters.push(Opcode::Unit as u8);
     enters.push(Opcode::Return as u8);
-    assert_eq!(with(enters), bad(0, 11));
+    assert_eq!(with_body(&enters), bad(0, 11));
     // A branch around the whole body lands on its end: fine.
     let mut around = vec![Opcode::Jump as u8];
     around.extend(u32le(12));
@@ -1084,7 +1049,7 @@ fn a_callback_body_is_entered_and_left_only_at_its_ends() {
     around.extend(u32le(12));
     around.push(Opcode::Unit as u8);
     around.push(Opcode::Return as u8);
-    assert_eq!(with(around), Ok(()));
+    assert_eq!(with_body(&around), Ok(()));
     // Bodies nest: an inner one may not end past its outer one.
     // Map@1 ends at 13, Map@7 inside it at 14.
     let mut crossed = vec![Opcode::Unit as u8, Opcode::Map as u8];
@@ -1095,7 +1060,7 @@ fn a_callback_body_is_entered_and_left_only_at_its_ends() {
     crossed.push(Opcode::Unit as u8);
     crossed.push(Opcode::Unit as u8);
     crossed.push(Opcode::Return as u8);
-    assert_eq!(with(crossed), bad(7, 14));
+    assert_eq!(with_body(&crossed), bad(7, 14));
 }
 
 #[test]
@@ -1168,7 +1133,7 @@ fn for_data_bind_keeps_source_signatures_without_ui_tables_or_strings() {
     assert!(decoded.nodes.is_empty());
     assert!(decoded.resources.is_empty());
     assert!(decoded.data.is_empty());
-    assert!(decoded.code.is_empty());
+    assert!(decoded.wire_code_pool().is_empty());
     assert!(!decoded
         .strings
         .iter()

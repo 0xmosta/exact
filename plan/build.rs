@@ -869,7 +869,7 @@ fn main() {
         w,
         "    /// Bytecode pool: borrowed from a static plan's bytes, else owned."
     );
-    let _ = writeln!(w, "    pub code: std::borrow::Cow<'static, [u8]>,");
+    let _ = writeln!(w, "    pub(crate) code: std::borrow::Cow<'static, [u8]>,");
     let _ = writeln!(
         w,
         "    /// Data pool (compiled values): borrowed from a static plan's bytes, else owned."
@@ -921,6 +921,14 @@ fn main() {
     );
     let _ = writeln!(w, "    /// The bytes of one code range.");
     let _ = writeln!(w, "    pub fn code(&self, c: Code) -> &[u8] {{ &self.code[c.offset as usize..(c.offset + c.len) as usize] }}");
+    let _ = writeln!(
+        w,
+        "    /// The encoded bytecode pool for wire-size accounting and the runner's decode cache."
+    );
+    let _ = writeln!(
+        w,
+        "    #[inline] pub fn wire_code_pool(&self) -> &[u8] {{ &self.code }}"
+    );
     let _ = writeln!(w, "    /// The bytes of one data range.");
     let _ = writeln!(w, "    pub fn bytes(&self, b: Bytes) -> &[u8] {{ &self.data[b.offset as usize..(b.offset + b.len) as usize] }}");
     // Every code range a row names: what a scan of the plan's calls walks,

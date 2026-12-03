@@ -4,7 +4,7 @@ use super::{
     decode,
     decoded::{CODE, KEPT},
     fast::{FastOp, FastTag},
-    Instruction,
+    Env, Instruction,
 };
 use exact_plan::{bytes::Reader, Plan};
 
@@ -17,7 +17,7 @@ pub(crate) struct Constants {
 
 impl Constants {
     pub(crate) fn new(plan: &Plan) -> Self {
-        let code = &plan.code;
+        let code = plan.wire_code_pool();
         if code.len() > CODE {
             return Self::default();
         }
@@ -59,6 +59,16 @@ impl Constants {
         }
         pool.fast = fast.into_boxed_slice();
         pool
+    }
+
+    #[inline]
+    pub(super) fn for_code<'a>(env: &Env<'a>, code: &[u8]) -> Option<(&'a Self, usize)> {
+        let cache = env.strings.constants.as_deref()?;
+        // A decode entry belongs to these bytes at this position in the pool.
+        let pool = env.plan.wire_code_pool();
+        let base = code.as_ptr().addr().checked_sub(pool.as_ptr().addr())?;
+        let end = base.checked_add(code.len())?;
+        (!code.is_empty() && end <= pool.len()).then_some((cache, base))
     }
 
     pub(super) fn is_empty(&self) -> bool {
@@ -122,16 +132,38 @@ mod tests {
     }
 
     #[test]
+    fn the_decode_cache_keys_a_slice_by_its_pool_offset() {
+        let mut builder = PlanBuilder::new(exact_kernel::SCHEMA_DIGEST, 1);
+        let prefix = builder.constant(&Value::Unit);
+        let body = builder.constant(&Value::Number(42.0));
+        let plan = builder.finish().unwrap();
+        let strings = Strings::with_constants(&plan, Arc::new(Constants::new(&plan)));
+        let (_, base) = Constants::for_code(&env(&plan, &strings), plan.code(body)).unwrap();
+        assert_eq!(base, prefix.wire_len());
+    }
+
+    #[test]
+    fn the_decode_cache_skips_a_separate_copy_of_pooled_bytes() {
+        let mut builder = PlanBuilder::new(exact_kernel::SCHEMA_DIGEST, 1);
+        let body = builder.constant(&Value::Number(42.0));
+        let plan = builder.finish().unwrap();
+        let strings = Strings::with_constants(&plan, Arc::new(Constants::new(&plan)));
+        let copied = plan.code(body).to_vec();
+        assert!(Constants::for_code(&env(&plan, &strings), &copied).is_none());
+    }
+
+    #[test]
     fn oversized_code_does_not_allocate_a_shared_operand_cache() {
         let mut builder = PlanBuilder::new(exact_kernel::SCHEMA_DIGEST, 1);
         let mut body = Asm::new();
         body.number(42.0);
         let code = builder.code(body);
-        let mut plan = builder.finish().unwrap();
-        plan.code
-            .to_mut()
-            .resize((1 << 16) + 1, Opcode::Return as u8);
-        let plan = plan.redecode().unwrap();
+        let mut padding = Asm::new();
+        for _ in 0..CODE - code.wire_len() {
+            padding.simple(Opcode::Return);
+        }
+        builder.code(padding);
+        let plan = builder.finish().unwrap().redecode().unwrap();
         let pool = Arc::new(Constants::new(&plan));
         assert!(pool.at.is_empty());
         assert_eq!(pool.list.capacity(), 0);
@@ -172,18 +204,18 @@ mod tests {
         assert!(pool.at.len() <= 1 << 16);
         assert!(pool.list.len() <= 4096);
         assert!(pool.list.capacity() <= 4096);
-        assert!(pool
-            .get(code.offset as usize, 0, code.len as usize)
-            .is_none());
         let strings = Strings::with_constants(&plan, Arc::clone(&pool));
         let environment = env(&plan, &strings);
+        let bytes = plan.code(code);
+        let (cache, base) = Constants::for_code(&environment, bytes).unwrap();
+        assert!(cache.get(base, 0, bytes.len()).is_none());
         let mut run = vm::Run::<false> {
             observer: None,
             env: &environment,
-            code: plan.code(code),
+            code: bytes,
             allowed_writes: &[],
-            cursor: Reader::new(plan.code(code)),
-            constants: Some((&pool, code.offset as usize)),
+            cursor: Reader::new(bytes),
+            constants: Some((cache, base)),
             out: vm::Outcome::default(),
             extents: vm::Extents::default(),
             decoded: vm::Decoded::default(),
@@ -274,9 +306,10 @@ mod tests {
             Err(vm::Trap::UnwrapNone { pc: 1 })
         );
         // Also fetch truncated bodies and instruction operands entered by a jump.
-        for base in 0..plan.code.len() {
-            for len in 1..=plan.code.len() - base {
-                let bytes = &plan.code[base..base + len];
+        let bytes = plan.wire_code_pool();
+        for base in 0..bytes.len() {
+            for len in 1..=bytes.len() - base {
+                let bytes = &bytes[base..base + len];
                 for pos in 0..len {
                     if let Some(kept) = pool.get(base, pos, len) {
                         let mut cursor = Reader::new(bytes);

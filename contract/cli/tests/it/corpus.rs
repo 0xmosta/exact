@@ -1407,11 +1407,8 @@ fn chains_of_derives_and_functions_compile_in_linear_size() {
     ] {
         let plan = contract::compile(&source).unwrap();
         // Each link adds a bounded number of bytes; a copy would double them.
-        assert!(
-            plan.code.len() < 40 * n,
-            "{n}: {} code bytes",
-            plan.code.len()
-        );
+        let bytes = plan.wire_code_pool().len();
+        assert!(bytes < 40 * n, "{n}: {bytes} code bytes");
         let r = Runner::boot(
             plan,
             boxed(Schedule),

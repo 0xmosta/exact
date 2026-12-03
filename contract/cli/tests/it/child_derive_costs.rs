@@ -48,7 +48,7 @@ fn component_code_costs_count_compiled_uses_and_keep_regions_with_their_componen
     let child = costs.iter().find(|c| c.0 == "Child").unwrap();
     assert_eq!(child.1, 2);
     assert!(
-        child.2 > plan.code.len(),
+        child.2 > plan.wire_code_pool().len(),
         "expanded uses include shared bodies: {costs:?}"
     );
     assert_eq!(costs[0].0, "Child");

@@ -772,13 +772,7 @@ fn eval_machine_main<const CONSTANT: bool, R>(
         code,
         observer,
         allowed_writes,
-        constants: env.strings.constants.as_deref().and_then(|pool| {
-            let base = code
-                .as_ptr()
-                .addr()
-                .checked_sub(env.plan.code.as_ptr().addr())?;
-            (base.checked_add(code.len())? <= env.plan.code.len()).then_some((pool, base))
-        }),
+        constants: Constants::for_code(env, code),
         cursor: Reader::new(code),
         out: Outcome::default(),
         extents: std::mem::take(&mut scratch.extents),
@@ -1091,11 +1085,7 @@ impl<const CONSTANT: bool> Host<Value> for Run<'_, '_, CONSTANT> {
                 observer: self.observer,
                 code,
                 allowed_writes: &[],
-                constants: env
-                    .strings
-                    .constants
-                    .as_deref()
-                    .map(|pool| (pool, row.body.offset as usize)),
+                constants: Constants::for_code(env, code),
                 cursor: Reader::new(code),
                 out: Outcome::default(),
                 extents: std::mem::take(&mut self.extents),

@@ -569,9 +569,7 @@ fn number(
 ) -> Option<f64> {
     node.bindings.iter().find_map(|b| {
         let b = plan.binding(b);
-        let code = plan
-            .code
-            .get(b.expr.offset as usize..(b.expr.offset + b.expr.len) as usize)?;
+        let code = plan.code(b.expr);
         // `Number` and its operand, then `Return`
         let constant = code.len() == 10
             && code[0] == exact_plan::Opcode::Number as u8

@@ -15,9 +15,9 @@ impl SourceMap {
         }
         let mut seen = BTreeSet::new();
         let mut add = |instance: u32, code: Code| {
-            seen.insert((code.offset, code.len));
+            seen.insert(code);
             let name = self.sites.instances[instance as usize].component.as_str();
-            costs.entry(name).or_default().1 += code.len as usize;
+            costs.entry(name).or_default().1 += code.wire_len();
         };
         for (i, node) in plan.nodes.iter().enumerate() {
             let owner = self.sites.nodes[i].instance;
@@ -73,9 +73,10 @@ impl SourceMap {
         }
         // Code not referenced by these rows belongs to root-only declarations
         // such as tasks and head. Count each remaining pool byte once.
-        let covered: usize = seen.into_iter().map(|(_, len)| len as usize).sum();
+        let covered: usize = seen.into_iter().map(Code::wire_len).sum();
         if let Some(root) = self.sites.instances.first() {
-            costs.entry(&root.component).or_default().1 += plan.code.len().saturating_sub(covered);
+            let remaining = plan.wire_code_pool().len().saturating_sub(covered);
+            costs.entry(&root.component).or_default().1 += remaining;
         }
         let mut out: Vec<_> = costs
             .into_iter()
