@@ -67,7 +67,7 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
     // Twice the kernel rank; transients never overwrite the authored answer.
     var rank: Int64 = 0
     weak var paintParent: PaintView?
-    let firstDraw: DrawReceipt?
+    var firstDraw: DrawReceipt?
     package let kind: String
     package var inlineText: [InlineText] = [] { didSet { hasInlineContextPopover = inlineText.contains { $0.props["contextPopover"]?.isEmpty == false }; hasInlineLink = inlineText.contains { $0.props["href"].map(NodeView.hasLinkMenu) == true } } }
     /// A run names a context popover, or is a link with the host's own menu (`hasLinkMenu`): read for every paragraph each batch (`ContextMenuHost.sync`).

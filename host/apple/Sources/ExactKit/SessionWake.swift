@@ -29,6 +29,7 @@ extension ExactSession {
             Self.wakeLog("wakes: booted \(view == nil ? "with no view" : "under an undrawn view") in \(Int(ExactEnv.wall() - started)) ms")
         }
         guard activatedGeneration != generation else { return }
+        activatedWithoutView = true
         Self.wakeLog("wakes: the module and the data open for the wake, \(view == nil ? "no view" : "a view") attached")
         firstDrawn(generation: generation, token: updateToken)
     }

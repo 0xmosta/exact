@@ -7,6 +7,47 @@ import QuartzCore
 import ExactCore
 
 extension ExactSession {
+    /// Whether this generation's deferred data preparation is still running.
+    package var dataPreparing: Bool {
+        get { preparingGeneration == generation }
+        set { preparingGeneration = newValue ? generation : nil }
+    }
+
+    /// The first node drew: the GPU module may load now (LLP 1009 D4), on
+    /// the next turn; the update store hears first pixel (LLP 1026 D11).
+    /// Capture at node creation, one for a generation's and an update's nodes: a delayed old draw cannot bless its successor.
+    func drawReceipt() -> DrawReceipt {
+        if let receipt, receipt.generation == generation, receipt.token == updateToken { return receipt }
+        let made = DrawReceipt(self, generation: generation, token: updateToken); receipt = made
+        return made
+    }
+
+    /// Drop activation state belonging to a retiring generation before the
+    /// replacement batch applies.
+    func resetActivationForReplacement() {
+        if pendingActivation?.generation != generation { pendingActivation = nil }
+        if preparingGeneration != generation { preparingGeneration = nil }
+        storeRefresh.activated = nil
+        if canvasesHeld { releaseCanvases() }
+    }
+
+    /// Refresh retained views' draw receipts on an in-place replacement and
+    /// schedule activation when first pixel has already passed, since a
+    /// replacement whose views stay clean or unshown may not draw again.
+    func finishReplacementActivation(restart: Bool, replacesTree: Bool) {
+        if replacesTree {
+            let current = drawReceipt()
+            for node in presenter.views.values { node.firstDraw = current }
+        }
+        guard restart, firstDrawMs != nil, view != nil || activatedWithoutView else { return }
+        let committedGeneration = generation, committedToken = updateToken
+        DispatchQueue.main.async { [weak self] in
+            guard let self, state != .destroyed, generation == committedGeneration,
+                  activatedGeneration != committedGeneration else { return }
+            firstDrawn(generation: committedGeneration, token: committedToken)
+        }
+    }
+
     /// A barless launch may still be transferring its navigation owner.
     /// Work queued by the first apply must not load a library in that gap.
     func afterBootOwner(_ work: @escaping () -> Void) {
@@ -37,7 +78,7 @@ extension ExactSession {
         if runtime.evaluatesFromDraw, preparedGeneration != drawnGeneration { return evaluateFromDraw(drawnGeneration, token: token) }
         DispatchQueue.main.async { [weak self] in
             guard let self, state != .destroyed, generation == drawnGeneration else { return }
-            dataPreparing = true
+            preparingGeneration = drawnGeneration
             afterFirstDraw(drawnGeneration, token: token)
         }
     }
@@ -48,8 +89,12 @@ extension ExactSession {
     /// owner to be evaluated or, when it has been, activated in this turn.
     private func afterFirstDraw(_ drawnGeneration: Int, token: UInt64) {
         notificationHost.declareCategories(self) { [weak self] in
-            guard let self, state != .destroyed, generation == drawnGeneration else { return }
-            dataPreparing = false
+            guard let self else { return }
+            if preparingGeneration == drawnGeneration { preparingGeneration = nil }
+            guard state != .destroyed, generation == drawnGeneration else {
+                if canvasesHeld, preparingGeneration == nil { releaseCanvases() }
+                return
+            }
             defer { releaseCanvases() }
             // Prepare before any source calls the module (LLP 1067.000 D8).
             let started = CACurrentMediaTime()
@@ -99,18 +144,19 @@ extension ExactSession {
     /// the agent's settle waits from the draw on.
     private func evaluateFromDraw(_ drawnGeneration: Int, token: UInt64) {
         preparedGeneration = drawnGeneration
-        dataPreparing = true
+        preparingGeneration = drawnGeneration
         ExactLaunch.shared.evaluating(self)
-        let runtime = runtime
+        let runtime = runtime, lease = runtime.completionLease
         Owner.shared.post {
             let started = CACurrentMediaTime()
-            runtime.prepareData()
+            runtime.prepareData(lease: lease)
             let ended = CACurrentMediaTime()
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
                 ExactLaunch.shared.evaluated(self, from: started, to: ended)
                 guard state != .destroyed, generation == drawnGeneration else {
-                    if preparedGeneration == drawnGeneration { dataPreparing = false }
+                    if preparingGeneration == drawnGeneration { preparingGeneration = nil }
+                    if canvasesHeld, preparingGeneration == nil { releaseCanvases() }
                     return
                 }
                 afterFirstDraw(drawnGeneration, token: token)
@@ -129,15 +175,15 @@ extension ExactSession {
     /// a worker, and on a Mac a module that keeps documents.
     private func prepareData(_ drawnGeneration: Int, token: UInt64) {
         preparedGeneration = drawnGeneration
-        dataPreparing = true
+        preparingGeneration = drawnGeneration
         ExactLaunch.shared.waitingForData(self)
         openNativeViews(drawnGeneration)
-        let runtime = runtime
+        let runtime = runtime, lease = runtime.completionLease
         Owner.shared.post {
-            runtime.prepareData()
+            runtime.prepareData(lease: lease)
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
-                if preparedGeneration == drawnGeneration { dataPreparing = false }
+                if preparingGeneration == drawnGeneration { preparingGeneration = nil }
                 guard state != .destroyed, generation == drawnGeneration else { return }
                 activateData(drawnGeneration, token: token)
             }
@@ -145,10 +191,23 @@ extension ExactSession {
     }
 
     func activateData(_ drawnGeneration: Int, token: UInt64) {
+        guard state != .destroyed, generation == drawnGeneration else { return }
         // A restart holding the runtime: the activation waits as a pending one does, retried after (ResetGate).
         if runtime.holds("activateData(_:token:)") { pendingActivation = (drawnGeneration, token); return }
         let started = CACurrentMediaTime()
         let batch = runtime.dataReady()
+        if batch.busy || batch.held {
+            pendingActivation = (drawnGeneration, token)
+            if batch.busy {
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, state != .destroyed, generation == drawnGeneration,
+                          let pending = pendingActivation, pending.generation == drawnGeneration else { return }
+                    pendingActivation = nil
+                    activateData(pending.generation, token: pending.token)
+                }
+            }
+            return
+        }
         ExactLaunch.shared.dataStep(self, appModule: 0, ready: CACurrentMediaTime() - started, pending: batch.pending)
         if batch.pending {
             ExactLaunch.shared.waitingForData(self)

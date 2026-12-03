@@ -14,6 +14,7 @@ extension ExactSession {
     public func presentWithoutWindow(_ window: NSWindow) {
         PageFacts.launchedUnshown(window)
         guard state != .destroyed, booted, firstDrawMs == nil else { return }
+        activatedWithoutView = true
         presenter.statusItems.sync()
         firstDrawn(generation: generation, token: updateToken)
     }

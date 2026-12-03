@@ -331,11 +331,11 @@ public final class ExactSession {
     package var dataGeneration: Int?
     package var dataActivated: Bool { dataGeneration == generation }
     var pendingActivation: (generation: Int, token: UInt64)? // retried on the session's wake
-    /// The generation whose data source `prepareData` or `evaluateFromDraw` activated on the owner, and whether it still runs there.
-    package var preparedGeneration: Int?, dataPreparing = false
+    /// The generation whose data source `prepareData` or `evaluateFromDraw` activated on the owner, and which generation is preparing it.
+    package var preparedGeneration: Int?; var preparingGeneration: Int?; var activatedWithoutView = false
     var canvasesHeld = false // a canvas start held for what follows the draw's evaluation (`loadCanvases`)
     var nativesOpened: Int? // the generation whose native views may attach (LLP 1024 D3)
-    private(set) var updateToken: UInt64 = 0; private var receipt: DrawReceipt?
+    private(set) var updateToken: UInt64 = 0; var receipt: DrawReceipt?
     package let core: SessionCore
     package var runtime: Runtime { core.runtime }
     /// This session's file roots, captured outside a native module callback.
@@ -909,15 +909,17 @@ public final class ExactSession {
         rustMs = (CACurrentMediaTime() - started) * 1000
         ExactEnv.stamp("runner + layout")
         let tApply = CACurrentMediaTime()
+        let restart = booted
         if batch.error == nil {
             sampler?.reset(); frameHealth.reset() // a new runner numbers its transactions afresh (LLP 1079 D3)
             // A fresh boot over a running app (the dev menu's reload from the baked plan) starts the views over; the library already replaced its host.
             routerOp = nil; routerBeneath = nil; routerRevision = 0
             notificationHost.replaceBackgroundActions(self)
-            if booted { awaitingTree = true; resetHeld(); viewsEpoch += 1; forgetAppearances(); presenter.launchAutofocusReleased = false; shareHost.reconcileAfterBoot(self) } // a fresh boot's autofocus waits again
+            if restart { awaitingTree = true; resetHeld(); viewsEpoch += 1; forgetAppearances(); presenter.launchAutofocusReleased = false; shareHost.reconcileAfterBoot(self) } // a fresh boot's autofocus waits again
             booted = true; app.buildSessionBooted(self)
             text.commitFonts()
             appFileRoots = AppFiles.learn(runtime) // before the first frame's `app:/` images load (LLP 1069.002 D7)
+            if restart { resetActivationForReplacement() }
         }
         if !ApplyProfile.on { ApplyProfile.begin() }; ApplyProfile.add("runner", since: started)
         apply(batch); applyParts = ApplyProfile.end()
@@ -932,6 +934,7 @@ public final class ExactSession {
         ExactEnv.stamp("first frame applied")
         bootError = batch.error
         state = batch.error.map(State.failed) ?? .ready
+        if batch.error == nil { finishReplacementActivation(restart: restart, replacesTree: false) }
         return batch
     }
 
@@ -1017,6 +1020,7 @@ public final class ExactSession {
         autofocusHeld = restart
         sampler?.reset(); frameHealth.reset() // a new runner numbers its transactions afresh (LLP 1079 D3)
         appFileRoots = AppFiles.learn(runtime)
+        resetActivationForReplacement()
         apply(batch)
         reloadAssets(assetChanges)
         treeIsIn()
@@ -1027,6 +1031,7 @@ public final class ExactSession {
         autofocusHeld = false
         if restart { presenter.restarted(foundFocus: found); if !batch.replacesTree, let kept { presenter.restoreFocus(kept, tree: runtime.ask(exact_tree, "{}")) } }
         state = .ready
+        finishReplacementActivation(restart: restart, replacesTree: batch.replacesTree)
         if restart { fputs("reloaded \(label)\n", stderr) } // a launch generation's first boot is no reload
     }
 
@@ -1361,15 +1366,6 @@ public final class ExactSession {
             guard let self, state != .destroyed, !drainingForQuit else { return }
             for (op, owner) in work { canvases.surfaceWork(op, generation: owner) }
         }
-    }
-
-    /// The first node drew: the GPU module may load now (LLP 1009 D4), on
-    /// the next turn; the update store hears first pixel (LLP 1026 D11).
-    /// Capture at node creation, one for a generation's and an update's nodes: a delayed old draw cannot bless its successor.
-    func drawReceipt() -> DrawReceipt {
-        if let receipt, receipt.generation == generation, receipt.token == updateToken { return receipt }
-        let made = DrawReceipt(self, generation: generation, token: updateToken); receipt = made
-        return made
     }
 
     /// Drawn once per launch and kept across a dev reload's new runner; its `formatLocale` follows the Region and the hour cycle (`formatLocaleChanged`).
