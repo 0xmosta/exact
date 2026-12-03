@@ -6,6 +6,7 @@ import { open } from '../../scripts/agent.mjs';
 import { chromium, launchFacts, suiteBrowser } from '../../scripts/agent-launch.mjs';
 import { browserMissing } from '../../scripts/agent-playwright.mjs';
 import { linuxBinary } from '../../scripts/app.mjs';
+import { findLinuxBin } from '../../scripts/app-shells.mjs';
 import { need } from '../../scripts/coverage.mjs';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -876,21 +877,26 @@ test('conformance finds Linux agent binaries with primary or package GPU modules
   const apps = Object.fromEntries([
     ['plain', false, {}], ['primary', true, {}], ['package', false, { sky: ['sky'] }], ['render', false, {}],
   ].map(([name, hasGpu, modules]) => [name, {
-    target: resolve(dir, name, 'target'), hasGpu, manifest: { gpu: { modules } }, crate: () => `${name}-linux`,
+    dir: resolve(dir, 'apps', name), target: resolve(dir, name, 'target'), hasGpu, manifest: { gpu: { modules } }, crate: () => `${name}-linux`,
   }]));
-  const bindings = { root: dir, resolve, existsSync, readFileSync, linuxBinary,
+  const bindings = { root: dir, resolve, existsSync, readFileSync, findLinuxBin, linuxBinary,
     resolveApp: name => apps[name], linuxRef: true, LINUX_APART: {} };
-  const source = comparisonSource.slice(comparisonSource.indexOf('const linuxCrate ='), comparisonSource.indexOf('// A TypeScript fixture'));
+  const source = comparisonSource.slice(comparisonSource.indexOf('const linuxHostBin ='), comparisonSource.indexOf('// A TypeScript fixture'));
   const linuxFor = new Function(...Object.keys(bindings), source + '; return linuxFor;')(...Object.values(bindings));
   try {
+    expect(linuxFor({ name: 'absent', app: 'absent' })).toEqual({ why: 'not compared on Linux: absent has no Linux host' });
     for (const [name, app] of Object.entries(apps)) {
-      const manifest = resolve(dir, 'apps', name, 'linux/Cargo.toml');
-      mkdirSync(dirname(manifest), { recursive: true });
-      writeFileSync(manifest, `[package]\nname = "${app.crate()}"\n`);
-      const binary = linuxBinary(app, name === 'render' ? 'render-server' : app.crate());
+      const bin = name === 'render' ? 'render-server' : `${name}-desktop`;
+      const path = name === 'render' ? 'src/bin/render-server.rs' : 'src/main.rs';
+      const main = resolve(app.dir, 'linux', path);
+      mkdirSync(dirname(main), { recursive: true });
+      writeFileSync(main, 'fn main() {}\n');
+      writeFileSync(resolve(app.dir, 'linux/Cargo.toml'), `[package]\nname = "${name}-linux"\nversion = "0.1.0"\nedition = "2021"\n[[bin]]\nname = "${bin}"\npath = "${path}"\n`);
+      if (name !== 'render') expect(linuxFor({ name, app: name }).why).toBe(`not compared on Linux: ${name}'s ${bin} binary is not built`);
+      const binary = linuxBinary(app, bin);
       mkdirSync(dirname(binary), { recursive: true }); writeFileSync(binary, 'built');
       const reference = linuxFor({ name, app: name });
-      if (name === 'render') expect(reference.why).toContain('no render-linux binary built');
+      if (name === 'render') expect(reference.why).toBe('not compared on Linux: render has no Linux host');
       else expect(reference).toEqual({});
     }
   } finally { rmSync(dir, { recursive: true, force: true }); }
@@ -902,7 +908,7 @@ test('conformance delegates Linux builds to the host builder and reports failed 
   const bindings = {
     root, apps, planFixtures: [{ data: 'package' }], resolve,
     linuxRef: true, engineReady: true, argv: ['--build'], process: { execPath: process.execPath, env: {} }, report,
-    linuxCrate: name => `${name}-linux`, resolveApp: () => ({ target: '/checkout/target', workspace: root }),
+    linuxHostBin: name => name === 'render' ? null : `${name}-desktop`,
     spawned: async (command, args) => {
       builds.push([command, args]);
       return { status: args.includes('package') ? 1 : 0, stderr: 'package GPU build failed' };
@@ -910,7 +916,7 @@ test('conformance delegates Linux builds to the host builder and reports failed 
   };
   const source = comparisonSource.slice(comparisonSource.indexOf("if (linuxRef && argv.includes('--build')"), comparisonSource.indexOf('const targets = apps.map'));
   await new Function(...Object.keys(bindings), `return (async () => { ${source} })();`)(...Object.values(bindings));
-  expect(builds).toEqual(apps.map(name => [process.execPath, [resolve(root, 'scripts/build-linux.mjs'), name]]));
+  expect(builds).toEqual(['plain', 'primary', 'package'].map(name => [process.execPath, [resolve(root, 'scripts/build-linux.mjs'), name]]));
   expect(report.failures).toEqual([{ target: 'linux', step: 'linux-build package', what: 'package GPU build failed' }]);
 });
 

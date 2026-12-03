@@ -29,6 +29,7 @@ import { parseColour, schemeColours } from './scheme-colours.mjs';
 import { missingDependencies } from './package-libraries.mjs';
 import { withSeedTempFile } from './agent-secrets.mjs';
 import { HOST_DEV, PINNED_RUST, androidPackageId, bakeOutput, bakeWatchEnv, buildBake, claimLive, developmentBuildEnv, hermesBundle, cargoEnvironment, copyShaders, linuxBuild, mavenProblems, resolveApp } from './app.mjs';
+import { linuxBin } from './app-shells.mjs';
 import { ANDROID_MIN_API } from './hermes-android.mjs';
 import { ANDROID_TARGET, ANDROID_ABIS, ANDROID_RELEASE_PROFILES, androidAbis, androidLocaleFilterArgs, androidProduction, androidSeparateBake, assertAndroidReleaseReceipt, androidSdk, androidToolchainEnv, androidHermesDir, androidBakeLibraryName, stageAndroidBake, stageOptionalSoundLibrary } from './android-abi.mjs';
 export { ANDROID_TARGET, ANDROID_RELEASE_PROFILES, androidLocaleFilterArgs, androidProduction, androidSdk, androidToolchainEnv, androidHermesDir } from './android-abi.mjs';
@@ -54,7 +55,7 @@ const API = ANDROID_MIN_API;
 /** What a drive runs: the app's Linux host built for the phone, or on the Canvas reader (`reader`; unsaid,
  * EXACT_ANDROID_READER decides) its APK. */
 export const androidBinary = (app, bin, reader = !!process.env.EXACT_ANDROID_READER) => reader ? readerApk(app)
-  : resolve(app.target, ANDROID_TARGET, HOST_DEV, bin ?? app.crate('linux'));
+  : resolve(app.target, ANDROID_TARGET, HOST_DEV, bin ?? linuxBin(app));
 export const androidBuild = (app, bin = null) => linuxBuild(app, bin, ANDROID_TARGET);
 
 /** SDK packages from the APK's Gradle declaration, also used by `exact setup`. */
@@ -1452,6 +1453,9 @@ if (import.meta.main && process.argv[2] === 'reverse') {
     process.exit(1);
   }
   const app = resolveApp(name);
+  // A headless build makes the app's Linux host for the phone: an app with none is refused before anything compiles.
+  let hostBin;
+  if (!apkWanted) try { hostBin = linuxBin(app); } catch (error) { console.error(error.message); process.exit(1); }
   // A TypeScript app's library links the Android Hermes bundle: said before minutes of compiling, not at the link.
   const typescript = new Map(targets.map(target => [target, usesHermes(app, apkWanted ? 'android' : 'linux', target)]));
   for (const [target, needed] of typescript) if (needed && !androidHermesDir(process.env, undefined, target)) {
@@ -1487,8 +1491,9 @@ if (import.meta.main && process.argv[2] === 'reverse') {
     if (!code && args.includes('--json')) reportBuilt({ path: apk, target: 'android', trust, ...(install ? { installed: serial } : {}) });
     process.exit(code);
   }
-  const [cmd, ...rest] = androidBuild(app);
+  const [cmd, ...rest] = androidBuild(app, hostBin), binary = androidBinary(app, hostBin, false);
   const built = spawnSync(...androidCargo(cmd, rest, { cwd: app.workspace ?? app.dir, env, stdio: 'inherit' }));
-  if (built.status === 0) { recordBuiltSettings(androidBinary(app), app); console.log(androidBinary(app)); if (args.includes('--json')) reportBuilt({ path: androidBinary(app), target: 'android', trust: process.env.EXACT_UPDATE_TRUST ?? 'development' }); }
+  if (built.status === 0 && !existsSync(binary)) { console.error(`the Android build did not make ${binary}`); process.exit(1); }
+  if (built.status === 0) { recordBuiltSettings(binary, app); console.log(binary); if (args.includes('--json')) reportBuilt({ path: binary, target: 'android', trust: process.env.EXACT_UPDATE_TRUST ?? 'development' }); }
   process.exit(built.status ?? 1);
 }

@@ -289,7 +289,7 @@ export const shellsDir = (dir) => resolve(dir, '.exact/shells');
 export const gpuShellsDir = (dir) => resolve(dir, '.exact/gpu');
 /** What a crate beside app.json writes as `package.workspace` to join each generated workspace (LLP 1153.003 D1.1). */
 export const MEMBER_OF = { host: '../.exact/shells', gpu: '../.exact/gpu' };
-const readToml = (path) => { try { return Bun.TOML.parse(readFileSync(path, 'utf8')); } catch { return null; } };
+export const readToml = (path) => { try { return Bun.TOML.parse(readFileSync(path, 'utf8')); } catch { return null; } };
 /** The host crates an app writes beside app.json: each one only its host's build reads. */
 export const HOST_CRATES = ['apple', 'ios', 'macos', 'linux', 'web', 'windows', 'android'];
 /** The crates one level below app.json, each `{ dir, manifest, name, joins }`: `joins` is `host` or `gpu` for a crate

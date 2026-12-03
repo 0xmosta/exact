@@ -1,4 +1,4 @@
-import { bindGpuProduct, bakeSelection, appCrateName, generatedPin, gpuModules, packageGpuInputs, packageGpuManifest, gpuView, joinMetadata, joinsGpu, settleShells } from './app-shells.mjs';
+import { bindGpuProduct, bakeSelection, appCrateName, generatedPin, gpuModules, packageGpuInputs, packageGpuManifest, gpuView, joinMetadata, joinsGpu, findLinuxBin, linuxBin, settleShells } from './app-shells.mjs';
 export { bindGpuProduct, bakeSelection, gpuModules } from './app-shells.mjs';
 import { takeLock } from '../host/web/build-lock.mjs';
 import { keptForBake } from './kept-crates.mjs';
@@ -864,9 +864,9 @@ export function hermesLeanSysRoots(env = process.env) {
 export const HOST_DEV = 'host-dev';
 export const appleFrameSources = ['FrameAutomation.swift', 'FrameBrowser.swift', 'FrameCapture.swift', 'FrameFiles.swift', 'FrameInsets.swift', 'FrameInspector.swift', 'FramePDF.swift', 'FramePrint.swift', 'FrameWindows.swift', 'ScriptMessageQueue.swift'];
 const linuxTarget = app => app.hasGpu || gpuModules(app.manifest, 'linux').length ? bakeTarget('linux') : null;
-/** The Linux host an agent drives: the app's development executable, or
- * another binary of its Linux crate (`<app>-render`). */
-export const linuxBinary = (app, bin = app.crate('linux')) => resolve(app.target, linuxTarget(app) ?? '', HOST_DEV, bin);
+/** The Linux host an agent drives: the development executable of its Linux crate's host binary (`linuxBin`, which
+ * refuses an app with none), or of another binary of that crate (`<app>-render`). */
+export const linuxBinary = (app, bin = linuxBin(app)) => resolve(app.target, linuxTarget(app) ?? '', HOST_DEV, bin);
 /** The command that builds it. An app outside this repo gets the root's profiles on the command line, as its Apple build does (injectedProfiles). */
 export const linuxBuild = (app, bin = null, target = linuxTarget(app)) => ['cargo', 'build', ...injectedProfiles(app), '--profile', HOST_DEV, '-p', app.crate('linux'), ...(target ? ['--target', target] : []), ...(bin ? ['--bin', bin] : [])];
 /** What an iOS bundle's root holds beside the executable, which a name the same but for case would collide with
@@ -1257,8 +1257,8 @@ export function buildBake(app, platform, target, options = {}) {
     env.EXACT_GPU_DEVELOPMENT = `lib${cargoLibraryTarget(graph.surface).name.replaceAll('-','_')}.${extension}`;
   } else delete env.EXACT_GPU_DEVELOPMENT;
   if (options.part && (kind !== 'linux' || bindGpuProduct(options.profile, env.EXACT_UPDATE_TRUST))) throw new Error('partial bakes require development gpu-dev Linux');
-  const selected = bakeSelection(graph, options.part).map(pkg => {
-    const unit = pkg.id === graph.root.id && ['linux','windows'].includes(kind) ? pkg.targets.find(t => t.kind.includes('bin')) : cargoLibraryTarget(pkg);
+  const hostBin = kind === 'linux' ? findLinuxBin(app) : null, selected = bakeSelection(graph, options.part).map(pkg => {
+    const bins = pkg.targets.filter(t => t.kind.includes('bin')), unit = pkg.id === graph.root.id && ['linux','windows'].includes(kind) ? bins.find(t => t.name === hostBin) ?? bins[0] : cargoLibraryTarget(pkg);
     if (!unit) throw new Error(`Cargo has no buildable target for ${pkg.name}`);
     return {pkg, unit};
   });

@@ -122,6 +122,7 @@ import { reloadWeb } from '../../scripts/agent-test.mjs';
 import { cdpFailureContext, refuseStale, webChanges } from '../../scripts/agent-launch.mjs';
 import { poolBrowsers, probePlaywrightBrowser } from '../../scripts/agent-playwright.mjs';
 import { HOST_DEV, linuxBinary, resolveApp } from '../../scripts/app.mjs';
+import { findLinuxBin } from '../../scripts/app-shells.mjs';
 import { closeFilesystemReader } from '../../scripts/filesystem.mjs';
 import { decodePng, encodePng } from '../../scripts/png.mjs';
 import { startNet } from './conformance/net.mjs';
@@ -1056,18 +1057,18 @@ const LINUX_APART = {
   'synthetic-native-buttons': ['tap open-dialog', 'the Linux host does not present dialogs (LLP 1001, LLP 1021 D2): it refuses a `commandfor` press, so the opener keeps the focus'],
   'synthetic-file-drag': ['type composer paste --image scripts/fixtures/assets/tint.png', 'the Linux host pastes text only'],
 };
-const linuxCrate = app => { const f = resolve(root, 'apps', app, 'linux', 'Cargo.toml'); return existsSync(f) ? /^name\s*=\s*"([^"]+)"/m.exec(readFileSync(f, 'utf8'))?.[1] : null; };
+// The binary agent.mjs runs, or null: a Linux crate that holds only the web build's render entry has no host.
+const linuxHostBin = app => existsSync(resolve(root, 'apps', app, 'linux', 'Cargo.toml')) ? findLinuxBin(resolveApp(app)) : null;
 function linuxFor(t) {
   if (!linuxRef) return null;
   const why = t.contract && /^\/\/ linux: (.*)$/m.exec(readFileSync(t.contract, 'utf8'))?.[1];
   if (why?.startsWith('state only')) return { stateOnly: true };
   if (why === 'layout') return { layout: true };
   if (why) return { why: `not compared on Linux: ${why}` };
-  const crate = linuxCrate(t.app);
-  if (!crate) return { why: `not compared on Linux: ${t.app} has no Linux host` };
+  const bin = linuxHostBin(t.app);
+  if (!bin) return { why: `not compared on Linux: ${t.app} has no Linux host` };
   if (LINUX_APART[t.name]?.[0] === null) return { why: `not compared on Linux: ${LINUX_APART[t.name][1]}` };
-  // agent.mjs runs the crate's own binary; a crate that builds only other bins (a render server) has none.
-  if (!existsSync(linuxBinary(resolveApp(t.app)))) return { why: `not compared on Linux: ${t.app}'s Linux crate has no ${crate} binary built` };
+  if (!existsSync(linuxBinary(resolveApp(t.app), bin))) return { why: `not compared on Linux: ${t.app}'s ${bin} binary is not built` };
   return {};
 }
 
@@ -1163,7 +1164,7 @@ if (argv.includes('--build') && engineReady) for (const a of new Set([...apps, .
 }
 if (linuxRef && argv.includes('--build') && engineReady) {
   for (const a of new Set([...apps, ...planFixtures.map(s => s.data)])) {
-    if (!linuxCrate(a)) continue;
+    if (!linuxHostBin(a)) continue;
     const b = await spawned(process.execPath, [resolve(root, 'scripts/build-linux.mjs'), a], { cwd: root, encoding: 'utf8', maxBuffer: 64 << 20, env: process.env });
     if (b.status !== 0) report.failures.push({ target: 'linux', step: `linux-build ${a}`, what: b.stderr.trim().split('\n').slice(-3).join(' ').slice(0, 300) });
   }

@@ -16,7 +16,7 @@ import { cargoCheckout, cargoEnvironment, checkoutPathRefusal, lockedMetadata, p
 import { dependencyTables, pathWithin } from './paths.mjs';
 import { baseManifest } from './variants.mjs';
 import { directDependencies, nativePackages } from './package-libraries.mjs';
-import { MEMBER_OF, appCrates, authoredWorkspace, gpuShellsDir, notAMember, shellsDir } from './cargo-check.mjs';
+import { MEMBER_OF, appCrates, authoredWorkspace, gpuShellsDir, notAMember, readToml, shellsDir } from './cargo-check.mjs';
 import { OFFLINE_MISSING } from './filesystem.mjs';
 import { APPLE_BUILD_SCRIPT, appleBuildScript } from './linked-plan.mjs';
 
@@ -847,6 +847,29 @@ export function authoredWebBake(dir) {
 }
 
 export const webRendererHost = (dir, binary) => ['linux', 'web'].find(host => existsSync(resolve(dir, host, 'src/bin', binary + '.rs')));
+
+/** The binary that is the app's Linux host, by its Cargo target name, or null when its Linux crate has none: what
+ * the crate at `linux/` builds from `src/main.rs`, which a `[[bin]]` names and Cargo otherwise names after the package
+ * (https://doc.rust-lang.org/cargo/reference/cargo-targets.html#target-auto-discovery). The crate's other binaries,
+ * like the web build's render entry (`webRendererHost`), are not hosts. When `linux/` does not hold that package
+ * (Exact generates it, or a workspace keeps it elsewhere) the binary has the package's name, as the generators name theirs. */
+export function findLinuxBin(app) {
+  const dir = resolve(app.dir, 'linux'), manifest = readToml(resolve(dir, 'Cargo.toml')), pkg = app.crate('linux'), main = resolve(dir, 'src/main.rs');
+  if (manifest?.package?.name !== pkg) return pkg;
+  if (!existsSync(main)) return null;
+  const bins = manifest.bin ?? [], bin = bins.find(bin => bin.path === undefined ? bin.name === pkg : resolve(dir, bin.path) === main);
+  // A `[[bin]]` that gives the package's name to another source leaves `src/main.rs` no target.
+  return bin?.name ?? (manifest.package.autobins === false || bins.some(bin => bin.name === pkg) ? null : pkg);
+}
+
+/** `findLinuxBin`, refusing an app with no Linux host by what its Linux crate builds instead. The refusal is a
+ * `missingBuild` (scripts/agent-stdio.mjs): a test run stops at its first test. */
+export function linuxBin(app) {
+  const bin = findLinuxBin(app);
+  if (bin !== null) return bin;
+  const names = readToml(resolve(app.dir, 'linux/Cargo.toml'))?.bin?.map(bin => bin.name) ?? [];
+  throw Object.assign(new Error(`${app.name} has no Linux host: ${app.crate('linux')} builds no binary from src/main.rs${names.length ? ` (it builds ${names.join(', ')})` : ''}`), { missingBuild: true });
+}
 
 /** Whether a normal web build compiles anything belonging to the app as well as the SDK tools. */
 export function webCompilesRust(app) {

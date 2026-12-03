@@ -4,13 +4,13 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, isAbsolute, resolve } from 'node:path';
-import { ensurePackageGpu, gpuModules, gpuVersionMatches, gpuView, gpuWorkspaceInputs, joinMetadata, outsideExact2, packageGpuLock, packageGpuManifest, SDK_CRATES, settlePackageGpu, settlePackageGpuLock, unregisteredSurfaces } from './app-shells.mjs';
+import { basename, dirname, isAbsolute, resolve } from 'node:path';
+import { ensurePackageGpu, findLinuxBin, gpuModules, gpuVersionMatches, gpuView, gpuWorkspaceInputs, joinMetadata, outsideExact2, packageGpuLock, packageGpuManifest, SDK_CRATES, settlePackageGpu, settlePackageGpuLock, unregisteredSurfaces } from './app-shells.mjs';
 import { fresh } from '../host/web-js/module.mjs';
 import { withoutExtensions } from '../host/apple/extensions.mjs';
 import { bakeTarget, HOST_DEV, linuxBinary, linuxBuild, patchLines } from './app.mjs';
-import { androidBuild } from './agent-android.mjs';
-import { webChanges, webNeeds } from './agent-launch.mjs';
+import { ANDROID_TARGET, androidBinary, androidBuild } from './agent-android.mjs';
+import { bakedPlans, linuxPlanBinary, webChanges, webNeeds } from './agent-launch.mjs';
 import { webSourceRoots } from '../host/web/build.mjs';
 
 test('package GPU device requirements reach the module inputs', () => {
@@ -33,20 +33,58 @@ test('package GPU device requirements reach the module inputs', () => {
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
+test('Linux and Android name the Linux crate target that builds src/main.rs', () => {
+  const dir = mkdtempSync(resolve(import.meta.dir, '../target/linux-bin-'));
+  const app = name => ({ name, dir: resolve(dir, name), target: resolve(dir, name, 'target'), manifest: {}, crate: kind => `${name}-${kind}` });
+  const fixture = (name, source, manifest = '') => {
+    const a = app(name), file = resolve(a.dir, 'linux', source);
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, 'fn main() {}\n');
+    writeFileSync(resolve(a.dir, 'linux/Cargo.toml'), `[package]\nname = "${a.crate('linux')}"\nversion = "0.1.0"\nedition = "2021"\n${manifest}`);
+    return a;
+  };
+  try {
+    const renamed = fixture('renamed', 'src/main.rs', '[[bin]]\nname = "desktop"\npath = "./src/main.rs"\n');
+    assert.equal(findLinuxBin(renamed), 'desktop');
+    assert.equal(linuxBinary(renamed), resolve(renamed.target, HOST_DEV, 'desktop'));
+    assert.equal(androidBinary(renamed, undefined, false), resolve(renamed.target, ANDROID_TARGET, HOST_DEV, 'desktop'));
+    assert.equal(findLinuxBin(fixture('implicit', 'src/main.rs')), 'implicit-linux');
+    assert.equal(findLinuxBin(fixture('pathless', 'src/main.rs', 'autobins = false\n[[bin]]\nname = "pathless-linux"\n')), 'pathless-linux');
+    assert.equal(findLinuxBin(fixture('disabled', 'src/main.rs', 'autobins = false\n')), null);
+    const render = fixture('render', 'src/bin/render-server.rs', '[[bin]]\nname = "render-server"\npath = "src/bin/render-server.rs"\n');
+    assert.equal(findLinuxBin(render), null);
+    assert.throws(() => linuxBinary(render), { message: 'render has no Linux host: render-linux builds no binary from src/main.rs (it builds render-server)', missingBuild: true });
+    assert.equal(findLinuxBin(fixture('helper', 'src/bin/helper-linux.rs', '[[bin]]\nname = "helper-linux"\n')), null);
+    assert.equal(findLinuxBin(fixture('claimed', 'src/main.rs', '[[bin]]\nname = "claimed-linux"\npath = "tools/render.rs"\n')), null);
+    assert.equal(findLinuxBin(app('generated')), 'generated-linux');
+    const library = app('library');
+    mkdirSync(resolve(library.dir, 'linux'), { recursive: true });
+    writeFileSync(resolve(library.dir, 'linux/Cargo.toml'), '[package]\nname = "library-support"\n');
+    assert.equal(findLinuxBin(library), 'library-linux');
+    // A macOS or iOS drive of the render-only app reads no Linux binary and still finds its own bake's map.
+    const bake = resolve(dir, 'bake');
+    mkdirSync(bake);
+    for (const file of ['macos.plan', 'macos.plan.map.json']) writeFileSync(resolve(bake, file), '');
+    assert.deepEqual(bakedPlans(linuxPlanBinary(render, {}), bake), [resolve(bake, 'macos.plan')]);
+    assert.equal(linuxPlanBinary(renamed, {}), linuxBinary(renamed));
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('Linux build commands put primary and alternate binaries where the driver reads them', () => {
   const dir = mkdtempSync(resolve(import.meta.dir, '../target/gpu-linux-'));
   try {
-    writeFileSync(resolve(dir, 'Cargo.toml'), '[workspace]\n[package]\nname="fixture-linux"\nversion="0.1.0"\nedition="2021"\n[profile.host-dev]\ninherits="dev"\n');
-    mkdirSync(resolve(dir, 'src/bin'), { recursive: true });
-    writeFileSync(resolve(dir, 'src/main.rs'), 'fn main() {}');
-    writeFileSync(resolve(dir, 'src/bin/fixture-render.rs'), 'fn main() {}');
+    writeFileSync(resolve(dir, 'Cargo.toml'), '[workspace]\nmembers=["linux"]\nresolver="2"\n[profile.host-dev]\ninherits="dev"\n');
+    mkdirSync(resolve(dir, 'linux/src/bin'), { recursive: true });
+    writeFileSync(resolve(dir, 'linux/Cargo.toml'), '[package]\nname="fixture-linux"\nversion="0.1.0"\nedition="2021"\n');
+    writeFileSync(resolve(dir, 'linux/src/main.rs'), 'fn main() {}');
+    writeFileSync(resolve(dir, 'linux/src/bin/fixture-render.rs'), 'fn main() {}');
     for (const [hasGpu, modules] of [[false, {}], [true, {}], [false, { sky: ['sky'] }]]) {
       const app = { dir, workspace: dir, target: resolve(dir, 'target'), hasGpu, manifest: { gpu: { modules } }, crate: kind => `fixture-${kind}` };
       for (const bin of [null, 'fixture-render']) {
         const [command, ...args] = linuxBuild(app, bin);
         const built = spawnSync(command, args, { cwd: dir, env: { ...process.env, CARGO_TARGET_DIR: app.target }, encoding: 'utf8' });
         assert.equal(built.status, 0, built.stderr);
-        const binary = linuxBinary(app, bin ?? app.crate('linux'));
+        const binary = linuxBinary(app, bin ?? undefined);
         assert.ok(existsSync(binary), `${args.join(' ')} did not produce ${binary}`);
         assert.equal(spawnSync(binary).status, 0);
       }
@@ -56,6 +94,35 @@ test('Linux build commands put primary and alternate binaries where the driver r
       const target = hasGpu || Object.keys(modules).length ? [bakeTarget('linux')] : [];
       assert.equal(linuxBinary(app), resolve(app.target, ...target, HOST_DEV, 'fixture-linux'));
     }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+}, 60000);
+
+test('the Linux build refuses an app with no host, builds only the host it names, and fails when Cargo leaves none there', () => {
+  const dir = realpathSync(mkdtempSync(resolve(import.meta.dir, '../target/linux-build-'))), name = basename(dir);
+  const write = (path, text) => { mkdirSync(dirname(resolve(dir, path)), { recursive: true }); writeFileSync(resolve(dir, path), text); };
+  const build = () => spawnSync(process.execPath, ['scripts/build-linux.mjs', dir], { cwd: resolve(import.meta.dir, '..'), encoding: 'utf8', env: { ...process.env, CARGO_TARGET_DIR: resolve(dir, 'target') } });
+  const render = `[package]\nname = "${name}-linux"\nversion = "0.1.0"\nedition = "2021"\n[[bin]]\nname = "${name}-render"\npath = "src/bin/render.rs"\n`;
+  try {
+    write('app.contract', 'component App\n  view\n    text "hello"\n');
+    write('Cargo.toml', `[workspace]\nresolver = "2"\nmembers = ["linux"]\n[patch.crates-io]\n${patchLines(dir).join('\n')}\n`);
+    write('rust-toolchain.toml', readFileSync(resolve(import.meta.dir, '../rust-toolchain.toml'), 'utf8'));
+    write('linux/Cargo.toml', render);
+    write('linux/src/bin/render.rs', 'fn main() {}\n');
+    assert.equal(spawnSync('cargo', ['generate-lockfile', '--offline'], { cwd: dir }).status, 0);
+    const refused = build();
+    assert.deepEqual([refused.status, refused.stdout, refused.stderr], [1, '', `${name} has no Linux host: ${name}-linux builds no binary from src/main.rs (it builds ${name}-render)\n`]);
+    assert.equal(existsSync(resolve(dir, 'target')), false, 'nothing was compiled');
+    write('linux/Cargo.toml', `${render}[[bin]]\nname = "desktop"\npath = "src/main.rs"\n`);
+    write('linux/src/main.rs', 'fn main() {}\n');
+    const host = resolve(dir, 'target', HOST_DEV, 'desktop'), built = build();
+    assert.equal(built.status, 0, built.stderr);
+    assert.equal(built.stdout.split('\n')[0], host);
+    assert.deepEqual([existsSync(host), existsSync(resolve(dir, 'target', HOST_DEV, `${name}-render`))], [true, false]);
+    // Cargo configured to build for a named target writes under that target's directory, where the driver does not read.
+    rmSync(resolve(dir, 'target'), { recursive: true });
+    write('.cargo/config.toml', `[build]\ntarget = "${bakeTarget('linux')}"\n`);
+    const elsewhere = build();
+    assert.deepEqual([elsewhere.status, elsewhere.stdout, elsewhere.stderr.endsWith(`the Linux build did not make ${host}\n`)], [1, '', true]);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }, 60000);
 

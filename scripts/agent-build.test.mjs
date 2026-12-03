@@ -1377,7 +1377,7 @@ for (const [form, dependencies, api, bundleApi = 30] of [
       ['other', '[dependencies]\nshared = { path = "../shared", features = ["js"] }'],
       ['macros', '[lib]\nproc-macro = true\n[dependencies]\nexact-js = { path = "../js" }']]) {
       mkdirSync(resolve(dir, name, 'src'), { recursive: true });
-      writeFileSync(resolve(dir, name, 'src/lib.rs'), '');
+      writeFileSync(resolve(dir, name, 'src', name === 'linux' ? 'main.rs' : 'lib.rs'), name === 'linux' ? 'fn main() {}\n' : '');
       if (deps !== null) writeFileSync(resolve(dir, name, 'Cargo.toml'), `[package]\nname = "${name === 'js' ? 'exact-js' : name}"\nversion = "0.1.0"\n${deps}\n`);
     }
     // Cargo resolves local fixture crates; the stand-in records the build without compiling them.
@@ -1385,7 +1385,7 @@ for (const [form, dependencies, api, bundleApi = 30] of [
     expect(metadata.status).toBe(0);
     writeFileSync(resolve(tools, 'rustup'), '#!/bin/sh\necho aarch64-linux-android\n', { mode: 0o755 });
     writeFileSync(resolve(tools, 'cargo'), `#!${process.execPath}
-import { writeFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 if (process.argv[2] === 'tree') {
   writeFileSync(${JSON.stringify(resolve(dir, 'tree-call'))}, JSON.stringify(process.argv.slice(2)));
@@ -1396,7 +1396,7 @@ if (process.argv[2] === 'metadata') {
   writeFileSync(${JSON.stringify(resolve(dir, 'metadata-call'))}, JSON.stringify(process.argv.slice(2)));
   console.log(${JSON.stringify(metadata.stdout)});
 }
-else writeFileSync(${JSON.stringify(resolve(dir, 'cargo-call'))}, JSON.stringify({ args: process.argv.slice(2), env: process.env }));
+else { writeFileSync(${JSON.stringify(resolve(dir, 'cargo-call'))}, JSON.stringify({ args: process.argv.slice(2), env: process.env })); mkdirSync(${JSON.stringify(resolve(dir, 'target/aarch64-linux-android/host-dev'))}, { recursive: true }); writeFileSync(${JSON.stringify(resolve(dir, 'target/aarch64-linux-android/host-dev', basename(dir) + '-linux'))}, ''); } // the build recorded, and the host a real one leaves
 `, { mode: 0o755 });
     const built = spawnSync(process.execPath, ['scripts/agent-android.mjs', 'build', dir], { encoding: 'utf8', env: {
       ...process.env, PATH: tools + delimiter + process.env.PATH, ANDROID_NDK_HOME: dir,
