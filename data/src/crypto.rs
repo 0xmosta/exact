@@ -22,7 +22,7 @@ use exact_runner::{DataError, Store};
 /// executor's label (`typescript`, `rust`) as the nonce, zero-padded to 12
 /// bytes, and the block counter from 0. Each draw takes the next bytes, in
 /// order; none is reused. The browser realms' copy is `agentStream` in
-/// `host/web/storage-environment.js`; both are held to the same bytes.
+/// `host/web/agent-stream.js`; both are held to the same bytes.
 #[derive(Clone, Debug)]
 pub struct AgentStream {
     state: [u32; 16],

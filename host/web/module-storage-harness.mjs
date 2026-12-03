@@ -44,10 +44,10 @@ export async function moduleRealm(script, {
   };
   try {
     stageHostHelpers(dir);
-    for (const name of ['module-glue.js', 'module-worker.js', 'storage.js', 'grant-admission.js', 'faults.js', 'navigation.js']) writeFileSync(resolve(dir, name), hostFixtureFile(resolve(ROOT, 'host/web', name)));
+    for (const name of ['module-glue.js', 'module-worker.js', 'agent-stream.js', 'storage.js', 'grant-admission.js', 'faults.js', 'navigation.js']) writeFileSync(resolve(dir, name), hostFixtureFile(resolve(ROOT, 'host/web', name)));
     writeFileSync(resolve(dir, 'storage-environment.js'), `export const directories = Object.freeze({ data: 'app:/data', cache: 'app:/cache', temporary: 'app:/tmp' });
 export const storageKey = () => ${JSON.stringify(key)}; export const agentStorageRefusal = 'no store'; export const agentReads = ['readdir']; export const emptyRead = () => []; export const agentSeed = () => null;
-export const agentStream = () => null; export const keyStore = () => ({}); export const now = () => 0;
+export const keyStore = () => ({}); export const now = () => 0;
 export { refuseCodeFromStrings } from ${JSON.stringify(resolve(ROOT, 'host/web/storage-environment.js'))};`);
     writeFileSync(resolve(dir, 'storage-fs.js'), `const nextTask = () => ${taskDelayedStorage ? `new Promise(resolve => {
   const channel = new MessageChannel();

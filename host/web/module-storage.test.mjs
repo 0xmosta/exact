@@ -268,10 +268,10 @@ test('a parked answer is asked again after another answer delivers its storage',
   const saved = Object.fromEntries(['fetch', 'document', 'location'].map(name => [name, Object.getOwnPropertyDescriptor(globalThis, name)]));
   try {
     stageHostHelpers(dir);
-    for (const name of ['module-glue.js', 'storage.js', 'grant-admission.js', 'faults.js', 'navigation.js']) writeFileSync(resolve(dir, name), hostFixtureFile(resolve(ROOT, 'host/web', name)));
+    for (const name of ['module-glue.js', 'agent-stream.js', 'storage.js', 'grant-admission.js', 'faults.js', 'navigation.js']) writeFileSync(resolve(dir, name), hostFixtureFile(resolve(ROOT, 'host/web', name)));
     writeFileSync(resolve(dir, 'storage-environment.js'), `export const directories = Object.freeze({ data: 'app:/data', cache: 'app:/cache', temporary: 'app:/tmp' });
 export const storageKey = () => 'k'; export const agentStorageRefusal = 'no store'; export const agentReads = []; export const emptyRead = () => []; export const agentSeed = () => null;
-export const agentStream = () => null; export const keyStore = () => ({}); export const now = () => 0;
+export const keyStore = () => ({}); export const now = () => 0;
 export { refuseCodeFromStrings } from ${JSON.stringify(resolve(ROOT, 'host/web/storage-environment.js'))};`);
     // Each read lands when the test says, in the order issued.
     writeFileSync(resolve(dir, 'storage-fs.js'), `export const createFileSystem = () => ({

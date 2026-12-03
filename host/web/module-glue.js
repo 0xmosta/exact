@@ -2,7 +2,8 @@
 // LLP 1027.000 D3. Trusted app code, NOT a security sandbox. No page or
 // guest builtin is patched. Loaded only after the page's first pixel.
 import { bindAnswerStorage, createStorage, finishLetGo } from './storage.js';
-import { agentSeed, agentStream, keyStore, refuseCodeFromStrings, storageKey } from './storage-environment.js';
+import { agentSeed, keyStore, refuseCodeFromStrings, storageKey } from './storage-environment.js';
+import { agentStream } from './agent-stream.js';
 import { admittingGrant, grantError, sameGrantDeclaration, scopedGrantSet } from './grant-admission.js';
 import { faultMatches } from './faults.js';
 const decoder = new TextDecoder('utf-8', { fatal: true });

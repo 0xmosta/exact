@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { webCompiler } from './module.mjs';
 import { renderer } from './render.mjs';
-import { agentStream } from '../web/storage-environment.js';
+import { agentStream } from '../web/agent-stream.js';
 
 const root = resolve(import.meta.dir, '../..');
 

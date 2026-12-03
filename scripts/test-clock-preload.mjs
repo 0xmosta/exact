@@ -9,7 +9,7 @@
 //   EXACT_TEST_EPOCH     Unix ms or ISO-8601 date (default 2026-01-01T00:00:00.000Z)
 //   EXACT_TEST_SEED      Unsigned 32-bit integer seed for Math.random() (default 1)
 //   EXACT_TEST_TIME_ZONE IANA time zone (default UTC; sets process.env.TZ)
-import { agentStream } from '../host/web/storage-environment.js';
+import { agentStream } from '../host/web/agent-stream.js';
 
 const DEFAULT_EPOCH = 1767225600000;
 const tz = process.env.EXACT_TEST_TIME_ZONE ?? 'UTC';

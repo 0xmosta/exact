@@ -4,15 +4,13 @@
 // (`ts-random`) stay deterministic and isolated from `crypto.randomUUID()`
 // (`typescript`) (LLP 1195.000 D2.5).
 import { answering } from './ts-fetch.js';
-import { agentMode } from './rt.js';
-import { agentSeed, agentStream } from './storage-environment.js';
+import { agentSeed } from './clock.js';
+import { agentStream } from './agent-stream.js';
 
-if (agentMode() && !globalThis.__exactRender) {
-  const seed = agentSeed();
-  if (seed !== null) {
-    answering.entropy = Object.assign(agentStream(seed, 'typescript'), { seed });
-    answering.random = Object.assign(agentStream(seed, 'ts-random'), { seed });
-    answering.randomInit = Object.assign(agentStream(seed, 'ts-init'), { seed });
-    answering.processStream = agentStream(seed, 'process');
-  }
+const seed = agentSeed();
+if (seed >= 0) {
+  answering.entropy = Object.assign(agentStream(seed, 'typescript'), { seed });
+  answering.random = Object.assign(agentStream(seed, 'ts-random'), { seed });
+  answering.randomInit = Object.assign(agentStream(seed, 'ts-init'), { seed });
+  answering.processStream = agentStream(seed, 'process');
 }

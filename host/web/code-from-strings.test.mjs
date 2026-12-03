@@ -135,7 +135,7 @@ test("exactProcess() returns a frozen per-document id inside answers, determinis
   delete globalThis.__exactRender;
   try {
     const { exactProcess, answering, appGlobal } = await import(pathToFileURL(resolve(dir, 'ts-fetch.js')).href);
-    const { agentStream } = await import('./storage-environment.js');
+    const { agentStream } = await import('./agent-stream.js');
     expect(() => exactProcess()).toThrow('exactProcess() is unavailable during module initialization');
     answering.call = { settled: false };
     const first = exactProcess(), second = appGlobal.exactProcess();

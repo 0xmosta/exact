@@ -12,6 +12,10 @@ import { createGrantSet, createRequestExecutor } from './admission.js';
 import { appDigest, suiteBrowser } from '../../scripts/agent-launch.mjs';
 
 const ROOT = resolve(import.meta.dir, '../..');
+// The module with no sections, which `install` compiles and finds no import in, and a loader of it with an empty
+// bind plan: these tests stub the instance.
+const EMPTY_WASM = Uint8Array.of(0, 0x61, 0x73, 0x6d, 1, 0, 0, 0);
+const loadEmpty = async path => path.endsWith('.wasm') ? EMPTY_WASM : new ArrayBuffer(0);
 // A fixture's setup can throw before the `try` that removes its directory.
 const scratches = [];
 const scratch = (prefix) => { const dir = mkdtempSync(resolve(tmpdir(), prefix)); scratches.push(dir); return dir; };
@@ -22,9 +26,8 @@ test('a store reader shows its declared placeholder until its Rust source is rea
     const path = new URL(request.url).pathname;
     if (path === '/') return new Response('<div id="exact-root"></div>', { headers: { 'content-type': 'text/html' } });
     if (path.endsWith('/names.js')) return new Response('export const sourceTypes = {};', { headers: { 'content-type': 'text/javascript' } });
-    const local = resolve(ROOT, '.' + path);
-    const file = existsSync(local) ? local : resolve(ROOT, 'host/web', basename(path));
-    return new Response(hostFixtureFile(file), { headers: { 'content-type': 'text/javascript' } });
+    const file = [resolve(ROOT, '.' + path), resolve(ROOT, 'host/web', basename(path))].find(candidate => existsSync(candidate));
+    return file ? new Response(hostFixtureFile(file), { headers: { 'content-type': 'text/javascript' } }) : new Response(null, { status: 404 });
   } });
   const browser = await suiteBrowser();
   try {
@@ -143,7 +146,8 @@ impl DataSource for Reader {
     server = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(request) {
       const path = new URL(request.url).pathname;
       if (path === '/rust/wasm/app.module.wasm') await gate.promise;
-      return new Response(Bun.file(resolve(dist, path === '/' ? 'index.html' : path.slice(1))));
+      const file = Bun.file(resolve(dist, path === '/' ? 'index.html' : path.slice(1)));
+      return await file.exists() ? new Response(file) : new Response(null, { status: 404 });
     } });
     browser = await suiteBrowser();
     const page = await browser.newPage(), errors = [];
@@ -259,9 +263,9 @@ test("a Rust source's store read reaches rt.js whether its call answers or fails
     const module = await import(`${pathToFileURL(resolve(dir, 'rust-data.js')).href}?readers=${Date.now()}`);
     const kept = [], data = { q: [] }, store = { map: new Map(), set(...write) { kept.push(write); } }, failed = { failed: 3, message: 'refused' };
     abi = 9;
-    await expect(module.install(data, { reader: '' }, async () => new ArrayBuffer(0))).rejects.toThrow('Rust module ABI 9 is not 12');
-    abi = 12;
-    await module.install(data, { reader: '' }, async () => new ArrayBuffer(0));
+    await expect(module.install(data, { reader: '' }, loadEmpty)).rejects.toThrow('Rust module ABI 9 is not 13');
+    abi = 13;
+    await module.install(data, { reader: '' }, loadEmpty);
     for (const mode of ['default', 'no-store', 'reload', 'no-cache', 'force-cache', 'only-if-cached']) {
       cache = mode;
       expect(data.answer('reader', [], store).req.cache).toBe(mode);
@@ -396,7 +400,7 @@ test("a Rust source's store read reaches rt.js whether its call answers or fails
     // TypeScript source reads and throws: one failure, its read told once and nothing of it left for the next.
     let tsRead = false, tsForced = false;
     const mixed = { q: [], rustSources: new Set(['reader']), overlay: (source) => `${source}: app.ts's overlay`, ts: (_source, _args, _store, _target, _mutation, forced) => { tsForced = forced; tsRead = true; throw new Error('the TypeScript source threw'); }, threwRead: () => [tsRead, tsRead = false][0] };
-    await module.install(mixed, { reader: '', note: '' }, async () => new ArrayBuffer(0));
+    await module.install(mixed, { reader: '', note: '' }, loadEmpty);
     expect(() => mixed.answer('note', [], store, 'resource', false, true)).toThrow('the TypeScript source threw');
     expect(tsForced).toBe(true);
     expect([mixed.threwRead(), mixed.threwRead()]).toEqual([true, false]);
@@ -469,7 +473,7 @@ export function streamed(req, _grants, message) {
   try {
     const module = await import(pathToFileURL(resolve(dir, 'rust-data.js')).href);
     const data = { q: [] };
-    await module.install(data, {}, async () => new ArrayBuffer(0));
+    await module.install(data, {}, loadEmpty);
     const heard = {};
     for (const longPoll of [undefined, { cursor: 'since', from: 'seq', sameCursorEvent: false }]) {
       const messages = [];
@@ -617,19 +621,24 @@ test('a Rust call after a refused or trapped one runs in a fresh instance', asyn
       },
     } };
   };
+  // The module `install` compiled, and the one each later instance is made from.
+  let compiled;
+  const later = [];
   const [instantiate, Instance] = [WebAssembly.instantiate, WebAssembly.Instance];
-  WebAssembly.instantiate = async () => ({ instance: instance(), module: 'compiled' });
-  WebAssembly.Instance = function (module) { expect(module).toBe('compiled'); return instance(); };
+  WebAssembly.instantiate = async module => { compiled = module; return instance(); };
+  WebAssembly.Instance = function (module) { later.push(module); return instance(); };
   try {
     const module = await import(pathToFileURL(resolve(dir, 'rust-data.js')).href);
     const data = { q: [] }, store = { map: new Map(), set() {} };
-    await module.install(data, { count: '', refused: '', trapped: '' }, async () => new ArrayBuffer(0));
+    await module.install(data, { count: '', refused: '', trapped: '' }, loadEmpty);
     expect(data.answer('count', [], store).v).toBe('0');
     expect(() => data.answer('refused', [], store)).toThrow('Rust module rejected the call');
     expect(data.answer('count', [], store).v).toBe('0');
     expect(() => data.answer('trapped', [], store)).toThrow('unreachable');
     expect(data.answer('count', [], store).v).toBe('0');
     expect(instances).toBe(3);
+    expect(compiled).toBeInstanceOf(WebAssembly.Module);
+    expect(later.map(module => module === compiled)).toEqual([true, true]);
     expect(data.logic.exports.exact_logic_abi()).toBe(13);
   } finally {
     [WebAssembly.instantiate, WebAssembly.Instance] = [instantiate, Instance];
@@ -668,7 +677,7 @@ test('a refused wasm allocation reports the byte count and operation before crea
   try {
     const module = await import(pathToFileURL(resolve(dir, 'rust-data.js')).href);
     const oversizedPlan = new ArrayBuffer(64);
-    await expect(module.install({ q: [] }, {}, async p => p.endsWith('.plan') ? oversizedPlan : new ArrayBuffer(0)))
+    await expect(module.install({ q: [] }, {}, async path => path.endsWith('.plan') ? oversizedPlan : EMPTY_WASM))
       .rejects.toThrow('Rust module refused to allocate 73 bytes for operation 1');
   } finally {
     WebAssembly.instantiate = instantiate;

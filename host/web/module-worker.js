@@ -4,7 +4,8 @@
 // security sandbox. Values cross as messages; the page's runner commits.
 // Loaded only after the page's first pixel, by module-glue.js.
 import { bindAnswerStorage, createStorage, finishLetGo } from './storage.js';
-import { agentStream, keyStore, refuseCodeFromStrings } from './storage-environment.js';
+import { keyStore, refuseCodeFromStrings } from './storage-environment.js';
+import { agentStream } from './agent-stream.js';
 import { sameGrantDeclaration } from './grant-admission.js';
 
 // Taken before `init` evaluates the prelude, which wraps `Promise.prototype.then` for app code.
