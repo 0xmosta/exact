@@ -166,8 +166,9 @@ test('template icons follow their controls in forced colours in both web rendere
         expect(pixel('ref-plain', 1)).toBe(canvas);
         expect(pixel('ref-visited', 6)).not.toBe(pixel('ref-unvisited', 6));
         expect(pixel('ref-disabled', 6)).not.toBe(pixel('ref-plain', 6));
-        // A disabled selected tab keeps SelectedItemText over SelectedItem: GrayText there is unreadable in the dark palette.
-        expect(pixel('ref-disabled-selected', 6)).toBe(pixel('ref-selected', 6));
+        // A disabled selected tab is Canvas ink on a GrayText chip, the colour of a disabled button's ink.
+        expect(pixel('ref-disabled-selected', 1)).toBe(pixel('ref-disabled', 6));
+        expect(pixel('ref-disabled-selected', 6)).toBe(canvas);
         if (colorScheme === 'dark') expect(pixel('ref-selected', 6)).not.toBe(pixel('ref-plain', 6));
         expect(pixel('ref-full-colour', 6)).toBe('208,32,128,255');
         expect(pixel('ref-full-raster', 6)).toBe('208,32,128,255');

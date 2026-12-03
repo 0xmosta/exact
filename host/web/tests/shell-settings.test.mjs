@@ -13,6 +13,7 @@ import { resolve } from 'node:path';
 import { cdpBrowser, chromium } from '../../../scripts/agent-launch.mjs';
 import { withLook } from '../look.mjs';
 import { need } from '../../../scripts/coverage.mjs';
+import { decodePng } from '../../../scripts/png.mjs';
 import { readyPage } from './page.mjs';
 import { fileURLToPath } from 'node:url';
 
@@ -21,6 +22,8 @@ const { unavailable } = chromium();
 const check = need('chrome', unavailable);
 
 const sheet = () => withLook(readFileSync(resolve(WEB, 'index.html'), 'utf8')).match(/<style>[\s\S]*?<\/style>/)[0];
+// A segment or tab as the hosts write it, its label large and bold so some pixel of a stem is whole ink.
+const segment = (role, id, on, state = '', label = 'Day') => `<button type="button" role="${role}" ${role === 'tab' ? 'aria-selected' : 'aria-checked'}="${on}" data-native data-button-style="bordered" id="${id}" style="font-size:40px;font-weight:700" ${state}><span data-exact-text id="${id}-label">${label}</span></button>`;
 const body = `
 <div id="exact-root">
   <main id="nav" navigationKey="1" navigationBack="back" style="display:flex;flex-direction:column;height:300px">
@@ -30,7 +33,14 @@ const body = `
     </div>
     <div role="tablist" id="tabs"><button type="button" role="tab" aria-controls="p1" aria-selected="true" data-native data-button-style="bordered" id="tab">Inbox</button></div>
   </main>
-  <div role="radiogroup" id="group"><button type="button" role="radio" aria-checked="true" data-native data-button-style="bordered" id="chosen">Day</button><button type="button" role="radio" aria-checked="false" data-native data-button-style="bordered" id="other">Week</button></div>
+  <div id="selection-fixture">
+    <div role="radiogroup" id="group" style="display:flex">${segment('radio', 'chosen', true)}${segment('radio', 'other', false)}</div>
+    <div role="radiogroup" style="display:flex">${segment('radio', 'disabled-chosen', true, 'disabled', '<span style="color:GrayText">Day</span>')}${segment('radio', 'disabled-other', false, 'disabled')}</div>
+    <div role="tablist">${segment('tab', 'disabled-content-tab', true, 'disabled')}</div>
+    <div role="tablist" style="display:flex">${segment('tab', 'bar-tab', true, 'aria-controls="inbox"')}${segment('tab', 'disabled-bar-tab', true, 'aria-controls="inbox" disabled')}${segment('tab', 'disabled-other-tab', false, 'aria-controls="inbox" disabled')}</div>
+    <div role="tablist" data-exact-sidebar-tabs>${segment('tab', 'side-tab', true, 'aria-controls="inbox"')}${segment('tab', 'disabled-side-tab', true, 'aria-controls="inbox" disabled')}</div>
+    <div role="tabpanel" id="inbox" hidden></div>
+  </div>
   <button type="button" data-native data-button-style="bordered" id="button" style="display:grid"><img alt="" data-symbol-source="symbol:add" id="symbol"><span data-exact-text>Add</span></button>
   <button type="button" id="bare"><img alt="" id="in-button"></button>
   <a data-view href="/x" id="link"><img alt="" id="in-link"></a>
@@ -48,6 +58,9 @@ const body = `
 <script type="module">
   import { navigation } from './navigation.js';
   const root = document.getElementById('exact-root');
+  // What an author wrote on two labels: a colour on one, and a ground behind a run of another colour.
+  document.getElementById('chosen-label').style.color = 'rgb(255, 0, 0)';
+  document.getElementById('disabled-chosen-label').style.backgroundColor = 'rgb(0, 0, 255)';
   navigation.connect(root, () => false, () => {});
   navigation.project(root, () => {});
   window.drags = [];
@@ -109,6 +122,22 @@ const css = (evaluate, id, property, pseudo) => evaluate(`css(${JSON.stringify(i
 const prefer = (call, features) => call('Emulation.setEmulatedMedia', { features: Object.entries({ 'prefers-color-scheme': 'light', ...features }).map(([name, value]) => ({ name, value })) });
 const opaque = (color) => /^rgb\(/.test(color);
 
+// The ground just inside a button's box (clear of a tab's 8 px padding), the ink of its label (the pixel farthest from
+// the ground in luminance), and the WCAG contrast ratio between them, as painted.
+function sampleButton({ width, data }, [left, top, right, bottom]) {
+  const pixel = (x, y) => { const i = (y * width + x) * 4; return [...data.subarray(i, i + 3)]; };
+  const linear = v => v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+  const luminance = ([r, g, b]) => 0.2126 * linear(r / 255) + 0.7152 * linear(g / 255) + 0.0722 * linear(b / 255);
+  const ground = pixel(left + 3, Math.floor((top + bottom) / 2)), base = luminance(ground);
+  let ink = ground, distance = 0;
+  for (let y = top + 5; y < bottom - 5; y++) for (let x = left + 5; x < right - 5; x++) {
+    const rgb = pixel(x, y), difference = Math.abs(luminance(rgb) - base);
+    if (difference > distance) { ink = rgb; distance = difference; }
+  }
+  const foreground = luminance(ink);
+  return { ground, ink, contrast: (Math.max(base, foreground) + 0.05) / (Math.min(base, foreground) + 0.05) };
+}
+
 check(`a material the host paints honours the person's settings: opaque with Reduce Transparency, the browser's own controls under forced colours`, () => inChrome(async (evaluate, call) => {
   // The neutral bar is opaque and unblurred before any setting changes.
   expect(await css(evaluate, 'bar', 'backdropFilter')).toBe('none');
@@ -135,12 +164,44 @@ check(`a material the host paints honours the person's settings: opaque with Red
   expect(await css(evaluate, 'select', 'appearance')).toBe('auto');
   expect((await css(evaluate, 'select', 'backgroundImage')).split(', ').every((layer) => layer === 'none')).toBe(true); // no layer draws a chevron beside the browser's own
   expect(await css(evaluate, 'progress', 'appearance')).toBe('auto');
-  // The chosen segment and the selected tab are the system's selection, which their neighbours are not.
-  for (const id of ['chosen', 'tab']) expect([id, await css(evaluate, id, 'forcedColorAdjust')]).toEqual([id, 'none']);
-  expect(await css(evaluate, 'chosen', 'backgroundColor')).not.toBe(await css(evaluate, 'other', 'backgroundColor'));
   // The spinner, which no browser draws, is a ring of borders: a gradient would be gone.
   expect(await css(evaluate, 'spinner', 'backgroundImage', '::before')).toBe('none');
   expect(parseFloat(await css(evaluate, 'spinner', 'borderLeftWidth', '::before'))).toBeGreaterThan(0);
+  // A selected segment or tab is the system's selection over the look and over what its label's author wrote, and a
+  // disabled one is `Canvas` text on a `GrayText` chip: sampled as painted, in both of Chromium's palettes.
+  for (const id of ['chosen', 'tab']) expect([id, await css(evaluate, id, 'forcedColorAdjust')]).toEqual([id, 'none']);
+  await call('Emulation.setDeviceMetricsOverride', { width: 600, height: 900, deviceScaleFactor: 1, mobile: false });
+  const cases = [
+    ['chosen', 'SelectedItem', 'SelectedItemText'], ['bar-tab', 'SelectedItem', 'SelectedItemText'], ['side-tab', 'SelectedItem', 'SelectedItemText'],
+    ['disabled-chosen', 'GrayText', 'Canvas'], ['disabled-content-tab', 'GrayText', 'Canvas'], ['disabled-bar-tab', 'GrayText', 'Canvas'], ['disabled-side-tab', 'GrayText', 'Canvas'],
+    // An unselected one has no fill, which is what tells the selected one beside it.
+    ['other', 'Canvas', 'ButtonText'], ['disabled-other', 'Canvas', 'GrayText'], ['disabled-other-tab', 'Canvas', 'GrayText'],
+  ];
+  for (const scheme of ['light', 'dark']) {
+    await prefer(call, { 'forced-colors': 'active', 'prefers-color-scheme': scheme });
+    const { palette, boxes } = await evaluate(`(() => {
+      const probe = document.body.appendChild(document.createElement('span'));
+      probe.style.forcedColorAdjust = 'none';
+      const palette = Object.fromEntries(['SelectedItem', 'SelectedItemText', 'GrayText', 'Canvas', 'ButtonText'].map(name => {
+        probe.style.color = name;
+        return [name, getComputedStyle(probe).color.match(/[0-9]+/g).map(Number)];
+      }));
+      probe.remove();
+      const boxes = Object.fromEntries([...document.querySelectorAll('#selection-fixture button')].map(button => {
+        const { left, top, right, bottom } = button.getBoundingClientRect();
+        return [button.id, [Math.ceil(left), Math.ceil(top), Math.floor(right), Math.floor(bottom)]];
+      }));
+      return { palette, boxes };
+    })()`);
+    const shot = decodePng(Buffer.from((await call('Page.captureScreenshot', { format: 'png' })).data, 'base64'));
+    for (const [id, fill, text] of cases) {
+      const { ground, ink, contrast } = sampleButton(shot, boxes[id]);
+      expect([scheme, id, ground, ink]).toEqual([scheme, id, palette[fill], palette[text]]);
+      expect(contrast, `${scheme} ${id}`).toBeGreaterThanOrEqual(4.5);
+    }
+    // The look's shadow under the chip is gone with its fill, and the ground its author wrote behind a label.
+    expect([scheme, await css(evaluate, 'disabled-chosen', 'boxShadow'), await css(evaluate, 'chosen', 'boxShadow'), await css(evaluate, 'disabled-chosen-label', 'backgroundColor')]).toEqual([scheme, 'none', 'none', 'rgba(0, 0, 0, 0)']);
+  }
 }), 60000);
 
 check(`the shell carries the resets a careful web app ships`, () => inChrome(async (evaluate) => {
