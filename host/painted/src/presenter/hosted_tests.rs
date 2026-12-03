@@ -1228,3 +1228,137 @@ fn native_fields_honor_explicit_color_inherit_and_unset() {
     assert_eq!(fields[3].look[6], red);
     assert_eq!(fields[4].look[6], red);
 }
+
+/// Regression for #2994: tapping a hosted input inside an open modal dialog
+/// after another control focuses it and opens the keyboard, while inert
+/// fields behind the modal (or behind a stacked modal) stay rejected and
+/// flagged INERT and are excluded from IME Next traversal.
+#[test]
+fn a_hosted_field_inside_an_open_modal_dialog_takes_focus_while_inert_fields_do_not() {
+    let (_shell, _hosting) = shell();
+    const SOURCE: &str = r##"component DialogField
+  state name = ""
+  action openOuter
+    showModal("outer")
+  action openInner
+    showModal("inner")
+  action closeInner
+    close("inner")
+  action closeOuter
+    close("outer")
+  action noop
+    name = name
+  action edit(v: string)
+    name = v
+  view
+    column width=320 height=480 background-color="#ffffff" padding=16 gap=8
+      input testId="bg" width=240
+      button "Open" press=openOuter testId="open" height=36
+      dialog id="outer" closedby="any" aria-label="Name" width="100%" height=260 background-color="#ffffff" padding=16
+        button "First" press=noop testId="first" height=36
+        input value=name input=edit aria-label="Name" testId="field" width=240
+        button "Inner" press=openInner testId="open-inner" height=36
+        button "Done" press=closeOuter testId="close-outer" height=36
+      dialog id="inner" closedby="any" aria-label="Confirm" width=240 height=120 background-color="#ffffff" padding=16
+        button "Close" press=closeInner testId="close-inner" height=36
+      input testId="after" width=240
+      text name testId="log" height=20
+"##;
+    let mut p = boot(SOURCE);
+    p.serve_requests();
+    p.serve_windows(Box::new(crate::presenter::drag_out_tests::Blank));
+    let (bg, first, field, after) = (
+        id(&p, "bg"),
+        id(&p, "first"),
+        id(&p, "field"),
+        id(&p, "after"),
+    );
+    let _ = told(&mut p);
+
+    let click = |p: &mut Presenter<()>, name: &str| {
+        tap(p, name);
+        p.run_commands(|| ());
+        settle(p);
+    };
+
+    // Open the outer modal dialog: opening focus goes to its first control, not the field.
+    click(&mut p, "open");
+    assert_eq!(p.focus(), Some(first));
+    assert!(p.alert_inert(), "outer modal dialog is open");
+    let fields = told(&mut p);
+    let by_id = |target: ViewId| fields.iter().find(|f| f.id == target).unwrap();
+    assert_ne!(
+        by_id(bg).flags & INERT,
+        0,
+        "background field behind modal dialog is INERT"
+    );
+    assert_ne!(
+        by_id(after).flags & INERT,
+        0,
+        "trailing background field behind modal dialog is INERT"
+    );
+    assert_eq!(
+        by_id(field).flags & (PLACED | INERT),
+        PLACED,
+        "field inside active modal dialog is placed and live"
+    );
+    assert_eq!(
+        by_id(field).look[0] & FOLLOWED,
+        0,
+        "inert background field after the dialog does not mark the dialog field FOLLOWED"
+    );
+
+    // Hit-testing finds the live field inside the modal dialog and ignores the background field.
+    let (fx, fy, fw, fh) = p.rect_of(field).unwrap();
+    assert_eq!(
+        p.reader_under(fx + fw / 2.0, fy + fh / 2.0, 1.0)[2],
+        field as i32
+    );
+    let (bx, by, bw, bh) = p.rect_of(bg).unwrap();
+    assert_eq!(p.reader_under(bx + bw / 2.0, by + bh / 2.0, 1.0)[2], 0);
+
+    // Focusing the background field is refused; focus stays on `first` and keyboard stays hidden.
+    let _ = keyboard(&mut p);
+    p.reader_field_focused(bg, 0, true, 1.0);
+    assert_eq!(p.focus(), Some(first));
+    assert_eq!(keyboard(&mut p), Some((0, 0)));
+
+    // Tapping the field inside the open modal focuses it, opens the keyboard, and accepts edits.
+    p.reader_field_focused(field, 0, true, 2.0);
+    assert_eq!(p.focus(), Some(field));
+    assert_eq!(keyboard(&mut p), Some((1, field as i32)));
+    p.reader_field_edited(field, (0, 1), "Ana", (3, 3), 3.0);
+    assert_eq!(log(&p), "Ana");
+    // IME Next does not jump to the inert background field `after`.
+    p.reader_field_action(field, 0, field_action::NEXT, 4.0);
+    assert_eq!(p.focus(), None);
+    // Re-focus the dialog field before opening a stacked modal.
+    p.reader_field_focused(field, 0, true, 5.0);
+    assert_eq!(p.focus(), Some(field));
+
+    // Opening another modal replaces the first, making the first modal's field inert.
+    click(&mut p, "open-inner");
+    let stacked = told(&mut p);
+    let outer_field = stacked.iter().find(|f| f.id == field).unwrap();
+    assert_ne!(
+        outer_field.flags & INERT,
+        0,
+        "field outside the active modal dialog is INERT"
+    );
+    let _ = keyboard(&mut p);
+    p.reader_field_focused(field, 0, true, 6.0);
+    assert_ne!(p.focus(), Some(field));
+    assert_eq!(keyboard(&mut p), Some((0, 0)));
+
+    // Closing the active modal makes the background field live and focusable again.
+    click(&mut p, "close-inner");
+    assert!(!p.alert_inert());
+    let restored = told(&mut p);
+    assert_eq!(
+        restored.iter().find(|f| f.id == bg).unwrap().flags & INERT,
+        0
+    );
+    p.reader_field_focused(bg, 0, true, 7.0);
+    assert_eq!(p.focus(), Some(bg));
+    assert_eq!(keyboard(&mut p), Some((1, bg as i32)));
+}

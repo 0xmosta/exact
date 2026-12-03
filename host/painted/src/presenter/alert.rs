@@ -132,6 +132,12 @@ impl<D: DataSource> Presenter<D> {
     pub(crate) fn page_inert(&self) -> bool {
         self.shape_surface_open() || self.alert_inert()
     }
+    /// Whether `id` is inert under an open top-layer surface: either a native
+    /// shape surface covers the whole view, or a modal box covers the page and
+    /// `id` lies outside the topmost modal box.
+    pub(crate) fn top_inert(&self, id: ViewId) -> bool {
+        self.shape_surface_open() || !self.alert_allows(id)
+    }
     fn open_holds_key(&self, key: NodeKey, id: ViewId) -> bool {
         let mut at = self.host.kernel().node(id);
         while let Some(node) = at {

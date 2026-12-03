@@ -85,7 +85,7 @@ impl<D: exact_runner::DataSource> Presenter<D> {
     /// press or a picture: a rested finger on it lifts the node around it.
     pub(in crate::presenter) fn drag_source_at(&mut self, x: f32, y: f32) -> Option<ViewId> {
         use exact_kernel::ControlKind as Kind;
-        if !self.lifts() || self.page_inert() {
+        if !self.lifts() || self.shape_surface_open() {
             return None;
         }
         let hit = self.hit(x, y)?;
@@ -427,7 +427,7 @@ impl<D: exact_runner::DataSource> Presenter<D> {
     /// itself (LLP 1057.001 rule 3), as AppKit's views do.
     pub(in crate::presenter) fn mouse_lift(&self, hit: NodeKey) -> Option<(NodeKey, u64)> {
         let offers = self.lifter.as_ref()?.offers;
-        if self.agent || exact_runner::agent::carried() || self.page_inert() {
+        if self.agent || exact_runner::agent::carried() || self.shape_surface_open() {
             return None;
         }
         let kernel = self.host.kernel();

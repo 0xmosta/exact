@@ -51,7 +51,7 @@ impl<D: DataSource> Presenter<D> {
     /// and `stopPropagation`; if uncanceled, the nearest `contextPopover` opens
     /// at `point`.
     pub fn context_menu_at_point(&mut self, point: (f32, f32)) {
-        if self.page_inert() {
+        if self.shape_surface_open() {
             return;
         }
         if let Some(id) = self.hit(point.0, point.1) {
@@ -62,7 +62,7 @@ impl<D: DataSource> Presenter<D> {
     /// A secondary click's default menu. Authored context menus and handlers
     /// run first; disabled, covered and hosted fields have no painted-field menu.
     pub fn edit_menu_at(&mut self, point: (f32, f32)) -> Option<EditMenu> {
-        if self.page_inert() {
+        if self.shape_surface_open() {
             return None;
         }
         let id = self.hit(point.0, point.1)?;
@@ -70,7 +70,7 @@ impl<D: DataSource> Presenter<D> {
     }
 
     pub(super) fn agent_contextmenu_at(&mut self, point: (f32, f32)) -> Result<(), String> {
-        if self.page_inert() {
+        if self.shape_surface_open() {
             return Ok(());
         }
         if let Some(id) = self.hit(point.0, point.1) {
@@ -108,12 +108,15 @@ impl<D: DataSource> Presenter<D> {
     ) -> (bool, Option<EditMenu>) {
         let held = self.modifiers();
         let asks = key == "ContextMenu" || (key == "F10" && held.shift);
-        if !asks || held.ctrl || held.alt || held.meta || self.page_inert() {
+        if !asks || held.ctrl || held.alt || held.meta || self.shape_surface_open() {
             return (false, None);
         }
         let Some(id) = self.focus else {
             return (false, None);
         };
+        if self.top_inert(id) {
+            return (false, None);
+        }
         let now = self.host.now();
         let mark = self.hatch_key_mark();
         self.hold_input(self.focus);
@@ -239,7 +242,7 @@ impl<D: DataSource> Presenter<D> {
                 break;
             }
         }
-        if prevented || self.page_inert() {
+        if prevented || self.top_inert(id) {
             return false;
         }
         if let Some((invoker_key, name)) = popover {
@@ -303,7 +306,7 @@ impl<D: DataSource> Presenter<D> {
 
     /// Whether the menu still describes the focused text field and selection.
     pub fn edit_menu_valid(&self, menu: &EditMenu) -> bool {
-        if self.page_inert() || !self.input_live(menu.key) {
+        if self.shape_surface_open() || !self.input_live(menu.key) {
             return false;
         }
         self.host.kernel().node_by_key(menu.key).is_some_and(|n| {
@@ -763,5 +766,72 @@ mod tests {
 
         // Unshifted F10 is not a context-menu key.
         assert!(!p.context_menu_key("F10", "F10", false));
+    }
+
+    #[test]
+    fn edit_menu_works_inside_a_modal_dialog_and_blocks_inert_background() {
+        let source = r##"component App
+  state bg = "background"
+  state val = "hello"
+  action open
+    showModal("sheet")
+  action setBg(v: string)
+    bg = v
+  action setVal(v: string)
+    val = v
+  view
+    column width=400 height=300 background-color="#ffffff" padding=16 gap=8
+      input testId="bg" value=bg input=setBg width=200 height=36
+      button "Open" press=open testId="open" height=36
+      dialog id="sheet" closedby="any" aria-label="Edit" width=320 height=160 background-color="#ffffff" padding=16
+        button "First" height=36
+        input testId="dlg-input" value=val input=setVal width=200 height=36
+"##;
+        let (mut p, error) = Presenter::boot_with_fixture_fonts(
+            &crate::test_plan(source),
+            (),
+            (400., 300.),
+            1.,
+            PathBuf::new(),
+            PainterChoice::Cpu,
+        )
+        .unwrap();
+        assert!(error.is_none(), "{error:?}");
+        let clipboard = Rc::new(RefCell::new(String::from("pasted")));
+        p.set_clipboard(Box::new(Memory(clipboard)));
+        p.serve_overlays();
+        p.frame();
+        let node_id = |p: &Presenter<()>, name: &str| {
+            let k = p.host.kernel();
+            k.node_by_key(k.find_by_test_id(name)[0]).unwrap().id
+        };
+        let (open, bg, dlg) = (
+            node_id(&p, "open"),
+            node_id(&p, "bg"),
+            node_id(&p, "dlg-input"),
+        );
+        let (ox, oy, ow, oh) = p.rect_of(open).unwrap();
+        p.press_at(ox + ow / 2., oy + oh / 2., 1.);
+        p.run_commands(|| ());
+        p.frame();
+        assert!(p.alert_inert());
+
+        // Background field outside the modal dialog gets no edit menu.
+        let (bx, by, bw, bh) = p.rect_of(bg).unwrap();
+        assert!(p.edit_menu_at((bx + bw / 2., by + bh / 2.)).is_none());
+
+        // Painted field inside the modal dialog opens and executes its edit menu.
+        let (dx, dy, dw, dh) = p.rect_of(dlg).unwrap();
+        let menu = p
+            .edit_menu_at((dx + dw / 2., dy + dh / 2.))
+            .expect("edit menu opens inside modal dialog");
+        assert!(p.edit_menu_valid(&menu));
+        p.edit_menu_action(&menu, EditAction::SelectAll);
+        let selected = p
+            .edit_menu_key("ContextMenu", "ContextMenu", false)
+            .1
+            .expect("ContextMenu key opens edit menu inside modal dialog");
+        p.edit_menu_action(&selected, EditAction::Paste);
+        assert_eq!(p.field_text(dlg), "pasted");
     }
 }

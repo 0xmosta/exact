@@ -234,8 +234,8 @@ impl<D: DataSource> Presenter<D> {
     pub(super) fn hosted_at(&self, hit: ViewId) -> Option<ViewId> {
         let node = self.host.kernel().node(hit)?;
         (crate::fields::hosts(&node)
-            && node.props.bool(PropId::Disabled) != Some(true)
-            && self.host.route_visibility(hit) == (false, false))
+            && !self.field_inert(hit)
+            && !self.host.route_visibility(hit).0)
             .then_some(hit)
     }
 
@@ -303,7 +303,9 @@ impl<D: DataSource> Presenter<D> {
         // The last field that can take the focus: every one before it is
         // followed by a field.
         let last = ids.iter().rposition(|id| {
-            self.focusable(*id) && self.host.route_visibility(*id) == (false, false)
+            self.focusable(*id)
+                && !self.top_inert(*id)
+                && self.host.route_visibility(*id) == (false, false)
         });
         let mut out = vec![ids.len() as i32];
         for (at, id) in ids.into_iter().enumerate() {
@@ -318,11 +320,11 @@ impl<D: DataSource> Presenter<D> {
     }
 
     /// Whether hosted field `id` takes no touch, no focus and no drag: it is
-    /// disabled, under a route that covers it, or in flight.
+    /// disabled, under a route or top-layer surface that covers it, or in flight.
     pub(crate) fn field_inert(&self, id: ViewId) -> bool {
         let disabled = (self.host.kernel().node(id))
             .is_some_and(|n| n.props.bool(PropId::Disabled) == Some(true));
-        self.host.route_visibility(id).1 || disabled || self.host.flying(id)
+        self.host.route_visibility(id).1 || disabled || self.host.flying(id) || self.top_inert(id)
     }
 
     fn field_words(
@@ -542,12 +544,13 @@ impl<D: DataSource> Presenter<D> {
         if focused {
             self.hold_input(Some(id)); // a finger on the field lets a hold of it go (presenter/held.rs)
         }
-        // Under an open surface of the top layer the page is inert (LLP
-        // 1115.001 D10): a field there is not given the focus, whatever
+        // Under an open surface of the top layer the page outside it is inert
+        // (LLP 1115.001 D10): a field there is not given the focus, whatever
         // made its view take it (a hardware key ends touch mode, and the
-        // platform then focuses the window's first focusable view). The
-        // shell is told again that no field holds it, which blurs the view.
-        if focused && self.page_inert() {
+        // platform then focuses the window's first focusable view). A field
+        // inside the active modal dialog stays live. The shell is told again
+        // that no field holds focus, which blurs a rejected view.
+        if focused && self.top_inert(id) {
             self.keyboard_changed();
             return;
         }
@@ -713,7 +716,7 @@ impl<D: DataSource> Presenter<D> {
     ///   puts the keyboard away;
     /// - Tab and Shift+Tab are the page's own Tab.
     pub fn reader_field_action(&mut self, id: ViewId, generation: u32, action: i32, now_ms: f64) {
-        if !self.hosted_live(id, generation) || !self.focusable(id) {
+        if !self.hosted_live(id, generation) || self.top_inert(id) || !self.focusable(id) {
             return;
         }
         self.hold_input(Some(id)); // real input on the field lets a hold of it go (presenter/held.rs)
@@ -765,8 +768,11 @@ impl<D: DataSource> Presenter<D> {
         let kernel = self.host.kernel();
         let fields = kernel.preorder_where(&kernel.roots(), |kind, _| kind == NodeType::TextInput);
         let at = fields.iter().position(|f| *f == id)?;
-        let takes =
-            |f: &&ViewId| self.focusable(**f) && self.host.route_visibility(**f) == (false, false);
+        let takes = |f: &&ViewId| {
+            self.focusable(**f)
+                && !self.top_inert(**f)
+                && self.host.route_visibility(**f) == (false, false)
+        };
         match backward {
             true => fields[..at].iter().rev().find(takes).copied(),
             false => fields[at + 1..].iter().find(takes).copied(),

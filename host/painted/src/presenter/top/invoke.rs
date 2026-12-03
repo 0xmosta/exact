@@ -314,7 +314,7 @@ impl<D: DataSource> Presenter<D> {
         x: f32,
         y: f32,
     ) -> Option<(ViewId, Option<String>, bool)> {
-        if (!self.has_windows() && !self.neutral_alerts()) || self.page_inert() {
+        if (!self.has_windows() && !self.neutral_alerts()) || self.shape_surface_open() {
             return None;
         }
         let hit = self.hit(x, y)?;
