@@ -10,18 +10,17 @@ pub(crate) enum Root {
     Scrollport(NodeKey),
 }
 
-pub(crate) fn intersection(
-    kernel: &Kernel,
+pub(crate) fn intersection<'a>(
+    kernel: &'a Kernel,
     scrolled: &Scrolled,
     view: ViewId,
-) -> (Option<Root>, String, bool, f64) {
+) -> (Option<Root>, &'a str, bool, f64) {
     let arena = kernel.arena();
     let key = arena.key_of(view).expect("a mounted handler");
     let margin = arena
         .props(key.index)
         .str(PropId::IntersectMargin)
-        .unwrap_or("0px")
-        .to_owned();
+        .unwrap_or("0px");
     // The nearest scroller on the steps the target is shown through, the
     // ones the mapping below takes (`shown_in`): none above a box its host
     // lifts to the top layer, and none a placed block's root steps past
@@ -120,7 +119,7 @@ pub(crate) fn intersection(
                 clipped = clip(
                     map(transform, clipped),
                     if element_root {
-                        expand(bounds, &margin)
+                        expand(bounds, margin)
                     } else {
                         bounds
                     },
@@ -146,7 +145,7 @@ pub(crate) fn intersection(
                     let Some(visible) = clip(
                         map(transform, clipped),
                         if scrollport_root {
-                            expand(bounds, &margin)
+                            expand(bounds, margin)
                         } else {
                             bounds
                         },
@@ -179,7 +178,7 @@ pub(crate) fn intersection(
                             f64::from(env.viewport_width),
                             f64::from(env.viewport_height),
                         ];
-                        clipped = clip(clipped, expand(viewport, &margin))?;
+                        clipped = clip(clipped, expand(viewport, margin))?;
                     }
                     return Some((true, ratio(clipped, area)));
                 }
@@ -285,23 +284,29 @@ fn ratio(r: Rect, area: f64) -> f64 {
     }
 }
 fn expand(r: Rect, text: &str) -> Rect {
-    let lengths: Vec<_> = text
-        .split_whitespace()
-        .map(|word| {
-            let percentage = word.ends_with('%');
-            let number = word
-                .strip_suffix('%')
-                .or_else(|| word.strip_suffix("px"))
-                .unwrap_or(word);
-            (exact_num::parse_f64(number).unwrap_or(0.0), percentage)
-        })
-        .collect();
-    let sides = match lengths.as_slice() {
+    if text == "0px" {
+        return r;
+    }
+    let mut lengths = [(0.0, false); 4];
+    let mut count = 0;
+    for word in text.split_whitespace() {
+        if count == lengths.len() {
+            return r;
+        }
+        let percentage = word.ends_with('%');
+        let number = word
+            .strip_suffix('%')
+            .or_else(|| word.strip_suffix("px"))
+            .unwrap_or(word);
+        lengths[count] = (exact_num::parse_f64(number).unwrap_or(0.0), percentage);
+        count += 1;
+    }
+    let sides = match &lengths[..count] {
         [a] => [*a; 4],
         [a, b] => [*a, *b, *a, *b],
         [a, b, c] => [*a, *b, *c, *b],
         [a, b, c, d] => [*a, *b, *c, *d],
-        _ => [(0.0, false); 4],
+        _ => return r,
     };
     // Chrome's rootMargin resolves vertical percentages against height,
     // horizontal ones against width (LLP 1001's recorded spec deviation).

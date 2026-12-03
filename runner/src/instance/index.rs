@@ -26,6 +26,9 @@ pub(crate) struct SiteData {
     pub(super) projections: Vec<vm::Prepared>,
     /// The type and family tokens that vary by an app axis, sorted.
     varying_type: Vec<Box<str>>,
+    /// Whether each plan node handles `EventKind::Intersect`; empty when no
+    /// handler in the plan does.
+    intersect_nodes: Vec<bool>,
 }
 
 impl SiteIndex {
@@ -145,6 +148,23 @@ impl SiteIndex {
             .map(|r| plan.str(r.name).into())
             .collect();
         varying_type.sort_unstable();
+        let has_intersect = plan
+            .handlers
+            .iter()
+            .any(|h| h.event == exact_plan::EventKind::Intersect);
+        let intersect_nodes: Vec<bool> = if has_intersect {
+            plan.nodes
+                .iter()
+                .map(|n| {
+                    n.handlers
+                        .iter()
+                        .any(|h| plan.handler(h).event == exact_plan::EventKind::Intersect)
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        debug_assert!(intersect_nodes.is_empty() || intersect_nodes.len() == plan.nodes.len());
         let mut index = Self {
             data: std::sync::Arc::new(SiteData {
                 groups,
@@ -161,6 +181,7 @@ impl SiteIndex {
                     .map(|b| vm::Prepared::new(plan.code(b.expr)))
                     .collect(),
                 varying_type,
+                intersect_nodes,
             }),
             keyframes: bridge::keyframes(plan),
             resolve_keyframes: keyframes,
@@ -219,6 +240,15 @@ impl SiteIndex {
         groups
             .get(at)
             .is_some_and(|((parent, _), _)| *parent == Some(node))
+    }
+
+    /// Whether site `node` handles `EventKind::Intersect`.
+    pub(crate) fn has_intersect(&self, node: NodesId) -> bool {
+        if self.data.intersect_nodes.is_empty() {
+            return false;
+        }
+        debug_assert!((node.0 as usize) < self.data.intersect_nodes.len());
+        self.data.intersect_nodes[node.0 as usize]
     }
 
     pub(super) fn children(&self, parent: Option<NodesId>, arm: Option<ArmsId>) -> &[(u32, Site)] {

@@ -941,7 +941,7 @@ impl<D: DataSource> Runner<D> {
             into_view: Vec::new(),
             scrolled: Default::default(),
             resized: Vec::new(),
-            intersections: Vec::new(),
+            intersections: Default::default(),
             into_view_refused: Default::default(),
             surfaces: Vec::new(),
             surface_colors: Default::default(),

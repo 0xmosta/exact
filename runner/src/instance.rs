@@ -258,6 +258,9 @@ pub struct Ids {
     kept: std::vec::IntoIter<Option<ViewId>>,
     /// Every instance node's view and site, destroyed ones kept till [`Ids::retain`] drops them.
     sites: exact_kernel::id::IdMap<ViewId, NodesId>,
+    /// Instance views whose site handles `EventKind::Intersect`, pruned by
+    /// [`Ids::retain`] and [`crate::Runner::intersect_due`].
+    intersect: Vec<ViewId>,
     /// Each plan site's work across its instances' lifetimes, by node
     /// index; empty while nothing is measured (LLP 1079 D1).
     pub(crate) work: crate::perf::Work,
@@ -274,6 +277,7 @@ pub struct Ids {
 #[derive(Debug)]
 pub(crate) struct IdsCheckpoint {
     sites: exact_kernel::id::IdMap<ViewId, NodesId>,
+    intersect: Vec<ViewId>,
     theme: theme::ThemeIndex,
     tabs: tabs::Tabs,
     media_changed: bool,
@@ -283,6 +287,7 @@ impl Ids {
     pub(crate) fn checkpoint(&self) -> IdsCheckpoint {
         IdsCheckpoint {
             sites: self.sites.clone(),
+            intersect: self.intersect.clone(),
             theme: self.theme.clone(),
             tabs: self.tabs.clone(),
             media_changed: self.media_changed,
@@ -291,6 +296,7 @@ impl Ids {
 
     pub(crate) fn restore(&mut self, saved: IdsCheckpoint) {
         self.sites = saved.sites;
+        self.intersect = saved.intersect;
         self.theme = saved.theme;
         self.tabs = saved.tabs;
         self.media_changed = saved.media_changed;
@@ -330,9 +336,48 @@ impl Ids {
         self.sites.iter().map(|(v, n)| (*v, *n))
     }
 
+    /// Remembered views whose site handles `EventKind::Intersect`.
+    pub(crate) fn intersect_views(&self) -> &[ViewId] {
+        &self.intersect
+    }
+
+    #[cfg(test)]
+    pub(crate) fn intersect_capacity(&self) -> usize {
+        self.intersect.capacity()
+    }
+
+    /// Visit remembered intersect views and drop those `live` says are gone.
+    pub(crate) fn retain_intersect(&mut self, mut live: impl FnMut(ViewId) -> bool) {
+        const COMPACT_FLOOR: usize = 64;
+        #[cfg(debug_assertions)]
+        let sites = &self.sites;
+        self.intersect.retain(|&view| {
+            #[cfg(debug_assertions)]
+            debug_assert!(
+                sites.contains_key(&view),
+                "intersect view {view} missing from site map"
+            );
+            live(view)
+        });
+        let cap = self.intersect.capacity();
+        if cap > COMPACT_FLOOR {
+            let len = self.intersect.len();
+            if len == 0 {
+                self.intersect = Vec::new();
+            } else if len.saturating_mul(4) < cap {
+                self.intersect.shrink_to(len.saturating_mul(2));
+            }
+            debug_assert!(
+                self.intersect.capacity() <= COMPACT_FLOOR
+                    || self.intersect.capacity() <= len.saturating_mul(4)
+            );
+        }
+    }
+
     /// Forget views `live` says are gone; a measured site keeps the count.
     pub fn retain(&mut self, live: impl Fn(ViewId) -> bool) {
         self.theme.retain(&live);
+        self.retain_intersect(&live);
         let work = &mut self.work.sites;
         self.sites.retain(|view, node| {
             let keep = live(*view);
@@ -845,7 +890,11 @@ impl NodeInst {
         let node_type = NodeType::from_wire(row.node_type)
             .ok_or(InstanceError::UnknownNodeType(row.node_type))?;
         let view = u.ids.fresh()?;
-        u.ids.sites.insert(view, node);
+        let replaced = u.ids.sites.insert(view, node);
+        debug_assert!(replaced.is_none(), "fresh view id {view} already mapped");
+        if u.sites.has_intersect(node) {
+            u.ids.intersect.push(view);
+        }
         if let Some(w) = u.ids.work.sites.get_mut(node.0 as usize) {
             w.created += 1;
         }
