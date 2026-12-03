@@ -3305,8 +3305,9 @@ and leaves box shadows out, the host draws both itself, so a sample reads them
 as the screen shows them.
 
 On iOS and the JS web target, `check` and `verify` count the part of
-`-exact-hit-slop` that accepts a press. A clip cuts that region, and a front
-control takes the overlap. A `target` finding gives both the tap area and the drawn box.
+`-exact-hit-slop` that accepts a press, even if the control's own box is off screen
+or empty. A clip cuts that region, and a front control takes the overlap.
+A `target` finding gives both the tap area and the drawn box.
 
 `perf <target> during "<operation>"`
 reports the work that operation caused in the named subtree. Development measurements

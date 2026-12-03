@@ -2,7 +2,8 @@
 // observations the driver judges (scripts/agent-check.mjs): each view's box in
 // the viewport, a text's own text, ink and type, whether it fits its box or an
 // ancestor's clip cuts it, a control and who sized it, what lies over its
-// middle at rest, a filled box's fill and edge, and how far a view runs past
+// middle at rest, a control whose hit slop alone takes a tap in the viewport (its
+// box outside it, or empty), a filled box's fill and edge, and how far a view runs past
 // the viewport's sides. Read from the page, never a second model; the
 // background a text stands on is the nearest fill painted under it (LLP
 // 1116.006 D5), else the driver's, from the pixels.
@@ -11,6 +12,31 @@ const CONTROL = 'button, a[href], input:not([type="hidden"]), select, textarea, 
 // A user agent's own control at its own size (WCAG 2.5.8's exception), unless the author sized it.
 const AGENT_SIZED = 'input[type="checkbox"], input[type="radio"], input[type="range"], input[type="color"], input[type="date"], input[type="time"], input[type="datetime-local"], select, progress';
 const SIZE = ['width', 'height', 'min-width', 'min-height', 'max-width', 'max-height', 'padding-top', 'padding-bottom', 'padding-left', 'padding-right', 'flex-basis'];
+const isControl = el => el.matches(CONTROL) && !el.parentElement?.closest('button, a[href]');
+
+// The browser lays the slop pseudo-element out from its containing block's padding edge.
+// A box with its used insets gives its bounds through transforms and scroll offsets too:
+// `probeLayout` measures one where the element may be transformed.
+function* slopBoxes(e, b, cs, probeLayout) {
+  if (!e.getAttribute('style')?.includes('--exact-hit-slop-')) return;
+  for (const pseudo of ['::before', '::after']) {
+    const p = getComputedStyle(e, pseudo);
+    if (p.content === 'none' || p.position !== 'absolute') continue;
+    let slop;
+    if (!probeLayout && cs.position !== 'static' && !e.scrollTop && !e.scrollLeft) {
+      slop = { left: b.left + parseFloat(cs.borderLeftWidth) + parseFloat(p.left),
+        right: b.right - parseFloat(cs.borderRightWidth) - parseFloat(p.right),
+        top: b.top + parseFloat(cs.borderTopWidth) + parseFloat(p.top),
+        bottom: b.bottom - parseFloat(cs.borderBottomWidth) - parseFloat(p.bottom) };
+      if (!Object.values(slop).every(Number.isFinite)) continue;
+    } else {
+      const probe = document.createElement('span');
+      probe.style.cssText = `all:initial!important;position:absolute!important;inset:${p.inset}!important;visibility:hidden!important;pointer-events:none!important`;
+      e.append(probe); slop = probe.getBoundingClientRect(); probe.remove();
+    }
+    yield [slop, p.pointerEvents];
+  }
+}
 
 // Partition a target at the edges where another box, a clip or a hit-slop pseudo-element can
 // change the hit. A strip belongs to the control elementFromPoint actually reaches. Joining
@@ -79,14 +105,14 @@ export function observe(views, inactive = () => false) {
     const words = document.createRange(); words.selectNodeContents(el);
     return words.getBoundingClientRect();
   };
-  const shown = (el, b, allowEmptyAxis = false) => {
+  const shown = (el, b, allowEmpty = false) => {
     let rendered = el;
     if (getComputedStyle(el).display === 'contents') {
       if (getComputedStyle(el).visibility !== 'visible') return false;
       do { rendered = rendered.parentElement; } while (rendered && getComputedStyle(rendered).display === 'contents');
       if (!rendered || getComputedStyle(rendered).contentVisibility === 'hidden') return false;
     }
-    return (allowEmptyAxis ? b.width > 0 || b.height > 0 : b.width > 0 && b.height > 0)
+    return (allowEmpty || b.width > 0 && b.height > 0)
       && (!rendered.checkVisibility || rendered.checkVisibility({ opacityProperty: true, visibilityProperty: rendered === el }))
       && !inertAncestor(el) && !el.closest('[data-exiting]') && (!modal || modal.contains(el)) && !inactive(el);
   };
@@ -300,32 +326,50 @@ export function observe(views, inactive = () => false) {
     return false;
   };
   const items = [];
+  const controlFacts = (el, item) => {
+    item.control = el.localName === 'a' ? 'link' : el.localName === 'input' ? (el.type || 'text') : el.getAttribute('role') || (el.localName === 'button' || el.localName === 'select' || el.localName === 'textarea' ? el.localName : 'press');
+    const own = SIZE.some((p) => authored(el, p));
+    item.sized = !own && (el.hasAttribute('data-native') || el.matches(AGENT_SIZED)) ? 'platform' : 'author';
+    if (el.matches(':disabled') || el.getAttribute('aria-disabled') === 'true') item.disabled = true;
+  };
+  // A control with nothing of its box in the viewport, whose slop may take a tap there (`tapAreaOnly`): an item only
+  // if the hit test below gives it a reach. No ancestor's transform is known yet, so the probe measures its slop.
+  const observeSlopOnly = (el, b, cs, item) => {
+    for (const [r] of slopBoxes(el, b, cs, true)) {
+      if (Math.max(0, r.left) >= Math.min(W, r.right) || Math.max(0, r.top) >= Math.min(H, r.bottom)) continue;
+      controlFacts(el, item);
+      item.tapAreaOnly = true; items.push(item);
+      break;
+    }
+  };
   const out = new Set();
   // Outermost first, so a view past the viewport's side is named and not each of its children.
   const all = [...document.querySelectorAll('#exact-root *')];
   for (const el of all) {
     if (!ids.has(el) || el.namespaceURI !== 'http://www.w3.org/1999/xhtml') continue;
-    const b = box(el), scroller = el.dataset.scroll === 'true';
-    if (!shown(el, b, scroller)) continue;
+    const b = box(el), scroller = el.dataset.scroll === 'true', control = isControl(el);
+    const empty = !b.width || !b.height, observePort = scroller && (b.width > 0 || b.height > 0);
+    if (!shown(el, b, control || observePort)) continue;
     const cs = getComputedStyle(el), item = { id: ids.get(el), x: r2(b.x), y: r2(b.y), w: r2(b.width), h: r2(b.height) };
     const pop = knowsPopoverOpen() ? el.closest('[popover]:popover-open') : null;
     if (pop) item.layer = viewOf(pop) ?? 'popover';
-    if (scroller) {
-      observeScroll(el, cs, b, item);
-      if (!b.width || !b.height) continue;
-    }
+    if (observePort) observeScroll(el, cs, b, item);
+    // Off the screen, a control out of reach (past its top or bottom, and nothing scrolls to it) is a finding.
+    const outside = !(b.right > 0 && b.bottom > 0 && b.left < W && b.top < H);
+    const offscreen = !empty && outside && b.right > 0 && b.left < W && control && !reach(el, null, b.bottom <= 0);
+    // A padded percentage width wider than its parent is a finding wherever the box lies, below the fold too.
+    const padded = !empty && widerThanParent(el, cs);
+    // An item of its own: a padded box off the screen keeps its finding whether or not its slop takes a tap.
+    if (control && (empty || outside && !offscreen)) observeSlopOnly(el, b, cs, { ...item });
+    if (empty || outside && !offscreen && !padded) continue;
     // A run of a paragraph that wraps is a box per line (CSS Inline 3 §2): its box bounds them all, and takes in the ends of
     // lines it shares with the runs before and after it. The driver judges such a run by its lines.
     const lines = cs.display === 'inline' ? [...el.getClientRects()].filter((r) => r.width > 0 && r.height > 0) : [];
     if (lines.length > 1) item.lines = lines.map((r) => ({ x: r2(r.left), y: r2(r.top), w: r2(r.width), h: r2(r.height) }));
-    // A padded percentage width wider than its parent is a finding wherever the box lies, below the fold too.
-    const padded = widerThanParent(el, cs);
     if (padded) item.padded = padded;
-    // Off the screen: only a control out of reach (past its top or bottom, and nothing scrolls to it) is anything.
-    if (!(b.right > 0 && b.bottom > 0 && b.left < W && b.top < H)) {
-      if (b.right > 0 && b.left < W && el.matches(CONTROL) && !el.parentElement?.closest('button, a[href]') && !reach(el, null, b.bottom <= 0)) {
-        items.push({ ...item, control: el.localName, sized: 'platform', cover: { kind: 'offscreen', name: b.bottom <= 0 ? 'the top of the screen' : 'the bottom of the screen' } });
-      } else if (padded) items.push(item);
+    if (outside) {
+      if (offscreen) Object.assign(item, { control: el.localName, sized: 'platform', cover: { kind: 'offscreen', name: b.bottom <= 0 ? 'the top of the screen' : 'the bottom of the screen' } });
+      items.push(item);
       continue;
     }
     const o = opacity(el);
@@ -423,10 +467,8 @@ export function observe(views, inactive = () => false) {
         if (dx >= 2 || dy >= 2) { item.cut = { by: viewOf(e), dx: r2(dx), dy: r2(dy) }; break; }
       }
     }
-    if (el.matches(CONTROL) && !el.parentElement?.closest('button, a[href]')) {
-      item.control = el.localName === 'a' ? 'link' : el.localName === 'input' ? (el.type || 'text') : el.getAttribute('role') ?? (el.localName === 'button' || el.localName === 'select' || el.localName === 'textarea' ? el.localName : 'press');
-      const own = SIZE.some((p) => authored(el, p));
-      item.sized = !own && (el.hasAttribute('data-native') || el.matches(AGENT_SIZED)) ? 'platform' : 'author';
+    if (control) {
+      controlFacts(el, item);
       // A target in a sentence, its size the line's (WCAG 2.5.8's inline exception): a link or a pressable run in a
       // paragraph that says more than it does.
       if (cs.display === 'inline') {
@@ -434,7 +476,6 @@ export function observe(views, inactive = () => false) {
         while (p && getComputedStyle(p).display === 'inline') p = p.parentElement;
         if (p && p.textContent.trim() !== el.textContent.trim()) item.inline = true;
       }
-      if (el.matches(':disabled') || el.getAttribute('aria-disabled') === 'true') item.disabled = true;
       if (item.on === undefined) {
         const under = backing(el, b);
         if (under) { item.on = under.by === item.id ? 'own' : under.by ?? 'page'; if (under.solid) item.solid = true; }
@@ -497,8 +538,6 @@ export function observe(views, inactive = () => false) {
     }
     if (item.text || item.control || item.fill || item.outX || item.spill || item.padded) items.push(item);
   }
-  // The browser lays the slop pseudo-element out from its containing block's padding edge.
-  // A box with its used insets gives its bounds through transforms and scroll offsets too.
   const targets = new Map(items.filter(it => it.control).map(it => [views.get(it.id), it]));
   const owner = hit => {
     for (let e = hit; e; e = e.parentElement) {
@@ -537,25 +576,11 @@ export function observe(views, inactive = () => false) {
       const target = owner(e);
       for (const line of e.getClientRects()) { edges.push(line); include(target, line); }
       let squareCorners = false;
-      if (e.getAttribute('style')?.includes('--exact-hit-slop-')) for (const pseudo of ['::before', '::after']) {
-        const p = getComputedStyle(e, pseudo);
-        if (p.content === 'none' || p.position !== 'absolute') continue;
-        let slop;
-        if (!transformed.has(e) && cs.position !== 'static' && !e.scrollTop && !e.scrollLeft) {
-          slop = { left: b.left + parseFloat(cs.borderLeftWidth) + parseFloat(p.left),
-            right: b.right - parseFloat(cs.borderRightWidth) - parseFloat(p.right),
-            top: b.top + parseFloat(cs.borderTopWidth) + parseFloat(p.top),
-            bottom: b.bottom - parseFloat(cs.borderBottomWidth) - parseFloat(p.bottom) };
-          if (!Object.values(slop).every(Number.isFinite)) continue;
-        } else {
-          const probe = document.createElement('span');
-          probe.style.cssText = `all:initial!important;position:absolute!important;inset:${p.inset}!important;visibility:hidden!important;pointer-events:none!important`;
-          e.append(probe); slop = probe.getBoundingClientRect(); probe.remove();
-        }
+      for (const [slop, pointerEvents] of slopBoxes(e, b, cs, transformed.has(e))) {
         edges.push(slop); include(target, slop);
         if (tilted.has(e)) curved.push(slop);
         // With visible overflow the rectangular pseudo-element itself takes the rounded corners.
-        squareCorners ||= p.pointerEvents !== 'none' && cs.overflowX === 'visible' && cs.overflowY === 'visible' &&
+        squareCorners ||= pointerEvents !== 'none' && cs.overflowX === 'visible' && cs.overflowY === 'visible' &&
           slop.left <= b.left && slop.right >= b.right && slop.top <= b.top && slop.bottom >= b.bottom;
       }
       const sx = transformed.has(e) && e.offsetWidth ? b.width / e.offsetWidth : 1;
@@ -638,7 +663,7 @@ export function observe(views, inactive = () => false) {
     for (const [el, it] of targets) {
       const reachRects = measured.get(el).map(rect => rect.map(r2));
       const box = [it.x, it.y, it.x + it.w, it.y + it.h];
-      if (reachRects.length !== 1 || reachRects[0].some((v, i) => Math.abs(v - box[i]) > 0.01)) it.reach = reachRects;
+      if (it.tapAreaOnly || reachRects.length !== 1 || reachRects[0].some((v, i) => Math.abs(v - box[i]) > 0.01)) it.reach = reachRects;
     }
   }
   // LLP 1116.004 D1.3: a phone's layout at a desktop width, as advice (never a finding): a root tab bar stretched along
@@ -662,5 +687,6 @@ export function observe(views, inactive = () => false) {
   }
   probe.remove();
   const overlap = Math.max(0, H - (globalThis.visualViewport?.height ?? H));
-  return { viewport: { w: W, h: H, scrollW: page.scrollWidth }, scheme: used, ...(names ? { palette } : {}), target: min, ...(overlap ? { keyboard: r2(H - overlap) } : {}), items, ...(advice.length ? { advice } : {}) };
+  return { viewport: { w: W, h: H, scrollW: page.scrollWidth }, scheme: used, ...(names ? { palette } : {}), target: min, ...(overlap ? { keyboard: r2(H - overlap) } : {}),
+    items: items.filter(it => !it.tapAreaOnly || it.reach.length), ...(advice.length ? { advice } : {}) };
 }

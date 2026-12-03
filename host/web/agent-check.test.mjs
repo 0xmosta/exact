@@ -416,6 +416,10 @@ test('judging: WCAG ratios, the floors, a clamp asked for, a reachable cover, th
   const row = { id: 6, x: 0, y: 0, w: 40, h: 20, control: 'press', sized: 'platform' }, tab = { id: 7, x: 0, y: 10, w: 40, h: 20, control: 'press', sized: 'platform' };
   expect(found([row, tab])).toEqual(['overlap:6']);
   expect(found([{ ...row, vis: { x: 0, y: 0, w: 40, h: 10 } }, tab])).toEqual([]);
+  // A control observed by its slop alone has no box on the screen for a neighbour's to overlap.
+  const outside = { ...tab, x: -16, y: 0, w: 16, h: 16, tapAreaOnly: true, reach: [[0, 0, 12, 16]] };
+  const crossing = { ...row, x: -4, y: 4, w: 20, h: 16, reach: [[12, 4, 16, 16], [0, 16, 16, 20]] };
+  expect(found([crossing, outside])).toEqual([]);
   // LLP 1116.007 D3.8: what a bar is drawn over is covered, not presented (`vis` empty): a text wholly under it is not judged for
   // contrast, nor a control for size; one partly under it is judged on the fill under the part that shows (here the grey).
   const under = { ...text, fg: [130, 130, 130, 1] };
@@ -471,6 +475,46 @@ test('target counts the region a press reaches, including clipped and competing 
     const scaled = await session.op({ op: 'check' });
     expect(judge({ ...scaled, target: 44 }, null, { host: 'ios' })
       .find(f => f.kind === 'target' && names.get(f.id) === 'clipped').detail.tap).toEqual([20, 32]);
+  } finally { await session.close(); }
+}, 120_000);
+
+test('check observes tap areas in the viewport even when their boxes are not', async () => {
+  const session = await open({ host: 'web', url: await built('tap-area', `component App
+  state taps = 0
+  action go
+    taps = taps + 1
+  view
+    column position="relative" height=200
+      column press=go position="absolute" left=-16 top=20 width=16 height=16 -exact-hit-slop-right="12px" testId="outside"
+      column press=go position="absolute" left=14 top=20 width=16 height=16 testId="neighbor"
+      column press=go role="" position="absolute" left=100 top=100 width=0 height=0 -exact-hit-slop="22px" testId="point"
+      column press=go position="absolute" left=-40 top=60 width=16 height=16 -exact-hit-slop-right="12px" testId="far"
+      column position="absolute" left=-16 top=140 width=16 height=16 overflow="hidden"
+        column press=go width=16 height=16 -exact-hit-slop-right="12px" testId="cut"
+      column position="absolute" left=-200 top=160 width=188 height=16
+        column press=go width="100%" padding-left=12 height=16 -exact-hit-slop-right="12px" testId="padded"
+      text press=go position="absolute" left=300 top=100 width=0 height=16 -exact-hit-slop="22px" testId="word" "Tap"
+`) });
+  try {
+    const obs = await session.op({ op: 'check' });
+    const names = new Map((await session.op({ op: 'tree' })).nodes.map(n => [n.id, n.props?.testId]));
+    // `far`'s slop ends before the viewport, and a clipping parent off the screen cuts `cut`'s.
+    const controls = obs.items.filter(it => it.control).map(it => ({ ...it, id: names.get(it.id) }));
+    expect(controls.map(it => it.id)).toEqual(['outside', 'neighbor', 'point', 'padded', 'word']);
+    // The same items as AgentCheckTapAreaIOSTests.swift observes.
+    const press = { control: 'press', sized: 'author', tapAreaOnly: true };
+    expect(controls[0]).toEqual({ id: 'outside', x: -16, y: 20, w: 16, h: 16, ...press, reach: [[0, 20, 12, 36]] });
+    expect(controls[1]).toMatchObject({ x: 14, y: 20, w: 16, h: 16 });
+    expect([controls[1].reach, controls[1].tapAreaOnly]).toEqual([undefined, undefined]);
+    // An empty role names no kind of control.
+    expect(controls[2]).toEqual({ id: 'point', x: 100, y: 100, w: 0, h: 0, ...press, reach: [[78, 78, 122, 122]] });
+    // A box its padding pushes past its parent keeps that finding on an item of its own.
+    expect(controls[3]).toEqual({ id: 'padded', x: -200, y: 160, w: 200, h: 16, ...press, reach: [[0, 160, 12, 176]] });
+    expect(obs.items.filter(it => it.padded).map(it => [names.get(it.id), it.control])).toEqual([['padded', undefined]]);
+    // A text with no width is a control too.
+    expect(controls[4]).toEqual({ id: 'word', x: 300, y: 100, w: 0, h: 16, ...press, reach: [[278, 78, 322, 138]] });
+    // The 2 px gap fails WCAG 2.5.8's spacing exception. The 44 px target needs none, and `padded` stands alone.
+    expect(judge(obs, null).map(f => [f.kind, names.get(f.id), f.detail.tap])).toEqual([['overflow', 'padded', undefined], ['target', 'outside', [12, 16]], ['target', 'neighbor', [16, 16]]]);
   } finally { await session.close(); }
 }, 120_000);
 

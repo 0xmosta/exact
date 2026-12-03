@@ -164,7 +164,7 @@ test('a screen is read closed, open and half open, then closed with the keyboard
   // Already closed and upright at session start: skip the initial 0° fold too.
   expect(await poses(session({ closedAtStart: true }))).toEqual({ read: three, notes: [], did: [180, 130], atClosed: false });
   const fields = [{ name: 'title', y: 90 }, { name: 'last', y: 600 }, { name: 'clipped', y: 640, vis: { x: 0, y: 640, w: 300, h: 20 } },
-    { name: 'done', y: 640, disabled: true }, { name: 'under', y: 650, cover: { kind: 'bar' } }];
+    { name: 'done', y: 640, disabled: true }, { name: 'under', y: 650, cover: { kind: 'bar' } }, { name: 'slop alone on the screen', y: 660, tapAreaOnly: true }];
   expect(await poses(session({ fields }))).toEqual({ read: [...three, 'closed, keyboard up'], notes: [], did: [0, 180, 130, 0, 'tap 1'], atClosed: true });
   expect(await poses(session({ fields, closedAtStart: true }))).toEqual({ read: [...three, 'closed, keyboard up'], notes: [], did: [180, 130, 0, 'tap 1'], atClosed: true });
   // A field that raises none, one that loses the focus, and one whose focus leaves the screen are notes

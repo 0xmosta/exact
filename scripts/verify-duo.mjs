@@ -104,7 +104,7 @@ async function unposed(s, degrees) {
 
 /** The lowest field presented whole and reachable, by its id: the one a keyboard covers first. */
 async function lowestField(s) {
-  const fields = ((await s.op({ op: 'check' })).items ?? []).filter((it) => it.control === 'field' && !it.disabled && !it.cover && !it.vis);
+  const fields = ((await s.op({ op: 'check' })).items ?? []).filter((it) => it.control === 'field' && !it.disabled && !it.cover && !it.vis && !it.tapAreaOnly);
   return fields.sort((a, b) => b.y + b.h - (a.y + a.h))[0]?.id ?? null;
 }
 

@@ -928,22 +928,22 @@ test('the largest text size: its findings once each with the screens they were o
   assert.equal(web.lines[1], 'largest text size (root font size 53 px at 390x844, iOS\'s body at its largest), 1 screen: nothing spills');
 });
 
-test('the largest text pass leaves native menu substitutes out of page scrolling', async () => {
+test('the largest text pass scrolls to a control observed by its slop alone, and to no native menu substitute', async () => {
   const { largestText } = await import('./verify.mjs');
   const revealed = [];
   const nodes = [
     { id: 1, type: 'View', props: { testId: 'page' } },
     { id: 9, type: 'View', props: { testId: 'menu' }, children: [10] },
     { id: 10, type: 'Button', props: { testId: 'menu-row' } },
-    { id: 11, type: 'Text', props: { testId: 'below-fold' } },
+    { id: 11, type: 'Text', props: { testId: 'below-fold' } }, { id: 12, type: 'View', props: { testId: 'slop-only' } },
   ];
-  const observation = { viewport: { w: 390, h: 844 }, items: [{ id: 1 }], advice: [{ kind: 'menu', id: 9 }] };
+  const observation = { viewport: { w: 390, h: 844 }, items: [{ id: 1 }, { id: 12, control: 'press', tapAreaOnly: true, reach: [[0, 832, 390, 844]] }], advice: [{ kind: 'menu', id: 9 }] };
   const s = { host: 'web', state: async () => ({}), resize: async () => {}, prefer: async () => {}, clock: async () => {},
     op: async req => req.op === 'tree' ? { nodes } : observation,
     carrier: { reveal: async id => { revealed.push(id); return { scrolled: false }; } } };
   const result = await largestText(s, 'menu open');
   assert.equal(result.error, undefined);
-  assert.deepEqual(revealed, [11], 'only unmeasured page content is revealed');
+  assert.deepEqual(revealed, [11, 12], 'only unmeasured page content is revealed');
 });
 
 test('check judges and saves the capture taken with menu substitutes hidden', async () => {

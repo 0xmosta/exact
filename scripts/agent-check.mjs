@@ -148,7 +148,8 @@ export function judge(obs, png, { host = 'web', nodes = new Map(), capture = obs
   const add = (kind, it, detail, hint) => found.push({ kind, id: it.id ?? null, ...(it.of != null ? { of: it.of } : {}), name: it.name, text: it.text, box: [r0(it.x), r0(it.y), r0(it.w), r0(it.h)], detail, ...(hint ? { hint } : {}) });
   const unit = host === 'web' ? 'px' : 'pt';
   const targets = new Map(items.filter(it => it.control && !it.disabled).map(it => [it, tapTarget(it)]));
-  const controls = items.filter((it) => it.control && !it.overlay);
+  // A control observed by its slop alone (`tapAreaOnly`) shows none of its box: it holds no label and stays over nothing.
+  const controls = items.filter((it) => it.control && !it.overlay && !it.tapAreaOnly);
   // The controls that stay over what is scrolled under them, whose pixels are theirs
   const staying = (it) => controls.filter((c) => c !== it && clears(obs, it, c));
   for (const it of items) {
@@ -272,8 +273,8 @@ export function judge(obs, png, { host = 'web', nodes = new Map(), capture = obs
   // Controls overlapping each other, or a text where it is drawn (a word wider than its box runs into the button beside
   // it): neither holds the other and they share more than a sliver of what is presented of each (`vis`: a row its list
   // or scroller cuts overlaps nothing past that edge, LLP 1116.006 D5). A pressable run of a paragraph that wraps meets
-  // others only where its lines are.
-  const where = (it) => (it.control && !it.lines ? [shown(it, obs.keyboard)] : drawn(it));
+  // others only where its lines are, and a control observed by its slop alone nowhere.
+  const where = (it) => (it.tapAreaOnly ? [] : it.control && !it.lines ? [shown(it, obs.keyboard)] : drawn(it));
   for (const { it, kind, detail } of regionFindings(obs)) {
     const part = kind === 'hinge' && host === 'ios' && detail.axis === 'x' && partAfterScroller(it, nodes, items);
     if (part) add(kind, it, { ...detail, unit, part: part.id, beside: part.with }, `move it to one side of the hinge: put just ${named(part.id, nodes)} and then ${named(part.with, nodes)} in a box with its own size and the route's whole width, and split it only while the phone is open, with \`arrangement=(viewport.horizontalViewportSegments == 2 ? "split" : "none")\`. Open, the two then stand either side of the hinge; closed, they stay stacked, since a split on the outer display shows only ${named(part.id, nodes)} (contract vocab arrangement)`);
@@ -350,7 +351,7 @@ function partAfterScroller(it, nodes, items) {
     for (let u = nodes.get(up); u; up = u.parent, u = nodes.get(up)) if (++k > 256 || scrolling(u) || apart(u)) return null;
     // Its items on the screen lie on two lines or more
     const under = (x) => { for (let k = 0; x != null && k < 256; x = nodes.get(x)?.parent, k++) if (x === at) return true; return false; };
-    const held = items.filter((o) => o.cover?.kind !== 'offscreen' && under(o.id ?? o.of));
+    const held = items.filter((o) => o.cover?.kind !== 'offscreen' && !o.tapAreaOnly && under(o.id ?? o.of));
     const top = Math.min(...held.map((o) => o.y + o.h)), bottom = Math.max(...held.map((o) => o.y));
     return bottom >= top - 0.5 ? { id: at, with: scroller } : null;
   }

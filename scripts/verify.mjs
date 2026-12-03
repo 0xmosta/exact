@@ -521,7 +521,7 @@ export async function largestText(s, screen, { baseline = null, recordPath = nul
     // scrolling sideways to a header item the bar would size moves the whole page past the viewport.
     for (let page = 0; page < PAGES; page++) {
       obs = await s.op({ op: 'check' });
-      for (const it of obs.items ?? []) looked.add(it.id).add(it.of);
+      for (const it of obs.items ?? []) if (!it.tapAreaOnly) looked.add(it.id).add(it.of); // a control observed by its slop alone is still scrolled to
       // Menu substitutes remain in tree for taps, but their rows are not page content to scroll to.
       const omit = id => { looked.add(id); for (const child of nodes.get(id)?.children ?? []) omit(child); };
       for (const a of obs.advice ?? []) if (a.kind === 'menu') omit(a.id);

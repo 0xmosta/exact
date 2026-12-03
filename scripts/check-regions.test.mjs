@@ -104,6 +104,13 @@ test('a text scrolled under a control that stays is read where the control is no
   expect(contrast(add, { fg: [200, 200, 200, 1], room })).toEqual(['#ffffff']); // too light for the page, though its end is under Add
 });
 
+test('the label of a control observed by its slop alone runs into a text like any other', () => {
+  // A control with no `room` stays while a text with `room` scrolls under its label. This one has no box to stay.
+  const point = control(1, 100, 300, 0, 0, { owner: undefined, sized: 'author', tapAreaOnly: true, reach: [[78, 278, 122, 322]] });
+  const items = [point, text(2, 100, 300, 60, 20, { of: 1 }), text(3, 130, 304, 60, 20, { room: { bottom: 60 } })];
+  expect(judge({ viewport: OPEN, owners: [OPEN], items }, null, { host: 'ios' }).map((f) => `${f.kind} ${f.id}`)).toEqual(['overlap 2']);
+});
+
 test('the hinge through a part of more than one line after a scroller names an arrangement', () => {
   const node = (id, parent, type, children = [], props = {}) => [id, { id, parent, type, children, props }];
   const nodes = new Map([
@@ -116,6 +123,8 @@ test('the hinge through a part of more than one line after a scroller names an a
   expect(hints([text(10, 300, 520, 300, 20), control(11, 300, 560, 100, 44), control(12, 470, 560, 100, 44)]))
     .toEqual(['10 4 arrangement', '12 4 arrangement']); // the player's title and its Next, on two lines
   expect(hints([control(11, 300, 560, 100, 44), control(12, 470, 560, 100, 44)])).toEqual(['12  edges']); // one line: a bar
+  const point = control(10, 300, 500, 0, 0, { owner: undefined, tapAreaOnly: true, reach: [[278, 478, 322, 522]] });
+  expect(hints([point, control(11, 300, 560, 100, 44), control(12, 470, 560, 100, 44)])).toEqual(['12  edges']); // slop around an empty box draws no second line
   expect(hints([control(20, 16, 600, 700, 44), control(21, 730, 600, 100, 44)])).toEqual(['20  edges']); // a composer
   expect(hints([control(2, 300, 90, 400, 44), text(30, 300, 140, 400, 20, { of: 2 })])).toEqual(['2  edges']); // before the scroller
   const player = [text(10, 300, 520, 300, 20), control(11, 300, 560, 100, 44), control(12, 470, 560, 100, 44)];
