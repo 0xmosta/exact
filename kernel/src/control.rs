@@ -427,8 +427,11 @@ pub struct ButtonBadge {
 /// of it — a toolbar item, a tab, a menu row, a swipe action, a shortcut —
 /// read live from its direct children, a custom `button` (`Pressable`) and a
 /// native one (`ControlKind::Button`) alike. A `display: none` child is no
-/// part of it. An `aria-hidden` text is drawn, so it is in the face; leaving
-/// it out of a name is its reader's rule.
+/// part of it, and neither is a text, an image or a badge that `visibility`
+/// hides inside a custom button; a native button's children are read
+/// whatever their `visibility` (`NodeRef::shows_in_face`).
+/// An `aria-hidden` text is drawn, so it is in the face; leaving it out of a
+/// name is its reader's rule.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct PressFace {
     /// Its first `text` child's text, processed by its effective `white-space`

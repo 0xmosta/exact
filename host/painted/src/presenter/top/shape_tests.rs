@@ -2,6 +2,75 @@
 use super::*;
 
 #[test]
+fn projected_rows_omit_hidden_face_children_and_keep_referenced_text() {
+    let source = r#"component App
+  view
+    main direction="rtl"
+      button id="row" appearance="none"
+        text "Debug" visibility="hidden" direction="rtl"
+        image "symbol:settings" visibility="collapse"
+        text "Save" direction="ltr"
+      button id="nested" appearance="none"
+        box visibility="hidden"
+          text "Hidden"
+          text "Visible" visibility="visible"
+      button id="hidden-row" appearance="none" visibility="hidden"
+        text "Hidden row"
+      button id="stacked" appearance="none" display="flex" flex-direction="column"
+        text "Title"
+        text "Debug" visibility="hidden"
+        text "Subtitle" direction="ltr"
+      text id="ref" visibility="hidden" "Saved boards"
+      box id="section" role="group" aria-labelledby="ref"
+      dialog id="confirm" role="alertdialog"
+        text "Hidden line" visibility="hidden"
+        text "Removed line" display="none"
+        text "Visible title"
+        text "Visible message" direction="ltr"
+        button commandfor="confirm" command="close"
+          text "OK"
+"#;
+    let (p, error) = crate::presenter::Presenter::boot_with(
+        &crate::test_plan(source),
+        (),
+        (300., 600.),
+        1.,
+        Default::default(),
+        crate::presenter::PainterChoice::Cpu,
+    )
+    .unwrap();
+    assert!(error.is_none(), "{error:?}");
+    let kernel = p.host.kernel();
+    let node = |id| kernel.node_by_key(kernel.find_by_id(id)[0]).unwrap();
+    for item in [row(kernel, &node("row"), false), p.menu_row(&node("row"))] {
+        assert_eq!(item.title, "Save");
+        assert_eq!(item.subtitle, None);
+        assert_eq!(item.symbol, None);
+        assert_eq!(item.direction, Direction::Ltr);
+    }
+    for (id, title) in [("nested", "Visible"), ("hidden-row", "Hidden row")] {
+        let node = node(id);
+        assert_eq!(row(kernel, &node, false).title, title);
+        assert_eq!(p.menu_row(&node).title, title);
+    }
+    let stacked = p.menu_row(&node("stacked"));
+    assert_eq!(stacked.title, "Title");
+    assert_eq!(stacked.subtitle, Some(("Subtitle".into(), Direction::Ltr)));
+    let Some(Plan::Alert { title, message, .. }) =
+        alert(kernel, node("confirm").id, &|_| false, true)
+    else {
+        panic!("expected an alert");
+    };
+    assert_eq!(title.as_deref(), Some("Visible title"));
+    assert_eq!(message.as_deref(), Some("Visible message"));
+    assert!(text_of(&node("ref"), false).is_empty());
+    assert_eq!(
+        section_title(kernel, &node("section")).as_deref(),
+        Some("Saved boards")
+    );
+}
+
+#[test]
 fn projected_title_direction_follows_its_text_or_its_own_label() {
     let source = r#"component App
   state blank = ""

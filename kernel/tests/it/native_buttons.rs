@@ -336,6 +336,189 @@ fn display_none_children_leave_the_face_and_its_styles() {
 }
 
 #[test]
+fn a_custom_button_that_shows_leaves_out_what_visibility_hides_in_it() {
+    let mut k = Kernel::with_monospace();
+    let create = |id, node_type| Op::CreateView { id, node_type };
+    let children = |id, ids: &[u32]| Op::SetChildren {
+        id,
+        children: ids.to_vec(),
+    };
+    let set_visibility = |k: &mut Kernel, id, value| {
+        patch(k, id, &[(StyleId::Visibility, value)]);
+    };
+    k.apply(
+        0,
+        1,
+        &[
+            create(1, NodeType::View),
+            create(2, NodeType::Pressable),
+            create(3, NodeType::Text),
+            create(4, NodeType::Image),
+            create(5, NodeType::Text),
+            create(6, NodeType::View),
+            create(7, NodeType::Text),
+            create(8, NodeType::Image),
+            create(9, NodeType::Text),
+            create(10, NodeType::View),
+            create(11, NodeType::Text),
+            prop(1, PropId::SemanticTag, "header"),
+            prop(3, PropId::Text, "Debug"),
+            prop(4, PropId::ImageSource, "symbol:star"),
+            prop(5, PropId::Text, "Save"),
+            prop(7, PropId::Text, "Inherited"),
+            prop(8, PropId::ImageSource, "nested.png"),
+            prop(9, PropId::Text, "Visible"),
+            prop(11, PropId::Text, "3"),
+            children(6, &[7, 8, 9]),
+            children(10, &[11]),
+            children(2, &[3, 4, 5, 10, 6]),
+            children(1, &[2]),
+            Op::AttachRoot { id: 1 },
+        ],
+    )
+    .unwrap();
+    patch(&mut k, 10, &[(StyleId::BackgroundColor, "red")]);
+    set_visibility(&mut k, 9, "visible");
+    set_visibility(&mut k, 6, "hidden");
+    let whole = k.press_face(2).unwrap();
+    assert_eq!(whole.title.as_deref(), Some("Debug"));
+    assert_eq!(whole.subtitle.as_deref(), Some("Save"));
+    assert_eq!(whole.symbol.as_deref(), Some("star"));
+    assert_eq!(whole.badge.as_deref(), Some("3"));
+
+    set_visibility(&mut k, 3, "hidden");
+    set_visibility(&mut k, 4, "collapse");
+    let shows = |k: &Kernel, id| k.node(id).unwrap().shows_in_face();
+    assert!(!shows(&k, 3));
+    assert!(!shows(&k, 4));
+    assert!(shows(&k, 6));
+    assert!(!shows(&k, 7));
+    assert!(!shows(&k, 8));
+    assert!(shows(&k, 9));
+
+    k.apply(0, 2, &[children(2, &[3, 4, 5, 10])]).unwrap();
+    let face = k.press_face(2).unwrap();
+    assert_eq!(face.title.as_deref(), Some("Save"));
+    assert_eq!(face.subtitle, None);
+    assert_eq!(face.symbol, None);
+    assert!(face.fits);
+    assert_eq!(face.badge.as_deref(), Some("3"));
+
+    k.apply(0, 3, &[prop(4, PropId::ImageSource, "star.png")])
+        .unwrap();
+    let face = k.press_face(2).unwrap();
+    assert_eq!(face.image, None);
+    assert!(!face.raster && face.fits);
+
+    set_visibility(&mut k, 11, "visible");
+    set_visibility(&mut k, 10, "hidden");
+    assert!(shows(&k, 10));
+    assert!(shows(&k, 11));
+    assert_eq!(k.press_face(2).unwrap().item_badge, None);
+    set_visibility(&mut k, 10, "visible");
+    set_visibility(&mut k, 11, "hidden");
+    assert_eq!(k.press_face(2).unwrap().item_badge, None);
+
+    k.apply(
+        0,
+        4,
+        &[
+            prop(4, PropId::ImageSource, "symbol:star"),
+            children(2, &[3, 4, 5, 10, 6]),
+        ],
+    )
+    .unwrap();
+    // The button's own value, or one it inherits, hides none of its face.
+    let shown = k.press_face(2).unwrap();
+    assert_eq!(
+        (shown.title.as_deref(), shown.symbol.as_deref(), shown.fits),
+        (Some("Save"), None, false)
+    );
+    set_visibility(&mut k, 2, "hidden");
+    assert_eq!(k.press_face(2).unwrap(), shown);
+    set_visibility(&mut k, 1, "hidden");
+    k.apply(
+        0,
+        5,
+        &[Op::ClearStyle {
+            id: 2,
+            mask: StyleMask::of(StyleId::Visibility),
+            written: false,
+        }],
+    )
+    .unwrap();
+    assert_eq!(k.press_face(2).unwrap(), shown);
+    for id in [3, 4, 6, 11] {
+        k.apply(
+            0,
+            6,
+            &[Op::ClearStyle {
+                id,
+                mask: StyleMask::of(StyleId::Visibility),
+                written: false,
+            }],
+        )
+        .unwrap();
+    }
+    assert_eq!(k.press_face(2).unwrap(), whole);
+}
+
+#[test]
+fn a_native_button_reads_its_children_whatever_their_visibility() {
+    let answers = Rc::new(RefCell::new((false, Vec::new())));
+    let mut k = tree(Box::new(Buttons(answers.clone())));
+    let frame = layout(&mut k);
+    let face = k.press_face(2).unwrap();
+    let hide = |id| Op::SetStyle {
+        id,
+        patch: rows(&[(StyleId::Visibility, "hidden")]),
+    };
+
+    let receipt = k.apply(0, 2, &[hide(3), hide(5)]).unwrap();
+    assert!(!receipt.layout_invalidated);
+    assert_eq!(k.press_face(2).unwrap(), face);
+    assert_eq!(layout(&mut k), frame);
+    // A button whose children are hidden before its first layout is measured
+    // with them.
+    answers.borrow_mut().1.clear();
+    let mut fresh = tree(Box::new(Buttons(answers.clone())));
+    fresh.apply(0, 2, &[hide(3), hide(5)]).unwrap();
+    assert_eq!(layout(&mut fresh), frame);
+    assert!(answers
+        .borrow()
+        .1
+        .iter()
+        .all(|request| request.face == face));
+
+    // A panel tab's badge is a box, which Contract lets an author hide.
+    k.apply(
+        0,
+        3,
+        &[
+            Op::CreateView {
+                id: 6,
+                node_type: NodeType::View,
+            },
+            prop(2, PropId::AccessibilityRole, "tab"),
+            prop(2, PropId::AccessibilityControls, "panel"),
+            Op::SetStyle {
+                id: 6,
+                patch: rows(&[(StyleId::BackgroundColor, "red")]),
+            },
+            Op::SetChildren {
+                id: 2,
+                children: vec![5, 3, 6],
+            },
+        ],
+    )
+    .unwrap();
+    let face = k.press_face(2).unwrap();
+    assert!(face.item_badge.is_some());
+    k.apply(0, 4, &[hide(6)]).unwrap();
+    assert_eq!(k.press_face(2).unwrap(), face);
+}
+
+#[test]
 fn button_faces_measure_text_with_the_titles_effective_white_space() {
     let source = "  a\t b \n x\u{a0}\u{2003}y  ";
     let answers = Rc::new(RefCell::new((false, Vec::new())));

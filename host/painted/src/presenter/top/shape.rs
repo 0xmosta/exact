@@ -212,11 +212,15 @@ fn closes(kernel: &Kernel, row: &NodeRef<'_>, pop: &NodeRef<'_>, modal: bool) ->
 /// A node's text: a `text`'s own as it is read (`NodeRef::read_runs`: an
 /// image in it is its label), white space collapsed; else its children's, a
 /// space between them, less what is hidden from assistive technology (a
-/// submenu row's `›`) and, unless `unshown`, what is `display: none`. A
-/// label reference reads a subtree whole, shown or not (accname 1.2 step
-/// 2B: https://www.w3.org/TR/accname-1.2/#computation-steps).
+/// submenu row's `›`) and, unless `unshown`, what is `display: none` and a
+/// text `visibility` hides. A label reference reads a subtree whole, shown
+/// or not (accname 1.2 step 2B:
+/// https://www.w3.org/TR/accname-1.2/#computation-steps).
 fn text_of(node: &NodeRef<'_>, unshown: bool) -> String {
     if node.node_type == NodeType::Text {
+        if !unshown && !node.shows_in_face() {
+            return String::new();
+        }
         let text = node.read_runs().concat();
         return text.split_whitespace().collect::<Vec<_>>().join(" ");
     }
@@ -266,12 +270,11 @@ pub(in crate::presenter) fn row(kernel: &Kernel, node: &NodeRef<'_>, cancel: boo
     let face = kernel.press_face(node.id).unwrap_or_default();
     let title_node = face.title.as_ref().and_then(|_| {
         node.child_nodes()
-            .find(|child| child.node_type == NodeType::Text && child.style.display != Display::None)
+            .find(|child| child.node_type == NodeType::Text && child.shows_in_face())
     });
     let symbol_node = face.symbol.as_ref().and_then(|_| {
-        node.child_nodes().find(|child| {
-            child.node_type == NodeType::Image && child.style.display != Display::None
-        })
+        node.child_nodes()
+            .find(|child| child.node_type == NodeType::Image && child.shows_in_face())
     });
     let title = face
         .title
@@ -308,10 +311,7 @@ impl<D: super::DataSource> super::Presenter<D> {
     pub(super) fn menu_row(&self, node: &NodeRef<'_>) -> Row {
         let kernel = self.host.kernel();
         let mut item = row(kernel, node, false);
-        let children: Vec<_> = node
-            .child_nodes()
-            .filter(|n| n.style.display != exact_kernel::Display::None)
-            .collect();
+        let children: Vec<_> = node.child_nodes().filter(NodeRef::shows_in_face).collect();
         let texts: Vec<_> = children
             .iter()
             .filter(|n| n.node_type == NodeType::Text)

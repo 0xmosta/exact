@@ -1032,7 +1032,9 @@ package final class MenuHost: NSObject {
         }
     }
     package func title(of v: NodeView) -> String {
-        if v.kind == "text" { return v.paragraphSpec().runs.map(\.text).joined() }
+        if v.kind == "text" {
+            return v.isRenderedMenuContent ? v.paragraphSpec().runs.map(\.text).joined() : ""
+        }
         // A native button's children are its face, not views.
         if v.isNativeButton {
             let face = v.face

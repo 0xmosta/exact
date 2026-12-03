@@ -51,13 +51,29 @@ extension NodeView {
     var menuSectionTitle: String? { authoredLabel }
 
     /// The children an item's title and subtitle are read from: those the
-    /// page shows and exposes. A `display: none` child shows nothing, and an
-    /// `aria-hidden` one (a submenu row's `›`, which the platform menu draws
-    /// itself) is no part of the row's accessible name (LLP 1021 §5.2).
-    var itemContent: [NodeView] { childNodes.filter { !$0.leftOut } }
+    /// page renders and exposes. An `aria-hidden` one (a submenu row's `›`,
+    /// which the platform menu draws itself) is no part of the row's
+    /// accessible name (LLP 1021 §5.2).
+    var itemContent: [NodeView] { renderedChildren.filter { !$0.leftOut } }
 
-    /// The children the page renders: those not `display: none`.
-    var renderedChildren: [NodeView] { childNodes.filter { $0.style["display"]?.string != "none" } }
+    /// Whether the page renders this node as a row's content, as the
+    /// kernel's face reads a custom button's children
+    /// (`NodeRef::shows_in_face`): it is not `display: none`, and it is not
+    /// a text or an image `visibility` hides inside its nearest enclosing
+    /// button, or anywhere when it has none. A hidden box counts, since a
+    /// descendant of it may be `visible` again. Under a button that is
+    /// itself hidden the row is read whole, a child hidden by its own value
+    /// included, which the kernel's face leaves out.
+    var isRenderedMenuContent: Bool {
+        guard style["display"]?.string != "none" else { return false }
+        guard cssVisibilityHidden, kind == "text" || kind == "image" else { return true }
+        let button = sequence(first: self as NodeView, next: \.nodeSuperview)
+            .dropFirst().first(where: \.isButton)
+        return button?.cssVisibilityHidden == true
+    }
+
+    /// The children the page renders (`isRenderedMenuContent`).
+    var renderedChildren: [NodeView] { childNodes.filter(\.isRenderedMenuContent) }
 }
 
 extension MenuHost {

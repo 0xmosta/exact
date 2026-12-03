@@ -219,6 +219,49 @@ final class MenuSectionTests: XCTestCase {
         XCTAssertNotNil(p.menus.image(of: fireball))
     }
 
+    func testAnItemOmitsHiddenTextAndImagesAndReadsVisibleDescendants() throws {
+        let p = presenter()
+        defer { p.menus.reset() }
+        let pop = try XCTUnwrap(p.views[2])
+        let pair = try XCTUnwrap(p.views[3])
+        #if os(iOS)
+        func item() throws -> UIAction { try XCTUnwrap(p.menus.items(of: pop).first as? UIAction) }
+        #else
+        func item() throws -> NSMenuItem { try XCTUnwrap(p.menus.menu(of: pop).items.first { !$0.isSectionHeader }) }
+        #endif
+        p.apply(wireBatch([
+            ["op": "create", "id": 30, "kind": "text", "style": ["visibility": "hidden"], "props": ["text": "Debug"]],
+            ["op": "create", "id": 31, "kind": "image", "style": ["visibility": "collapse"],
+             "props": ["imageSource": "symbol:sf/star", "symbolName": "star"]],
+            ["op": "children", "id": 3, "ids": [30, 31, 103]],
+            ["op": "children", "id": 2, "ids": [3]],
+        ]))
+        XCTAssertTrue(pop.menuShaped)
+        let hiddenImage = try item()
+        XCTAssertEqual(hiddenImage.title, "Pair")
+        XCTAssertNil(hiddenImage.image)
+        if #available(macOS 14.4, *) { XCTAssertNil(hiddenImage.subtitle) }
+        XCTAssertEqual(p.menus.title(of: try XCTUnwrap(p.views[30])), "")
+        p.apply(wireBatch([["op": "style", "id": 31, "style": ["visibility": "visible"]]]))
+        XCTAssertNotNil(try item().image)
+
+        p.apply(wireBatch([
+            ["op": "create", "id": 32, "kind": "view", "style": ["visibility": "hidden"]],
+            ["op": "style", "id": 103, "style": ["visibility": "visible"]],
+            ["op": "children", "id": 3, "ids": [31, 32]],
+            ["op": "children", "id": 32, "ids": [30, 103]],
+        ]))
+        XCTAssertFalse(pop.menuShaped)
+        XCTAssertEqual(p.menus.label(of: pair).title, "Pair")
+
+        p.apply(wireBatch([
+            ["op": "style", "id": 3, "style": ["visibility": "hidden"]],
+            ["op": "style", "id": 103, "style": ["visibility": "hidden"]],
+            ["op": "children", "id": 3, "ids": [103]],
+        ]))
+        XCTAssertEqual(p.menus.label(of: pair).title, "Pair")
+    }
+
     #if os(iOS)
     /// UIKit's row reads the label its action was given in place of its
     /// title and subtitle, and the agent's finger finds each row by what

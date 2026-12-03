@@ -30,13 +30,57 @@ impl NodeArena {
         ControlKind::of(self.node_type(slot), self.props(slot)) == Some(ControlKind::Button)
     }
 
-    /// The children a face reads: those with a box. A `display: none` child
-    /// has none, so it is no title, symbol or badge, and no bar to fitting.
+    /// Whether `visibility` hides `slot` inside its button: a value that is
+    /// not `visible`, which keeps a box and paints nothing of it
+    /// ([CSS 2 §11.2](https://www.w3.org/TR/CSS2/visufx.html#visibility)),
+    /// set on `slot` or on a box between it and its nearest button ancestor,
+    /// or anywhere above it when it is in no button. A value the button has,
+    /// its own or inherited, hides the whole button, which is its host's or
+    /// its projection's to honour, and none of its face: a reader of a
+    /// hidden button, and a name an `aria-labelledby` takes from one, read
+    /// what it would show. A native button reads its children whatever
+    /// their `visibility`: Contract admits none on its title or image, and
+    /// its hosts measure and draw one face, a text badge's words included,
+    /// so leaving a part out would need a layout that no `visibility` change
+    /// asks for.
+    fn hidden_in_its_button(&self, slot: u32) -> bool {
+        // The nearest value set on `slot` or above it, below its button.
+        let mut set = None;
+        let mut at = slot;
+        loop {
+            if set.is_none() && self.style(at).mask.has(StyleId::Visibility) {
+                set = Some(self.style(at).visibility);
+            }
+            let Some(parent) = self.parent(at) else { break };
+            if self.is_native_button(parent) {
+                return false;
+            }
+            if self.node_type(parent) == NodeType::Pressable {
+                break;
+            }
+            at = parent;
+        }
+        set.is_some_and(|value| value != crate::Visibility::Visible)
+    }
+
+    /// Whether a face reads `child`: it has a box, which a `display: none`
+    /// child has not, and it is not a text or an image `visibility` hides
+    /// inside its button ([`Self::hidden_in_its_button`]). Any other hidden
+    /// box is read, and keeps a face from fitting, since a descendant of it
+    /// may be `visible` again.
+    fn face_child(&self, child: u32) -> bool {
+        self.style(child).display != crate::Display::None
+            && !(matches!(self.node_type(child), NodeType::Text | NodeType::Image)
+                && self.hidden_in_its_button(child))
+    }
+
+    /// The children a face reads ([`Self::face_child`]): no other is a
+    /// title, a symbol or a badge, or a bar to fitting.
     fn face_children(&self, slot: u32) -> impl Iterator<Item = u32> + '_ {
         self.children(slot)
             .iter()
             .copied()
-            .filter(|&child| self.style(child).display != crate::Display::None)
+            .filter(|&child| self.face_child(child))
     }
 
     fn neutral_bar_symbol(&self, slot: u32) -> Option<(f32, f32)> {
@@ -319,12 +363,14 @@ impl NodeArena {
     }
 
     /// A tab or bar button's badge box in its face ([`Self::face_children`])
-    /// when it shows: neither it nor its text is fully transparent, its text
-    /// is not `display: none`, its fill is visible, and if it holds text the
-    /// text is non-empty.
+    /// when it shows: neither it nor its text is fully transparent or hidden
+    /// inside the button ([`Self::hidden_in_its_button`]), its text is not
+    /// `display: none`, its fill is visible, and if it holds text the text
+    /// is non-empty.
     fn read_badge(&self, badge: u32) -> Option<crate::ButtonBadge> {
         let fill = self.style(badge).background_color?;
         if self.style(badge).opacity <= 0.0
+            || self.hidden_in_its_button(badge)
             || (fill.resolve(false).a() == 0 && fill.resolve(true).a() == 0)
         {
             return None;
@@ -337,7 +383,10 @@ impl NodeArena {
             }),
             [text] => {
                 let style = self.style(*text);
-                if style.display == crate::Display::None || style.opacity <= 0.0 {
+                if style.display == crate::Display::None
+                    || style.opacity <= 0.0
+                    || self.hidden_in_its_button(*text)
+                {
                     return None;
                 }
                 let words = self.read_words(*text);
@@ -501,6 +550,20 @@ impl NodeArena {
             image_gap: own.mask.has(gap_row).then_some(gap),
             segment: self.segment_place(slot),
         })
+    }
+}
+
+impl crate::NodeRef<'_> {
+    /// Whether a reader of what a button shows reads this node, as
+    /// `Kernel::press_face` reads a button's children: it has a box, and it
+    /// is not a text or an image that `visibility` hides inside a custom
+    /// button, by a value on it or on a box between it and the button, or
+    /// anywhere when it is in no button. A value the button itself has
+    /// hides nothing of its face, and a native button's children are read
+    /// whatever their `visibility`. A host that reads a button's children
+    /// beside its face asks this, so that both read the same ones.
+    pub fn shows_in_face(&self) -> bool {
+        self.arena.face_child(self.slot)
     }
 }
 
