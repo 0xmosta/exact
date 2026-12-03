@@ -278,9 +278,10 @@ extension Presenter {
     /// What holds the keyboard for this session: the first responder of the
     /// front-most of its windows in which something is focused (a popover's,
     /// the open dialog's sheet's), else the page's window's. A native
-    /// module's editor is no node, and is what holds it all the same.
+    /// module's editor is no node, and is what holds it all the same. A
+    /// popover beneath the front modal holds none.
     var focusResponder: NSResponder? {
-        let windows = menus.windowed.reversed().compactMap(\.window) + [frontWindow].compactMap { $0 }
+        let windows = menus.focusWindows + [frontWindow].compactMap { $0 }
         return windows.lazy.compactMap(\.firstResponder).first { !($0 is NSWindow) } ?? viewport.window?.firstResponder
     }
     /// The sheets on `window`, bottom to top: its own, the one on that, and so on.
@@ -288,26 +289,23 @@ extension Presenter {
         Array(sequence(first: window?.attachedSheet, next: { $0?.attachedSheet }).prefix { $0 != nil }.compactMap { $0 })
     }
 
-    /// The open popovers and dialogs, back to front, each where a person
-    /// sees it in the viewport's space: what the runner's point reads and
-    /// its `open` answer are told (`Runtime.on`). One painted in the page's
-    /// top layer is ordered by its place there; one in a window of its own
-    /// stands in front of the page, the sheets in the order they opened and
-    /// then the popovers, which every dialog closes as it opens. And the
-    /// index of the front modal dialog's, alert's or route's, a
-    /// presentation the runner keeps live with what is above it, and the
-    /// rest inert (LLP 1123 D2).
+    /// The open popover and dialog frames, back to front in the viewport's
+    /// coordinates, for the runner's hit tests and its `open` answer.
+    /// Windowed presentations stand above the page's painted layers.
+    /// Within each group the frames follow opening order. The runner uses
+    /// the front modal's index to keep everything below it inert (LLP 1123 D2).
     package var openTopLayer: TopLayerGeometry {
         navigation.stackSplit.samplePlacement()
-        let sheets = dialogs.presented, popovers = menus.presented
-        func depth(_ view: NodeView) -> Int {
-            if view.window !== viewport.window {
-                let front = viewport.subviews.count
-                return front + (sheets.firstIndex { $0 === view } ?? sheets.count + (popovers.firstIndex { $0 === view } ?? 0))
-            }
-            var at: NSView = view
-            while let parent = at.superview, parent !== viewport { at = parent }
-            return viewport.subviews.firstIndex(of: at) ?? -1
+        var layers = menus.entries.filter { $0.menu == nil }.map { (order: $0.order, node: $0.popover) }
+        layers += dialogs.entries.map { ($0.order, $0.dialog) }
+        let alert = alerts.presented?.node
+        if let alert, let presented = alerts.presented {
+            layers.append((presented.popover ? Int.max : presented.order, alert))
+        }
+        func windowed(_ node: NodeView) -> Bool { node === alert || node.window !== viewport.window }
+        layers.sort {
+            let left = windowed($0.node), right = windowed($1.node)
+            return left == right ? $0.order < $1.order : right
         }
         let clip = viewport.contentView
         // A dialog or popover in a window of its own is its block's root
@@ -319,18 +317,17 @@ extension Presenter {
             let size = blocks.used[view.id] ?? container.bounds.size
             return clip.convertNativePresentation(CGRect(origin: .zero, size: size), from: container)
         }
-        let ordered = (popovers + sheets).sorted { depth($0) < depth($1) }
-        let painted: [TopLayerFrame] = ordered.map {
-            let rect = shown($0)
-            return ($0.id, CGRect(x: rect.minX - clip.bounds.minX,
+        let frames: [TopLayerFrame] = layers.map {
+            if $0.node === alert { return ($0.node.id, .zero, nil) }
+            let rect = shown($0.node)
+            return ($0.node.id, CGRect(x: rect.minX - clip.bounds.minX,
                                   y: rect.minY - clip.bounds.minY,
                                   width: rect.width, height: rect.height), nil)
         }
-        let modal = ordered.lastIndex { $0 === dialogs.active || dialogs.presentsRoute($0) }
-        if let alert = alerts.presented, let node = alert.node {
-            return (painted + [(node.id, CGRect.zero, nil)], alert.popover ? modal : painted.count, alert.popover ? dialogs.backdrop : nil)
-        }
-        return (painted, modal, dialogs.backdrop)
+        // The front modal as a person sees it: an alert's sheet stands over a dialog painted in the page.
+        let modalAlert = alerts.presented?.popover == false ? alert : nil
+        let modal = layers.lastIndex { $0.node === modalAlert || dialogs.owns($0.node) }
+        return (frames, modal, modal.map { layers[$0].node === modalAlert } == true ? nil : dialogs.backdrop)
     }
     package var openTopLayerFrames: [(UInt32, CGRect)] { openTopLayer.frames.map { ($0.0, $0.1) } }
 }

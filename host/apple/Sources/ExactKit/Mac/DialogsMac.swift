@@ -8,6 +8,7 @@ import AppKit
 /// chrome it is painted in the page over a backdrop, as it was. A modal route
 /// is a sheet by the same means (D7.4, RouteSheetMac.swift): an entry here
 /// whose node is the route, which navigation shows and takes away.
+/// A popover that holds a modal dialog stays open and inert beneath it.
 package final class DialogHost {
     private(set) package weak var presenter: Presenter?
     package final class Entry {
@@ -18,7 +19,11 @@ package final class DialogHost {
         private weak var home: NodeView?
         private weak var held: NSView?
         weak var previous: NSView?
+        /// The native popover's window that was key as it opened, which is key again when it closes.
+        weak var keyPopover: NSWindow?
         var index: Int
+        /// This presentation's rank among dialogs, alerts and popovers.
+        var order = 0
         let selection: NSRange?
         package var frame: NSRect
         let backdrop = DialogBackdrop(frame: .zero)
@@ -45,6 +50,18 @@ package final class DialogHost {
         }
     }
     private(set) package var entries: [Entry] = []
+    /// The last rank issued in this session's top layer.
+    private var topLayerOrder = 0
+    /// Every host takes its rank here when a presentation opens.
+    func nextTopLayerOrder() -> Int {
+        topLayerOrder += 1
+        return topLayerOrder
+    }
+    /// The rank below which the top layer is inert, or zero with no modal.
+    var modalOrder: Int {
+        let alert = presenter?.alerts.presented
+        return max(alert?.popover == false ? alert?.order ?? 0 : 0, entries.last?.order ?? 0)
+    }
     /// Painted in the page, not AppKit's sheet: the driver's own chrome
     /// (`--chrome agent`), as it paints the header and the tablist. A test
     /// of the painted presentation says so.
@@ -100,7 +117,6 @@ package final class DialogHost {
     /// A presented dialog's authored parent, painted over its backdrop or in
     /// its sheet; nil for any other node. A modal route's is navigation's.
     func authoredParent(of node: NodeView) -> NSView? { entries.first { $0.dialog === node && !$0.route }?.parent }
-    func presentsRoute(_ node: NodeView) -> Bool { entries.contains { $0.dialog === node && $0.route } }
     func isBehindModal(_ source: NSView) -> Bool {
         guard let active else { return false }
         return presenter?.menus.contains(active, source) != true
@@ -230,16 +246,22 @@ package final class DialogHost {
 
     private func showNow(_ dialog: NodeView) {
         guard let presenter, !owns(dialog), live(dialog), let window = presenter.viewport.window,
-              let parent = dialog.superview, parent.isDescendant(of: presenter.root) || parent === presenter.root
-                || entries.contains(where: { parent.isDescendant(of: $0.dialog) || parent === $0.dialog }) else { return }
+              !presenter.menus.showsAsPopover(dialog), let parent = dialog.superview, presenter.menus.connected(parent) else { return }
         // A confirmation in the alert shape is the platform's alert, a sheet
         // on the window (LLP 1115.000 D7.6, AlertsMac.swift). HTML: showModal
         // on an open modal dialog does nothing.
         if presenter.alerts.isOpen(dialog) || presenter.alerts.present(dialog, from: nil, popover: false) { return }
         // Over the dialog that is open, when one is: its sheet's window.
         let front = self.window ?? window
-        present(Entry(dialog, previous: focusOwner(front)), over: front)
+        present(Entry(dialog, previous: focusBeforePresentation(over: front)), over: front)
     }
+
+    /// What holds the keyboard as a dialog opens: a native popover's window has its own first responder
+    /// (`Presenter.focusResponder`), which the sheet's window takes the keyboard from.
+    private func focusBeforePresentation(over front: NSWindow) -> NSView? {
+        ((presenter?.menus.focusWindows ?? []) + [front]).lazy.compactMap { self.focusOwner($0) }.first
+    }
+
     /// `entry` joins the top layer: a dialog painted or in its sheet, a
     /// modal route in its sheet.
     /// `wanted`: asked once the sheet is laid out, since that layout can land a batch that takes a route away again;
@@ -247,13 +269,18 @@ package final class DialogHost {
     package func present(_ entry: Entry, over front: NSWindow, wanted: () -> Bool = { true }) {
         guard let presenter else { return }
         let dialog = entry.dialog
-        presenter.menus.reset()
+        presenter.menus.closeOutside(dialog)
+        guard entry.route || (live(dialog) && entry.parent.map(presenter.menus.connected) == true && !owns(dialog)) else { return }
+        entry.keyPopover = presenter.menus.focusWindows.first(where: \.isKeyWindow)
+        entry.order = nextTopLayerOrder()
         entries.append(entry)
+        presenter.menus.modalChanged()
         if painted, !entry.route {
             entry.backdrop.host = self
             entry.backdrop.dialog = dialog
             entry.backdrop.autoresizingMask = [.width, .height]
             presenter.viewport.addSubview(entry.backdrop)
+            entry.backdrop.setPaintForeground()
             entry.backdrop.addSubview(dialog)
         } else { prepare(entry, over: front) }
         // The layout that sized it can land a batch that closes it: it is then never begun.
@@ -281,7 +308,7 @@ package final class DialogHost {
     /// A dialog in its sheet closes in its turn among AppKit's sheet calls (`SheetTransitions`): at once, unless a
     /// batch is being applied or another sheet is arriving or leaving.
     package func close(_ dialog: NodeView, restoreFocus: Bool = true, notify: Bool = true) {
-        if presenter?.alerts.close(dialog) == true { return }
+        if presenter?.alerts.close(dialog, notify: notify) == true { return }
         guard let entry = entries.first(where: { $0.dialog === dialog }) else { return }
         if entry.sheet == nil { return closeNow(dialog, restoreFocus: restoreFocus, notify: notify) }
         entry.leaving = true
@@ -316,10 +343,7 @@ package final class DialogHost {
         guard let at = entries.firstIndex(where: { $0 === entry }) else { return }
         entries.remove(at: at)
         let wasTop = at == entries.count
-        if let sheet = entry.sheet {
-            release(entry, from: sheet)
-            if key, let window, window.isVisible { window.makeKey() }
-        }
+        if let sheet = entry.sheet { release(entry, from: sheet) }
         // A route is shown and hidden by navigation.
         if !entry.route { dialog.isHidden = true }
         if entry.sheet == nil {
@@ -337,15 +361,26 @@ package final class DialogHost {
         syncDefaultButton()
         // What held the focus when it opened takes it back: the page under
         // a sheet gave it up as its nodes became inert, as under a painted one.
+        var destination = window
+        let popoverWindows = presenter?.menus.focusWindows ?? []
         if wasTop, restoreFocus, hadFocus, let window {
-            if let previous = entry.previous, previous.window === window,
+            if let previous = entry.previous, let owner = previous.window,
+               owner === window || popoverWindows.contains(where: { $0 === owner }),
                !previous.isHiddenOrHasHiddenAncestor, !blocks(previous),
                !((previous as? NodeView)?.inert ?? false) {
-                window.makeFirstResponder(previous)
-                if let range = entry.selection, let editor = window.firstResponder as? NSTextView { editor.setSelectedRange(range) }
+                owner.makeFirstResponder(previous)
+                if let range = entry.selection, let editor = owner.firstResponder as? NSTextView { editor.setSelectedRange(range) }
+                destination = owner
             } else if active != nil { enterFocus() }
             else { window.makeFirstResponder(presenter?.viewport) }
         }
+        // AppKit makes the sheet's parent key as the sheet ends, and a transient popover closes when another
+        // window becomes key: the popover's window is key again before it is transient again.
+        if wasTop, restoreFocus, let popover = entry.keyPopover, popover.isVisible,
+           popoverWindows.contains(where: { $0 === popover }), key || window?.isKeyWindow == true {
+            popover.makeKey()
+        } else if key, let destination, destination.isVisible { destination.makeKey() }
+        presenter?.menus.modalChanged()
         presenter?.syncAccessibility()
         presenter?.shortcuts.sync()
         if notify, !entry.route { dialog.queueDialogClose() }
@@ -425,10 +460,8 @@ package final class DialogHost {
         guard let presenter else { return }
         presenter.alerts.sync()
         for entry in entries where !entry.route && !entry.leaving {
-            let parent = entry.parent
-            let connected = parent === presenter.root || parent?.isDescendant(of: presenter.root) == true
-                || entries.contains { other in other !== entry && (parent === other.dialog || parent?.isDescendant(of: other.dialog) == true) }
-            if !live(entry.dialog) || entry.dialog.props["semanticTag"] != "dialog" || !connected || presenter.viewport.window == nil {
+            if !live(entry.dialog) || entry.dialog.props["semanticTag"] != "dialog"
+                || entry.parent.map(presenter.menus.connected) != true || presenter.viewport.window == nil {
                 leave(entry)
             }
         }

@@ -151,7 +151,7 @@ final class SheetHostMacTests: XCTestCase {
         return f
     }
     /// Events from the application's queue, delivered, until `done`.
-    private func pump(_ seconds: Double = 2, until done: () -> Bool = { true }) {
+    func pump(_ seconds: Double = 2, until done: () -> Bool = { true }) {
         let limit = Date().addingTimeInterval(seconds)
         while Date() < limit {
             if let event = NSApp.nextEvent(matching: .any, until: Date().addingTimeInterval(0.01), inMode: .default, dequeue: true) { NSApp.sendEvent(event) }
@@ -159,7 +159,7 @@ final class SheetHostMacTests: XCTestCase {
         }
     }
     /// A key through the application, as a person's comes: the session's monitor first, then the key window.
-    private func key(_ code: UInt16, _ characters: String, _ flags: NSEvent.ModifierFlags = [], in f: SheetFixture) {
+    func key(_ code: UInt16, _ characters: String, _ flags: NSEvent.ModifierFlags = [], in f: SheetFixture) {
         for type in [NSEvent.EventType.keyDown, .keyUp] {
             NSApp.sendEvent(NSEvent.keyEvent(with: type, location: .zero, modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: f.front.windowNumber,
                                              context: nil, characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code)!)
