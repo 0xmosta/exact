@@ -152,9 +152,18 @@ public final class PhotosModule: ExactPackage {
     }
 
     private static func asset(_ a: AgentLibrary.Asset) -> [String: Any] {
-        ["id": a.id, "mediaType": "image", "width": a.width, "height": a.height, "creationDate": a.created,
-         "favorite": false, "picture": "photos:\(a.id)",
-         "apple": ["mediaSubtypes": a.screenshot ? ["photoScreenshot"] : [String](), "burstIdentifier": NSNull(), "hasAdjustments": false], "android": NSNull()]
+        assert(!a.own || a.version == nil, "app-writable imports carry no contentVersion")
+        let version: Any
+        if #available(iOS 18, macOS 15, *) {
+            version = a.version ?? NSNull()
+        } else {
+            version = NSNull()
+        }
+        return ["id": a.id, "mediaType": "image", "width": a.width, "height": a.height, "creationDate": a.created,
+                "favorite": false, "picture": "photos:\(a.id)", "contentVersion": version,
+                "apple": ["mediaSubtypes": a.screenshot ? ["photoScreenshot"] : [String](), "burstIdentifier": NSNull(),
+                          "hasAdjustments": false, "modificationDate": a.created, "adjustmentTimestamp": NSNull()],
+                "android": NSNull()]
     }
 
     /// The agent's journal from `since` (LLP 1133.019.000 D1, D5). A walk
@@ -239,8 +248,9 @@ enum PageCursor {
     static let refused: [String: Any] = ["error": "SyntaxError", "message": "not a cursor photoAssets answered here"]
 
     static func text(_ library: String, _ key: Key) -> String {
+        precondition(key.date?.isFinite ?? true, "PageCursor requires a finite date or nil")
         // A Double's description reads back as the same Double.
-        Data("\(library)\n\(key.date.map { "\($0)" } ?? "")\n\(key.id)".utf8).base64EncodedString()
+        return Data("\(library)\n\(key.date.map { "\($0)" } ?? "")\n\(key.id)".utf8).base64EncodedString()
     }
 
     /// Nil for the first page: no cursor, or an empty one.

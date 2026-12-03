@@ -38,6 +38,7 @@ internal class AgentLibrary(assets: AssetManager) {
         val type: String,
         val name: String,
         val screenshot: Boolean = false,
+        val generationModified: Long = 1L,
     )
 
     companion object {
@@ -81,6 +82,8 @@ internal class AgentLibrary(assets: AssetManager) {
         }
     /** Each change in order, and whether it inserted the photo; a token's position counts them. */
     val journal = ArrayList<Pair<String, Boolean>>()
+    /** Monotonic row generation matching MediaStore's `GENERATION_MODIFIED`: fixtures start at 1 and each add advances it. */
+    private var generation = 1L
     /** This store's name: each launch makes a new library, so a token from another launch expires. */
     var epoch: String = java.util.UUID.randomUUID().toString()
         private set
@@ -120,8 +123,8 @@ internal class AgentLibrary(assets: AssetManager) {
         return rest.take(limit) to (rest.size > limit)
     }
 
-    /** An add: [bytes], stored through [write] under its generated name, join the library at the session's [now].
-     * Null for bytes that are no image, or where [write] refuses to store the file. */
+    /** An add: [bytes], stored through [write] under its generated name, join the library at the session's [now],
+     * advancing the library's generation. Null for bytes that are no image, or where [write] refuses to store the file. */
     fun add(bytes: ByteArray, now: Double, write: (String, ByteArray) -> Boolean): Asset? {
         val (w, h, type) = size(bytes) ?: return null
         val id = "agent-${assets.size + 1}"
@@ -130,7 +133,8 @@ internal class AgentLibrary(assets: AssetManager) {
         // The session's clock counts from 0 under the agent, so an add is dated a day after the newest fixture, plus
         // that clock: newer than all of them, as a photo saved today is.
         val newest = assets.filter { !it.own }.maxOfOrNull { it.created } ?: 0.0
-        val asset = Asset(id, bytes, w, h, newest + 86_400_000 + now, true, type, name)
+        generation += 1L
+        val asset = Asset(id, bytes, w, h, newest + 86_400_000 + now, true, type, name, generationModified = generation)
         assets += asset
         journal += id to true
         return asset

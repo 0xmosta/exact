@@ -26,6 +26,9 @@ final class AgentLibrary {
         /// Added by the app in this session.
         let own: Bool
         let type: String
+        /// Content version for immutable fixtures; `nil` for app-writable imports
+        /// backed by shared `app:/tmp`.
+        let version: String?
         var screenshot = false
     }
 
@@ -64,8 +67,9 @@ final class AgentLibrary {
             parts.year = 2026; parts.month = 7 - n; parts.day = 10 + n; parts.hour = 10; parts.minute = 7 * n
             parts.timeZone = TimeZone(identifier: "UTC")
             let created = (Calendar(identifier: .gregorian).date(from: parts)?.timeIntervalSince1970 ?? 0) * 1000
-            if let (w, h, type) = Self.size(file) {
-                assets.append(Asset(id: "agent-\(n)", file: file, width: w, height: h, created: created, own: false, type: type, screenshot: n == 2))
+            if let (w, h, type) = Self.size(file), let data = try? Data(contentsOf: file) {
+                assets.append(Asset(id: "agent-\(n)", file: file, width: w, height: h, created: created, own: false, type: type,
+                                    version: String(Self.sha256(data).prefix(16)), screenshot: n == 2))
             }
         }
     }
@@ -107,7 +111,10 @@ final class AgentLibrary {
         // a day after the newest fixture, plus that clock: newer than all of them,
         // as a photo saved today is.
         let newest = assets.filter { !$0.own }.map(\.created).max() ?? 0
-        let asset = Asset(id: id, file: file, width: w, height: h, created: newest + 86_400_000 + now, own: true, type: mime)
+        // Imported photos live in app-writable `app:/tmp/photos-library/` shared across sessions,
+        // so the substitute cannot guarantee the backing bytes stay unchanged.
+        let asset = Asset(id: id, file: file, width: w, height: h, created: newest + 86_400_000 + now, own: true, type: mime,
+                          version: nil)
         assets.append(asset)
         journal.append((id, true))
         return asset

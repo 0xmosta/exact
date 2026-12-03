@@ -7,6 +7,7 @@ import android.content.ContentValues
 import android.content.Intent
 import android.database.Cursor
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.CancellationSignal
 import android.os.Looper
@@ -25,6 +26,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
 import org.robolectric.util.ReflectionHelpers
@@ -33,6 +35,7 @@ import org.robolectric.util.ReflectionHelpers
  * last page, and every resume under a grant announces the library's readers. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], manifest = Config.NONE, shadows = [LibraryTest.Host::class])
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
 class LibraryTest {
     @Implements(Native::class, isInAndroidSdk = false)
     class Host {
@@ -45,33 +48,80 @@ class LibraryTest {
                 val file = storageRoot?.let { java.io.File(it, path.removePrefix("app:/")) } ?: return null
                 return if (file.isFile) android.os.ParcelFileDescriptor.open(file, android.os.ParcelFileDescriptor.MODE_READ_ONLY) else null
             }
+            @JvmStatic @Implementation fun openAppWrite(path: String, mode: Int): android.os.ParcelFileDescriptor? {
+                val file = storageRoot?.let { java.io.File(it, path.removePrefix("app:/")) } ?: return null
+                file.parentFile?.mkdirs()
+                return android.os.ParcelFileDescriptor.open(
+                    file,
+                    android.os.ParcelFileDescriptor.MODE_READ_WRITE or android.os.ParcelFileDescriptor.MODE_CREATE or android.os.ParcelFileDescriptor.MODE_TRUNCATE,
+                )
+            }
+            @JvmStatic @Implementation fun now() = clockMs
             @JvmStatic @Implementation fun changed(topic: String) { announced += topic }
             @JvmStatic @Implementation fun pictureChanged(source: String, revoked: Boolean) { if (revoked) withdrawn += source }
             var isAgent = false
+            var clockMs = 0.0
             var storageRoot: java.io.File? = null
             val announced = ArrayList<String>()
             val withdrawn = ArrayList<String>()
         }
     }
 
-    /** A media provider that says its version and answers its list query with [answer]. */
+    /** A media provider that says its version, enforces MediaStore's per-API column schema, and projects each query. */
     class Media : ContentProvider() {
         companion object {
-            var answer: () -> Cursor? = { null }
+            private val baseColumns = setOf(
+                MediaStore.Images.Media._ID,
+                MediaStore.Images.Media.WIDTH,
+                MediaStore.Images.Media.HEIGHT,
+                MediaStore.Images.Media.ORIENTATION,
+                MediaStore.Images.Media.DATE_TAKEN,
+                MediaStore.Images.Media.DATE_ADDED,
+                MediaStore.Images.Media.RELATIVE_PATH,
+                MediaStore.Images.Media.BUCKET_DISPLAY_NAME,
+                MediaStore.Images.Media.OWNER_PACKAGE_NAME,
+                MediaStore.Images.Media.MIME_TYPE,
+                MediaStore.Images.Media.DISPLAY_NAME,
+                MediaStore.Images.Media.DATE_MODIFIED,
+            )
+            private val api30Columns = setOf(
+                MediaStore.MediaColumns.IS_FAVORITE,
+                MediaStore.MediaColumns.GENERATION_MODIFIED,
+            )
+            fun allowedColumns(): Set<String> = if (Build.VERSION.SDK_INT >= 30) baseColumns + api30Columns else baseColumns
+            fun project(projection: Array<String>?, vararg rows: Map<String, Any?>): android.database.MatrixCursor {
+                val cols = projection ?: allowedColumns().toTypedArray()
+                return android.database.MatrixCursor(cols).apply {
+                    for (row in rows) addRow(cols.map { row[it] }.toTypedArray())
+                }
+            }
+            var answer: (Array<String>?) -> Cursor? = { null }
             var asked: Bundle? = null
+            var lastProjection: Array<String>? = null
             var version = "1"
             var inserted: Pair<Uri, ContentValues>? = null
             var updatedPending: Int? = null
             var deletedUri: Uri? = null
             var writtenFile: java.io.File? = null
         }
+        private fun validate(projection: Array<String>?) {
+            lastProjection = projection
+            if (projection == null) return
+            val allowed = allowedColumns()
+            val bad = projection.firstOrNull { it !in allowed }
+            if (bad != null) throw IllegalArgumentException("Invalid column $bad")
+        }
         override fun onCreate() = true
         override fun call(method: String, arg: String?, extras: Bundle?) = Bundle().apply { putString(Intent.EXTRA_TEXT, version) }
         override fun query(uri: Uri, projection: Array<String>?, args: Bundle?, signal: CancellationSignal?): Cursor? {
             asked = args
-            return answer()
+            validate(projection)
+            return answer(projection)
         }
-        override fun query(uri: Uri, projection: Array<String>?, selection: String?, args: Array<String>?, order: String?) = answer()
+        override fun query(uri: Uri, projection: Array<String>?, selection: String?, args: Array<String>?, order: String?): Cursor? {
+            validate(projection)
+            return answer(projection)
+        }
         override fun getType(uri: Uri): String? = null
         override fun insert(uri: Uri, values: ContentValues?): Uri? {
             inserted = uri to ContentValues(values)
@@ -100,11 +150,13 @@ class LibraryTest {
             arrayOf(Manifest.permission.READ_MEDIA_IMAGES)
         shadowOf(app).grantPermissions(Manifest.permission.READ_MEDIA_IMAGES)
         Host.isAgent = false
+        Host.clockMs = 0.0
         Host.storageRoot = java.io.File(app.cacheDir, "photos-test").apply { mkdirs() }
         PhotosModule.videoProbe = { false }
         module = PhotosModule(ExtensionContext(app, "photos"))
         Host.announced.clear()
         Host.withdrawn.clear()
+        Media.lastProjection = null
         Media.version = "1"
         Media.inserted = null
         Media.updatedPending = null
@@ -131,7 +183,7 @@ class LibraryTest {
     }
 
     @Test fun aHatchsFailureIsAnUnknownError() {
-        Media.answer = { android.database.MatrixCursor(arrayOf(MediaStore.Images.Media._ID)) }
+        Media.answer = { proj -> Media.project(proj) }
         PhotosModule.queryArgsHatch = { throw IllegalStateException("the app's own lookup failed") }
         try { assertEquals("UnknownError", assets().optString("error")) } finally { PhotosModule.queryArgsHatch = null }
     }
@@ -147,7 +199,7 @@ class LibraryTest {
         shadowOf(app).grantPermissions(selected)
         val drawn = ReflectionHelpers.getField<LinkedHashSet<String>>(module, "drawn")
         drawn.add("content://media/external/images/media/5")
-        Media.answer = { android.database.MatrixCursor(arrayOf(MediaStore.Images.Media._ID)) }
+        Media.answer = { proj -> Media.project(proj) }
         module.resumed()
         ReflectionHelpers.getField<ExecutorService>(module, "work").submit {}.get()
         shadowOf(Looper.getMainLooper()).idle()
@@ -174,7 +226,7 @@ class LibraryTest {
     }
 
     @Test fun aResumeWithTheSameStatusAnnouncesTheLibrary() {
-        Media.answer = { android.database.MatrixCursor(arrayOf(MediaStore.Images.Media._ID)) }
+        Media.answer = { proj -> Media.project(proj) }
         assertEquals(0, assets().getJSONArray("assets").length())
         Host.announced.clear()
         module.resumed()
@@ -184,7 +236,7 @@ class LibraryTest {
     /** The screenshot filter and a page's key join the `queryArgs` hatch's selection, whose arguments keep their
      * places (LLP 1133.019 D9, 1133.019.000 D4). */
     @Test fun theFilterJoinsTheHatchsSelection() {
-        Media.answer = { android.database.MatrixCursor(arrayOf(MediaStore.Images.Media._ID)) }
+        Media.answer = { proj -> Media.project(proj) }
         PhotosModule.queryArgsHatch = {
             it.putString(ContentResolver.QUERY_ARG_SQL_SELECTION, "${MediaStore.Images.Media.MIME_TYPE} = ?")
             it.putStringArray(ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS, arrayOf("image/png"))
@@ -304,5 +356,215 @@ class LibraryTest {
         ReflectionHelpers.getField<ExecutorService>(agentModule, "work").submit {}.get()
         shadowOf(Looper.getMainLooper()).idle()
         assertEquals("DataError", reply!!.optString("error"))
+    }
+
+    private fun tinyPngBytes(): ByteArray = android.util.Base64.decode(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2dIAAAAASUVORK5CYII=",
+        android.util.Base64.DEFAULT,
+    )
+
+    private fun tinyPngBytes2(): ByteArray = android.util.Base64.decode(
+        "iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAIAAAB7QOjdAAAAD0lEQVR4nGP4z8DAwPAfAAcAAf9+CLHQAAAAAElFTkSuQmCC",
+        android.util.Base64.DEFAULT,
+    )
+
+    /** #3030: MediaStore has no content-only version (DATE_MODIFIED is 1 s file mtime; GENERATION_MODIFIED moves on
+     * metadata updates such as IS_FAVORITE), so `contentVersion` is omitted by rule while `android.dateModified` and
+     * `android.generationModified` expose MediaStore's own columns honestly. */
+    @Test fun androidOmitsContentVersionAndExposesMediaStoreModificationFields() {
+        fun row(dateModifiedSec: Long?, favorite: Int, generation: Long?): Map<String, Any?> = mapOf(
+            MediaStore.Images.Media._ID to 7L,
+            MediaStore.Images.Media.WIDTH to 480,
+            MediaStore.Images.Media.HEIGHT to 360,
+            MediaStore.Images.Media.ORIENTATION to 0,
+            MediaStore.Images.Media.DATE_TAKEN to 1781197620000L,
+            MediaStore.Images.Media.DATE_ADDED to 1781197620L,
+            MediaStore.Images.Media.RELATIVE_PATH to "Pictures/Screenshots/",
+            MediaStore.Images.Media.BUCKET_DISPLAY_NAME to "Screenshots",
+            MediaStore.Images.Media.OWNER_PACKAGE_NAME to "com.android.systemui",
+            MediaStore.Images.Media.MIME_TYPE to "image/png",
+            MediaStore.Images.Media.DISPLAY_NAME to "shot.png",
+            MediaStore.Images.Media.DATE_MODIFIED to dateModifiedSec,
+            MediaStore.MediaColumns.IS_FAVORITE to favorite,
+            MediaStore.MediaColumns.GENERATION_MODIFIED to generation,
+        )
+
+        // Initial screenshot: contentVersion omitted by rule; android.dateModified and generationModified populated.
+        Media.answer = { proj -> Media.project(proj, row(1781197620L, 0, 10L)) }
+        val initial = assets().getJSONArray("assets").getJSONObject(0)
+        assertEquals(false, initial.getBoolean("favorite"))
+        assertEquals(true, initial.isNull("contentVersion"))
+        assertEquals(1781197620000.0, initial.getJSONObject("android").getDouble("dateModified"), 0.0)
+        assertEquals(10L, initial.getJSONObject("android").getLong("generationModified"))
+
+        // Favorite tap: IS_FAVORITE and GENERATION_MODIFIED move while DATE_MODIFIED stays unchanged.
+        Media.answer = { proj -> Media.project(proj, row(1781197620L, 1, 11L)) }
+        val favorited = assets().getJSONArray("assets").getJSONObject(0)
+        assertEquals(true, favorited.getBoolean("favorite"))
+        assertEquals(true, favorited.isNull("contentVersion"))
+        assertEquals(1781197620000.0, favorited.getJSONObject("android").getDouble("dateModified"), 0.0)
+        assertEquals(11L, favorited.getJSONObject("android").getLong("generationModified"))
+
+        // File edit advancing DATE_MODIFIED: android.dateModified advances; contentVersion stays null by rule.
+        Media.answer = { proj -> Media.project(proj, row(1781197635L, 1, 12L)) }
+        val laterEdit = assets().getJSONArray("assets").getJSONObject(0)
+        assertEquals(true, laterEdit.isNull("contentVersion"))
+        assertEquals(1781197635000.0, laterEdit.getJSONObject("android").getDouble("dateModified"), 0.0)
+        assertEquals(12L, laterEdit.getJSONObject("android").getLong("generationModified"))
+
+        // Missing or non-positive DATE_MODIFIED -> android.dateModified omitted by rule.
+        for (missing in listOf<Long?>(null, 0L, -1L)) {
+            Media.answer = { proj -> Media.project(proj, row(missing, 0, 14L)) }
+            val unknown = assets().getJSONArray("assets").getJSONObject(0)
+            assertEquals(true, unknown.isNull("contentVersion"))
+            assertEquals(true, unknown.getJSONObject("android").isNull("dateModified"))
+            assertEquals(14L, unknown.getJSONObject("android").getLong("generationModified"))
+        }
+
+        // Agent substitute on API 34: fixtures start at generation 1; adding after a 250 ms clock advance assigns a
+        // newer generation and truncates dateModified to whole seconds (matching MediaStore's 1 s precision).
+        val app = RuntimeEnvironment.getApplication()
+        Host.isAgent = true
+        val ctx = ExtensionContext(app, "photos")
+        val agentModule = PhotosModule(ctx)
+        val agentLib = ReflectionHelpers.callInstanceMethod<AgentLibrary>(agentModule, "getLibrary")
+        agentLib.access = "full"
+        agentLib.assets.add(AgentLibrary.Asset("agent-1", byteArrayOf(1, 2, 3), 10, 10, 1781197620000.0, false, "image/jpeg", "agent-1.jpg"))
+        var agentReply: JSONObject? = null
+        agentModule.later("photoAssets", JSONObject().put("limit", 10), null, Cause("app")) { agentReply = it }
+        val agentRow = agentReply!!.getJSONArray("assets").getJSONObject(0)
+        assertEquals(true, agentRow.isNull("contentVersion"))
+        assertEquals(1781197620000.0, agentRow.getJSONObject("android").getDouble("dateModified"), 0.0)
+        val initialGen = agentRow.getJSONObject("android").getLong("generationModified")
+        assertEquals(1L, initialGen)
+
+        val addFile = ctx.file("app:/tmp/add-3030.png")!!
+        addFile.parentFile?.mkdirs()
+        addFile.writeBytes(tinyPngBytes())
+        Host.clockMs = 250.0
+        var addReply: JSONObject? = null
+        agentModule.later("addToPhotoLibrary", JSONObject().put("path", "app:/tmp/add-3030.png"), null, Cause("app")) { addReply = it }
+        assertEquals("", addReply!!.optString("error"))
+        val addedId = addReply.getString("asset")
+        agentReply = null
+        agentModule.later("photoAssets", JSONObject().put("limit", 10), null, Cause("app")) { agentReply = it }
+        val addedRow = agentReply!!.getJSONArray("assets").getJSONObject(0)
+        assertEquals(addedId, addedRow.getString("id"))
+        assertEquals(true, addedRow.isNull("contentVersion"))
+        assertEquals(1781197620000.0 + 86_400_000.0 + 250.0, addedRow.getDouble("creationDate"), 0.0)
+        assertEquals(1781197620000.0 + 86_400_000.0, addedRow.getJSONObject("android").getDouble("dateModified"), 0.0)
+        assertEquals(initialGen + 1L, addedRow.getJSONObject("android").getLong("generationModified"))
+    }
+
+    /** #3030: API 29 lacks `IS_FAVORITE` and `GENERATION_MODIFIED`, so `columns` must omit them (enforced by [Media]'s
+     * schema check), `android.generationModified` is null in both MediaStore and the agent substitute, and
+     * `contentVersion` stays null by rule. */
+    @Test
+    @Config(sdk = [29])
+    fun api29OmitsGenerationModifiedInMediaStoreAndAgentSubstitute() {
+        val app = RuntimeEnvironment.getApplication()
+        shadowOf(app.packageManager).getInternalMutablePackageInfo(app.packageName).requestedPermissions =
+            arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
+        shadowOf(app).grantPermissions(Manifest.permission.READ_EXTERNAL_STORAGE)
+        val row29: Map<String, Any?> = mapOf(
+            MediaStore.Images.Media._ID to 9L,
+            MediaStore.Images.Media.WIDTH to 480,
+            MediaStore.Images.Media.HEIGHT to 360,
+            MediaStore.Images.Media.ORIENTATION to 0,
+            MediaStore.Images.Media.DATE_TAKEN to 1781197620000L,
+            MediaStore.Images.Media.DATE_ADDED to 1781197620L,
+            MediaStore.Images.Media.RELATIVE_PATH to "Pictures/",
+            MediaStore.Images.Media.BUCKET_DISPLAY_NAME to "Pictures",
+            MediaStore.Images.Media.OWNER_PACKAGE_NAME to null,
+            MediaStore.Images.Media.MIME_TYPE to "image/jpeg",
+            MediaStore.Images.Media.DISPLAY_NAME to "img.jpg",
+            MediaStore.Images.Media.DATE_MODIFIED to 1781197625L,
+        )
+        Media.answer = { proj -> Media.project(proj, row29) }
+        val row = assets().getJSONArray("assets").getJSONObject(0)
+        assertEquals(true, row.isNull("contentVersion"))
+        assertEquals(1781197625000.0, row.getJSONObject("android").getDouble("dateModified"), 0.0)
+        assertEquals(true, row.getJSONObject("android").isNull("generationModified"))
+        // Verify the fake provider rejects API 30+ columns on API 29 as real MediaStore does.
+        var rejected = false
+        try {
+            app.contentResolver.query(
+                MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                arrayOf(MediaStore.Images.Media._ID, MediaStore.MediaColumns.GENERATION_MODIFIED),
+                null, null, null,
+            )
+        } catch (_: IllegalArgumentException) {
+            rejected = true
+        }
+        assertEquals(true, rejected)
+
+        // Agent substitute on API 29 applies the same availability and whole-second truncation rules.
+        Host.isAgent = true
+        val ctx = ExtensionContext(app, "photos")
+        val agentModule = PhotosModule(ctx)
+        val agentLib = ReflectionHelpers.callInstanceMethod<AgentLibrary>(agentModule, "getLibrary")
+        agentLib.access = "full"
+        agentLib.assets.add(AgentLibrary.Asset("agent-1", byteArrayOf(1, 2, 3), 10, 10, 1781197625000.0, false, "image/jpeg", "agent-1.jpg"))
+        val addFile = ctx.file("app:/tmp/add-29.png")!!
+        addFile.parentFile?.mkdirs()
+        addFile.writeBytes(tinyPngBytes())
+        Host.clockMs = 250.0
+        var addReply: JSONObject? = null
+        agentModule.later("addToPhotoLibrary", JSONObject().put("path", "app:/tmp/add-29.png"), null, Cause("app")) { addReply = it }
+        assertEquals("", addReply!!.optString("error"))
+        var agentReply: JSONObject? = null
+        agentModule.later("photoAssets", JSONObject().put("limit", 10), null, Cause("app")) { agentReply = it }
+        val agentRow = agentReply!!.getJSONArray("assets").getJSONObject(0)
+        assertEquals(true, agentRow.isNull("contentVersion"))
+        assertEquals(1781197625000.0 + 86_400_000.0, agentRow.getJSONObject("android").getDouble("dateModified"), 0.0)
+        assertEquals(true, agentRow.getJSONObject("android").isNull("generationModified"))
+    }
+
+    /** #3030: two agent sessions sharing app:/tmp import different images under the same generated name; neither
+     * session reports a `contentVersion` for the app-writable import. */
+    @Test fun twoAgentSessionsSharingTmpOmitContentVersionForImports() {
+        val app = RuntimeEnvironment.getApplication()
+        Host.isAgent = true
+        val ctx = ExtensionContext(app, "photos")
+        val bytes1 = tinyPngBytes()
+        val bytes2 = tinyPngBytes2()
+        assertEquals(false, bytes1.contentEquals(bytes2))
+        val in1 = ctx.file("app:/tmp/shared-in-1.png")!!.apply { parentFile?.mkdirs(); writeBytes(bytes1) }
+        val in2 = ctx.file("app:/tmp/shared-in-2.png")!!.apply { parentFile?.mkdirs(); writeBytes(bytes2) }
+        assertEquals(true, in1.isFile && in2.isFile)
+
+        fun makeSession(): PhotosModule {
+            val mod = PhotosModule(ExtensionContext(app, "photos"))
+            val lib = ReflectionHelpers.callInstanceMethod<AgentLibrary>(mod, "getLibrary")
+            lib.access = "full"
+            lib.assets.add(AgentLibrary.Asset("agent-1", byteArrayOf(1, 2, 3), 10, 10, 1781197620000.0, false, "image/jpeg", "agent-1.jpg"))
+            return mod
+        }
+        fun call(mod: PhotosModule, name: String, args: JSONObject): JSONObject {
+            var out: JSONObject? = null
+            mod.later(name, args, null, Cause("app")) { out = it }
+            return out!!
+        }
+
+        val session1 = makeSession()
+        val session2 = makeSession()
+        val tok1 = call(session1, "photoChanges", JSONObject()).getString("token")
+        val tok2 = call(session2, "photoChanges", JSONObject()).getString("token")
+
+        val id1 = call(session1, "addToPhotoLibrary", JSONObject().put("path", "app:/tmp/shared-in-1.png")).getString("asset")
+        val id2 = call(session2, "addToPhotoLibrary", JSONObject().put("path", "app:/tmp/shared-in-2.png")).getString("asset")
+        assertEquals("agent-2", id1)
+        assertEquals("agent-2", id2)
+        val sharedBacking = ctx.file("app:/tmp/photos-library/agent-2.png")!!
+        assertEquals(true, sharedBacking.readBytes().contentEquals(bytes2))
+
+        for ((session, tok) in listOf(session1 to tok1, session2 to tok2)) {
+            val listRow = call(session, "photoAssets", JSONObject().put("limit", 10)).getJSONArray("assets").getJSONObject(0)
+            assertEquals("agent-2", listRow.getString("id"))
+            assertEquals(true, listRow.isNull("contentVersion"))
+            val changeRow = call(session, "photoChanges", JSONObject().put("since", tok)).getJSONArray("added").getJSONObject(0)
+            assertEquals("agent-2", changeRow.getString("id"))
+            assertEquals(true, changeRow.isNull("contentVersion"))
+        }
     }
 }

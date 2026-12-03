@@ -63,6 +63,7 @@
       "creationDate": "option<number>",
       "favorite": "bool",
       "picture": "string",
+      "contentVersion": "option<string>",
       "apple": "option<ApplePhotoAsset>",
       "android": "option<AndroidPhotoAsset>"
     },

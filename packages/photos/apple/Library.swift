@@ -203,27 +203,87 @@ final class PhotoKitLibrary: NSObject, PHPhotoLibraryChangeObserver {
                 if let theirs = options.predicate, theirs != images { predicates.append(theirs) }
             }
             DispatchQueue.global(qos: .userInitiated).async {
-                let (page, more) = Self.page(limit, after: after, options: options, predicates: predicates)
+                let (page, cursor) = Self.page(limit, after: after, id: \.localIdentifier, creationDate: \.creationDate) { more, first in
+                    let o = options.copy() as! PHFetchOptions
+                    o.predicate = NSCompoundPredicate(andPredicateWithSubpredicates: predicates + [more])
+                    o.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
+                    o.fetchLimit = first
+                    let found = PHAsset.fetchAssets(with: o)
+                    return found.objects(at: IndexSet(integersIn: 0..<found.count))
+                }
                 let out = page.map(Self.json)
-                let cursor = more ? page.last.map {
-                    PageCursor.text("photokit", .init(date: $0.creationDate?.timeIntervalSinceReferenceDate, id: $0.localIdentifier))
-                } : nil
                 DispatchQueue.main.async { reply(["assets": out, "cursor": cursor ?? NSNull()]) }
             }
         }
     }
 
-    /// A `PhotoAsset`, read on the worker that fetched it.
-    private static func json(_ a: PHAsset) -> [String: Any] {
-        let adjusted = PHAssetResource.assetResources(for: a).contains { $0.type == .adjustmentData }
+    /// Opaque identifier for the asset's rendered content (LLP 1133.019 D1).
+    /// On iOS 18+ and macOS 15+, derives from `PHAsset.hasAdjustments` and
+    /// `PHAsset.adjustmentTimestamp`: `"0"` when unedited, `"\(0|1):<bits>"`
+    /// encoding the full IEEE-754 bit pattern of `timeIntervalSinceReferenceDate`
+    /// when `dateMillis` is finite (avoiding epoch-ms rounding collisions), and
+    /// `nil` when an adjusted asset lacks a timestamp, when `dateMillis` yields
+    /// `nil`, or below that OS floor where PhotoKit exposes no O(1) content-only
+    /// signal.
+    static func contentVersion(hasAdjustments: Bool, adjustmentTimestamp: Date?, supported: Bool) -> String? {
+        guard supported else { return nil }
+        guard let ts = adjustmentTimestamp else { return hasAdjustments ? nil : "0" }
+        guard dateMillis(ts) != nil else { return nil }
+        let ref = ts.timeIntervalSinceReferenceDate
+        let normalized = ref == 0 ? 0.0 : ref
+        return "\(hasAdjustments ? "1" : "0"):\(String(normalized.bitPattern, radix: 16))"
+    }
+
+    /// Milliseconds since the Unix epoch, or `nil` when `date` is absent or its
+    /// converted millisecond value is non-finite (NaN, ±∞, or overflows `* 1000`).
+    /// Every PhotoKit reply date reads through this, and `contentVersion`, fetch
+    /// order, and page cursors use it to classify non-finite dates as undated.
+    static func dateMillis(_ date: Date?) -> Double? {
+        guard let date else { return nil }
+        let ms = date.timeIntervalSince1970 * 1000
+        guard ms.isFinite else { return nil }
+        return ms == 0 ? 0.0 : ms
+    }
+
+    /// Build a `PhotoAsset` reply object from already-read PhotoKit fields.
+    static func assetJSON(id: String, width: Int, height: Int, creationDate: Date?, favorite: Bool,
+                          mediaSubtypes: [String], burstIdentifier: String?, hasAdjustments: Bool,
+                          modificationDate: Date?, adjustmentTimestamp: Date?,
+                          supportsContentVersion: Bool) -> [String: Any] {
+        let adjustmentDate = supportsContentVersion ? adjustmentTimestamp : nil
+        let version = contentVersion(hasAdjustments: hasAdjustments, adjustmentTimestamp: adjustmentDate,
+                                     supported: supportsContentVersion)
         return [
-            "id": a.localIdentifier, "mediaType": "image", "width": a.pixelWidth, "height": a.pixelHeight,
-            "creationDate": a.creationDate.map { $0.timeIntervalSince1970 * 1000 } ?? NSNull(),
-            "favorite": a.isFavorite, "picture": "photos:\(a.localIdentifier)",
-            "apple": ["mediaSubtypes": subtypes.filter { a.mediaSubtypes.contains($0.0) }.map(\.1),
-                      "burstIdentifier": a.burstIdentifier as Any? ?? NSNull(), "hasAdjustments": adjusted],
+            "id": id, "mediaType": "image", "width": width, "height": height,
+            "creationDate": dateMillis(creationDate) as Any? ?? NSNull(),
+            "favorite": favorite, "picture": "photos:\(id)",
+            "contentVersion": version ?? NSNull(),
+            "apple": ["mediaSubtypes": mediaSubtypes,
+                      "burstIdentifier": burstIdentifier as Any? ?? NSNull(), "hasAdjustments": hasAdjustments,
+                      "modificationDate": dateMillis(modificationDate) as Any? ?? NSNull(),
+                      "adjustmentTimestamp": dateMillis(adjustmentDate) as Any? ?? NSNull()],
             "android": NSNull(),
         ]
+    }
+
+    /// A `PhotoAsset`, read on the worker that fetched it.
+    private static func json(_ a: PHAsset) -> [String: Any] {
+        let adjustmentDate: Date?
+        let supportsContentVersion: Bool
+        if #available(iOS 18, macOS 15, *) {
+            adjustmentDate = a.adjustmentTimestamp
+            supportsContentVersion = true
+        } else {
+            adjustmentDate = nil
+            supportsContentVersion = false
+        }
+        return assetJSON(
+            id: a.localIdentifier, width: a.pixelWidth, height: a.pixelHeight,
+            creationDate: a.creationDate, favorite: a.isFavorite,
+            mediaSubtypes: subtypes.filter { a.mediaSubtypes.contains($0.0) }.map(\.1),
+            burstIdentifier: a.burstIdentifier, hasAdjustments: a.hasAdjustments,
+            modificationDate: a.modificationDate, adjustmentTimestamp: adjustmentDate,
+            supportsContentVersion: supportsContentVersion)
     }
 
     /// `subtypes`' predicate (LLP 1133.019.000 D4), nil for every image:
@@ -393,47 +453,74 @@ final class PhotoKitLibrary: NSObject, PHPhotoLibraryChangeObserver {
         return try? NSKeyedUnarchiver.unarchivedObject(ofClass: PHPersistentChangeToken.self, from: data)
     }
 
-    /// The page after `after` in the list's order: newest first, the
-    /// `localIdentifier` ordering photos of one date (descending), and the
-    /// photos with no date last. PhotoKit sorts by `creationDate` but not by
-    /// `localIdentifier`, so the module orders each date itself: where a page
-    /// would end inside a run of photos sharing a date, that run is fetched
-    /// whole and the page takes its first ids. Every fetch is the module's
-    /// predicates and the app's, `options` carrying the rest of the hatch's.
-    private static func page(_ limit: Int, after: PageCursor.Key?, options: PHFetchOptions, predicates: [NSPredicate]) -> ([PHAsset], Bool) {
-        /// Newest first, at most `first` (0: every one).
-        func fetch(_ more: NSPredicate, first: Int) -> [PHAsset] {
-            let o = options.copy() as! PHFetchOptions
-            o.predicate = NSCompoundPredicate(andPredicateWithSubpredicates: predicates + [more])
-            o.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
-            o.fetchLimit = first
-            let found = PHAsset.fetchAssets(with: o)
-            return found.objects(at: IndexSet(integersIn: 0..<found.count))
-        }
-        /// The photos of one date (nil: no date), ids descending; only those
-        /// below `id` when it is given.
-        func run(_ date: Date?, below id: String?) -> [PHAsset] {
-            var same = date.map { NSPredicate(format: "creationDate == %@", $0 as NSDate) } ?? NSPredicate(format: "creationDate == nil")
-            if let id { same = NSCompoundPredicate(andPredicateWithSubpredicates: [same, NSPredicate(format: "localIdentifier < %@", id)]) }
-            return fetch(same, first: 0).sorted { $0.localIdentifier > $1.localIdentifier }
-        }
+    /// Inclusive `Date` bounds whose `dateMillis` is finite.
+    private static let maxFiniteSeconds = Double.greatestFiniteMagnitude / 1000.0
+    private static let minFiniteDate = Date(timeIntervalSince1970: -maxFiniteSeconds)
+    private static let maxFiniteDate = Date(timeIntervalSince1970: maxFiniteSeconds)
+
+    /// The page after `after` in the list's order: newest first by
+    /// `creationDate` (`timeIntervalSinceReferenceDate`, keeping PhotoKit's
+    /// cursor unit), `localIdentifier` ordering photos of one date (descending),
+    /// and assets without a finite `dateMillis` last (ordered by id descending).
+    /// PhotoKit sorts by `creationDate` but not by `localIdentifier`, so the
+    /// module orders each tie run itself: where a page would end inside a run
+    /// sharing one date, that run is fetched whole and the page takes its first
+    /// ids. Returns the page and its opaque next-page cursor (nil on the last
+    /// page).
+    static func page<Asset>(
+        _ limit: Int,
+        after: PageCursor.Key?,
+        id: (Asset) -> String,
+        creationDate: (Asset) -> Date?,
+        fetch: (NSPredicate, Int) -> [Asset]
+    ) -> (assets: [Asset], cursor: String?) {
+        precondition(limit >= 1)
         let afterDate = after?.date.map { Date(timeIntervalSinceReferenceDate: $0) }
-        var page: [PHAsset] = []
+        /// The assets of one dated `creationDate` (nil: absent or non-finite
+        /// `dateMillis`), ids descending; only those below `belowId` when given.
+        func run(_ date: Date?, below belowId: String?) -> [Asset] {
+            var same: NSPredicate
+            if let date {
+                same = NSPredicate(format: "creationDate == %@", date as NSDate)
+            } else {
+                same = NSPredicate(
+                    format: "creationDate == nil OR creationDate < %@ OR creationDate > %@",
+                    minFiniteDate as NSDate, maxFiniteDate as NSDate)
+            }
+            if let belowId {
+                same = NSCompoundPredicate(andPredicateWithSubpredicates: [same, NSPredicate(format: "localIdentifier < %@", belowId)])
+            }
+            return fetch(same, 0)
+                .filter { asset in
+                    let d = creationDate(asset)
+                    let matches = date != nil ? (d == date && dateMillis(d) != nil) : (dateMillis(d) == nil)
+                    return matches && (belowId == nil || id(asset) < belowId!)
+                }
+                .sorted { id($0) > id($1) }
+        }
+        var page: [Asset] = []
         var more = false
         if after == nil || afterDate != nil {
-            var dated = NSPredicate(format: "creationDate != nil")
+            let dated: NSPredicate
             if let after, let afterDate {
-                dated = NSPredicate(format: "creationDate < %@ OR (creationDate == %@ AND localIdentifier < %@)", afterDate as NSDate, afterDate as NSDate, after.id)
+                dated = NSPredicate(
+                    format: "creationDate >= %@ AND creationDate <= %@ AND (creationDate < %@ OR (creationDate == %@ AND localIdentifier < %@))",
+                    minFiniteDate as NSDate, maxFiniteDate as NSDate, afterDate as NSDate, afterDate as NSDate, after.id)
+            } else {
+                dated = NSPredicate(
+                    format: "creationDate >= %@ AND creationDate <= %@",
+                    minFiniteDate as NSDate, maxFiniteDate as NSDate)
             }
             // One photo past the page says whether an older page follows.
-            let found = fetch(dated, first: limit + 1)
-            if found.count > limit, found[limit - 1].creationDate == found[limit].creationDate {
-                let date = found[limit - 1].creationDate
-                let newer = found.prefix { $0.creationDate != date }
-                page = order(newer) + run(date, below: afterDate == date ? after?.id : nil).prefix(limit - newer.count)
+            let found = fetch(dated, limit + 1).filter { dateMillis(creationDate($0)) != nil }
+            if found.count > limit, creationDate(found[limit - 1]) == creationDate(found[limit]) {
+                let date = creationDate(found[limit - 1])!
+                let newer = found.prefix { creationDate($0) != date }
+                page = order(newer, id: id, creationDate: creationDate)
+                    + run(date, below: afterDate == date ? after?.id : nil).prefix(limit - newer.count)
                 more = true
             } else {
-                page = order(found.prefix(limit))
+                page = order(found.prefix(limit), id: id, creationDate: creationDate)
                 more = found.count > limit
             }
         }
@@ -443,14 +530,28 @@ final class PhotoKitLibrary: NSObject, PHPhotoLibraryChangeObserver {
             page += undated.prefix(room)
             more = undated.count > room
         }
-        return (page, more)
+        assert(page.count <= limit)
+        let cursor = more ? page.last.map { asset in
+            let d = creationDate(asset)
+            let keyDate: Double? = dateMillis(d) != nil ? d.map {
+                let ref = $0.timeIntervalSinceReferenceDate
+                return ref == 0 ? 0.0 : ref
+            } : nil
+            return PageCursor.text("photokit", .init(date: keyDate, id: id(asset)))
+        } : nil
+        return (page, cursor)
     }
 
     /// Dated photos newest first, the id ordering one date.
-    private static func order(_ assets: some Sequence<PHAsset>) -> [PHAsset] {
+    private static func order<Asset>(
+        _ assets: some Sequence<Asset>,
+        id: (Asset) -> String,
+        creationDate: (Asset) -> Date?
+    ) -> [Asset] {
         assets.sorted { a, b in
-            let (x, y) = (a.creationDate ?? .distantPast, b.creationDate ?? .distantPast)
-            return x != y ? x > y : a.localIdentifier > b.localIdentifier
+            let x = creationDate(a)?.timeIntervalSinceReferenceDate ?? -.infinity
+            let y = creationDate(b)?.timeIntervalSinceReferenceDate ?? -.infinity
+            return x != y ? x > y : id(a) > id(b)
         }
     }
 
@@ -508,6 +609,43 @@ final class PhotoKitLibrary: NSObject, PHPhotoLibraryChangeObserver {
 
     // MARK: a copy (D2 item 3)
 
+    enum CopyFailure: Error {
+        case write(NSError)
+        case invalid
+    }
+
+    /// Write a copy to a fixed-length sibling temporary file beside `url`, verify
+    /// its image metadata, and atomically rename it into place so a failed write
+    /// (such as an unavailable iCloud asset) never deletes an existing file at
+    /// `url` and long resource extensions never exceed the filesystem name limit.
+    static func copyAtomically(
+        to url: URL,
+        write: (URL, @escaping (Error?) -> Void) -> Void,
+        done: @escaping (Result<(size: Int, width: Int, height: Int, type: String), CopyFailure>) -> Void
+    ) {
+        let dir = url.deletingLastPathComponent()
+        do {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        } catch {
+            return done(.failure(.invalid))
+        }
+        let staged = dir.appendingPathComponent(".\(UUID().uuidString).tmp")
+        assert(staged.lastPathComponent.utf8.count == 41)
+        write(staged) { error in
+            if let error = error as NSError? {
+                try? FileManager.default.removeItem(at: staged)
+                return done(.failure(.write(error)))
+            }
+            guard let size = (try? FileManager.default.attributesOfItem(atPath: staged.path))?[.size] as? Int,
+                  let (w, h, type) = AgentLibrary.size(staged),
+                  rename(staged.path, url.path) == 0 else {
+                try? FileManager.default.removeItem(at: staged)
+                return done(.failure(.invalid))
+            }
+            done(.success((size, w, h, type)))
+        }
+    }
+
     func copy(_ args: [String: Any], origin: String, reply: @escaping ([String: Any]) -> Void) {
         whenReadable(origin: origin, reply) { [self] in
             guard let id = args["asset"] as? String, let asset = PHAsset.fetchAssets(withLocalIdentifiers: [id], options: nil).firstObject else {
@@ -525,22 +663,24 @@ final class PhotoKitLibrary: NSObject, PHPhotoLibraryChangeObserver {
             let path: String
             if let p = args["path"] as? String, !p.isEmpty { path = p.hasSuffix(".\(ext)") ? p : "\(p).\(ext)" } else { path = "app:/tmp/photos/\(UUID().uuidString).\(ext)" }
             guard let url = context.file(path) else { return reply(["error": "UnknownError"]) }
-            try? FileManager.default.removeItem(at: url)
-            try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             let options = PHAssetResourceRequestOptions()
             options.isNetworkAccessAllowed = ((args["apple"] as? [String: Any])?["isNetworkAccessAllowed"] as? Bool) ?? true
-            PHAssetResourceManager.default().writeData(for: resource, toFile: url, options: options) { error in
+            Self.copyAtomically(to: url, write: { staged, finish in
+                PHAssetResourceManager.default().writeData(for: resource, toFile: staged, options: options, completionHandler: finish)
+            }) { result in
                 DispatchQueue.main.async { [self] in
-                    if let error = error as NSError? {
+                    switch result {
+                    case .failure(.write(let error)):
                         say("copy of \(id) failed: \(error.domain) \(error.code)")
                         let network = error.domain == NSURLErrorDomain || (error.domain == PHPhotosErrorDomain && error.code == PHPhotosError.networkAccessRequired.rawValue)
-                        return reply(["error": network ? "NetworkError" : "UnknownError"])
+                        reply(["error": network ? "NetworkError" : "UnknownError"])
+                    case .failure(.invalid):
+                        reply(["error": "UnknownError"])
+                    case .success(let (size, w, h, type)):
+                        say("copied \(id) to \(path) (\(size) bytes, \(type))")
+                        reply(["path": path, "name": resource.originalFilename, "type": type, "size": size,
+                               "width": w, "height": h, "duration": NSNull(), "android": NSNull()])
                     }
-                    let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int) ?? 0
-                    guard let (w, h, type) = AgentLibrary.size(url) else { return reply(["error": "UnknownError"]) }
-                    say("copied \(id) to \(path) (\(size) bytes, \(type))")
-                    reply(["path": path, "name": resource.originalFilename, "type": type, "size": size,
-                           "width": w, "height": h, "duration": NSNull(), "android": NSNull()])
                 }
             }
         }

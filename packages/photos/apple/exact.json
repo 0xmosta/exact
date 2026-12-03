@@ -15,7 +15,9 @@
     "ApplePhotoAsset": {
       "mediaSubtypes": "string[]",
       "burstIdentifier": "option<string>",
-      "hasAdjustments": "bool"
+      "hasAdjustments": "bool",
+      "modificationDate": "option<number>",
+      "adjustmentTimestamp": "option<number>"
     },
     "ApplePhotoLibraryStatus": {
       "authorizationStatus": "enum<notDetermined|restricted|denied|authorized|limited>",

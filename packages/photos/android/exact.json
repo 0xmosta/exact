@@ -9,7 +9,9 @@
     "AndroidPhotoAsset": {
       "relativePath": "option<string>",
       "bucketDisplayName": "option<string>",
-      "ownerPackageName": "option<string>"
+      "ownerPackageName": "option<string>",
+      "dateModified": "option<number>",
+      "generationModified": "option<number>"
     },
     "AndroidPhotoLibraryStatus": {
       "shouldShowRationale": "bool",

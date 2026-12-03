@@ -111,6 +111,7 @@ for (const host of hosts.length ? hosts : ['ios', 'macos']) {
       await s.close();
     }
     const ops = [
+      'tap read', 'clock settle', 'tree',
       'tap read-shots', 'clock settle', 'tree',
       'tap read-shots-2', 'clock settle', 'tree',
       'tap read-all', 'clock settle', 'tree',
@@ -120,7 +121,11 @@ for (const host of hosts.length ? hosts : ['ios', 'macos']) {
     ];
     const r = spawnSync('bun', [resolve(root, 'scripts/agent.mjs'), 'macos', '--json', '--app', name, '--reset-storage', '--permission', 'photos=granted', ...ops], { cwd: root, encoding: 'utf8', maxBuffer: 1 << 26 });
     const trees = (r.stdout ?? '').split('\n').filter((l) => l.startsWith('{')).map((l) => JSON.parse(l)).filter((t) => Array.isArray(t.nodes));
-    const [shots, shots2, all, audio, movie, badext] = await Promise.all(trees.map((t) => texts({ tree: async () => t })));
+    const [read, shots, shots2, all, audio, movie, badext] = await Promise.all(trees.map((t) => texts({ tree: async () => t })));
+    const macMajor = Number(run('sw_vers', ['-productVersion'], root).trim().split('.')[0]);
+    const expectedVer = macMajor >= 15 ? sha(fixtures[0]).slice(0, 16) : 'none';
+    check('macos agent', 'agent asset reports OS-floor contentVersion, modificationDate and no adjustmentTimestamp',
+      new RegExp(`^agent-1=${expectedVer}/false/\\d+(?:\\.\\d+)?/none$`).test(read?.['first-meta'] ?? ''), read?.['first-meta']);
     check('macos agent', 'the screenshot filter answers agent-2 alone, marked photoScreenshot', shots?.shots === '1 1 1 true true agent-2', shots?.shots ?? `${r.stdout.slice(-1500)}\n${r.stderr.slice(-1500)}`);
     check('macos agent', 'and at 2 a page, still one page', shots2?.shots === '1 1 1 true true agent-2', shots2?.shots);
     check('macos agent', 'unfiltered, all six', all?.all === '1 6 6 true', all?.all);

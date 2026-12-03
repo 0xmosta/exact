@@ -490,3 +490,29 @@ fn photo_changes_is_declared_as_the_list_is() {
     );
     assert_eq!(sub["unsupported"], json!(["web"]), "{sub}");
 }
+
+/// `PhotoAsset` declares `contentVersion` (Tier 1) and the platform-honest
+/// modification fields under `apple` and `android` (LLP 1133.019 D1, D8; #3030).
+#[test]
+fn photo_asset_declares_content_version_and_platform_modification_fields() {
+    let app = App::new("content-version", true);
+    let source = r#"use photoAssets, PhotoAsset, PhotoAssetList from "@exact/photos"
+
+component App
+  resource recent = photoAssets(limit=6) as shape PhotoAssetList else empty()
+  derive summary = recent.assets.map(a =>
+    `${a.id}:${match a.contentVersion { case some(v) => v, case none => "none" }}:` +
+    `${match a.apple { case some(ap) => `${ap.hasAdjustments}/${match ap.modificationDate { case some(d) => `${d}`, case none => "none" }}/${match ap.adjustmentTimestamp { case some(d) => `${d}`, case none => "none" }}`, case none => "none" }}:` +
+    `${match a.android { case some(an) => `${match an.dateModified { case some(d) => `${d}`, case none => "none" }}/${match an.generationModified { case some(g) => `${g}`, case none => "none" }}`, case none => "none" }}`
+  ).join("|")
+  view
+    text summary
+"#;
+    std::fs::write(app.0.join("app.contract"), source).unwrap();
+    let (plan, _) = contract::compile_path_all(&app.0.join("app.contract"), false)
+        .unwrap_or_else(|e| panic!("{e:?}"));
+    assert!(plan
+        .modules
+        .iter()
+        .any(|m| plan.str(m.declared) == "photoAssets"));
+}

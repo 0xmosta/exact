@@ -4,7 +4,9 @@
 // counting its `load` and `error`. `read-all` and `read-all-2` read every
 // page, 500 or 2 a page; `read-shots` and `read-shots-2` the screenshots
 // alone (LLP 1133.019.000 D4); `watch` shows what changed since a token.
-use photoLibraryStatus, photoChanges, copyPhotoAsset, addToPhotoLibrary, managePhotoSelection, PhotoLibraryStatus, PhotoAssetList, PhotoCopy, PhotoAdded, PhotoChanges from "@exact/photos"
+use photoLibraryStatus, photoChanges, copyPhotoAsset, addToPhotoLibrary, managePhotoSelection, PhotoLibraryStatus, PhotoAsset, PhotoAssetList, PhotoCopy, PhotoAdded, PhotoChanges from "@exact/photos"
+
+fn assetMeta(a: PhotoAsset): string = `${a.id}=${match a.contentVersion { case some(v) => v, case none => "none" }}/${match a.apple { case some(ap) => `${ap.hasAdjustments}/${match ap.modificationDate { case some(d) => `${d}`, case none => "none" }}/${match ap.adjustmentTimestamp { case some(d) => `${d}`, case none => "none" }}`, case none => "none" }}`
 
 // Every page of the list, read by following its cursors.
 shape Paged
@@ -71,6 +73,7 @@ component Fixture
       text `${shots.pages} ${shots.count} ${shots.distinct} ${shots.ordered} ${shots.marked} ${shots.first}` testId="shots"
       text first testId="first"
       text (match list.assets.at(0) { case some(a) => `${a.width}x${a.height} ${a.picture == "photos:" + a.id}`, case none => "" }) testId="first-size"
+      text (match list.assets.at(0) { case some(a) => assetMeta(a), case none => "" }) testId="first-meta" line-clamp=1
       text `${loads} ${errors} ${lastError}` testId="pictures"
       row gap=4 flex-wrap="wrap"
         for a, i in list.assets.slice(0, 6) key=a.id
@@ -82,7 +85,7 @@ component Fixture
       text sampleError testId="sample-error"
       text (match managed { case some(s) => `${s.state} ${s.access}`, case none => "none" }) testId="managed"
       text manageError testId="manage-error"
-      row gap=6 flex-wrap="wrap"
+      row gap=6 flex-wrap="wrap" flex-shrink=0
         button press=read testId="read"
           text "Read"
         button press=readAll(500) testId="read-all"
@@ -129,10 +132,11 @@ component Changes
     shots = true
   view
     column gap=4
-      text `${changes.added.map(a => a.id).join(",")}|${changes.updated.map(a => a.id).join(",")}|${changes.deleted.join(",")}|${changes.more} ${changes.expired}` testId="changes"
+      text `${changes.added.map(a => a.id).join(",")}|${changes.updated.map(a => a.id).join(",")}|${changes.deleted.join(",")}|${changes.more} ${changes.expired}` testId="changes" line-clamp=1
+      text `${changes.added.map(a => assetMeta(a)).join(",")}|${changes.updated.map(a => assetMeta(a)).join(",")}` testId="changes-meta" line-clamp=1
       text (match failure(changes) { case some(f) => f.code, case none => "" }) testId="changes-error"
-      text changes.token testId="token"
-      row gap=8
+      text changes.token testId="token" line-clamp=1
+      row gap=8 flex-shrink=0
         button press=advance(changes.token) testId="advance"
           text "Advance"
         button press=pageOfOne testId="page-of-one"
