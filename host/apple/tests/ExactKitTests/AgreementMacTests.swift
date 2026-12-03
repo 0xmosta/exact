@@ -8,6 +8,8 @@ import XCTest
 /// this session's by its controller, is accounted for and its interior is
 /// the region's; an unrelated view beside it is still a stray. A
 /// `position: fixed` holder is accounted for and its interior is judged.
+/// A view a reveal took down is removed before a carrier's request reads a
+/// live run.
 final class AgreementMacTests: XCTestCase {
     func testOnlyTheParagraphsOwnInlineKeyViewsAreAccountedFor() throws {
         _ = NSApplication.shared
@@ -67,6 +69,53 @@ final class AgreementMacTests: XCTestCase {
         XCTAssertEqual(r.counts["stray"], 1, "\(r.found)")
         XCTAssertEqual(r.found.first?["class"] as? String, "NSView")
         XCTAssertEqual(r.found.first?["under"] as? Int, 2)
+    }
+
+    /// LLP 1072 §3.5: on a live run a reveal holds the subtree it destroyed where
+    /// it stood and removes it over later turns (`Teardown`). The walk calls it a
+    /// stray while it is mounted, so a carrier's request removes it first.
+    func testACarrierRequestRemovesWhatARevealTookDown() throws {
+        _ = NSApplication.shared
+        let session = ExactApp.shared.makeSession(label: "agreement-teardown")
+        defer { session.destroy() }
+        // The viewport alone: an `ExactView` in a window boots the app the tests link.
+        let p = session.presenter
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 400), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = p.viewport
+        defer { window.close() }
+        func frame(_ id: Int) -> [String: Any] { ["op": "frame", "id": id, "x": 0.0, "y": 0.0, "w": 400.0, "h": 400.0] }
+        p.apply(wireBatch([
+            ["op": "create", "id": 1, "kind": "view"], ["op": "create", "id": 2, "kind": "view"], ["op": "create", "id": 4, "kind": "view"],
+            ["op": "children", "id": 2, "ids": [4]], ["op": "children", "id": 1, "ids": [2]], ["op": "roots", "ids": [1]], frame(1), frame(2), frame(4),
+        ]))
+        let old = try XCTUnwrap(p.views[2]), inner = try XCTUnwrap(p.views[4])
+        // Box 3 and its rows replace box 2 and its child, in enough ops to stage (`StagePlan.minimumOps`).
+        let rows = Array(100..<260)
+        let batch = wireBatch([["op": "destroy", "id": 4], ["op": "destroy", "id": 2], ["op": "create", "id": 3, "kind": "view"]]
+            + rows.flatMap { [["op": "create", "id": $0, "kind": "view"], frame($0)] }
+            + [["op": "children", "id": 3, "ids": rows], ["op": "children", "id": 1, "ids": [3]], frame(3)])
+        let plan = try XCTUnwrap(p.stagePlan(batch), "the batch is staged")
+        while !plan.preparedAll { p.prepare(plan, until: .infinity) }
+        p.revealing = plan
+        p.apply(plan.reveal())
+        p.revealing = nil
+        let nodes: [(UInt32, UInt32?)] = [(1, nil), (3, 1)] + rows.map { (UInt32($0), 3) }
+        let kernel = KernelFrames(nodes.map { KernelFrame(id: $0.0, parent: $0.1, rect: CGRect(x: 0, y: 0, width: 400, height: 400), bits: 0) })
+        func agree() -> AgreementReport {
+            let report = AgreementReport(tolerance: 1)
+            p.inspectAgreement(roots: [(p.root, "document")], kernel: kernel, inFlight: false, report: report) { $0.frame }
+            return report
+        }
+        let early = agree()
+        XCTAssertEqual(early.counts, ["stray": 1], "\(early.found)")
+        XCTAssertEqual(early.found.first?["retired"] as? Int, 2)
+        XCTAssertTrue(old.superview != nil && p.teardown.holds(old), "not a leak: it waits to be removed")
+
+        ExactSession.drainAll() // what `Agent.handle` runs before it serves a request
+        XCTAssertTrue(old.superview == nil && inner.superview == nil)
+        let read = agree()
+        XCTAssertEqual(read.counts, [:], "\(read.found)")
     }
 
     /// LLP 1083.001 D4: a fixed node hangs in a holder for its containing

@@ -272,6 +272,10 @@ extension Presenter {
         for parent in Set(plan.tops.values) where views[parent]?.style["appearance"] != nil { views[parent]?.needsLayout = true }
     }
 
+    /// Removes now the views a reveal took down: under the agent's clock with
+    /// the reveal, and before a carrier's request reads a live run.
+    func finishTeardown() { teardown.finish() }
+
     /// Ends a stage before its reveal (`ExactSession.cancelStage`): what it
     /// made leaves the window, and the views a reveal took down go at once.
     func abandon(_ plan: StagePlan?) {
@@ -331,7 +335,7 @@ final class Teardown {
         schedule()
     }
 
-    /// Takes every waiting view down now: the presenter's tree is being replaced.
+    /// Takes every waiting view down now: the presenter's tree is being replaced, or an agent reads the window.
     func finish() {
         while hasWork { advance() }
     }

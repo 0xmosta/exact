@@ -731,8 +731,8 @@ public final class ExactSession {
         scheduleWaitingWork()
     }
 
-    /// Land every session's slice in flight.
-    static func drainAll() { for weak in live.values { weak.session?.drainFill() } }
+    /// Every session as a carrier's request reads it (`drainForRead`).
+    static func drainAll() { for weak in live.values { weak.session?.drainForRead() } }
 
     /// Work that every session counts ended: the last SVG picture in flight (`hostOutstanding`).
     package static func workEndedEverywhere() { for weak in live.values { weak.session?.workEnded() } }

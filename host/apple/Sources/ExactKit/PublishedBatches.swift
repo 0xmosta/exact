@@ -115,6 +115,13 @@ extension ExactSession {
         }
     }
 
+    /// Before a carrier's request is served: every slice lands, then the views a reveal took down leave
+    /// the window (§3.5), where `layout agree` calls one a stray. An apply in progress keeps what it holds.
+    func drainForRead() {
+        drainFill()
+        if !applying, !landing { presenter.finishTeardown() }
+    }
+
     func landPublished() {
         // Stopped at a staged batch: its reveal lands the rest (`finishStage`).
         if landing || landFill() { published.yieldDrain(); return }

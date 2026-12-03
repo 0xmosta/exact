@@ -10,6 +10,7 @@ extension Presenter {
     func stagePlan(_ batch: Batch) -> StagePlan? { nil }
     func prepare(_ plan: StagePlan, until deadline: CFTimeInterval) {}
     func abandon(_ plan: StagePlan?) {}
+    func finishTeardown() {}
 }
 
 extension NodeView {

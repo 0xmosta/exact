@@ -300,6 +300,21 @@ final class StagedApplyMacTests: XCTestCase {
         return session
     }
 
+    /// No agent read meets a view a reveal took down (`Teardown`): under the agent's clock it leaves with the
+    /// reveal, and a carrier's request to a live run lands the stage and then removes it (`drainAll`).
+    func testWhatARevealTookDownIsGoneBeforeAnAgentReads() throws {
+        for clockHeld in [true, false] {
+            let session = try session("staged-teardown")
+            defer { session.destroy() }
+            let old = try XCTUnwrap(session.presenter.views[9002])
+            if clockHeld { session.clock = 0 }
+            session.apply(replacement())
+            XCTAssertEqual(session.stage == nil, clockHeld, "only a live run prepares over frames")
+            if !clockHeld { ExactSession.drainAll() }
+            XCTAssertTrue(old.held && old.superview == nil, "the reveal retired it and it has left the window")
+        }
+    }
+
     private func publishReply(_ reply: Batch, to session: ExactSession) {
         session.repliesInFlight += 1
         session.replySubmissions.append(0)
