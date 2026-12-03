@@ -631,11 +631,17 @@ export function mount(f) {
   AdoptBy = performance.now() + ADOPT_MS;
   Booting = true;
   const bootCause = Origin.current ?? Origin.cause();
+  // End the view if its commit is refused after `scope` returns (the list check below, settlement, or its tree
+  // update), before rollback settles and flushes; a throw inside `f` ends its scope in `scope`.
+  const buildView = () => {
+    const view = scope(() => f(root));
+    stood(Object.assign(() => {}, { refused: () => { if (!view.gone) end(view); } }));
+  };
   let booted = Origin.as(bootCause, () =>
     commit(
       () => {
         startLate();
-        scope(() => f(root));
+        buildView();
         for (const p of AdoptedLists) {
           let n = at(p);
           while (n && n.nodeType !== 1) n = n.nextSibling;
@@ -649,11 +655,11 @@ export function mount(f) {
   AdoptedLists.clear();
   Adopt = false;
   AdoptBy = Infinity;
-  if (!built) {
+  if (!built || booted === false) {
     Lazy.length = LazyAt = 0;
     LazyRows.clear();
   }
-  Adopted = adopting && built;
+  Adopted = adopting && built && booted !== false;
   if (!built && adopting) {
     // The document isn't this plan's projection: build afresh (and say so).
     say(`adoption abandoned ${Why}`);
@@ -661,7 +667,7 @@ export function mount(f) {
     booted = Origin.as(bootCause, () =>
       commit(() => {
         startLate();
-        scope(() => f(root));
+        buildView();
         built = true;
       }, 'boot'),
     );

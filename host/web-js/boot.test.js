@@ -9,7 +9,7 @@ mock.module("./navigation.js", () => import("../web/navigation.js"));
 mock.module("./names.js", () => ({ sourceTypes: {} }));
 globalThis.document = createDocument();
 globalThis.location ??= { pathname: "/", search: "", href: "http://boot.invalid/", origin: "" };
-const { mount, journal, say, Refusal } = await import("./rt.js");
+const { mount, journal, say, Refusal, sig, memo, effect, onEnd, commit, W } = await import("./rt.js");
 
 test("a refused boot says its step and the exception's words, cut, and the journal keeps them whole", () => {
   const value = "x".repeat(1000);
@@ -27,6 +27,19 @@ test("a reason is cut between code points, and counted in them", () => {
   const astral = "😀".repeat(400);
   expect(() => mount(() => { throw new Refusal(astral); }))
     .toThrow(`boot refused while building the view: ${"😀".repeat(300)}… (100 more characters in the journal)`);
+});
+
+test("a boot refused during settlement ends its view scope", () => {
+  const count = sig(0);
+  let ended = 0, effectRuns = 0;
+  expect(() => mount(() => {
+    onEnd(() => ended++);
+    effect(() => { count(); effectRuns++; });
+    memo(() => "not a number", "n", "bad");
+  })).toThrow(/^boot refused while settling its derives and resources:/);
+  expect([ended, effectRuns]).toEqual([1, 1]);
+  expect(commit(() => W(count, 1))).toBe(true);
+  expect(effectRuns).toBe(1);
 });
 
 test('observation commands keep launch handlers and otherwise write the journal', async () => {

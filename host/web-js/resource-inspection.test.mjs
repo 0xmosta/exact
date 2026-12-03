@@ -736,6 +736,79 @@ test.each([['at once', false, ['x', 'x']], ['later', true, ['x']]])('the boot af
   } finally { await browser.close(); server.stop(true); }
 }, 30000);
 
+// Adoption refused after `scope(() => f(root))` returns (here by `mount`'s trailing-rows check) must end that view
+// before rollback flushes; otherwise its effects read a dirty resource outside any commit, take the `unheard` answer
+// into an unsent ticket and leave the boot pending forever.
+test.each([
+  ['abandoned by trailing list rows', 1280, true],
+  ['adopted when list length matches', 390, false],
+])('adoption %s ends only a refused view and settles its resource', async (_, width, abandoned) => {
+  const server = runtimeServer(), browser = await suiteBrowser();
+  const page = await browser.newPage({ viewport: { width, height: 800 } });
+  try {
+    await page.goto(server.url.href);
+    const result = await page.evaluate(async abandoned => {
+      document.getElementById('exact-root').innerHTML =
+        '<div><!----><div>Row 0</div><div>Row 1</div><div>Row 2</div><!----><div>current true pending false text for 390</div></div>';
+      const checkpoint = document.createElement('script');
+      checkpoint.type = 'application/vnd.exact.checkpoint';
+      checkpoint.textContent = JSON.stringify({
+        location: '/', answers: [['estimate', 'estimateFor', [390], { r: ['for 390'] }]], pending: [], readers: [],
+      });
+      document.head.append(checkpoint);
+      await import('/host/web-js/page-checkpoint.js');
+      const rt = await import('/host/web-js/rt.js'), asked = [], resolvers = [];
+      rt.data.reserved = { exactViewport: () => [window.innerWidth] };
+      rt.data.answer = (_source, [w]) => {
+        asked.push(w);
+        const answer = Promise.withResolvers();
+        resolvers.push(suffix => (answer.resolve([`for ${w}${suffix}`]), answer.promise));
+        return { promise: answer.promise };
+      };
+      const viewport = rt.res('viewport', 'exactViewport', () => [], undefined, undefined, '{n}', undefined);
+      const estimate = rt.res('estimate', 'estimateFor', () => [viewport()[0]], undefined, undefined, '{s}', ['']);
+      let ended = 0, effectRuns = 0;
+      rt.mount(root => {
+        rt.onEnd(() => ended++);
+        const col = rt.h(root, 'div', 0, null, 0);
+        rt.each(col, () => (viewport()[0] < 600 ? [0, 1, 2] : [0]), i => i(), (p, item) => {
+          rt.h(p, 'div', 0, null, `Row ${item()}`);
+        }, true);
+        const label = rt.h(col, 'div', 0, { 'data-testid': 'estimate' }, 0);
+        rt.P(label, 'text', () => {
+          effectRuns++;
+          return `current ${estimate.c()} pending ${estimate.p()} text ${estimate()[0]}`;
+        });
+      });
+      const shown = () => document.querySelector('[data-testid="estimate"]')?.textContent;
+      const settle = async suffix => { await Promise.all(resolvers.splice(0).map(finish => finish(suffix))); };
+      const afterMount = {
+        abandoned: rt.journal.some(l => l.includes('adoption abandoned') && l.includes('more rows than its items')),
+        adopted: rt.journal.some(l => l.endsWith(' adopted the document')),
+        ended, effectRuns, asked: [...asked], current: estimate.c(), pending: estimate.p(), text: shown(),
+        ...(abandoned ? { inflight: rt.inflight.n } : {}),
+      };
+      await settle('');
+      const afterReply = {
+        text: shown(), current: estimate.c(), pending: estimate.p(), asked: [...asked],
+        effectRuns, replied: rt.journal.some(l => / reply \d+;/.test(l)),
+      };
+      if (abandoned) {
+        rt.commit(() => rt.R(estimate));
+        await settle(' refreshed');
+      }
+      return { afterMount, afterReply, afterRefresh: { text: shown(), effectRuns, ended } };
+    }, abandoned);
+    expect(result.afterMount).toEqual(abandoned
+      ? { abandoned: true, adopted: false, ended: 1, effectRuns: 2, asked: [1280], current: false, pending: true, inflight: 1, text: 'current false pending true text for 390' }
+      : { abandoned: false, adopted: true, ended: 0, effectRuns: 1, asked: [], current: true, pending: false, text: 'current true pending false text for 390' });
+    expect(result.afterReply).toEqual(abandoned
+      ? { text: 'current true pending false text for 1280', current: true, pending: false, asked: [1280], effectRuns: 3, replied: true }
+      : { text: 'current true pending false text for 390', current: true, pending: false, asked: [], effectRuns: 1, replied: false });
+    if (abandoned) expect(result.afterRefresh).toEqual({ text: 'current true pending false text for 1280 refreshed', effectRuns: 5, ended: 1 });
+  } finally { await browser.close(); server.stop(true); }
+}, 30000);
+
 test.each([
   ['derive', false], ['derive', true], ['source', false], ['source', true],
 ])('a list element first asked in a refused commit is asked again (refusal: %s, existing pending: %s)', async (refuseAt, initiallyPending) => {
