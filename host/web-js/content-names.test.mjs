@@ -7,6 +7,8 @@ import { fileURLToPath } from 'node:url';
 import { webCompiler } from './module.mjs';
 import { contentNames, languageHead, safeInlineScript } from './content-names.mjs';
 import { open } from '../../scripts/agent.mjs';
+import { chromium } from '../../scripts/agent-launch.mjs';
+import { need } from '../../scripts/coverage.mjs';
 
 // LLP 1153.004: a build names by content each file that only it, a renderer or code it bundles names, and `routes.json`
 // `files` names each. A path never names two contents: a path two builds share has the same bytes, and the entry and the
@@ -53,16 +55,17 @@ const label = "é"; fetch('./${style}'); import(new URL("./${picker}", import.me
     .toEqual([code('style-Ab12Cd34.css', 'picker-glue-Ef56Gh78.js', 'markdown-Ij90Kl12.wasm'), null]);
 });
 
-test('an --inline build neutralizes HTML script-data tags without diverging from app.js and boots cleanly', async () => {
-  if (webCompiler().cmd === 'cargo') throw new Error('build the compiler first: cargo build -p exact-web-js');
-  const scriptData = /<(?=!--|\/script[\t\n\f\r />])/gi;
-  // Unit check: string, template, regex, and odd-backslash escapes preserve runtime values while removing hazards.
+const scriptData = () => /<(?=!--|\/script[\t\n\f\r />])/i;
+test('an inline script\'s strings, templates and regexes keep their values and spell no HTML script-data tag', () => {
   const rewritten = safeInlineScript('const a="<!-- <script></script>",b=`<!-- <SCRIPT>x`,c=/<!--|<\\/script>/i,d="\\\\<!--";');
-  expect(scriptData.test(rewritten)).toBe(false);
+  expect(scriptData().test(rewritten)).toBe(false);
   expect(new Function(`${rewritten} return [a,b,c.test("<!--"),d];`)()).toEqual([
     '<!-- <script></script>', '<!-- <SCRIPT>x', true, '\\<!--',
   ]);
+});
 
+need('chrome', chromium().unavailable)('an --inline build neutralizes HTML script-data tags without diverging from app.js and boots once', async () => {
+  if (webCompiler().cmd === 'cargo') throw new Error('build the compiler first: cargo build -p exact-web-js');
   const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
   mkdirSync(resolve(root, 'target'), { recursive: true });
   const dir = mkdtempSync(resolve(root, 'target/web-js-inline-script-'));
@@ -70,7 +73,9 @@ test('an --inline build neutralizes HTML script-data tags without diverging from
   const appDir = process.env.EXACT_APP_DIR;
   try {
     writeFileSync(resolve(dir, 'app.json'), JSON.stringify({ name: 'Inline', app: { id: 'test.inline', name: 'Inline' } }));
-    writeFileSync(resolve(dir, 'app.contract'), 'component App\n  view\n    column\n      text "<!-- <script></script>" testId="a"\n      text "<!-- <SCRIPT>hello" testId="b"\n');
+    // The button needs the input glue, which a build that splits its bundle loads as a chunk importing the entry's file.
+    writeFileSync(resolve(dir, 'app.contract'), 'component App\n  state on = false\n  action flip\n    on = not on\n  view\n    column\n'
+      + '      text "<!-- <script></script>" testId="a"\n      text "<!-- <SCRIPT>hello" testId="b"\n      button (on ? "on" : "off") testId="flip" press=flip\n');
     const out = resolve(dir, 'dist');
     const built = spawnSync(process.execPath, ['host/web-js/build.mjs', 'inline', '--out', out, '--inline', '--render', 'none'], {
       cwd: root, env: { ...process.env, EXACT_APP_DIR: dir }, encoding: 'utf8',
@@ -85,8 +90,7 @@ test('an --inline build neutralizes HTML script-data tags without diverging from
     const end = html.indexOf('</script>', start + openTag.length);
     const inlined = html.slice(start + openTag.length, end);
     expect(inlined).toBe(onDisk);
-    scriptData.lastIndex = 0;
-    expect(scriptData.test(inlined)).toBe(false);
+    expect(scriptData().test(inlined)).toBe(false);
 
     server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch(req) {
       const p = new URL(req.url).pathname;
@@ -94,9 +98,11 @@ test('an --inline build neutralizes HTML script-data tags without diverging from
       return new Response(Bun.file(file));
     } });
     browser = await open({ host: 'web', url: server.url.href, webDist: out });
-    const nodes = (await browser.tree()).nodes;
-    expect(nodes.find(n => n.props.testId === 'a')?.props.text).toBe('<!-- <script></script>');
-    expect(nodes.find(n => n.props.testId === 'b')?.props.text).toBe('<!-- <SCRIPT>hello');
+    // One of each: the page holds the whole bundle, so nothing it loads imports the entry's file as a second module.
+    const shown = async () => { const { nodes } = await browser.tree(); return [nodes.map(n => n.props.testId).filter(Boolean), nodes.map(n => n.props.text).filter(Boolean)]; };
+    expect(await shown()).toEqual([['a', 'b', 'flip'], ['<!-- <script></script>', '<!-- <SCRIPT>hello', 'off']]);
+    await browser.tap('flip');
+    expect(await shown()).toEqual([['a', 'b', 'flip'], ['<!-- <script></script>', '<!-- <SCRIPT>hello', 'on']]);
   } finally {
     if (appDir === undefined) delete process.env.EXACT_APP_DIR;
     else process.env.EXACT_APP_DIR = appDir;
