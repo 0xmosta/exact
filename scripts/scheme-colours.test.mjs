@@ -36,7 +36,7 @@ test('a colour is hex or Display P3, with its sRGB form clipped, and anything el
 });
 
 test('the web\'s first paint is each scheme\'s launch colour, and the shell\'s page where none is named', () => {
-  const rule = (color) => `html:has(#exact-root:empty){background-color:${color}}`;
+  const rule = (color) => `html:has(#exact-root:empty:not([data-boot-ms])){background-color:${color}}`;
   assert.equal(launchBackground({ background_color: '#fff' }), rule('#fff'));
   assert.equal(launchBackground({ background_color: '#fff', color_scheme_dark: { background_color: 'color(display-p3 0.1 0.2 0.3)' } }), rule('light-dark(#fff,color(display-p3 0.1 0.2 0.3))'));
   assert.equal(launchBackground({ color_scheme_light: { background_color: '#f4efe6' } }), rule('light-dark(#f4efe6,var(--exact-background))'));

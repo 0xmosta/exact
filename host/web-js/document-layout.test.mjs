@@ -340,3 +340,59 @@ component Page
     } finally { server.stop(true); }
   }, {}, {}, renderer);
 }, 180000);
+
+// LLP 1115.000 D4.15: a head is no child to the rule that finds a route's bar either, so a header after one is marked
+// `data-exact-bar` on the page each renderer serves, read with scripts off, as the runtime marks it. Its symbol is
+// the bar's size before the page adopts and after, and adopting writes no mark.
+test("a head before a route's header leaves the header the route's bar on the served page", async () => {
+  const source = `routes nav
+  home "/" render=build activate=idle
+
+component Page
+  state added = 0
+  action add
+    added = added + 1
+  view
+    main navigationKey=\`\${top(nav).id}\` navigationBack="back"
+      for e in stack(nav) key=e.id
+        column navigationKey=\`\${e.id}\`
+          head description="Led"
+          header
+            text "Title" role="heading" aria-level=1
+            button press=add
+              image "symbol:add"
+`;
+  const engines = await drivable(['chromium', 'webkit']);
+  const measure = () => {
+    const header = document.querySelector('[navigationkey] > header');
+    return [header.hasAttribute('data-exact-bar'), header.querySelector('button img').getBoundingClientRect().width];
+  };
+  // The writes of a header's bar mark, counted from before the runtime starts.
+  const marks = () => document.addEventListener('readystatechange', () => {
+    if (document.readyState !== 'interactive') return;
+    globalThis.__marks = 0;
+    new MutationObserver(records => { __marks += records.length; }).observe(document.getElementById('exact-root'), { subtree: true, attributeFilter: ['data-exact-bar'] });
+  });
+  for (const renderer of ['js', 'rust']) await renderedPages(source, async (_, html, dist) => {
+    const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch(req) {
+      const path = new URL(req.url).pathname;
+      return new Response(Bun.file(resolve(dist, path === '/' ? 'index.html' : path.slice(1))));
+    } });
+    try {
+      for (const engine of engines) {
+        const suite = await suiteBrowser(engine);
+        try {
+          const still = await suite.newPage({ viewport: { width: 390, height: 844 }, javaScriptEnabled: false }), label = `${renderer} in ${engine}`;
+          await still.goto(server.url.href);
+          const served = await still.evaluate(measure);
+          expect(served, label).toEqual([true, expect.any(Number)]);
+          const page = await suite.newPage({ viewport: { width: 390, height: 844 } });
+          await page.addInitScript(marks);
+          await page.goto(server.url.href);
+          await page.waitForFunction(() => globalThis.exact?.journal?.some(line => line.endsWith('adopted the document')));
+          expect([await page.evaluate(measure), await page.evaluate(() => __marks)], label).toEqual([served, 0]);
+        } finally { await suite.close(); }
+      }
+    } finally { server.stop(true); }
+  }, {}, {}, renderer);
+}, 180000);

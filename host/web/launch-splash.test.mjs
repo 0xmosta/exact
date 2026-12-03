@@ -118,3 +118,46 @@ component App
     rmSync(dir, { recursive: true, force: true });
   }
 }, 60_000);
+
+// A root that holds no element after boot (a view that is only a `head`: a comment, which `:empty` passes over) shows
+// no launch image and no launch colour: the first frame's mark ends both.
+test('the launch image and colour end at the first frame of a view with no element', async () => {
+  const dir = mkdtempSync(resolve(tmpdir(), 'exact-web-splash-'));
+  let browser, server;
+  try {
+    writeFileSync(resolve(dir, 'splash.png'), namedPng('ONLY'));
+    writeFileSync(resolve(dir, 'app.json'), JSON.stringify({
+      name: 'SplashFixture',
+      background_color: '#ff0000',
+      app: { id: 'com.exact.splashfixture', name: 'SplashFixture' },
+      host: { web: { launchImage: { src: 'splash.png', width: 120 } } },
+    }));
+    writeFileSync(resolve(dir, 'app.contract'), 'component App\n  view\n    head title="Only"\n');
+    const out = resolve(dir, 'dist');
+    execFileSync(process.execPath, [resolve(ROOT, 'host/web-js/build.mjs'), dir, '--out', out], { cwd: ROOT, stdio: 'pipe' });
+    server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: req => {
+      const path = new URL(req.url).pathname;
+      return new Response(Bun.file(resolve(out, path === '/' ? 'index.html' : path.slice(1))));
+    } });
+    const { chromium } = await import('playwright-core');
+    browser = await chromium.launch({ executablePath: browserPath().executable, headless: true });
+    const page = await browser.newPage();
+    const shown = () => page.evaluate(() => [getComputedStyle(document.documentElement, '::before').content, getComputedStyle(document.documentElement).backgroundColor]);
+    // With the entry held back the root is empty and unmarked: the launch image and colour show.
+    let release;
+    await page.route(/\/app[^/]*\.js$/, async route => { await new Promise(done => { release = done; }); await route.continue(); });
+    await page.goto(server.url.href, { waitUntil: 'commit' });
+    await page.waitForFunction(() => document.getElementById('exact-root'));
+    expect(await shown()).toEqual(['""', 'rgb(255, 0, 0)']);
+    for (let i = 0; i < 100 && !release; i++) await new Promise(done => setTimeout(done, 50));
+    release();
+    await page.waitForFunction(() => document.getElementById('exact-root').dataset.bootMs != null, null, { timeout: 10000 });
+    expect(await page.evaluate(() => [...document.getElementById('exact-root').childNodes].map(n => n.nodeType))).toEqual([8]);
+    const [image, colour] = await shown();
+    expect([image, colour === 'rgb(255, 0, 0)']).toEqual(['none', false]);
+  } finally {
+    await browser?.close();
+    server?.stop(true);
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 60_000);

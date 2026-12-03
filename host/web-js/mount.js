@@ -631,7 +631,7 @@ export function mount(f) {
   // rendered at another location or without its named answers.
   if (checkpoint().afresh || (!Documents && document.querySelector('script[type="application/vnd.exact.checkpoint"]')))
     root.textContent = '';
-  Adopt = !!(checkpoint().kept && root.firstElementChild);
+  Adopt = !!(checkpoint().kept && root.firstChild);
   // Elapsed time continues from where a render's clock stopped.
   start = clock.start = performance.now() - clock.now;
   const adopting = Adopt;

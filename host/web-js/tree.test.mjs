@@ -529,7 +529,8 @@ test('owned checkpoint answers with colliding paths take linear work in page ord
 }));
 
 // A head's node is an empty comment at its place (mount.js `hd`): a sheet's rule that counts children does not count
-// it, and the agent's tree has its `Head` node there, as the runner's has, with an id, a zero box and no view.
+// it, and the agent's tree has its `Head` node there, as the runner's has, with an id, a zero box and no view, so
+// `perf` of that id is refused as a target that matches no view is.
 test("a head's place is no child to the sheet, and the agent's Head node with no view", () => fixture(async page => {
   const result = await page.evaluate(async () => {
     const rt = await import('/host/web-js/rt.js'), { install } = await import('/host/web-js/agent.js');
@@ -546,11 +547,13 @@ test("a head's place is no child to the sheet, and the agent's Head node with no
     install(exact);
     const tree = await exact.agentSettled({ op: 'tree' }), head = tree.nodes.find(n => n.type === 'Head');
     const layout = await exact.agentSettled({ op: 'layout' });
+    const perf = await exact.agentSettled({ op: 'perf', target: head.id }).catch(e => ({ threw: String(e) }));
     rt.commit(() => rt.W(title, 'two'));
     return { nodes: tree.nodes.map(n => [n.depth, n.type, n.props.testId ?? null, n.children.length]),
-      box: layout.nodes.find(n => n.id === head.id), id: head.id, view: rt.Views.has(head.id),
+      box: layout.nodes.find(n => n.id === head.id), id: head.id, view: rt.Views.has(head.id), perf: perf.threw ?? perf.error,
       place: [...column.childNodes].map(n => n.nodeType), first: column.querySelector('header').matches(':first-child'), title: rt.Head.headTitle };
   });
   expect(result).toEqual({ nodes: [[0, 'View', 'column', 2], [1, 'Head', null, 0], [1, 'View', 'bar', 0]],
-    box: { id: result.id, x: 0, y: 0, w: 0, h: 0 }, id: expect.any(Number), view: false, place: [8, 1], first: true, title: 'two' });
+    box: { id: result.id, x: 0, y: 0, w: 0, h: 0 }, id: expect.any(Number), view: false, perf: `no view matches ${result.id}`,
+    place: [8, 1], first: true, title: 'two' });
 }));

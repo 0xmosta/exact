@@ -495,7 +495,7 @@ export function install(exact, { passive = false } = {}) {
         if (req.hatches) return exact.hatchPerf ? exact.hatchPerf.reply(tags()) : { ...tags(), seq: exact.clock.epoch, plan: exact.plan ?? null, measuring: exact.plan != null, hatches: {}, calls: [], tickets: 0, counters: {}, timings: {}, rejected: 0, abandoned: 0, limited: 0 };
         let el = document.getElementById('exact-root');
         // The view `tree` names (review b5-c 1).
-        if (req.target != null) { const hit = targetOf(all(), req.target); if (!hit) return { error: `no view matches ${req.target}` }; el = views.get(hit.id); }
+        if (req.target != null) { const hit = targetOf(all(), req.target); if (!views.has(hit?.id)) return { error: `no view matches ${req.target}` }; el = views.get(hit.id); } // a head has no view
         return perf.reply(el, tags());
       }
       // Each clock reply names what it left out because the server holds it (LLP 1016.000 D9).

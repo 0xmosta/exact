@@ -450,6 +450,26 @@ for (const how of ['js', 'rust']) chromeTest(`heads among regions and rows that 
   }, {}, {}, how);
 }, 240000);
 
+// A view that is only a head is served as the head's comment alone, which the runtime adopts as it does a root that
+// holds an element.
+for (const how of ['js', 'rust']) chromeTest(`a view that is only a head, which ${how === 'js' ? "Bun's renderer" : 'the render host'} served, adopts with no write`, async () => {
+  await renderedPages('routes nav\n  home "/" render=build activate=idle\n\ncomponent Page\n  view\n    head title="Only"\n', async (_, html, dist) => {
+    const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: req => {
+      const path = new URL(req.url).pathname;
+      return new Response(Bun.file(resolve(dist, path === '/' ? 'index.html' : path.slice(1))));
+    } });
+    const browser = await suiteBrowser();
+    try {
+      const page = await browser.newPage({ viewport: { width: 390, height: 600 } });
+      await page.addInitScript(watch);
+      await page.goto(server.url.href);
+      await page.waitForFunction(() => document.getElementById('exact-root').dataset.bootMs != null, null, { timeout: 10000 });
+      expect([how, await page.evaluate(() => [__writes, [...document.getElementById('exact-root').childNodes].map(n => n.nodeType), document.title,
+        exact.journal.some(line => line.endsWith('adopted the document'))])]).toEqual([how, [{}, [8], 'Only', true]]);
+    } finally { await browser.close(); server.stop(true); }
+  }, {}, {}, how);
+}, 240000);
+
 // A virtualized list's fixed children and its rows carry their regions' anchors as any element's do, and with fixed
 // children the list keeps an anchor at each end of its window of rows (list.js), where the page serves both: also
 // around a window with no row. The reader's page makes the window's rows its own, and writes their attributes.

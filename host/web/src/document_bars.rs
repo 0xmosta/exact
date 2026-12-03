@@ -59,8 +59,17 @@ impl<S: Source> exact_kernel::bars::Tree for BarTree<'_, S> {
             };
         exact_kernel::bars::fact::of(&node, press, opens, None)
     }
+    /// A `head` is no child to the rule, as it is none to navigation.js's
+    /// (`barItems`), which reads the page's elements.
     fn children(&self, id: ViewId) -> Vec<ViewId> {
-        self.src.children(id).into_owned()
+        let shown = |child: &ViewId| {
+            self.src
+                .facts(*child)
+                .is_none_or(|node| !node.node_type.is_metadata())
+        };
+        let mut children = self.src.children(id).into_owned();
+        children.retain(shown);
+        children
     }
 }
 
