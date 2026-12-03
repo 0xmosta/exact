@@ -117,28 +117,33 @@ test('the boot after a refused adoption asks again an answer that sent on a sock
   expect([asked, read()]).toEqual([['x', 'x'], 'x #2']);
 });
 
-// A refused commit puts the store back (rt.js `Store.restore`). An answer made after a write the refusal took back is
-// not the boot's where its source wrote the store or read it: the boot calls the source, which reads the store that
-// stands and writes it again. `asked` holds what each call read; a write asks the store's readers once more.
+// A refused commit puts the store back (rt.js `Store.restore`). An answer is not the boot's where its source wrote the
+// store, or read a key after a write to it that the refusal took back: the boot calls the source, which reads the store
+// that stands and writes it again. `asked` holds what each call read; a write asks the store's readers once more.
+// `key`: the key the source reads, on its call as the module's store and a declared fetch's header record it
+// (admission.js, fetches.js); with none recorded, a read may have been of any key.
 test.each([
-  ['asks again a source that read the store and wrote it', ['read', 'write'], false, ['none', 'none', 'mark'], 'mark'],
-  ['asks again a source that wrote the store', ['write'], false, ['unread', 'unread'], 'mark'],
-  ['asks again a source that read what the refused commit wrote', ['read'], true, ['mark', 'none'], undefined],
-  ['hears a source that read a store the refused commit did not write', ['read'], false, ['none'], undefined],
-  ['asks again a declared fetch whose header took what the refused commit wrote', ['declared'], true, ['mark', 'none'], undefined],
-])('the boot after a refused adoption %s', async (_, does, written, calls, kept) => {
-  const rt = await freshRuntime(`store-${does.join('-')}${written}`), asked = [];
-  // A declared fetch whose header takes a kept secret marks its call, not its answer (fetches.js).
-  if (does.includes('declared')) rt.data.reserved = { items: () => {
-    asked.push(rt.Store.get('seen') ?? 'none');
-    return Object.assign(new Promise(() => {}), { call: { seen: { read: true } } });
-  } };
+  ['asks again a source that read the store and wrote it', ['read', 'write'], null, false, ['none', 'none', 'mark'], 'mark'],
+  ['asks again a source that wrote the store', ['write'], null, false, ['unread', 'unread'], 'mark'],
+  ['asks again a source that read the store after the refused commit wrote it', ['read'], null, true, ['mark', 'none'], undefined],
+  ['hears a source that read a store the refused commit did not write', ['read'], null, false, ['none'], undefined],
+  ['asks again a source that read the key the refused commit wrote', ['read'], 'seen', true, ['mark', 'none'], undefined],
+  ['hears a source that read a key the refused commit did not write', ['read'], 'token', true, ['none'], undefined],
+  ['asks again a declared fetch whose header took the key the refused commit wrote', ['declared'], 'seen', true, ['mark', 'none'], undefined],
+  ['hears a declared fetch whose header took a key the refused commit did not write', ['declared'], 'token', true, ['none'], undefined],
+])('the boot after a refused adoption %s', async (_, does, key, written, calls, kept) => {
+  const rt = await freshRuntime(`store-${does.join('-')}${key}${written}`), asked = [];
+  const call = key && { seen: { read: true, names: new Set([key]) } };
   rt.data.answer = (_source, _args, store) => {
     const read = does.includes('read');
-    asked.push(read ? store.get('seen') ?? 'none' : 'unread');
+    asked.push(read ? store.get(key ?? 'seen') ?? 'none' : 'unread');
     if (does.includes('write')) store.set('seen', 'mark');
-    return { promise: new Promise(() => {}), store: read };
+    return { promise: new Promise(() => {}), store: read, ...(call && { call }) };
   };
+  if (does.includes('declared')) rt.data.reserved = { items: () => {
+    asked.push(rt.Store.get(key) ?? 'none');
+    return Object.assign(new Promise(() => {}), { call });
+  } };
   const read = items('x')(rt);
   expect(rt.commit(() => {
     if (written) rt.Store.set('seen', 'mark');

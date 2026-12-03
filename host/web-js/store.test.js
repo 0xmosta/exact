@@ -217,7 +217,7 @@ test("a render's source facade reads no secret and refuses writes before calling
     for (const write of [() => store.exclusive('token', () => { throw new Error('work ran'); }), () => store.keepKey('token', {})]) {
       expect(await write().catch(e => e.message)).toBe("a render's store is empty and refuses writes");
     }
-    expect({ reads, writes, keys, read: store.read }).toEqual({ reads: 0, writes: 0, keys: 0, read: true });
+    expect({ reads, writes, keys, read: store.read, names: [...store.names] }).toEqual({ reads: 0, writes: 0, keys: 0, read: true, names: ['token'] });
   } finally {
     if (saved) Object.defineProperty(globalThis, '__exactRender', saved); else delete globalThis.__exactRender;
   }

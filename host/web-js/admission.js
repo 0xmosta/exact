@@ -392,10 +392,12 @@ export function createSecretFacade(store, admitted, keys, writeCause = null) {
   };
   const seen = {
     read: false,
+    // the names read, for an answer kept across a refused commit (resources.js `unheard`)
+    names: new Set(),
     get(name) {
       effect('store.get()'); name = String(name);
       if (name.startsWith('exact.kept.')) return null;
-      seen.read = true;
+      seen.read = true; seen.names.add(name);
       return !globalThis.__exactRender && admitsSecret(admitted, name) && !mustLock(admitted, name) ? store.get(name) ?? null : null;
     },
     exclusive(name, work) {
@@ -420,7 +422,7 @@ export function createSecretFacade(store, admitted, keys, writeCause = null) {
       return leased.finally(() => { if (call?.lease === lease) delete call.lease; });
     },
     has(name) { return seen.get(name) !== null; },
-    locked(name) { effect('store.locked()'); seen.read = true; return false; },
+    locked(name) { effect('store.locked()'); seen.read = true; seen.names.add(String(name)); return false; },
     unlock(name) { try { return Promise.resolve(seen.get(name)); } catch (e) { return Promise.reject(e); } },
     protect(name) { return overlaying.on ? Promise.reject(inOverlay('store.protect()')) : Promise.reject(unsupported(name)); },
     unprotect() { return overlaying.on ? Promise.reject(inOverlay('store.unprotect()')) : Promise.resolve(); },

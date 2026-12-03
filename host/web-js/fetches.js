@@ -75,7 +75,7 @@ async function answer(name, [method, url, origin, params, headers, body, documen
     const filled = expand(value, e => {
       if (!e.startsWith("secret:")) return arg(e);
       const secret = e.slice(7), set = appGrantSet();
-      call.seen.read = true;
+      call.seen.read = true; call.seen.names.add(secret);
       const v = set && admitsSecret(set, secret) ? Store.get(secret) : null;
       if (v == null) absent = secret;
       return v;
@@ -113,7 +113,7 @@ export function fetches(rows) {
   for (const [name, row] of Object.entries(rows)) reserved[name] = (_, args, target, forced) => {
     // Its request is out until it settles (`plain`: held.js counts it, and a render waits for it, as for a
     // TypeScript source's fetch), and a header's secret makes its resource a store reader (rt.js `land`).
-    const call = { seen: { read: false }, plain: 1 };
+    const call = { seen: { read: false, names: new Set() }, plain: 1 };
     // Who asked it, a tool, a wake or a package's event and not the app, is checked at each hop (LLP 1133.036 D6),
     // as a TypeScript source's fetch is (ts-data.js `call.origin`).
     const p = answer(name, row, args, forced, call, Origin.now()).finally(() => { call.plain = 0; call.recount?.(); });

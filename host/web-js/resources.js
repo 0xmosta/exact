@@ -200,15 +200,17 @@ function ask(source, args, name, mutation, forced, owner = mutation) {
  * the call whether the commit that asked it stood, and is told again by the commit that hears the answer.
  *
  * A refused commit puts the store back too (rt.js `Store.restore`), so the ask after it calls the source of an answer
- * that wrote the store, or that read it after the commit wrote it. `writes`: the store's writes so far when the source
- * was called. */
+ * that wrote the store, or that read a name the commit had written. The names an answer read are its call's (`seen`:
+ * the module's store, admission.js; a declared fetch's header, fetches.js); one that records none may have read any.
+ * `writes`: the store's writes so far when the source was called. */
 function unheard(r, a, ans, writes) {
   if (!ans.promise || ans.stream || ans.upload || ans.effects?.some(effect => !effect.flight)) return;
   if (Store.writes.length > writes) return;
-  const of = r.family ?? r, kept = [a, ans];
+  const of = r.family ?? r, kept = [a, ans], log = Store.writes.slice();
   const refused = () => {
-    // (a declared fetch's read, for a header, is its call's: fetches.js)
-    if ((ans.store || ans.call?.seen?.read) && Store.writes.length < writes) return;
+    // `log` past the store's length now: the writes before the answer that the refusal took back
+    const read = ans.call?.seen;
+    if ((ans.store || read?.read) && log.slice(Store.writes.length).some(([k]) => !read?.names || read.names.has(k))) return;
     (of.unheard ??= []).push(kept);
     queueMicrotask(() => (of.unheard = of.unheard.filter(k => k !== kept)));
   };

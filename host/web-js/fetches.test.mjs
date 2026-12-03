@@ -34,7 +34,7 @@ beforeAll(async () => {
     return new Promise(resolve => answers.push(response => resolve(Object.defineProperty(response, 'url', { value: request.url }))));
   };
   ({ data } = await import(pathToFileURL(resolve(dir, 'rt.js')).href));
-  (await import(pathToFileURL(resolve(dir, 'fetches.js')).href)).fetches({ weather: ROW });
+  (await import(pathToFileURL(resolve(dir, 'fetches.js')).href)).fetches({ weather: ROW, signed: ROW.with(4, [['Authorization', 'Bearer {secret:token}']]) });
 });
 afterAll(() => { globalThis.fetch = browserFetch; rmSync(dir, { recursive: true, force: true }); });
 
@@ -57,4 +57,11 @@ test('the app asks a loopback endpoint; a tool asking it is refused before it is
   expect([error.name, error.kind, String(error.message)]).toEqual(['FetchError', 'Refused', 'NotAllowedError: person-required']);
   expect(sent.length).toBe(1);
   expect(refused.call.plain).toBe(0);
+});
+
+// What an answer kept across a refused commit is checked by (resources.js `unheard`).
+test('a header that takes a kept secret records the name its call read', async () => {
+  const before = sent.length, asked = data.reserved.signed(null, ['a'], 'now', false);
+  expect((await asked.catch(e => e)).kind).toBe('Refused');
+  expect([asked.call.seen.read, [...asked.call.seen.names], sent.length - before]).toEqual([true, ['token'], 0]);
 });

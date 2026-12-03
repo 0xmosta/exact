@@ -158,12 +158,17 @@ if (process.argv.includes('--stress-url')) {
 // dialog (layers.js `openLayers`): the starter's two were raised by 131 and 162 B, RealWorld's by 151 and 172 B and
 // the video player's by 150 and 169 B, and Caltrain's lowered by 55 and 18 B. Hello does not link it. These eight
 // moved by that change's own difference.
+// The ask after a refused commit hears an answer that read only store names the refusal did not put back (follows
+// expo/exact#3010): an answer's call keeps the names it read (admission.js, fetches.js) and resources.js `unheard`
+// compares them, 73 to 126 B in each entry before compression and none outside it. The starter's two were raised by 59
+// and 62 B, RealWorld's by 22 and 9 B, the video player's by 110 and 106 B and Caltrain's by 34 and 46 B. Hello does
+// not link it. These eight moved by that change's own difference.
 const JS_TARGET_BYTES = {
   hello: { target: 14 * 1024, entry: 10754, eager: 10754 },
-  starter: { target: 45 * 1024, entry: 58235, eager: 72152 },
-  realworld: { target: 45 * 1024, entry: 78666, eager: 101701 },
-  'video-player': { target: 17 * 1024, entry: 34994, eager: 43834 },
-  caltrain: { target: 25 * 1024, entry: 73616, eager: 111337 },
+  starter: { target: 45 * 1024, entry: 58294, eager: 72214 },
+  realworld: { target: 45 * 1024, entry: 78688, eager: 101710 },
+  'video-player': { target: 17 * 1024, entry: 35104, eager: 43940 },
+  caltrain: { target: 25 * 1024, entry: 73650, eager: 111383 },
 };
 
 const brotli = (b) => brotliCompressSync(b, { params: { [constants.BROTLI_PARAM_QUALITY]: 11, [constants.BROTLI_PARAM_SIZE_HINT]: b.length } }).length;
