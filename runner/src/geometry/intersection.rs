@@ -61,7 +61,8 @@ pub(crate) fn intersection(
             // does; the box itself answers by its native frame below. A node a
             // bar shows in a view of its own is not placed in the page
             // either (LLP 1141.004 D2). A box whose room a bar keeps shows
-            // the bar, so neither it nor what it holds is (LLP 1083.000 D4).
+            // the bar or its accessory, so neither it nor what it holds is
+            // (LLP 1083.000 D4).
             let replaced = arena.cover(slot).is_some_and(|cover| {
                 (slot != key.index && cover.hides_content())
                     || matches!(cover, exact_kernel::HostCover::Room(_))

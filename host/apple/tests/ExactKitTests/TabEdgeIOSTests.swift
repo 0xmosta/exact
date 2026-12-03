@@ -367,8 +367,8 @@ final class TabEdgeIOSTests: XCTestCase {
 
     /// A row written between the panels and the root tablist sits on the shown tab bar, where the web lays it out above
     /// the tablist: the tablist keeps the bar's room, so CSS ends the column, and the routes in it, at the row's top, and
-    /// the row paints over the container and takes its touches. While the bar hides, by select mode's hidden tablist or
-    /// an app's hatch, the tablist takes no room again, and the room comes back with the bar (LLP 1083.000 D4).
+    /// the row paints over the container and takes its touches. While the bar hides with no accessory, by select mode's
+    /// hidden tablist or an app's hatch, the tablist takes no room again, and the room comes back with the bar (LLP 1083.000 D4).
     func testARowBelowThePanelsSitsOnTheShownTabBar() throws {
         guard #available(iOS 18.0, *) else { throw XCTSkip("isTabBarHidden is iOS 18") }
         guard hostedWindowScene() != nil else { throw missing("scene", "the screen's pixels need a window the system draws") }
@@ -485,12 +485,12 @@ final class TabEdgeIOSTests: XCTestCase {
         let empty: [Double] = [Double(mini.bounds.width - 8), Double(mini.bounds.height / 2)]
         XCTAssertNil(Agent(session: session).tap(["id": Int(mini.id), "at": empty])["error"])
         waitFor("a press on the accessory reaches its authored ancestor's listener") { area.props["accessibilityLabel"] == "Presses 1" }
-        // The runner follows the accessory inline, where the bar was, as UIKit moves it
+        // The runner follows the accessory into the bar's place, as UIKit moves it while the bar hides
         if bottomBar {
             let above = box(content)
             try press("select-grid", route: "grid")
-            waitFor("the accessory goes inline", facts: { "\(self.box(content))" }) { self.box(content) != above && mini.frame.size == content.bounds.size }
-            try probeAgrees(content, "mini-player", "inline")
+            waitFor("the accessory moves into the bar's place", facts: { "\(self.box(content))" }) { self.box(content) != above && mini.frame.size == content.bounds.size }
+            try probeAgrees(content, "mini-player", "in the bar's place")
         }
         // The column's accent and tint adjustment reach the accessory, which UIKit's tab container would tint otherwise
         try press("accent-column", route: "grid")
@@ -519,7 +519,7 @@ final class TabEdgeIOSTests: XCTestCase {
 
     /// Presses `button`, whose action writes `frame(id)` and what `elementFromPoint` finds near the box's trailing
     /// edge into its label, and checks both against where UIKit shows the accessory's content view.
-    private func probeAgrees(_ content: UIView, _ id: String, by button: String = "probe-accessory", _ when: String) throws {
+    func probeAgrees(_ content: UIView, _ id: String, by button: String = "probe-accessory", _ when: String) throws {
         let probe = try node(button), before = probe.props["accessibilityLabel"]
         try press(button, route: "grid")
         waitFor("the runner reads the accessory's frame \(when)", facts: { probe.props["accessibilityLabel"] ?? "" }) { probe.props["accessibilityLabel"] != before }
@@ -542,23 +542,22 @@ final class TabEdgeIOSTests: XCTestCase {
         try probeAgrees(content, "bare-player", by: "probe-bare", "for a row in flow")
     }
 
-    func testTheAccessoryGoesInlineWhereTheBarWasAndStaysReadable() throws {
+    func testTheAccessoryMovesDownAndStaysReadableWhileTheBarHides() throws {
         guard #available(iOS 26.0, *) else { throw XCTSkip("bottomAccessory is iOS 26") }
-        guard UIDevice.current.userInterfaceIdiom == .phone else { throw XCTSkip("an iPhone's bottom tab bar, where the accessory goes inline") }
+        guard UIDevice.current.userInterfaceIdiom == .phone else { throw XCTSkip("an iPhone's bottom tab bar") }
         guard hostedWindowScene() != nil else { throw missing("scene", "UIKit lays the accessory out as in an app only in a scene's window") }
         let navigation = try fixture(wholeScreen: true).presenter.navigationHost
-        // A row beside the panels, which the walk that lifts rows below them while the bar hides reaches, once
-        // another row of their column lifts and the walk reads the column's children
+        // A row beside the panels, which the walk that lifts rows below them reaches, once another row of their
+        // column lifts and the walk reads the column's children
         try tap("tab-grid", route: "grid")
         try press("show-rows", route: "grid")
         let (tabs, content, mini) = try accessory("bare-player", by: "use-bare-accessory")
         guard !tabs.traitCollection.placesVerticalBar else { throw XCTSkip("a vertical tab bar, where the accessory stays as it is") }
-        let above = content.bounds.size
+        let above = box(content)
         try press("select-grid", route: "grid")
-        waitFor("the tab bar hides and the accessory goes inline", facts: { "\(content.bounds), \(mini.frame)" }) {
-            tabs.isTabBarHidden && content.bounds.size != above && mini.frame.size == content.bounds.size
+        waitFor("the bar hides and the accessory moves down", facts: { "\(self.box(content)), \(mini.frame)" }) {
+            tabs.isTabBarHidden && self.box(content).minY > above.minY && mini.frame.size == content.bounds.size
         }
-        XCTAssertEqual(content.traitCollection.tabAccessoryEnvironment, .inline)
         navigation.reportCovers()
         XCTAssertTrue(navigation.siblings.holds(try node("player-area")), "the area below the panels lifts")
         XCTAssertTrue(mini.superview === content && !navigation.siblings.holds(mini), "UIKit still holds it; nothing lifts it")

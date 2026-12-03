@@ -462,13 +462,15 @@ fn a_row_after_the_panels_counts_only_where_the_room_moves_it() {
     let said =
         |source: &str| root_tabs(&boot(source).1).expect("the boot batch says the tabs")[0].clone();
     let rows = |source: &str| said(source).get("rowsAbove").cloned();
-    let (host, batch) = boot(&nested_row_app("flex=1", "flex=1", ""));
-    let said_once = root_tabs(&batch).expect("the boot batch says the tabs");
-    assert_eq!(
-        said_once[0]["rowsAbove"],
-        serde_json::json!([view(&host, "player")]),
-        "{said_once}"
-    );
+    for list in ["", r#"display="none""#] {
+        let (host, batch) = boot(&nested_row_app("flex=1", "flex=1", list));
+        let said_once = root_tabs(&batch).expect("the boot batch says the tabs");
+        assert_eq!(
+            said_once[0]["rowsAbove"],
+            serde_json::json!([view(&host, "player")]),
+            "{said_once}"
+        );
+    }
     assert_eq!(
         rows(&nested_row_app(
             r#"flex=1 position="absolute" inset=0"#,
@@ -488,15 +490,16 @@ fn a_row_after_the_panels_counts_only_where_the_room_moves_it() {
         None,
         "panels that do not grow"
     );
-    assert_eq!(
-        rows(&nested_row_app(
-            "flex=1",
-            "flex=1",
-            r#"position="absolute" bottom=0"#
-        )),
-        None,
-        "a tablist out of flow"
-    );
+    for list in [
+        r#"position="absolute" bottom=0"#,
+        r#"display="none" position="absolute" bottom=0"#,
+    ] {
+        assert_eq!(
+            rows(&nested_row_app("flex=1", "flex=1", list)),
+            None,
+            "a tablist out of flow: {list}"
+        );
+    }
     assert_eq!(
         rows(&nested_row_app("flex=1", "flex=1", "order=-1")),
         None,

@@ -3,8 +3,11 @@ use super::{
     REGION_NODES,
 };
 use crate::{
-    arena::NodeArena, layout::LayoutTree, style::taffy_style, Frame, LayoutError, NodeType, Offer,
-    TextMeasurer,
+    arena::NodeArena,
+    kernel::{is_room, layout_hidden},
+    layout::LayoutTree,
+    style::taffy_style,
+    Frame, LayoutError, NodeType, Offer, TextMeasurer,
 };
 use std::collections::HashMap;
 use taffy::prelude::NodeId;
@@ -133,12 +136,13 @@ impl Derived {
                     || arena.node_type(s) == NodeType::Image
                     || arena.node_type(s) == NodeType::Control
                     || arena.is_inline_run(s)
+                    || is_room(arena, s)
                 {
                     return None;
                 }
                 let mut ancestor = Some(s);
                 while let Some(a) = ancestor {
-                    if arena.style(a).display == crate::Display::None {
+                    if layout_hidden(arena, a) {
                         return None;
                     }
                     ancestor = arena.parent(a);
@@ -174,7 +178,7 @@ impl Derived {
             let Some(&node) = self.nodes.get(&s) else {
                 continue;
             };
-            let hidden = hidden || arena.style(s).display == crate::Display::None;
+            let hidden = hidden || layout_hidden(arena, s);
             let l = self.tree.layout(node);
             let o = l.scrollable_overflow_rect;
             let extent = crate::layout::overflow_extent(&l);
@@ -322,7 +326,7 @@ pub(super) fn shell(
     let mut facts = BoxFacts::default();
     let mut stack = vec![(root, 0., 0., false)];
     while let Some((s, x, y, hidden)) = stack.pop() {
-        let hidden = hidden || arena.style(s).display == crate::Display::None;
+        let hidden = hidden || layout_hidden(arena, s);
         // An inline run or image has no engine node: its paragraph's.
         if arena.in_paragraph(s) {
             continue;
@@ -331,13 +335,13 @@ pub(super) fn shell(
             .taffy(s)
             .ok_or_else(|| LayoutError::Engine("shell node absent".into()))?;
         let l = tree.layout(n);
+        let o = l.scrollable_overflow_rect;
         let frame = Frame {
             x: x + l.location.x,
             y: y + l.location.y,
             width: l.size.width,
             height: l.size.height,
         };
-        let o = l.scrollable_overflow_rect;
         let extent = crate::layout::overflow_extent(&l);
         let (frame, _, content) =
             crate::kernel::ignore::place(arena, s, frame, extent, o.is_reversed());

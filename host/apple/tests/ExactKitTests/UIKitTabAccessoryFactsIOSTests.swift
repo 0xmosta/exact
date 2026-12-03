@@ -5,7 +5,7 @@ import XCTest
 /// What UIKit's tab bar accessory (`UITabBarController.bottomAccessory`, iOS
 /// 26) does with no Exact, which the tab accessory follows (LLP 1075.003
 /// §9.17): UIKit decides the content view's box whatever the content asks
-/// for, counts it in every tab's safe area, and keeps it, inline, while the
+/// for, counts it in every tab's safe area, and keeps it while the
 /// bar hides. A change in UIKit fails here first. Three tabs in a scene's
 /// window, each a navigation controller over a root whose scroll view is its
 /// content scroll view.
@@ -48,7 +48,7 @@ final class UIKitTabAccessoryFactsIOSTests: XCTestCase {
         XCTAssertEqual(second.view.safeAreaInsets.bottom, root.view.safeAreaInsets.bottom, "every tab clears it")
     }
 
-    func testTheAccessoryStaysInlineWhereTheBarWasWhileTheBarHides() throws {
+    func testTheAccessoryStaysWhereTheBarWasAndEveryTabClearsIt() throws {
         guard #available(iOS 26.0, *) else { throw XCTSkip("bottomAccessory is iOS 26") }
         guard UIDevice.current.userInterfaceIdiom == .phone else { throw XCTSkip("an iPhone's bottom tab bar") }
         guard let scene = hostedWindowScene() else { throw missing("scene", "UIKit lays the accessory out as in an app only in a scene's window") }
@@ -58,19 +58,39 @@ final class UIKitTabAccessoryFactsIOSTests: XCTestCase {
         tabs.setBottomAccessory(UITabAccessory(contentView: content), animated: false)
         settle("the accessory is laid out") { content.window != nil && content.bounds.height > 0 }
         let above = content.convert(content.bounds, to: nil)
+        let bar = tabs.tabBar.convert(tabs.tabBar.bounds, to: nil)
         tabs.setTabBarHidden(true, animated: false)
-        settle("the accessory goes inline") { content.traitCollection.tabAccessoryEnvironment == .inline && content.convert(content.bounds, to: nil) != above }
-        let inline = content.convert(content.bounds, to: nil)
-        XCTAssertEqual(content.traitCollection.tabAccessoryEnvironment, .inline)
-        XCTAssertGreaterThan(inline.minY, above.minY, "lower, where the bar was")
-        XCTAssertLessThan(inline.width, above.width, "and narrower")
+        settle("the bar hides and the accessory moves down") {
+            tabs.isTabBarHidden && content.window != nil && content.convert(content.bounds, to: nil).minY > above.minY
+        }
+        let lower = content.convert(content.bounds, to: nil)
+        XCTAssertGreaterThanOrEqual(lower.minY, bar.minY, "the accessory \(lower) moves into the bar's old band \(bar)")
+        // UIKit reports regular on iOS 26.5 and inline on iOS 27.0.
+        if content.traitCollection.tabAccessoryEnvironment == .inline {
+            XCTAssertLessThan(lower.width, above.width, "UIKit's inline accessory is narrower")
+        }
+        let guide = tabs.view.convert(tabs.contentLayoutGuide.layoutFrame, to: nil)
+        XCTAssertEqual(guide.maxY, lower.minY, accuracy: 0.5, "UIKit's content layout guide ends at the accessory")
+        let clearance = tabs.view.convert(tabs.view.bounds, to: nil).maxY - lower.minY
+        for (index, child) in (tabs.viewControllers ?? []).enumerated() {
+            tabs.selectedIndex = index
+            let stack = try XCTUnwrap(child as? UINavigationController)
+            let root = try XCTUnwrap(stack.topViewController)
+            settle("tab \(index) shows") { root.viewIfLoaded?.window != nil }
+            for view in [stack.view!, root.view!] {
+                XCTAssertEqual(view.safeAreaInsets.bottom, clearance, accuracy: 0.5, "tab \(index) clears the accessory \(lower)")
+            }
+        }
         let nav = try XCTUnwrap(tabs.selectedViewController as? UINavigationController)
         tabs.setTabBarHidden(false, animated: false)
+        settle("the accessory returns above the shown bar") {
+            !tabs.isTabBarHidden && abs(content.convert(content.bounds, to: nil).minY - above.minY) < 0.5
+        }
         let pushed = UIViewController()
         pushed.hidesBottomBarWhenPushed = true
         nav.pushViewController(pushed, animated: false)
-        settle("the route that hides the bar shows") { pushed.viewIfLoaded?.window != nil && nav.transitionCoordinator == nil && content.convert(content.bounds, to: nil) == inline }
-        XCTAssertEqual(content.convert(content.bounds, to: nil), inline, "a route that hides the bar keeps it inline too")
+        settle("the route that hides the bar shows") { pushed.viewIfLoaded?.window != nil && nav.transitionCoordinator == nil && content.convert(content.bounds, to: nil) == lower }
+        XCTAssertEqual(content.convert(content.bounds, to: nil), lower, "a route that hides the bar keeps the accessory in the same place")
     }
 
     /// Whether UIKit sets the tab bar along the window's bottom, as on an iPhone; an iPhone Duo sets it in its vertical bar.

@@ -30,11 +30,12 @@ extension NavigationHost {
     }
 
     /// One walk of the root's children and, within each child that holds panels, down to the
-    /// routes (LLP 1083.000 D4). It answers the rows below the panels that stay in CSS flow
-    /// while UIKit's container fills the page and the tab bar is hidden, or that lie on the shown
-    /// bar where the tablist keeps its room (`barRoom`), whose highest top bounds the routes'
-    /// bottom safe area (`bottom`, or `raised` while the bar shows; `rows` are those that are the
-    /// root's own children, which `clearBesideRoutes` raises over the container). Below the root it
+    /// routes (LLP 1083.000 D4). It answers the rows below the panels that lie above the room
+    /// the tablist keeps (`barRoom`), whose highest top bounds each stack's bottom safe area
+    /// (`raised`), and, while the tab bar is hidden, the other rows that stay in CSS flow there
+    /// while UIKit's container fills the page, whose highest top bounds the container's
+    /// (`bottom`); `rows` are those of both that are the root's own children, which
+    /// `clearBesideRoutes` raises over the container. Below the root it
     /// answers the nodes that paint over the container (`lifts`): those their parent paints
     /// after the children that hold the panels where a route's box meets them, those beside the
     /// routes (`PanelSiblings.beside`), and those rows, each by the box it paints over
@@ -48,8 +49,8 @@ extension NavigationHost {
         if let tabs = tabController, tabOwner === tabs {
             if #available(iOS 18.0, tvOS 18.0, *) { barHidden = hidden ?? tabs.isTabBarHidden } else { barHidden = hidden ?? tabs.tabBar.isHidden }
         }
-        // The rows the kernel names above the tablist, once the bar's room is laid out, lift where their box clears the bar
-        let onBar = barHidden ? nil : rowsOnBar(in: root)
+        // The rows the kernel names above the tablist lift where their box clears what UIKit keeps at the bottom
+        let onBar = rowsOnBar(in: root, tabBarHidden: hidden)
         let panels = tabPanels.compactMap { presenter.views[$0] }
         // The panels whose routes are shown: a hidden tab's panel is hidden and inert on the web
         let shown = Set(primaryRoutes.filter { $0.viewIfLoaded?.window != nil }.compactMap { logicalParent(of: $0.node)?.id })
@@ -96,14 +97,14 @@ extension NavigationHost {
                 }
                 guard !box.isEmpty, box.intersects(area) else { continue }
                 var below = false, onBarRow = false
-                if barHidden, !inPanel, inFlow, box.minY >= end - 0.5, routes.contains(where: { $0.minX < box.maxX && $0.maxX > box.minX }) {
+                if let onBar, onBar.rows.contains(childID(children[i])) {
+                    below = box.minY >= end - 0.5 && box.maxY <= onBar.top + 0.5
+                    onBarRow = below
+                } else if barHidden, !inPanel, inFlow, box.minY >= end - 0.5, routes.contains(where: { $0.minX < box.maxX && $0.maxX > box.minX }) {
                     bottom = max(bottom, area.maxY - box.minY)
                     below = true
-                } else if let onBar, onBar.rows.contains(childID(children[i])), box.minY >= end - 0.5, box.maxY <= onBar.top + 0.5 {
-                    below = true
-                    onBarRow = true
                 }
-                // A row on the bar bounds the routes once it lifts (`raised`)
+                // A row above the room bounds the stacks once it lifts (`raised`)
                 let lifting = { if onBarRow { raised = max(raised, area.maxY - box.minY) } }
                 guard let parent else {
                     if below, let child = views(i) { rows.append(child); lifting() }
@@ -172,12 +173,14 @@ final class PanelSiblings: LiftedNodes {
     var presenter: Presenter { navigation.presenter }
     init(navigation: NavigationHost) { self.navigation = navigation }
 
-    /// A tab's stack that clears the rows on the shown bar, and the identity it holds that
+    /// A tab's stack that clears the rows above UIKit's room, and the identity it holds that
     /// clearance under (`clearRowsOnStacks`).
     struct RowStack { weak var stack: UIViewController?; let identity: ContributionsIOS.Identity }
     var rowStacks: [RowStack] = []
     /// While the stacks are offered to an app's container, no clearance is written to them.
     var rowStacksHeld = false
+    /// How many passes `clearBesideRoutes` has begun, by which one tells that another ran inside a write of its own.
+    var passes = 0
 
     /// One node to lift: its parent; the parent's entry and exit in a depth-first walk of the
     /// tree, which nest the stands as the tree nests the parents; the side of the holders of

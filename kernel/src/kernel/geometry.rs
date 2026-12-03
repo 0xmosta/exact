@@ -64,8 +64,8 @@ impl Kernel {
     /// shown, not the dispatch's own writes, as the web's page does (LLP
     /// 1051.000 D1). `None` when the node is not live, is an inline run, has
     /// not been laid out since it was created (so on a kernel that doesn't
-    /// lay out, the browser's), is in no root's layout or was under
-    /// `display: none` when last laid out.
+    /// lay out, the browser's), is in no root's layout or was hidden in the
+    /// last layout by `display` or a host cover.
     pub fn laid_out_frame(&self, key: NodeKey) -> Option<(Frame, bool)> {
         let slot = self.laid_out_slot(key)?;
         Some((self.arena.frame(slot), self.unsettled(slot)))

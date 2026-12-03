@@ -751,7 +751,8 @@ pub struct RootTabs {
     /// carries: none is mounted, or the name is wrong.
     pub accessory_missing: bool,
     /// The rows the author wrote between the panels and the tablist that a
-    /// native tab bar's room moves above the bar (LLP 1083.000 D4).
+    /// room in the tablist moves above what a native tab bar keeps at the
+    /// page's bottom, the bar or its accessory (LLP 1083.000 D4).
     pub rows_above: Vec<ViewId>,
 }
 
@@ -873,15 +874,17 @@ impl crate::arena::NodeArena {
 
 impl crate::arena::NodeArena {
     /// The rows the author wrote between the root's `panels` and its tablist
-    /// `list` that a native tab bar's room moves above the bar (LLP 1083.000
-    /// D4): `list`, holding no panel, is in flow in a flex column whose child
-    /// holding the panels is in flow and grows, so a room in the list moves
-    /// the rows up by its height, and each row is a displayed node in flow, not the
-    /// bar's `accessory`, after that child and before the list in the order
-    /// the column lays them out, or after the panels inside that child, where
-    /// each level down to the panels is a flex column whose child holding
-    /// them grows, so its rows end where it does. The rule reads the authored
-    /// tree, not a layout the room changes.
+    /// `list` that a room in the list moves above what a native tab bar keeps
+    /// at the page's bottom (LLP 1083.000 D4): `list`, holding no panel, is in
+    /// flow, or out of the layout only by its own `display: none` (a host
+    /// lays its room out all the same, `HostCover::Room`), in a flex column
+    /// whose child holding the panels is in flow and grows, so a room in the
+    /// list moves the rows up by its height, and each row is a displayed node
+    /// in flow, not the bar's `accessory`, after that child and before the
+    /// list in the order the column lays them out, or after the panels inside
+    /// that child, where each level down to the panels is a flex column whose
+    /// child holding them grows, so its rows end where it does. The rule reads
+    /// the authored tree, not a layout the room changes.
     pub(crate) fn rows_above_tablist(
         &self,
         list: u32,
@@ -892,13 +895,13 @@ impl crate::arena::NodeArena {
             let style = self.style(slot);
             style.display == Display::Flex && style.flex_direction == FlexDirection::Column
         };
-        let in_flow = |slot| {
-            self.style(slot).display != Display::None
-                && matches!(
-                    crate::style::top_layer::layout_position(self, slot),
-                    PositionType::Static | PositionType::Relative
-                )
+        let in_flow_position = |slot| {
+            matches!(
+                crate::style::top_layer::layout_position(self, slot),
+                PositionType::Static | PositionType::Relative
+            )
         };
+        let in_flow = |slot| self.style(slot).display != Display::None && in_flow_position(slot);
         let holds = |slot: u32| {
             panels
                 .iter()
@@ -914,7 +917,7 @@ impl crate::arena::NodeArena {
         let mut rows = Vec::new();
         let Some(parent) = self
             .parent(list)
-            .filter(|&p| column(p) && in_flow(list) && !holds(list))
+            .filter(|&p| column(p) && in_flow_position(list) && !holds(list))
         else {
             return rows;
         };

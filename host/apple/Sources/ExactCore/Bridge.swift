@@ -1413,8 +1413,8 @@ public struct RootTabs: Equatable {
     /// (`navigationTabAccessory`, LLP 1075.003 §9.17), and why it names none,
     /// for a development build's journal.
     public let accessory: UInt32?, accessoryNote: String?
-    /// The rows the author wrote between the panels and the tablist that the tab bar's room moves
-    /// above the bar (LLP 1083.000 D4).
+    /// The rows the author wrote between the panels and the tablist that the tablist's room moves
+    /// above the tab bar or its accessory (LLP 1083.000 D4).
     public let rowsAbove: [UInt32]
 
     public init(root: UInt32, tablist: UInt32, tabs: [UInt32], panels: [UInt32], footer: UInt32? = nil, navigation: [Bool] = [], possibleSplits: [UInt32] = [], unsaid: Bool, covered: Bool = false,

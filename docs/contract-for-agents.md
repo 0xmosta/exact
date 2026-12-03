@@ -5254,7 +5254,7 @@ main navigationKey=`${top(nav).id}` navigationBack="close" navigate=follow displ
   `navigationTabAccessory="now-playing"` on the root tablist names an element, written
   after every tab panel the tablist links (usually just before the tablist), that iOS 26
   and later show as UIKit's tab bar accessory (`bottomAccessory`): a glass capsule on
-  every tab, on an iPhone above the bar and inline where the bar was while it hides, on
+  every tab, on an iPhone above the bar and in the bar's place while it hides, on
   an iPad at the bottom of the page. UIKit places and sizes it (48 points high on an
   iPhone 18 Pro with iOS 27), the element's box is UIKit's whatever `height` it says,
   and the routes clear it. Show and remove it with `if` or `display`. The web, the Mac
@@ -5272,8 +5272,10 @@ main navigationKey=`${top(nav).id}` navigationBack="close" navigate=follow displ
 - **A row of your own above the tab bar**: a row written between the panels and the root
   tablist that the tablist does not name keeps its own box and look, and on iOS sits on
   the shown tab bar where the web puts it above the tab strip, with the routes' content
-  ending at its top. Write the tablist in flow at the end of a flex column whose child
-  holding the panels grows (`flex=1`), and the row in that column between the two, or
+  ending at its top. On an iPhone with iOS 26 or later the row sits above the tab bar
+  accessory too, above the bar and in the bar's place while the bar hides. Write the
+  tablist in flow at the end of a flex column whose child holding the panels grows
+  (`flex=1`), and the row in that column between the two, or
   after the panels inside that child where it is itself such a column. Elsewhere, such
   as a column beside the tablist, a tablist placed with `position="absolute"` or moved
   first with `order`, iOS leaves the row under the shown bar (LLP 1083.000 D4).

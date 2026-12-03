@@ -2,7 +2,7 @@
 
 Name the element with `navigationTabAccessory` on the root tablist. On iOS 26 and
 later it is UIKit's tab bar accessory, a glass capsule on every tab that UIKit places
-and sizes: on an iPhone above the bar, and inline where the bar was while the bar
+and sizes: on an iPhone above the bar, and in the bar's place while the bar
 hides (48 points high on an iPhone 18 Pro with iOS 27); on an iPad at the bottom of
 the page, beside a shown sidebar. The routes clear it. The web, the Mac and Android
 show the element where it is written, above the tab strip, at the size it says.
@@ -44,7 +44,7 @@ component App
   `footer`, a popover, a `dialog` and a `list`, and as a box, not a run of text, a part
   of an `svg` or a `select`, or a radio or a tab of its group.
 - **Size.** On iOS the element's box is the accessory's whatever `height` it says, and
-  narrower inline: lay its content out to fit. A background you write paints over
+  can be narrower in the bar's place: lay its content out to fit. A background you write paints over
   UIKit's glass there, so leave it unsaid unless the web needs one.
 - **Show and hide** it with `if` or `display`, and name none (`""`) while it is absent,
   as the example does, so a development build notes nothing.

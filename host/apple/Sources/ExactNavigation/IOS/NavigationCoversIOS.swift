@@ -35,13 +35,17 @@ extension NavigationHost {
     /// over the page from the container's origin, is covered only for the part
     /// of that inset its own box does not clear (`reportCovers`). With the tab
     /// bar hidden, an in-flow row below the panels bounds the bottom too,
-    /// whether the root's child or nested beside them. A node nested beside the
+    /// whether the root's child or nested beside them, unless it lies above the
+    /// room the tablist keeps, where it bounds each tab's stack (`barRoom`). A
+    /// node nested beside the
     /// panels that paints over the container is lifted into a layer just after
     /// it (`panelSiblings`, LLP 1083.000 D4), and grows the safe area as a root
     /// child does.
     @discardableResult func clearBesideRoutes(tabBarHidden: Bool? = nil) -> [NodeView] {
         guard let owner = primaryOwner, let root = container, let holder = owner.viewIfLoaded,
               holder.superview === ownerMount(root) else { return [] }
+        siblings.passes &+= 1
+        let pass = siblings.passes
         // Each shown route's box where CSS lays it out, within its logical parent (UIKit holds a tab's route at its
         // container's origin, sized to the page, which leaves out the panel's place; a parent with no box of its
         // own leaves the frame as it is), and where its view is drawn. Under the owner layout each is where the route's
@@ -66,8 +70,9 @@ extension NavigationHost {
         let before = besideOwner === owner && besideIdentity == id ? ContributionsIOS.existing(on: owner)?.effect(of: id) ?? .zero : .zero
         var changed = false, reach = UIEdgeInsets.zero, above: [NodeView] = []
         siblings.place(in: ownerMount(root))
-        // A row named above the tablist that is a flat leaf gets a view, so it can lift with the rest over the shown bar
-        if keptBarHeight() != nil, let list = adoptedTablist.flatMap({ presenter.views[$0] }), let rows = rowsAbove(list) {
+        // A row named above the tablist that is a flat leaf gets a view, so it can lift with the rest above the room
+        if let list = adoptedTablist.flatMap({ presenter.views[$0] }), adopts(tablist: list),
+           keptBarHeight(tabBarHidden: tabBarHidden) != nil, let rows = rowsAbove(list) {
             let leaves = rows.filter { presenter.flats.leaves[$0] != nil }
             for id in leaves { presenter.flats.promote(id) }
             if !leaves.isEmpty { presenter.flats.flush() }
@@ -80,7 +85,6 @@ extension NavigationHost {
             walk = panelSiblings(in: area, routes: routes, drawn: drawn, skipping: owned, hidden: tabBarHidden)
         }
         let (bottom, rows, lifts) = (walk.bottom, walk.rows, walk.lifts)
-        clearRowsOnStacks(walk.raised, as: id)
         #if os(iOS)
         // The adopted More on screen at its list, as its stack names it from the start of a pop to it (reading
         // `moreNavigationController` makes a More where UIKit has none); not the tab controller's selection, which
@@ -129,6 +133,11 @@ extension NavigationHost {
         besideInsets = reach
         (besideOwner, besideIdentity) = (owner, id)
         ContributionsIOS.of(owner).write(id, reach)
+        // The stacks' clearance last: UIKit can lay a controller out for its new safe area inside a write, as iOS
+        // 26.5 does a stack, and that layout runs this pass again, to its end, from a later layout than this walk
+        // read. Nothing this pass decided is left to apply over what that one did, and where one ran inside the
+        // container's write the stacks have its clearance
+        if pass == siblings.passes { clearRowsOnStacks(walk.raised, as: id) }
         return above
     }
 
@@ -157,7 +166,7 @@ extension NavigationHost {
     /// the routes it lies wholly to, or above them all, up to where CSS lays the routes out, as the web starts their
     /// content and headers there. A route offset from the container's edge with nothing beside it asks nothing:
     /// UIKit's bars span the page with their items at its edges, as a hand-built screen's do around a readable-width
-    /// column. Below the routes, a row bounds them only while the tab bar is hidden (`panelSiblings`).
+    /// column. Below the routes, what a row bounds is the walk's to say (`panelSiblings`).
     static func reach(_ box: CGRect, beside routes: [CGRect], in area: CGRect) -> UIEdgeInsets {
         guard let start = routes.map(\.minX).min(), let end = routes.map(\.maxX).max(), let top = routes.map(\.minY).min() else { return .zero }
         return UIEdgeInsets(top: box.maxY <= top + 0.5 ? max(0, top - area.minY) : 0,
@@ -462,8 +471,8 @@ extension NavigationHost {
             if edges != .init(top: 0, right: 0, bottom: 0, left: 0) { wanted[c.node.id] = .edges(edges) }
         }
         // The tablist whose place the tab bar takes takes no room, or, with a row written between the
-        // panels and it, the bar's (`barRoom`). One that holds the root's panels keeps them, and their
-        // routes, in the page.
+        // panels and it, that of what UIKit keeps at the bottom (`barRoom`). One that holds the root's panels keeps
+        // them, and their routes, in the page.
         if let list = adoptedTablist.flatMap({ presenter.views[$0] }) {
             measuredTablist = presenter.session?.view.map { list.convert(list.bounds, to: $0) }
             if adopts(tablist: list) {

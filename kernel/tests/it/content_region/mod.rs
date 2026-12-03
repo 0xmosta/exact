@@ -28,6 +28,73 @@ fn first_miss_publishes_shell_and_real_pending_branch() {
 }
 
 #[test]
+fn hidden_boxes_keep_host_room_in_the_shell_and_candidate() {
+    let mut k = fixture();
+    let rooms = [(7, 8), (9, 10)];
+    let mut hidden = StyleProps::default();
+    hidden.mask.set(StyleId::Display);
+    hidden.display = Display::None;
+    let mut child_size = StyleProps::default();
+    child_size.mask.set(StyleId::Height);
+    child_size.height = Dimension::Points(20.);
+    let mut ops = Vec::new();
+    for (room, child) in rooms {
+        for id in [room, child] {
+            ops.push(Op::CreateView {
+                id,
+                node_type: NodeType::View,
+            });
+        }
+        ops.extend([
+            Op::SetStyle {
+                id: room,
+                patch: Box::new(hidden.clone()),
+            },
+            Op::SetStyle {
+                id: child,
+                patch: Box::new(child_size.clone()),
+            },
+            Op::SetChildren {
+                id: room,
+                children: vec![child],
+            },
+        ]);
+    }
+    ops.extend([
+        Op::SetChildren {
+            id: 1,
+            children: vec![2, 6, 7],
+        },
+        Op::SetChildren {
+            id: 3,
+            children: vec![4, 9],
+        },
+    ]);
+    k.apply(0, 0, &ops).unwrap();
+    register(&mut k);
+
+    for height in [Some(42.), Some(64.), None] {
+        for (room, _) in rooms {
+            k.set_host_cover(room, height.map(HostCover::Room)).unwrap();
+        }
+        let receipt = ready(&mut k, 400., 1);
+        for (room, child) in rooms {
+            assert_eq!(
+                k.laid_out_frame(key(&k, room))
+                    .map(|(frame, _)| frame.height),
+                height,
+                "room {room}"
+            );
+            assert_eq!(k.laid_out_frame(key(&k, child)), None, "child {child}");
+        }
+        assert_eq!(
+            receipt.current_frame(key(&k, 9)).unwrap().height,
+            height.unwrap_or(0.)
+        );
+    }
+}
+
+#[test]
 fn offer_discovery_retries_discard_all_candidate_caches_and_pin_ready() {
     let mut k = fixture();
     register(&mut k);

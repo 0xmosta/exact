@@ -19,8 +19,8 @@ package enum HostCover: Equatable {
     /// for those blocks, which are laid out and shown.
     case bar
     /// A box replaced by a native bar that keeps its place in the page: laid
-    /// out as an empty box this many points tall, what it holds hidden (LLP
-    /// 1083.000 D4).
+    /// out as an empty box this many points tall, whatever `display` it says,
+    /// what it holds hidden (LLP 1083.000 D4).
     case room(CGFloat)
     /// A scroller UIKit insets (a route's collapsing or bottom-edge
     /// scroller): the kernel lays its content out between these insets

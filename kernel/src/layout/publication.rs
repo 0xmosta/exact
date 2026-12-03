@@ -137,8 +137,7 @@ pub(super) fn publish(
             tree.publication_visits += 1;
             tree.work.0 += 1;
         }
-        let own_hidden = arena.style(slot).display == crate::Display::None;
-        let hidden = hidden || own_hidden;
+        let hidden = hidden || crate::kernel::layout_hidden(arena, slot);
         if !hidden && !in_control && tree.text_pending(arena, slot) {
             arena.flags_mut(slot).insert(NodeFlags::TEXT_PENDING);
         } else {

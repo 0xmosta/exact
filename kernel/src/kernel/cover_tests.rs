@@ -394,6 +394,79 @@ fn a_popover_after_the_scroller_leaves_it_the_bottom_edge() {
     );
 }
 
+/// A box that says `display: none` after a route's bottom-edge scroller
+/// leaves the scroller the edge until a host keeps its room (LLP 1083.000
+/// D4): the room is laid out after the scroller, so the route pads its bar
+/// again.
+#[test]
+fn a_hidden_box_after_the_scroller_takes_the_bottom_edge_with_its_room() {
+    let mut k = Kernel::with_monospace();
+    let mut ops = vec![];
+    // 1 the root; 2 the route the bars cover; 3 its scroller; 4 a hidden box after it.
+    for id in 1..=4 {
+        ops.push(Op::CreateView {
+            id,
+            node_type: NodeType::View,
+        });
+    }
+    let column = [
+        (StyleId::Display, StyleValue::Text("flex".into())),
+        (StyleId::FlexDirection, StyleValue::Text("column".into())),
+    ];
+    ops.push(style(
+        1,
+        &[
+            column[0].clone(),
+            column[1].clone(),
+            (StyleId::Height, StyleValue::Number(844.0)),
+        ],
+    ));
+    ops.push(style(
+        2,
+        &[
+            column[0].clone(),
+            column[1].clone(),
+            (StyleId::FlexGrow, StyleValue::Number(1.0)),
+        ],
+    ));
+    ops.push(style(
+        3,
+        &[
+            (StyleId::FlexGrow, StyleValue::Number(1.0)),
+            (StyleId::MinHeight, StyleValue::Number(0.0)),
+            (StyleId::OverflowY, StyleValue::Text("scroll".into())),
+        ],
+    ));
+    ops.push(style(
+        4,
+        &[(StyleId::Display, StyleValue::Text("none".into()))],
+    ));
+    ops.push(Op::SetChildren {
+        id: 1,
+        children: vec![2],
+    });
+    ops.push(Op::SetChildren {
+        id: 2,
+        children: vec![3, 4],
+    });
+    ops.push(Op::AttachRoot { id: 1 });
+    k.apply(0, 1, &ops).unwrap();
+    k.set_host_cover(2, Some(HostCover::Edges([0.0, 0.0, 83.0, 0.0])))
+        .unwrap();
+    k.set_host_cover(3, Some(HostCover::Inset([0.0, 83.0])))
+        .unwrap();
+    for (room, bottom) in [
+        (None, 844.0),
+        (Some(76.0), 844.0 - 83.0 - 76.0),
+        (None, 844.0),
+    ] {
+        k.set_host_cover(4, room.map(HostCover::Room)).unwrap();
+        k.compute_layout(1, Offer::definite(390.0, 844.0)).unwrap();
+        let f = k.node(3).unwrap().frame;
+        assert_eq!(f.y + f.height, bottom, "room {room:?}");
+    }
+}
+
 /// A `head` written after a route's bottom-edge scroller, as a route names
 /// itself for Back's history menu, takes no box: the scroller keeps the
 /// bottom edge and the route pads nothing of its bottom bar.

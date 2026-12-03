@@ -67,7 +67,7 @@ pub use block::{BlockAxis, BlockMeasure, BlockShown, BlockSpace, HostBlock};
 pub(crate) use cover::{
     apply as apply_cover, chain_changed as cover_chain_changed,
     children_changed as cover_children_changed, contributed_padding as cover_padding, is_room,
-    restyle as restyle_cover, room_moves, style_changed as cover_style_changed,
+    layout_hidden, restyle as restyle_cover, room_moves, style_changed as cover_style_changed,
 };
 pub use cover::{credited_edges, HostCover};
 pub use edge_bar::BarEdgeEffect;

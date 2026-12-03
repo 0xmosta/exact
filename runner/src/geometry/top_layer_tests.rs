@@ -203,17 +203,21 @@ fn an_unpainted_border_does_not_clip_descendant_hits() {
 }
 
 /// A box a native bar keeps the room of (a root tablist with a row above it, LLP 1083.000 D4)
-/// shows the bar, which the host hit-tests: `elementFromPoint` there finds the box's parent, not
-/// the box or what it holds.
+/// shows the bar or its accessory, which the host hit-tests: `elementFromPoint` there finds the
+/// box's parent, not the box or what it holds, and the box has its frame whatever `display` it
+/// says.
 #[test]
 fn a_point_in_a_room_finds_no_box_of_it() {
     let source = r#"component App
   state point = "unset"
+  state hidden = false
   action read(x: number, y: number)
     point = match elementFromPoint(x, y) { case some(id) => id, case none => "none" }
+  action hide
+    hidden = true
   view
     column id="page" width=400 height=800
-      column id="list" width=400 height=80
+      column id="list" width=400 height=80 display=(hidden ? "none" : "flex")
         column id="tab" height=40
 "#;
     let mut r = Runner::boot(
@@ -239,4 +243,13 @@ fn a_point_in_a_room_finds_no_box_of_it() {
         .set_host_cover(list, Some(exact_kernel::HostCover::Room(83.0)))
         .unwrap();
     assert_eq!(read(&mut r), Some(Value::str("page")));
+    r.act("hide", vec![]).unwrap();
+    assert_eq!(read(&mut r), Some(Value::str("page")));
+    assert_eq!(
+        kernel_frame(r.kernel(), &Scrolled::default(), list).height,
+        83.0
+    );
+    r.kernel_mut().set_host_cover(list, None).unwrap();
+    assert_eq!(read(&mut r), Some(Value::str("page")));
+    assert!(kernel_frame(r.kernel(), &Scrolled::default(), list).unavailable);
 }

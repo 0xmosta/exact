@@ -8,7 +8,7 @@
 //! heading the bar shows) is covered whole and laid out as `display: none`;
 //! one whose place the bar keeps in the page (a root tablist with a row
 //! between it and the panels, LLP 1083.000 D4) is laid out as an empty box
-//! as tall as the bar's room (`Room`).
+//! as tall as the room the host asks for (`Room`), whatever `display` it says.
 //! Authored rows never change, and a host that reports nothing (the web,
 //! Linux, the agent's presentation) lays out exactly as authored.
 //!
@@ -54,8 +54,10 @@ pub enum HostCover {
     /// `Whole`.
     Bar,
     /// Replaced by a native bar that keeps the box's place in the page: the
-    /// box is this many points tall, with no padding or border, and what it
-    /// holds takes no space and hides, as under `Whole`.
+    /// box is this many points tall, whatever `display` it says (the bar's
+    /// accessory can stay where a hidden tablist's bar was), with no padding
+    /// or border, and what it holds takes no space and hides, as under
+    /// `Whole`.
     Room(f32),
     /// A scroller the platform insets by these points at its top and bottom
     /// edges: subtracted from its content box's height for layout, never
@@ -128,18 +130,21 @@ impl Kernel {
         // So does a box that comes to be covered, or stops: the walk stops
         // at it (`scroller_insets_bottom`).
         // And one inset at its top alone, where the walk stops too.
+        // And a box that says `display: none` whose room a host keeps, or
+        // gives up: the room is in flow.
         let edges = |c: Option<HostCover>| matches!(c, Some(HostCover::Edges(_)));
         let inset = |c: Option<HostCover>| matches!(c, Some(HostCover::Inset(_)));
+        let room = |c: Option<HostCover>| matches!(c, Some(HostCover::Room(_)));
         let chain = (self.layout.is_some()
             && (bottom(before) != bottom(cover)
                 || inset(before) != inset(cover)
                 || whole(before) != whole(cover)
-                || edges(before) != edges(cover)))
+                || edges(before) != edges(cover)
+                || room(before) != room(cover)))
         .then(|| covering(&self.arena, slot))
         .flatten();
         // And a block under it is hidden or shown with it (`block::apply`),
         // which a bar's cover and a whole one decide apart.
-        let room = |c: Option<HostCover>| matches!(c, Some(HostCover::Room(_)));
         let blocks: Vec<u32> = if whole(before) != whole(cover)
             || (before == Some(HostCover::Bar)) != (cover == Some(HostCover::Bar))
             || room(before) != room(cover)
@@ -153,7 +158,12 @@ impl Kernel {
         };
         // And its children take no space under a room, or take it back
         let children: Vec<u32> = if room(before) != room(cover) {
-            self.arena.children(slot).to_vec()
+            let children = self.arena.children(slot).to_vec();
+            self.arena.layout_dirty.insert(slot);
+            for &child in &children {
+                self.arena.layout_dirty.insert(child);
+            }
+            children
         } else {
             Vec::new()
         };
@@ -261,16 +271,16 @@ pub(crate) fn apply(arena: &NodeArena, slot: u32, s: &mut taffy::style::Style) {
     // A popover is the host's to lift, out of flow, open or closed (`style::top_layer`).
     crate::style::top_layer::apply(arena, slot, s);
     let style = arena.effective_style(slot);
-    if arena
-        .parent(slot)
-        .and_then(|p| arena.cover(p))
-        .is_some_and(|c| matches!(c, HostCover::Room(_)))
-    {
+    if parent_is_room(arena, slot) {
         s.display = taffy::style::Display::None;
+        return;
     }
     match arena.cover(slot) {
         Some(HostCover::Whole | HostCover::Bar) => s.display = taffy::style::Display::None,
         Some(HostCover::Room(height)) => {
+            if s.display == taffy::style::Display::None {
+                s.display = taffy::style::Display::Block;
+            }
             let height = taffy::style::Dimension::length(height);
             (s.size.height, s.min_size.height, s.max_size.height) = (height, height, height);
             s.padding = taffy::geometry::Rect::zero();
@@ -365,8 +375,7 @@ fn scroller_insets_bottom(arena: &NodeArena, slot: u32) -> bool {
                 super::block::owns(arena, c) && matches!(arena.cover(c), Some(HostCover::Inset(_)))
             });
         let flowing = |&&c: &&u32| {
-            let s = arena.style(c);
-            s.display != crate::Display::None
+            !layout_hidden(arena, c)
                 // A head is the document's metadata: no box (LLP 1048.003 D1).
                 && !arena.node_type(c).is_metadata()
                 // A popover or fixed box is out of flow (`style::top_layer`, LLP 1083.001).
@@ -601,6 +610,19 @@ fn lay_gutter(s: &mut taffy::style::Style, [right, bottom]: [f32; 2]) {
 /// Whether `slot` is a box a bar keeps the room of (`HostCover::Room`).
 pub(crate) fn is_room(arena: &NodeArena, slot: u32) -> bool {
     matches!(arena.cover(slot), Some(HostCover::Room(_)))
+}
+
+fn parent_is_room(arena: &NodeArena, slot: u32) -> bool {
+    arena
+        .parent(slot)
+        .is_some_and(|parent| is_room(arena, parent))
+}
+
+/// The box hides in layout when its parent keeps room or its own `display`
+/// hides it and no host keeps its room. Callers also account for ancestors.
+pub(crate) fn layout_hidden(arena: &NodeArena, slot: u32) -> bool {
+    (arena.style(slot).display == crate::Display::None && !is_room(arena, slot))
+        || parent_is_room(arena, slot)
 }
 
 /// The children of `new`, about to be `slot`'s, that come into a box a bar keeps the room of or

@@ -6,9 +6,9 @@
 // Each tab's stack is kept as the router keeps it (LLP 1038 §7's "one
 // navigation owner per tab"), so a scroll offset, a draft or a pushed screen
 // survives a switch. The authored `tablist` supplies the items — a symbol
-// over a label, its `-fill` symbol when selected — and takes no room while
-// the bar shows, or the bar's where the author wrote rows between the panels
-// and it (TabBarRoomIOS.swift). A tap on the bar is UIKit's (`TabDelegateProxy`): on another
+// over a label, its `-fill` symbol when selected — and takes no room, or
+// that of what UIKit keeps at the page's bottom where the author wrote rows
+// between the panels and it (TabBarRoomIOS.swift). A tap on the bar is UIKit's (`TabDelegateProxy`): on another
 // tab, Exact presses that tab's authored tab inside `shouldSelect`, so the
 // router follows; on the selected tab above its root, UIKit pops the stack,
 // which the router follows as a Back. Under the agent
@@ -221,7 +221,7 @@ extension NavigationHost {
         guard !tabContainerAsked, presenter.modalHost.routes.isEmpty, !presenter.modalHost.inTransition, presentedNavigations.isEmpty,
               let root = self.container, let tabs = NavigationTabs.of(root, presenter), let parent = container.parent else { return }
         tabContainerAsked = true
-        // The stacks go without Exact's clearance for the rows on its bar (LLP 1083.000 D4), and get none until
+        // The stacks go without Exact's clearance for the rows above the tablist's room (LLP 1083.000 D4), and get none until
         // they have moved; when Exact's container keeps them, the next pass gives it back
         releaseRowStacks()
         // Offer the stacks in place: a container the hook returns takes them from Exact's, as UIKit moves any
@@ -352,11 +352,13 @@ extension NavigationHost {
 
     /// Swap a replacement row's clearance with the native bar in one layout.
     /// Showing the bar with the row's inset still installed makes UIKit retain both.
+    /// The rows the tablist's room moves change places in one layout too, with what UIKit keeps under them.
     @available(iOS 18.0, tvOS 18.0, *)
     func setTabBarHidden(_ hidden: Bool, in tabs: UITabBarController, animated: Bool) {
         let before = besideOwner === tabs ? besideInsets.bottom : 0
+        let movesRows = adoptedTablist.flatMap({ presenter.views[$0] }).flatMap(rowsAbove) != nil
         clearBesideRoutes(tabBarHidden: hidden)
-        let replacesRow = before > 0 || (besideOwner === tabs && besideInsets.bottom > 0)
+        let replacesRow = before > 0 || (besideOwner === tabs && besideInsets.bottom > 0) || movesRows
         if replacesRow {
             UIView.performWithoutAnimation {
                 tabs.setTabBarHidden(hidden, animated: false)
@@ -978,7 +980,7 @@ extension NavigationHost {
     /// tablist paints again.
     func retireTabs() {
         projectSidebarFooter(nil)
-        // The stacks leave without Exact's clearance for the rows on the bar, and get none back while they go
+        // The stacks leave without Exact's clearance for the rows above the tablist's room, and get none back while they go
         releaseRowStacks()
         #if os(iOS)
         // The retiring container shows no accessory again, whatever UIKit calls back during the release
