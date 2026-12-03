@@ -3373,10 +3373,13 @@ and the box's buttons and readouts. A readout (`role="status"`) is the only item
 as written. An unsupported element outside the heading's box fails the build of an
 app that ships iOS (`lower-header-item`). A menu or `dialog` written in the header
 is its opener's, as on the web, not bar buttons.
-On iOS the search field scrolls away with the content while it is empty, as UIKit's
-does; `position="sticky" top=0` on the `input` keeps it in view (React Navigation's
-`hideWhenScrolling={false}`). The route's scroller runs under the bars wherever its
-menus, popovers and `dialog`s are written: they take no place in its flow.
+UIKit places the search field. Where it sets the field under the title (on an iPhone: a
+tab app, and before iOS 26 a single stack too), the field scrolls away with the content
+while it is empty, as UIKit's does; `position="sticky" top=0` on the `input` keeps it in
+view (React Navigation's `hideWhenScrolling={false}`). Where it sets it in a bar (a
+single stack's bottom bar on an iPhone from iOS 26, the navigation bar's row at regular
+width), the search stays. The route's scroller runs under the bars wherever its menus,
+popovers and `dialog`s are written: they take no place in its flow.
 The agent paints the authored header by default, but marks such a node in `tree` and
 `screenshot`, and an `expect` or `tap` on it fails, saying so. A `testId` on a bar
 button, the search field, a segment or a tab is its `accessibilityIdentifier`, which
@@ -4080,8 +4083,9 @@ restart, start another drive on the same `--storage`. See [host commands](contra
   on each gives it a separate capsule of its own; a `row role="group"` keeps some on one.
 - A `popovertarget` button is the item's pull-down menu. Write the menu beside the header;
   one written in it is still its button's menu, never more bar buttons.
-- The header's `input type="search"` hides when scrolling while it is empty, as UIKit's
-  does; `position="sticky" top=0` on it keeps the search field visible.
+- Where UIKit sets the header's `input type="search"` under the title, it hides when
+  scrolling while it is empty, as UIKit's does; `position="sticky" top=0` on it keeps the
+  search field visible. In a bar (a single stack's bottom bar from iOS 26) it stays.
 - The search's close button (iOS's ✕ beside an open search) empties the field, as UIKit's
   does, and the field hears `input` with `""`. It fires `cancel` at the field first, HTML's
   event for a close the person asks for: an action that calls `preventDefault()` there keeps

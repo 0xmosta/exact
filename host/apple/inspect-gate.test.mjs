@@ -87,8 +87,9 @@ function outsideInspect(names, { strings = false } = {}) {
 // The agent's private calls: an event made in a window (CoreGraphics' setter
 // outside its headers, an undocumented field), a gesture event's raw type and
 // fields, Core Animation's filter keys, AppKit's record of the region that
-// moves a window.
-const agentPrivate = /CGEventSetWindowLocation|CGEventField\(rawValue|CGEventType\(rawValue|inputRadius|"captureOnly"|_lastDragRegionData/;
+// moves a window, a view's answer that UIKit's accessibility ignores its
+// empty frame.
+const agentPrivate = /CGEventSetWindowLocation|CGEventField\(rawValue|CGEventType\(rawValue|inputRadius|"captureOnly"|_lastDragRegionData|_accessibilityOverridesInvalidFrames/;
 
 test('every agent private call is inside an #if on EXACT_INSPECT', () => {
   expect(outsideInspect(agentPrivate, { strings: true })).toEqual([]);

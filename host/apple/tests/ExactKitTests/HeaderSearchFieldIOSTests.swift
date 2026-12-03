@@ -4,8 +4,9 @@ import XCTest
 @testable import ExactKit
 @testable import ExactNavigation
 
-/// A route's bar search on the folded iPhone Duo: as the search opens in the toolbar, the search bar takes a new field
-/// there, outside its own views, and the field read before then stays collapsed, so what reads the field reads it fresh.
+/// A route's bar search where UIKit puts it. On the folded iPhone Duo, as the search opens in the toolbar, the search bar
+/// takes a new field there, outside its own views, and the field read before then stays collapsed, so what reads the
+/// field reads it fresh.
 final class HeaderSearchFieldIOSTests: XCTestCase {
     /// The field that edits is the search bar's field as it reads now, a new one on the folded iPhone Duo, and the
     /// route takes it as its search: the keys become its safe area, their edge on the keys' top. A real drag of its
@@ -141,6 +142,92 @@ final class HeaderSearchFieldIOSTests: XCTestCase {
         let field = search.searchBar.searchTextField, shown = field.text ?? ""
         _ = authored.textPasteConfigurationSupporting(field, performPasteOf: NSAttributedString(string: "now"), to: try end(field))
         XCTAssertEqual(field.text, shown + "now", "the field that stands for it takes the paste")
+    }
+
+    /// On an iPhone with iOS 26 or later UIKit puts a single stack's search in the bottom bar, whether or not the
+    /// page scrolls; the folded iPhone Duo's bar shows it as a button. Either is on screen when a pushed route first
+    /// shows, and `tree --ax` reads it.
+    func testTheTreeReadsTheSearchUIKitShowsWhenEachPushedRouteShows() throws {
+        guard let scene = hostedWindowScene() else { throw missing("scene", "UIKit places a search field only in a scene") }
+        guard Presenter.axRuntimeLoaded else { throw missing("accessibility", "UIKit's accessibility runtime is not loaded") }
+        guard #available(iOS 26.0, *) else { throw XCTSkip("integrated search is iOS 26's") }
+        let plan = try fixturePlan("HEADER_SEARCH_PUSHED")
+        let session = ExactApp.shared.makeSession(label: "header-search-pushed")
+        let view = ExactView(session: session), host = UIViewController()
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true; session.destroy() }
+        host.view.addSubview(view)
+        XCTAssertNil(session.boot(plan: plan, size: window.bounds.size).error)
+        view.frame = host.view.bounds
+        view.layoutIfNeeded()
+        let p = session.presenter, agent = Agent(session: session)
+        let settled = { !session.ownerInFlight && !agent.nativeInFlight() }
+        waitFor("the stack shows home") { p.navigationHost.primaryNavigation?.topViewController is RouteController && settled() }
+        let nav = try XCTUnwrap(p.navigationHost.primaryNavigation)
+        let home = try XCTUnwrap(nav.topViewController)
+
+        for name in ["find", "scrolls"] {
+            let opener = try XCTUnwrap(p.views.values.first { $0.props["testId"] == "open-\(name)" })
+            p.press(opener.id)
+            let route = { nav.topViewController as? RouteController }
+            waitFor("the \(name) route shows its search", facts: { "top \(String(describing: nav.topViewController)), in flight \(agent.nativeInFlight())" }) {
+                route()?.search?.field?.props["testId"] == "\(name)-search" && route()?.viewIfLoaded?.window === window
+                    && nav.transitionCoordinator == nil && settled()
+            }
+            waitForMainQueue("the turn that settles the route's search")
+            let controller = try XCTUnwrap(route()), authored = try XCTUnwrap(controller.search?.field)
+            // What UIKit shows of the search at rest: its field, named by its route's `aria-label`, or the button a bar
+            // collapses it to. The tree is read before a collapsed search is looked for: finding one binds the editor
+            // again, which names a field UIKit made since.
+            var ax: [String: Any] = [:], elements: [[String: Any]] = []
+            let fields = { elements.filter { $0["role"] as? String == "textbox" && $0["name"] as? String == "Search \(name)" } }
+            waitFor("UIKit shows the \(name) route's search", facts: { "the tree's elements \(elements.map { "\($0["role"] ?? "") \($0["name"] ?? "")" })" }) {
+                ax = p.axElements(roots: p.accessibilitySurfaces)
+                elements = ax["elements"] as? [[String: Any]] ?? []
+                return !fields().isEmpty || p.navigationHost.collapsedSearch(authored) != nil
+            }
+            let coverage = ax["coverage"] as? [String: Any]
+            XCTAssertEqual(coverage?["complete"] as? Bool, true, "\(name): \(String(describing: coverage))")
+            let field = try XCTUnwrap(controller.navigationItem.searchController?.searchBar.searchTextField, name)
+            let collapsed = fields().isEmpty ? p.navigationHost.collapsedSearch(authored) : nil
+            let shown = collapsed?.view ?? field
+            let frame = shown.convert(collapsed?.box ?? shown.bounds, to: window)
+            XCTAssertTrue(shown.window === window && !frame.isEmpty && window.bounds.contains(frame), "\(name): the search is on screen, at \(frame)")
+            // UIKit attaches a bar's control before its glass has faded in, and a touch reaches it once it has
+            waitFor("a touch reaches the \(name) route's search", facts: { "at \(frame), the touch lands in \(String(describing: window.hitTest(CGPoint(x: frame.midX, y: frame.midY), with: nil)))" }) {
+                window.hitTest(CGPoint(x: frame.midX, y: frame.midY), with: nil)?.isDescendant(of: shown) == true
+            }
+            let place = (collapsed == nil ? p.viewport.convert(field.accessibilityFrame, from: window.screen.coordinateSpace) : p.viewport.convert(frame, from: window))
+                .offsetBy(dx: -p.viewport.pageOrigin.x, dy: -p.viewport.pageOrigin.y)
+            let at = { (e: [String: Any]) -> CGRect? in
+                guard let f = e["frame"] as? [String: Any], let x = f["x"] as? Double, let y = f["y"] as? Double,
+                      let w = f["w"] as? Double, let h = f["h"] as? Double else { return nil }
+                return CGRect(x: x, y: y, width: w, height: h)
+            }
+            if collapsed == nil {
+                let found = fields()
+                XCTAssertEqual(found.count, 1, "\(name): the tree holds the route's search field")
+                XCTAssertEqual(found.first?["interactive"] as? Bool, true, name)
+                let read = try XCTUnwrap(found.first.flatMap(at), "\(name): the field has a frame in the tree")
+                XCTAssertTrue(abs(read.minX - place.minX) < 0.01 && abs(read.minY - place.minY) < 0.01 && abs(read.width - place.width) < 0.01
+                              && abs(read.height - place.height) < 0.01, "\(name): the tree's frame \(read) is the field's \(place)")
+            } else {
+                let found = elements.filter { $0["role"] as? String == "button" && at($0)?.intersects(place) == true }
+                XCTAssertEqual(found.count, 1, "\(name): the tree holds the search's button")
+                XCTAssertEqual(found.first?["name"] as? String, shown.accessibilityLabel, "\(name): under UIKit's name for it")
+            }
+
+            if name == "find" {
+                nav.popViewController(animated: false)
+                waitFor("the router removes the find route", facts: { "top \(String(describing: nav.topViewController)), in flight \(agent.nativeInFlight())" }) {
+                    nav.topViewController === home && home.viewIfLoaded?.window === window && nav.transitionCoordinator == nil && settled()
+                        && !p.views.values.contains { $0.props["testId"] == "find-search" }
+                }
+                waitForMainQueue("the turn that retires the find route")
+            }
+        }
     }
 }
 #endif

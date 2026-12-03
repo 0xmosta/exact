@@ -58,8 +58,8 @@ test "search, swipe to delete, delete from the menu"
   deleting. A test taps `"<row testId>-delete"`; other actions: `contract vocab swipe`.
 - The swipe deletes without asking (as Mail); a detail screen's Delete asks first
   (`contract vocab confirm`).
-- The empty search field scrolls away on iOS, as UIKit's does; `position="sticky" top=0`
-  on the `input` pins it. Querying a server: `contract vocab search`.
+- The empty search field scrolls away where iOS sets it under the title, as UIKit's does;
+  `position="sticky" top=0` on the `input` pins it. Querying a server: `contract vocab search`.
 - A filter: a `row role="radiogroup"` of `button role="radio"`
   ([a remembered setting](persisted-setting.md)): a segmented control, unless you paint them.
 - One long-press menu serves every row: the row notes which (`aim`); each item acts on

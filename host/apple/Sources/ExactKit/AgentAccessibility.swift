@@ -96,6 +96,15 @@ extension Presenter {
         #if os(iOS) || os(tvOS)
         var nativeTabBar: UIView?
         var nativeTabBarExcluded = false
+        /// The controls of the native tab bar's items, which UIKit can hold outside the bar's views (an iPhone Duo's rail).
+        var tabControls = Set<ObjectIdentifier>()
+        var tabItems = 0
+        /// Whether the walk exposed the control of each of the bar's items as a button.
+        var tabControlsExposed: Bool {
+            guard tabItems > 0, tabControls.count == tabItems else { return false }
+            return tabControls.isSubset(of: zip(elements, objects).filter { $0.0["excluded"] == nil && $0.0["role"] as? String == "button" }
+                .map { ObjectIdentifier($0.1) })
+        }
         #endif
         var remaining: Int { budget - visited }
     }
@@ -162,10 +171,17 @@ extension Presenter {
             return bar
         }
         #endif
+        #if os(iOS)
+        if w.nativeTabBar is UITabBar, let items = navigation.tabController?.tabBar.items {
+            w.tabControls = Set(items.compactMap { $0.agentBackingView.map(ObjectIdentifier.init) })
+            w.tabItems = items.count
+        }
+        #endif
         for root in roots where !w.stopped { visit(root, parent: nil, depth: 0, exclusion: [], into: &w) }
         #if os(iOS) || os(tvOS)
-        // Report an unverified native projection when the walk excludes the controller's bar
-        if !w.stopped, let bar = w.nativeTabBar, w.nativeTabBarExcluded || !w.seen.contains(ObjectIdentifier(bar)) {
+        // Report an unverified native projection when the walk excludes the controller's bar and
+        // does not expose its items' controls elsewhere
+        if !w.stopped, let bar = w.nativeTabBar, w.nativeTabBarExcluded || !w.seen.contains(ObjectIdentifier(bar)), !w.tabControlsExposed {
             w.limits.append(["root": "tab-bar", "reason": "the native tab bar is excluded by the view walk; its accessibility projection cannot be verified"])
         }
         #endif
@@ -249,7 +265,18 @@ extension Presenter {
             if v.isHidden { exclusion.append("hidden") }
             if v.accessibilityElementsHidden { exclusion.append("elementsHidden") }
             let geometry = v.bounds.isEmpty ? "emptyBounds" : v.convert(v.bounds, to: nil).isEmpty ? "emptyFrame" : nil
-            if let geometry, !exclusion.contains(geometry) { exclusion.append(geometry) }
+            if let geometry, !exclusion.contains(geometry) {
+                #if EXACT_INSPECT
+                // SwiftUI's zero-size containers, which hold UIKit's floating bar on iOS 26 and later (a single stack's
+                // search field, a route's toolbar), tell UIKit to ignore their frames, and its accessibility walk enters them.
+                let key = "_accessibilityOverridesInvalidFrames"
+                let entered = geometry == "emptyBounds" && !v.clipsToBounds
+                    && v.responds(to: NSSelectorFromString(key)) && v.value(forKey: key) as? Bool == true
+                #else
+                let entered = false
+                #endif
+                if !entered { exclusion.append(geometry) }
+            }
             if v.alpha == 0, !exclusion.contains("transparent") { exclusion.append("transparent") }
             if v === w.nativeTabBar, !exclusion.isEmpty { w.nativeTabBarExcluded = true }
         }
@@ -519,7 +546,11 @@ extension Presenter {
             }
         }
         #endif
-        if Self.underSegments(obj), e["interactive"] as? Bool == true,
+        var segment = Self.underSegments(obj)
+        #if os(iOS) || os(tvOS)
+        segment = segment || w.tabControls.contains(ObjectIdentifier(obj))
+        #endif
+        if segment, e["interactive"] as? Bool == true,
            id.flatMap({ views[$0]?.props["accessibilityRole"] }).map({ !["tab", "radio"].contains($0) }) ?? true { w.segments = true }
         if !exclusion.isEmpty { e["excluded"] = exclusion }
         e["states"] = states

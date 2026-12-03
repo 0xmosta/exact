@@ -1,0 +1,39 @@
+// HeaderSearchFieldIOSTests: a single stack whose home pushes a route with a
+// search in its header, over a page that does not scroll or over a scroller.
+routes nav
+  home "/"
+    find "/find"
+    scrolls "/scrolls"
+
+component HeaderSearchPushed
+  state query = ""
+  action open(path: string)
+    nav = push(nav, path)
+  action typed(v: string)
+    query = v
+  view
+    main navigationKey=`${top(nav).id}` width="100%" height="100%"
+      for e in stack(nav) key=e.id
+        if e.name == "home"
+          column navigationKey=`${e.id}` position="absolute" inset=0 display="flex" flex-direction="column"
+            header
+              text "Home" role="heading"
+            button press=open("/find") testId="open-find"
+              text "Open find"
+            button press=open("/scrolls") testId="open-scrolls"
+              text "Open scrolls"
+        else if e.name == "find"
+          column navigationKey=`${e.id}` position="absolute" inset=0 display="flex" flex-direction="column"
+            header
+              text "Find" role="heading"
+              input type="search" value=query input=typed aria-label="Search find" testId="find-search"
+            column
+              text "A page that does not scroll"
+        else
+          column navigationKey=`${e.id}` navigationScroll="rows" position="absolute" inset=0 display="flex" flex-direction="column"
+            header
+              text "Scrolls" role="heading"
+              input type="search" value=query input=typed aria-label="Search scrolls" testId="scrolls-search"
+            scroll id="rows" flex=1 min-height=0
+              text "A page that scrolls"
+              column height=1600
