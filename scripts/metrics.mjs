@@ -154,12 +154,16 @@ if (process.argv.includes('--stress-url')) {
 // `template` too (mount.js `hd`), and hello's by 1 B; the video player's and Caltrain's were lowered by 284 and 282 B
 // and by 224 and 219 B, whose boxes no longer write a native button's face rows. All ten moved by that change's own
 // difference.
+// Under a modal dialog the focus follows the dialog's own stack, so `arrive` (input-glue.js) reads the front modal
+// dialog (layers.js `openLayers`): the starter's two were raised by 131 and 162 B, RealWorld's by 151 and 172 B and
+// the video player's by 150 and 169 B, and Caltrain's lowered by 55 and 18 B. Hello does not link it. These eight
+// moved by that change's own difference.
 const JS_TARGET_BYTES = {
   hello: { target: 14 * 1024, entry: 10754, eager: 10754 },
-  starter: { target: 45 * 1024, entry: 58104, eager: 71990 },
-  realworld: { target: 45 * 1024, entry: 78515, eager: 101529 },
-  'video-player': { target: 17 * 1024, entry: 34844, eager: 43665 },
-  caltrain: { target: 25 * 1024, entry: 73671, eager: 111355 },
+  starter: { target: 45 * 1024, entry: 58235, eager: 72152 },
+  realworld: { target: 45 * 1024, entry: 78666, eager: 101701 },
+  'video-player': { target: 17 * 1024, entry: 34994, eager: 43834 },
+  caltrain: { target: 25 * 1024, entry: 73616, eager: 111337 },
 };
 
 const brotli = (b) => brotliCompressSync(b, { params: { [constants.BROTLI_PARAM_QUALITY]: 11, [constants.BROTLI_PARAM_SIZE_HINT]: b.length } }).length;

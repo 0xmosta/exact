@@ -1,4 +1,4 @@
-import { navigation, clickFromInput, suppressPointerClick, focusStack, viewChildren, viewParent, knowsPopoverOpen, withOpenPopovers } from './navigation.js';
+import { navigation, clickFromInput, suppressPointerClick, focusStack, openLayers, viewChildren, viewParent, knowsPopoverOpen, withOpenPopovers } from './navigation.js';
 import { dragEvent } from './drag-in.js';
 import { performShortcut } from './shortcut-keys.js';
 // Input-only glue: loaded after the baked first pixel, independently of data readiness.
@@ -1143,7 +1143,10 @@ export function createInputHandlers({ root, views, retiredViews, ready, inertAnc
     unringed = e.target;
     unringed.setAttribute("data-exact-no-ring", "");
   }, true);
-  const lands = el => !!el?.isConnected && !inertAncestor(el) && el.getClientRects().length > 0 && !el.matches(":disabled");
+  // Whether no modal dialog keeps a person from `el`: the front one makes the page outside it inert with no `inert`
+  // attribute to say so (HTML, "blocked by a modal dialog").
+  const unblocked = el => { const { modal } = openLayers(); return !modal || modal.contains(el); };
+  const lands = el => !!el?.isConnected && !inertAncestor(el) && unblocked(el) && el.getClientRects().length > 0 && !el.matches(":disabled");
   const titleOf = route => viewChildren(route).find(c => c.localName === "header")?.querySelector("h1, h2, h3, h4, h5, h6, [role=heading]");
   // @ref LLP 1115.000 D4.5 — a modal route (a sheet) is a dialog to assistive technology: `role="dialog"` and
   // `aria-modal` (none on a popover route the browser presents, which is nonmodal), named by its header's heading, and the focus moves into it and returns on close as it does for any
@@ -1173,13 +1176,15 @@ export function createInputHandlers({ root, views, retiredViews, ready, inertAnc
       if (!top) { shown.delete(nav); continue; }
       const was = shown.get(nav);
       shown.set(nav, stack);
-      if (!arrival && was && was[0] === stack[0] && was.at(-1) !== top && !inertAncestor(nav)) arrival = { top, stack, was };
+      if (!was || was[0] !== stack[0] || was.at(-1) === top || inertAncestor(nav)) continue;
+      // Each stack that changed spends the press and notes where its route came from, the page's under a modal dialog
+      // too; the focus follows the first of them that no modal dialog blocks.
+      if (!was.includes(top)) origins.set(top, was.length === stack.length ? origins.get(was.at(-1)) : by?.el); // a replace keeps where its route came from
+      pressed = null;
+      if (!arrival && unblocked(nav)) arrival = { top, was };
     }
     if (!arrival) return;
-    const { top, stack, was } = arrival;
-    const back = was.includes(top);
-    if (!back) origins.set(top, was.length === stack.length ? origins.get(was.at(-1)) : by?.el); // a replace keeps where its route came from
-    pressed = null;
+    const { top, was } = arrival, back = was.includes(top);
     if (active && active !== document.body && !active.closest("[data-exiting]") && (top.contains(active) || ![by?.el, by?.focus].includes(active))) return; // a focus a leaving element still holds (in a frame or a shadow root, where its blur does not reach) is no one's
     const origin = back ? origins.get(was[was.indexOf(top) + 1]) : null;
     const to = lands(origin) ? origin : titleOf(top) ?? top;

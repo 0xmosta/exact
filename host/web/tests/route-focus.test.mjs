@@ -561,6 +561,79 @@ check('Back returns focus inside a modal beneath an inert ancestor', () => inChr
   expect(await evaluate(`document.getElementById('row-1').inert = true; pop(); focus()[0]`)).toBe('list-title');
 }), 60000);
 
+// A modal dialog at `place` in the root, with a navigation root of its own. A step's buttons push a step in the dialog
+// (`dialog`), that and a route on the page under the dialog in one commit (`both`), replace the page's route (`swap`)
+// and pop the step (`back`); the dialog's own button, which no step covers, pushes a route on the page (`page`).
+const underDialog = place => {
+  document.getElementById('exact-root').insertAdjacentHTML(place, '<dialog id="over"><div id="steps" navigationBack="steps-back"></div><button id="page" data-does="page">page</button></dialog>');
+  const over = document.getElementById('over'), steps = document.getElementById('steps');
+  let count = 0, under = 0;
+  const step = window.step = () => {
+    const n = count++;
+    steps.insertAdjacentHTML('beforeend', `<section navigationKey="step-${n}"><header><h2 id="step-title-${n}">Step ${n}</h2></header>${['both', 'dialog', 'swap', 'back'].map(does => `<button id="${does}-${n}" data-does="${does}">${does}</button>`).join('')}</section>`);
+    steps.setAttribute('navigationKey', `step-${n}`);
+  };
+  const page = () => push(`under-${++under}`, `/under/${under}`);
+  const does = {
+    page, both() { step(); page(); }, dialog() { step(); show(); }, swap() { replace(`under-${++under}`, `/under/${under}`); },
+    back() { steps.lastElementChild.remove(); steps.setAttribute('navigationKey', `step-${--count - 1}`); show(); },
+  };
+  over.addEventListener('click', e => does[e.target.dataset.does]?.());
+  step();
+  over.showModal();
+  show();
+};
+
+// A modal dialog makes the page outside it inert with no `inert` attribute (HTML, "blocked by a modal dialog"), so a
+// route pushed under one is no arrival: the focus follows the dialog's own stack, or stays where it is.
+for (const engine of ['chromium', 'firefox', 'webkit']) engineTest[engine](`${engine}: under a modal dialog the focus follows the dialog's stack and never the page's`, async () => {
+  const server = await serve(), browser = await suiteBrowser(engine);
+  try {
+    // The dialog's root after the page's in the document, then before it: the rule is neither the first stack to
+    // change nor the last.
+    for (const place of ['beforeend', 'afterbegin']) {
+      const page = await browser.newPage();
+      await page.goto(`http://127.0.0.1:${server.address().port}/`);
+      await page.waitForFunction(() => window.ready);
+      await page.evaluate(underDialog, place);
+      const focused = () => page.evaluate(() => document.activeElement.id);
+      const tabindex = id => page.locator(`#${id}`).getAttribute('tabindex');
+      // Enter presses each button: at a pointer's press WebKit moves the focus from a button to its dialog.
+      const press = async id => { await page.focus(`#${id}`); await page.keyboard.press('Enter'); };
+      await press('both-0');
+      expect([place, await focused(), await tabindex('title-under-1')]).toEqual([place, 'step-title-1', null]);
+      // The pressed button holds the focus, so only the page's being inert keeps the focus from its new route.
+      await press('page');
+      expect([place, await focused(), await tabindex('title-under-2')]).toEqual([place, 'page', null]);
+      await press('dialog-1');
+      expect([place, await focused()]).toEqual([place, 'step-title-2']);
+      await page.close();
+    }
+  } finally {
+    await browser.close();
+    server.close();
+  }
+}, 60000);
+
+check('a stack that changes under a modal dialog spends its press and keeps where its route came from', () => inChrome(async (evaluate, press) => {
+  await press('row-1');
+  await evaluate(`(${underDialog})('beforeend')`);
+  // The page's route is replaced and then covered, each by a press in the dialog; a step no press pushed then leaves
+  // the focus on the button pressed last.
+  await press('swap-0');
+  await press('page');
+  expect(await evaluate(`step(); show(); focus()[0]`)).toBe('page');
+  // A step whose opener is on the page: Back from it finds the opener behind the dialog, so the focus goes to the
+  // heading of the step shown.
+  await evaluate(`document.getElementById('over').close();
+    document.getElementById('in-under-2').addEventListener('click', () => { document.getElementById('over').showModal(); step(); show(); })`);
+  await press('in-under-2');
+  await press('back-2');
+  expect(await evaluate('focus()[0]')).toBe('step-title-1');
+  // With the dialog closed, Back from the replacement gives the focus to the row that pushed the route it replaced.
+  expect(await evaluate(`document.getElementById('over').close(); pop(); document.activeElement.blur(); pop(); focus()[0]`)).toBe('row-1');
+}), 60000);
+
 // A sheet sliding away (navigation.js `sheetLeaves`) is no route: one that opens from another button while it leaves,
 // and closes, gives the focus back to that button.
 check('a sheet sliding away is no route to the focus', () => inChrome(async (evaluate, press) => {
