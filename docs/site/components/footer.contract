@@ -36,6 +36,9 @@ component Footer
           row align-items="center" gap=6
             image "symbol:document" aria-hidden=true font-size="var(--text-sm)" color="var(--color-icon-default)"
             text "View llms.txt" class=FooterLink
+        link href="https://expo.dev/privacy" class=Hit testId="footer-privacy"
+          row align-items="center"
+            text "Privacy policy" class=FooterLink
       row role="radiogroup" aria-label="Theme" gap=4 padding=4 border="0.5px solid var(--color-border-default)" border-radius="var(--radius-full)"
         ThemeButton(value="system", label="System theme", icon="symbol:icon.desktop", theme=theme, choose=choose)
         ThemeButton(value="light", label="Light theme", icon="symbol:icon.sun", theme=theme, choose=choose)
