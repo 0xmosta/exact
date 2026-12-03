@@ -148,12 +148,18 @@ if (process.argv.includes('--stress-url')) {
 // (follows expo/exact#3010; one condition in resources.js `unheard`): the video player's two were raised by 4 and 11 B
 // and Caltrain's by 106 and 123 B, and the starter's lowered by 4 and 14 B and RealWorld's by 57 and 63 B. Hello does
 // not link it. These eight moved by that change's own difference, most of it the chunk names' hashes (QUEUE.md).
+// Adopting a rendered page writes nothing for a link, a head, a lowered style, a bound `rotate` of `none`, a bound
+// paint fact or a box's bound gap (expo/exact#3005): the starter's two were raised by 178 and 180 B and RealWorld's by
+// 107 and 100 B, which keep a bound paint fact on its element (tree.js `Pf`), RealWorld adopting its heads' served
+// `template` too (mount.js `hd`), and hello's by 1 B; the video player's and Caltrain's were lowered by 284 and 282 B
+// and by 224 and 219 B, whose boxes no longer write a native button's face rows. All ten moved by that change's own
+// difference.
 const JS_TARGET_BYTES = {
-  hello: { target: 14 * 1024, entry: 10753, eager: 10753 },
-  starter: { target: 45 * 1024, entry: 57926, eager: 71810 },
-  realworld: { target: 45 * 1024, entry: 78408, eager: 101429 },
-  'video-player': { target: 17 * 1024, entry: 35128, eager: 43947 },
-  caltrain: { target: 25 * 1024, entry: 73895, eager: 111574 },
+  hello: { target: 14 * 1024, entry: 10754, eager: 10754 },
+  starter: { target: 45 * 1024, entry: 58104, eager: 71990 },
+  realworld: { target: 45 * 1024, entry: 78515, eager: 101529 },
+  'video-player': { target: 17 * 1024, entry: 34844, eager: 43665 },
+  caltrain: { target: 25 * 1024, entry: 73671, eager: 111355 },
 };
 
 const brotli = (b) => brotliCompressSync(b, { params: { [constants.BROTLI_PARAM_QUALITY]: 11, [constants.BROTLI_PARAM_SIZE_HINT]: b.length } }).length;
