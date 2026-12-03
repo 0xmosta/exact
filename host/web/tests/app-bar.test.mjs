@@ -487,21 +487,96 @@ const clear = page.match(/^<style>[\s\S]*?<\/style>/)[0] + `
   window.ready = true;
 </script>`;
 
+// With a top inset of 47 a route's bar holds the band: its box starts at the route's top, and its title and Back
+// stand below 47. What follows an opaque bar starts at the bar's bottom and still reads 47. What follows a transparent
+// one starts at the route's top and reads the bar's height, 47 more than at a zero inset, and the scrolled bar's
+// ground covers the band. Where an author's padding leaves the bar shorter than the band, what follows reads the band.
+// A header drawn as written pads by nothing of the shell's, and a sheet's bar, the bar of a route that says
+// `navigationBar="none"` and the bar of a route the browser shows as a popover pad by no band.
+check('a route\'s bar, opaque or transparent, holds the window\'s top inset', () => inChrome(async (evaluate, call) => {
+  const setInsets = top => call('Emulation.setSafeAreaInsetsOverride', { insets: { top, right: 16, bottom: 34, left: 24 } });
+  const measure = (scrollTop = 0) => evaluate(`(async () => {
+    const layout = await scrolled(${scrollTop});
+    const route = document.getElementById('photo'), header = route.querySelector('header');
+    const routeTop = route.getBoundingClientRect().top;
+    return {
+      ...layout,
+      band: parseFloat(getComputedStyle(route).getPropertyValue('--exact-safe-area-inset-top')),
+      barTop: header.getBoundingClientRect().top - routeTop,
+      barBottom: header.getBoundingClientRect().bottom - routeTop,
+      titleTop: header.querySelector('h2').getBoundingClientRect().top - routeTop,
+      backTop: header.shadowRoot.querySelector('button').getBoundingClientRect().top - routeTop,
+    };
+  })()`);
+  await setInsets(0);
+  const zero = await measure();
+  expect(zero.band).toBe(0);
+  expect(zero.below).toBe(zero.header);
+
+  await setInsets(47);
+  await evaluate(`document.getElementById('photo').removeAttribute('data-navigationbar'); project()`);
+  const opaque = await measure();
+  expect(opaque.band).toBe(47);
+  expect(opaque.barTop).toBe(0);
+  expect(opaque.titleTop).toBeGreaterThanOrEqual(47);
+  expect(opaque.backTop).toBeGreaterThanOrEqual(47);
+  expect(opaque.content).toBe(opaque.barBottom);
+  expect(opaque.below).toBe(47);
+
+  await evaluate(`document.getElementById('photo').setAttribute('data-navigationbar', 'transparent'); project()`);
+  const transparent = await measure();
+  expect(transparent.barTop).toBe(0);
+  expect(transparent.titleTop).toBeGreaterThanOrEqual(47);
+  expect(transparent.backTop).toBeGreaterThanOrEqual(47);
+  expect(transparent.content).toBe(0);
+  expect(transparent.header).toBe(zero.header + 47);
+  expect(transparent.below).toBe(transparent.header);
+  expect(transparent.ground).toBe('rgba(0, 0, 0, 0)');
+
+  const scrolled = await measure(200);
+  expect(scrolled.barTop).toBe(0);
+  expect(scrolled.barBottom).toBe(transparent.barBottom);
+  expect(scrolled.ground).toBe(opaque.ground);
+  expect(scrolled.ground).not.toBe(transparent.ground);
+
+  await evaluate(`document.querySelector('#photo > header').style.paddingTop = '0px'`);
+  const authored = await measure();
+  expect(authored.header).toBeLessThan(47);
+  expect(authored.below).toBe(47);
+
+  expect(await evaluate(`{
+    const header = document.querySelector('#photo > header'), padding = () => getComputedStyle(header).paddingTop;
+    header.style.paddingTop = '';
+    const bar = padding(), photo = document.getElementById('photo');
+    const marked = (el, name, value) => { el.setAttribute(name, value); const seen = padding(); el.removeAttribute(name); return seen; };
+    const written = [marked(header, 'data-exact-said', 'appearance'), marked(header, 'data-exact-site', '')];
+    const sheet = marked(photo, 'navigationPresentation', 'modal');
+    photo.setAttribute('data-navigationbar', 'none');
+    const none = padding();
+    photo.setAttribute('data-navigationbar', 'transparent');
+    photo.setAttribute('popover', 'manual'); photo.setAttribute('data-exact-route-popover', ''); photo.showPopover();
+    [bar, written, sheet, none, padding(), getComputedStyle(photo).getPropertyValue('--exact-safe-area-inset-top')];
+  }`)).toEqual(['53px', ['0px', '0px'], '6px', '6px', '6px', '47px']);
+}, '<meta name="viewport" content="width=device-width, viewport-fit=cover">' + clear), 60000);
+
 check('nested transparent bars retain inherited insets through resize and projection', () => inChrome(async evaluate => {
   const measured = `new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r(look()))))`;
   await evaluate(`document.getElementById('photo').insertAdjacentHTML('beforeend',
     '<main navigationKey="inner" navigationBack="inner-back"><section id="inner" navigationKey="inner" data-navigationbar="transparent"><header><h2>Inner</h2></header><span id="inner-below" style="position:absolute;top:var(--exact-safe-area-inset-top)"></span></section></main>');
     window.nested = () => ({
       inset: parseFloat(getComputedStyle(document.getElementById('inner-below')).top),
-      heights: document.querySelector('#photo > header').offsetHeight + document.querySelector('#inner > header').offsetHeight
+      outer: document.querySelector('#photo > header').offsetHeight,
+      inner: document.querySelector('#inner > header').offsetHeight
     }); project()`);
   await evaluate(measured);
   const initial = await evaluate('nested()');
-  expect(initial.inset).toBe(initial.heights);
+  expect(initial.inner).toBeGreaterThan(initial.outer);
+  expect(initial.inset).toBe(initial.inner);
   await evaluate(`document.querySelector('#inner > header').style.minHeight = '90px'`);
   await evaluate(measured);
   const resized = await evaluate('nested()');
-  expect(resized.inset).toBe(resized.heights);
+  expect(resized.inner).toBeGreaterThan(initial.inner);
+  expect(resized.inset).toBe(resized.inner);
   await evaluate('project()');
   await evaluate(measured);
   expect(await evaluate('nested()')).toEqual(resized);
@@ -537,7 +612,8 @@ for (const narrow of [true, false]) {
       project();
     `);
     const before = await evaluate('measured()');
-    expect(before.inset).toBe(before.outer + before.inner);
+    expect(before.inner).toBeGreaterThan(before.outer);
+    expect(before.inset).toBe(before.inner);
     if (narrow) {
       await evaluate(`new Promise(resolve => {
         photo.style.transition = 'width 80ms linear';
@@ -549,14 +625,14 @@ for (const narrow of [true, false]) {
     }
     const after = await evaluate('measured()');
     expect(after.outer).toBeGreaterThan(before.outer);
-    expect(after.inner).toBe(before.inner);
-    expect(after.inset).toBe(after.outer + after.inner);
+    expect(after.inner - after.outer).toBe(before.inner - before.outer);
+    expect(after.inset).toBe(after.inner);
   }, clear), 60000);
 }
 
-// The bar reads its route's band and what follows it the band plus the bar's height (LLP 1123 D17), so a bar that pads
-// by its top inset keeps its height frame after frame; a popover in the top layer reads the window's band, which is 0
-// in a desktop browser, not the bar's.
+// The bar reads its route's band and what follows it the bar's height (LLP 1123 D17), so a bar that pads by its top
+// inset keeps its height frame after frame; a popover in the top layer reads the window's band, which is 0 in a
+// desktop browser, not the bar's.
 check('a transparent bar reads its route\'s band, and the top layer the window\'s', () => inChrome(async evaluate => {
   const measured = `new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r(look()))))`;
   await evaluate(`document.querySelector('#photo > header').style.paddingTop = 'calc(var(--exact-safe-area-inset-top) + 10px)';
@@ -568,7 +644,7 @@ check('a transparent bar reads its route\'s band, and the top layer the window\'
 }, clear), 60000);
 
 // With a band of 30 coming in, the route, its bar and a sibling before the bar that is leaving read 30, and what
-// follows the bar reads 30 plus the bar's height (LLP 1123 D17).
+// follows the bar reads the bar's height, which holds the 30 (LLP 1123 D17).
 check('a transparent bar composes its band only for what follows it', () => inChrome(async evaluate => {
   const measured = `new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r(look()))))`;
   await evaluate(`document.getElementById('nav').style.setProperty('--exact-safe-area-inset-top', '30px');
@@ -576,9 +652,9 @@ check('a transparent bar composes its band only for what follows it', () => inCh
     project()`);
   const look = await evaluate(measured);
   const top = (el) => `parseFloat(getComputedStyle(${el}).getPropertyValue('--exact-safe-area-inset-top'))`;
-  // What follows the bar reads the sum as an unresolved `calc()`, so its probe's resolved `top` stands for it
+  // What follows the bar reads an unresolved `max()`, so its probe's resolved `top` stands for it
   expect([...await evaluate(`[${top("document.getElementById('photo')")}, ${top("document.querySelector('#photo > header')")}, ${top("document.getElementById('before')")}]`), look.below])
-    .toEqual([30, 30, 30, 30 + look.header]);
+    .toEqual([30, 30, 30, look.header]);
 }, clear), 60000);
 
 check('a transparent bar lies clear over its route until the content scrolls under it', () => inChrome(async (evaluate, call, cdp) => {

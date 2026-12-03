@@ -299,10 +299,16 @@
   /* Explicit glass styles retain their material when disabled. */
   #exact-root button[data-button-style="prominent-glass"]:disabled { background-color: light-dark(#ffffffb3, #262629b3); }
   #exact-root button[data-button-style="prominent-clear-glass"]:disabled { background-color: light-dark(#ffffff26, #ffffff1a); }
-  /* A route's app bar keeps its document-scroll position and content inset. Its neutral paint is in neutral.css. A
-     header drawn as written is no app bar, here or there (LLP 1153 D8): a site's, which navigation.js marks
-     `data-exact-site` when it holds a `nav` or more than one link, and one whose author wrote `appearance: none`. */
-  :where(#exact-root :is([navigationkey], [navigationkey] > :where([data-exact-list-item])) > header:where(:not([data-exact-site], [data-exact-said~="appearance"]))) { position: sticky; top: 0; min-height: 32px; padding: 6px 16px; }
+  /* A route's app bar keeps its document-scroll position and content inset, and pads its top by the band its route
+     lies in (LLP 1123 D17): the window's, 0 in a sheet, and under an outer transparent bar that bar's height. It pads
+     by no band where its route says `navigationBar="none"`, whose author draws the header, or is one the browser
+     shows as a popover (route-popovers.js), which stands by its anchor. An author's padding on the header takes the
+     shell's place. The bar's neutral paint is in neutral.css. A header drawn as written is no app bar, here or there
+     (LLP 1153 D8): a site's, which navigation.js marks `data-exact-site` when it holds a `nav` or more than one link,
+     and one whose author wrote `appearance: none`. */
+  :where(#exact-root :is([navigationkey], [navigationkey] > :where([data-exact-list-item])) > header:where(:not([data-exact-site], [data-exact-said~="appearance"]))) { position: sticky; top: 0; min-height: 32px; padding: calc(6px + var(--exact-safe-area-inset-top)) 16px 6px; }
+  :where(#exact-root :is([data-navigationbar="none"], [data-navigationbar="none"] > :where([data-exact-list-item])) > header:where(:not([data-exact-site], [data-exact-said~="appearance"]))) { padding-top: 6px; }
+  :where(#exact-root :is([data-exact-route-popover]:popover-open, [data-exact-route-popover]:popover-open > :where([data-exact-list-item])) > header:where(:not([data-exact-site], [data-exact-said~="appearance"]))) { padding-top: 6px; }
   /* LLP 1116.000 D4: the Back control a pushed route's header holds is pressed through the Back its bar draws
      (navigation.js), which stands for it, so it is not shown. A tap the agent aims at it lands on that Back
      (agent-input.js `viewBox`), where the hit is the header holding it: the driver's check that no ancestor takes the
@@ -414,7 +420,7 @@
   [backgroundMaterial^="glass"] { box-shadow: 0 8px 24px #0000000d, inset 0 0 1px light-dark(#ffffffcc, #ffffff33); background-color: var(--exact-glass-tint, light-dark(var(--exact-material-light), var(--exact-material-dark))); }
   /* LLP 1123 D17: an owner's band, which a length reads as `var(--exact-safe-area-inset-*)`, inherited by what the
      owner holds. The document's are the browser's `env()`; the host's sheets, the top layer and the box above the tab
-     bar declare their own, and what follows a route's transparent bar that band plus the bar (neutral.css, routes.js). The keyboard's is the browser's report, which
+     bar declare their own, and what follows a route's transparent bar reads the bar's height (neutral.css, routes.js). The keyboard's is the browser's report, which
      only a browser that has `keyboard-inset-height` gives: elsewhere the name is invalid, so a reader's fallback
      applies. Unregistered, as every observation name is (D10). */
   :root { --exact-bar-inset-start: 0px; --exact-bar-inset-end: 0px; }

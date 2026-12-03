@@ -14,9 +14,9 @@ export const PAGE = "data-exact-page-scroller";
 const HELD = "data-exact-page-held";
 /** Marks the page route whose boxes are held, which keeps their room above the scroller (`--exact-page-room`). */
 const HOLDS = "data-exact-page-holds";
-/** Each top-level navigation root's offer from its last projection: `{ route, scroller, held, position }`, `held` the
- * boxes to hold (`measure`), null where the route does not lay out as the page's, `position` the route's own
- * (`ownPosition`). */
+/** Each top-level navigation root's offer from its last projection: `{ route, scroller, held, position, clear }`,
+ * `held` the boxes to hold (`measure`), null where the route does not lay out as the page's, `position` the route's
+ * own (`ownPosition`), `clear` whether its bar is a clear one. */
 const offers = new Map();
 /** The runtime's marker, which a projection that changed an offer runs again (`projected`), since a projection follows
  * a resize, a fold or a transition's end as well as a commit; and whether one changed since. */
@@ -76,10 +76,11 @@ export function contentScroller(route) {
 
 /** `nav`'s selected stack shows `route` alone in the window from `start` pixels in from the window's inline start (a
  * split's detail beside its list, which the shell pins to the window while the detail scrolls the page), or no route so
- * (null: an empty split, or nothing framed). Only a navigation root that no route holds offers one: a stack inside a
- * route scrolls inside it. Nothing is offered where no runtime makes an offer the page's (the wasm runtime's), or
- * without layout (the server's renderer). */
-export function offerPage(nav, route, start = 0) {
+ * (null: an empty split, or nothing framed); `clear` says its bar is a clear one, and `written` the height last
+ * written for that bar, if any (routes.js `clearBar`). Only a navigation root that no route holds offers one: a stack
+ * inside a route scrolls inside it. Nothing is offered where no runtime makes an offer the page's (the wasm
+ * runtime's), or without layout (the server's renderer). */
+export function offerPage(nav, route, start = 0, clear = false, written = NaN) {
   if (!marker || typeof nav.getBoundingClientRect !== "function" || nav.parentElement?.closest("[navigationKey]")) {
     return;
   }
@@ -98,9 +99,17 @@ export function offerPage(nav, route, start = 0) {
   }
   // Measures a scroller that is not the page's yet: as the page's, it is as tall as its content, and stays so
   if (!scroller.hasAttribute(PAGE) || was?.scroller !== scroller) {
-    const offer = { route, scroller, held: measure(route, scroller, start), position: was?.route === route ? was.position : getComputedStyle(route).position };
+    const offer = { route, scroller, held: measure(route, scroller, start, clear, written), position: was?.route === route ? was.position : getComputedStyle(route).position, clear };
     changed ||= was?.route !== route || was.scroller !== scroller || !was.held !== !offer.held;
     offers.set(nav, offer);
+  } else if (was.clear !== clear && clear && was.held?.boxes.length > 1) {
+    // The page's route made its bar clear over a box it holds: it keeps its own scroller, as `measure` has it
+    offers.set(nav, { ...was, held: null, clear });
+    changed = true;
+  } else if (was.clear !== clear) {
+    // The page's route made its bar clear, or opaque: the scroller moves under it, or out from under it
+    was.clear = clear;
+    holding === was && place?.();
   }
 }
 
@@ -132,18 +141,27 @@ export function holdPage(offer) {
   }
 }
 
-/** The boxes the route holds, where it lays out as the page's (else null): `{ boxes, top, above }`, each box `{ el, top,
- * above, left, right }`. It does where it fills the window from `start` in, and its scroller spans the route and ends
- * at its bottom, scrolling up and down only (its computed `overflow-x` is `auto` whenever it scrolls up and down, so
- * its content says), so the document scrolling it lays out what the inner scroller did. Beside the scroller the route
- * holds its bar, which stays at the window's top, and boxes in flow above the scroller, which stay under the bar where
- * they were; it leaves boxes fixed to the window or showing nothing. The bar is the shell's sticky header, which a
- * clear bar lays over the scroller's top, or a header in flow above the scroller, as one with a material is (the
- * compiler makes it `position: relative`, LLP 1074 T1). Anything else would scroll away with the page, or end at its
- * end. Each box's `top` is its place from the route's top and `above` the boxes whose heights move it, as the
- * scroller's `top` and `above` are; `left` and `right` are the edges of the box it lies in, from the route's. The
- * window is the root, or the viewport while the page scrolls, since the root then grows with the page. */
-function measure(route, scroller, start) {
+/** The boxes the route holds, where it lays out as the page's (else null): `{ boxes, top, under, above, bar }`, each
+ * box `{ el, top, under, above, left, right }`. It does where it fills the window from `start` in, and its scroller
+ * spans the route and ends at its bottom, scrolling up and down only (its computed `overflow-x` is `auto` whenever it
+ * scrolls up and down, so its content says), so the document scrolling it lays out what the inner scroller did. Beside
+ * the scroller the route holds its bar, which stays at the window's top, and boxes in flow above the scroller, which
+ * stay under the bar where they were; it leaves boxes fixed to the window or showing nothing. The bar is the shell's
+ * sticky header, a clear bar in flow (`clear`), which lies over the scroller's top, or a header in flow above the
+ * scroller, as one with a material is (the compiler makes it `position: relative`, LLP 1074 T1). Anything else would
+ * scroll away with the page, or end at its end. A clear bar with a box between it and the scroller keeps the route's
+ * own scroller: held at the bar's top, the box would lie over the bar. The window is the root, or the viewport while
+ * the page scrolls, since the root then grows with the page.
+ *
+ * Each box's `top` is its place from the route's top and `above` the boxes whose heights move it, as the scroller's
+ * `top` and `above` are; `left` and `right` are the edges of the box it lies in, from the route's. What follows the
+ * bar (`under`) has its `top` without the bar's part, which `hold` adds as the bar then is: its height and bottom
+ * margin (`bar.margin`), or nothing while it is clear and the shell's margin draws the scroller under it
+ * (`bar.over`; neutral.css). The shell's margin is the height `written`, which may be an earlier one than the bar
+ * now has; an author's own margin takes its place. None is written until the frame after the bar is marked (routes.js
+ * `clearBar`), so a clear bar measured before then with no margin is taken as lying over the scroller, as is an
+ * opaque one that later turns clear. */
+function measure(route, scroller, start, clear, written) {
   const root = document.getElementById("exact-root"), html = document.documentElement;
   if (!root) {
     return null;
@@ -157,37 +175,43 @@ function measure(route, scroller, start) {
     && style.overflowX !== "scroll" && scroller.scrollWidth <= scroller.clientWidth + 1 && style.scrollSnapType === "none")) {
     return null;
   }
-  const bar = header && getComputedStyle(header).position;
-  const boxes = [];
-  const add = (el) => {
-    const within = el.parentElement, edges = within.getBoundingClientRect(), own = getComputedStyle(within);
-    boxes.push({
-      el,
-      top: el.getBoundingClientRect().top - r.top,
-      left: edges.left + parseFloat(own.borderLeftWidth) + parseFloat(own.paddingLeft) - r.left,
-      right: r.right - edges.right + parseFloat(own.borderRightWidth) + parseFloat(own.paddingRight),
-    });
-  };
-  if (bar === "sticky") {
-    add(header);
-  }
+  const barStyle = header && getComputedStyle(header);
+  let bar = !!header && (barStyle.position === "sticky" || clear && /^(static|relative)$/.test(barStyle.position));
+  const besides = [];
   for (let a = scroller; a !== route; a = a.parentElement) {
     for (const beside of a.parentElement.children) {
       const box = beside.getBoundingClientRect(), position = getComputedStyle(beside).position;
-      if (beside === a || (beside === header && bar === "sticky") || !box.width || !box.height || position === "fixed") {
+      if (beside === a || (beside === header && bar) || !box.width || !box.height || position === "fixed") {
         continue;
       }
       if (box.bottom > s.top + 1 || position === "absolute") {
         return null;
       }
-      add(beside);
+      beside === header ? bar = true : besides.push(beside);
     }
   }
-  const sizes = (top) => boxes.filter((box) => box.top < top).map(({ el }) => [el, el.offsetHeight]);
+  if (clear && bar && besides.length) {
+    return null;
+  }
+  // A bar that is not shown has no part in the layout, whatever margin its styles compute
+  const boxed = bar && header.getClientRects().length > 0, margin = boxed ? parseFloat(barStyle.marginBottom) : 0;
+  const flow = boxed ? header.getBoundingClientRect().height + margin : 0, shell = clear && (Number.isNaN(written) ? !margin : margin === -written);
+  const under = (el) => bar && el !== header && !!(header.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING);
+  const spot = (el) => ({ top: el.getBoundingClientRect().top - r.top - (under(el) ? flow : 0), under: under(el) });
+  const boxes = (bar ? [header, ...besides] : besides).map((el) => {
+    const within = el.parentElement, edges = within.getBoundingClientRect(), own = getComputedStyle(within);
+    return {
+      el,
+      ...spot(el),
+      left: edges.left + parseFloat(own.borderLeftWidth) + parseFloat(own.paddingLeft) - r.left,
+      right: r.right - edges.right + parseFloat(own.borderRightWidth) + parseFloat(own.paddingRight),
+    };
+  });
+  const sizes = (top) => boxes.filter((box) => box.top < top && !(bar && box.el === header)).map(({ el }) => [el, el.offsetHeight]);
   for (const box of boxes) {
     box.above = sizes(box.top);
   }
-  return { boxes, top: s.top - r.top, above: sizes(Infinity), rtl };
+  return { boxes, ...spot(scroller), above: sizes(Infinity), rtl, bar: bar ? { el: header, margin: shell ? 0 : margin, over: clear ? shell : !margin } : null };
 }
 
 /** Holds the boxes of `offer` (null for none) fixed to the window, each at its place under the bar (`--exact-page-top`),
@@ -198,7 +222,8 @@ function measure(route, scroller, start) {
  * rect it then draws, which blanked a sticky bar for several frames (iPhone Duo simulator, iOS 27.1; WebKit bug 298709,
  * whose fix was reverted for its memory cost, bug 301145). A transform on the route, which no shell motion writes,
  * would carry them with it. The route keeps their room in flow above the scroller (`--exact-page-room`): as much as
- * places the scroller where it was, moved by as much as the boxes have grown. */
+ * places the scroller where it was, moved by as much as the boxes have grown. What follows the bar is placed below it
+ * as it now is, or under it while it is clear (`measure`). */
 function hold(offer) {
   for (const { el } of holding?.held.boxes ?? []) {
     el.removeAttribute(HELD);
@@ -226,8 +251,10 @@ function hold(offer) {
   route.style.setProperty("--exact-page-room", "0px");
   place = () => {
     const grown = (above) => above.reduce((by, [el, height]) => by + el.offsetHeight - height, 0);
-    const tops = held.boxes.map(({ top, above }) => top + grown(above));
-    room = Math.max(0, room + held.top + grown(held.above) - (scroller.getBoundingClientRect().top - route.getBoundingClientRect().top));
+    const { bar } = held, lift = !bar || offer.clear && bar.over ? 0 : bar.el.getBoundingClientRect().height + bar.margin;
+    const at = ({ top, under, above }) => top + (under ? lift : 0) + grown(above);
+    const tops = held.boxes.map(at);
+    room = Math.max(0, room + at(held) - (scroller.getBoundingClientRect().top - route.getBoundingClientRect().top));
     held.boxes.forEach(({ el }, i) => el.style.setProperty("--exact-page-top", `${tops[i]}px`));
     route.style.setProperty("--exact-page-room", `${room}px`);
   };

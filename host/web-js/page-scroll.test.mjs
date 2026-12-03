@@ -1,10 +1,10 @@
 // LLP 1048.003 D4 in a real browser at a phone's size: the scroller of a route the window shows alone is the page's
 // (navigation/page-scroll.js, document-scroll.js `markDocument`), so the browser's own scroll bar runs at the window's edge.
 // Its bar and a box between the bar and the scroller stay under the window's top as the page scrolls, fixed to the
-// window (page-scroll.js `hold`), and the content starts below them; a push hands the route beneath its place, which
-// Back gives the page again; a sheet leaves the page where it was, pinned to the window itself; a scroll handler hears
-// the page's scrolls. A route with a box below its scroller, or whose scroller says `document=false`, keeps its inner
-// scroller.
+// window (page-scroll.js `hold`), and the content starts below them, or under a clear bar, at the route's top; a push
+// hands the route beneath its place, which Back gives the page again; a sheet leaves the page where it was, pinned to
+// the window itself; a scroll handler hears the page's scrolls. A route with a box below its scroller, one whose
+// scroller says `document=false`, and one with a box between a clear bar and its scroller keep their inner scroller.
 import { test, expect } from 'bun:test';
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -21,9 +21,13 @@ const SOURCE = `routes nav
     log "/log"
     kept "/kept"
     sheet "/sheet"
+    clear "/clear"
+    gap "/gap"
+    strip "/strip"
 
 component Pages
   state heard = 0
+  state opaque = false
   action openDetail
     nav = push(nav, path("detail"))
   action openChat
@@ -34,6 +38,14 @@ component Pages
     nav = push(nav, path("kept"))
   action openSheet
     nav = push(nav, path("sheet"))
+  action openClear
+    nav = push(nav, path("clear"))
+  action openGap
+    nav = push(nav, path("gap"))
+  action openStrip
+    nav = push(nav, path("strip"))
+  action toggleBar
+    opaque = not opaque
   action back
     nav = back(nav)
   action follow(url: string)
@@ -49,12 +61,12 @@ component Pages
               text "Sheet" role="heading" aria-level=1
             text "A sheet" height=200
         else
-          column navigationKey=\`\${e.id}\` position="absolute" inset=0 display="flex" flex-direction="column" testId=\`route-\${e.name}\`
-            header backgroundMaterial=(e.name == "detail" ? "thin" : "none")
+          column navigationKey=\`\${e.id}\` navigationBar=((e.name == "clear" or e.name == "strip") and not opaque or e.name == "gap" ? "transparent" : "auto") position="absolute" inset=0 display="flex" flex-direction="column" testId=\`route-\${e.name}\`
+            header backgroundMaterial=(e.name == "detail" ? "thin" : "none") margin-bottom=(e.name == "gap" ? 16 : none)
               text e.name role="heading" aria-level=1
               if e.name == "log"
                 text \`heard \${heard}\` testId="heard"
-            if e.name == "detail"
+            if e.name == "detail" or e.name == "strip"
               row height=40 testId="filters"
                 text "Filters"
             if e.name == "log"
@@ -72,6 +84,11 @@ component Pages
                   button "Log" press=openLog testId="open-log"
                   button "Kept" press=openKept testId="open-kept"
                   button "Sheet" press=openSheet testId="open-sheet"
+                  button "Clear" press=openClear testId="open-clear"
+                  button "Gap" press=openGap testId="open-gap"
+                  button "Strip" press=openStrip testId="open-strip"
+                if e.name == "clear" or e.name == "strip"
+                  button "Bar" press=toggleBar testId="toggle-bar"
                 column height=900
             if e.name == "chat"
               row height=44 testId="composer"
@@ -136,6 +153,51 @@ chromeTest('a route the window shows alone scrolls the page, and each route keep
       await page.evaluate(() => scrollTo(0, 400));
       await page.waitForFunction(() => document.querySelector('[data-testid="heard"]')?.textContent === 'heard 400', null, { timeout: 5000 }).catch(() => {});
       expect(await page.textContent(id('heard'))).toBe('heard 400');
+      await page.evaluate(() => history.back());
+      await settle('/');
+      // A clear bar lies over the page's top: the content starts at the route's top, under the bar, whose ground
+      // comes as the page scrolls under it
+      const bar = (name) => `[data-testid="route-${name}"] > header`;
+      const clear = (name, mark) => page.waitForFunction(([bar, mark]) => document.querySelector(bar).getAttribute('data-exact-clear') === mark, [bar(name), mark], { timeout: 5000 });
+      const barBottom = (name) => page.evaluate((bar) => Math.round(document.querySelector(bar).getBoundingClientRect().bottom), bar(name));
+      const ground = () => page.evaluate((bar) => { const style = getComputedStyle(document.querySelector(bar)); return [style.position, style.backgroundColor]; }, bar('clear'));
+      await page.click(id('open-clear'));
+      await settle('/clear');
+      await clear('clear', '');
+      expect([await state(), await top('scroll-clear'), await ground()]).toMatchObject([{ page: 'scroll-clear', y: 0 }, 0, ['fixed', 'rgba(0, 0, 0, 0)']]);
+      await page.evaluate(() => scrollTo(0, 300));
+      await clear('clear', 'scrolled');
+      expect([await top('scroll-clear'), (await ground())[1]]).toEqual([-300, await page.evaluate(() => getComputedStyle(document.querySelector('[data-testid="route-home"] > header')).backgroundColor)]);
+      // The route makes its bar opaque while it scrolls the page, and the content starts below the bar; clear again,
+      // under it
+      await page.evaluate(() => scrollTo(0, 0));
+      await page.evaluate((button) => document.querySelector(button).click(), id('toggle-bar'));
+      await clear('clear', null);
+      expect([await state(), await top('scroll-clear')]).toMatchObject([{ page: 'scroll-clear', y: 0 }, await barBottom('clear')]);
+      await page.evaluate((button) => document.querySelector(button).click(), id('toggle-bar'));
+      await clear('clear', '');
+      expect(await top('scroll-clear')).toBe(0);
+      await page.evaluate(() => history.back());
+      await settle('/');
+      // A clear bar whose author gives it a bottom margin keeps what follows below it, as its inner scroller would be
+      await page.click(id('open-gap'));
+      await settle('/gap');
+      await clear('gap', '');
+      expect([await state(), await top('scroll-gap')]).toMatchObject([{ page: 'scroll-gap', y: 0 }, await barBottom('gap') + 16]);
+      await page.evaluate(() => history.back());
+      await settle('/');
+      // A box between a clear bar and the scroller, which held would lie over the bar, keeps the route's own scroller,
+      // through the bar turning opaque, when the route scrolls the page with the box held under the bar, and clear again
+      await page.click(id('open-strip'));
+      await settle('/strip');
+      await clear('strip', '');
+      expect(await state()).toMatchObject({ page: null, mode: null });
+      await page.evaluate((button) => document.querySelector(button).click(), id('toggle-bar'));
+      await clear('strip', null);
+      expect([await state(), await top('filters'), await top('scroll-strip')]).toMatchObject([{ page: 'scroll-strip', mode: 'route' }, await barBottom('strip'), await bottom('filters')]);
+      await page.evaluate((button) => document.querySelector(button).click(), id('toggle-bar'));
+      await clear('strip', '');
+      expect(await state()).toMatchObject({ page: null, mode: null });
       await page.evaluate(() => history.back());
       await settle('/');
       // A composer below the scroller, and a scroller marked `document=false`, keep the route's own scroller

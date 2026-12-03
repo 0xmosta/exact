@@ -581,11 +581,12 @@ const barHeights = new WeakMap(), clearBars = new WeakMap(), pendingBars = new S
 let barResized, barFrame = 0;
 /** A route that says `navigationBar="transparent"` lays its bar over its top, clear (neutral.css), as iOS gives the bar
  * a clear scroll-edge appearance and insets no content (NavigationBarIOS.swift `transparentBar`): what follows the bar
- * in the route reads the route's top inset plus the bar's height, which the route holds as `--exact-bar-height`, and
- * the bar reads the route's own (LLP 1123 D17), so a bar that pads by its top inset does not grow by its own height;
- * the bar is `scrolled` while content is under it. A header iOS makes no bar of keeps its place. The heights and the
- * scrollers' places are read from layout in the frame after the commit, every bar's before any height is written. A
- * ResizeObserver says when to read again, never what the height is: it reports no size for an inline header. */
+ * in the route reads the bar's height, which the route holds as `--exact-bar-height` and which holds the top inset
+ * the bar pads by, or that inset where it is deeper, and the bar reads the route's own (LLP 1123 D17), so the inset
+ * counts once; the bar is `scrolled` while content is under it. A header iOS makes no bar of keeps its place. The
+ * heights and the scrollers' places are read from layout in the frame after the commit, every bar's before any height
+ * is written. A ResizeObserver says when to read again, never what the height is: it reports no size for an inline
+ * header. */
 function clearBar(route) {
   if (!CLEAR_BARS) {
     return;
@@ -1338,7 +1339,7 @@ export const navigation = {
         }
         // The route the window shows alone, the top or the one a sheet covers, or a split's detail beside its list
         const alone = routes.findLast((r, i) => i <= selected && !sheet(r) && sheetAt(routes, i) < 0) ?? null;
-        stack === at && offerPage(nav, split && alone === routes[0] ? null : alone, split ? found.detail : 0);
+        stack === at && offerPage(nav, split && alone === routes[0] ? null : alone, split ? found.detail : 0, CLEAR_BARS && !!alone && clearBars.has(headerOf(alone)), barHeights.get(alone));
         if (!SPLITS) {
           continue;
         }

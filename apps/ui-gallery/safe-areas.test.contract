@@ -37,7 +37,13 @@ test "the safe areas section opens its scenarios, each with its safe area" on we
   expect state nav.tabs.0.stack.1.url == "/demo/safe-areas"
   tap "safe-open-transparent-bar"
   clock settle
-  expect text "inset-transparent-bar" == "Safe area: top 103 · right 16 · bottom 34 · left 24"
+  expect text "inset-transparent-bar" == "Safe area: top 100 · right 16 · bottom 34 · left 24"
+  // The picture starts under the bar, at the window's top; scrolled under it, the bar's ground covers the picture
+  // through the top band
+  expect layout "safe-hero" top == 0
+  tap "safe-scroll" drag 0 -100
+  clock settle
+  expect sample "safe-bar" at 195 20 == "#ffffff" within 2
   back
   clock settle
   expect state nav.tabs.0.stack.length == 2

@@ -390,11 +390,12 @@
   /* A route that says `navigationBar="transparent"` lays its bar over its top, clear, as iOS draws the bar at its
      scroller's top (its scroll-edge appearance): the content starts under the bar and reads the bar's height in its
      top inset, and the bar's ground and line come once the content scrolls under it (routes.js `clearBar`). The bar
-     and the route read the route's own top inset, kept as `--exact-bar-band-top`, and what follows the current bar
-     (not one leaving) reads it plus the bar's height (LLP 1123 D17), so a bar that pads by its top inset is not
-     lowered by its own height. */
+     and the route read the route's own top inset, kept as `--exact-bar-band-top`, and the bar pads by it
+     (index.html), so its height holds that band and its ground, once it comes, fills it. What follows the current
+     bar (not one leaving) reads that height, or the band where an author's bar is shorter than it (LLP 1123 D17),
+     so the band counts once. */
   :where(#exact-root [data-exact-bar-route]) { --exact-bar-band-top: var(--exact-safe-area-inset-top); }
-  :where(#exact-root [data-exact-bar-route] > :is(header[data-exact-clear], [data-exact-list-item]:has(> header[data-exact-clear])):not([data-exiting]) ~ :not(header[data-exact-clear], [data-exact-list-item]:has(> header[data-exact-clear]), :where(:modal, :popover-open))) { --exact-safe-area-inset-top: calc(var(--exact-bar-band-top) + var(--exact-bar-height, 0px)); }
+  :where(#exact-root [data-exact-bar-route] > :is(header[data-exact-clear], [data-exact-list-item]:has(> header[data-exact-clear])):not([data-exiting]) ~ :not(header[data-exact-clear], [data-exact-list-item]:has(> header[data-exact-clear]), :where(:modal, :popover-open))) { --exact-safe-area-inset-top: max(var(--exact-bar-band-top), var(--exact-bar-height, 0px)); }
   :where(#exact-root :is([navigationkey], [navigationkey] > :where([data-exact-list-item])) > header[data-exact-clear]) { z-index: 1; margin-bottom: calc(-1 * var(--exact-bar-height)); background-color: transparent; border-bottom-color: transparent; }
   :where(#exact-root :is([navigationkey], [navigationkey] > :where([data-exact-list-item])) > header[data-exact-clear="scrolled"]) { background-color: var(--exact-background); border-bottom-color: var(--exact-separator); }
   /* A level-1 heading in a route's bar stands where iOS draws its large title, in a bar that collapses as the page
