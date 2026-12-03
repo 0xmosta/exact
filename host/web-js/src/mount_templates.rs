@@ -148,8 +148,11 @@ impl Em<'_> {
         status_owner: bool,
         dev_panel: bool,
         scope: &Scope,
-        render: impl FnOnce(&mut Self, &Scope) -> Result<(), String>,
+        render: impl FnOnce(&mut Self, &Scope, bool) -> Result<(), String>,
     ) -> Result<(), String> {
+        // The caller resolves a slot's call in its own scope and templates. A status
+        // owner opens another scope, and a development lazy container other templates.
+        let same_scope = !status_owner && !dev_panel;
         if status_owner && !dev_panel {
             let mut inner = scope.clone();
             std::rc::Rc::make_mut(&mut inner.status_owners).insert(
@@ -157,11 +160,13 @@ impl Em<'_> {
                 (element.to_string(), self.mount_templates.scope_depth + 1),
             );
             self.mount_templates.scope_depth += 1;
-            let result = render(self, &inner);
+            let result = render(self, &inner, same_scope);
             self.mount_templates.scope_depth -= 1;
             return result;
         }
-        self.template_scope(status_owner || dev_panel, |em| render(em, scope))
+        self.template_scope(status_owner || dev_panel, |em| {
+            render(em, scope, same_scope)
+        })
     }
 
     /// Descendant arms may close over bindings introduced here, including a

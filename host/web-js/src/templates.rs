@@ -319,9 +319,22 @@ impl Templates {
             names: &[],
             enclosing: false,
         };
+        let mut parts = self.parts(source);
+        // A static read compares names. A binder declared outside these
+        // templates takes one that none declared in them has.
+        for value in parts.iter_mut().flat_map(Part::values) {
+            match value {
+                Value::BinderRef(depth, binder) if *depth <= self.declaration_depth => {
+                    let outer = usize::MAX - (self.declaration_depth - *depth);
+                    let name = format!("{}{outer}{}", binder.prefix, binder.suffix);
+                    *value = Value::Local(name.into());
+                }
+                _ => {}
+            }
+        }
         let mut expanded = String::new();
         inline.expand(
-            &self.parts(source),
+            &parts,
             Base::Absolute(0),
             DepthBase::Absolute(0),
             &[],

@@ -930,3 +930,37 @@ component Card
     expect(bySite.get(right.optX).live).toBe(2);
   }, ['--sites', '--dev-reload']);
 }, 60000);
+
+// Caltrain's shape (LLP 1038): two route containers alike but for their children, in the arms of the stack's rows,
+// with a row field read under each. A development build gives each such container templates of its own.
+test('a development build renders render=build route containers that differ only in their children, and the row fields under them', async () => {
+  await pageFor(`routes nav
+  home "/" render=build
+    detail "/detail" render=build
+
+component App
+  action goBack
+    nav = back(nav)
+  action open
+    nav = go(nav, "/detail")
+  view
+    main navigationKey=\`\${top(nav).id}\` navigationBack="back" width="100%" height="100%"
+      for e in stack(nav) key=e.id
+        if e.name == "home"
+          column navigationKey=\`\${e.id}\` position="absolute" inset=0
+            text \`on \${e.name}\` testId="home-name"
+            button "Open" press=open testId="open"
+        if e.name == "detail"
+          column navigationKey=\`\${e.id}\` position="absolute" inset=0
+            text \`on \${e.name}\` testId="detail-name"
+            button "Back" press=goBack testId="go-back"
+            text "Detail" testId="detail-body"
+`, async page => {
+    expect(await page.getByTestId('home-name').textContent()).toBe('on home');
+    await page.getByTestId('open').click();
+    expect(await page.getByTestId('detail-name').textContent()).toBe('on detail');
+    await page.getByTestId('go-back').click();
+    await page.getByTestId('detail-body').waitFor({ state: 'detached' });
+    expect(await page.getByTestId('home-name').textContent()).toBe('on home');
+  }, ['--sites', '--dev-reload']);
+}, 60000);

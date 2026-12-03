@@ -1474,11 +1474,11 @@ impl Em<'_> {
             status_owner,
             (panel || route) && self.dev_reload,
             scope,
-            |em, sc| {
+            |em, sc, same_scope| {
                 if virtualized {
                     em.collection_children(i, &e, sc, &edges)
                 } else {
-                    slot = em.mount_children(i, &parent_of_children, sc, !status_owner)?;
+                    slot = em.mount_children(i, &parent_of_children, sc, same_scope)?;
                     Ok(())
                 }
             },
