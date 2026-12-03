@@ -347,11 +347,13 @@ final class PushedTitleIOSTests: XCTestCase {
     }
 
     func testATabSwitchAContentSwapAndAReplaceKeepIt() throws {
+        guard hostedWindowScene() != nil else { throw missing("scene", "on iOS 26.5 UIKit finishes an animated tab selection only in a connected scene's window") }
         let (session, tabs, nav) = try fixture()
         let (expanded, inline) = try heights(nav)
         func select(_ index: Int) {
             tapTab(tabs, index)
-            until("tab \(index) selected") { tabs.selectedIndex == index && session.presenter.navigationHost.transitioning == false }
+            let navigation = session.presenter.navigationHost
+            until("tab \(index) selected") { tabs.selectedIndex == index && !navigation.transitioning && !navigation.tabSelectionInFlight }
             settle()
         }
 

@@ -298,7 +298,7 @@ extension NavigationMoreIOSTests {
         again.presenter.press(try node(again, "tab-home").id)
         waitFor("the router and UIKit on Home") { againNavigation.routerTab == 0 && againTabs.selectedViewController === againTabs.tabControllers?[0] && settled(againNavigation) }
         again.presenter.press(try node(again, "tab-five").id)
-        waitFor("the router on Five") { againNavigation.routerTab == 4 && !againNavigation.inTransition }
+        waitFor("the router on Five") { againNavigation.routerTab == 4 && !againNavigation.inTransition && !againNavigation.tabSelectionInFlight }
         waitForMainQueue()
         XCTAssertEqual(againMore.stackRoutes.count, 2, "More shows Full")
         XCTAssertTrue(againTabs.isTabBarHidden, "Full hides the bar")
@@ -404,6 +404,7 @@ extension NavigationMoreIOSTests {
     /// A route UIKit drops with a move of its tab is written back once the change is over, with no animation, and again where
     /// UIKit declines that. UIKit's pop to More's list within a change drops Full as such a move does.
     func testARouteDroppedWithItsTabsMoveIsWrittenBack() throws {
+        guard hostedWindowScene() != nil else { throw missing("scene", "on iOS 26.5 UIKit finishes an animated tab selection only in a connected scene's window") }
         let (session, tabs, more, full) = try fullUnderMore("more-change-declined")
         let five = try XCTUnwrap(tabs.tabControllers?[4] as? UINavigationController), navigation = session.presenter.navigationHost
         let controller = try XCTUnwrap(tabs as? TabController)
@@ -452,7 +453,7 @@ extension NavigationMoreIOSTests {
     }
 
     private func settled(_ navigation: NavigationHost) -> Bool {
-        !navigation.inTransition && !navigation.syncScheduled && navigation.restDifference == nil
+        !navigation.inTransition && !navigation.tabSelectionInFlight && !navigation.syncScheduled && navigation.restDifference == nil
     }
 
     /// Full, which hides the tab bar, over Five's root in More.
@@ -461,7 +462,9 @@ extension NavigationMoreIOSTests {
         let navigation = session.presenter.navigationHost
         tapTab(tabs, of: more)
         pickRow(tabs, 4)
-        waitFor("the router follows Five, whose root More holds") { navigation.routerTab == 4 && more.stackRoutes.count == 1 && more.transitionCoordinator == nil }
+        waitFor("the router follows Five, whose root More holds") {
+            navigation.routerTab == 4 && more.stackRoutes.count == 1 && more.transitionCoordinator == nil && !navigation.tabSelectionInFlight
+        }
         try tapNode(session, "open-full")
         waitFor("Full pushed onto More") { more.stackRoutes.count == 2 && more.transitionCoordinator == nil && settled(navigation) }
         return (session, tabs, more, try XCTUnwrap(more.topViewController as? RouteController))

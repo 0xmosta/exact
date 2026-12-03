@@ -836,6 +836,23 @@ extension NavigationHost {
         if ScreenshotMode.uikitAnimationsOff { UIView.performWithoutAnimation(select) } else { select() }
     }
 
+    #if EXACT_AGENT
+    /// Whether UIKit is still showing a tab it selected, for the agent's settle. On iOS 26.5 an animated selection is a
+    /// transition, one made in code included: the tab's view is in no window when the selection returns, is in it
+    /// 0.1 s later, and the coordinator ends after that (measured with a hand-built `UITabBarController`; on iOS 27.0,
+    /// and inside `UIView.performWithoutAnimation`, the tab is in the window when the selection returns, with no
+    /// coordinator). It counts only in a scene the app connected that is not in the background now: a test process
+    /// with no app keeps the coordinator and never shows the tab, and in the background UIKit can leave a transition
+    /// unfinished, as it does a push (`canAnimate`).
+    var tabSelectionInFlight: Bool {
+        guard let tabs = tabController, let scene = tabs.viewIfLoaded?.window?.windowScene, scene.activationState != .background,
+              UIApplication.shared.connectedScenes.contains(scene),
+              let transition = tabs.transitionCoordinator, transition.presentationStyle == .none else { return false }
+        // Between two of the container's own tabs: a coordinator it inherits from an ancestor moves other controllers
+        return [UITransitionContextViewControllerKey.from, .to].allSatisfy { transition.viewController(forKey: $0)?.tabBarController === tabs }
+    }
+    #endif
+
     /// Whether a tap may let UIKit pop a stack to its root: only where Back
     /// goes (LLP 1035.001 D1); else the journal says why.
     private func backAllows(_ pop: String) -> Bool {

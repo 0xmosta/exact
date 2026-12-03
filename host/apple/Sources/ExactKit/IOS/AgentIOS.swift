@@ -130,14 +130,15 @@ extension Agent {
     /// for under frozen timing and that `clock settle` waits for. A scheduled
     /// sync can follow a UIKit move, continue a yielded projection or retry
     /// a stack write UIKit declined. A queued sync alone leaves the route
-    /// available for a confirmation to show (`resumeAfterRouteDismissal`).
+    /// available for a confirmation to show (`resumeAfterRouteDismissal`),
+    /// and so does a tab UIKit is still showing (`tabSelectionInFlight`).
     var hostsInTransition: Bool {
         #if os(iOS)
         if presenter.carriedFocus?.tabMove == true { return true }
         #endif
         let navigation = presenter.navigation
         // UIKit's move of a paired split's search ends by itself, unlike a swipe a finger holds
-        return navigation.inTransition || navigation.syncScheduled || (navigation.holdsAgentTargets && !navigation.hasInteractiveTransition) || presenter.modals.inTransition || presenter.menus.inTransition
+        return navigation.inTransition || navigation.syncScheduled || navigation.tabSelectionInFlight || (navigation.holdsAgentTargets && !navigation.hasInteractiveTransition) || presenter.modals.inTransition || presenter.menus.inTransition
     }
 
     /// Under platform timing UIKit animates an alert's dismissal, and a

@@ -16,6 +16,7 @@ extension SplitIOSTests {
     /// with it.
     func testTheInspectorsColumnMovesWithTheDetailAndKeepsItsRoute() throws {
         guard #available(iOS 26.0, *) else { throw XCTSkip("the inspector's column is iOS 26's") }
+        guard hostedWindowScene() != nil else { throw missing("scene", "on iOS 26.5 the inspector's column has no slide animation outside a connected scene's window") }
         let session = try boot(size: CGSize(width: 951, height: 669))
         let navigation = session.presenter.navigationHost, agent = Agent(session: session)
         until("a split") { navigation.split != nil && !agent.nativeInFlight() }

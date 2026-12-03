@@ -10,6 +10,7 @@ extension TabEdgeIOSTests {
     /// 1123 D3), so the clearance of a row above the panels reaches where the route's block begins and stays there
     /// through the layout a reselected tab's scroll to the top runs.
     func testUnderTheOwnerLayoutARowAboveThePanelsClearsTheContainerOnce() throws {
+        guard hostedWindowScene() != nil else { throw missing("scene", "on iOS 26.5 UIKit finishes an animated tab selection only in a connected scene's window") }
         let session = try fixture(wholeScreen: true, ownerLayout: true), navigation = session.presenter.navigationHost
         try tap("tab-grid", route: "grid")
         try press("show-rows", route: "grid")
