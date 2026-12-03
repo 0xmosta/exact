@@ -582,18 +582,29 @@
     isExtensible = Object.isExtensible,
     protoOf = Object.getPrototypeOf,
     names = Object.getOwnPropertyNames,
-    ownKeys = Reflect.ownKeys;
+    ownKeys = Reflect.ownKeys,
+    objectKeys = Object.keys,
+    arrayIsArray = Array.isArray;
   var symbols = Object.getOwnPropertySymbols,
     describe = Object.getOwnPropertyDescriptor;
-  var unbox = Function.prototype.call.bind(String.prototype.valueOf),
-    objectTag = Function.prototype.call.bind(Object.prototype.toString),
-    hasOwn = Function.prototype.call.bind(Object.prototype.hasOwnProperty);
-  var PLAIN = [Object.prototype, Array.prototype, null],
+  var ObjectProto = Object.prototype,
+    ArrayProto = Array.prototype,
+    FunctionProto = Function.prototype;
+  var fnCall = FunctionProto.call,
+    rawToString = ObjectProto.toString,
+    rawLookupGetter = ObjectProto.__lookupGetter__;
+  var unbox = fnCall.bind(String.prototype.valueOf),
+    objectTag = fnCall.bind(rawToString),
+    hasOwn = Object.hasOwn || fnCall.bind(ObjectProto.hasOwnProperty),
+    boundLookupGetter = typeof rawLookupGetter === "function" ? fnCall.bind(rawLookupGetter) : null;
+  var toStringTag = typeof Symbol === "function" ? Symbol.toStringTag : undefined;
+  var PLAIN = [ObjectProto, ArrayProto, null],
     keptJson = new WeakMap(),
     REPLY_STRING_LIMIT = 65536;
   // Every Proxy made from here on, natively (the prelude's, then the app's): a trap can answer a later read
   // differently from what the keep check saw, and no JS check tells a Proxy apart, so these are never kept.
-  var proxies = new WeakSet();
+  var proxies = new WeakSet(),
+    anyProxy = false;
   if (door && typeof global.Proxy === "function")
     (function (Native) {
       // Proxies over the engine's own, so construction, calls and properties are the engine's (a Proxy with
@@ -604,6 +615,7 @@
         apply = Reflect.apply,
         revocable = Native.revocable;
       var made = function (proxy) {
+        anyProxy = true;
         proxies.add(proxy);
         return proxy;
       };
@@ -634,7 +646,7 @@
     // Own symbols: a wrapper's own Symbol.toPrimitive would be read (its prototype's are hardened intrinsics).
     // JSON reads an object's own names and its `toJSON`: an own one is a function (refused below), and its
     // prototypes, hardened intrinsics, have none; only a Proxy could answer differently later.
-    if (depth > 64 || proxies.has(v) || !isFrozen(v) || PLAIN.indexOf(protoOf(v)) < 0 || symbols(v).length)
+    if (depth > 64 || (anyProxy && proxies.has(v)) || !isFrozen(v) || PLAIN.indexOf(protoOf(v)) < 0 || symbols(v).length)
       return false;
     var own = names(v);
     for (var i = 0; i < own.length; i++) {
@@ -644,15 +656,51 @@
     }
     return true;
   }
-  function plainReply(value) {
-    // The fallback runs the serializer's hooks once. A preflight may inspect only data descriptors.
-    // Every value must be checked before writing inline. A late string can exhaust the heap.
+  // Once Object.prototype and Array.prototype are frozen, check once whether the fast
+  // descriptor-free preflight invariants hold: no enumerable properties, toJSON, or
+  // Symbol.toStringTag on either prototype, and `__lookupGetter__` available.
+  var plainEnvState = 0; // 0 = unchecked, -1 = always false, 1 = descriptor fallback, 2 = bound helpers, 3 = direct .call
+  function hasIndexProp(obj) {
+    var own = names(obj);
+    for (var i = 0; i < own.length; i++) {
+      var c = own[i].charCodeAt(0);
+      if (c >= 48 && c <= 57) return true;
+    }
+    return false;
+  }
+  function plainEnv() {
+    if (plainEnvState) return plainEnvState;
+    if (
+      "toJSON" in ObjectProto ||
+      "toJSON" in ArrayProto ||
+      (toStringTag && toStringTag in ObjectProto)
+    ) {
+      return (plainEnvState = -1);
+    }
+    if (
+      !boundLookupGetter ||
+      objectKeys(ObjectProto).length !== 0 ||
+      objectKeys(ArrayProto).length !== 0 ||
+      hasIndexProp(ArrayProto) ||
+      hasIndexProp(ObjectProto)
+    ) {
+      return (plainEnvState = 1);
+    }
+    return (plainEnvState =
+      isFrozen(FunctionProto) &&
+      FunctionProto.call === fnCall &&
+      isFrozen(rawToString) &&
+      isFrozen(rawLookupGetter)
+        ? 3
+        : 2);
+  }
+  function plainReplySlow(value) {
     var remaining = 250000;
     function container(v, depth, arrayItem) {
-      if (depth > 64 || proxies.has(v) || (arrayItem && !isExtensible(v))) return false;
-      var array = Array.isArray(v),
+      if (depth > 64 || (anyProxy && proxies.has(v)) || (arrayItem && !isExtensible(v))) return false;
+      var array = arrayIsArray(v),
         proto = protoOf(v);
-      if (proto !== null && proto !== (array ? Array.prototype : Object.prototype)) return false;
+      if (proto !== null && proto !== (array ? ArrayProto : ObjectProto)) return false;
       if (array && hasOwn(v, "toJSON")) return false;
       var keys = array ? null : ownKeys(v),
         length = array ? v.length : keys.length;
@@ -675,6 +723,75 @@
     var type = typeof value;
     if (type === "string") return value.length < REPLY_STRING_LIMIT;
     if (type === "object") return value === null || container(value, 0, false);
+    return type !== "function" && type !== "bigint";
+  }
+  function plainReply(value) {
+    // The fallback runs the serializer's hooks once. A preflight may inspect only data descriptors.
+    // Every value must be checked before writing inline. A late string can exhaust the heap.
+    var env = plainEnv();
+    if (env < 0) return false;
+    if (env === 1) return plainReplySlow(value);
+    var direct = env === 3,
+      remaining = 250000;
+    function checkObject(v, depth, arrayItem) {
+      if (depth > 64 || (anyProxy && proxies.has(v)) || (arrayItem && !isExtensible(v))) return false;
+      var proto = protoOf(v);
+      if (proto !== ObjectProto && proto !== null) return false;
+      if ("toJSON" in v || (toStringTag && toStringTag in v)) return false;
+      // A box can be given a plain prototype. The Symbol.toStringTag check above makes this brand read inert.
+      if ((direct ? rawToString.call(v) : objectTag(v)) !== "[object Object]") return false;
+      for (var key in v) {
+        if (--remaining < 0) return false;
+        if ((direct ? rawLookupGetter.call(v, key) : boundLookupGetter(v, key)) !== undefined) return false;
+        var item = v[key],
+          type = typeof item;
+        if (type === "string") {
+          if (item.length >= REPLY_STRING_LIMIT) return false;
+        } else if (type === "object") {
+          if (item !== null) {
+            if (arrayIsArray(item)) {
+              if (!checkArray(item, depth + 1, false)) return false;
+            } else if (!checkObject(item, depth + 1, false)) return false;
+          }
+        } else if (type === "function" || type === "bigint") {
+          return false;
+        }
+      }
+      return true;
+    }
+    function checkArray(v, depth, arrayItem) {
+      if (depth > 64 || (anyProxy && proxies.has(v)) || (arrayItem && !isExtensible(v))) return false;
+      var proto = protoOf(v);
+      if (proto !== ArrayProto && proto !== null) return false;
+      if ("toJSON" in v) return false;
+      var length = v.length;
+      remaining -= length;
+      if (remaining < 0) return false;
+      for (var i = 0; i < length; i++) {
+        if (!(i in v)) return false;
+        if ((direct ? rawLookupGetter.call(v, i) : boundLookupGetter(v, i)) !== undefined) return false;
+        var item = v[i],
+          type = typeof item;
+        if (type === "object") {
+          if (item !== null) {
+            if (arrayIsArray(item)) {
+              if (!checkArray(item, depth + 1, true)) return false;
+            } else if (!checkObject(item, depth + 1, true)) return false;
+          }
+        } else if (type === "string") {
+          if (item.length >= REPLY_STRING_LIMIT) return false;
+        } else if (type === "function" || type === "bigint") {
+          return false;
+        }
+      }
+      return true;
+    }
+    var type = typeof value;
+    if (type === "string") return value.length < REPLY_STRING_LIMIT;
+    if (type === "object") {
+      if (value === null) return true;
+      return arrayIsArray(value) ? checkArray(value, 0, false) : checkObject(value, 0, false);
+    }
     return type !== "function" && type !== "bigint";
   }
   function keptReply(reply, step) {

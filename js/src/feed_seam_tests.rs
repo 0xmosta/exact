@@ -247,6 +247,118 @@ fn plain_replies_match_the_replacer_even_with_json_hooks_and_captures() {
     }
 }
 
+#[test]
+fn large_ascii_and_utf8_feed_bodies_round_trip_through_hermes_without_corruption() {
+    for rows in [1, 20] {
+        let mut module = setup(SOURCE, false);
+        let mut store = Store::new(GRANTS, Vec::<(String, Vec<u8>)>::new());
+        assert!(matches!(
+            module.begin(Some(&mut store), None, SOURCE, &[]).unwrap(),
+            Answer::Later(_)
+        ));
+        let Outcome::Response(resp) = feed(rows) else {
+            unreachable!()
+        };
+        let expected_entries: Vec<serde_json::Value> = serde_json::from_slice(&resp.body).unwrap();
+        let Answer::Now(Value::List(items)) = module
+            .resume(Some(&mut store), None, SOURCE, &[], Outcome::Response(resp))
+            .unwrap()
+        else {
+            panic!("expected list answer");
+        };
+        assert_eq!(items.len(), rows);
+        for (row, entry) in items.iter().zip(&expected_entries) {
+            let Value::Record(fields) = row else {
+                panic!("expected record");
+            };
+            assert_eq!(fields[1].as_str(), entry["headline"].as_str());
+            assert_eq!(fields[2].as_str(), entry["description"].as_str());
+        }
+    }
+    // Also exercise pure-ASCII body > 256 bytes (createFromAscii fast path).
+    let ascii_entries: Vec<_> = (0..10)
+        .map(|id| {
+            serde_json::json!({
+                "source_id": id,
+                "headline": format!("Plain ASCII headline {id}"),
+                "description": "Plain ASCII description crossing the 256-byte threshold cleanly.",
+                "category": "Updates",
+                "author": "Desk",
+                "rank": id,
+                "available": true,
+                "annotation": "note",
+            })
+        })
+        .collect();
+    let body = serde_json::to_vec(&ascii_entries).unwrap();
+    assert!(body.len() > 256 && body.is_ascii());
+    let mut module = setup(SOURCE, false);
+    let mut store = Store::new(GRANTS, Vec::<(String, Vec<u8>)>::new());
+    assert!(matches!(
+        module.begin(Some(&mut store), None, SOURCE, &[]).unwrap(),
+        Answer::Later(_)
+    ));
+    let outcome = Outcome::Response(exact_runner::Response {
+        status: 200,
+        headers: vec![("content-type".into(), "application/json".into())],
+        body,
+    });
+    let Answer::Now(Value::List(items)) = module
+        .resume(Some(&mut store), None, SOURCE, &[], outcome)
+        .unwrap()
+    else {
+        panic!("expected list answer");
+    };
+    assert_eq!(items.len(), 10);
+    let Value::Record(first) = &items[0] else {
+        panic!("expected record");
+    };
+    assert_eq!(first[1].as_str(), Some("Plain ASCII headline 0"));
+
+    // Exercise exact 255 / 256 / 257-byte boundary bodies and embedded NUL / 2-3-4-byte UTF-8.
+    for (pad_len, suffix) in [
+        (80, ""),
+        (81, ""),
+        (82, ""),
+        (120, "\0café雨😀\0tail"),
+        (127, "😀雨é"),
+    ] {
+        let desc = format!("{}{suffix}", "a".repeat(pad_len));
+        let body = serde_json::to_vec(&serde_json::json!([{
+            "source_id": 1,
+            "headline": "h",
+            "description": desc,
+            "category": "c",
+            "author": "a",
+            "rank": 1,
+            "available": true,
+            "annotation": null,
+        }]))
+        .unwrap();
+        let mut module = setup(SOURCE, false);
+        let mut store = Store::new(GRANTS, Vec::<(String, Vec<u8>)>::new());
+        assert!(matches!(
+            module.begin(Some(&mut store), None, SOURCE, &[]).unwrap(),
+            Answer::Later(_)
+        ));
+        let outcome = Outcome::Response(exact_runner::Response {
+            status: 200,
+            headers: vec![("content-type".into(), "application/json".into())],
+            body,
+        });
+        let Answer::Now(Value::List(items)) = module
+            .resume(Some(&mut store), None, SOURCE, &[], outcome)
+            .unwrap()
+        else {
+            panic!("expected list answer");
+        };
+        let Value::Record(row) = &items[0] else {
+            panic!("expected record");
+        };
+        assert_eq!(row[2].as_str(), Some(desc.as_str()));
+    }
+}
+
 fn median(mut values: Vec<Duration>) -> f64 {
     values.sort_unstable();
     values[values.len() / 2].as_secs_f64() * 1000.0

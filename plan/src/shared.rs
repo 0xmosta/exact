@@ -193,6 +193,19 @@ impl Items {
     pub fn as_slice(&self) -> &[Value] {
         &self.0.slice
     }
+
+    /// Exact-size items moved straight into shared storage without an intermediate `Vec`.
+    #[inline]
+    pub fn from_exact_iter<I>(iter: I) -> Items
+    where
+        I: IntoIterator<Item = Value>,
+        I::IntoIter: ExactSizeIterator,
+    {
+        Items(triomphe::ThinArc::from_header_and_iter(
+            (),
+            iter.into_iter(),
+        ))
+    }
 }
 
 impl Str {

@@ -4,17 +4,90 @@
 use crate::json::{self, Json, Object};
 use crate::parse::{Error, Items, Members, Parser, Tree, Visit};
 use crate::{describe, from_lean, project_lean, Shape};
-use exact_plan::Value;
+use exact_plan::{Items as PlanItems, Value};
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::hash::{BuildHasherDefault, Hasher};
+use std::mem::MaybeUninit;
 use std::rc::Rc;
+
+const STACK_FIELDS: usize = 16;
+
+struct StackSlots {
+    data: [MaybeUninit<Value>; STACK_FIELDS],
+    present: u16,
+}
+
+impl StackSlots {
+    #[inline(always)]
+    fn new() -> Self {
+        Self {
+            data: [const { MaybeUninit::uninit() }; STACK_FIELDS],
+            present: 0,
+        }
+    }
+
+    #[inline(always)]
+    fn set(&mut self, i: usize, value: Value) {
+        let bit = 1u16 << i;
+        if self.present & bit != 0 {
+            self.present &= !bit;
+            // SAFETY: `bit` was set, so `data[i]` holds an initialized `Value`;
+            // clearing `bit` first prevents a double drop if dropping ever panics.
+            unsafe { self.data[i].assume_init_drop() };
+        }
+        self.data[i].write(value);
+        self.present |= bit;
+    }
+
+    #[inline(always)]
+    fn clear(&mut self, i: usize) {
+        let bit = 1u16 << i;
+        if self.present & bit != 0 {
+            self.present &= !bit;
+            // SAFETY: `bit` was set, so `data[i]` holds an initialized `Value`.
+            unsafe { self.data[i].assume_init_drop() };
+        }
+    }
+
+    #[inline(always)]
+    fn has(&self, i: usize) -> bool {
+        (self.present & (1u16 << i)) != 0
+    }
+
+    #[inline(always)]
+    fn take(&mut self, i: usize) -> Value {
+        let bit = 1u16 << i;
+        debug_assert!(self.present & bit != 0);
+        self.present &= !bit;
+        // SAFETY: caller checked `bit` is set; clearing `bit` prevents double drop.
+        unsafe { self.data[i].assume_init_read() }
+    }
+}
+
+impl Drop for StackSlots {
+    #[inline]
+    fn drop(&mut self) {
+        let mut mask = self.present;
+        if mask == 0 {
+            return;
+        }
+        self.present = 0;
+        while mask != 0 {
+            let i = mask.trailing_zeros() as usize;
+            mask &= mask - 1;
+            // SAFETY: every set bit corresponds to an initialized, untaken slot.
+            unsafe { self.data[i].assume_init_drop() };
+        }
+    }
+}
 
 type Answer = Result<Value, String>;
 
 /// Decode JSON text without constructing an intermediate JSON value tree.
 /// JSON syntax and recursion limits are serde_json's (`crate::parse`).
 pub fn from_json_text(text: &str, shape: &Shape) -> Result<Value, String> {
-    let mut parser = Parser::new(text.as_bytes());
+    let mut parser = Parser::from_str(text);
     let value = Node(Some(shape), unique_records(shape, text.len()), None, false)
         .decode(&mut parser)
         .map_err(|e| e.to_string())?;
@@ -27,7 +100,7 @@ pub fn from_json_text(text: &str, shape: &Shape) -> Result<Value, String> {
 /// `option<T>` fields decode as `none` (LLP 1162.001 D2). Syntax errors stay
 /// outside the shape `Result`.
 pub fn project_json_text(text: &str, shape: &Shape) -> Result<Result<Value, String>, Error> {
-    let mut parser = Parser::new(text.as_bytes());
+    let mut parser = Parser::from_str(text);
     let value =
         Node(Some(shape), unique_records(shape, text.len()), None, true).decode(&mut parser)?;
     parser.end()?;
@@ -46,7 +119,11 @@ pub struct Reply {
 
 /// Decode a native executor reply; syntax errors are serde_json's.
 pub fn reply_from_json_text(text: &str, shape: &Shape) -> Result<Reply, Error> {
-    reply_from_json_slice(text.as_bytes(), shape)
+    let json::Reply { fields, value } = json::Reply::decode_str(text, shape)?;
+    Ok(Reply {
+        fields: fields.into(),
+        value: value.unwrap_or_else(|| from_lean(&Json::Null, shape)),
+    })
 }
 
 /// Decode an executor reply from UTF-8 bytes.
@@ -65,7 +142,7 @@ pub fn reply_from_json_slice(bytes: &[u8], shape: &Shape) -> Result<Reply, Error
 /// to the same value, so the answer is exactly a full decode's.
 pub fn reply_reusing(text: &str, shape: &Shape, rows: &RefCell<Rows>) -> Result<Reply, Error> {
     let bytes = text.as_bytes();
-    let mut parser = Parser::new(bytes);
+    let mut parser = Parser::from_str(text);
     let decoded = parser
         .value(Envelope(
             shape,
@@ -97,8 +174,34 @@ pub struct Rows {
     next: Kept,
 }
 
+#[derive(Default)]
+struct RowHasher(u64);
+
+impl Hasher for RowHasher {
+    #[inline]
+    fn write(&mut self, bytes: &[u8]) {
+        let mut h = self.0;
+        for &b in bytes {
+            h = (h ^ u64::from(b)).wrapping_mul(0x517c_c1b7_2722_0a95);
+        }
+        self.0 = h;
+    }
+    #[inline]
+    fn write_usize(&mut self, i: usize) {
+        self.0 = (self.0 ^ (i as u64)).wrapping_mul(0x517c_c1b7_2722_0a95);
+    }
+    #[inline]
+    fn write_u64(&mut self, i: u64) {
+        self.0 = (self.0 ^ i).wrapping_mul(0x517c_c1b7_2722_0a95);
+    }
+    #[inline]
+    fn finish(&self) -> u64 {
+        self.0
+    }
+}
+
 /// Elements by their shape's address and their first bytes' hash: each one's bytes and value.
-type Kept = HashMap<(usize, u64), Vec<(Box<[u8]>, Value)>>;
+type Kept = HashMap<(usize, u64), Vec<(Box<[u8]>, Value)>, BuildHasherDefault<RowHasher>>;
 
 /// Elements kept under one key at most: elements alike in their first bytes
 /// are looked through in turn, so a shape whose elements all begin alike
@@ -117,9 +220,14 @@ impl Rows {
     }
 
     fn key(shape: &Shape, bytes: &[u8]) -> (usize, u64) {
-        // FNV-1a over the first 64 bytes: a record's leading field (an id) tells most apart.
+        // 8-byte word hash over the first 64 bytes: a record's leading field (an id) tells most apart.
+        let prefix = &bytes[..bytes.len().min(64)];
+        let (chunks, tail) = prefix.as_chunks::<8>();
         let mut hash = 0xcbf2_9ce4_8422_2325u64;
-        for &b in &bytes[..bytes.len().min(64)] {
+        for &chunk in chunks {
+            hash = (hash ^ u64::from_le_bytes(chunk)).wrapping_mul(0x517c_c1b7_2722_0a95);
+        }
+        for &b in tail {
             hash = (hash ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3);
         }
         #[cfg(test)]
@@ -175,6 +283,13 @@ impl json::Reply {
     pub(crate) fn decode(bytes: &[u8], shape: &Shape) -> Result<json::Reply, Error> {
         let mut parser = Parser::new(bytes);
         let reply = parser.value(Envelope(shape, unique_records(shape, bytes.len()), None))?;
+        parser.end()?;
+        Ok(reply)
+    }
+
+    pub(crate) fn decode_str(text: &str, shape: &Shape) -> Result<json::Reply, Error> {
+        let mut parser = Parser::from_str(text);
+        let reply = parser.value(Envelope(shape, unique_records(shape, text.len()), None))?;
         parser.end()?;
         Ok(reply)
     }
@@ -376,13 +491,117 @@ impl Visit for Node<'_> {
             Some(Shape::Record(fields)) => &fields[..],
             _ => &[],
         };
-        let mut slots: Vec<Option<Answer>> = (0..fields.len()).map(|_| None).collect();
+        if fields.len() <= STACK_FIELDS {
+            let n = fields.len();
+            let mut slots = StackSlots::new();
+            let mut errors: Option<Vec<Option<String>>> = None;
+            let mut extra: Option<String> = None;
+            let mut cursor = 0usize;
+            while let Some(key) = members.key()? {
+                let found = if cursor < n && fields[cursor].0 == key {
+                    let i = cursor;
+                    cursor += 1;
+                    Some(i)
+                } else {
+                    fields
+                        .iter()
+                        .position(|(name, _)| name == key)
+                        .inspect(|&i| {
+                            cursor = i + 1;
+                        })
+                };
+                match found {
+                    Some(i) => {
+                        let node = Node(Some(&fields[i].1), self.1, self.2, self.3);
+                        match node_value(members, node)? {
+                            Ok(value) => {
+                                slots.set(i, value);
+                                if let Some(errs) = &mut errors {
+                                    errs[i] = None;
+                                }
+                            }
+                            Err(err) => {
+                                slots.clear(i);
+                                let errs = errors.get_or_insert_with(|| vec![None; n]);
+                                errs[i] = Some(err);
+                            }
+                        }
+                    }
+                    None => {
+                        if !self.3 && extra.as_ref().is_none_or(|old| key < old.as_str()) {
+                            extra = Some(key.to_owned());
+                        }
+                        let _ = node_value(members, Node(None, self.1, None, self.3))?;
+                    }
+                }
+            }
+            return Ok(self.nonnull(|node| {
+                if !matches!(node.0, Some(Shape::Record(_))) {
+                    return node.mismatch("an object");
+                }
+                let full_mask = if n == STACK_FIELDS {
+                    u16::MAX
+                } else {
+                    (1u16 << n) - 1
+                };
+                if errors.is_none() && slots.present == full_mask && extra.is_none() {
+                    return Ok(Value::Record(PlanItems::from_exact_iter(
+                        (0..n).map(|i| slots.take(i)),
+                    )));
+                }
+                for i in 0..n {
+                    if let Some(err) = errors.as_mut().and_then(|e| e[i].take()) {
+                        return Err(format!("field `{}`: {err}", fields[i].0));
+                    }
+                    if !slots.has(i) {
+                        if node.3 && matches!(fields[i].1, Shape::Option(_)) {
+                            slots.set(i, Value::Option(None));
+                        } else {
+                            return Err(format!("field `{}` is missing", fields[i].0));
+                        }
+                    }
+                }
+                if let Some(name) = extra {
+                    return Err(format!("field `{name}` is not in the shape"));
+                }
+                Ok(Value::Record(PlanItems::from_exact_iter(
+                    (0..n).map(|i| slots.take(i)),
+                )))
+            }));
+        }
+        let mut slots: Vec<Option<Value>> = vec![None; fields.len()];
+        let mut errors: Option<Vec<Option<String>>> = None;
         let mut extra: Option<String> = None;
+        let mut cursor = 0usize;
         while let Some(key) = members.key()? {
-            match fields.iter().position(|(name, _)| name == key) {
+            let found = if cursor < fields.len() && fields[cursor].0 == key {
+                let i = cursor;
+                cursor += 1;
+                Some(i)
+            } else {
+                fields
+                    .iter()
+                    .position(|(name, _)| name == key)
+                    .inspect(|&i| {
+                        cursor = i + 1;
+                    })
+            };
+            match found {
                 Some(i) => {
                     let node = Node(Some(&fields[i].1), self.1, self.2, self.3);
-                    slots[i] = Some(node_value(members, node)?);
+                    match node_value(members, node)? {
+                        Ok(value) => {
+                            slots[i] = Some(value);
+                            if let Some(errs) = &mut errors {
+                                errs[i] = None;
+                            }
+                        }
+                        Err(err) => {
+                            slots[i] = None;
+                            let errs = errors.get_or_insert_with(|| vec![None; fields.len()]);
+                            errs[i] = Some(err);
+                        }
+                    }
                 }
                 None => {
                     if !self.3 && extra.as_ref().is_none_or(|old| key < old.as_str()) {
@@ -396,19 +615,24 @@ impl Visit for Node<'_> {
             if !matches!(node.0, Some(Shape::Record(_))) {
                 return node.mismatch("an object");
             }
-            let mut values = Vec::with_capacity(fields.len());
-            for (slot, (name, field_shape)) in slots.into_iter().zip(fields) {
-                let value = match (slot, field_shape) {
-                    (Some(value), _) => value,
-                    (None, Shape::Option(_)) if node.3 => Ok(Value::Option(None)),
-                    (None, _) => return Err(format!("field `{name}` is missing")),
-                };
-                values.push(value.map_err(|e| format!("field `{name}`: {e}"))?);
+            for i in 0..fields.len() {
+                if let Some(err) = errors.as_mut().and_then(|e| e[i].take()) {
+                    return Err(format!("field `{}`: {err}", fields[i].0));
+                }
+                if slots[i].is_none() {
+                    if node.3 && matches!(fields[i].1, Shape::Option(_)) {
+                        slots[i] = Some(Value::Option(None));
+                    } else {
+                        return Err(format!("field `{}` is missing", fields[i].0));
+                    }
+                }
             }
             if let Some(name) = extra {
                 return Err(format!("field `{name}` is not in the shape"));
             }
-            Ok(Value::record(values))
+            Ok(Value::Record(PlanItems::from_exact_iter(
+                slots.iter_mut().map(|slot| slot.take().unwrap()),
+            )))
         }))
     }
 }

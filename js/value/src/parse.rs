@@ -140,11 +140,70 @@ impl Visit for Tree {
 
 pub(crate) struct Parser<'a> {
     bytes: &'a [u8],
+    /// Present when input came from a validated `&str`, letting unescaped
+    /// strings slice directly in O(1) without re-running UTF-8 validation.
+    source: Option<&'a str>,
     at: usize,
     /// serde_json's `remaining_depth`.
     depth: u8,
     scratch: Vec<u8>,
 }
+
+#[inline(always)]
+fn has_zero_byte(x: u64) -> u64 {
+    x.wrapping_sub(0x0101_0101_0101_0101) & !x & 0x8080_8080_8080_8080
+}
+
+/// First index in `bytes` from `at` where the byte is `< 0x20`, `"` or `\`.
+#[inline]
+pub(crate) fn scan_string_plain(bytes: &[u8], mut i: usize) -> usize {
+    let len = bytes.len();
+    while i + 8 <= len {
+        let chunk = [
+            bytes[i],
+            bytes[i + 1],
+            bytes[i + 2],
+            bytes[i + 3],
+            bytes[i + 4],
+            bytes[i + 5],
+            bytes[i + 6],
+            bytes[i + 7],
+        ];
+        let w = u64::from_le_bytes(chunk);
+        let ctrl = w.wrapping_sub(0x2020_2020_2020_2020) & !w & 0x8080_8080_8080_8080;
+        let quote = has_zero_byte(w ^ 0x2222_2222_2222_2222);
+        let slash = has_zero_byte(w ^ 0x5c5c_5c5c_5c5c_5c5c);
+        let hit = ctrl | quote | slash;
+        if hit != 0 {
+            return i + (hit.trailing_zeros() >> 3) as usize;
+        }
+        i += 8;
+    }
+    while i < len {
+        let byte = bytes[i];
+        if byte == b'"' || byte == b'\\' || byte < 0x20 {
+            break;
+        }
+        i += 1;
+    }
+    i
+}
+
+const HEX_LUT: [u8; 256] = {
+    let mut lut = [0xFFu8; 256];
+    let mut i = 0usize;
+    while i < 10 {
+        lut[b'0' as usize + i] = i as u8;
+        i += 1;
+    }
+    let mut i = 0usize;
+    while i < 6 {
+        lut[b'a' as usize + i] = (10 + i) as u8;
+        lut[b'A' as usize + i] = (10 + i) as u8;
+        i += 1;
+    }
+    lut
+};
 
 /// An array's elements, pulled one at a time.
 pub(crate) struct Items<'p, 'a> {
@@ -162,6 +221,17 @@ impl<'a> Parser<'a> {
     pub(crate) fn new(bytes: &'a [u8]) -> Self {
         Parser {
             bytes,
+            source: None,
+            at: 0,
+            depth: 128,
+            scratch: Vec::new(),
+        }
+    }
+
+    pub(crate) fn from_str(text: &'a str) -> Self {
+        Parser {
+            bytes: text.as_bytes(),
+            source: Some(text),
             at: 0,
             depth: 128,
             scratch: Vec::new(),
@@ -206,11 +276,23 @@ impl<'a> Parser<'a> {
     }
 
     /// The next byte after whitespace, not consumed.
+    #[inline(always)]
     fn whitespace(&mut self) -> Option<u8> {
-        while let Some(b' ' | b'\n' | b'\t' | b'\r') = self.peek() {
-            self.at += 1;
+        let bytes = self.bytes;
+        let mut i = self.at;
+        let &first = bytes.get(i)?;
+        if first > b' ' {
+            return Some(first);
         }
-        self.peek()
+        while let Some(&b) = bytes.get(i) {
+            if !matches!(b, b' ' | b'\n' | b'\t' | b'\r') {
+                self.at = i;
+                return Some(b);
+            }
+            i += 1;
+        }
+        self.at = i;
+        None
     }
 
     /// Only whitespace remains.
@@ -321,7 +403,12 @@ impl<'a> Parser<'a> {
         }
     }
 
+    #[inline]
     fn ident(&mut self, rest: &[u8]) -> Result<(), Error> {
+        if self.bytes.get(self.at..self.at + rest.len()) == Some(rest) {
+            self.at += rest.len();
+            return Ok(());
+        }
         for &expected in rest {
             match self.next() {
                 None => return Err(self.error(Code::EofWhileParsingValue)),
@@ -336,87 +423,126 @@ impl<'a> Parser<'a> {
     /// consumed). An integer that fits 64 bits stays an integer; anything
     /// else is a float, read from its whole text and correctly rounded.
     fn number(&mut self, start: usize, positive: bool) -> Result<Number, Error> {
-        let digit = |byte: Option<u8>| byte.filter(u8::is_ascii_digit);
+        let bytes = self.bytes;
+        let mut i = self.at;
         let mut significand = 0u64;
         let mut overflowed = false;
         let mut zero = true;
-        match self.next() {
-            None => return Err(self.error(Code::EofWhileParsingValue)),
+        match bytes.get(i).copied() {
+            None => {
+                self.at = i;
+                return Err(self.error(Code::EofWhileParsingValue));
+            }
             Some(b'0') => {
-                if digit(self.peek()).is_some() {
+                i += 1;
+                if bytes.get(i).is_some_and(u8::is_ascii_digit) {
+                    self.at = i;
                     return Err(self.peek_error(Code::InvalidNumber));
                 }
             }
             Some(first @ b'1'..=b'9') => {
+                i += 1;
                 significand = u64::from(first - b'0');
                 zero = false;
-                while let Some(d) = digit(self.peek()) {
-                    self.at += 1;
-                    match significand
-                        .checked_mul(10)
-                        .and_then(|n| n.checked_add(u64::from(d - b'0')))
-                    {
-                        Some(n) if !overflowed => significand = n,
-                        _ => overflowed = true,
+                let mut digits = 1u32;
+                while let Some(&b) = bytes.get(i) {
+                    let d = b.wrapping_sub(b'0');
+                    if d > 9 {
+                        break;
+                    }
+                    i += 1;
+                    if digits < 19 {
+                        significand = significand * 10 + u64::from(d);
+                        digits += 1;
+                    } else if !overflowed {
+                        match significand
+                            .checked_mul(10)
+                            .and_then(|n| n.checked_add(u64::from(d)))
+                        {
+                            Some(n) => significand = n,
+                            None => overflowed = true,
+                        }
                     }
                 }
             }
-            Some(_) => return Err(self.error(Code::InvalidNumber)),
+            Some(_) => {
+                self.at = i + 1;
+                return Err(self.error(Code::InvalidNumber));
+            }
         }
         let mut float = overflowed;
-        if self.peek() == Some(b'.') {
+        if bytes.get(i) == Some(&b'.') {
             float = true;
-            self.at += 1;
+            i += 1;
             let mut any = false;
-            while let Some(d) = digit(self.peek()) {
-                self.at += 1;
+            while let Some(&b) = bytes.get(i) {
+                if !b.is_ascii_digit() {
+                    break;
+                }
+                i += 1;
                 any = true;
-                zero &= d == b'0';
+                zero &= b == b'0';
             }
             if !any {
-                return Err(match self.peek() {
+                self.at = i;
+                return Err(match bytes.get(i) {
                     Some(_) => self.peek_error(Code::InvalidNumber),
                     None => self.peek_error(Code::EofWhileParsingValue),
                 });
             }
         }
-        if let Some(b'e' | b'E') = self.peek() {
+        if matches!(bytes.get(i), Some(b'e' | b'E')) {
             float = true;
-            self.at += 1;
-            let positive_exponent = match self.peek() {
+            i += 1;
+            let positive_exponent = match bytes.get(i) {
                 Some(b'+') => {
-                    self.at += 1;
+                    i += 1;
                     true
                 }
                 Some(b'-') => {
-                    self.at += 1;
+                    i += 1;
                     false
                 }
                 _ => true,
             };
-            let mut exponent = match self.next() {
-                None => return Err(self.error(Code::EofWhileParsingValue)),
-                Some(d @ b'0'..=b'9') => i32::from(d - b'0'),
-                Some(_) => return Err(self.error(Code::InvalidNumber)),
+            let mut exponent = match bytes.get(i).copied() {
+                None => {
+                    self.at = i;
+                    return Err(self.error(Code::EofWhileParsingValue));
+                }
+                Some(d @ b'0'..=b'9') => {
+                    i += 1;
+                    i32::from(d - b'0')
+                }
+                Some(_) => {
+                    self.at = i + 1;
+                    return Err(self.error(Code::InvalidNumber));
+                }
             };
-            while let Some(d) = digit(self.peek()) {
-                self.at += 1;
-                let d = i32::from(d - b'0');
+            while let Some(&b) = bytes.get(i) {
+                if !b.is_ascii_digit() {
+                    break;
+                }
+                i += 1;
+                let d = i32::from(b - b'0');
                 if exponent > (i32::MAX - d) / 10 {
                     // serde_json stops here: a nonzero number is out of
                     // range, the rest (a zero, or a vanishing negative
                     // exponent) is a zero of the number's sign.
                     if !zero && positive_exponent {
+                        self.at = i;
                         return Err(self.error(Code::NumberOutOfRange));
                     }
-                    while digit(self.peek()).is_some() {
-                        self.at += 1;
+                    while bytes.get(i).is_some_and(u8::is_ascii_digit) {
+                        i += 1;
                     }
+                    self.at = i;
                     return Ok(Number::Float(if positive { 0.0 } else { -0.0 }));
                 }
                 exponent = exponent * 10 + d;
             }
         }
+        self.at = i;
         if !float {
             return Ok(if positive {
                 Number::PosInt(significand)
@@ -430,7 +556,10 @@ impl<'a> Parser<'a> {
         }
         // The text is JSON number syntax, which is ASCII and which the
         // decimal reader accepts.
-        let text = std::str::from_utf8(&self.bytes[start..self.at]).unwrap_or_default();
+        let text = match self.source {
+            Some(src) => &src[start..i],
+            None => std::str::from_utf8(&self.bytes[start..i]).unwrap_or_default(),
+        };
         match exact_num::parse_f64(text) {
             Ok(value) if value.is_finite() => Ok(Number::Float(value)),
             _ => Err(self.error(Code::NumberOutOfRange)),
@@ -443,23 +572,21 @@ impl<'a> Parser<'a> {
         self.scratch.clear();
         let mut start = self.at;
         loop {
-            while let Some(&byte) = self.bytes.get(self.at) {
-                if byte == b'"' || byte == b'\\' || byte < 0x20 {
-                    break;
-                }
-                self.at += 1;
-            }
+            self.at = scan_string_plain(self.bytes, self.at);
             match self.peek() {
                 None => return Err(self.error(Code::EofWhileParsingString)),
                 Some(b'"') => {
-                    let text: &[u8] = if self.scratch.is_empty() {
-                        &self.bytes[start..self.at]
-                    } else {
-                        self.scratch.extend_from_slice(&self.bytes[start..self.at]);
-                        &self.scratch
-                    };
-                    self.at += 1;
-                    return std::str::from_utf8(text)
+                    let end = self.at;
+                    self.at = end + 1;
+                    if self.scratch.is_empty() {
+                        if let Some(src) = self.source {
+                            return Ok(&src[start..end]);
+                        }
+                        return std::str::from_utf8(&self.bytes[start..end])
+                            .map_err(|_| self.error_at(self.at, Code::InvalidUnicodeCodePoint));
+                    }
+                    self.scratch.extend_from_slice(&self.bytes[start..end]);
+                    return std::str::from_utf8(&self.scratch)
                         .map_err(|_| self.error_at(self.at, Code::InvalidUnicodeCodePoint));
                 }
                 Some(b'\\') => {
@@ -500,11 +627,14 @@ impl<'a> Parser<'a> {
             return Err(self.error(Code::EofWhileParsingString));
         };
         self.at += 4;
-        four.iter()
-            .try_fold(0u16, |n, &b| {
-                Some(n * 16 + (b as char).to_digit(16)? as u16)
-            })
-            .ok_or_else(|| self.error(Code::InvalidEscape))
+        let a = HEX_LUT[four[0] as usize];
+        let b = HEX_LUT[four[1] as usize];
+        let c = HEX_LUT[four[2] as usize];
+        let d = HEX_LUT[four[3] as usize];
+        if (a | b | c | d) >= 16 {
+            return Err(self.error(Code::InvalidEscape));
+        }
+        Ok((u16::from(a) << 12) | (u16::from(b) << 8) | (u16::from(c) << 4) | u16::from(d))
     }
 
     fn unicode_escape(&mut self) -> Result<(), Error> {

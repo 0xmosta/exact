@@ -1084,14 +1084,16 @@ impl Module {
                 args.len()
             )));
         }
-        let mut json_args = Vec::with_capacity(args.len());
+        let mut args_text = String::with_capacity(2 + args.len() * 16);
+        args_text.push('[');
         for (i, (arg, shape)) in args.iter().zip(&sig.params).enumerate() {
-            json_args.push(
-                to_json(arg, shape)
-                    .map_err(|_| DataError::BadArguments(format!("argument {i}")))?,
-            );
+            if i > 0 {
+                args_text.push(',');
+            }
+            exact_js_value::json::write_value(arg, shape, &mut args_text)
+                .map_err(|_| DataError::BadArguments(format!("argument {i}")))?;
         }
-        let args_text = Json::Array(json_args).to_string();
+        args_text.push(']');
         let mut store = store;
         self.host.store = store.as_mut().map(|s| &mut **s as *mut Store);
         self.host.socket_ops.clear();
@@ -1299,53 +1301,62 @@ impl Module {
             return Ok(None);
         }
         self.overlays_encoded += 1;
-        let json = |value: &Value, shape: &Shape| {
-            to_json(value, shape)
-                .map_err(|_| DataError::BadArguments(format!("`{source}`'s overlay input")))
-        };
-        let args_json = Json::Array(
-            args.iter()
-                .zip(&sig.params)
-                .map(|(a, shape)| json(a, shape))
-                .collect::<Result<_, _>>()?,
-        );
-        let mut list = Vec::with_capacity(writes.len());
-        for write in writes {
+        let overlay_bad = || DataError::BadArguments(format!("`{source}`'s overlay input"));
+        let mut args_text = String::with_capacity(2 + args.len() * 16);
+        args_text.push('[');
+        for (i, (arg, shape)) in args.iter().zip(&sig.params).enumerate() {
+            if i > 0 {
+                args_text.push(',');
+            }
+            exact_js_value::json::write_value(arg, shape, &mut args_text)
+                .map_err(|_| overlay_bad())?;
+        }
+        args_text.push(']');
+        let mut payload = String::with_capacity(64 + writes.len() * 128);
+        payload.push_str("{\"writes\":[");
+        for (i, write) in writes.iter().enumerate() {
             let Some(wsig) = self.sigs.get(write.source) else {
                 return Err(DataError::UnknownSource(write.source.to_string()));
             };
-            let mut entry = serde_json::Map::new();
-            entry.insert("id".into(), Json::from(write.id));
-            entry.insert("mutation".into(), Json::from(write.mutation));
-            entry.insert("source".into(), Json::from(write.source));
-            entry.insert("answered".into(), Json::from(write.answered));
-            entry.insert(
-                "args".into(),
-                Json::Array(
-                    write
-                        .args
-                        .iter()
-                        .zip(&wsig.params)
-                        .map(|(a, shape)| json(a, shape))
-                        .collect::<Result<_, _>>()?,
-                ),
-            );
-            if let Some(reply) = write.reply {
-                entry.insert("reply".into(), json(reply, &wsig.result)?);
+            if i > 0 {
+                payload.push(',');
             }
-            list.push(Json::Object(entry));
+            payload.push_str("{\"id\":");
+            use std::fmt::Write;
+            let _ = write!(payload, "{}", write.id);
+            payload.push_str(",\"mutation\":");
+            exact_js_value::json::write_str(write.mutation, &mut payload);
+            payload.push_str(",\"source\":");
+            exact_js_value::json::write_str(write.source, &mut payload);
+            payload.push_str(",\"answered\":");
+            payload.push_str(if write.answered { "true" } else { "false" });
+            payload.push_str(",\"args\":[");
+            for (j, (arg, shape)) in write.args.iter().zip(&wsig.params).enumerate() {
+                if j > 0 {
+                    payload.push(',');
+                }
+                exact_js_value::json::write_value(arg, shape, &mut payload)
+                    .map_err(|_| overlay_bad())?;
+            }
+            payload.push(']');
+            if let Some(reply) = write.reply {
+                payload.push_str(",\"reply\":");
+                exact_js_value::json::write_value(reply, &wsig.result, &mut payload)
+                    .map_err(|_| overlay_bad())?;
+            }
+            payload.push('}');
         }
-        let payload = serde_json::json!({ "answer": json(answer, &sig.result)?, "writes": list });
+        payload.push_str("],\"answer\":");
+        exact_js_value::json::write_value(answer, &sig.result, &mut payload)
+            .map_err(|_| overlay_bad())?;
+        payload.push('}');
         let started = Instant::now();
         let budget_ms = self.turn_budget_ms(source, started);
         // (its own time on this thread's CPU clock, a wall backstop beside it: turn.rs)
         let clock = TurnClock::start(&self.turn_time, &self.native_slot);
         let engine = self.engine.as_mut().expect("checked above");
         let text = engine
-            .call(
-                "__exact_overlay",
-                [source, &args_json.to_string(), &payload.to_string()],
-            )
+            .call("__exact_overlay", [source, &args_text, &payload])
             .map_err(|e| DataError::Unavailable(format!("`{source}`'s overlay threw: {e}")))?;
         let deadline = self.snapshot_deadline.is_some();
         if let Some(overrun) = clock.judge(
@@ -1360,16 +1371,16 @@ impl Module {
                 overrun.why
             )));
         }
-        let reply = exact_js_value::json::parse(text.as_bytes())
-            .map(Json::from)
-            .map_err(|e| DataError::Unavailable(format!("`{source}`'s overlay: {e}")))?;
-        let keep = reply
+        let exact_js_value::Reply { fields, value } =
+            exact_js_value::reply_from_json_text(&text, &sig.result)
+                .map_err(|e| DataError::Unavailable(format!("`{source}`'s overlay: {e}")))?;
+        let keep = fields
             .get("keep")
             .and_then(Json::as_array)
             .map(|ids| ids.iter().filter_map(Json::as_u64).collect())
             .unwrap_or_default();
-        match reply.get("tag").and_then(Json::as_u64) {
-            Some(0) => from_json(reply.get("value").unwrap_or(&Json::Null), &sig.result)
+        match fields.get("tag").and_then(Json::as_u64) {
+            Some(0) => value
                 .map(|value| Some(exact_runner::Overlaid { value, keep }))
                 .map_err(|e| {
                     DataError::Failed(
@@ -1381,7 +1392,7 @@ impl Module {
             Some(4) => Ok(None),
             _ => Err(DataError::Unavailable(format!(
                 "`{source}`'s overlay failed: {}",
-                reply.get("message").and_then(Json::as_str).unwrap_or("")
+                fields.get("message").and_then(Json::as_str).unwrap_or("")
             ))),
         }
     }

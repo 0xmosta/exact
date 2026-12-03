@@ -21,8 +21,12 @@
 #include <cstdlib>
 #include <cstring>
 #include <memory>
+#include <new>
 #include <string>
 #include <vector>
+#if defined(__aarch64__)
+#include <arm_neon.h>
+#endif
 
 using namespace facebook;
 
@@ -76,6 +80,19 @@ struct CapturedString {
   std::u16string value;
 };
 
+struct FreeDeleter {
+  void operator()(char *p) const noexcept { std::free(p); }
+};
+
+struct CachedFn {
+  const char *name;
+  size_t len;
+  std::unique_ptr<jsi::Function> fn;
+};
+
+typedef void (*ReserveFn)(void *ctx, size_t len);
+typedef void (*ChunkFn)(void *ctx, bool ascii, const void *data, size_t num);
+
 struct State {
   std::unique_ptr<facebook::hermes::HermesRuntime> rt;
   // Each console line with the method that wrote it (`log`, `warn`, …), or
@@ -105,7 +122,112 @@ struct State {
   std::vector<std::pair<uint64_t, jsi::WeakObject>> keys{};
   // The prelude's report of what the module's evaluation threw (js/src/errors.js), taken at hardening.
   std::unique_ptr<jsi::Function> evaluation_threw{};
+  // Reused empty string argument and hardened prelude entrypoints; destroyed before `rt`.
+  std::unique_ptr<jsi::String> empty_str{};
+  std::vector<CachedFn> cached_fns{};
 };
+
+jsi::Function *find_cached_fn(State *state, const char *name, size_t name_len) {
+  for (auto &entry : state->cached_fns) {
+    if (entry.len == name_len && std::memcmp(entry.name, name, name_len) == 0) {
+      return entry.fn.get();
+    }
+  }
+  return nullptr;
+}
+
+// Convert a valid UTF-8 slice to a Hermes JS string, using NEON to fast-path
+// pure ASCII (`createFromAscii`) and to widen ASCII runs inside large UTF-8
+// payloads into UTF-16 (`createFromUtf16`) without Hermes' scalar UTF-8 loop.
+jsi::String make_js_string(jsi::Runtime &rt, const uint8_t *p, size_t len) {
+  if (len < 256) {
+    return jsi::String::createFromUtf8(rt, p, len);
+  }
+  size_t i = 0;
+#if defined(__aarch64__)
+  while (i + 16 <= len) {
+    uint8x16_t v = vld1q_u8(p + i);
+    if (vmaxvq_u8(v) >= 0x80) break;
+    i += 16;
+  }
+#else
+  while (i + 8 <= len) {
+    uint64_t w;
+    std::memcpy(&w, p + i, 8);
+    if ((w & 0x8080808080808080ULL) != 0) break;
+    i += 8;
+  }
+#endif
+  while (i < len && p[i] < 0x80) i++;
+  if (i == len) {
+    return jsi::String::createFromAscii(rt, reinterpret_cast<const char *>(p), len);
+  }
+  std::unique_ptr<char16_t[]> buf(new (std::nothrow) char16_t[len]);
+  if (!buf) {
+    return jsi::String::createFromUtf8(rt, p, len);
+  }
+  char16_t *dst = buf.get();
+  size_t k = 0;
+#if defined(__aarch64__)
+  while (k + 16 <= i) {
+    uint8x16_t v = vld1q_u8(p + k);
+    vst1q_u16(reinterpret_cast<uint16_t *>(dst + k), vmovl_u8(vget_low_u8(v)));
+    vst1q_u16(reinterpret_cast<uint16_t *>(dst + k + 8), vmovl_u8(vget_high_u8(v)));
+    k += 16;
+  }
+#endif
+  while (k < i) {
+    dst[k] = p[k];
+    k++;
+  }
+  size_t out = i;
+  while (i < len) {
+#if defined(__aarch64__)
+    if (p[i] < 0x80 && i + 16 <= len) {
+      while (i + 16 <= len) {
+        uint8x16_t v = vld1q_u8(p + i);
+        if (vmaxvq_u8(v) >= 0x80) break;
+        vst1q_u16(reinterpret_cast<uint16_t *>(dst + out), vmovl_u8(vget_low_u8(v)));
+        vst1q_u16(reinterpret_cast<uint16_t *>(dst + out + 8), vmovl_u8(vget_high_u8(v)));
+        out += 16;
+        i += 16;
+      }
+      if (i == len) break;
+    }
+#endif
+    uint8_t b0 = p[i];
+    if (b0 < 0x80) {
+      dst[out++] = b0;
+      i += 1;
+    } else if (b0 >= 0xC2 && b0 <= 0xDF && i + 1 < len && (p[i + 1] & 0xC0) == 0x80) {
+      dst[out++] = static_cast<char16_t>(((b0 & 0x1Fu) << 6) | (p[i + 1] & 0x3Fu));
+      i += 2;
+    } else if ((b0 & 0xF0) == 0xE0 && i + 2 < len && (p[i + 1] & 0xC0) == 0x80 &&
+               (p[i + 2] & 0xC0) == 0x80) {
+      uint32_t cp =
+          ((b0 & 0x0Fu) << 12) | ((p[i + 1] & 0x3Fu) << 6) | (p[i + 2] & 0x3Fu);
+      if (cp < 0x800u || (cp >= 0xD800u && cp <= 0xDFFFu)) {
+        return jsi::String::createFromUtf8(rt, p, len);
+      }
+      dst[out++] = static_cast<char16_t>(cp);
+      i += 3;
+    } else if (b0 >= 0xF0 && b0 <= 0xF4 && i + 3 < len && (p[i + 1] & 0xC0) == 0x80 &&
+               (p[i + 2] & 0xC0) == 0x80 && (p[i + 3] & 0xC0) == 0x80) {
+      uint32_t cp = ((b0 & 0x07u) << 18) | ((p[i + 1] & 0x3Fu) << 12) |
+                    ((p[i + 2] & 0x3Fu) << 6) | (p[i + 3] & 0x3Fu);
+      if (cp < 0x10000u || cp > 0x10FFFFu) {
+        return jsi::String::createFromUtf8(rt, p, len);
+      }
+      cp -= 0x10000u;
+      dst[out++] = static_cast<char16_t>(0xD800u + (cp >> 10));
+      dst[out++] = static_cast<char16_t>(0xDC00u + (cp & 0x3FFu));
+      i += 4;
+    } else {
+      return jsi::String::createFromUtf8(rt, p, len);
+    }
+  }
+  return jsi::String::createFromUtf16(rt, dst, out);
+}
 
 // Sweep on the executor's thread: GC finalizers may run on Hermes' collector.
 void release_keys(State *state) {
@@ -238,11 +360,10 @@ void install_host(State *state) {
             size_t out_len = 0;
             int status = state->host(state->ctx, static_cast<uint32_t>(args[0].getNumber()),
                                      a.data(), a.size(), b.data(), b.size(), &out, &out_len);
-            std::string text = out ? std::string(out, out_len) : std::string();
-            if (out) std::free(out);
-            if (status != 0) throw jsi::JSError(rt, text);
+            std::unique_ptr<char, FreeDeleter> owned(out);
+            if (status != 0) throw jsi::JSError(rt, out ? std::string(out, out_len) : std::string());
             if (!out) return jsi::Value::undefined();
-            return jsi::String::createFromUtf8(rt, text);
+            return make_js_string(rt, reinterpret_cast<const uint8_t *>(out), out_len);
           }));
 }
 
@@ -274,11 +395,11 @@ void install_bytes(State *state) {
             char *out = nullptr;
             int status = state->bytes(state->ctx, static_cast<uint32_t>(args[0].getNumber()),
                                       a.c_str(), buffer.data(rt), buffer.size(rt), &out);
-            std::string text = out ? std::string(out) : std::string();
-            if (out) std::free(out);
-            if (status != 0) throw jsi::JSError(rt, text);
+            std::unique_ptr<char, FreeDeleter> owned(out);
+            if (status != 0) throw jsi::JSError(rt, out ? std::string(out) : std::string());
             if (!out) return jsi::Value::undefined();
-            return jsi::String::createFromUtf8(rt, text);
+            return make_js_string(
+                rt, reinterpret_cast<const uint8_t *>(out), std::strlen(out));
           }));
 }
 
@@ -317,6 +438,8 @@ void *exact_js_create(uint32_t max_heap_bytes, HostFn host, BytesFn bytes, void 
     if (!rt) return nullptr;
     auto state = std::unique_ptr<State>(new State{std::move(rt), {}, host, bytes, ctx, nullptr,
                                                nullptr, grants, max_heap_bytes, 0, {}});
+    state->empty_str = std::make_unique<jsi::String>(
+        jsi::String::createFromAscii(*state->rt, "", 0));
     install_console(state.get());
     state->rt->evaluateJavaScript(kept_bytecode(console, console_len), "console.hbc");
     install_host(state.get());
@@ -447,6 +570,41 @@ int exact_js_harden(void *h, const uint8_t *harden, size_t harden_len, char **ou
     state->rt->instrumentation().collectGarbage("bootstrap");
     ibex2::jsi_adapter::CompiledScript script{"harden", harden, harden_len};
     state->adapter->harden(script);
+    // Hardening locks every own property on globalThis as non-writable and
+    // non-configurable, so the prelude's entrypoints are immutable from here on.
+    static constexpr const char *kCachedNames[] = {
+        "__exact_call",
+        "__exact_settle",
+        "__exact_fulfill",
+        "__exact_turn",
+        "__exact_overlay",
+        "__exact_message",
+        "__exact_forget",
+        "__exact_let_go",
+        "__exact_background",
+        "__exact_ready",
+        "__exact_more",
+        "__exact_timer",
+        "__exact_yielded",
+        "__exact_draw",
+        "__exact_retire",
+        "__exact_foreign_steps",
+        "__exact_calls_open",
+        "__exact_call_id",
+    };
+    state->cached_fns.clear();
+    state->cached_fns.reserve(sizeof(kCachedNames) / sizeof(kCachedNames[0]));
+    auto global = rt.global();
+    for (const char *name : kCachedNames) {
+      if (global.hasProperty(rt, name)) {
+        jsi::Value v = global.getProperty(rt, name);
+        if (v.isObject() && v.getObject(rt).isFunction(rt)) {
+          state->cached_fns.push_back(
+              {name, std::strlen(name),
+               std::make_unique<jsi::Function>(v.getObject(rt).getFunction(rt))});
+        }
+      }
+    }
     collect_garbage(state, "hardened");
     return 0;
 #ifdef EXACT_JS_OOM
@@ -522,27 +680,54 @@ int exact_js_string(void *h, const char *name, char **out) {
 }
 
 // `globalThis[name](a, b, c)` with three UTF-8 strings, including any embedded NULs.
-int exact_js_call(void *h, const char *name, const uint8_t *a, size_t a_len,
-                  const uint8_t *b, size_t b_len, const uint8_t *c, size_t c_len,
-                  char **out) {
+// On success (status 0), streams the returned string directly into the caller's
+// buffer via `reserve_out` and `write_chunk`, then releases JSI roots before GC.
+int exact_js_call(void *h, const char *name, size_t name_len,
+                  const uint8_t *a, size_t a_len,
+                  const uint8_t *b, size_t b_len,
+                  const uint8_t *c, size_t c_len,
+                  void *out_ctx, ReserveFn reserve_out, ChunkFn write_chunk,
+                  char **err_out) {
   auto *state = static_cast<State *>(h);
-  if (state->oom) return out_of_memory(state, out);
+  if (state->oom) return out_of_memory(state, err_out);
   clear_captures(state);
   jsi::Runtime &rt = *state->rt;
   try {
-    jsi::Function fn = rt.global().getPropertyAsFunction(rt, name);
-    jsi::Value result = fn.call(rt, jsi::String::createFromUtf8(rt, a, a_len),
-                                jsi::String::createFromUtf8(rt, b, b_len),
-                                jsi::String::createFromUtf8(rt, c, c_len));
-    if (result.isUndefined()) { clear_captures(state); return fail(out, "", 0); }
-    if (!result.isString()) {
-      clear_captures(state);
-      return fail(out, result.isObject() && result.getObject(rt).hasProperty(rt, "then")
-                           ? "returned a promise"
-                           : "did not return a string",
-                  3);
+    bool returned_undefined = false;
+    {
+      auto make_arg = [&](const uint8_t *p, size_t len) -> jsi::Value {
+        if (len == 0 && state->empty_str) return jsi::Value(rt, *state->empty_str);
+        return make_js_string(rt, p, len);
+      };
+      jsi::Value result = [&]() -> jsi::Value {
+        if (jsi::Function *cached = find_cached_fn(state, name, name_len)) {
+          return cached->call(rt, make_arg(a, a_len), make_arg(b, b_len), make_arg(c, c_len));
+        }
+        std::string key(name, name_len);
+        jsi::Function fn = rt.global().getPropertyAsFunction(rt, key.c_str());
+        return fn.call(rt, make_arg(a, a_len), make_arg(b, b_len), make_arg(c, c_len));
+      }();
+      if (result.isUndefined()) {
+        returned_undefined = true;
+      } else if (!result.isString()) {
+        clear_captures(state);
+        return fail(err_out, result.isObject() && result.getObject(rt).hasProperty(rt, "then")
+                             ? "returned a promise"
+                             : "did not return a string",
+                    3);
+      } else {
+        jsi::String str = result.getString(rt);
+        size_t len = rt.length(str);
+        if (len > 0) {
+          reserve_out(out_ctx, len);
+          rt.getStringData(str, out_ctx, write_chunk);
+        }
+      }
     }
-    int status = fail(out, result.getString(rt).utf8(rt), 0);
+    if (returned_undefined) {
+      clear_captures(state);
+      return 0;
+    }
     // A captured string (64 Ki characters or more) whose answer outlived a
     // collection may be old generation now, promoted while its answer was
     // pending, and once sent it is garbage that no later collection frees
@@ -557,17 +742,17 @@ int exact_js_call(void *h, const char *name, const uint8_t *a, size_t a_len,
     } else {
       collect_if_due(state);
     }
-    return status;
+    return 0;
 #ifdef EXACT_JS_OOM
   } catch (const ::hermes::vm::JSOutOfMemoryError &) {
-    return out_of_memory(state, out);
+    return out_of_memory(state, err_out);
 #endif
   } catch (const jsi::JSError &e) {
     clear_captures(state);
-    return fail(out, e.getMessage(), 1);
+    return fail(err_out, e.getMessage(), 1);
   } catch (const std::exception &e) {
     clear_captures(state);
-    return fail(out, e.what(), 2);
+    return fail(err_out, e.what(), 2);
   }
 }
 

@@ -60,13 +60,17 @@ mod real {
         fn exact_js_call(
             h: *mut c_void,
             name: *const c_char,
+            name_len: usize,
             a: *const u8,
             a_len: usize,
             b: *const u8,
             b_len: usize,
             c: *const u8,
             c_len: usize,
-            out: *mut *mut c_char,
+            out_ctx: *mut c_void,
+            reserve_out: unsafe extern "C" fn(*mut c_void, usize),
+            write_chunk: unsafe extern "C" fn(*mut c_void, bool, *const c_void, usize),
+            err_out: *mut *mut c_char,
         ) -> i32;
         fn exact_js_capture_count(h: *mut c_void) -> usize;
         fn exact_js_capture(
@@ -127,6 +131,135 @@ mod real {
             // SAFETY: the caller holds the watch's lock, so the runtime is
             // alive; `asyncTriggerTimeout` may be called on any thread.
             unsafe { exact_js_interrupt(self.0) }
+        }
+    }
+
+    struct OutBuf {
+        text: String,
+        pending_high: Option<u16>,
+    }
+
+    fn is_all_ascii(bytes: &[u8]) -> bool {
+        let mut i = 0;
+        while i + 8 <= bytes.len() {
+            let word = u64::from_ne_bytes(bytes[i..i + 8].try_into().unwrap());
+            if word & 0x8080_8080_8080_8080 != 0 {
+                return false;
+            }
+            i += 8;
+        }
+        while i < bytes.len() {
+            if bytes[i] >= 0x80 {
+                return false;
+            }
+            i += 1;
+        }
+        true
+    }
+
+    fn append_utf16(out: &mut String, pending_high: &mut Option<u16>, units: &[u16]) {
+        let mut i = 0usize;
+        if let Some(hi) = pending_high.take() {
+            if let Some(&lo) = units.first() {
+                if (0xDC00..=0xDFFF).contains(&lo) {
+                    let cp = 0x10000 + (u32::from(hi - 0xD800) << 10) + u32::from(lo - 0xDC00);
+                    out.push(char::from_u32(cp).unwrap_or('\u{FFFD}'));
+                    i = 1;
+                } else {
+                    out.push('\u{FFFD}');
+                }
+            } else {
+                *pending_high = Some(hi);
+                return;
+            }
+        }
+        while i < units.len() {
+            #[cfg(target_arch = "aarch64")]
+            if units[i] < 0x80 && i + 8 <= units.len() {
+                use std::arch::aarch64::{vld1q_u16, vmaxvq_u16, vmovn_u16, vst1_u8};
+                // SAFETY: only verified ASCII bytes (< 0x80) are written into reserved spare capacity.
+                unsafe {
+                    let vec = out.as_mut_vec();
+                    vec.reserve(units.len() - i);
+                    let mut len = vec.len();
+                    let dst = vec.as_mut_ptr();
+                    let src = units.as_ptr();
+                    while i + 8 <= units.len() {
+                        let v = vld1q_u16(src.add(i));
+                        if vmaxvq_u16(v) >= 0x80 {
+                            break;
+                        }
+                        vst1_u8(dst.add(len), vmovn_u16(v));
+                        len += 8;
+                        i += 8;
+                    }
+                    vec.set_len(len);
+                }
+                if i == units.len() {
+                    break;
+                }
+            }
+            let u = units[i];
+            if u < 0x80 {
+                // SAFETY: `u < 0x80` is a valid single-byte UTF-8 sequence.
+                unsafe { out.as_mut_vec().push(u as u8) };
+                i += 1;
+            } else if !(0xD800..=0xDFFF).contains(&u) {
+                out.push(char::from_u32(u32::from(u)).unwrap_or('\u{FFFD}'));
+                i += 1;
+            } else if u <= 0xDBFF {
+                if i + 1 < units.len() {
+                    let lo = units[i + 1];
+                    if (0xDC00..=0xDFFF).contains(&lo) {
+                        let cp = 0x10000 + (u32::from(u - 0xD800) << 10) + u32::from(lo - 0xDC00);
+                        out.push(char::from_u32(cp).unwrap_or('\u{FFFD}'));
+                        i += 2;
+                    } else {
+                        out.push('\u{FFFD}');
+                        i += 1;
+                    }
+                } else {
+                    *pending_high = Some(u);
+                    i += 1;
+                }
+            } else {
+                out.push('\u{FFFD}');
+                i += 1;
+            }
+        }
+    }
+
+    unsafe extern "C" fn reserve_out(ctx: *mut c_void, len: usize) {
+        let buf = &mut *ctx.cast::<OutBuf>();
+        buf.text.reserve(len);
+    }
+
+    unsafe extern "C" fn write_chunk(
+        ctx: *mut c_void,
+        ascii: bool,
+        data: *const c_void,
+        num: usize,
+    ) {
+        if data.is_null() || num == 0 {
+            return;
+        }
+        let buf = &mut *ctx.cast::<OutBuf>();
+        if ascii {
+            if buf.pending_high.take().is_some() {
+                buf.text.push('\u{FFFD}');
+            }
+            let bytes = std::slice::from_raw_parts(data.cast::<u8>(), num);
+            if is_all_ascii(bytes) {
+                // SAFETY: `is_all_ascii` verified every byte is `< 0x80`.
+                buf.text.as_mut_vec().extend_from_slice(bytes);
+            } else {
+                for &b in bytes {
+                    buf.text.push(char::from(b));
+                }
+            }
+        } else {
+            let units = std::slice::from_raw_parts(data.cast::<u16>(), num);
+            append_utf16(&mut buf.text, &mut buf.pending_high, units);
         }
     }
 
@@ -326,30 +459,42 @@ mod real {
 
         pub fn call(&mut self, name: &str, args: [&str; 3]) -> Result<String, String> {
             self.clear_reply();
-            let name = c(name)?;
+            if name.as_bytes().contains(&0) {
+                return Err("a NUL byte in a string crossing the seam".to_string());
+            }
             let [a, b, c] = args;
-            let mut out: *mut c_char = std::ptr::null_mut();
-            // SAFETY: the name and all three UTF-8 ranges outlive the call.
-            // `out` receives an owned string.
+            let mut out_buf = OutBuf {
+                text: String::new(),
+                pending_high: None,
+            };
+            let mut err_out: *mut c_char = std::ptr::null_mut();
+            // SAFETY: the name, all three UTF-8 ranges, and `out_buf` outlive
+            // the synchronous call; `err_out` receives an owned string on error.
             let status = unsafe {
                 exact_js_call(
                     self.0,
-                    name.as_ptr(),
+                    name.as_ptr().cast::<c_char>(),
+                    name.len(),
                     a.as_ptr(),
                     a.len(),
                     b.as_ptr(),
                     b.len(),
                     c.as_ptr(),
                     c.len(),
-                    &mut out,
+                    (&mut out_buf as *mut OutBuf).cast(),
+                    reserve_out,
+                    write_chunk,
+                    &mut err_out,
                 )
             };
-            let text = take(out);
             if status == 0 {
+                if out_buf.pending_high.take().is_some() {
+                    out_buf.text.push('\u{FFFD}');
+                }
                 self.collect_reply()?;
-                Ok(text)
+                Ok(out_buf.text)
             } else {
-                Err(text)
+                Err(take(err_out))
             }
         }
 
@@ -491,6 +636,71 @@ mod real {
         fn drop(&mut self) {
             // SAFETY: the handle came from `exact_js_create` and is destroyed once.
             unsafe { exact_js_destroy(self.0) }
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::{append_utf16, is_all_ascii};
+
+        #[test]
+        fn ascii_and_utf16_decoding_match_std_across_alignments_and_surrogates() {
+            for len in 0..=32 {
+                let ascii = vec![b'a'; len];
+                assert!(is_all_ascii(&ascii));
+                for pos in 0..len {
+                    let mut non_ascii = ascii.clone();
+                    non_ascii[pos] = 0x80;
+                    assert!(!is_all_ascii(&non_ascii), "len={len} pos={pos}");
+                }
+            }
+
+            let samples = [
+                "",
+                "a",
+                "0123456789abcdef0123456789abcdef",
+                "prefix\0nul",
+                "café",
+                "雨の日の便り · café · 😀",
+                "01234567é89abcdef😀0123456789abcdef雨",
+            ];
+            for sample in samples {
+                let units: Vec<u16> = sample.encode_utf16().collect();
+                let mut out = String::new();
+                let mut pending = None;
+                append_utf16(&mut out, &mut pending, &units);
+                assert_eq!(pending, None);
+                assert_eq!(out, sample);
+
+                // Split at every possible boundary, including inside surrogate pairs.
+                for split in 0..=units.len() {
+                    let mut chunked = String::new();
+                    let mut pending = None;
+                    append_utf16(&mut chunked, &mut pending, &units[..split]);
+                    append_utf16(&mut chunked, &mut pending, &units[split..]);
+                    if pending.is_some() {
+                        chunked.push('\u{FFFD}');
+                    }
+                    assert_eq!(chunked, sample, "sample={sample:?} split={split}");
+                }
+            }
+
+            // Lone high and low surrogates become U+FFFD at any alignment.
+            for prefix in 0..=16 {
+                let mut units = vec![b'x' as u16; prefix];
+                units.push(0xD800);
+                units.push(b'y' as u16);
+                units.push(0xDC00);
+                units.push(0xD83D);
+                let mut out = String::new();
+                let mut pending = None;
+                append_utf16(&mut out, &mut pending, &units);
+                if pending.is_some() {
+                    out.push('\u{FFFD}');
+                }
+                let expected = format!("{}\u{FFFD}y\u{FFFD}\u{FFFD}", "x".repeat(prefix));
+                assert_eq!(out, expected, "prefix={prefix}");
+            }
         }
     }
 }

@@ -32,6 +32,135 @@ pub fn reply(bytes: &[u8], shape: &Shape) -> Result<Reply, Error> {
     Reply::decode(bytes, shape)
 }
 
+enum RecordOrder {
+    Sorted,
+    Stack {
+        order: [usize; 16],
+        len: usize,
+        has_dups: bool,
+    },
+    Heap {
+        order: Vec<usize>,
+        has_dups: bool,
+    },
+}
+
+impl RecordOrder {
+    fn of(fields: &[(String, Shape)]) -> Self {
+        let n = fields.len();
+        if fields.windows(2).all(|w| w[0].0 < w[1].0) {
+            return Self::Sorted;
+        }
+        if n <= 16 {
+            let mut order = [0usize; 16];
+            let mut len = 0usize;
+            let mut has_dups = false;
+            for i in 0..n {
+                let key = fields[i].0.as_str();
+                let mut pos = len;
+                let mut replaced = false;
+                while pos > 0 {
+                    match fields[order[pos - 1]].0.as_str().cmp(key) {
+                        std::cmp::Ordering::Greater => pos -= 1,
+                        std::cmp::Ordering::Equal => {
+                            order[pos - 1] = i;
+                            has_dups = true;
+                            replaced = true;
+                            break;
+                        }
+                        std::cmp::Ordering::Less => break,
+                    }
+                }
+                if !replaced {
+                    order.copy_within(pos..len, pos + 1);
+                    order[pos] = i;
+                    len += 1;
+                }
+            }
+            Self::Stack {
+                order,
+                len,
+                has_dups,
+            }
+        } else {
+            let mut order: Vec<usize> = (0..n).collect();
+            order.sort_by(|&a, &b| fields[a].0.cmp(&fields[b].0));
+            let mut write = 0usize;
+            let mut has_dups = false;
+            for read in 0..order.len() {
+                let idx = order[read];
+                if write > 0 && fields[order[write - 1]].0 == fields[idx].0 {
+                    order[write - 1] = idx;
+                    has_dups = true;
+                } else {
+                    order[write] = idx;
+                    write += 1;
+                }
+            }
+            order.truncate(write);
+            Self::Heap { order, has_dups }
+        }
+    }
+
+    #[inline]
+    fn indices(&self) -> Option<(&[usize], bool)> {
+        match self {
+            Self::Sorted => None,
+            Self::Stack {
+                order,
+                len,
+                has_dups,
+            } => Some((&order[..*len], *has_dups)),
+            Self::Heap { order, has_dups } => Some((order.as_slice(), *has_dups)),
+        }
+    }
+}
+
+fn encode_record(
+    fields: &[(String, Shape)],
+    values: &[Value],
+    order: &RecordOrder,
+) -> Result<Json, String> {
+    if fields.len() != values.len() {
+        return Err(format!(
+            "a record with {} fields where the shape has {}",
+            values.len(),
+            fields.len()
+        ));
+    }
+    match order.indices() {
+        None => {
+            let mut members = Vec::with_capacity(fields.len());
+            for ((name, shape), value) in fields.iter().zip(values.iter()) {
+                members.push((name.clone(), encode(value, shape)?));
+            }
+            Ok(Json::Object(Object(members)))
+        }
+        Some((indices, false)) => {
+            let mut members = Vec::with_capacity(indices.len());
+            for &idx in indices {
+                match encode(&values[idx], &fields[idx].1) {
+                    Ok(v) => members.push((fields[idx].0.clone(), v)),
+                    Err(err) => {
+                        for ((_, shape), value) in fields.iter().zip(values.iter()) {
+                            validate_value(value, shape)?;
+                        }
+                        return Err(err);
+                    }
+                }
+            }
+            Ok(Json::Object(Object(members)))
+        }
+        Some((_, true)) => {
+            let mut members = Vec::with_capacity(fields.len());
+            for ((name, shape), value) in fields.iter().zip(values.iter()) {
+                members.push((name.clone(), encode(value, shape)?));
+            }
+            Ok(Json::Object(Object::of(members)))
+        }
+    }
+}
+
 /// A runner value as the module sees it, by its declared shape (LLP 1027
 /// D2): records are objects keyed by field name, lists arrays, `option`
 /// `null` or the value, numbers finite.
@@ -48,12 +177,70 @@ pub fn encode(v: &Value, shape: &Shape) -> Result<Json, String> {
         (Shape::Unit, Value::Unit) => Json::Null,
         (Shape::Option(_), Value::Option(None)) => Json::Null,
         (Shape::Option(inner), Value::Option(Some(v))) => encode(v, inner)?,
-        (Shape::List(inner), Value::List(items)) => Json::Array(
-            items
-                .iter()
-                .map(|i| encode(i, inner))
-                .collect::<Result<_, _>>()?,
-        ),
+        (Shape::List(inner), Value::List(items)) => {
+            let mut out = Vec::with_capacity(items.len());
+            if let Shape::Record(fields) = inner.as_ref() {
+                let order = RecordOrder::of(fields);
+                for item in items.iter() {
+                    match item {
+                        Value::Record(values) => out.push(encode_record(fields, values, &order)?),
+                        _ => return Err("a value outside its declared shape".into()),
+                    }
+                }
+            } else {
+                for item in items.iter() {
+                    out.push(encode(item, inner)?);
+                }
+            }
+            Json::Array(out)
+        }
+        (Shape::Record(fields), Value::Record(values)) => {
+            let order = RecordOrder::of(fields);
+            encode_record(fields, values, &order)?
+        }
+        _ => return Err("a value outside its declared shape".into()),
+    })
+}
+
+/// Encode `v` directly to compact JSON text matching `encode(v, shape)?.text()`,
+/// without building an intermediate JSON tree.
+pub fn encode_text(v: &Value, shape: &Shape) -> Result<String, String> {
+    let mut out = String::new();
+    write_value(v, shape, &mut out)?;
+    Ok(out)
+}
+
+/// Append `v` as compact JSON text to `out`, matching `encode(v, shape)?.write(out)`
+/// byte for byte without building an intermediate JSON tree. On error, `out` is
+/// restored to its previous length.
+pub fn write_value(v: &Value, shape: &Shape, out: &mut String) -> Result<(), String> {
+    let start = out.len();
+    let res = write_value_inner(v, shape, out);
+    if res.is_err() {
+        out.truncate(start);
+    }
+    res
+}
+
+fn validate_value(v: &Value, shape: &Shape) -> Result<(), String> {
+    match (shape, v) {
+        (Shape::Number, Value::Number(n)) => {
+            if !n.is_finite() {
+                return Err("a non-finite number".into());
+            }
+            Ok(())
+        }
+        (Shape::Bool, Value::Bool(_))
+        | (Shape::String, exact_plan::str_value!())
+        | (Shape::Unit, Value::Unit)
+        | (Shape::Option(_), Value::Option(None)) => Ok(()),
+        (Shape::Option(inner), Value::Option(Some(v))) => validate_value(v, inner),
+        (Shape::List(inner), Value::List(items)) => {
+            for item in items.iter() {
+                validate_value(item, inner)?;
+            }
+            Ok(())
+        }
         (Shape::Record(fields), Value::Record(values)) => {
             if fields.len() != values.len() {
                 return Err(format!(
@@ -62,14 +249,235 @@ pub fn encode(v: &Value, shape: &Shape) -> Result<Json, String> {
                     fields.len()
                 ));
             }
-            let mut object = Object::new();
-            for ((name, shape), value) in fields.iter().zip(values.iter()) {
-                object.insert(name.clone(), encode(value, shape)?);
+            for ((_, s), val) in fields.iter().zip(values.iter()) {
+                validate_value(val, s)?;
             }
-            Json::Object(object)
+            Ok(())
         }
-        _ => return Err("a value outside its declared shape".into()),
-    })
+        _ => Err("a value outside its declared shape".into()),
+    }
+}
+
+enum KeyEnds {
+    Stack([usize; 16]),
+    Heap(Vec<usize>),
+}
+
+/// Pre-formatted `,"key":` prefixes for every field of a record shape, packed
+/// into one contiguous buffer so emitting a list of records takes one key
+/// allocation instead of one per field.
+struct QuotedKeys {
+    buf: String,
+    ends: KeyEnds,
+}
+
+impl QuotedKeys {
+    fn build(fields: &[(String, Shape)], order: &RecordOrder) -> Self {
+        let (count, est): (usize, usize) = match order.indices() {
+            None => (fields.len(), fields.iter().map(|(k, _)| k.len() + 4).sum()),
+            Some((indices, _)) => (
+                indices.len(),
+                indices.iter().map(|&idx| fields[idx].0.len() + 4).sum(),
+            ),
+        };
+        let mut buf = String::with_capacity(est);
+        let mut ends = if count <= 16 {
+            KeyEnds::Stack([0; 16])
+        } else {
+            KeyEnds::Heap(vec![0; count])
+        };
+        let end_slice = match &mut ends {
+            KeyEnds::Stack(a) => &mut a[..count],
+            KeyEnds::Heap(v) => v.as_mut_slice(),
+        };
+        let mut push_key = |pos: usize, name: &str| {
+            if pos > 0 {
+                buf.push(',');
+            }
+            write_str(name, &mut buf);
+            buf.push(':');
+            end_slice[pos] = buf.len();
+        };
+        match order.indices() {
+            None => {
+                for (pos, (name, _)) in fields.iter().enumerate() {
+                    push_key(pos, name);
+                }
+            }
+            Some((indices, _)) => {
+                for (pos, &idx) in indices.iter().enumerate() {
+                    push_key(pos, &fields[idx].0);
+                }
+            }
+        }
+        Self { buf, ends }
+    }
+
+    #[inline]
+    fn get(&self, pos: usize) -> &str {
+        let ends = match &self.ends {
+            KeyEnds::Stack(a) => a.as_slice(),
+            KeyEnds::Heap(v) => v.as_slice(),
+        };
+        let start = if pos == 0 { 0 } else { ends[pos - 1] };
+        &self.buf[start..ends[pos]]
+    }
+}
+
+fn write_record_ordered(
+    fields: &[(String, Shape)],
+    values: &[Value],
+    order: &RecordOrder,
+    quoted_keys: Option<&QuotedKeys>,
+    out: &mut String,
+) -> Result<(), String> {
+    let n = fields.len();
+    if n != values.len() {
+        return Err(format!(
+            "a record with {} fields where the shape has {}",
+            values.len(),
+            n
+        ));
+    }
+    out.push('{');
+    match order.indices() {
+        None => {
+            for (i, ((name, field_shape), value)) in fields.iter().zip(values.iter()).enumerate() {
+                if let Some(keys) = quoted_keys {
+                    out.push_str(keys.get(i));
+                } else {
+                    if i > 0 {
+                        out.push(',');
+                    }
+                    write_str(name, out);
+                    out.push(':');
+                }
+                write_value_inner(value, field_shape, out)?;
+            }
+        }
+        Some((indices, false)) => {
+            for (pos, &idx) in indices.iter().enumerate() {
+                if let Some(keys) = quoted_keys {
+                    out.push_str(keys.get(pos));
+                } else {
+                    if pos > 0 {
+                        out.push(',');
+                    }
+                    write_str(&fields[idx].0, out);
+                    out.push(':');
+                }
+                if let Err(err) = write_value_inner(&values[idx], &fields[idx].1, out) {
+                    for ((_, field_shape), value) in fields.iter().zip(values.iter()) {
+                        validate_value(value, field_shape)?;
+                    }
+                    return Err(err);
+                }
+            }
+        }
+        Some((indices, true)) => {
+            // Validate every field in declared order so overwritten duplicates
+            // still report the same errors as `encode`.
+            for ((_, field_shape), value) in fields.iter().zip(values.iter()) {
+                validate_value(value, field_shape)?;
+            }
+            for (pos, &idx) in indices.iter().enumerate() {
+                if let Some(keys) = quoted_keys {
+                    out.push_str(keys.get(pos));
+                } else {
+                    if pos > 0 {
+                        out.push(',');
+                    }
+                    write_str(&fields[idx].0, out);
+                    out.push(':');
+                }
+                write_value_inner(&values[idx], &fields[idx].1, out)?;
+            }
+        }
+    }
+    out.push('}');
+    Ok(())
+}
+
+fn write_value_inner(v: &Value, shape: &Shape, out: &mut String) -> Result<(), String> {
+    match (shape, v) {
+        (Shape::Number, Value::Number(n)) => {
+            if !n.is_finite() {
+                return Err("a non-finite number".into());
+            }
+            Number::Float(*n).write(out);
+            Ok(())
+        }
+        (Shape::Bool, Value::Bool(true)) => {
+            out.push_str("true");
+            Ok(())
+        }
+        (Shape::Bool, Value::Bool(false)) => {
+            out.push_str("false");
+            Ok(())
+        }
+        (Shape::String, s @ exact_plan::str_value!()) => {
+            write_str(s.text(), out);
+            Ok(())
+        }
+        (Shape::Unit, Value::Unit) | (Shape::Option(_), Value::Option(None)) => {
+            out.push_str("null");
+            Ok(())
+        }
+        (Shape::Option(inner), Value::Option(Some(v))) => write_value_inner(v, inner, out),
+        (Shape::List(inner), Value::List(items)) => {
+            out.push('[');
+            if let Shape::Record(fields) = inner.as_ref() {
+                let order = RecordOrder::of(fields);
+                // Pre-format `,"key":` once for lists with multiple records so
+                // key quoting and sorting are amortized over the entire list.
+                let quoted = (items.len() >= 4).then(|| QuotedKeys::build(fields, &order));
+                for (i, item) in items.iter().enumerate() {
+                    if i > 0 {
+                        out.push(',');
+                    }
+                    let row_start = out.len();
+                    match item {
+                        Value::Record(values) => {
+                            write_record_ordered(fields, values, &order, quoted.as_ref(), out)?
+                        }
+                        _ => return Err("a value outside its declared shape".into()),
+                    }
+                    if i == 0 && items.len() > 1 {
+                        let first_len = out.len() - row_start;
+                        let padded = first_len.saturating_add(first_len >> 3).saturating_add(2);
+                        let est = (items.len() - 1)
+                            .saturating_mul(padded)
+                            .saturating_add(1)
+                            .min(4 * 1024 * 1024);
+                        out.reserve(est);
+                    }
+                }
+            } else {
+                for (i, item) in items.iter().enumerate() {
+                    if i > 0 {
+                        out.push(',');
+                    }
+                    let elem_start = out.len();
+                    write_value_inner(item, inner, out)?;
+                    if i == 0 && items.len() > 1 {
+                        let first_len = out.len() - elem_start;
+                        let est = (items.len() - 1)
+                            .saturating_mul(first_len.saturating_add(1))
+                            .saturating_add(1)
+                            .min(4 * 1024 * 1024);
+                        out.reserve(est);
+                    }
+                }
+            }
+            out.push(']');
+            Ok(())
+        }
+        (Shape::Record(fields), Value::Record(values)) => {
+            let order = RecordOrder::of(fields);
+            write_record_ordered(fields, values, &order, None, out)
+        }
+        _ => Err("a value outside its declared shape".into()),
+    }
 }
 
 /// A module's JSON as the runner needs it, or why it is not that shape.
@@ -342,31 +750,39 @@ impl Number {
 /// A string in quotes, escaped as serde_json and JSON.stringify escape it:
 /// `"` and `\`, the five short control escapes, `\u00xx` for the rest below
 /// 0x20, and everything else as itself.
-fn write_str(s: &str, out: &mut String) {
+pub fn write_str(s: &str, out: &mut String) {
+    let bytes = s.as_bytes();
+    let len = bytes.len();
+    out.reserve(len + 2);
+    let mut i = crate::parse::scan_string_plain(bytes, 0);
+    if i == len {
+        out.push('"');
+        out.push_str(s);
+        out.push('"');
+        return;
+    }
     out.push('"');
     let mut start = 0;
-    for (i, b) in s.bytes().enumerate() {
-        let escape = match b {
-            b'"' => "\\\"",
-            b'\\' => "\\\\",
-            b'\n' => "\\n",
-            b'\r' => "\\r",
-            b'\t' => "\\t",
-            0x08 => "\\b",
-            0x0c => "\\f",
-            0..=0x1f => "",
-            _ => continue,
-        };
+    while i < len {
         out.push_str(&s[start..i]);
-        if escape.is_empty() {
-            const HEX: &[u8; 16] = b"0123456789abcdef";
-            out.push_str("\\u00");
-            out.push(HEX[(b >> 4) as usize] as char);
-            out.push(HEX[(b & 0xf) as usize] as char);
-        } else {
-            out.push_str(escape);
+        let b = bytes[i];
+        match b {
+            b'"' => out.push_str("\\\""),
+            b'\\' => out.push_str("\\\\"),
+            b'\n' => out.push_str("\\n"),
+            b'\r' => out.push_str("\\r"),
+            b'\t' => out.push_str("\\t"),
+            0x08 => out.push_str("\\b"),
+            0x0c => out.push_str("\\f"),
+            _ => {
+                const HEX: &[u8; 16] = b"0123456789abcdef";
+                out.push_str("\\u00");
+                out.push(HEX[(b >> 4) as usize] as char);
+                out.push(HEX[(b & 0xf) as usize] as char);
+            }
         }
         start = i + 1;
+        i = crate::parse::scan_string_plain(bytes, start);
     }
     out.push_str(&s[start..]);
     out.push('"');

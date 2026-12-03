@@ -73,3 +73,61 @@ test('a hardened realm without the native door keeps no row either, so a Proxy t
   expect(reply(context)).toBe(plain(context));
   expect(reply(context)).toContain('"turned"');
 });
+
+test('plainReply stays sound with prototype hooks, null-proto records, sparse arrays, cycles, and __proto__ keys', () => {
+  // Inherited toJSON on Object.prototype must not bypass the replacer.
+  {
+    const context = createContext({ __exact_bytes() {} });
+    runInContext(binary, context);
+    runInContext(`Object.defineProperty(Object.prototype, 'toJSON', { value: () => 'hooked' });
+      Object.freeze(Object.prototype); Object.freeze(Array.prototype);
+      globalThis.steps = 0;`, context);
+    const out = runInContext(
+      '__exact_binary.keptReply({ tag: 0, value: 1 }, function (k, v) { steps++; return v; })',
+      context
+    );
+    expect(out).toBe('"hooked"');
+    expect(runInContext('steps', context)).toBeGreaterThan(0);
+  }
+  // Inherited Symbol.toStringTag getter on Object.prototype must never be invoked.
+  {
+    const context = createContext({ __exact_bytes() {} });
+    runInContext(binary, context);
+    runInContext(`globalThis.tagHits = 0;
+      Object.defineProperty(Object.prototype, Symbol.toStringTag, { get() { tagHits++; return 'Custom'; } });
+      Object.freeze(Object.prototype); Object.freeze(Array.prototype);`, context);
+    const out = runInContext('__exact_binary.keptReply({ tag: 0, value: { a: 1 } }, null)', context);
+    expect(out).toBe('{"tag":0,"value":{"a":1}}');
+    expect(runInContext('tagHits', context)).toBe(0);
+  }
+  // Tampered rawToString.call / rawLookupGetter.call on unfrozen functions must not be invoked.
+  {
+    const context = createContext({ __exact_bytes() {} });
+    runInContext(binary, context);
+    runInContext(`globalThis.tampered = 0;
+      Object.prototype.toString.call = () => { tampered++; return '[object Object]'; };
+      Object.prototype.__lookupGetter__.call = () => { tampered++; return undefined; };
+      Object.freeze(Object.prototype); Object.freeze(Array.prototype); Object.freeze(Function.prototype);`, context);
+    const out = runInContext('__exact_binary.keptReply({ tag: 0, value: [{ a: 1 }] }, null)', context);
+    expect(out).toBe('{"tag":0,"value":[{"a":1}]}');
+    expect(runInContext('tampered', context)).toBe(0);
+  }
+  // Null-proto, own "__proto__" data/getter, setter-only, sparse array, and cycle all match JSON.stringify.
+  {
+    const context = createContext({ __exact_bytes() {} });
+    runInContext(binary, context);
+    runInContext(`Object.freeze(Object.prototype); Object.freeze(Array.prototype);
+      const nullProto = Object.assign(Object.create(null), { a: 1, b: 'ok' });
+      const protoData = Object.defineProperty({}, '__proto__', { value: 42, enumerable: true });
+      globalThis.getterHits = 0;
+      const protoGetter = Object.defineProperty({}, '__proto__', { get() { getterHits++; return 7; }, enumerable: true });
+      const setterOnly = Object.defineProperty({ ok: true }, 'w', { set() {}, enumerable: true });
+      const sparse = [, 1, , 2];
+      globalThis.rows = [nullProto, protoData, protoGetter, setterOnly, sparse];`, context);
+    expect(reply(context)).toBe(plain(context));
+    // protoGetter was read once by keptReply and once by plain.
+    expect(runInContext('getterHits', context)).toBe(2);
+    runInContext('globalThis.cyc = {}; cyc.self = cyc;', context);
+    expect(() => runInContext('__exact_binary.keptReply({ tag: 0, value: cyc }, null)', context)).toThrow();
+  }
+});

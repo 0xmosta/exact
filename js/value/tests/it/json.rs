@@ -504,3 +504,275 @@ fn members_in_any_order_keep_the_last_of_a_repeated_key_as_serde_json_does() {
     let serde = serde_json::from_str::<serde_json::Value>(text).unwrap_err();
     assert_eq!(lean.to_string(), serde.to_string());
 }
+
+#[test]
+fn string_scanning_handles_every_escape_and_utf8_byte_at_every_word_offset() {
+    let specials: Vec<char> = (0u8..=0x1f)
+        .map(char::from)
+        .chain(['"', '\\', '\x7f', '\u{80}', 'é', '雨', '😀'])
+        .collect();
+    for ch in specials {
+        for prefix_len in 0..=16 {
+            for suffix_len in [0, 1, 7, 8, 9, 15, 16, 23] {
+                let mut s = String::with_capacity(prefix_len + 4 + suffix_len);
+                for _ in 0..prefix_len {
+                    s.push('a');
+                }
+                s.push(ch);
+                for _ in 0..suffix_len {
+                    s.push('z');
+                }
+                let mut written = String::new();
+                json::write_str(&s, &mut written);
+                let expected = serde_json::to_string(&s).unwrap();
+                assert_eq!(
+                    written, expected,
+                    "write_str mismatch for {ch:?} prefix={prefix_len} suffix={suffix_len}"
+                );
+                let parsed = json::parse(written.as_bytes()).unwrap();
+                assert_eq!(parsed, Json::String(s.clone()));
+                let direct =
+                    exact_js_value::from_json_text(&written, &exact_js_value::Shape::String)
+                        .unwrap();
+                assert_eq!(direct.as_str(), Some(s.as_str()));
+            }
+        }
+    }
+    // Unescaped raw control bytes inside a JSON string must fail at every SWAR offset.
+    for ctrl in 0u8..=0x1f {
+        for offset in 0..=16 {
+            let mut raw = Vec::with_capacity(offset + 4);
+            raw.push(b'"');
+            raw.resize(1 + offset, b'x');
+            raw.push(ctrl);
+            raw.extend_from_slice(b"tail\"");
+            let ours = json::parse(&raw).unwrap_err();
+            let theirs = serde_json::from_slice::<serde_json::Value>(&raw).unwrap_err();
+            assert_eq!(
+                ours.to_string(),
+                theirs.to_string(),
+                "ctrl=0x{ctrl:02x} offset={offset}"
+            );
+        }
+    }
+}
+
+#[test]
+fn streaming_encode_text_matches_dom_encode_across_shapes_orders_and_errors() {
+    use exact_js_value::Shape;
+    use exact_plan::Value;
+
+    let check = |value: &Value, shape: &Shape, label: &str| {
+        let dom = json::encode(value, shape).map(|j| j.text());
+        let direct = json::encode_text(value, shape);
+        assert_eq!(direct, dom, "{label}");
+        let mut out = String::from("prefix:");
+        let written = json::write_value(value, shape, &mut out);
+        match (&dom, &written) {
+            (Ok(expected), Ok(())) => assert_eq!(&out["prefix:".len()..], expected, "{label}"),
+            (Err(expected), Err(actual)) => {
+                assert_eq!(actual, expected, "{label}");
+                assert_eq!(out, "prefix:", "{label}: buffer must truncate on error");
+            }
+            _ => panic!("{label}: dom={dom:?}, written={written:?}"),
+        }
+    };
+
+    let unsorted = Shape::Record(vec![
+        ("zeta".into(), Shape::String),
+        ("alpha".into(), Shape::Number),
+        ("mid".into(), Shape::Option(Box::new(Shape::Bool))),
+        ("quote\"key".into(), Shape::String),
+    ]);
+    let rows = Value::list(
+        (0..8)
+            .map(|i| {
+                Value::record(vec![
+                    Value::str(if i % 2 == 0 {
+                        "plain text"
+                    } else {
+                        "line\n\"quoted\"\\é😀"
+                    }),
+                    Value::Number(if i == 0 { -0.0 } else { f64::from(i) * 1.5 }),
+                    Value::Option((i % 3 != 0).then(|| std::rc::Rc::new(Value::Bool(i % 2 == 0)))),
+                    Value::str("v"),
+                ])
+            })
+            .collect(),
+    );
+    check(
+        &rows,
+        &Shape::List(Box::new(unsorted.clone())),
+        "unsorted list",
+    );
+
+    let sorted = Shape::Record(vec![
+        ("a".into(), Shape::Number),
+        ("b".into(), Shape::Bool),
+        ("c".into(), Shape::String),
+    ]);
+    let sorted_rows = Value::list(
+        (0..6)
+            .map(|i| {
+                Value::record(vec![
+                    Value::Number(f64::from(i)),
+                    Value::Bool(true),
+                    Value::str("ok"),
+                ])
+            })
+            .collect(),
+    );
+    check(&sorted_rows, &Shape::List(Box::new(sorted)), "sorted list");
+
+    // Wide record (> 16 fields) in descending key order exercises heap `RecordOrder` and `QuotedKeys`.
+    let wide = Shape::Record(
+        (0..20)
+            .rev()
+            .map(|i| (format!("f{i:02}"), Shape::Number))
+            .collect(),
+    );
+    let wide_rows = Value::list(
+        (0..5)
+            .map(|r| {
+                Value::record(
+                    (0..20)
+                        .map(|i| Value::Number(f64::from(r * 20 + i)))
+                        .collect(),
+                )
+            })
+            .collect(),
+    );
+    check(
+        &wide_rows,
+        &Shape::List(Box::new(wide)),
+        "wide descending list",
+    );
+
+    // Duplicate field names keep last value, and validate overwritten fields in declared order.
+    let dup = Shape::Record(vec![
+        ("b".into(), Shape::Number),
+        ("a".into(), Shape::String),
+        ("b".into(), Shape::Bool),
+    ]);
+    check(
+        &Value::record(vec![
+            Value::Number(1.0),
+            Value::str("ok"),
+            Value::Bool(true),
+        ]),
+        &dup,
+        "dup valid",
+    );
+    check(
+        &Value::record(vec![
+            Value::Number(f64::NAN),
+            Value::str("ok"),
+            Value::Bool(true),
+        ]),
+        &dup,
+        "dup invalid overwritten field",
+    );
+
+    // Declared-order error precedence when two fields fail in an unsorted record:
+    // field 0 ("zeta") is wrong shape, field 1 ("alpha") is non-finite.
+    check(
+        &Value::record(vec![
+            Value::Bool(false),
+            Value::Number(f64::INFINITY),
+            Value::Option(None),
+            Value::str("x"),
+        ]),
+        &unsorted,
+        "unsorted declared-order error precedence",
+    );
+    // Reverse: field 0 is non-finite, field 1 is wrong shape.
+    let rev_err = Shape::Record(vec![
+        ("z".into(), Shape::Number),
+        ("a".into(), Shape::Number),
+    ]);
+    check(
+        &Value::record(vec![Value::Number(f64::NAN), Value::Bool(true)]),
+        &rev_err,
+        "unsorted declared-order nan before wrong type",
+    );
+    check(
+        &Value::record(vec![Value::Number(1.0)]),
+        &unsorted,
+        "field count mismatch",
+    );
+
+    // Small record list (< 4 rows: exercises `quoted_keys = None`).
+    let short_rows = Value::list(vec![
+        Value::record(vec![
+            Value::str("a"),
+            Value::Number(1.0),
+            Value::Option(None),
+            Value::str("x"),
+        ]),
+        Value::record(vec![
+            Value::str("b"),
+            Value::Number(2.0),
+            Value::Option(Some(std::rc::Rc::new(Value::Bool(true)))),
+            Value::str("y"),
+        ]),
+    ]);
+    check(
+        &short_rows,
+        &Shape::List(Box::new(unsorted.clone())),
+        "short unsorted list (<4 rows)",
+    );
+
+    // Error on row > 0 with QuotedKeys active (list length >= 4), plus non-record item in List(Record).
+    let bad_later_row = Value::list(
+        (0..5)
+            .map(|i| {
+                Value::record(vec![
+                    Value::str("ok"),
+                    Value::Number(if i == 3 { f64::NAN } else { f64::from(i) }),
+                    Value::Option(None),
+                    Value::str("v"),
+                ])
+            })
+            .collect(),
+    );
+    check(
+        &bad_later_row,
+        &Shape::List(Box::new(unsorted.clone())),
+        "error on row 3 with QuotedKeys",
+    );
+    let non_record_item = Value::list(vec![
+        Value::record(vec![
+            Value::str("ok"),
+            Value::Number(1.0),
+            Value::Option(None),
+            Value::str("v"),
+        ]),
+        Value::Number(99.0),
+    ]);
+    check(
+        &non_record_item,
+        &Shape::List(Box::new(unsorted)),
+        "non-record item in list of records",
+    );
+
+    // Wide (> 16 field) record with duplicate keys and errors.
+    let mut wide_dup_fields: Vec<(String, Shape)> = (0..18)
+        .rev()
+        .map(|i| (format!("k{i:02}"), Shape::Number))
+        .collect();
+    wide_dup_fields.push(("k05".into(), Shape::Bool));
+    let wide_dup = Shape::Record(wide_dup_fields);
+    let mut wide_dup_vals: Vec<Value> = (0..18).map(|i| Value::Number(f64::from(i))).collect();
+    wide_dup_vals.push(Value::Bool(true));
+    check(
+        &Value::record(wide_dup_vals.clone()),
+        &wide_dup,
+        "wide dup valid",
+    );
+    wide_dup_vals[12] = Value::Number(f64::NAN);
+    check(
+        &Value::record(wide_dup_vals),
+        &wide_dup,
+        "wide dup invalid overwritten field",
+    );
+}
