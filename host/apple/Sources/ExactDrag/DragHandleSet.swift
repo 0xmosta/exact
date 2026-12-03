@@ -46,6 +46,7 @@ final class DragHandleSet: DragHandles {
 
     #if EXACT_AGENT
     func transformClip(_ id: UInt32) -> UInt32? { transform[id]?.clip }
+    var transformHandles: [UInt32] { transform.keys.sorted() }
     #endif
 }
 

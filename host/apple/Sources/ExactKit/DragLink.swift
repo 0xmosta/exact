@@ -48,6 +48,8 @@ package protocol DragHandles: AnyObject {
     #if EXACT_AGENT
     /// The clip of `id`'s transform handle, if it is one.
     func transformClip(_ id: UInt32) -> UInt32?
+    /// The bound transform handles, in id order.
+    var transformHandles: [UInt32] { get }
     #endif
 }
 
@@ -60,6 +62,7 @@ final class NoDragHandles: DragHandles {
     func handles(_ id: UInt32) -> Bool { false }
     #if EXACT_AGENT
     func transformClip(_ id: UInt32) -> UInt32? { nil }
+    var transformHandles: [UInt32] { [] }
     #endif
 }
 

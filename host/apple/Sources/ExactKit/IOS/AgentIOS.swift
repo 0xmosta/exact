@@ -835,7 +835,7 @@ extension Agent {
         // before what the lift does (DOM's order), as `PointerRecognizer`
         // hears a real touch before the node does; a held contact's lift
         // sends its own (`fingerPhase`).
-        let fingers = Agent.fingerPath(from: hit)
+        var fingers = Agent.fingerPath(from: hit)
         // On a module's own view, what Contract hears of a finger (a press,
         // a pointer listener) is delivered; with nothing to hear it, refused.
         let unreached = plain && reach.action == nil ? moduleTouch(hit) : nil
@@ -843,6 +843,8 @@ extension Agent {
         // An iPad's hardware keys held through the tap (gallery F20).
         let held = Agent.heldPrefix(req)
         MainActor.assumeIsolated { HeldState.input(at: hit) } // the finger lands where its hit was checked: a held node there lets go (HeldState.swift)
+        // UIKit resolves the hit view's pointer path and its press after a handle's down (`touchesBegan`, after `shouldReceive`).
+        if passingDown(at: p), hit.window != nil { reach = fingerReach(hit, at: p); fingers = Agent.fingerPath(from: hit) }
         fingerPointer(.down, fingers, at: p, held: held)
         reach.rearm(presenter)
         fingerPointer(.up, fingers, at: p, held: held)
@@ -977,6 +979,10 @@ extension Agent {
         if presenter.flightHost.hasFlyingAncestor(v) {
             return "it is in an active sharedElement flight (flight views take no touches until they land; run `clock settle` first)"
         }
+        // A passing handle is never the hit view: a touch here still begins its pan and pinch
+        // (PassingHandleIOS.swift). Another session's node under it stays a cover: a tap addresses its hit by node id.
+        if Agent.enclosing(hit).first.map({ presenter.views[$0.id] === $0 }) ?? true,
+           presenter.passingHandles(at: p, in: hit.window).contains(where: { $0 === v }) { return nil }
         return Agent.covers(hit, at: location)
     }
 

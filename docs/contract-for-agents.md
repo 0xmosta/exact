@@ -7643,6 +7643,16 @@ canvas that takes input. A disabled node presses nothing (on the web only a
 disabled form control: `disabled` on a box means nothing there). On iOS without
 `--touch platform` a refused tap has still dismissed, or begun to open, a
 painted popover, as the tap's first step.
+
+On iOS a `transformDragFor` handle that is not a button, a text field or a
+textarea and has no `press`, `dblclick`, `contextmenu`, `pointermove`,
+`pointerup` or `pointercancel` handler takes a touch only once it moves: a tap
+in it reaches what is under it, and the handle still hears that touch's
+`pointerdown`. A tap that names such a handle lands there: its reply's
+`pressed` names what it pressed under the handle (`null` when nothing there
+takes a press), and with `--touch platform` its `landed` names the node the
+touch landed on.
+
 `type` on a control sets it as a person choosing would, with `input` then
 `change`: a `select` takes an option's value or its label, a date, time or
 `datetime-local` input its HTML value (`2026-10-09`, `14:00`,

@@ -19,7 +19,7 @@ extension NodeView {
     }
     /// The handle a hit test is asked for as if it took touches itself.
     private static weak var probing: NodeView?
-    /// Whether this handle is hit as itself: `hitTest` lets a passing handle through.
+    /// Whether `hitTest` lets a touch pass through this handle.
     package var passesHit: Bool { passesTaps && Self.probing !== self }
     /// Whether a touch at `point` (window points) would hit this handle as
     /// itself: nothing above it there, it shown and taking touches.
@@ -29,6 +29,8 @@ extension NodeView {
         defer { Self.probing = nil }
         return window.hitTest(point, with: nil) === self
     }
+    /// Whether a touch that begins in this passing handle sends it `pointerdown`.
+    var hearsPassingDown: Bool { handlers.contains("pointerdown") && !disabled && !inert }
     private var transformGestures: [UIGestureRecognizer] { [transformRecognizer, transformContact?.pinchRecognizer].compactMap { $0 } }
     /// The transform drag's pan and pinch on the window for a passing
     /// handle, else on the handle itself.
@@ -54,7 +56,7 @@ extension NodeView {
         guard gesture === transformRecognizer else { return true }
         passingTouch = touch
         transformContact?.panReceived(touch, at: touch.location(in: window))
-        if handlers.contains("pointerdown"), !disabled, !inert {
+        if hearsPassingDown {
             let point = touch.location(in: self), box = contentBox(), client = presenter?.client(touch.location(in: nil)) ?? .zero
             presenter?.pointer(id, .down, PointerSample(x: Double(point.x - box.minX), y: Double(point.y - box.minY), buttons: 1, pressure: 0.5,
                                                         type: "touch", id: 2, clientX: Double(client.x), clientY: Double(client.y)))
@@ -69,6 +71,25 @@ extension NodeView {
         return true
     }
 }
+
+#if EXACT_AGENT
+extension NodeView {
+    /// Whether a touch at `point` (window points) begins in this passing
+    /// handle, the hit view being what is under it. A raw-input canvas's
+    /// touch reaches no handle (`gestureRecognizer(_:shouldReceive:)`).
+    func passingTakes(at point: CGPoint) -> Bool {
+        passesTaps && wouldTake(at: point) && !CanvasInputs.owns(window?.hitTest(point, with: nil))
+    }
+}
+
+extension Presenter {
+    /// The passing handles in `window` that a touch at `point` (its points) begins in.
+    func passingHandles(at point: CGPoint, in window: UIWindow?) -> [NodeView] {
+        guard let window else { return [] }
+        return drags.transformHandles.compactMap { views[$0] }.filter { $0.window === window && $0.passingTakes(at: point) }
+    }
+}
+#endif
 #elseif os(tvOS)
 import UIKit
 
@@ -78,4 +99,10 @@ extension NodeView {
     package func detachTransformGestures() {}
     func passingReceive(_ gesture: UIGestureRecognizer, _ touch: UITouch) -> Bool? { nil }
 }
+
+#if EXACT_AGENT
+extension Presenter {
+    func passingHandles(at point: CGPoint, in window: UIWindow?) -> [NodeView] { [] }
+}
+#endif
 #endif

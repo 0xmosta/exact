@@ -182,6 +182,9 @@ extension Agent {
     func nativePointer(_ node: NodeView, request: [String: Any], at point: CGPoint? = nil) -> Bool {
         let snapshot = HeldNode(node)
         let positioned = ["at", "x", "y"].contains { request[$0] != nil }
+        // A finger lands only at a point the activation drew, given here or found
+        // below: a tab in More's list or an unrevealed swipe action has none.
+        var lands = point != nil
         var point = point
         if positioned || point == nil {
             // The tap already checked coverage. Waiting for UIKit again here
@@ -190,10 +193,12 @@ extension Agent {
             if let (control, segment) = presenter.segments.drawn(node) { frame = box(control, region: segment) }
             else if case .success(let item)? = barItem(node) { frame = box(item.bar, region: item.item) }
             else if case .success(let tab)? = tabItem(node) { frame = box(tab) }
+            lands = lands || frame != nil
             point = tapPoint(request, node: node, drawn: frame).map(windowPoint)
         }
-        let at = point ?? windowPoint(.zero)
-        let path = Agent.fingerPath(from: node), held = Agent.heldPrefix(request)
+        let at = point ?? windowPoint(.zero), held = Agent.heldPrefix(request)
+        if lands { passingDown(at: at) }
+        let path = Agent.fingerPath(from: node) // after a handle's down, as `touchesBegan` resolves it
         fingerPointer(.down, path, at: at, held: held)
         fingerPointer(.up, path, at: at, held: held)
         return snapshot.live(in: presenter) != nil && !node.disabled && !node.inert && node.window != nil
@@ -227,6 +232,25 @@ extension Agent {
                 if presenter.propagationStopped { break }
             }
         }
+    }
+
+    /// The `pointerdown` a finger landing at `window` (a window point) sends
+    /// each passing handle it begins in, as `passingReceive` sends a real
+    /// touch's: before the hit view's, without the modifiers, and in a
+    /// dispatch of its own, so stopping one does not stop the other. Each
+    /// handle is asked again at its turn: an earlier one's handler may have
+    /// hidden or covered it. Returns whether any heard it.
+    @discardableResult
+    func passingDown(at window: CGPoint) -> Bool {
+        var heard = false
+        #if os(iOS)
+        for snapshot in presenter.passingHandles(at: window, in: presenter.viewport.window).map(HeldNode.init) {
+            guard let handle = snapshot.live(in: presenter), handle.hearsPassingDown, handle.passingTakes(at: window) else { continue }
+            heard = true
+            presenter.propagating { presenter.pointer(handle.id, .down, fingerSample(.down, handle, at: window, held: "")) }
+        }
+        #endif
+        return heard
     }
 
     private func fingerSample(_ kind: PointerKind, _ node: NodeView, at window: CGPoint, held: String) -> PointerSample {
@@ -537,7 +561,8 @@ extension Agent {
             // lands (a button inside the named row), when that is in the target.
             let p = windowPoint(at), seen = win.hitTest(p, with: nil)
             let hit = seen.flatMap { $0 === v || $0.isDescendant(of: v) ? $0 : nil } ?? v
-            let reach = Agent.heldReach(from: hit, x: p.x)
+            // A passing handle the touch begins in is offered it too, from the window (PassingHandleIOS.swift).
+            let reach = presenter.passingHandles(at: p, in: win).isEmpty ? Agent.heldReach(from: hit, x: p.x) : .contested
             guard case .pan(let node) = reach else {
                 // A drag's contact (`pan`) is a pan's or none: a finger held elsewhere moves nothing.
                 if req["pan"] != nil { return nil }
