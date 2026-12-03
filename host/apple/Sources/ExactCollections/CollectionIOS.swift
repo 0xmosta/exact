@@ -53,10 +53,10 @@ extension CollectionHost {
         // Layout's box, not the one drawn on the pixel grid (`PixelGridIOS.swift`): the runner lays rows to it.
         // What it draws through (`drawnThrough`), the page band or the kernel's reach, is port, and on its main axis padding
         let horizontal = entries[id]?.snapshot.horizontal ?? false
-        let bounds = node.layoutBounds, insets = scroll.adjustedContentInset, outset = node.scrollOutset
+        let bounds = node.layoutBounds, insets = scroll.adjustedContentInset, portInsets = node.scrollPortInsets(scroll), outset = node.scrollOutset
         let through = drawnThrough(id, node, scroll)
         let records = rowRecords(id)
-        let key = CollectionRecords.Port(bounds: bounds, insets: insets, outset: outset, through: through)
+        let key = CollectionRecords.Port(bounds: bounds, insets: portInsets, outset: outset, through: through)
         let at = (animating.contains(id) ? owedTargets[id] ?? animationTargets[id] : nil) ?? scroll.contentOffset
         if records?.port == key, var facts = records?.facts {
             facts.offset = Double(listOffset(node, at: at, insets: insets, through: through, horizontal: horizontal, content: records!.content))
@@ -69,8 +69,8 @@ extension CollectionHost {
         }
         // The physical port is the scroll view's frame, page bands and reach included, less the part of each inset it
         // does not draw through. What it draws through on its main axis is padding before and after the rows.
-        let portWidth = max(0, bounds.width + outset.left + outset.right - (insets.left - through.left) - (insets.right - through.right))
-        let portHeight = max(0, bounds.height + outset.top + outset.bottom - (insets.top - through.top) - (insets.bottom - through.bottom))
+        let portWidth = max(0, bounds.width + outset.left + outset.right - (portInsets.left - through.left) - (portInsets.right - through.right))
+        let portHeight = max(0, bounds.height + outset.top + outset.bottom - (portInsets.top - through.top) - (portInsets.bottom - through.bottom))
         guard portWidth.isFinite, portHeight.isFinite else { return nil }
         // Animating to a smooth correction: where it is headed is the port
         // the runner plans from (`CollectionHost.animating`).

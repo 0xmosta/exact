@@ -43,9 +43,10 @@ package struct ScrollInsetsIOS: Equatable {
     /// navigation bar collapses its large title with, which its top indicator takes for the title's part (D14). A
     /// scroll view the writer has written keeps its inputs, so a padding mask's change writes it again
     /// (`ScrollView.paddingInset`).
+    @discardableResult
     package static func write(_ scroll: UIScrollView, in owner: UIView, terms: Terms, rows: Rows,
-                              held: [CGFloat] = [0, 0, 0, 0], consumed lent: [CGFloat]? = nil, title: CGFloat? = nil) {
-        guard let window = scroll.window, scroll.isDescendant(of: owner) else { return }
+                              held: [CGFloat] = [0, 0, 0, 0], consumed lent: [CGFloat]? = nil, title: CGFloat? = nil) -> Bool {
+        guard let window = scroll.window, scroll.isDescendant(of: owner) else { return false }
         (scroll as? any SafeIndicators)?.rewrite = { [weak scroll, weak owner] in
             guard let scroll, let owner else { return }
             write(scroll, in: owner, terms: terms, rows: rows, held: held, consumed: lent, title: title)
@@ -94,6 +95,7 @@ package struct ScrollInsetsIOS: Equatable {
             (scroll as? ScrollView)?.kept(under: now)
             (scroll as? any SafeIndicators)?.written = Baseline(of: scroll)
         }
+        return true
     }
 
     /// Gives a scroll view the writer holds back as its first write found it, once the kernel withdraws its terms (LLP
@@ -299,16 +301,18 @@ extension NodeView {
     /// padding and footer space (`mountNativeScrollView`), held (LLP 1123 D13, D14). A scroll view that enters a window
     /// later writes its insets then (`didMoveToWindow`). With its terms withdrawn, it reaches nothing and the writer
     /// gives it back as it found it (`ScrollInsetsIOS.release`).
-    package func writeTerms() {
-        guard let sv = scrollView else { return }
+    @discardableResult
+    package func writeTerms() -> Bool {
+        guard let sv = scrollView else { return false }
         guard let terms = extras?.scrollTerms else {
+            presenter?.pinnedRoom.forget(sv, node: self)
             if reach != .zero { setReach(.zero) } else { placeScroll(sv) }
             ScrollInsetsIOS.release(sv)
-            return
+            return false
         }
         let reach = ScrollInsetsIOS.edgeInsets(terms.reach)
         if !reachGiven || self.reach != reach { setReach(reach) } else { placeScroll(sv) }
-        guard let owner = ViewPresentation.controller(for: self, layout: true)?.view else { return }
+        guard let owner = ViewPresentation.controller(for: self, layout: true)?.view else { return false }
         let room = extras?.nativeScrollContentInsets ?? .zero
         // A keyboard toolbar's term stays out of the content's least height (`scrollFloor`), so short content rises only
         // by what the toolbar covers of it (LLP 1123 D7, `overlays-content`)
@@ -317,9 +321,9 @@ extension NodeView {
             more.keyboardInset = keyboard
             fitScroll()
         }
-        ScrollInsetsIOS.write(sv, in: owner, terms: terms, rows: ScrollInsetsIOS.Rows(style: style),
-                              held: ScrollInsetsIOS.edges(room.adding(UIEdgeInsets(top: 0, left: 0, bottom: extras?.pinnedRoom ?? 0, right: 0))),
-                              title: inlineTitleDepth)
+        return ScrollInsetsIOS.write(sv, in: owner, terms: terms, rows: ScrollInsetsIOS.Rows(style: style),
+                                     held: ScrollInsetsIOS.edges(room.adding(UIEdgeInsets(top: 0, left: 0, bottom: extras?.pinnedRoom ?? 0, right: 0))),
+                                     title: inlineTitleDepth)
     }
 
     /// Writes the terms its node kept to the scroll view it now has, with the batch's other scrollers: a new backend

@@ -260,7 +260,7 @@ extension Presenter {
     /// (`ListHosting.drawnThrough`).
     private static func drawn(_ band: UIEdgeInsets, _ v: NodeView, _ sv: UIScrollView) -> Bool {
         guard let lists = v.presenter?.collections, lists.owns(v.id) else { return true }
-        let i = sv.adjustedContentInset, o = v.reachesDown ? v.scrollOutset : .zero
+        let i = v.scrollPortInsets(sv), o = v.reachesDown ? v.scrollOutset : .zero
         let through = lists.drawnThrough(v.id) ?? v.scrollDrawnThrough(sv)
         let port = v.bounds.height + o.top + o.bottom - (i.top - through.top) - (i.bottom - through.bottom)
         return band.top <= port + 0.5 && band.bottom <= port + 0.5

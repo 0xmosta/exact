@@ -608,6 +608,7 @@ extension NodeView {
     /// list's scroll, with its delegate detached while it resets.
     func recycleScroll() {
         guard let sv = scroll else { return }
+        presenter?.pinnedRoom.forget(sv, node: self)
         resetScrollSnap()
         dropZoom()
         let delegate = sv.delegate

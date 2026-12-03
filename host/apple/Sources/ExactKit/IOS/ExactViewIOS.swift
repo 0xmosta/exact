@@ -39,7 +39,7 @@ public final class ExactView: UIView {
     private(set) var fitPending = false
     /// A fit owed when the presenter finishes applying its batch
     private var fitAfterBatch = false
-    private var fitting = false
+    private(set) var fitting = false
     /// The canvas's colour, which this view shows wherever the viewport does
     /// not reach (`paintUnderKeys`).
     private var canvas: UIColor?
@@ -149,6 +149,9 @@ public final class ExactView: UIView {
                 MainActor.assumeIsolated {
                     // Reconcile after UIKit finishes handing focus to the next responder
                     self?.setNeedsLayout()
+                    DispatchQueue.main.async { [weak self] in
+                        self?.session.presenter.reconcileWriterHeldPinnedRoom()
+                    }
                 }
             }
         }
@@ -561,7 +564,7 @@ public final class ExactView: UIView {
         let overlap = presenter.dialogs.top == nil ? covered : 0
         presenter.setKeyboardInset(overlap)
         presenter.keyboardToolbars.ride(overlap: overlap)
-        if top == nil { presenter.pinnedRoom.release() }
+        if top == nil { presenter.pinnedRoom.release(writerHeld: !presenter.keyboardShownForEditor) }
         return (top, oldTop != presenter.keyboardTop || oldOverlap != presenter.keyboardInset)
     }
 
@@ -583,8 +586,9 @@ public final class ExactView: UIView {
             return
         }
         fitting = true
-        defer { fitting = false }
         fitSession(boot: boot)
+        fitting = false
+        if session.state != .destroyed { session.presenter.owners.finishFitReveal() }
     }
 
     private func fitSession(boot: Bool = true) {
@@ -839,7 +843,8 @@ public final class ExactView: UIView {
         }
         if keyboard.changed || resized {
             presenter.menus.rehostPopovers()
-            presenter.revealEditorAsTheKeysMove()
+            if session.fillInFlight { presenter.owners.revealOnceTold() }
+            if presenter.revealEditorAsTheKeysMove() { presenter.owners.clearDeferredTermsChanged() }
         }
         paintUnderKeys()
     }

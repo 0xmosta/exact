@@ -157,9 +157,12 @@ extension Presenter {
 
     /// Reveals the field being edited as the keys move, unless it is in a
     /// presentation, whose editor waits for the keys to settle
-    /// (`keyboardSettled`).
-    func revealEditorAsTheKeysMove() {
-        if editor.map({ !modals.mounts($0) }) ?? true { revealFocusedEditor() }
+    /// (`keyboardSettled`); returns whether it ran the reveal.
+    @discardableResult
+    func revealEditorAsTheKeysMove() -> Bool {
+        guard editor.map({ !modals.mounts($0) }) ?? true else { return false }
+        revealFocusedEditor()
+        return true
     }
 
     #if !os(tvOS)
@@ -172,7 +175,7 @@ extension Presenter {
     @objc func keyboardSettled(_ n: Notification) {
         updateKeyboardEndFrame(from: n)
         refitKeyboard()
-        guard keyboardTop != nil else { return }
+        guard keyboardShownForEditor else { return }
         owners.revealOnceTold()
     }
     #endif
@@ -188,7 +191,11 @@ extension Presenter {
     /// wrapper: reveal its caret, not that wrapper's far edge. The input keeps
     /// its own internal scrolling.
     func revealFocusedEditor() {
-        guard let editor else { revealOwed = false; return }
+        guard let editor else {
+            revealOwed = false
+            pinnedRoom.releaseWriterHeld()
+            return
+        }
         // Hold the reveal while a finger drags the keyboard, whose offset is the finger's, and run it as the drag ends
         guard !interactiveKeyboardDrag else { holdReveal(); return }
         revealOwed = false
@@ -209,7 +216,7 @@ extension Presenter {
 
     /// Reveal after native blocks and any pending list fill have settled.
     func revealSettledEditor() {
-        guard keyboardTop != nil else { return }
+        guard keyboardShownForEditor else { return }
         if ExactEnv.agentFreezes { revealFocusedEditor() } else { UIView.animate(withDuration: 0.25) { self.revealFocusedEditor() } }
     }
 }
@@ -256,6 +263,8 @@ package final class OwnerBlocks {
     private var resetting = false
     /// The reveal of the field being edited waits for the next telling (`revealOnceTold`).
     private(set) var revealOwed = false
+    /// Whether a keyboard frame transition is in flight between `keyboardWillChangeFrame` and `keyboardDidChangeFrame`/`keyboardWillHide`.
+    var keyboardTransitioning = false
     /// The native changes whose sample the next telling brings (`ExactSession.nativeChange`).
     private var awaiting: [PersonAct] = []
     private var viewChanges = 0
@@ -324,7 +333,7 @@ package final class OwnerBlocks {
     /// The scrollers to write from their terms once the batch's frames stand (`writeScrollers`): those whose terms the
     /// batch brought or withdrew, whose box it moved, whose rows it changed, and those a new scroll view or a window
     /// took kept terms for, in the order asked, with the set of them, and the buffer a drain walks.
-    private var termsCame: [UInt32] = [], termsQueued: Set<UInt32> = [], draining: [UInt32] = []
+    private var termsCame: [UInt32] = [], termsQueued: Set<UInt32> = [], draining: [UInt32] = [], termsChanged: Set<UInt32> = [], deferredTermsChanged: Set<UInt32> = []
 
     /// Under the owner layout, the owners' updates sampled with these blocks and the session's update where it changed,
     /// framed to go with the blocks in one call, which the kernel lays out once (LLP 1123 D2; the amendment of
@@ -390,6 +399,52 @@ package final class OwnerBlocks {
             for (_, _, v) in nodes.sorted(by: { ($0.1, $0.0) < ($1.1, $1.0) }) { v.writeTerms() }
             draining.removeAll(keepingCapacity: true)
         }
+        if !termsChanged.isEmpty {
+            let changed = termsChanged
+            termsChanged.removeAll(keepingCapacity: true)
+            presenter.afterBatch { [weak self, weak presenter] in
+                guard let self, let presenter else { return }
+                if presenter.session?.view?.fitting == true {
+                    self.deferredTermsChanged.formUnion(changed)
+                    return
+                }
+                self.revealForTermsChanged(changed)
+            }
+        }
+        #endif
+    }
+
+    #if os(iOS) || os(tvOS)
+    private func revealForTermsChanged(_ changed: Set<UInt32>) {
+        guard presenter.keyboardShownForEditor, let editor = presenter.editor else { return }
+        guard !presenter.modals.mounts(editor) || !keyboardTransitioning else { return }
+        let matching = changed.compactMap { id -> NodeView? in
+            guard let node = presenter.views[id], editor.isDescendant(of: node) else { return nil }
+            return node
+        }
+        guard !matching.isEmpty else { return }
+        guard !matching.contains(where: { node in
+            guard let sv = node.scrollView else { return false }
+            return sv.isTracking || sv.isDragging || sv.isDecelerating
+        }) else { return }
+        if presenter.interactiveKeyboardDrag { presenter.holdReveal() } else { presenter.revealSettledEditor() }
+    }
+    #endif
+
+    /// Drops `pinnedDepth`-change reveals queued during `ExactView.fit()` once `fitSession` has already revealed.
+    func clearDeferredTermsChanged() {
+        #if os(iOS) || os(tvOS)
+        deferredTermsChanged.removeAll(keepingCapacity: true)
+        #endif
+    }
+
+    /// Runs any `pinnedDepth`-change reveals deferred while `ExactView.fit()` was active.
+    func finishFitReveal() {
+        #if os(iOS) || os(tvOS)
+        guard !deferredTermsChanged.isEmpty else { return }
+        let changed = deferredTermsChanged
+        deferredTermsChanged.removeAll(keepingCapacity: true)
+        revealForTermsChanged(changed)
         #endif
     }
 
@@ -420,8 +475,11 @@ package final class OwnerBlocks {
             return
         }
         guard let v = presenter.views[op.id] else { return }
-        v.more.scrollTerms = ScrollTerms(reply: op.payload)
+        let oldTerms = v.extras?.scrollTerms
+        let nextTerms = ScrollTerms(reply: op.payload)
+        v.more.scrollTerms = nextTerms
         if v.scrollView != nil { write(op.id) }
+        if oldTerms?.pinnedDepth != nextTerms?.pinnedDepth { termsChanged.insert(op.id) }
     }
 
     /// Writes scroller `id` from its terms with the batch's other scrollers (`writeScrollers`), or now outside a batch.
@@ -837,8 +895,11 @@ package final class OwnerBlocks {
         termsCame.removeAll()
         termsQueued.removeAll()
         draining.removeAll()
+        termsChanged.removeAll()
+        deferredTermsChanged.removeAll()
         #endif
         revealOwed = false
+        keyboardTransitioning = false
     }
 }
 

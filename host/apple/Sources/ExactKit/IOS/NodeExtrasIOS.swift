@@ -703,11 +703,13 @@ extension NodeView {
         let o = scrollOutset, sides = reachGiven ? .zero : (sv as? GroupedScroller)?.ownSides ?? .zero
         return bounds.inset(by: UIEdgeInsets(top: -o.top, left: -o.left - sides.left, bottom: -o.bottom, right: -o.right - sides.right))
     }
-    /// Native padding and footer space are content, unlike a bar or keyboard.
+    /// Native padding, footer space, and D14's temporary reveal room (`pinnedRoom`) are content-only,
+    /// moving the scroll range without shrinking the scrollport (LLP 1123, "The writer").
     package func scrollPortInsets(_ sv: UIScrollView) -> UIEdgeInsets {
         let inset = sv.adjustedContentInset, content = extras?.nativeScrollContentInsets ?? .zero
+        let room = extras?.pinnedRoom ?? 0
         return UIEdgeInsets(top: inset.top - content.top, left: inset.left - content.left,
-                            bottom: inset.bottom - content.bottom, right: inset.right - content.right)
+                            bottom: inset.bottom - content.bottom - room, right: inset.right - content.right)
     }
     /// Its scrollport in `sv`'s bounds: `sv` less those insets, empty where they overlap (CSS's `clientWidth` and
     /// `clientHeight` never go below zero).

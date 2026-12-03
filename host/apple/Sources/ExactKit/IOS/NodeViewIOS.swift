@@ -1230,6 +1230,7 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
         }
         if !scrolls || groupedOwner, let sv = scroll {
             if groupedOwner { retainScrollPosition(from: sv) }
+            presenter?.pinnedRoom.forget(sv, node: self)
             dropZoom()
             KeyboardDrag.bind(sv, to: nil) // no longer the node's scroller
             // Neither axis scrolls any more: the children come back out.

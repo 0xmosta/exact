@@ -79,7 +79,7 @@ extension NodeView {
         // again, as a browser scrolls a field into view as it is typed into,
         // so a hint the edit put under the field is not left under the keys
         // (water-tracker's custom amount, LLP 1116.003 D2.1).
-        if let p = presenter, p.keyboardInset > 0, p.editor === self {
+        if let p = presenter, p.keyboardInset > 0 || p.keyboardShownForEditor, p.editor === self {
             if ExactEnv.agentFreezes { p.reveal(self) } else { UIView.animate(withDuration: 0.25) { p.reveal(self) } }
         }
     }
@@ -89,7 +89,7 @@ extension NodeView {
         // The keyboard is already up (another field had it): it will not
         // move, so this field is revealed here, as a browser scrolls a
         // newly focused field into view.
-        if let p = presenter, p.keyboardInset > 0 {
+        if let p = presenter, p.keyboardInset > 0 || p.keyboardShownForEditor {
             if ExactEnv.agentFreezes {
                 p.reveal(self)
             } else {
@@ -106,6 +106,11 @@ extension NodeView {
         if presenter?.editing === self { presenter?.editing = nil }
         presenter?.commitEdit(id, textField.text ?? "", change: handlers.contains("change"), endingEditing: true)
         presenter?.blur(id)
+        if let p = presenter {
+            DispatchQueue.main.async { [weak p] in
+                p?.reconcileWriterHeldPinnedRoom()
+            }
+        }
     }
 }
 #endif

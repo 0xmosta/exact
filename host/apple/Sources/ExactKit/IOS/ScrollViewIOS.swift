@@ -853,6 +853,7 @@ extension NodeView {
             more.nativeScrollContentInsets = view == nil ? .zero : contentInsets
         }
         guard extras?.nativeScrollView !== view else { return }
+        presenter?.pinnedRoom.forget(scrollView, node: self)
         resetScrollSnap()
         if pageBand != .zero { setPageBand(.zero) } // the scroll view leaving gives its band back (LLP 1130 D3)
         setSideReach(.zero)
