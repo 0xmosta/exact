@@ -53,33 +53,6 @@ impl Drop for Files {
     }
 }
 
-/// Whether this process runs the calling test alone. The test's own process
-/// starts one that does, fails if that one fails, and answers false. A
-/// capture is written and read through the process's one set of app
-/// directories (`picker::roots`), which each host booted with an app id
-/// replaces, so a test that names files there cannot share a process with a
-/// test that boots another app.
-fn alone() -> bool {
-    const CHILD: &str = "EXACT_SCREEN_CAPTURE_ALONE";
-    if std::env::var_os(CHILD).is_some() {
-        return true;
-    }
-    let name = std::thread::current().name().unwrap().to_owned();
-    let output = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", &name])
-        .env(CHILD, "1")
-        .output()
-        .unwrap();
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    // A name that matches no test succeeds with none run.
-    assert!(
-        output.status.success() && stdout.contains("1 passed"),
-        "{stdout}{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    false
-}
-
 fn two() -> Vec<Display> {
     fixtures(&json!([
         {"left":0,"top":0,"width":64,"height":40,"devicePixelRatio":1.25,
@@ -603,7 +576,7 @@ impl Package for SyntheticScreen {
 #[test]
 fn image_and_canvas_share_the_capture_allocation_only_while_the_file_matches() {
     use crate::presenter::{PainterChoice, Presenter};
-    if !alone() {
+    if !crate::own_process() {
         return;
     }
     let plan = crate::test_plan(
@@ -633,7 +606,7 @@ fn image_and_canvas_share_the_capture_allocation_only_while_the_file_matches() {
         k.node_by_key(k.find_by_test_id(id)[0]).unwrap().id
     };
     // Both readers have their answer: pixels, or a failure.
-    let settle = |p: &mut Presenter<StillCanvas>, pictures: usize| {
+    let settle = |p: &mut Presenter<StillCanvas>, file: &str, pictures: usize| {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
         p.wait_images(std::time::Duration::from_secs(30));
         while (p.images().pending() || p.images().bitmaps.len() < pictures)
@@ -641,7 +614,7 @@ fn image_and_canvas_share_the_capture_allocation_only_while_the_file_matches() {
         {
             p.wait_images(std::time::Duration::from_millis(50));
         }
-        assert!(!p.images().pending(), "the images settle");
+        assert!(!p.images().pending(), "the images settle: {file}");
     };
     for file in ["original", "replaced", "corrupted", "deleted"] {
         let (mut p, error) = Presenter::boot_with(
@@ -695,7 +668,7 @@ fn image_and_canvas_share_the_capture_allocation_only_while_the_file_matches() {
         p.run_commands(StillCanvas::default);
         p.type_text(named(&p, "path"), path).unwrap();
         let readable = matches!(file, "original" | "replaced");
-        settle(&mut p, if readable { 2 } else { 0 });
+        settle(&mut p, file, if readable { 2 } else { 0 });
         let cached = p.host().cached_canvas_image(path).cloned();
         let bitmaps = &p.images().bitmaps;
         if !readable {
@@ -733,7 +706,7 @@ fn image_and_canvas_share_the_capture_allocation_only_while_the_file_matches() {
         // A reader that comes after the file is gone does not get its pixels.
         std::fs::remove_file(&disk).unwrap();
         p.type_text(named(&p, "late"), "x").unwrap();
-        settle(&mut p, 0);
+        settle(&mut p, "original, then deleted", 0);
         let later = named(&p, "later");
         assert!(!p.images().bitmaps.contains_key(&later));
     }
@@ -742,7 +715,7 @@ fn image_and_canvas_share_the_capture_allocation_only_while_the_file_matches() {
 #[test]
 fn a_captures_pixels_reach_its_readers_in_the_turn_that_asks() {
     use crate::presenter::{PainterChoice, Presenter};
-    if !alone() {
+    if !crate::own_process() {
         return;
     }
     let plan = crate::test_plan(
@@ -820,7 +793,7 @@ fn a_captures_pixels_reach_its_readers_in_the_turn_that_asks() {
 #[test]
 fn a_still_no_view_shows_leaves_the_raster_cache() {
     use crate::presenter::{PainterChoice, Presenter};
-    if !alone() {
+    if !crate::own_process() {
         return;
     }
     let plan = crate::test_plan(
@@ -965,7 +938,7 @@ fn targeted_fixture_selects_before_quota_and_keeps_local_units() {
 
 #[test]
 fn the_painted_substitute_captures_the_looked_up_window_for_one_session() {
-    if !alone() {
+    if !crate::own_process() {
         return;
     }
     let context = Context::new(

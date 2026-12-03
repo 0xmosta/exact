@@ -569,6 +569,9 @@ fn a_rejected_capture_draw_preserves_the_file_and_stops_framing() {
 
 #[test]
 fn animated_canvas_repaints_on_display_ticks_without_focus_or_press() {
+    if !crate::own_process() {
+        return;
+    }
     let mut p = boot("animated-stop");
     let now = std::rc::Rc::new(std::cell::Cell::new(0.));
     let clock = now.clone();

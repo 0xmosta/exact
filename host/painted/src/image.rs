@@ -1258,7 +1258,8 @@ impl Images {
         // A package's picture is answered through the host's turn, not the
         // workers: nothing here to wait on.
         self.views.values().any(|v| {
-            (!self.boot_visible_only || v.visible && !v.errored)
+            !v.errored
+                && (!self.boot_visible_only || v.visible)
                 && !v.source.is_empty()
                 && !is_symbol(&v.source)
                 && !self.package.serves(&v.source)

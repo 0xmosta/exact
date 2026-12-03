@@ -273,7 +273,7 @@ impl std::ops::Deref for TestDir {
 /// Whether this is the child process the calling test runs alone in. The parent starts
 /// that child with a home of its own and returns false once it has passed. For a test
 /// that changes what the process shares (its `app:/` directories, its pad registry),
-/// which the tests beside it read.
+/// which the tests beside it read, and for one that names files under those directories.
 #[cfg(test)]
 pub(crate) fn own_process() -> bool {
     const CHILD: &str = "EXACT_PAINTED_OWN_PROCESS_TEST";

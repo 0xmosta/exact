@@ -703,6 +703,91 @@ fn an_over_long_source_given_again_after_a_symbol_errs_again() {
     until(&mut p, |s| s["errors"].as_f64() == Some(2.));
 }
 
+#[test]
+fn a_failed_image_stays_settled_when_a_later_image_reads_the_file() {
+    if !crate::own_process() {
+        return;
+    }
+    struct Files(PathBuf);
+    impl Drop for Files {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    let plan = crate::test_plan(
+        r#"component App
+  state path = ""
+  state late = false
+  state message = ""
+  action selectFile(value: string)
+    path = value
+  action showLate(value: string)
+    late = true
+  action failed(reason: string)
+    message = reason
+  view
+    column
+      input testId="path" value=path input=selectFile width=96 height=20
+      input testId="late" input=showLate width=96 height=20
+      image path testId="first" width=40 height=40 error=failed
+      if late
+        image path testId="later" width=40 height=40
+"#,
+    );
+    let (mut p, error) = Presenter::boot_with_fixture_fonts(
+        &plan,
+        (),
+        (300., 300.),
+        1.,
+        PathBuf::new(),
+        PainterChoice::Cpu,
+    )
+    .unwrap();
+    assert!(error.is_none(), "{error:?}");
+    let named = |p: &Presenter<()>, id: &str| {
+        let kernel = p.host().kernel();
+        kernel
+            .node_by_key(kernel.find_by_test_id(id)[0])
+            .unwrap()
+            .id
+    };
+
+    let directory = format!("exact-failed-image-{}", std::process::id());
+    let files = Files(crate::picker::roots()[2].join(&directory));
+    // What a killed run left, should its process id come round again.
+    let _ = std::fs::remove_dir_all(&files.0);
+    let picture = files.0.join("picture.png");
+    p.type_text(
+        named(&p, "path"),
+        &format!("app:/tmp/{directory}/picture.png"),
+    )
+    .unwrap();
+    p.wait_images(Duration::from_secs(30));
+    assert!(!p.images().pending(), "the missing image should settle");
+    assert_eq!(slots(&mut p)["message"].as_str(), Some("decode failed"));
+
+    std::fs::create_dir_all(&files.0).unwrap();
+    let mut pixmap = tiny_skia::Pixmap::new(8, 8).unwrap();
+    pixmap.fill(tiny_skia::Color::from_rgba8(0, 90, 200, 255));
+    std::fs::write(&picture, pixmap.encode_png().unwrap()).unwrap();
+    p.type_text(named(&p, "late"), "x").unwrap();
+    let later = named(&p, "later");
+    let reports = p.images.wait_until(Duration::from_secs(30), |images| {
+        images.bitmaps.contains_key(&later)
+    });
+    p.apply_image_results(reports);
+    assert!(
+        p.images().bitmaps.contains_key(&later),
+        "the later image should load"
+    );
+    assert!(
+        !p.images().pending(),
+        "the failed image should stay settled"
+    );
+    assert!(!p.images().bitmaps.contains_key(&named(&p, "first")));
+}
+
 /// A video's poster loads as an image's picture does and paints in its box,
 /// placed by `object-fit` (`contain`: 150×150 in the middle here), until the player shows its source's first frame; the video's natural
 /// size stays its video's (LLP 1042.001 D5).

@@ -247,13 +247,14 @@ impl Backend {
     ) -> Result<Arc<SourceOwner>, Refusal> {
         Workers::process().start();
         let is_app_file = name.starts_with("app:/");
-        let app_stamp = if is_app_file {
-            crate::picker::stamp(name)
-        } else {
-            None
-        };
+        let app_stamp = is_app_file.then(|| crate::picker::stamp(name)).flatten();
+        // An `app:/` file that is not there fails here, unread. An `app:/` source
+        // with no stamp therefore never holds a picture, and the file's readers
+        // share it until the file arrives with a stamp.
+        let missing_app_file = is_app_file && app_stamp.is_none();
         let mut state = self.state.lock().unwrap();
         let mut queued = false;
+        let mut failed = false;
         let mut stale_id = None;
         state.sources.retain(|_, source| source.strong_count() > 0);
         // Keep upgraded owners until AFTER releasing the index lock: their
@@ -264,7 +265,7 @@ impl Backend {
             .position(|s| s.generation == generation && s.name == name)
             .and_then(|idx| {
                 let source = &owners[idx];
-                if is_app_file && (app_stamp.is_none() || source.app_stamp != app_stamp) {
+                if source.app_stamp != app_stamp {
                     stale_id = Some(source.id);
                     state.sources.remove(&source.id);
                     owners.swap_remove(idx);
@@ -281,18 +282,20 @@ impl Backend {
             }
             Ok(source)
         } else if state.sources.len() >= SUBSCRIPTIONS + COLD_ENTRIES + 2
-            || owners
-                .iter()
-                .filter(|s| {
-                    // A download is bounded by the downloads' own admission.
-                    !s.remote.as_ref().is_some_and(|load| !load.settled())
-                        && matches!(
-                            *s.prepared.lock().unwrap(),
-                            Prepared::Queued | Prepared::Reading
-                        )
-                })
-                .count()
-                >= PENDING_JOBS
+            // (A missing file's source waits on no worker.)
+            || (!missing_app_file
+                && owners
+                    .iter()
+                    .filter(|s| {
+                        // A download is bounded by the downloads' own admission.
+                        !s.remote.as_ref().is_some_and(|load| !load.settled())
+                            && matches!(
+                                *s.prepared.lock().unwrap(),
+                                Prepared::Queued | Prepared::Reading
+                            )
+                    })
+                    .count()
+                    >= PENDING_JOBS)
         {
             Err(Refusal::QueueFull)
         } else if let Some(next) = state.next_source.checked_add(1) {
@@ -315,6 +318,11 @@ impl Backend {
                 Ok(None)
             };
             remote.map(|remote| {
+                let prepared = if missing_app_file {
+                    Prepared::Failed(Refusal::DecodeFailed)
+                } else {
+                    Prepared::Queued
+                };
                 let source = Arc::new(SourceOwner {
                     id: state.next_source,
                     generation,
@@ -322,7 +330,7 @@ impl Backend {
                     app_stamp,
                     assets: Arc::downgrade(assets),
                     canvas: Default::default(),
-                    prepared: Mutex::new(Prepared::Queued),
+                    prepared: Mutex::new(prepared),
                     wants: Default::default(),
                     remote,
                     transient: Default::default(),
@@ -331,7 +339,7 @@ impl Backend {
                 });
                 state.next_source = next;
                 state.sources.insert(source.id, Arc::downgrade(&source));
-                queued = true;
+                (queued, failed) = (!missing_app_file, missing_app_file);
                 source
             })
         } else {
@@ -345,6 +353,9 @@ impl Backend {
         // Header work is outside the decode gate; announce it after insertion.
         if queued {
             self.session.wake();
+        } else if failed {
+            // No worker reads it: its readers get the wake a worker's failure sends.
+            self.notify();
         }
         result
     }
@@ -940,6 +951,10 @@ mod tests {
 
     #[test]
     fn app_file_overwrite_removal_and_recreation_invalidate_cached_source() {
+        // `set_roots` moves the process's `app:/` directories.
+        if !crate::own_process() {
+            return;
+        }
         let base =
             std::env::temp_dir().join(format!("exact-painted-app-stamp-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
@@ -951,15 +966,26 @@ mod tests {
         std::fs::create_dir_all(&tmp).unwrap();
         crate::picker::set_roots(data, cache.clone(), tmp);
 
-        let backend = Backend::new();
+        // No worker reads this backend's sources: one that has failed failed at its ask.
+        let workers = Workers::isolated(Gate::with_limits(1, exact_raster::DELIVERY_CELLS));
+        let backend = Backend::for_workers_local(&workers);
         let assets = Arc::new(Assets::embedded(Default::default()));
         let generation = backend.generation();
         let path = "app:/cache/avatar.png";
         let disk = cache.join("avatar.png");
         let staging = cache.join("avatar.png.next");
 
-        // Missing -> created allocates a new source id.
+        // A missing file fails at its ask and wakes its readers, who share the
+        // failure until the file appears.
+        let revision = *backend.revision.lock().unwrap();
         let missing = backend.source(generation, path, &assets, false).unwrap();
+        assert!(matches!(
+            backend.prepared(missing.id),
+            Some(Prepared::Failed(Refusal::DecodeFailed))
+        ));
+        assert_eq!(*backend.revision.lock().unwrap(), revision + 1);
+        let shared = backend.source(generation, path, &assets, false).unwrap();
+        assert_eq!(shared.id, missing.id);
         std::fs::write(&disk, b"aaaa").unwrap();
         let first = backend.source(generation, path, &assets, false).unwrap();
         assert_ne!(first.id, missing.id);
@@ -978,8 +1004,10 @@ mod tests {
         std::fs::remove_file(&disk).unwrap();
         let removed = backend.source(generation, path, &assets, false).unwrap();
         assert_ne!(removed.id, replaced.id);
+        let gone = backend.source(generation, path, &assets, false).unwrap();
+        assert_eq!(gone.id, removed.id);
 
-        drop((missing, first, same, replaced, removed));
+        drop((missing, shared, first, same, replaced, removed, gone));
         let _ = std::fs::remove_dir_all(&base);
     }
 }
