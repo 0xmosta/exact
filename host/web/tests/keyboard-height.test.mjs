@@ -82,17 +82,38 @@ test('keyboardHeight is what the keyboard covers', () => served([
   await until(v => v.keyboardHeight === 291, 'the visual viewport\'s keyboard');
   await page.waitForFunction(() => document.querySelector('[data-testid="keyboard"]')?.textContent === '291');
   expect(await page.evaluate(async () => (await exact.agentSettled({ op: 'layout' })).env['keyboard-inset-height'])).toBe(291);
-  // Scrolled down 40 inside the layout viewport: its bottom is 40 nearer the keys.
-  await page.evaluate(() => { window.scrolled = 40; visualViewport.dispatchEvent(new Event('resize')); });
-  await until(v => v.keyboardHeight === 251, 'the visual viewport scrolled');
-  await page.evaluate(() => { window.scrolled = 0; });
+  // Panned down 40 inside the layout viewport: its bottom is 40 nearer the keys. A pan fires only `scroll`.
+  const pan = offsetTop => page.evaluate(offsetTop => {
+    window.scrolled = offsetTop;
+    visualViewport.dispatchEvent(new Event('scroll'));
+  }, offsetTop);
+  await pan(40);
+  await until(v => v.keyboardHeight === 251, 'the visual viewport panned');
+  await pan(0);
+  await until(v => v.keyboardHeight === 291, 'the visual viewport panned back');
   await keys(0);
   await until(v => v.keyboardHeight === 0, 'the keys gone');
+  // With no keys up, a page pinched to twice its size has room to pan and no overlap to move: no commit answers a pan
+  const zoom = scale => page.evaluate(scale => {
+    window.zoomed = scale;
+    visualViewport.dispatchEvent(new Event('resize'));
+  }, scale);
+  await zoom(2);
+  const state = () => page.evaluate(async () => {
+    const { epoch, resources } = await exact.agentSettled({ op: 'state' });
+    return [epoch, resources.viewport.keyboardHeight];
+  });
+  const [before] = await state();
+  await pan(40);
+  expect(await state()).toEqual([before, 0]);
+  await pan(0);
+  await zoom(1);
   await page.evaluate(() => { window.keysApi = 336; navigator.virtualKeyboard.dispatchEvent(new Event('geometrychange')); });
   await until(v => v.keyboardHeight === 336, 'the VirtualKeyboard API\'s rect');
 }, { init: () => {
   const height = Object.getOwnPropertyDescriptor(VisualViewport.prototype, 'height').get;
-  Object.defineProperty(VisualViewport.prototype, 'height', { configurable: true, get() { return height.call(this) - (window.keys ?? 0); } });
+  Object.defineProperty(VisualViewport.prototype, 'height', { configurable: true, get() { return height.call(this) / (window.zoomed ?? 1) - (window.keys ?? 0); } });
+  Object.defineProperty(VisualViewport.prototype, 'scale', { configurable: true, get() { return window.zoomed ?? 1; } });
   Object.defineProperty(VisualViewport.prototype, 'offsetTop', { configurable: true, get() { return window.scrolled ?? 0; } });
   if (navigator.virtualKeyboard) {
     Object.defineProperty(navigator.virtualKeyboard, 'boundingRect', { configurable: true, get: () => new DOMRect(0, innerHeight - (window.keysApi ?? 0), innerWidth, window.keysApi ?? 0) });
