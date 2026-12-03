@@ -1,116 +1,116 @@
 Look up: `contract vocab <name> …`; list: `--all`.
 
 functions: call -> result
-  xs.at(i) -> option<T>  (-1 is last)
-  back(router) -> Router
-  calendarDiff(from, to, "years"|"months") -> option<number>  (whole; YYYY-MM-DD)
-  ceil|floor(n) -> number
-  xs.concat(ys) -> T[]
-  cos|sin(rad) -> number
-  cssValue|encodeRouteSegment|encodeURIComponent|escapeHtml(text) -> string
-  depth(router) -> number
-  elementFromPoint(x, y) -> option<string>
-  elementsFromPoint(x, y) -> string[]
-  text.endsWith(suffix) -> bool
-  xs.filter(x => bool) -> T[]
-  first(xs) -> option<T>
-  xs.flat() -> T[]
-  formatDate(msOrDayKey, offset, "medium"|"month-year"|"month-day"|"iso") -> string
-  formatDay(then, now, offset, "day"|"day-time"|"list"|"section") -> string  (Today)
-  formatDecimal(units, digits) -> string  (cents to "12.34"; literal digits)
-  formatNumber(n, "compact"|"decimal"|"percent"|"currency", "USD"|digits) -> string  (1,234.5; 26%)
-  formatShortcut(chord) -> string  (⇧⌘O or Ctrl+Shift+O; empty on server)
-  formatTime(ms, offset, "short"|"2-digit"|"iso") -> string  (2:13 PM; offset: min east of UTC)
-  fragment|shareId(entry) -> string
-  frame(id) -> Geometry  (action)
-  go|open|push|replace(router, location) -> Router
-  s.includes(x) -> bool  (text or list)
-  s.indexOf(x) -> number  (-1 for none)
-  s.isEmpty() -> bool
-  xs.join(sep) -> string
-  s.length -> number  (text or list)
-  xs.map(x => U) -> U[]
-  max|min(a, b) -> number
-  measure("id") -> Geometry  (action)
-  params(router, parameterName) -> string[]
-  parseNumber(text) -> option<number>  (none for "12px")
-  performanceNow() -> number  (ms since launch)
-  querySelectorAll(selector) -> string[]
-  range(n) -> number[]
-  rangeFrame(id, start, end) -> Geometry  (action)
-  text.replaceAll(find, with) -> string
-  round(n) -> number  (half up)
-  scrollMetrics(id) -> option<ScrollMetrics>
-  searchParam(entry, name) -> string
-  select(router, tabName) -> Router
-  sharedFiles(entry, name) -> SharedFiles
-  s.slice(start, end?) -> text|list
-  sortBy(xs, x => key, "desc"?) -> T[]  (stable)
-  text.split(separator) -> string[]
-  stack(router) -> Entry[]
-  text.startsWith(prefix) -> bool
-  sum(xs) -> number
-  t("key", name=value) -> string  (localized)
-  n.toFixed(digits) -> string  (literal digits)
-  text.toLowerCase() -> string
-  top(router) -> Entry
-  x.toString() -> string
-  text.toUpperCase() -> string
-  text.trim() -> string
-  pending(resourceOrMutation)  current(resource)  failed(resourceOrMutation)  failure(resourceOrMutation)  path("route", args…)  empty(field=value, …)  some(expr)  DeclaredShape(field=value, …)
+xs.at(i) -> option<T>  (-1 is last)
+back(router) -> Router
+calendarDiff(from, to, "years"|"months") -> option<number>  (whole; YYYY-MM-DD)
+ceil|floor(n) -> number
+xs.concat(ys) -> T[]
+cos|sin(rad) -> number
+cssValue|encodeRouteSegment|encodeURIComponent|escapeHtml(text) -> string
+depth(router) -> number
+elementFromPoint(x, y) -> option<string>
+elementsFromPoint(x, y) -> string[]
+text.endsWith(suffix) -> bool
+xs.filter(x => bool) -> T[]
+first(xs) -> option<T>
+xs.flat() -> T[]
+formatDate(msOrDayKey, offset, "medium"|"month-year"|"month-day"|"iso") -> string
+formatDay(then, now, offset, "day"|"day-time"|"list"|"section") -> string  (Today)
+formatDecimal(units, digits) -> string  (cents to "12.34"; literal digits)
+formatNumber(n, "compact"|"decimal"|"percent"|"currency", "USD"|digits) -> string  (1,234.5; 26%)
+formatShortcut(chord) -> string  (⇧⌘O or Ctrl+Shift+O; empty on server)
+formatTime(ms, offset, "short"|"2-digit"|"iso") -> string  (2:13 PM; offset: min east of UTC)
+fragment|shareId(entry) -> string
+frame(id) -> Geometry  (action)
+go|open|push|replace(router, location) -> Router
+s.includes(x) -> bool  (text or list)
+s.indexOf(x) -> number  (-1 for none)
+s.isEmpty() -> bool
+xs.join(sep) -> string
+s.length -> number  (text or list)
+xs.map(x => U) -> U[]
+max|min(a, b) -> number
+measure("id") -> Geometry  (action)
+params(router, parameterName) -> string[]
+parseNumber(text) -> option<number>  (none for "12px")
+performanceNow() -> number  (ms since launch)
+querySelectorAll(selector) -> string[]
+range(n) -> number[]
+rangeFrame(id, start, end) -> Geometry  (action)
+text.replaceAll(find, with) -> string
+round(n) -> number  (half up)
+scrollMetrics(id) -> option<ScrollMetrics>
+searchParam(entry, name) -> string
+select(router, tabName) -> Router
+sharedFiles(entry, name) -> SharedFiles
+s.slice(start, end?) -> text|list
+sortBy(xs, x => key, "desc"?) -> T[]  (stable)
+text.split(separator) -> string[]
+stack(router) -> Entry[]
+text.startsWith(prefix) -> bool
+sum(xs) -> number
+t("key", name=value) -> string  (localized)
+n.toFixed(digits) -> string  (literal digits)
+text.toLowerCase() -> string
+top(router) -> Entry
+x.toString() -> string
+text.toUpperCase() -> string
+text.trim() -> string
+pending(resourceOrMutation)  current(resource)  failed(resourceOrMutation)  failure(resourceOrMutation)  path("route", args…)  empty(field=value, …)  some(expr)  DeclaredShape(field=value, …)
 
 tags: attributes; on events. Every tag also takes CSS style attributes and colour roles (`contract vocab <style>`)
-  view box row column main nav article aside section header footer hr table caption thead tbody tfoot tr th td dl dt dd: id testId role title tabindex aria-live; on press hover key keyup focus blur contextmenu dblclick
-  text "…": markup; on selectionchange
-  image "…": alt; on load
-  button: disabled buttonStyle destructive; on press
-  link: href; on press
-  input textarea: value placeholder maxlength inputmode enterkeyhint autocomplete autocapitalize autocorrect spellcheck writingsuggestions autofocus disabled readonly emojiPicker; on input change select selectionchange beforeinput
-  input: type min max step checked name accept multiple; on submit
-  textarea: rows markup
-  select: value disabled; on change
-  option "…": value
-  time: datetime format
-  progress: value max start end
-  list: listStyle appearance virtualized refreshing scroll-start; on reachstart reachend refresh
-  scroll: scrollTop scrollZoom navigationScroll keyboardDismissMode; on scroll scrollend
-  dialog: closedby; on cancel close
+view box row column main nav article aside section header footer hr table caption thead tbody tfoot tr th td dl dt dd: id testId role title tabindex aria-live; on press hover key keyup focus blur contextmenu dblclick
+text "…": markup; on selectionchange
+image "…": alt; on load
+button: disabled buttonStyle destructive; on press
+link: href; on press
+input textarea: value placeholder maxlength inputmode enterkeyhint autocomplete autocapitalize autocorrect spellcheck writingsuggestions autofocus disabled readonly emojiPicker; on input change select selectionchange beforeinput
+input: type min max step checked name accept multiple; on submit
+textarea: rows markup
+select: value disabled; on change
+option "…": value
+time: datetime format
+progress: value max start end
+list: listStyle appearance virtualized refreshing scroll-start; on reachstart reachend refresh
+scroll: scrollTop scrollZoom navigationScroll keyboardDismissMode; on scroll scrollend
+dialog: closedby; on cancel close
 
 parts: use X from "exact:content"; an option is none or some(…)
-  SummaryCard(label="Streak", value="12", detail="days in a row", progress=some(0.4), symbol=some("symbol:star"))
-  StatBar(label="Protein", value="82 g", fraction=0.7, tint=none)
-  RingProgress(label="Steps", value="6,200", fraction=0.62, tint=none)
-  DoneMark(caption="Mon", done=true)
-  EmptyState(symbol="symbol:sparkles", title="No habits yet", message="Add one to start a streak.")
-  RowText(title="Oat milk", detail="2 in stock", value=some("$3.50"))
-  Badge(label="Full", tint=some("-exact-system-orange"))
-  RoundButton(label="Start", tint=some("-exact-system-green"), press=toggle, disabled=false, testId="start")
-  AnswerTile(label="Paris", status="idle", press=pick("Paris"), testId="answer-paris")
+SummaryCard(label="Streak", value="12", detail="days in a row", progress=some(0.4), symbol=some("symbol:star"))
+StatBar(label="Protein", value="82 g", fraction=0.7, tint=none)
+RingProgress(label="Steps", value="6,200", fraction=0.62, tint=none)
+DoneMark(caption="Mon", done=true)
+EmptyState(symbol="symbol:sparkles", title="No habits yet", message="Add one to start a streak.")
+RowText(title="Oat milk", detail="2 in stock", value=some("$3.50"))
+Badge(label="Full", tint=some("-exact-system-orange"))
+RoundButton(label="Start", tint=some("-exact-system-green"), press=toggle, disabled=false, testId="start")
+AnswerTile(label="Paris", status="idle", press=pick("Paris"), testId="answer-paris")
 
 test steps (app.test.contract, docs/contract-grammar.md)
-  tap "id" (… contextmenu)
-  type "id" "text", type "id" key "Enter"
-  tap "@browser" dismissed, type "@date" "…"
-  expect text "id" == "…"
-  expect tree has "id" (missing) · expect disabled "id" (enabled) · expect focused "id" · expect state draft == ""
-  clock data · clock settle · clock +5000 · reload
-  tap "intro" drag 0 -170 over 400 hold 200
-  rotate <orientation>
-  back
-  presence allow (cancel, fail, lockout, invalidated)
-  fail, pass, hold, release fetch · drop stream
-  answer fetch, answer stream, pass stream, answer source
-  request POST "/items" {…} as grace expect 409
-  size 390x844, at "/item/7#moves", epoch, time-zone, locale, seed, before data
+tap "id" (… contextmenu)
+type "id" "text", type "id" key "Enter"
+tap "@browser" dismissed, type "@date" "…"
+expect text "id" == "…"
+expect tree has "id" (missing) · expect disabled "id" (enabled) · expect focused "id" · expect state draft == ""
+clock data · clock settle · clock +5000 · reload
+tap "intro" drag 0 -170 over 400 hold 200
+rotate <orientation>
+back
+presence allow (cancel, fail, lockout, invalidated)
+fail, pass, hold, release fetch · drop stream
+answer fetch, answer stream, pass stream, answer source
+request POST "/items" {…} as grace expect 409
+size 390x844, at "/item/7#moves", epoch, time-zone, locale, seed, before data
 
 ops:
-  tree [<target>|--ax] · logs · layout|perf [<target>] · resize <w>x<h> · rotate <orientation> (iOS simulator) · close · back
-  state [<name>] [--full]  a state, resource or field, dotted: groceries.0.done; >8 KB: sizes
-  tap <target> [contextmenu|hover|drag <dx> <dy>|down|…] · tap up (testId, exact text or label)
-  type <target> <text>|key <Name>  (a select, date or checkbox: its value)
-  clock data|settle|held|+<ms> [real]  replies · transitions · push
-  check [dark|both] · screenshot <png> [over <ms> every <ms>] [window]  window: bars · --device captures display
-  screenshot <png> compare <ref> · prefer <feature> <value> · fail|pass fetch <prefix>
+tree [<target>|--ax] · logs · layout|perf [<target>] · resize <w>x<h> · rotate <orientation> (iOS simulator) · close · back
+state [<name>] [--full]  a state, resource or field, dotted: groceries.0.done; >8 KB: sizes
+tap <target> [contextmenu|hover|drag <dx> <dy>|down|…] · tap up (testId, exact text or label)
+type <target> <text>|key <Name>  (a select, date or checkbox: its value)
+clock data|settle|held|+<ms> [real]  replies · transitions · push
+check [dark|both] · screenshot <png> [over <ms> every <ms>] [window]  window: bars · --device captures display
+screenshot <png> compare <ref> · prefer <feature> <value> · fail|pass fetch <prefix>
 
 how (snippets compile)
 a second screen, a sheet: Use a route for a screen. A sheet has `navigationPresentation="modal"`; Cancel has the `navigationBack` id (`pattern list-detail`).

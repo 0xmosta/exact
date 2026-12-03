@@ -169,11 +169,8 @@ pub fn operations() -> String {
         .expect("scripts/help.mjs has the agent's operations");
     let block = &HELP[start..];
     let end = block.find("`,").expect("the operations end the text");
-    let ops = block[..end].lines();
-    let ops = ops.filter(|line| {
-        line.trim_start()
-            .starts_with(|c: char| c.is_ascii_lowercase())
-    });
+    let ops = block[..end].lines().map(str::trim_start);
+    let ops = ops.filter(|line| line.starts_with(|c: char| c.is_ascii_lowercase()));
     format!("ops:\n{}", ops.collect::<Vec<_>>().join("\n"))
 }
 
@@ -241,9 +238,9 @@ pub fn card() -> String {
     let mut out = format!("{}\n\n", section("intro"));
     out += "functions: call -> result\n";
     for l in shared_signatures(&functions) {
-        out += &format!("  {l}\n");
+        out += &format!("{l}\n");
     }
-    out += &format!("  {intrinsics}\n\n");
+    out += &format!("{intrinsics}\n\n");
     out += "tags: attributes; on events. Every tag also takes CSS style attributes and colour roles (`contract vocab <style>`)\n";
     for t in tag_lines() {
         // A tag with a positional value (`text "…"`, `image "…"`) is written with it.
@@ -255,7 +252,7 @@ pub fn card() -> String {
                 _ => (*n).to_owned(),
             })
             .collect();
-        out += &format!("  {}: {}", names.join(" "), t.attrs.join(" "));
+        out += &format!("{}: {}", names.join(" "), t.attrs.join(" "));
         if !t.events.is_empty() {
             out += &format!("; on {}", t.events.join(" "));
         }
@@ -263,11 +260,11 @@ pub fn card() -> String {
     }
     out += "\nparts: use X from \"exact:content\"; an option is none or some(…)\n";
     for (_, call) in part_calls() {
-        out += &format!("  {call}\n");
+        out += &format!("{call}\n");
     }
     out += "\ntest steps (app.test.contract, docs/contract-grammar.md)\n";
     for s in steps() {
-        out += &format!("  {s}\n");
+        out += &format!("{s}\n");
     }
     out += &format!("\n{}\n\n", operations());
     out += "how (snippets compile)\n";
@@ -318,8 +315,9 @@ mod tests {
         let card = card();
         assert!(
             card.len() <= LIMIT,
-            "the card is {} bytes, over {LIMIT}: cut words, not sections",
-            card.len()
+            "the card is {} bytes, {} over {LIMIT}. Every name stays: cut that many bytes of words from a rule or a how-to in contract/cli/src/vocab/card.md and regenerate docs/card.md. With no word to spare, the limit (LLP 1116.011 D1) and what the card lists (LLP 1116.010 D1) are decisions, not edits",
+            card.len(),
+            card.len() - LIMIT
         );
         // A card that is a few lines is not the card.
         assert!(card.len() > LIMIT / 2, "{} bytes", card.len());

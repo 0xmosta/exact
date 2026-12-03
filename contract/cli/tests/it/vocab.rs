@@ -837,7 +837,7 @@ fn no_name_prints_the_card_and_all_prints_every_table() {
         "EmptyState(symbol=\"symbol:sparkles\"",
         "test steps",
         "expect text \"id\"",
-        "ops:\n  tree [<target>|--ax]",
+        "ops:\ntree [<target>|--ax]",
         "tap up (testId, exact text or label)",
         "tap <target>",
         "persist",
