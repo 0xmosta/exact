@@ -1565,7 +1565,7 @@ reads, so persistence is testable.
 To test a detail-route launch on Linux, Windows, macOS or iOS, lead the test
 with `at "/item/7"` and assert the detail screen before any `reload`. To test
 reloading at that URL, run
-`bun exact.mjs agent linux --url /item/7 --test app.test.contract`
+`bun exact.mjs test linux app.test.contract --url /item/7`
 (or use `windows`, `macos` or `ios`). That opens a fresh stack at `/item/7`
 on each reload; it does not preserve the stack the test built through navigation.
 Android's APK reader opens a path or app scheme `--url` and a leading `at`

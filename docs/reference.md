@@ -142,7 +142,8 @@ the native device, the web's wasm, and the
 TypeScript driver an app mounts with `typescript.sources`. The client is its
 own Cargo workspace, `snapback4/`, with its own lock. Direct Cargo commands use
 `--manifest-path snapback4/Cargo.toml`; apps depend on `snapback4/` by path.
-Harmony's crates (`apps/harmony/app/`) link it, so they are a workspace of their
+Harmony, which is also kept outside this repository, links it. Where a checkout
+has Harmony's crates at `apps/harmony/app/`, they are a workspace of their
 own (`apps/harmony/app/Cargo.toml`), which the root `exclude`s: the root lock
 carries no private source, and root Cargo commands need no Snapback access (LLP
 1153 D2.4). Building Harmony or Snapback on a machine without it, a local clone
@@ -4917,7 +4918,7 @@ any thread.
 
 **On Android** the app links Firebase's messaging client
 (`com.google.firebase:firebase-messaging`) only by importing the package, so
-its first Android build writes the Gradle locks (`bun exact.mjs build android
+its first Android build writes the Gradle locks (`bun exact.mjs android
 --write-locks`). Firebase's configuration is its `google-services.json`, with a
 client whose `package_name` is the app's id: beside `app.json`, or at the path
 `"packages": {"@exact/push": {"android": {"googleServices": "<path>"}}}`

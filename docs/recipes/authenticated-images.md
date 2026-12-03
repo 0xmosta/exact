@@ -27,7 +27,7 @@ const sources: Sources = {
       if (info.isFile && info.size > 0) return path;
     } catch {}
     await storage.fs.mkdir(dir);
-    // Use `provider.fetch(store, url, { exactBodyTo: path })` with `@exact/auth`,
+    // Use `provider.fetch(store, url, { exactBodyTo: path })` with `@exact/oauth`,
     // `headers: { Authorization: ... }`, or plain `fetch` for presigned URLs.
     const res = await fetch(url, { exactBodyTo: path });
     if (!res.ok) throw new Error(`media ${assetId}: HTTP ${res.status}`);
