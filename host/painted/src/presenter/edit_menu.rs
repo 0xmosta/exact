@@ -55,7 +55,7 @@ impl<D: DataSource> Presenter<D> {
             return;
         }
         if let Some(id) = self.hit(point.0, point.1) {
-            let _ = self.context_menu_default(id, point);
+            let _ = self.context_menu_default(id, point, true);
         }
     }
 
@@ -74,7 +74,7 @@ impl<D: DataSource> Presenter<D> {
             return Ok(());
         }
         if let Some(id) = self.hit(point.0, point.1) {
-            if self.context_menu_default(id, point) {
+            if self.context_menu_default(id, point, true) {
                 // The desktop agent runs headless: it cannot show a native menu.
                 return Err("native text editing menu is unavailable through the agent".into());
             }
@@ -142,7 +142,7 @@ impl<D: DataSource> Presenter<D> {
                 if native_edit {
                     self.open_edit_menu(id, point, false)
                 } else {
-                    let _ = self.context_menu_default(id, point);
+                    let _ = self.context_menu_default(id, point, false);
                     None
                 }
             })
@@ -161,7 +161,7 @@ impl<D: DataSource> Presenter<D> {
     }
 
     fn open_edit_menu(&mut self, id: ViewId, point: (f32, f32), mouse: bool) -> Option<EditMenu> {
-        if !self.context_menu_default(id, point) {
+        if !self.context_menu_default(id, point, mouse) {
             return None;
         }
         let key = self.host.kernel().node(id)?.key;
@@ -194,7 +194,11 @@ impl<D: DataSource> Presenter<D> {
 
     /// Dispatch authored `contextmenu` handlers and `contextPopover` for `id`,
     /// reporting whether the native text-editing default menu is still needed.
-    fn context_menu_default(&mut self, id: ViewId, point: (f32, f32)) -> bool {
+    /// A `mouse` click's handlers get the pointer's record: `point` from each
+    /// listener's own box, the secondary button released and none held (DOM's
+    /// `button` 2, `buttons` 0). A key's, and a listener's with no box, get
+    /// the record the runner gives a menu asked for with no point.
+    fn context_menu_default(&mut self, id: ViewId, point: (f32, f32), mouse: bool) -> bool {
         let Some(node) = self.host.kernel().node(id) else {
             return false;
         };
@@ -221,17 +225,27 @@ impl<D: DataSource> Presenter<D> {
                 .handlers_of(node.id)
                 .contains(&EventKind::Contextmenu)
             {
-                path.push(node.key);
+                path.push((node.key, node.id));
             }
             at = node.parent;
         }
+        // Each record is the click's as it was made: an earlier handler may
+        // move or hide a later listener.
+        let path: Vec<_> = path
+            .into_iter()
+            .map(|(key, view)| {
+                let record = mouse.then(|| self.pointer_record(view, point.0, point.1, 2, 0));
+                (key, record.flatten())
+            })
+            .collect();
         let mut prevented = false;
-        for key in path {
+        for (key, record) in path {
             let Some(node) = self.host.kernel().node_by_key(key) else {
                 continue;
             };
             let from = self.commands.len();
-            let error = self.host.dispatch_at(node.id, Event::Contextmenu, now);
+            let event = record.map_or(Event::Contextmenu, Event::ContextmenuAt);
+            let error = self.host.dispatch_at(node.id, event, now);
             if let Some(error) = error.or(self.after_commit()) {
                 self.host.log(error);
             }
@@ -693,6 +707,61 @@ mod tests {
         p.context_menu_at_point(at);
         assert_eq!(log_val(&p), "CPSXP");
         assert!(p.surface().is_none());
+    }
+
+    #[test]
+    fn a_clicks_contextmenu_carries_its_point_from_each_listener_and_a_keys_carries_none() {
+        let source = r#"component App
+  state log = ""
+  state gone = false
+  action inner(e: PointerEvent)
+    log = `${log}inner ${e.button}@${e.clientX},${e.clientY} `
+    if e.button == 2
+      gone = true
+  action outer(e: PointerEvent)
+    log = `${log}outer ${e.button}@${e.offsetX},${e.offsetY} `
+  view
+    column width=400 height=300
+      column testId="outer" width=200 height=100 padding=10 margin-top=20 contextmenu=outer display=(gone ? "none" : "flex")
+        button testId="target" width=100 height=40 contextmenu=inner
+          text "Target"
+"#;
+        let (mut p, error) = Presenter::boot_with_fixture_fonts(
+            &crate::test_plan(source),
+            (),
+            (400., 300.),
+            1.,
+            PathBuf::new(),
+            PainterChoice::Cpu,
+        )
+        .unwrap();
+        assert!(error.is_none(), "{error:?}");
+        p.frame();
+        let view = |p: &Presenter<()>, name: &str| {
+            let k = p.host.kernel();
+            k.node_by_key(k.find_by_test_id(name)[0]).unwrap().id
+        };
+        let (target, outer) = (view(&p, "target"), view(&p, "outer"));
+        let (x, y, w, h) = p.rect_of(target).unwrap();
+        let at = (x + w / 2., y + h / 2.);
+        let (ox, oy, ..) = p.rect_of(outer).unwrap();
+        p.set_focus(Some(target), 0.);
+        assert!(p.context_menu_key("ContextMenu", "ContextMenu", false));
+        p.context_menu_at_point(at);
+        // The click's inner handler hides the outer listener, which still
+        // hears the click's record, from the box it had.
+        let want = format!(
+            "inner 0@0,0 outer 0@0,0 inner 2@{},{} outer 2@{},{} ",
+            at.0,
+            at.1,
+            at.0 - ox - 10.,
+            at.1 - oy - 10.
+        );
+        assert_eq!(
+            p.host.runner().slot("log").and_then(|v| v.as_str()),
+            Some(want.as_str())
+        );
+        assert!(p.rect_of(outer).is_none(), "the outer listener is hidden");
     }
 
     #[test]

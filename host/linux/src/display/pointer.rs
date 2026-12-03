@@ -66,10 +66,9 @@ pub(super) fn dispatch<D: DataSource>(
         InputEvent::Cancel => (0, u32::MAX),
         _ => (0, 0),
     };
-    let was_held = mouse.held;
     mouse.held &= !released;
     let delivered = p.person_if(now_ms, act, |p| {
-        deliver(p, mouse, was_held, viewport, scale, event, now_ms)
+        deliver(p, mouse, viewport, scale, event, now_ms)
     });
     match &delivered {
         Ok(()) => mouse.held |= pressed,
@@ -82,7 +81,6 @@ pub(super) fn dispatch<D: DataSource>(
 fn deliver<D: DataSource>(
     p: &mut Presenter<D>,
     mouse: &mut Pointer,
-    was_held: u32,
     viewport: (f32, f32),
     scale: f32,
     event: InputEvent,
@@ -139,8 +137,8 @@ fn deliver<D: DataSource>(
         }
         InputEvent::Aux(bit, down) => {
             mouse.previous = None;
-            p.pointer_aux(bit, down, pointer.0, pointer.1, now_ms);
-            if bit == 2 && !down && was_held & 2 != 0 && mouse.held == 0 {
+            let released = p.pointer_aux(bit, down, pointer.0, pointer.1, now_ms);
+            if bit == 2 && released && mouse.held == 0 {
                 p.context_menu_at_point(*pointer);
             }
         }
@@ -713,15 +711,22 @@ component App
         let plan = contract::compile(
             r#"component App
   state opens = 0
+  state heard = ""
   action opened
     opens = opens + 1
+    heard = `${heard}menu,`
+  action down(e: PointerEvent)
+    heard = `${heard}down ${e.button}:${e.buttons},`
+  action up(e: PointerEvent)
+    heard = `${heard}up ${e.button}:${e.buttons},`
   view
     column width=400 height=300
-      button testId="item" width=200 height=60 contextmenu=opened contextPopover="menu"
+      button testId="item" width=200 height=60 contextmenu=opened contextPopover="menu" pointerdown=down pointerup=up
         text "Item"
       column id="menu" popover="auto" role="menu"
         button "Copy" press=opened
       text `${opens}` testId="count"
+      text heard testId="heard"
 "#,
         )
         .unwrap();
@@ -769,6 +774,15 @@ component App
         )
         .unwrap();
         assert_eq!(count(&p), "1");
+        let k = p.host().kernel();
+        assert_eq!(
+            k.node_by_key(k.find_by_test_id("heard")[0])
+                .unwrap()
+                .props
+                .str(PropId::Text),
+            Some("down 2:2,up 2:0,menu,"),
+            "the handler follows the button's own events"
+        );
         assert!(p.surface().is_some());
         dispatch(&mut p, &mut at, ((400., 300.), 1.), press(1), 4.).unwrap();
         assert!(p.surface().is_none());
@@ -813,5 +827,24 @@ component App
         .unwrap();
         assert_eq!(count(&p), "4");
         assert!(p.surface().is_some());
+        dispatch(&mut p, &mut at, ((400., 300.), 1.), press(1), 32.).unwrap();
+        assert!(p.surface().is_none());
+
+        // The middle button's click, a release with the primary button held,
+        // and one after Escape ended the press open none.
+        let primary = InputEvent::MouseDown(std::time::UNIX_EPOCH);
+        for (first, between, after) in [
+            (4, None, None),
+            (2, Some(primary), Some(InputEvent::ButtonUp)),
+            (2, Some(press(1)), None),
+        ] {
+            let down = Some(InputEvent::Aux(first, true));
+            let up = Some(InputEvent::Aux(first, false));
+            for event in [down, between, up, after].into_iter().flatten() {
+                dispatch(&mut p, &mut at, ((400., 300.), 1.), event, 40.).unwrap();
+            }
+            assert_eq!(count(&p), "4");
+            assert!(p.surface().is_none());
+        }
     }
 }

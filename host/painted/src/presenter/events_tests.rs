@@ -671,12 +671,15 @@ fn the_pointer_events_carry_their_record_from_the_content_box() {
     // Any button holds the pointer, as in a browser (review b5-b 1): the
     // secondary's down, moves and up with `buttons` 2, a middle chord 6.
     p.pointer_move(20., 60., 6.).unwrap();
-    p.pointer_aux(2, true, 20., 60., 7.);
+    assert!(
+        !p.pointer_aux(2, true, 20., 60., 7.),
+        "a press releases none"
+    );
     p.pointer_move(25., 65., 8.).unwrap();
     p.pointer_aux(4, true, 25., 65., 9.);
     p.pointer_move(26., 66., 10.).unwrap();
-    p.pointer_aux(2, false, 26., 66., 11.);
-    p.pointer_aux(4, false, 26., 66., 12.);
+    assert!(p.pointer_aux(2, false, 26., 66., 11.));
+    assert!(p.pointer_aux(4, false, 26., 66., 12.));
     assert!(
         log(&p).ends_with(" m10,10/0 d10,10/2 m15,15/2 m16,16/6 u16,16/0"),
         "{}",
@@ -685,6 +688,13 @@ fn the_pointer_events_carry_their_record_from_the_content_box() {
     p.pointer_down(20., 190., 13.).unwrap();
     p.pointer_up(20., 190., 14.).unwrap();
     assert!(log(&p).ends_with(" d20,10/1"), "{}", log(&p));
+    assert!(
+        !p.pointer_aux(2, false, 20., 60., 15.),
+        "no press was heard"
+    );
+    p.pointer_aux(2, true, 20., 60., 16.);
+    p.pointer_abandoned(17.).unwrap();
+    assert!(!p.pointer_aux(2, false, 20., 60., 18.), "Escape ended it");
 }
 
 /// The agent's `tap` is what a press there delivers (LLP 1012 §1): the

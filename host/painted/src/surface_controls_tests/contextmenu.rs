@@ -98,14 +98,19 @@ fn desktop_agent_contextmenu_delivers_secondary_buttons_before_the_menu_handler(
     let app = APP
         .replace(
             "  action open",
-            "  state buttons = \"\"\n  action note(e: PointerEvent)\n    buttons = `${buttons}${e.button}:${e.buttons},`\n  action open",
+            "  state buttons = \"\"\n  action note(e: PointerEvent)\n    buttons = `${buttons}${e.button}:${e.buttons},`\n  action pick\n    opened = opened\n  action open(e: PointerEvent)",
         )
         .replace("contextmenu=open", "contextmenu=open pointerdown=note pointerup=note")
-        .replace("opened = opened + 1", "opened = opened + 1\n    buttons = `${buttons}menu,`");
+        .replace(
+            "opened = opened + 1",
+            "opened = opened + 1\n    buttons = `${buttons}menu ${e.button}:${e.buttons}@${e.clientX},${e.clientY}/${e.offsetX},`",
+        );
     for named in [false, true] {
         let source = if named {
-            app.replace("contextmenu=open", "contextmenu=open contextPopover=\"menu\"")
-                + "      column id=\"menu\" popover=\"auto\" role=\"menu\"\n        button \"Item\" press=open\n"
+            app.replace(
+                "contextmenu=open",
+                "contextmenu=open contextPopover=\"menu\"",
+            ) + "      column id=\"menu\" popover=\"auto\" role=\"menu\"\n        button \"Item\" press=pick\n"
         } else {
             app.clone()
         };
@@ -124,7 +129,8 @@ fn desktop_agent_contextmenu_delivers_secondary_buttons_before_the_menu_handler(
         );
         assert_eq!(
             p.host.runner().slot("buttons"),
-            Some(&StateValue::str("2:2,2:0,menu,"))
+            Some(&StateValue::str("2:2,2:0,menu 2:0@50,30/40,")),
+            "the handler's record is the click's point, from the viewport and from its own box"
         );
         assert_eq!(p.surface().is_some(), named);
         assert!(p.contact_position().is_none());

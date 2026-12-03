@@ -553,13 +553,16 @@ impl Input {
         down: bool,
         now_ms: f64,
     ) -> Result<(), String> {
-        presenter.person(now_ms, |p| self.button_in_act(p, window, bit, down, now_ms))
+        presenter.person(now_ms, |p| {
+            let mapped = pointer_mapped(p, window);
+            self.button_in_act(p, mapped, bit, down, now_ms)
+        })
     }
 
     fn button_in_act<D: DataSource>(
         &mut self,
         presenter: &mut Presenter<D>,
-        window: &Window,
+        mapped: bool,
         bit: u32,
         down: bool,
         now_ms: f64,
@@ -568,14 +571,13 @@ impl Input {
             return Ok(());
         };
         presenter.set_pointer_kind(PointerKind::Mouse);
-        let released = !down && self.buttons & bit != 0;
         if down {
             self.buttons |= bit;
         } else {
             self.buttons &= !bit;
         }
         self.sync_held();
-        if !pointer_mapped(presenter, window) {
+        if !mapped {
             self.previous_click = None;
             presenter.pointer_lost(now_ms)?;
             return Ok(());
@@ -589,7 +591,7 @@ impl Input {
             }
         } else {
             self.previous_click = None;
-            presenter.pointer_aux(bit, down, x, y, now_ms);
+            let released = presenter.pointer_aux(bit, down, x, y, now_ms);
             if bit == 2 && released && self.buttons == 0 {
                 presenter.context_menu_at_point((x, y));
             }
@@ -651,14 +653,15 @@ fn press<D: DataSource>(
 }
 
 /// The presenter's bit for a button by its Linux code, `BTN_LEFT` to
-/// `BTN_EXTRA` as winit names them; 0 for another.
+/// `BTN_EXTRA` as winit names them, and `BTN_FORWARD` and `BTN_BACK`, as
+/// some mice report their thumb buttons; 0 for another.
 fn bit_of(code: u32) -> u32 {
     match code {
         LEFT => 1,
         0x111 => 2,
         0x112 => 4,
-        0x113 => 8,
-        0x114 => 16,
+        0x113 | 0x116 => 8,
+        0x114 | 0x115 => 16,
         _ => 0,
     }
 }
@@ -869,6 +872,7 @@ mod tests {
         hear(&mut input, 1, button(9, LEFT, true));
         assert_eq!(held.get(), Some(Press { seat: 1, serial: 9 }));
     }
+    use exact_kernel::PropId;
     use exact_painted::presenter::PainterChoice;
     use winit::keyboard::{KeyCode, NamedKey};
 
@@ -925,6 +929,75 @@ mod tests {
             .find(|node| node.view == field)
             .unwrap()
             .value
+    }
+
+    #[test]
+    fn a_secondary_click_runs_contextmenu_once_after_its_own_pointer_events() {
+        let plan = contract::compile(
+            r#"component App
+  state heard = ""
+  action down(e: PointerEvent)
+    heard = `${heard}down ${e.button}:${e.buttons},`
+  action up(e: PointerEvent)
+    heard = `${heard}up ${e.button}:${e.buttons},`
+  action menu(e: PointerEvent)
+    heard = `${heard}menu ${e.button}:${e.buttons}@${e.clientX},${e.clientY},`
+  view
+    view width=320 height=160 pointerdown=down pointerup=up contextmenu=menu
+      text heard testId="heard"
+"#,
+        )
+        .unwrap();
+        let (mut presenter, warning) = Presenter::boot_with(
+            &plan.encode(),
+            (),
+            (320., 160.),
+            1.,
+            Default::default(),
+            PainterChoice::Cpu,
+        )
+        .unwrap();
+        assert!(warning.is_none(), "{warning:?}");
+        presenter.frame();
+        let mut input = Input {
+            pointer: Some((40., 120.)),
+            ..Default::default()
+        };
+        let mut heard = |steps: &[(bool, u32, bool)]| {
+            for &(mapped, bit, down) in steps {
+                input
+                    .button_in_act(&mut presenter, mapped, bit, down, 0.)
+                    .unwrap();
+            }
+            let kernel = presenter.host().kernel();
+            let text = kernel.node_by_key(kernel.find_by_test_id("heard")[0]);
+            text.unwrap().props.str(PropId::Text).unwrap().to_owned()
+        };
+        assert_eq!(heard(&[(true, 2, false)]), "", "a release with no press");
+        assert_eq!(
+            heard(&[(true, 2, true), (true, 2, false)]),
+            "down 2:2,up 2:0,menu 2:0@40,120,",
+            "the click's handler follows its release, with its point"
+        );
+        let chord = heard(&[(true, 2, true), (true, 1, true), (true, 2, false)]);
+        assert_eq!(chord.matches("menu").count(), 1, "another button is held");
+        heard(&[(true, 1, false)]);
+        let middle = heard(&[(true, 4, true), (true, 4, false)]);
+        assert_eq!(
+            middle.matches("menu").count(),
+            1,
+            "the middle button opens none"
+        );
+        let lost = heard(&[(true, 2, true), (false, 2, false)]);
+        assert_eq!(lost.matches("menu").count(), 1, "the release is lost");
+        let unheard = heard(&[(false, 2, true), (true, 2, false)]);
+        assert_eq!(unheard.matches("menu").count(), 1, "the press was lost");
+    }
+
+    #[test]
+    fn a_thumb_button_has_its_bit_by_either_code_a_mouse_reports() {
+        // BTN_SIDE and BTN_BACK are Back; BTN_EXTRA and BTN_FORWARD, Forward.
+        assert_eq!([0x113, 0x116, 0x114, 0x115].map(bit_of), [8, 8, 16, 16]);
     }
 
     #[test]
