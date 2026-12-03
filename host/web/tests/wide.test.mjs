@@ -252,7 +252,7 @@ check('the unplaced root tab bar clears the bottom inset on narrow and folded wi
       expect(await evaluate(layout)).toEqual({ ...before, placed: true, bottomBar: true });
     };
     // What has no box in the root, before the bar or after it, leaves it the bar and the panels the box above it
-    await evaluate(`{ const bar = document.getElementById('bar'); bar.before(document.createElement('dialog')); bar.after(document.createElement('dialog'), Object.assign(document.createElement('div'), { popover: 'auto' }), document.createElement('template')); }`);
+    await evaluate(`{ const bar = document.getElementById('bar'); bar.before(document.createElement('dialog')); bar.after(document.createElement('dialog'), Object.assign(document.createElement('div'), { popover: 'auto' })); }`);
     await activationKeepsLayout();
     await size(1280);
     await reopen();

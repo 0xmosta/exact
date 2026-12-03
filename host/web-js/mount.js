@@ -82,17 +82,13 @@ export function adoptRow(w, f) {
   w.$n = undefined;
   return unadopted(f);
 }
-/** A `head` (LLP 1048.003 D1): its node, as the kernel keeps it, an inert
- * element in the tree, and its fields, the page's while it is the innermost
- * active head (document.js, as runner/src/head.rs). */
+/** A `head` (LLP 1048.003 D1): its node, which the kernel keeps in the tree, and its fields, the page's while it is
+ * the innermost active head (document.js, as runner/src/head.rs). The node is an empty comment, as a region's anchor
+ * is: an element there would be a child to every rule of the page's sheet that counts children. Adopting, it is the
+ * comment the page serves at the head's place. */
 export function hd(p, fields) {
-  // Adopting, the head's node is the `template` the page serves in its place; a page without one gets it here.
-  const served = Adopt && at(p)?.localName === 'template' ? at(p) : null,
-    t = served ?? document.createElement('template');
+  const t = Adopt ? mark(p) : p.appendChild(document.createComment(''));
   t.$exactTree = true;
-  if (served) p.$n = t.nextSibling;
-  else if (Adopt) p.insertBefore(t, at(p));
-  else p.append(t);
   onEnd(head(t, fields, effect, After));
 }
 function range(p) {

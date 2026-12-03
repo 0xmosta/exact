@@ -82,7 +82,7 @@ function place(t, root, selections) {
   return c === root ? at : null;
 }
 
-/** A head: its node `t` (a `<template>` rt.js placed) and its `fields`, each
+/** A head: its node `t` (the comment mount.js `hd` placed) and its `fields`, each
  * text or a getter `effect` follows. Its fields are the page's while it is
  * the innermost active head, found after each commit (`after`, rt.js
  * `After`); the function returned forgets it, as its scope ends. */

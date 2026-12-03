@@ -15,7 +15,7 @@ async function fixture(run, engine = 'chromium') {
       if (path === '/favicon.ico') return new Response(null, { status: 204 });
       if (path === '/app.css') return new Response('');
       if (path === '/') return new Response('<!doctype html><link rel="stylesheet" href="/app.css"><div id="exact-root"></div>', { headers: { 'content-type': 'text/html' } });
-      if (path.endsWith('/names.js')) return new Response('export const sourceTypes={};', { headers: { 'content-type': 'text/javascript' } });
+      if (path.endsWith('/names.js')) return new Response('export default [[], [], []]; export const types = [[], [], []]; export const sourceTypes = {};', { headers: { 'content-type': 'text/javascript' } });
       const local = path.startsWith('/host/') ? resolve(root, '.' + path) : resolve(root, 'host', path.slice(1));
       const file = existsSync(local) ? local : resolve(root, 'host/web-js', path.split('/').pop());
       const actual = existsSync(file) ? file : resolve(root, 'host/web', path.split('/').pop());
@@ -526,4 +526,31 @@ test('owned checkpoint answers with colliding paths take linear work in page ord
   expect(result.missing).toBeNull();
   expect(result.missingReads).toBe(0);
   expect(result.typed).toBe('typed answer');
+}));
+
+// A head's node is an empty comment at its place (mount.js `hd`): a sheet's rule that counts children does not count
+// it, and the agent's tree has its `Head` node there, as the runner's has, with an id, a zero box and no view.
+test("a head's place is no child to the sheet, and the agent's Head node with no view", () => fixture(async page => {
+  const result = await page.evaluate(async () => {
+    const rt = await import('/host/web-js/rt.js'), { install } = await import('/host/web-js/agent.js');
+    rt.clock.agent = true;
+    const title = rt.sig('one');
+    let column;
+    rt.mount(root => {
+      column = rt.h(root, 'div', 0, { 'data-testid': 'column' }, 0);
+      rt.hd(column, { headTitle: () => title() });
+      rt.h(column, 'header', 0, { 'data-testid': 'bar' }, 'Bar');
+    });
+    const exact = globalThis.exact;
+    Object.assign(exact, { clock: rt.clock, After: rt.After, views: rt.Views, viewId: rt.viewId, resources: rt.Resources, mutations: rt.Mutations, state: [[], [], []] });
+    install(exact);
+    const tree = await exact.agentSettled({ op: 'tree' }), head = tree.nodes.find(n => n.type === 'Head');
+    const layout = await exact.agentSettled({ op: 'layout' });
+    rt.commit(() => rt.W(title, 'two'));
+    return { nodes: tree.nodes.map(n => [n.depth, n.type, n.props.testId ?? null, n.children.length]),
+      box: layout.nodes.find(n => n.id === head.id), id: head.id, view: rt.Views.has(head.id),
+      place: [...column.childNodes].map(n => n.nodeType), first: column.querySelector('header').matches(':first-child'), title: rt.Head.headTitle };
+  });
+  expect(result).toEqual({ nodes: [[0, 'View', 'column', 2], [1, 'Head', null, 0], [1, 'View', 'bar', 0]],
+    box: { id: result.id, x: 0, y: 0, w: 0, h: 0 }, id: expect.any(Number), view: false, place: [8, 1], first: true, title: 'two' });
 }));

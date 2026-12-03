@@ -131,7 +131,8 @@ function adopt(p, tag, cls, attrs) {
   Paint?.list(e);
   return e;
 }
-// A region's anchor while adopting: the served comment at the cursor, or one made there for a page served without.
+// A region's anchor or a head's place while adopting: the served comment at the cursor, or one made there for a page
+// served without.
 export function mark(p) {
   const n = at(p);
   if (n?.nodeType === 8) {

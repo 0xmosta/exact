@@ -782,8 +782,8 @@ impl<S: Source> Walk<'_, '_, S> {
         let above = up.and_then(|u| src.facts(u));
         if node.node_type.is_metadata() {
             // The page's `<head>`, never an element (as the live host). The JavaScript runtime keeps its place
-            // in the tree with an empty `template` (mount.js `hd`), which its document carries.
-            self.out += ["", "<template></template>"][usize::from(self.anchors.is_some())];
+            // in the tree with an empty comment (mount.js `hd`), which its document carries.
+            self.anchor(|_| 1);
             return Ok(());
         }
         let refuse = |reason: &str| DocumentError {
@@ -1224,7 +1224,7 @@ impl<S: Source> Walk<'_, '_, S> {
         Ok(())
     }
 
-    /// The region anchors at one place among a parent's children ([`Writing::anchors`]).
+    /// The comments at one place among a parent's children ([`Writing::anchors`]): region anchors, or a head's.
     fn anchor(&mut self, count: impl Fn(&exact_runner::Anchors) -> u32) {
         let count = self.anchors.as_ref().map_or(0, count);
         (0..count).for_each(|_| self.out.push_str("<!---->"));

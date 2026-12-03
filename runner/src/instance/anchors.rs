@@ -4,7 +4,8 @@
 //! row that is anything but one element, and around the window of a
 //! virtualized list that has fixed children (`list.js` `vl`). A document
 //! written for that runtime carries them, so adopting it makes none (LLP
-//! 1048.000 D6).
+//! 1048.000 D6). A `head` is no element: its place is a comment too, which
+//! the document writes where the head is (`mount.js` `hd`).
 
 use super::*;
 use std::collections::HashMap;
@@ -29,7 +30,8 @@ impl Anchors {
 
     /// One parent's `children` after `pending` anchors no view has followed
     /// yet; those the next view, or the parent's end, takes.
-    fn list(&mut self, children: &[Child], mut pending: u32) -> u32 {
+    fn list(&mut self, plan: &Plan, children: &[Child], mut pending: u32) -> u32 {
+        let head = |n: &NodeInst| plan.node(n.node).node_type == NodeType::Head as u8;
         for child in children {
             match child {
                 Child::Node(n) => {
@@ -37,17 +39,18 @@ impl Anchors {
                         self.before.insert(n.view, pending);
                         pending = 0;
                     }
-                    self.node(n);
+                    self.node(plan, n);
                 }
                 Child::Region(r) => {
                     pending += 1;
                     match &r.active {
-                        Active::Arm { roots, .. } => pending = self.list(roots, pending),
+                        Active::Arm { roots, .. } => pending = self.list(plan, roots, pending),
                         Active::Rows { rows } => {
                             for row in rows {
-                                let bracket =
-                                    u32::from(!matches!(&row.roots[..], [Child::Node(_)]));
-                                pending = self.list(&row.roots, pending + bracket) + bracket;
+                                let element =
+                                    matches!(&row.roots[..], [Child::Node(n)] if !head(n));
+                                let bracket = u32::from(!element);
+                                pending = self.list(plan, &row.roots, pending + bracket) + bracket;
                             }
                         }
                     }
@@ -58,9 +61,9 @@ impl Anchors {
         pending
     }
 
-    fn node(&mut self, n: &NodeInst) {
+    fn node(&mut self, plan: &Plan, n: &NodeInst) {
         let Some(list) = n.list() else {
-            let pending = self.list(&n.children, 0);
+            let pending = self.list(plan, &n.children, 0);
             if pending > 0 {
                 self.after.insert(n.view, pending);
             }
@@ -69,29 +72,31 @@ impl Anchors {
         // A virtualized list's children are its fixed ones, before and after a window of spacers and row
         // wrappers. A mounted row is one element in its wrapper. With fixed children the list keeps an anchor
         // at each end of the window (list.js `vl`).
-        list.visit_rows(&mut |_, row| self.below(&row.roots));
+        list.visit_rows(&mut |_, row| self.below(plan, &row.roots));
         let fixed = list.fixed_split();
         let (lead, trail) = n.children.split_at(fixed.unwrap_or(0));
         let end = u32::from(fixed.is_some());
-        let mut pending = self.list(lead, 0) + end;
+        let mut pending = self.list(plan, lead, 0) + end;
         if let Some(first) = list.window_first().filter(|_| pending > 0) {
             self.before.insert(first, pending);
             pending = 0;
         }
-        pending = self.list(trail, pending + end);
+        pending = self.list(plan, trail, pending + end);
         if pending > 0 {
             self.after.insert(n.view, pending);
         }
     }
 
     /// The nodes among `children`, whose own children have anchors.
-    fn below(&mut self, children: &[Child]) {
+    fn below(&mut self, plan: &Plan, children: &[Child]) {
         for child in children {
             match child {
-                Child::Node(n) => self.node(n),
+                Child::Node(n) => self.node(plan, n),
                 Child::Region(r) => match &r.active {
-                    Active::Arm { roots, .. } => self.below(roots),
-                    Active::Rows { rows } => rows.iter().for_each(|row| self.below(&row.roots)),
+                    Active::Arm { roots, .. } => self.below(plan, roots),
+                    Active::Rows { rows } => {
+                        rows.iter().for_each(|row| self.below(plan, &row.roots))
+                    }
                 },
             }
         }
@@ -101,9 +106,9 @@ impl Anchors {
 impl Tree {
     /// The region anchors of the document this tree projects. A view's root is a node (LLP 1010 §1), so the
     /// document's own roots have none.
-    pub(crate) fn anchors(&self) -> Anchors {
+    pub(crate) fn anchors(&self, plan: &Plan) -> Anchors {
         let mut out = Anchors::default();
-        out.below(&self.children);
+        out.below(plan, &self.children);
         out
     }
 }

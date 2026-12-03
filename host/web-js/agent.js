@@ -112,7 +112,7 @@ const PROPS = [['aria-live', 'accessibilityLive'], ['role', 'accessibilityRole']
   ['popovertarget', 'popovertarget'], ['popovertargetaction', 'popovertargetaction'], ['commandfor', 'commandfor'], ['command', 'command'],
 ];
 const SEMANTIC_TAGS = /^(main|header|footer|section|article|aside|nav|dialog|table|caption|thead|tbody|tfoot|tr|th|td|dl|dt|dd|p|blockquote|ul|ol|li|strong|em)$/;
-const TYPES = { TEMPLATE: 'Head', BUTTON: 'Pressable', INPUT: 'TextInput', TEXTAREA: 'TextInput', VIDEO: 'Video', AUDIO: 'Video', IMG: 'Image', IFRAME: 'WebView', A: 'Pressable' };
+const TYPES = { BUTTON: 'Pressable', INPUT: 'TextInput', TEXTAREA: 'TextInput', VIDEO: 'Video', AUDIO: 'Video', IMG: 'Image', IFRAME: 'WebView', A: 'Pressable' };
 /** The view an operation names: its id, else the first node with that testId on an active screen, a covered
  * screen's or an unselected tab's copy only when no active one carries it, as the runner's `target`. */
 const targetOf = (nodes, t) => { const named = nodes.filter(n => n.props.testId === t); return nodes.find(n => n.id === t) ?? named.find(n => !n.inactive) ?? named[0]; };
@@ -137,6 +137,10 @@ export function install(exact, { passive = false } = {}) {
   // tree is its own text and runs (flow.js keeps them).
   const flowed = el => el.$flow && el.querySelector(':scope > [data-flow-fragment]');
   const kids = el => el.getAttribute('markup') === 'markdown' ? [] : flowed(el) ? el.$flow.kids : viewChildren(el).filter(c => !c.hasAttribute('data-surface') && !c.hasAttribute('data-exiting') && (el.getAttribute('data-hatch') == null || c.$exactTree));
+  // A head is no element: its node is the comment mount.js `hd` keeps at its place, a `Head` among the views where
+  // it stands, as the runner's tree has it. It takes an id of the views' and is no view: `views` holds elements.
+  const under = el => { const heads = [...el.childNodes].filter(c => c.nodeType === 8 && c.$exactTree); return heads.length ? [...kids(el), ...heads].sort((a, b) => a.compareDocumentPosition(b) & 2 ? 1 : -1) : kids(el); };
+  const head = (c, depth) => { const i = id(c); views.delete(i); return { id: i, type: 'Head', depth, props: {} }; };
   // A text's inline runs are text nodes too (the runner's tree; element.rs
   // marks only the paragraph `data-exact-text`).
   // (A flowed paragraph's runs are held off the page: runs too.)
@@ -215,13 +219,13 @@ export function install(exact, { passive = false } = {}) {
     // A node's flags are at least its parent's: a flowed paragraph's runs are held off the page, where the projection
     // reaches none of them.
     const walk = (el, d, up) => {
-      const n = record(el, d), f = Math.max(up, flag(el)); out.push(n);
+      const view = el.nodeType === 1, n = view ? record(el, d) : head(el, d), f = view ? Math.max(up, flag(el)) : up; out.push(n);
       if (f) n.inactive = true;
       if (f > 1) n.hidden = true;
-      if (unopened(el)) n.unopened = true;
-      n.children = kids(el).map(c => walk(c, d + 1, f).id); return n;
+      if (view && unopened(el)) n.unopened = true;
+      n.children = view ? under(el).map(c => walk(c, d + 1, f).id) : []; return n;
     };
-    kids(root).forEach(el => walk(el, 0, 0));
+    under(root).forEach(el => walk(el, 0, 0));
     return out;
   };
   // Generations and epochs cross the dev checkpoint; incarnation belongs to one page (LLP 1029.000.002 D10).
@@ -432,7 +436,9 @@ export function install(exact, { passive = false } = {}) {
         // The viewport, its safe-area environment and a port's scroll offsets, as glue.js's reply.
         const r2 = x => Math.round(x * 100) / 100;
         const nodes = all().map(n => {
-          const el = views.get(n.id), b = viewBox(el);
+          const el = views.get(n.id);
+          if (!el) return { id: n.id, x: 0, y: 0, w: 0, h: 0 }; // a head
+          const b = viewBox(el);
           // An iframe says whether its centre hits it (glue.js).
           const hit = el instanceof HTMLIFrameElement ? { hit: document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2) === el } : {};
           return { id: n.id, x: b.x, y: b.y, w: b.width, h: b.height, ...hit, ...(el.dataset.scroll === 'true' ? { sx: r2(el.scrollLeft), sy: r2(el.scrollTop), ...scrollRange(el), ...zoomOf(el) } : {}) };

@@ -303,7 +303,7 @@ component Hero
     let check = |page: &str| {
         assert!(page.contains("<title>Hero route</title>"), "{page}");
         // The head's place, which the JavaScript runtime adopts (mount.js `hd`).
-        assert_eq!(page.matches("<template></template>").count(), 1, "{page}");
+        assert_eq!(page.matches("<!---->").count(), 1, "{page}");
         let link = "<link rel=\"preload\" as=\"image\" href=\"assets/hero.png?one=1&amp;two=2\" crossorigin=\"anonymous\" fetchpriority=\"high\">";
         let at = page.find(link).expect("the hero preload");
         assert!(at < page.find("<div id=\"exact-root\">").unwrap());

@@ -301,9 +301,6 @@ class Element extends Node {
         else if (fit === 'scale-down') style += `--exact-tint-fit:min(100%,${w}px) min(100%,${h}px);`;
       }
     }
-    // A head's fields are the page's <head>; its place in the root is the empty `template` the runtime keeps there
-    // (mount.js `hd`), as document.rs writes it.
-    if (this.localName === 'template') return '<template></template>';
     let out = `<${this.localName}`;
     for (const [k, v] of this.attrs) out += attr(k, v);
     if (style) out += attr('style', style);
@@ -591,13 +588,13 @@ export function createDocument(shell = '') {
   const own = (el, property, byClass) => el.style.getPropertyValue(property) || byClass.get(el.getAttribute('class')) || '';
   /** The page's hero in `el`'s subtree: its first shown image with a source, as document_before.rs `Before::scan` finds
    * it. `null` when that image is lazy, which a row's is (LLP 1048.007 D5): the page opens with a list and has no
-   * hero; `undefined` when the subtree has no such image. A head (`template`), a popover or dialog (closed until a
-   * script opens it), a covered subtree (a route the stack covers is `inert`) and one with `display: none` hold none.
+   * hero; `undefined` when the subtree has no such image. A popover or dialog (closed until a script opens it), a
+   * covered subtree (a route the stack covers is `inert`) and one with `display: none` hold none.
    * `inherited` is the parent's `visibility`, which CSS inherits: a descendant may set it back to `visible`, and
    * `unset` or `inherit` (a bound blank writes `unset`: tree.js) takes the parent's, as the kernel clears the row for
    * them. A symbol (`data-symbol-source`) is an icon, no hero. */
   const heroIn = (el, inherited = 'visible') => {
-    if (el.localName === 'template' || el.localName === 'dialog' || el.hasAttribute('popover') || el.hasAttribute('inert')
+    if (el.localName === 'dialog' || el.hasAttribute('popover') || el.hasAttribute('inert')
       || own(el, 'display', displays) === 'none') return undefined;
     const declared = own(el, 'visibility', visibilities);
     const visibility = VISIBILITIES.has(declared) ? declared : inherited;

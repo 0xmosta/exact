@@ -292,3 +292,51 @@ component App
     } finally { await browser?.close(); server.stop(true); }
   }, {}, {}, renderer);
 }, 180000);
+
+// A head has no element among its parent's children (LLP 1048.003 D1), so a rule of the page's sheet that counts
+// children reads a route that begins with a head and then its header as one that begins with its header: on the page
+// as each renderer serves it, read with scripts off, and on the page the runtime adopted.
+test("a head before a route's header leaves the header's box and its heading's margins as they are without it", async () => {
+  const source = `routes nav
+  still "/" render=build activate=never
+  live "/live" render=build activate=idle
+
+component Page
+  view
+    column
+      column navigationKey="led" testId="led"
+        head description="Led"
+        header
+          text "Title" role="heading" aria-level=1
+      column navigationKey="plain" testId="plain"
+        header
+          text "Title" role="heading" aria-level=1
+        head description="Plain"
+`;
+  const engines = await drivable(['chromium', 'webkit']);
+  const measure = () => ['led', 'plain'].map(id => {
+    const header = document.querySelector(`[data-testid="${id}"] > header`), heading = getComputedStyle(header.firstElementChild);
+    return [header.getBoundingClientRect().height, heading.marginTop, heading.marginBottom, heading.minHeight];
+  });
+  for (const renderer of ['js', 'rust']) await renderedPages(source, async (_, html, dist) => {
+    const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch(req) {
+      const path = new URL(req.url).pathname;
+      return new Response(Bun.file(resolve(dist, (/\.\w+$/.test(path) ? path : `${path}/index.html`).replace(/^\/+/, ''))));
+    } });
+    try {
+      for (const engine of engines) {
+        const suite = await suiteBrowser(engine);
+        try {
+          for (const path of ['', 'live']) {
+            const page = await suite.newPage({ viewport: { width: 390, height: 844 }, javaScriptEnabled: !!path }), label = `${renderer} in ${engine} at /${path}`;
+            await page.goto(server.url.href + path);
+            if (path) await page.waitForFunction(() => globalThis.exact?.journal?.some(line => line.endsWith('adopted the document')));
+            const [led, plain] = await page.evaluate(measure);
+            expect(plain[0], label).toBeGreaterThan(0);
+            expect(led, label).toEqual(plain);
+          }
+        } finally { await suite.close(); }
+      }
+    } finally { server.stop(true); }
+  }, {}, {}, renderer);
+}, 180000);

@@ -1,12 +1,13 @@
 //! The document of a runner that mirrors no kernel (LLP 1048.004).
 use super::{DataSource, Runner};
-use crate::instance::{Anchors, DocTree, DocTreeError, Tree};
+use crate::instance::{Anchors, DocTree, DocTreeError};
 use exact_kernel::{PropId, PropValue};
 
 impl<D: DataSource> Runner<D> {
     /// Where the JavaScript runtime keeps its region anchors in this tree's document.
     pub fn anchors(&self) -> Anchors {
-        self.tree.as_ref().map(Tree::anchors).unwrap_or_default()
+        let anchors = self.tree.as_ref().map(|tree| tree.anchors(&self.plan));
+        anchors.unwrap_or_default()
     }
 
     /// The current tree's document nodes, folded from its bindings' values:

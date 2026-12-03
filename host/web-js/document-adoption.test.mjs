@@ -172,7 +172,7 @@ for (const how of ['js', 'rust']) chromeTest(`adopting a page ${how === 'js' ? "
 }, 240000);
 
 // A link, a head and bound rows, adopted with no write: the link keeps the one `data-view` it is served, the head the
-// `template` served at its place, a lowered style its inline rows and a bound `rotate` of `none` its zero angle; a
+// comment served at its place, a lowered style its inline rows and a bound `rotate` of `none` its zero angle; a
 // bound row's paint fact is no attribute, and a bound `gap` writes a native button's face rows on that button alone:
 // not on a box, nor on a button whose appearance is `none`. What the
 // runtime writes beside a bound row is served with it: the property a bound font size keeps its text style's leading
@@ -267,16 +267,16 @@ for (const how of ['js', 'rust']) chromeTest(`adopting a link, a head and bound 
         return [fill('shaded'), href('again'), fill('toned'), href('instance')];
       });
       expect([how, named]).toEqual([how, ['shade', 'shade', 'literal', 'icon']]);
-      // The adopted head and rows follow their state: the served `template` is the head's, the lowered rows give
+      // The adopted head and rows follow their state: the served comment is the head's, the lowered rows give
       // way to their arm's class, and the angle is the bound one.
       await page.getByTestId('press').click();
       await page.waitForFunction(() => document.title === 'Pressed', null, { timeout: 10000 });
       const shown = await page.evaluate(() => {
         const lowered = document.querySelector('[data-testid="lowered"]'), style = getComputedStyle(lowered);
         return [style.color, style.fontWeight, lowered.style.color, getComputedStyle(document.querySelector('[data-testid="turned"]')).rotate,
-          document.querySelectorAll('#exact-root template').length];
+          [...document.querySelector('[data-testid="page"]').childNodes].filter(n => n.nodeType !== 1).map(n => n.nodeType)];
       });
-      expect([how, shown]).toEqual([how, ['rgb(0, 122, 255)', '600', '', '45deg', 1]]);
+      expect([how, shown]).toEqual([how, ['rgb(0, 122, 255)', '600', '', '45deg', [8]]]);
     } finally { await browser.close(); server.stop(true); }
   }, { 'assets/caltrain.png': readFileSync(resolve(import.meta.dir, '../../apps/caltrain/assets/caltrain.png')) }, {}, how);
 }, 240000);
@@ -331,8 +331,8 @@ for (const how of ['js', 'rust']) chromeTest(`rows ${how === 'js' ? "Bun's rende
   }, {}, {}, how);
 }, 240000);
 
-// A page that is never activated keeps the `template` at each head's place, which is no content of its parent: a
-// link that holds a head beside its text is a text link, in the accent colour.
+// A head's place is a comment, which is no content of its parent: a link that holds a head beside its text is a text
+// link, in the accent colour.
 const NEVER = `routes nav
   home "/" render=build activate=never
 
@@ -357,9 +357,95 @@ for (const how of ['js', 'rust']) chromeTest(`a head's place ${how === 'js' ? "B
       const page = await browser.newPage({ viewport: { width: 390, height: 600 } });
       await page.goto(server.url.href);
       const [plain, headed, places] = await page.evaluate(() => [...['plain', 'headed'].map(id => getComputedStyle(document.querySelector(`[data-testid="${id}"]`)).color),
-        document.querySelectorAll('[data-testid="headed"] > template').length]);
-      expect([how, places, headed]).toEqual([how, 1, plain]);
+        [...document.querySelector('[data-testid="headed"]').childNodes].map(n => n.nodeType)]);
+      expect([how, places, headed]).toEqual([how, [8, 1], plain]);
       expect(plain).not.toBe(await page.evaluate(() => getComputedStyle(document.getElementById('exact-root')).color));
+    } finally { await browser.close(); server.stop(true); }
+  }, {}, {}, how);
+}, 240000);
+
+// A head's place is an empty comment, as a region's anchor is, and each takes the next comment as the plan reaches
+// it: heads alone in an `if`, beside a region's anchors, in a `match` arm, first and last in a row, and a row that is
+// only a head. The page adopts with no write, and each head gives its field while it is the innermost: `press` moves
+// every head's state and drops a row, `clear` ends the rows and the match's arm, and `hide` the `if`.
+const PLACES = `routes nav
+  home "/" render=build activate=idle
+
+component Page
+  state s = "a"
+  state shown = true
+  state picked = some("p")
+  state rows: string[] = ["x", "y"]
+  action press
+    s = "b"
+    rows = ["x"]
+  action clear
+    rows = []
+    picked = none
+  action hide
+    shown = false
+  view
+    column testId="page"
+      head title=\`outer \${s}\`
+      if shown
+        head title=\`when \${s}\`
+        head image=\`/when-\${s}.png\`
+      head description=\`after \${s}\`
+      match picked
+        case some(p)
+          text "matched"
+          head description=\`\${p} \${s}\`
+        case none
+          text "none"
+      for r in rows key=r
+        head robots=\`\${r} \${s}\`
+        text r
+      for r in rows key=r
+        text r
+        head canonical=\`/\${r}/\${s}\`
+      for r in rows key=r
+        head image=\`/\${r}-\${s}.png\`
+      button "press" press=press testId="press"
+      button "clear" press=clear testId="clear"
+      button "hide" press=hide testId="hide"
+`;
+
+for (const how of ['js', 'rust']) chromeTest(`heads among regions and rows that ${how === 'js' ? "Bun's renderer" : 'the render host'} served adopt with no write and follow their state`, async () => {
+  await renderedPages(PLACES, async (_, html, dist) => {
+    const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: req => {
+      const path = new URL(req.url).pathname;
+      return new Response(Bun.file(resolve(dist, path === '/' ? 'index.html' : path.slice(1))));
+    } });
+    const browser = await suiteBrowser();
+    try {
+      const page = await browser.newPage({ viewport: { width: 390, height: 600 } });
+      await page.addInitScript(watch);
+      await page.goto(server.url.href);
+      await page.waitForFunction(() => !!globalThis.exact?.ready, null, { timeout: 10000 });
+      await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+      expect([how, await page.evaluate(() => __writes)]).toEqual([how, {}]);
+      // The page's title, description, robots, canonical and image, and its column's children: `c` a comment, `e` an
+      // element.
+      const read = () => page.evaluate(() => {
+        const tag = (selector, value = 'content') => document.querySelector(selector)?.getAttribute(value).replace(/^https?:\/\/[^/]+/, '') ?? null;
+        return [document.title, tag('meta[name="description"]'), tag('meta[name="robots"]'), tag('link[rel="canonical"]', 'href'), tag('meta[property="og:image"]'),
+          [...document.querySelector('[data-testid="page"]').childNodes].map(n => n.nodeType === 8 ? 'c' : 'e').join('')];
+      });
+      // Each step waits for the one tag it is sure to change.
+      const step = async (id, changed) => {
+        if (id) await page.getByTestId(id).click();
+        await page.waitForFunction(changed, null, { timeout: 10000 });
+        return [how, id, await read()];
+      };
+      const [row, last, only] = ['ccec', 'cecc', 'ccc'], list = rows => `c${rows}c`;
+      expect(await step(null, () => true)).toEqual([how, null, ['when a', 'p a', 'y a', '/y/a', '/y-a.png',
+        ['c', 'cccc', 'c', 'cecc', list(row + row), list(last + last), list(only + only), 'eee'].join('')]]);
+      expect(await step('press', () => document.title === 'when b')).toEqual([how, 'press', ['when b', 'p b', 'x b', '/x/b', '/x-b.png',
+        ['c', 'cccc', 'c', 'cecc', list(row), list(last), list(only), 'eee'].join('')]]);
+      expect(await step('clear', () => !document.querySelector('meta[name="robots"]'))).toEqual([how, 'clear', ['when b', 'after b', null, null, '/when-b.png',
+        ['c', 'cccc', 'c', 'cec', list(''), list(''), list(''), 'eee'].join('')]]);
+      expect(await step('hide', () => document.title === 'outer b')).toEqual([how, 'hide', ['outer b', 'after b', null, null, null,
+        ['c', 'cc', 'c', 'cec', list(''), list(''), list(''), 'eee'].join('')]]);
     } finally { await browser.close(); server.stop(true); }
   }, {}, {}, how);
 }, 240000);

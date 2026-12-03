@@ -589,14 +589,20 @@ fn a_mark_the_node_table_and_the_document_both_give_is_written_once() {
 }
 
 /// A head is no element. The JavaScript runtime keeps its place among its parent's children with an empty
-/// `template` (mount.js `hd`), which its document carries where the head is; the wasm glue's document has none.
+/// comment (mount.js `hd`), which its document carries where the head is: beside a region's anchors, and in a
+/// row, which is then no one element and has its own two anchors, a row that is only a head too. The wasm glue's
+/// document has none.
 #[test]
-fn a_javascript_document_carries_a_heads_template() {
-    let src = "component App\n  view\n    column\n      text \"a\"\n      head title=\"T\"\n      text \"b\"\n";
+fn a_javascript_document_carries_a_comment_at_each_heads_place() {
+    let src = "component App\n  state shown = true\n  state rows = [\"a\", \"b\"]\n  view\n    column\n      \
+        text \"a\"\n      head title=\"T\"\n      if shown\n        head description=\"D\"\n      \
+        for r in rows key=r\n        head robots=r\n        text r\n      \
+        for r in rows key=r\n        head image=r\n";
     let root = javascript_root(src);
-    assert_eq!(shape(&root), "e(e()e()e())", "{root}");
-    assert!(root.contains("</div><template></template><div"), "{root}");
-    assert!(!document(src).contains("<template"), "{}", document(src));
+    // The head after the text; the `if` around one; the rows of a head and an element; the rows of a head.
+    let places = "e(e() c ccc c cce()c cce()c c c ccc ccc c)".replace(' ', "");
+    assert_eq!(shape(&root), places, "{root}");
+    assert!(!document(src).contains("<!--"), "{}", document(src));
 }
 
 /// The root of `src`'s document as the JavaScript runtime's renderer writes it.
