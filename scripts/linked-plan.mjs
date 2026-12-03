@@ -128,6 +128,17 @@ export function androidLinkable(pkg, generated = false) {
 /** The files of a linked bake the archive compiles (js/bake/src/linked.rs `COMPILED`). */
 export const COMPILED_BAKE = ['module.rs', 'logic.rs', 'linked.rs', 'host.rs'];
 
+/** The generated Rust inputs shared by archive compilation and production repack validation. */
+export function compiledBakeInputs(dir) {
+  const files = [];
+  for (const name of COMPILED_BAKE) {
+    try { files.push([name, readFileSync(resolve(dir, name))]); } catch { return null; }
+  }
+  const hash = createHash('sha256');
+  for (const [name, bytes] of files) hash.update(`${name}\0${bytes.length}\0`).update(bytes);
+  return { files, key: hash.digest('hex').slice(0, 32) };
+}
+
 /** A content-addressed copy of the files Cargo compiles from the linked bake in `dir`, under `root`; what Cargo's
  * EXACT_BAKED names. The app's identity, grants and Canvas roster are in compat.json, which the link carries
  * (`exact_apple::baked::identity`), so bakes whose generated Rust is the same get the same path and bytes: the
@@ -135,13 +146,10 @@ export const COMPILED_BAKE = ['module.rs', 'logic.rs', 'linked.rs', 'host.rs'];
  * when Cargo sees one package in one target directory (a service building many apps under one name). The copy never changes once
  * written; a concurrent build of another app writes its own. Null when the bake lacks one of the files. */
 export function compiledBakeDir(dir, root) {
-  const files = [];
-  for (const name of COMPILED_BAKE) {
-    try { files.push([name, readFileSync(resolve(dir, name))]); } catch { return null; }
-  }
-  const hash = createHash('sha256');
-  for (const [name, bytes] of files) hash.update(`${name}\0${bytes.length}\0`).update(bytes);
-  const out = resolve(root, hash.digest('hex').slice(0, 32));
+  const compiled = compiledBakeInputs(dir);
+  if (!compiled) return null;
+  const { key, files } = compiled;
+  const out = resolve(root, key);
   if (existsSync(resolve(out, '.complete'))) return out;
   const making = `${out}.${process.pid}.tmp`;
   rmSync(making, { recursive: true, force: true });

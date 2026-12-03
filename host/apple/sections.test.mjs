@@ -93,6 +93,7 @@ test('an app id counts only where a repack keeps the base\'s bytes: not in the l
   put('__exact_plan'); put('__exact_compat', 20); put('__exact_hbc', 40); // the id in each linked section, even in its reserve
   const exe = resolve(temp(), 'App'), count = (nsyms, text = id) => { symtab(nsyms); writeFileSync(exe, bytes); return occurrencesOutsideLinked(exe, text); };
   expect(count(1)).toBe(0);
+  expect(occurrencesOutsideLinked(exe, id, { allowLinked: false })).toBe(3);
   expect(count(1, 'com.example.other')).toBe(0);
   // The local symbol's name is read at run time: counted, as is a string no symbol names. A path another symbol's
   // name shares: counted too.

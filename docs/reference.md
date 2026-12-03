@@ -2403,6 +2403,33 @@ bun exact.mjs ios --no-install                            # a development simula
 bun exact.mjs ios --no-install --json                     # the same, its path in one JSON object on stdout
 ```
 
+To opt an unsigned production iPhone archive into later repacks, add
+`--repack-base` to its build. Keep the IPA and its dSYM bundles together.
+Use the same Exact checkout, SDK and native build settings for the repack.
+
+```sh
+bun exact.mjs ios --device --archive base.ipa --unsigned --repack-base
+EXACT_EXPERIMENTAL=1 bun /path/to/exact/host/apple/repack.mjs --production --base base.ipa --archive next.ipa .
+```
+
+Use `--extensions` with the same selection on both commands when you limit
+what the archive embeds. The repack writes a new IPA with matching dSYMs beside
+it. Sign the result for distribution as you would a full production archive.
+
+Add `--cross-app` to the production repack command to use the archive for a
+different app ID. It uses the target app and widget extension IDs, App Group,
+Keychain group and baked data. Use the target app's provisioning profiles when
+signing. Widget and Live Activity declarations and other native inputs have
+to match the base. Prebuilt device frameworks from the app's native-module
+XCFrameworks keep their vendor identifiers and versions when their input
+slices match. Repack writes the target's TypeScript bytecode and compares
+the generated Rust that Cargo compiled. Changed native inputs, a compiled
+reference to the base app ID, or a different app privacy manifest require a full build.
+For an app with an update store, pass the target stream's publisher receipt
+or explicitly start at genesis, just as for a full archive. Repack produces
+the IPA and symbols. To seed a new stream with `exact push`, supply the
+target's production build record from a full build.
+
 With `--json`, `ios`, `mac`, `web-build`, `linux`, `android` and `windows`
 print one JSON object on stdout, its last and only line, however they end, and
 send the build's own output to stderr. The object names the artifact's

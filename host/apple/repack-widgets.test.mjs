@@ -42,6 +42,15 @@ test('a widget app repacks only on its own build with the same digest', () => {
   expect(widgetBaseRefusal(upload, { app: 'dev.exact.widgety', digest: 'd1', alarm: true })).toContain('alarm');
 });
 
+test('cross-app repack requires the same WidgetKit binary inputs', () => {
+  const upload = { app: 'dev.exact.widgety', digest: 'd1' };
+  const base = { app: 'dev.exact.template', digest: 'd1', alarm: false };
+  const crossApp = { crossApp: true };
+  expect(widgetBaseRefusal(upload, base, crossApp)).toBeNull();
+  expect(widgetBaseRefusal(upload, { ...base, digest: 'd2' }, crossApp)).toContain('declarations changed');
+  expect(widgetBaseRefusal(upload, { ...base, alarm: true }, crossApp)).toContain('alarm');
+});
+
 test('a base and an upload that disagree about having widgets refuse instead of failing', () => {
   expect(widgetLayoutRefusal(false, { plugIns: false })).toBeNull();
   expect(widgetLayoutRefusal(false, { plugIns: true, extension: true, core: true })).toContain('PlugIns');
@@ -61,6 +70,7 @@ test('the extension Info.plist is the app Info.plist\'s generation, versions and
 test('repack-capabilities.json declares the widget repack, which a caller reads before asking', () => {
   const declared = JSON.parse(readFileSync(new URL('./repack-capabilities.json', import.meta.url), 'utf8'));
   expect(declared.widgets).toBe(1);
+  expect(declared.productionTemplate).toBe(1);
   // The declaration stands only while repack.mjs has no blanket refusal of such apps.
   expect(readFileSync(new URL('./repack.mjs', import.meta.url), 'utf8')).not.toContain("if (hasEntries(app)) refuse(");
 });

@@ -207,6 +207,22 @@ test('bare dep-info keeps an absent optional directory fresh', async () => {
   } finally { rmSync(dir, {recursive:true, force:true}); }
 });
 
+test('production repack and Cargo identify the same native inputs across app IDs', async () => {
+  const { COMPILED_BAKE, compiledBakeDir, compiledBakeInputs } = await import('./linked-plan.mjs');
+  const dir = mkdtempSync(resolve(tmpdir(), 'exact-native-bake-'));
+  try {
+    for (const name of COMPILED_BAKE) writeFileSync(resolve(dir, name), name);
+    const out = resolve(dir, 'compiled'), key = compiledBakeInputs(dir).key;
+    expect(compiledBakeDir(dir, out)).toBe(resolve(out, key));
+    writeFileSync(resolve(dir, 'app.hbc'), 'other app bytecode');
+    expect(compiledBakeInputs(dir).key).toBe(key);
+    writeFileSync(resolve(dir, 'logic.rs'), 'changed native entry');
+    expect(compiledBakeInputs(dir).key).not.toBe(key);
+    rmSync(resolve(dir, 'host.rs'));
+    expect(compiledBakeInputs(dir)).toBeNull();
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
 // A new app's first Apple build writes the copy after its start; the driver refused that build as stale.
 test("the compiled copy of a linked bake, written during the build, is not newer than the build; the sources are", async () => {
   const {depInfoNewer} = await import('./agent-launch.mjs');

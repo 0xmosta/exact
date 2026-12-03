@@ -273,6 +273,7 @@ Ports    none to choose: test's and agent's (headless Chrome over a pipe; a simu
       ['--archive <out.ipa>', 'with --device: an .ipa to distribute (EXACT_IDENTITY, EXACT_PROFILE), no phone; production trust, so with an update store EXACT_UPDATE_RECEIPT or EXACT_UPDATE_GENESIS=1'],
       ['--unsigned', 'with --device: ad-hoc signed .app, no phone, profile, identity or install; no --run; --archive writes an .ipa for re-signing'],
       ['--development', 'with --archive --unsigned: the development build --run installs, as an .ipa (development trust, host-dev; no update store receipt)'],
+      ['--repack-base', 'with --device --archive --unsigned: reserve room in a production iPhone archive for a later repack'],
       ['--extensions <kinds> · --widget-gallery', 'which app extensions to package (all, none, or a list of widgets,activities,controls,intents,alarms,notifications,watch,share) · build with the development widget gallery (for `agent ios widget`)'],
       ['--tvos', 'an Apple TV simulator instead (with --device, an Apple TV)'],
       ['--url <url> · --no-live · --rebuild', 'connect to that dev server for live reload (else auto-connects a running dev loop on --run) · launch standalone without attaching to a running dev loop · force a full native rebuild instead of fast reuse'],
@@ -370,7 +371,7 @@ Ports    none. Runs to completion, or until Ctrl-C with --watch.`,
       ['--url <url> · --no-live', 'connect the app to that dev server (web\'s URL) for live reload (else auto-connects a running dev loop on --run) · launch standalone without attaching'],
       OPTIMIZE,
     ],
-    get internal() { return appleRest(this.flags); },
+    get internal() { return [...appleRest(this.flags), '--repack-base']; },
     body: `test macos and agent macos run it first themselves when the build is missing or stale.
 Ports    none. Runs to completion; with --run, until the app quits (^C ends it).`,
     example: 'bun exact.mjs mac --run',
@@ -752,6 +753,8 @@ export function appleBuildRefusal(args, env = process.env, platform = process.pl
   if (platform === 'linux' && args.includes('--run')) return '--run needs an iOS simulator or connected iPhone, which Linux has neither of: build without --run';
   if (platform === 'linux' && args.includes('--device') && !args.includes('--archive')) return '--device on Linux needs --archive: no phone is discovered there to sign a bundle for';
   const unsigned = args.includes('--unsigned'), archive = args.includes('--archive');
+  if (args.includes('--repack-base') && !(args.includes('--device') && archive && unsigned && !['--development', '--tvos', '--watchos', '--embed', '--host'].some(flag => args.includes(flag))))
+    return '--repack-base needs an unsigned production iPhone archive: --device --archive <out.ipa> --unsigned';
   // link.mjs `linksByPlan` reads any other word as no flag, and the build links every capability.
   if (args.includes('--link') && args[args.indexOf('--link') + 1] !== 'plan') return `--link takes plan, not ${args[args.indexOf('--link') + 1] ?? 'nothing'}`;
   if (unsigned && args.includes('--watchos')) return '--unsigned takes no --watchos: --watchos builds the simulator companion, and an --unsigned --device build embeds the watch app';

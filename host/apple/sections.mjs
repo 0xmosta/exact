@@ -7,7 +7,7 @@
 // the section's size is the bytes, and the rest of its room is zeros no reader sees. A link whose inputs are then
 // the same for every plan of a size (the shared widget core) need not run again when only the plan changes.
 import { createHash } from 'node:crypto';
-import { closeSync, mkdirSync, openSync, readFileSync, readSync, renameSync, statSync, writeFileSync, writeSync } from 'node:fs';
+import { closeSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, renameSync, statSync, writeFileSync, writeSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 export const LINKED_SECTIONS = { plan: '__exact_plan', compat: '__exact_compat', bytecode: '__exact_hbc' };
@@ -16,6 +16,28 @@ export const LINKED_SECTIONS = { plan: '__exact_plan', compat: '__exact_compat',
 export const ENTITLEMENTS_SECTION = { entitlements: '__entitlements' };
 const FILES = { plan: 'app.plan', compat: 'compat.json', bytecode: 'app.hbc' };
 const MH_MAGIC_64 = 0xfeedfacf, LC_SYMTAB = 0x2, LC_SEGMENT_64 = 0x19, LC_UUID = 0x1b, LC_CODE_SIGNATURE = 0x1d;
+
+/** Read the UUID of a thin Mach-O or replace it after checking its old UUID. */
+export function machoUuid(path, expected, replacement) {
+  const fd = openSync(path, replacement ? 'r+' : 'r');
+  try {
+    const head = Buffer.alloc(32);
+    if (readSync(fd, head, 0, head.length, 0) !== head.length || head.readUInt32LE(0) !== MH_MAGIC_64)
+      throw new Error(`${path}: expected a thin 64-bit Mach-O`);
+    const length = 32 + head.readUInt32LE(20);
+    if (length > fstatSync(fd).size) throw new Error(`${path}: truncated Mach-O commands`);
+    const commands = Buffer.alloc(length);
+    if (readSync(fd, commands, 0, commands.length, 0) !== commands.length)
+      throw new Error(`${path}: truncated Mach-O commands`);
+    const at = loadCommand(commands, LC_UUID);
+    if (at === null || at + 24 > commands.length || commands.readUInt32LE(at + 4) !== 24)
+      throw new Error(`${path}: missing Mach-O UUID`);
+    const uuid = commands.subarray(at + 8, at + 24);
+    if (expected && !uuid.equals(expected)) throw new Error(`${path}: dSYM UUID does not match the base binary`);
+    if (replacement) writeSync(fd, replacement, 0, 16, at + 8);
+    return uuid;
+  } finally { closeSync(fd); }
+}
 
 /** The room a section is linked with: twice its bytes, and never less than twice `minimum`, in 16 KiB pages. Every
  * bake up to `minimum` gets the same room, so apps that differ only in their plans link with one layout (a repack onto
@@ -148,13 +170,13 @@ export function fitLinkedSections(executable, contents, { renewUuid = false, uui
  * there is compiled in, and would ship in another app's repack. A simulator build's debug map names its object paths
  * (N_OSO: target/clients/<key>/<app id>/...), which nothing the app runs reads; any other symbol's name is counted
  * (dladdr returns a local symbol's), and so is a debug string another symbol's name shares. */
-export function occurrencesOutsideLinked(executable, text) {
+export function occurrencesOutsideLinked(executable, text, { allowLinked = true } = {}) {
   const bytes = readFileSync(executable), needle = Buffer.from(text, 'utf8');
   if (!needle.length) return 0;
   if (bytes.length < 32 || bytes.readUInt32LE(0) !== MH_MAGIC_64) throw new Error(`${executable} is not a thin 64-bit Mach-O`);
   const commands = bytes.subarray(0, 32 + bytes.readUInt32LE(20));
   // The entitlements too: a simulator repack writes them again (repack.mjs --simulator).
-  const skip = textSections(commands).filter(s => [...Object.values(LINKED_SECTIONS), ...Object.values(ENTITLEMENTS_SECTION)].includes(s.name)).map(s => [s.offset, s.offset + s.room]);
+  const skip = allowLinked ? textSections(commands).filter(s => [...Object.values(LINKED_SECTIONS), ...Object.values(ENTITLEMENTS_SECTION)].includes(s.name)).map(s => [s.offset, s.offset + s.room]) : [];
   const signature = loadCommand(commands, LC_CODE_SIGNATURE);
   if (signature !== null) { const off = commands.readUInt32LE(signature + 8); skip.push([off, off + commands.readUInt32LE(signature + 12)]); }
   const { debug, named } = symbolStrings(bytes, commands);

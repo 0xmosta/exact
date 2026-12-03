@@ -10,7 +10,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { basename, relative, resolve } from 'node:path';
 import { appleImplementations } from '../../js/bake/src/typescript.mjs';
 import { nativePackageConfig } from '../../js/bake/src/package-config.mjs';
-import { swiftPackageInventories } from '../../scripts/package-libraries.mjs';
+import { swiftPackageInventories, xcframeworkSliceDigest } from '../../scripts/package-libraries.mjs';
 import { experimental } from './toolchain.mjs';
 import { fitLinkedSections, reserveLinkedPlan } from './sections.mjs';
 import { widgetsDigest } from './widgets.mjs';
@@ -18,9 +18,11 @@ import { widgetsDigest } from './widgets.mjs';
 /** Experimental (`EXACT_EXPERIMENTAL=1`): whether an iPhone development archive, or an iOS simulator development
  * build, is one repack.mjs can rebuild from a later bake. Its executable links the plan's sections with room to spare
  * (an app with widgets links its plan into its own ExactCore, which reserves room already), and its receipt records
- * repackReceipt. Never a distributed build, nor one that bakes production trust. */
-export const repackBase = ({ ios, tv, device, ipa, developmentArchive, distribution = false }, env = process.env) =>
-  !!(ios && !tv && (device ? ipa && developmentArchive : !ipa) && !distribution && env.EXACT_UPDATE_TRUST !== 'production' && experimental(env));
+ * repackReceipt. A production archive reserves room only when its build opts in. */
+export const repackBase = ({ ios, tv, device, ipa, developmentArchive, distribution = false, productionBase = false }, env = process.env) =>
+  !!(ios && !tv && (productionBase
+    ? device && ipa && distribution && !developmentArchive
+    : (device ? ipa && developmentArchive : !ipa) && !distribution && env.EXACT_UPDATE_TRUST !== 'production' && experimental(env)));
 /** The linked plan directory a repack base links from: its sections reserved (sections.mjs). */
 export const reservedPlan = (dir, base) => dir && base ? reserveLinkedPlan(dir) : dir;
 /** A repack base's plan, fitted into its reserved sections after the link. */
@@ -29,7 +31,15 @@ export const fitReservedPlan = (executable, dir) => fitLinkedSections(executable
  * what the extension's binary is generated from (widgetsDigest, over the packaged extension kinds). */
 export const repackReceipt = (app, graph, widgetKinds = null) => ({ nativeExtras: nativeExtras(app, 'ios', graph.extensions, graph.contractSources), ...(widgetKinds ? { widgets: widgetsDigest(app, widgetKinds) } : {}) });
 
+/** Link inputs of the device slices, including the resources of each embedded framework. */
+export function repackFrameworkInputs(app) {
+  return app.modulesFor('ios').frameworks.map(path =>
+    [basename(path), ...xcframeworkSliceDigest(path, { platform: 'ios', arch: 'arm64' })]);
+}
+
 const sha = (bytes) => createHash('sha256').update(bytes).digest('hex');
+/** An absent app privacy manifest and a supplied one are distinct inputs to bundle assembly. */
+export const privacyDigest = ({ bytes }) => bytes === null ? null : sha(Buffer.from(bytes, 'base64'));
 const canonical = (value) => Array.isArray(value) ? `[${value.map(canonical).join(',')}]` : value && typeof value === 'object' ? `{${Object.keys(value).sort().map(key => `${JSON.stringify(key)}:${canonical(value[key])}`).join(',')}}` : JSON.stringify(value ?? null);
 
 export function nativeExtras(app, platform = 'ios', extensions, contractSources = []) {

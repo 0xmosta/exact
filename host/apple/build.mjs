@@ -570,7 +570,7 @@ async function main(args, lockHeld = false) {
   const developmentArchive = args.includes('--development');
   const appstore = !ios && args.includes('--appstore'), distribution = appstore || (!!ipa && !developmentArchive) || args.includes('--distribution');
   // Experimental: an archive repack.mjs can rebuild from a later bake reserves its plan's sections (native-extras.mjs).
-  const repackable = repackBase({ ios, tv, device, ipa, developmentArchive, distribution }), reservesPlan = () => repackable && !widgets, planArgs = (dir) => linkedPlanArgs(reservedPlan(dir, reservesPlan()));
+  const productionBase = args.includes('--repack-base'), repackable = repackBase({ ios, tv, device, ipa, developmentArchive, distribution, productionBase }), reservesPlan = () => repackable && !widgets, planArgs = (dir) => linkedPlanArgs(reservedPlan(dir, reservesPlan()));
   // What is stamped `release` or `archive` (buildinfo.mjs) bakes production trust, as --release does, so the stamp and
   // the trust every production policy reads (compat.json's `embedded.trust`) cannot disagree.
   if (distribution && process.env.EXACT_UPDATE_TRUST !== 'production') {
@@ -999,8 +999,8 @@ async function main(args, lockHeld = false) {
   // the scratch is taken before it is linked and kept until the products link, and the app takes its own copy.
   const waitForSwift = () => awaitBuildOutput(app, paths.swiftLock, (owner) => console.log(`host/apple: waiting for the Swift build of ${owner} in ${swiftBuildRoot.replace(root + '/', '')}`));
   const widgetClaim = widgets ? waitForSwift() : null;
-  // An iOS development core links reserved room and this app's plan is fitted into its copy (#477); a shipped one has none.
-  const reserve = ios && !production && !distribution && !embedOnly && linkedPlan ? linkedPlan.dir : null;
+  // The widget core reserves room for development and production archives that opt in.
+  const reserve = ios && (repackable || (!production && !distribution)) && !embedOnly && linkedPlan ? linkedPlan.dir : null;
   let core = null, shared = null;
   try {
     core = widgets ? sharedWidgetCore({ app, prepared: widgetCore, libDir, crate, env, runApple, linkedPlan, library, reserve: !!reserve }) : null;
@@ -1359,7 +1359,7 @@ async function main(args, lockHeld = false) {
     return;
   }
   // An app with widgets fits its plan into its own ExactCore (`reserve`), and a repack keeps its extension's binary.
-  if (reservesPlan() || (repackable && shared && reserve)) Object.assign(buildReceipt, repackReceipt(app, buildReceipt.graph, shared && reserve ? [...packaged] : null));
+  if (reservesPlan() || (repackable && shared && reserve)) Object.assign(buildReceipt, repackReceipt(app, buildReceipt.graph, shared && reserve ? [...packaged] : null), productionBase ? { productionRepack: true } : {});
   const { bundles, frameworkSymbols } = assembleIOS({intents, shared, library, moduleLibraries, packageLibraries, packageResources, serviceDylibs, triple: iosTripleFor(app, device, tv, compiled.ios), app, paths, binDir, bin, clipBin, device, development, appleReach, tv, bakedCompat, bakedPlan, ipa, linkRoot, swiftc, buildReceipt, rosterKeys, sdkName, production, distribution, stampSdk, libDir, gpuArtifacts, looseArms, modulesBuilt, modulesLoadName, hasSvg, svgBuilt, svgLoadName, svgFilterBuilt, svgFilterLibraryName, canvasGpuBuilt, canvasGpuLoadName, args, unsigned, prof, ph, sha1, composition, destination, target, sdk, hasGpu, dylib, alarm: ios && !tv && packaged.has('alarms') ? alarmActivity(packages) : null, notification: packaged.has('notifications') ? notification : null, watch: device && !tv && packaged.has('watch') && watchCompanion(app)}, bundleTools);
   publishProducts();
   release();

@@ -160,13 +160,23 @@ function treeDigest(root) {
   const walk = (dir) => {
     for (const name of readdirSync(dir).sort()) {
       const path = join(dir, name), at = relative(root, path), info = lstatSync(path);
-      if (info.isSymbolicLink()) hash.update(`L ${at} ${readlinkSync(path)}\n`);
-      else if (info.isDirectory()) { hash.update(`D ${at}\n`); walk(path); }
-      else hash.update(`F ${at} ${digest(readFileSync(path))}\n`);
+      if (info.isSymbolicLink()) hash.update(JSON.stringify(['link', at, readlinkSync(path)]));
+      else if (info.isDirectory()) { hash.update(JSON.stringify(['directory', at])); walk(path); }
+      else if (info.isFile()) hash.update(JSON.stringify(['file', at, digest(readFileSync(path))]));
+      else throw new Error(`${path} is neither a file, directory nor symlink`);
     }
   };
   walk(root);
   return hash.digest('hex');
+}
+
+/** A repack can reuse only the exact device slice, with every link resolved inside the stamped tree. */
+export function xcframeworkSliceDigest(framework, target) {
+  const { dir, lib } = xcframeworkSlice(framework, target);
+  if (!inside(realpathSync(framework), realpathSync(dir))) throw new Error(`${framework}: device slice leaves the XCFramework`);
+  const escaped = escapingLink(dir);
+  if (escaped) throw new Error(`${framework}: device slice holds a link that leaves it (${escaped})`);
+  return [lib.LibraryPath, treeDigest(dir)];
 }
 
 /** Check the view at `view` against the hash-checked download, on every build, and lay it out again when it
