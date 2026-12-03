@@ -83,7 +83,7 @@ for (const [file, [stand, names, run]] of Object.entries(RUNTIMES)) {
       const page = await suite.newPage();
       const css = 'object-fit:scale-down;font-size:160px;width:0.625px;height:200px';
       const borderBox = 'box-sizing:border-box;width:4.625px;padding:1px;border:1px solid';
-      await page.setContent(`<style>${symbolSheet(source)}</style><div id="exact-root">
+      await page.setContent(`<style>${symbolSheet()}</style><div id="exact-root">
         ${icon('symbol', '', 'M0 0H1V160H0Z', '0 0 1 160', css)}
         <img id="raster" data-exact-tinted style="${css};${borderBox};mask-size:var(--exact-tint-fit,contain)">
         </div><script>${stand} ${glueDeclarations(source, names)} globalThis.paint = () => { ${run} };</script>`);
@@ -150,7 +150,7 @@ async function checkPlacement(engine, file, [stand, names, run], painted) {
   try {
     const page = await suite.newPage({ viewport: { width: 840, height: 900 }, deviceScaleFactor: 1 });
     await page.setContent(`<style>body{margin:0;background:white} #exact-root{display:grid;grid-template-columns:400px 400px;gap:0 20px} .row{display:flex;align-items:flex-start;min-height:80px;margin-bottom:10px;gap:20px} img{display:block;color:red;--exact-tint:red!important}</style>
-      <style>${symbolSheet(source)}</style><div id="exact-root">${cases.map(({ w, h, fit, position, intrinsic, sf = '', overflow, kind, tinted, font = 20 }, i) => {
+      <style>${symbolSheet()}</style><div id="exact-root">${cases.map(({ w, h, fit, position, intrinsic, sf = '', overflow, kind, tinted, font = 20 }, i) => {
         const point = font * (sf ? scale : 1), nw = sf ? point : point * w / Math.max(w, h), nh = sf ? point : point * h / Math.max(w, h);
         const css = `flex:none;font-size:${font}px;--exact-symbol-scale:${sf ? scale : 1};${fit ? `object-fit:${fit};` : ''}object-position:${position};${intrinsic === 'width' ? 'width:160px;height:auto' : intrinsic === 'height' ? 'width:auto;height:80px' : intrinsic ? '' : 'width:160px;height:80px'}`;
         if (kind) {
@@ -273,9 +273,8 @@ for (const engine of ['chromium', 'firefox', 'webkit']) for (const [file, runtim
 
 for (const engine of ['chromium', 'firefox', 'webkit']) for (const [file, [stand, names, run]] of Object.entries(RUNTIMES)) engineTest[engine](`${engine}: a symbol for an SF Symbol is SF's size, UIKit's image padding from its title (${file})`, async () => {
   const source = readFileSync(resolve(ROOT, file), 'utf8');
-  const style = symbolSheet(source);
   const html = withLook(readFileSync(resolve(ROOT, 'host/web/index.html'), 'utf8'))
-    .replace('<div id="exact-root"></div>', `<style>${style} #exact-root img { --exact-tint: rgb(255, 0, 0) !important; }</style><div id="exact-root">${content}</div>`)
+    .replace('<div id="exact-root"></div>', `<style>#exact-root img { --exact-tint: rgb(255, 0, 0) !important; }</style><div id="exact-root">${content}</div>`)
     .replace('<script type="module" src="./glue.js"></script>', `<script>${stand} ${glueDeclarations(source, names)} globalThis.paint = () => { ${run} };</script>`);
   const suite = await suiteBrowser(engine, { timeout: 10000 });
   try {

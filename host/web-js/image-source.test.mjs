@@ -452,8 +452,7 @@ engineTest.chromium('chromium: a served symbol is the markup a plan with symbols
   expect(served).toContain(' data-symbol-source="symbol:share"');
   expect(dists.map(dist => !!chunkOf(dist))).toEqual([true, false]);
 
-  // Every attribute of the picture that changes while the page starts, but its style, where the mask goes: the
-  // placeholder's `src`, in both. The chunk is asked for as the entry starts, and the page is adopted without it.
+  // The chunk is asked for as the entry starts. The page adopts the served mask and source while it waits.
   const writes = async (dist, chunk) => {
     const late = heldChunk(), requests = [], server = serve(dist, requests, late), browser = await suiteBrowser('chromium');
     try {
@@ -467,7 +466,7 @@ engineTest.chromium('chromium: a served symbol is the markup a plan with symbols
       await booted(page);
       if (chunk) expect([requests.includes(`/${chunkOf(dist)}`), ...await page.evaluate(() => [typeof exact.refreshSymbols, writes])]).toEqual([true, 'undefined', []]);
       late.release();
-      await page.waitForFunction(() => !!document.querySelector('[data-testid="pic"]').style.getPropertyValue('--exact-symbol-mask'));
+      await page.waitForFunction(() => !!document.querySelector('[data-testid="pic"]').style.getPropertyValue('--exact-symbol-fit'));
       await twoFrames(page);
       return await page.evaluate(() => writes);
     } finally { late.release(); await browser.close(); server.stop(true); }

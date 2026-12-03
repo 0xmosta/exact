@@ -410,7 +410,7 @@ pub(crate) fn compared(l: Lit) -> Result<Lit, Refusal> {
 }
 
 /// R4 on a tinted image: the fill and the offset its template's rule owns
-/// (index.html; a symbol's, symbols.js `STYLE`), and what symbols.js
+/// (index.html, as a symbol's is), and what symbols.js
 /// `template` and symbol-geometry.js `tintFit` write inline.
 const TEMPLATE: [&str; 5] = [
     "background-color",

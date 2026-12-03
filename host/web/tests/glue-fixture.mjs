@@ -291,43 +291,14 @@ export function glueCase(source, name) {
   return found;
 }
 
-// The sheet a runtime adds for its symbols, as its module holds the text (symbols.js `STYLE`, glue.js).
-export function symbolRules(source) {
-  const parsed = parseSync('symbols.js', source);
-  function literal(node) {
-    if (node.type === 'Literal' && typeof node.value === 'string') return node.value;
-    if (node.type === 'BinaryExpression' && node.operator === '+') {
-      const left = literal(node.left), right = literal(node.right);
-      if (left !== undefined && right !== undefined) return left + right;
-    }
-  }
-  function visit(node) {
-    if (!node || typeof node !== 'object') return;
-    if (Array.isArray(node)) {
-      for (const child of node) {
-        const found = visit(child);
-        if (found) return found;
-      }
-      return;
-    }
-    const sheet = literal(node);
-    if (sheet?.startsWith(':where(img[data-symbol-path])')) return sheet;
-    for (const value of Object.values(node)) {
-      const found = visit(value);
-      if (found) return found;
-    }
-  }
-  const sheet = visit(parsed.program);
-  if (!sheet) throw new Error('symbol fixture: missing stylesheet');
-  return sheet;
-}
-
-// That sheet after the shell's registration of the ink it reads (index.html), so that a fixture without the shell's
-// sheet styles a symbol as a page does.
-export function symbolSheet(source) {
-  const registered = /@property --exact-tint \{[^}]*\}/.exec(readFileSync(resolve(root, 'host/web/index.html'), 'utf8'));
-  if (!registered) throw new Error('symbol fixture: the shell registers no --exact-tint');
-  return registered[0] + symbolRules(source);
+// The symbol rules and their registered properties for fixtures that omit the shell.
+export function symbolSheet() {
+  const shell = readFileSync(resolve(root, 'host/web/index.html'), 'utf8');
+  const lines = shell.split('\n').filter(line =>
+    /^  @property --exact-(?:tint|tint-size|object-position|symbol-(?:mask|fit|position)) /.test(line)
+    || /^  (?:@media \(forced-colors: active\) \{ )?:where\(#exact-root[ )] ?img\[data-symbol-(?:path|file)\]/.test(line));
+  if (lines.length !== 12) throw new Error(`symbol fixture: the shell's symbol rules moved (${lines.length} of 12 lines found)`);
+  return lines.join('\n');
 }
 
 // Select a nested expression or statement without depending on the printer's layout.

@@ -30,9 +30,8 @@ const RUNTIMES = {
 
 for (const engine of ['chromium', 'firefox', 'webkit']) for (const [file, [stand, names, run]] of Object.entries(RUNTIMES)) engineTest[engine](`${engine}: an even-odd icon draws its hole, a nonzero one is filled through (${file})`, async () => {
   const source = readFileSync(resolve(ROOT, file), 'utf8');
-  const style = symbolSheet(source);
   const html = withLook(readFileSync(resolve(ROOT, 'host/web/index.html'), 'utf8'))
-    .replace('<div id="exact-root"></div>', `<style>${style} #exact-root img { --exact-tint: rgb(255, 0, 0) !important; }</style><div id="exact-root">${content}</div>`)
+    .replace('<div id="exact-root"></div>', `<style>#exact-root img { --exact-tint: rgb(255, 0, 0) !important; }</style><div id="exact-root">${content}</div>`)
     .replace('<script type="module" src="./glue.js"></script>', `<script>${stand} ${glueDeclarations(source, names)} globalThis.paint = () => { ${run} };</script>`);
   const suite = await suiteBrowser(engine, { timeout: 10000 });
   try {
@@ -73,7 +72,7 @@ for (const [file, [stand, names, run]] of Object.entries(RUNTIMES)) engineTest.f
   try {
     const page = await browser.newPage({ forcedColors: 'active', colorScheme: 'light' });
     await page.setContent(`<!doctype html><style>
-      ${symbolSheet(source)}
+      ${symbolSheet()}
       #exact-root { display: flex; width: max-content; }
       button { border: 0; padding: 0; }
       img, svg { display: block; }
@@ -121,7 +120,7 @@ engineTest.chromium('symbols.js iconForm and draw read a form as Icon::parse doe
 // as a props batch swaps them), its painter run after each. The ring and its middle are sampled each
 // time: the mask is rebuilt with the new `fill-rule`, and the previous rule's attribute is gone.
 for (const engine of ['chromium', 'firefox', 'webkit']) for (const [file, [stand, names, run]] of Object.entries(RUNTIMES)) engineTest[engine](`${engine}: an icon whose rule changes is drawn by its new rule (${file})`, async () => {
-  const source = readFileSync(resolve(ROOT, file), 'utf8'), style = symbolSheet(source);
+  const source = readFileSync(resolve(ROOT, file), 'utf8');
   const js = file.endsWith('symbols.js');
   const declarations = glueDeclarations(source, js ? [...names, 'iconForm', 'draw'] : [...names, 'applyProps']);
   // The web host's side: element.rs's attributes for each rule (tests/it/icon_rule.rs holds them), and
@@ -131,7 +130,7 @@ for (const engine of ['chromium', 'firefox', 'webkit']) for (const [file, [stand
     const props = (rule) => ({ 'data-symbol-source': 'symbol:icon||0 0 24 24|' + (rule === 'evenodd' ? 'evenodd:' : '') + '${ring}|icons/flip.svg', 'data-symbol-path': '${ring}', 'data-symbol-fill': '', ['data-symbol-' + rule]: '', 'data-symbol-viewbox': '0 0 24 24', alt: '' });
     const diff = (was, now) => [Object.fromEntries(Object.entries(now).filter(([k, v]) => was[k] !== v)), Object.keys(was).filter((k) => !(k in now))];`;
   const html = withLook(readFileSync(resolve(ROOT, 'host/web/index.html'), 'utf8'))
-    .replace('<div id="exact-root"></div>', `<style>${style} #exact-root img { --exact-tint: rgb(255, 0, 0) !important; }</style><div id="exact-root"><div style="padding:16px">${img('flip', 'nonzero')}</div></div>`)
+    .replace('<div id="exact-root"></div>', `<style>#exact-root img { --exact-tint: rgb(255, 0, 0) !important; }</style><div id="exact-root"><div style="padding:16px">${img('flip', 'nonzero')}</div></div>`)
     .replace('<script type="module" src="./glue.js"></script>', `<script>const Table = {}; ${stand} ${js ? '' : host} ${declarations} globalThis.paint = () => { ${run} }; globalThis.to = (rule) => { const e = document.getElementById('flip');
       if (${js}) { const form = 'icon||0 0 24 24|' + (rule === 'evenodd' ? 'evenodd:' : '') + '${ring}|icons/flip.svg'; e.setAttribute('data-symbol-source', 'symbol:' + form); draw(e, form); }
       else { const [set, clear] = diff(props(globalThis.rule ?? 'nonzero'), props(rule)); applyProps(e, set, clear); }

@@ -13,7 +13,7 @@
 //! check (a parsed document against the live DOM, in Chrome) exists to catch.
 //!
 //! What the browser decides after layout is not in a document: font loading,
-//! symbol masks from computed styles, focus
+//! focus
 //! (`autofocus` is the focus controller's), scrolling, context positioning,
 //! windows chosen from scrollport geometry, and controls the glue disables
 //! until its module is ready.
@@ -23,6 +23,7 @@
 //! repaired: the page a reader gets without JavaScript is the page the live
 //! host builds, or it is no page.
 
+use super::element::symbol::{document_symbol, SymbolStyle};
 use super::element::{
     blocks, contents, css_style_of, folds, host_css_with_assets, props_of, restricts_touch,
     svg_props_of, tag_of,
@@ -289,6 +290,7 @@ pub fn project_tree<D: DataSource>(
         &site_of,
         runner.waiting_routes(),
         font_names_for_runner(runner),
+        SymbolStyle::new(runner.direction()),
         None,
         writing,
     )?;
@@ -393,6 +395,7 @@ fn walk<D: DataSource>(
         &site_of,
         runner.waiting_routes(),
         font_names_for_runner(runner),
+        SymbolStyle::new(runner.direction()),
         computed,
         Writing {
             prioritize_image: !bare,
@@ -430,6 +433,7 @@ fn write<S: Source>(
     site_of: &dyn Fn(ViewId) -> Option<exact_plan::NodesId>,
     unbuilt: &[ViewId],
     fonts: Vec<String>,
+    symbol_style: SymbolStyle,
     computed: Option<Computed>,
     writing: Writing<'_>,
 ) -> Result<
@@ -486,7 +490,7 @@ fn write<S: Source>(
         controls: Vec::new(),
     };
     for root in roots {
-        walk.element(*root, None, 16., false)?;
+        walk.element(*root, None, symbol_style, false)?;
     }
     let rest = walk.out[walk.sent..].to_string();
     Ok((
@@ -749,7 +753,7 @@ impl<S: Source> Walk<'_, '_, S> {
         &mut self,
         id: ViewId,
         up: Option<ViewId>,
-        inherited_font: f32,
+        symbol_style: SymbolStyle,
         folded: bool,
     ) -> Result<(), DocumentError> {
         let src = self.src;
@@ -766,11 +770,6 @@ impl<S: Source> Walk<'_, '_, S> {
             view: id,
             reason: reason.to_owned(),
         };
-        let font = if node.style.mask.has(exact_kernel::StyleId::FontSize) {
-            node.style.font_size
-        } else {
-            inherited_font
-        };
         let tag = tag_of(&node, self.buttons > 0);
         match tag {
             "a" if self.links > 0 => return Err(refuse("a link inside a link")),
@@ -779,6 +778,7 @@ impl<S: Source> Walk<'_, '_, S> {
         }
         let resolve = |from: ViewId, target: &str| src.resolve(from, target);
         let mut props = props_of(&node);
+        let symbol_style = symbol_style.at(&node, tag, &props);
         // A decoration's and an atom kind's paint rows as CSS text by name (LLP 1114.007, 1045.000 D3).
         for name in ["data-decoration-styles", "data-atom-styles"] {
             if let Some(raw) = props.get(name) {
@@ -906,48 +906,10 @@ impl<S: Source> Walk<'_, '_, S> {
                 }),
                 // Browser-owned state the glue keeps in JavaScript.
                 "scrollFollowEnd" | "scrollTop" | "scrollLeft" | "autofocus" => {}
-                // A sized, transparent source supplies the natural box before
-                // JavaScript, as the live renderer sizes it (`symbol-scale`
-                // ems for a symbol drawn for an SF Symbol, neutral.css). The
-                // live renderer adds the portable role's mask.
-                "src" if element == "img" && value.starts_with("symbol:") => {
-                    let drawn = props.get("data-symbol-path").is_some_and(|d| !d.is_empty())
-                        && !value.starts_with("symbol:icon||");
-                    let size = f64::from(font) * if drawn { symbol_scale() } else { 1.0 };
-                    // A path-only template's box, as `symbolSize` computes it.
-                    let (width, height) = value
-                        .strip_prefix("symbol:")
-                        .and_then(exact_kernel::Icon::parse)
-                        .filter(|icon| icon.template_size(1.0).is_some())
-                        .map_or((size, size), |icon| {
-                            // The sides as written, in doubles as `symbolBox` reads them.
-                            let [_, _, w, h] = exact_kernel::object::view_box(icon.view_box);
-                            let mut sides = icon
-                                .view_box
-                                .split(|c: char| c == ',' || c.is_ascii_whitespace())
-                                .filter(|s| !s.is_empty())
-                                .skip(2)
-                                .map(|s| s.parse::<f64>().unwrap_or(f64::NAN));
-                            let (w, h) = match (sides.next(), sides.next()) {
-                                (Some(x), Some(y)) if (x as f32, y as f32) == (w, h) => (x, y),
-                                _ => (f64::from(w), f64::from(h)),
-                            };
-                            (size * (w / w.max(h)), size * (h / w.max(h)))
-                        });
-                    // To the thousandth of a pixel, as `symbolPlaceholder` spells a side
-                    // (symbol-geometry.js): the pass then finds its own source served.
-                    let side = |px: f64| (px * 1000.0).round() / 1000.0;
-                    let (width, height) = (side(width), side(height));
-                    let ratio = if width == height {
-                        String::new()
-                    } else {
-                        format!(" viewBox='0 0 {width} {height}'")
-                    };
-                    attrs.push((
-                        name.clone(),
-                        Some(format!("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='{width}' height='{height}'{ratio}/%3E")),
-                    ));
-                }
+                "src" if element == "img" && value.starts_with("symbol:") => attrs.push((
+                    name.clone(),
+                    Some(document_symbol(value, &props, symbol_style, &mut style)),
+                )),
                 // `el.textContent = value` while it has no element children:
                 // a canvas already holds its surface.
                 "text" => {
@@ -1199,7 +1161,7 @@ impl<S: Source> Walk<'_, '_, S> {
                 && src
                     .facts(child)
                     .is_some_and(|c| folds(&c, &node, above.as_ref(), true, handled));
-            self.element(child, Some(id), font, fold)?;
+            self.element(child, Some(id), symbol_style, fold)?;
             if item.is_some() {
                 self.out.push_str("</div>");
             }
@@ -1404,16 +1366,6 @@ impl<S: Source> Walk<'_, '_, S> {
 /// The style of the surface element `glue.js` puts first in a canvas's `div`.
 const SURFACE_STYLE: &str =
     "position:absolute;inset:0;width:100%;height:100%;display:block;z-index:-1";
-
-/// The neutral look's `symbol-scale`: the browser always shows that look.
-fn symbol_scale() -> f64 {
-    use exact_kernel::generated::{metric, METRICS};
-    use exact_kernel::style::metrics::{value, Column};
-    match value(&METRICS[metric::SYMBOL_SCALE], Column::Neutral) {
-        exact_kernel::MetricValue::Number(n) => n,
-        _ => 1.0,
-    }
-}
 
 /// An option without `value` uses its text (LLP 1069.001 D2).
 fn option_label(src: &impl Source, id: ViewId) -> String {

@@ -12,7 +12,7 @@ import { symbolSize, symbolPlaceholder, symbolMask, syncSymbolPlaceholder, symbo
 // symbol or a file (image-source.js). The app fills the runtime link through symbols-link.js before this module runs.
 import { rt } from "./rt-link.js";
 import { loadOnce } from '../web/load-once.js';
-import { Images, ScaleDown, image, template, tints, taken, runFullRefresh, watch } from "./image-pass.js";
+import { Images, ScaleDown, image, template, taken, runFullRefresh, watch } from "./image-pass.js";
 
 const { PropHooks, Hooks, inflight, journal, clock, data, onMount } = rt;
 const loads = {}, AppURLs = new Map();
@@ -77,18 +77,6 @@ function everyRole() {
     drawn(true);
   }), error => { journal.push(`t=${clock.now} symbol roles: unavailable: ${error.message}`); drawn(false); }).finally(() => inflight.n--);
 }
-// In forced colours the mask takes the parent's used foreground. Explicit inheritance
-// lets preserve-parent-color use that foreground while keeping the mask's background paint.
-// https://www.w3.org/TR/css-color-adjust-1/#forced-color-adjust-prop
-// The shell's sheet registers `--exact-tint` (host/web/index.html). A sheet added to a live document that holds an
-// `@property` rule restyles every element, in Chromium and in WebKit, even for a property registered the same way.
-const STYLE = ':where(img[data-symbol-path]){--exact-tint:currentcolor}:where(img[data-symbol-path]:not([data-symbol-source^="symbol:icon||"],[data-symbol-sized],[data-exact-width],[data-exact-height])){width:calc(1em * var(--exact-symbol-scale,1));height:calc(1em * var(--exact-symbol-scale,1))}:where(img[data-symbol-path]:not([data-symbol-source^="symbol:icon||"])){aspect-ratio:1}:where(img[data-symbol-file]){width:1em;height:1em;object-fit:contain}img[data-symbol-path]{background-color:var(--exact-tint)!important;mask-image:var(--exact-symbol-mask);mask-repeat:no-repeat;mask-position:var(--exact-symbol-position,center);mask-size:var(--exact-symbol-fit,contain);mask-origin:content-box;mask-clip:content-box}' +
-  '@media (forced-colors:active){img[data-symbol-path]{color:inherit!important;forced-color-adjust:preserve-parent-color;background-color:currentColor!important}}';
-let Styled = false;
-const sheet = () => { if (!Styled) { Styled = true; document.head.append(Object.assign(document.createElement("style"), { textContent: STYLE })); } };
-/** What this module does once for a page whatever its state, its sheet and the tint-rule scan: the entry runs it in a
- * task before the first render's (build.mjs). */
-export const prepare = () => { sheet(); tints(); };
 /** The load of every role, once a source has asked for it: image-source.js's wait for a symbol lasts until it lands. */
 export const roles = () => loads.All;
 /** `table`: role → [path, filled], for sources a binding names. Answers the refresh of every image it keeps. */
@@ -96,7 +84,6 @@ export function symbols(table) {
   Table = table;
   AppURLs.clear();
   if (typeof document === "undefined") return;
-  sheet();
   // A hook before this one (pictures.js: a package's scheme) takes its sources first.
   const prior = PropHooks.src;
   PropHooks.src = (e, v) => {

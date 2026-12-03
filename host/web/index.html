@@ -429,8 +429,7 @@
   @property --exact-glass-tint { syntax: "*"; inherits: false; }
   /* These mirror non-inherited replaced-element properties, including on bound-source images. */
   @property --exact-object-position { syntax: "*"; inherits: false; initial-value: 50% 50%; }
-  /* A symbol's and a template's ink. Registered here, not in the sheet a runtime adds for its symbols (symbols.js
-     `STYLE`, glue.js): adding a sheet that holds an `@property` rule restyles the whole document. */
+  /* A symbol's and a template's ink. */
   @property --exact-tint { syntax: "<color>"; inherits: false; initial-value: #000; }
   @property --exact-tint-size { syntax: "*"; inherits: false; initial-value: 100% 100%; }
   @property --exact-tint-fit { syntax: "*"; inherits: false; }
@@ -444,11 +443,24 @@
   #exact-root img[data-exact-tinted] { background-color: var(--exact-tint) !important; mask-size: var(--exact-tint-size, 100% 100%); mask-repeat: no-repeat !important; mask-position: var(--exact-object-position, 50% 50%); mask-origin: content-box !important; mask-clip: content-box !important; object-position: -100000px 0 !important; }
   /* Forced colours take a background's colour, the ink here. It is the used colour of the text around the picture:
      `preserve-parent-color` keeps the parent's forced `color` (https://www.w3.org/TR/css-color-adjust-1/#forced-color-adjust-prop),
-     as for a symbol (symbols.js `STYLE`). */
+     as for a symbol. */
   @media (forced-colors: active) { #exact-root img[data-exact-tinted] { color: inherit !important; forced-color-adjust: preserve-parent-color; background-color: currentColor !important; } }
   @property --exact-symbol-mask { syntax: "*"; inherits: false; }
   @property --exact-symbol-fit { syntax: "*"; inherits: false; }
   @property --exact-symbol-position { syntax: "*"; inherits: false; }
+  /* A symbol (LLP 1011): its path as a mask in its ink, which is its `color` unless a native face or a bar sets one
+     (LLP 1081 stage 2: a zero-specificity default), at `symbol-scale` ems unless its author sized it. The mask is in
+     the symbol's own style: a served document writes it (element_symbol.rs, dom.js), and the runtimes' pass keeps it to
+     the computed style (symbols.js, wasm/views.js). Until the pass has written how it fits, it fits as `object-fit` and
+     `object-position` say, by the properties a build writes beside them. A symbol with no mask draws nothing, where
+     `mask-image: none` would fill its box with the ink. In forced colours the ink is the parent's used foreground, as
+     a template's above. */
+  :where(#exact-root img[data-symbol-path]) { --exact-tint: currentColor; }
+  :where(#exact-root img[data-symbol-path]:not([data-symbol-source^="symbol:icon||"], [data-symbol-sized], [data-exact-width], [data-exact-height])) { width: calc(1em * var(--exact-symbol-scale, 1)); height: calc(1em * var(--exact-symbol-scale, 1)); }
+  :where(#exact-root img[data-symbol-path]:not([data-symbol-source^="symbol:icon||"])) { aspect-ratio: 1; }
+  :where(#exact-root img[data-symbol-file]) { width: 1em; height: 1em; object-fit: contain; }
+  :where(#exact-root) img[data-symbol-path] { background-color: var(--exact-tint) !important; mask-image: var(--exact-symbol-mask, linear-gradient(#0000, #0000)); mask-repeat: no-repeat; mask-position: var(--exact-symbol-position, var(--exact-object-position)); mask-size: var(--exact-symbol-fit, var(--exact-tint-size)); mask-origin: content-box; mask-clip: content-box; }
+  @media (forced-colors: active) { :where(#exact-root) img[data-symbol-path] { color: inherit !important; forced-color-adjust: preserve-parent-color; background-color: currentColor !important; } }
   @property --exact-symbol-size-authored { syntax: "*"; inherits: false; }
   @property --exact-symbol-weight-authored { syntax: "*"; inherits: false; }
   /* LLP 1061: a press multiplies each scale factor, including

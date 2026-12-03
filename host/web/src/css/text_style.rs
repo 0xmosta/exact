@@ -65,6 +65,22 @@ fn fill(style: u8, id: StyleId, name: &str, shorthand: bool, shell: bool) -> Str
     }
 }
 
+/// The weight [`fills`] gives this node from its text style, and whether the
+/// node says it (the `font` shorthand does). None where the node writes or
+/// clears a weight, has no text style, or is a button without the shorthand,
+/// whose start the stylesheet supplies.
+pub(crate) fn weight_fill(node: &NodeFacts<'_>) -> Option<(u16, bool)> {
+    let own = node.style;
+    let (Unit::TextStyle(style), _) = own.relative.get(StyleId::FontSize)? else {
+        return None;
+    };
+    let (shorthand, button, ..) = placing(node);
+    (!own.mask.has(StyleId::FontWeight)
+        && !own.written.has(StyleId::FontWeight)
+        && (shorthand || !button))
+        .then(|| (text_style_weight(style, Column::Web), shorthand))
+}
+
 /// Append the same declarations to a static class and its server document.
 pub fn fills(node: &NodeFacts<'_>, out: &mut String) {
     let own = node.style;

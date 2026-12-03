@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { readFileSync } from 'node:fs';
 import { absent, analyze, inside, planRules, select, tokens, written } from './page-style.mjs';
 
 // The same sheet and documents as page_style.rs's test: the two renderers select alike (LLP 1048.007 D4).
@@ -16,6 +17,23 @@ test('a page keeps the rules its markup can meet, and the custom properties they
 test("a page keeps the rules that read its document's direction and language", () => {
   const rules = analyze(':where([dir="rtl"]){--x:1}[lang="ar"] p{x:2}[dir="rtl"] q{x:3}');
   expect(select(rules, tokens('<p>x</p>'))).toBe(':where([dir="rtl"]){--x:1}[lang="ar"] p{x:2}');
+});
+
+test('the shell gives symbol paint and sizing rules only to pages with symbols', () => {
+  const shell = readFileSync(new URL('../web/index.html', import.meta.url), 'utf8');
+  const rules = analyze(shell.match(/<style>([\s\S]*?)<\/style>/)[1].replace(/\/\*[\s\S]*?\*\//g, ''));
+  const page = image => select(rules, tokens(`<div id="exact-root">${image}</div>`));
+  const raster = page('<img src="raster.png">');
+  expect(raster).not.toContain('img[data-symbol-path]');
+  expect(raster).not.toContain('img[data-symbol-file]');
+  const symbol = page('<img data-symbol-path="M0 0h1v1H0Z">');
+  expect(symbol).toContain('--exact-tint: currentColor');
+  expect(symbol).toContain('width: calc(1em * var(--exact-symbol-scale, 1))');
+  expect(symbol).toContain('aspect-ratio: 1');
+  expect(symbol).toContain('mask-size: var(--exact-symbol-fit, var(--exact-tint-size))');
+  expect(symbol).toContain('mask-position: var(--exact-symbol-position, var(--exact-object-position))');
+  expect(symbol).toContain('@media (forced-colors: active)');
+  expect(page('<img data-symbol-file src="icon.svg">')).toContain('img[data-symbol-file]');
 });
 
 test("a plan's sheet leaves out the rules that need, inside the root, a tag or an attribute nothing writes", () => {

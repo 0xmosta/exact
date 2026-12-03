@@ -1,4 +1,4 @@
-import { symbolSheet, hostFixtureFile as readFileSync, glueDeclarations } from './glue-fixture.mjs';
+import { hostFixtureFile as readFileSync, glueDeclarations } from './glue-fixture.mjs';
 import { expect } from 'bun:test';
 import { resolve } from 'node:path';
 import { suiteBrowser } from '../../../scripts/agent-launch.mjs';
@@ -42,7 +42,6 @@ for (const engine of ['chromium', 'firefox', 'webkit']) {
   for (const [file, [stand, names, run]] of Object.entries(RUNTIMES)) {
     engineTest[engine](`${engine}: directional symbols mirror in CSS rtl and update when direction changes (${file})`, async () => {
       const source = readFileSync(resolve(ROOT, file), 'utf8');
-      const style = symbolSheet(source);
       const [backPath] = roles.back;
       const [playPath] = roles.play;
       const content = `<div id="wrap" style="display:flex;gap:16px;padding:16px;direction:ltr">
@@ -51,7 +50,7 @@ for (const engine of ['chromium', 'firefox', 'webkit']) {
         <img id="offset" data-symbol-source="symbol:back" data-symbol-path="${backPath}" data-symbol-mirror data-symbol-viewbox="10 0 24 24" style="--exact-symbol-size-authored:1;font-size:48px;width:48px;height:48px">
       </div>`;
       const html = withLook(readFileSync(resolve(ROOT, 'host/web/index.html'), 'utf8'))
-        .replace('<div id="exact-root"></div>', `<style>${style} #exact-root img { --exact-tint: rgb(255, 0, 0) !important; }</style><div id="exact-root">${content}</div>`)
+        .replace('<div id="exact-root"></div>', `<style>#exact-root img { --exact-tint: rgb(255, 0, 0) !important; }</style><div id="exact-root">${content}</div>`)
         .replace('<script type="module" src="./glue.js"></script>', `<script>${stand} ${glueDeclarations(source, names)} globalThis.paint = () => { ${run} };</script>`);
       const suite = await suiteBrowser(engine, { timeout: 10000 });
       try {

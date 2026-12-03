@@ -42,8 +42,9 @@ const load = () => {
     .finally(() => inflight.n--));
 };
 
-// A served page's symbol or app's file is drawn by symbols.js alone, so a document that shows one asks for it as the
-// entry starts. Its first render does not wait: the picture keeps the marks a renderer gave it.
+// symbols.js keeps a served symbol's mask to its computed style and shows an app's file, so a document that shows
+// one asks for it as the entry starts. Its first render does not wait: the picture keeps the marks and the mask a
+// renderer gave it.
 if (typeof window !== 'undefined' && !globalThis.__exactRender && document.querySelector('[data-symbol-source],[data-app-src]')) load();
 
 /** The wait for symbols.js that the first render began, or a served symbol did: `exact.ready` is that wait

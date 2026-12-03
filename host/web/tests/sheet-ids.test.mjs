@@ -5,7 +5,6 @@ import { expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { withLook } from '../look.mjs';
-import { symbolRules, wasmSource } from './glue-fixture.mjs';
 import { suiteBrowser } from '../../../scripts/agent-launch.mjs';
 
 const WEB = resolve(import.meta.dir, '..'), WEB_JS = resolve(WEB, '../web-js');
@@ -15,7 +14,6 @@ const injected = [
   [resolve(WEB, 'input-glue.js'), /textContent: "(\[data-exact-snap\][^"]*)"/],
   [resolve(WEB_JS, 'modes.js'), /sheet\.textContent = "([^"]*)"/],
 ].map(([file, at]) => { const m = at.exec(readFileSync(file, 'utf8')); if (!m) throw new Error(`${file}: its sheet's text moved`); return m[1]; });
-injected.push(symbolRules(wasmSource), symbolRules(readFileSync(resolve(WEB_JS, 'symbols.js'), 'utf8')));
 
 // Only the ID column matters here. :is(), :not(), :has() and nesting take the maximum
 // of their alternatives; :where() contributes zero (Selectors 4 §17, CSS Nesting §4).

@@ -6,7 +6,7 @@ import { suiteBrowser } from '../../scripts/agent-launch.mjs';
 import { engineTests } from '../../scripts/coverage.mjs';
 import { encodePng, decodePng } from '../../scripts/png.mjs';
 import { withLook } from '../web/look.mjs';
-import { glueDeclarations, glueNode, symbolRules } from '../web/tests/glue-fixture.mjs';
+import { glueDeclarations, glueNode } from '../web/tests/glue-fixture.mjs';
 
 const root = resolve(import.meta.dir, '../..');
 const engineTest = await engineTests(['chromium', 'webkit']), test = engineTest.chromium;
@@ -74,10 +74,8 @@ test('template icons follow their controls in forced colours in both web rendere
     const wasm = JSON.parse(rendered.stdout);
     expect(wasm.error).toBeUndefined();
     const wasmGlue = readFileSync(resolve(root, 'host/web/glue.js'), 'utf8');
-    const wasmStyle = symbolRules(wasmGlue);
     const wasmPaletteListener = glueNode(wasmGlue, node => node.type === 'ExpressionStatement'
       && node.expression.callee?.object?.arguments?.[0]?.value === '(forced-colors: active)' && node);
-    const jsStyle = symbolRules(readFileSync(resolve(root, 'host/web-js/symbols.js'), 'utf8'));
     const wasmPainter = glueDeclarations(readFileSync(resolve(root, 'host/web/wasm/views.js'), 'utf8'), ['refreshSymbols']);
     const shell = withLook(readFileSync(resolve(root, 'host/web/index.html'), 'utf8'));
     const style = shell.match(/<style>([\s\S]*?)<\/style>/)[1];
@@ -90,7 +88,7 @@ test('template icons follow their controls in forced colours in both web rendere
         :is(img,svg)[data-testid]{display:block!important;width:24px!important;height:24px!important}
         #fixture #exact-root a:visited{color:GrayText!important}
         #fixture button > svg{color:inherit;background:transparent;margin:0;padding:0}</style>
-        ${path === 'js' ? '<link rel="stylesheet" href="/app.css">' : `<style>${wasmStyle}</style>`}
+        ${path === 'js' ? '<link rel="stylesheet" href="/app.css">' : ''}
         <div id="fixture" style="width:max-content"><div id="exact-root">${path === 'wasm' ? wasm.root : ''}</div></div>
         <template id="reference"><div style="display:flex">
           ${svg('plain')}
@@ -149,7 +147,6 @@ test('template icons follow their controls in forced colours in both web rendere
         const { nodeIds } = await cdp.send('DOM.querySelectorAll', { nodeId, selector: 'a[href="/visited"]' });
         expect(nodeIds).toHaveLength(2);
         for (const nodeId of nodeIds) await cdp.send('CSS.forcePseudoState', { nodeId, forcedPseudoClasses: ['visited'] });
-        if (renderer === 'js') expect(await page.locator('head style').allTextContents()).toContain(jsStyle);
         expect(await page.evaluate(() => matchMedia('(forced-colors: active)').matches)).toBe(true);
         const fixture = page.locator('#fixture');
         const boxes = await fixture.locator(':is(img,svg)[data-testid]').evaluateAll(elements => Object.fromEntries(elements.map(el => {

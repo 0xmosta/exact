@@ -1,7 +1,222 @@
-//! Symbol image attributes (LLP 1121 D10, stage 14 C2): moved out of
-//! element.rs under its line cap.
+//! Symbol image attributes and the document's mask (LLP 1121 D10).
 
-use exact_kernel::{PropId, SortedMap, StyleId};
+use exact_kernel::{Direction, NodeFacts, ObjectFit, PropId, SortedMap, StyleId};
+use std::fmt::Write;
+
+/// What a symbol is sized and drawn by, as the document's tree says it: the
+/// font size and weight and the direction, each the nearest written one, and
+/// the node's own `object-fit`. A document has no computed style, so what
+/// only the browser knows (a state look, a rule of the neutral look, the
+/// title a button's symbol follows) is the page's pass's to write.
+#[derive(Clone, Copy)]
+pub(in crate::host) struct SymbolStyle {
+    font: f64,
+    weight: u16,
+    said_weight: bool,
+    rtl: bool,
+    fit: Option<ObjectFit>,
+    /// Under a `role="menu"`, whose buttons the neutral look weighs.
+    menu: bool,
+}
+
+/// The weight a native button starts at, which its rule says as an author's
+/// row would: the shell's (index.html `button[data-button-style]`), and in a
+/// menu the neutral look's (neutral.css).
+const BUTTON_WEIGHT: u16 = 500;
+const MENU_BUTTON_WEIGHT: u16 = 400;
+
+impl SymbolStyle {
+    /// A page's start: CSS's initial font, in the page's direction.
+    pub(in crate::host) fn new(direction: &str) -> Self {
+        Self {
+            font: 16.,
+            weight: 400,
+            said_weight: false,
+            rtl: direction == "rtl",
+            fit: None,
+            menu: false,
+        }
+    }
+
+    /// The style at `node`, whose element is a `tag` with `props`, given its
+    /// parent's. A text style fills its weight unless an ancestor said one
+    /// (text_style.rs `fills`), and a `button` with a `data-button-style`
+    /// that writes none starts at its rule's.
+    pub(in crate::host) fn at(
+        mut self,
+        node: &NodeFacts<'_>,
+        tag: &str,
+        props: &SortedMap<String, String>,
+    ) -> Self {
+        let style = node.style;
+        if style.mask.has(StyleId::FontSize) {
+            // The decimal the host writes as CSS: for a size in pixels, the double a browser computes with. A
+            // relative size is the kernel's 32-bit product, whose last digits the pass's own may not share.
+            self.font = crate::css::num(style.font_size).parse().unwrap();
+        }
+        if style.mask.has(StyleId::FontWeight) {
+            self.weight = style.font_weight;
+            self.said_weight = true;
+        } else if let Some((weight, shorthand)) = crate::css::text_style::weight_fill(node) {
+            if shorthand || !self.said_weight {
+                self.weight = weight;
+                self.said_weight = shorthand;
+            }
+        } else if tag == "button"
+            && props.contains_key("data-button-style")
+            && !style.written.has(StyleId::FontWeight)
+        {
+            self.weight = if self.menu {
+                MENU_BUTTON_WEIGHT
+            } else {
+                BUTTON_WEIGHT
+            };
+            self.said_weight = true;
+        }
+        self.menu |= props.get("role").is_some_and(|role| role == "menu");
+        self.fit = style
+            .mask
+            .has(StyleId::ObjectFit)
+            .then_some(style.object_fit);
+        if style.mask.has(StyleId::Direction) {
+            self.rtl = style.direction == Direction::Rtl;
+        }
+        self
+    }
+}
+
+/// A served symbol's source, and its mask appended to `style`. The source is
+/// transparent and sized: it gives the image its natural size, as the live
+/// renderer sizes it (`symbol-scale` ems for a symbol drawn for an SF Symbol,
+/// neutral.css). The mask draws the path with no script; an empty path has
+/// none, and the page's rule draws nothing for it (index.html).
+pub(in crate::host) fn document_symbol(
+    source: &str,
+    props: &SortedMap<String, String>,
+    symbol: SymbolStyle,
+    style: &mut String,
+) -> String {
+    let path = props.get("data-symbol-path").map_or("", String::as_str);
+    let [x, y, w, h] = symbol_box(props.get("data-symbol-viewbox").map_or("", String::as_str));
+    let path_only = source.starts_with("symbol:icon||");
+    let point = symbol.font
+        * if !path.is_empty() && !path_only {
+            symbol_scale()
+        } else {
+            1.
+        };
+    let (width, height) = if path_only {
+        (point * (w / w.max(h)), point * (h / w.max(h)))
+    } else {
+        (point, point)
+    };
+    if !path.is_empty() {
+        let filled = props.contains_key("data-symbol-fill");
+        let nonzero = props.contains_key("data-symbol-nonzero");
+        let mirror = symbol.rtl && props.contains_key("data-symbol-mirror");
+        let paint = if filled {
+            let rule = if nonzero { "nonzero" } else { "evenodd" };
+            format!(r#"fill="black" fill-rule="{rule}""#)
+        } else {
+            let stroke =
+                exact_num::js(1.1 + (f64::from(symbol.weight.clamp(100, 900)) - 100.) / 400.);
+            format!(
+                r#"fill="none" stroke="black" stroke-width="{stroke}" stroke-linecap="round" stroke-linejoin="round""#
+            )
+        };
+        // Match symbolMask in symbol-geometry.js, including Number::toString and encodeURIComponent.
+        let mut svg = String::from(r#"<svg xmlns="http://www.w3.org/2000/svg" "#);
+        if width == height {
+            let size = exact_num::js(width);
+            write!(svg, r#"width="{size}" height="{size}" "#).unwrap();
+        }
+        let [min_x, min_y, box_width, box_height] = [x, y, w, h].map(exact_num::js);
+        write!(
+            svg,
+            r#"viewBox="{min_x} {min_y} {box_width} {box_height}">"#
+        )
+        .unwrap();
+        if mirror {
+            let translate = exact_num::js(2. * x + w);
+            write!(
+                svg,
+                r#"<g transform="translate({translate} 0) scale(-1 1)">"#
+            )
+            .unwrap();
+        }
+        for d in path.split(';') {
+            write!(svg, r#"<path d="{d}" {paint}/>"#).unwrap();
+        }
+        if mirror {
+            svg.push_str("</g>");
+        }
+        svg.push_str("</svg>");
+        style.push_str("--exact-symbol-mask:url(\"data:image/svg+xml,");
+        for byte in svg.bytes() {
+            if byte.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&byte) {
+                style.push(char::from(byte));
+            } else {
+                write!(style, "%{byte:02X}").unwrap();
+            }
+        }
+        style.push_str("\");");
+        // The page's rule fits a mask by the property a build writes beside `object-fit` (index.html, css.rs), which
+        // a media block's rule can change. Two fits keep the natural size, which is this picture's alone. `none`
+        // takes the mask's own, which a path-only icon's mask does not carry (`symbolMask`): `symbolFit`'s size. A
+        // `scale-down` rule reads `--exact-tint-fit`: no larger than the box, which the pass measures when it runs.
+        let [w, h] = [width, height].map(exact_num::js);
+        match symbol.fit {
+            Some(ObjectFit::None) if width != height => {
+                write!(style, "--exact-symbol-fit:{w}px {h}px;").unwrap()
+            }
+            Some(ObjectFit::ScaleDown) => {
+                write!(style, "--exact-tint-fit:min(100%,{w}px) min(100%,{h}px);").unwrap()
+            }
+            _ => {}
+        }
+    }
+
+    // symbolPlaceholder rounds the source, independently of the mask's dimensions.
+    let side = |px: f64| exact_num::js((px * 1000.).round() / 1000.);
+    let (width, height) = (side(width), side(height));
+    let ratio = if width == height {
+        String::new()
+    } else {
+        format!(" viewBox='0 0 {width} {height}'")
+    };
+    format!("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='{width}' height='{height}'{ratio}/%3E")
+}
+
+/// `symbolBox` (symbol-geometry.js): the trimmed text's words between runs of
+/// spaces and commas. A comma at either end leaves an empty word there, which
+/// counts, and reads as 0.
+fn symbol_box(text: &str) -> [f64; 4] {
+    let text = text.trim();
+    let edge = |at: bool| at.then_some(0.);
+    let words: Vec<f64> = edge(text.starts_with(','))
+        .into_iter()
+        .chain(
+            text.split(|c: char| c == ',' || c.is_whitespace())
+                .filter(|s| !s.is_empty())
+                .map(|s| s.parse().unwrap_or(f64::NAN)),
+        )
+        .chain(edge(text.ends_with(',')))
+        .collect();
+    match words[..] {
+        [x, y, w, h] if words.iter().all(|n| n.is_finite()) && w > 0. && h > 0. => [x, y, w, h],
+        _ => [0., 0., 24., 24.],
+    }
+}
+
+/// The neutral look's `symbol-scale`.
+fn symbol_scale() -> f64 {
+    use exact_kernel::generated::{metric, METRICS};
+    use exact_kernel::style::metrics::{value, Column};
+    match value(&METRICS[metric::SYMBOL_SCALE], Column::Neutral) {
+        exact_kernel::MetricValue::Number(n) => n,
+        _ => 1.0,
+    }
+}
 
 /// The source of a raster image with a `-exact-tint-color`, a template
 /// (LLP 1011 §3): its alpha masks the tint. The page's sheet holds what every

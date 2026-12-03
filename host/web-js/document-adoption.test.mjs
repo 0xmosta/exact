@@ -12,10 +12,10 @@ beforeAll(warmRustRenderer, 1_800_000);
 
 // What adoption would otherwise write: region and row anchors, those of an arm that shows nothing among them, a
 // static class beside bound rows, a paint summary, a bound `autofocus` true and false, state looks and an authored
-// `opacity`. A symbol's source is the renderer's, of the size the runtime's pass asks for, whose only writes are
-// the mask it draws and how that fits, in the symbol's style: also at a font size whose product with the look's
-// `symbol-scale` no binary float holds (24 and 15.5 by 1.2), and for path-only icons whose boxes are not square, one
-// with a side no 32-bit float holds.
+// `opacity`. A symbol's source and mask are the renderer's, the ones the runtime's pass asks for, whose only writes are
+// how the mask fits, in the symbol's style: also at a font size whose product with the look's `symbol-scale` no binary
+// float holds (24 and 15.5 by 1.2), for path-only icons whose boxes are not square, one with a side no 32-bit float
+// holds, and under an ancestor's weight, a text style's with and without one, and `rtl`.
 const SOURCE = `routes nav
   home "/" render=build activate=idle
 
@@ -60,6 +60,15 @@ component Page
       image "symbol:add" font-size=15.5
       image "symbol:icon||0 0 13 24|M0 0H13V24H0Z|" font-size=13.5
       image "symbol:icon||0 0 1.8 24|M0 0H1.8V24H0Z|" font-size=8.5
+      column font-weight=700
+        image "symbol:add"
+        column font-size="-exact-headline"
+          image "symbol:add"
+      column font-size="-exact-headline"
+        image "symbol:add"
+      row direction="rtl"
+        image "symbol:forward-chevron"
+      image "symbol:play-fill"
       column padding=8 border-width=1 color=(warm ? "#aa0000" : "#0000aa")
         text "bound"
       column padding=8 border-width=1 color="#0000aa"
@@ -93,7 +102,7 @@ function watch() {
   });
 }
 
-for (const how of ['js', 'rust']) chromeTest(`adopting a page ${how === 'js' ? "Bun's renderer" : 'the render host'} served writes nothing`, async () => {
+for (const how of ['js', 'rust']) chromeTest(`adopting a page ${how === 'js' ? "Bun's renderer" : 'the render host'} served writes only how its symbols' masks fit`, async () => {
   await renderedPages(SOURCE, async (_, html, dist) => {
     // `anchored` false serves the page as a build that served no region anchors wrote it.
     let anchored = true;
@@ -109,8 +118,16 @@ for (const how of ['js', 'rust']) chromeTest(`adopting a page ${how === 'js' ? "
       const still = await browser.newPage({ viewport: { width: 390, height: 600 }, javaScriptEnabled: false });
       await still.goto(server.url.href);
       expect([how, await still.evaluate(focused)]).toEqual([how, 'field']);
+      // And every symbol is drawn: its mask is in its style, and the page's sheet paints it.
+      const masks = () => [...document.querySelectorAll('img[data-symbol-path]')].map(el => el.style.getPropertyValue('--exact-symbol-mask'));
+      const served = await still.evaluate(masks);
+      expect(served, how).toHaveLength(11);
+      for (const mask of served) expect(mask, how).toStartWith('url("data:image/svg+xml,');
+      const painted = await still.locator('img[data-symbol-path]').evaluateAll(images => images.map(el => getComputedStyle(el).maskImage));
+      for (const mask of painted) expect(mask, how).toStartWith('url("data:image/svg+xml,');
       await still.close();
-      // The page once adopted, having written only the `made` region anchors it was served without.
+      // The page once adopted, having written only the `made` region anchors it was served without, and for each of
+      // its 11 symbols the size and the position of the mask it was served.
       const adopted = async made => {
         anchored = !made;
         const page = await browser.newPage({ viewport: { width: 390, height: 600 } });
@@ -120,7 +137,8 @@ for (const how of ['js', 'rust']) chromeTest(`adopting a page ${how === 'js' ? "
         // Two frames: the commit's paint decisions and after-updates have run.
         await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
         const seen = await page.evaluate(() => ({ startedBefore: __startedBefore, writes: __writes }));
-        const writes = { ...(made ? { '+<!---->': made } : {}), style: 18 };
+        expect(await page.evaluate(masks), how).toEqual(served);
+        const writes = { ...(made ? { '+<!---->': made } : {}), style: 22 };
         expect([how, made, seen, await page.evaluate(focused)]).toEqual([how, made, { startedBefore: false, writes }, 'field']);
         return page;
       };

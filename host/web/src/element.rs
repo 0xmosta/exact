@@ -13,7 +13,7 @@ mod sized;
 #[path = "element_svg.rs"]
 mod svg;
 #[path = "element_symbol.rs"]
-mod symbol;
+pub(super) mod symbol;
 use exact_kernel::svg::Paint;
 use exact_kernel::SortedMap;
 use exact_kernel::{Kernel, NodeFacts, NodeRef, NodeType, PropId, PropValue, StyleId};

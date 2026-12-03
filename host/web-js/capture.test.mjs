@@ -1,7 +1,9 @@
 import { expect, test } from 'bun:test';
+import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { drivable } from '../../scripts/coverage.mjs';
 import { suiteBrowser } from '../../scripts/agent-launch.mjs';
+import { decodePng } from '../../scripts/png.mjs';
 import { renderedPages } from './rendered-pages.mjs';
 
 const source = `routes nav
@@ -51,6 +53,116 @@ test('a direct visit loads its runtime from the asset base and replays the first
       }
     } finally { server.stop(true); }
   }, {}, { host: { web: { base } } });
+}, 120000);
+
+// A served page draws its symbols with no script (LLP 1048.000 §1): the page's sheet holds their rule and each one's
+// style its mask, at the weight, direction and fit the document's tree says. The runtime's pass draws them from computed
+// style when the reader first acts, and finds nothing to change: in a button too, whose weight is its rule's (the
+// shell's, and in a menu the look's), and under a bound text style, whose weight is the style's.
+test('a page that waits for its reader draws its symbols before they act, as its runtime then draws them', async () => {
+  const engines = await drivable(['chromium', 'firefox', 'webkit']);
+  await renderedPages(`routes nav
+  home "/" render=build activate=interaction
+
+component App
+  state count = 0
+  state body = false
+  action add
+    count = count + 1
+  view
+    column
+      column width=160 background-color="white" color="rgb(200, 0, 0)" font-size=40 font-weight=700 testId="symbols"
+        image "symbol:star"
+        row direction="rtl"
+          image "symbol:forward-chevron"
+        image "symbol:close" width=16 height=12 object-fit="cover" object-position="left top"
+        image "symbol:play-fill"
+        image "symbol:star" width=100 height=60 object-fit="none"
+        image "symbol:star" width=100 height=60 object-fit="scale-down"
+        button press=add aria-label="Add"
+          image "symbol:star"
+        column role="menu"
+          button press=add aria-label="More"
+            image "symbol:star"
+        column font=(body ? "-exact-body" : "-exact-headline") font-weight=(body ? 700 : none)
+          image "symbol:add"
+        image "symbol:"
+      button press=add
+        text \`Count \${count}\`
+`, async (_, html, dist) => {
+    const entry = '/' + JSON.parse(readFileSync(resolve(dist, 'routes.json'), 'utf8')).files['app.js'];
+    const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch(req) {
+      const { pathname } = new URL(req.url);
+      if (pathname === '/') return new Response(html(''), { headers: { 'Content-Type': 'text/html' } });
+      return new Response(Bun.file(resolve(dist, pathname.slice(1))));
+    } });
+    try {
+      for (const engine of engines) {
+        const browser = await suiteBrowser(engine);
+        try {
+          const page = await browser.newPage({ deviceScaleFactor: 1 });
+          const requests = [];
+          page.on('request', req => requests.push(new URL(req.url()).pathname));
+          await page.goto(server.url.href);
+          await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+          const symbols = page.getByTestId('symbols'), clip = await symbols.boundingBox();
+          const read = () => symbols.locator('img').evaluateAll(images => images.map(el => {
+            const { x, y, width, height } = el.getBoundingClientRect();
+            const { backgroundColor, maskImage, maskSize, maskPosition } = getComputedStyle(el);
+            return { x, y, width, height, backgroundColor, maskImage, maskSize, maskPosition,
+              mask: el.style.getPropertyValue('--exact-symbol-mask') };
+          }));
+          // Each picture's pixels, a row of [r, g, b] each.
+          const pixels = async images => {
+            const shot = decodePng(await page.screenshot({ clip }));
+            return images.map(({ x, y, width, height }) => {
+              const out = [], [left, top, right, bottom] = [x - clip.x, y - clip.y, x - clip.x + width, y - clip.y + height].map(Math.round);
+              for (let row = top; row < bottom; row++) for (let col = left; col < right; col++) {
+                const at = (row * shot.width + col) * 4;
+                out.push([...shot.data.subarray(at, at + 3)]);
+              }
+              return out;
+            });
+          };
+          const served = await read(), drawn = await pixels(served);
+          expect(served.slice(0, 6).map(({ width, height }) => [width, height]), engine)
+            .toEqual([[48, 48], [48, 48], [16, 12], [48, 48], [100, 60], [100, 60]]);
+          expect(served.at(-1).width, engine).toBe(40);
+          expect([served[0].maskSize, served[0].maskPosition, served[2].maskSize, served[2].maskPosition, served[4].maskSize], engine)
+            .toEqual(['100% 100%', '50% 50%', 'cover', '0% 0%', 'auto']);
+          for (const [i, { mask, maskImage, backgroundColor }] of served.entries()) {
+            const ink = drawn[i].filter(([r, g, b]) => r >= 200 && r <= 220 && g === b && g < 90).length;
+            if (i === served.length - 1) {
+              // No path, so no mask: the rule's own draws nothing, where none at all would fill the box with the ink.
+              expect([mask, maskImage.startsWith('linear-gradient('), drawn[i].every(([r, g, b]) => r === 255 && g === 255 && b === 255)], engine).toEqual(['', true, true]);
+              continue;
+            }
+            expect(maskImage, engine).toStartWith('url("data:image/svg+xml,');
+            // A shape, not its box filled or left empty: in the page's colour, or in a button (6 and 7) in the button's
+            // own, over the button's ground.
+            const shape = [6, 7].includes(i) ? drawn[i].some(p => p.some((c, k) => c !== drawn[i][0][k])) : backgroundColor === 'rgb(200, 0, 0)' && ink > 0 && ink < drawn[i].length;
+            expect(shape, `${engine}, symbol ${i}`).toBe(true);
+          }
+          expect([await page.evaluate(() => !!self.exact?.ready), requests.includes(entry)], engine).toEqual([false, false]);
+          await page.getByRole('button', { name: 'Count 0' }).click();
+          await page.getByRole('button', { name: 'Count 1' }).waitFor({ timeout: 5000 });
+          await page.waitForFunction(() => self.exact?.ready && [...document.querySelectorAll('img')]
+            .every(el => el.style.getPropertyValue('--exact-symbol-fit')), null, { timeout: 5000 });
+          await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+          const adopted = await read(), redrawn = await pixels(adopted);
+          const box = images => images.map(({ x, y, width, height }) => [x, y, width, height]);
+          expect(box(adopted), engine).toEqual(box(served));
+          // The pass leaves every pixel as it was, and each mask's text but in a button, whose symbol the look sizes
+          // (the same drawing at another natural size), and for no path, where it writes an empty one.
+          const changed = redrawn.map((after, i) => after.filter((p, at) => p.some((c, k) => c !== drawn[i][at][k])).length);
+          expect(changed, engine).toEqual(served.map(() => 0));
+          const texts = images => [0, 1, 2, 3, 4, 5, 8].map(i => images[i].mask);
+          expect(texts(adopted), engine).toEqual(texts(served));
+          expect(requests, engine).toContain(entry);
+        } finally { await browser.close(); }
+      }
+    } finally { server.stop(true); }
+  });
 }, 120000);
 
 const withModule = `shape Reading

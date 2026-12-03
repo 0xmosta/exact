@@ -184,7 +184,7 @@ const TEMPLATE = ["mask-image", "mask-size", "mask-position", "--exact-tint-fit"
 let Tints = null, Sheets = [], Counts = [];
 const collect = (rules, into) => { for (const r of rules) { if (r.selectorText && r.style?.getPropertyValue("--exact-tint")) into.add(r.selectorText.replace(/^&\s*/, "")); if (r.cssRules) collect(r.cssRules, into); } };
 const count = sh => { try { return sh.cssRules.length; } catch { return 0; } }; // another origin's sheet gives no rule
-export const tints = () => {
+const tints = () => {
   const sheets = document.styleSheets;
   if (!Tints || sheets.length !== Sheets.length || Sheets.some((sh, i) => sh !== sheets[i] || Counts[i] !== count(sh))) {
     Sheets = [...sheets]; Counts = Sheets.map(count); Tints = new Set();

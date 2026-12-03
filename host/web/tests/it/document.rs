@@ -107,6 +107,7 @@ fn raw_symbols_prerender_as_nonfetching_decorative_images() {
     assert_eq!(doc.matches("src=\"data:image/svg+xml,").count(), 3, "{doc}");
     assert!(!doc.contains("src=\"symbol:"), "{doc}");
     assert_eq!(doc.matches("width='28' height='28'").count(), 3, "{doc}");
+    assert!(!doc.contains("--exact-symbol-mask"), "{doc}");
     assert_eq!(
         doc.matches("<img alt data-symbol-path ").count(),
         3,
@@ -121,6 +122,67 @@ fn a_role_prerenders_at_the_size_it_paints() {
     let doc =
         document("component App\n  view\n    row font-size=20\n      image \"symbol:circle\"\n");
     assert!(doc.contains("width='24' height='24'"), "{doc}");
+}
+
+/// A served symbol's mask is `symbolMask`'s text (symbol-geometry.js) for the
+/// weight and direction its tree says: an ancestor's weight, a native button's
+/// (500, and 400 in a menu), a mirrored role under `rtl`. A fit that keeps the
+/// natural size is written too, and a viewBox is read as `symbolBox` reads it.
+#[test]
+fn a_document_writes_masks_from_the_symbols_and_their_tree_styles() {
+    let doc = document(
+        r#"component App
+  state n = 0
+  action go
+    n = n + 1
+  view
+    column font-size=24
+      image "symbol:add"
+      column font-weight=700
+        image "symbol:add"
+        button press=go aria-label="Add"
+          image "symbol:add"
+        column role="menu"
+          button press=go aria-label="More"
+            image "symbol:add"
+      image "symbol:play-fill"
+      row direction="rtl"
+        image "symbol:forward-chevron"
+      image "symbol:icon||-2.1 1.8 13.3 24|M0 0H13V24H0Z;M1 1H3V4H1Z|" object-fit="none"
+      image "symbol:add" object-fit="scale-down"
+      image "symbol:icon||0 0 13 24,|M0 0H13V24H0Z|"
+"#,
+    );
+    // Each mask's SVG, inside its root element.
+    let masks: Vec<_> = doc
+        .split("--exact-symbol-mask:url(&quot;data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20")
+        .skip(1)
+        .map(|s| s.split_once("%3C%2Fsvg%3E&quot;);").unwrap().0)
+        .collect();
+    assert_eq!(masks.len(), 9, "{doc}");
+    let add = |width: &str| {
+        format!("width%3D%2228.799999999999997%22%20height%3D%2228.799999999999997%22%20viewBox%3D%220%200%2024%2024%22%3E%3Cpath%20d%3D%22M12%205v14M5%2012h14%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%22{width}%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%2F%3E")
+    };
+    assert_eq!(masks[..4], ["1.85", "2.6", "2.1", "1.85"].map(add));
+    assert!(masks[4].contains("fill-rule%3D%22evenodd%22"), "{doc}");
+    assert!(
+        masks[5].contains("translate(24%200)%20scale(-1%201)"),
+        "{doc}"
+    );
+    let path = |d: &str| {
+        format!("%3Cpath%20d%3D%22{d}%22%20fill%3D%22black%22%20fill-rule%3D%22nonzero%22%2F%3E")
+    };
+    let [outer, inner] = ["M0%200H13V24H0Z", "M1%201H3V4H1Z"].map(path);
+    let boxed = "viewBox%3D%22-2.1%201.8%2013.3%2024%22%3E";
+    assert_eq!(masks[6], format!("{boxed}{outer}{inner}"));
+    assert_eq!(masks[7], masks[0]);
+    let fits: Vec<_> = doc.split("&quot;);--exact-").skip(1).collect();
+    assert!(fits[0].starts_with("symbol-fit:13.3px 24px;"), "{doc}");
+    let least = "tint-fit:min(100%,28.799999999999997px) min(100%,28.799999999999997px);";
+    assert!(fits[1].starts_with(least) && fits.len() == 2, "{doc}");
+    // A comma after the fourth number is a fifth word to the browser, so the box is the square.
+    let square = "width%3D%2224%22%20height%3D%2224%22%20viewBox%3D%220%200%2024%2024%22%3E";
+    assert_eq!(masks[8], format!("{square}{outer}"));
 }
 
 #[test]
