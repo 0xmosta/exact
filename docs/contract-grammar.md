@@ -2423,9 +2423,13 @@ These events bubble, as in the DOM: `key` and `keyup` from the focus,
 `pointerdown`, `pointerup` and `pointercancel` from the node pressed, and `wheel` from the node
 under the pointer, each to every ancestor that declares it, innermost first
 (`keycapture` goes outermost first). An action that calls `stopPropagation()`
-stops that event at its handler, as DOM's
-[`Event.stopPropagation()`](https://dom.spec.whatwg.org/#dom-event-stoppropagation)
-does: no handler after it hears that event. The stop is that event's alone. A
+ends Exact's dispatch to the remaining handlers of that event. On the web, it
+does not call DOM's
+[`Event.stopPropagation()`](https://dom.spec.whatwg.org/#dom-event-stoppropagation):
+the browser goes on delivering the DOM event, so the host's own document and
+window listeners (such as Enter's `submit`, keyboard navigation in groups and
+menus, and a sheet's Escape) and any other DOM listeners still hear it. The
+stop is that event's alone. A
 stopped `pointerdown` still sends its `pointerup` to every node it passed, and
 the pointer's moves stay with the node that holds them. The event's default
 action still happens: only `preventDefault()` stops a key's typing, a
@@ -2749,8 +2753,9 @@ wherever the pointer is. The innermost enabled node that hears any pointer event
 `pointermove`s follow the pointer wherever it goes until it lifts, and a
 `pointermove`, or a `pan` that takes the contact, takes no ancestor's down
 or up. A node disabled when the pointer goes down hears none of them, and
-its ancestors still do. A handler's `stopPropagation()` stops the down or up
-it hears there ([Events](#events)). A free pointer (a mouse or a pen
+its ancestors still do. A handler's `stopPropagation()` ends Exact's dispatch
+to the remaining handlers of that down, up or cancel ([Events](#events)). A
+free pointer (a mouse or a pen
 hovering, no button down) moving over a node is that node's `pointermove`
 too, the innermost hearing it; a touch has none. Moves go out at most once a frame,
 the latest. Multiple simultaneous touches are tracked independently across
@@ -2815,9 +2820,10 @@ every node from it up that declares it, innermost first. Its `WheelEvent` is
 `offsetX`, `offsetY`, `deltaX`, `deltaY` (CSS px; positive scrolls down and
 right), `deltaMode` (0 pixels) and the four modifiers. A trackpad's pinch is a
 wheel with `ctrlKey` and `deltaY` of -100 × its magnification, as browsers
-deliver one. An action that calls `stopPropagation()` stops the wheel at its
-handler and leaves the scroll alone; one that calls `preventDefault()` keeps
-the scroll from happening (web, macOS, Linux; iOS has none). On macOS a
+deliver one. An action that calls `stopPropagation()` ends Exact's dispatch of
+that wheel event at its handler and leaves the scroll alone
+([Events](#events)); one that calls `preventDefault()` keeps the scroll from
+happening (web, macOS, Linux; iOS has none). On macOS a
 trackpad gesture that a scroller scrolls reaches the handler only in its first
 events, since AppKit runs the rest on its scrolling thread, unless the handler
 prevents them or the scroller snaps or has a `scrolldragstart` or
@@ -3428,8 +3434,9 @@ offer an optional `FocusEvent`: `target` is the focused element's `id` (empty
 when it has none), and `relatedTarget` is `some(id)` for the other element or
 `none` when there is none. `focusout` fires even when focus moves to another
 descendant of the same wrapper; compare `relatedTarget` to decide whether
-focus left the subtree. `stopPropagation()` stops the current event from
-reaching further ancestor handlers. Autofocus also delivers focus transitions;
+focus left the subtree. `stopPropagation()` ends Exact's dispatch of that event
+to further ancestor handlers without stopping the DOM event on the web
+([Events](#events)). Autofocus also delivers focus transitions;
 IDs reflect their value when focus moves.
 Web, AppKit, UIKit and Linux dispatch these transitions. An edited field sends
 `change`, `blur`, `focusout`, then the next field's `focus`, `focusin`. If `blur`
@@ -3526,10 +3533,12 @@ macOS, iOS and iPadOS with a hardware keyboard, Linux):
   `key` does.
 - **Capture.** `keycapture` hears a keydown on the outermost ancestor first,
   down to the focused target, before the target and ancestors hear `key`.
-  It takes the same name and optional `KeyboardEvent` as `key`. An ancestor's
-  `stopPropagation()` during capture stops target and bubble handlers,
-  including the target's `key` handler when called at the target. A capture
-  stop still lets Enter submit; a capture handler's `preventDefault()`
+  It takes the same name and optional `KeyboardEvent` as `key`. Calling
+  `stopPropagation()` during capture ends Exact's dispatch to the remaining
+  capture, target and bubble handlers, including the target's `key` handler
+  when called at the target; on the web, the browser goes on delivering the DOM
+  event ([Events](#events)). A capture stop still lets Enter submit; a capture
+  handler's `preventDefault()`
   cancels the field edit, submission or other default.
   Putting `keycapture` on a container does not add a Tab stop.
 - **Then the default.** After the handlers, the key does what it would have:
@@ -3561,10 +3570,12 @@ macOS, iOS and iPadOS with a hardware keyboard, Linux):
 - **Claiming a key.** An action run by a `key` event that calls the host
   command `preventDefault()` is the handler's `event.preventDefault()`: that
   default does not happen. Ancestors' handlers still hear the key, as they do
-  on the web, unless the action also calls `stopPropagation()`, the handler's
-  stop for Exact's key handlers: no ancestor's `key` handler hears it, and its
-  default still happens (an inline rename field's Enter submits without the
-  list around it opening the selection). Call either only for the keys you
+  on the web, unless the action also calls `stopPropagation()`, which ends
+  Exact's dispatch to the remaining handlers of that key ([Events](#events)):
+  no ancestor's `key` handler hears it, the default still happens (an inline
+  rename field's Enter submits without the list around it opening the
+  selection), and on the web the browser goes on delivering the DOM event. Call
+  either only for the keys you
   handle, so typing still works:
 
 ```text

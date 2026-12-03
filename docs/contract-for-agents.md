@@ -5887,9 +5887,11 @@ and `await item.getType("image/png")` to get a sanitized PNG under `app:/tmp/`.
 Use `keycapture=shortcut` on a container when its shortcut must run before
 the focused field's `key=` handler. Capture runs outermost first, then the
 target's capture and `key` handlers, then `key` bubbles outward. A capture
-handler can call `stopPropagation()` to stop later handlers, including the
-target's `key` handler when called there. `preventDefault()` keeps the field
-from editing. The container gains no Tab stop from `keycapture` alone.
+handler can call `stopPropagation()` to end Exact's dispatch to the remaining
+handlers of that key, including the target's `key` handler when called there;
+on the web, the browser goes on delivering the DOM event. `preventDefault()`
+keeps the field from editing. The container gains no Tab stop from `keycapture`
+alone.
 
 `key` is the DOM's keydown and `keyup` its keyup; an action that takes it hears
 a `KeyboardEvent` (`metaKey`, `code`, `repeat`, `isComposing`, …). An Enter or
@@ -8786,8 +8788,9 @@ moves. The card's `focusin` and `focusout`
 handlers hear the field's focus on every host without making the card a Tab
 stop. `focusout` also fires when focus moves between descendants and when the
 focused node is removed; use its `FocusEvent.relatedTarget` to identify a
-subtree exit. `stopPropagation()` stops a focus event at its current handler;
-autofocus delivers these events too, with IDs read when focus moves.
+subtree exit. `stopPropagation()` ends Exact's dispatch of that focus event to
+further ancestor handlers (on the web, the browser goes on delivering the DOM
+event); autofocus delivers these events too, with IDs read when focus moves.
 An element with no visible focus fails WCAG 2.4.7. Tab still reaches it and its accessibility is unchanged. Only
 `none` is admitted.
 
