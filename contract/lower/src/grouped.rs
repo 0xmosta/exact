@@ -44,6 +44,7 @@ use value::{grows, sized};
 use crate::{err, swipe_rows, tags, LowerError};
 use contract_syntax::{Attr, Expr, Node, Span, TemplatePart};
 use exact_kernel::StyleId;
+use std::collections::HashSet;
 
 /// The colours the sheet writes that are one role on every platform (LLP
 /// 1095 D2, LLP 1115 §3, LLP 1115.000 D3.1): its labels. The ones a
@@ -184,6 +185,7 @@ pub(crate) fn sections(
     style: &'static str,
     children: &[Node],
     class: ClassRows<'_>,
+    declaration_arms: &HashSet<(u32, u8)>,
 ) -> Result<Vec<Node>, LowerError> {
     children
         .iter()
@@ -192,7 +194,9 @@ pub(crate) fn sections(
             // Only a section written first: one under control flow may
             // share its body with others, or come after nothing.
             let first = i == 0 && matches!(child, Node::Element { .. });
-            over(child, &mut |node| section(style, node, first, class))
+            over(child, &mut |node| {
+                section(style, node, first, class, declaration_arms)
+            })
         })
         .collect()
 }
@@ -313,6 +317,7 @@ fn section(
     node: &Node,
     first: bool,
     class: ClassRows<'_>,
+    declaration_arms: &HashSet<(u32, u8)>,
 ) -> Result<Node, LowerError> {
     let Node::Element {
         tag,
@@ -359,11 +364,7 @@ fn section(
         }
     }
     // LLP 1116.017 D3, before the label's check: copied only when one folds.
-    let fold = |c: &Node| {
-        (is(c, "header") || is(c, "footer"))
-            .then(|| messages::fold_label(c))
-            .flatten()
-    };
+    let fold = |c: &Node| messages::fold_label(c, declaration_arms);
     let folded: Option<Vec<Node>> = children.iter().any(|c| fold(c).is_some()).then(|| {
         children
             .iter()
@@ -566,7 +567,7 @@ fn section(
         // UIKit's header view spans the card, and a hand-built header pins
         // its content inside it: an inset a custom header's author writes is
         // from the card's edge, so that side stands in by the card's inset.
-        let custom = !matches!(&children[..], [Node::Element { tag, .. }] if tag == "text");
+        let custom = !messages::text_label(children);
         let card = match style {
             "inset-grouped" => Some("card-inset"),
             "grouped" => Some("edge-inset"),

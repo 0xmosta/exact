@@ -7,7 +7,7 @@ use super::role_named;
 use contract_syntax::{Attr, Component, Expr, File, Node, Span, Stmt, TemplatePart};
 use exact_forma::Design;
 use exact_kernel::{StyleCodec, StyleId};
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 
 /// CSS's colour functions: an expression over a token is one of them.
 const COLOUR_FNS: &[&str] = &[
@@ -289,6 +289,7 @@ impl Read {
         root: &Component,
         declared: &std::sync::Arc<super::rows::Declared>,
         typing: &super::rows::Typing,
+        declaration_arms: &HashSet<(u32, u8)>,
     ) -> Read {
         let constants = typing.constants(&file.fns);
         let mut literals: Vec<(String, Span, bool)> = Vec::new();
@@ -333,7 +334,7 @@ impl Read {
         // A grouped list's label folded from an `if` chain of texts
         // (`grouped::folds`) holds one text lowering builds anew, at its
         // first arm's place: the chain's rows are left to the build
-        // (`left`).
+        // (`left`). A chain lowering keeps is judged at its own elements.
         let mut lowered = std::collections::HashMap::new();
         order(&root.view, &mut lowered);
         let mut unjudged: std::collections::HashSet<Span> = Default::default();
@@ -615,7 +616,9 @@ impl Read {
                     style_judged.extend(pushed.iter().copied());
                     style_left.extend(tried.into_iter().filter(|s| !pushed.contains(s)));
                     let inside = svg || tag == "svg";
-                    let left = left || (parent == Some("section") && crate::grouped::folds(node));
+                    let left = left
+                        || (grouped == Grouped::Row
+                            && crate::grouped::folds(node, declaration_arms));
                     // A grouped list's sections, and a section's body there
                     // (`grouped::style`, `grouped::sections`).
                     let grouped = match grouped {

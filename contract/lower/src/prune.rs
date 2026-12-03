@@ -123,10 +123,10 @@ pub(crate) fn prune_checked<'a>(checked: &Checked<'a>) -> Option<Checked<'a>> {
     })
 }
 
-/// Every `(tag, arm)` referenced by a lifted declaration or shared thunk that
-/// relies on `arm_scopes` during lowering. Actions compile in the root scope,
-/// so their owner does not require retaining a surviving `When` shell.
-fn collect_owned_arms(ex: &Expanded) -> HashSet<(u32, u8)> {
+/// Every `(tag, arm)` that owns a lifted state, resource, mutation or task,
+/// each lowered in its arm's scope (`arm_scopes`). Actions compile in the
+/// root scope, so an arm that owns only an action is not among them.
+pub(crate) fn declaration_arms(ex: &Expanded) -> HashSet<(u32, u8)> {
     let mut out = HashSet::with_capacity(0);
     for list in [
         &ex.owners,
@@ -140,6 +140,13 @@ fn collect_owned_arms(ex: &Expanded) -> HashSet<(u32, u8)> {
             }
         }
     }
+    out
+}
+
+/// The arms whose `When` shell survives pruning: those that own a
+/// declaration, and those a shared thunk is evaluated in.
+fn collect_owned_arms(ex: &Expanded) -> HashSet<(u32, u8)> {
+    let mut out = declaration_arms(ex);
     for thunk in &ex.thunks {
         if let Owner::Arm { tag, arm } = thunk.owner {
             out.insert((tag, arm));

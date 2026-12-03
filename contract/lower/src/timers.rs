@@ -18,7 +18,14 @@ impl Lowerer<'_> {
         for (i, t) in tasks.iter().enumerate() {
             let (owner, scope) = match ex.task_owners[i] {
                 contract_syntax::Owner::Arm { tag, arm } => {
-                    let (owner, scope) = self.arm_scopes[&(tag, arm)].clone();
+                    let (owner, scope) =
+                        self.arm_scopes.get(&(tag, arm)).cloned().ok_or_else(|| {
+                            err_one(
+                                "lower-row-slot",
+                                format!("task `{}` names a region that was not lowered", t.name),
+                                t.span,
+                            )
+                        })?;
                     (Some(owner), scope)
                 }
                 _ => (None, root_scope.clone()),

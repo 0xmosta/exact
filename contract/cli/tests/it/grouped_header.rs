@@ -4,7 +4,7 @@
 
 use super::grouped_list::{boot_source, id};
 use crate::source::Source;
-use exact_kernel::{GroupedMargins, Offer, TextLook};
+use exact_kernel::{GroupedMargins, GroupedSection, Offer, TextLook};
 
 const FAVORITES: &str = r##"component App
   state groups = ["Ryu", "Ken"]
@@ -30,8 +30,9 @@ const FAVORITES: &str = r##"component App
             text "A row"
 "##;
 
-/// A section of one row with `label` (a `header`, or a `footer` after the row).
-fn section(label: &str) -> String {
+/// A section of one row with `label` (a `header`, or a `footer` after the
+/// row), in an `App` that also declares `members`.
+fn section(label: &str, members: &str) -> String {
     let label = label
         .lines()
         .map(|l| format!("          {l}\n"))
@@ -43,12 +44,12 @@ fn section(label: &str) -> String {
         format!("{label}{row}")
     };
     format!(
-        "component App\n  state on = true\n  view\n    column testId=\"root\" width=402 height=874\n      list appearance=\"auto\"\n        section\n{parts}"
+        "component App\n  state on = true\n{members}  view\n    column testId=\"root\" width=402 height=874\n      list testId=\"list\" appearance=\"auto\"\n        section\n{parts}"
     )
 }
 
 fn refused(label: &str) -> String {
-    let e = contract::compile(&section(label)).unwrap_err();
+    let e = contract::compile(&section(label, "")).unwrap_err();
     assert_eq!(e.id, "lower-grouped-list", "{}", e.message);
     e.message
 }
@@ -216,7 +217,7 @@ fn a_header_still_refuses_texts_with_no_layout_and_a_footer_boxes() {
         "header\n  image \"a.png\" width=24 height=24\n  if on\n    text \"a\"",
         "header\n  row\n    text \"a\"\n    text \"b\"",
     ] {
-        contract::compile(&section(header)).unwrap_or_else(|e| panic!("{header}: {e}"));
+        contract::compile(&section(header, "")).unwrap_or_else(|e| panic!("{header}: {e}"));
     }
 }
 
@@ -237,4 +238,122 @@ fn a_custom_headers_block_padding_is_the_sheets_unless_its_author_writes_one() {
     };
     assert_eq!(height(""), 44.0);
     assert_eq!(height(" padding-top=12 padding-bottom=12"), 48.0);
+}
+
+/// A `tag` label that chooses between texts, one of them a component's
+/// that declares a `state` and `members`.
+fn owning(tag: &str, members: &str) -> String {
+    let app = section(
+        &format!(
+            "{tag} testId=\"label\" padding-left=16\n  if not on\n    text \"off\"\n  else if on\n    Count()\n  else\n    text \"off\""
+        ),
+        "  action flip\n    on = not on\n",
+    );
+    format!(
+        "{app}\ncomponent Count\n  state c = 0\n  action bump\n    c = c + 1\n{members}  view\n    text `on ${{c}}`\n"
+    )
+}
+
+fn grouped_section(r: &exact_runner::Runner<Source>) -> GroupedSection {
+    r.kernel()
+        .grouped_list(id(r, "list"))
+        .unwrap()
+        .sections
+        .remove(0)
+}
+
+#[test]
+fn header_and_footer_chains_keep_child_state_in_their_arms() {
+    let plain = boot_source(&section(
+        "header testId=\"label\" padding-left=16\n  text \"on 0\"",
+        "",
+    ));
+    let content_x = |r: &exact_runner::Runner<Source>| {
+        let k = r.kernel();
+        let node = k.node(id(r, "label")).unwrap();
+        node.frame.x + k.resolved_padding(node.key).unwrap().0
+    };
+    for tag in ["header", "footer"] {
+        let mut r = boot_source(&owning(tag, ""));
+        if tag == "header" {
+            assert_eq!(content_x(&r), content_x(&plain));
+        }
+        let label = |r: &exact_runner::Runner<Source>| {
+            let section = grouped_section(r);
+            if tag == "header" {
+                assert_eq!(section.header_view, None);
+                section.header
+            } else {
+                section.footer
+            }
+        };
+        assert_eq!(label(&r).as_deref(), Some("on 0"), "{tag}");
+        r.act("flip", vec![]).unwrap();
+        assert_eq!(label(&r).as_deref(), Some("off"), "{tag}");
+    }
+}
+
+#[test]
+fn a_header_arm_restarts_its_state_and_timer_when_it_returns() {
+    let mut r = boot_source(&owning(
+        "header",
+        "  task ticking mount\n    every(1000, bump)\n",
+    ));
+    let header = |r: &exact_runner::Runner<Source>| grouped_section(r).header;
+    r.advance(1_000.0).unwrap();
+    assert_eq!(header(&r).as_deref(), Some("on 1"));
+    r.act("flip", vec![]).unwrap();
+    r.advance(1_500.0).unwrap();
+    r.act("flip", vec![]).unwrap();
+    assert_eq!(header(&r).as_deref(), Some("on 0"), "a new state");
+    r.advance(2_000.0).unwrap();
+    assert_eq!(header(&r).as_deref(), Some("on 0"), "and a new timer");
+    r.advance(2_500.0).unwrap();
+    assert_eq!(header(&r).as_deref(), Some("on 1"));
+}
+
+#[test]
+fn a_header_arm_that_owns_only_a_task_runs_it() {
+    let app = section(
+        "header\n  if on\n    Ticker(n=count, tick=bump)\n  else\n    text \"off\"",
+        "  state count = 0\n  action bump\n    count = count + 1\n",
+    );
+    let mut r = boot_source(&format!(
+        "{app}\ncomponent Ticker\n  props\n    n: number\n    tick: action\n  action go\n    tick()\n  task ticking mount\n    every(1000, go)\n  view\n    text `on ${{n}}`\n"
+    ));
+    r.advance(1_000.0).unwrap();
+    assert_eq!(grouped_section(&r).header.as_deref(), Some("on 1"));
+}
+
+/// A `match` keeps an arm that owns something as an `if` does, and pruning
+/// leaves a constant `if` around one.
+#[test]
+fn a_header_chain_keeps_an_owning_arm_under_a_match_and_a_constant_condition() {
+    let label = |chain: &str, child: &str| {
+        let app = section(
+            &format!("header\n  {chain}"),
+            "  state count = 2\n  state who: option<string> = some(\"Ada\")\n",
+        );
+        let r = boot_source(&format!("{app}\n{child}"));
+        let section = grouped_section(&r);
+        assert_eq!(section.header_view, None, "{chain}");
+        (section.header, r.plan().regions.len())
+    };
+    let count = "component Count\n  state c = 0\n  view\n    text `on ${c}`\n";
+    for chain in [
+        "match who\n    case some(n)\n      Count()\n    case none\n      text \"off\"",
+        "if true\n    Count()\n  else\n    text \"off\"",
+        "if false\n    text \"off\"\n  else\n    Count()",
+    ] {
+        assert_eq!(label(chain, count), (Some("on 0".into()), 1), "{chain}");
+    }
+    let words = "component Label\n  props\n    words: string\n  view\n    text words\n";
+    for chain in ["if on", "if true"] {
+        let chain = format!("{chain}\n    Label(words=`on ${{count}}`)\n  else\n    text \"off\"");
+        assert_eq!(
+            label(&chain, words),
+            (Some("on 2".into()), 0),
+            "an arm that owns only a computed prop folds: {chain}"
+        );
+    }
 }

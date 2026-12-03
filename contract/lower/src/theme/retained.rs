@@ -7,6 +7,7 @@ use super::{
 };
 use contract_syntax::{Component, File};
 use std::cell::RefCell;
+use std::collections::HashSet;
 use std::sync::Arc;
 
 /// A validated expansion's token uses and grouped row map. Only the
@@ -69,10 +70,11 @@ pub(super) fn scan(
     design: &exact_forma::Design,
     declared: &Arc<rows::Declared>,
     typing: &rows::Typing,
+    declaration_arms: &HashSet<(u32, u8)>,
 ) -> Said {
     let keep = SCANNING.with(|s| s.borrow().keep);
     if !keep {
-        let mut read = Read::of(file, root, declared, typing);
+        let mut read = Read::of(file, root, declared, typing, declaration_arms);
         rows::note(std::mem::take(&mut read.rows));
         rows::note_left(read.left.clone());
         return read.bind(design);
@@ -83,7 +85,7 @@ pub(super) fn scan(
     let views = crate::native_typed::declarations();
     let offered = take_design_scan().filter(|s| s.declared == *declared && s.views == views);
     let scan = offered.unwrap_or_else(|| {
-        let mut read = Read::of(file, root, declared, typing);
+        let mut read = Read::of(file, root, declared, typing, declaration_arms);
         let rows = rows::grouped(std::mem::take(&mut read.rows));
         DesignScan {
             declared: declared.clone(),
