@@ -181,20 +181,14 @@ const TEMPLATE = ["mask-image", "mask-size", "mask-position", "--exact-tint-fit"
 // from the sheets once, and again when the document holds another sheet (the plan's, in place of a served page's; a
 // loaded piece's) or one holds another count of rules: the scan per image built was 6% of a scrolling feed's task time
 // (LLP 1071.001 A5).
-// `Boxed`, from the same reading: every class in the selector of a rule that fits a picture by its box, which css.rs
-// writes for `scale-down` as a `--exact-tint-size` that is a `var()`.
-let Tints = null, Boxed = null, Sheets = [], Counts = [];
-const collect = rules => { for (const r of rules) {
-  if (r.selectorText && r.style?.getPropertyValue("--exact-tint")) Tints.add(r.selectorText.replace(/^&\s*/, ""));
-  if (r.style?.getPropertyValue("--exact-tint-size").includes("var(")) for (const c of r.selectorText?.match(/\.[\w-]+/g) ?? []) Boxed.add(c);
-  if (r.cssRules) collect(r.cssRules);
-} };
+let Tints = null, Sheets = [], Counts = [];
+const collect = (rules, into) => { for (const r of rules) { if (r.selectorText && r.style?.getPropertyValue("--exact-tint")) into.add(r.selectorText.replace(/^&\s*/, "")); if (r.cssRules) collect(r.cssRules, into); } };
 const count = sh => { try { return sh.cssRules.length; } catch { return 0; } }; // another origin's sheet gives no rule
 const tints = () => {
   const sheets = document.styleSheets;
   if (!Tints || sheets.length !== Sheets.length || Sheets.some((sh, i) => sh !== sheets[i] || Counts[i] !== count(sh))) {
-    Sheets = [...sheets]; Counts = Sheets.map(count); Tints = new Set(); Boxed = new Set();
-    Sheets.forEach((sh, i) => { if (Counts[i]) collect(sh.cssRules); });
+    Sheets = [...sheets]; Counts = Sheets.map(count); Tints = new Set();
+    Sheets.forEach((sh, i) => { if (Counts[i]) collect(sh.cssRules, Tints); });
   }
   return Tints;
 };
@@ -204,17 +198,30 @@ const tinted = e => {
   const rules = tints();
   return [...e.classList].some(c => rules.has("." + c));
 };
-/** Whether a pass must read a tinted raster's computed style to fit its mask. The page's rule (index.html) fits a mask
- * by what a build writes beside `object-fit` and `object-position` (css.rs, style.rs), so most pictures need no pass
- * and a commit that changes them reads nothing. One needs it that fits by its box (`scale-down`), whose written fit or
- * position only computed style resolves (a `var()`, a value the browser refuses), whose mask is its class's, which
- * `tintPass` checks against its source, that a rule of the page's own fits (`data-symbol-file`), or that a pass has
- * written a fit to. */
-export function unfit(e) {
+// Every class in the selector of a rule that fits a picture by its box, which css.rs writes for `scale-down` as a
+// `--exact-tint-size` that is a `var()`: read from the sheets `tints` read, and again when it reads them again.
+let Boxed, BoxedOf;
+const boxed = () => {
+  const of = tints();
+  if (BoxedOf !== of) {
+    BoxedOf = of; Boxed = new Set();
+    const keep = rules => { for (const r of rules) { if (r.style?.getPropertyValue("--exact-tint-size").includes("var(")) for (const c of r.selectorText?.match(/\.[\w-]+/g) ?? []) Boxed.add(c); if (r.cssRules) keep(r.cssRules); } };
+    Sheets.forEach((sh, i) => { if (Counts[i]) keep(sh.cssRules); });
+  }
+  return Boxed;
+};
+/** Whether the rasters' pass must read a tinted raster's computed style to fit its mask. The page's rule (index.html)
+ * fits a mask by what a build writes beside `object-fit` and `object-position` (css.rs, style.rs), so most pictures
+ * need no pass and a commit that changes them reads nothing. One needs it that fits by its box (`scale-down`), whose
+ * written fit or position only computed style resolves (a `var()`, a value the browser refuses), whose mask is its
+ * class's, which `tintPass` checks against its source, or that a pass has written a fit to. symbols.js's pass, which
+ * reads its symbols whatever they are, reads every tinted raster with them: a plan that draws symbols links none of
+ * this. */
+function unfit(e) {
   const own = name => e.style.getPropertyValue(name), fit = own("object-fit"), at = own("--exact-object-position");
-  const reads = !own("mask-image") || own("mask-size") || own("mask-position") || e.hasAttribute("data-symbol-file")
+  const reads = !own("mask-image") || own("mask-size") || own("mask-position")
     // A written fit beside the size the build writes for it (style.rs), which `scale-down`'s and a `var()`'s are not.
-    || (fit ? own("--exact-tint-size") !== ({ fill: "100% 100%", none: "auto" }[fit] ?? fit) : e.classList.length && (tints(), [...e.classList].some(c => Boxed.has("." + c))))
+    || (fit ? own("--exact-tint-size") !== ({ fill: "100% 100%", none: "auto" }[fit] ?? fit) : e.classList.length && [...e.classList].some(c => boxed().has("." + c)))
     || at && (at.includes("(") || !globalThis.CSS?.supports?.("object-position", at));
   if (!reads) ScaleDown.delete(e);
   return reads;

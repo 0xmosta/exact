@@ -12,7 +12,7 @@ import { symbolSize, symbolPlaceholder, symbolMask, syncSymbolPlaceholder, symbo
 // symbol or a file (image-source.js). The app fills the runtime link through symbols-link.js before this module runs.
 import { rt } from "./rt-link.js";
 import { loadOnce } from '../web/load-once.js';
-import { Images, ScaleDown, image, template, unfit, taken, runFullRefresh, watch } from "./image-pass.js";
+import { Images, ScaleDown, image, template, taken, runFullRefresh, watch } from "./image-pass.js";
 
 const { PropHooks, Hooks, inflight, journal, clock, data, onMount } = rt;
 const loads = {}, AppURLs = new Map();
@@ -184,7 +184,7 @@ function refresh(targets) {
       if (Object.hasOwn(Table, role)) draw(el, role);
     }
     if (el.hasAttribute("data-symbol-path")) symbols.push(el);
-    else if (el.$template && unfit(el)) rasters.push(el);
+    else if (el.$template) rasters.push(el);
   }
   // Batch reads before writes; computed styles are live, so keep only scalar values.
   const titles = symbols.flatMap(el => {
