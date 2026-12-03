@@ -21,33 +21,68 @@ pub(crate) enum Announced {
     Source(String),
 }
 
+// A declaration's hold applies only after the runner takes the announcements.
+const EMITTED_MAX: usize = 256;
+
+#[derive(Default)]
+struct AnnouncementBatch {
+    items: Vec<Announced>,
+    emitted: usize,
+    dropped: usize,
+}
+
+impl AnnouncementBatch {
+    fn push_native(&mut self, topic: &str) {
+        if self
+            .items
+            .iter()
+            .any(|item| matches!(item, Announced::Native(t) if t == topic))
+        {
+            return;
+        }
+        if topic.starts_with(super::modules::EMITTED) {
+            if self.emitted == EMITTED_MAX {
+                let oldest = self
+                    .items
+                    .iter()
+                    .position(|item| {
+                        matches!(item, Announced::Native(t) if t.starts_with(super::modules::EMITTED))
+                    })
+                    .expect("the batch counts each emitted event");
+                self.items.remove(oldest);
+                self.dropped = self.dropped.saturating_add(1);
+            } else {
+                self.emitted += 1;
+            }
+            debug_assert!(self.emitted <= EMITTED_MAX);
+        }
+        self.items.push(Announced::Native(topic.to_owned()));
+    }
+}
+
 struct ListenerState {
-    queue: std::sync::Arc<std::sync::Mutex<Vec<Announced>>>,
+    queue: std::sync::Arc<std::sync::Mutex<AnnouncementBatch>>,
     wake: std::sync::Arc<dyn Fn() + Send + Sync>,
 }
 
 /// Queue and active listener state for off-thread announcements.
 #[derive(Default)]
 pub(crate) struct AnnouncedQueue {
-    queue: std::sync::Arc<std::sync::Mutex<Vec<Announced>>>,
+    queue: std::sync::Arc<std::sync::Mutex<AnnouncementBatch>>,
     listener: Option<std::sync::Arc<ListenerState>>,
 }
 
 impl AnnouncedQueue {
     pub(crate) fn push_native(&self, topic: &str) {
         let mut queue = self.queue.lock().unwrap_or_else(|e| e.into_inner());
-        if !queue
-            .iter()
-            .any(|item| matches!(item, Announced::Native(t) if t == topic))
-        {
-            queue.push(Announced::Native(topic.to_owned()));
-        }
+        queue.push_native(topic);
     }
 
     pub(crate) fn push_source(&self, source: &str) {
         self.queue
             .lock()
             .unwrap_or_else(|e| e.into_inner())
+            .items
             .push(Announced::Source(source.to_owned()));
     }
 
@@ -55,24 +90,25 @@ impl AnnouncedQueue {
         self.queue
             .lock()
             .unwrap_or_else(|e| e.into_inner())
+            .items
             .is_empty()
     }
 
-    pub(crate) fn take(&self) -> Vec<Announced> {
+    fn take(&self) -> AnnouncementBatch {
         std::mem::take(&mut *self.queue.lock().unwrap_or_else(|e| e.into_inner()))
     }
 
     pub(crate) fn take_sources(&self) -> Vec<String> {
         let mut pending = Vec::new();
         let mut announced = self.queue.lock().unwrap_or_else(|e| e.into_inner());
-        let mut keep = Vec::with_capacity(announced.len());
-        for item in announced.drain(..) {
+        let mut keep = Vec::with_capacity(announced.items.len());
+        for item in announced.items.drain(..) {
             match item {
                 Announced::Source(source) => pending.push(source),
                 other => keep.push(other),
             }
         }
-        *announced = keep;
+        announced.items = keep;
         pending
     }
 }
@@ -120,12 +156,13 @@ impl Changed {
         };
         let mut queue = state.queue.lock().unwrap_or_else(|e| e.into_inner());
         let duplicate = queue
+            .items
             .iter()
             .rev()
             .take_while(|item| matches!(item, Announced::Topic(_)))
             .any(|item| matches!(item, Announced::Topic(t) if t == topic));
         if !duplicate {
-            queue.push(Announced::Topic(topic.to_owned()));
+            queue.items.push(Announced::Topic(topic.to_owned()));
         }
         drop(queue);
         (state.wake)();
@@ -425,12 +462,7 @@ impl<D: DataSource> Runner<D> {
                 return;
             };
             let mut queue = state.queue.lock().unwrap_or_else(|e| e.into_inner());
-            if !queue
-                .iter()
-                .any(|item| matches!(item, Announced::Native(t) if t == topic))
-            {
-                queue.push(Announced::Native(topic.to_owned()));
-            }
+            queue.push_native(topic);
             drop(queue);
             (state.wake)();
         })));
@@ -483,7 +515,12 @@ impl<D: DataSource> Runner<D> {
         // A module's reply that carried handles may have left its
         // implementation for a request no longer in flight (LLP 1133.009 D6).
         self.dispose_dropped();
-        let items = self.announced.take();
+        let AnnouncementBatch { items, dropped, .. } = self.announced.take();
+        if dropped != 0 {
+            self.log(format!(
+                "module announcements: dropped {dropped} emitted events"
+            ));
+        }
         let mut receipts = Vec::new();
         let mut changed = Vec::new();
         let said = [
@@ -689,5 +726,57 @@ impl<D: DataSource> Runner<D> {
             }
         }
         Ok(Value::record(fields))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use exact_kernel::Kernel;
+    use std::sync::Arc;
+
+    #[test]
+    fn the_announcement_bound_drops_only_the_oldest_emitted_events() {
+        let plan = contract::compile("component App\n  view\n    text \"fixture\"\n").unwrap();
+        let mut runner =
+            Runner::boot(plan, (), Kernel::with_monospace(), Default::default(), "/").unwrap();
+        runner.listen(Arc::new(|| {}));
+        let native = runner.native_slot();
+        let emitted = super::super::modules::EMITTED;
+        runner.announced.push_native("fixture.state");
+        native.changed("fixture.state");
+        let changed = Changed::live(runner.announced.listener.as_ref().unwrap());
+        let event_like_topic = format!("{emitted}topic");
+        changed.topic(&event_like_topic);
+        runner.announce_source("fixture");
+        for seq in 0..258 {
+            native.changed(&format!(
+                r#"{emitted}{{"extension":"fixture","event":"button{seq}","args":[],"seq":{seq}}}"#
+            ));
+        }
+
+        {
+            let queue = &runner.announced.queue.lock().unwrap().items;
+            assert_eq!(queue.len(), 259, "256 events plus the other announcements");
+            assert!(matches!(&queue[0], Announced::Native(topic) if topic == "fixture.state"));
+            assert!(matches!(&queue[1], Announced::Topic(topic) if topic == &event_like_topic));
+        }
+        assert_eq!(runner.announced.take_sources(), ["fixture"]);
+        assert!(runner.apply_announced().1.is_none());
+        let heard: Vec<_> = runner
+            .journal()
+            .filter_map(|line| line.split_once("fixture.button"))
+            .map(|(_, event)| event.strip_suffix(": no handler hears it").unwrap())
+            .collect();
+        let expected: Vec<_> = (2..258).map(|seq| seq.to_string()).collect();
+        assert_eq!(heard, expected);
+        assert!(!runner.has_announced());
+        assert!(runner.apply_announced().1.is_none());
+        let drops: Vec<_> = runner
+            .journal()
+            .filter_map(|line| line.split_once("module announcements: dropped "))
+            .map(|(_, dropped)| dropped)
+            .collect();
+        assert_eq!(drops, ["2 emitted events"]);
     }
 }
