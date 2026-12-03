@@ -643,7 +643,7 @@ check('a list and its detail split at the fold, whatever the window\'s width or 
     expect(await evaluate(`[${split}, box('r1'), placeholder('nav')?.[1]]`)).toEqual(['list', [0, 0, 456, 800], 496]);
     await evaluate(pick);
     expect(await evaluate(`[shown('r1'), shown('r2'), box('r2'), back('r2')]`)).toEqual([true, true, [496, 0, 455, 800], false]);
-    // Narrower than the wide rule's 900, a window across a fold still splits there
+    // Narrower than the wide rule's 840, a window across a fold still splits there
     await folded(call, 700, 330, 40);
     expect(await evaluate(`[box('r1'), box('r2')]`)).toEqual([[0, 0, 330, 800], [370, 0, 330, 800]]);
     // A horizontal fold keeps the wide rule, as UIKit's detail spans the Duo's tall inner display
@@ -1235,7 +1235,7 @@ check('a popover anchored on a Back control opens by the marks of the projection
       await evaluate(`push(2, '/people/ada', [[1, '/'], [2, '/people/ada']])`);
       expect(await evaluate(markOf('r2'))).toBe(null);
       await evaluate(`document.querySelector('#r2 > header > span').remove(); push(3, '/people/ada/pick', ${JSON.stringify(popoverAt)})`);
-      expect(await evaluate(`[${markOf('r2')}, ${opened}, shown('r3'), document.getElementById('nav').getAttribute('data-exact-scrim')]`)).toEqual([width > 900 ? 'suppressed' : '', false, true, 'on']);
+      expect(await evaluate(`[${markOf('r2')}, ${opened}, shown('r3'), document.getElementById('nav').getAttribute('data-exact-scrim')]`)).toEqual([width >= 840 ? 'suppressed' : '', false, true, 'on']);
       await evaluate(`document.querySelector('#r2 > header').insertAdjacentHTML('afterbegin', '${heading('first')}')`);
     }
   }).then(() => inChrome(page(foreign), async (evaluate, size) => {

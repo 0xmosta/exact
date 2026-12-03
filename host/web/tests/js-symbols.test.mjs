@@ -257,12 +257,12 @@ test('symbol axes follow the current projected title and root font without anoth
     stage = 'initial-wide';
     await sample('initial-wide', 16, 500, true);
     await click('larger'); await sample('root125', 20, 500, true);
-    stage = 'resize899'; report('stage', stage);
-    await page.setViewportSize({ width: 899, height: 700 });
+    stage = 'resize839'; report('stage', stage);
+    await page.setViewportSize({ width: 839, height: 700 });
     await page.waitForFunction(() => !document.getElementById('nav').hasAttribute('data-exact-sidebar'));
     await sample('narrow125', 15, 500, false);
-    stage = 'resize900'; report('stage', stage);
-    await page.setViewportSize({ width: 900, height: 700 });
+    stage = 'resize840'; report('stage', stage);
+    await page.setViewportSize({ width: 840, height: 700 });
     await page.waitForFunction(() => document.getElementById('nav').hasAttribute('data-exact-sidebar'));
     await sample('wide125', 20, 500, true);
     await click('title'); await sample('own-title', 30, 600, true);

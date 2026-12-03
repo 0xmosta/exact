@@ -56,7 +56,7 @@ const page = `<!doctype html><style>
     }
     return empty;
   }
-  const refLists = new WeakMap(), wide = () => matchMedia('(min-width: 900px)').matches, sheet = r => ['modal', 'fullscreen'].includes(r?.getAttribute('navigationPresentation'));
+  const refLists = new WeakMap(), wide = () => matchMedia('(min-width: 840px)').matches, sheet = r => ['modal', 'fullscreen'].includes(r?.getAttribute('navigationPresentation'));
   // The split off a fold (LLP 1127 D1, D22): only a root route that asks, by "split", a width or a placeholder box of its own.
   function walkedSplit([route]) {
     const said = route?.getAttribute('navigationSplit'), named = /^[1-9][0-9]{0,5}$/.test(said ?? '');

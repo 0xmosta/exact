@@ -37,7 +37,7 @@
 //!
 //! When a window is wide enough for two columns, and what the columns look
 //! like, are each host's: the Mac splits at every width (LLP 1115.002 D4),
-//! the web at 900 px.
+//! the web at 840 px.
 
 use super::{DataSource, Runner, RunnerError};
 use crate::instance::InstanceError;

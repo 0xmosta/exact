@@ -329,7 +329,7 @@ check('a content-high wide sheet keeps its heading and actions visible while its
     sheet.innerHTML = '<header style="display:flex;align-items:center;justify-content:space-between;padding:8px 16px"><button id="cancel" aria-label="Cancel">Cancel</button><h2>Form</h2><button id="save" aria-label="Save">Save</button></header><div id="form" data-liststyle="inset-grouped" style="flex:1;min-height:0;overflow:auto"><section><div>' + Array.from({ length: 20 }, (_, i) => '<div style="height:54px">Field ' + (i + 1) + '</div>').join('') + '</div></section></div>';
     for (const button of sheet.querySelectorAll('button')) button.onclick = () => select('1');
   }`);
-  for (const [width, height] of [[980, 545], [899, 400], [900, 400], [1200, 300], [1200, 1000], [650, 400]]) {
+  for (const [width, height] of [[980, 545], [839, 400], [840, 400], [1200, 300], [1200, 1000], [650, 400]]) {
     await size(width, height);
     await open(evaluate, null);
     const geometry = await evaluate(`{
