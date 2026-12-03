@@ -8,8 +8,10 @@ use std::fmt::Write as _;
 /// The reserved sources facts.js answers (LLP 1071 §7): each declared
 /// record's fields checked against the runner's names and passed by name;
 /// `exactSurface` readers with their surface and shape. `exactTime`'s
-/// readers too, though the entry answers it (build.mjs). Returns the import.
-pub fn reserved(plan: &Plan, body: &mut String) -> Result<String, String> {
+/// readers too, though the entry answers it (build.mjs). Returns the import,
+/// with `viewportAhead` where the entry called it (`viewport_ahead`,
+/// viewport.rs `fit`).
+pub fn reserved(plan: &Plan, body: &mut String, viewport_ahead: bool) -> Result<String, String> {
     use exact_runner::{
         delivery, native_geometry as geometry, page, surface_record, time, viewport,
     };
@@ -126,6 +128,9 @@ pub fn reserved(plan: &Plan, body: &mut String) -> Result<String, String> {
             let _ = write!(body, "${name}({{{}}});", readers.join(","));
             imports.push(format!("{name} as ${name}"));
         }
+    }
+    if viewport_ahead {
+        imports.push("viewportAhead as $viewportAhead".into());
     }
     let facts = if imports.is_empty() {
         String::new()
@@ -414,12 +419,12 @@ fn frozen_is_a_valid_page_field_and_unknown_names_refuse() {
     let source = "shape Page\n  frozen: bool\ncomponent App\n  resource page = exactPage() as shape Page\n  view\n    text `${page.frozen}`\n";
     let plan = contract::compile(source).unwrap();
     let mut body = String::new();
-    assert!(reserved(&plan, &mut body)
+    assert!(reserved(&plan, &mut body, false)
         .unwrap()
         .contains("page as $page"));
     assert!(body.contains("frozen"));
     let plan = contract::compile(&source.replace("frozen", "freezing")).unwrap();
-    assert!(reserved(&plan, &mut String::new())
+    assert!(reserved(&plan, &mut String::new(), false)
         .unwrap_err()
         .contains("has no `freezing`"));
 }

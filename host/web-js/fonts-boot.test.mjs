@@ -302,9 +302,10 @@ const forcedReads = () => {
   }
 };
 
-test('the boot answers its viewport and page readers from the layout read before its first write', async () => {
+// `fitted`: the root says `resizes-content`, so the entry fits it to the visual viewport, a write, before anything else.
+for (const fitted of [false, true]) test(`the boot answers its viewport and page readers from the layout read before its first write${fitted ? ', a fitted root\'s included' : ''}`, async () => {
   if (webCompiler().cmd === 'cargo') throw new Error('build the compiler first: cargo build -p exact-web-js');
-  const dir = await built(READERS, false);
+  const dir = await built(fitted ? READERS.replace('    column\n', '    column interactive-widget="resizes-content"\n') : READERS, false);
   let server;
   try {
     server = serve(dir, null);
@@ -312,7 +313,7 @@ test('the boot answers its viewport and page readers from the layout read before
       const browser = await suiteBrowser(engine);
       try {
         // `refused`: the document's last element is not the plan's, so the boot refuses to adopt it and builds afresh.
-        for (const refused of [false, true]) {
+        for (const refused of fitted ? [false] : [false, true]) {
           const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
           await page.addInitScript(forcedReads);
           if (refused) await page.route(server.url.href, async route => {

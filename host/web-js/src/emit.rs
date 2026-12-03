@@ -323,7 +323,7 @@ pub fn emit(plan: &Plan, site_attrs: bool, dev_reload: bool) -> Result<Output, S
     em.transforms = em.drag_targets(PropId::TransformDragFor);
     let top = Scope::default();
     let mut body = String::new();
-    viewport::fit(&mut em, sites.root as usize, &mut body);
+    let viewport_ahead = viewport::fit(&mut em, sites.root as usize, &mut body);
     // The route table, and the router slot filled from the location before
     // any initializer (LLP 1038 D5).
     if let Some(slot) = plan.router {
@@ -412,7 +412,7 @@ pub fn emit(plan: &Plan, site_attrs: bool, dev_reload: bool) -> Result<Output, S
     body.push_str(&em.declare_derives(&top, site_attrs)?);
     // The reserved sources facts.js, midi.js and transport.js answer, their declared fields filled by name:
     // installed before any resource, since the boot's settlement asks them (the runner answers them itself).
-    let facts = crate::facts::reserved(plan, &mut body)?;
+    let facts = crate::facts::reserved(plan, &mut body, viewport_ahead)?;
     let midi = timers::midi(&mut em, &mut body)?;
     let transport = timers::transport(&mut em, &mut body)?;
     for (i, r) in plan.resources.iter().enumerate() {

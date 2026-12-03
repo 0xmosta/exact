@@ -53,12 +53,16 @@ export function viewportFacts(geometry = false, layout = layoutFacts(geometry)) 
     keyboardHeight,
     gpuTier: reporter()?.fields()["gpu-tier"] ?? "high" }; // @ref LLP 1139.003 D2: the page facts' tier; this target has no GPU module, so the screen's class, or the agent's
 }
+let Ahead;
+/** Takes the reading `viewport` answers the boot from, with the insets for `insets`. The plan calls it where its next
+ * statement writes: `fitViewport`, which gives a root that says `resizes-content` its height. */
+export const viewportAhead = insets => { Ahead = layoutFacts(insets); };
 export function viewport(readers) {
   // The boot answers every reader from this one reading. The plan calls `viewport` in the task that boots, before
   // `mount` writes anything, and the browser delivers no resize or keyboard change inside a task; a reader asked
   // between the boot's writes would bring style and layout up to date with them. What those writes themselves
   // change, the listeners below hear after the boot, and from then on each answer reads the page.
-  const atBoot = layoutFacts(Object.values(readers).some(([names]) => names.some(safeArea)));
+  const atBoot = Ahead ?? layoutFacts(Object.values(readers).some(([names]) => names.some(safeArea)));
   (data.reserved ??= {}).exactViewport = (_, a, name) => {
     const [names, shape] = readers[name];
     const facts = viewportFacts(names.some(safeArea), rt.booting?.() ? atBoot : undefined);
@@ -67,11 +71,11 @@ export function viewport(readers) {
   if (typeof addEventListener !== "function") return;
   // @ref LLP 1063 D6 — a resize takes new boxes without animating, what the app commits to answer it included
   const size = () => `${innerWidth}x${innerHeight}`;
-  let told = size();
+  let told = `${atBoot.width}x${atBoot.height}`;
   const changed = again("exactViewport", "viewport", () => told !== (told = size()));
   addEventListener("resize", changed);
   globalThis.visualViewport?.addEventListener("resize", changed);
-  onKeyboard(changed); // LLP 1039 D9
+  onKeyboard(changed, globalThis, atBoot.keyboardHeight); // LLP 1039 D9
   onPreferences(changed);
   onFold(changed);
   viewportChanged = changed;
