@@ -91,6 +91,9 @@ final class SplitHost {
         let base: Int
         /// The owning row's press, else the list's current press for a detail no row owns.
         let row: UInt32?
+        /// The route `row` owns, by its press or its link, or owned before the list rebound the row's view to
+        /// another item (LLP 1078). nil where no row owns the detail.
+        let owner: UInt32?
     }
     private(set) var shown: Shown?
     private var inspector: RouteInspector?
@@ -270,6 +273,7 @@ final class SplitHost {
         // association keeps the route's place in the pane, with no row, as the batch's own press does
         let renewed = Set(batch.ops.lazy.filter { $0.op == .renew }.compactMap(\.nodeID))
         for (route, entry) in rowOf where entry.row.map(renewed.contains) == true { rowOf[route] = (nil, entry.at, entry.list, true) }
+        if case .row(_, let row, let owner?)? = selected, renewed.contains(row) { selected = .item(of: owner) }
         heardPress = batch.splitPress.map { ($0, renewed.contains($0.row) ? nil : $0.row) }
         guard let read = batch.split, read.sequence > heardSplit?.read.sequence ?? 0 else { return }
         heardSplit = heardSplit?.read.json == read.json ? heardSplit.map { HeardSplit(read, rule: $0.rule) } : HeardSplit(read)
@@ -351,7 +355,7 @@ final class SplitHost {
         // The app's current row stands in where no press owns the detail; a press whose row was recycled still does
         let current = detail != nil && owner?.row == nil && owner?.recycled != true ? rule.current : nil
         shown = Shown(root: root, list: list, table: rule.list, width: rule.width.map { CGFloat($0) }, placeholder: rule.placeholder, routes: pane, detail: detail,
-                      base: base, row: owner?.row ?? current)
+                      base: base, row: owner?.row ?? current, owner: owner.flatMap { $0.row != nil || $0.recycled ? routes[base].id : nil })
         wantController()
     }
 
@@ -611,22 +615,27 @@ final class SplitHost {
         for route in shown { presenter.blocks.resize(route, .size(size), placement: controller.map { placement(of: route, in: $0.detailPane) } ?? nil) }
     }
 
-    /// Show the detail's owning or current row; no detail or no such row clears it.
+    /// Show the detail's owning or current row; no detail or no such row clears it. The owning row the table was
+    /// told of stays selected once its view shows another item: the table holds the selected item by its key
+    /// (`TableFeed.sync`), as an AppKit table keeps its selection through a scroll.
     private func select(_ shown: Shown) {
         guard let table = shown.table, let feed = presenter.tables.feeds[table] else { return }
         if shown.detail == nil {
             if lastDetail != nil { feed.show(selected: nil) }
             selected = nil
         } else if shown.row == nil {
+            if let owner = shown.owner, selected == .item(of: owner) { return }
             if selected != nil { feed.show(selected: nil) }
             selected = nil
-        } else if let row = shown.row, selected?.detail != shown.detail?.id || selected?.row != row {
+        } else if let row = shown.row, selected != .row(detail: shown.detail?.id, row, of: shown.owner) {
             // Told once for a detail and its row, and again until the row is mounted: not on every batch of a scroll.
-            if feed.show(selected: row) { selected = (shown.detail?.id, row) }
+            if feed.show(selected: row) { selected = .row(detail: shown.detail?.id, row, of: shown.owner) }
         }
     }
-    /// The detail and the row the table was last told of.
-    private var selected: (detail: UInt32?, row: UInt32)?
+    /// What the table was last told of: a detail, its row and the route that row owns, or, once the list rebound
+    /// the row's view to another item, that route alone, whose item the table still holds.
+    private enum Told: Equatable { case row(detail: UInt32?, UInt32, of: UInt32?), item(of: UInt32) }
+    private var selected: Told?
 
     /// The person took the selection off the list's row (a Command-click on
     /// it): the pane shows nothing, so its routes go, as the stack goes back.

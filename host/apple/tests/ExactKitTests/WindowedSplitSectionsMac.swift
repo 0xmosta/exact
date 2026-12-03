@@ -20,6 +20,7 @@ extension SplitMacTests {
             "      text `Companion to ${id}`",
         ], in: bare)
         let session = try boot(tabs: false, size: CGSize(width: 1000, height: 500), source: source)
+        session.runtime.useRowReuse(true)
         _ = compose(ExactView(session: session), width: 1000, sidebar: false, window: ExactAgentWindow.self)
         window?.level = .agentBehind
         window?.orderFront(nil)
@@ -64,6 +65,12 @@ extension SplitMacTests {
         jump(false)
         settle("first section remounted") { self.has("row-book-0") }
         XCTAssertTrue(feed.tableView(feed.table, isGroupRow: 0))
+        XCTAssertEqual(feed.table.selectedRow, 190)
+        // Once the link's view shows another item, a route pushed over its detail is still its press's.
+        settle("the last link's view rebound") { p.views[last.id].map { $0.props["testId"] != "row-book-63" } ?? false }
+        XCTAssertEqual(feed.table.selectedRow, 190)
+        session.presenter.press(try node("notes-book-63").id)
+        settle("notes opened over the detail") { self.has("route-notes") }
         XCTAssertEqual(feed.table.selectedRow, 190)
     }
 }
