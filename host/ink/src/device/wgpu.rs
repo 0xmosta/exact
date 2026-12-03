@@ -8,7 +8,7 @@
 use super::{check_region, texture_ids};
 use super::{Device, Error, Format, GpuTime, Info, Result, Submission, TextureDesc};
 use crate::instance::{flags, Batch, Bindings, Brush, Frame, Instance, Kind, TextureId};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::sync::{
     atomic::{AtomicU64, Ordering},
     Arc, Mutex,
@@ -19,7 +19,9 @@ use std::time::Instant;
 use web_time::Instant;
 
 mod atlas;
+mod bindings;
 mod cache;
+use bindings::{BindGroupCache, FxMap, ViewportBuffer};
 mod mips;
 #[cfg(any(target_os = "linux", test))]
 mod panel_blit;
@@ -95,7 +97,7 @@ struct BufferSlot {
     /// after the last's.
     used: u64,
     /// One for each unflushed pass, kept for the next flush's.
-    viewports: Vec<::wgpu::Buffer>,
+    viewports: Vec<ViewportBuffer>,
     /// The unflushed passes that draw from this slot.
     passes: usize,
 }
@@ -121,9 +123,12 @@ pub struct Wgpu {
     repeat_sampler: ::wgpu::Sampler,
     buffers: [BufferSlot; 3],
     next_buffer: usize,
+    next_viewport_id: u64,
+    bind_groups: BindGroupCache,
+    readback_buffer: Option<(u64, ::wgpu::Buffer)>,
     white_alpha: Texture,
     white_color: Texture,
-    textures: HashMap<TextureId, Texture>,
+    textures: FxMap<TextureId, Texture>,
     next_texture: u64,
     /// The last call's number.
     submitted: Submission,
@@ -312,13 +317,13 @@ impl Wgpu {
             bind_group_layouts: &[Some(&layout)],
             immediate_size: 0,
         });
-        let make_pipeline = |entry, blend, constants: &[(&str, f64)]| {
+        let make_pipeline = |vertex_entry, fragment_entry, blend, constants: &[(&str, f64)]| {
             device.create_render_pipeline(&::wgpu::RenderPipelineDescriptor {
                 label: Some("ink"),
                 layout: Some(&pipeline_layout),
                 vertex: ::wgpu::VertexState {
                     module: &shader,
-                    entry_point: Some("vs_main"),
+                    entry_point: Some(vertex_entry),
                     compilation_options: Default::default(),
                     buffers: &[Some(::wgpu::VertexBufferLayout {
                         array_stride: size_of::<Instance>() as u64,
@@ -334,7 +339,7 @@ impl Wgpu {
                 multisample: Default::default(),
                 fragment: Some(::wgpu::FragmentState {
                     module: &shader,
-                    entry_point: Some(entry),
+                    entry_point: Some(fragment_entry),
                     compilation_options: ::wgpu::PipelineCompilationOptions {
                         constants,
                         ..Default::default()
@@ -350,12 +355,14 @@ impl Wgpu {
             })
         };
         let pipeline = make_pipeline(
+            "vs_main",
             "fs_main",
             Some(::wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
             &[],
         );
-        let replace_pipeline = make_pipeline("fs_main", None, &[]);
+        let replace_pipeline = make_pipeline("vs_main", "fs_main", None, &[]);
         let solid_pipeline = make_pipeline(
+            "vs_flat_fill",
             "fs_flat_fill",
             Some(::wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
             &[],
@@ -363,10 +370,12 @@ impl Wgpu {
         let programs = programs::CLASSES
             .iter()
             .map(|class| {
+                let constants = class.constants();
                 make_pipeline(
-                    "fs_main",
+                    class.vertex(),
+                    class.fragment(),
                     Some(::wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
-                    &class.constants(),
+                    if class.is_custom() { &[] } else { &constants },
                 )
             })
             .collect();
@@ -441,9 +450,12 @@ impl Wgpu {
             repeat_sampler,
             buffers,
             next_buffer: 0,
+            next_viewport_id: 1,
+            bind_groups: BindGroupCache::new(),
+            readback_buffer: None,
             white_alpha,
             white_color,
-            textures: HashMap::new(),
+            textures: FxMap::default(),
             next_texture: 1,
             submitted: Submission(0),
             flushed: Submission(0),
@@ -471,66 +483,6 @@ impl Wgpu {
         self.textures
             .get(&id)
             .ok_or_else(|| Error::Invalid(format!("unknown texture {}", id.0)))
-    }
-
-    fn slot(&self, id: TextureId, format: Format) -> Result<&::wgpu::TextureView> {
-        let texture = if id.0 == 0 {
-            if format == Format::Alpha {
-                &self.white_alpha
-            } else {
-                &self.white_color
-            }
-        } else {
-            self.texture(id)?
-        };
-        if texture.desc.format != format {
-            return Err(Error::Invalid("texture slot format".into()));
-        }
-        Ok(&texture.view)
-    }
-
-    fn bindings(&self, b: Bindings, uniform: &::wgpu::Buffer) -> Result<::wgpu::BindGroup> {
-        let views = [
-            self.slot(b.glyph, Format::Alpha)?,
-            self.slot(b.color, Format::Rgba)?,
-            self.slot(b.path, Format::Alpha)?,
-            self.slot(b.ramp, Format::Rgba)?,
-            self.slot(b.image, Format::Rgba)?,
-        ];
-        let mut entries = vec![::wgpu::BindGroupEntry {
-            binding: 0,
-            resource: uniform.as_entire_binding(),
-        }];
-        for (i, view) in views.into_iter().enumerate() {
-            entries.push(::wgpu::BindGroupEntry {
-                binding: i as u32 + 1,
-                resource: ::wgpu::BindingResource::TextureView(view),
-            });
-        }
-        for (binding, id, format) in [(7, b.mask, Format::Alpha), (8, b.destination, Format::Rgba)]
-        {
-            entries.push(::wgpu::BindGroupEntry {
-                binding,
-                resource: ::wgpu::BindingResource::TextureView(if binding == 7 && id.0 != 0 {
-                    &self.texture(id)?.view
-                } else {
-                    self.slot(id, format)?
-                }),
-            });
-        }
-        entries.push(::wgpu::BindGroupEntry {
-            binding: 6,
-            resource: ::wgpu::BindingResource::Sampler(if b.repeat {
-                &self.repeat_sampler
-            } else {
-                &self.sampler
-            }),
-        });
-        Ok(self.device.create_bind_group(&::wgpu::BindGroupDescriptor {
-            label: Some("ink"),
-            layout: &self.layout,
-            entries: &entries,
-        }))
     }
 
     /// Number a call and keep its `commands` for the next flush. A call that only
@@ -616,10 +568,18 @@ impl Wgpu {
         buffer: ::wgpu::BufferSlice<'_>,
         instances: &[Instance],
         batches: &[Batch],
-        groups: &[::wgpu::BindGroup],
+        viewport_id: u64,
         clear: Option<[f64; 4]>,
         timed: Option<u32>,
     ) {
+        #[derive(Clone, Copy, PartialEq, Eq)]
+        enum ActivePipeline {
+            General,
+            Replace,
+            Solid,
+            Program(usize),
+        }
+
         let load = match clear {
             Some([r, g, b, a]) => ::wgpu::LoadOp::Clear(::wgpu::Color { r, g, b, a }),
             None => ::wgpu::LoadOp::Load,
@@ -639,20 +599,23 @@ impl Wgpu {
             timestamp_writes: (timed.zip(self.timing.as_ref())).map(|(pass, t)| t.writes(pass)),
             ..Default::default()
         });
-        pass.set_pipeline(&self.pipeline);
         pass.set_vertex_buffer(0, buffer);
-        for (batch, bindings) in batches.iter().zip(groups) {
+        let mut cur_pipeline: Option<ActivePipeline> = None;
+        let mut cur_scissor: Option<crate::instance::Scissor> = None;
+        let mut cur_bindings: Option<Bindings> = None;
+        for batch in batches {
             let s = batch.scissor;
             if s.width == 0 || s.height == 0 || batch.instances.is_empty() {
                 continue;
             }
-            pass.set_pipeline(if batch.replace {
-                &self.replace_pipeline
-            } else {
-                &self.pipeline
-            });
-            pass.set_scissor_rect(s.x, s.y, s.width, s.height);
-            pass.set_bind_group(0, bindings, &[]);
+            if cur_scissor != Some(s) {
+                pass.set_scissor_rect(s.x, s.y, s.width, s.height);
+                cur_scissor = Some(s);
+            }
+            if cur_bindings != Some(batch.bindings) {
+                pass.set_bind_group(0, self.bind_groups.get(viewport_id, batch.bindings), &[]);
+                cur_bindings = Some(batch.bindings);
+            }
             let class = |i: &Instance| {
                 #[cfg(test)]
                 if self.general_only {
@@ -660,36 +623,60 @@ impl Wgpu {
                 }
                 (!batch.replace).then(|| programs::class(i)).flatten()
             };
-            let mut start = batch.instances.start;
-            for run in instances[start as usize..batch.instances.end as usize]
-                .chunk_by(|a, b| class(a) == class(b))
-            {
-                let selected = class(&run[0]);
-                let pipeline = selected.map_or_else(
-                    || {
-                        if batch.replace {
-                            &self.replace_pipeline
-                        } else {
-                            &self.pipeline
-                        }
-                    },
-                    |index| &self.programs[index],
-                );
-                pass.set_pipeline(pipeline);
-                let end = start + run.len() as u32;
-                if selected.is_some()
-                    && run[0].kind_brush == Kind::RoundedRect as u32
-                    && run[0].flags == 0
-                {
-                    solid::draw(&mut pass, pipeline, &self.solid_pipeline, s, start, run);
-                } else if selected.is_some()
-                    && run[0].kind_brush == (Kind::Shadow as u32 | ((Brush::Solid as u32) << 16))
-                {
-                    solid::draw_shadow(&mut pass, s, start, run);
-                } else {
-                    pass.draw(0..4, start..end);
+            let mut pos = batch.instances.start as usize;
+            let batch_end = batch.instances.end as usize;
+            while pos < batch_end {
+                let selected = class(&instances[pos]);
+                let mut run_end = pos + 1;
+                while run_end < batch_end && class(&instances[run_end]) == selected {
+                    run_end += 1;
                 }
-                start = end;
+                let run = &instances[pos..run_end];
+                let start = pos as u32;
+                let end = run_end as u32;
+                let want = match selected {
+                    Some(index) => ActivePipeline::Program(index),
+                    None if batch.replace => ActivePipeline::Replace,
+                    None => ActivePipeline::General,
+                };
+                if selected == Some(0) {
+                    let active_is_solid = match cur_pipeline {
+                        Some(ActivePipeline::Solid) => Some(true),
+                        Some(ActivePipeline::Program(0)) => Some(false),
+                        _ => None,
+                    };
+                    let after = solid::draw(
+                        &mut pass,
+                        &self.programs[0],
+                        &self.solid_pipeline,
+                        active_is_solid,
+                        s,
+                        start,
+                        run,
+                    );
+                    cur_pipeline = match after {
+                        Some(true) => Some(ActivePipeline::Solid),
+                        Some(false) => Some(ActivePipeline::Program(0)),
+                        None => cur_pipeline,
+                    };
+                } else {
+                    if cur_pipeline != Some(want) {
+                        let pipeline = match want {
+                            ActivePipeline::General => &self.pipeline,
+                            ActivePipeline::Replace => &self.replace_pipeline,
+                            ActivePipeline::Solid => &self.solid_pipeline,
+                            ActivePipeline::Program(index) => &self.programs[index],
+                        };
+                        pass.set_pipeline(pipeline);
+                        cur_pipeline = Some(want);
+                    }
+                    if selected == Some(6) || selected == Some(7) {
+                        solid::draw_shadow(&mut pass, s, start, run);
+                    } else {
+                        pass.draw(0..4, start..end);
+                    }
+                }
+                pos = run_end;
             }
         }
     }
@@ -697,23 +684,31 @@ impl Wgpu {
     /// Tight rows, with no GPU copy alignment padding. Alpha textures return
     /// one byte per pixel; RGBA textures return four premultiplied bytes.
     pub async fn readback_async(&mut self, id: TextureId, level: u32) -> Result<Vec<u8>> {
-        let texture = self.texture(id)?;
-        if level >= texture.desc.levels() {
+        let desc = self.texture(id)?.desc;
+        if level >= desc.levels() {
             return Err(Error::Invalid("mip level".into()));
         }
-        let width = (texture.desc.width >> level).max(1);
-        let height = (texture.desc.height >> level).max(1);
-        let row = width * texture.desc.format.channels();
+        let width = (desc.width >> level).max(1);
+        let height = (desc.height >> level).max(1);
+        let row = width * desc.format.channels();
         let padded = row.div_ceil(::wgpu::COPY_BYTES_PER_ROW_ALIGNMENT)
             * ::wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
-        let buffer = checked(&self.device, &self.errors, || {
-            self.device.create_buffer(&::wgpu::BufferDescriptor {
-                label: Some("ink readback"),
-                size: u64::from(padded) * u64::from(height),
-                usage: ::wgpu::BufferUsages::COPY_DST | ::wgpu::BufferUsages::MAP_READ,
-                mapped_at_creation: false,
-            })
-        })?;
+        let needed = u64::from(padded) * u64::from(height);
+        let (cap, buffer) = match self.readback_buffer.take() {
+            Some((cap, buf)) if cap >= needed && cap <= needed.saturating_mul(2) => (cap, buf),
+            _ => {
+                let buf = checked(&self.device, &self.errors, || {
+                    self.device.create_buffer(&::wgpu::BufferDescriptor {
+                        label: Some("ink readback"),
+                        size: needed,
+                        usage: ::wgpu::BufferUsages::COPY_DST | ::wgpu::BufferUsages::MAP_READ,
+                        mapped_at_creation: false,
+                    })
+                })?;
+                (needed, buf)
+            }
+        };
+        let texture = self.texture(id)?;
         let mut encoder = self.device.create_command_encoder(&Default::default());
         encoder.copy_texture_to_buffer(
             ::wgpu::TexelCopyTextureInfo {
@@ -741,7 +736,7 @@ impl Wgpu {
         let callback = state.clone();
         // The worker may not have submitted this copy when the main thread
         // returns. Mapping belongs to that submission, after its copy.
-        encoder.map_buffer_on_submit(&buffer, ::wgpu::MapMode::Read, .., move |result| {
+        encoder.map_buffer_on_submit(&buffer, ::wgpu::MapMode::Read, 0..needed, move |result| {
             let waker = {
                 let mut s = callback.lock().unwrap();
                 s.result = Some(result);
@@ -770,7 +765,7 @@ impl Wgpu {
         .await
         .map_err(|e| Error::Device(e.to_string()))?;
         let mapped = buffer
-            .slice(..)
+            .slice(0..needed)
             .get_mapped_range()
             .map_err(|e| Error::Device(e.to_string()))?;
         let mut pixels = vec![0; row as usize * height as usize];
@@ -783,6 +778,7 @@ impl Wgpu {
         drop(mapped);
         buffer.unmap();
         failure(&self.errors)?;
+        self.readback_buffer = Some((cap, buffer));
         Ok(pixels)
     }
 }
@@ -1037,20 +1033,42 @@ impl Device for Wgpu {
                     mapped_at_creation: false,
                 })
             })?;
-            self.buffers[slot].viewports.push(viewport);
+            let id = self.next_viewport_id;
+            self.next_viewport_id += 1;
+            self.buffers[slot].viewports.push(ViewportBuffer {
+                id,
+                buffer: viewport,
+                size: [0, 0],
+            });
         }
         self.buffers[slot].passes += 1;
-        let viewport = &self.buffers[slot].viewports[pass];
-        self.write_buffer(
-            viewport,
-            0,
-            bytemuck::cast_slice(&[desc.width as f32, desc.height as f32, 0., 0.]),
-        )?;
-        let groups = frame
-            .batches
-            .iter()
-            .map(|b| self.bindings(b.bindings, viewport))
-            .collect::<Result<Vec<_>>>()?;
+        let target_size = [desc.width, desc.height];
+        let viewport_id = self.buffers[slot].viewports[pass].id;
+        if self.buffers[slot].viewports[pass].size != target_size {
+            self.write_buffer(
+                &self.buffers[slot].viewports[pass].buffer,
+                0,
+                bytemuck::cast_slice(&[desc.width as f32, desc.height as f32, 0., 0.]),
+            )?;
+            self.buffers[slot].viewports[pass].size = target_size;
+        }
+        self.bind_groups.prepare_frame(frame.batches.len());
+        let viewport_buf = &self.buffers[slot].viewports[pass].buffer;
+        for b in &frame.batches {
+            self.bind_groups.ensure(
+                &self.device,
+                &self.layout,
+                &self.sampler,
+                &self.repeat_sampler,
+                &self.white_alpha,
+                &self.white_color,
+                &self.textures,
+                &self.errors,
+                viewport_id,
+                viewport_buf,
+                b.bindings,
+            )?;
+        }
         let mut encoder = self.device.create_command_encoder(&Default::default());
         let timed = self.timing.as_mut().and_then(timing::Timing::pass);
         self.encode_pass(
@@ -1059,7 +1077,7 @@ impl Device for Wgpu {
             self.buffers[slot].buffer.raw.slice(offset..),
             &frame.instances,
             &frame.batches,
-            &groups,
+            viewport_id,
             clear,
             timed,
         );
@@ -1143,11 +1161,12 @@ impl Device for Wgpu {
     }
 
     fn retire_texture(&mut self, texture: TextureId) -> Result<()> {
-        let texture = self
+        let removed = self
             .textures
             .remove(&texture)
             .ok_or_else(|| Error::Invalid("retired texture".into()))?;
-        self.retired_textures.push((texture.last, texture));
+        self.bind_groups.retire_texture(texture);
+        self.retired_textures.push((removed.last, removed));
         self.completed()?;
         Ok(())
     }
@@ -1156,6 +1175,8 @@ impl Device for Wgpu {
         #[cfg(not(target_arch = "wasm32"))]
         self.wait(self.submitted)?;
         self.completed()?;
+        self.bind_groups.clear();
+        self.readback_buffer = None;
         for slot in &mut self.buffers {
             slot.viewports.truncate(1);
             if slot.capacity > 192 {

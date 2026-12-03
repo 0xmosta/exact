@@ -1,6 +1,5 @@
-use crate::atlas::{Atlas, Entry, Stats};
+use crate::atlas::{Atlas, Entry, FxMap, Stats};
 use crate::device::{Device, Result};
-use std::collections::HashMap;
 use swash::scale::{image::Content, Render, ScaleContext, Source, StrikeWith};
 use swash::zeno::{Angle, Format, Transform, Vector};
 
@@ -25,8 +24,13 @@ pub struct Glyphs {
     alpha: Atlas,
     color: Atlas,
     scale: ScaleContext,
-    placements: HashMap<Vec<u32>, Glyph>,
-    empty: std::collections::HashSet<Vec<u32>>,
+    /// Inline fixed-size keys for non-variable fonts (no heap allocation on lookup).
+    /// `None` caches empty glyphs (spaces, control chars) in the same probe.
+    fixed: FxMap<[u32; 8], Option<Glyph>>,
+    variable: FxMap<Vec<u32>, Option<Glyph>>,
+    empty_count: usize,
+    alpha_evictions: u64,
+    color_evictions: u64,
     #[cfg(windows)]
     directwrite: Option<crate::device::directwrite::DirectWrite>,
 }
@@ -37,8 +41,11 @@ impl Default for Glyphs {
             alpha: Atlas::glyphs(),
             color: Atlas::colors(),
             scale: ScaleContext::new(),
-            placements: HashMap::new(),
-            empty: Default::default(),
+            fixed: FxMap::default(),
+            variable: FxMap::default(),
+            empty_count: 0,
+            alpha_evictions: 0,
+            color_evictions: 0,
             #[cfg(windows)]
             directwrite: None,
         }
@@ -73,18 +80,49 @@ impl Glyphs {
         self.color.touch(texture);
     }
 
+    #[inline]
+    fn sync_evictions(&mut self) {
+        let a = self.alpha.evictions();
+        let c = self.color.evictions();
+        if a != self.alpha_evictions || c != self.color_evictions {
+            self.prune_evicted(a, c);
+        }
+    }
+
+    #[cold]
+    fn prune_evicted(&mut self, a: u64, c: u64) {
+        self.alpha_evictions = a;
+        self.color_evictions = c;
+        self.fixed.retain(|k, entry| match entry {
+            None => true,
+            Some(g) => {
+                if g.color {
+                    self.color.contains(k)
+                } else {
+                    self.alpha.contains(k)
+                }
+            }
+        });
+        self.variable.retain(|k, entry| match entry {
+            None => true,
+            Some(g) => {
+                if g.color {
+                    self.color.contains(k)
+                } else {
+                    self.alpha.contains(k)
+                }
+            }
+        });
+    }
+
     pub fn begin(&mut self, device: &mut impl Device) -> Result<()> {
         self.alpha.begin(device)?;
         self.color.begin(device)?;
-        self.placements.retain(|k, g| {
-            if g.color {
-                self.color.contains(k)
-            } else {
-                self.alpha.contains(k)
-            }
-        });
-        if self.empty.len() > 4096 {
-            self.empty.clear();
+        self.sync_evictions();
+        if self.empty_count > 4096 {
+            self.fixed.retain(|_, v| v.is_some());
+            self.variable.retain(|_, v| v.is_some());
+            self.empty_count = 0;
         }
         Ok(())
     }
@@ -108,12 +146,14 @@ impl Glyphs {
         sigma: f32,
     ) -> Result<Option<Glyph>> {
         // Animated blur shares quarter-pixel radii. @ref LLP 1149 D3.1.
-        let sigma = if sigma.is_finite() {
+        let sigma = if sigma == 0. {
+            0.
+        } else if sigma.is_finite() {
             (sigma.max(0.) * 4.).round() / 4.
         } else {
             0.
         };
-        let mut key = vec![
+        let fixed_key = [
             font.id[0] as u32,
             (font.id[0] >> 32) as u32,
             font.index,
@@ -123,20 +163,37 @@ impl Glyphs {
             u32::from(font.skew),
             sigma.to_bits(),
         ];
-        key.extend(font.coords.iter().map(|c| *c as u16 as u32));
-        if self.empty.contains(&key) {
-            return Ok(None);
-        }
-        if let Some(g) = self.placements.get(&key).copied() {
-            let atlas = if g.color {
-                &mut self.color
-            } else {
-                &mut self.alpha
-            };
-            if atlas.get(&key).is_some() {
-                return Ok(Some(g));
+        self.sync_evictions();
+        let var_key = if font.coords.is_empty() {
+            if let Some(cached) = self.fixed.get(&fixed_key).copied() {
+                if let Some(g) = cached {
+                    let atlas = if g.color {
+                        &mut self.color
+                    } else {
+                        &mut self.alpha
+                    };
+                    atlas.record_hit(g.entry.texture);
+                }
+                return Ok(cached);
             }
-        }
+            None
+        } else {
+            let mut key = Vec::with_capacity(8 + font.coords.len());
+            key.extend_from_slice(&fixed_key);
+            key.extend(font.coords.iter().map(|c| *c as u16 as u32));
+            if let Some(cached) = self.variable.get(&key).copied() {
+                if let Some(g) = cached {
+                    let atlas = if g.color {
+                        &mut self.color
+                    } else {
+                        &mut self.alpha
+                    };
+                    atlas.record_hit(g.entry.texture);
+                }
+                return Ok(cached);
+            }
+            Some(key)
+        };
         #[cfg(target_os = "macos")]
         let _trace = crate::device::apple::Trace::new(c"glyph raster");
         let Some(face) = swash::FontRef::from_index(font.data, font.index as usize) else {
@@ -187,7 +244,13 @@ impl Glyphs {
             .render(&mut scaler, glyph)
         });
         let Some(image) = image.filter(|i| i.placement.width > 0 && i.placement.height > 0) else {
-            self.empty.insert(key);
+            if let Some(key) = var_key {
+                if self.variable.insert(key, None).is_none() {
+                    self.empty_count += 1;
+                }
+            } else if self.fixed.insert(fixed_key, None).is_none() {
+                self.empty_count += 1;
+            }
             return Ok(None);
         };
         let color = image.content == Content::Color;
@@ -238,11 +301,12 @@ impl Glyphs {
         } else {
             &mut self.alpha
         };
-        // A placement may outlive the page that held it until this frame's first use.
-        if !self.placements.contains_key(&key) {
-            let _ = atlas.get(&key);
-        }
-        let entry = atlas.insert(device, key.clone(), size, &pixels)?;
+        atlas.record_miss();
+        let atlas_key = match &var_key {
+            Some(key) => key.clone(),
+            None => fixed_key.to_vec(),
+        };
+        let entry = atlas.insert(device, atlas_key, size, &pixels)?;
         let result = Glyph {
             entry,
             left: image.placement.left - pad as i32,
@@ -250,7 +314,11 @@ impl Glyphs {
             size,
             color,
         };
-        self.placements.insert(key, result);
+        if let Some(key) = var_key {
+            self.variable.insert(key, Some(result));
+        } else {
+            self.fixed.insert(fixed_key, Some(result));
+        }
         Ok(Some(result))
     }
 }
@@ -436,6 +504,69 @@ fn nearby_blur_sigmas_reuse_the_quantized_glyph() {
         .unwrap();
     assert_eq!((a.entry.texture, a.entry.uv), (b.entry.texture, b.entry.uv));
     assert_eq!(glyphs.stats().0.misses, 1);
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn glyph_cache_tracks_empty_variable_coords_and_hits() {
+    let mut device = crate::Wgpu::new().unwrap();
+    let data = include_bytes!("../../../../scripts/fixtures/fonts/assets/DejaVuSans.ttf");
+    let face = swash::FontRef::from_index(data, 0).unwrap();
+    let g_a = face.charmap().map('A');
+    let g_space = face.charmap().map(' ');
+    let fixed_font = Font {
+        id: [2, 0],
+        data,
+        index: 0,
+        coords: &[],
+        skew: false,
+    };
+    let var_font = Font {
+        coords: &[4096],
+        ..fixed_font
+    };
+    let mut glyphs = Glyphs::default();
+    glyphs.begin(&mut device).unwrap();
+    assert!(glyphs
+        .get(&mut device, &fixed_font, g_space, 24., 0, 0.)
+        .unwrap()
+        .is_none());
+    assert!(glyphs
+        .get(&mut device, &fixed_font, g_space, 24., 0, 0.)
+        .unwrap()
+        .is_none());
+    assert_eq!(glyphs.stats().0.misses, 0);
+
+    let first = glyphs
+        .get(&mut device, &fixed_font, g_a, 24., 0, 0.)
+        .unwrap()
+        .unwrap();
+    let second = glyphs
+        .get(&mut device, &fixed_font, g_a, 24., 0, 0.)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        (first.entry.texture, first.entry.uv),
+        (second.entry.texture, second.entry.uv)
+    );
+    assert_eq!(glyphs.stats().0.misses, 1);
+    assert_eq!(glyphs.stats().0.hits, 1);
+
+    let var1 = glyphs
+        .get(&mut device, &var_font, g_a, 24., 0, 0.)
+        .unwrap()
+        .unwrap();
+    let var2 = glyphs
+        .get(&mut device, &var_font, g_a, 24., 0, 0.)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        (var1.entry.texture, var1.entry.uv),
+        (var2.entry.texture, var2.entry.uv)
+    );
+    assert_ne!(first.entry.uv, var1.entry.uv);
+    assert_eq!(glyphs.stats().0.misses, 2);
+    assert_eq!(glyphs.stats().0.hits, 2);
 }
 
 #[cfg(windows)]

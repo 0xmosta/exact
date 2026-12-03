@@ -65,7 +65,7 @@ impl PagePixels {
 }
 impl Atlas {
     pub(super) fn batched(mut self) -> Self {
-        self.pixels = Some(HashMap::new());
+        self.pixels = Some(FxMap::default());
         self
     }
 

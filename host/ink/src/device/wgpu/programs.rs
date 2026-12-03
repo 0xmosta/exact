@@ -5,17 +5,48 @@ use super::*;
 pub(super) struct Class {
     kind_brush: u32,
     flags: u32,
+    vertex: &'static str,
+    fragment: &'static str,
 }
 
 const CLIPS: u32 = flags::CLIP0 | flags::CLIP1 | flags::MASK;
 const IMAGE: u32 = CLIPS | flags::TINT | flags::NEAREST | flags::PIXELATED;
 
+const fn kb(kind: Kind, brush: Brush) -> u32 {
+    kind as u32 | ((brush as u32) << 16)
+}
+
 impl Class {
     const fn new(kind: Kind, brush: Brush, flags: u32) -> Self {
         Self {
-            kind_brush: kind as u32 | ((brush as u32) << 16),
+            kind_brush: kb(kind, brush),
             flags,
+            vertex: "vs_main",
+            fragment: "fs_main",
         }
+    }
+
+    const fn custom(
+        kind: Kind,
+        brush: Brush,
+        flags: u32,
+        vertex: &'static str,
+        fragment: &'static str,
+    ) -> Self {
+        Self {
+            kind_brush: kb(kind, brush),
+            flags,
+            vertex,
+            fragment,
+        }
+    }
+
+    pub(super) fn vertex(&self) -> &'static str {
+        self.vertex
+    }
+
+    pub(super) fn fragment(&self) -> &'static str {
+        self.fragment
     }
 
     pub(super) fn constants(&self) -> [(&'static str, f64); 3] {
@@ -25,13 +56,23 @@ impl Class {
             ("FLAGS_MASK", self.flags as f64),
         ]
     }
+
+    pub(super) fn is_custom(&self) -> bool {
+        self.fragment != "fs_main"
+    }
 }
 
 // Unlisted kinds, brushes and flags use the general program.
 pub(super) const CLASSES: [Class; 13] = [
-    Class::new(Kind::RoundedRect, Brush::Solid, 0),
+    Class::custom(
+        Kind::RoundedRect,
+        Brush::Solid,
+        0,
+        "vs_rounded_solid",
+        "fs_rounded_solid",
+    ),
     Class::new(Kind::RoundedRect, Brush::Image, flags::CLIP0),
-    Class::new(Kind::Glyph, Brush::Solid, 0),
+    Class::custom(Kind::Glyph, Brush::Solid, 0, "vs_glyph", "fs_glyph"),
     Class::new(Kind::Layer, Brush::Image, 0),
     Class::new(Kind::RoundedRect, Brush::Solid, CLIPS),
     Class::new(Kind::Ring, Brush::Solid, CLIPS),
@@ -44,10 +85,69 @@ pub(super) const CLASSES: [Class; 13] = [
     Class::new(Kind::Coverage, Brush::Image, IMAGE),
 ];
 
+#[inline]
 pub(super) fn class(instance: &Instance) -> Option<usize> {
-    CLASSES
-        .iter()
-        .position(|c| instance.kind_brush == c.kind_brush && instance.flags & !c.flags == 0)
+    const RR_SOLID: u32 = kb(Kind::RoundedRect, Brush::Solid);
+    const RR_IMAGE: u32 = kb(Kind::RoundedRect, Brush::Image);
+    const GLYPH_SOLID: u32 = kb(Kind::Glyph, Brush::Solid);
+    const LAYER_IMAGE: u32 = kb(Kind::Layer, Brush::Image);
+    const RING_SOLID: u32 = kb(Kind::Ring, Brush::Solid);
+    const SHADOW_SOLID: u32 = kb(Kind::Shadow, Brush::Solid);
+    const COV_SOLID: u32 = kb(Kind::Coverage, Brush::Solid);
+    const COV_IMAGE: u32 = kb(Kind::Coverage, Brush::Image);
+
+    let f = instance.flags;
+    match instance.kind_brush {
+        RR_SOLID => {
+            if f == 0 {
+                Some(0)
+            } else if f & !CLIPS == 0 {
+                Some(4)
+            } else {
+                None
+            }
+        }
+        GLYPH_SOLID => {
+            if f == 0 {
+                Some(2)
+            } else if f & !(CLIPS | flags::COLOR_GLYPH) == 0 {
+                Some(8)
+            } else {
+                None
+            }
+        }
+        RR_IMAGE => {
+            if f & !flags::CLIP0 == 0 {
+                Some(1)
+            } else if f & !IMAGE == 0 {
+                Some(11)
+            } else {
+                None
+            }
+        }
+        LAYER_IMAGE => {
+            if f == 0 {
+                Some(3)
+            } else if f & !CLIPS == 0 {
+                Some(10)
+            } else {
+                None
+            }
+        }
+        RING_SOLID => (f & !CLIPS == 0).then_some(5),
+        SHADOW_SOLID => {
+            if f & !flags::CLIP1 == 0 {
+                Some(6)
+            } else if f & !CLIPS == 0 {
+                Some(7)
+            } else {
+                None
+            }
+        }
+        COV_SOLID => (f & !CLIPS == 0).then_some(9),
+        COV_IMAGE => (f & !IMAGE == 0).then_some(12),
+        _ => None,
+    }
 }
 
 #[cfg(test)]

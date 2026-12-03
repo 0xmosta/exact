@@ -388,6 +388,119 @@ pub struct Encoder {
     frame: Frame,
     state: ClipState,
     stack: Vec<ClipState>,
+    /// Bitmask of texture slots actually sampled by instances in `frame.batches.last()`.
+    last_used: u8,
+}
+
+const SLOT_GLYPH: u8 = 1 << 0;
+const SLOT_COLOR: u8 = 1 << 1;
+const SLOT_PATH: u8 = 1 << 2;
+const SLOT_RAMP: u8 = 1 << 3;
+const SLOT_IMAGE: u8 = 1 << 4;
+const SLOT_MASK: u8 = 1 << 5;
+const SLOT_DEST: u8 = 1 << 6;
+
+/// Texture slots that `ink.wgsl` samples for `instance`.
+#[inline]
+fn used_slots(instance: &Instance) -> u8 {
+    let kb = instance.kind_brush;
+    let f = instance.flags;
+    // Fast paths for the two overwhelmingly common unclipped UI primitives.
+    if f == 0 {
+        if kb == Kind::RoundedRect as u32 {
+            return 0;
+        }
+        if kb == Kind::Glyph as u32 {
+            return SLOT_GLYPH;
+        }
+    }
+    let kind = kb & 0xffff;
+    let brush = kb >> 16;
+    let mut mask = 0u8;
+    if kind == Kind::Glyph as u32 {
+        mask |= if f & flags::COLOR_GLYPH != 0 {
+            SLOT_COLOR
+        } else {
+            SLOT_GLYPH
+        };
+    } else if kind == Kind::Coverage as u32 {
+        mask |= SLOT_PATH;
+    } else if kind >= Kind::Layer as u32 && kind <= Kind::Downsample as u32 {
+        mask |= SLOT_IMAGE;
+    }
+    if kind < Kind::Layer as u32 {
+        if brush == Brush::Gradient as u32 {
+            mask |= SLOT_RAMP;
+        } else if brush == Brush::Image as u32 || brush == Brush::Pattern as u32 {
+            mask |= SLOT_IMAGE;
+        }
+    }
+    if f & flags::LAYER_MASK != 0 {
+        mask |= SLOT_COLOR;
+    }
+    if f & flags::MASK != 0 {
+        mask |= SLOT_MASK;
+    }
+    if f & (flags::REPLACE | flags::BLEND_MASK) != 0 {
+        mask |= SLOT_DEST;
+    }
+    mask
+}
+
+/// Merge `incoming` into `batch` if every texture slot agrees or is unused by the
+/// zero-valued side, never dropping an explicit non-zero binding from `incoming`.
+#[inline]
+fn merge_bindings(
+    batch: &mut Bindings,
+    batch_used: &mut u8,
+    incoming: Bindings,
+    inst_used: u8,
+) -> bool {
+    if *batch == incoming {
+        *batch_used |= inst_used;
+        return true;
+    }
+    if batch.repeat != incoming.repeat {
+        return false;
+    }
+    if inst_used == 0 && incoming == Bindings::default() {
+        return true;
+    }
+    merge_bindings_slow(batch, batch_used, incoming, inst_used)
+}
+
+fn merge_bindings_slow(
+    batch: &mut Bindings,
+    batch_used: &mut u8,
+    incoming: Bindings,
+    inst_used: u8,
+) -> bool {
+    let mut merged = *batch;
+    let check = |dst: &mut TextureId, new: TextureId, bit: u8| -> bool {
+        let cur = *dst;
+        if cur == new {
+            true
+        } else if cur.0 == 0 && (*batch_used & bit) == 0 && (inst_used & bit) != 0 {
+            *dst = new;
+            true
+        } else {
+            new.0 == 0 && (inst_used & bit) == 0
+        }
+    };
+    if check(&mut merged.glyph, incoming.glyph, SLOT_GLYPH)
+        && check(&mut merged.color, incoming.color, SLOT_COLOR)
+        && check(&mut merged.path, incoming.path, SLOT_PATH)
+        && check(&mut merged.ramp, incoming.ramp, SLOT_RAMP)
+        && check(&mut merged.image, incoming.image, SLOT_IMAGE)
+        && check(&mut merged.mask, incoming.mask, SLOT_MASK)
+        && check(&mut merged.destination, incoming.destination, SLOT_DEST)
+    {
+        *batch = merged;
+        *batch_used |= inst_used;
+        true
+    } else {
+        false
+    }
 }
 
 impl Encoder {
@@ -397,6 +510,7 @@ impl Encoder {
             frame: Frame::default(),
             state: self.state,
             stack: Vec::new(),
+            last_used: 0,
         }
     }
 
@@ -497,6 +611,7 @@ impl Encoder {
             frame: Frame::default(),
             state: ClipState::unclipped(Scissor::full([width, height])),
             stack: Vec::new(),
+            last_used: 0,
         }
     }
 
@@ -567,26 +682,43 @@ impl Encoder {
             return Ok(());
         }
         let replace = instance.flags & (flags::REPLACE | flags::BLEND_MASK) != 0;
+        let inst_used = used_slots(&instance);
         let index = u32::try_from(self.frame.instances.len()).expect("instance count fits u32");
-        if let Some(batch) =
-            self.frame.batches.last_mut().filter(|b| {
-                !replace && !b.replace && b.scissor == scissor && b.bindings == bindings
+        let merged = if !replace {
+            self.frame.batches.last_mut().is_some_and(|batch| {
+                if !batch.replace
+                    && batch.scissor == scissor
+                    && merge_bindings(
+                        &mut batch.bindings,
+                        &mut self.last_used,
+                        bindings,
+                        inst_used,
+                    )
+                {
+                    batch.instances.end = index + 1;
+                    true
+                } else {
+                    false
+                }
             })
-        {
-            batch.instances.end = index + 1;
         } else {
+            false
+        };
+        if !merged {
             self.frame.batches.push(Batch {
                 replace,
                 instances: index..index + 1,
                 scissor,
                 bindings,
             });
+            self.last_used = inst_used;
         }
         self.frame.instances.push(instance);
         Ok(())
     }
 
     pub fn take_frame(&mut self) -> Frame {
+        self.last_used = 0;
         std::mem::take(&mut self.frame)
     }
 

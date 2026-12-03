@@ -544,3 +544,48 @@ fn weak_adapter_limits_preserve_the_ink_abi_or_name_the_missing_capacity() {
         "device: Ink needs max_color_attachment_bytes_per_sample >= 8, adapter offers 4"
     );
 }
+
+#[test]
+fn bind_group_cache_invalidates_on_retire_and_readback_handles_size_changes() {
+    let Some(mut d) = open() else {
+        return;
+    };
+    let tex = d.create_texture(TextureDesc::rgba(2, 2)).unwrap();
+    d.upload_texture(tex, [0, 0], [2, 2], &[255, 0, 0, 255].repeat(4))
+        .unwrap();
+    let t_small = d.create_target(4, 4).unwrap();
+    let t_large = d.create_target(64, 32).unwrap();
+    let mut e = Encoder::new(4, 4);
+    e.push(
+        Instance::new(Kind::RoundedRect, Brush::Image, [0., 0., 4., 4.]),
+        Bindings {
+            image: tex,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let frame = e.finish();
+    // Render twice to exercise bind-group cache hit and viewport dirty-skip.
+    d.render(&frame, t_small, Some([0.; 4])).unwrap();
+    d.render(&frame, t_small, Some([0.; 4])).unwrap();
+    let small_px = d.readback(t_small).unwrap();
+    assert_eq!(small_px.len(), 4 * 4 * 4);
+    assert_eq!(pixel(&small_px, 4, 2, 2), [255, 0, 0, 255]);
+
+    // Grow target to exercise readback buffer resize, then shrink back to reuse or reallocate.
+    d.render(&Frame::default(), t_large, Some([0., 1., 0., 1.]))
+        .unwrap();
+    let large_px = d.readback(t_large).unwrap();
+    assert_eq!(large_px.len(), 64 * 32 * 4);
+    assert_eq!(pixel(&large_px, 64, 30, 15), [0, 255, 0, 255]);
+
+    d.render(&Frame::default(), t_small, Some([0., 0., 1., 1.]))
+        .unwrap();
+    let small_px2 = d.readback(t_small).unwrap();
+    assert_eq!(pixel(&small_px2, 4, 1, 1), [0, 0, 255, 255]);
+
+    // Retiring `tex` must evict cached bind groups referencing it.
+    d.retire_texture(tex).unwrap();
+    assert!(d.render(&frame, t_small, None).is_err());
+    d.trim().unwrap();
+}

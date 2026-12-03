@@ -142,30 +142,35 @@ fn shape_coverage(p: vec2<f32>, rect: vec4<f32>, radii: vec4<f32>, pixel: vec2<f
     let px = max(pixel, vec2<f32>(0.00001));
     let box_d_px = max(q.x / px.x, q.y / px.y);
     var d_px = box_d_px;
+    var v = vec2<f32>(0.0);
+    var r = 0.0;
+    var in_corner = false;
+    var sharp_out = false;
     if p.x < lo.x + radii.x && p.y < lo.y + radii.x {
-        let v = p - (lo + vec2<f32>(radii.x));
-        let len = length(v);
-        let grad = select(vec2<f32>(0.70710678), abs(v) / select(1.0, len, len > 0.0), len > 0.0);
-        d_px = max((len - radii.x) / max(length(grad * pixel), 0.00001), box_d_px);
+        v = p - (lo + vec2<f32>(radii.x));
+        r = radii.x;
+        in_corner = true;
     } else if p.x > hi.x - radii.y && p.y < lo.y + radii.y {
-        let v = p - vec2<f32>(hi.x - radii.y, lo.y + radii.y);
-        let len = length(v);
-        let grad = select(vec2<f32>(0.70710678), abs(v) / select(1.0, len, len > 0.0), len > 0.0);
-        d_px = max((len - radii.y) / max(length(grad * pixel), 0.00001), box_d_px);
+        v = p - vec2<f32>(hi.x - radii.y, lo.y + radii.y);
+        r = radii.y;
+        in_corner = true;
     } else if p.x > hi.x - radii.z && p.y > hi.y - radii.z {
-        let v = p - (hi - vec2<f32>(radii.z));
-        let len = length(v);
-        let grad = select(vec2<f32>(0.70710678), abs(v) / select(1.0, len, len > 0.0), len > 0.0);
-        d_px = max((len - radii.z) / max(length(grad * pixel), 0.00001), box_d_px);
+        v = p - (hi - vec2<f32>(radii.z));
+        r = radii.z;
+        in_corner = true;
     } else if p.x < lo.x + radii.w && p.y > hi.y - radii.w {
-        let v = p - vec2<f32>(lo.x + radii.w, hi.y - radii.w);
+        v = p - vec2<f32>(lo.x + radii.w, hi.y - radii.w);
+        r = radii.w;
+        in_corner = true;
+    } else if q.x > 0.0 && q.y > 0.0 {
+        v = q;
+        sharp_out = true;
+    }
+    if in_corner || sharp_out {
         let len = length(v);
         let grad = select(vec2<f32>(0.70710678), abs(v) / select(1.0, len, len > 0.0), len > 0.0);
-        d_px = max((len - radii.w) / max(length(grad * pixel), 0.00001), box_d_px);
-    } else if q.x > 0.0 && q.y > 0.0 {
-        let len = length(q);
-        let grad = select(vec2<f32>(0.70710678), q / select(1.0, len, len > 0.0), len > 0.0);
-        d_px = len / max(length(grad * pixel), 0.00001);
+        let cd = (len - r) / max(length(grad * pixel), 0.00001);
+        d_px = select(cd, max(cd, box_d_px), in_corner);
     }
     let alpha = clamp(0.5 - d_px, 0.0, 1.0);
     return select(0.0, alpha, all(rect.zw > vec2<f32>(0.0)));
@@ -346,11 +351,13 @@ fn brush(v: Vertex, data: vec2<u32>, dx: vec2<f32>, dy: vec2<f32>) -> vec4<f32> 
             if (flags & 1073741824u) != 0u {
                 uv = (v.position.xy - v.param.zw) / vec2<f32>(textureDimensions(picture));
             }
-            var c = textureSample(picture, filtering, uv);
-            if (data.x >> 16u) == 3u {
-                c = textureSampleGrad(picture, filtering, uv, dx / v.param.zw, dy / v.param.zw);
-            }
-            if (flags & 67108864u) != 0u {
+            var c: vec4<f32>;
+            if (flags & 16u) != 0u {
+                let size = vec2<i32>(textureDimensions(picture));
+                var at = clamp(vec2<i32>(uv * vec2<f32>(size)), vec2<i32>(0), size - vec2<i32>(1));
+                if (data.x >> 16u) == 3u { at = vec2<i32>(floor(fract(uv) * vec2<f32>(size))); }
+                c = textureLoad(picture, at, 0);
+            } else if (flags & 67108864u) != 0u {
                 let size = vec2<f32>(textureDimensions(picture));
                 let n = max(v.param.xy, vec2<f32>(1.0));
                 let at = uv * size * n - vec2<f32>(0.5);
@@ -359,12 +366,10 @@ fn brush(v: Vertex, data: vec2<u32>, dx: vec2<f32>, dy: vec2<f32>) -> vec4<f32> 
                 let b = floor((lo + vec2<f32>(1.0)) / n);
                 let sample_uv = (a + vec2<f32>(0.5) + fract(at) * (b - a)) / size;
                 c = textureSampleLevel(picture, filtering, sample_uv, 0.0);
-            }
-            if (flags & 16u) != 0u {
-                let size = vec2<i32>(textureDimensions(picture));
-                var at = clamp(vec2<i32>(uv * vec2<f32>(size)), vec2<i32>(0), size - vec2<i32>(1));
-                if (data.x >> 16u) == 3u { at = vec2<i32>(floor(fract(uv) * vec2<f32>(size))); }
-                c = textureLoad(picture, at, 0);
+            } else if (data.x >> 16u) == 3u {
+                c = textureSampleGrad(picture, filtering, uv, dx / v.param.zw, dy / v.param.zw);
+            } else {
+                c = textureSample(picture, filtering, uv);
             }
             if (flags & 1u) != 0u { c = v.color * c.a; }
             if (data.x >> 16u) == 3u { c *= v.color.a; }
@@ -509,7 +514,10 @@ fn fs_main(v: Vertex) -> @location(0) vec4<f32> {
     let kind = data.x & 65535u;
     let flags = data.y;
     var alpha = 1.0;
-    var color = brush(v, data, dx, dy);
+    var color = v.color;
+    if kind < 5u {
+        color = brush(v, data, dx, dy);
+    }
     var clip1 = 1.0;
     if (flags & 128u) != 0u {
         clip1 = shape_coverage(v.position.xy, v.clip1, unpack_radii(v.clip_radii.zw), vec2<f32>(1.0));
@@ -576,4 +584,103 @@ fn fs_main(v: Vertex) -> @location(0) vec4<f32> {
     return color * alpha;
 }
 
-@fragment fn fs_flat_fill(v: Vertex) -> @location(0) vec4<f32> { return v.color; }
+struct FlatAttributes {
+    @location(0) rect: vec4<f32>,
+    @location(1) affine: vec4<f32>,
+    @location(2) data: vec4<u32>,
+    @location(4) color: vec4<f32>,
+}
+
+struct FlatVertex {
+    @builtin(position) position: vec4<f32>,
+    @location(0) @interpolate(flat) color: vec4<f32>,
+}
+
+@vertex
+fn vs_flat_fill(a: FlatAttributes, @builtin(vertex_index) vertex: u32) -> FlatVertex {
+    let corner = vec2<f32>(f32(vertex & 1u), f32(vertex >> 1u));
+    let local = a.rect.xy + corner * a.rect.zw;
+    let translate = bitcast<vec2<f32>>(a.data.xy);
+    let device = vec2<f32>(a.affine.x * local.x + a.affine.z * local.y,
+                           a.affine.y * local.x + a.affine.w * local.y) + translate;
+    return FlatVertex(
+        vec4<f32>(device / viewport.size * vec2<f32>(2.0, -2.0) + vec2<f32>(-1.0, 1.0), 0.0, 1.0),
+        a.color,
+    );
+}
+
+@fragment fn fs_flat_fill(v: FlatVertex) -> @location(0) vec4<f32> { return v.color; }
+
+struct GlyphAttributes {
+    @location(0) rect: vec4<f32>,
+    @location(1) affine: vec4<f32>,
+    @location(2) data: vec4<u32>,
+    @location(4) color: vec4<f32>,
+    @location(10) uv: vec4<f32>,
+}
+
+struct GlyphVertex {
+    @builtin(position) position: vec4<f32>,
+    @location(0) uv: vec2<f32>,
+    @location(1) @interpolate(flat) color: vec4<f32>,
+}
+
+@vertex
+fn vs_glyph(a: GlyphAttributes, @builtin(vertex_index) vertex: u32) -> GlyphVertex {
+    let corner = vec2<f32>(f32(vertex & 1u), f32(vertex >> 1u));
+    let offset = corner * a.rect.zw;
+    let local = a.rect.xy + offset;
+    let translate = bitcast<vec2<f32>>(a.data.xy);
+    let device = vec2<f32>(a.affine.x * local.x + a.affine.z * local.y,
+                           a.affine.y * local.x + a.affine.w * local.y) + translate;
+    let uv = a.uv.xy + offset / max(a.rect.zw, vec2<f32>(0.00001)) * a.uv.zw;
+    return GlyphVertex(
+        vec4<f32>(device / viewport.size * vec2<f32>(2.0, -2.0) + vec2<f32>(-1.0, 1.0), 0.0, 1.0),
+        uv,
+        a.color,
+    );
+}
+
+@fragment
+fn fs_glyph(v: GlyphVertex) -> @location(0) vec4<f32> {
+    return v.color * clamp(textureSample(glyph_atlas, filtering, v.uv).r, 0.0, 1.0);
+}
+
+struct RoundedSolidAttributes {
+    @location(0) rect: vec4<f32>,
+    @location(1) affine: vec4<f32>,
+    @location(2) data: vec4<u32>,
+    @location(3) radii: vec4<f32>,
+    @location(4) color: vec4<f32>,
+}
+
+struct RoundedSolidVertex {
+    @builtin(position) position: vec4<f32>,
+    @location(0) local: vec2<f32>,
+    @location(1) @interpolate(flat) rect: vec4<f32>,
+    @location(2) @interpolate(flat) radii: vec4<f32>,
+    @location(3) @interpolate(flat) color: vec4<f32>,
+}
+
+@vertex
+fn vs_rounded_solid(a: RoundedSolidAttributes, @builtin(vertex_index) vertex: u32) -> RoundedSolidVertex {
+    let corner = vec2<f32>(f32(vertex & 1u), f32(vertex >> 1u));
+    let det = abs(a.affine.x * a.affine.w - a.affine.y * a.affine.z);
+    let fringe = vec2<f32>(length(a.affine.zw), length(a.affine.xy)) / max(det, 0.000001);
+    let local = a.rect.xy - fringe + corner * (a.rect.zw + 2.0 * fringe);
+    let translate = bitcast<vec2<f32>>(a.data.xy);
+    let device = vec2<f32>(a.affine.x * local.x + a.affine.z * local.y,
+                           a.affine.y * local.x + a.affine.w * local.y) + translate;
+    return RoundedSolidVertex(
+        vec4<f32>(device / viewport.size * vec2<f32>(2.0, -2.0) + vec2<f32>(-1.0, 1.0), 0.0, 1.0),
+        local,
+        a.rect,
+        a.radii,
+        a.color,
+    );
+}
+
+@fragment
+fn fs_rounded_solid(v: RoundedSolidVertex) -> @location(0) vec4<f32> {
+    return v.color * shape_coverage(v.local, v.rect, v.radii, fwidth(v.local));
+}

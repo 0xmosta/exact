@@ -268,3 +268,67 @@ fn draw_bounds_unite_clipped_draws_and_stop_at_the_limit() {
     assert_eq!(empty.union(clipped), clipped);
     assert_eq!(clipped.union(empty), clipped);
 }
+
+#[test]
+fn slot_aware_batching_merges_disjoint_slots_and_preserves_white_fallback() {
+    let mut e = Encoder::new(100, 100);
+    let solid = quad();
+    let glyph = Instance::new(Kind::Glyph, Brush::Solid, [0., 0., 10., 10.]);
+    let image = Instance::new(Kind::RoundedRect, Brush::Image, [0., 0., 10., 10.]);
+    let g1 = Bindings {
+        glyph: TextureId(1),
+        ..Default::default()
+    };
+    let i2 = Bindings {
+        image: TextureId(2),
+        ..Default::default()
+    };
+    let i3 = Bindings {
+        image: TextureId(3),
+        ..Default::default()
+    };
+
+    // Disjoint texture slots and solid rects collapse into one batch.
+    e.push(solid, Bindings::default()).unwrap();
+    e.push(glyph, g1).unwrap();
+    e.push(solid, Bindings::default()).unwrap();
+    e.push(image, i2).unwrap();
+    e.push(glyph, g1).unwrap();
+    e.push(solid, Bindings::default()).unwrap();
+    // Conflicting image slot starts a second batch; glyph slot upgrades into it.
+    e.push(image, i3).unwrap();
+    e.push(glyph, g1).unwrap();
+
+    let f = e.finish();
+    assert_eq!(f.batches.len(), 2);
+    assert_eq!(f.batches[0].instances, 0..6);
+    assert_eq!(f.batches[0].bindings.glyph, TextureId(1));
+    assert_eq!(f.batches[0].bindings.image, TextureId(2));
+    assert_eq!(f.batches[1].instances, 6..8);
+    assert_eq!(f.batches[1].bindings.glyph, TextureId(1));
+    assert_eq!(f.batches[1].bindings.image, TextureId(3));
+
+    // A glyph sampling the white fallback (TextureId(0)) must never merge with a non-zero glyph atlas.
+    let mut e = Encoder::new(100, 100);
+    e.push(glyph, Bindings::default()).unwrap();
+    e.push(glyph, g1).unwrap();
+    e.push(glyph, Bindings::default()).unwrap();
+    let f = e.finish();
+    assert_eq!(f.batches.len(), 3);
+    assert_eq!(f.batches[0].bindings.glyph, TextureId(0));
+    assert_eq!(f.batches[1].bindings.glyph, TextureId(1));
+    assert_eq!(f.batches[2].bindings.glyph, TextureId(0));
+
+    // Repeat vs clamp sampler differences never merge.
+    let mut e = Encoder::new(100, 100);
+    e.push(solid, Bindings::default()).unwrap();
+    e.push(
+        solid,
+        Bindings {
+            repeat: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(e.finish().batches.len(), 2);
+}

@@ -62,10 +62,12 @@ fn draw_rim(pass: &mut ::wgpu::RenderPass<'_>, s: Scissor, center: Scissor, inde
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Plan {
-    /// Sharp axis-aligned integer-pixel rect: every pixel inside `scissor` has
-    /// full coverage and every pixel outside has zero coverage, so `solid` alone
-    /// covers it with no `edge` rim draws.
-    Full(Scissor),
+    /// Sharp axis-aligned integer-pixel rect completely outside the batch scissor.
+    Culled,
+    /// Sharp axis-aligned integer-pixel rect: `vs_flat_fill` emits exact integer
+    /// device vertices without fringe expansion, so consecutive `Flat` rects batch
+    /// into one instanced draw under the batch scissor with no rim draws.
+    Flat,
     /// Rounded or fractional-edge rect with a sizeable saturated interior:
     /// draw `solid` inside `center` and `edge` on the four rim strips.
     Interior(Scissor),
@@ -92,8 +94,9 @@ fn interior(i: &Instance, scissor: Scissor) -> Option<Plan> {
         return None;
     }
     // Sharp axis-aligned rects whose transformed device edges are exact integers
-    // saturate every pixel inside and cover zero pixels outside, so the flat fill
-    // shader covers the entire clipped box with zero rim draws.
+    // (invariant under FMA vs non-FMA) saturate every pixel inside and cover zero
+    // pixels outside, so the fringe-free flat fill shader covers any size without
+    // changing the scissor rect.
     if w > 0.
         && h > 0.
         && i.radii == [0.; 4]
@@ -101,6 +104,10 @@ fn interior(i: &Instance, scissor: Scissor) -> Option<Plan> {
         && d_top.fract() == 0.
         && d_right.fract() == 0.
         && d_bottom.fract() == 0.
+        && sx.mul_add(x, tx) == d_left
+        && sy.mul_add(y, ty) == d_top
+        && sx.mul_add(right, tx) == d_right
+        && sy.mul_add(bottom, ty) == d_bottom
     {
         let left = d_left.max(0.) as u32;
         let top = d_top.max(0.) as u32;
@@ -112,15 +119,11 @@ fn interior(i: &Instance, scissor: Scissor) -> Option<Plan> {
             width: right.saturating_sub(left),
             height: bottom.saturating_sub(top),
         });
-        if full.width == 0 || full.height == 0 {
-            return Some(Plan::Full(full));
-        }
-        // Match the interior split threshold (32px interior + 9px rim each side = 50px) so we
-        // never break instanced batching for small rects while replacing 5 draws with 1 on large ones.
-        if full.width >= 50 && full.height >= 50 {
-            return Some(Plan::Full(full));
-        }
-        return None;
+        return Some(if full.width == 0 || full.height == 0 {
+            Plan::Culled
+        } else {
+            Plan::Flat
+        });
     }
     // Inside shape_coverage's saturated region, every pixel clears every corner
     // arc and saturates to full alpha. Round the scissor inward so no boundary
@@ -141,88 +144,110 @@ fn interior(i: &Instance, scissor: Scissor) -> Option<Plan> {
     (inner.width >= 32 && inner.height >= 32).then_some(Plan::Interior(inner))
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    Edge,
+    Flat,
+}
+
+/// Draw a run of unclipped solid `RoundedRect` instances. `active_is_solid` is
+/// `Some(true)` if `solid` is already bound, `Some(false)` if `edge` is already
+/// bound, or `None` if a different pipeline is currently bound. Returns the
+/// resulting `active_is_solid` state. The scissor rect is always left at `s`.
 pub(super) fn draw(
     pass: &mut ::wgpu::RenderPass<'_>,
     edge: &::wgpu::RenderPipeline,
     solid: &::wgpu::RenderPipeline,
+    mut active_is_solid: Option<bool>,
     s: Scissor,
     start: u32,
     run: &[Instance],
-) {
+) -> Option<bool> {
     let mut pending = start;
-    let mut on_solid = false;
-    let mut cur_scissor = s;
-    for (index, instance) in (start..).zip(run) {
-        let Some(plan) = interior(instance, s) else {
-            if on_solid {
-                pass.set_pipeline(edge);
-                on_solid = false;
+    let mut pending_mode = None::<Mode>;
+    let flush = |pass: &mut ::wgpu::RenderPass<'_>,
+                 active_is_solid: &mut Option<bool>,
+                 pending: &mut u32,
+                 pending_mode: &mut Option<Mode>,
+                 end: u32| {
+        if let Some(mode) = pending_mode.take() {
+            if *pending < end {
+                let want_solid = mode == Mode::Flat;
+                if *active_is_solid != Some(want_solid) {
+                    pass.set_pipeline(if want_solid { solid } else { edge });
+                    *active_is_solid = Some(want_solid);
+                }
+                pass.draw(0..4, *pending..end);
             }
-            if cur_scissor != s {
-                pass.set_scissor_rect(s.x, s.y, s.width, s.height);
-                cur_scissor = s;
-            }
-            continue;
-        };
-        if pending < index {
-            if on_solid {
-                pass.set_pipeline(edge);
-                on_solid = false;
-            }
-            if cur_scissor != s {
-                pass.set_scissor_rect(s.x, s.y, s.width, s.height);
-                cur_scissor = s;
-            }
-            pass.draw(0..4, pending..index);
         }
-        match plan {
-            Plan::Full(full) => {
-                if full.width > 0 && full.height > 0 {
-                    if cur_scissor != full {
-                        pass.set_scissor_rect(full.x, full.y, full.width, full.height);
-                        cur_scissor = full;
-                    }
-                    if !on_solid {
-                        pass.set_pipeline(solid);
-                        on_solid = true;
-                    }
-                    pass.draw(0..4, index..index + 1);
+        *pending = end;
+    };
+
+    for (index, instance) in (start..).zip(run) {
+        match interior(instance, s) {
+            None => {
+                if pending_mode != Some(Mode::Edge) {
+                    flush(
+                        pass,
+                        &mut active_is_solid,
+                        &mut pending,
+                        &mut pending_mode,
+                        index,
+                    );
+                    pending_mode = Some(Mode::Edge);
                 }
             }
-            Plan::Interior(center) => {
-                if cur_scissor != center {
-                    pass.set_scissor_rect(center.x, center.y, center.width, center.height);
+            Some(Plan::Flat) => {
+                if pending_mode != Some(Mode::Flat) {
+                    flush(
+                        pass,
+                        &mut active_is_solid,
+                        &mut pending,
+                        &mut pending_mode,
+                        index,
+                    );
+                    pending_mode = Some(Mode::Flat);
                 }
-                if !on_solid {
+            }
+            Some(Plan::Culled) => {
+                flush(
+                    pass,
+                    &mut active_is_solid,
+                    &mut pending,
+                    &mut pending_mode,
+                    index,
+                );
+                pending = index + 1;
+            }
+            Some(Plan::Interior(center)) => {
+                flush(
+                    pass,
+                    &mut active_is_solid,
+                    &mut pending,
+                    &mut pending_mode,
+                    index,
+                );
+                pass.set_scissor_rect(center.x, center.y, center.width, center.height);
+                if active_is_solid != Some(true) {
                     pass.set_pipeline(solid);
                 }
                 pass.draw(0..4, index..index + 1);
                 pass.set_pipeline(edge);
-                on_solid = false;
+                active_is_solid = Some(false);
                 draw_rim(pass, s, center, index);
-                cur_scissor = s;
+                pending = index + 1;
             }
         }
-        pending = index + 1;
     }
     let end = start + run.len() as u32;
-    if pending < end {
-        if on_solid {
-            pass.set_pipeline(edge);
-            on_solid = false;
-        }
-        if cur_scissor != s {
-            pass.set_scissor_rect(s.x, s.y, s.width, s.height);
-            cur_scissor = s;
-        }
-        pass.draw(0..4, pending..end);
-    }
-    if on_solid {
-        pass.set_pipeline(edge);
-    }
-    if cur_scissor != s {
-        pass.set_scissor_rect(s.x, s.y, s.width, s.height);
-    }
+    flush(
+        pass,
+        &mut active_is_solid,
+        &mut pending,
+        &mut pending_mode,
+        end,
+    );
+    active_is_solid
 }
 
 pub(super) fn draw_shadow(
