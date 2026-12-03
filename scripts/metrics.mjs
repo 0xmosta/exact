@@ -132,12 +132,17 @@ if (process.argv.includes('--stress-url')) {
 // A runtime finds the head tags it keeps by name, in whatever order a server left them (expo/exact#3004, document.js
 // `writeTags`): the starter's two were raised by 22 and 28 B, and RealWorld's and Caltrain's lowered by 17 and 13 B and
 // by 132 and 136 B. Hello and the video player do not link it. These six moved by that change's own difference.
+// A row that adopts in a slice keeps to the slice's budget (expo/exact#3009; mount.js `slice`, which every entry
+// links), and the ask after a refused commit calls again a source that used the store the refusal put back
+// (expo/exact#3010; resources.js `unheard`, which a plan with a resource links): hello's two were raised by 3 B and
+// RealWorld's by 22 and 24 B, and the starter's, the video player's and Caltrain's lowered by 45 and 36 B, by 6 and
+// 7 B and by 8 and 8 B. All ten moved by the two changes' own difference.
 const JS_TARGET_BYTES = {
-  hello: { target: 14 * 1024, entry: 10750, eager: 10750 },
-  starter: { target: 45 * 1024, entry: 57999, eager: 71873 },
-  realworld: { target: 45 * 1024, entry: 78321, eager: 101343 },
-  'video-player': { target: 17 * 1024, entry: 35082, eager: 43899 },
-  caltrain: { target: 25 * 1024, entry: 73782, eager: 111457 },
+  hello: { target: 14 * 1024, entry: 10753, eager: 10753 },
+  starter: { target: 45 * 1024, entry: 57954, eager: 71837 },
+  realworld: { target: 45 * 1024, entry: 78343, eager: 101367 },
+  'video-player': { target: 17 * 1024, entry: 35076, eager: 43892 },
+  caltrain: { target: 25 * 1024, entry: 73774, eager: 111449 },
 };
 
 const brotli = (b) => brotliCompressSync(b, { params: { [constants.BROTLI_PARAM_QUALITY]: 11, [constants.BROTLI_PARAM_SIZE_HINT]: b.length } }).length;
