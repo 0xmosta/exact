@@ -137,14 +137,12 @@ fn finish(
 
 fn worker_pool(
     destination: &Arc<Location>,
-    count: usize,
 ) -> std::io::Result<ibex2::stdlib::fetch_async::BoundedWorkerPool> {
     #[cfg(test)]
     if destination.fail_pool.swap(false, Ordering::Relaxed) {
         return Err(std::io::Error::other("injected preload pool failure"));
     }
-    let threads = count.clamp(1, MAX_PRELOADS);
-    let guards: Vec<_> = (0..threads)
+    let guards: Vec<_> = (0..MAX_PRELOADS)
         .map(|_| ThreadGuard::new(destination))
         .collect();
     ibex2::stdlib::fetch_async::BoundedWorkerPool::with_worker_guards(guards, MAX_PRELOADS)
@@ -156,8 +154,7 @@ pub(super) fn run(
     receive: mpsc::Receiver<Message>,
     lane: &Lane,
 ) {
-    let mut launch_workers: Vec<Arc<ibex2::stdlib::fetch_async::BoundedWorkerPool>> = Vec::new();
-    let mut launch_threads = 0usize;
+    let mut launch_workers = None;
     let mut prefetch_workers = None;
     let _closed = CloseGuard(destination.clone());
     loop {
@@ -183,8 +180,7 @@ pub(super) fn run(
                 .map(|at| at.saturating_duration_since(now))
         });
         if release_launch {
-            launch_workers.clear();
-            launch_threads = 0;
+            launch_workers = None;
         }
         let Some(delay) = delay else {
             return;
@@ -197,27 +193,15 @@ pub(super) fn run(
         };
         match message {
             Ok(Message::Start(indices, grants)) => {
-                let (prefetch, pending_launch) = update(destination, |cache| {
-                    let prefetch = indices
+                let prefetch = update(destination, |cache| {
+                    indices
                         .first()
-                        .is_some_and(|(i, _)| cache.preloads[*i].prefetch);
-                    let pending = if prefetch {
-                        0
-                    } else {
-                        cache
-                            .preloads
-                            .iter()
-                            .filter(|p| {
-                                !p.prefetch && matches!(p.reply, ReplyState::Pending { .. })
-                            })
-                            .count()
-                    };
-                    (prefetch, pending)
+                        .is_some_and(|(i, _)| cache.preloads[*i].prefetch)
                 })
-                .unwrap_or((false, 0));
+                .unwrap_or(false);
                 let pool = if prefetch {
                     if prefetch_workers.is_none() {
-                        match worker_pool(destination, MAX_PRELOADS) {
+                        match worker_pool(destination) {
                             Ok(pool) => prefetch_workers = Some(Arc::new(pool)),
                             Err(_) => {
                                 update(destination, |cache| {
@@ -233,22 +217,15 @@ pub(super) fn run(
                     }
                     prefetch_workers.as_ref().unwrap().clone()
                 } else {
-                    let need = pending_launch.max(indices.len()).min(MAX_PRELOADS);
-                    if need > launch_threads {
-                        let add = need - launch_threads;
-                        match worker_pool(destination, add) {
-                            Ok(pool) => {
-                                let pool = Arc::new(pool);
-                                launch_workers.push(pool.clone());
-                                launch_threads += add;
-                                pool
-                            }
-                            Err(_) if launch_workers.is_empty() => return,
-                            Err(_) => launch_workers.last().unwrap().clone(),
+                    // One pool of every worker a launch may use: a request queued on a smaller pool waits behind a
+                    // slow one while another pool's worker is idle
+                    if launch_workers.is_none() {
+                        match worker_pool(destination) {
+                            Ok(pool) => launch_workers = Some(Arc::new(pool)),
+                            Err(_) => return,
                         }
-                    } else {
-                        launch_workers.last().unwrap().clone()
                     }
+                    launch_workers.as_ref().unwrap().clone()
                 };
                 start_indices(destination, send, lane, &grants, &pool, indices)
             }

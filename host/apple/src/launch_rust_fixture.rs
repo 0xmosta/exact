@@ -92,6 +92,19 @@ pub(super) fn source(
         entry: Entry::new("launch-data", run),
     }
 }
+/// `source` with one manifest definition, `secret-gate`, which names the secret `session` (not `feed`, the name the
+/// app's own read waits for).
+pub(super) fn gated(mut source: RustSource) -> RustSource {
+    let gate = Baked {
+        name: "secret-gate",
+        headers: &[("Authorization", &[PreloadPart::Secret("session")])],
+        secrets: &["session"],
+        ..source.base.definitions[0]
+    };
+    source.base.definitions = Box::leak(vec![gate].into_boxed_slice());
+    source.manifest = true;
+    source
+}
 pub(super) fn begin(launch: &LaunchPreloads, source: &RustSource, prewarm: bool) {
     let source = source.clone();
     launch.begin(prewarm, move || composed(source));
