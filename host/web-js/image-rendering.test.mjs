@@ -385,6 +385,8 @@ for (const engine of ['chromium', 'webkit']) engineTest[engine](`a press that te
   view
     column
       button "Change" press=change testId="change"
+      view press=change testId="keyed"
+        text "Change"
 ${['a', 'b', 'c'].map(picture).join('\n')}
 `);
     const built = spawnSync(resolve(root, 'target/debug/exact-web-js'), ['js', resolve(dir, 'app.contract'), '-o', dir], { encoding: 'utf8' });
@@ -419,8 +421,67 @@ ${['a', 'b', 'c'].map(picture).join('\n')}
       return page.evaluate(() => { const seen = [order, [...document.images].map(i => [i.style.maskImage, getComputedStyle(i).maskSize])]; order = ''; return seen; });
     };
     expect(await press(true)).toEqual(['www|rrr', Array(3).fill(['url("assets/bar.png#changed")', '100% 100%'])]);
-    expect(await press(false, () => page.evaluate(() => document.querySelector('[data-testid="change"]').click())))
-      .toEqual(['wwwrrr|', Array(3).fill(['url("assets/bar.png")', '100% 100%'])]);
+    // Enter on a pressable view: the input piece clicks it for the key (input-glue.js).
+    expect(await press(false, async () => { await page.focus('[data-testid="keyed"]'); await page.keyboard.press('Enter'); }))
+      .toEqual(['www|rrr', Array(3).fill(['url("assets/bar.png")', '100% 100%'])]);
+    expect(await press(true, () => page.evaluate(() => document.querySelector('[data-testid="change"]').click())))
+      .toEqual(['wwwrrr|', Array(3).fill(['url("assets/bar.png#changed")', '100% 100%'])]);
+  } finally { await browser?.close(); server?.stop(true); rmSync(dir, { recursive: true, force: true }); }
+}, 60000);
+
+// A symbol with no size of its own takes its box from its placeholder, a `data:` picture WebKit loads in a later task:
+// one written in a frame's callback is laid out in that frame without it (image-pass.js `framed`).
+for (const engine of ['chromium', 'webkit']) engineTest[engine](`a press that changes a tinted picture and shows the page's first symbol lays the symbol out with its placeholder (${engine})`, async () => {
+  const dir = mkdtempSync(resolve(root, 'target/first-symbol-web-'));
+  let browser, server;
+  try {
+    mkdirSync(resolve(dir, 'assets'));
+    writeFileSync(resolve(dir, 'assets/bar.png'), encodePng({ width: 40, height: 10, data: new Uint8Array(40 * 10 * 4).fill(255) }));
+    writeFileSync(resolve(dir, 'app.contract'), `component App
+  state changed = false
+  action change
+    changed = not changed
+  view
+    column
+      button "Change" press=change testId="change"
+      image (changed ? "assets/bar.png#changed" : "assets/bar.png") width=40 height=10 -exact-tint-color="#ff0000" testId="tinted"
+      image (changed ? "symbol:icon||0 0 48 24|evenodd:M4 4H44V20H4Z|" : "assets/bar.png") testId="symbol"
+`);
+    const built = spawnSync(resolve(root, 'target/debug/exact-web-js'), ['js', resolve(dir, 'app.contract'), '-o', dir], { encoding: 'utf8' });
+    expect(built.status, built.stderr).toBe(0);
+    const style = withLook(readFileSync(resolve(root, 'host/web/index.html'), 'utf8')).match(/<style>([\s\S]*?)<\/style>/)[1];
+    server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch(request) {
+      const path = new URL(request.url).pathname.slice(1);
+      if (!path) return new Response(`<style>${style}</style><link rel="stylesheet" href="/app.css"><div id="exact-root"></div>
+        <script type="module">import app from '/app.js';app();window.ready=true;</script>`, { headers: { 'content-type': 'text/html' } });
+      const bases = path.startsWith('web/') ? [resolve(root, 'host')] : [dir, import.meta.dir, resolve(root, 'host/web')];
+      const file = bases.map(base => resolve(base, path)).find(existsSync);
+      return file ? new Response(Bun.file(file)) : new Response('Missing', { status: 404 });
+    } });
+    browser = await suiteBrowser(engine);
+    const page = await browser.newPage();
+    await page.goto(server.url.href);
+    await page.waitForFunction(() => window.ready && document.documentElement.hasAttribute('data-exact-input') && document.images.length === 2 && [...document.images].every(i => i.complete && i.naturalWidth));
+    // With symbols.js already fetched, it arrives in the press's task, before the frame the tinted picture's pass waits for.
+    await page.evaluate(() => import('/symbols.js'));
+    // After each frame callback and its microtasks: whether the picture shows a placeholder, and whether that has loaded.
+    await page.evaluate(() => {
+      globalThis.shown = [];
+      const symbol = document.querySelector('[data-testid="symbol"]'), frame = window.requestAnimationFrame.bind(window);
+      window.requestAnimationFrame = callback => frame(time => {
+        callback(time);
+        queueMicrotask(() => shown.push([symbol.getAttribute('src')?.startsWith('data:') ?? false, symbol.naturalWidth > 0]));
+      });
+    });
+    await page.click('[data-testid="change"]');
+    await page.waitForFunction(() => { const symbol = document.querySelector('[data-testid="symbol"]'); return symbol.getAttribute('src')?.startsWith('data:') && symbol.complete && symbol.naturalWidth; });
+    await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+    const shown = await page.evaluate(() => shown);
+    expect(shown.some(([placeholder]) => placeholder)).toBe(true);
+    expect(shown.filter(([placeholder, loaded]) => placeholder && !loaded)).toEqual([]);
+    // The pass that draws the symbol fits the tinted picture the frame's would have.
+    expect(await page.evaluate(() => { const tinted = document.querySelector('[data-testid="tinted"]'); return [tinted.style.maskImage, getComputedStyle(tinted).maskSize]; }))
+      .toEqual(['url("assets/bar.png#changed")', '100% 100%']);
   } finally { await browser?.close(); server?.stop(true); rmSync(dir, { recursive: true, force: true }); }
 }, 60000);
 
