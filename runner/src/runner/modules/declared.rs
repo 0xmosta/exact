@@ -30,8 +30,12 @@
 //!   session of the app reads, as two documents of one web app share one
 //!   badge.
 //!
-//! Outside the agent a bound implementation takes the call, and journals
-//! its own outcome; a data-code call settles from its reply.
+//! On a target a send's declaration leaves out (`declared_unsupported_here`),
+//! the call does nothing on every route without waiting for its module to
+//! bind, notes the absence once per name and target in the journal (never as
+//! a refusal), and answers `NotSupportedError` to data code. Otherwise,
+//! outside the agent a bound implementation takes the call and journals its
+//! own outcome, and a data-code call settles from its reply.
 
 use super::super::provenance::Cause;
 use super::super::{CommitReceipt, DataSource, Runner, RunnerError};
@@ -95,6 +99,9 @@ pub(in crate::runner) struct Declared {
     login_launch: Option<bool>,
     /// The alternate icon the session shows, none for the primary (`app_icon.rs`).
     app_icon: Option<String>,
+    /// Answerless sends already noted as unsupported in this session, keyed by
+    /// `(declared_name, target)` (bounded by `plan.modules.len()` per target).
+    noted_unsupported: std::collections::BTreeSet<(String, String)>,
 }
 
 /// One entry of a keyed list.
@@ -195,9 +202,12 @@ impl<D: DataSource> Runner<D> {
     }
 
     /// Whether a bind can change what answers `row`: it has an
-    /// implementation on this target, and the runner does not keep its list.
+    /// implementation on this target, the runner does not keep its list,
+    /// and it is not a statement declared unsupported on this target.
     pub(super) fn waits_for_binding(&self, row: &ModulesRow) -> bool {
-        self.implementation_here(row) && !self.kept_by_runner(row)
+        self.implementation_here(row)
+            && !self.kept_by_runner(row)
+            && !(self.is_effect(row) && self.declared_unsupported_here(row))
     }
 
     /// End the hold and make the statements that waited, each under the
@@ -230,12 +240,20 @@ impl<D: DataSource> Runner<D> {
         // The grants, origin and foreground every call is held to (LLP
         // 1133.002 D14), before anything else; a grant matched by value
         // fails with its own code.
+        if let Some(refused) = self.person_origin_refused(row, cause) {
+            return Effect::Now(refused);
+        }
         if let Err((code, why)) = self.value_grants(row, &args) {
             self.log(format!("{}: refused, {why}", self.key(row)));
             return Effect::Now(json!({ "error": code, "message": why }));
         }
-        if let Some(refused) = self.undeclared(row, &args) {
-            return Effect::Now(refused);
+        // Where the declaration leaves this target out, the call does nothing
+        // whatever its arguments name (LLP 1133.004 D5).
+        let absent = self.is_effect(row) && self.declared_unsupported_here(row);
+        if !absent {
+            if let Some(refused) = self.undeclared(row, &args) {
+                return Effect::Now(refused);
+            }
         }
         if let Err(why) = self.admit(row, &args, cause) {
             self.log(format!("{}: refused, {why}", self.key(row)));
@@ -243,6 +261,23 @@ impl<D: DataSource> Runner<D> {
                 .starts_with("person-required")
                 .then_some("person-required");
             return Effect::Now(json!({ "error": "NotAllowedError", "message": message }));
+        }
+        // A send that answers nothing does nothing on a target its declaration
+        // leaves out, on every route, noted once per name and target (LLP
+        // 1133.004 D5).
+        if absent {
+            let target = self.host_target().to_owned();
+            if self
+                .extensions
+                .declared
+                .noted_unsupported
+                .insert((declared.clone(), target.clone()))
+            {
+                self.log(format!(
+                    "{declared}: not supported on {target}, where each call does nothing"
+                ));
+            }
+            return Effect::Now(json!({ "error": "NotSupportedError" }));
         }
         if self.host_target() == "android" && self.substitute(row)["list"]["androidGroups"] == true
         {
@@ -376,12 +411,17 @@ impl<D: DataSource> Runner<D> {
         }
     }
 
-    /// Why a call of `row` with `args` is refused before its permission:
-    /// a target the name does not exist on (under the agent), a declared
-    /// check, or an `update` with nothing in the state it changes.
+    /// Why a call of `row` with `args` is refused before its permission: a
+    /// target the send cannot run on (an answering send's, under the agent,
+    /// or one where the app binds another implementation over this name's),
+    /// a declared check, or an `update` with nothing in the state it changes.
     fn effect_refusal(&self, row: &ModulesRow, args: &Json) -> Option<Json> {
         let real = self.route(row) != super::Route::Substitute;
         if !real && self.unsupported_here(row) {
+            debug_assert!(
+                !(self.is_effect(row) && self.declared_unsupported_here(row)),
+                "answerless sends declared unsupported here return before effect_refusal"
+            );
             return Some(json!({ "error": "NotSupportedError" }));
         }
         let now = self.time.epoch_at_zero + self.now_ms;

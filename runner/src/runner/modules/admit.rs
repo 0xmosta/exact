@@ -105,15 +105,26 @@ impl<D: DataSource> Runner<D> {
         }
     }
 
-    pub(super) fn implementation_here(&self, row: &ModulesRow) -> bool {
-        let sub = self.substitute(row);
+    /// Whether `row`'s own implementation targets cover this target
+    /// (`implementationTargets` absent or listing it).
+    pub(super) fn implementation_targets_here(&self, row: &ModulesRow) -> bool {
         let target = self.host_target();
-        sub["implementationTargets"]
+        self.substitute(row)["implementationTargets"]
             .as_array()
             .is_none_or(|targets| targets.iter().any(|t| t == target))
-            && !sub["implementationOverrides"]
-                .as_array()
-                .is_some_and(|targets| targets.iter().any(|t| t == target))
+    }
+
+    /// Whether `app.json` overrides `row`'s implementation with another on
+    /// this target (`implementationOverrides`).
+    pub(super) fn implementation_overridden_here(&self, row: &ModulesRow) -> bool {
+        let target = self.host_target();
+        self.substitute(row)["implementationOverrides"]
+            .as_array()
+            .is_some_and(|targets| targets.iter().any(|t| t == target))
+    }
+
+    pub(super) fn implementation_here(&self, row: &ModulesRow) -> bool {
+        self.implementation_targets_here(row) && !self.implementation_overridden_here(row)
     }
 
     /// What answers `row` now (module doc).
@@ -136,6 +147,22 @@ impl<D: DataSource> Runner<D> {
         }
     }
 
+    /// Presence is not delegable (LLP 1133.010 D12): a person's check
+    /// fails for a tool or a wake before anything is asked, in every state.
+    pub(super) fn person_origin_refused(&mut self, row: &ModulesRow, cause: Cause) -> Option<Json> {
+        let origin = cause.origin();
+        if self.substitute(row)["origin"] != "person" || origin == CallOrigin::App {
+            return None;
+        }
+        self.log(format!(
+            "{}: refused, person-required ({} origin)",
+            self.key(row),
+            origin.word()
+        ));
+        self.call_person_required();
+        Some(json!({ "error": "PERMISSION_DENIED", "message": "person-required" }))
+    }
+
     /// Admission (module doc) and then what answers: a refusal or the
     /// substitute's answer, a ticket, or the implementation.
     pub(super) fn admitted(
@@ -155,18 +182,8 @@ impl<D: DataSource> Runner<D> {
             );
             return Decision::Now(json!({ "error": "NotSupportedError", "message": why }));
         }
-        // Presence is not delegable (LLP 1133.010 D12): a person's check
-        // fails for a tool or a wake before anything is asked, in every state.
-        if self.substitute(row)["origin"] == "person" && origin != CallOrigin::App {
-            self.log(format!(
-                "{}: refused, person-required ({} origin)",
-                self.key(row),
-                origin.word()
-            ));
-            self.call_person_required();
-            return Decision::Now(
-                json!({ "error": "PERMISSION_DENIED", "message": "person-required" }),
-            );
+        if let Some(refused) = self.person_origin_refused(row, cause) {
+            return Decision::Now(refused);
         }
         // A grant matched by the argument's value fails with its own code
         // (`SecurityError` for an RP ID, LLP 1133.011 D6).

@@ -55,10 +55,12 @@ impl<D: DataSource> Runner<D> {
     /// one made before the data source is ready does (`unsent`, or its
     /// queue) and goes out with `data_ready`. A name with no implementation
     /// on this target, or one whose list the runner keeps, is the
-    /// substitute's either way and does not wait. Apple loads the app's
-    /// native module and binds its extensions in the main-thread turn after
-    /// first pixel (`prepareAppModule`, LLP 1067.000 D8). The hold ends at
-    /// the first of `bind_extensions`, `release_modules` and `data_ready`.
+    /// substitute's either way and does not wait; nor does a statement on a
+    /// target it is unsupported on, which does nothing either way (LLP
+    /// 1133.004 D5). Apple loads the app's native module and binds its
+    /// extensions in the main-thread turn after first pixel
+    /// (`prepareAppModule`, LLP 1067.000 D8). The hold ends at the first of
+    /// `bind_extensions`, `release_modules` and `data_ready`.
     pub fn hold_modules(&mut self) {
         let m = self.seams.modules;
         m.hold_modules(self);

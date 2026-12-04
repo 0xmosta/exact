@@ -23,11 +23,13 @@
 // 1133.017 D5, wakes.js).
 //
 // A send that answers nothing (type `u`) is a host command of the source's
-// name, run once its commit stands (LLP 1133.004 D5), and its declared list,
-// value and admission answer under the agent (§7). An event the root hears
-// is raised by the host (an activation the implementation binds, `isTrusted`
-// only) or emitted (the device's origin), and heard in order, once, each as
-// its own commit (D6).
+// name, run once its commit stands (LLP 1133.004 D5). Where its declaration
+// leaves the web out it does nothing on every route: the journal notes it
+// once and data code is answered `NotSupportedError`. Elsewhere its declared
+// list, value and admission answer under the agent (§7). An event the root
+// hears is raised by the host (an activation the implementation binds,
+// `isTrusted` only) or emitted (the device's origin), and heard in order,
+// once, each as its own commit (D6).
 import { data, Resources, commit, R, Failed, nextTicket, say, clock, agentMode, order, drive, Clocked, After, time, Store, Hosts, navigateRoot, locationOf, inflight, Origin, viewId } from "./rt.js";
 import { reportTime } from "./navigation.js";
 import { packageContext, packageFiles, packageInstances, packageServices } from "./package-session.js";
@@ -60,10 +62,13 @@ export function modules(rows, bound = {}, views = {}, events = {}) {
   const loads = {};
 
   const byKey = new Map(), preferred = new Map(), permission = new Map(), held = [];
-  const covers = row => (!Array.isArray(row.sub.implementationTargets) || row.sub.implementationTargets.includes("web")) && !row.sub.implementationOverrides?.includes("web");
+  const targetsWeb = row => !Array.isArray(row.sub.implementationTargets) || row.sub.implementationTargets.includes("web");
+  const overridden = row => !!row.sub.implementationOverrides?.includes("web");
+  const covers = row => targetsWeb(row) && !overridden(row);
   const ownedKey = (key, owner) => key + (owner ? `#${owner}` : "");
   const declaredOf = row => row.key.slice(row.key.indexOf(".") + 1).split("#")[0];
-  const unsupported = (row, send = row.send) => row.sub.unsupported?.includes("web") || (send && !covers(row));
+  const declaredUnsupported = (row, send = row.send) => !!row.sub.unsupported?.includes("web") || (send && !targetsWeb(row));
+  const unsupported = (row, send = row.send) => declaredUnsupported(row, send) || (send && overridden(row));
   // A permission declared for other targets is no permission here (`targets`, LLP 1133.026 D19 item 2).
   const onWeb = p => !Array.isArray(p?.targets) || p.targets.includes("web");
   const here = sub => {
@@ -614,7 +619,7 @@ export function modules(rows, bound = {}, views = {}, events = {}) {
     return answered.then(json => { handled(row, args, json, cause); polled(row, args, json); return overlaid(row, json); });
   });
   // ---- a send that answers nothing, and its declared substitute (LLP 1133.004 D5, §7)
-  const lists = declaredLists({ rows: () => byKey.values() }), setValues = new Map(), effects = [];
+  const lists = declaredLists({ rows: () => byKey.values() }), setValues = new Map(), effects = [], notedUnsupported = new Set();
   // One clock entry for the next presentation. Equal deadlines keep posting order.
   const presentations = [];
   const presentationTimer = { presentation: true, once: true, i: order(),
@@ -719,12 +724,19 @@ export function modules(rows, bound = {}, views = {}, events = {}) {
   /** One call: done (`null`), refused (`{error}`), or held on the permission ticket until it is answered. */
   const effect = (row, args, from = Origin.cause()) => {
     const cause = Origin.from(from), origin = cause.origin, name = declaredOf(row);
+    const originError = originRefused(row, cause);
+    if (originError) return Promise.resolve(originError);
     const byValue = ceremonies.grants(row, args);
     if (byValue) { say(`${row.key}: refused, ${byValue.message}`); return Promise.resolve(byValue); }
-    // A target's own restriction holds under the agent too: the web has no periodic sync (LLP 1133.017 D17).
-    if (unsupported(row) && route(row) !== "real") { say(`${name}: refused: NotSupportedError`); return Promise.resolve({ error: "NotSupportedError" }); }
     const why = admit(row, args, cause);
     if (why) { if (why.startsWith("person-required")) Origin.personRequired?.(cause.owner); say(`${row.key}: refused, ${why}`); return Promise.resolve(why.startsWith("person-required") ? { error: "NotAllowedError", message: "person-required" } : { error: "NotAllowedError" }); }
+    // A send that answers nothing does nothing on a target its declaration leaves out, on every route (LLP 1133.004 D5).
+    if (declaredUnsupported(row)) {
+      if (!notedUnsupported.has(name)) { notedUnsupported.add(name); say(`${name}: not supported on web, where each call does nothing`); }
+      return Promise.resolve({ error: "NotSupportedError" });
+    }
+    // A name the app binds another implementation over exists on the web, so each call is refused.
+    if (unsupported(row)) { say(`${name}: refused: NotSupportedError`); return Promise.resolve({ error: "NotSupportedError" }); }
     const failed = checked(row, args);
     if (failed) { say(`${name}: refused: ${failed.error}`); return Promise.resolve(failed); }
     // An implementation that is its own substitute takes the call under the agent too, told so (LLP 1133.006 D8 item 4).
@@ -925,19 +937,22 @@ export function modules(rows, bound = {}, views = {}, events = {}) {
     if (applies && sub.foreground && (Origin.has(cause, "action") || !shown())) return "not in the foreground";
     return null;
   };
+  // The origins a call is held to before its grants: `input`, a person's input in a shown page, and `person`, the
+  // app itself and never a tool or a wake (LLP 1133.010 D12). The refusal, journaled, or null.
+  const originRefused = (row, cause) => {
+    const { origin } = cause;
+    const error = row.sub.origin === "input" && (!Origin.inputStarted(cause) || !shown()) ? "NotAllowedError"
+      : row.sub.origin === "person" && origin !== "app" ? "PERMISSION_DENIED" : null;
+    if (!error) return null;
+    Origin.personRequired?.(cause.owner);
+    say(`${row.key}: refused, person-required (${origin} origin)`);
+    return { error, message: "person-required" };
+  };
   // Admitted, then what answers: `{now}`, `{hold}`, or `{forward}` (the implementation).
   const admitted = (row, args, cause, send, timeout) => {
     const origin = cause.origin;
-    if (row.sub.origin === "input" && (!Origin.inputStarted(cause) || !shown())) {
-      Origin.personRequired?.(cause.owner);
-      say(`${row.key}: refused, person-required (${origin} origin)`);
-      return { now: { error: "NotAllowedError", message: "person-required" } };
-    }
-    if (row.sub.origin === "person" && origin !== "app") {
-      Origin.personRequired?.(cause.owner);
-      say(`${row.key}: refused, person-required (${origin} origin)`);
-      return { now: { error: "PERMISSION_DENIED", message: "person-required" } };
-    }
+    const originError = originRefused(row, cause);
+    if (originError) return { now: originError };
     // A grant matched by the argument's value fails with its own code (`SecurityError` for an RP ID, LLP 1133.011 D6).
     const byValue = ceremonies.grants(row, args) ?? (row.sub.ceremony?.asks ? paySheets.admit(row, args) : null);
     if (byValue) { say(`${row.key}: refused, ${byValue.error}: ${byValue.message}`); return { now: byValue }; }

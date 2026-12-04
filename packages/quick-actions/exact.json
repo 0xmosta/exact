@@ -35,13 +35,13 @@
       "send": "setAppShortcuts",
       "options": { "shortcuts": "ShortcutItem[]" },
       "answers": null,
-      "substitute": { "shortcuts": "set", "unsupported": ["web", "linux", "tvos"] }
+      "substitute": { "shortcuts": "set", "unsupported": ["web", "linux", "tvos", "terminal"] }
     },
     {
       "send": "clearAppShortcuts",
       "options": {},
       "answers": null,
-      "substitute": { "shortcuts": "clear", "unsupported": ["web", "linux", "tvos"] }
+      "substitute": { "shortcuts": "clear", "unsupported": ["web", "linux", "tvos", "terminal"] }
     },
     {
       "send": "requestPinShortcut",

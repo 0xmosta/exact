@@ -325,11 +325,7 @@ fn continue_visible_fills_exposed_port_and_respects_glimpse_limit() {
         ..CollectionFill::default()
     };
     let changed = {
-        let mut u = Update::new(
-            env_with(&h.plan, &h.slots, &h.strings),
-            &h.sites,
-            &mut h.ids,
-        );
+        let mut u = Update::new(env_with(&h.plan, &h.slots, h.strings), &h.sites, &mut h.ids);
         let changed = h
             .tree
             .continue_collection_visible(&mut u, view, remaining)
@@ -350,11 +346,7 @@ fn continue_visible_fills_exposed_port_and_respects_glimpse_limit() {
         glimpse: true,
         ..CollectionFill::default()
     };
-    let mut u = Update::new(
-        env_with(&h.plan, &h.slots, &h.strings),
-        &h.sites,
-        &mut h.ids,
-    );
+    let mut u = Update::new(env_with(&h.plan, &h.slots, h.strings), &h.sites, &mut h.ids);
     assert!(!h
         .tree
         .continue_collection_visible(&mut u, view, zero)

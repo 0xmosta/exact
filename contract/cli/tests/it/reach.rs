@@ -261,15 +261,40 @@ fn shortcuts_are_the_last_list_and_a_pin_is_requested() {
     );
 }
 
-/// Where the platform has no shortcut list, the send is refused
-/// `NotSupportedError` (D17).
+/// Where the platform has no shortcut list (`web`, `linux`, `tvos`, `terminal`),
+/// `setAppShortcuts` and `clearAppShortcuts` do nothing, leave shortcuts empty,
+/// note the absence once per send in the journal, and never log a refusal
+/// (D3, D17, LLP 1133.004 D5).
 #[test]
-fn shortcuts_are_refused_where_the_platform_has_none() {
-    let (_app, mut r) = boot("web");
-    r.set_module_target("web");
-    act(&mut r, "shortcut", vec![s("/book/1")]);
-    assert_eq!(extension(&r, "quick-actions")["shortcuts"], json!([]));
-    assert!(logs(&r).contains("NotSupportedError"), "{}", logs(&r));
+fn shortcuts_do_nothing_where_the_platform_has_none() {
+    for target in ["web", "linux", "tvos", "terminal"] {
+        let (_app, mut r) = boot(target);
+        r.set_module_target(target);
+        act(&mut r, "shortcut", vec![s("/book/1")]);
+        act(&mut r, "shortcut", vec![s("/book/2")]);
+        assert_eq!(
+            extension(&r, "quick-actions")["shortcuts"],
+            json!([]),
+            "{target}"
+        );
+        let set_note =
+            format!("setAppShortcuts: not supported on {target}, where each call does nothing");
+        let journal = logs(&r);
+        assert_eq!(journal.matches(&set_note).count(), 1, "{target}: {journal}");
+        assert!(!journal.contains("refused"), "{target}: {journal}");
+
+        act(&mut r, "clear", vec![]);
+        act(&mut r, "clear", vec![]);
+        let clear_note =
+            format!("clearAppShortcuts: not supported on {target}, where each call does nothing");
+        let journal = logs(&r);
+        assert_eq!(
+            journal.matches(&clear_note).count(),
+            1,
+            "{target}: {journal}"
+        );
+        assert!(!journal.contains("refused"), "{target}: {journal}");
+    }
 }
 
 #[test]

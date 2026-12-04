@@ -77,11 +77,11 @@ fn the_binding_observer_is_opted_in_and_follows_the_installed_runner() {
     assert_eq!(REPORTS.load(Ordering::Relaxed), 3);
 }
 
-const REVIEW: &str = r#"use requestReview from "@exact/store-review"
+const ATTENTION: &str = r#"use requestAttention from "@exact/dock"
 
 component App
   action ask
-    requestReview()
+    requestAttention(critical=true)
   view
     button "Ask" press=ask testId="ask"
 "#;
@@ -111,70 +111,79 @@ impl DataSource for ReviewSource {
 }
 
 thread_local! {
-    static REVIEWS: Cell<usize> = const { Cell::new(0) };
+    static ATTENTIONS: Cell<usize> = const { Cell::new(0) };
 }
 
-extern "C" fn review(_: *mut c_void, bytes: *const u8, len: usize, reply: *mut c_void) {
+extern "C" fn attention(_: *mut c_void, bytes: *const u8, len: usize, reply: *mut c_void) {
     let body = crate::app_module::text(bytes, len);
-    if body.contains("\"send\":\"requestReview\"") {
-        REVIEWS.with(|calls| calls.set(calls.get() + 1));
+    if body.contains("\"send\":\"requestAttention\"") {
+        ATTENTIONS.with(|calls| calls.set(calls.get() + 1));
     }
     crate::app_module::reply(reply, 200, std::ptr::null(), 0);
 }
 
-fn press_review(bridge: &mut Bridge<ReviewSource>) {
+fn press_attention(bridge: &mut Bridge<ReviewSource>) {
     let runner = bridge.host.as_mut().unwrap().runner_mut();
-    // `@exact/store-review` has no `requestReview` on Linux, so there its
-    // substitute journals a refusal: how these tests see the substitute run.
-    runner.set_module_target("linux");
+    // `@exact/dock` exists on macOS, so there an unbound call runs its
+    // substitute (`state.attention` and the journal line) and a bound call
+    // reaches the module.
+    runner.set_module_target("macos");
     let k = runner.kernel();
     let view = k.node_by_key(k.find_by_test_id("ask")[0]).unwrap().id;
     bridge.dispatch(view, 0, 0, 0.);
 }
 
-fn substitute_reviews(bridge: &Bridge<ReviewSource>) -> usize {
-    bridge
-        .host
-        .as_ref()
-        .unwrap()
-        .runner()
+fn substitute_attentions(bridge: &Bridge<ReviewSource>) -> usize {
+    let runner = bridge.host.as_ref().unwrap().runner();
+    let count = runner
         .journal()
-        .filter(|line| line.contains("requestReview: refused: NotSupportedError"))
-        .count()
+        .filter(|line| line.contains("requestAttention: attention true"))
+        .count();
+    let state: serde_json::Value =
+        serde_json::from_str(&exact_runner::agent::handle(runner, r#"{"op":"state"}"#)).unwrap();
+    assert_eq!(
+        state["attention"],
+        if count > 0 {
+            serde_json::json!(true)
+        } else {
+            serde_json::Value::Null
+        }
+    );
+    count
 }
 
 #[test]
 fn a_statement_reaches_the_module_once_after_binding() {
-    REVIEWS.set(0);
+    ATTENTIONS.set(0);
     let plain = compile("component App\n  view\n    text \"Hi\"\n");
-    let plan = compile(REVIEW);
+    let plan = compile(ATTENTION);
     let mut bridge = Bridge::new();
-    bridge.set_app_module(Some(review), None, std::ptr::null_mut());
+    bridge.set_app_module(Some(attention), None, std::ptr::null_mut());
     bridge.boot(&plain, ReviewSource::Ready, Hooks::none(), 390., 844.);
     bridge.prepare_data();
     bridge.input_write(&plan);
     bridge.prepare_plan(plan.len(), ReviewSource::Ready, Hooks::none(), 390., 844.);
     assert!(bridge.prepared.is_some());
     bridge.commit_plan();
-    press_review(&mut bridge);
-    assert_eq!(REVIEWS.get(), 0);
-    assert_eq!(substitute_reviews(&bridge), 0);
+    press_attention(&mut bridge);
+    assert_eq!(ATTENTIONS.get(), 0);
+    assert_eq!(substitute_attentions(&bridge), 0);
 
-    let len = bridge.input_write(b"store-review");
+    let len = bridge.input_write(b"dock");
     bridge.bind_extensions(len);
-    assert_eq!(REVIEWS.get(), 1);
+    assert_eq!(ATTENTIONS.get(), 1);
     bridge.data_ready();
-    assert_eq!(REVIEWS.get(), 1);
-    assert_eq!(substitute_reviews(&bridge), 0);
+    assert_eq!(ATTENTIONS.get(), 1);
+    assert_eq!(substitute_attentions(&bridge), 0);
 }
 
 #[test]
 fn a_replacement_releases_its_module_hold_after_data_ready() {
-    REVIEWS.set(0);
+    ATTENTIONS.set(0);
     let plain = compile("component App\n  view\n    text \"Hi\"\n");
-    let plan = compile(REVIEW);
+    let plan = compile(ATTENTION);
     let mut bridge = Bridge::new();
-    bridge.set_app_module(Some(review), None, std::ptr::null_mut());
+    bridge.set_app_module(Some(attention), None, std::ptr::null_mut());
     bridge.boot(&plain, ReviewSource::Ready, Hooks::none(), 390., 844.);
     bridge.prepare_data();
     bridge.input_write(&plan);
@@ -185,19 +194,19 @@ fn a_replacement_releases_its_module_hold_after_data_ready() {
     bridge.data_ready();
     bridge.commit_plan();
     assert!(!bridge.host.as_ref().unwrap().runner().modules_held());
-    press_review(&mut bridge);
-    assert_eq!(substitute_reviews(&bridge), 1);
-    assert_eq!(REVIEWS.get(), 0);
+    press_attention(&mut bridge);
+    assert_eq!(substitute_attentions(&bridge), 1);
+    assert_eq!(ATTENTIONS.get(), 0);
 }
 
 #[test]
 fn a_plan_replacement_journals_the_statement_it_drops() {
-    REVIEWS.set(0);
-    let plan = compile(REVIEW);
+    ATTENTIONS.set(0);
+    let plan = compile(ATTENTION);
     let mut bridge = Bridge::new();
-    bridge.set_app_module(Some(review), None, std::ptr::null_mut());
+    bridge.set_app_module(Some(attention), None, std::ptr::null_mut());
     bridge.boot(&plan, ReviewSource::Ready, Hooks::none(), 390., 844.);
-    press_review(&mut bridge);
+    press_attention(&mut bridge);
     assert!(bridge.host.as_ref().unwrap().runner().holds_replacement());
 
     bridge.input_write(&plan);
@@ -208,17 +217,17 @@ fn a_plan_replacement_journals_the_statement_it_drops() {
     assert_eq!(runner.generation(), 2);
     assert!(runner
         .journal()
-        .any(|line| line.ends_with(" forgot 1 waiting send (requestReview)")));
+        .any(|line| line.ends_with(" forgot 1 waiting send (requestAttention)")));
 
-    let len = bridge.input_write(b"store-review");
+    let len = bridge.input_write(b"dock");
     bridge.bind_extensions(len);
-    assert_eq!(REVIEWS.get(), 0);
+    assert_eq!(ATTENTIONS.get(), 0);
 }
 
 #[test]
 fn data_ready_releases_statements_when_the_app_module_binds_nothing() {
-    REVIEWS.set(0);
-    let plan = compile(REVIEW);
+    ATTENTIONS.set(0);
+    let plan = compile(ATTENTION);
     for (app_module, source) in [
         (false, ReviewSource::Ready),
         (true, ReviewSource::Ready),
@@ -227,13 +236,13 @@ fn data_ready_releases_statements_when_the_app_module_binds_nothing() {
     ] {
         let mut bridge = Bridge::new();
         if app_module {
-            bridge.set_app_module(Some(review), None, std::ptr::null_mut());
+            bridge.set_app_module(Some(attention), None, std::ptr::null_mut());
         }
         bridge.boot(&plan, source, Hooks::none(), 390., 844.);
-        press_review(&mut bridge);
-        assert_eq!(substitute_reviews(&bridge), usize::from(!app_module));
+        press_attention(&mut bridge);
+        assert_eq!(substitute_attentions(&bridge), usize::from(!app_module));
         bridge.prepare_data();
-        assert_eq!(substitute_reviews(&bridge), usize::from(!app_module));
+        assert_eq!(substitute_attentions(&bridge), usize::from(!app_module));
         let len = bridge.data_ready();
         let output = String::from_utf8_lossy(bridge.output_bytes(len as usize));
         match source {
@@ -241,9 +250,9 @@ fn data_ready_releases_statements_when_the_app_module_binds_nothing() {
             ReviewSource::Refused => assert!(output.contains("activate data"), "{output}"),
             ReviewSource::Ready => {}
         }
-        assert_eq!(substitute_reviews(&bridge), 1);
+        assert_eq!(substitute_attentions(&bridge), 1);
         bridge.data_ready();
-        assert_eq!(substitute_reviews(&bridge), 1);
+        assert_eq!(substitute_attentions(&bridge), 1);
     }
-    assert_eq!(REVIEWS.get(), 0);
+    assert_eq!(ATTENTIONS.get(), 0);
 }

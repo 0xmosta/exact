@@ -54,6 +54,17 @@ Many modules use the names of the matching web API. For example,
 `@exact/purchases` follows the Digital Goods API. A module name links to its
 recipe when one exists.
 
+A call that returns nothing, such as `setAppShortcuts` or `requestReview`, is
+written once for every host. On a host the module declares it unsupported on
+(`unsupported` in its `exact.json`), the call does nothing, and the journal
+says so once (`setAppShortcuts: not supported on web, where each call does
+nothing`), which is not a refusal. In `app.ts` its promise rejects with
+`NotSupportedError`. A feature the module finds missing only as it runs, such
+as a browser without the Badging API under `setAppBadge`, is still refused in
+the journal. A call that returns a value fails where the host lacks the
+feature, so read the module's status source before showing a control that
+depends on it, as in `if alarmState.available`.
+
 ## Sign-in and security
 
 | Module | What it does |

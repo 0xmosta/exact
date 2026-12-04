@@ -430,6 +430,221 @@ test('a package without a web implementation honors source defaults and explicit
   } finally { await browser.close(); server.stop(true); }
 });
 
+test.each([false, true])('an unsupported statement does nothing, notes once, and admits first (agent: %p)', async agent => {
+  const server = moduleServer(), browser = await suiteBrowser();
+  try {
+    const page = await browser.newPage();
+    await page.goto(server.url.href);
+    const result = await page.evaluate(async agent => {
+      const rt = await import('/host/web-js/rt.js');
+      const { modules } = await import('/host/web-js/modules.js');
+      rt.clock.agent = agent;
+      rt.data.grants = 'device.hint\n';
+      let hintCalls = 0, askCalls = 0;
+      const note = 'hint: not supported on web, where each call does nothing';
+      modules({
+        hint: ['hint.hint', true, { effect: true, implementation: true, unsupported: ['web'], nameGrants: ['device.hint'], checks: [{ nonEmpty: ['label'], error: 'TypeError' }], set: { state: 'seen', value: true } }, 'u', '', { label: 's' }],
+        ask: ['hint.ask', true, { unsupported: ['web'], default: false }, 'b', '', {}],
+      }, { hint: async () => ({ implementation: () => ({ hint() { hintCalls++; }, ask() { askCalls++; return true; } }) }) });
+      const start = rt.journal.length;
+      rt.Hosts.hint('app', { label: 'ok' });
+      rt.Hosts.hint('app', { label: '' });
+      const fromData = await exact.extensions.call({ extension: 'hint', send: 'hint', args: { label: '' } });
+      const lines = rt.journal.slice(start);
+      const declared = exact.extensions.declared();
+      const askAnswer = await exact.extensions.call({ extension: 'hint', send: 'ask', args: {} });
+      rt.data.grants = '';
+      modules({ gated: ['gated.gated', true, { effect: true, unsupported: ['web'], nameGrants: ['device.gated'] }, 'u', '', {}] }, {});
+      const gatedStart = rt.journal.length;
+      rt.Hosts.gated('app', {});
+      const gatedData = await exact.extensions.call({ extension: 'gated', send: 'gated', args: {} });
+      const gatedLines = rt.journal.slice(gatedStart);
+      return {
+        noteCount: lines.filter(l => l.includes(note)).length,
+        anyRefused: lines.some(l => l.includes('refused')),
+        hintCalls,
+        askCalls,
+        fromData,
+        seen: declared.seen,
+        askAnswer,
+        gatedData,
+        gatedGrantMissing: gatedLines.filter(l => l.includes('refused, grant-missing (device.gated)')).length,
+        gatedNoted: gatedLines.some(l => l.includes('not supported on web')),
+      };
+    }, agent);
+    expect(result).toEqual({
+      noteCount: 1,
+      anyRefused: false,
+      hintCalls: 0,
+      askCalls: agent ? 0 : 1,
+      fromData: { error: 'NotSupportedError' },
+      seen: null,
+      askAnswer: agent ? { error: 'NotSupportedError' } : true,
+      gatedData: { error: 'NotAllowedError' },
+      gatedGrantMissing: 2,
+      gatedNoted: false,
+    });
+  } finally { await browser.close(); server.stop(true); }
+});
+
+test('a statement is held to its input or person origin, where it exists and where it is declared absent', async () => {
+  const server = moduleServer(), browser = await suiteBrowser();
+  try {
+    const page = await browser.newPage();
+    await page.goto(server.url.href);
+    const results = await page.evaluate(async () => {
+      const rt = await import('/host/web-js/rt.js');
+      const { modules } = await import('/host/web-js/modules.js');
+      const prevPersonRequired = rt.Origin.personRequired;
+      const out = [];
+      try {
+        for (const agent of [false, true]) {
+          rt.clock.agent = agent;
+          rt.data.grants = '';
+          let implCalls = 0;
+          const personRequired = [];
+          rt.Origin.personRequired = owner => personRequired.push(owner);
+          modules({
+            inputOk: ['gate.inputOk', true, { effect: true, origin: 'input', set: { state: 'inputOk', value: true } }, 'u', '', {}],
+            inputOff: ['gate.inputOff', true, { effect: true, origin: 'input', unsupported: ['web'], set: { state: 'inputOff', value: true } }, 'u', '', {}],
+            personOk: ['gate.personOk', true, { effect: true, origin: 'person', set: { state: 'personOk', value: true } }, 'u', '', {}],
+            personOff: ['gate.personOff', true, { effect: true, origin: 'person', unsupported: ['web'], set: { state: 'personOff', value: true } }, 'u', '', {}],
+          }, {
+            gate: async () => ({
+              implementation: () => ({
+                inputOk() { implCalls++; },
+                inputOff() { implCalls++; },
+                personOk() { implCalls++; },
+                personOff() { implCalls++; },
+              }),
+            }),
+          });
+          const refusedStart = rt.journal.length;
+          rt.Hosts.inputOk(rt.Origin.person(false), {});
+          rt.Hosts.inputOff(rt.Origin.person(false), {});
+          const inputOkData = await exact.extensions.call({ extension: 'gate', send: 'inputOk', args: {}, origin: 'app' });
+          const inputOffData = await exact.extensions.call({ extension: 'gate', send: 'inputOff', args: {}, origin: 'app' });
+          rt.Hosts.personOk(rt.Origin.callCause(7), {});
+          rt.Hosts.personOff(rt.Origin.callCause(7), {});
+          const personOkData = await exact.extensions.call({ extension: 'gate', send: 'personOk', args: {}, origin: 'tool' });
+          const personOffData = await exact.extensions.call({ extension: 'gate', send: 'personOff', args: {}, origin: 'tool' });
+          const refusedLines = rt.journal.slice(refusedStart);
+          const declaredAfterRefused = exact.extensions.declared();
+
+          const admittedStart = rt.journal.length;
+          rt.Hosts.inputOff(rt.Origin.person(true), {});
+          const inputOffAdmitted = await exact.extensions.call({ extension: 'gate', send: 'inputOff', args: {}, cause: rt.Origin.person(true) });
+          rt.Hosts.personOff('app', {});
+          const personOffAdmitted = await exact.extensions.call({ extension: 'gate', send: 'personOff', args: {}, origin: 'app' });
+          const admittedLines = rt.journal.slice(admittedStart);
+
+          out.push({
+            agent,
+            implCalls,
+            personRequired,
+            inputOkData,
+            inputOffData,
+            personOkData,
+            personOffData,
+            inputOkRefused: refusedLines.filter(l => l.includes('gate.inputOk: refused, person-required (app origin)')).length,
+            inputOffRefused: refusedLines.filter(l => l.includes('gate.inputOff: refused, person-required (app origin)')).length,
+            personOkRefused: refusedLines.filter(l => l.includes('gate.personOk: refused, person-required (tool origin)')).length,
+            personOffRefused: refusedLines.filter(l => l.includes('gate.personOff: refused, person-required (tool origin)')).length,
+            notedOnRefusal: refusedLines.some(l => l.includes('not supported on web')),
+            declaredAfterRefused,
+            inputOffAdmitted,
+            personOffAdmitted,
+            inputOffNotes: admittedLines.filter(l => l.includes('inputOff: not supported on web, where each call does nothing')).length,
+            personOffNotes: admittedLines.filter(l => l.includes('personOff: not supported on web, where each call does nothing')).length,
+          });
+        }
+      } finally {
+        rt.Origin.personRequired = prevPersonRequired;
+      }
+      return out;
+    });
+    for (const r of results) {
+      expect(r).toEqual({
+        agent: r.agent,
+        implCalls: 0,
+        personRequired: [0, 0, 0, 0, 7, 7, 0, 0],
+        inputOkData: { error: 'NotAllowedError', message: 'person-required' },
+        inputOffData: { error: 'NotAllowedError', message: 'person-required' },
+        personOkData: { error: 'PERMISSION_DENIED', message: 'person-required' },
+        personOffData: { error: 'PERMISSION_DENIED', message: 'person-required' },
+        inputOkRefused: 2,
+        inputOffRefused: 2,
+        personOkRefused: 2,
+        personOffRefused: 2,
+        notedOnRefusal: false,
+        declaredAfterRefused: { inputOk: null, inputOff: null, personOk: null, personOff: null },
+        inputOffAdmitted: { error: 'NotSupportedError' },
+        personOffAdmitted: { error: 'NotSupportedError' },
+        inputOffNotes: 1,
+        personOffNotes: 1,
+      });
+    }
+  } finally { await browser.close(); server.stop(true); }
+});
+
+test.each([false, true])('an overridden implementation statement stays refused (agent: %p)', async agent => {
+  const server = moduleServer(), browser = await suiteBrowser();
+  try {
+    const page = await browser.newPage();
+    await page.goto(server.url.href);
+    const result = await page.evaluate(async agent => {
+      const rt = await import('/host/web-js/rt.js');
+      const { modules } = await import('/host/web-js/modules.js');
+      rt.clock.agent = agent;
+      rt.data.grants = 'device.hint\n';
+      let calls = 0;
+      const sub = {
+        effect: true,
+        implementation: true,
+        owner: '@fixture/second',
+        implementationTargets: ['web'],
+        implementationOverrides: ['web'],
+        nameGrants: ['device.hint'],
+        checks: [{ nonEmpty: ['label'], error: 'TypeError' }],
+        set: { state: 'nudged', value: true },
+      };
+      modules({ nudge: ['hint.nudge', true, sub, 'u', '', { label: 's' }] }, {
+        hint: async () => ({ implementation: () => ({ nudge() { calls++; } }) }),
+      });
+      const start = rt.journal.length;
+      rt.Hosts.nudge('app', { label: '' });
+      rt.Hosts.nudge('app', { label: 'ok' });
+      const statementLines = rt.journal.slice(start);
+      const fromData = await exact.extensions.call({ extension: 'hint', owner: '@fixture/second', send: 'nudge', args: { label: '' } });
+      const allLines = rt.journal.slice(start);
+      rt.data.grants = '';
+      const deniedStart = rt.journal.length;
+      const deniedData = await exact.extensions.call({ extension: 'hint', owner: '@fixture/second', send: 'nudge', args: { label: 'ok' } });
+      const deniedLines = rt.journal.slice(deniedStart);
+      return {
+        statementRefused: statementLines.filter(l => l.includes('nudge: refused: NotSupportedError')).length,
+        totalRefused: allLines.filter(l => l.includes('nudge: refused: NotSupportedError')).length,
+        anyNoted: allLines.some(l => l.includes('not supported on')),
+        calls,
+        nudged: exact.extensions.declared().nudged,
+        fromData,
+        deniedData,
+        deniedGrantMissing: deniedLines.some(l => l.includes('refused, grant-missing (device.hint)')),
+      };
+    }, agent);
+    expect(result).toEqual({
+      statementRefused: 2,
+      totalRefused: 3,
+      anyNoted: false,
+      calls: 0,
+      nudged: null,
+      fromData: { error: 'NotSupportedError' },
+      deniedData: { error: 'NotAllowedError' },
+      deniedGrantMissing: true,
+    });
+  } finally { await browser.close(); server.stop(true); }
+});
+
 test.each([false, true])('an implementation receives another package fixture only under the agent (agent: %p)', async agent => {
   const server = moduleServer(), browser = await suiteBrowser(), page = await browser.newPage();
   try {
