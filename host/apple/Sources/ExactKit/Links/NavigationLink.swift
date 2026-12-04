@@ -317,30 +317,54 @@ extension UITabBarController {
         let models = tabs.isEmpty ? [selectedTab].compactMap { $0 } : tabs
         let frames = models.compactMap { $0.frame(in: root) }.filter { !$0.isEmpty }
         let items = tabBar.items ?? []
-        var found: UICollectionView?, best = (-1, 0), pending = root.subviews
-        while let view = pending.popLast() {
-            guard view !== selected, !view.isHidden, view.alpha > 0.01, !(view is NodeView) else { continue }
-            if let list = view as? UICollectionView {
-                let cells = list.visibleCells
-                guard !cells.isEmpty else { continue }
-                let matches = cells.filter { cell in frames.contains { matchesTabSource($0, of: cell, in: root) } }.count
-                if tabs.isEmpty {
-                    // A legacy controller exposes only its selected UITab. When its cell is
-                    // scrolled away, the other items still identify the fixed section.
-                    guard let section = itemSection(in: list, count: items.count) else { continue }
-                    if matches == 0, !cells.allSatisfy({ cell in
-                        guard let path = list.indexPath(for: cell), path.section == section, items.indices.contains(path.item) else { return false }
-                        return draws(cell, items[path.item])
-                    }) { continue }
-                } else if matches == 0, !cells.allSatisfy({ cell in items.contains { draws(cell, $0) } }) { continue }
-                let score = (matches, matches == 0 ? cells.count : 0)
-                if score > best { best = score; found = list }
-                else if score == best { found = nil }
-                continue
-            }
-            pending += view.subviews
+        var found: UICollectionView?, best = (-1, 0)
+        for list in collections(under: root, outside: selected, hidden: false) {
+            let cells = list.visibleCells
+            guard !cells.isEmpty else { continue }
+            let matches = cells.filter { cell in frames.contains { matchesTabSource($0, of: cell, in: root) } }.count
+            if tabs.isEmpty {
+                // A legacy controller exposes only its selected UITab. When its cell is
+                // scrolled away, the other items still identify the fixed section.
+                guard let section = itemSection(in: list, count: items.count) else { continue }
+                if matches == 0, !cells.allSatisfy({ cell in
+                    guard let path = list.indexPath(for: cell), path.section == section, items.indices.contains(path.item) else { return false }
+                    return draws(cell, items[path.item])
+                }) { continue }
+            } else if matches == 0, !cells.allSatisfy({ cell in items.contains { draws(cell, $0) } }) { continue }
+            let score = (matches, matches == 0 ? cells.count : 0)
+            if score > best { best = score; found = list }
+            else if score == best { found = nil }
         }
         return found
+    }
+
+    /// The collections under the controller's view that are not the selected page's: its bars' lists, and
+    /// any the app adds beside them. One that is hidden or clear, or under a view that is, is found only
+    /// when `hidden` is true. A tab controller nested beside the page holds its own.
+    private func collections(under root: UIView, outside selected: UIView, hidden: Bool) -> [UICollectionView] {
+        var found: [UICollectionView] = [], pending = root.subviews
+        while let view = pending.popLast() {
+            guard view !== selected, !(view is NodeView), !(view.next is UITabBarController),
+                  hidden || (!view.isHidden && view.alpha > 0.01) else { continue }
+            if let list = view as? UICollectionView { found.append(list) } else { pending += view.subviews }
+        }
+        return found
+    }
+
+    /// Whether UIKit is replacing the top bar with the sidebar or the sidebar with the top bar. Until the
+    /// change ends the controller holds both bars' lists, and on iPadOS 26.5 hides both; at rest it holds
+    /// one (measured on iPadOS 26.5 and 27.2, unmeasured before 26). The animator UIKit hands the sidebar's
+    /// delegate completes a second before the change does, so the lists are the evidence. Each is of a
+    /// class UIKit derives from `UICollectionView`, which a collection an app adds beside the bar is not.
+    /// What their cells draw is not read: tabs with no title and no image are replaced the same way.
+    /// While the sidebar is edited UIKit shows both bars at rest (`isEditing`), so the editor reads as
+    /// rest: the change into it is not told, and the change out of it is.
+    package var replacingTabList: Bool {
+        guard #available(iOS 26.0, *), !isEditing, !isTabBarHidden, tabBar.window == nil,
+              let root = viewIfLoaded, root.window != nil, let selected = selectedViewController?.viewIfLoaded else { return false }
+        let uiKit = Bundle(for: UICollectionView.self)
+        return collections(under: root, outside: selected, hidden: true)
+            .filter { type(of: $0) != UICollectionView.self && Bundle(for: type(of: $0)) == uiKit }.count > 1
     }
 
     func floatingTabView(for item: UITabBarItem, in list: UICollectionView) -> UIView? {
