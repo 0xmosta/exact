@@ -295,7 +295,7 @@ and the files a JavaScript build names by content (`routes.json` `files`, LLP
 Open the card with `showPopover("card", source="word")`. Give it independent
 inline insets so its width follows the viewport.
 
-```contract
+```text
 column id="card" popover="auto" left=14 right=14 top="anchor(bottom)" position-try-fallbacks="flip-block"
   text definition
 ```
