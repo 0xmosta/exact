@@ -287,6 +287,13 @@ final class AgentBarPointerIOSTests: XCTestCase {
         XCTAssertNil(reply["error"], "\(reply)")
         XCTAssertEqual(events, ["down", "up"])
         XCTAssertTrue(presses.isEmpty, "a readout has no press action")
+        // UIKit gives an item narrower than its minimum that minimum (a spinner alone): the aim is still the readout's box
+        let view = try XCTUnwrap(item.customView), fitted = view.bounds
+        view.bounds.size.width += 24
+        view.layoutIfNeeded()
+        guard case .success(let aim)? = agent.barItem(readout) else { return XCTFail("the bar shows the readout") }
+        XCTAssertEqual(aim.item, readout.convert(readout.bounds, to: aim.bar), "the agent aims at the readout, not at the room around it")
+        view.bounds = fitted
         // A hosted item the bar does not show has no place for a pointer
         item.isHidden = true
         until { readout.window == nil }

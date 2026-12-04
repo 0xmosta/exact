@@ -750,6 +750,54 @@ final class BarHostedIOSTests: XCTestCase {
         waitFor("a release in the row's padding pressed the header", cap: 5) { presses.drawnContent == "2" }
     }
 
+    /// An item that sends no press, a readout's or a pull-down's, is its node's by what was made for the node: two
+    /// that share a `testId` are told apart and one with none is found, so a tap on a readout whose item the bar
+    /// does not show is refused as any bar item's is. An item that sends another node's press is not its own node's.
+    func testAnItemThatSendsNoPressIsFoundWithoutATestId() throws {
+        guard UIApplication.shared.connectedScenes.first is UIWindowScene else {
+            throw missing("scene", "UIKit lays out the bar in the app window")
+        }
+        let session = try session(), p = session.presenter, host = p.navigationHost, agent = Agent(session: session)
+        let route = try XCTUnwrap(host.primaryNavigation?.topViewController as? RouteController)
+        let left = try node("sync-status", in: p), right = try node("syncing", in: p)
+        let leftItem = try item("sync-status", on: route), rightItem = try item("syncing", on: route)
+        let header = try XCTUnwrap(p.navigation.lifted?.parent(of: right))
+        let children = try XCTUnwrap(p.navigation.lifted?.recordedIDs(of: header))
+        let menu = (p.views.keys.max() ?? 0) + 1
+        p.apply(wireBatch([
+            ["op": "props", "id": right.id, "set": ["testId": "sync-status"]],
+            ["op": "create", "id": menu, "kind": "button", "props": ["popovertarget": "choices", "accessibilityLabel": "Options"]],
+            ["op": "create", "id": menu + 1, "kind": "view", "props": ["id": "choices", "popover": "auto"]],
+            ["op": "create", "id": menu + 2, "kind": "button", "props": ["accessibilityLabel": "Choose"], "handlers": ["press"]],
+            ["op": "children", "id": menu + 1, "ids": [menu + 2]],
+            ["op": "children", "id": header.id, "ids": children + [menu, menu + 1]],
+        ]))
+        host.projectBar(of: route)
+        XCTAssertEqual(rightItem.accessibilityIdentifier, "sync-status", "the two readouts share a testId")
+        XCTAssertTrue(host.barButtonItem(left)?.item === leftItem, "the leading readout of two that share a testId")
+        XCTAssertTrue(host.barButtonItem(right)?.item === rightItem, "the trailing readout of two that share a testId")
+
+        let opener = try XCTUnwrap(p.views[menu])
+        let pullDown = try XCTUnwrap(route.navigationItem.rightBarButtonItems?.first { $0.menu != nil })
+        XCTAssertNil(pullDown.accessibilityIdentifier)
+        XCTAssertTrue(host.barButtonItem(opener)?.item === pullDown, "a pull-down with no testId")
+        // A bar item holds its target weakly
+        withExtendedLifetime(BarPress(left.id, host)) { press in
+            pullDown.target = press
+            XCTAssertNil(host.barButtonItem(opener), "an item given another node's press is not its opener's")
+            pullDown.target = nil
+        }
+
+        p.apply(wireBatch([["op": "props", "id": right.id, "clear": ["testId"]]]))
+        host.projectBar(of: route)
+        XCTAssertNil(rightItem.accessibilityIdentifier)
+        XCTAssertTrue(host.barButtonItem(right)?.item === rightItem, "a readout with no testId")
+        rightItem.isHidden = true
+        waitFor("UIKit takes the hidden item out of the bar") { right.window == nil && !agent.nativeInFlight() }
+        let reply = agent.tap(["id": Int(right.id)])
+        XCTAssertTrue((reply["error"] as? String)?.contains("its bar item is not placed in the navigation bar") == true, "\(reply)")
+    }
+
     private func stops(in object: NSObject) -> [NSObject] {
         if let view = object as? UIView, view.isHidden || view.accessibilityElementsHidden { return [] }
         if object.isAccessibilityElement { return [object] }

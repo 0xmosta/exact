@@ -444,25 +444,26 @@ extension NavigationHost: NavigationHosting {
     /// The bar button item made for an authored header node, in the bar of the route that shows it.
     func barButtonItem(_ node: NodeView) -> (bar: UINavigationBar, item: UIBarButtonItem, of: UINavigationItem)? {
         guard !ExactEnv.authoredChrome else { return nil }
-        let testId = node.props["testId"]
-        func match(_ items: [UIBarButtonItem]) -> UIBarButtonItem? {
-            items.first(where: { ($0.target as? BarPress)?.id == node.id })
-                ?? items.first(where: { $0.target == nil && testId != nil && $0.accessibilityIdentifier == testId })
+        // An item is its node's by the press it sends; one that sends no node's press (a pull-down, a hosted readout)
+        // by the record of what was made for the node
+        let hosted = barHosted.item(for: node)
+        func match(in owner: UINavigationItem, store: any BarItemStore) -> UIBarButtonItem? {
+            let made = store.barItemsMade[node.id]?.bar ?? hosted
+            let items = (owner.leftBarButtonItems ?? []) + (owner.rightBarButtonItems ?? [])
+            return items.first { ($0.target as? BarPress)?.id == node.id } ?? items.first { $0 === made && !($0.target is BarPress) }
         }
         // Check active dialog sheet bars first so a presented sheet wins over the covered route beneath (LLP 1156.008.000 D6.3).
         for dialog in shownDialogBars {
             guard let controller = dialog.controller, let nav = dialog.navigationController,
                   controller.presentedViewController == nil, nav.presentedViewController == nil else { continue }
-            let items = (controller.navigationItem.leftBarButtonItems ?? []) + (controller.navigationItem.rightBarButtonItems ?? [])
-            if let item = match(items) { return (nav.navigationBar, item, controller.navigationItem) }
+            if let item = match(in: controller.navigationItem, store: dialog) { return (nav.navigationBar, item, controller.navigationItem) }
         }
         for key in controllers.keys.sorted() {
             guard let route = controllers[key], let controller = route.navigationController,
                   controller.topViewController === route, controller.presentedViewController == nil,
                   route.presentedViewController == nil, barShows(controller),
                   route.viewIfLoaded?.window != nil else { continue }
-            let items = (route.navigationItem.leftBarButtonItems ?? []) + (route.navigationItem.rightBarButtonItems ?? [])
-            if let item = match(items) { return (shownBar(of: controller), item, route.navigationItem) }
+            if let item = match(in: route.navigationItem, store: route) { return (shownBar(of: controller), item, route.navigationItem) }
         }
         return nil
     }

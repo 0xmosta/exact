@@ -314,6 +314,12 @@ final class BarHosted: LiftedNodes {
         return entry.item
     }
 
+    /// The item that hosts `node`, if one does.
+    func item(for node: NodeView) -> UIBarButtonItem? {
+        guard let entry = hosted[node.id], entry.view.node === node else { return nil }
+        return entry.item
+    }
+
     private func style(_ i: HeaderShape.Item) {
         guard let entry = hosted[i.id] else { return }
         entry.item.accessibilityIdentifier = i.testId

@@ -72,7 +72,9 @@ extension Agent {
                 }
             }
             guard let control = item.projectedControl(in: bar.window) else { return .failure(BarItemMissing()) }
-            return .success((control, control.bounds))
+            // A hosted item shows the node's own view, in an item UIKit may make wider than it (LLP 1141.004 D3)
+            let region = node.isDescendant(of: control) ? node.convert(node.bounds, to: control) : control.bounds
+            return .success((control, region))
         }
         #endif
         return presenter.navigation.barItem(node)
