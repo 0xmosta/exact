@@ -918,6 +918,7 @@ package final class Presenter {
             pool.end()
             PaintOrder.end()
             if outermost {
+                owners.noteBatch(batch)
                 applying = false
                 settleKeyboardWindow() // once the batch's scrollers and scroll positions stand, nested batches included
                 for id in changedText {
@@ -946,6 +947,7 @@ package final class Presenter {
                 #if os(iOS)
                 session?.view?.syncKeyboardFocus()
                 #endif
+                owners.refreshFittedAfterBatch()
             }
         }
         var beganGeometry = false, touchedIDs: [UInt32] = [], reshapedIDs: [UInt32] = [], restyledIDs: [UInt32] = []
