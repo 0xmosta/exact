@@ -155,9 +155,9 @@ final class DialogTopLayerIOSTests: XCTestCase {
     }
 
     /// The dialog fixture (`dialog-sheet-reads.contract`) booted in a scene's window.
-    private func boot(_ scene: UIWindowScene) throws -> ExactSession {
+    private func boot(_ scene: UIWindowScene, ownerLayout: Bool = false) throws -> ExactSession {
         let path = try XCTUnwrap(ProcessInfo.processInfo.environment["EXACT_DIALOG_SHEET_READS_PLAN"], "build.mjs --test --ios compiles the fixture's plan")
-        let session = ExactApp.shared.makeSession(label: "dialog-top-layer")
+        let session = ExactApp.shared.makeSession(label: "dialog-top-layer", ownerLayout: ownerLayout)
         self.session = session
         let view = ExactView(session: session), host = UIViewController()
         let window = UIWindow(windowScene: scene)
@@ -344,6 +344,138 @@ final class DialogTopLayerIOSTests: XCTestCase {
         spin { controller.presentedViewController == nil }
         XCTAssertNil(controller.presentedViewController, "the exit ended: the top layer goes")
         XCTAssertNil(ask.superview)
+    }
+
+    /// Under the owner layout, D14's writer claims `DialogSheetController.scroller` in both the
+    /// sheet branch (including `additionalSafeAreaInsets` and barred large-title `inlineTitleDepth`)
+    /// and the top-layer branch (including keyboard `covered > 0` -> `0` transitions), with zero
+    /// foreign inset writes.
+    func testUnderTheOwnerLayoutBothDialogBranchesUseD14Writer() throws {
+        guard let scene else { throw missing("scene", "a presentation completes only in a scene's window") }
+        #if EXACT_INSPECT
+        ScrollInsetsIOS.foreignWrites.removeAll()
+        #endif
+        let session = try boot(scene, ownerLayout: true), p = session.presenter
+
+        // 1. Sheet branch with `additionalSafeAreaInsets` beyond the device band.
+        p.dialogCommand("showModal", "responsive")
+        spin { !p.menus.inTransition }
+        let sheet = try XCTUnwrap(window?.rootViewController?.presentedViewController as? DialogSheetController)
+        XCTAssertFalse(sheet.topLayer)
+        sheet.additionalSafeAreaInsets = UIEdgeInsets(top: 64, left: 0, bottom: 20, right: 0)
+        sheet.view.setNeedsLayout()
+        sheet.view.layoutIfNeeded()
+        XCTAssertTrue(sheet.scroller.writtenWhole, "sheet scroller claimed by D14 writer")
+        XCTAssertEqual(sheet.scroller.contentInsetAdjustmentBehavior, .always)
+        XCTAssertFalse(sheet.scroller.automaticallyAdjustsScrollIndicatorInsets)
+        XCTAssertEqual(sheet.scroller.adjustedContentInset.top, sheet.view.safeAreaInsets.top, accuracy: 0.5)
+        XCTAssertEqual(sheet.scroller.adjustedContentInset.bottom, sheet.view.safeAreaInsets.bottom, accuracy: 0.5)
+        XCTAssertEqual(sheet.scroller.verticalScrollIndicatorInsets.top, sheet.view.safeAreaInsets.top, accuracy: 0.5)
+        XCTAssertEqual(sheet.scroller.horizontalScrollIndicatorInsets.top, sheet.view.safeAreaInsets.top, accuracy: 0.5)
+
+        // 2. Top-layer branch: keyboard `covered > 0` -> `0` transitions driven through D14's writer.
+        p.dialogCommand("showModal", "painted-point")
+        spin { !p.menus.inTransition }
+        let top = try XCTUnwrap(sheet.presentedViewController as? DialogSheetController)
+        XCTAssertTrue(top.topLayer)
+        top.view.layoutIfNeeded()
+        XCTAssertTrue(top.scroller.writtenWhole, "top-layer scroller claimed by D14 writer")
+        XCTAssertEqual(top.scroller.contentInsetAdjustmentBehavior, .never)
+        XCTAssertFalse(top.scroller.automaticallyAdjustsScrollIndicatorInsets)
+        XCTAssertEqual(top.scroller.contentInset, .zero)
+        XCTAssertEqual(top.scroller.verticalScrollIndicatorInsets, .zero)
+        XCTAssertEqual(top.scroller.horizontalScrollIndicatorInsets, .zero)
+
+        let field = UITextField(frame: CGRect(x: 20, y: 20, width: 160, height: 36))
+        top.view.addSubview(field)
+        defer { field.removeFromSuperview() }
+        XCTAssertTrue(field.becomeFirstResponder())
+        spin { top.scroller.contentInset.bottom > 100 }
+        let covered = top.scroller.contentInset.bottom
+        XCTAssertGreaterThan(covered, 100, "top-layer keyboard overlap written via D14 writer")
+        XCTAssertEqual(top.scroller.verticalScrollIndicatorInsets.bottom, covered, accuracy: 0.5)
+        XCTAssertEqual(top.scroller.horizontalScrollIndicatorInsets.bottom, covered, accuracy: 0.5)
+        field.resignFirstResponder()
+        spin { top.scroller.contentInset.bottom < 0.5 }
+        XCTAssertEqual(top.scroller.contentInset.bottom, 0, accuracy: 0.5)
+        XCTAssertEqual(top.scroller.verticalScrollIndicatorInsets.bottom, 0, accuracy: 0.5)
+        XCTAssertEqual(top.scroller.horizontalScrollIndicatorInsets.bottom, 0, accuracy: 0.5)
+
+        // 3. Barred `DialogSheetController` with always-large title passes `inlineTitleDepth` to D14's writer.
+        p.dialogCommand("close", "painted-point")
+        spin { sheet.presentedViewController == nil && !p.menus.inTransition }
+        p.dialogCommand("close", "responsive")
+        spin { window?.rootViewController?.presentedViewController == nil && !p.menus.inTransition }
+        p.apply(wireBatch([
+            ["op": "create", "id": 60, "kind": "view", "handlers": [],
+             "props": ["id": "barred-large", "semanticTag": "dialog", "accessibilityRole": "dialog"]],
+            ["op": "frame", "id": 60, "x": 0.0, "y": 0.0, "w": 360.0, "h": 900.0],
+            ["op": "create", "id": 61, "kind": "view", "props": ["semanticTag": "header"], "handlers": []],
+            ["op": "frame", "id": 61, "x": 0.0, "y": 0.0, "w": 360.0, "h": 44.0],
+            ["op": "create", "id": 62, "kind": "text",
+             "props": ["text": "Large Title", "accessibilityRole": "heading", "ariaLevel": "1"], "handlers": []],
+            ["op": "frame", "id": 62, "x": 0.0, "y": 0.0, "w": 200.0, "h": 34.0],
+            ["op": "children", "id": 61, "ids": [62]],
+            ["op": "children", "id": 60, "ids": [61]],
+            ["op": "children", "id": 1, "ids": [60]],
+        ]))
+        p.dialogCommand("showModal", "barred-large")
+        spin { !p.menus.inTransition && window?.rootViewController?.presentedViewController != nil }
+        let nav = try XCTUnwrap(window?.rootViewController?.presentedViewController as? UINavigationController)
+        let barred = try XCTUnwrap(nav.topViewController as? DialogSheetController)
+        barred.navigationItem.largeTitleDisplayMode = .always
+        // Add extra top safe area so `safeAreaInsets.top` strictly exceeds `inlineTitleDepth` even on
+        // compact devices where UIKit keeps the bar inline, proving `place()` wires `title:` into D14's writer.
+        barred.additionalSafeAreaInsets = UIEdgeInsets(top: 30, left: 0, bottom: 0, right: 0)
+        nav.view.setNeedsLayout()
+        nav.view.layoutIfNeeded()
+        barred.view.setNeedsLayout()
+        barred.view.layoutIfNeeded()
+        let inlineDepth = try XCTUnwrap(ScrollInsetsIOS.inlineTitleDepth(for: barred.scroller, in: nav, item: barred.navigationItem))
+        XCTAssertGreaterThan(inlineDepth, 0)
+        XCTAssertLessThan(inlineDepth, barred.view.safeAreaInsets.top - 10, "inline bar depth is strictly shorter than full top safe area")
+        XCTAssertTrue(barred.scroller.writtenWhole)
+        XCTAssertEqual(barred.scroller.verticalScrollIndicatorInsets.top, inlineDepth, accuracy: 0.5,
+                       "barred large-title dialog sheet writes inline bar depth on its top indicator")
+        // Unattached navigation bar returns nil instead of 0.
+        let detachedNav = UINavigationController(rootViewController: UIViewController())
+        detachedNav.navigationBar.prefersLargeTitles = true
+        XCTAssertNil(ScrollInsetsIOS.inlineTitleDepth(for: barred.scroller, in: detachedNav, item: barred.navigationItem))
+        #if EXACT_INSPECT
+        XCTAssertEqual(ScrollInsetsIOS.foreignWrites, [], "no writer outside D14 touched the dialog scrollers")
+        #endif
+    }
+
+    /// Under legacy layout (`ownerLayout == false`), dialog scrollers remain unclaimed by D14's writer
+    /// while preserving UIKit's default indicator adjustment and top-layer keyboard bottom insets.
+    func testUnderLegacyLayoutDialogScrollersStayUnclaimed() throws {
+        guard let scene else { throw missing("scene", "a presentation completes only in a scene's window") }
+        let session = try boot(scene, ownerLayout: false), p = session.presenter
+        p.dialogCommand("showModal", "responsive")
+        spin { !p.menus.inTransition }
+        let sheet = try XCTUnwrap(window?.rootViewController?.presentedViewController as? DialogSheetController)
+        sheet.view.layoutIfNeeded()
+        XCTAssertFalse(sheet.scroller.writtenWhole)
+        XCTAssertTrue(sheet.scroller.automaticallyAdjustsScrollIndicatorInsets)
+
+        p.dialogCommand("showModal", "painted-point")
+        spin { !p.menus.inTransition }
+        let top = try XCTUnwrap(sheet.presentedViewController as? DialogSheetController)
+        top.view.layoutIfNeeded()
+        XCTAssertFalse(top.scroller.writtenWhole)
+        XCTAssertTrue(top.scroller.automaticallyAdjustsScrollIndicatorInsets)
+
+        let field = UITextField(frame: CGRect(x: 20, y: 20, width: 160, height: 36))
+        top.view.addSubview(field)
+        defer { field.removeFromSuperview() }
+        XCTAssertTrue(field.becomeFirstResponder())
+        spin { top.scroller.contentInset.bottom > 100 }
+        let covered = top.scroller.contentInset.bottom
+        XCTAssertGreaterThan(covered, 100, "legacy top-layer branch still sets keyboard bottom inset directly")
+        XCTAssertEqual(top.scroller.verticalScrollIndicatorInsets.bottom, covered, accuracy: 0.5)
+        XCTAssertFalse(top.scroller.writtenWhole)
+        field.resignFirstResponder()
+        spin { top.scroller.contentInset.bottom < 0.5 }
     }
 }
 #endif

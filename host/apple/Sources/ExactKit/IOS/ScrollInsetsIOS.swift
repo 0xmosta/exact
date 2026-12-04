@@ -256,6 +256,24 @@ package struct ScrollInsetsIOS: Equatable {
         }
     }
 
+    /// The depth of the inline bar of `navigation`'s bar, projected into `scroll`'s frame, when
+    /// `item` shows an always-large title in a visible bar whose `prefersLargeTitles` is on. `nil`
+    /// otherwise and on tvOS, which has no large titles.
+    package static func inlineTitleDepth(for scroll: UIScrollView, in navigation: UINavigationController?,
+                                         item: UINavigationItem) -> CGFloat? {
+        #if os(iOS)
+        guard let window = scroll.window, item.largeTitleDisplayMode == .always,
+              let navigation, !navigation.isNavigationBarHidden,
+              navigation.navigationBar.prefersLargeTitles else { return nil }
+        let bar = navigation.navigationBar
+        guard bar.window === window else { return nil }
+        let bottom = bar.convert(bar.bounds, to: window).minY + InlineBar.height(beside: bar)
+        return max(0, bottom - scroll.convert(scroll.bounds, to: window).minY)
+        #else
+        return nil
+        #endif
+    }
+
     /// How far an occupied depth may pass the device's band and still be the band alone: under half a pixel at 2x.
     private static let within: CGFloat = 0.25
 
@@ -350,13 +368,10 @@ extension NodeView {
     /// tvOS, which has no large titles.
     var inlineTitleDepth: CGFloat? {
         #if os(iOS)
-        guard let sv = scrollView, let window = sv.window,
-              let route = presenter?.navigation.routeSurfaces.values.first(where: { $0.collapseScroll === self }),
-              route.navigationItem.largeTitleDisplayMode == .always, let navigation = route.navigationController,
-              !navigation.isNavigationBarHidden, navigation.navigationBar.prefersLargeTitles else { return nil }
-        let bar = navigation.navigationBar
-        let bottom = bar.convert(bar.bounds, to: window).minY + InlineBar.height(beside: bar)
-        return max(0, bottom - sv.convert(sv.bounds, to: window).minY)
+        guard let sv = scrollView,
+              let route = presenter?.navigation.routeSurfaces.values.first(where: { $0.collapseScroll === self })
+        else { return nil }
+        return ScrollInsetsIOS.inlineTitleDepth(for: sv, in: route.navigationController, item: route.navigationItem)
         #else
         return nil
         #endif

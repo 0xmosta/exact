@@ -44,6 +44,9 @@ final class DialogSheetController: UIViewController, UIGestureRecognizerDelegate
     fileprivate weak var host: DialogSheets?
     /// The author's box in the top layer, not a sheet.
     let topLayer: Bool
+    /// Captured from `host.ownerLayout` at creation so teardown of weak `host`/`presenter`/`session`
+    /// never falls through to legacy inset writes on a D14-claimed scroller.
+    private let ownerLayout: Bool
     let scroller = ScrollView()
     #if os(iOS)
     /// The top layer's probe of the keyboard's top.
@@ -84,6 +87,7 @@ final class DialogSheetController: UIViewController, UIGestureRecognizerDelegate
     package init(host: DialogSheets, topLayer: Bool) {
         self.host = host
         self.topLayer = topLayer
+        self.ownerLayout = host.ownerLayout
         super.init(nibName: nil, bundle: nil)
         if topLayer {
             // Over whatever is presented, its presenter's views kept; the
@@ -470,7 +474,10 @@ final class DialogSheetController: UIViewController, UIGestureRecognizerDelegate
             let above = scroller.bounds.height
             #endif
             let covered = scroller.bounds.height - above
-            if scroller.contentInset.bottom != covered { scroller.contentInset.bottom = covered; scroller.verticalScrollIndicatorInsets.bottom = covered }
+            if !ownerLayout, scroller.contentInset.bottom != covered {
+                scroller.contentInset.bottom = covered
+                scroller.verticalScrollIndicatorInsets.bottom = covered
+            }
             let s = max(1, view.traitCollection.displayScale), size = dialog.bounds.size, port = CGSize(width: scroller.bounds.width, height: above)
             let origin = CGPoint(x: PixelGrid.round(max(0, (port.width - size.width) / 2), scale: s),
                                  y: PixelGrid.round(max(0, (port.height - size.height) / 2), scale: s))
@@ -479,7 +486,25 @@ final class DialogSheetController: UIViewController, UIGestureRecognizerDelegate
             // Children past its box (a dialog its `max-height` caps) are reached by scrolling, as on the sheet.
             let content = CGSize(width: max(port.width, origin.x + size.width),
                                  height: max(port.height, origin.y + max(size.height, Self.overflow(of: dialog))))
-            if scroller.contentSize != content { scroller.contentSize = content }
+            if ownerLayout {
+                let writeTopLayer = {
+                    let terms = ScrollInsetsIOS.Terms(reach: [0, 0, 0, 0], reserved: [nil, nil, nil, nil],
+                                                      keyboard: [0, 0, covered, 0], bandReaches: [false, false, false, false],
+                                                      container: [false, false, false, false])
+                    var rows = ScrollInsetsIOS.Rows()
+                    rows.adjustment = .never
+                    ScrollInsetsIOS.write(self.scroller, in: self.view, terms: terms, rows: rows)
+                }
+                if content.height >= scroller.contentSize.height {
+                    if scroller.contentSize != content { scroller.contentSize = content }
+                    writeTopLayer()
+                } else {
+                    writeTopLayer()
+                    if scroller.contentSize != content { scroller.contentSize = content }
+                }
+            } else if scroller.contentSize != content {
+                scroller.contentSize = content
+            }
             return
         }
         let inset = scroller.adjustedContentInset
@@ -495,6 +520,15 @@ final class DialogSheetController: UIViewController, UIGestureRecognizerDelegate
         let content = CGSize(width: max(port, origin.x + size.width),
                              height: max(box.height, origin.y + max(size.height, overflow)))
         if scroller.contentSize != content { scroller.contentSize = content }
+        if ownerLayout {
+            let terms = ScrollInsetsIOS.Terms(reach: [0, 0, 0, 0], reserved: [nil, nil, nil, nil],
+                                              keyboard: [0, 0, 0, 0], bandReaches: [true, true, true, true],
+                                              container: [true, true, true, true])
+            var rows = ScrollInsetsIOS.Rows()
+            rows.adjustment = .always
+            let title = ScrollInsetsIOS.inlineTitleDepth(for: scroller, in: navigationController, item: navigationItem)
+            ScrollInsetsIOS.write(scroller, in: view, terms: terms, rows: rows, title: title)
+        }
     }
 }
 
@@ -507,6 +541,8 @@ final class DialogSheets: NSObject, UIAdaptivePresentationControllerDelegate, Di
     var root: UIView? { presenter?.root }
     /// Whether its presenter is applying a batch, whose sync configures each sheet.
     var applying: Bool { presenter?.applying == true }
+    /// Whether its presenter's session runs under the owner layout (LLP 1123 stage 5).
+    var ownerLayout: Bool { presenter?.session?.ownerLayout == true }
     #if os(iOS)
     /// Its presenter's orientation lock, which each sheet answers.
     var orientationLock: OrientationLock? { presenter?.orientationLock }
