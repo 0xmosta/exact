@@ -130,27 +130,33 @@ pub(crate) fn populate(
     let keyframes = bridge::keyframes(plan);
     for m in rows {
         let mut patch = StyleProps::default();
-        let mut clears = String::new();
+        // A row's last binding is the rule's, as the runner resolves it
+        // (`instance/media.rs`): a clear drops the row's earlier value, and
+        // a value its earlier clear.
+        let mut clears: Vec<(StyleId, String)> = Vec::new();
         let mut written = StyleMask::default();
         for row in m.bindings.iter().map(|b| plan.binding(b)) {
             let v = crate::style::literal(plan, plan.code(row.expr))
                 .ok_or_else(|| format!("node {node_idx}: `@media` row must be literal"))?;
             let style = if bridge::unsets(row.id, &v) {
-                // A form the browser has no counterpart for clears nothing, nor does the route clearance opt-out
-                // the web has no use for (LLP 1123 D17)
                 let style = StyleId::from_bit(row.id as u32);
-                if let Some(style) = style.filter(|s| {
-                    exact_web::css::browserless_form(*s).is_none() && *s != StyleId::SafeArea
-                }) {
-                    let kw = v.as_str().unwrap_or("unset");
-                    let _ = write!(clears, "{}:{kw};", crate::style::css_property(style));
+                if let Some(style) = style {
+                    patch.clear(StyleMask::of(style));
+                    clears.retain(|(cleared, _)| *cleared != style);
+                    // A form the browser has no counterpart for clears nothing, nor does the route clearance opt-out
+                    // the web has no use for (LLP 1123 D17)
+                    if exact_web::css::browserless_form(style).is_none()
+                        && style != StyleId::SafeArea
+                    {
+                        clears.push((style, v.as_str().unwrap_or("unset").to_string()));
+                    }
                 }
                 style
             } else {
-                Some(
-                    bridge::set_binding_style(&mut patch, &row, &v, plan)
-                        .map_err(|e| format!("node {node_idx}: `@media` style error: {e:?}"))?,
-                )
+                let style = bridge::set_binding_style(&mut patch, &row, &v, plan)
+                    .map_err(|e| format!("node {node_idx}: `@media` style error: {e:?}"))?;
+                clears.retain(|(cleared, _)| *cleared != style);
+                Some(style)
             };
             if let Some(style) = style.filter(|_| native_button && row.written) {
                 written.set(style);
@@ -165,7 +171,9 @@ pub(crate) fn populate(
                 .filter(|s| s.reason == exact_web::css::NO_BROWSER_FORM)
                 .map(|s| (s.row.name().to_string(), s.reason)),
         );
-        css.push_str(&clears);
+        for (style, keyword) in clears {
+            let _ = write!(css, "{}:{keyword};", crate::style::css_property(style));
+        }
         if native_button {
             for word in button_size_words(written) {
                 let _ = write!(css, "--exact-said-{word}: ;");
@@ -348,6 +356,48 @@ component App
             ],
             "{}",
             out.css,
+        );
+    }
+
+    /// A row's last binding is the rule's: a value after a clear drops the
+    /// clear, where the clear's declaration would follow the value's and
+    /// win in the browser, and a clear after a value drops the value.
+    #[test]
+    fn a_rules_row_takes_its_last_binding() {
+        let plan = contract::compile(
+            r#"component App
+  view
+    column font-variant-numeric="tabular-nums"
+      text "12"
+        @media (min-width: 900px)
+          font="inherit"
+          font-variant-numeric="normal"
+      text "12"
+        @media (min-width: 1200px)
+          font-variant-numeric="normal"
+          font="inherit"
+"#,
+        )
+        .unwrap();
+        let out = crate::emit::emit(&plan, false, false).unwrap();
+        let rule = |query: &str| {
+            let (_, after) = out.css.split_once(query).expect(query);
+            let (_, body) = after.split_once("]{").expect(query);
+            body.split('}').next().unwrap().to_string()
+        };
+        let (value, clear) = (
+            "font-variant-numeric:normal;",
+            "font-variant-numeric:inherit;",
+        );
+        let value_last = rule("@media (min-width:900px)");
+        assert!(
+            value_last.contains(value) && !value_last.contains(clear),
+            "{value_last}"
+        );
+        let clear_last = rule("@media (min-width:1200px)");
+        assert!(
+            clear_last.contains(clear) && !clear_last.contains(value),
+            "{clear_last}"
         );
     }
 }
