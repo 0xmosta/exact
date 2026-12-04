@@ -1704,6 +1704,9 @@ On the web the page has no such budget, and a yield lets it paint mid-parse.
 
 ### A TypeScript package for the data module
 
+Use [`typescript.sources`](recipes/app-json.md#import-from-outside-the-app) in
+`app.json` to import types or values from a directory outside the app.
+
 Source capture skips dot directories at every depth in the app and in
 `typescript.sources` mounts, including `backend/.elixir_ls/` and `server/.venv/`.
 Keep source code outside those directories. Source symlinks remain refused.
