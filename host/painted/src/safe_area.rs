@@ -53,6 +53,29 @@ pub(crate) struct SafeArea {
     /// `settle_again` for the settlement to end.
     pub(crate) settling: bool,
     pub(crate) settle_again: bool,
+    /// Snapshot of the shell state and accepted owner updates from the last `apply_owner_updates`,
+    /// so `Host::project_bars` can apply stable non-fitted sheet band changes before commit layout.
+    pub(crate) owner_snapshot: Option<OwnerSnapshot>,
+}
+
+/// Per-route metadata captured alongside an accepted `OwnerUpdate` in `apply_owner_updates`.
+#[derive(Debug, Clone)]
+pub(crate) struct SettledRoute {
+    pub(crate) update: exact_kernel::OwnerUpdate,
+    pub(crate) bar_shape: Option<bool>,
+    pub(crate) sheet: Option<crate::navigation::SheetModal>,
+    pub(crate) band: [f32; 4],
+}
+
+/// Shell geometry and per-route metadata captured when `apply_owner_updates` last settled owners.
+#[derive(Debug, Clone)]
+pub(crate) struct OwnerSnapshot {
+    pub(crate) rooms: (Option<(f32, f32, f32)>, f32, (f32, f32)),
+    pub(crate) tabs_shown: bool,
+    pub(crate) window_safe: Option<[f32; 4]>,
+    pub(crate) env_safe: [f32; 4],
+    pub(crate) viewport: (f32, f32),
+    pub(crate) routes: HashMap<NodeKey, SettledRoute>,
 }
 
 impl SafeArea {

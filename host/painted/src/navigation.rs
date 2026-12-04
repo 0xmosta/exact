@@ -263,6 +263,18 @@ pub struct Projection {
     pub(crate) bands: BTreeMap<ViewId, [f32; 4]>,
     /// Each stacked route's room its own bars take, top right bottom left, without the window's insets.
     pub(crate) chrome: BTreeMap<ViewId, [f32; 4]>,
+    /// Each sheeted route's modal route key and flags (`full_size`, `fitted`).
+    pub(crate) sheet_modals: BTreeMap<ViewId, SheetModal>,
+    /// True while `project_navigation` runs `project_bars` before a commit's layout.
+    pub(crate) from_commit: bool,
+}
+
+/// Modal route metadata captured during bar projection for a route presented in a sheet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct SheetModal {
+    pub(crate) modal: exact_kernel::NodeKey,
+    pub(crate) full_size: bool,
+    pub(crate) fitted: bool,
 }
 
 impl Navigation {

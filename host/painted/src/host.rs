@@ -432,7 +432,7 @@ impl<D: DataSource> Host<D> {
         host.presence
             .layout
             .adopt(host.runner.kernel(), host.keys.keys().copied());
-        host.project_navigation();
+        host.project_navigation(false);
         host.reconcile_height_bindings();
         host.reconcile_transform_bindings();
         if let Some(registration) = region {
@@ -1011,10 +1011,11 @@ impl<D: DataSource> Host<D> {
             .kernel_mut()
             .set_env(env)
             .map_err(|e| format!("safe area: {e:?}"))?;
-        if self.navigation.bars.room.is_some()
-            && [top, right, bottom, left] != [before.top, before.right, before.bottom, before.left]
-        {
-            restyled |= self.project_bars();
+        if [top, right, bottom, left] != [before.top, before.right, before.bottom, before.left] {
+            self.safe_area.owner_snapshot = None;
+            if self.navigation.bars.room.is_some() {
+                restyled |= self.project_bars();
+            }
         }
         match self
             .runner
@@ -1106,6 +1107,7 @@ impl<D: DataSource> Host<D> {
             Err(e) => return Some(format!("viewport: {e:?}")),
         };
         self.viewport = (width, height);
+        self.safe_area.owner_snapshot = None;
         self.presence.snap = true;
         if let Some(receipt) = receipt {
             return self.commit(
@@ -1317,7 +1319,7 @@ impl<D: DataSource> Host<D> {
         for line in store_writer::submit(&app_id, writes) {
             self.runner.log(line);
         }
-        paint |= self.project_navigation();
+        paint |= self.project_navigation(!receipts.is_empty());
         // A route the commits present waits for the block the stage gives it, so it is laid out once, in that block; a
         // fitted sheet too, which the stage measures in a trial (LLP 1123, "a presented owner waits for its block", D7).
         // A shell with no bars lays out the author's sheet itself

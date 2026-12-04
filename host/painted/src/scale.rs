@@ -190,6 +190,15 @@ impl<D: DataSource> Host<D> {
             self.viewport = size;
             self.presence.snap = true;
         }
+        if size.is_some()
+            || insets.is_some()
+            || root_local.is_some()
+            || bar_safe.is_some()
+            || keyboard.is_some()
+            || fold.is_some()
+        {
+            self.safe_area.owner_snapshot = None;
+        }
         if let Some(receipt) = receipt {
             self.presence.unauthored |= restyled;
             let at_ms = self.now_ms;

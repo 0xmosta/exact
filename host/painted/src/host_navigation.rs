@@ -5,7 +5,7 @@ use super::*;
 impl<D: DataSource> Host<D> {
     // @ref LLP 1038 D6/D7/D11 — no batch consumer on this host. Keep the
     // last coalesced op for inspection; navigation's agent section stays unavailable.
-    pub(super) fn project_navigation(&mut self) -> bool {
+    pub(super) fn project_navigation(&mut self, will_layout: bool) -> bool {
         let mut changed = false;
         if let Some(change) = self.runner.take_router_change() {
             self.router_op = Some(change);
@@ -28,7 +28,10 @@ impl<D: DataSource> Host<D> {
         for line in self.navigation.sync(self.runner.kernel(), &navigation) {
             self.runner.log(line);
         }
-        changed | self.project_bars()
+        self.navigation.bars.from_commit = will_layout;
+        let bars = self.project_bars();
+        self.navigation.bars.from_commit = false;
+        changed | bars
     }
 
     /// The last router op; this host has no foreign batch consumer.

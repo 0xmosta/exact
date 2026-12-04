@@ -1234,3 +1234,207 @@ fn a_fitted_sheet_over_a_vertical_hinge_updates_on_window_resize() {
     assert_eq!(update.band, Some([SHEET_HANDLE, 0.0, FOOT, 0.0]));
     assert!(p.host().kernel().safe_area_unsettled().is_empty());
 }
+
+/// Under the owner layout, toggling a non-fitted, non-full-size sheet's grabber applies its
+/// updated band in `project_bars` before commit layout so the toggle settles in a single layout
+/// pass while keeping `sync_reach` scroll claims and pushed/barred sheet routes coherent.
+#[test]
+fn under_the_owner_layout_a_sheet_grabber_toggle_lays_out_once() {
+    let source = APP
+        .replace(
+            "  action back",
+            "  state hidden = false\n  action toggle\n    hidden = !hidden\n  action back",
+        )
+        .replace(
+            "testId=\"route-info\"",
+            "navigationGrabber=(hidden ? \"hidden\" : \"visible\") testId=\"route-info\"",
+        )
+        .replace(
+            "text \"About\" testId=\"info-body\"",
+            "scroll flex=1 testId=\"sheet-scroll\"\n              column height=900\n                button press=toggle testId=\"toggle\" width=70 height=44\n                  text \"Toggle\"",
+        )
+        .replace(
+            "text \"Settings, inside the sheet\" testId=\"settings-body\"",
+            "header display=\"flex\" flex-direction=\"row\" align-items=\"center\"\n              h1\n                text \"Prefs\"\n              text \"Sub\"\n            button press=toggle testId=\"toggle-pushed\" width=70 height=44\n              text \"Toggle\"",
+        );
+    let mut p = phone_source(&source);
+    p.host.runner_mut().kernel_mut().set_owner_layout(true);
+    tap(&mut p, "open-info");
+    after(&mut p, 1000.0);
+    let top = p.top_sheet().unwrap().1 .1;
+    let scroll_key = p.host().kernel().node(id(&p, "sheet-scroll")).unwrap().key;
+    assert!(grip(&mut p, top));
+    assert!(near(rect(&mut p, "toggle").1, top + SHEET_HANDLE));
+    assert!(near(
+        p.host().safe_area.scroll_claim(scroll_key).unwrap().insets[0],
+        SHEET_HANDLE
+    ));
+
+    // Hiding the grabber lowers the sheet band from SHEET_HANDLE to 0 in one layout and updates reach/claims.
+    let layouts = p.host.layout_calls;
+    let toggle = id(&p, "toggle");
+    assert_eq!(p.host.dispatch_at(toggle, Event::Press, p.host.now()), None);
+    assert_eq!(p.after_commit(), None);
+    after(&mut p, 0.0);
+    assert!(near(rect(&mut p, "toggle").1, top));
+    assert_eq!(p.host.layout_calls, layouts + 1);
+    assert!(!grip(&mut p, top));
+    let claim_off = p.host().safe_area.scroll_claim(scroll_key);
+    assert!(near(claim_off.map_or(0.0, |c| c.insets[0]), 0.0));
+    assert!(!p.host().kernel().facts_await_layout());
+    assert!(p.host().kernel().safe_area_unsettled().is_empty());
+
+    // Showing the grabber again restores SHEET_HANDLE in one layout too.
+    let layouts = p.host.layout_calls;
+    let toggle = id(&p, "toggle");
+    assert_eq!(p.host.dispatch_at(toggle, Event::Press, p.host.now()), None);
+    assert_eq!(p.after_commit(), None);
+    after(&mut p, 0.0);
+    assert!(near(rect(&mut p, "toggle").1, top + SHEET_HANDLE));
+    assert_eq!(p.host.layout_calls, layouts + 1);
+    assert!(grip(&mut p, top));
+    assert!(near(
+        p.host().safe_area.scroll_claim(scroll_key).unwrap().insets[0],
+        SHEET_HANDLE
+    ));
+
+    // A route pushed inside the sheet with a projected subtitled header also settles in one layout.
+    tap(&mut p, "open-settings");
+    after(&mut p, 1000.0);
+    let pushed_y_on = rect(&mut p, "toggle-pushed").1;
+    let layouts = p.host.layout_calls;
+    let toggle_pushed = id(&p, "toggle-pushed");
+    assert_eq!(
+        p.host
+            .dispatch_at(toggle_pushed, Event::Press, p.host.now()),
+        None
+    );
+    assert_eq!(p.after_commit(), None);
+    after(&mut p, 0.0);
+    assert!(near(
+        rect(&mut p, "toggle-pushed").1,
+        pushed_y_on - SHEET_HANDLE
+    ));
+    assert_eq!(p.host.layout_calls, layouts + 1);
+}
+
+/// Multi-commit `navigationFullSizeContent` -> grabber toggles before `after_commit()` must not
+/// poison `observed-max` with a stale `sheet_top_insets` sum, and window changes / fitted sheets /
+/// full-size sheets must bypass the pre-apply snapshot cleanly.
+#[test]
+fn under_the_owner_layout_sheet_band_preapply_skips_stale_full_size_window_and_fitted() {
+    let source = r##"routes nav
+  home "/"
+    info "/info"
+shape Vp
+  width: number
+component App
+  state full = true
+  state grabber = "hidden"
+  state fitted = false
+  resource vp = exactViewport() as shape Vp
+  action open(url: string)
+    nav = push(nav, url)
+  action dropFull
+    full = false
+  action showGrabber
+    grabber = "visible"
+  action hideGrabber
+    grabber = "hidden"
+  action makeFitted
+    fitted = true
+  action back
+    nav = back(nav)
+  view
+    main navigationKey=`${top(nav).id}` navigationBack="back" viewport-fit="cover" width="100%" height="100%"
+      for e in stack(nav) key=e.id
+        if e.name == "home"
+          column navigationKey=`${e.id}` testId="route-home" position="absolute" inset=0 background-color="#ffffff"
+            text `${vp.width}` testId="vp-w"
+            button press=open("/info") testId="open-info" height=40
+              text "About"
+        if e.name == "info"
+          column navigationKey=`${e.id}` navigationPresentation="modal" navigationDetent=(fitted ? "fit-content" : "large") navigationFullSizeContent=(full ? "true" : "false") navigationGrabber=grabber -exact-safe-area-ignore="container top" testId="route-info" position="absolute" inset=0
+            box -exact-safe-area-track="observed-max" padding-top="var(--exact-layout-margins-inset-top)" testId="tracked"
+              button press=dropFull testId="drop-full" width=70 height=44
+                text "DropFull"
+              button press=showGrabber testId="show-grabber" width=70 height=44
+                text "ShowGrabber"
+              button press=hideGrabber testId="hide-grabber" width=70 height=44
+                text "HideGrabber"
+              button press=makeFitted testId="make-fitted" width=70 height=44
+                text "MakeFitted"
+"##;
+    let mut p = phone_source(source);
+    p.host.runner_mut().kernel_mut().set_owner_layout(true);
+    tap(&mut p, "open-info");
+    after(&mut p, 1000.0);
+    // Start full-size with hidden grabber; verify top overlap is recorded on the modal.
+    let modal_key = p.host().kernel().node(id(&p, "route-info")).unwrap().key;
+    let status_overlap = p
+        .host()
+        .bars()
+        .sheet_top_insets
+        .get(&modal_key)
+        .copied()
+        .unwrap_or(0.0);
+    assert!(
+        status_overlap > 0.0,
+        "full-size sheet must overlap status bar"
+    );
+
+    // Two commits before `after_commit()`: commit 1 turns full-size off (leaving sheet_top_insets
+    // stale until sync_sheet_top_insets), commit 2 turns grabber on. Pre-apply must skip so
+    // `observed-max` never latches `status_overlap + SHEET_HANDLE`.
+    let drop_id = id(&p, "drop-full");
+    let show_id = id(&p, "show-grabber");
+    assert_eq!(
+        p.host.dispatch_at(drop_id, Event::Press, p.host.now()),
+        None
+    );
+    assert_eq!(
+        p.host.dispatch_at(show_id, Event::Press, p.host.now()),
+        None
+    );
+    assert_eq!(p.after_commit(), None);
+    after(&mut p, 0.0);
+    let tracked_y = rect(&mut p, "tracked").1;
+    let drop_y = rect(&mut p, "drop-full").1;
+    // Tracked box observes the top band under `-exact-safe-area-ignore="container top"`:
+    // observed-max holds `max(status_overlap, SHEET_HANDLE)`, never poisoned to `status_overlap + SHEET_HANDLE`.
+    let expected_max = status_overlap.max(SHEET_HANDLE);
+    assert!(
+        near(drop_y - tracked_y, expected_max),
+        "observed-max must hold {expected_max}, not stale sum {}: tracked_y={tracked_y}, drop_y={drop_y}",
+        status_overlap + SHEET_HANDLE
+    );
+    assert!(near(
+        p.host().bars().bands.get(&id(&p, "route-info")).unwrap()[0],
+        SHEET_HANDLE
+    ));
+
+    // A window change (with exactViewport() reader committing inside set_window_view) clears the
+    // snapshot before commit layout so stale bounds/insets are never paired with the new band.
+    assert_eq!(
+        p.set_window(Window {
+            size: (916.0, 412.0),
+            bars: [24.0, 0.0, 24.0, 0.0],
+            cutout: [0.0, 0.0, 0.0, 44.0],
+            ..WINDOW
+        }),
+        None
+    );
+    after(&mut p, 0.0);
+    assert!(p.host().kernel().safe_area_unsettled().is_empty());
+
+    // Fitted sheet toggling grabber settles cleanly via its trial path.
+    tap(&mut p, "make-fitted");
+    after(&mut p, 1000.0);
+    tap(&mut p, "hide-grabber");
+    after(&mut p, 0.0);
+    assert!(near(
+        p.host().bars().bands.get(&id(&p, "route-info")).unwrap()[0],
+        0.0
+    ));
+    assert!(p.host().kernel().safe_area_unsettled().is_empty());
+}

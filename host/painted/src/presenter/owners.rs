@@ -361,12 +361,62 @@ impl<D: DataSource> Presenter<D> {
         self.host.safe_area.owner_anchors = (anchors.into_iter())
             .map(|a| (a, self.anchor_scroll(a)))
             .collect();
+        let (rooms, tabs_shown, window_safe, env_safe, viewport) = {
+            let bars = self.host.bars();
+            let env = self.host.kernel().arena().env();
+            (
+                (bars.room, bars.subtitled_above, bars.sheet_above),
+                bars.tabs.is_some(),
+                bars.window_safe,
+                [env.top, env.right, env.bottom, env.left],
+                self.host.viewport(),
+            )
+        };
+        let mut route_meta = Vec::with_capacity(updates.len());
+        {
+            let bars = self.host.bars();
+            let kernel = self.host.kernel();
+            for (id, _) in &updates {
+                let key = kernel.node(*id).map(|n| n.key);
+                let bar_shape = bars
+                    .routes
+                    .iter()
+                    .find(|r| r.route == *id)
+                    .map(|r| r.subtitle.is_some());
+                let sheet = bars.sheet_modals.get(id).copied();
+                let band = bars.bands.get(id).copied();
+                route_meta.push((key, bar_shape, sheet, band));
+            }
+        }
         let kernel = self.host.runner_mut().kernel_mut();
         let mut owed = false;
-        for (id, update) in updates {
-            owed |= kernel.update_owner(id, update).unwrap_or(false);
+        let mut routes = std::collections::HashMap::with_capacity(updates.len());
+        for ((id, update), (key, bar_shape, sheet, band)) in updates.into_iter().zip(route_meta) {
+            if let Ok(changed) = kernel.update_owner(id, update.clone()) {
+                owed |= changed;
+                if let (Some(key), Some(band)) = (key, band) {
+                    routes.insert(
+                        key,
+                        crate::safe_area::SettledRoute {
+                            update,
+                            bar_shape,
+                            sheet,
+                            band,
+                        },
+                    );
+                }
+            }
         }
-        owed || kernel.facts_await_layout()
+        let await_layout = kernel.facts_await_layout();
+        self.host.safe_area.owner_snapshot = Some(crate::safe_area::OwnerSnapshot {
+            rooms,
+            tabs_shown,
+            window_safe,
+            env_safe,
+            viewport,
+            routes,
+        });
+        owed || await_layout
     }
 
     /// Under the owner layout, after a scroll: the split decided again and each owner's update sent again where the

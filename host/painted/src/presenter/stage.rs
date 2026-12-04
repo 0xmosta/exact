@@ -51,7 +51,7 @@ mod touch;
 mod zoom;
 
 use authored::{keys_above, Authored, Pose, Top};
-pub(in crate::presenter) use detents::sheet_full_size;
+pub(crate) use detents::sheet_full_size;
 pub use detents::SHEET_HANDLE;
 use detents::{
     fits, initial_rest, reconcile_index, resolve_sheet_stops, sheet_corners, Fitted, SHEET_CORNER,
