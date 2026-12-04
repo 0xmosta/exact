@@ -26,9 +26,35 @@ internal class Timeline(val entries: List<Entry>) {
         /** A failed refresh is tried again this much later (ms), as on iOS. */
         const val RETRY = 15 * 60_000.0
 
+        /** Maximum encoded UTF-8 byte length of a timeline JSON payload (1 MiB). */
+        const val MAX_JSON_BYTES = 1 shl 20
+
+        /** Count UTF-8 bytes without allocating a copy, short-circuiting past [MAX_JSON_BYTES]. */
+        internal fun exceedsMaxBytes(json: String): Boolean {
+            if (json.length > MAX_JSON_BYTES) return true
+            var bytes = 0
+            var i = 0
+            val n = json.length
+            while (i < n) {
+                val c = json[i].code
+                when {
+                    c < 0x80 -> bytes += 1
+                    c < 0x800 -> bytes += 2
+                    c in 0xD800..0xDBFF && i + 1 < n && json[i + 1].code in 0xDC00..0xDFFF -> {
+                        bytes += 4
+                        i++
+                    }
+                    else -> bytes += 3
+                }
+                if (bytes > MAX_JSON_BYTES) return true
+                i++
+            }
+            return false
+        }
+
         /** Whether a refresh explicitly answered an empty timeline `[]` (no entries to display), without parsing or copying large JSON. */
         fun isEmptyArray(json: String): Boolean {
-            if (json.length > 1 shl 20) return false
+            if (exceedsMaxBytes(json)) return false
             var start = 0
             var end = json.length - 1
             while (start <= end && json[start].isWhitespace()) start++
@@ -43,7 +69,7 @@ internal class Timeline(val entries: List<Entry>) {
         /** A refresh's answer, admitted as Apple admits it (`Timeline.swift`): 1 to 100 entries within 1 MiB, dates
          * finite and strictly increasing. Throws what it refuses. */
         fun admit(json: String): Timeline {
-            if (json.length > 1 shl 20) throw IllegalArgumentException("a timeline over 1 MiB")
+            if (exceedsMaxBytes(json)) throw IllegalArgumentException("a timeline over 1 MiB")
             val parsed = runCatching { JSONArray(json) }.getOrElse {
                 throw IllegalArgumentException(runCatching { JSONObject(json).getString("error") }.getOrDefault("not a timeline"))
             }

@@ -60,6 +60,7 @@ internal object Widgets {
         worker.post {
             try {
                 if (SystemClock.elapsedRealtime() - received < DEADLINE) run(app, kind, refresh, ids)
+                else evictIfInvalidated(app, kind)
             } catch (e: Throwable) {
                 Log.e(TAG, "widget $kind", e)
             } finally {
@@ -67,6 +68,24 @@ internal object Widgets {
                 finish.run()
             }
         }
+    }
+
+    /** Fast fail-closed eviction when a queued broadcast expired past [DEADLINE] behind busy work. */
+    private fun evictIfInvalidated(context: Context, kind: String) {
+        val store = Store(context, kind)
+        val rev = store.currentRevision()
+        if (rev != null && !store.isRevisionStale(rev)) return
+        store.clear()
+        val manager = AppWidgetManager.getInstance(context)
+        val provider = providerOf(context, kind)
+        if (provider != null) {
+            val allPlaced = manager.getAppWidgetIds(ComponentName(context, provider))
+            for (id in allPlaced) {
+                publishUnavailable(context, manager, kind, id)
+                Store.saveInstant(context, id, null)
+            }
+        }
+        alarm(context, kind, System.currentTimeMillis().toDouble() + Timeline.RETRY)
     }
 
     private fun run(context: Context, kind: String, refresh: Boolean, ids: IntArray?) {
@@ -93,7 +112,8 @@ internal object Widgets {
                 val budget = if (warm) WARM else COLD
                 warm = true
                 val answer = runCatching {
-                    Native.timeline(dir(context), kind.toByteArray(), now, budget).decodeToString()
+                    val raw = Native.timeline(dir(context), kind.toByteArray(), now, budget)
+                    if (raw.size > Timeline.MAX_JSON_BYTES) """{"error":"a timeline over 1 MiB"}""" else raw.decodeToString()
                 }.getOrElse { e ->
                     Log.w(TAG, "widget $kind: native timeline failed: $e")
                     """{"error":"native timeline failed"}"""
@@ -258,6 +278,11 @@ internal object Widgets {
         } catch (e: RuntimeException) {
             Log.w(TAG, "widget $kind #$id: updateAppWidget: $e")
             if (mustReplace) publishUnavailable(context, manager, kind, id)
+            return null
+        }
+        if (store.currentRevision() != expectedRevision) {
+            Log.w(TAG, "widget $kind #$id: app-revision changed during publication; replacing with unavailable")
+            publishUnavailable(context, manager, kind, id)
             return null
         }
         return next
@@ -438,9 +463,9 @@ internal class Store(private val context: Context, private val kind: String) {
     private fun readRaw(): JSONObject? = runCatching { JSONObject(file.readText()) }.getOrNull()
 
     private fun read(revision: String? = currentRevision()): JSONObject? {
-        if (revision == null) return null
+        if (revision.isNullOrEmpty()) return null
         return readRaw()?.takeIf {
-            it.optString("cohort") == cohort(context) && it.optString("revision") == revision
+            it.optString("cohort") == cohort(context) && it.has("revision") && it.optString("revision") == revision
         }
     }
 
@@ -448,8 +473,8 @@ internal class Store(private val context: Context, private val kind: String) {
 
     fun isRevisionStale(revision: String? = currentRevision()): Boolean {
         val raw = readRaw() ?: return false
-        if (revision == null) return true
-        return raw.optString("cohort") != cohort(context) || raw.optString("revision") != revision
+        if (revision.isNullOrEmpty()) return true
+        return raw.optString("cohort") != cohort(context) || !raw.has("revision") || raw.optString("revision") != revision
     }
 
     fun isUnavailable(revision: String? = currentRevision()): Boolean = read(revision)?.optBoolean("unavailable", false) == true
@@ -459,17 +484,21 @@ internal class Store(private val context: Context, private val kind: String) {
 
     fun due(revision: String? = currentRevision()): Double = read(revision)?.optDouble("due", 0.0) ?: 0.0
 
-    fun keep(timeline: Timeline, due: Double, revision: String = currentRevision() ?: "") = write(
-        JSONObject()
-            .put("cohort", cohort(context))
-            .put("revision", revision)
-            .put("timeline", org.json.JSONArray(timeline.json()))
-            .put("due", due),
-    )
+    fun keep(timeline: Timeline, due: Double, revision: String = currentRevision() ?: "") {
+        if (revision.isEmpty()) return
+        write(
+            JSONObject()
+                .put("cohort", cohort(context))
+                .put("revision", revision)
+                .put("timeline", org.json.JSONArray(timeline.json()))
+                .put("due", due),
+        )
+    }
 
     fun retry(due: Double, revision: String = currentRevision() ?: "", unavailable: Boolean = false) {
+        if (revision.isEmpty()) return
         val current = readRaw()?.takeIf {
-            it.optString("cohort") == cohort(context) && it.optString("revision") == revision
+            it.optString("cohort") == cohort(context) && it.has("revision") && it.optString("revision") == revision
         }
         val next = if (unavailable) {
             JSONObject()
@@ -504,12 +533,39 @@ internal class Store(private val context: Context, private val kind: String) {
             return "${info.longVersionCode}-${info.lastUpdateTime}"
         }
 
-        /** Current app revision token: `null` when a store drain is pending or marker is corrupt/empty, `""` when absent, non-blank token when present. */
+        /** Current app revision token: `null` when a store write or drain is pending or marker is corrupt/empty,
+         * else a non-empty token (initializing one atomically without overwriting concurrent app writes if absent). */
         private fun appRevision(context: Context): String? {
             val dir = root(context)
-            if (File(dir, "store-drain-pending").exists()) return null
+            if (File(dir, "store-write-pending").exists() || File(dir, "store-drain-pending").exists()) return null
             val f = File(dir, "app-revision")
-            if (!f.exists()) return ""
+            if (!f.exists()) {
+                val initToken = java.util.UUID.randomUUID().toString()
+                val tmp = File(dir, ".app-revision-init-$initToken.tmp")
+                val initialized = runCatching {
+                    tmp.writeText(initToken)
+                    try {
+                        java.nio.file.Files.createLink(f.toPath(), tmp.toPath())
+                        true
+                    } catch (_: java.nio.file.FileAlreadyExistsException) {
+                        true
+                    } catch (_: Throwable) {
+                        // Fall back to exclusive create when the filesystem or SELinux denies hard links.
+                        try {
+                            java.nio.file.Files.newByteChannel(
+                                f.toPath(),
+                                java.nio.file.StandardOpenOption.CREATE_NEW,
+                                java.nio.file.StandardOpenOption.WRITE,
+                            ).use { ch -> ch.write(java.nio.ByteBuffer.wrap(initToken.toByteArray())) }
+                            true
+                        } catch (_: java.nio.file.FileAlreadyExistsException) {
+                            true
+                        }
+                    }
+                }.getOrDefault(false)
+                tmp.delete()
+                if (!initialized && !f.exists()) return null
+            }
             return runCatching { f.readText().trim().ifEmpty { null } }.getOrNull()
         }
 

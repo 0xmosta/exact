@@ -573,6 +573,7 @@ fn lines(
         return Vec::new();
     }
     let paragraph = text.borrow_mut().paragraph(&spec, Some(width));
+    let paragraph_public = inherited_public(kernel, n);
     let inherited_dec = ancestor_decoration(kernel, n);
     let mut meta = Vec::new();
     run_meta(kernel, n, inherited_dec, None, false, true, &mut meta);
@@ -596,15 +597,31 @@ fn lines(
             .iter()
             .map(|g| g.x)
             .fold(f32::INFINITY, f32::min);
-        // Each canonical run's byte range in this line, in logical order.
-        let mut spans: Vec<(usize, usize, usize)> = Vec::new();
+        let run_ranges = paragraph.line_run_ranges(line.line_i);
+        // Each emitted run's byte range and effective privacy in logical order.
+        // Any glyph cluster spanning a privacy boundary (e.g. a cross-run Arabic ligature)
+        // inherits the strictest privacy overlapping its source bytes so private text never leaks.
+        let mut spans: Vec<(usize, usize, usize, Option<&'static str>)> = Vec::new();
         let mut logical: Vec<_> = kept().collect();
         logical.sort_by_key(|g| g.start);
         for g in logical {
             let (a, b) = (g.start as usize - start, g.end as usize - start);
+            let run_idx = g.run(line.run_base);
+            let priv_override = effective_span_privacy(
+                &run_ranges,
+                g.start as usize,
+                g.end as usize,
+                run_idx,
+                &meta,
+                paragraph_public,
+            );
             match spans.last_mut() {
-                Some((run, _, e)) if *run == g.run(line.run_base) => *e = (*e).max(b),
-                _ => spans.push((g.run(line.run_base), a, b)),
+                Some((run, _, e, prev_priv))
+                    if *run == run_idx && *prev_priv == priv_override && a <= *e =>
+                {
+                    *e = (*e).max(b);
+                }
+                _ => spans.push((run_idx, a, b, priv_override)),
             }
         }
         let units = |bytes: usize| {
@@ -616,13 +633,19 @@ fn lines(
         let runs: Vec<Value> = spans
             .iter()
             .enumerate()
-            .filter_map(|(i, &(run, a, b))| {
+            .filter_map(|(i, &(run, a, b, priv_override))| {
                 let r = paragraph.runs().get(run)?;
                 let takes = ellipsis && i == last;
+                let abs_a = start + a;
+                let abs_b = start + b;
                 let glyphs = || {
-                    line.glyphs
-                        .iter()
-                        .filter(move |g| g.run(line.run_base) == run || (takes && g.start == g.end))
+                    line.glyphs.iter().filter(move |g| {
+                        (g.start != g.end
+                            && g.run(line.run_base) == run
+                            && (g.start as usize) < abs_b
+                            && (g.end as usize) > abs_a)
+                            || (takes && g.start == g.end)
+                    })
                 };
                 let size = glyphs().next().map_or(r.size, |g| g.font_size);
                 let from = glyphs().map(|g| g.x).fold(f32::INFINITY, f32::min);
@@ -657,7 +680,7 @@ fn lines(
                 if family != "sans-serif" {
                     item.insert("family".into(), family.into());
                 }
-                if let Some(privacy) = run_info.and_then(|r| r.privacy) {
+                if let Some(privacy) = priv_override {
                     item.insert("privacy".into(), privacy.into());
                 }
                 if run_info.is_some_and(|r| r.hidden) {
@@ -773,6 +796,67 @@ fn run_meta(
     }
 }
 
+fn inherited_public(kernel: &Kernel, n: &NodeRef<'_>) -> bool {
+    if let Some(p) = privacy_word(n) {
+        return p == "public";
+    }
+    let mut cur = n.parent;
+    while let Some(id) = cur {
+        let Some(node) = kernel.node(id) else { break };
+        if let Some(p) = privacy_word(&node) {
+            return p == "public";
+        }
+        cur = node.parent;
+    }
+    false
+}
+
+/// Effective privacy for a glyph covering `g_start..g_end` in `line.text`: if
+/// shaping merged characters from multiple source runs (e.g. a ligature across
+/// a public/private boundary), return the strictest overlapping privacy.
+fn effective_span_privacy(
+    run_ranges: &[(std::ops::Range<usize>, usize)],
+    g_start: usize,
+    g_end: usize,
+    fallback_run: usize,
+    meta: &[RunMeta],
+    paragraph_public: bool,
+) -> Option<&'static str> {
+    let base = meta
+        .get(fallback_run)
+        .or_else(|| (meta.len() == 1).then(|| &meta[0]))
+        .and_then(|r| r.privacy);
+    let mut saw_sensitive = base == Some("sensitive");
+    let mut saw_private = base == Some("private");
+    let mut saw_inherited_private = base.is_none() && !paragraph_public;
+    let mut overlapped = false;
+    for (range, idx) in run_ranges {
+        if range.start < g_end && g_start < range.end {
+            overlapped = true;
+            let p = meta
+                .get(*idx)
+                .or_else(|| (meta.len() == 1).then(|| &meta[0]))
+                .and_then(|r| r.privacy);
+            match p {
+                Some("sensitive") => saw_sensitive = true,
+                Some("private") => saw_private = true,
+                None if !paragraph_public => saw_inherited_private = true,
+                _ => {}
+            }
+        }
+    }
+    if !overlapped {
+        return base;
+    }
+    if saw_sensitive {
+        Some("sensitive")
+    } else if saw_private || (saw_inherited_private && base == Some("public")) {
+        Some("private")
+    } else {
+        base
+    }
+}
+
 /// Resolve a plan font stack id into its generic family (`sans-serif`, `serif`,
 /// `monospace`). Bundled `@font-face` faces are refused by snapshot admission.
 fn resolve_font(plan: &Plan, family_index: u16) -> &'static str {
@@ -787,6 +871,7 @@ fn resolve_font(plan: &Plan, family_index: u16) -> &'static str {
             StackMemberKind::SansSerif
             | StackMemberKind::UiSansSerif
             | StackMemberKind::SystemUi
+            | StackMemberKind::AppleSystem
             | StackMemberKind::UiRounded => return "sans-serif",
             StackMemberKind::Family => {}
         }

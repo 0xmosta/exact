@@ -225,6 +225,10 @@ fn read_confined_refuses_symlinks_at_root_intermediate_and_leaf_and_enforces_cap
     std::fs::create_dir_all(root.join(".exact-staging")).unwrap();
     std::fs::write(root.join(".exact-staging/temp.bin"), b"staged").unwrap();
     assert!(read_confined(&root, ".exact-staging/temp.bin", 64).is_none());
+    assert!(read_confined(&root, ".EXACT-STAGING/temp.bin", 64).is_none());
+    assert!(read_confined(&root, "sub/photo?.png", 64).is_none());
+    assert!(read_confined(&root, "sub/CON.png", 64).is_none());
+    assert!(read_confined(&root, "sub/CONIN$.png", 64).is_none());
 
     #[cfg(unix)]
     {
@@ -270,4 +274,38 @@ component Card
     assert_eq!(runs[1]["privacy"], "private", "{}", runs[1]);
     assert_eq!(runs[2]["hidden"], true, "{}", runs[2]);
     assert_eq!(children[1]["privacy"], "sensitive", "{}", children[1]);
+}
+
+#[test]
+fn cross_run_arabic_ligature_inherits_private_privacy() {
+    let src = r#"shape Props
+  secret: string
+component Card
+  props
+    secret: string
+  view
+    column data-privacy="public"
+      text data-privacy="public"
+        text "ل"
+        text secret data-privacy="private"
+"#;
+    let plan = compile_widget("lig", src, json!({"secret": "ا"}));
+    let envelope = render_envelope(&plan, "lig", (200.0, 200.0));
+    let line = &envelope["sizes"][0]["root"]["children"][0]["lines"][0];
+    assert_eq!(line["text"], "لا", "{line}");
+    let runs = line["runs"].as_array().unwrap();
+    assert!(!runs.is_empty(), "{line}");
+    // Any run covering the private alef (UTF-16 index 1) — including a single joined lam-alef
+    // ligature glyph spanning 0..2 — must carry private privacy so Android redacts it on keyguard.
+    let alef_runs: Vec<&Value> = runs
+        .iter()
+        .filter(|r| r["start"].as_u64().unwrap() < 2 && r["end"].as_u64().unwrap() > 1)
+        .collect();
+    assert!(!alef_runs.is_empty(), "{line}");
+    for r in alef_runs {
+        assert_eq!(
+            r["privacy"], "private",
+            "cross-run ligature covering private text must be private: {line}"
+        );
+    }
 }

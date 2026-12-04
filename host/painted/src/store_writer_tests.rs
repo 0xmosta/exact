@@ -749,6 +749,51 @@ fn widget_revision_advances_uniquely_for_partial_and_storage_only_commits() {
     let rev5 = read_rev().expect("retry after direct marker failure writes fresh app-revision");
     assert_ne!(rev4, rev5);
 
+    // Invalidate-before-mutating: submitting a write creates `store-write-pending` synchronously
+    // BEFORE the background writer mutates disk, keeps it while any write is blocked/in-flight,
+    // and removes it only after advancing `app-revision` once the write commits cleanly.
+    let pending_path = widget_dir.join("store-write-pending");
+    assert!(!pending_path.exists());
+    let pending_app = "test.exact.store-writer-pending-order";
+    block_kept(pending_app, true);
+    allow(Some(0));
+    assert!(submit(pending_app, vec![write("exact.kept.token", Some("a"))]).is_empty());
+    assert!(
+        pending_path.exists(),
+        "submit must arm store-write-pending before disk mutation begins"
+    );
+    allow(None);
+    assert!(
+        !drain_clean(Duration::from_secs(10)),
+        "drain_clean stays false while write is blocked"
+    );
+    assert!(
+        pending_path.exists(),
+        "store-write-pending must remain on disk while failed write is pending"
+    );
+    block_kept(pending_app, false);
+    assert!(
+        drain_clean(Duration::from_secs(10)),
+        "drain_clean succeeds once blocked write retries cleanly"
+    );
+    assert!(
+        !pending_path.exists(),
+        "store-write-pending clears once app-revision advances after clean drain"
+    );
+    let rev6 = read_rev().expect("clean retry advances app-revision");
+    assert_ne!(rev5, rev6);
+
+    // Direct secret begin/end ordering: begin arms store-write-pending immediately; failed end
+    // keeps it on disk and fails drain_clean closed until retried cleanly.
+    crate::snapshot::begin_widget_store_write();
+    assert!(pending_path.exists());
+    assert!(!crate::snapshot::end_widget_store_write(false));
+    assert!(pending_path.exists());
+    assert!(drain_clean(Duration::from_secs(10)));
+    assert!(!pending_path.exists());
+    let rev7 = read_rev().expect("drain_clean recovers leftover store-write-pending");
+    assert_ne!(rev6, rev7);
+
     // When rename fails on an existing app-revision (e.g. target is a directory or read-only dir),
     // truncating a writable existing marker leaves it 0-byte (fail-closed), never absent.
     #[cfg(unix)]

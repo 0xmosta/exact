@@ -44,6 +44,18 @@ pub(super) struct FlowSource {
     faces: Vec<Face>,
 }
 impl FlowSource {
+    pub(super) fn run_ranges(&self) -> Vec<(Range<usize>, usize)> {
+        let mut out = Vec::with_capacity(self.run_ends.len());
+        let mut prev = 0;
+        for (i, &end) in self.run_ends.iter().enumerate() {
+            if end > prev {
+                out.push((prev..end, i));
+                prev = end;
+            }
+        }
+        out
+    }
+
     pub(super) fn capacity_bytes(&self) -> usize {
         self.faces.capacity() * std::mem::size_of::<Face>()
             + self.hyphen.capacity() * std::mem::size_of::<LayoutGlyph>()

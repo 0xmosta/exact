@@ -1317,6 +1317,31 @@ pub struct LayoutRun<'a> {
     pub rooms: &'a [lines::LayoutRoom],
 }
 
+pub(super) fn line_run_ranges(
+    p: &Paragraph,
+    line_i: usize,
+) -> Vec<(std::ops::Range<usize>, usize)> {
+    if p.flow.as_ref().is_some_and(|f| !f.incomplete) {
+        if let Some(flow_src) = p.source.flow.borrow().as_ref() {
+            return flow_src.run_ranges();
+        }
+    }
+    let total: usize = p
+        .source
+        .spec
+        .runs
+        .iter()
+        .filter(|r| r.inline.is_none())
+        .map(|r| r.text.len())
+        .sum();
+    let pieces = hard_lines(&p.source.spec, 0..total);
+    pieces
+        .into_iter()
+        .nth(line_i)
+        .map(|(_, _, runs, _, _)| runs)
+        .unwrap_or_default()
+}
+
 pub(super) struct Runs<'a> {
     paragraph: &'a Paragraph,
     index: usize,

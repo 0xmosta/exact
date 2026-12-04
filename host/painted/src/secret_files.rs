@@ -81,16 +81,15 @@ impl Backend for EncryptedFiles {
     }
 
     fn write(&self, name: &str, value: Option<&str>) -> Result<(), String> {
-        let mut mutated = false;
+        // Invalidate widgets BEFORE mutating disk so a crash or failed sync never leaves a stale cache valid.
+        crate::snapshot::begin_widget_store_write();
         let res = self.locked(|sealed| {
             if let Some(value) = value {
                 let encrypted = self.crypt(1, name, value)?;
                 sealed.set(name, &encrypted).map_err(|e| e.to_string())?;
-                mutated = true;
                 exact_data::secrets::sync_directory_chain(&self.root.join("secrets-encrypted"))
             } else {
                 sealed.forget(name).map_err(|e| e.to_string())?;
-                mutated = true;
                 let dir = self.root.join("secrets-encrypted");
                 if dir.exists() {
                     exact_data::secrets::sync_directory_chain(&dir)?;
@@ -98,10 +97,7 @@ impl Backend for EncryptedFiles {
                 Ok(())
             }
         });
-        // Notify widgets whenever the on-disk secret mutated, even if directory sync subsequently fails.
-        if mutated {
-            let _ = crate::snapshot::note_widget_store_write();
-        }
+        let _ = crate::snapshot::end_widget_store_write(res.is_ok());
         res
     }
 }

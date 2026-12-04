@@ -544,12 +544,13 @@ class InflaterTest {
         assertEquals("elliptical composited root hides exact_widget_fill", 0f, fill.alpha, 1e-3f)
         assertEquals(1, all(ellipticalView.findViewById(R.id.exact_widget_content)).filterIsInstance<ImageView>().size)
 
-        // Translucent overlapping group lifts live Chronometer (and indeterminate ProgressBar) and omits them from backdrop TalkBack.
-        val liveGroup = """{"x":0,"y":0,"w":120,"h":50,"opacity":0.8,"background":{"m":7,"a":100},
+        // Translucent composited group without a painted backdrop behind the timer lifts live Chronometer
+        // (and indeterminate ProgressBar) and omits them from backdrop TalkBack.
+        val liveGroup = """{"x":0,"y":0,"w":120,"h":50,"opacity":0.8,"clip":true,"radii":[[8,8],[4,4],[8,8],[4,4]],
             "children":[
                 {"x":4,"y":4,"w":50,"h":16,"label":"ETA","time":{"datetime":${now + 60_000},"format":"countdown"},"lines":[${line("1:00")}]},
                 {"x":60,"y":4,"w":50,"h":16,"label":"Syncing","progress":{"value":0,"max":1,"indeterminate":true,"color":{"m":0,"a":100}}},
-                {"x":4,"y":26,"w":110,"h":16,"lines":[${line("Station")}]}]}"""
+                {"x":4,"y":26,"w":110,"h":16,"background":{"m":7,"a":100},"lines":[${line("Station")}]}]}"""
         val liveView = apply(root(liveGroup))
         val liveContent = liveView.findViewById<ViewGroup>(R.id.exact_widget_content)
         val chrono = all(liveContent).filterIsInstance<android.widget.Chronometer>().single()
@@ -606,7 +607,7 @@ class InflaterTest {
         assertTrue("inscribed hit box excludes cut-away corner (left=$hitLeftDp, top=$hitTopDp)", hitLeftDp > 1f || hitTopDp > 21f)
 
         // Hollow border-only sibling and clipped-away sibling must NOT falsely occlude a live Chronometer.
-        val hollowBorderTimer = """{"x":0,"y":0,"w":100,"h":40,"opacity":0.8,"background":{"m":7,"a":100},
+        val hollowBorderTimer = """{"x":0,"y":0,"w":100,"h":40,"clip":true,"radii":[[8,8],[4,4],[8,8],[4,4]],"background":{"m":7,"a":100},
             "children":[
                 {"x":10,"y":10,"w":60,"h":16,"time":{"datetime":${now + 60_000},"format":"countdown"},"lines":[${line("1:00")}]},
                 {"x":0,"y":0,"w":100,"h":40,"border":{"width":2,"color":{"l":-16777216,"d":-1},"style":"solid"}}]}"""
@@ -616,7 +617,7 @@ class InflaterTest {
             1,
             all(hollowBorderView.findViewById(R.id.exact_widget_content)).filterIsInstance<android.widget.Chronometer>().size,
         )
-        val clippedAwaySibling = """{"x":0,"y":0,"w":100,"h":40,"opacity":0.8,"background":{"m":7,"a":100},
+        val clippedAwaySibling = """{"x":0,"y":0,"w":100,"h":40,"clip":true,"radii":[[8,8],[4,4],[8,8],[4,4]],"background":{"m":7,"a":100},
             "children":[
                 {"x":50,"y":10,"w":40,"h":16,"time":{"datetime":${now + 60_000},"format":"countdown"},"lines":[${line("1:00")}]},
                 {"x":0,"y":0,"w":100,"h":40,"background":{"l":-65536,"d":-65536},
@@ -628,12 +629,35 @@ class InflaterTest {
             all(clippedAwayView.findViewById(R.id.exact_widget_content)).filterIsInstance<android.widget.Chronometer>().size,
         )
 
-        // clamp(none, 100%, 10px) evaluates to 10dp at 50dp, .exact-staging is blocked everywhere, and 16384x1 respects tight budget.
+        // Translucent group with painted background behind a Chronometer keeps it in the composited
+        // saveLayerAlpha bitmap (avoiding 0.75 overlap alpha), whereas a transparent translucent group lifts it.
+        val translucentOverBg = """{"x":0,"y":0,"w":100,"h":40,"opacity":0.5,"background":{"m":7,"a":100},
+            "children":[{"x":10,"y":10,"w":60,"h":16,"time":{"datetime":${now + 60_000},"format":"countdown"},"lines":[${line("1:00")}]}]}"""
+        assertEquals(
+            "chronometer over translucent group background stays composited to preserve 0.5 group opacity",
+            0,
+            all(apply(root(translucentOverBg)).findViewById(R.id.exact_widget_content)).filterIsInstance<android.widget.Chronometer>().size,
+        )
+        val translucentNoBg = """{"x":0,"y":0,"w":100,"h":40,"opacity":0.5,
+            "children":[{"x":10,"y":10,"w":60,"h":16,"time":{"datetime":${now + 60_000},"format":"countdown"},"lines":[${line("1:00")}]}]}"""
+        assertEquals(
+            "chronometer inside translucent group without painted backdrop behind it lifts cleanly",
+            1,
+            all(apply(root(translucentNoBg)).findViewById(R.id.exact_widget_content)).filterIsInstance<android.widget.Chronometer>().size,
+        )
+
+        // clamp(none, 100%, 10px) evaluates to 10dp at 50dp, shared path policy blocks .EXACT-STAGING/wildcards/devices, and 16384x1 respects tight budget.
         assertEquals(10f, WidgetAssets.evalLengthExpr("clamp(none, 100%, 10px)", 50f)!!, 0.01f)
         assertEquals(12f, WidgetAssets.evalLengthExpr("clamp(12px, 10%, none)", 50f)!!, 0.01f)
         assertNull(".exact-staging must be refused in relative/APK asset paths", WidgetAssets.sanitizeRelativeAsset("assets/.exact-staging/a.png"))
+        assertNull("uppercase .EXACT-STAGING must be refused", WidgetAssets.sanitizeRelativeAsset("assets/.EXACT-STAGING/a.png"))
+        assertNull("wildcard component photo?.png must be refused", WidgetAssets.sanitizeRelativeAsset("assets/photo?.png"))
+        assertNull("reserved Windows device name CON.png must be refused", WidgetAssets.sanitizeRelativeAsset("assets/CON.png"))
+        assertNull("reserved Windows device name CONIN$.png must be refused", WidgetAssets.sanitizeRelativeAsset("assets/CONIN$.png"))
         val tinyPainter = Painter(context, Inflater.ROLES, 1f, appId = "dev.exact.stage", budget = Painter.Budget(16 * 1024L))
         assertNull(".exact-staging must be refused in app:/ reads", tinyPainter.loadConfinedBytes("app:/data/.exact-staging/a.png"))
+        assertNull("uppercase .EXACT-STAGING must be refused in app:/ reads", tinyPainter.loadConfinedBytes("app:/data/.EXACT-STAGING/a.png"))
+        assertNull("photo?.png must be refused in app:/ reads", tinyPainter.loadConfinedBytes("app:/data/photo?.png"))
         val sample = tinyPainter.computeSampleSize(16_384, 1, 100f, 1f, "contain")
         assertTrue("16384x1 under 16 KiB must downsample (sample=$sample)", sample >= 16)
         assertTrue("sampled bytes fit within 16 KiB", (16_384 / sample).toLong() * 1L * 4L <= 16 * 1024L)
@@ -642,7 +666,7 @@ class InflaterTest {
 
         // Transparent text and missing-image siblings must not occlude a live Chronometer, nor cut-away corners of a rounded hollow border.
         // For radius=20 centered at (20,20), (5,5) has distance^2 = 15^2+15^2 = 450 > 20^2 = 400, strictly outside the curved border.
-        val transparentOverlay = """{"x":0,"y":0,"w":100,"h":40,"opacity":0.8,"background":{"m":7,"a":100},
+        val transparentOverlay = """{"x":0,"y":0,"w":100,"h":40,"clip":true,"radii":[[0,0],[4,4],[8,8],[0,0]],
             "children":[
                 {"x":0,"y":0,"w":5,"h":5,"time":{"datetime":${now + 60_000},"format":"countdown"},"lines":[${line("1:00")}]},
                 {"x":0,"y":0,"w":100,"h":40,"radius":20,"border":{"width":2,"color":{"l":-16777216,"d":-1},"style":"solid"}},
@@ -666,11 +690,37 @@ class InflaterTest {
         val rootHits = all(roundedHrefView.findViewById(R.id.exact_widget_content)).filter { it.hasOnClickListeners() }
         assertEquals("uniform rounded root must emit inscribed link inside clip box", 1, rootHits.size)
 
-        // Malformed or fully-transparent rasters must NOT occlude a live Chronometer, while opaque rasters and
-        // visually painted aria-hidden text MUST occlude it.
-        fun encodePng(argb: Int): ByteArray {
-            val bmp = android.graphics.Bitmap.createBitmap(4, 4, android.graphics.Bitmap.Config.ARGB_8888)
-            bmp.eraseColor(argb)
+        // Rounded clipped descendant link inside a composited card also uses an inscribed hit rect excluding cut-away corners.
+        asked.clear()
+        val roundedChildCard = """{"x":0,"y":0,"w":100,"h":60,"opacity":0.8,"background":{"m":7,"a":100},
+            "children":[
+                {"x":0,"y":0,"w":40,"h":40,"clip":true,"radius":20,"href":"/pill","label":"Pill"},
+                {"x":45,"y":10,"w":50,"h":20,"heading":2,"lines":[${line("Updates")}]},
+                {"x":45,"y":34,"w":50,"h":16,"lines":[${line("Body text")}]}]}"""
+        val roundedChildView = apply(root(roundedChildCard))
+        val childHit = all(roundedChildView.findViewById(R.id.exact_widget_content)).single { it.hasOnClickListeners() }
+        val childLp = childHit.layoutParams as ViewGroup.MarginLayoutParams
+        val childLeftDp = childLp.leftMargin / context.resources.displayMetrics.density - Widgets.INSET
+        val childTopDp = childLp.topMargin / context.resources.displayMetrics.density - Widgets.INSET
+        assertTrue(
+            "rounded descendant link inscribed rect must exclude cut-away (0,0) corner (left=$childLeftDp, top=$childTopDp)",
+            childLeftDp > 1f || childTopDp > 1f,
+        )
+        // Descendant heading inside composited card keeps accessibilityHeading=true and is not duplicated in plain card description.
+        val headingViews = all(roundedChildView.findViewById(R.id.exact_widget_content)).filter { it.isAccessibilityHeading }
+        assertEquals("composited card preserves descendant heading overlay", 1, headingViews.size)
+        assertEquals("Updates", headingViews[0].contentDescription)
+        val nonHeadingDescs = all(roundedChildView.findViewById(R.id.exact_widget_content))
+            .filter { !it.isAccessibilityHeading && !it.hasOnClickListeners() && it.contentDescription != null }
+            .map { it.contentDescription.toString() }
+        assertTrue("body text stays on card description ($nonHeadingDescs)", nonHeadingDescs.any { it.contains("Body text") })
+        assertTrue("heading text is not duplicated in plain card description ($nonHeadingDescs)", nonHeadingDescs.none { it.contains("Updates") })
+
+        // Malformed, fully-transparent, or edge-badge rasters whose opaque pixels miss the countdown must NOT occlude
+        // a live Chronometer, while overlapping opaque pixels and visually painted aria-hidden text MUST occlude it.
+        fun encodePng(w: Int, h: Int, paint: (android.graphics.Bitmap) -> Unit): ByteArray {
+            val bmp = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888)
+            paint(bmp)
             return java.io.ByteArrayOutputStream().use { out ->
                 bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out)
                 bmp.recycle()
@@ -679,11 +729,15 @@ class InflaterTest {
         }
         val rasterDir = java.io.File(context.cacheDir, "exact-raster-probe-${System.nanoTime()}").apply { mkdirs() }
         try {
-            java.io.File(rasterDir, "clear.png").writeBytes(encodePng(0x00000000))
+            java.io.File(rasterDir, "clear.png").writeBytes(encodePng(4, 4) { it.eraseColor(0x00000000) })
             java.io.File(rasterDir, "bad.png").writeBytes("not-a-valid-image".toByteArray())
-            java.io.File(rasterDir, "solid.png").writeBytes(encodePng(0xFF224466.toInt()))
+            java.io.File(rasterDir, "solid.png").writeBytes(encodePng(4, 4) { it.eraseColor(0xFF224466.toInt()) })
+            java.io.File(rasterDir, "edge-badge.png").writeBytes(encodePng(100, 40) { bmp ->
+                bmp.eraseColor(0x00000000)
+                for (y in 30 until 40) for (x in 90 until 100) bmp.setPixel(x, y, 0xFFFF0000.toInt())
+            })
             fun inflateWithRaster(childJson: String): android.view.View {
-                val tree = root("""{"x":0,"y":0,"w":100,"h":40,"opacity":0.8,"background":{"m":7,"a":100},
+                val tree = root("""{"x":0,"y":0,"w":100,"h":40,"clip":true,"radii":[[0,0],[4,4],[8,8],[0,0]],
                     "children":[
                         {"x":0,"y":0,"w":40,"h":20,"time":{"datetime":${now + 60_000},"format":"countdown"},"lines":[${line("1:00")}]},
                         $childJson]}""")
@@ -697,9 +751,15 @@ class InflaterTest {
                 1,
                 all(clearView.findViewById(R.id.exact_widget_content)).filterIsInstance<android.widget.Chronometer>().size,
             )
-            val solidView = inflateWithRaster("""{"x":0,"y":0,"w":100,"h":40,"image":{"src":"solid.png","fit":"contain"}}""")
+            val edgeBadgeView = inflateWithRaster("""{"x":0,"y":0,"w":100,"h":40,"image":{"src":"edge-badge.png","fit":"fill"}}""")
             assertEquals(
-                "opaque raster must occlude Chronometer",
+                "mostly transparent PNG with opaque badge at opposite edge must not occlude left-edge Chronometer",
+                1,
+                all(edgeBadgeView.findViewById(R.id.exact_widget_content)).filterIsInstance<android.widget.Chronometer>().size,
+            )
+            val solidView = inflateWithRaster("""{"x":0,"y":0,"w":100,"h":40,"image":{"src":"solid.png","fit":"fill"}}""")
+            assertEquals(
+                "opaque raster overlapping countdown must occlude Chronometer",
                 0,
                 all(solidView.findViewById(R.id.exact_widget_content)).filterIsInstance<android.widget.Chronometer>().size,
             )
@@ -711,6 +771,22 @@ class InflaterTest {
                 0,
                 all(ariaHiddenView.findViewById(R.id.exact_widget_content)).filterIsInstance<android.widget.Chronometer>().size,
             )
+
+            // Standalone renderRaster shares remaining budget between decoded input and output bitmap.
+            java.io.File(rasterDir, "big.png").writeBytes(encodePng(64, 64) { it.eraseColor(0xFF112233.toInt()) })
+            val tightBudget = Painter.Budget(64L * 64L * 4L) // exactly one 64x64 ARGB bitmap (16 KiB)
+            val budgetPainter = Painter(context, Inflater.ROLES, 1f, assetRoots = listOf(rasterDir), budget = tightBudget)
+            val rasterNode = Node.parse(JSONObject("""{"x":0,"y":0,"w":64,"h":64,"image":{"src":"big.png","fit":"fill"}}"""))
+            val outBmp = budgetPainter.renderRaster(rasterNode, rasterNode.image!!)
+            if (outBmp != null) {
+                assertTrue(
+                    "output bitmap must shrink so decoded+output never exceed remaining budget (out=${outBmp.width}x${outBmp.height})",
+                    outBmp.width.toLong() * outBmp.height.toLong() * 4L < 64L * 64L * 4L,
+                )
+                tightBudget.recycleAll()
+            } else {
+                assertTrue("tight budget marks overflow if output cannot coexist with decoded bitmap", tightBudget.overflowed)
+            }
         } finally {
             rasterDir.deleteRecursively()
         }

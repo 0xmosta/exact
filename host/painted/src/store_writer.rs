@@ -32,6 +32,7 @@ struct Commit {
     writes: Vec<exact_runner::StoreWrite>,
     stamps: Vec<Option<exact_data::secrets::Stamp>>,
     storage_changed: bool,
+    armed: bool,
 }
 
 #[derive(Default)]
@@ -82,7 +83,7 @@ fn writer() -> &'static Writer {
 fn write_all(writer: &'static Writer) {
     // Each app's pending writes, as each host kept them.
     let mut stores: BTreeMap<String, StoreWrites> = BTreeMap::new();
-    let mut revision_dirty: BTreeSet<String> = BTreeSet::new();
+    let mut armed_pending: BTreeSet<String> = BTreeSet::new();
     let mut queue = writer.queue.lock().unwrap_or_else(|e| e.into_inner());
     loop {
         let Some(commit) = queue.commits.pop_front() else {
@@ -96,12 +97,29 @@ fn write_all(writer: &'static Writer) {
         let store = stores.entry(commit.app.clone()).or_default();
         let (warnings, any_written) = store.flush_to(&commit.roots, &commit.writes, &commit.stamps);
         let mut pending = store.pending();
-        if any_written || commit.storage_changed || revision_dirty.contains(&commit.app) {
-            if crate::snapshot::note_widget_store_write() {
-                revision_dirty.remove(&commit.app);
-            } else {
-                revision_dirty.insert(commit.app.clone());
-                pending = true;
+        if pending {
+            if any_written || commit.storage_changed {
+                let _ = crate::snapshot::bump_widget_revision_keep_pending();
+            }
+            if armed_pending.insert(commit.app.clone()) {
+                if !commit.armed {
+                    crate::snapshot::begin_widget_store_write();
+                }
+            } else if commit.armed {
+                let _ = crate::snapshot::end_widget_store_write(false);
+            }
+        } else {
+            let mut releases = usize::from(commit.armed);
+            if armed_pending.remove(&commit.app) {
+                releases += 1;
+            }
+            if releases > 0 {
+                for _ in 1..releases {
+                    let _ = crate::snapshot::end_widget_store_write(true);
+                }
+                if !crate::snapshot::end_widget_store_write(true) {
+                    pending = true;
+                }
             }
         }
         #[cfg(test)]
@@ -134,6 +152,7 @@ fn queue_commit(
     roots: StoreRoots,
     writes: Vec<exact_runner::StoreWrite>,
     storage_changed: bool,
+    armed: bool,
 ) -> bool {
     if writes.is_empty() && !storage_changed {
         let owed = queue.pending.contains(app)
@@ -157,6 +176,7 @@ fn queue_commit(
         writes,
         stamps,
         storage_changed,
+        armed,
     });
     true
 }
@@ -170,13 +190,17 @@ pub(super) fn submit(app_id: &str, writes: Vec<exact_runner::StoreWrite>) -> Vec
 }
 
 /// Like [`submit`], also recording whether a `storage.fs` mutation took effect
-/// in the same commit so widget revision invalidation runs FIFO on the writer
-/// thread even when no kv/secret writes occurred or a kv write failed.
+/// in the same commit so widget revision invalidation arms `store-write-pending`
+/// BEFORE the writer thread mutates disk and clears it only after durable flush.
 pub(super) fn submit_with_storage(
     app_id: &str,
     writes: Vec<exact_runner::StoreWrite>,
     storage_changed: bool,
 ) -> Vec<String> {
+    let armed = !writes.is_empty() || storage_changed;
+    if armed {
+        crate::snapshot::begin_widget_store_write();
+    }
     let writer = writer();
     let mut queue = writer.queue.lock().unwrap_or_else(|e| e.into_inner());
     let warnings = queue.warnings.remove(app_id).unwrap_or_default();
@@ -186,8 +210,12 @@ pub(super) fn submit_with_storage(
         store_roots(app_id),
         writes,
         storage_changed,
+        armed,
     ) {
         writer.work.notify_one();
+    } else if armed {
+        drop(queue);
+        let _ = crate::snapshot::end_widget_store_write(true);
     }
     warnings
 }
@@ -220,13 +248,12 @@ pub fn drain_clean(timeout: Duration) -> bool {
     if !drain(timeout) {
         return false;
     }
-    // Retry any failed revision-marker update from direct secret writes outside `store_writer`.
-    if crate::snapshot::widget_revision_dirty() && !crate::snapshot::note_widget_store_write() {
+    if !crate::snapshot::finish_widget_store_writes() {
         return false;
     }
     let writer = writer();
     let queue = writer.queue.lock().unwrap_or_else(|e| e.into_inner());
-    queue.idle() && queue.pending.is_empty() && !crate::snapshot::widget_revision_dirty()
+    queue.idle() && queue.pending.is_empty() && crate::snapshot::finish_widget_store_writes()
 }
 
 /// [`drain`], its one retry of what failed taken already when `retried`.
@@ -244,7 +271,7 @@ fn drain_retrying(timeout: Duration, retried: &mut bool) -> bool {
             let apps: Vec<String> = queue.pending.iter().cloned().collect();
             for app in apps {
                 if let Some(roots) = queue.roots.get(&app).cloned() {
-                    queue_commit(&mut queue, &app, roots, Vec::new(), false);
+                    queue_commit(&mut queue, &app, roots, Vec::new(), false, false);
                 }
             }
             writer.work.notify_one();

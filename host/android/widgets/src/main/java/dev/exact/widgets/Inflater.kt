@@ -212,6 +212,11 @@ internal class Inflater(
         val clipPaths: List<Path>,
     )
 
+    private class HeadingOverlay(
+        val rect: FloatArray,
+        val text: String,
+    )
+
     private fun compositeSubtree(
         parent: RemoteViews,
         parentId: Int,
@@ -232,7 +237,9 @@ internal class Inflater(
             clipRect = null, clipPaths = emptyList(), isRoot = true,
             out = overlays, skipNodes = skipNodes, painted = painted, nextOrder = { order++ },
         )
-        // Drop any lifted overlay whose box actually intersects a later-painted sibling/node's painted region.
+        // Drop any lifted overlay occluded by a later-painted sibling/node, and keep chronometers
+        // inside translucent groups in the composited saveLayerAlpha bitmap whenever painted content
+        // sits behind them (preventing 0.75 alpha double-blending for an authored 0.5 group).
         val keptOverlays = ArrayList<NativeOverlay>(overlays.size)
         for (ov in overlays) {
             val l = ov.x
@@ -242,7 +249,12 @@ internal class Inflater(
             val occluded = painted.any { area ->
                 area.order > ov.order && areaIntersectsBox(area, l, t, r, b)
             }
-            if (occluded) {
+            val doubleBlended = ov.kind == "chronometer" && ov.alpha < 1f && (
+                ov.node.background?.isVisible() == true ||
+                    ov.node.gradients.any { it.isVisible() } ||
+                    painted.any { area -> area.order < ov.order && areaIntersectsBox(area, l, t, r, b) }
+                )
+            if (occluded || doubleBlended) {
                 skipNodes.remove(ov.node)
             } else {
                 keptOverlays.add(ov)
@@ -255,8 +267,25 @@ internal class Inflater(
             skipOverlayNodes = skipNodes, fullBleedInset = fullBleedInset,
         ) ?: return
         if (rendered.redactedAny) redactedAny = true
-        // Exclude descendant link text, lifted native overlays, and redacted content so TalkBack announces each once.
-        val desc = if (hidden) null else subtreeDescription(node, skipChildLinks = true, inheritedPublic = isPublic, skipNodes = skipNodes)
+        val headingOverlays = ArrayList<HeadingOverlay>()
+        val headingNodes = Collections.newSetFromMap(IdentityHashMap<Node, Boolean>())
+        if (!hidden) {
+            collectHeadingOverlays(
+                node, x, y, isRoot = true, hidden = false, isPublic = isPublic,
+                clipRect = null, clipPaths = emptyList(), skipNodes = skipNodes,
+                out = headingOverlays, headingNodes = headingNodes,
+            )
+        }
+        val descSkip = if (headingNodes.isEmpty()) {
+            skipNodes
+        } else {
+            Collections.newSetFromMap(IdentityHashMap<Node, Boolean>()).apply {
+                addAll(skipNodes)
+                addAll(headingNodes)
+            }
+        }
+        // Exclude descendant links, lifted native overlays, descendant heading overlays, and redacted content so TalkBack announces each once.
+        val desc = if (hidden) null else subtreeDescription(node, skipChildLinks = true, inheritedPublic = isPublic, skipNodes = descSkip)
         val activeHref = if (!keyguard || isPublic) node.href else null
         val clippedOwnHref = activeHref != null && (node.clipPath != null || (node.clip && node.isRounded()))
         val attachHrefToView = activeHref != null && !clippedOwnHref
@@ -291,12 +320,20 @@ internal class Inflater(
                 node, redact = keyguard && !isPublic, x, y,
             )
             clipHitRect(x, y, x + node.width, y + node.height, null, ownPaths)?.let { hitRect ->
-                val hit = RemoteViews(pkg, R.layout.exact_widget_link)
+                val hitLayout = if (node.heading != null) R.layout.exact_widget_heading_image else R.layout.exact_widget_link
+                val hit = RemoteViews(pkg, hitLayout)
                 place(hit, R.id.exact_widget_view, hitRect[0], hitRect[1], hitRect[2] - hitRect[0], hitRect[3] - hitRect[1])
                 hit.setOnClickPendingIntent(R.id.exact_widget_view, links.link(activeHref, linkIndex++))
                 if (desc != null) hit.setContentDescription(R.id.exact_widget_view, desc)
                 parent.addView(parentId, hit)
             }
+        }
+        // Preserve descendant heading role for TalkBack above the composited bitmap.
+        for (ho in headingOverlays) {
+            val hv = RemoteViews(pkg, R.layout.exact_widget_heading_image)
+            place(hv, R.id.exact_widget_view, ho.rect[0], ho.rect[1], ho.rect[2] - ho.rect[0], ho.rect[3] - ho.rect[1])
+            hv.setContentDescription(R.id.exact_widget_view, ho.text)
+            parent.addView(parentId, hv)
         }
         // Preserve descendant tap targets over the composited bitmap, clipped to ancestor overflow and clip-path bounds.
         addLinkOverlays(parent, parentId, node, x, y, isRoot = true, hidden = hidden, isPublic = isPublic, clipRect = null, clipPaths = emptyList())
@@ -352,8 +389,8 @@ internal class Inflater(
                 }
             }
             val paintsProgress = node.progress != null && (redact || node.progress.color.isVisible())
-            val paintsImage = node.image != null && (redact || painter.hasPaintablePixels(node.image))
-            val paintsFill = paintsBg || paintsImage || paintsProgress || paintsText
+            val paintsRedactedImage = node.image != null && redact
+            val paintsFill = paintsBg || paintsRedactedImage || paintsProgress || paintsText
             if (paintsFill) {
                 val rect = intersectRect(clipRect, floatArrayOf(x, y, x + node.width, y + node.height))
                 if (rect != null && rect[2] > rect[0] && rect[3] > rect[1]) {
@@ -368,34 +405,58 @@ internal class Inflater(
                     }
                     painted.add(PaintedArea(myOrder, rect, fillPaths))
                 }
-            } else if (!redact && node.hasBorder() && node.border!!.color.isVisible()) {
-                // Hollow border-only sibling: record only its actual border ring (curved EVEN_ODD ring when rounded,
-                // or 4 rectangular edge strips when square) so both hollow interiors and cut-away corners stay unoccluded.
-                if (node.isRounded()) {
-                    val clippedBox = intersectRect(clipRect, floatArrayOf(x, y, x + node.width, y + node.height))
-                    if (clippedBox != null && clippedBox[2] > clippedBox[0] && clippedBox[3] > clippedBox[1]) {
-                        val ring = Path().apply {
-                            fillType = Path.FillType.EVEN_ODD
-                            addPath(painter.outerBoxPath(node))
-                            addPath(painter.innerClipPath(node, redact = false))
+            } else {
+                if (!redact && node.image != null) {
+                    val imgRect = painter.paintableImageRect(node, node.image, x, y)?.let { intersectRect(clipRect, it) }
+                    if (imgRect != null && imgRect[2] > imgRect[0] && imgRect[3] > imgRect[1]) {
+                        val imgPaths = if (node.image.contentRadii != null && node.image.contentRadii.any { it.rx > 0f && it.ry > 0f }) {
+                            val cb = node.image.contentBox ?: floatArrayOf(0f, 0f, node.width, node.height)
+                            val p = painter.roundedRectPath(cb[0], cb[1], cb[2], cb[3], node.image.contentRadii)
                             val m = Matrix()
                             m.setTranslate(x, y)
-                            transform(m)
+                            p.transform(m)
+                            nextPaths + p
+                        } else if (node.isRounded()) {
+                            val p = painter.outerBoxPath(node)
+                            val m = Matrix()
+                            m.setTranslate(x, y)
+                            p.transform(m)
+                            nextPaths + p
+                        } else {
+                            nextPaths
                         }
-                        painted.add(PaintedArea(myOrder, clippedBox, nextPaths + ring))
+                        painted.add(PaintedArea(myOrder, imgRect, imgPaths))
                     }
-                } else {
-                    val borderW = node.border.width.coerceAtLeast(0f)
-                    val edges = arrayOf(
-                        floatArrayOf(x, y, x + node.width, min(y + borderW, y + node.height)),
-                        floatArrayOf(x, maxOf(y, y + node.height - borderW), x + node.width, y + node.height),
-                        floatArrayOf(x, y + borderW, min(x + borderW, x + node.width), maxOf(y + borderW, y + node.height - borderW)),
-                        floatArrayOf(maxOf(x, x + node.width - borderW), y + borderW, x + node.width, maxOf(y + borderW, y + node.height - borderW)),
-                    )
-                    for (edge in edges) {
-                        val clippedEdge = intersectRect(clipRect, edge)
-                        if (clippedEdge != null && clippedEdge[2] > clippedEdge[0] && clippedEdge[3] > clippedEdge[1]) {
-                            painted.add(PaintedArea(myOrder, clippedEdge, nextPaths))
+                }
+                if (!redact && node.hasBorder() && node.border!!.color.isVisible()) {
+                    // Hollow border-only sibling: record only its actual border ring (curved EVEN_ODD ring when rounded,
+                    // or 4 rectangular edge strips when square) so both hollow interiors and cut-away corners stay unoccluded.
+                    if (node.isRounded()) {
+                        val clippedBox = intersectRect(clipRect, floatArrayOf(x, y, x + node.width, y + node.height))
+                        if (clippedBox != null && clippedBox[2] > clippedBox[0] && clippedBox[3] > clippedBox[1]) {
+                            val ring = Path().apply {
+                                fillType = Path.FillType.EVEN_ODD
+                                addPath(painter.outerBoxPath(node))
+                                addPath(painter.innerClipPath(node, redact = false))
+                                val m = Matrix()
+                                m.setTranslate(x, y)
+                                transform(m)
+                            }
+                            painted.add(PaintedArea(myOrder, clippedBox, nextPaths + ring))
+                        }
+                    } else {
+                        val borderW = node.border.width.coerceAtLeast(0f)
+                        val edges = arrayOf(
+                            floatArrayOf(x, y, x + node.width, min(y + borderW, y + node.height)),
+                            floatArrayOf(x, maxOf(y, y + node.height - borderW), x + node.width, y + node.height),
+                            floatArrayOf(x, y + borderW, min(x + borderW, x + node.width), maxOf(y + borderW, y + node.height - borderW)),
+                            floatArrayOf(maxOf(x, x + node.width - borderW), y + borderW, x + node.width, maxOf(y + borderW, y + node.height - borderW)),
+                        )
+                        for (edge in edges) {
+                            val clippedEdge = intersectRect(clipRect, edge)
+                            if (clippedEdge != null && clippedEdge[2] > clippedEdge[0] && clippedEdge[3] > clippedEdge[1]) {
+                                painted.add(PaintedArea(myOrder, clippedEdge, nextPaths))
+                            }
                         }
                     }
                 }
@@ -450,12 +511,14 @@ internal class Inflater(
         }
         val redact = keyguard && !publicNode
         val nextPaths = appendClipPath(clipPaths, node.clipPath, x, y)
+        val childPaths = appendRoundedClip(nextPaths, node, redact, x, y)
         val allowHref = !keyguard || publicNode
 
         if (!isRoot && allowHref && node.href != null) {
-            val clipped = clipHitRect(x, y, x + node.width, y + node.height, clipRect, nextPaths)
+            val clipped = clipHitRect(x, y, x + node.width, y + node.height, clipRect, childPaths)
             if (clipped != null) {
-                val hit = RemoteViews(pkg, R.layout.exact_widget_link)
+                val hitLayout = if (node.heading != null) R.layout.exact_widget_heading_image else R.layout.exact_widget_link
+                val hit = RemoteViews(pkg, hitLayout)
                 place(hit, R.id.exact_widget_view, clipped[0], clipped[1], clipped[2] - clipped[0], clipped[3] - clipped[1])
                 hit.setOnClickPendingIntent(R.id.exact_widget_view, links.link(node.href, linkIndex++))
                 if (!isHidden) subtreeDescription(node, inheritedPublic = publicNode)?.let { hit.setContentDescription(R.id.exact_widget_view, it) }
@@ -467,9 +530,58 @@ internal class Inflater(
             clipRect,
             if (node.clip) floatArrayOf(x + bw, y + bw, x + node.width - bw, y + node.height - bw) else null,
         )
-        val childPaths = appendRoundedClip(nextPaths, node, redact, x, y)
         for (child in node.children) {
             addLinkOverlays(parent, parentId, child, x, y, isRoot = false, hidden = isHidden, isPublic = publicNode, clipRect = childClip, clipPaths = childPaths)
+        }
+    }
+
+    private fun collectHeadingOverlays(
+        node: Node,
+        ox: Float,
+        oy: Float,
+        isRoot: Boolean,
+        hidden: Boolean,
+        isPublic: Boolean,
+        clipRect: FloatArray?,
+        clipPaths: List<Path>,
+        skipNodes: Set<Node>,
+        out: MutableList<HeadingOverlay>,
+        headingNodes: MutableSet<Node>,
+    ) {
+        if (node.clipPath?.empty == true || node in skipNodes) return
+        val x = if (isRoot) ox else ox + node.x
+        val y = if (isRoot) oy else oy + node.y
+        val isHidden = hidden || node.hidden
+        if (isHidden) return
+        val publicNode = when (node.privacy) {
+            "public" -> true
+            "private", "sensitive" -> false
+            else -> isPublic
+        }
+        val redact = keyguard && !publicNode
+        if (!isRoot && !redact && node.href != null) return
+        val nextPaths = appendClipPath(clipPaths, node.clipPath, x, y)
+        val childPaths = appendRoundedClip(nextPaths, node, redact, x, y)
+        if (!isRoot && !redact && node.heading != null) {
+            val rect = clipHitRect(x, y, x + node.width, y + node.height, clipRect, childPaths)
+            val text = subtreeDescription(node, skipChildLinks = true, inheritedPublic = publicNode, skipNodes = skipNodes)
+            if (rect != null && text != null) {
+                out.add(HeadingOverlay(rect, text))
+                headingNodes.add(node)
+            }
+            return
+        }
+        val bw = if (node.clip && !redact && node.border?.visible() == true) node.border.width else 0f
+        val childClip = intersectRect(
+            clipRect,
+            if (node.clip) floatArrayOf(x + bw, y + bw, x + node.width - bw, y + node.height - bw) else null,
+        )
+        for (child in node.children) {
+            collectHeadingOverlays(
+                child, x, y, isRoot = false, hidden = false, isPublic = publicNode,
+                clipRect = childClip, clipPaths = childPaths, skipNodes = skipNodes,
+                out = out, headingNodes = headingNodes,
+            )
         }
     }
 

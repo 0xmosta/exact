@@ -264,3 +264,59 @@ fn an_expired_deadline_refuses_before_booting() {
     let err = timeline(entry, caltrain_data::Caltrain, None, 0.0, Instant::now()).unwrap_err();
     assert!(err.contains("timed out"), "{err}");
 }
+
+#[test]
+fn noto_arabic_cross_run_ligature_marks_joined_glyph_private() {
+    let widget = contract::Widget {
+        requires_secrets: false,
+        kind: "lig".into(),
+        title: None,
+        description: None,
+        families: vec!["systemMedium".into()],
+        watch_families: vec![],
+        component: "Card".into(),
+        props: "Props".into(),
+        refresh: "refresh".into(),
+        preview: serde_json::json!({"secret": "ا"}),
+        configuration: None,
+    };
+    let src = "shape Props\n  secret: string\ncomponent Card\n  props\n    secret: string\n  view\n    column data-privacy=\"public\"\n      text data-privacy=\"public\"\n        text \"ل\"\n        text secret data-privacy=\"private\"\n";
+    let encoded = contract::snapshot::compile(src, &widget).unwrap().encode();
+    let plan = Plan::decode_snapshot(&encoded, "lig").unwrap();
+    let carried = exact_runner::entry::slots(&plan, None, None).unwrap();
+    let text = TextEngine::shared_from_bytes(
+        &[include_bytes!("../../tests/fonts/NotoSansArabic.ttf").as_slice()],
+        "Noto Sans Arabic",
+    );
+    let kernel = Kernel::new(Box::new(Measurer(text.clone())));
+    let mut runner = Runner::boot_carrying(
+        plan,
+        (),
+        kernel,
+        &carried,
+        exact_runner::Viewport::sized(200.0, 200.0),
+        "/",
+    )
+    .unwrap();
+    for root in runner.roots() {
+        runner
+            .kernel_mut()
+            .compute_layout(root, Offer::definite(200.0, 200.0))
+            .unwrap();
+    }
+    let root = tree::walk(runner.kernel(), runner.plan(), &runner.roots(), &text);
+    let line = &root["children"][0]["lines"][0];
+    assert_eq!(line["text"], "لا", "{line}");
+    let runs = line["runs"].as_array().unwrap();
+    assert_eq!(
+        runs.len(),
+        1,
+        "NotoSansArabic must join lam+alef into one ligature glyph: {line}"
+    );
+    assert_eq!(runs[0]["start"], 0, "{line}");
+    assert_eq!(runs[0]["end"], 2, "{line}");
+    assert_eq!(
+        runs[0]["privacy"], "private",
+        "joined lam-alef ligature spanning a private run must emit as private: {line}"
+    );
+}

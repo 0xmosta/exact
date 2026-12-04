@@ -1,6 +1,9 @@
 package dev.exact.widgets
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.ImageDecoder
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStream
@@ -9,8 +12,12 @@ import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.StandardOpenOption
 import java.nio.file.attribute.BasicFileAttributes
+import kotlin.math.ceil
+import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
+import kotlin.math.sqrt
 
 /**
  * Handle-confined file reading and CSS length expression evaluation for widget rendering.
@@ -21,9 +28,175 @@ internal object WidgetAssets {
     /** Upper bound on a single confined raster file read (8 MiB, matching Rust `MAX_CONFINED_BYTES`). */
     const val MAX_RASTER_BYTES = 8L * 1024L * 1024L
 
+    /** Normalized tight bounding box of non-zero alpha pixels in a decoded raster, paired with its natural dimensions. */
+    class OpaqueBounds(
+        val natW: Float,
+        val natH: Float,
+        val minX: Float,
+        val minY: Float,
+        val maxX: Float,
+        val maxY: Float,
+    )
+
+    fun computeDecoderTargetSize(
+        natW: Int,
+        natH: Int,
+        targetW: Float,
+        targetH: Float,
+        fit: String,
+        remaining: Long,
+        maxDim: Int,
+    ): Pair<Int, Int> {
+        var w: Float
+        var h: Float
+        when (fit) {
+            "cover" -> {
+                val s = min(max(targetW / natW, targetH / natH), 1f)
+                w = natW * s; h = natH * s
+            }
+            "fill" -> {
+                w = min(targetW, natW.toFloat()); h = min(targetH, natH.toFloat())
+            }
+            "none" -> {
+                w = natW.toFloat(); h = natH.toFloat()
+            }
+            else -> {
+                val s = min(min(targetW / natW, targetH / natH), 1f)
+                w = natW * s; h = natH * s
+            }
+        }
+        val maxSide = maxDim.toFloat()
+        if (w > maxSide || h > maxSide) {
+            val shrink = min(maxSide / w, maxSide / h)
+            w *= shrink; h *= shrink
+        }
+        val maxPixels = (remaining / 4L).coerceAtLeast(1L)
+        val estBytes = w.toDouble() * h.toDouble() * 4.0
+        if (estBytes > remaining && estBytes > 0.0) {
+            val shrink = sqrt(remaining.toDouble() / estBytes).toFloat()
+            w *= shrink; h *= shrink
+        }
+        var outW = w.roundToInt().coerceIn(1, maxDim)
+        var outH = h.roundToInt().coerceIn(1, maxDim)
+        if (outW.toLong() * outH.toLong() > maxPixels) {
+            val scale = sqrt(maxPixels.toDouble() / (outW.toDouble() * outH.toDouble()))
+            if (outW >= outH) {
+                outH = max(1, floor(outH * scale).toInt())
+                outW = min(outW, (maxPixels / outH.toLong()).toInt()).coerceAtLeast(1)
+            } else {
+                outW = max(1, floor(outW * scale).toInt())
+                outH = min(outH, (maxPixels / outW.toLong()).toInt()).coerceAtLeast(1)
+            }
+            while (outW.toLong() * outH.toLong() > maxPixels && (outW > 1 || outH > 1)) {
+                if (outW >= outH && outW > 1) outW = max(1, (maxPixels / outH.toLong()).toInt())
+                else if (outH > 1) outH = max(1, (maxPixels / outW.toLong()).toInt())
+                else break
+            }
+        }
+        return outW to outH
+    }
+
+    fun computeSampleSize(
+        natW: Int,
+        natH: Int,
+        targetW: Float,
+        targetH: Float,
+        fit: String,
+        remaining: Long,
+        maxDim: Int,
+    ): Int {
+        if (remaining < 4L) return -1
+        val maxW = if (fit == "none") min(natW, maxDim) else max(1, min(maxDim, ceil(targetW).toInt()))
+        val maxH = if (fit == "none") min(natH, maxDim) else max(1, min(maxDim, ceil(targetH).toInt()))
+        var sample = 1
+        while (true) {
+            val outW = max(1, natW / sample)
+            val outH = max(1, natH / sample)
+            val needsShrink = outW > maxDim || outH > maxDim || outW.toLong() * outH.toLong() * 4L > remaining ||
+                (natW / (sample * 2) >= maxW && natH / (sample * 2) >= maxH)
+            if (!needsShrink) return sample
+            if (natW / (sample * 2) < 1 && natH / (sample * 2) < 1) break
+            sample *= 2
+        }
+        val outW = max(1, natW / sample)
+        val outH = max(1, natH / sample)
+        return if (outW <= maxDim && outH <= maxDim && outW.toLong() * outH.toLong() * 4L <= remaining) sample else -1
+    }
+
+    @android.annotation.TargetApi(31)
+    fun probeRasterOpaqueBounds(bytes: ByteArray, probeCap: Long, maxDim: Int): OpaqueBounds? {
+        if (probeCap < 4L) return OpaqueBounds(1f, 1f, 0f, 0f, 1f, 1f)
+        var natW = 0
+        var natH = 0
+        val bmp = runCatching {
+            val source = ImageDecoder.createSource(ByteBuffer.wrap(bytes))
+            ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+                decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                natW = info.size.width
+                natH = info.size.height
+                if (natW > 0 && natH > 0) {
+                    val (outW, outH) = computeDecoderTargetSize(
+                        natW, natH, maxDim.toFloat(), maxDim.toFloat(), "contain", probeCap, maxDim,
+                    )
+                    decoder.setTargetSize(outW, outH)
+                }
+            }
+        }.getOrNull() ?: runCatching {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@runCatching null
+            natW = bounds.outWidth
+            natH = bounds.outHeight
+            var sample = 1
+            while ((natW / sample).coerceAtLeast(1).toLong() *
+                (natH / sample).coerceAtLeast(1).toLong() * 4L > probeCap ||
+                (natW / sample) > maxDim || (natH / sample) > maxDim
+            ) {
+                sample *= 2
+            }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply {
+                inSampleSize = sample
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+            })
+        }.getOrNull() ?: return null
+        return try {
+            val bw = bmp.width
+            val bh = bmp.height
+            if (bw <= 0 || bh <= 0) return null
+            val nw = if (natW > 0) natW.toFloat() else bw.toFloat()
+            val nh = if (natH > 0) natH.toFloat() else bh.toFloat()
+            if (!bmp.hasAlpha()) return OpaqueBounds(nw, nh, 0f, 0f, 1f, 1f)
+            var minX = bw; var minY = bh; var maxX = -1; var maxY = -1
+            val row = IntArray(bw)
+            for (y in 0 until bh) {
+                bmp.getPixels(row, 0, bw, 0, y, bw, 1)
+                for (x in 0 until bw) {
+                    if ((row[x] ushr 24) != 0) {
+                        if (x < minX) minX = x
+                        if (x > maxX) maxX = x
+                        if (y < minY) minY = y
+                        if (y > maxY) maxY = y
+                    }
+                }
+            }
+            if (maxX < minX || maxY < minY) return null
+            val padX = if (bw < natW) 1 else 0
+            val padY = if (bh < natH) 1 else 0
+            OpaqueBounds(
+                nw, nh,
+                (minX - padX).coerceAtLeast(0).toFloat() / bw,
+                (minY - padY).coerceAtLeast(0).toFloat() / bh,
+                (maxX + 1 + padX).coerceAtMost(bw).toFloat() / bw,
+                (maxY + 1 + padY).coerceAtMost(bh).toFloat() / bh,
+            )
+        } finally {
+            if (!bmp.isRecycled) bmp.recycle()
+        }
+    }
+
     /** Single-open `NOFOLLOW_LINKS` reader for JVM unit tests where `libexactcanvas.so` is not loaded. */
     fun readConfinedJvm(base: File, parts: List<String>): ByteArray? {
-        if (parts.isEmpty() || parts.any { it.isEmpty() || it == "." || it == ".." || it == ".exact-staging" || it.contains('\u0000') || it.contains('/') || it.contains('\\') }) {
+        if (parts.isEmpty() || parts.any { !isValidComponent(it) }) {
             return null
         }
         val basePath = base.toPath()
@@ -74,11 +247,38 @@ internal object WidgetAssets {
         return null
     }
 
+    /** Validate one path component under the shared `app:/` policy (`runner/src/storage.rs`, `WindowsPath::validate_component`). */
+    fun isValidComponent(part: String): Boolean {
+        if (part.isEmpty() || part == "." || part == "..") return false
+        if (part.equals(".exact-staging", ignoreCase = true)) return false
+        if (part.length > 255) return false
+        if (part.endsWith('.') || part.endsWith(' ')) return false
+        for (ch in part) {
+            if (ch == '/' || ch == '\\' || ch == ':' || ch == '\u0000' ||
+                ch == '*' || ch == '?' || ch == '"' || ch == '<' || ch == '>' || ch == '|' ||
+                Character.isISOControl(ch)
+            ) return false
+        }
+        val rawBase = part.substringBefore('.')
+        val upper = rawBase.uppercase(java.util.Locale.ROOT)
+        if (upper == "CON" || upper == "PRN" || upper == "AUX" || upper == "NUL" || upper == "CLOCK$") return false
+        if (upper.startsWith("COM") || upper.startsWith("LPT")) {
+            val suffix = upper.substring(3)
+            if (suffix == "1" || suffix == "2" || suffix == "3" || suffix == "4" ||
+                suffix == "5" || suffix == "6" || suffix == "7" || suffix == "8" || suffix == "9" ||
+                suffix == "\u00B9" || suffix == "\u00B2" || suffix == "\u00B3"
+            ) return false
+        }
+        val trimmed = rawBase.trimEnd(' ').uppercase(java.util.Locale.ROOT)
+        if (trimmed == "CONIN$" || trimmed == "CONOUT$") return false
+        return true
+    }
+
     fun sanitizeRelativeAsset(src: String): String? {
         val cleaned = src.trimStart('/')
         if (cleaned.isEmpty() || cleaned.contains('\u0000') || cleaned.contains('\\')) return null
         val parts = cleaned.split('/')
-        if (parts.any { it.isEmpty() || it == "." || it == ".." || it == ".exact-staging" }) return null
+        if (parts.any { !isValidComponent(it) }) return null
         return cleaned
     }
 

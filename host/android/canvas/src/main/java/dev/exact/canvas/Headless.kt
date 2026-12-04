@@ -97,9 +97,12 @@ internal object Setup {
             app.getSystemService(android.appwidget.AppWidgetManager::class.java)
                 ?.getInstalledProvidersForPackage(app.packageName, null)
                 ?.isNotEmpty() == true
-        }.getOrDefault(false)
+        }.getOrDefault(true)
         if (hasWidgets) {
-            android.system.Os.setenv("EXACT_WIDGET_STATE_DIR", java.io.File(app.noBackupFilesDir, "exact-widgets").absolutePath, true)
+            val widgetDir = java.io.File(app.noBackupFilesDir, "exact-widgets")
+            runCatching { widgetDir.mkdirs() }
+            android.system.Os.setenv("EXACT_WIDGET_STATE_DIR", widgetDir.absolutePath, true)
+            WidgetStateWatch.start(app)
         }
         // A box's filter runs as a RenderEffect (LLP 1172.023.001 D1), which Android 12 brought; before it, exact2 runs
         // the chain on the CPU.
@@ -115,4 +118,118 @@ internal object Setup {
     /** Prepare `filesDir/app` for this APK install, clearing stale files from any earlier install without eagerly
      * copying APK assets on the main thread. */
     fun assets(app: Context) = AssetRoot.prepare(app)
+}
+
+/**
+ * Watches `noBackupFilesDir/exact-widgets/` for store/secret invalidation markers (`store-write-pending`,
+ * `store-drain-pending`) and settled revision updates (`app-revision`) so background mutations (such as FCM
+ * data-only push sign-outs without an Activity) wake home-screen widget providers immediately.
+ */
+internal object WidgetStateWatch {
+    private const val IMMEDIATE_THROTTLE_MS = 250L
+    private const val SETTLE_DEBOUNCE_MS = 500L
+    private const val SETTLE_MAX_WAIT_MS = 1_500L
+    private const val EVENTS =
+        android.os.FileObserver.MOVED_TO or
+            android.os.FileObserver.CLOSE_WRITE or
+            android.os.FileObserver.CREATE or
+            android.os.FileObserver.DELETE or
+            android.os.FileObserver.DELETE_SELF or
+            android.os.FileObserver.MOVE_SELF
+
+    private val lock = Any()
+    private val main = Handler(Looper.getMainLooper())
+    private var appContext: Context? = null
+    private var observer: android.os.FileObserver? = null
+    private var firstDirtyAt = 0L
+    private var lastImmediateAt = 0L
+    private val settledBroadcast = Runnable {
+        val ctx = synchronized(lock) {
+            firstDirtyAt = 0L
+            appContext
+        } ?: return@Runnable
+        broadcastNow(ctx)
+    }
+
+    fun start(context: Context) {
+        if (android.os.Build.VERSION.SDK_INT < 31) return
+        val app = context.applicationContext
+        synchronized(lock) {
+            appContext = app
+            if (observer != null) return
+            installObserverLocked(app)
+        }
+    }
+
+    fun broadcastNow(context: Context) {
+        if (android.os.Build.VERSION.SDK_INT < 31) return
+        val app = context.applicationContext
+        val manager = runCatching {
+            app.getSystemService(android.appwidget.AppWidgetManager::class.java)
+        }.getOrNull() ?: return
+        val providers = runCatching {
+            manager.getInstalledProvidersForPackage(app.packageName, null)
+        }.getOrNull() ?: return
+        for (info in providers) {
+            val ids = runCatching { manager.getAppWidgetIds(info.provider) }.getOrNull() ?: continue
+            if (ids.isEmpty()) continue
+            runCatching {
+                app.sendBroadcast(
+                    android.content.Intent(android.appwidget.AppWidgetManager.ACTION_APPWIDGET_UPDATE)
+                        .setComponent(info.provider)
+                        .putExtra(android.appwidget.AppWidgetManager.EXTRA_APPWIDGET_IDS, ids),
+                )
+            }
+        }
+    }
+
+    @android.annotation.TargetApi(31)
+    private fun installObserverLocked(app: Context) {
+        val dir = java.io.File(app.noBackupFilesDir, "exact-widgets")
+        runCatching { dir.mkdirs() }
+        val obs = object : android.os.FileObserver(dir, EVENTS) {
+            override fun onEvent(event: Int, path: String?) {
+                val masked = event and android.os.FileObserver.ALL_EVENTS
+                if ((masked and (DELETE_SELF or MOVE_SELF)) != 0) {
+                    synchronized(lock) {
+                        observer?.stopWatching()
+                        observer = null
+                        installObserverLocked(app)
+                    }
+                    broadcastNow(app)
+                    return
+                }
+                val name = path ?: return
+                val isPending = name == "store-write-pending" || name == "store-drain-pending"
+                val isWrite = (masked and (CREATE or MOVED_TO or CLOSE_WRITE)) != 0
+                val isDelete = (masked and DELETE) != 0
+                if (isPending && isWrite) {
+                    val now = android.os.SystemClock.elapsedRealtime()
+                    val fireNow = synchronized(lock) {
+                        if (now - lastImmediateAt >= IMMEDIATE_THROTTLE_MS) {
+                            lastImmediateAt = now
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    if (fireNow) broadcastNow(app) else scheduleSettled(IMMEDIATE_THROTTLE_MS)
+                } else if ((isPending && isDelete) || (name == "app-revision" && isWrite)) {
+                    scheduleSettled(SETTLE_DEBOUNCE_MS)
+                }
+            }
+        }
+        runCatching { obs.startWatching() }.onSuccess { observer = obs }
+    }
+
+    private fun scheduleSettled(delayMs: Long) {
+        val now = android.os.SystemClock.elapsedRealtime()
+        val effectiveDelay = synchronized(lock) {
+            if (firstDirtyAt == 0L) firstDirtyAt = now
+            val remainingCap = (SETTLE_MAX_WAIT_MS - (now - firstDirtyAt)).coerceAtLeast(0L)
+            minOf(delayMs, remainingCap)
+        }
+        main.removeCallbacks(settledBroadcast)
+        main.postDelayed(settledBroadcast, effectiveDelay)
+    }
 }

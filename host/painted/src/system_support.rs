@@ -163,15 +163,18 @@ impl exact_data::secrets::Backend for SecretFiles {
         ibex2::secrets::SecretStore::get(&self.0, name).map_err(|error| error.to_string())
     }
     fn write(&self, name: &str, value: Option<&str>) -> Result<(), String> {
-        match value {
-            Some(value) => ibex2::secrets::SecretStore::set(&self.0, name, value),
-            None => ibex2::secrets::SecretStore::forget(&self.0, name),
-        }
-        .map_err(|error| error.to_string())?;
-        // Notify widgets as soon as the on-disk secret mutates, even if directory sync fails.
-        let _ = crate::snapshot::note_widget_store_write();
-        exact_data::secrets::sync_directory_chain(&self.1)?;
-        Ok(())
+        // Invalidate widgets BEFORE mutating disk so a crash or failed sync never leaves a stale cache valid.
+        crate::snapshot::begin_widget_store_write();
+        let res = (|| {
+            match value {
+                Some(value) => ibex2::secrets::SecretStore::set(&self.0, name, value),
+                None => ibex2::secrets::SecretStore::forget(&self.0, name),
+            }
+            .map_err(|error| error.to_string())?;
+            exact_data::secrets::sync_directory_chain(&self.1)
+        })();
+        let _ = crate::snapshot::end_widget_store_write(res.is_ok());
+        res
     }
 }
 

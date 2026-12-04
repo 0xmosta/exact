@@ -201,25 +201,59 @@ class WidgetsTest {
         assertNull(store.timeline("rev-3"))
         assertTrue(store.isRevisionStale("rev-3"))
 
-        // Separate store-drain-pending marker overrides app-revision and fails closed even after Rust writes app-revision.
+        // Separate store-drain-pending and store-write-pending markers override app-revision and fail closed.
         val pendingFile = File(storeDir, "store-drain-pending")
+        val writePendingFile = File(storeDir, "store-write-pending")
         val revFile = File(storeDir, "app-revision")
         pendingFile.writeText("drain-token")
         revFile.writeText("rev-4")
         assertNull("store-drain-pending must keep currentRevision fail-closed", store.currentRevision())
         pendingFile.delete()
         assertEquals("rev-4", store.currentRevision())
+        writePendingFile.writeText("write-token")
+        assertNull("store-write-pending must keep currentRevision fail-closed", store.currentRevision())
+        writePendingFile.delete()
+        assertEquals("rev-4", store.currentRevision())
+
+        // Missing app-revision initializes a non-empty UUID (never "") and invalidates prior caches on marker loss.
+        store.keep(Timeline.admit("""[{"date":1000,"props":{"user":"Alice"}}]"""), now + 900_000.0, revision = "rev-4")
+        assertNotNull(store.timeline("rev-4"))
+        revFile.delete()
+        val initRev = store.currentRevision()
+        assertNotNull("missing app-revision must initialize a non-empty revision", initRev)
+        assertTrue("initialized revision must be non-empty", initRev!!.isNotEmpty())
+        assertTrue("marker loss must invalidate earlier cached timeline", store.isRevisionStale(initRev))
+        assertNull(store.timeline(initRev))
+
+        // Cache record lacking "revision" field is rejected (pre-1.0 strict shape).
+        val pkgInfo = context.packageManager.getPackageInfo(context.packageName, 0)
+        val cohort = "${pkgInfo.longVersionCode}-${pkgInfo.lastUpdateTime}"
+        File(storeDir, "account.json").writeText(
+            """{"cohort":"$cohort","timeline":[{"date":1000,"props":{"user":"Old"}}],"due":${now + 900_000.0}}""",
+        )
+        assertTrue("cache record missing revision must be treated as stale", store.isRevisionStale())
+        assertNull("cache record missing revision must never be served", store.timeline())
 
         // Truncated 0-byte app-revision fails closed as null (never matches absent "").
         revFile.writeText("")
         assertNull("0-byte truncated app-revision must fail closed as null", store.currentRevision())
         revFile.writeText("rev-4")
 
-        // Timeline.isEmptyArray rejects oversized responses (>1 MiB) without JSON parsing or substring copy.
+        // Timeline.isEmptyArray and Timeline.admit enforce 1 MiB against UTF-8 byte length (not UTF-16 code units).
         val huge = "[" + " ".repeat((1 shl 20) + 16) + "]"
         assertTrue(!Timeline.isEmptyArray(huge))
         assertTrue(Timeline.isEmptyArray("  [ \n ] "))
         assertTrue(!Timeline.isEmptyArray("""[{"date":1,"props":{}}]"""))
+        val multiByteOver1MiB = """[{"date":1000,"props":{"s":"${"\u4E00".repeat(400_000)}"}}]"""
+        assertTrue("UTF-16 length is < 1 MiB while UTF-8 byte length exceeds 1 MiB", multiByteOver1MiB.length < Timeline.MAX_JSON_BYTES)
+        assertTrue("UTF-8 bytes exceed 1 MiB", multiByteOver1MiB.toByteArray(Charsets.UTF_8).size > Timeline.MAX_JSON_BYTES)
+        var rejectedUtf8 = false
+        try {
+            Timeline.admit(multiByteOver1MiB)
+        } catch (_: IllegalArgumentException) {
+            rejectedUtf8 = true
+        }
+        assertTrue("Timeline.admit must reject >1 MiB UTF-8 payload even when UTF-16 length < 1 MiB", rejectedUtf8)
 
         // Overdue sibling deadline clamps to `now` instead of being discarded on partial resize.
         Store.saveInstant(context, 42, now - 5_000.0)

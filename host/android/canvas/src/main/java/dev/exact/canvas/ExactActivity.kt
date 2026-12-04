@@ -996,9 +996,12 @@ open class ExactActivity : Activity() {
     private fun updateWidgets(drained: Boolean) {
         if (Build.VERSION.SDK_INT < 31) return
         val app = applicationContext
-        val manager = app.getSystemService(android.appwidget.AppWidgetManager::class.java) ?: return
-        val providers = manager.getInstalledProvidersForPackage(app.packageName, null)
-        if (providers.isEmpty()) return
+        val hasProviders = runCatching {
+            app.getSystemService(android.appwidget.AppWidgetManager::class.java)
+                ?.getInstalledProvidersForPackage(app.packageName, null)
+                ?.isNotEmpty() == true
+        }.getOrDefault(true)
+        if (!hasProviders) return
         val dir = java.io.File(app.noBackupFilesDir, "exact-widgets")
         val rev = java.io.File(dir, "app-revision")
         val pendingFile = java.io.File(dir, "store-drain-pending")
@@ -1021,17 +1024,9 @@ open class ExactActivity : Activity() {
             runCatching { java.io.FileOutputStream(rev, false).close() }
             return truncatedPending
         }
-        fun broadcastAll() {
-            for (info in providers) {
-                val ids = manager.getAppWidgetIds(info.provider)
-                if (ids.isEmpty()) continue
-                app.sendBroadcast(android.content.Intent(android.appwidget.AppWidgetManager.ACTION_APPWIDGET_UPDATE).setComponent(info.provider)
-                    .putExtra(android.appwidget.AppWidgetManager.EXTRA_APPWIDGET_IDS, ids))
-            }
-        }
         if (!drained) {
             // Writes did not finish cleanly within the stop drain: create a dedicated `store-drain-pending`
-            // marker that Rust's `note_widget_store_write()` never touches, so intermediate commits cannot
+            // marker that Rust's store-write markers never touch, so intermediate commits cannot
             // clear it mid-drain. `:widgets` sees it and immediately invalidates stale caches.
             val pendingToken = java.util.UUID.randomUUID().toString()
             var fellBackToEmpty = false
@@ -1054,14 +1049,15 @@ open class ExactActivity : Activity() {
                 val text = runCatching { pendingFile.readText().trim() }.getOrNull() ?: return false
                 return text == pendingToken
             }
-            broadcastAll()
+            WidgetStateWatch.broadcastNow(app)
             Thread({
-                // Call `Native.storeDrain` directly so we never block `Owner`'s exact thread on return.
+                // Route through `Exact.drainStore` so the retry fences behind `Owner`'s exact thread
+                // before draining Rust's store writer and widget pending markers.
                 var finished = false
-                for (attempt in 0 until 3) {
+                for (attempt in 0 until 4) {
                     val stillMine = synchronized(widgetStateLock) { isStillOwned() }
                     if (!stillMine) return@Thread
-                    if (runCatching { Native.storeDrain(10_000) }.getOrDefault(false)) {
+                    if (runCatching { Exact.drainStore(5_000L) }.getOrDefault(false)) {
                         finished = true
                         break
                     }
@@ -1084,7 +1080,7 @@ open class ExactActivity : Activity() {
                             }
                         }
                     }
-                    if (cleared) broadcastAll()
+                    if (cleared) WidgetStateWatch.broadcastNow(app)
                 }
             }, "exact-widget-drain").apply { isDaemon = true }.start()
             return
@@ -1101,7 +1097,7 @@ open class ExactActivity : Activity() {
                 }
             }
         }
-        broadcastAll()
+        WidgetStateWatch.broadcastNow(app)
     }
 
     /** In front again: a share sheet that was up and chose nothing was dismissed ([Requests.resumed]); an extension

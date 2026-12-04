@@ -367,6 +367,11 @@ impl Paragraph {
         shaping::Runs::new(self)
     }
 
+    /// Canonical source run byte ranges within `line_i`'s `LayoutRun::text`.
+    pub(crate) fn line_run_ranges(&self, line_i: usize) -> Vec<(std::ops::Range<usize>, usize)> {
+        shaping::line_run_ranges(self, line_i)
+    }
+
     /// This width's lines, glyphs and faces (made now if it was only
     /// measured).
     pub fn lines(&self) -> &Lines {
@@ -781,6 +786,13 @@ impl TextEngine {
     pub(crate) fn shared_for_assets(plan: &Plan, assets: &Assets) -> Shared {
         Rc::new(RefCell::new(Self::with_catalog(
             catalog::Catalog::for_assets(plan, assets),
+        )))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn shared_from_bytes(fonts: &[&[u8]], default_family: &str) -> Shared {
+        Rc::new(RefCell::new(Self::with_catalog(
+            catalog::Catalog::from_bytes(fonts, default_family),
         )))
     }
 
