@@ -10,6 +10,7 @@ impl<D: DataSource> Host<D> {
     /// refused a colour), `stale` (ask for a snapshot), `structure` (a plan
     /// is coming) or `refused`.
     pub fn apply_live(&mut self, frame: &str) -> String {
+        let _json = crate::batch::bind_binary_wire(false);
         let Some(edit) = Edit::parse(frame) else {
             return exact_runner::json::error("live: not a forma batch or snapshot");
         };

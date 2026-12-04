@@ -12,6 +12,7 @@ pub(crate) enum TreeBase {
 pub(super) struct PreparedHost<D: DataSource> {
     pub(super) host: crate::host::Host<D>,
     pub(super) batch: String,
+    pub(super) binary: Option<Vec<u8>>,
     pub(super) bindings: Option<ibex2::host::Bindings>,
     pub(super) presence: Option<(exact_runner::presence::Backend, Option<String>)>,
     pub(super) hooks: Hooks,
@@ -141,6 +142,72 @@ impl<D: DataSource> Bridge<D> {
         } else {
             len
         }
+    }
+
+    /// Commit the already-accepted candidate, without decoding or laying it
+    /// out again. The app calls this only after every session prepared.
+    pub fn commit_plan(&mut self) -> u32 {
+        if let Some(refusal) = self.preparation_refusal() {
+            return refusal;
+        }
+        let Some(mut candidate) = self.prepared.take() else {
+            return self.prepare_error("no prepared plan");
+        };
+        self.install_presence(
+            &mut candidate.host,
+            candidate.bindings.as_ref(),
+            candidate.presence.take(),
+        );
+        self.commit_candidate_boot(&mut candidate);
+        if let Some(live) = &self.host {
+            candidate
+                .host
+                .runner_mut()
+                .share_faults(live.runner().faults());
+        }
+        // The old executor lets go of everything, then says which uploads had
+        // begun to go out; the rest never left (LLP 1016.000 D10).
+        if let Some(old) = self.executor.as_deref() {
+            old.forget(&|_| false, false);
+            let started = old.let_go_started(&|_| false);
+            candidate.host.runner_mut().uploads_started(&started);
+        }
+        let executor = self.links.io.map(|io| {
+            (io.start)(
+                candidate.bindings,
+                &candidate.host.grants(),
+                candidate.hooks.wake.map(|w| (w, candidate.hooks.wake_ctx)),
+            )
+        });
+        if let Some(executor) = &executor {
+            if let Some(preloads) = &candidate.host.preloads {
+                preloads.adopt(&**executor);
+            }
+            if let Some(roots) = candidate.host.app_roots() {
+                executor.set_app_roots(roots);
+            }
+            candidate.host.listen_io(&**executor, self.document_owner);
+            self.no_io_waker = None;
+        } else {
+            self.listen_without_io(&mut candidate.host, &candidate.hooks);
+        }
+        self.presenter_hooks(&mut candidate.host, &candidate.hooks);
+        self.wake = candidate.hooks.wake.map(|w| (w, candidate.hooks.wake_ctx));
+        self.executor = executor;
+        self.restore_window.clear();
+        let _mode = crate::batch::bind_wire_mode_only(candidate.binary.is_some());
+        if let Some(bin) = candidate.binary {
+            crate::batch::put_binary_wire(bin);
+        }
+        let batch = self.replace_host_plan(
+            candidate.host,
+            candidate.batch,
+            candidate.carried_from.as_ref(),
+        );
+        self.launch_layout.clear_geometry();
+        self.adopt_app_module();
+        self.parked.clear();
+        self.emit(batch)
     }
     /// Gallery refresh uses a fresh data seam and an empty, disposable store.
     /// Host activation would reset the running app's picked-file roots.

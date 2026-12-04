@@ -39,8 +39,11 @@ impl<D: DataSource> Host<D> {
                 && self.finished_deadline == Some(self.route_overflow_due(deadline))
             {
                 if let Some(key) = self.quiet_collection_key() {
-                    if let Some((previous, reply)) = &self.quiet_collection {
-                        if *previous == key {
+                    if let Some((previous, reply, bin)) = &self.quiet_collection {
+                        if *previous == key && bin.is_some() == crate::batch::is_binary_wire() {
+                            if let Some(bytes) = bin {
+                                crate::batch::put_binary_wire(bytes.clone());
+                            }
                             return reply.clone();
                         }
                     }

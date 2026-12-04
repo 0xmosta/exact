@@ -45,15 +45,17 @@ const quoted = JSON.stringify;
 
 function envelopeReader(record) {
   const fields = Object.entries(record.fields);
+  if (fields.length > 64) throw new Error(`envelope has ${fields.length} fields; UInt64 seen mask holds at most 64`);
   const lines = ['extension BatchReader {', '    package mutating func batch() throws -> Batch {'];
   for (const [, field] of fields) {
     const [type, empty] = codecs[field.codec];
     lines.push(`        var ${field.member}: ${type} = ${empty}`);
   }
-  lines.push('        var seen: Set<String> = []', '        try object { r, key in',
-    '            guard seen.insert(key).inserted else { try r.skip(); return }',
-    '            if try r.null() { return }', '            switch key {');
-  for (const [key, field] of fields) lines.push(`            case ${quoted(key)}: ${field.member} = try r.${codecs[field.codec][2]}`);
+  lines.push('        var seen: UInt64 = 0', '        try object { r, key in', '            switch key {');
+  fields.forEach(([key, field], i) => {
+    const bit = `UInt64(1) &<< ${i}`;
+    lines.push(`            case ${quoted(key)}: if seen & (${bit}) != 0 { try r.skip(); return }; seen |= (${bit}); if try r.null() { return }; ${field.member} = try r.${codecs[field.codec][2]}`);
+  });
   lines.push('            default: try r.skip()', '            }', '        }');
   const args = record.initializer.map(name => `${name}: ${name}`);
   lines.push(`        var batch = Batch(${args.join(', ')})`);

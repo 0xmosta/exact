@@ -128,20 +128,19 @@ impl<D: DataSource> Host<D> {
     /// note it turned on given its note-off now, clock out's Stop sent, so
     /// nothing is left sounding when the new boot's `midi` op lets go of what
     /// the output held (LLP 1125 D4).
-    pub fn ending(old: Option<Self>, batch: String) -> String {
+    pub fn ending(old: Option<Self>, mut batch: String) -> String {
         let Some(mut old) = old else {
             return batch;
         };
         old.runner.end_sounds();
+        let _mode = crate::batch::bind_wire_mode_only(batch == crate::batch::BIN_MARKER);
         let mut last = Batch::new();
         last.timed(&mut old.runner, false);
-        let ops = last.into_ops();
-        match batch.strip_prefix("{\"ops\":[") {
-            Some(rest) if !ops.is_empty() => {
-                let sep = if rest.starts_with(']') { "" } else { "," };
-                format!("{{\"ops\":[{}{sep}{rest}", ops.join(","))
-            }
-            _ => batch,
+        if !last.is_empty()
+            && (batch == crate::batch::BIN_MARKER || batch.starts_with("{\"ops\":["))
+        {
+            last.prepend_to(&mut batch);
         }
+        batch
     }
 }

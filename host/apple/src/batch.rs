@@ -5,8 +5,15 @@
 
 use std::fmt::Write as _;
 
+#[path = "batch_bin.rs"]
+mod bin;
 #[path = "batch_ops.rs"]
 mod ops;
+pub use bin::bind_binary_wire;
+pub(crate) use bin::{
+    bind_wire_mode_only, is_binary_wire, mark_wait_continue, peek_binary_wire, put_binary_wire,
+    take_binary_wire, BIN_MARKER,
+};
 use ops::OpsBuf;
 
 use crate::style::push_int;
@@ -195,6 +202,10 @@ impl Batch {
         children: &[(u32, [f32; 4])],
         keep: &[u32],
     ) {
+        if let OpsBuf::Binary(b) = &mut self.ops {
+            b.op_layout_promote(id, parent, frame, children, keep);
+            return;
+        }
         self.ops.write_with(|s| {
             s.push_str("{\"op\":\"layoutPromote\",\"id\":");
             push_int(s, i64::from(id));
@@ -222,6 +233,10 @@ impl Batch {
     /// Omitted boxes destroyed: their hit regions leave `id`'s, and a contact
     /// one holds ends. Not geometry, so a withheld layout keeps it.
     pub(crate) fn layout_hits_withdrawn(&mut self, id: u32, ids: &[u32]) {
+        if let OpsBuf::Binary(b) = &mut self.ops {
+            b.op_layout_hits_withdrawn(id, ids);
+            return;
+        }
         self.ops.write_with(|s| {
             s.push_str("{\"op\":\"layoutHitsWithdrawn\",\"id\":");
             push_int(s, i64::from(id));
@@ -232,6 +247,10 @@ impl Batch {
     }
 
     pub(crate) fn layout_hits(&mut self, id: u32, boxes: &[HitRegion]) {
+        if let OpsBuf::Binary(b) = &mut self.ops {
+            b.op_layout_hits(id, boxes);
+            return;
+        }
         self.ops.write_with(|s| {
             s.push_str("{\"op\":\"layoutHits\",\"id\":");
             push_int(s, i64::from(id));
@@ -260,6 +279,10 @@ impl Batch {
     /// surface the platform draws (a grouped list's ground, a bar's title)
     /// colours itself from it where it would read the role.
     pub fn roles(&mut self, entries: &[(&str, String)]) {
+        if let OpsBuf::Binary(b) = &mut self.ops {
+            b.op_roles(entries);
+            return;
+        }
         let mut s = String::from("{\"op\":\"roles\",\"roles\":{");
         for (i, (name, colour)) in entries.iter().enumerate() {
             if i > 0 {
@@ -287,6 +310,10 @@ impl Batch {
     /// when the field is a grouped list row's content, which iOS draws
     /// borderless in its cell (LLP 1116.005 D2).
     pub(crate) fn field_content(&mut self, id: u32, content: Option<ContentBox>, cell: bool) {
+        if let OpsBuf::Binary(b) = &mut self.ops {
+            b.op_field_content(id, content, cell);
+            return;
+        }
         self.ops.write_with(|s| {
             s.push_str("{\"op\":\"fieldContent\",\"id\":");
             push_int(s, i64::from(id));
@@ -295,7 +322,7 @@ impl Batch {
                 None => s.push_str("null"),
                 Some(c) => {
                     let r = c.rect;
-                    let _ = write!(s, "[{},{},{},{}]", r.x, r.y, r.width, r.height);
+                    push_rect([r.x, r.y, r.width, r.height], s);
                     if let Some(sides) = c.padding {
                         s.push_str(",\"padding\":[");
                         for (i, p) in sides.into_iter().enumerate() {
@@ -303,9 +330,7 @@ impl Batch {
                                 s.push(',');
                             }
                             match p {
-                                Some(v) => {
-                                    let _ = write!(s, "{v}");
-                                }
+                                Some(v) => crate::style::push_num(s, v),
                                 None => s.push_str("null"),
                             }
                         }
@@ -322,6 +347,10 @@ impl Batch {
 
     /// One paragraph's complete inline identity/style table, replacing its old runs.
     pub fn paragraph(&mut self, id: u32, runs: &str) {
+        if let OpsBuf::Binary(b) = &mut self.ops {
+            b.op_paragraph(id, runs);
+            return;
+        }
         self.ops.write_with(|s| {
             s.push_str("{\"op\":\"paragraph\",\"id\":");
             push_int(s, i64::from(id));
@@ -448,6 +477,14 @@ impl Batch {
         Batch::default()
     }
 
+    /// Empty JSON-mode batch (for error replies whose JSON text is spliced).
+    pub(crate) fn new_json() -> Batch {
+        Batch {
+            ops: OpsBuf::new_json(),
+            ..Batch::default()
+        }
+    }
+
     /// @ref LLP 1038 D7 — one coalesced router change beside commands; its
     /// `url` carries the visit's fragment, and `scroll` asks for the scroll
     /// to it (LLP 1153 D5).
@@ -523,6 +560,10 @@ impl Batch {
 
     /// Publish collection snapshots or changes to a split table's section index.
     pub fn collections(&mut self, field: &'static str, records: &str) {
+        if let OpsBuf::Binary(b) = &mut self.ops {
+            b.op_collections(field, records);
+            return;
+        }
         self.ops.write_with(|s| {
             s.push_str("{\"op\":\"collections\",\"");
             s.push_str(field);
@@ -530,6 +571,16 @@ impl Batch {
             s.push_str(records);
             s.push('}');
         });
+    }
+
+    pub(crate) fn is_binary(&self) -> bool {
+        matches!(self.ops, OpsBuf::Binary(_))
+    }
+
+    pub(crate) fn collections_bin(&mut self, snaps: &[exact_runner::CollectionSnapshot]) {
+        if let OpsBuf::Binary(b) = &mut self.ops {
+            b.op_collections_bin(snaps);
+        }
     }
 
     /// `{"op":"create","id":…,"kind":…,"props":{…},"style":{…},"handlers":[…]}`;
@@ -559,6 +610,11 @@ impl Batch {
         style: &str,
         handlers: &[&str],
     ) {
+        if let OpsBuf::Binary(b) = &mut self.ops {
+            b.op_create(id, kind, props, style, handlers);
+            self.created.insert(id);
+            return;
+        }
         self.ops.write_with(|s| {
             s.reserve(64 + kind.len() + style.len());
             s.push_str("{\"op\":\"create\",\"id\":");
@@ -614,6 +670,10 @@ impl Batch {
         set: impl IntoIterator<Item = (&'a str, &'a str)>,
         clear: &[&str],
     ) {
+        if let OpsBuf::Binary(b) = &mut self.ops {
+            b.op_props(id, set, clear);
+            return;
+        }
         self.ops.write_with(|s| {
             s.push_str("{\"op\":\"props\",\"id\":");
             push_int(s, i64::from(id));
@@ -627,6 +687,10 @@ impl Batch {
 
     /// `{"op":"style","id":…,"style":{…}}` — the whole dictionary.
     pub fn style(&mut self, id: u32, style: &str) {
+        if let OpsBuf::Binary(b) = &mut self.ops {
+            b.op_style(id, style);
+            return;
+        }
         self.ops.write_with(|s| {
             s.reserve(32 + style.len());
             s.push_str("{\"op\":\"style\",\"id\":");
@@ -639,6 +703,10 @@ impl Batch {
 
     /// `{"op":"children","id":…,"ids":[…]}`.
     pub fn children(&mut self, id: u32, ids: &[u32]) {
+        if let OpsBuf::Binary(b) = &mut self.ops {
+            b.op_children(id, ids);
+            return;
+        }
         self.ops.write_with(|s| {
             s.reserve(32 + 8 * ids.len());
             s.push_str("{\"op\":\"children\",\"id\":");
@@ -652,9 +720,7 @@ impl Batch {
     /// Takes out the layout geometry, and the motion samples unless
     /// `keep_motion` (`Host::write`).
     pub(crate) fn withhold(&mut self, keep_motion: bool) {
-        self.ops.retain(|op| {
-            !layout_geometry(op) || (keep_motion && op.starts_with("{\"op\":\"present\""))
-        });
+        self.ops.withhold(keep_motion);
     }
 
     /// A 2D canvas's stamped lists (LLP 1056 D4), in order, for the Core
@@ -959,11 +1025,6 @@ impl Batch {
         self.ops.prepend(other.ops);
     }
 
-    /// This batch's ops, for another batch to carry (`Host::ending`).
-    pub(crate) fn into_ops(self) -> Vec<String> {
-        self.ops.into_vec()
-    }
-
     /// The runner's timed outputs since the last take (LLP 1096 D7, LLP
     /// 1125 D7): the voice table's `sound` op and the MIDI queue's `midi`
     /// op; at a `boot`, the files to decode and whether MIDI's arm loads.
@@ -992,6 +1053,10 @@ impl Batch {
     /// for the view. Its presented values stay the engine's: a renewed node
     /// at rest keeps them, and one forgotten is presented whole, as new.
     pub fn renew(&mut self, id: u32) {
+        if let OpsBuf::Binary(b) = &mut self.ops {
+            b.op_id_only(bin::OP_RENEW, id);
+            return;
+        }
         self.ops.write_with(|s| {
             s.push_str("{\"op\":\"renew\",\"id\":");
             push_int(s, i64::from(id));
@@ -1001,6 +1066,10 @@ impl Batch {
 
     /// `{"op":"destroy","id":…}`.
     pub fn destroy(&mut self, id: u32) {
+        if let OpsBuf::Binary(b) = &mut self.ops {
+            b.op_id_only(bin::OP_DESTROY, id);
+            return;
+        }
         self.ops.write_with(|s| {
             s.push_str("{\"op\":\"destroy\",\"id\":");
             push_int(s, i64::from(id));
@@ -1046,6 +1115,10 @@ impl Batch {
 
     /// `{"op":"roots","ids":[…]}`.
     pub fn roots(&mut self, ids: &[u32]) {
+        if let OpsBuf::Binary(b) = &mut self.ops {
+            b.op_roots(ids);
+            return;
+        }
         self.ops.write_with(|s| {
             s.push_str("{\"op\":\"roots\",\"ids\":");
             id_list(ids, s);
@@ -1058,6 +1131,10 @@ impl Batch {
     /// the document is `edited` (LLP 1069.010 D6). The app owning the window
     /// or scene shows them; an embedded view never claims that chrome.
     pub fn title(&mut self, title: Option<&str>, edited: bool) {
+        if let OpsBuf::Binary(b) = &mut self.ops {
+            b.op_title(title, edited);
+            return;
+        }
         self.ops.write_with(|s| {
             s.push_str("{\"op\":\"title\",\"title\":");
             match title {
@@ -1075,6 +1152,10 @@ impl Batch {
     /// `{"op":"frame","id":…,"x":…,"y":…,"w":…,"h":…}` — the node's frame in
     /// its parent's coordinate space, in points.
     pub fn frame(&mut self, id: u32, x: f32, y: f32, w: f32, h: f32) {
+        if let OpsBuf::Binary(b) = &mut self.ops {
+            b.op_frame(id, x, y, w, h);
+            return;
+        }
         self.ops.write_with(|s| {
             s.push_str("{\"op\":\"frame\",\"id\":");
             push_int(s, i64::from(id));
@@ -1092,6 +1173,10 @@ impl Batch {
 
     /// Twice the sibling paint rank, losslessly encoded (LLP 1083.000 D4).
     pub fn rank(&mut self, id: u32, rank: i64) {
+        if let OpsBuf::Binary(b) = &mut self.ops {
+            b.op_rank(id, rank);
+            return;
+        }
         self.ops.write_with(|s| {
             s.push_str("{\"op\":\"rank\",\"id\":");
             push_int(s, i64::from(id));
@@ -1193,6 +1278,10 @@ impl Batch {
         self.content_at(id, (0.0, 0.0, w, h), fit_height);
     }
     pub(crate) fn content_at(&mut self, id: u32, e: (f32, f32, f32, f32), fit: Option<f32>) {
+        if let OpsBuf::Binary(b) = &mut self.ops {
+            b.op_content(id, e.0, e.1, e.2, e.3, fit);
+            return;
+        }
         self.ops.write_with(|s| {
             crate::host::layout::scroll_overflow::push_content_op(s, id, e.0, e.1, e.2, e.3, fit);
         });
@@ -1202,6 +1291,10 @@ impl Batch {
     /// property's presentation value this frame (`y` for `translate` and `scale`).
     pub fn present(&mut self, id: u32, property: &'static str, x: f64, y: f64) {
         self.note_present(id, property);
+        if let OpsBuf::Binary(b) = &mut self.ops {
+            b.op_present(id, property, x, y);
+            return;
+        }
         self.ops.write_with(|s| {
             let _ = write!(
                 s,
@@ -1215,6 +1308,10 @@ impl Batch {
     /// difference from it (LLP 1063).
     pub fn present4(&mut self, id: u32, property: &'static str, [x, y, w, h]: [f64; 4]) {
         self.note_present(id, property);
+        if let OpsBuf::Binary(b) = &mut self.ops {
+            b.op_present4(id, property, [x, y, w, h]);
+            return;
+        }
         self.ops.write_with(|s| {
             let _ = write!(
                 s,
@@ -1242,154 +1339,21 @@ impl Batch {
     /// `{"ops":[…],"timers":bool,"motion":bool,"error":null|"…"}`, with
     /// `"spatial":true` before `timers` when what moves changes place or size.
     pub fn finish(
-        self,
+        mut self,
         timer_due_ms: Option<f64>,
         motion: bool,
         clock_ms: f64,
         error: Option<&str>,
     ) -> String {
-        let timers = timer_due_ms.is_some()
-            || self
-                .native_timers
-                .as_ref()
-                .is_some_and(|timers| !timers.is_empty());
-        let tail_hint = 256 + self.images.iter().map(|i| i.len() + 3).sum::<usize>();
-        let mut s = self.ops.into_prefix_string(tail_hint);
-        s.push(']');
-        if let Some(due) = timer_due_ms {
-            let _ = write!(s, ",\"timer_due_ms\":{due}");
+        if matches!(self.ops, OpsBuf::Binary(_)) {
+            let OpsBuf::Binary(ops) = std::mem::replace(&mut self.ops, OpsBuf::new_json()) else {
+                unreachable!()
+            };
+            let bytes = bin::finish_binary(self, ops, timer_due_ms, motion, clock_ms, error);
+            bin::put_binary_wire(bytes);
+            return bin::BIN_MARKER.to_owned();
         }
-        if let Some(timers) = self.native_timers {
-            s.push_str(",\"nativeTimers\":[");
-            for (i, timer) in timers.iter().enumerate() {
-                if i != 0 {
-                    s.push(',');
-                }
-                let _ = write!(s, "{{\"index\":{},\"generation\":\"{}\",\"due\":{},\"interval\":{},\"tolerance\":{},\"once\":{}}}",
-                    timer.index, timer.generation, timer.due_ms, timer.interval_ms, timer.tolerance_ms, timer.once);
-            }
-            s.push(']');
-        }
-        if let Some(waits) = self.waits {
-            s.push_str(",\"waits\":[");
-            for (i, wait) in [waits.frame, waits.update, waits.scrollend, waits.idle]
-                .iter()
-                .enumerate()
-            {
-                if i != 0 {
-                    s.push(',');
-                }
-                let value = if wait.held {
-                    -2.0
-                } else {
-                    wait.due_ms.unwrap_or(-1.0)
-                };
-                let _ = write!(s, "{value}");
-            }
-            s.push(']');
-        }
-        if !self.rides.is_empty() {
-            s.push_str(",\"rides\":");
-            id_list(&self.rides, &mut s);
-        }
-        for (key, present) in [
-            ("spatial", self.spatial),
-            ("frames", self.frames),
-            ("presentOnly", self.present_only),
-            ("canvasOwed", self.canvas_owed),
-            ("replacesTree", self.replaces_tree),
-            ("layoutProvisional", self.layout_provisional),
-            ("refused", self.refused),
-            ("controls", self.controls),
-            ("facts", self.facts),
-            ("landing", self.landing),
-            ("stored", self.stored),
-        ] {
-            if present {
-                let _ = write!(s, r#","{key}":true"#);
-            }
-        }
-        if let Some(archive) = &self.window_state {
-            let _ = write!(s, r#","windowState":{archive}"#);
-        }
-        if let Some(held) = self.wakelock {
-            let _ = write!(s, ",\"wakelock\":{held}");
-        }
-        if let Some(lock) = &self.orientationlock {
-            let _ = write!(s, ",\"orientationlock\":{lock}");
-        }
-        if let Some(must) = self.must_finish {
-            let _ = write!(s, ",\"mustFinish\":{must}");
-        }
-        if let Some(held) = self.delivery_hold {
-            let _ = write!(s, ",\"deliveryHold\":{held}");
-        }
-        if let Some(warning) = &self.budget_warning {
-            s.push_str(",\"budgetWarning\":");
-            quote(warning, &mut s);
-        }
-        if let Some(inspectors) = &self.route_inspectors {
-            let _ = write!(s, ",\"routeInspectors\":{inspectors}");
-        }
-        if let Some(tabs) = &self.root_tabs {
-            let _ = write!(s, ",\"rootTabs\":{tabs}");
-        }
-        if let Some(groups) = &self.segment_groups {
-            let _ = write!(s, ",\"segmentGroups\":{groups}");
-        }
-        for (key, srcs) in [
-            ("canvasImages", &self.images),
-            ("canvasImagesDropped", &self.dropped_images),
-        ] {
-            if srcs.is_empty() {
-                continue;
-            }
-            let _ = write!(s, ",\"{key}\":[");
-            for (i, src) in srcs.iter().enumerate() {
-                if i > 0 {
-                    s.push(',');
-                }
-                quote(src, &mut s);
-            }
-            s.push(']');
-        }
-        if let Some((read, activation)) = self.store_status {
-            let _ = write!(
-                s,
-                ",\"storeReadPending\":{read},\"storeActivationPending\":{activation}"
-            );
-        }
-        if let Some((first, last)) = self.seq {
-            let _ = write!(s, ",\"seq\":[{first},{last}]");
-        }
-        for (key, lines) in [
-            ("alerts", &self.alerts),
-            ("journal", &self.journal),
-            ("announced", &self.announced),
-        ] {
-            if lines.is_empty() {
-                continue;
-            }
-            let _ = write!(s, ",\"{key}\":[");
-            for (i, line) in lines.iter().enumerate() {
-                if i > 0 {
-                    s.push(',');
-                }
-                quote(line, &mut s);
-            }
-            s.push(']');
-        }
-        let _ = write!(
-            s,
-            ",\"timers\":{timers},\"motion\":{motion},\"canvas\":{},\"clock\":{clock_ms},\"error\":",
-            self.canvas
-        );
-        match error {
-            Some(e) => quote(e, &mut s),
-            None => s.push_str("null"),
-        }
-        s.push('}');
-        s
+        bin::finish_json(self, timer_due_ms, motion, clock_ms, error)
     }
 }
 

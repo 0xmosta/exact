@@ -92,6 +92,7 @@ pub struct Bridge<D: DataSource> {
     native_timers: bool,
     /// Whether retiring list rows are rebound to new items, for every boot (`set_row_reuse`).
     row_reuse: bool,
+    binary_wire: bool,
     input: Vec<u8>,
     output: Vec<u8>,
 }
@@ -149,6 +150,7 @@ impl<D: DataSource> Bridge<D> {
             wait_kinds: 0,
             native_timers: false,
             row_reuse: false,
+            binary_wire: false,
             input: Vec::new(),
             output: Vec::new(),
         }
@@ -242,8 +244,9 @@ impl<D: DataSource> Bridge<D> {
     }
 
     fn refusal(&self, reason: &str) -> String {
+        let _json = crate::batch::bind_binary_wire(false);
         self.host.as_ref().map_or_else(
-            || crate::batch::Batch::new().finish(None, false, 0., Some(reason)),
+            || crate::batch::Batch::new_json().finish(None, false, 0., Some(reason)),
             |host| host.refused(Some(reason.into())),
         )
     }
@@ -254,7 +257,10 @@ impl<D: DataSource> Bridge<D> {
 
     fn emit(&mut self, mut s: String) -> u32 {
         self.emit_work(&mut s);
-        self.output = s.into_bytes();
+        self.output = (s == crate::batch::BIN_MARKER)
+            .then(crate::batch::take_binary_wire)
+            .flatten()
+            .unwrap_or_else(|| s.into_bytes());
         self.output.len() as u32
     }
 
@@ -267,9 +273,10 @@ impl<D: DataSource> Bridge<D> {
     fn emit_work(&mut self, s: &mut String) {
         // Inspection replies have no batch to carry presenter work. Leave it
         // on the runner for the next call that returns one (LLP 1008 §4).
-        if !s.starts_with("{\"ops\":[") {
+        if s != crate::batch::BIN_MARKER && !s.starts_with("{\"ops\":[") {
             return;
         }
+        let _mode = crate::batch::bind_wire_mode_only(s == crate::batch::BIN_MARKER);
         // Whatever the last call asked the host to run goes to the executor
         // with the batch (LLP 1016 D2); the presenter never sees a request.
         // A continuation is dispatched here, on this thread, after the
@@ -828,10 +835,14 @@ impl<D: DataSource> Bridge<D> {
                     host.log(&format!("{why}; every request is refused"));
                 }
                 host.runner_mut().forget_unread_kept(&unread_kept);
-                self.output = batch.as_bytes().to_vec();
+                let binary = (batch == crate::batch::BIN_MARKER)
+                    .then(crate::batch::take_binary_wire)
+                    .flatten();
+                self.output = binary.clone().unwrap_or_else(|| batch.as_bytes().to_vec());
                 self.prepared = Some(PreparedHost {
                     host,
                     batch,
+                    binary,
                     bindings,
                     presence,
                     hooks,
@@ -855,68 +866,6 @@ impl<D: DataSource> Bridge<D> {
     fn prepare_error(&mut self, reason: &str) -> u32 {
         self.output = self.refusal(reason).into_bytes();
         self.output.len() as u32
-    }
-
-    /// Commit the already-accepted candidate, without decoding or laying it
-    /// out again. The app calls this only after every session prepared.
-    pub fn commit_plan(&mut self) -> u32 {
-        if let Some(refusal) = self.preparation_refusal() {
-            return refusal;
-        }
-        let Some(mut candidate) = self.prepared.take() else {
-            return self.prepare_error("no prepared plan");
-        };
-        self.install_presence(
-            &mut candidate.host,
-            candidate.bindings.as_ref(),
-            candidate.presence.take(),
-        );
-        self.commit_candidate_boot(&mut candidate);
-        if let Some(live) = &self.host {
-            candidate
-                .host
-                .runner_mut()
-                .share_faults(live.runner().faults());
-        }
-        // The old executor lets go of everything, then says which uploads had
-        // begun to go out; the rest never left (LLP 1016.000 D10).
-        if let Some(old) = self.executor.as_deref() {
-            old.forget(&|_| false, false);
-            let started = old.let_go_started(&|_| false);
-            candidate.host.runner_mut().uploads_started(&started);
-        }
-        let executor = self.links.io.map(|io| {
-            (io.start)(
-                candidate.bindings,
-                &candidate.host.grants(),
-                candidate.hooks.wake.map(|w| (w, candidate.hooks.wake_ctx)),
-            )
-        });
-        if let Some(executor) = &executor {
-            if let Some(preloads) = &candidate.host.preloads {
-                preloads.adopt(&**executor);
-            }
-            if let Some(roots) = candidate.host.app_roots() {
-                executor.set_app_roots(roots);
-            }
-            candidate.host.listen_io(&**executor, self.document_owner);
-            self.no_io_waker = None;
-        } else {
-            self.listen_without_io(&mut candidate.host, &candidate.hooks);
-        }
-        self.presenter_hooks(&mut candidate.host, &candidate.hooks);
-        self.wake = candidate.hooks.wake.map(|w| (w, candidate.hooks.wake_ctx));
-        self.executor = executor;
-        self.restore_window.clear();
-        let batch = self.replace_host_plan(
-            candidate.host,
-            candidate.batch,
-            candidate.carried_from.as_ref(),
-        );
-        self.launch_layout.clear_geometry();
-        self.adopt_app_module();
-        self.parked.clear();
-        self.emit(batch)
     }
 
     /// Drop an uncommitted candidate and retain the live host and executor.
@@ -1054,6 +1003,7 @@ impl<D: DataSource> Bridge<D> {
 
     /// Consume the exact 128-byte paired transform packet from the owned input buffer.
     pub fn transform_motion(&mut self, len: usize) -> u32 {
+        let _json = crate::batch::bind_binary_wire(false);
         let out = match self.host.as_mut() {
             Some(host) if len == 128 && self.input.len() >= len => {
                 host.transform_motion(&self.input[..len])

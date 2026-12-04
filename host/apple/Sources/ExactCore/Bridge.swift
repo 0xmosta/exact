@@ -149,20 +149,6 @@ public struct Batch {
         self.error = error; self.timerDueMs = timerDueMs; self.pending = pending
         self.busy = busy
     }
-    package static func decodeWire(_ data: Data, resolver: AssetResolver? = nil, colorChannels: ((BatchValue, Bool) -> [Double]?)? = nil) -> Batch {
-        data.withUnsafeBytes { decodeWire($0.bindMemory(to: UInt8.self), resolver: resolver, colorChannels: colorChannels) }
-    }
-    package static func decodeWire(_ bytes: UnsafeBufferPointer<UInt8>, resolver: AssetResolver? = nil, colorChannels: ((BatchValue, Bool) -> [Double]?)? = nil) -> Batch {
-        var reader = BatchReader(bytes: bytes, colorChannels: colorChannels, profileResolver: resolver)
-        do {
-            let batch = try reader.batch()
-            try reader.end()
-            return batch
-        } catch {
-            return Batch(ops: [], timers: false, motion: false, clock: nil, error: "unreadable batch")
-        }
-    }
-
 }
 
 /// A native control's state that the runtime computes and no op carries, as
@@ -242,7 +228,12 @@ package final class Runtime {
     #if DEBUG
     // Per-runtime observation for differential tests of actual session traffic.
     // Release builds have neither the callback nor a copy of the wire bytes.
-    package var observeBatch: ((Data, Batch) -> Void)?
+    var _observeBatch: ((Data, Batch) -> Void)?
+    var _forcedBinaryWire: Bool?
+    package var observeBatch: ((Data, Batch) -> Void)? {
+        get { Owner.shared.sync({ self._observeBatch }, busy: nil) }
+        set { setObserveBatch(newValue) }
+    }
     #endif
 
     private let hooks: RuntimeHooks
@@ -262,6 +253,7 @@ package final class Runtime {
         rt = Owner.shared.sync {
             let rt = exact_create()
             exact_set_console(rt, Runtime.console)
+            _ = exact_launch_modes(rt, 8)
             return rt
         }
     }
@@ -412,16 +404,23 @@ package final class Runtime {
     /// 5, the switch"), and whether the host marks the person's acts, so the session keeps the budget of geometry
     /// corrections (LLP 1123 D6).
     package func setLaunchModes(flatNodes: Bool, ownerLayout: Bool, markInputs: Bool = false) {
-        setLaunchModes((flatNodes ? 1 : 0) | (ownerLayout ? 2 : 0) | (markInputs ? 4 : 0))
+        let mask: UInt32 = (flatNodes ? 1 : 0) | (ownerLayout ? 2 : 0) | (markInputs ? 4 : 0)
+        Owner.shared.syncOrLater {
+            let bits = mask | (self.launchModes & 8)
+            self.launchModes = bits
+            _ = exact_launch_modes(self.rt, bits)
+        }
     }
     /// The launch modes last set, as `exact_launch_modes` takes them.
-    package private(set) var launchModes: UInt32 = 0
-    private func setLaunchModes(_ bits: UInt32) {
-        launchModes = bits
-        on { () -> Void in _ = exact_launch_modes(rt, bits) }
-    }
+    package internal(set) var launchModes: UInt32 = 8
     /// Whether the boots after this call mark the person's acts (LLP 1123 D6), the other modes as last set.
-    package func setMarksInputs(_ marks: Bool) { setLaunchModes(marks ? launchModes | 4 : launchModes & ~4) }
+    package func setMarksInputs(_ marks: Bool) {
+        Owner.shared.syncOrLater {
+            let bits = marks ? self.launchModes | 4 : self.launchModes & ~4
+            self.launchModes = bits
+            _ = exact_launch_modes(self.rt, bits)
+        }
+    }
 
     /// Whether the dispatch being made is a person's act's (LLP 1123 D6, `PersonAct`): the session says so while
     /// the act's own dispatches are made, so each carries the act's lineage.
@@ -459,7 +458,7 @@ package final class Runtime {
         batch.sequence = sequence.next()
         #if DEBUG
         // What was decoded, before `prepare` adds the owner's values.
-        observeBatch?(Data(bytes), batch)
+        _observeBatch?(Data(bytes), batch)
         #endif
         hooks.prepareBatch?(self, &batch)
         return batch

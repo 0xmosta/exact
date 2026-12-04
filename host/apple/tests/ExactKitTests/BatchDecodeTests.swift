@@ -736,6 +736,113 @@ final class BatchDecodeTests: XCTestCase {
             }
         }
     }
+
+    func testBinaryWireRejectsMalformedFrames() {
+        // Truncated headers and malformed binary payloads must return "unreadable batch" cleanly.
+        let malformed: [[UInt8]] = [
+            [0xEB, 0x01],
+            [0xEB, 0x01, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], // 13 bytes
+            [0xEB, 0x01, 99, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], // wrong opsOffset
+            [0xEB, 0x01, 15, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0x99], // unknown opcode
+            [0xEB, 0x01, 15, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0x05, 1, 0, 0, 0, 0, 0, 0, 0], // styleIdx out of bounds
+            [0xEB, 0x01, 15, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0x01, 1, 0, 0, 0, 0, 0, 0xC0, 0x7F, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], // NaN f32 in frame
+            [0xEB, 0x01, 15, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xAA], // trailing byte
+            [0xEB, 0x01, 16, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x80, 0x00, 0, 0, 0, 0], // non-canonical overlong varint
+            [0xEB, 0x01, 15, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xFF, 0xFF, 0x7F], // huge op_count OOM guard
+            [0xEB, 0x01, 15, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0x0A, 0x80, 0x80, 0x80, 0x80, 0x04], // u32Array 0x4000_0000 wraparound guard
+        ]
+        for bytes in malformed {
+            let batch = Batch.decode(Data(bytes))
+            XCTAssertEqual(batch.error, "unreadable batch", "bytes=\(bytes)")
+            XCTAssertTrue(batch.ops.isEmpty)
+        }
+        // Length-framed OP_COLLECTIONS_BIN (0x15) skips unlinked payloads without failing.
+        let unlinkedBin = Data([
+            0xEB, 0x01, 15, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            1, 0, 0, 0, // 1 op
+            0x15, 3, 0, 0, 0, 0xFF, 0xFF, 0xFF, // OP_COLLECTIONS_BIN len=3 garbage
+        ])
+        let saved = CoreExports.collectionSnapshots
+        CoreExports.collectionSnapshots = nil
+        defer { CoreExports.collectionSnapshots = saved }
+        let skipped = Batch.decode(unlinkedBin)
+        XCTAssertNil(skipped.error)
+        XCTAssertEqual(skipped.ops.count, 1)
+        XCTAssertEqual(skipped.ops[0].op, .collections)
+        XCTAssertNil(skipped.ops[0].collections)
+    }
+
+    func testBinaryWireMatchesJsonAcrossRealSession() throws {
+        func runSequence(binary: Bool) throws -> [(Data, Batch)] {
+            let session = ExactApp.shared.makeSession(label: binary ? "bin-parity" : "json-parity")
+            var captured: [(Data, Batch)] = []
+            session.clock = 0
+            session.runtime.observeBatch = { data, batch in captured.append((data, batch)) }
+            session.runtime.setBinaryWireForTesting(binary)
+            defer { session.runtime.observeBatch = nil; session.destroy() }
+            let boot = session.boot(size: CGSize(width: 390, height: 844))
+            XCTAssertNil(boot.error)
+            if let change = session.presenter.views.values.first(where: { $0.props["testId"] == "change-station" }) {
+                session.apply(session.runtime.press(change.id, now: 0))
+            }
+            if let search = session.presenter.views.values.first(where: { $0.props["testId"] == "station-search" }) {
+                session.apply(session.runtime.input(search.id, "Palo", now: 0))
+            }
+            session.apply(session.runtime.advance(now: 60_000))
+            session.resize(CGSize(width: 768, height: 1024))
+            return captured
+        }
+        let jsonBatches = try runSequence(binary: false)
+        let binBatches = try runSequence(binary: true)
+        XCTAssertEqual(binBatches.count, jsonBatches.count)
+        XCTAssertGreaterThan(binBatches.count, 2)
+        var jsonBytes = 0, binBytes = 0
+        for (jPair, bPair) in zip(jsonBatches, binBatches) {
+            let (jData, j) = jPair
+            let (bData, b) = bPair
+            jsonBytes += jData.count
+            binBytes += bData.count
+            XCTAssertEqual(jData.first, UInt8(ascii: "{"))
+            if bData.count >= 2 && bData[0] == 0xEB {
+                XCTAssertEqual(bData[1], 0x01)
+                // Every truncated prefix of a real binary frame must fail cleanly.
+                if bData.count > 4 {
+                    XCTAssertEqual(Batch.decode(bData.prefix(bData.count - 1)).error, "unreadable batch")
+                }
+            }
+            XCTAssertEqual(b.error, j.error)
+            XCTAssertEqual(b.timers, j.timers)
+            XCTAssertEqual(b.motion, j.motion)
+            XCTAssertEqual(b.clock?.bitPattern, j.clock?.bitPattern)
+            XCTAssertEqual(b.timerDueMs?.bitPattern, j.timerDueMs?.bitPattern)
+            XCTAssertEqual(b.ops.count, j.ops.count)
+            for (bo, jo) in zip(b.ops, j.ops) {
+                XCTAssertEqual(bo.op, jo.op)
+                XCTAssertEqual(bo.nodeID, jo.nodeID)
+                XCTAssertEqual(bo.kind, jo.kind)
+                XCTAssertEqual(bo.props, jo.props)
+                XCTAssertEqual(bo.clear, jo.clear)
+                XCTAssertEqual(bo.handlers, jo.handlers)
+                XCTAssertEqual(bo.ids, jo.ids)
+                XCTAssertEqual(bo.property, jo.property)
+                XCTAssertEqual(bo.style, jo.style)
+                XCTAssertEqual(bo.rank, jo.rank)
+                XCTAssertEqual(bo.title, jo.title)
+                XCTAssertEqual(bo.edited, jo.edited)
+                XCTAssertEqual(bo.layoutParent, jo.layoutParent)
+                XCTAssertEqual(bo.layoutKeep, jo.layoutKeep)
+                XCTAssertEqual(bo.withdrawnIDs, jo.withdrawnIDs)
+                XCTAssertEqual(Float(bo.x), Float(jo.x))
+                XCTAssertEqual(Float(bo.y), Float(jo.y))
+                XCTAssertEqual(Float(bo.w), Float(jo.w))
+                XCTAssertEqual(Float(bo.h), Float(jo.h))
+                XCTAssertEqual(bo.fitHeight.map(Float.init), jo.fitHeight.map(Float.init))
+                XCTAssertEqual(bo.runs.count, jo.runs.count)
+            }
+        }
+        XCTAssertLessThan(binBytes, jsonBytes, "binary wire should be smaller than JSON (\(binBytes) vs \(jsonBytes))")
+        print("BINARY WIRE PARITY: batches=\(binBatches.count) json=\(jsonBytes)B binary=\(binBytes)B ratio=\(String(format: "%.2fx", Double(jsonBytes) / Double(max(1, binBytes))))")
+    }
 }
 
 #if os(macOS)

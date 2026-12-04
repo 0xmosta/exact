@@ -246,9 +246,26 @@ extension InlineStyle {
 }
 
 extension BatchValue {
-    package var adapterRank: Int64? { (any as? NSNumber)?.int64Value }
-    package var adapterString: String? { any as? String }
-    package var adapterBool: Bool? { any as? Bool }
+    package var adapterRank: Int64? {
+        switch self {
+        case .number(let n):
+            if n >= -9_223_372_036_854_775_808.0 && n < 9_223_372_036_854_775_808.0 { return Int64(n) }
+            return NSNumber(value: n).int64Value
+        case .bool(let b): return b ? 1 : 0
+        default: return nil
+        }
+    }
+    package var adapterString: String? {
+        if case .string(let s) = self { return s }
+        return nil
+    }
+    package var adapterBool: Bool? {
+        switch self {
+        case .bool(let b): return b
+        case .number(let n): return n == 0 ? false : (n == 1 ? true : nil)
+        default: return nil
+        }
+    }
 }
 
 // Foundation's numeric adapter casts accept booleans; a field's `[Double]`
@@ -261,24 +278,40 @@ extension BatchValue {
         default: return nil
         }
     }
-    package var adapterID: UInt32? { adapterNumber.map { NSNumber(value: $0).uint32Value } }
+    package var adapterID: UInt32? {
+        guard let n = adapterNumber else { return nil }
+        if n >= 0 && n < 4_294_967_296.0 { return UInt32(n) }
+        return NSNumber(value: n).uint32Value
+    }
     package var adapterIDs: [UInt32]? {
         guard let values = array else { return nil }
-        let ids = values.compactMap(\.adapterID)
-        return ids.count == values.count ? ids : nil
+        var ids: [UInt32] = []
+        ids.reserveCapacity(values.count)
+        for v in values {
+            guard let id = v.adapterID else { return nil }
+            ids.append(id)
+        }
+        return ids
     }
     package var adapterPadding: [CGFloat?]? {
         guard let values = array, values.count == 4 else { return nil }
-        return values.map { $0.adapterNumber.map { CGFloat($0) } }
+        return [
+            values[0].adapterNumber.map { CGFloat($0) },
+            values[1].adapterNumber.map { CGFloat($0) },
+            values[2].adapterNumber.map { CGFloat($0) },
+            values[3].adapterNumber.map { CGFloat($0) },
+        ]
     }
-    package var adapterRect: CGRect? { Self.rectangle(numbers) }
+    package var adapterRect: CGRect? {
+        guard let values = array, values.count == 4,
+              let x = values[0].number, let y = values[1].number,
+              let w = values[2].number, let h = values[3].number else { return nil }
+        return CGRect(x: x, y: y, width: w, height: h)
+    }
     package var adapterNumberRect: CGRect? {
-        guard let values = array else { return nil }
-        let numbers = values.compactMap(\.adapterNumber)
-        return numbers.count == values.count ? Self.rectangle(numbers) : nil
-    }
-    private static func rectangle(_ values: [Double]?) -> CGRect? {
-        guard let values, values.count == 4 else { return nil }
-        return CGRect(x: values[0], y: values[1], width: values[2], height: values[3])
+        guard let values = array, values.count == 4,
+              let x = values[0].adapterNumber, let y = values[1].adapterNumber,
+              let w = values[2].adapterNumber, let h = values[3].adapterNumber else { return nil }
+        return CGRect(x: x, y: y, width: w, height: h)
     }
 }

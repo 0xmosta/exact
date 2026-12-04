@@ -45,6 +45,7 @@ impl<D: DataSource> Host<D> {
     /// slice set again in one commit, which paints; the batch says the
     /// window's modes after it.
     pub fn set_modes(&mut self, pins: &[(&str, &str)]) -> String {
+        let _json = crate::batch::bind_binary_wire(false);
         let mut batch = match self.runner.set_modes(pins) {
             Ok(Some(receipt)) => self.commit(
                 &[exact_runner::Timed {

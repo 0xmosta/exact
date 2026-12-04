@@ -158,6 +158,7 @@ pub fn with_runtime<D: DataSource, T>(
     // Its session's role overrides, as `with_entry`'s (LLP 1121 stage 5).
     let roles = guard.bridge.roles();
     let _roles = roles.as_ref().map(exact_kernel::style::roles::bind);
+    let _wire = crate::batch::bind_binary_wire(!agent && guard.bridge.binary_wire());
     let out = f(&mut guard.bridge, hooks);
     drop(guard);
     out
