@@ -499,12 +499,10 @@ impl<D: DataSource> Runner<D> {
     }
     /// Decode the common numeric LE protocol before touching state.
     pub fn collection_feedback_bytes(&mut self, bytes: &[u8]) -> Result<Advanced, RunnerError> {
-        let (feedback, fill) = CollectionFeedback::decode_with_fill(bytes).map_err(|_| {
-            RunnerError::Instance(InstanceError::Collection(
-                "malformed collection feedback".into(),
-            ))
+        let (feedback, fill) = CollectionFeedback::decode_packet(bytes).map_err(|_| {
+            RunnerError::Instance(InstanceError::collection("malformed collection feedback"))
         })?;
-        self.collection_feedback_filled(feedback, fill)
+        self.collection_feedback_with_message(feedback, fill, "malformed collection feedback")
     }
     /// [`Runner::collection_feedback_filled`] with no limit and no motion.
     pub fn collection_feedback(
@@ -524,20 +522,31 @@ impl<D: DataSource> Runner<D> {
         feedback: CollectionFeedback,
         fill: CollectionFill,
     ) -> Result<Advanced, RunnerError> {
+        self.collection_feedback_with_message(feedback, fill, "invalid collection feedback")
+    }
+
+    fn collection_feedback_with_message(
+        &mut self,
+        feedback: CollectionFeedback,
+        fill: CollectionFill,
+        invalid: &'static str,
+    ) -> Result<Advanced, RunnerError> {
         if self.poisoned {
             return Err(RunnerError::Poisoned);
         }
-        if feedback.validate().is_err()
-            || !fill.velocity.is_finite()
-            || fill
-                .view_offset
-                .is_some_and(|n| !n.is_finite() || n.abs() > f32::MAX as f64)
-        {
-            return Err(RunnerError::Instance(InstanceError::Collection(
-                "invalid collection feedback".into(),
-            )));
-        }
         let view = feedback.view;
+        if feedback.validate_with_fill(fill).is_err() {
+            let site = self
+                .kernel
+                .node(view)
+                .filter(|n| n.node_type == NodeType::List)
+                .and_then(|_| self.plan_site_of(view));
+            let mut error = InstanceError::collection(invalid);
+            if let Some(site) = site {
+                error = error.at_view(view, site);
+            }
+            return Err(error.into());
+        }
         let mut tree = self.tree.take().expect("booted");
         let mut ids = std::mem::take(&mut self.ids);
         let result = {
@@ -581,7 +590,7 @@ impl<D: DataSource> Runner<D> {
             Err(error) => {
                 // This category is emitted only by pre-mutation geometry
                 // validation. A bad host report must leave the runner usable.
-                if !matches!(error, InstanceError::InvalidCollectionFeedback) {
+                if !matches!(error, InstanceError::InvalidCollectionFeedback { .. }) {
                     self.poison();
                 }
                 return Err(error.into());

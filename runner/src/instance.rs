@@ -120,8 +120,8 @@ pub static LISTS: ListLinks = ListLinks {
 /// A list engine's state where the plan has no way to reach it: admission
 /// refused the plan, so this is the runner's defect, named rather than trapped on.
 fn unlinked() -> InstanceError {
-    InstanceError::Collection(
-        "a list engine is in use but this artifact doesn't link lists (LLP 1047 D6)".into(),
+    InstanceError::collection(
+        "a list engine is in use but this artifact doesn't link lists (LLP 1047 D6)",
     )
 }
 

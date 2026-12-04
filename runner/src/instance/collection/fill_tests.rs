@@ -654,7 +654,7 @@ fn padded_extent_overflow_is_rejected_before_any_geometry_mutation() {
             assert!(
                 matches!(
                     h.try_send_filled(f, fill),
-                    Err(InstanceError::InvalidCollectionFeedback)
+                    Err(InstanceError::InvalidCollectionFeedback { .. })
                 ),
                 "variant {variant}"
             );
@@ -757,7 +757,7 @@ fn aggregate_preview_matches_binary_sums_and_both_padding_orders() {
                 matches!(
                     r.collection_feedback(f),
                     Err(crate::RunnerError::Instance(
-                        InstanceError::InvalidCollectionFeedback
+                        InstanceError::InvalidCollectionFeedback { .. }
                     ))
                 ),
                 "variant {variant}/{horizontal}"

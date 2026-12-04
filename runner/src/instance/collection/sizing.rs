@@ -125,7 +125,7 @@ impl Collection {
 }
 
 impl Collection {
-    pub(in crate::instance) fn create(
+    pub(super) fn create(
         u: &mut Update<'_>,
         node: NodesId,
         view: ViewId,
@@ -278,6 +278,7 @@ impl Collection {
             hidden: None,
             instant: false,
             view,
+            node,
             axis,
             region,
             fixed,

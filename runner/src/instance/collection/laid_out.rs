@@ -18,7 +18,7 @@ impl Tree {
             match child {
                 Child::Node(node) => {
                     if let Some(collection) = super::state::list_mut(&mut node.rare) {
-                        changed |= collection.measure_laid_out(kernel)?;
+                        changed |= collection.operate(|c| c.measure_laid_out(kernel))?;
                         collection.add_children_mut(&mut stack);
                     }
                     if node.contains_collections {

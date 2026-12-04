@@ -78,7 +78,7 @@ impl<D: DataSource> Runner<D> {
         inline: &str,
     ) -> Result<CommitReceipt, RunnerError> {
         let bad = |name: &str| {
-            RunnerError::Instance(crate::instance::InstanceError::Collection(format!(
+            RunnerError::Instance(crate::instance::InstanceError::collection(format!(
                 "no alignment {name}: start, center, end or nearest"
             )))
         };

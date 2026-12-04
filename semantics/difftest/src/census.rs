@@ -80,7 +80,7 @@ impl Census {
                                 && pair[1].strip_prefix("# ") == Some(reason)
                         })
                     });
-                if matches!(class, "app" | "type") && !attributed {
+                if matches!(class, "app" | "type" | "list") && !attributed {
                     findings.push(Finding {
                         class,
                         at,
@@ -225,5 +225,49 @@ mod tests {
         assert!(!census.committed.contains("tick"));
         assert_eq!(census.multiple, 1);
         assert_eq!(census.classes["app"], 2);
+    }
+
+    #[test]
+    fn list_class_covers_collection_and_non_type_non_bound_list_options() {
+        for reason in [
+            "Instance(Collection(\"estimated item height must be positive and finite\")) in view 2 (site 1)",
+            "Collection(\"collection height exceeds finite geometry\")",
+            "Instance(Trap(RangeCount { pc: 5, non_finite: false })) in view 4 (site 3) list option estimatedItemHeight",
+            "Instance(Trap(RangeCount { pc: 5, non_finite: true })) in view 4 (site 3) list option estimatedItemHeight",
+            "Instance(Trap(UnwrapNone { pc: 5 })) in view 4 (site 3) list option scrollBehavior",
+        ] {
+            assert_eq!(refusal_class(reason), "list", "{reason}");
+        }
+        assert_eq!(
+            refusal_class(
+                "Instance(Trap(TypeMismatch { pc: 5, op: Add })) in view 4 (site 3) list option estimatedItemHeight"
+            ),
+            "type"
+        );
+        assert_eq!(
+            refusal_class(
+                "Instance(Trap(IterationLimit { pc: 5 })) in view 4 (site 3) list option estimatedItemHeight: past limit"
+            ),
+            "limit"
+        );
+        assert_eq!(
+            refusal_class(
+                "Trap(UnwrapNone { pc: 0 }) in derive \"in view 1 (site 0) list option x\""
+            ),
+            "app"
+        );
+
+        let lines = [
+            "== boot",
+            "outcome refused",
+            "# Instance(Collection(\"estimated item height must be positive and finite\")) in view 2 (site 1)",
+        ]
+        .map(str::to_string);
+        let mut census = Census::default();
+        let findings = census.observe(&lines);
+        assert!(census.passed());
+        assert_eq!(census.classes["list"], 1);
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0].class, "list");
     }
 }

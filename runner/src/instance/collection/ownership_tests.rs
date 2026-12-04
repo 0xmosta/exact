@@ -235,7 +235,7 @@ fn rejected_or_stale_feedback_never_transfers_session_pins() {
         if variant == 11 {
             assert!(matches!(
                 result,
-                Err(InstanceError::InvalidCollectionFeedback)
+                Err(InstanceError::InvalidCollectionFeedback { .. })
             ));
         }
         assert!(!matches!(result, Ok((true, _))), "variant {variant}");

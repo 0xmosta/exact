@@ -368,5 +368,5 @@ impl<D: DataSource> Runner<D> {
     }
 }
 fn reorder_error(message: &str) -> RunnerError {
-    InstanceError::Collection(message.into()).into()
+    InstanceError::collection(message).into()
 }

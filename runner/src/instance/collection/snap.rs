@@ -152,9 +152,13 @@ impl Tree {
                 .map(|p| p.map_or(list.index.len(), |p| p + usize::from(upper)))
                 .map_err(index_error)
         };
-        let at = bound(around, true)?;
-        let first_row = bound(window[0], false)?.max(at.saturating_sub(cap));
-        let end_row = bound(window[1], true)?.min(at.saturating_add(cap));
+        let (first_row, end_row) = list.finish((|| {
+            let at = bound(around, true)?;
+            Ok((
+                bound(window[0], false)?.max(at.saturating_sub(cap)),
+                bound(window[1], true)?.min(at.saturating_add(cap)),
+            ))
+        })())?;
         let mut areas = Vec::new();
         for position in first_row..end_row {
             // Mounted views supply their actual border boxes to the presenter;

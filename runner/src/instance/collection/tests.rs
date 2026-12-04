@@ -841,6 +841,47 @@ fn typography_restores_zero_prefix_without_moving_the_reading_anchor() {
 }
 
 #[test]
+fn rejected_native_feedback_names_the_list_and_leaves_it_usable() {
+    let mut r = crate::Runner::boot(
+        plan(5, false, false),
+        NoData,
+        Kernel::with_monospace(),
+        Default::default(),
+        "/",
+    )
+    .unwrap();
+    let mut feedback = runner_feedback(&r);
+    let view = feedback.view;
+    let site = r.plan_site_of(view).unwrap();
+    let initial = r.collections();
+    let mut wire = feedback.encode().unwrap();
+    // The port follows the version, view, revision, sequence and offset.
+    wire[32..40].copy_from_slice(&f64::NAN.to_le_bytes());
+    assert!(CollectionFeedback::decode(&wire).is_err());
+    let invalid_port = r.collection_feedback_bytes(&wire).err().unwrap();
+
+    feedback.padding = [3e38; 2];
+    let overflow = r
+        .collection_feedback_bytes(&feedback.encode().unwrap())
+        .err()
+        .unwrap();
+    for (error, reason) in [
+        (invalid_port, "malformed collection feedback"),
+        (overflow, "InvalidCollectionFeedback"),
+    ] {
+        let text = format!("{error:?}");
+        assert!(text.contains(reason), "{text}");
+        assert!(
+            text.ends_with(&format!(" in view {view} (site {})", site.0)),
+            "{text}"
+        );
+    }
+    assert!(!r.is_poisoned());
+    assert_eq!(r.collections(), initial);
+    r.collection_feedback(runner_feedback(&r)).unwrap();
+}
+
+#[test]
 fn aggregate_measurement_overflow_is_atomic_and_does_not_poison_runner() {
     for across_batches in [false, true] {
         let mut r = crate::Runner::boot(
@@ -888,7 +929,7 @@ fn aggregate_measurement_overflow_is_atomic_and_does_not_poison_runner() {
             matches!(
                 r.collection_feedback_bytes(&wire),
                 Err(crate::RunnerError::Instance(
-                    InstanceError::InvalidCollectionFeedback
+                    InstanceError::InvalidCollectionFeedback { .. }
                 ))
             ),
             "reject the aggregate extent before mutation"

@@ -642,5 +642,5 @@ impl<D: DataSource> Runner<D> {
 }
 
 fn group_error(message: &str) -> RunnerError {
-    crate::instance::InstanceError::Collection(message.into()).into()
+    crate::instance::InstanceError::collection(message).into()
 }

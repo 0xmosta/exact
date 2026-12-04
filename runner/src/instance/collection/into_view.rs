@@ -465,7 +465,9 @@ impl Collection {
             Err(why) => return Ok(Err(why)),
         };
         let align = self.align_for(request);
-        self.begin_into_view(u, frames, &key, align, request.smooth, request.offset)?;
+        self.operate(|c| {
+            c.begin_into_view(u, frames, &key, align, request.smooth, request.offset)
+        })?;
         Ok(Ok(()))
     }
     /// A report while a request is under way: cancelled if the reader began
@@ -799,27 +801,25 @@ impl Tree {
         let Some((list, frames)) = by_view(&mut self.children, view, &[]) else {
             return Ok(false);
         };
-        if list.index.key(index).is_none() {
-            return Ok(false);
-        }
-        // Keyboard focus owns the next position. An earlier authored seek
-        // must not pull it back after a resize (including a zero-sized port).
-        let cancelled = list.end_into_view(IntoViewStatus::Cancelled);
-        if cancelled || list.correction.is_some() {
-            list.correction = None;
-            list.bump_revision()?;
-        }
-        if list.mounted.iter().any(|row| row.position == index) {
-            return Ok(true);
-        }
-        // This window is provisional. The host focuses its chosen descendant
-        // before reporting geometry; ordinary focus reveal sets the offset.
-        list.restored_at = None;
-        list.at_end = false;
-        list.admit(u, &frames, index, Align::Nearest, false, None)?;
-        list.correction = None;
-        list.bump_revision()?;
-        Ok(true)
+        list.operate(|c| {
+            if c.index.key(index).is_none() {
+                return Ok(false);
+            }
+            // Keyboard focus owns the next position through a resize.
+            if c.end_into_view(IntoViewStatus::Cancelled) || c.correction.is_some() {
+                c.correction = None;
+                c.bump_revision()?;
+            }
+            if !c.mounted.iter().any(|row| row.position == index) {
+                // This window is provisional until the host reports geometry.
+                c.restored_at = None;
+                c.at_end = false;
+                c.admit(u, &frames, index, Align::Nearest, false, None)?;
+                c.correction = None;
+                c.bump_revision()?;
+            }
+            Ok(true)
+        })
     }
 
     /// Carry out one `scrollIntoView` (LLP 1070.000 §2): resolve the list,
@@ -869,7 +869,7 @@ impl Tree {
         // moves when none does, for the first reason found.
         let (mut selected, mut why) = (None, None);
         for (outer, _, frames) in found {
-            match outer.inner_target(u, &frames, row, request)? {
+            match outer.operate(|c| c.inner_target(u, &frames, row, request))? {
                 Some(Ok(())) => {
                     selected = Some((outer, frames));
                     break;
@@ -890,7 +890,7 @@ impl Tree {
         };
         let row_key = outer.resolve(row).expect("resolved");
         let align = outer.align_for(request);
-        outer.begin_into_view(u, &frames, &row_key, align, request.smooth, None)?;
+        outer.operate(|c| c.begin_into_view(u, &frames, &row_key, align, request.smooth, None))?;
         // The outer list waits (§2.6): the inner part begins when the outer
         // row lands (`begin_inner`).
         if outer.request_waits() {

@@ -278,7 +278,7 @@ impl Collection {
                 )
             })
         {
-            return Err(InstanceError::InvalidCollectionFeedback);
+            return Err(InstanceError::InvalidCollectionFeedback { view: None });
         }
         // Reject batches mentioning retired/unpublished wrappers or epochs atomically.
         let mut by_view: BTreeMap<_, _> = self
@@ -365,7 +365,7 @@ impl Collection {
         let [leading, trailing] = feedback.padding;
         let padded_extent = (extent + leading + trailing).max(extent + trailing + leading);
         if !padded_extent.is_finite() || padded_extent > f32::MAX as f64 {
-            return Err(InstanceError::InvalidCollectionFeedback);
+            return Err(InstanceError::InvalidCollectionFeedback { view: None });
         }
         Ok(Some(by_view))
     }

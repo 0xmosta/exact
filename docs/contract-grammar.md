@@ -1461,8 +1461,10 @@ outside `answer stream`.
 answer in `contract verify`. It applies to every argument list for that source.
 An omitted record field keeps its previous value for those arguments, or the
 seeded value on the first call. Verify checks the named fields against the
-declared result type before running the test. A failed expectation in a test
-that supplies a source answer fails verification.
+declared result type before running the test. If the run installs a source
+answer or asks the oracle nothing, a false expectation, refused boot or
+poisoned step fails verification. A refused boot or poisoned step reports
+the runner's reason and any source site it names.
 
 A leading line supplies the answer at boot. A test's leading line replaces the
 file's default for that source. After boot the line changes the answer and asks

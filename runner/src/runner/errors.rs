@@ -210,6 +210,14 @@ impl std::fmt::Debug for RunnerError {
                 crate::instance::errors::evaluation(f, evaluation, *view)?;
                 f.write_str(trap.bound())
             }
+            Self::Instance(InstanceError::Collection { message, view }) => {
+                write!(f, "Instance(Collection({message:?}))")?;
+                crate::instance::errors::write_site(f, *view)
+            }
+            Self::Instance(InstanceError::InvalidCollectionFeedback { view }) => {
+                f.write_str("Instance(InvalidCollectionFeedback)")?;
+                crate::instance::errors::write_site(f, *view)
+            }
             Self::Instance(value) => f.debug_tuple("Instance").field(value).finish(),
             Self::Kernel(value) => f.debug_tuple("Kernel").field(value).finish(),
             Self::Data { resource, error } => f

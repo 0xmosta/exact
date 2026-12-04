@@ -205,6 +205,11 @@ impl Oracle {
         self.answers.borrow().iter().any(|a| a.source == source)
     }
 
+    /// Whether a test installed an answer or ran without any oracle calls.
+    pub(crate) fn test_owns_data(&self) -> bool {
+        !self.answers.borrow().is_empty() || self.transcript.borrow().is_empty()
+    }
+
     /// Keep ordinary data calls on the app's data seam. A scripted platform source
     /// uses the same typed oracle before the runner asks its normal owner.
     pub fn platform_answer(

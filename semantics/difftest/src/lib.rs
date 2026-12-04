@@ -343,10 +343,32 @@ const BOUNDS: [&str; 6] = [
     "ValueTooDeep",
 ];
 
+/// The plan node site and trailing label from a runner refusal's
+/// `in view V (site S)` suffix (`runner/src/instance/errors.rs`).
+pub(crate) fn view_site(reason: &str) -> Option<(usize, &str)> {
+    let (before, after) = reason.rsplit_once(" in view ")?;
+    let (view, tail) = after.split_once(" (site ")?;
+    if !before.ends_with(')') || view.parse::<u32>().is_err() {
+        return None;
+    }
+    let (site, trailing) = tail.split_once(')')?;
+    Some((site.parse().ok()?, trailing))
+}
+
+fn is_list_option(reason: &str) -> bool {
+    reason
+        .trim_start_matches("# ")
+        .starts_with("Instance(Trap(")
+        && view_site(reason).is_some_and(|(_, tail)| tail.starts_with(" list option "))
+}
+
 /// Classify the runner's Debug reason, never the semantics' prose. The
 /// names are RunnerError and Trap variants; an unknown variant stays visible.
-/// Evaluation and bound suffixes after the trap token do not change its class.
+/// Evaluation and bound suffixes after the trap token do not change its class,
+/// except a non-type, non-bound trap in a `list option`, which is class `list`
+/// beside `Collection` (LLP 1151 D5).
 pub fn refusal_class(reason: &str) -> &'static str {
+    let list_option = is_list_option(reason);
     let (tag, reason) = refusal_parts(reason);
     if BOUNDS.contains(&tag) {
         return "limit";
@@ -368,13 +390,15 @@ pub fn refusal_class(reason: &str) -> &'static str {
         | "StackUnderflow" | "BadField" | "BadScope" | "BadParam" | "WriteNotDeclared"
         | "BadJump" | "Malformed" | "NoResult" | "SubjectKind" | "UnknownNodeType" => "type",
         "TimerFireLimit" | "QueueFull" => "limit",
+        "Collection" => "list",
+        _ if list_option => "list",
         "Poisoned" => "poisoned",
         "Cycle" => "cycle",
         "NonFiniteValue" | "NonFiniteClock" | "ClockOutOfRange" | "ClockDidNotAdvance"
         | "TaskKey" | "ResourceKey" | "PathParameter" | "KeyKind" | "Router" => "value",
         "RangeCount" if reason.contains("non_finite: true") => "value",
         "RangeCount" if reason.contains("non_finite: false") => "app",
-        "UnwrapNone" | "List" | "Collection" => "app",
+        "UnwrapNone" | "List" => "app",
         "router" if reason.contains(" refused: ") => "app",
         "KernelSchemaMismatch"
         | "AppMismatch"
@@ -408,17 +432,17 @@ fn refusal_parts(reason: &str) -> (&str, &str) {
     }
 }
 
-fn compare(rust: Vec<String>, lean: Vec<String>) -> Verdict {
+fn compare(mut rust_raw: Vec<String>, mut lean_raw: Vec<String>) -> Verdict {
+    let list = truncate_at_list_refusal(&mut rust_raw, &mut lean_raw);
     // `#` lines are commentary (a refusal's reason), never compared.
-    let keep = |v: Vec<String>| -> Vec<String> {
-        v.into_iter()
-            .flat_map(|l| l.lines().map(str::to_string).collect::<Vec<_>>())
+    let keep = |v: &[String]| -> Vec<String> {
+        v.iter()
+            .flat_map(|l| l.lines())
             .filter(|l| !l.starts_with('#'))
+            .map(str::to_string)
             .collect()
     };
-    let lean_raw = lean.clone();
-    let rust_raw = rust.clone();
-    let (rust, lean) = (keep(rust), keep(lean));
+    let (rust, lean) = (keep(&rust_raw), keep(&lean_raw));
     if let Some(at) = lean.iter().position(|l| l == "trace disagrees") {
         return Verdict::Diverge {
             at,
@@ -485,8 +509,11 @@ fn compare(rust: Vec<String>, lean: Vec<String>) -> Verdict {
         }
         None
     };
-    let first = rust.iter().zip(&lean).position(|(a, b)| a != b);
-    if let Some(at) = first.or((rust.len() != lean.len()).then(|| rust.len().min(lean.len()))) {
+    let first = first_difference(&rust, &lean);
+    if let Some(why) = list.filter(|_| first.is_none() && missing.is_none()) {
+        return Verdict::Unsupported(why);
+    }
+    if let Some(at) = first {
         // A module's answer that moved is the runner's state, however it
         // moved: a poll's or a re-ask's commit is one the trace leaves out
         // too, so this comes before the omitted-commit guard. A missing reply
@@ -513,15 +540,8 @@ fn compare(rust: Vec<String>, lean: Vec<String>) -> Verdict {
             lean_raw,
         };
     }
-    let at = rust.iter().zip(&lean).position(|(a, b)| a != b);
-    match at {
-        None if rust.len() == lean.len() => Verdict::Agree,
-        None => Verdict::Diverge {
-            at: rust.len().min(lean.len()),
-            rust: rust_raw,
-            lean,
-            lean_raw,
-        },
+    match first {
+        None => Verdict::Agree,
         Some(at) => Verdict::Diverge {
             at,
             rust: rust_raw,
@@ -529,6 +549,65 @@ fn compare(rust: Vec<String>, lean: Vec<String>) -> Verdict {
             lean_raw,
         },
     }
+}
+
+fn first_difference(a: &[String], b: &[String]) -> Option<usize> {
+    a.iter()
+        .zip(b)
+        .position(|(a, b)| a != b)
+        .or_else(|| (a.len() != b.len()).then(|| a.len().min(b.len())))
+}
+
+/// The prefix before the first list refusal and the runner's reason (LLP 1151 D5).
+pub(crate) fn list_boundary(lines: &[String]) -> Option<(&[String], &str)> {
+    let mut start = lines.iter().position(|line| line.starts_with("== "))?;
+    for step in chunks(lines) {
+        for pair in step.windows(2) {
+            let line = &pair[0];
+            if !(line.starts_with("outcome ") || line.starts_with("ran "))
+                || !(line.ends_with(" refused") || line.ends_with(" poisoned"))
+            {
+                continue;
+            }
+            if let Some(reason) = pair[1]
+                .strip_prefix("# ")
+                .filter(|r| refusal_class(r) == "list")
+            {
+                return Some((&lines[..start], reason));
+            }
+        }
+        start += step.len();
+    }
+    None
+}
+
+/// Keep as many complete steps as the reference prefix, including any lines
+/// the other observation prints at the end of its last included step.
+pub(crate) fn step_prefix<'a>(lines: &'a [String], reference: &[String]) -> &'a [String] {
+    let steps = reference
+        .iter()
+        .filter(|line| line.starts_with("== "))
+        .count();
+    let end = lines
+        .iter()
+        .enumerate()
+        .filter(|(_, line)| line.starts_with("== "))
+        .nth(steps)
+        .map_or(lines.len(), |(i, _)| i);
+    &lines[..end]
+}
+
+/// Compare only complete steps preceding a runner list refusal.
+fn truncate_at_list_refusal(rust: &mut Vec<String>, other: &mut Vec<String>) -> Option<String> {
+    let (prefix, reason) = list_boundary(rust)?;
+    let why = list_refusal_reason(reason);
+    other.truncate(step_prefix(other, prefix).len());
+    rust.truncate(prefix.len());
+    Some(why)
+}
+
+fn list_refusal_reason(reason: &str) -> String {
+    format!("# {reason} (the runner's list rule, LLP 1151 D5)")
 }
 
 /// Whether the step at a compared line committed work absent from the modeled trace.
@@ -649,6 +728,17 @@ pub fn run_with_expectations(
     plan: &exact_plan::Plan,
     oracle: oracle::Oracle,
 ) -> (Vec<String>, oracle::Oracle, Result<(), String>) {
+    let (out, data, res) = run_expectations(s, plan, oracle);
+    (out, data, res.map_err(|(_, e)| e))
+}
+
+/// [`run_with_expectations`], returning the 0-based event step of the first
+/// failed expectation alongside its message.
+pub(crate) fn run_expectations(
+    s: &Scripted,
+    plan: &exact_plan::Plan,
+    oracle: oracle::Oracle,
+) -> (Vec<String>, oracle::Oracle, Result<(), (usize, String)>) {
     let (mut driver, mut out) = observe::Driver::new(plan.clone(), oracle);
     if s.items.is_empty() && !s.case.events.is_empty() {
         for e in &s.case.events {
@@ -658,7 +748,7 @@ pub fn run_with_expectations(
     }
     let mut step_range = 0..out.len();
     let mut k = 0usize;
-    let mut first_err: Option<String> = None;
+    let mut first_err: Option<(usize, String)> = None;
     for item in &s.items {
         match item {
             Item::Event(e) => {
@@ -680,7 +770,7 @@ pub fn run_with_expectations(
             Item::Observe(_) => {}
             Item::Settle { .. } | Item::Until { .. } => {
                 if first_err.is_none() {
-                    first_err = Some("clock step was not expanded".into());
+                    first_err = Some((k, "clock step was not expanded".into()));
                 }
             }
             Item::Expect(e, span) => {
@@ -705,11 +795,14 @@ pub fn run_with_expectations(
                         },
                         _ => String::new(),
                     };
-                    first_err = Some(format!(
-                        "line {}:{} after step {k}: {e:?} does not hold{detail}; the runner shows:\n  {}",
-                        span.line,
-                        span.col,
-                        step.join("\n  ")
+                    first_err = Some((
+                        k,
+                        format!(
+                            "line {}:{} after step {k}: {e:?} does not hold{detail}; the runner shows:\n  {}",
+                            span.line,
+                            span.col,
+                            step.join("\n  ")
+                        ),
                     ));
                 }
             }
@@ -1196,6 +1289,93 @@ mod tests {
         assert!(matches!(
             compare(rust(8), lean),
             Verdict::Diverge { at: 5, .. }
+        ));
+    }
+
+    #[test]
+    fn a_list_refusal_is_outside_and_a_list_option_type_trap_still_diverges() {
+        let lean = lines(&["== boot", "outcome ok", "== tap \"go\"", "outcome ok"]);
+        for (reason, outside) in [
+            (
+                "# Instance(Collection(\"estimated item height must be positive and finite\")) in view 2 (site 1)",
+                true,
+            ),
+            (
+                "# Instance(Trap(RangeCount { pc: 5, non_finite: false })) in view 4 (site 3) list option estimatedItemHeight",
+                true,
+            ),
+            (
+                "# Instance(Trap(IterationLimit { pc: 5 })) in view 4 (site 3) list option estimatedItemHeight: past the 65,536 list steps",
+                true,
+            ),
+            (
+                "# Instance(Trap(TypeMismatch { pc: 5, op: Add })) in view 4 (site 3) list option estimatedItemHeight",
+                false,
+            ),
+            (
+                "# Instance(Trap(UnwrapNone { pc: 5 })) in view 4 (site 3) each subject",
+                false,
+            ),
+        ] {
+            let rust = lines(&[
+                "== boot",
+                "outcome ok",
+                "== tap \"go\"",
+                "outcome poisoned",
+                reason,
+            ]);
+            let verdict = compare(rust, lean.clone());
+            assert_eq!(
+                matches!(verdict, Verdict::Unsupported(_)),
+                outside,
+                "{reason}: {verdict:?}"
+            );
+            assert_eq!(
+                matches!(verdict, Verdict::Diverge { .. }),
+                !outside,
+                "{reason}: {verdict:?}"
+            );
+        }
+
+        // A `due` task poisoning on a list refusal is folded into `== tap` on the
+        // runner while Lean emits `== due`; the header mismatch is still outside.
+        let rust_due = lines(&[
+            "== boot",
+            "outcome ok",
+            "== tap \"go\"",
+            "outcome poisoned",
+            "# Poisoned",
+            "ran task openBad poisoned",
+            "# Instance(Collection(\"estimated item height must be positive and finite\")) in view 5 (site 4)",
+        ]);
+        let lean_due = lines(&[
+            "== boot",
+            "outcome ok",
+            "== due",
+            "outcome ok",
+            "ran task openBad ok",
+            "== tap \"go\"",
+            "outcome ok",
+        ]);
+        assert!(matches!(
+            compare(rust_due.clone(), lean_due.clone()),
+            Verdict::Unsupported(_)
+        ));
+        assert!(matches!(
+            compare(rust_due.clone(), rust_due.clone()),
+            Verdict::Unsupported(_)
+        ));
+        let mut earlier_difference = lean_due.clone();
+        earlier_difference[1] = "outcome refused".into();
+        assert!(matches!(
+            compare(rust_due.clone(), earlier_difference),
+            Verdict::Diverge { at: 1, .. }
+        ));
+        let mut extra_before_boundary = lean_due;
+        extra_before_boundary.insert(2, "view \"extra\" -".into());
+        assert!(matches!(
+            compare(rust_due, extra_before_boundary),
+            Verdict::Diverge { at: 2, .. }
         ));
     }
 }

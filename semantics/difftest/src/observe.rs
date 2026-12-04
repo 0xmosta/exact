@@ -748,14 +748,17 @@ fn arrival(r: &Runner<Oracle>, e: &Event) -> Option<Arrival> {
     }
 }
 
-/// An [`Arrival`] after [`before_input`] ran the work due: its handlers'
-/// outcome where one failed, else the due work's (`due`), as
-/// `Contract.Observe.dispatchAt` and `keyPress` combine them.
+/// An [`Arrival`] after [`before_input`] ran the work due. A poisoned
+/// commit ends delivery. Otherwise a handler's refusal takes precedence.
 fn input(
     r: &mut Runner<Oracle>,
     arrival: Arrival,
     due: Result<(), exact_runner::RunnerError>,
 ) -> (Result<(), exact_runner::RunnerError>, usize) {
+    if r.is_poisoned() {
+        debug_assert!(due.is_err());
+        return (due, 0);
+    }
     match arrival {
         Arrival::Dispatch(view, event) => {
             let delivered = r.dispatch(view, event);

@@ -66,6 +66,30 @@ fn starts(r: &Runner<NoData>) -> Vec<(usize, f64, f64)> {
 }
 
 #[test]
+fn malformed_geometry_names_the_mounted_list_without_changing_it() {
+    let mut r = boot(STRIP);
+    let valid = report(&r, 0.0, None);
+    let view = valid.view;
+    let site = r.plan_site_of(view).unwrap();
+    let before = r.collections();
+    let bad = CollectionFeedback {
+        port_main: f64::NAN,
+        ..valid.clone()
+    };
+    let err = r.collection_feedback(bad).unwrap_err();
+    assert_eq!(
+        format!("{err:?}"),
+        format!(
+            "Instance(Collection(\"invalid collection feedback\")) in view {view} (site {})",
+            site.0
+        )
+    );
+    assert_eq!(r.collections(), before);
+    assert!(!r.is_poisoned());
+    r.collection_feedback(valid).unwrap();
+}
+
+#[test]
 fn a_row_lists_items_start_where_css_lays_them_with_its_gap() {
     let mut r = boot(STRIP);
     r.collection_feedback(report(&r, 0.0, None)).unwrap();
@@ -432,4 +456,261 @@ fn a_list_opens_at_its_end_only_on_a_port_with_a_size() {
         !r.collections()[0].pending,
         "opened once its port has a size and its rows are measured"
     );
+}
+
+const EXTENT_OVERFLOW: &str = "collection height exceeds finite geometry";
+
+fn assert_collection_refusal(
+    error: crate::RunnerError,
+    reason: &str,
+    site: NodesId,
+    view: Option<ViewId>,
+) -> ViewId {
+    let crate::RunnerError::Instance(InstanceError::Collection {
+        message,
+        view: Some((actual_view, actual_site)),
+    }) = error
+    else {
+        panic!("expected a located collection refusal, got {error:?}");
+    };
+    assert_eq!(message, reason);
+    assert_eq!(actual_site, site);
+    if let Some(view) = view {
+        assert_eq!(actual_view, view);
+    }
+    actual_view
+}
+
+#[test]
+fn creation_refusals_name_the_list() {
+    let vertical = "estimated-item-height=estimate";
+    for (estimate, count, options, reason) in [
+        (
+            "0",
+            1,
+            vertical,
+            "estimated item height must be positive and finite",
+        ),
+        ("1e308", 3, vertical, EXTENT_OVERFLOW),
+        ("1e40", 100, vertical, EXTENT_OVERFLOW),
+        (
+            "1e308",
+            1,
+            "display=\"flex\" overflow-x=\"scroll\" overflow-y=\"hidden\" estimated-item-width=estimate gap=gapSize",
+            "row height must be finite and nonnegative",
+        ),
+    ] {
+        let plan = contract::compile(&format!(
+            r#"component App
+  state estimate = {estimate}
+  state gapSize = 1e308
+  view
+    list virtualized=true initial-item-count=1 height=100 {options}
+      for x in range({count}) key=x
+        view width=40 height=40 flex-shrink=0
+"#,
+        ))
+        .unwrap();
+        let error = Runner::boot(
+            plan,
+            NoData,
+            Kernel::with_monospace(),
+            Default::default(),
+            "/",
+        )
+        .err()
+        .expect("list creation should fail");
+        assert_collection_refusal(error, reason, NodesId(0), Some(1));
+    }
+}
+
+#[test]
+fn update_refusals_name_the_list() {
+    // A new estimate can overflow an unmounted segment on resize. A data
+    // update can overflow the index before it gets to spacer generation.
+    for (estimate, rows, action) in [("40", "100", "resize"), ("1e308", "count", "grow")] {
+        let mut r = boot(&format!(
+            r#"component App
+  state estimate = {estimate}
+  state count = 1
+  action resize
+    estimate = 1e40
+  action grow
+    count = 3
+  view
+    list virtualized=true initial-item-count=1 estimated-item-height=estimate height=100
+      for x in range({rows}) key=x
+        text `${{x}}`
+"#,
+        ));
+        let view = r.collections()[0].view;
+        let error = r.act(action, vec![]).expect_err("list update should fail");
+        assert_collection_refusal(
+            error,
+            EXTENT_OVERFLOW,
+            r.plan_site_of(view).unwrap(),
+            Some(view),
+        );
+        assert!(matches!(
+            r.act(action, vec![]),
+            Err(crate::RunnerError::Poisoned)
+        ));
+    }
+}
+
+#[test]
+fn typography_invalidation_refusal_names_the_list() {
+    let mut r = boot(
+        r#"component App
+  state estimate = 40
+  state size = 16
+  action resize
+    estimate = 1e308
+  action retype
+    size = 20
+  view
+    list virtualized=true estimated-item-height=estimate height=200 font-size=size
+      for x in range(3) key=x
+        text `${x}`
+"#,
+    );
+    let view = r.collections()[0].view;
+    let site = r.plan_site_of(view).unwrap();
+    for _ in 0..2 {
+        let mut feedback = report(&r, 0.0, Some(0.0));
+        feedback.port_main = 200.0;
+        assert_eq!(feedback.measurements.len(), 3);
+        feedback.measurements[2].size = 40.0;
+        r.collection_feedback(feedback).unwrap();
+    }
+    r.act("resize", vec![]).unwrap();
+    let error = r
+        .act("retype", vec![])
+        .expect_err("invalidated heights overflow");
+    assert_collection_refusal(error, EXTENT_OVERFLOW, site, Some(view));
+}
+
+#[test]
+fn nested_restoration_refusal_names_the_inner_list() {
+    // A fully mounted bootstrap creates no spacer. Restoration checks the native extent.
+    let mut r = boot(
+        r#"component App
+  state estimate = 40
+  action blow
+    estimate = 2e37
+  view
+    list virtualized=true estimated-item-height=100 height=320
+      for outer in range(100) key=outer
+        column height=100
+          if outer == 0
+            list virtualized=true initial-item-count=32 estimated-item-height=estimate height=80
+              for x in range(32) key=x
+                text `${x}`
+"#,
+    );
+    let inner = r
+        .collections()
+        .into_iter()
+        .find(|c| c.parent.is_some())
+        .unwrap();
+    let inner_site = r.plan_site_of(inner.view).unwrap();
+    let mut feedback = report(&r, 160.0, None);
+    feedback.view = inner.view;
+    feedback.revision = inner.revision;
+    feedback.scroll_sequence = inner.scroll_sequence + 1;
+    feedback.port_main = 80.0;
+    r.collection_feedback(feedback).unwrap();
+    r.collection_feedback(report(&r, 3000.0, None)).unwrap();
+    assert!(r.collection(inner.view).is_none());
+    assert!(r.kept_positions_json().contains("\"key\":\"n:"));
+    r.act("blow", vec![]).unwrap();
+    let outer_view = r.collections()[0].view;
+    let err = r.collection_feedback(report(&r, 0.0, None)).err().unwrap();
+    let restored_view = assert_collection_refusal(err, EXTENT_OVERFLOW, inner_site, None);
+    assert_ne!(restored_view, outer_view);
+    assert_ne!(restored_view, inner.view);
+}
+
+#[test]
+fn traversal_refusals_name_the_collection_being_operated_on() {
+    use crate::instance::rare::ListState;
+
+    // Revision overflow exercises exits that otherwise need a failed index
+    // mutation. The document read has its own consistency checks.
+    for operation in [
+        "measure", "feedback", "wake", "reveal", "seek", "edit", "snap", "document",
+    ] {
+        let mut h = Harness::new(100, false, false);
+        let view = h.snapshot().view;
+        let Child::Node(node) = &mut h.tree.children[0] else {
+            panic!("expected the list at the root");
+        };
+        let site = node.node;
+        let collection = node.collection_mut().unwrap();
+        collection.revision = u64::MAX;
+        let mut u = Update::new(env_with(&h.plan, &h.slots, h.strings), &h.sites, &mut h.ids);
+        let mut reason = "collection generation exhausted";
+        let error = match operation {
+            "measure" => {
+                h.kernel
+                    .compute_layout(view, exact_kernel::Offer::definite(640.0, 320.0))
+                    .unwrap();
+                h.tree.measure_laid_out(&h.kernel).unwrap_err()
+            }
+            "feedback" => {
+                let mut feedback = h.feedback(1600.0);
+                feedback.revision = u64::MAX;
+                h.try_send_filled(feedback, CollectionFill::default())
+                    .unwrap_err()
+            }
+            "wake" => h.tree.wake_collection_edge(view).unwrap_err(),
+            "reveal" => h
+                .tree
+                .reveal_collection_index(&mut u, view, 90)
+                .unwrap_err(),
+            "seek" => h
+                .tree
+                .scroll_into_view(
+                    &mut u,
+                    &IntoView {
+                        list: String::new(),
+                        view: Some(view),
+                        row: None,
+                        key: Value::Number(90.0),
+                        block: Align::Start,
+                        inline: Align::Nearest,
+                        smooth: false,
+                        offset: None,
+                    },
+                    &mut None,
+                )
+                .unwrap_err(),
+            "edit" => h
+                .tree
+                .edit_collection(view, &mut u, |c, _, _| c.bump_revision())
+                .unwrap_err(),
+            "document" => {
+                collection.children.push(0);
+                reason = "a list child is neither a spacer nor a row";
+                ListState::document_children(collection, &h.plan)
+                    .err()
+                    .unwrap()
+            }
+            "snap" => {
+                reason = "scroll geometry must be finite and nonnegative";
+                h.tree
+                    .collection_snap(&mut u, &h.kernel, view, [f64::NAN, 1.0, 0.0, 1.0, 1.0])
+                    .unwrap_err()
+            }
+            _ => unreachable!(),
+        };
+        assert_eq!(
+            error,
+            InstanceError::Collection {
+                message: reason.into(),
+                view: Some((view, site))
+            },
+            "{operation}"
+        );
+    }
 }

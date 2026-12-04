@@ -391,7 +391,9 @@ and commands, and `never refuses` as unchecked because they expose no commit tra
 
 The runner checks properties and classifies refusals on these scripts, then shrinks
 each distinct property-line or refusal-class/action finding in each script. Lean
-confirms the delivered tests and explore script, each shrunk finding, and `--confirm N` walks (default 2). A divergence is shrunk with both
+confirms the delivered tests and explore script, `--confirm N` walks (default 2)
+and shrunk findings that hold on steps before any list refusal. Findings from
+the refusing step use the runner's observation. A divergence is shrunk with both
 engines. Deletion tries large chunks before individual delivery groups; each retained candidate
 still satisfies the original predicate. The receipt counts candidates and times
 both halves. `--runner-only`, or an unavailable `lake`, skips the semantics and says
@@ -471,7 +473,7 @@ before a script runs. These comments never exempt an app from verify. Unexpected
 violations, missing expected violations and missing expected refusals fail the corpus.
 
 The refusal census classifies every failed outcome and commit line as
-`world`, `limit`, `poisoned`, `cycle`, `value`, `app`, `type`, or
+`world`, `limit`, `poisoned`, `cycle`, `value`, `app`, `list`, `type`, or
 `unclassified`. Those counts include both the aggregate outcome and its
 commit line; findings use the refusing commit's line, without attributing
 due work to the event. A boot or curried-expression refusal has no commit line.
@@ -499,9 +501,13 @@ DIVERGE apps/counter/app.contract: increments
 `OUTSIDE` means the semantics doesn't model a construct the app uses
 ("What the semantics leaves out"), not that something is wrong. `NOTE`
 means a test's `expect` fails against the seeded oracle's data instead of
-the app's own. A test that supplies an `answer source` opts into the oracle's
-data. A failed expectation in its authored run prints `FAIL` and fails verification. `--types` also
-runs the Lean checker on the program. `--prove <Module>` regenerates
+the app's own. If an authored run installs an `answer source` or asks the
+oracle nothing, a false expectation, refused boot or poisoned step prints
+`FAIL` and fails verification. The refusal census includes the boot of a test
+whose first step cannot be delivered. Verify reports list refusals with their
+source sites. Lean and JS compare the complete steps before a list refusal
+(LLP 1151 D2, D5). `--types` also runs the Lean checker on the program.
+`--prove <Module>` regenerates
 `Apps/<Module>.lean` and builds `Apps/Proofs/<Module>.lean` (the next
 section). `contract verify` runs `cargo run -p contract-difftest --
 verify` in the checkout it was built from. Warm on a small app it takes

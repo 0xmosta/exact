@@ -300,11 +300,15 @@ impl Collection {
                 .then(|| self.kept.get(key, &site))
                 .flatten()
                 .map(|k| k.position.clone());
-            if let Some(position) = kept {
-                inner.restore_position(u, &frames, position)?;
-            } else if again {
-                inner.realize_window(u, &frames, false)?;
-            }
+            inner.operate(|c| {
+                if let Some(position) = kept {
+                    c.restore_position(u, &frames, position)
+                } else if again {
+                    c.realize_window(u, &frames, false)
+                } else {
+                    Ok(())
+                }
+            })?;
         }
         Ok(())
     }

@@ -157,7 +157,12 @@ impl<D: DataSource> Runner<D> {
                 (ops, surfaces, work)
             }
             Err(e) => {
-                if settled || e != crate::instance::InstanceError::InvalidCollectionFeedback {
+                if settled
+                    || !matches!(
+                        e,
+                        crate::instance::InstanceError::InvalidCollectionFeedback { .. }
+                    )
+                {
                     self.poison();
                 }
                 return Err(e.into());

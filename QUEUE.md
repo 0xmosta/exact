@@ -15,6 +15,12 @@ ruling, and then those that wait for a device or for a Windows or Android sessio
 
 ## New
 
+- **Web JS: a child made in a commit renders once with its resources' placeholders, as the runner does** (#3074, Astra r2.2).
+- **Web JS: `range` below 0 traps `RangeCount`, as `vm.rs` does; add its kind to `host/web-js/conform.mjs`** (#3074, Astra r2.5).
+- **Runner: `in_collection_row` reads `virtualized`'s value, not its presence (`shown.rs:128`)** (#3074, Grok r2).
+- **Web JS: `scrollIntoView(…, row=)` picks the outer list whose row holds the named list, as `inner_target` does (`list.js:1349`)** (#3074, Astra r3.3).
+- **Web JS: a commit that poisons dispatches none of its commands, as `Runner::poison` clears them (`commit.rs:985`)** (#3074, Astra r3).
+- **Web JS: evaluate a virtualized list's computed options in plan binding order (including `scroll-behavior`, and folding `scroll-restoration` into the runner's first pass) so two trapping options name the same `list option <row>` on both targets** (LLP 1090 D6, #3074, L4).
 - Web: a `dragleave` handler that unmounts two enclosing drop zones at once, with no exit animation, leaves the outer zone without its owed `dragleave` (`host/web/documents-glue.js:788`: `finish()` takes both visits out of the tracker before either handler runs, so retirement cannot find the outer one). Deliver owed leaves by taking one visit at a time. (#2790)
 - **End an ancestor's drop hover on macOS** (#2790 item 1, LLP 1094.001 D2). Send `dragleave` to the other entered zones when a descendant takes the drop in `FileDragMac.swift`.
 - **End an ancestor's drop hover on painted hosts and Windows** (#2790 item 1, LLP 1094.001 D2). Send `dragleave` to the other entered zones in `host/painted/src/presenter/file_drop.rs` and `host/windows/src/window/file_drop.rs`.

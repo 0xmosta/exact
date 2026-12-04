@@ -36,9 +36,14 @@ pub enum InstanceError {
     SlotType {
         slot: String,
     },
-    Collection(String),
+    Collection {
+        message: String,
+        view: Option<(ViewId, NodesId)>,
+    },
     /// Host geometry rejected before changing any collection or kernel state.
-    InvalidCollectionFeedback,
+    InvalidCollectionFeedback {
+        view: Option<(ViewId, NodesId)>,
+    },
 
     /// A tree evaluation that trapped, with its nearest containing view.
     Evaluation {
@@ -49,6 +54,13 @@ pub enum InstanceError {
 }
 
 impl InstanceError {
+    pub(crate) fn collection(message: impl Into<String>) -> Self {
+        Self::Collection {
+            message: message.into(),
+            view: None,
+        }
+    }
+
     pub(crate) fn slot_type(
         plan: &exact_plan::Plan,
         value: &Value,
@@ -96,10 +108,26 @@ impl std::fmt::Debug for InstanceError {
                 .field("name", name)
                 .finish(),
             Self::SlotType { slot } => f.debug_struct("SlotType").field("slot", slot).finish(),
-            Self::Collection(value) => f.debug_tuple("Collection").field(value).finish(),
-            Self::InvalidCollectionFeedback => f.write_str("InvalidCollectionFeedback"),
+            Self::Collection { message, view } => {
+                f.debug_tuple("Collection").field(message).finish()?;
+                write_site(f, *view)
+            }
+            Self::InvalidCollectionFeedback { view } => {
+                f.write_str("InvalidCollectionFeedback")?;
+                write_site(f, *view)
+            }
         }
     }
+}
+
+pub(crate) fn write_site(
+    f: &mut std::fmt::Formatter<'_>,
+    view: Option<(ViewId, NodesId)>,
+) -> std::fmt::Result {
+    if let Some((view, site)) = view {
+        write!(f, " in view {view} (site {})", site.0)?;
+    }
+    Ok(())
 }
 
 pub(crate) fn evaluation(
@@ -113,11 +141,16 @@ pub(crate) fn evaluation(
     f.write_str(label)
 }
 impl InstanceError {
-    pub(super) fn at_view(mut self, view: ViewId, site: NodesId) -> Self {
-        if let Self::Evaluation { view: at, .. } = &mut self {
-            if at.is_none() {
+    pub(crate) fn at_view(mut self, view: ViewId, site: NodesId) -> Self {
+        match &mut self {
+            Self::Evaluation { view: at, .. }
+            | Self::Collection { view: at, .. }
+            | Self::InvalidCollectionFeedback { view: at }
+                if at.is_none() =>
+            {
                 *at = Some((view, site));
             }
+            _ => {}
         }
         self
     }

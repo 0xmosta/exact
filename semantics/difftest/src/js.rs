@@ -29,8 +29,12 @@ pub enum JsVerdict {
     },
     /// The compiler refused the program (the runner never ran it).
     Refused(String),
-    /// `exact-web-js` refused it: outside the JS target.
-    Outside(String),
+    /// The comparison ends before a runner list refusal, or JS cannot run the program.
+    Outside {
+        why: String,
+        /// The JS observation through the last compared step.
+        js: Vec<String>,
+    },
     /// The observations differ at line `at` (0-based, `#` lines skipped).
     Diverge {
         /// Index of the first difference.
@@ -223,9 +227,11 @@ fn prepare(
     run: Option<Run>,
 ) -> Result<Ready, JsVerdict> {
     if case.prerendered {
-        return Err(JsVerdict::Outside(
-            "a prerendered page: the driver boots the agent's way, every tab panel waiting".into(),
-        ));
+        return Err(JsVerdict::Outside {
+            why: "a prerendered page: the driver boots the agent's way, every tab panel waiting"
+                .into(),
+            js: Vec::new(),
+        });
     }
     let (rust, json) = match run {
         Some((rust, recorded)) => (rust.to_vec(), recorded.clone()),
@@ -233,10 +239,18 @@ fn prepare(
             let plan = crate::plan_of(case, plan).map_err(JsVerdict::Refused)?;
             let (rust, data) =
                 observe::run(plan.clone(), Oracle::for_case(&plan, case), &case.events);
-            let recorded = record(&plan, case, &data.expect("the oracle comes back"));
+            let recorded = record(&plan, case, &data.expect("the oracle comes back"), &rust);
             (rust, recorded)
         }
     };
+    if let Some((_, reason)) = crate::list_boundary(&rust)
+        .filter(|(prefix, _)| !prefix.iter().any(|line| line.starts_with("== ")))
+    {
+        return Err(JsVerdict::Outside {
+            why: crate::list_refusal_reason(reason),
+            js: Vec::new(),
+        });
+    }
     Ok(Ready {
         rust,
         json,
@@ -245,8 +259,21 @@ fn prepare(
 }
 
 /// The record of `case`'s run on `plan`, which ended with `data`.
-pub(crate) fn record(plan: &exact_plan::Plan, case: &Case, data: &Oracle) -> Recorded {
-    let events = &case.events;
+pub(crate) fn record(
+    plan: &exact_plan::Plan,
+    case: &Case,
+    data: &Oracle,
+    observation: &[String],
+) -> Recorded {
+    // JS folds due work into its input. Count only complete inputs so a
+    // refusal in due work cuts off the input that would run it as well.
+    let events = match crate::list_boundary(observation) {
+        Some((prefix, _)) => {
+            let completed = crate::event_steps(prefix).len().saturating_sub(1);
+            &case.events[..completed]
+        }
+        None => &case.events,
+    };
     let answers: Vec<String> = data
         .transcript
         .borrow()
@@ -437,40 +464,53 @@ fn verdict(rust: &[String], text: &str) -> JsVerdict {
     // outcomes, omitting `ran` lines on both sides (LLP 1148 D3), with the
     // runner's `due` steps folded into their inputs', as the JS target
     // prints them.
-    let rust: Vec<String> = crate::fold_due(rust)
-        .into_iter()
-        .filter(|l| !l.starts_with("ran ") && l != "untraced configuration moved")
-        .collect();
+    let (rust, list) = match crate::list_boundary(rust) {
+        Some((prefix, reason)) => (prefix, Some(crate::list_refusal_reason(reason))),
+        None => (rust, None),
+    };
+    let rust = crate::fold_due(rust);
     let line: serde_json::Value = match serde_json::from_str(text) {
         Ok(l) => l,
         Err(e) => return JsVerdict::Error(format!("{e}: {text}")),
     };
     let line = &line;
     if let Some(why) = field(line, "outside") {
-        return JsVerdict::Outside(why.concat());
+        return JsVerdict::Outside {
+            why: why.concat(),
+            js: Vec::new(),
+        };
     }
     let Some(js) = field(line, "lines") else {
         return JsVerdict::Error(
             field(line, "error").map_or_else(|| text.to_string(), |e| e.concat()),
         );
     };
-    let js: Vec<String> = js.into_iter().filter(|l| !l.starts_with("ran ")).collect();
-    let keep = |v: &[String]| -> Vec<String> {
-        v.iter().filter(|l| !l.starts_with('#')).cloned().collect()
+    let mut js: Vec<String> = js.into_iter().filter(|l| !l.starts_with("ran ")).collect();
+    if list.is_some() {
+        js.truncate(crate::step_prefix(&js, &rust).len());
+    }
+    let compared = |l: &String| {
+        !l.starts_with('#') && !l.starts_with("ran ") && l != "untraced configuration moved"
     };
-    let (r, j) = (keep(&rust), keep(&js));
+    let keep =
+        |v: &[String]| -> Vec<String> { v.iter().filter(|l| compared(l)).cloned().collect() };
     // A question the runner never asked shows as a `#` note; it counts only
     // where the lines differ (inside a commit both refuse, the order of
     // what each evaluates before refusing is not observable).
-    let at = r.iter().zip(&j).position(|(a, b)| a != b);
-    match at {
-        None if r.len() == j.len() => JsVerdict::Agree { js },
-        None => JsVerdict::Diverge {
-            at: r.len().min(j.len()),
-            rust,
+    let first = crate::first_difference(&keep(&rust), &keep(&js));
+    if let Some(why) = list.filter(|_| first.is_none()) {
+        return JsVerdict::Outside { why, js };
+    }
+    match first {
+        None => JsVerdict::Agree { js },
+        Some(at) => JsVerdict::Diverge {
+            at,
+            rust: rust
+                .into_iter()
+                .filter(|l| !l.starts_with("ran ") && l != "untraced configuration moved")
+                .collect(),
             js,
         },
-        Some(at) => JsVerdict::Diverge { at, rust, js },
     }
 }
 
@@ -709,7 +749,7 @@ pub fn report(
                     println!("REFUSED {}: {e}", case.name);
                 }
             }
-            JsVerdict::Outside(why) => {
+            JsVerdict::Outside { why, .. } => {
                 outside += 1;
                 if verbose_outside {
                     println!(
@@ -943,7 +983,7 @@ mod tests {
         assert_eq!(*batches.lock().unwrap(), [1, 2, 2]);
         // Each case was driven with its own source's program.
         let program = |v: &JsVerdict| match v {
-            JsVerdict::Outside(file) => file.clone(),
+            JsVerdict::Outside { why, .. } => why.clone(),
             other => panic!("{other:?}"),
         };
         let of: Vec<String> = verdicts.iter().map(program).collect();
@@ -966,6 +1006,113 @@ mod tests {
         assert_eq!(
             ready.line(&Trig::from([(key, "bfe837b9dddc1eae".to_string())])),
             "{\"events\":[],\"file\":\"a\",\"trig\":{\"sin:4010000000000000\":\"bfe837b9dddc1eae\"}}"
+        );
+    }
+
+    #[test]
+    fn verdict_marks_runner_list_refusal_outside_js_and_keeps_other_divergences() {
+        let js_ok = serde_json::json!({
+            "lines": ["== boot", "outcome ok", "== tap \"go\"", "outcome ok"]
+        })
+        .to_string();
+        let rust_list = vec![
+            "== boot".into(),
+            "outcome ok".into(),
+            "== tap \"go\"".into(),
+            "outcome poisoned".into(),
+            "# Poisoned".into(),
+            "ran task openBad poisoned".into(),
+            "# Instance(Collection(\"estimated item height must be positive and finite\")) in view 5 (site 4)".into(),
+        ];
+        assert!(matches!(
+            verdict(&rust_list, &js_ok),
+            JsVerdict::Outside { js, .. } if js == ["== boot", "outcome ok"]
+        ));
+        let mut rust_due = rust_list[..2].to_vec();
+        rust_due.push("== due".into());
+        rust_due.extend_from_slice(&rust_list[5..]);
+        rust_due.extend_from_slice(&rust_list[2..5]);
+        assert!(matches!(
+            verdict(&rust_due, &js_ok),
+            JsVerdict::Outside { js, .. } if js == ["== boot", "outcome ok"]
+        ));
+        let js_refuses_at_boot = serde_json::json!({
+            "lines": ["== boot", "outcome refused"]
+        })
+        .to_string();
+        assert!(matches!(
+            verdict(&rust_list, &js_refuses_at_boot),
+            JsVerdict::Diverge { at: 1, .. }
+        ));
+        let js_extra_view_at_boot = serde_json::json!({
+            "lines": ["== boot", "outcome ok", "view \"extra\" -", "== tap \"go\"", "outcome ok"]
+        })
+        .to_string();
+        assert!(matches!(
+            verdict(&rust_list, &js_extra_view_at_boot),
+            JsVerdict::Diverge { at: 2, .. }
+        ));
+
+        let rust_opt = vec![
+            "== boot".into(),
+            "outcome refused".into(),
+            "# Instance(Trap(RangeCount { pc: 3, non_finite: false })) in view 1 (site 0) list option scrollBehavior".into(),
+        ];
+        assert!(matches!(
+            verdict(&rust_opt, &js_ok),
+            JsVerdict::Outside { js, .. } if js.is_empty()
+        ));
+
+        let rust_other = vec![
+            "== boot".into(),
+            "outcome ok".into(),
+            "== tap \"go\"".into(),
+            "outcome refused".into(),
+            "# Trap(UnwrapNone { pc: 0 })".into(),
+        ];
+        assert!(matches!(
+            verdict(&rust_other, &js_ok),
+            JsVerdict::Diverge { .. }
+        ));
+    }
+
+    #[test]
+    fn replay_omits_the_refusing_input_and_its_suffix() {
+        let source = r#"component App
+  state open = false
+  state neg = -1
+  action show
+    open = true
+  view
+    column
+      button "Show" testId="show" press=show
+      button "Disabled" testId="disabled" disabled=true press=show
+      if open
+        list virtualized=true height=range(neg).length
+          for x in [1, 2, 3] key=x
+            text `${x}`
+"#;
+        let case = Case {
+            name: "list refusal".into(),
+            seed: None,
+            path: None,
+            source: source.into(),
+            events: vec![
+                Event::Clock(10.0),
+                Event::Tap("show".into()),
+                Event::InputLand,
+                Event::Tap("disabled".into()),
+            ],
+            answers: Vec::new(),
+            stored: false,
+            launch: Default::default(),
+            prerendered: false,
+        };
+        let ready = prepare(&case, Path::new("app.contract"), None, None).unwrap();
+        let json: serde_json::Value = serde_json::from_str(&ready.json.0).unwrap();
+        assert_eq!(
+            json["events"],
+            serde_json::json!([{"clock": {"$": "4024000000000000"}}])
         );
     }
 }
