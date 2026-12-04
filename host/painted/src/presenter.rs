@@ -763,7 +763,7 @@ impl<D: DataSource> Presenter<D> {
             window: Default::default(),
             reader: Default::default(),
             colors: Default::default(),
-            requests: Default::default(),
+            requests: requests::State::new(),
             hosted: Default::default(),
             top: Default::default(),
             alerts: Vec::new(),

@@ -1476,9 +1476,12 @@ The cut was the smallest one. Left in the reader:
     bold text cross too and change nothing yet: exact2 has no door for them.
   - *Back, in order* (D6, `Native.back`): the keyboard closes first. A hosted handler and Exact’s dismissible
     layers take Back in their dispatcher’s registration order (see “Compose module views”). The selected route
-    presses its named Back control, calls the root’s `navigate`, or uses the runner’s `back`. With nowhere to go,
-    the system leaves the app with its animation. Android 14 and later preview a route or sheet as the gesture goes
-    ([Sheets and route motion](#sheets-and-route-motion-llp-1115001-d10-d12)).
+    presses its named Back control, calls the root’s `navigate`, or uses the runner’s `back`. On Android TV, a
+    visible `aria-keyshortcuts="Escape"` control takes unclaimed Back next. If nothing takes it at the root of
+    another `routes` tab, Back returns to the first declared tab with its retained stack through the root’s
+    `navigate` or the runner’s `select`. With nowhere to go, the system leaves the app with its animation.
+    Android 14 and later preview a popped route or closing sheet as the gesture goes; cross-tab returns switch on
+    release ([Sheets and route motion](#sheets-and-route-motion-llp-1115001-d10-d12)).
   - *A finger is a finger* (D7.4, D7.6). Each touch says what touched (`Native.touch`'s tool type), so a finger is a
     `touch` pointer to the app, hovers nothing, and shows no focus on what it presses. A key shows the focus again, but typing at a text field on the soft keyboard does not. The focus looks as Compose's, never as a ring:
     what presses shows its state layer (its content's colour at 10% over its shape, a checkbox's circle round its
