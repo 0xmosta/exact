@@ -156,12 +156,26 @@ fn font_takes_only_a_text_style() {
     }
 }
 
-/// `font="inherit"`, the common reset's: every font longhand is a written
-/// clear, which takes the surrounding text's value past a platform control's
-/// start, as `color="inherit"` does.
+/// `font="inherit"`, the common reset's, or `font="unset"`: every font
+/// longhand is a written clear, which takes the surrounding text's value over
+/// the node's class and past a platform control's start, as `color="inherit"`
+/// does.
 #[test]
 fn font_inherit_clears_every_font_longhand() {
-    let src = "component App\n  view\n    column font-size=20 font-weight=600\n      button testId=\"reset\" appearance=\"none\" font=\"inherit\" \"Sort\"\n";
+    let src = r#"style Plain
+  font-variant-numeric="normal"
+  font-variant-ligatures="normal"
+
+component App
+  view
+    column testId="page" font-size=20 font-weight=600 font-family="Georgia" font-variant-numeric="tabular-nums" font-variant-ligatures="none"
+      button testId="inherit" appearance="none" font="inherit" "Sort"
+      button testId="unset" appearance="none" font="unset" "Sort"
+      button testId="family" font-family="inherit" "Sort"
+      text testId="class" class=Plain "12"
+      text testId="cleared" class=Plain font="inherit" "12"
+      text testId="longhand" font="inherit" font-variant-numeric="normal" "12"
+"#;
     let plan = contract::compile(src).unwrap_or_else(|e| panic!("{e}"));
     let r = Runner::boot(
         plan,
@@ -171,42 +185,49 @@ fn font_inherit_clears_every_font_longhand() {
         "/",
     )
     .unwrap();
-    let node = r
-        .kernel()
-        .node_by_key(r.kernel().find_by_test_id("reset")[0])
-        .unwrap();
-    for row in [
-        StyleId::FontStyle,
-        StyleId::FontWeight,
-        StyleId::FontSize,
-        StyleId::LineHeight,
-        StyleId::FontFamily,
-    ] {
-        assert!(
-            node.style.written.has(row) && !node.style.mask.has(row),
-            "{row:?}"
-        );
-        assert!(!node.starts(row), "{row:?}");
+    let node = |id| {
+        r.kernel()
+            .node_by_key(r.kernel().find_by_test_id(id)[0])
+            .unwrap()
+    };
+    for id in ["inherit", "unset"] {
+        for row in [
+            StyleId::FontStyle,
+            StyleId::FontWeight,
+            StyleId::FontStretch,
+            StyleId::FontSize,
+            StyleId::LineHeight,
+            StyleId::FontFamily,
+            StyleId::FontVariationSettings,
+            StyleId::FontOpticalSizing,
+            StyleId::FontFeatureSettings,
+            StyleId::FontVariantNumeric,
+            StyleId::FontVariantLigatures,
+        ] {
+            let style = &node(id).style;
+            assert!(
+                style.written.has(row) && !style.mask.has(row),
+                "{id}: {row:?}"
+            );
+            assert!(!node(id).starts(row), "{id}: {row:?}");
+        }
+        assert_eq!(number(&r, id, StyleId::FontSize), 20.0, "{id}");
+        assert_eq!(number(&r, id, StyleId::FontWeight), 600.0, "{id}");
     }
-    assert_eq!(number(&r, "reset", StyleId::FontSize), 20.0);
-    assert_eq!(number(&r, "reset", StyleId::FontWeight), 600.0);
     // The longhand alone, as a reset also writes it.
-    let src = "component App\n  view\n    column font-family=\"Georgia\"\n      button testId=\"field\" font-family=\"inherit\" \"Sort\"\n";
-    let plan = contract::compile(src).unwrap_or_else(|e| panic!("{e}"));
-    let r = Runner::boot(
-        plan,
-        boxed(NoData),
-        Kernel::with_monospace(),
-        Default::default(),
-        "/",
-    )
-    .unwrap();
-    let node = r
-        .kernel()
-        .node_by_key(r.kernel().find_by_test_id("field")[0])
-        .unwrap();
-    assert!(
-        node.style.written.has(StyleId::FontFamily) && !node.style.mask.has(StyleId::FontFamily)
+    let family = &node("family").style;
+    assert!(family.written.has(StyleId::FontFamily) && !family.mask.has(StyleId::FontFamily));
+    // The class's `normal` holds until the clear takes the page's value. A
+    // longhand after the clear wins, as after any `font`.
+    for row in [StyleId::FontVariantNumeric, StyleId::FontVariantLigatures] {
+        let page = number(&r, "page", row);
+        assert_ne!(number(&r, "class", row), page, "{row:?}");
+        assert_eq!(number(&r, "cleared", row), page, "{row:?}");
+    }
+    let numeric = StyleId::FontVariantNumeric;
+    assert_eq!(
+        number(&r, "longhand", numeric),
+        number(&r, "class", numeric)
     );
 }
 

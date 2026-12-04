@@ -467,7 +467,7 @@ fn font(text: &str, span: Span) -> Result<[Expr; 2], LowerError> {
 }
 
 /// `font="inherit"` (or `unset`, the same on these inherited rows): every longhand
-/// the shorthand sets or resets takes its parent's value (CSS Fonts 4 §2.8,
+/// the shorthand sets or resets takes its parent's value (CSS Fonts 4 §2.7,
 /// CSS Cascade 4 §7.3), as the common reset's `button { font: inherit }` has a
 /// control's text match the text around it. A platform control's start stops
 /// only rows the author did not write (LLP 1104 D4).
@@ -479,6 +479,9 @@ fn font_clear(text: &str) -> Option<&'static str> {
     }
 }
 
+/// The rows a clear writes: `line-height` and every `font-` row. CSS Fonts 4
+/// §2.7 names the properties `font` sets ("Set Explicitly") and resets
+/// ("Reset Implicitly"), and Contract's `font-` rows are all among them.
 const FONT_LONGHANDS: &[StyleId] = &[
     StyleId::FontStyle,
     StyleId::FontWeight,
@@ -489,6 +492,8 @@ const FONT_LONGHANDS: &[StyleId] = &[
     StyleId::FontVariationSettings,
     StyleId::FontOpticalSizing,
     StyleId::FontFeatureSettings,
+    StyleId::FontVariantNumeric,
+    StyleId::FontVariantLigatures,
 ];
 
 /// `text-box` (`normal`, or a trim and an edge in either order, each
@@ -1331,4 +1336,42 @@ fn template_words(parts: &[TemplatePart], span: Span) -> Option<Vec<Expr>> {
         });
     }
     Some(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::style_names::STYLE_NAMES;
+    use crate::tags::AttrTarget;
+
+    /// Holds `FONT_LONGHANDS` to the table of names, so a new `font-` row
+    /// joins the clear or is left out here by name. CSS leaves out the
+    /// properties that cascade independently (`font-palette` and the
+    /// `font-synthesis-` longhands, CSS Fonts 4 §2.7); Contract has none.
+    #[test]
+    fn a_font_clear_writes_line_height_and_every_font_row() {
+        let reset = |name: &str| name == "line-height" || name.starts_with("font-");
+        for (name, _, target) in STYLE_NAMES.iter().filter(|(name, ..)| reset(name)) {
+            let AttrTarget::Styles(rows) = target else {
+                panic!("`{name}` is not a style row: {target:?}");
+            };
+            for row in *rows {
+                assert!(
+                    FONT_LONGHANDS.contains(row),
+                    "`font=\"inherit\"` does not clear `{name}`: add {row:?} to `FONT_LONGHANDS`, or leave `{name}` out of this test with the reason CSS's `font` does not reset it"
+                );
+            }
+        }
+        for (i, row) in FONT_LONGHANDS.iter().enumerate() {
+            assert!(
+                !FONT_LONGHANDS[..i].contains(row),
+                "{row:?} is listed twice"
+            );
+            assert!(
+                STYLE_NAMES.iter().any(|(name, _, target)| reset(name)
+                    && matches!(target, AttrTarget::Styles(rows) if rows.contains(row))),
+                "{row:?} is neither `line-height`'s row nor a `font-` row: `font` does not reset it"
+            );
+        }
+    }
 }
