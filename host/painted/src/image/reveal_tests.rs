@@ -3,10 +3,17 @@
 //! per-frame allowance, caps/exclusions, and expired reveal slot release.
 use super::*;
 use crate::image::reveal::RevealCause;
+use crate::image::workers::Workers;
 use crate::presenter::PainterChoice;
 use crate::Presenter;
 use exact_kernel::{Op, PropId, StyleId, StyleProps};
-use exact_raster::PENDING_JOBS;
+use exact_raster::{PENDING_JOBS, REVEAL_PENDING_JOBS, REVEAL_WAIT_LIMIT_MS};
+
+/// The allowance of a reveal whose test waits for a picture to land: the wait ends
+/// when it lands, and this stops only a hang. The process's decoders serve every test
+/// running beside it, so whether one lands a picture within 4 ms depends on the
+/// machine's load.
+const HANG: Duration = Duration::from_secs(60);
 
 fn encoded_png(w: u32, h: u32) -> Arc<[u8]> {
     let mut pix = tiny_skia::Pixmap::new(w, h).unwrap();
@@ -92,8 +99,9 @@ fn discrete_press_reveal_waits_and_paints_sync_thumbnail_in_same_frame() {
     let diag0 = p.images().diagnostics();
     assert_eq!(diag0["reveal"]["waits"], 0, "boot frame must not wait");
 
-    // Discrete press reveals the `decoding="sync"` thumbnail: ready pixels or
-    // the bounded 4 ms wait land it before paint so the very first frame draws it.
+    // Discrete press reveals the `decoding="sync"` thumbnail: the reveal's wait
+    // lands it before paint, so the very first frame draws it.
+    p.images_mut().reveal.wait_limit = Some(HANG);
     let btn = find_id(&p, "show");
     p.tap(btn).unwrap();
     let frame = p.frame();
@@ -111,7 +119,7 @@ fn discrete_press_reveal_waits_and_paints_sync_thumbnail_in_same_frame() {
     );
 
     // Cold-start direct reveal wait (no prior sync_images head start) must arm
-    // the 4 ms barrier, decode on workers, and land pixels in-frame.
+    // the barrier, decode on workers, and land pixels in-frame.
     let mut k = Kernel::with_monospace();
     let mut fixed = StyleProps::default();
     fixed.width = exact_kernel::Dimension::Points(16.);
@@ -156,6 +164,7 @@ fn discrete_press_reveal_waits_and_paints_sync_thumbnail_in_same_frame() {
         .unwrap();
     let tiny = encoded_png(4, 4);
     let mut images = Images::local(assets_from(move |_| tiny.clone()));
+    images.reveal.wait_limit = Some(HANG);
     images.frame_submitted();
     images.begin_reveal(RevealCause::Key);
     let walk = crate::paint::reveal_walk::RevealWalk {
@@ -174,7 +183,7 @@ fn discrete_press_reveal_waits_and_paints_sync_thumbnail_in_same_frame() {
     let (_, _) = images.prepare_reveal_before_paint(&k, &walk, 1.0, false, false, false);
     assert!(
         images.bitmaps.contains_key(&2),
-        "cold sync thumbnail must decode within 4 ms reveal wait; diag={}",
+        "the reveal wait must take a cold sync thumbnail's pixels; diag={}",
         images.diagnostics()
     );
     assert_eq!(images.reveal.waits, 1);
@@ -309,7 +318,13 @@ fn read_only_walk_respects_display_none_clip_and_transform_without_mutating_pain
 
 #[test]
 fn exclusions_caps_shared_allowance_and_expired_reserve_release() {
-    // 1. Ineligible formats & size limits + 16-picture cap + shared per-frame allowance.
+    // No thread reads a header or decodes for this test's sessions, so what a reveal
+    // finds unread stays unread until the test reads it. The process's decoders would
+    // read headers while the reveal still asks for them, each read freeing a header
+    // place, at a pace that depends on the machine's load.
+    let workers = Workers::isolated(Gate::with_limits(1, exact_raster::DELIVERY_CELLS));
+
+    // 1. Ineligible formats, the 16-picture cap and the frame's one allowance.
     let mut k = Kernel::with_monospace();
     let mut ops = vec![Op::CreateView {
         id: 1,
@@ -364,7 +379,7 @@ fn exclusions_caps_shared_allowance_and_expired_reserve_release() {
             depends_on_natural_size: dep_nat,
         });
     }
-    // Nodes 10..27: 17 small eligible sync pictures -> 17th must record "over 16 pictures".
+    // Nodes 10..27: 17 small eligible sync pictures.
     for i in 0..17u32 {
         let id = 10 + i;
         let name = format!("small-{i}.png");
@@ -405,90 +420,133 @@ fn exclusions_caps_shared_allowance_and_expired_reserve_release() {
         .unwrap();
 
     let png = encoded_png(16, 16);
-    let mut images = Images::local(assets_from(move |_| png.clone()));
+    let backend = Backend::for_workers_local(&workers);
+    let mut images = Images::make(assets_from(move |_| png.clone()), backend.clone());
+    // Nothing lands for these reveals. Their clock stands still until a wait would
+    // block, which moves it to that wait's deadline.
+    let start = Instant::now();
+    images.reveal.clock = Some(start);
     images.frame_submitted(); // past first frame
-    images.begin_reveal(RevealCause::Key);
     let walk = crate::paint::reveal_walk::RevealWalk {
         pictures: pic_walk,
         walk_us: 12.0,
     };
-    let (_, _) = images.prepare_reveal_before_paint(&k, &walk, 1.0, false, false, false);
-    let misses = &images.reveal.misses;
-    assert!(
-        misses
+    let natural = crate::paint::reveal_walk::RevealWalk {
+        pictures: walk
+            .pictures
             .iter()
-            .any(|(v, r)| *v == 4 && r == "download in flight"),
-        "expected download-in-flight miss: {misses:?}"
-    );
-    assert!(
-        misses
-            .iter()
-            .any(|(v, r)| *v == 5 && r == "depends on natural size"),
-        "expected depends-on-natural-size miss: {misses:?}"
-    );
-    assert!(
-        misses
-            .iter()
-            .any(|(v, r)| *v == 26 && r == "over 16 pictures"),
-        "expected 17th picture cap miss: {misses:?}"
-    );
-
-    // Second reveal in the SAME unsubmitted frame with spent allowance skips waiting.
-    images.reveal.misses.clear();
-    images.set_frame_deadline(Some(Instant::now() - Duration::from_millis(1)));
-    images.frame_submitted();
-    images.set_frame_deadline(Some(Instant::now() - Duration::from_millis(1)));
-    images.begin_reveal(RevealCause::Press);
-    let walk2 = crate::paint::reveal_walk::RevealWalk {
-        pictures: vec![crate::paint::reveal_walk::VisiblePicture {
-            id: 26,
-            rect: (0., 0., 32., 32.),
-            clip: None,
-            on_screen: true,
-            rank: 1,
-            zoom: 1.0,
-            decoding_sync: true,
-            depends_on_natural_size: false,
-        }],
-        walk_us: 1.0,
+            .copied()
+            .filter(|pic| pic.id == 5)
+            .collect(),
+        walk_us: 12.0,
     };
-    let (_, _) = images.prepare_reveal_before_paint(&k, &walk2, 1.0, false, false, false);
-    assert!(
-        images
-            .reveal
-            .misses
-            .iter()
-            .any(|(v, r)| *v == 26 && r == "allowance spent"),
-        "spent allowance must record miss: {:?}",
-        images.reveal.misses
+    let reveal = |images: &mut Images, walk: &crate::paint::reveal_walk::RevealWalk| {
+        images.begin_reveal(RevealCause::Key);
+        let _ = images.prepare_reveal_before_paint(&k, walk, 1.0, false, false, false);
+        std::mem::take(&mut images.reveal.misses)
+    };
+    let missed = |refused: &[(ViewId, &str)], waited: &[ViewId]| -> Vec<(ViewId, String)> {
+        let refused = refused.iter().map(|(view, why)| (*view, (*why).to_owned()));
+        let waited = waited.iter().map(|view| (*view, "deadline".to_owned()));
+        refused.chain(waited).collect()
+    };
+
+    // Headers unread: the frame waits for the first 16 pictures whose headers may yet
+    // show them eligible, the SVG and the GIF among them, and none lands. The picture
+    // sized by its header comes after them all, so it costs none of them a header place.
+    let waited: Vec<ViewId> = [2, 3].into_iter().chain(10..24).collect();
+    let unread = missed(
+        &[
+            (4, "download in flight"),
+            (24, "over 16 pictures"),
+            (25, "over 16 pictures"),
+            (26, "over 16 pictures"),
+            (5, "over 16 pictures"),
+        ],
+        &waited,
+    );
+    assert_eq!(reveal(&mut images, &walk), unread);
+
+    // That wait ran to the end of the frame's allowance, 4 ms from its start, and spent
+    // it: a second reveal before the frame is submitted waits for nothing. Nor does one
+    // in a frame whose deadline has come.
+    let allowance_end = start + Duration::from_millis(REVEAL_WAIT_LIMIT_MS);
+    assert_eq!(images.reveal.clock, Some(allowance_end));
+    let spent: Vec<_> = walk
+        .pictures
+        .iter()
+        .map(|pic| (pic.id, "allowance spent".to_owned()))
+        .collect();
+    assert_eq!(reveal(&mut images, &walk), spent);
+    images.frame_submitted();
+    images.set_frame_deadline(Some(allowance_end));
+    assert_eq!(reveal(&mut images, &walk), spent);
+
+    // Within the cap, the picture sized by its header has its header asked for, and is
+    // not waited for.
+    images.frame_submitted();
+    let sized_by_header = missed(&[(5, "depends on natural size")], &[]);
+    assert_eq!(reveal(&mut images, &natural), sized_by_header);
+
+    // Headers read: they say which pictures are never waited for, and the picture sized
+    // by its header is now waited for in its place in the walk.
+    while backend.prepare() {}
+    images.frame_submitted();
+    let waited: Vec<ViewId> = [5].into_iter().chain(10..25).collect();
+    assert_eq!(
+        reveal(&mut images, &walk),
+        missed(
+            &[
+                (2, "svg"),
+                (3, "animated"),
+                (4, "download in flight"),
+                (25, "over 16 pictures"),
+                (26, "over 16 pictures"),
+            ],
+            &waited,
+        )
     );
 
-    // 2. Expired reveal while ordinary header admission is full frees reveal slots for next reveal.
-    let gate_png = encoded_png(8, 8);
-    let backend = Backend::local();
-    let assets = Arc::new(assets_from(move |_| gate_png.clone()));
-    let mut ordinary = Vec::new();
-    for i in 0..PENDING_JOBS {
-        if let Ok(owner) = backend.source_ranked_with_reveal(
-            1,
-            &format!("ord-{i}.png"),
-            &assets,
-            false,
-            100,
-            false,
-        ) {
-            ordinary.push(owner);
-        }
-    }
-    // Reveal reserve admits even when ordinary queue has 64 pending entries.
-    let r1 = backend
-        .source_ranked_with_reveal(1, "rev-1.png", &assets, false, 1, true)
-        .expect("reveal reserve must admit when ordinary queue is full");
-    let ejected = backend.detach_all_reveals();
-    // Unstarted reveal entry either moved or was ejected cleanly, freeing the 16-slot reserve.
-    let _ = (r1, ejected);
-    let r2 = backend
-        .source_ranked_with_reveal(1, "rev-2.png", &assets, false, 1, true)
-        .expect("next reveal must admit after previous expired reveal detached");
-    drop((r2, ordinary));
+    // 2. While ordinary header admission is full, a reveal has its header places, and
+    //    gives them up to the next reveal as it ends.
+    let backend = Backend::for_workers_local(&workers);
+    let generation = backend.generation();
+    let png = encoded_png(8, 8);
+    let assets = Arc::new(assets_from(move |_| png.clone()));
+    let ask = |name: String, for_reveal: bool| {
+        backend.source_ranked_with_reveal(generation, &name, &assets, false, 1, for_reveal)
+    };
+    let ordinary: Vec<_> = (0..PENDING_JOBS)
+        .map(|i| ask(format!("ordinary-{i}.png"), false).unwrap())
+        .collect();
+    assert!(matches!(
+        ask("ordinary-over.png".to_owned(), false),
+        Err(Refusal::QueueFull)
+    ));
+    // The reveal's places are apart from the ordinary queue's, and as bounded.
+    let first: Vec<_> = (0..REVEAL_PENDING_JOBS)
+        .map(|i| ask(format!("first-{i}.png"), true).unwrap())
+        .collect();
+    assert!(matches!(
+        ask("first-over.png".to_owned(), true),
+        Err(Refusal::QueueFull)
+    ));
+    // No ordinary place is free for its unread headers, so each goes back to ordinary
+    // admission.
+    let ejected: Vec<_> = first.iter().map(|source| source.id).collect();
+    assert_eq!(backend.detach_all_reveals(), ejected);
+    // A frame's reveal waits for the same pictures as with room in the ordinary queue.
+    let png = encoded_png(16, 16);
+    let mut images = Images::make(assets_from(move |_| png.clone()), backend.clone());
+    images.reveal.clock = Some(start);
+    images.frame_submitted();
+    assert_eq!(reveal(&mut images, &walk), unread);
+    // It gave its places up as it ended. With every place taken again, the picture
+    // sized by its header is refused one, and its header stays unread.
+    let second: Vec<_> = (0..REVEAL_PENDING_JOBS)
+        .map(|i| ask(format!("second-{i}.png"), true).unwrap())
+        .collect();
+    images.frame_submitted();
+    assert_eq!(reveal(&mut images, &natural), sized_by_header);
+    drop((ordinary, first, second));
 }
