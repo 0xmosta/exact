@@ -218,6 +218,35 @@ test("a sidebar group's title and chevron each show a focus ring from the keyboa
   expect(rings).toEqual([['nav-contractForAgents', true], ['nav-toggle-contractForAgents', true]]);
 }));
 
+test('the sidebar divider sits centered between the section tabs and the navigation list', async () => {
+  const gaps = (page, prefix) => page.evaluate(prefix => {
+    const lastTab = document.querySelector(`[data-testid="${prefix}tab-reference"]`);
+    const tabs = lastTab.parentElement;
+    const firstItem = document.querySelector(`[data-testid="${prefix}sidebar"] nav`).firstElementChild.firstElementChild.firstElementChild;
+    const border = parseFloat(getComputedStyle(tabs).borderBottomWidth);
+    const dividerTop = tabs.getBoundingClientRect().bottom - border;
+    const dividerBottom = tabs.getBoundingClientRect().bottom;
+    return [
+      Math.round((dividerTop - lastTab.getBoundingClientRect().bottom) * 10) / 10,
+      Math.round((firstItem.getBoundingClientRect().top - dividerBottom) * 10) / 10,
+    ];
+  }, prefix);
+
+  await withPage({}, async page => {
+    for (const path of ['/reference/contract-grammar', '/start']) {
+      await visit(page, path);
+      expect([path, await gaps(page, '')]).toEqual([path, [10, 10]]);
+    }
+  });
+
+  await withPage({ viewport: { width: 390, height: 844 } }, async page => {
+    await visit(page, '/reference/contract-grammar');
+    await page.getByTestId('menu').click();
+    await page.getByTestId('site-menu').waitFor({ state: 'visible' });
+    expect(await gaps(page, 'menu-')).toEqual([10, 10]);
+  });
+});
+
 // The sidebar shows from `WIDE` and "On this page" beside the article from `ROOMY` (components/widths.contract)
 const widths = readFileSync(resolve(import.meta.dir, '../components/widths.contract'), 'utf8');
 const [WIDE, ROOMY] = ['wideFrom', 'roomyFrom'].map(name => Number(new RegExp(`^fn ${name}\\(\\): number = (\\d+)$`, 'm').exec(widths)?.[1]));
