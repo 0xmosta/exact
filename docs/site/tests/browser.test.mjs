@@ -118,6 +118,27 @@ for (const interactive of [true, false]) test(`at a phone's width a fragment ope
   expect(await pollUntil(below, ([clear, close]) => clear && close, { bound: 5000 })).toEqual([true, true]);
 }));
 
+test('the main container keeps equal top, right and bottom margins in the wide layout, and fragments clear its top border', () => withPage({}, async page => {
+  await visit(page, '/recipes/website#the-markup');
+  const read = () => page.evaluate(() => {
+    const frame = document.querySelector('[data-testid="page-frame"]').getBoundingClientRect();
+    const heading = document.querySelector('[data-testid="h-the-markup"]').getBoundingClientRect();
+    return {
+      margins: [Math.round(frame.top), Math.round(innerWidth - frame.right), Math.round(innerHeight - frame.bottom)],
+      headingClear: Math.round(heading.top - (frame.top + 1)) >= 0,
+      scrollPaddingTop: getComputedStyle(document.documentElement).scrollPaddingTop,
+    };
+  });
+  expect(await pollUntil(read, ({ headingClear }) => headingClear, { bound: 5000 })).toEqual({
+    margins: [16, 16, 16],
+    headingClear: true,
+    scrollPaddingTop: '17px',
+  });
+  await page.getByTestId('sidebar-hide').click();
+  await page.waitForFunction(() => Math.round(document.querySelector('[data-testid="page-frame"]').getBoundingClientRect().left) === 56);
+  expect((await read()).margins).toEqual([16, 16, 16]);
+}));
+
 // An iPhone in landscape, its sensor housing on the left (insets emulated through the Chrome DevTools Protocol): the
 // sidebar's links and the rail's Show control lie clear of the left inset, and the article beside them does not add it.
 test('in landscape the sidebar and its rail keep their controls clear of the left safe area', () => withPage({ viewport: { width: 874, height: 390 } }, async page => {

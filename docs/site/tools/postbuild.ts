@@ -87,7 +87,7 @@ try {
     document.documentElement.dataset.sidebar = "hidden";
 } catch {}
 </script>`;
-const PREPAINT = `${BASE}${preferences}<style>html{scroll-padding-top:max(5px,clamp(0px,(${WIDE}px - 100vw)*1000,58px))}[data-sidebar=hidden] #exact-root:not([data-boot-ms]) [data-testid=sidebar-shown]{width:0!important;visibility:hidden}[data-sidebar=hidden] #exact-root:not([data-boot-ms]) [data-testid=sidebar-rail]{width:calc(48px + var(--exact-safe-area-inset-left) - clamp(0px,(${WIDE}px - 100vw)*1000,calc(48px + var(--exact-safe-area-inset-left))))!important;padding-left:calc(var(--exact-safe-area-inset-left) - clamp(0px,(${WIDE}px - 100vw)*1000,var(--exact-safe-area-inset-left)))!important}</style>`;
+const PREPAINT = `${BASE}${preferences}<style>html{scroll-padding-top:max(17px,clamp(0px,(${WIDE}px - 100vw)*1000,58px))}[data-sidebar=hidden] #exact-root:not([data-boot-ms]) [data-testid=sidebar-shown]{width:0!important;visibility:hidden}[data-sidebar=hidden] #exact-root:not([data-boot-ms]) [data-testid=sidebar-rail]{width:calc(48px + var(--exact-safe-area-inset-left) - clamp(0px,(${WIDE}px - 100vw)*1000,calc(48px + var(--exact-safe-area-inset-left))))!important;padding-left:calc(var(--exact-safe-area-inset-left) - clamp(0px,(${WIDE}px - 100vw)*1000,var(--exact-safe-area-inset-left)))!important}</style>`;
 
 const json = (value: unknown) => JSON.stringify(value).replace(/</g, '\\u003c');
 const EXPO = {
