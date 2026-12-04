@@ -196,6 +196,9 @@ pub(crate) fn prop_row(id: exact_kernel::PropId, expr: Code, written: bool) -> B
 
 pub(crate) struct Lowerer<'a> {
     pub b: PlanBuilder,
+    window_margin_themes: std::cell::OnceCell<Vec<exact_kernel::style::theme::Table>>,
+    margin_values:
+        &'a std::collections::BTreeMap<contract_syntax::Span, (contract_syntax::Span, Box<str>)>,
     source_places: Option<&'a contract_syntax::Expanded>,
     /// The app's theme, resolved (LLP 1095 D4).
     pub theme: Vec<theme::ThemeEntry>,
@@ -437,6 +440,8 @@ fn lower_with_sites(
     let source_places = (output != SourceOutput::Comparison).then_some(ex);
     let mut l = Lowerer {
         b: nodes::builder(source_places),
+        window_margin_themes: std::cell::OnceCell::new(),
+        margin_values: &checked.file.names.margin_values,
         source_places,
         theme: Vec::new(),
         var_tokens,

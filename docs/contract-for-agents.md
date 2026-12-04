@@ -3093,8 +3093,15 @@ literal `display="flex"` and a positive `height` in points, literal or computed
 `column-gap`) between its cards, a nonnegative number, literal or computed, and
 refuses wrapping, reversed or right-to-left flow, `justify-content` other than
 `flex-start`, `align-content` other than `normal`, and `reorderdrop`. A vertical
-list is a block, where CSS lays out no gap (space its rows with a `margin-bottom`
-on the row root) and ignores `justify-content` (refused); use `align-content="end"`
+list is a block, where CSS lays out no gap. Space its rows with `margin-bottom`
+on the row root. Each side authored with `margin`, `margin-top` or `margin-bottom`
+takes a fixed nonnegative length that is the same for every row, such as a
+number of points, `"1px"`, `"0.5px"`, `"-exact-hairline"` (one device pixel), or
+a length token with a fixed value across app modes on each host. A terminal row
+can use fixed cell lengths (`"1lh"`, `"2ch"`) and base scale tokens
+(`"space.lg"`). Include the row's main-axis margins in `estimated-item-height`
+or `estimated-item-width`.
+A vertical list refuses `justify-content`. Use `align-content="end"`
 (or `"flex-end"`, the only non-start values accepted) to safely bottom-align a
 short vertical list while keeping overflow at positive scroll offsets. An estimate may be
 computed (`estimated-item-width=cardW`): when it changes, unmeasured rows take

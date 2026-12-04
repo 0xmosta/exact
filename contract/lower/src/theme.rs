@@ -63,7 +63,7 @@ fn kind_code(kind: forma::Kind) -> Option<u8> {
 }
 
 /// The kernel's kind for a kind, as [`kind_code`].
-fn kernel_kind(kind: forma::Kind) -> Option<exact_kernel::style::theme::Kind> {
+pub(super) fn kernel_kind(kind: forma::Kind) -> Option<exact_kernel::style::theme::Kind> {
     use exact_kernel::style::theme::Kind;
     Some(match kind {
         forma::Kind::Color => Kind::Color,
