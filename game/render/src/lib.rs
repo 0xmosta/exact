@@ -68,7 +68,7 @@ pub use exact_gpu;
 pub use exact_gpu::GpuTier;
 pub use hooks::{
     FrameView, FrameWork, HookGpu, HookTime, HookWork, Hooks, Needs, PostInputs, RenderWorld,
-    SceneCopy,
+    SceneCopy, TextureGpu,
 };
 pub use models::ModelExecutor;
 pub use surface::{Executor, WorldSurface};
