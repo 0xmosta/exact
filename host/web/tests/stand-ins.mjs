@@ -15,6 +15,10 @@ export const hostHelperSource = file => readFileSync(resolve(WEB_JS, '../web', f
 export function stageHostHelpers(dir) {
   for (const file of ALWAYS_REAL) writeFileSync(resolve(dir, file), hostHelperSource(file));
 }
+// An app's Rust module for a test that stubs its instance: the module with no sections, which rust-data.js's `install`
+// compiles and finds no import in, and a loader of it with an empty bind plan.
+export const EMPTY_WASM = Uint8Array.of(0, 0x61, 0x73, 0x6d, 1, 0, 0, 0);
+export const loadEmpty = async path => path.endsWith('.wasm') ? EMPTY_WASM : new ArrayBuffer(0);
 // Names whose do-nothing function would break their caller: `router.js` spreads `launchVisits()`'s list, and
 // mount.js iterates `checkpointFaults()`'s.
 const VALUES = { 'navigation.js': { launchVisits: '() => []' }, 'faults.js': { checkpointFaults: '() => []', takeSourceFault: '() => null', takeSourceAnswer: '() => null' } };

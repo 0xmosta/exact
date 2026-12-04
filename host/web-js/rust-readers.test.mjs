@@ -1,4 +1,4 @@
-import { stageHostHelpers } from '../web/tests/stand-ins.mjs';
+import { EMPTY_WASM, loadEmpty, stageHostHelpers } from '../web/tests/stand-ins.mjs';
 import { hostFixtureFile } from '../web/tests/glue-fixture.mjs';
 // Store readers at Rust-module startup and across the adapter's calls (LLP 1027 D4, LLP 1146 §2.3).
 import { afterAll, expect, test } from 'bun:test';
@@ -12,10 +12,6 @@ import { createGrantSet, createRequestExecutor } from './admission.js';
 import { appDigest, suiteBrowser } from '../../scripts/agent-launch.mjs';
 
 const ROOT = resolve(import.meta.dir, '../..');
-// The module with no sections, which `install` compiles and finds no import in, and a loader of it with an empty
-// bind plan: these tests stub the instance.
-const EMPTY_WASM = Uint8Array.of(0, 0x61, 0x73, 0x6d, 1, 0, 0, 0);
-const loadEmpty = async path => path.endsWith('.wasm') ? EMPTY_WASM : new ArrayBuffer(0);
 // A fixture's setup can throw before the `try` that removes its directory.
 const scratches = [];
 const scratch = (prefix) => { const dir = mkdtempSync(resolve(tmpdir(), prefix)); scratches.push(dir); return dir; };

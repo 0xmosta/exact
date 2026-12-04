@@ -14,7 +14,7 @@ import { cdpBrowser, chromium } from '../../scripts/agent-launch.mjs';
 import { need } from '../../scripts/coverage.mjs';
 import { builtFile } from '../web-js/content-names.mjs';
 import { bundleHostModule, localImports } from '../web-js/glue.mjs';
-import { runtimeSource, stageRuntime, stageHostHelpers } from './tests/stand-ins.mjs';
+import { loadEmpty, runtimeSource, stageRuntime, stageHostHelpers } from './tests/stand-ins.mjs';
 const { unavailable } = chromium(), chromeTest = need('chrome', unavailable);
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
@@ -461,11 +461,11 @@ test('sealed native tuples still require valid source grammar and exact decoded 
 
 test('the production file command refuses a source outside the admitted fs.read prefix', async () => {
   const dir = mkdtempSync(resolve(tmpdir(), 'exact-files-admission-'));
-  // The real modules files.js needs, and a stand-in for any other it imports; the test's own below replace some.
-  stageRuntime(dir, ['rt-link.js', 'pointer.js', 'url.js'], {}, ['files.js']);
-  writeFileSync(resolve(dir, 'files.js'), runtimeSource('files.js')
-    .replace("from './rt.js'", "from './rt-stub.js'").replace("from './navigation.js'", "from './navigation-stub.js'"));
-  writeFileSync(resolve(dir, 'rt-stub.js'), `export const journal=[],clock={now:0,agent:true},inflight={n:0},Hosts={},OnHooks={},Views=new Map(),data={appId:'test.files'};export const nextTicket=()=>1,viewId=()=>1,painted=()=>Promise.resolve(),pressFeedback=()=>{};\n`);
+  // The real modules files.js needs, and a stand-in for any other it imports; the test's own below replace some. The
+  // runtime's stand-in states the values files.js reads, and every other name files.js takes from it does nothing.
+  const runtimeValues = { journal: '[]', clock: '{now:0,agent:true}', inflight: '{n:0}', Hosts: '{}', OnHooks: '{}', Views: 'new Map()', data: "{appId:'test.files'}", nextTicket: '()=>1', viewId: '()=>1', painted: '()=>Promise.resolve()' };
+  stageRuntime(dir, ['rt-link.js', 'pointer.js', 'url.js'], { 'rt.js': runtimeValues }, ['files.js']);
+  writeFileSync(resolve(dir, 'files.js'), runtimeSource('files.js').replace("from './navigation.js'", "from './navigation-stub.js'"));
   writeFileSync(resolve(dir, 'navigation-stub.js'), `export { inertAncestor, liveById } from './navigation.js';\nexport const reportPlace=()=> ['en','UTC','1'].join(String.fromCharCode(0));\n`);
   writeFileSync(resolve(dir, 'admission.js'), localImports(readFileSync(resolve(ROOT, 'host/web-js/admission.js'), 'utf8')));
   stageHostHelpers(dir);
@@ -476,7 +476,7 @@ test('the production file command refuses a source outside the admitted fs.read 
   try {
     const admission = await import(pathToFileURL(resolve(dir, 'admission.js')).href);
     admission.setAppGrantSet(normalized('fs.read app:/elsewhere'));
-    const runtime = await import(pathToFileURL(resolve(dir, 'rt-stub.js')).href);
+    const runtime = await import(pathToFileURL(resolve(dir, 'rt.js')).href);
     await import(pathToFileURL(resolve(dir, 'files.js')).href);
     runtime.Hosts.saveFile('export', 'app:/data/notes.json', 'notes.json');
     expect(runtime.journal.at(-1)).toContain('outside the app\'s fs.read grants');
@@ -885,7 +885,7 @@ test('rust-data decodes an ABI child scope before the production executor refuse
   try {
     const module = await import(`${pathToFileURL(resolve(dir, 'rust-data.js')).href}?abi=${Date.now()}`);
     const data = { q: [] };
-    await module.install(data, { probe: '' }, async () => new ArrayBuffer(0));
+    await module.install(data, { probe: '' }, loadEmpty);
     const answer = data.answer('probe', [], { map: new Map(), set() {} });
     expect(answer.req).toMatchObject({ method: 'GET', url: 'https://outside.example/private', scope: 'net.fetch https://api.example' });
     expect(await data.fetch(answer.req)).toMatchObject({ failed: 2, message: "outside the app's grants (net.fetch)" });

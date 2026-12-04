@@ -1,4 +1,4 @@
-import { stageHostHelpers } from '../web/tests/stand-ins.mjs';
+import { loadEmpty, stageHostHelpers } from '../web/tests/stand-ins.mjs';
 import { hostFixtureFile } from '../web/tests/glue-fixture.mjs';
 // A Rust source's two-way socket on the web JS target (LLP 1016.003): rust-data.js's half of the module seam, against
 // a stand-in for the app's module wasm and a real WebSocket peer. The stand-in plays runner/tests/it/rust_sockets.rs's
@@ -155,7 +155,7 @@ test("a Rust source's socket on the JS target subscribes on open, sends from a m
     const { rt } = await import(pathToFileURL(resolve(dir, 'rt-link.js')).href);
     const module = await import(pathToFileURL(resolve(dir, 'rust-data.js')).href);
     const data = { q: [] }, store = { map: new Map(), set() {} };
-    await module.install(data, {}, async () => new Uint8Array([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0]).buffer);
+    await module.install(data, {}, loadEmpty);
 
     // rt.js's part: a resource's ticket, each message parsed in a commit that stands (or is refused), its effects
     // after; what the resource shows.
