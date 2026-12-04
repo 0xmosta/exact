@@ -1209,11 +1209,7 @@ macro_rules! host {
             EXACT_BRIDGE.with(|b| b.borrow_mut().fonts())
         }
 
-        /// Whether the booted plan needs the presence module (`presence::needed`): 1 or 0.
-        #[no_mangle]
-        pub extern "C" fn exact_presence() -> u32 {
-            EXACT_BRIDGE.with(|b| b.borrow().presence())
-        }
+        $crate::presence_exports!();
 
         /// Dispatch an event; returns the batch's length.
         #[no_mangle]

@@ -1,12 +1,11 @@
-// The web's drag tracker (documents-glue.js `hearDrags`; LLP 1094.001 D2): a node a drop still waiting for its files
-// was over holds a newer drag's enter until that drop lands, a leave of the newer drag cancels it, and the newer
-// drag's own drop hears its enter first.
+// The web's drag tracker (documents-glue.js `hearDrags`; LLP 1094.001 D2): a drop waiting for its files holds a
+// newer enter at the taker. A newer leave cancels the held enter, and a newer drop hears its enter first.
 import { expect, test } from 'bun:test';
 
 /** The tracker over one zone that hears drags while `allowed()`, with the document's drag events in hand. */
 async function tracker(allowed = () => true) {
   const listeners = {}, heard = [], before = { document: globalThis.document, exact: globalThis.exact };
-  const zone = { parentNode: null, isConnected: true };
+  const zone = { parentNode: null, isConnected: true, exactDrop: { allowed } };
   globalThis.document = { addEventListener: (type, listener) => { listeners[type] = listener; }, elementFromPoint: () => zone };
   globalThis.exact = {};
   await import(`./documents-glue.js?drags=${Date.now()}${Math.random()}`);
@@ -226,6 +225,9 @@ test('a release takes its target and every record before any crossing handler ru
     const drop = send('drop', inner, 10, 20);
     expect(log).toEqual(['outer dragenter 10,20', 'inner dragenter 5,15']);
     expect(drop.exactDropAt).toEqual({ el: inner, line: '5,15' });
+    drop.exactTaken = true;
+    drop.exactRelease();
+    expect(log.slice(2)).toEqual(['outer dragleave 10,20']);
   } finally { done(); }
 });
 
@@ -346,29 +348,37 @@ test('the first element to hear dragover during a drag starts the frames', async
 test('a newer drag that moved off a node while it was held hears no enter there when the drop lands', async () => {
   const { outer, inner, log, send, done, at } = await pageTracker(['dragenter', 'dragleave']);
   try {
+    inner.exactDrop = { allowed: () => inner.allowed, capture: inner.exactDrags.capture };
     send('dragenter', inner, 10, 20);
     const first = send('drop', inner, 10, 20);
     first.exactTaken = true;
     first.exactWaits();
+    first.exactRelease();
+    expect(log).toEqual(['inner dragenter 5,15', 'outer dragenter 10,20', 'outer dragleave 10,20']);
     send('dragenter', inner, 10, 20);
-    expect(log).toEqual(['inner dragenter 5,15', 'outer dragenter 10,20']);
+    expect(log.slice(3)).toEqual(['outer dragenter 10,20']);
     // Content moved under the newer drag: the inner element is no longer under its point when the drop lands
     at(outer);
     first.exactLands();
-    expect(log.slice(2)).toEqual(['outer dragenter 10,20']);
+    expect(log.slice(3)).toEqual(['outer dragenter 10,20']);
   } finally { done(); }
 });
 
-test('a failed drop\'s leave carries its release record', async () => {
-  const { inner, log, rects, send, done } = await pageTracker(['dragenter', 'dragleave']);
+test('a failed drop leaves only its taker, with the release record', async () => {
+  const { inner, log, rects, handlers, send, done } = await pageTracker(['dragenter', 'dragleave']);
   try {
+    inner.exactDrop = { allowed: () => true, capture: inner.exactDrags.capture };
+    handlers.outer.dragleave = () => { rects.inner = { left: 50, top: 50 }; };
     send('dragenter', inner, 10, 20);
     const drop = send('drop', inner, 10, 20);
     drop.exactTaken = true;
     drop.exactWaits();
-    rects.inner = { left: 50, top: 50 };
+    drop.exactRelease();
+    expect(drop.exactDropAt).toEqual({ el: inner, line: '5,15' });
+    expect(log.slice(2)).toEqual(['outer dragleave 10,20']);
     drop.exactLeave();
-    expect(log.slice(2)).toEqual(['inner dragleave 5,15', 'outer dragleave 10,20']);
+    drop.exactLeave();
+    expect(log.slice(3)).toEqual(['inner dragleave 5,15']);
   } finally { done(); }
 });
 
@@ -411,14 +421,19 @@ test('a release Chrome refused ends the hover at the driver\'s word, and no fram
 test('a drop that lands while the newer drag is over no element opens no held visit', async () => {
   const { inner, log, send, done, at } = await pageTracker(['dragenter', 'dragleave']);
   try {
+    inner.exactDrop = { allowed: () => inner.allowed, capture: inner.exactDrags.capture };
     send('dragenter', inner, 10, 20);
     const first = send('drop', inner, 10, 20);
     first.exactTaken = true;
     first.exactWaits();
+    first.exactRelease();
     send('dragenter', inner, 10, 20);
     at(null);
     first.exactLands();
-    expect(log).toEqual(['inner dragenter 5,15', 'outer dragenter 10,20']);
+    expect(log).toEqual([
+      'inner dragenter 5,15', 'outer dragenter 10,20', 'outer dragleave 10,20',
+      'outer dragenter 10,20', 'outer dragleave 10,20',
+    ]);
   } finally { done(); }
 });
 
@@ -438,6 +453,7 @@ test('an element refused its enter at the release hears no leave when the drop f
   const { outer, inner, log, handlers, send, done } = await pageTracker(['dragenter', 'dragleave']);
   try {
     // The release comes over both: the inner element's enter makes the outer refuse, so the outer hears no enter
+    inner.exactDrop = { allowed: () => inner.allowed, capture: inner.exactDrags.capture };
     handlers.inner.dragenter = () => { outer.allowed = false; };
     const drop = send('drop', inner, 10, 20);
     drop.exactTaken = true;

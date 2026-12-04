@@ -6,6 +6,7 @@ import { glueDeclarations, glueNode } from '../web/tests/glue-fixture.mjs';
 mock.module('./rt.js', () => ({
   journal: [], clock: { now: 0, agent: true }, nextTicket: () => 1,
   inflight: { n: 0 }, Hosts: {}, OnHooks: {}, viewId: () => 1, Views: new Map(), data: {}, painted: () => Promise.resolve(), pressFeedback: () => Promise.resolve(),
+  onEnd: () => {},
 }));
 mock.module('./pointer.js', () => ({ record: () => {} }));
 const { inertAncestor } = await import('../web/navigation/layers.js');

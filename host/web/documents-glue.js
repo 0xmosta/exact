@@ -508,13 +508,11 @@ function entryHandle(entry) {
 // relatedTarget)` test does, without relying on `relatedTarget`, which
 // Safari leaves null). HTML fires the new target's dragenter before the old
 // one's dragleave (HTML §6.11.5), so a dragleave at the element last entered
-// is the drag leaving the page or cancelled. A drop a node takes ends the
-// drag with no dragleave, as the DOM's does: the drop's own action clears
-// what the enter drew. A drop no node takes, a field's included, and one
-// that carried nothing that arrived (`exactLeave`, files.js, input-glue.js)
-// is a leave at each element the drag was over when it dropped
-// (LLP 1094.001 D2). Each hearing element keeps its handlers itself
-// (`exactDrags`), so one gone from the page is forgotten with it.
+// is the drag leaving the page or cancelled. Once the taker claims the drop,
+// the other entered nodes hear their leaves. If delivery fails,
+// the taker hears its leave. When nothing takes the drop, a field's included,
+// the whole chain hears its leaves (LLP 1094.001 D2). Retirement closes any
+// visit still open on the element.
 //
 // An element that hears `dragover` (LLP 1094.000 D18) is in the chain too, and hears where the drag is at a display
 // frame: while a tracked drag is over the page and an element hears `dragover`, the page asks for one animation frame
@@ -525,12 +523,11 @@ function entryHandle(entry) {
 // own): what the drag carries and whether its source allows a copy. Every record of a step is taken by the element's
 // binding (`capture`) before any handler of that step runs, and is the record the element hears. A release sends no
 // waiting `dragover`.
-let over = [], last = null, at = null, tracking = false, frame = 0, offer = null, seen = 0, quiet = false, holding = false;
+let over = new Map(), last = null, at = null, tracking = false, frame = 0, offer = null, seen = 0, quiet = false, holding = false;
 const heard = new WeakMap(), hovering = new Set(); // hovering: a WeakRef to each element that hears `dragover`
-// An element a drop still settling was over (each to its count of such drops) holds a newer drag's `dragenter`
-// (`held`) until those drops land, or until the newer drag drops, so a drop's action or its deferred leave cannot
-// clear what the newer drag drew; a leave of the held drag cancels its enter
-const waiting = new Map(), held = new Set();
+// An element still owed a drop or a leave holds a newer drag's `dragenter` (`held`) until its pending releases land
+// or the newer drag drops. Otherwise a late end could clear what the newer drag drew. A leave cancels a held enter.
+const waiting = new Map(), held = new Set(), retired = new WeakSet();
 // The Chrome driver's probe of what a page accepts (agent-drag.mjs) is no drag the hover follows (LLP 1094.000 D18)
 const dragged = (ev) => !ev.exactProbe && carries(ev.dataTransfer);
 // A native event's point and modifiers, kept for the frames after it
@@ -542,47 +539,87 @@ function taken(el, ev, answer) {
   return e;
 }
 function retarget(target) { hear(crossings(target)); }
-// Each goes to an element checked again as it does: an enter to one an earlier handler made refuse goes nowhere, and
-// owes no leave. The elements so refused.
-function hear(records) {
-  const refused = [];
-  for (const [kind, el, e] of records) {
-    if (kind === 'dragenter' && !(el.isConnected && el.exactDrags?.allowed())) {
-      over = over.filter((o) => o !== el);
-      refused.push(el);
-      continue;
-    }
-    el.exactDrags?.kinds.get(kind)?.(e);
+const canEnter = (el) => el.isConnected && el.exactDrags?.allowed() && !retired.has(el) && !el.closest?.('[data-exiting]');
+// Take the end out of the tracker before dispatch, since a leave can itself retire a view.
+function close(visit, e, leave, retiring = false) {
+  const el = visit.el;
+  if (!el) return;
+  visit.el = null;
+  visit.claim = null;
+  if (visit.leaveAt) {
+    const drops = waiting.get(el);
+    if (!drops?.delete(visit)) throw new Error('drop: finished a visit with no pending release');
+    if (!drops.size) waiting.delete(el);
+    visit.leaveAt = null;
   }
-  return refused;
+  if (!visit.entered) return;
+  const binding = el.exactDrags;
+  const fire = leave && binding.kinds.get('dragleave');
+  const connected = retiring && el.isConnected;
+  return () => {
+    if (fire && (connected || el.isConnected)) fire(e);
+    else binding.retainLeave?.(false);
+  };
+}
+function retireVisit(visit, e, leave) {
+  const end = close(visit, e, leave, true);
+  // The record belongs to the retiring element's last layout. Run its action
+  // after the tree update, which cannot be reentered while it removes the view.
+  if (end) queueMicrotask(end);
+}
+function retireDrags(el) {
+  if (retired.has(el)) return;
+  retired.add(el);
+  const visit = over.get(el);
+  over.delete(el);
+  held.delete(el);
+  heard.delete(el);
+  for (const drop of waiting.get(el) ?? []) {
+    retireVisit(drop, drop.leaveAt, !drop.claim?.exactDelivered);
+  }
+  if (visit) retireVisit(visit, visit.entered && taken(el, at), true);
+}
+// An enter to an element an earlier handler made refuse goes nowhere and owes no leave.
+function hear(records) {
+  for (const [kind, visit, e] of records) {
+    const el = visit.el;
+    if (!el) continue;
+    if (kind === 'dragleave') close(visit, e, true)?.();
+    else if (canEnter(el)) {
+      const binding = el.exactDrags;
+      visit.entered = true;
+      binding.retainLeave?.(true);
+      binding.kinds.get(kind)?.(e);
+    } else if (over.get(el) === visit) over.delete(el);
+  }
 }
 // The chain under `target` becomes the hover's: the records of the enters and leaves it owes, every one taken before
 // any is heard, since a handler may move what the next one measures
 function crossings(target) {
-  const now = []; // the innermost first, as the DOM's events bubble
-  for (let el = target; el; el = el.parentNode) if (el.exactDrags?.allowed()) now.push(el);
   const was = over;
+  const now = new Map(); // the innermost first, as the DOM's events bubble
+  for (let el = target; el; el = el.parentNode) if (canEnter(el)) now.set(el, was.get(el) ?? { el, entered: false });
   over = now;
   const records = [];
   // An element's visit begins as it joins the chain and ends as it leaves it
-  for (const el of now) {
-    if (was.includes(el)) continue;
+  for (const [el, visit] of now) {
+    if (was.has(el)) continue;
     heard.delete(el);
     if (waiting.has(el)) held.add(el);
-    else records.push(['dragenter', el, taken(el, at)]);
+    else records.push(['dragenter', visit, taken(el, at)]);
   }
-  for (const el of was) {
-    if (now.includes(el)) continue;
+  for (const [el, visit] of was) {
+    if (now.has(el)) continue;
     heard.delete(el);
-    if (!held.delete(el) && el.isConnected) records.push(['dragleave', el, taken(el, at)]);
+    if (!held.delete(el)) records.push(['dragleave', visit, el.isConnected ? taken(el, at) : null]);
   }
   return records;
 }
 // A held enter is heard, unless the element has since stopped hearing it (the settled drop's action disabled it or
 // made it inert): then the drag is over it no longer, with no leave for an enter it never heard
-function released(el) {
-  if (el.isConnected && el.exactDrags?.allowed()) return [['dragenter', el, taken(el, at)]];
-  over = over.filter((o) => o !== el);
+function released(el, visit) {
+  if (canEnter(el)) return [['dragenter', visit, taken(el, at)]];
+  over.delete(el);
   return [];
 }
 // What the drag offers, saved from the native event as it is dispatched
@@ -599,7 +636,7 @@ function reported(ev) {
 }
 // Asks for the next frame's look while a tracked drag is over the page and an element in the page hears `dragover`
 function owe() {
-  if (frame || quiet || !(over.length || last)) return;
+  if (frame || quiet || !(over.size || last)) return;
   let hears = false;
   for (const ref of hovering) {
     const el = ref.deref();
@@ -647,7 +684,7 @@ function releasing(on = true) {
 // driver's release (agent-drag.mjs)
 function endHover() {
   quiet = false;
-  if (!last && !over.length) return;
+  if (!last && !over.size) return;
   last = null;
   stop();
   retarget(null);
@@ -663,8 +700,8 @@ function holds(on) {
 // the hover.
 function look() {
   frame = 0;
-  if (!at || !(over.length || last)) return;
-  if (!holding && last && !last.isConnected && performance.now() - seen > 1000) {
+  if (!at || !(over.size || last)) return;
+  if (!holding && last && !last.deref()?.isConnected && performance.now() - seen > 1000) {
     last = null;
     return retarget(null);
   }
@@ -674,22 +711,24 @@ function look() {
   const hit = document.elementFromPoint(at.clientX, at.clientY);
   const crossed = crossings(hit);
   const taker = hit && target(hit), point = at;
-  const records = over.filter((el) => !held.has(el) && el.exactDrags?.kinds.has('dragover')).map((el) => {
+  const records = [...over.keys()].filter((el) => !held.has(el) && el.exactDrags?.kinds.has('dragover')).map((el) => {
     const e = taken(el, point, taker === el ? 'copy' : 'none');
     return [el, e, JSON.stringify([e.exactLine, e.clientX, e.clientY, e.shiftKey, e.ctrlKey, e.altKey, e.metaKey, e.exactAnswer])];
   });
   hear(crossed);
   for (const [el, e, record] of records) {
-    if (!over.includes(el) || held.has(el) || !el.isConnected || !el.exactDrags?.allowed() || heard.get(el) === record) continue;
+    if (!over.has(el) || held.has(el) || !canEnter(el) || heard.get(el) === record) continue;
     heard.set(el, record);
     el.exactDrags.kinds.get('dragover')?.(e);
   }
   owe();
 }
-/** `el` hears the drag's `kind` (`dragenter`, `dragover` or `dragleave`) by `fire(event)`, while `allowed()`;
- * `capture(event)` takes its record at the current layout, which `fire` reads as `event.exactLine`. */
-function hearDrags(el, kind, allowed, fire, capture) {
+/** `allowed()` admits enters and overs. A leave closes a visit even when the element has since become ineligible.
+ * `capture(event)` takes the record `fire(event)` reads as `event.exactLine`. The wasm binding retains the leave's
+ * scope on enter and discards it if the visit ends without dispatching a leave. */
+function hearDrags(el, kind, allowed, fire, capture, retainLeave) {
   (el.exactDrags ??= { kinds: new Map(), allowed, capture }).kinds.set(kind, fire);
+  if (retainLeave) el.exactDrags.retainLeave = retainLeave;
   // The first element to hear `dragover` while a drag is over the page starts the frames
   if (kind === 'dragover') { hovering.add(new WeakRef(el)); owe(); }
   if (tracking) return;
@@ -697,7 +736,7 @@ function hearDrags(el, kind, allowed, fire, capture) {
   document.addEventListener('dragenter', (ev) => {
     if (!dragged(ev)) return;
     reported(ev);
-    last = ev.target;
+    last = new WeakRef(ev.target);
     retarget(ev.target);
     owe();
   }, true);
@@ -705,11 +744,11 @@ function hearDrags(el, kind, allowed, fire, capture) {
     if (!dragged(ev)) return;
     reported(ev);
     // A hover ended for a lost exit comes back with the drag's next native event
-    if (!last) { last = ev.target; retarget(ev.target); }
+    if (!last) { last = new WeakRef(ev.target); retarget(ev.target); }
     owe();
   }, true);
   document.addEventListener('dragleave', (ev) => {
-    if (!dragged(ev) || ev.target !== last) return;
+    if (!dragged(ev) || ev.target !== last?.deref()) return;
     quiet = false;
     reported(ev);
     last = null;
@@ -729,44 +768,61 @@ function hearDrags(el, kind, allowed, fire, capture) {
     ev.exactDropAt = { el: taker, line: taker?.exactDrop.capture?.(ev) };
     const records = crossings(ev.target);
     // A held enter comes before the drop of its own drag
-    for (const el of over) if (held.delete(el)) records.push(...released(el));
-    const dropped = over, point = pointOf(ev);
-    // A failed drop's leaves carry the release's records, taken with the rest
-    const leaves = dropped.map((el) => ['dragleave', el, taken(el, point)]);
-    for (const el of dropped) heard.delete(el);
-    last = null; over = [];
-    // Until the drop settles (its action, the leave of a drop nothing took or that delivered nothing, or the landing of
-    // one waiting for its files), the elements it was over hold a newer drag's enters
-    for (const el of dropped) waiting.set(el, (waiting.get(el) ?? 0) + 1);
-    let left = false, waits = false, settled = false, unentered = [];
-    // A newer drag's held enters are heard once no drop holds them, the newer drag's chain found again at its latest
-    // point first, as it may have moved off a node meanwhile, each of its enters in the chain's order
-    const settle = () => {
-      if (settled) return;
-      settled = true;
-      for (const el of dropped) {
-        const still = waiting.get(el) - 1;
-        if (still) waiting.set(el, still);
-        else waiting.delete(el);
-      }
-      const owed = over.length && at ? crossings(document.elementFromPoint(at.clientX, at.clientY)) : [];
-      for (const el of over) if (!waiting.has(el) && held.delete(el)) owed.push(...released(el));
+    for (const [el, visit] of over) if (held.delete(el)) records.push(...released(el, visit));
+    const point = at;
+    // Take each leave's record before any handler can change layout. Until the drop is claimed, every node
+    // is still owed an end and holds newer enters.
+    let pending = [...over.values()];
+    for (const visit of pending) {
+      const el = visit.el;
+      let drops = waiting.get(el);
+      if (!drops) waiting.set(el, drops = new Set());
+      drops.add(visit);
+      if (el === taker) visit.claim = ev;
+      visit.leaveAt = taken(el, point);
+      heard.delete(el);
+    }
+    last = null; over = new Map();
+    let waits = false;
+    const finish = (visits, leave) => {
+      const ends = visits.map(visit => close(visit, visit.leaveAt, leave));
+      for (const end of ends) end?.();
+    };
+    // The newer drag may have moved off an element since its enter was held.
+    const resume = () => {
+      const owed = over.size && at ? crossings(document.elementFromPoint(at.clientX, at.clientY)) : [];
+      for (const [el, visit] of over) if (!waiting.has(el) && held.delete(el)) owed.push(...released(el, visit));
       hear(owed);
       owe();
     };
-    ev.exactLeave = () => {
-      if (!left) {
-        left = true;
-        hear(leaves.filter(([, el]) => el.isConnected && !unentered.includes(el)));
+    const settle = (leave) => {
+      if (!pending) return;
+      const leaves = pending;
+      pending = null;
+      if (!leaves.length || leaves.some(visit => visit.el)) {
+        finish(leaves, leave);
+        resume();
       }
-      settle();
     };
-    // A drop waiting for its files (drag-in.js `receive`) settles as it lands
-    ev.exactWaits = () => { waits = true; };
-    ev.exactLands = settle;
-    unentered = hear(records);
+    // An ancestor's leave can disable the taker. Let it claim the native event and read its data first.
+    ev.exactRelease = () => {
+      if (!pending) return;
+      const others = pending.filter(visit => visit.el && visit.el !== taker);
+      if (!others.length) return;
+      pending = pending.filter(visit => visit.el === taker);
+      const leaving = others.map(visit => visit.el);
+      finish(others, true);
+      if (leaving.some(el => held.has(el) && !waiting.has(el))) resume();
+    };
+    ev.exactLeave = () => settle(true);
+    ev.exactWaits = () => {
+      waits = true;
+      return () => pending !== null && !retired.has(taker);
+    };
+    ev.exactLands = () => settle(false);
+    hear(records);
     // The node that takes the drop marks it as the event reaches it, after this capturing listener
-    setTimeout(() => { if (!ev.exactTaken) ev.exactLeave(); else if (!waits) settle(); });
+    setTimeout(() => { if (!ev.exactTaken) ev.exactLeave(); else if (!waits) settle(false); });
   }, true);
 }
 
@@ -792,7 +848,7 @@ async function declaredFile(handle) {
 }
 
 globalThis.exact.documents = {
-  mint, run, files, copyFile, image, observe, hearDrags, hoverNow, releasing, holds, endHover, keeping, recent, forget, permission,
+  mint, run, files, copyFile, image, observe, hearDrags, retireDrags, hoverNow, releasing, holds, endHover, keeping, recent, forget, permission,
   /** `listen` hears the kept list change (`storage.fs.watch('doc:/')`, D5). */
   onList(listen) { listeners.add(listen); },
   /** A paste's files (`clipboardData.files`), each a read-only copy minted

@@ -106,6 +106,7 @@ function apply(batch) {
       const el = views.get(op.id);
       if (el) {
         retiredViews.add(el);
+        if (el.exactDrags || el.exactDrop) globalThis.exact.documents?.retireDrags(el);
         el.exactUnload?.abort();
         el.exactSelection?.();
         el.exactAppFrame?.dispose();

@@ -52,6 +52,7 @@ impl<D: DataSource> Runner<D> {
                 }
             }
             Event::Focusout { .. } if live.is_none() => return self.take_detached_focus(view),
+            Event::Dragleave(_) => return self.finish_drag_visit(view, live.is_none()).or(live),
             _ => {}
         }
         live

@@ -38,9 +38,9 @@ export function words(dataTransfer, files = new Set()) {
  * its files once `glue()` (documents-glue.js) has minted them, a file that cannot be read left out. A drop of the drag
  * this page began carries its files as links alone, and takes the files themselves from the page's origin
  * (page-drag.js), as a drop inside a native app takes those its drag offers. `deliver` answers
- * false when its node is gone. A drop that delivered nothing is a leave at the nodes the drag was over (`exactLeave`),
- * and a drop that waits for its files holds a newer drag's enters there until it lands (`exactWaits`, `exactLands`),
- * all documents-glue.js's. Returns the pending work, for the agent's `clock settle` to wait on. */
+ * false when its node is gone. A drop that delivers nothing is a leave at the taker (`exactLeave`), and a drop that
+ * waits for its files holds a newer drag's enter at the taker until it lands or the taker retires
+ * (`exactWaits`, `exactLands`), all documents-glue.js's. Returns the pending work for the agent's `clock settle`. */
 export function receive(event, glue, deliver, say) {
   const dataTransfer = event.dataTransfer;
   // Handles are asked for while the event lasts, as the browser hands them over only then
@@ -50,16 +50,37 @@ export function receive(event, glue, deliver, say) {
   const files = [...dataTransfer.files];
   const settle = (found) => {
     const any = found.length || text || url;
-    if (any && deliver(found, text, url) !== false) return;
+    if (any) {
+      // A drop action can retire its own taker inside delivery.
+      event.exactDelivered = true;
+      if (deliver(found, text, url) !== false) return;
+      event.exactDelivered = false;
+    }
     event.exactLeave?.();
     say(any ? 'drop: refused: the node it dropped on is gone' : 'drop: refused: nothing it carried arrived');
   };
-  if (!items.length && !own.length) return Promise.resolve(settle([]));
-  event.exactWaits?.();
-  return Promise.resolve(glue?.()).then(async (m) => m ? m.dropped(await Promise.all(handles), own.length ? await Promise.all(own.map(fetched)) : files, entries) : [])
-    .catch((e) => { say(`drop: its files could not be read: ${e?.message ?? e}`); return []; })
-    .then((found) => { if (!found.length) say('drop: the browser handed over no file'); settle(found); })
+  if (!items.length && !own.length) {
+    settle([]);
+    event.exactRelease?.();
+    return Promise.resolve();
+  }
+  const pendingVisit = event.exactWaits?.() ?? (() => true);
+  const pending = Promise.resolve(glue?.()).then(async (m) => {
+    if (!m) return [];
+    const ready = await Promise.all(handles);
+    if (!pendingVisit()) return [];
+    const offered = own.length ? await Promise.all(own.map(fetched)) : files;
+    return pendingVisit() ? m.dropped(ready, offered, entries) : [];
+  })
+    .catch((e) => { if (pendingVisit()) say(`drop: its files could not be read: ${e?.message ?? e}`); return []; })
+    .then((found) => {
+      if (!pendingVisit()) return;
+      if (!found.length) say('drop: the browser handed over no file');
+      settle(found);
+    })
     .finally(() => event.exactLands?.());
+  event.exactRelease?.();
+  return pending;
 }
 
 /** A file of the page's own drag, read from the page's origin under the name and type the drag offers it as. */
@@ -71,14 +92,14 @@ async function fetched({ href, name, type }) {
 
 /** A drag's event at `el`, a node of the wasm target (input-glue.js `mouse`), which `fire(kind, line)` dispatches: the
  * browser asks whether `el` takes the drag (`ask`) at the `dragenter` that reaches it and at each `dragover`, as files.js
- * says for the JS target; `dragenter` (55), `dragleave` (56) and the hover's `dragover` at a display frame with the
+ * says for the JS target; `dragenter` (55) and the hover's `dragover` at a display frame with the
  * host's answer for the node (71, LLP 1094.000 D18) carry the record documents-glue.js took before any handler of their
  * step ran (`exactLine`), else `line(el, e)`; `drop` (38) goes only to the target the tracker found at the release,
  * before any crossing ran (`exactDropAt`), and delivers what it carries while `live()`. Whether `kind` is a drag's. */
 export function dragEvent(kind, el, e, { fire, line, live, track, glue, say }) {
   if (kind === 'ask') {
     if (takes(el, e)) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; }
-  } else if (kind === 'dragenter' || kind === 'dragleave') fire(kind === 'dragenter' ? 55 : 56, e.exactLine ?? line(el, e));
+  } else if (kind === 'dragenter') fire(55, e.exactLine ?? line(el, e));
   else if (kind === 'dragover-heard') fire(71, `${e.exactLine ?? line(el, e)}\n${e.exactAnswer}`);
   else if (kind !== 'drop') return false;
   else if (e.exactDropAt ? e.exactDropAt.el === el : takes(el, e)) {

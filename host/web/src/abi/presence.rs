@@ -14,6 +14,36 @@ impl<D: DataSource> Bridge<D> {
         let host = self.host.as_ref();
         u32::from(host.is_some_and(|h| needed(h.runner().plan())))
     }
+
+    /// Keep the scope of a leave that may arrive during an exit animation.
+    pub fn drag_visit(&mut self, view: u32, entering: bool) {
+        if let Some(host) = &mut self.host {
+            if entering {
+                host.runner_mut().begin_drag_visit(view);
+            } else {
+                host.runner_mut().discard_drag_visit(view);
+            }
+        }
+    }
+}
+
+/// The page's presence and exit-animation bindings.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! presence_exports {
+    () => {
+        /// Whether the booted plan needs the presence module: 1 or 0.
+        #[no_mangle]
+        pub extern "C" fn exact_presence() -> u32 {
+            EXACT_BRIDGE.with(|b| b.borrow().presence())
+        }
+
+        /// Retain or discard an entered element's leave.
+        #[no_mangle]
+        pub extern "C" fn exact_drag_visit(view: u32, entering: u32) {
+            EXACT_BRIDGE.with(|b| b.borrow_mut().drag_visit(view, entering != 0));
+        }
+    };
 }
 
 /// Whether `plan` names `-exact-exit-animation` or `-exact-layout-transition`.

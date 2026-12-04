@@ -74,7 +74,7 @@ test('a drop that waits for its files says so before its action and lands after 
   const fileItem = { kind: 'file', getAsFileSystemHandle: () => Promise.resolve('handle'), webkitGetAsEntry: () => null };
   const order = [];
   const event = { dataTransfer: { ...drag({}, true), items: [fileItem], files: [{ name: 'a.pdf' }] },
-    exactWaits: () => order.push('waits'), exactLands: () => order.push('lands') };
+    exactWaits: () => { order.push('waits'); return () => true; }, exactLands: () => order.push('lands') };
   await receive(event, () => ({ dropped: async () => ['doc:/1/a.pdf'] }), () => { order.push('drop'); return true; }, () => {});
   expect(order).toEqual(['waits', 'drop', 'lands']);
 });

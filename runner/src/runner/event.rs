@@ -5,10 +5,12 @@ use exact_kernel::{CommitReceipt, NodeKey, ViewId};
 use exact_plan::{Code, EventKind, NodesId, Opcode, Value};
 
 mod binding;
+mod drag_leave;
 mod focus;
 pub(super) mod frame_navigation;
 mod keyboard;
 mod picture_in_picture;
+pub(super) use drag_leave::DragLeave;
 pub(super) use picture_in_picture::FloatingVideo;
 mod view_event;
 use binding::{binding_step, BindingScalar, BINDING_STRING};
@@ -203,8 +205,10 @@ pub enum Event {
     /// `drop_effect` the host's answer for the view there. It decides
     /// nothing.
     Dragover(super::DropEvent),
-    /// That drag left the view's box or was cancelled (DOM's `dragleave`,
-    /// likewise); a drop sends none, as the DOM's does.
+    /// That drag left the view's box or was cancelled. On both web targets,
+    /// a claimed drop sends this event to every other entered view still
+    /// on the page. The taker hears it only if delivery fails while it is
+    /// still on the page. A delivered drop ends the taker's visit.
     Dragleave(super::DropEvent),
     /// A drag of the view itself began (DOM's `dragstart`, LLP 1094.000 D16),
     /// as the platform began it; no data, which is the view's own props.

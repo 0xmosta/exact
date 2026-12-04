@@ -142,6 +142,7 @@ impl<D: DataSource> Runner<D> {
         }
         self.commit_router(change);
         self.retire_holds();
+        self.refresh_drag_leave_scopes();
         self.note_receipt(&receipt);
         // Recycle pure scalar paint/transform patch boxes so per-frame updates
         // avoid allocating fresh `Box<StyleProps>` values.

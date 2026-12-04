@@ -15,6 +15,10 @@ ruling, and then those that wait for a device or for a Windows or Android sessio
 
 ## New
 
+- **End an ancestor's drop hover on macOS** (#2790 item 1, LLP 1094.001 D2). Send `dragleave` to the other entered zones when a descendant takes the drop in `FileDragMac.swift`.
+- **End an ancestor's drop hover on painted hosts and Windows** (#2790 item 1, LLP 1094.001 D2). Send `dragleave` to the other entered zones in `host/painted/src/presenter/file_drop.rs` and `host/windows/src/window/file_drop.rs`.
+- **End an ancestor's drop hover on UIKit and Android** (#2790 item 1, LLP 1094.001 D2). Send `dragleave` to the other entered zones when a descendant takes the drop.
+- **Handle `preventDefault()` in a wasm web `dragleave` action**. The tracker supplies a captured record, and `host/web/wasm/commit.js` calls `preventDefault` on it as if it were a native event.
 - **An `exact-map` whose authored `position` is `static` does not contain its surface on the web** (#3266). The surface fills the nearest positioned ancestor.
 - **The web GPU refusal overlay can override an authored position** (`host/web/gpu-refusal.js:43`). A host that gains a class with `position` while the overlay is open stays `relative` because the overlay sets that value inline.
 - **A GPU-placed child on the web can lose its authored position** (`host/web/gpu-children.js:97`). When placement begins with the child static, its inline `position: relative` overrides a later authored class.

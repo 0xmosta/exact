@@ -6993,8 +6993,9 @@ one `image.png`. Read files as any `doc:` path, under `fs.read doc:/`;
 not as path text in the field; a drag of plain text over a field is the
 field's unless the field declares `drop`, and on Windows, where a field takes
 no drag, it lands on the `drop` above. An app can show an overlay at
-`dragenter`; the `drop` action clears it when the drop lands, and
-`dragleave` otherwise ([grammar](contract-grammar.md#pointer)). `dragover`
+`dragenter` and clear it on `drop` or `dragleave`. On both web targets, an
+ancestor also hears `dragleave` when a nested zone takes the drop
+([grammar](contract-grammar.md#pointer)). `dragover`
 tells a node where the drag is, at most once a frame, for a line where a drop
 would land; it decides nothing. A dropped
 file is lent, not given: an app copies an attachment it keeps into

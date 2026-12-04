@@ -2925,10 +2925,10 @@ web a field takes only plain text, as HTML inserts it, so a link with no
 plain text goes to the `drop` above; a macOS field takes links too. On
 Windows a field takes no drag, so any drag goes to the `drop` above unless
 the field itself declares `drop`. On Android a field keeps a drag only over
-its content box: over its padding the drag goes to the `drop` above. While a drop waits for its files, the
-nodes it was over defer the next drag's `dragenter`, so the waiting drop's
-action cannot clear what the next drag drew: it is heard when the waiting
-drops land or when the next drag drops, and the next drag's leave cancels it. Web, macOS
+its content box: over its padding the drag goes to the `drop` above. While a drop waits for its files,
+the taker on the web and the nodes it was over on native hosts defer the next drag's `dragenter`.
+They hear it when the waiting drops land or the next drag drops. The next drag's leave cancels the
+deferred enter. Web, macOS
 and Windows deliver files in the order the source supplies them, and macOS
 receives a promised file (Photos', an Exact app's) before the action runs.
 A browser without `getAsFileSystemHandle` hands the app read-only copies.
@@ -2958,11 +2958,20 @@ folders (not on iOS or Android), text and a link, at least one of them, as a tes
 moves between its own descendants (the `currentTarget.contains(relatedTarget)`
 test a drop overlay makes): a node that declares one hears `dragenter` when
 a drag from another app comes over its box, and `dragleave` when it leaves
-the box or is cancelled. A drop a node takes sends `drop` and no
-`dragleave`, as the DOM's does: the drop's action clears what the enter drew,
-an ancestor's overlay included, since it is the app's state. A drop no node
-takes, one a field takes, and one that carried nothing that arrived send
-`dragleave` instead. Their `DragEvent` has the point and the modifiers and
+the box or is cancelled. On both web targets, each `dragenter` ends with one
+`drop` or `dragleave`. A node that starts to retire ends its visit with
+`dragleave`, including when its exit animation keeps it on the page.
+An exiting node cannot start a new visit.
+The taker claims the browser's drop and alone receives its payload, even
+if it becomes disabled while the files arrive. Other entered nodes still
+on the page, including ancestors, hear `dragleave` at the claim. If delivery
+fails, the taker hears `dragleave`. Retirement ends a taker's waiting visit
+before its files can be delivered. After an unclaimed
+release, a newer drag's `dragenter` waits for the earlier `dragleave`
+unless the newer drag drops first. On macOS, iOS, iPadOS, Android, Linux and Windows, a drop
+delivered to a descendant sends no end event to its ancestors. A drop no
+node takes, including one a field keeps, leaves the entered nodes. The `DragEvent` for
+`dragenter` and `dragleave` has the point and the modifiers and
 no data (`files` `[]`, `text` and `url` `""`, `dropEffect` `"none"`), which
 the DOM keeps from a page until the drop. They are heard whether or not a `drop` will take the drag, so
 an overlay can say where it would land:
