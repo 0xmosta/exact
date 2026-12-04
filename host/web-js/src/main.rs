@@ -843,7 +843,9 @@ fn main() -> ExitCode {
                 let _ = std::fs::write(dir.join("viewport.txt"), meta);
             }
             let warned = web_warnings(std::mem::take(&mut warned));
-            let (web, rest): (Vec<_>, Vec<_>) = warned.iter().partition(|w| contract::web_only(w));
+            let whole = std::env::var_os("EXACT_WARNINGS_WHOLE").is_some();
+            let (web, rest): (Vec<_>, Vec<_>) =
+                warned.iter().partition(|w| !whole && contract::web_only(w));
             for w in rest {
                 eprintln!("{w}");
             }

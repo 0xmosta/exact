@@ -199,14 +199,21 @@ fn build_sources(
         rust.map(|(rust, _)| MixedSource { rust, composer }),
         None,
     )?;
-    // Cargo says a build script's warnings (prefixed with the crate) as the
-    // script runs, which is when the plan's sources changed. The SF Symbols
-    // only the web draws blank are one line, as `contract build` says them.
-    let web: Vec<&String> = baked
-        .warnings
-        .iter()
-        .filter(|w| contract::web_only_said(w))
-        .collect();
+    // The linked Apple bake caches the individual sites before formatting them.
+    let linked = matches!(platform, "macos" | "ios")
+        && (outside || std::env::var_os("EXACT_RUST_BAKE").is_some());
+    if !linked {
+        println!("cargo:rerun-if-env-changed=EXACT_WARNINGS_WHOLE");
+    }
+    let web: Vec<&String> = if linked || std::env::var_os("EXACT_WARNINGS_WHOLE").is_some() {
+        Vec::new()
+    } else {
+        baked
+            .warnings
+            .iter()
+            .filter(|w| contract::web_only_said(w))
+            .collect()
+    };
     for warning in &baked.warnings {
         let said = match web.first() {
             Some(first) if std::ptr::eq(*first, warning) => {

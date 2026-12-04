@@ -164,10 +164,11 @@ From the Exact checkout, build the frame with
 and serve the output directory. The app supplies the design, theme and declared
 data sources. A frame that needs navigation declares its own routes.
 
-Use `build --json` before and after the edit. It returns one JSON array with all
-independent diagnostics it can collect, capped at 20; success is `[]`. It is the
-whole output: stderr stays empty (but for a note while the compiler first
-builds), and `bun exact.mjs contract build`
+Use `build --json` before and after the edit. It returns one JSON array with the
+compiler's errors and every unaccepted warning.
+An empty array means there were no diagnostics. Text builds show the first 20
+ranked warnings and report how many were left out. With `--json`, stderr stays
+empty apart from a note if the compiler itself needs to build. The app launcher
 appends `app.ts`'s type errors (`typescript-TS2322`, …) to the same array. Keep the
 exit status: 0 success, 1 compilation/I/O failure, 2 invalid invocation. Read all
 diagnostics, including related locations, before making the next repair. Each has

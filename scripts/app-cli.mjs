@@ -7,7 +7,7 @@ import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realp
 import { constants, tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 import { noteBunLoaded } from '../js/bake/src/__exact_env.mjs';
-import { launcherRuns, modulesMissing, modulesRefusal } from './paths.mjs';
+import { contractLauncherEnv, launcherRuns, modulesMissing, modulesRefusal } from './paths.mjs';
 
 /** The hosts a `test`, `agent` or `verify` may name first. */
 const APP_HOSTS = ['web', 'ios', 'macos', 'mac', 'linux', 'windows', 'android'];
@@ -247,7 +247,7 @@ export function warningLines(dir, host, warnings) {
   const where = shown.startsWith('..') ? file : shown;
   const noted = warnings.filter(information).length, counted = warnings.length - noted;
   const count = `compiler: ${[(counted || !noted) && `${counted} warning${counted === 1 ? '' : 's'}`, noted && `${noted} note${noted === 1 ? '' : 's'} (not counted)`].filter(Boolean).join(' and ')}`;
-  if (!fresh.length) return [`${count}, as before (${where} lists them; bun exact.mjs contract build quotes each line)`];
+  if (!fresh.length) return [`${count}, as before (${where} lists them; bun exact.mjs contract build app.contract --json lists build diagnostics)`];
   // The colours' one line is the whole set's, said when any of its lines is new (a changed colour at the same site).
   const colour = (w) => / warning \[lower-colour-one-scheme\] /.test(w), anyColour = fresh.some(colour);
   const said = oneScheme(warnings.filter((w) => !webOnly(w))).filter((w) => fresh.includes(w) || (colour(w) && anyColour && !warnings.includes(w)));
@@ -759,7 +759,12 @@ if (verb === 'contract') {
   // and serve.mjs run alone keep LAN (LLP 1023 D8).
   if (verb === 'serve' && !rest.includes('--lan')) rest.push('--loopback');
   if (jsonBuilt) return log(await jsonBuild(spawned, [resolve(exact2, verbs[verb][0]), ...verbs[verb].slice(1), ...rest], verb, reply));
-  if (verb !== 'test') return log(await withCargoFault(await script(verbs[verb], rest)));
+  if (verb !== 'test') return log(await withCargoFault(await script(verbs[verb], rest, 'inherit', verb === 'contract' && process.argv[1] ? {
+    env: {
+      ...contractLauncherEnv(relative(here, process.argv[1])),
+      EXACT_CONTRACT_VARIANT: process.env.EXACT_VARIANT && process.env.EXACT_VARIANT_APP === realpathSync(dir) ? process.env.EXACT_VARIANT : '',
+    },
+  } : undefined)));
   // Each file's agent owns its server, so it can restart between that file's tests.
   let failed = 0;
   const files = tests.length ? tests : (await import(resolve(exact2, 'scripts/app.mjs'))).authoredTests(dir);

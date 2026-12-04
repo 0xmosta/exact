@@ -52,6 +52,8 @@ type Found<T> = Result<T, Vec<CompileError>>;
 pub struct Advised {
     /// The plan or refusals, with lowering's warnings in rank order.
     pub compiled: Warned,
+    /// Ranked warnings omitted from the text preview.
+    pub omitted: usize,
     /// Surface findings, including whether their declaration is stale.
     pub surfaces: Found<SurfaceFindings>,
     /// Non-blocking resource clock warnings, absent when loading was refused.
@@ -87,6 +89,7 @@ pub fn compile_path_advised(
                 surfaces: Err(errors.clone()),
                 clocks: Vec::new(),
                 compiled: (Err(errors), Vec::new()),
+                omitted: 0,
             };
         }
     };
@@ -110,6 +113,10 @@ pub fn compile_path_advised(
         // What the watch does not admit is a refusal, in `crate::compile_watch`.
         contract_lower::Profile::Web | contract_lower::Profile::Watch => {}
     }
+    let selection = contract_lower::WarningSelection::new(
+        warning_limit,
+        sources.texts.iter().map(AsRef::as_ref),
+    );
     let compiled = compile_loaded(
         path,
         &root,
@@ -119,15 +126,18 @@ pub fn compile_path_advised(
         mapped,
         false,
         profile,
-        Some((warning_limit, &mut warnings)),
+        Some((&selection, &mut warnings)),
         None,
     );
+    let mut omitted = selection.omitted();
     if !refused.errors.is_empty() {
         warnings.clear();
+        omitted = 0;
     }
     warnings.sort_by_key(warning_rank);
     Advised {
         compiled: (refused.join(compiled), warnings),
+        omitted,
         surfaces,
         clocks,
     }

@@ -63,6 +63,7 @@ pub const MAX_WARNINGS: usize = 20;
 pub struct WarningSelection {
     limit: usize,
     accepted: BTreeMap<(u32, u32), String>,
+    omitted: std::cell::Cell<usize>,
 }
 
 impl WarningSelection {
@@ -84,7 +85,16 @@ impl WarningSelection {
                 }
             }
         }
-        Self { limit, accepted }
+        Self {
+            limit,
+            accepted,
+            omitted: std::cell::Cell::new(0),
+        }
+    }
+
+    /// The number of ranked warnings beyond the limit in the last collection.
+    pub fn omitted(&self) -> usize {
+        self.omitted.get()
     }
 
     pub(crate) fn accepts(&self, id: &str, span: Span) -> bool {
@@ -408,7 +418,9 @@ pub(crate) fn with_text_styles(
     }
     let unaccepted = |w: &LowerError| !selection.accepts(w.id, w.span);
     out.retain(unaccepted);
+    let ranked = out.len();
     crate::warning_rank::keep_first(&mut out, selection.limit);
+    selection.omitted.set(ranked - out.len());
     crate::control_roles::unreachable(&checked_view, &checked.file.styles, &mut platform);
     crate::style_hosts::undrawn(&checked_view, &checked.file.styles, &mut platform);
     out.extend(platform.into_iter().filter(unaccepted));

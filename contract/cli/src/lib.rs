@@ -777,9 +777,8 @@ pub type Warned = (
 );
 
 /// [`compile_path_all_unchecked`], with the warnings beside the result
-/// (LLP 1116 D6): every one the checked file earns, at most
-/// [`contract_lower::MAX_WARNINGS`], whether lowering then succeeded or
-/// refused. A file the type checker refuses has none.
+/// (LLP 1116 D6), in rank order, whether lowering succeeded or refused.
+/// A file the type checker refuses has none.
 pub fn compile_path_all_warned(path: &Path, mapped: bool) -> Warned {
     compile_path_all_warned_with(path, None, mapped, false, None)
 }
@@ -893,9 +892,13 @@ fn compile_path_warned(
             Some(CompileCapture::Watch(output)) if refused.errors.is_empty() => Some(output),
             _ => None,
         };
-        let warned = warned
-            .is_some()
-            .then_some((contract_lower::MAX_WARNINGS, &mut own));
+        let selection = warned.as_ref().map(|_| {
+            contract_lower::WarningSelection::new(
+                usize::MAX,
+                sources.texts.iter().map(AsRef::as_ref),
+            )
+        });
+        let warned = selection.as_ref().map(|selection| (selection, &mut own));
         compile_loaded(
             path, &app_root, &manifest, file, sources, mapped, surfaces, profile, warned, watch,
         )
@@ -918,7 +921,7 @@ fn compile_loaded(
     mapped: impl Into<SourceOutput>,
     surfaces: bool,
     profile: contract_lower::Profile,
-    warned: Option<(usize, &mut Vec<CompileError>)>,
+    warned: Option<(&contract_lower::WarningSelection, &mut Vec<CompileError>)>,
     watch: Option<rerun::WatchOutput>,
 ) -> Result<(Plan, Option<SourceMap>), Vec<CompileError>> {
     let views = native::check(&file, app_root, profile).map_err(|all| {
@@ -971,16 +974,13 @@ fn compile_loaded(
         let undeclared = contract_lower::var_tokens::undeclared_warning(&sources.var_undeclared);
         own.extend(undeclared.map(CompileError::warning));
     }
-    let selection = warned.as_ref().map(|(limit, _)| {
-        contract_lower::WarningSelection::new(*limit, sources.texts.iter().map(AsRef::as_ref))
-    });
     let compiled = compile_file_warned(
         &file,
         Some(app_root),
         strings,
         mapped,
         profile,
-        selection.as_ref().map(|selection| (selection, &mut own)),
+        warned.as_ref().map(|(selection, _)| (*selection, &mut own)),
         watch,
     );
     if let Some((_, warned)) = warned {

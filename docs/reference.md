@@ -386,11 +386,13 @@ references, with `to` indices into that response's smaller `definitions` array.
 Names are exact and case-sensitive, not patterns; no match returns empty arrays.
 The complete source graph is still checked. `symbols --help` shows the syntax.
 
-`build --json` writes one diagnostics array to stdout: every independent
-diagnostic the compiler can collect, at most 20, each with a stable `id`, a
-`severity`, `message`, original `file`, `line`, `col`, `end_col`, and `related`
-array. An `"error"` refuses the build (exit 1); a `"warning"` builds (exit 0) and
-is printed on a success too, so `[]` means a success with nothing to say. Action-interface
+`build --json` writes one diagnostics array to stdout with compiler errors and
+every unaccepted warning. Text builds preview the first 20 ranked warnings
+and say how many the preview omitted. Each
+diagnostic has a stable `id`, a `severity`, `message`, original `file`, `line`,
+`col`, `end_col`, and `related` array. An `"error"` refuses the build (exit 1).
+A `"warning"` appears even when the build succeeds. An empty array means the
+compiler had no diagnostics. Action-interface
 mismatches link the invocation, declaration and caller binding, each with its
 own source file, including forwarded props and injected actions. Locations use the same byte columns as symbols; zero
 means no source range, and a null file means no file is associated. No prose is

@@ -760,6 +760,67 @@ fn a_linked_bake_gives_the_archive_what_rust_compiles() {
     assert!(!out.0.join("app.plan").exists());
 }
 
+#[test]
+fn apple_cargo_bake_reports_each_warning_site_to_drives() {
+    if !exact_js::ENGINE_LINKED {
+        return;
+    }
+    const APP: &str = "EXACT_TEST_CARGO_WARNING_APP";
+    if let Some(app) = std::env::var_os(APP) {
+        super::build(std::path::Path::new(&app), "macos").unwrap();
+        return;
+    }
+    let app = Scratch::new(&std::env::temp_dir()).unwrap();
+    let out = Scratch::new(&std::env::temp_dir()).unwrap();
+    std::fs::write(
+        app.0.join("app.json"),
+        r#"{"app":{"id":"test.warnings","name":"Warnings"},"host":{"web":{}}}"#,
+    )
+    .unwrap();
+    std::fs::write(app.0.join("app.ts"), "export const appId = 'test.warnings';\nexport const grants = '';\nexport const answer = () => { throw new Error('no sources'); };\n").unwrap();
+    std::fs::write(app.0.join("app.contract"), "component App\n  view\n    main\n      image \"symbol:sf/flag.one\"\n      image \"symbol:sf/flag.two\"\n").unwrap();
+
+    let mut run = std::process::Command::new(std::env::current_exe().unwrap());
+    run.args([
+        "--exact",
+        "sources_tests::apple_cargo_bake_reports_each_warning_site_to_drives",
+        "--nocapture",
+    ])
+    .env(APP, &app.0)
+    .env("OUT_DIR", &out.0)
+    .env("TARGET", "aarch64-apple-darwin")
+    .env_remove("EXACT_UPDATE_TRUST")
+    .env_remove("EXACT_BAKED")
+    .env_remove("EXACT_RUST_BAKE")
+    .env_remove("EXACT_WARNINGS_WHOLE");
+    for whole in [false, true] {
+        if whole {
+            run.env("EXACT_WARNINGS_WHOLE", "1");
+        }
+        let result = run.output().unwrap();
+        let stdout = String::from_utf8(result.stdout).unwrap();
+        assert!(
+            result.status.success(),
+            "{stdout}\n{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        let symbols: Vec<_> = stdout
+            .lines()
+            .filter_map(|line| line.strip_prefix("cargo:warning="))
+            .filter(|line| line.contains("[lower-symbol-platform]"))
+            .collect();
+        if whole {
+            assert_eq!(symbols.len(), 2, "{symbols:?}");
+            assert!(symbols[0].contains("app.contract:4:"), "{}", symbols[0]);
+            assert!(symbols[1].contains("app.contract:5:"), "{}", symbols[1]);
+            assert!(stdout.contains("cargo:rerun-if-env-changed=EXACT_WARNINGS_WHOLE"));
+        } else {
+            assert_eq!(symbols.len(), 1, "{symbols:?}");
+            assert!(symbols[0].contains("2 SF Symbol uses"), "{}", symbols[0]);
+        }
+    }
+}
+
 /// A linked bake's `module.rs` names neither the bytecode's bytes nor their
 /// hash, so an edit to the TypeScript alone compiles no Rust; the embedded
 /// one includes the bytecode and says its hash.

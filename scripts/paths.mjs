@@ -20,6 +20,12 @@ let launcher = false;
 export const launcherRuns = () => { launcher = true; };
 export const isLauncher = () => launcher;
 
+/** The launcher a build can name in a diagnostic replay. */
+export function contractLauncherEnv(script, env = process.env) {
+  const bun = env.EXACT_CONTRACT_BUN ?? (/^bun(?:\.exe)?$/i.test(process.argv0) ? process.argv0 : process.execPath);
+  return { EXACT_CONTRACT_SCRIPT: script, EXACT_CONTRACT_BUN: bun };
+}
+
 const sameFile = (a, b) => {
   try { return realpathSync(a) === realpathSync(b); } catch { return false; }
 };

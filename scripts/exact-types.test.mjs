@@ -3,11 +3,11 @@ import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, resolve } from 'node:path';
+import { delimiter, dirname, resolve } from 'node:path';
 import { appManifestDigest, publicFileCards } from '../host/web/serve.mjs';
-import { checkWarnings, typeDiagnostics } from './app-cli.mjs';
+import { checkWarnings, compilerWarnings, typeDiagnostics, warningLines } from './app-cli.mjs';
 import { claimPort } from './port-lock.mjs';
 import { loopWebDist } from './web-build.mjs';
 import { modulesMissing, modulesRefusal } from './paths.mjs';
@@ -49,6 +49,148 @@ function inDir(body) {
   const dir = mkdtempSync(resolve(tmpdir(), 'exact-types-'));
   try { return body(dir); } finally { rmSync(dir, { recursive: true, force: true }); }
 }
+
+test('the ranked preview names the remainder and the JSON and web drive records keep every warning', async () => {
+  const root = resolve(import.meta.dir, '..');
+  const { toolEnv } = await import('./tools.mjs');
+  const { bakeWarnings } = await import('./linked-plan.mjs');
+  const build = spawnSync('cargo', ['build', '-q', '-p', 'contract', '-p', 'exact-web-js', '--message-format=json'], { cwd: root, encoding: 'utf8', timeout: 120_000, maxBuffer: 16 * 1024 * 1024 });
+  assert.equal(build.status, 0, build.stderr || build.error?.message);
+  const artifacts = build.stdout.trimEnd().split('\n').map(JSON.parse).filter(message => message.reason === 'compiler-artifact' && message.executable);
+  const compiler = name => {
+    const cmd = artifacts.find(message => message.target.name === name)?.executable;
+    assert.ok(cmd, `Cargo supplied ${name}`);
+    return { cmd, env: toolEnv() };
+  };
+  const contract = compiler('contract'), web = compiler('exact-web-js');
+  inDir(dir => {
+    const source = resolve(dir, 'app.contract');
+    const bin = (tool, args, cwd = dir, input) => spawnSync(tool.cmd, args, { cwd, env: tool.env, input, encoding: 'utf8', timeout: 15_000 });
+    const preview = (text) => /^  … and (\d+) more \(`(.+)` lists them all\)$/m.exec(text);
+    const fixture = (n) => `component Readassign\n  state count = 0\n  state shown = 0\n  action show\n    shown = count\n  action step\n    count = count + 1\n${n ? '    show()\n' : ''}  view\n    main testId="root"\n      button press=step testId="step"\n        text \`\${count}/\${shown}\`\n${'      button press=step\n        image "symbol:star"\n'.repeat(Math.max(0, n - 1))}`;
+    const ids = (lines) => lines.map(line => / warning \[([\w-]+)\]/.exec(line)[1]);
+    const cases = [];
+    for (let n = 0; n <= 45; n++) {
+      writeFileSync(source, fixture(n));
+      const human = bin(contract, ['build', 'app.contract']);
+      const json = bin(contract, ['build', 'app.contract', '--json']);
+      const baked = bin({ ...web, env: { ...web.env, EXACT_WARNINGS_WHOLE: '1' } }, ['js', source, '-o', resolve(dir, 'web')], root);
+      for (const reply of [human, json, baked]) assert.equal(reply.status, 0, reply.stderr || reply.error?.message);
+      assert.equal(json.stderr, '');
+      const records = compilerWarnings(baked.stderr, dir);
+      const said = warningLines(dir, 'web', records);
+      const file = readFileSync(resolve(dir, '.exact/warnings-web.txt'), 'utf8').split('\n').filter(Boolean);
+      cases.push({ human, json: JSON.parse(json.stdout), file, said });
+    }
+    for (const [n, { human, json, file, said }] of cases.entries()) {
+      const shown = Math.min(n, 20);
+      const expected = [...Array(Math.max(0, n - 1)).fill('lower-button-unlabelled'), ...(n ? ['analyze-read-after-assign'] : [])];
+      assert.equal(json.length, n, `JSON at ${n} warnings`);
+      assert.deepEqual(json.map(w => w.id), expected);
+      assert.deepEqual(ids(compilerWarnings(human.stderr, dir)), expected.slice(0, shown));
+      assert.equal(Number(preview(human.stderr)?.[1] ?? 0), n - shown, `preview at ${n} warnings`);
+      assert.deepEqual(ids(file), expected, `drive record at ${n} warnings`);
+      if (n) assert.match(said.at(-1), new RegExp(`^compiler: ${n} warning${n === 1 ? '' : 's'}\\b`));
+      else assert.deepEqual(said, []);
+    }
+
+    writeFileSync(source, fixture(22));
+    const launcher = resolve(dir, 'exact.mjs');
+    writeFileSync(launcher, `import { run } from ${JSON.stringify(resolve(root, 'scripts/app-cli.mjs'))};\nprocess.exitCode = await run({dir: import.meta.dir, name: 'warnings', exact2: ${JSON.stringify(root)}, args: process.argv.slice(2)});\n`);
+    const app = spawnSync('bun', [launcher, 'contract', 'build', 'app.contract'], { cwd: dir, encoding: 'utf8', timeout: 15_000 });
+    assert.equal(app.status, 0, app.stderr);
+    const command = preview(app.stderr)?.[2];
+    if (process.platform !== 'win32') assert.equal(command, 'bun exact.mjs contract build app.contract --json');
+    const shell = process.platform === 'win32' ? ['powershell.exe', '-NoProfile', '-Command'] : ['/bin/sh', '-c'];
+    const { EXACT_ROOT: _root, CARGO_MANIFEST_DIR: _manifest, ...shellEnv } = process.env;
+    const assertReplay = (hint, env = shellEnv) => {
+      assert.ok(hint);
+      const command = process.platform === 'win32'
+        ? `$originalExactRoot = $env:EXACT_ROOT; ${hint}; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; if ($env:EXACT_ROOT -cne $originalExactRoot) { throw 'replay changed EXACT_ROOT' }`
+        : hint;
+      const replay = spawnSync(shell[0], [...shell.slice(1), command], { cwd: dir, env, encoding: 'utf8', timeout: 15_000 });
+      assert.equal(replay.status, 0, replay.stderr);
+      assert.deepEqual(JSON.parse(replay.stdout), cases[22].json);
+    };
+    assertReplay(command);
+    assertReplay(preview(cases[22].human.stderr)[2]);
+    if (process.platform !== 'win32') {
+      const path = shellEnv.PATH.split(delimiter);
+      const PATH = path.filter(entry => !Bun.which('bun', { PATH: entry }) && !Bun.which('contract', { PATH: entry })).join(delimiter);
+      const env = { ...shellEnv, PATH };
+      const absoluteBun = spawnSync(process.execPath, [launcher, 'contract', 'build', 'app.contract'], { cwd: dir, env, encoding: 'utf8', timeout: 15_000 });
+      assert.equal(absoluteBun.status, 0, absoluteBun.stderr);
+      assertReplay(preview(absoluteBun.stderr)?.[2], env);
+
+      const localPath = spawnSync('/bin/sh', ['-c', 'PATH="$1:$PATH" EXACT_ROOT="$2" contract build app.contract', 'contract-replay', dirname(contract.cmd), root], { cwd: dir, env, encoding: 'utf8', timeout: 15_000 });
+      assert.equal(localPath.status, 0, localPath.stderr);
+      assertReplay(preview(localPath.stderr)?.[2], env);
+    }
+
+    const detached = resolve(dir, `compiler outside the checkout${process.platform === 'win32' ? '.exe' : ''}`);
+    copyFileSync(contract.cmd, detached);
+    assertReplay(preview(bin({ ...contract, cmd: detached }, ['build', 'app.contract']).stderr)?.[2]);
+    for (const flags of [['--stdin'], ['--stdin-as', 'app.contract']]) {
+      const unsaved = bin(contract, ['build', 'app.contract', ...flags], dir, fixture(22));
+      assert.equal(unsaved.status, 0, unsaved.stderr);
+      assert.match(unsaved.stderr, /… and 2 more \(repeat the original pipeline with `--json` and the same input\)/);
+    }
+
+    const manifest = resolve(dir, 'app.json');
+    const appManifest = { name: 'Warnings', app: { id: 'test.warnings', name: 'Warnings' }, host: { ios: {}, web: {} } };
+    writeFileSync(manifest, JSON.stringify({ ...appManifest, variants: { qa: { idSuffix: '.qa', name: 'Warnings QA' } }, before_build: ['bun', 'hook.mjs'] }));
+    writeFileSync(resolve(dir, 'hook.mjs'), 'if (process.env.EXACT_VARIANT !== "qa") throw new Error("select qa");\n');
+    const variant = spawnSync(process.execPath, [launcher, 'contract', 'build', 'app.contract', '--variant', 'qa'], { cwd: dir, encoding: 'utf8', timeout: 15_000 });
+    assert.equal(variant.status, 0, variant.stderr);
+    assertReplay(preview(variant.stderr)?.[2]);
+    writeFileSync(manifest, JSON.stringify(appManifest));
+
+    mkdirSync(resolve(dir, 'node_modules/@exact'), { recursive: true });
+    symlinkSync(resolve(root, 'packages/geolocation'), resolve(dir, 'node_modules/@exact/geolocation'), 'junction');
+    for (const buttons of [20, 21]) {
+      const grantSource = fixture(buttons + 1).replace('    show()\n', '').replace('  view\n', '  resource status = geolocationStatus() as shape GeolocationStatus\n  view\n');
+      writeFileSync(source, 'use geolocationStatus, GeolocationStatus from "@exact/geolocation"\n' + grantSource);
+      const grant = bin(contract, ['build', 'app.contract']);
+      assert.equal(grant.status, 0, grant.stderr);
+      assert.deepEqual(ids(compilerWarnings(grant.stderr, dir)), [...Array(20).fill('lower-button-unlabelled'), 'grant-missing']);
+      assert.equal(preview(grant.stderr)?.[1], buttons === 21 ? '1' : undefined);
+    }
+
+    writeFileSync(source, fixture(22) + '      div\n');
+    const refused = bin(contract, ['build', 'app.contract']);
+    assert.equal(refused.status, 1);
+    assert.match(refused.stderr, /\[lower-unknown-tag\]/);
+    assert.equal(compilerWarnings(refused.stderr, dir).length, 20);
+    assert.equal(preview(refused.stderr)?.[1], '2');
+
+    writeFileSync(source, 'shape Reply\n  value: number\ncomponent App\n  resource reply = read(performanceNow()) as shape Reply else empty()\n  view\n    text `${reply.value}`\n');
+    const unwritten = bin(contract, ['build', 'app.contract', '-o', 'missing/out.plan']);
+    assert.equal(unwritten.status, 1);
+    assert.match(unwritten.stderr, /warning \[analyze-resource-clock\]/);
+    assert.match(unwritten.stderr, /missing\/out\.plan:0:0 \[contract-output-write\]/);
+    const unwrittenJson = bin(contract, ['build', 'app.contract', '--json', '-o', 'missing/out.plan']);
+    assert.equal(unwrittenJson.status, 1);
+    assert.deepEqual(JSON.parse(unwrittenJson.stdout).map(w => w.id), ['contract-output-write', 'analyze-resource-clock']);
+
+    writeFileSync(source, fixture(22) + '      image "symbol:sf/flag.one"\n      image "symbol:sf/flag.two"\n');
+    const grouped = bin(contract, ['build', 'app.contract']);
+    const whole = bin({ ...web, env: { ...web.env, EXACT_WARNINGS_WHOLE: '1' } }, ['js', source, '--app', dir, '-o', resolve(dir, 'web')], root);
+    assert.equal(grouped.status, 0, grouped.stderr);
+    assert.equal(whole.status, 0, whole.stderr);
+    assert.match(grouped.stderr, /warning \[lower-symbol-platform\] 2 SF Symbol uses/);
+    assert.equal(preview(grouped.stderr)?.[1], '2');
+    const records = compilerWarnings(whole.stderr, dir);
+    warningLines(dir, 'web', records);
+    const file = readFileSync(resolve(dir, '.exact/warnings-web.txt'), 'utf8').trimEnd().split('\n');
+    assert.equal(file.length, 24);
+    assert.deepEqual(ids(file).slice(-3), ['analyze-read-after-assign', 'lower-symbol-platform', 'lower-symbol-platform']);
+    assert.equal(bakeWarnings('Warnings', records, false).length, 23);
+    const nativeRecords = compilerWarnings(bakeWarnings('Warnings', records, true).join('\n'), dir);
+    assert.deepEqual(nativeRecords, records);
+    assert.match(warningLines(dir, 'macos', nativeRecords).at(-1), /^compiler: 24 warnings; /);
+    assert.equal(readFileSync(resolve(dir, '.exact/warnings-macos.txt'), 'utf8').trimEnd(), file.join('\n'));
+  });
+}, 180_000);
 
 test('refreshTypes keeps canvas types regardless of how app.ts exports drawing', async () => {
   const { refreshTypes } = await import('./exact.mjs');

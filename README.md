@@ -77,7 +77,7 @@ Most frameworks bolt AI support on afterward with docs and wrapper scripts. Exac
 - **One driver operates every platform.** The same 10 operations (`tree`, `screenshot`, `tap`, `type`, `state`, `layout`, `logs`, `clock`, `prefer`, `perf`) drive the web, macOS, iOS Simulator, physical iPhones, Linux, Android, and Windows through `scripts/agent.mjs`.
 - **Deterministic, seekable time.** In driven mode, time only advances when the driver moves the clock (`clock +60000`, `clock settle`). Agents and tests never `sleep()` waiting for animations or network timers, and never flake on timing.
 - **One-command verification.** `bun exact.mjs verify` (and `verify ios`) builds the app, runs all authored tests, checks light and dark mode, multiple screen widths, accessibility trees, dynamic-type overflow, and scroll feel in a single structured report.
-- **Built to fit in context and fail clearly.** UI is declared in **Contract**, a compact, strictly typed language with no hidden side effects, no data races, and one explicit boundary to app logic. An entire app fits in a model's context window; development builds map every rendered node back to its declaring line; and the compiler reports up to 20 structured, actionable diagnostics per run.
+- **Built to fit in context and fail clearly.** UI is declared in **Contract**, a compact, strictly typed language with no hidden side effects, no data races, and one explicit boundary to app logic. An entire app fits in a model's context window, and development builds map every rendered node back to its declaring line. Text builds preview up to 20 ranked warnings and report how many they omitted. `contract build --json` lists every warning.
 
 ### 2. Speed is King
 
@@ -382,7 +382,7 @@ If a source is a single HTTP request, skip `app.ts` altogether: declare the `sou
 
 - **No JavaScript or I/O in views.** Expressions are pure. Effects occur only in actions (state writes, `send`, `refresh`, or commands like `focus()` and `share()`).
 - **No loops in actions, no `await`.** Lists belong in keyed `for` views, transforms in `derive` or `fn`, and async or heavy work in data sources. Because plans are static and pure, they bake cleanly, start fast, and run identically everywhere.
-- **Compiler that teaches back.** One `contract build` reports up to 20 independent errors with stable IDs and exact suggestions:
+- **Compiler that teaches back.** One `contract build` can report several independent errors with stable IDs and exact suggestions.
 
 ```sh
 $ cargo run -q -p contract -- build app.contract
