@@ -188,7 +188,7 @@ impl Walk<'_> {
             .unwrap_or(n.children.len())
             .min(n.children.len());
         self.children(&n.children[..split], Some(i), root, 1);
-        list.visit_rows(&mut |_, row| self.children(&row.roots, Some(i), root, 2));
+        list.visit_rows(&mut |_, _, row| self.children(&row.roots, Some(i), root, 2));
         self.children(&n.children[split..], Some(i), root, 1);
     }
 }

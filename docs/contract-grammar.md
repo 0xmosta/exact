@@ -813,7 +813,7 @@ to the children's level.
 A repeated attribute on one element is refused. A component use takes named
 arguments; its name starts uppercase to distinguish it from an element.
 
-A `for` key is a string, number, or boolean, with unique stable values required
+A `for` key is a string, finite number, or boolean, with unique stable values required
 for useful row identity. Its optional second binding is the numeric row index.
 `if` conditions are boolean. Match an option with `case some(value)` and
 `case none`. Match `page.platform` with a quoted host name per case. Root regions are

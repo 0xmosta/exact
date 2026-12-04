@@ -1,7 +1,7 @@
 // Logical text selection over a virtualized list's rows, mounted or not;
 // navigation.js reports the list's geometry. Loaded after paint only for
 // lists; ordinary selection stays native.
-globalThis.exact.installListSelection = function ({ root, lists, index, text }) {
+globalThis.exact.installListSelection = function ({ root, lists, index, text, rowKey = el => el.dataset.listitemkey }) {
   let frame = null;
   function schedule() {
     if (frame === null && lists.size) frame = requestAnimationFrame(flush);
@@ -73,7 +73,9 @@ globalThis.exact.installListSelection = function ({ root, lists, index, text }) 
         const trail = el.$collectionFixed === 'trail';
         at = { fixed: trail, key: '', row: trail ? Infinity : -1, paragraph: fixedChildren(list, trail).flatMap(paragraphs).indexOf(p) };
       } else if (el.matches(rowSelector)) {
-        at = { fixed: null, key: el.dataset.listitemkey, row: Number(el.getAttribute('aria-posinset')) - 1, paragraph: paragraphs(el).indexOf(p) };
+        const key = rowKey(el);
+        if (key === null) return null;
+        at = { fixed: null, key, row: Number(el.getAttribute('aria-posinset')) - 1, paragraph: paragraphs(el).indexOf(p) };
       }
     }
     if (!at || at.paragraph < 0) return null;

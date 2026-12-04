@@ -187,10 +187,10 @@ function instanceOf(t, el, entry) {
     if (arm != null) { path.push({ region, arm }); continue; }
     const row = rowOf(region, el);
     if (row) { path.push({ region, key: row.key }); continue; }
-    // A virtualized list's row: its wrapper's key (list.js `keyText`).
+    // A virtualized list's row: its wrapper's live identity.
     const w = wrappers.shift();
-    if (!w) return null;
-    const k = w.getAttribute("data-listitemkey").replace(/^d\d+:/, "");
+    if (w?.$listItemKey == null) return null;
+    const k = w.$listItemKey.replace(/^d\d+:/, "");
     path.push({ region, key: k.startsWith("s:") ? k.slice(2) : k.startsWith("n:") ? Number(k.slice(2)) : k === "b:true" });
   }
   return path;

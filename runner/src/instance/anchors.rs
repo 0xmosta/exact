@@ -10,11 +10,12 @@
 use super::*;
 use std::collections::HashMap;
 
-/// How many anchors go before each view, and after a parent's last child.
+/// A served document's region anchors and virtualized wrapper keys.
 #[derive(Debug, Default)]
 pub struct Anchors {
     before: HashMap<ViewId, u32>,
     after: HashMap<ViewId, u32>,
+    row_keys: HashMap<ViewId, (Value, u32)>,
 }
 
 impl Anchors {
@@ -26,6 +27,11 @@ impl Anchors {
     /// The anchors after the last child of `parent`.
     pub fn after(&self, parent: ViewId) -> u32 {
         self.after.get(&parent).copied().unwrap_or(0)
+    }
+
+    /// The typed key and repeat of a virtualized row wrapper.
+    pub fn row_key(&self, wrapper: ViewId) -> Option<(&Value, u32)> {
+        self.row_keys.get(&wrapper).map(|(key, dup)| (key, *dup))
     }
 
     /// One parent's `children` after `pending` anchors no view has followed
@@ -72,7 +78,10 @@ impl Anchors {
         // A virtualized list's children are its fixed ones, before and after a window of spacers and row
         // wrappers. A mounted row is one element in its wrapper. With fixed children the list keeps an anchor
         // at each end of the window (list.js `vl`).
-        list.visit_rows(&mut |_, row| self.below(plan, &row.roots));
+        list.visit_rows(&mut |_, wrapper, row| {
+            self.row_keys.insert(wrapper, (row.key.clone(), row.dup));
+            self.below(plan, &row.roots);
+        });
         let fixed = list.fixed_split();
         let (lead, trail) = n.children.split_at(fixed.unwrap_or(0));
         let end = u32::from(fixed.is_some());

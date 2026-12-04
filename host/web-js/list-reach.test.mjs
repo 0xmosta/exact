@@ -339,8 +339,8 @@ test('a list that opens at its end keeps its last visible row when rows land bef
       await run(['start', 'today', ...plain], r => [r[0], r[1], ...page, ...r.slice(2)], 0, true, () => {}),
       await run(plain, insert(5), 0, true, () => {}, c => asked.push(c.startAsked)),
       await run(plain, insert(5), 0, true, () => {}, c => c.rearm(0)),
-      await run(plain, insert(5), 0, true, () => {}, c => c.update(c.items.map(x => x), [c.idents, c.dups], true)),
-      await run(plain, insert(5), 0, true, () => {}, c => c.update(c.items.map(x => x === 0 ? -0 : x), [c.idents, c.dups])),
+      await run(plain, insert(5), 0, true, () => {}, c => c.update(c.items.map(x => x), [c.idents, c.keys, c.dups], true)),
+      await run(plain, insert(5), 0, true, () => {}, c => c.update(c.items.map(x => x === 0 ? -0 : x), [c.idents, c.keys, c.dups])),
       await run(plain, insert(5), 0, false, () => {}, c => asked.push(c.startAsked)),
       // What the start asked, kept only by the list that opens at its end (reach.rs \`disarm_edge\`).
       asked,

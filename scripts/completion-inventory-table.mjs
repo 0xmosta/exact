@@ -1444,7 +1444,7 @@ export const classifications = [
       "set_runtime_font_style set_style set_tuple theme_table theme_table_at tuple tuples unsets"],
     ["runner:runner/src/decorations.rs", "atom_faces decode encode face_color from_value StyleTable::decode StyleTable::get StyleTable::names"],
     ["runner:runner/src/instance.rs", "Ids::remembered Ids::retain Ids::site Ids::sites SurfaceUpdate::arguments_json Tree::create Tree::roots Tree::site Tree::tuple_of Tree::update Update::new value_json"],
-    ["runner:runner/src/instance/anchors.rs", "Anchors::after Anchors::before"], ["runner:runner/src/instance/document.rs", "DocTree::facts DocTree::handlers DocTree::head DocTree::node DocTree::nodes DocTree::resolve_id DocTree::resolve_id_among DocTree::roots"],
+    ["runner:runner/src/instance/anchors.rs", "Anchors::after Anchors::before Anchors::row_key"], ["runner:runner/src/instance/document.rs", "DocTree::facts DocTree::handlers DocTree::head DocTree::node DocTree::nodes DocTree::resolve_id DocTree::resolve_id_among DocTree::roots"],
     ["runner:runner/src/instance/find.rs", "Tree::find"],
     ["runner:runner/src/instance/foresee.rs", "Ids::after Tree::foresee"],
     ["runner:runner/src/instance/index.rs", "SiteIndex::linked SiteIndex::new SiteIndex::row_dependencies"],

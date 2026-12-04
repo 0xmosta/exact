@@ -1,4 +1,160 @@
 use super::{escape, frame_app_source, markup_pieces, navigable};
+use exact_kernel::{Kernel, NodeType, PropId, SCHEMA_DIGEST};
+use exact_plan::{
+    asm::Asm, builder::PlanBuilder, BindingKind, BindingsRow, Opcode, RegionKind, Value as Key,
+};
+use exact_runner::{
+    instance::{InstanceError, InstanceStep},
+    Runner, RunnerError,
+};
+use serde_json::{json, Value};
+
+fn serve_key(kind: &str, input: &Value, duplicate: u32) -> Option<String> {
+    let key = match kind {
+        "number" => Key::Number(exact_num::parse_f64(input.as_str().unwrap()).unwrap()),
+        "bits" => Key::Number(f64::from_bits(
+            u64::from_str_radix(input.as_str().unwrap(), 16).unwrap(),
+        )),
+        "string" => Key::str(input.as_str().unwrap()),
+        "boolean" => Key::Bool(input.as_bool().unwrap()),
+        "unpaired" => {
+            let units: Vec<u16> = serde_json::from_value(input.clone()).unwrap();
+            assert!(String::from_utf16(&units).is_err());
+            return None;
+        }
+        "invalid" => match input {
+            Value::Null => Key::Unit,
+            Value::Array(values) if values.is_empty() => Key::list(vec![]),
+            Value::Object(fields) if fields.is_empty() => Key::record(vec![]),
+            _ => panic!("unknown invalid key vector {input}"),
+        },
+        _ => panic!("unknown key vector kind {kind}"),
+    };
+    let text = crate::document_keys::served_key_text(&key, duplicate);
+    for virtualized in [false, true] {
+        assert_eq!(serve_runner_key(&key, duplicate, virtualized), text);
+    }
+    text
+}
+
+fn serve_runner_key(key: &Key, duplicate: u32, virtualized: bool) -> Option<String> {
+    let mut b = PlanBuilder::new(SCHEMA_DIGEST, 1);
+    let binding = BindingsRow {
+        kind: BindingKind::Prop,
+        id: PropId::Virtualized as u16,
+        expr: b.constant(&Key::Bool(virtualized)),
+        written: true,
+    };
+    let list = b.node(NodeType::List as u8, None, None, 0, &[binding], &[], None);
+    let items = b.constant(&Key::list(vec![Key::Unit; duplicate as usize + 1]));
+    let key = match key {
+        Key::Number(n) if !n.is_finite() => {
+            // Plan literals must be finite, so let the VM compute the value.
+            let mut code = Asm::new();
+            let numerator = if n.is_nan() { 0.0 } else { n.signum() };
+            code.number(numerator).number(0.0).simple(Opcode::Div);
+            b.code(code)
+        }
+        Key::Record(fields) if fields.is_empty() => {
+            let mut code = Asm::new();
+            code.record(b.record("Empty", &[]));
+            b.code(code)
+        }
+        key => b.constant(key),
+    };
+    let (_, arms) = b.region(RegionKind::Each, Some(list), None, 0, items, key, 1);
+    let row = b.node(NodeType::View as u8, None, Some(arms[0]), 0, &[], &[], None);
+    let mut runner = match Runner::boot(
+        b.finish().unwrap(),
+        (),
+        Kernel::detached(),
+        Default::default(),
+        "/",
+    ) {
+        Ok(runner) => runner,
+        Err(RunnerError::Instance(InstanceError::KeyKind { .. })) => return None,
+        Err(error) => panic!("booting the key vector list: {error:?}"),
+    };
+    let document = runner.document_tree().unwrap();
+    let view = document
+        .nodes()
+        .iter()
+        .filter(|node| {
+            if virtualized {
+                node.props.str(PropId::ListItemKey).is_some()
+            } else {
+                node.site == Some(row)
+            }
+        })
+        .nth(duplicate as usize)
+        .expect("boot realized the key vector row");
+    if virtualized {
+        let anchors = runner.anchors();
+        let (key, repeat) = anchors.row_key(view.id).expect("wrapper has a typed key");
+        assert_eq!(repeat, duplicate);
+        crate::document_keys::served_key_text(key, repeat)
+    } else {
+        let (_, path) = runner.site_of(view.id).expect("ordinary row has a site");
+        let [InstanceStep::Row { key, .. }] = path.as_slice() else {
+            panic!("ordinary row has one key: {path:?}");
+        };
+        crate::document_keys::served_key_text(key, duplicate)
+    }
+}
+
+#[test]
+fn served_key_text_matches_the_shared_vectors() {
+    for option in [Key::NONE, Key::some(Key::Number(1.0))] {
+        assert_eq!(crate::document_keys::served_key_text(&option, 0), None);
+        for virtualized in [false, true] {
+            assert_eq!(serve_runner_key(&option, 0, virtualized), None);
+        }
+    }
+    let vectors: Value =
+        serde_json::from_str(include_str!("../../web-js/served-keys.json")).unwrap();
+    for row in ["cases", "ordinary"]
+        .into_iter()
+        .flat_map(|group| vectors[group].as_array().unwrap())
+    {
+        let (kind, input, duplicate, expected): (String, Value, u32, Option<String>) =
+            serde_json::from_value(row.clone()).unwrap();
+        assert_eq!(serve_key(&kind, &input, duplicate), expected, "{row}");
+    }
+
+    let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+    let mut next = || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed
+    };
+    let mut generated = Vec::new();
+    for _ in 0..64 {
+        let bits = next();
+        let string: String = (0..next() % 10)
+            .map(|_| char::from_u32((next() % 0x110000) as u32).unwrap_or('\u{fffd}'))
+            .collect();
+        for (kind, input) in [
+            ("bits", json!(format!("{bits:016x}"))),
+            ("string", json!(string)),
+            ("boolean", json!(next() & 1 != 0)),
+        ] {
+            let duplicate = (next() % 4) as u32;
+            generated.push(json!([
+                kind,
+                input,
+                duplicate,
+                serve_key(kind, &input, duplicate)
+            ]));
+        }
+    }
+    if vectors["generated"] != json!(generated) {
+        for row in generated {
+            println!("{row}");
+        }
+        panic!("served-keys.json: replace generated vectors with the rows above");
+    }
+}
 
 #[test]
 fn a_frame_source_is_the_glues_when_it_is_an_app_file_or_a_page_naming_one() {

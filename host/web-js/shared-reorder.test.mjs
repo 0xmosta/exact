@@ -60,7 +60,7 @@ for (const grouped of [false, true]) test(`a deferred drop keeps its own result 
     const reorder = install(exact.lists, {}, rt.After);
     await new Promise(resolve => { port.addEventListener('scroll', resolve, {once:true}); port.scrollTop = 200; });
     await exact.lists.settle();
-    const row = port.querySelector('[data-listitemkey="s:10"]').firstElementChild;
+    const row = port.querySelector('[data-listitemkey="s1:10"]').firstElementChild;
     row.dispatchEvent(new PointerEvent('pointerdown', {bubbles:true, pointerId:1}));
     await exact.lists.settle();
     const binding = reorder.binding(rt.viewId(row)), geometry = reorder.geometry(binding.list);
@@ -139,8 +139,8 @@ for (const [scenario, delay] of [
     const reorder = install(exact.lists, {}, rt.After);
     await new Promise(resolve => { port.addEventListener('scroll', resolve, {once:true}); port.scrollTop = 207; });
     await exact.lists.settle();
-    const row = port.querySelector('[data-listitemkey="s:10"]').firstElementChild;
-    const successorTop = () => port.querySelector('[data-listitemkey="s:' + (scenario.endsWith('completed') ? '12' : '11') + '"]').getBoundingClientRect().top - port.getBoundingClientRect().top;
+    const row = port.querySelector('[data-listitemkey="s1:10"]').firstElementChild;
+    const successorTop = () => port.querySelector('[data-listitemkey="s1:' + (scenario.endsWith('completed') ? '12' : '11') + '"]').getBoundingClientRect().top - port.getBoundingClientRect().top;
     const before = successorTop();
     row.dispatchEvent(new PointerEvent('pointerdown', {bubbles:true, pointerId:1}));
     await exact.lists.settle();
@@ -157,7 +157,7 @@ for (const [scenario, delay] of [
     if (scenario.startsWith('next_')) {
       rt.advance(3650);
       row.dispatchEvent(new PointerEvent('pointerup', {bubbles:true, pointerId:1}));
-      const nextRow = port.querySelector('[data-listitemkey="s:11"]').firstElementChild;
+      const nextRow = port.querySelector('[data-listitemkey="s1:11"]').firstElementChild;
       nextRow.dispatchEvent(new PointerEvent('pointerdown', {bubbles:true, pointerId:2}));
       await exact.lists.settle();
       const binding = reorder.binding(rt.viewId(nextRow)), geometry = reorder.geometry(binding.list);
@@ -241,10 +241,10 @@ test('delayed drops landing in one update anchor a row neither moved', async () 
     const reorder = install(exact.lists, {}, rt.After);
     await new Promise(resolve => { port.addEventListener('scroll', resolve, {once:true}); port.scrollTop = 207; });
     await exact.lists.settle();
-    const top = key => port.querySelector('[data-listitemkey="s:' + key + '"]').getBoundingClientRect().top - port.getBoundingClientRect().top;
+    const top = key => port.querySelector('[data-listitemkey="s1:' + key + '"]').getBoundingClientRect().top - port.getBoundingClientRect().top;
     const before = top(12);
     const drag = async (key, pointerId, y, at, finishAt) => {
-      const row = port.querySelector('[data-listitemkey="s:' + key + '"]').firstElementChild;
+      const row = port.querySelector('[data-listitemkey="s1:' + key + '"]').firstElementChild;
       row.dispatchEvent(new PointerEvent('pointerdown', {bubbles:true, pointerId}));
       await exact.lists.settle();
       const binding = reorder.binding(rt.viewId(row)), geometry = reorder.geometry(binding.list);

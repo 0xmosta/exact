@@ -124,6 +124,7 @@ mod tests {
         // A page the tree cannot hold is rendered with a kernel.
         if let Ok(tree) = host.runner_mut().document_tree() {
             let writing = Writing {
+                js_target: true,
                 tables: Some(&tables),
                 ..Default::default()
             };

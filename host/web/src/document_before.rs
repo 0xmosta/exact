@@ -6,6 +6,13 @@ use super::{
 };
 use exact_plan::EventKind;
 
+pub(super) fn first_prop<S: Source>(src: &S, roots: &[ViewId], id: PropId) -> Option<String> {
+    roots
+        .first()
+        .and_then(|root| src.facts(*root))
+        .and_then(|n| n.props.str(id).map(str::to_owned))
+}
+
 /// The image selected for a JavaScript page's preload and fetch priority.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HeroImage {

@@ -515,7 +515,7 @@ test('drop anchoring preserves visible rows and cancellation in the DOM', async 
       const reorder = install(exact.lists, {}, rt.After);
       if (offset) await new Promise(resolve => { port.addEventListener('scroll', resolve, {once:true}); port.scrollTop = offset; });
       await exact.lists.settle();
-      const row = port.querySelector('[data-listitemkey="s:' + item + '"]').firstElementChild;
+      const row = port.querySelector('[data-listitemkey="s1:' + item + '"]').firstElementChild;
       row.dispatchEvent(new PointerEvent('pointerdown', {bubbles:true, pointerId:1}));
       await exact.lists.settle();
       const binding = reorder.binding(rt.viewId(row)), geometry = reorder.geometry(binding.list);
@@ -532,7 +532,7 @@ test('drop anchoring preserves visible rows and cancellation in the DOM', async 
       reorder.finish(token);
       row.dispatchEvent(new PointerEvent('pointerup', {bubbles:true, pointerId:1}));
       await exact.lists.settle();
-      const successor = port.querySelector('[data-listitemkey="s:' + (item + 1) + '"]');
+      const successor = port.querySelector('[data-listitemkey="s1:' + (item + 1) + '"]');
       const top = successor.getBoundingClientRect().top - port.getBoundingClientRect().top;
       const scrollTop = port.scrollTop;
       rt.end(own); port.remove(); rt.settled();
@@ -604,7 +604,7 @@ test('relative corrections and drop eligibility survive later commits', async ()
         await exact.lists.settle();
         results.push({mode, ...correction, scroll:port.scrollTop});
       } else {
-        const row = port.querySelector('[data-listitemkey="s:10"]').firstElementChild;
+        const row = port.querySelector('[data-listitemkey="s1:10"]').firstElementChild;
         row.dispatchEvent(new PointerEvent('pointerdown', {bubbles:true, pointerId:1}));
         await exact.lists.settle();
         const binding = reorder.binding(rt.viewId(row)), geometry = reorder.geometry(binding.list);

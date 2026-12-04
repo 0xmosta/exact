@@ -27,9 +27,9 @@ impl ListState for Collection {
     fn reading(&self) -> Option<ListReading> {
         self.capture_reading()
     }
-    fn visit_rows(&self, visit: &mut dyn FnMut(RegionsId, &Row)) {
-        for (_, row) in self.mounted_rows() {
-            visit(self.region, row);
+    fn visit_rows(&self, visit: &mut dyn FnMut(RegionsId, ViewId, &Row)) {
+        for mounted in &self.mounted {
+            visit(self.region, mounted.wrapper, &mounted.row);
         }
     }
     fn fixed_split(&self) -> Option<usize> {

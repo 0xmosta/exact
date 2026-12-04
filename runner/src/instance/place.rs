@@ -109,7 +109,7 @@ impl<F: FnMut(&NodeInst, &[Part], &[usize])> Walk<'_, F> {
                     (self.visit)(node, &self.path, &self.rows);
                     self.siblings(&node.children);
                     if let Some(list) = node.list() {
-                        list.visit_rows(&mut |region, row| self.row(region, row));
+                        list.visit_rows(&mut |region, _, row| self.row(region, row));
                     }
                 }
                 Peer::Each(region, rows) => {

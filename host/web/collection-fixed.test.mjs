@@ -249,7 +249,7 @@ test('a partial selection copies the text a reader sees, across row retirement',
   view
     list virtualized=true appearance="none" height=100 width=320 estimated-item-height=80 testId="list"
       text "Header" testId="lead"
-      for n in range(80) key=n
+      for n in range(80) key=\`row--%💬-\${n}\`
         column height=80 testId=\`row-\${n}\`
           text "**Hello**" markup="markdown"
           text

@@ -12,11 +12,8 @@
 //! rule it mirrors. A change to one side without the other is what the parity
 //! check (a parsed document against the live DOM, in Chrome) exists to catch.
 //!
-//! What the browser decides after layout is not in a document: font loading,
-//! focus
-//! (`autofocus` is the focus controller's), scrolling, context positioning,
-//! windows chosen from scrollport geometry, and controls the glue disables
-//! until its module is ready.
+//! The browser decides font loading, focus, scrolling, context positioning
+//! and virtualized windows from its layout and activation state.
 //!
 //! Output the HTML parser would restructure — a link inside a link, a button
 //! inside a button, a NUL it drops — is a refusal naming the view, never
@@ -49,8 +46,8 @@ mod page;
 use crate::css;
 #[path = "document_before.rs"]
 mod before;
-use before::Before;
 pub use before::HeroImage;
+use before::{first_prop, Before};
 use exact_kernel::paint_order::{self, Child, Facts};
 use exact_kernel::{NodeFacts, PropId, SortedMap, SortedSet, ViewId};
 use exact_plan::EventKind;
@@ -257,6 +254,8 @@ impl Source for DocTree {
 /// as it goes.
 #[derive(Default)]
 pub struct Writing<'w> {
+    /// Use the JS runtime's served row keys.
+    pub js_target: bool,
     /// The runtime's form (`host/render` `page::for_runtime`): only a link
     /// keeps a `data-view`, which is empty, and each inline style goes
     /// through this with the element's class, which writes what that class
@@ -270,7 +269,7 @@ pub struct Writing<'w> {
     pub prioritize_image: bool,
     /// Build-time `data-exact-media` and media asset hash tables for JS-runtime pages.
     pub tables: Option<&'w NodeTables>,
-    /// The JavaScript runtime's region anchors, written as the empty comments that runtime keeps there.
+    /// Region anchors and virtualized wrapper keys for the JavaScript runtime.
     pub anchors: Option<exact_runner::Anchors>,
 }
 
@@ -302,7 +301,7 @@ pub fn project_tree<D: DataSource>(
             .is_some_and(|site| exact_runner::rows::repeated(runner.plan(), site))
     };
     let site_of = |id: ViewId| tree.node(id).and_then(|n| n.site);
-    let anchors = writing.tables.map(|_| runner.anchors());
+    let anchors = (writing.js_target || writing.tables.is_some()).then(|| runner.anchors());
     let writing = Writing { anchors, ..writing };
     let (out, keyframes, scroll_document, _, sent, hero_image, controls) = write(
         tree,
@@ -379,13 +378,6 @@ pub fn before_root_with(
     )
 }
 
-fn first_prop<S: Source>(src: &S, roots: &[ViewId], id: PropId) -> Option<String> {
-    roots
-        .first()
-        .and_then(|root| src.facts(*root))
-        .and_then(|n| n.props.str(id).map(str::to_owned))
-}
-
 fn walk<D: DataSource>(
     runner: &Runner<D>,
     computed: Option<Computed>,
@@ -419,9 +411,10 @@ fn walk<D: DataSource>(
         SymbolStyle::new(runner.direction()),
         computed,
         Writing {
+            js_target: !bare,
             prioritize_image: !bare,
             tables,
-            anchors: tables.map(|_| runner.anchors()),
+            anchors: (!bare).then(|| runner.anchors()),
             ..Default::default()
         },
     )?;
@@ -500,6 +493,7 @@ fn write<S: Source>(
         scroll_document: false,
         page: before.page,
         hero: before.hero.as_ref().map(|(id, _)| *id),
+        keys: crate::document_keys::RowKeys::new(writing.js_target),
         prioritize_image: writing.prioritize_image,
         image_priority_at: None,
         css: std::collections::HashMap::new(),
@@ -750,6 +744,7 @@ struct Walk<'r, 'w, S: Source> {
     /// `data-exact-frame` (host/web-js/document-scroll.js `markDocument`).
     page: SortedSet<ViewId>,
     hero: Option<ViewId>,
+    keys: crate::document_keys::RowKeys,
     prioritize_image: bool,
     image_priority_at: Option<usize>,
     /// A shared style's CSS, by the style's address: the nodes of a
@@ -937,6 +932,7 @@ impl<S: Source> Walk<'_, '_, S> {
             match name.as_str() {
                 "decoding" if element == "img" => {}
                 "aria-keyshortcuts" if exact_plan::shortcut::portable(value) => {}
+                "data-listitemkey" => attrs.push(self.keys.attr(id, &self.anchors, node, value)?),
                 // As the JavaScript runtime keeps it (focus.js `autofocusProp`): the browser
                 // focuses the served field at load, and a false one is kept for the agent's tree.
                 "autofocus" if self.tables.is_some() => attrs.push(if value == "true" {
@@ -1231,7 +1227,7 @@ impl<S: Source> Walk<'_, '_, S> {
 
     /// The comments at one place among a parent's children ([`Writing::anchors`]): region anchors, or a head's.
     fn anchor(&mut self, count: impl Fn(&exact_runner::Anchors) -> u32) {
-        let count = self.anchors.as_ref().map_or(0, count);
+        let count = self.tables.and(self.anchors.as_ref()).map_or(0, count);
         (0..count).for_each(|_| self.out.push_str("<!---->"));
     }
 

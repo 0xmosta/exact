@@ -4,7 +4,7 @@ use crate::instance::{Anchors, DocTree, DocTreeError};
 use exact_kernel::{PropId, PropValue};
 
 impl<D: DataSource> Runner<D> {
-    /// Where the JavaScript runtime keeps its region anchors in this tree's document.
+    /// The region anchors and virtualized wrapper keys of a JavaScript document.
     pub fn anchors(&self) -> Anchors {
         let anchors = self.tree.as_ref().map(|tree| tree.anchors(&self.plan));
         anchors.unwrap_or_default()

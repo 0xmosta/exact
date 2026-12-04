@@ -352,6 +352,7 @@ pub(crate) fn render_with_faults_at<D: DataSource + 'static, F: Fn() -> D>(
                     &tree,
                     &page.runner,
                     exact_web::document::Writing {
+                        js_target: ids == Ids::Any,
                         prioritize_image: true,
                         tables,
                         ..Default::default()

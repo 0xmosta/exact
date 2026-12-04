@@ -6,6 +6,7 @@ import { resolve } from 'node:path';
 import { need } from '../../scripts/coverage.mjs';
 import { chromium, suiteBrowser } from '../../scripts/agent-launch.mjs';
 import { renderedPages, warmRustRenderer } from './rendered-pages.mjs';
+import vectors from './served-keys.json';
 
 const chromeTest = need('chrome', chromium().unavailable);
 beforeAll(warmRustRenderer, 1_800_000);
@@ -478,7 +479,8 @@ const LIST = `routes nav
 
 component Page
   state shown = true
-  state items = ["a", "b"]
+  state items = [1000000000000000000000, 0.0000001]
+  state labels = ${JSON.stringify(vectors.ordinary.map(([, key]) => key))}
   state gone: string[] = []
   view
     column
@@ -488,7 +490,7 @@ component Page
         for item in items key=item
           column
             if shown
-              text item
+              text \`\${item}\`
         if shown
           text "after"
       list virtualized=true height=200 appearance="none" testId="empty"
@@ -498,9 +500,15 @@ component Page
           text item
         if shown
           text "after"
+      list virtualized=true height=200 appearance="none" testId="labels"
+        for item in labels key=item
+          text item height=20
+      column testId="ordinary"
+        for item in labels key=item
+          text item
 `;
 
-for (const how of ['js', 'rust']) chromeTest(`adopting a virtualized list ${how === 'js' ? "Bun's renderer" : 'the render host'} served makes no anchor`, async () => {
+for (const how of ['js', 'rust']) chromeTest(`adopting a virtualized list ${how === 'js' ? "Bun's renderer" : 'the render host'} served keeps its rows and anchors`, async () => {
   await renderedPages(LIST, async (_, html, dist) => {
     const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: req => {
       const path = new URL(req.url).pathname;
@@ -510,8 +518,16 @@ for (const how of ['js', 'rust']) chromeTest(`adopting a virtualized list ${how 
     try {
       const page = await browser.newPage({ viewport: { width: 390, height: 600 } });
       await page.addInitScript(watch);
+      await page.addInitScript(() => {
+        document.addEventListener('readystatechange', () => {
+          if (document.readyState !== 'interactive') return;
+          globalThis.servedRows = [...document.querySelectorAll('[data-listitemkey]')]
+            .map(row => [row, row.firstElementChild, row.dataset.listitemkey]);
+          globalThis.ordinaryRows = [...document.querySelector('[data-testid="ordinary"]').children];
+        });
+      });
       await page.goto(server.url.href);
-      await page.waitForFunction(() => !!globalThis.exact?.ready, null, { timeout: 10000 });
+      await page.waitForFunction(() => globalThis.exact?.ready === true, null, { timeout: 10000 });
       await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
       // Each list's children: `c` a region's anchor, `A` and `B` the window's own two, `r` a row, `s` a spacer and
       // `f` a fixed child.
@@ -520,7 +536,64 @@ for (const how of ['js', 'rust']) chromeTest(`adopting a virtualized list ${how 
         return [...list.childNodes].map(n => n === a ? 'A' : n === b ? 'B' : n.nodeType === 8 ? 'c'
           : n.getAttribute('role') === 'listitem' ? 'r' : n.hasAttribute('data-exact-list-spacer') ? 's' : 'f').join('').replaceAll('s', '');
       }));
+      expect(await page.evaluate(() => servedRows.slice(0, 2).map(([row, child, key]) =>
+        [key, row.isConnected && row.firstElementChild === child]))).toEqual([['n:1e+21', true], ['n:1e-7', true]]);
       expect([how, (await page.evaluate(() => __writes))['+<!---->'] ?? 0, lists]).toEqual([how, 0, ['cfcArrBcfc', 'cfcABcfc']]);
+      expect(await page.evaluate(() => servedRows.slice(2).map(([row, child, key]) =>
+        [key, row.isConnected && row.firstElementChild === child]))).toEqual(vectors.ordinary.map(([, , , key]) => [key, true]));
+      expect(await page.evaluate(() => ordinaryRows.map(row =>
+        [row.textContent, row.isConnected, row.hasAttribute('data-listitemkey')]))).toEqual(vectors.ordinary.map(([, key]) => [key, true, false]));
     } finally { await browser.close(); server.stop(true); }
   }, {}, {}, how);
+}, 240000);
+
+const LEGACY_LIST_KEYS = `routes nav
+  home "/" render=build activate=idle
+
+component Page
+  state items = ["-", "%2D"]
+  state selected = ""
+  action choose(item: string)
+    selected = item
+  view
+    column
+      list virtualized=true height=200 appearance="none"
+        for item in items key=item
+          button item press=choose(item)
+      text selected testId="selected"
+`;
+
+chromeTest('a legacy raw string key cannot take the place of a different escaped key', async () => {
+  await renderedPages(LEGACY_LIST_KEYS, async (_, html, dist) => {
+    const legacy = ['s:-', 's:%2D'];
+    let count = 0;
+    const served = html('').replace(/data-listitemkey="[^"]*"/g, () => `data-listitemkey="${legacy[count++]}"`);
+    expect(count).toBe(legacy.length);
+    const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: req => {
+      const path = new URL(req.url).pathname;
+      return path === '/' ? new Response(served, { headers: { 'content-type': 'text/html' } })
+        : new Response(Bun.file(resolve(dist, path.slice(1))));
+    } });
+    const browser = await suiteBrowser();
+    try {
+      const page = await browser.newPage({ viewport: { width: 390, height: 600 } });
+      await page.addInitScript(() => {
+        document.addEventListener('readystatechange', () => {
+          if (document.readyState !== 'interactive') return;
+          globalThis.legacyButtons = [...document.querySelectorAll('[data-listitemkey] button')];
+          globalThis.legacyButtons[1].click();
+        });
+      });
+      await page.goto(server.url.href);
+      await page.waitForFunction(() => globalThis.exact?.ready === true, null, { timeout: 10000 });
+      expect(await page.evaluate(() => ({
+        connected: legacyButtons.map(button => button.isConnected),
+        selected: document.querySelector('[data-testid="selected"]').textContent,
+        dropped: exact.journal.some(line => line.endsWith('document: an early click was dropped (its element is gone)')),
+      }))).toEqual({ connected: [false, false], selected: '', dropped: true });
+      expect(await page.getByRole('button').allTextContents()).toEqual(['-', '%2D']);
+      await page.getByRole('button', { name: '%2D', exact: true }).click();
+      await page.waitForFunction(() => document.querySelector('[data-testid="selected"]').textContent === '%2D', null, { timeout: 10000 });
+    } finally { await browser.close(); server.stop(true); }
+  });
 }, 240000);

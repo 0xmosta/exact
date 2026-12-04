@@ -41,8 +41,8 @@ pub(in crate::instance) trait ListState: std::fmt::Debug {
     /// `view`'s site within a mounted row, its row steps pushed on `path`.
     fn site(&self, view: ViewId, path: &mut Vec<InstanceStep>) -> Option<(NodesId, u32)>;
     fn reading(&self) -> Option<super::collection::ListReading>;
-    /// The mounted rows with the loop that owns their keys.
-    fn visit_rows(&self, visit: &mut dyn FnMut(exact_plan::RegionsId, &super::Row));
+    /// The mounted rows with their wrappers and the loop that owns their keys.
+    fn visit_rows(&self, visit: &mut dyn FnMut(exact_plan::RegionsId, ViewId, &super::Row));
     /// How many of its children are the fixed ones before its rows.
     fn fixed_split(&self) -> Option<usize>;
     /// The first view of its window, a spacer or a mounted row's wrapper: what follows the fixed views before its rows.
