@@ -882,32 +882,11 @@ impl Store {
         if let Some(why) = self.read_only() {
             return Err(why.into());
         }
-        if envelope.app_id != self.embedded.app_id {
-            return Err(format!(
-                "the head is for {}; this binary is {}",
-                envelope.app_id, self.embedded.app_id
-            ));
-        }
-        if let Some(app) = &envelope.stream.app {
-            if *app != self.embedded.app_id {
-                return Err(format!(
-                    "the head's stream is for {app}; this binary is {}",
-                    self.embedded.app_id
-                ));
-            }
-        }
-        if envelope.stream.compatibility_id != self.embedded.compatibility_id {
-            return Err(format!(
-                "the head is for cohort {}; this binary is {}",
-                envelope.stream.compatibility_id, self.embedded.compatibility_id
-            ));
-        }
-        if envelope.stream.channel != self.embedded.channel {
-            return Err(format!(
-                "the head is for channel {}; this binary is {}",
-                envelope.stream.channel, self.embedded.channel
-            ));
-        }
+        envelope.validate_stream(
+            &self.embedded.app_id,
+            &self.embedded.channel,
+            &self.embedded.compatibility_id,
+        )?;
         self.embedded.verify(envelope)?;
         // URL admission is part of every authenticated card, including a
         // card whose bytes are already embedded or present in a whole entry.

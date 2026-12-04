@@ -7,9 +7,12 @@
 
 use std::process::ExitCode;
 
+mod verify_head;
+
 const USAGE: &str = "usage:
   exact-bake compat <app-dir> --platform <ios|macos|linux|android|web> [--target <triple>] [--grants <text>] [--rust-grants <text>] [--settings <json>] [--json]
-  exact-bake graph <app.plan> <compat.json> <target> <app-dir> [--entry <name>]";
+  exact-bake graph <app.plan> <compat.json> <target> <app-dir> [--entry <name>]
+  exact-bake verify-head <request-json>  (framed heads on stdin, one JSON reply per head)";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -23,6 +26,13 @@ fn main() -> ExitCode {
         Some("graph") if args.len() == 7 && args[5] == "--entry" => {
             graph(&args[1], &args[2], &args[3], &args[4], Some(&args[6]))
         }
+        Some("verify-head") if args.len() == 2 => match verify_head::run(&args[1]) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("exact-bake verify-head: {error}");
+                ExitCode::from(1)
+            }
+        },
         _ => {
             eprintln!("{USAGE}");
             ExitCode::from(2)

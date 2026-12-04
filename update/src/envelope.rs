@@ -102,11 +102,20 @@ pub fn canonical_bytes(envelope_json: &str) -> Result<Vec<u8>, String> {
     let object = value
         .as_object()
         .ok_or_else(|| "the envelope is not a JSON object".to_string())?;
+    canonical_head(object).map(String::into_bytes)
+}
+
+fn canonical_head(object: &serde_json::Map<String, serde_json::Value>) -> Result<String, String> {
     let mut without = object.clone();
     without.remove("signature");
+    canonical_value(&serde_json::Value::Object(without))
+}
+
+/// Encode a JSON value in the envelope's canonical representation.
+pub fn canonical_value(value: &serde_json::Value) -> Result<String, String> {
     let mut out = String::new();
-    canonical(&serde_json::Value::Object(without), &mut out)?;
-    Ok(out.into_bytes())
+    canonical(value, &mut out)?;
+    Ok(out)
 }
 
 /// One value, canonically: sorted keys, no whitespace, integers only.
@@ -316,9 +325,8 @@ impl Envelope {
     /// Refuses: a body over [`MAX_ENVELOPE_BYTES`], anything that is not UTF-8
     /// JSON, an `exact` major this crate does not know, a missing or malformed
     /// `app.id`, `plan`, or `stream`, an asset index over
-    /// [`MAX_ASSET_INDEX_BYTES`], and a non-integer number anywhere (the
-    /// canonical-bytes rule). The index itself is read by
-    /// [`Envelope::read_index`].
+    /// [`MAX_ASSET_INDEX_BYTES`], and a non-integer number in the signed body.
+    /// The index itself is read by [`Envelope::read_index`].
     ///
     /// [`MAX_ENVELOPE_BYTES`]: crate::MAX_ENVELOPE_BYTES
     /// [`MAX_ASSET_INDEX_BYTES`]: crate::MAX_ASSET_INDEX_BYTES
@@ -332,15 +340,12 @@ impl Envelope {
         }
         let text =
             std::str::from_utf8(raw).map_err(|e| format!("the envelope is not UTF-8: {e}"))?;
-        // Canonicalizing here is the parse's own check that the head can be
-        // signed and verified at all: it refuses a non-integer number before
-        // anything downstream depends on the bytes.
-        let canonical = canonical_bytes(text)?;
         let value: serde_json::Value =
             serde_json::from_str(text).map_err(|e| format!("the envelope is not JSON: {e}"))?;
         let root = value
             .as_object()
             .ok_or_else(|| "the envelope is not a JSON object".to_string())?;
+        let canonical = canonical_head(root)?;
         let major = root
             .get("exact")
             .and_then(|v| v.as_u64())
@@ -463,7 +468,7 @@ impl Envelope {
         };
         Ok(Envelope {
             raw: raw.to_vec(),
-            digest: sha256_hex(&canonical),
+            digest: sha256_hex(canonical.as_bytes()),
             app_id,
             app_name: app.get("name").and_then(|v| v.as_str()).map(str::to_string),
             plan,
@@ -587,6 +592,41 @@ impl Envelope {
         }
         self.assets = Some(assets);
         self.plans = plans;
+        Ok(())
+    }
+
+    /// Check that the envelope names the binary's update stream (LLP 1030 D3a).
+    pub fn validate_stream(
+        &self,
+        app: &str,
+        channel: &str,
+        compatibility_id: &str,
+    ) -> Result<(), String> {
+        if self.app_id != app {
+            return Err(format!(
+                "the head is for {}; this binary is {app}",
+                self.app_id
+            ));
+        }
+        if let Some(declared) = &self.stream.app {
+            if declared != app {
+                return Err(format!(
+                    "the head's stream is for {declared}; this binary is {app}"
+                ));
+            }
+        }
+        if self.stream.compatibility_id != compatibility_id {
+            return Err(format!(
+                "the head is for cohort {}; this binary is {compatibility_id}",
+                self.stream.compatibility_id
+            ));
+        }
+        if self.stream.channel != channel {
+            return Err(format!(
+                "the head is for channel {}; this binary is {channel}",
+                self.stream.channel
+            ));
+        }
         Ok(())
     }
 

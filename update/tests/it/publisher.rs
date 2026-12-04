@@ -142,6 +142,15 @@ fn a_head_the_node_publisher_signed_verifies_with_the_manifests_key() {
 }
 
 #[test]
+fn historical_ed25519_spelling_keeps_the_same_signed_bytes() {
+    let bytes = include_bytes!("fixtures/publisher/historical-ed25519.json");
+    let head = Envelope::parse(bytes).unwrap();
+    assert_eq!(head.stream.seq, 1);
+    assert_eq!(head.digest, Envelope::parse(HEAD).unwrap().digest);
+    head.verify(&keys()).unwrap();
+}
+
+#[test]
 fn one_byte_changed_anywhere_is_refused() {
     // The seq: same length, still parses, no longer signed.
     let bumped = text().replacen("\"seq\":1", "\"seq\":2", 1);
