@@ -30,7 +30,6 @@ mod present;
 mod programs;
 #[cfg(target_os = "linux")]
 pub mod scanout;
-mod solid;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests;
 mod timing;
@@ -580,6 +579,27 @@ impl Wgpu {
             Program(usize),
         }
 
+        struct WgpuSolidPass<'a, 'b> {
+            pass: &'a mut ::wgpu::RenderPass<'b>,
+            edge: &'a ::wgpu::RenderPipeline,
+            solid: &'a ::wgpu::RenderPipeline,
+        }
+        impl super::solid::SolidPass for WgpuSolidPass<'_, '_> {
+            #[inline]
+            fn set_solid(&mut self, solid: bool) {
+                self.pass
+                    .set_pipeline(if solid { self.solid } else { self.edge });
+            }
+            #[inline]
+            fn set_scissor(&mut self, s: crate::instance::Scissor) {
+                self.pass.set_scissor_rect(s.x, s.y, s.width, s.height);
+            }
+            #[inline]
+            fn draw(&mut self, start: u32, end: u32) {
+                self.pass.draw(0..4, start..end);
+            }
+        }
+
         let load = match clear {
             Some([r, g, b, a]) => ::wgpu::LoadOp::Clear(::wgpu::Color { r, g, b, a }),
             None => ::wgpu::LoadOp::Load,
@@ -645,15 +665,12 @@ impl Wgpu {
                         Some(ActivePipeline::Program(0)) => Some(false),
                         _ => None,
                     };
-                    let after = solid::draw(
-                        &mut pass,
-                        &self.programs[0],
-                        &self.solid_pipeline,
-                        active_is_solid,
-                        s,
-                        start,
-                        run,
-                    );
+                    let mut solid_pass = WgpuSolidPass {
+                        pass: &mut pass,
+                        edge: &self.programs[0],
+                        solid: &self.solid_pipeline,
+                    };
+                    let after = super::solid::draw(&mut solid_pass, active_is_solid, s, start, run);
                     cur_pipeline = match after {
                         Some(true) => Some(ActivePipeline::Solid),
                         Some(false) => Some(ActivePipeline::Program(0)),
@@ -671,7 +688,12 @@ impl Wgpu {
                         cur_pipeline = Some(want);
                     }
                     if selected == Some(6) || selected == Some(7) {
-                        solid::draw_shadow(&mut pass, s, start, run);
+                        let mut solid_pass = WgpuSolidPass {
+                            pass: &mut pass,
+                            edge: &self.programs[0],
+                            solid: &self.solid_pipeline,
+                        };
+                        super::solid::draw_shadow(&mut solid_pass, s, start, run);
                     } else {
                         pass.draw(0..4, start..end);
                     }
@@ -1166,6 +1188,10 @@ impl Device for Wgpu {
             .remove(&texture)
             .ok_or_else(|| Error::Invalid("retired texture".into()))?;
         self.bind_groups.retire_texture(texture);
+        #[cfg(target_os = "macos")]
+        if let Some(window) = &self.window {
+            window.retire_texture(texture);
+        }
         self.retired_textures.push((removed.last, removed));
         self.completed()?;
         Ok(())
@@ -1176,6 +1202,10 @@ impl Device for Wgpu {
         self.wait(self.submitted)?;
         self.completed()?;
         self.bind_groups.clear();
+        #[cfg(target_os = "macos")]
+        if let Some(window) = &self.window {
+            window.clear_bindings();
+        }
         self.readback_buffer = None;
         for slot in &mut self.buffers {
             slot.viewports.truncate(1);

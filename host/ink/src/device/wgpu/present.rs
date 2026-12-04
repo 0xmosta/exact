@@ -9,6 +9,13 @@ pub(super) struct Window {
     _layer: Layer,
 }
 
+struct PresentSlot {
+    instances: ::wgpu::Buffer,
+    viewport: ::wgpu::Buffer,
+    last: Option<::wgpu::SubmissionIndex>,
+    bound: Option<(TextureId, ::wgpu::BindGroup)>,
+}
+
 struct Renderer {
     surface: ::wgpu::Surface<'static>,
     config: ::wgpu::SurfaceConfiguration,
@@ -18,13 +25,30 @@ struct Renderer {
     layout: ::wgpu::BindGroupLayout,
     sampler: ::wgpu::Sampler,
     white: ::wgpu::TextureView,
-    ring: [(
-        ::wgpu::Buffer,
-        ::wgpu::Buffer,
-        Option<::wgpu::SubmissionIndex>,
-    ); 3],
+    ring: [PresentSlot; 3],
     next: usize,
     layer: RenderLayer,
+}
+
+impl Window {
+    pub fn retire_texture(&self, id: TextureId) {
+        let renderer = self.renderer.clone();
+        let _ = self.thread.send(move || {
+            let mut renderer = renderer.lock().unwrap();
+            for slot in &mut renderer.ring {
+                if slot.bound.as_ref().is_some_and(|(bound, _)| *bound == id) {
+                    slot.bound = None;
+                }
+            }
+        });
+    }
+
+    pub fn clear_bindings(&self) {
+        let mut renderer = self.renderer.lock().unwrap();
+        for slot in &mut renderer.ring {
+            slot.bound = None;
+        }
+    }
 }
 
 impl Wgpu {
@@ -102,22 +126,21 @@ impl Wgpu {
             });
         failure(&self.errors)?;
         self.info.shaders_ms += started.elapsed().as_secs_f64() * 1000.;
-        let ring = std::array::from_fn(|_| {
-            (
-                self.device.create_buffer(&::wgpu::BufferDescriptor {
-                    label: Some("drawable instance"),
-                    size: 192,
-                    usage: ::wgpu::BufferUsages::VERTEX | ::wgpu::BufferUsages::COPY_DST,
-                    mapped_at_creation: false,
-                }),
-                self.device.create_buffer(&::wgpu::BufferDescriptor {
-                    label: Some("drawable viewport"),
-                    size: 16,
-                    usage: ::wgpu::BufferUsages::UNIFORM | ::wgpu::BufferUsages::COPY_DST,
-                    mapped_at_creation: false,
-                }),
-                None,
-            )
+        let ring = std::array::from_fn(|_| PresentSlot {
+            instances: self.device.create_buffer(&::wgpu::BufferDescriptor {
+                label: Some("drawable instance"),
+                size: 192,
+                usage: ::wgpu::BufferUsages::VERTEX | ::wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }),
+            viewport: self.device.create_buffer(&::wgpu::BufferDescriptor {
+                label: Some("drawable viewport"),
+                size: 16,
+                usage: ::wgpu::BufferUsages::UNIFORM | ::wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }),
+            last: None,
+            bound: None,
         });
         crate::counters::presentation_support(false, true);
         self.window = Some(Window {
@@ -169,7 +192,7 @@ impl Wgpu {
             let result = if show {
                 crate::device::apple::benchmark_painter(true);
                 crate::device::apple::benchmark_present(benchmark);
-                renderer.present(view, size, transaction)
+                renderer.present(texture, view, size, transaction)
             } else {
                 renderer.layer.cancel_repeat(benchmark);
                 Ok((renderer.queue.submit([]), None))
@@ -221,18 +244,32 @@ impl Wgpu {
 impl Renderer {
     fn present(
         &mut self,
+        source_id: TextureId,
         source: ::wgpu::TextureView,
         [width, height]: [u32; 2],
         transaction: bool,
     ) -> Result<(::wgpu::SubmissionIndex, Option<::wgpu::SurfaceTexture>)> {
         if self.config.width != width
             || self.config.height != height
-            || self.next == 0 && self.ring.iter().all(|s| s.2.is_none())
+            || self.next == 0 && self.ring.iter().all(|s| s.last.is_none())
         {
             self.config.width = width;
             self.config.height = height;
             self.surface.configure(&self.device, &self.config);
             self.layer.raw.setAllowsNextDrawableTimeout(true);
+        }
+        // Release stale TextureView references promptly when the compose target changes,
+        // before surface acquisition so Timeout/Occluded/Outdated paths also drop them.
+        if self
+            .ring
+            .iter()
+            .any(|slot| slot.bound.as_ref().is_some_and(|(id, _)| *id != source_id))
+        {
+            for slot in &mut self.ring {
+                if slot.bound.as_ref().is_some_and(|(id, _)| *id != source_id) {
+                    slot.bound = None;
+                }
+            }
         }
         // wgpu-hal honours presentsWithTransaction and waits until scheduled.
         self.layer.raw.setPresentsWithTransaction(transaction);
@@ -250,8 +287,8 @@ impl Renderer {
             }
             other => return Err(Error::Device(format!("acquire Metal surface: {other:?}"))),
         };
-        let (instances, viewport, last) = &mut self.ring[self.next];
-        if let Some(index) = last.take() {
+        let slot = &mut self.ring[self.next];
+        if let Some(index) = slot.last.take() {
             self.device
                 .poll(::wgpu::PollType::Wait {
                     submission_index: Some(index),
@@ -265,35 +302,61 @@ impl Renderer {
             [0., 0., width as f32, height as f32],
         );
         self.queue
-            .write_buffer(instances, 0, bytemuck::bytes_of(&instance));
+            .write_buffer(&slot.instances, 0, bytemuck::bytes_of(&instance));
         self.queue.write_buffer(
-            viewport,
+            &slot.viewport,
             0,
             bytemuck::cast_slice(&[width as f32, height as f32, 0., 0.]),
         );
-        let mut entries = vec![::wgpu::BindGroupEntry {
-            binding: 0,
-            resource: viewport.as_entire_binding(),
-        }];
-        for binding in [1, 2, 3, 4, 5, 7, 8] {
-            entries.push(::wgpu::BindGroupEntry {
-                binding,
-                resource: ::wgpu::BindingResource::TextureView(if [1, 3, 7].contains(&binding) {
-                    &self.white
-                } else {
-                    &source
-                }),
-            });
-        }
-        entries.push(::wgpu::BindGroupEntry {
-            binding: 6,
-            resource: ::wgpu::BindingResource::Sampler(&self.sampler),
-        });
-        let group = self.device.create_bind_group(&::wgpu::BindGroupDescriptor {
-            label: Some("ink drawable"),
-            layout: &self.layout,
-            entries: &entries,
-        });
+        let group = match &slot.bound {
+            Some((id, group)) if *id == source_id => group,
+            _ => {
+                let entries = [
+                    ::wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: slot.viewport.as_entire_binding(),
+                    },
+                    ::wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: ::wgpu::BindingResource::TextureView(&self.white),
+                    },
+                    ::wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: ::wgpu::BindingResource::TextureView(&source),
+                    },
+                    ::wgpu::BindGroupEntry {
+                        binding: 3,
+                        resource: ::wgpu::BindingResource::TextureView(&self.white),
+                    },
+                    ::wgpu::BindGroupEntry {
+                        binding: 4,
+                        resource: ::wgpu::BindingResource::TextureView(&source),
+                    },
+                    ::wgpu::BindGroupEntry {
+                        binding: 5,
+                        resource: ::wgpu::BindingResource::TextureView(&source),
+                    },
+                    ::wgpu::BindGroupEntry {
+                        binding: 6,
+                        resource: ::wgpu::BindingResource::Sampler(&self.sampler),
+                    },
+                    ::wgpu::BindGroupEntry {
+                        binding: 7,
+                        resource: ::wgpu::BindingResource::TextureView(&self.white),
+                    },
+                    ::wgpu::BindGroupEntry {
+                        binding: 8,
+                        resource: ::wgpu::BindingResource::TextureView(&source),
+                    },
+                ];
+                let created = self.device.create_bind_group(&::wgpu::BindGroupDescriptor {
+                    label: Some("ink drawable"),
+                    layout: &self.layout,
+                    entries: &entries,
+                });
+                &slot.bound.insert((source_id, created)).1
+            }
+        };
         let view = output.texture.create_view(&Default::default());
         let mut encoder = self.device.create_command_encoder(&Default::default());
         {
@@ -312,8 +375,8 @@ impl Renderer {
                 ..Default::default()
             });
             pass.set_pipeline(&self.pipeline);
-            pass.set_vertex_buffer(0, instances.slice(..));
-            pass.set_bind_group(0, &group, &[]);
+            pass.set_vertex_buffer(0, slot.instances.slice(..));
+            pass.set_bind_group(0, group, &[]);
             pass.draw(0..4, 0..1);
         }
         let index = self.queue.submit([encoder.finish()]);
@@ -323,7 +386,7 @@ impl Renderer {
             self.queue.present(output);
             None
         };
-        *last = Some(index.clone());
+        slot.last = Some(index.clone());
         self.next = (self.next + 1) % self.ring.len();
         Ok((index, output))
     }

@@ -177,6 +177,25 @@ impl Glyphs {
                 return Ok(cached);
             }
             None
+        } else if font.coords.len() <= 8 {
+            let mut stack = [0u32; 16];
+            stack[..8].copy_from_slice(&fixed_key);
+            for (dst, c) in stack[8..8 + font.coords.len()].iter_mut().zip(font.coords) {
+                *dst = *c as u16 as u32;
+            }
+            let slice = &stack[..8 + font.coords.len()];
+            if let Some(cached) = self.variable.get(slice).copied() {
+                if let Some(g) = cached {
+                    let atlas = if g.color {
+                        &mut self.color
+                    } else {
+                        &mut self.alpha
+                    };
+                    atlas.record_hit(g.entry.texture);
+                }
+                return Ok(cached);
+            }
+            Some(slice.to_vec())
         } else {
             let mut key = Vec::with_capacity(8 + font.coords.len());
             key.extend_from_slice(&fixed_key);

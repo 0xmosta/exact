@@ -23,18 +23,44 @@ impl PagePixels {
     pub fn dirty(&self) -> bool {
         self.dirty.is_some()
     }
+    #[cfg(test)]
     pub fn write(&mut self, origin: [u32; 2], size: [u32; 2], bytes: &[u8]) {
+        self.write_padded(origin, size, 0, bytes);
+    }
+
+    pub fn write_padded(&mut self, origin: [u32; 2], size: [u32; 2], padding: u32, pixels: &[u8]) {
         let stride = self.size[0] as usize * self.channels;
-        let row = size[0] as usize * self.channels;
-        for (y, bytes) in bytes.chunks_exact(row).enumerate() {
-            let at = (origin[1] as usize + y) * stride + origin[0] as usize * self.channels;
-            self.bytes[at..at + row].copy_from_slice(bytes);
+        let pad = padding as usize;
+        let pad_bytes = pad * self.channels;
+        let padded_w = size[0] as usize + 2 * pad;
+        let padded_h = size[1] as usize + 2 * pad;
+        let padded_row_bytes = padded_w * self.channels;
+        let row_bytes = size[0] as usize * self.channels;
+        let ox = origin[0] as usize * self.channels;
+        let oy = origin[1] as usize;
+        for dy in 0..pad {
+            let at = (oy + dy) * stride + ox;
+            self.bytes[at..at + padded_row_bytes].fill(0);
+        }
+        for (y, row) in pixels.chunks_exact(row_bytes).enumerate() {
+            let at = (oy + pad + y) * stride + ox;
+            if pad_bytes > 0 {
+                self.bytes[at..at + pad_bytes].fill(0);
+            }
+            self.bytes[at + pad_bytes..at + pad_bytes + row_bytes].copy_from_slice(row);
+            if pad_bytes > 0 {
+                self.bytes[at + pad_bytes + row_bytes..at + padded_row_bytes].fill(0);
+            }
+        }
+        for dy in (pad + size[1] as usize)..padded_h {
+            let at = (oy + dy) * stride + ox;
+            self.bytes[at..at + padded_row_bytes].fill(0);
         }
         let rect = [
             origin[0],
             origin[1],
-            origin[0] + size[0],
-            origin[1] + size[1],
+            origin[0] + padded_w as u32,
+            origin[1] + padded_h as u32,
         ];
         self.dirty = Some(match self.dirty {
             None => rect,
@@ -287,5 +313,25 @@ mod tests {
                 assert_eq!(upload.data[y * 6 + x], 79);
             }
         }
+    }
+
+    #[test]
+    fn write_padded_zeroes_border_pixels_over_reused_page_data() {
+        let mut page = PagePixels::new([8, 8], 1);
+        page.bytes.fill(0xff);
+        page.write_padded([1, 2], [3, 2], 1, &[10, 20, 30, 40, 50, 60]);
+        let upload = page.upload(TextureId(1)).unwrap();
+        assert_eq!((upload.origin, upload.size), ([1, 2], [5, 4]));
+        assert_eq!(
+            upload.data,
+            vec![
+                0, 0, 0, 0, 0, // top padding row
+                0, 10, 20, 30, 0, // row 0
+                0, 40, 50, 60, 0, // row 1
+                0, 0, 0, 0, 0, // bottom padding row
+            ]
+        );
+        // Untouched pixels outside the padded region stay intact.
+        assert_eq!(page.bytes[0], 0xff);
     }
 }

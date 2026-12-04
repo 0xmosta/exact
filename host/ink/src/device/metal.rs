@@ -1,8 +1,10 @@
 //! Direct Metal over the same instances and shader as wgpu. @ref LLP 1149 D5.2.
 use super::check_region;
+use super::solid;
 use super::texture_ids;
 use super::{Device, Error, Format, GpuTime, Info, Result, Submission, TextureDesc};
-use crate::instance::{flags, Bindings, Frame, Instance, Kind, TextureId};
+use crate::atlas::FxMap;
+use crate::instance::{flags, Bindings, Brush, Frame, Instance, Kind, Scissor, TextureId};
 use objc2::{
     rc::{autoreleasepool, Retained},
     runtime::ProtocolObject,
@@ -10,7 +12,7 @@ use objc2::{
 use objc2_metal::*;
 use std::{
     cell::Cell,
-    collections::{BTreeMap, HashMap, VecDeque},
+    collections::{BTreeMap, VecDeque},
     ptr::NonNull,
     rc::Rc,
     time::Instant,
@@ -41,17 +43,17 @@ struct Pending {
     receipt: Option<std::sync::mpsc::Receiver<Result<()>>>,
 }
 
-/// The spans whose GPU time is wanted (`Device::begin_gpu_span`). A pass is a
-/// `render` call's command buffer, timed by the start and end Metal reports for it:
+/// The spans whose GPU time is wanted (`Device::begin_gpu_span`). A timed
+/// command buffer reports its GPU start and end through
 /// <https://developer.apple.com/documentation/metal/mtlcommandbuffer/gpustarttime>.
 #[derive(Default)]
 struct Timing {
-    /// The open span's `render` submissions.
+    /// The open span's flushed command-buffer submission ids that contain render passes.
     open: Option<Vec<u64>>,
     /// The same of each ended span, oldest first.
     ended: VecDeque<Vec<u64>>,
     /// The GPU start and end of each of their completed command buffers, in milliseconds.
-    passes: HashMap<u64, (f64, f64)>,
+    passes: FxMap<u64, (f64, f64)>,
 }
 
 #[derive(Clone)]
@@ -72,17 +74,29 @@ pub struct Metal {
     queue: Retained<ProtocolObject<dyn MTLCommandQueue>>,
     pipeline: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
     replace_pipeline: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
+    flat_fill_pipeline: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
+    rounded_solid_pipeline: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
+    glyph_pipeline: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
+    mip_pipeline: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
+    #[cfg(test)]
+    pub(super) general_only: bool,
     sampler: Retained<ProtocolObject<dyn MTLSamplerState>>,
     repeat_sampler: Retained<ProtocolObject<dyn MTLSamplerState>>,
     buffers: [Buffer; 3],
     next_buffer: usize,
+    buffer_used: usize,
+    buffer_passes: usize,
     atlas_buffers: [Option<Buffer>; 3],
     next_atlas_buffer: usize,
     white_alpha: Texture,
     white_color: Texture,
-    textures: HashMap<TextureId, Texture>,
+    textures: FxMap<TextureId, Texture>,
     next_texture: u64,
     submitted: Submission,
+    flushed: Submission,
+    has_unflushed: bool,
+    open_command: Option<Retained<ProtocolObject<dyn MTLCommandBuffer>>>,
+    open_has_render: bool,
     done: Submission,
     pending: BTreeMap<u64, Pending>,
     retired_textures: Vec<Texture>,
@@ -122,7 +136,7 @@ impl Metal {
             let adapter = device.name().to_string();
             let device_ms = start.elapsed().as_secs_f64() * 1000.;
             let start = Instant::now();
-            let pipelines = setup::pipelines(&device, MTLPixelFormat::RGBA8Unorm)?;
+            let pipelines = setup::pipelines(&device)?;
             let shaders_ms = start.elapsed().as_secs_f64() * 1000.;
             pipelines.save();
             Self::from_parts(
@@ -177,17 +191,29 @@ impl Metal {
                 queue,
                 pipeline: pipelines.blend,
                 replace_pipeline: pipelines.replace,
+                flat_fill_pipeline: pipelines.flat_fill,
+                rounded_solid_pipeline: pipelines.rounded_solid,
+                glyph_pipeline: pipelines.glyph,
+                mip_pipeline: pipelines.mip,
+                #[cfg(test)]
+                general_only: false,
                 sampler,
                 repeat_sampler,
                 buffers,
                 next_buffer: 0,
+                buffer_used: 0,
+                buffer_passes: 0,
                 atlas_buffers: Default::default(),
                 next_atlas_buffer: 0,
                 white_alpha,
                 white_color,
-                textures: HashMap::new(),
+                textures: FxMap::default(),
                 next_texture: 1,
                 submitted: Submission(0),
+                flushed: Submission(0),
+                has_unflushed: false,
+                open_command: None,
+                open_has_render: false,
                 done: Submission(0),
                 pending: BTreeMap::new(),
                 retired_textures: Vec::new(),
@@ -253,7 +279,81 @@ impl Metal {
             .ok_or_else(|| Error::Device("command buffer allocation".into()))
     }
 
-    fn submit(
+    fn open_commands(&mut self) -> Result<Retained<ProtocolObject<dyn MTLCommandBuffer>>> {
+        if let Some(e) = &self.error {
+            return Err(e.clone());
+        }
+        if let Some(command) = &self.open_command {
+            return Ok(command.clone());
+        }
+        let command = self.commands()?;
+        self.open_command = Some(command.clone());
+        Ok(command)
+    }
+
+    fn defer(&mut self) -> Submission {
+        self.submitted.0 += 1;
+        self.has_unflushed = true;
+        self.submitted
+    }
+
+    fn flush(&mut self) -> Result<()> {
+        if let Some(e) = &self.error {
+            return Err(e.clone());
+        }
+        if !self.has_unflushed {
+            return Ok(());
+        }
+        let id = self.submitted;
+        self.flushed = id;
+        self.has_unflushed = false;
+        let command = self.open_command.take();
+        let has_render = std::mem::take(&mut self.open_has_render);
+        if self.buffer_passes > 0 {
+            self.buffers[self.next_buffer].last.set(id);
+            self.buffer_passes = 0;
+            self.buffer_used = 0;
+            self.next_buffer = (self.next_buffer + 1) % self.buffers.len();
+        }
+        if has_render {
+            if let Some(span) = &mut self.timing.open {
+                span.push(id.0);
+            }
+        }
+        #[cfg(target_os = "macos")]
+        let mut receipt = None;
+        if let Some(commands) = &command {
+            #[cfg(target_os = "macos")]
+            if let Some(thread) = &self.thread {
+                let cmd = present::Command(commands.clone());
+                match thread.send(move || {
+                    cmd.commit();
+                    Ok(())
+                }) {
+                    Ok(sent) => receipt = Some(sent),
+                    Err(e) => self.error = Some(e),
+                }
+            } else {
+                commands.commit();
+            }
+            #[cfg(not(target_os = "macos"))]
+            commands.commit();
+        }
+        self.pending.insert(
+            id.0,
+            Pending {
+                command,
+                #[cfg(target_os = "macos")]
+                receipt,
+            },
+        );
+        if let Some(e) = &self.error {
+            return Err(e.clone());
+        }
+        Ok(())
+    }
+
+    fn submit_immediate(
         &mut self,
         commands: Option<Retained<ProtocolObject<dyn MTLCommandBuffer>>>,
     ) -> Submission {
@@ -277,6 +377,7 @@ impl Metal {
             commands.commit();
         }
         self.submitted.0 += 1;
+        self.flushed = self.submitted;
         self.pending.insert(
             self.submitted.0,
             Pending {
@@ -328,16 +429,17 @@ impl Metal {
             }
             #[cfg(target_os = "macos")]
             if t.raw.storageMode() == MTLStorageMode::Managed {
-                let command = self.commands()?;
+                let raw = t.raw.clone();
+                let command = self.open_commands()?;
                 let blit = command
                     .blitCommandEncoder()
                     .ok_or_else(|| Error::Device("blit encoder".into()))?;
                 // SAFETY: a 2D texture has slice zero; the mip was checked above.
                 unsafe {
-                    blit.synchronizeTexture_slice_level(&t.raw, 0, level as usize);
+                    blit.synchronizeTexture_slice_level(&raw, 0, level as usize);
                 }
                 blit.endEncoding();
-                let s = self.submit(Some(command));
+                let s = self.defer();
                 self.textures.get_mut(&id).unwrap().last = s;
             }
             self.wait(self.last_use(id)?)?;
@@ -400,7 +502,11 @@ impl Device for Metal {
                 data.len(),
             );
         }
-        let s = self.submit(None);
+        let s = if self.has_unflushed {
+            self.defer()
+        } else {
+            self.submit_immediate(None)
+        };
         buffer.last.set(s);
         Ok(s)
     }
@@ -438,22 +544,21 @@ impl Device for Metal {
             return Err(Error::Invalid("texture upload length".into()));
         }
         #[cfg(target_os = "macos")]
-        if let Some(window) = &mut self.window {
+        if self.window.is_some() {
             if let Some(error) = &self.error {
                 return Err(error.clone());
             }
+            // Flush coalesced commands first so queue order on the worker is preserved.
+            self.flush()?;
             let command = self
                 .queue
                 .commandBuffer()
                 .ok_or_else(|| Error::Device("upload command buffer allocation".into()))?;
-            let receipt = window.upload(
-                self.textures.get(&id).unwrap(),
-                command.clone(),
-                origin,
-                size,
-                data,
-            )?;
+            let texture = self.textures.get(&id).unwrap();
+            let window = self.window.as_mut().unwrap();
+            let receipt = window.upload(texture, command.clone(), origin, size, data)?;
             self.submitted.0 += 1;
+            self.flushed = self.submitted;
             self.pending.insert(
                 self.submitted.0,
                 Pending {
@@ -465,9 +570,23 @@ impl Device for Metal {
             super::apple::trace_mark(c"texture upload submission", || self.submitted.0 as f64);
             return Ok(self.submitted);
         }
-        self.wait(self.last_use(id)?)?;
+        let last = self.last_use(id)?;
+        if last > self.flushed {
+            // An unflushed pass uses this texture; stage a GPU blit in submission order.
+            return self.upload_atlas(&[super::TextureUpload {
+                texture: id,
+                origin,
+                size,
+                data: data.to_vec(),
+            }]);
+        }
+        self.wait(last)?;
         upload(self.texture(id)?, origin, size, data);
-        let s = self.submit(None);
+        let s = if self.has_unflushed {
+            self.defer()
+        } else {
+            self.submit_immediate(None)
+        };
         self.textures.get_mut(&id).unwrap().last = s;
         Ok(s)
     }
@@ -477,26 +596,42 @@ impl Device for Metal {
     fn last_use(&self, id: TextureId) -> Result<Submission> {
         Ok(self.texture(id)?.last)
     }
+    fn orders_upload(&self, id: TextureId) -> Result<bool> {
+        Ok(self.texture(id)?.last > self.flushed)
+    }
     fn generate_mips(&mut self, id: TextureId) -> Result<Submission> {
         #[cfg(target_os = "macos")]
         let _trace = super::apple::Trace::new(c"mips encode");
         autoreleasepool(|_| {
             self.completed()?;
-            let t = self.texture(id)?;
-            if t.desc.format != Format::Rgba {
+            let desc = self.texture(id)?.desc;
+            if desc.format != Format::Rgba {
                 return Err(Error::Unsupported("alpha mip chain"));
             }
-            let command = self.commands()?;
-            if t.desc.width.is_power_of_two() && t.desc.height.is_power_of_two() {
+            let pot = desc.width.is_power_of_two() && desc.height.is_power_of_two();
+            // Pre-allocate all mip views before touching `open_command` so view
+            // allocation failure can never leave partially-encoded mip passes.
+            let views = if !pot && desc.levels() > 1 {
+                Some(Self::mip_views(self.texture(id)?)?)
+            } else {
+                None
+            };
+            let command = self.open_commands()?;
+            if pot {
+                let t = self.texture(id)?;
                 let blit = command
                     .blitCommandEncoder()
                     .ok_or_else(|| Error::Device("blit encoder".into()))?;
                 blit.generateMipmapsForTexture(&t.raw);
                 blit.endEncoding();
-            } else {
-                self.area_mips(t, &command)?;
+            } else if let Some(views) = &views {
+                if let Err(e) = self.area_mips(desc, views, &command) {
+                    self.open_command = None;
+                    self.error = Some(e.clone());
+                    return Err(e);
+                }
             }
-            let s = self.submit(Some(command));
+            let s = self.defer();
             self.textures.get_mut(&id).unwrap().last = s;
             Ok(s)
         })
@@ -531,7 +666,9 @@ impl Device for Metal {
                     "copy requires distinct textures of one format".into(),
                 ));
             }
-            let command = self.commands()?;
+            let command = self.open_commands()?;
+            let from = self.texture(source)?;
+            let to = self.texture(target)?;
             let blit = command
                 .blitCommandEncoder()
                 .ok_or_else(|| Error::Device("blit encoder".into()))?;
@@ -542,7 +679,7 @@ impl Device for Metal {
             );
             }
             blit.endEncoding();
-            let s = self.submit(Some(command));
+            let s = self.defer();
             for id in [source, target] {
                 self.textures.get_mut(&id).unwrap().last = s;
             }
@@ -574,6 +711,7 @@ impl Device for Metal {
                     "a shadow requires its border box in clip1".into(),
                 ));
             }
+            let mut prev_validated: Option<Bindings> = None;
             for batch in &frame.batches {
                 if batch.instances.start > batch.instances.end
                     || batch.instances.end as usize > frame.instances.len()
@@ -584,30 +722,54 @@ impl Device for Metal {
                 if s.width != 0 && s.height != 0 {
                     check_region(desc, [s.x, s.y], [s.width, s.height])?;
                 }
-                if texture_ids(batch.bindings).contains(&target) {
-                    return Err(Error::Invalid(
-                        "a render target cannot sample itself".into(),
-                    ));
+                if prev_validated != Some(batch.bindings) {
+                    if texture_ids(batch.bindings).contains(&target) {
+                        return Err(Error::Invalid(
+                            "a render target cannot sample itself".into(),
+                        ));
+                    }
+                    self.bindings(batch.bindings)?;
+                    prev_validated = Some(batch.bindings);
                 }
-                self.bindings(batch.bindings)?;
             }
+            // Coalesced passes share one instance buffer slot at disjoint offsets.
             let slot = self.next_buffer;
-            self.next_buffer = (slot + 1) % 3;
-            self.wait(self.buffers[slot].last.get())?;
             let bytes: &[u8] = bytemuck::cast_slice(&frame.instances);
-            if bytes.len() > self.buffers[slot].raw.length() {
-                self.buffers[slot] = self.create_buffer(bytes.len().next_power_of_two() as u64)?;
+            let mut offset = 0usize;
+            if !bytes.is_empty() {
+                if self.buffer_passes == 0 {
+                    self.wait(self.buffers[slot].last.get())?;
+                }
+                offset = self.buffer_used;
+                let needed = offset
+                    .checked_add(bytes.len())
+                    .ok_or_else(|| Error::Invalid("instance buffer size".into()))?;
+                if needed > self.buffers[slot].raw.length() {
+                    let capacity = needed.next_power_of_two();
+                    let replacement = self.create_buffer(capacity as u64)?;
+                    let old = std::mem::replace(&mut self.buffers[slot], replacement);
+                    if self.buffer_passes > 0 {
+                        self.retired_buffers.push(old);
+                    }
+                    self.buffer_used = 0;
+                    offset = 0;
+                }
+                // SAFETY: this slot completed (or was freshly allocated) and
+                // [offset..offset + bytes.len()] is disjoint from earlier passes in it.
+                unsafe {
+                    std::ptr::copy_nonoverlapping(
+                        bytes.as_ptr(),
+                        self.buffers[slot]
+                            .raw
+                            .contents()
+                            .as_ptr()
+                            .cast::<u8>()
+                            .add(offset),
+                        bytes.len(),
+                    );
+                }
             }
-            // SAFETY: this slot has completed; shared storage has capacity for
-            // every instance. The encoder retains it until command completion.
-            unsafe {
-                std::ptr::copy_nonoverlapping(
-                    bytes.as_ptr(),
-                    self.buffers[slot].raw.contents().as_ptr().cast::<u8>(),
-                    bytes.len(),
-                );
-            }
-            let command = self.commands()?;
+            let command = self.open_commands()?;
             let pass = MTLRenderPassDescriptor::new();
             let attachment = unsafe { pass.colorAttachments().objectAtIndexedSubscript(0) };
             attachment.setTexture(Some(&self.texture(target)?.raw));
@@ -641,62 +803,271 @@ impl Device for Metal {
             // holds the checked instance ranges, with a 192-byte descriptor stride.
             unsafe {
                 encoder.setVertexBytes_length_atIndex(NonNull::from(&viewport).cast(), 16, 0);
-                encoder.setVertexBuffer_offset_atIndex(Some(&self.buffers[slot].raw), 0, 1);
+                if !bytes.is_empty() {
+                    encoder.setVertexBuffer_offset_atIndex(
+                        Some(&self.buffers[slot].raw),
+                        offset,
+                        1,
+                    );
+                }
             }
+
+            #[derive(Clone, Copy, PartialEq, Eq)]
+            enum ActivePipeline {
+                General,
+                Replace,
+                FlatFill,
+                RoundedSolid,
+                Glyph,
+            }
+            #[derive(Clone, Copy, PartialEq, Eq)]
+            enum Class {
+                RoundedSolid,
+                Glyph,
+                Shadow,
+                General,
+            }
+            const CLIPS: u32 = flags::CLIP0 | flags::CLIP1 | flags::MASK;
+            const RR_SOLID: u32 = Kind::RoundedRect as u32 | ((Brush::Solid as u32) << 16);
+            const GLYPH_SOLID: u32 = Kind::Glyph as u32 | ((Brush::Solid as u32) << 16);
+            const SHADOW_SOLID: u32 = Kind::Shadow as u32 | ((Brush::Solid as u32) << 16);
+
+            struct MetalSolidPass<'a> {
+                encoder: &'a ProtocolObject<dyn MTLRenderCommandEncoder>,
+                edge: &'a ProtocolObject<dyn MTLRenderPipelineState>,
+                solid: &'a ProtocolObject<dyn MTLRenderPipelineState>,
+            }
+            impl solid::SolidPass for MetalSolidPass<'_> {
+                #[inline]
+                fn set_solid(&mut self, solid: bool) {
+                    self.encoder
+                        .setRenderPipelineState(if solid { self.solid } else { self.edge });
+                }
+                #[inline]
+                fn set_scissor(&mut self, s: Scissor) {
+                    self.encoder.setScissorRect(MTLScissorRect {
+                        x: s.x as usize,
+                        y: s.y as usize,
+                        width: s.width as usize,
+                        height: s.height as usize,
+                    });
+                }
+                #[inline]
+                fn draw(&mut self, start: u32, end: u32) {
+                    // SAFETY: start..end is within the validated instance buffer slice.
+                    unsafe {
+                        self.encoder
+                            .drawPrimitives_vertexStart_vertexCount_instanceCount_baseInstance(
+                                MTLPrimitiveType::TriangleStrip,
+                                0,
+                                4,
+                                (end - start) as usize,
+                                start as usize,
+                            );
+                    }
+                }
+            }
+
+            const TEXTURE_INDICES: [usize; 7] = [0, 1, 2, 3, 4, 6, 7];
+            let mut cur_pipeline: Option<ActivePipeline> = None;
+            let mut cur_scissor: Option<Scissor> = None;
+            let mut cur_textures: [Option<TextureId>; 7] = [None; 7];
+            let mut cur_repeat: Option<bool> = None;
             for batch in &frame.batches {
                 let s = batch.scissor;
                 if s.width == 0 || s.height == 0 || batch.instances.is_empty() {
                     continue;
                 }
-                encoder.setRenderPipelineState(if batch.replace {
-                    &self.replace_pipeline
-                } else {
-                    &self.pipeline
-                });
-                encoder.setScissorRect(MTLScissorRect {
-                    x: s.x as usize,
-                    y: s.y as usize,
-                    width: s.width as usize,
-                    height: s.height as usize,
-                });
-                // SAFETY: the slots are naga's build.rs bindings; sampled
-                // textures are live, format-checked and separate from the target.
-                unsafe {
-                    for (index, texture) in [0, 1, 2, 3, 4, 6, 7]
-                        .into_iter()
-                        .zip(self.bindings(batch.bindings)?)
-                    {
-                        encoder.setFragmentTexture_atIndex(Some(texture), index);
+                if cur_scissor != Some(s) {
+                    encoder.setScissorRect(MTLScissorRect {
+                        x: s.x as usize,
+                        y: s.y as usize,
+                        width: s.width as usize,
+                        height: s.height as usize,
+                    });
+                    cur_scissor = Some(s);
+                }
+                let classify = |i: &Instance| {
+                    #[cfg(test)]
+                    if self.general_only {
+                        return Class::General;
                     }
-                    encoder.setFragmentSamplerState_atIndex(
-                        Some(if batch.bindings.repeat {
-                            &self.repeat_sampler
-                        } else {
-                            &self.sampler
-                        }),
-                        0,
-                    );
-                    encoder.drawPrimitives_vertexStart_vertexCount_instanceCount_baseInstance(
-                        MTLPrimitiveType::TriangleStrip,
-                        0,
-                        4,
-                        batch.instances.len(),
-                        batch.instances.start as usize,
-                    );
+                    if batch.replace {
+                        return Class::General;
+                    }
+                    match i.kind_brush {
+                        RR_SOLID if i.flags == 0 => Class::RoundedSolid,
+                        GLYPH_SOLID if i.flags == 0 => Class::Glyph,
+                        SHADOW_SOLID if i.flags & !CLIPS == 0 => Class::Shadow,
+                        _ => Class::General,
+                    }
+                };
+                let mut pos = batch.instances.start as usize;
+                let batch_end = batch.instances.end as usize;
+                while pos < batch_end {
+                    let selected = classify(&frame.instances[pos]);
+                    let mut run_end = pos + 1;
+                    while run_end < batch_end && classify(&frame.instances[run_end]) == selected {
+                        run_end += 1;
+                    }
+                    let run = &frame.instances[pos..run_end];
+                    let start = pos as u32;
+                    let end = run_end as u32;
+                    match selected {
+                        Class::RoundedSolid => {
+                            let active_is_solid = match cur_pipeline {
+                                Some(ActivePipeline::FlatFill) => Some(true),
+                                Some(ActivePipeline::RoundedSolid) => Some(false),
+                                _ => None,
+                            };
+                            let mut solid_pass = MetalSolidPass {
+                                encoder: &encoder,
+                                edge: &self.rounded_solid_pipeline,
+                                solid: &self.flat_fill_pipeline,
+                            };
+                            let after =
+                                solid::draw(&mut solid_pass, active_is_solid, s, start, run);
+                            cur_pipeline = match after {
+                                Some(true) => Some(ActivePipeline::FlatFill),
+                                Some(false) => Some(ActivePipeline::RoundedSolid),
+                                None => cur_pipeline,
+                            };
+                        }
+                        Class::Glyph => {
+                            if cur_pipeline != Some(ActivePipeline::Glyph) {
+                                encoder.setRenderPipelineState(&self.glyph_pipeline);
+                                cur_pipeline = Some(ActivePipeline::Glyph);
+                            }
+                            if cur_textures[0] != Some(batch.bindings.glyph) {
+                                let tex = self.slot(batch.bindings.glyph, Format::Alpha)?;
+                                // SAFETY: slot 0 is `glyph_atlas` (`@binding(1)` -> index 0).
+                                unsafe {
+                                    encoder.setFragmentTexture_atIndex(Some(tex), 0);
+                                }
+                                cur_textures[0] = Some(batch.bindings.glyph);
+                            }
+                            if cur_repeat != Some(batch.bindings.repeat) {
+                                // SAFETY: sampler 0 is `filtering` (`@binding(6)`).
+                                unsafe {
+                                    encoder.setFragmentSamplerState_atIndex(
+                                        Some(if batch.bindings.repeat {
+                                            &self.repeat_sampler
+                                        } else {
+                                            &self.sampler
+                                        }),
+                                        0,
+                                    );
+                                }
+                                cur_repeat = Some(batch.bindings.repeat);
+                            }
+                            // SAFETY: validated instance range and glyph texture/sampler bound.
+                            unsafe {
+                                encoder
+                                    .drawPrimitives_vertexStart_vertexCount_instanceCount_baseInstance(
+                                        MTLPrimitiveType::TriangleStrip,
+                                        0,
+                                        4,
+                                        run.len(),
+                                        start as usize,
+                                    );
+                            }
+                        }
+                        Class::Shadow | Class::General => {
+                            let want = if batch.replace {
+                                ActivePipeline::Replace
+                            } else {
+                                ActivePipeline::General
+                            };
+                            if cur_pipeline != Some(want) {
+                                encoder.setRenderPipelineState(if batch.replace {
+                                    &self.replace_pipeline
+                                } else {
+                                    &self.pipeline
+                                });
+                                cur_pipeline = Some(want);
+                            }
+                            let ids = texture_ids(batch.bindings);
+                            for i in 0..7 {
+                                if cur_textures[i] != Some(ids[i]) {
+                                    let tex = match i {
+                                        0 | 2 => self.slot(ids[i], Format::Alpha)?,
+                                        5 => {
+                                            if ids[i].0 == 0 {
+                                                &*self.white_alpha.raw
+                                            } else {
+                                                &*self.texture(ids[i])?.raw
+                                            }
+                                        }
+                                        _ => self.slot(ids[i], Format::Rgba)?,
+                                    };
+                                    // SAFETY: slots match naga's build.rs bindings; textures are
+                                    // live, format-checked and separate from the target.
+                                    unsafe {
+                                        encoder.setFragmentTexture_atIndex(
+                                            Some(tex),
+                                            TEXTURE_INDICES[i],
+                                        );
+                                    }
+                                    cur_textures[i] = Some(ids[i]);
+                                }
+                            }
+                            if cur_repeat != Some(batch.bindings.repeat) {
+                                // SAFETY: sampler 0 is `filtering`.
+                                unsafe {
+                                    encoder.setFragmentSamplerState_atIndex(
+                                        Some(if batch.bindings.repeat {
+                                            &self.repeat_sampler
+                                        } else {
+                                            &self.sampler
+                                        }),
+                                        0,
+                                    );
+                                }
+                                cur_repeat = Some(batch.bindings.repeat);
+                            }
+                            if selected == Class::Shadow {
+                                let mut solid_pass = MetalSolidPass {
+                                    encoder: &encoder,
+                                    edge: &self.rounded_solid_pipeline,
+                                    solid: &self.flat_fill_pipeline,
+                                };
+                                solid::draw_shadow(&mut solid_pass, s, start, run);
+                            } else {
+                                // SAFETY: validated instance range and all bindings current.
+                                unsafe {
+                                    encoder
+                                        .drawPrimitives_vertexStart_vertexCount_instanceCount_baseInstance(
+                                            MTLPrimitiveType::TriangleStrip,
+                                            0,
+                                            4,
+                                            (end - start) as usize,
+                                            start as usize,
+                                        );
+                                }
+                            }
+                        }
+                    }
+                    pos = run_end;
                 }
             }
             encoder.endEncoding();
-            let s = self.submit(Some(command));
-            if let Some(span) = &mut self.timing.open {
-                span.push(s.0);
+            let s = self.defer();
+            self.open_has_render = true;
+            if !bytes.is_empty() {
+                self.buffer_used = offset + bytes.len();
+                self.buffer_passes += 1;
+                self.buffers[slot].last.set(s);
             }
-            self.buffers[slot].last.set(s);
             self.textures.get_mut(&target).unwrap().last = s;
+            let mut prev_marked: Option<Bindings> = None;
             for batch in &frame.batches {
-                for id in texture_ids(batch.bindings) {
-                    if id.0 != 0 {
-                        self.textures.get_mut(&id).unwrap().last = s;
+                if prev_marked != Some(batch.bindings) {
+                    for id in texture_ids(batch.bindings) {
+                        if id.0 != 0 {
+                            self.textures.get_mut(&id).unwrap().last = s;
+                        }
                     }
+                    prev_marked = Some(batch.bindings);
                 }
             }
             Ok(s)
@@ -711,14 +1082,24 @@ impl Device for Metal {
         if s > self.submitted {
             return Err(Error::Invalid("unknown submission".into()));
         }
+        if s > self.flushed && self.has_unflushed {
+            self.flush()?;
+        }
         if s <= self.completed()? {
             return Ok(());
         }
         while s > self.done {
+            // A coalesced flush records all of its calls under the last call's id.
+            let target = self
+                .pending
+                .range(s.0..)
+                .next()
+                .map(|(&id, _)| id)
+                .unwrap_or(s.0);
             #[cfg(target_os = "macos")]
             for id in self
                 .pending
-                .range(..=s.0)
+                .range(..=target)
                 .map(|(&id, _)| id)
                 .collect::<Vec<_>>()
             {
@@ -728,7 +1109,7 @@ impl Device for Metal {
             // command still covers it because uploads waited on their resource.
             if let Some(command) = self
                 .pending
-                .range(..=s.0)
+                .range(..=target)
                 .rev()
                 .find_map(|(_, pending)| pending.command.as_ref())
             {
@@ -811,12 +1192,16 @@ impl Device for Metal {
         if self.timing.open.is_some() {
             return Err(Error::Invalid("a GPU span is already open".into()));
         }
+        self.flush()?;
         self.timing.open = Some(Vec::new());
         Ok(())
     }
     fn end_gpu_span(&mut self) -> Result<()> {
-        let span = self.timing.open.take();
-        let span = span.ok_or_else(|| Error::Invalid("no GPU span is open".into()))?;
+        if self.timing.open.is_none() {
+            return Err(Error::Invalid("no GPU span is open".into()));
+        }
+        self.flush()?;
+        let span = self.timing.open.take().unwrap();
         self.timing.ended.push_back(span);
         Ok(())
     }

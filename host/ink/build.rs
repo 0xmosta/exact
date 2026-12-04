@@ -27,13 +27,26 @@ fn main() {
     )
     .expect("general shader constants");
 
-    let [vertex, fragment] = ["vs_main", "fs_main"].map(|name| {
-        module
-            .entry_points
-            .iter()
-            .position(|e| e.name == name)
-            .expect(name)
-    });
+    let [vertex, fragment, vs_flat_fill, fs_flat_fill, vs_glyph, fs_glyph, vs_rounded_solid, fs_rounded_solid, vs_mip, fs_mip] =
+        [
+            "vs_main",
+            "fs_main",
+            "vs_flat_fill",
+            "fs_flat_fill",
+            "vs_glyph",
+            "fs_glyph",
+            "vs_rounded_solid",
+            "fs_rounded_solid",
+            "vs_mip",
+            "fs_mip",
+        ]
+        .map(|name| {
+            module
+                .entry_points
+                .iter()
+                .position(|e| e.name == name)
+                .expect(name)
+        });
     let mut metal = msl::Options {
         lang_version: (2, 0),
         fake_missing_bindings: false,
@@ -89,8 +102,26 @@ fn main() {
     fs::write(
         out.join("metal_entries.rs"),
         format!(
-            "const VERTEX: &str = {:?};\nconst FRAGMENT: &str = {:?};\n",
-            entries[vertex], entries[fragment]
+            "const VERTEX: &str = {:?};\n\
+             const FRAGMENT: &str = {:?};\n\
+             const VS_FLAT_FILL: &str = {:?};\n\
+             const FS_FLAT_FILL: &str = {:?};\n\
+             const VS_GLYPH: &str = {:?};\n\
+             const FS_GLYPH: &str = {:?};\n\
+             const VS_ROUNDED_SOLID: &str = {:?};\n\
+             const FS_ROUNDED_SOLID: &str = {:?};\n\
+             const VS_MIP: &str = {:?};\n\
+             const FS_MIP: &str = {:?};\n",
+            entries[vertex],
+            entries[fragment],
+            entries[vs_flat_fill],
+            entries[fs_flat_fill],
+            entries[vs_glyph],
+            entries[fs_glyph],
+            entries[vs_rounded_solid],
+            entries[fs_rounded_solid],
+            entries[vs_mip],
+            entries[fs_mip],
         ),
     )
     .unwrap();

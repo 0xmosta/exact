@@ -71,7 +71,7 @@ impl Metal {
                 super::super::apple::trace_mark(c"atlas copies", || uploads.len() as f64);
                 drop(staging);
             }
-            let command = self.commands()?;
+            let command = self.open_commands()?;
             #[cfg(target_os = "macos")]
             let encoding = Trace::new(c"atlas copy encode");
             let encoder = command
@@ -90,7 +90,7 @@ impl Metal {
             encoder.endEncoding();
             #[cfg(target_os = "macos")]
             drop(encoding);
-            let s = self.submit(Some(command));
+            let s = self.defer();
             #[cfg(target_os = "macos")]
             super::super::apple::trace_mark(c"atlas submission", || s.0 as f64);
             buffer.last.set(s);

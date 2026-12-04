@@ -16,6 +16,7 @@ mod windows_library;
 #[cfg(exact_ink_metal)]
 pub mod metal;
 mod selected;
+mod solid;
 pub mod wgpu;
 pub use selected::Selected;
 

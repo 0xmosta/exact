@@ -38,36 +38,61 @@ fn library(
 pub(super) struct Pipelines {
     pub blend: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
     pub replace: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
+    pub flat_fill: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
+    pub rounded_solid: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
+    pub glyph: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
+    pub mip: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
     pub cached: bool,
     archive: Option<(Retained<ProtocolObject<dyn MTLBinaryArchive>>, PathBuf)>,
 }
 
+#[cfg(target_os = "macos")]
+pub(super) struct PresentPipeline {
+    pub pipeline: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
+    pub cached: bool,
+    archive: Option<(Retained<ProtocolObject<dyn MTLBinaryArchive>>, PathBuf)>,
+}
+
+fn save_archive(
+    cached: bool,
+    archive: &Option<(Retained<ProtocolObject<dyn MTLBinaryArchive>>, PathBuf)>,
+) {
+    #[cfg(target_os = "macos")]
+    let _trace = Trace::new(c"pipeline archive save");
+    let Some((archive, path)) = archive else {
+        return;
+    };
+    if cached {
+        return;
+    }
+    if let Some(dir) = path.parent() {
+        if std::fs::create_dir_all(dir).is_err() {
+            return;
+        }
+        #[cfg(target_os = "macos")]
+        if let Some(started) = process_started() {
+            sweep_temporary_archives(dir, path, started);
+        }
+    }
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let serial = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let temp = path.with_extension(format!("{}-{serial}.tmp", std::process::id()));
+    if archive.serializeToURL_error(&url(&temp)).is_ok() {
+        let _ = std::fs::rename(&temp, path);
+    }
+    let _ = std::fs::remove_file(temp);
+}
+
 impl Pipelines {
     pub fn save(&self) {
-        #[cfg(target_os = "macos")]
-        let _trace = Trace::new(c"pipeline archive save");
-        let Some((archive, path)) = &self.archive else {
-            return;
-        };
-        if self.cached {
-            return;
-        }
-        if let Some(dir) = path.parent() {
-            if std::fs::create_dir_all(dir).is_err() {
-                return;
-            }
-            #[cfg(target_os = "macos")]
-            if let Some(started) = process_started() {
-                sweep_temporary_archives(dir, path, started);
-            }
-        }
-        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        let serial = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let temp = path.with_extension(format!("{}-{serial}.tmp", std::process::id()));
-        if archive.serializeToURL_error(&url(&temp)).is_ok() {
-            let _ = std::fs::rename(&temp, path);
-        }
-        let _ = std::fs::remove_file(temp);
+        save_archive(self.cached, &self.archive);
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl PresentPipeline {
+    pub fn save(&self) {
+        save_archive(self.cached, &self.archive);
     }
 }
 
@@ -108,7 +133,9 @@ fn sweep_temporary_archives(dir: &Path, archive: &Path, started: std::time::Syst
     for entry in entries.flatten() {
         let name = entry.file_name();
         let name = name.to_string_lossy();
-        if !(name.starts_with(&prefix) || name.starts_with("pipelines-ink-metal-v2-"))
+        if !(name.starts_with(&prefix)
+            || name.starts_with("pipelines-ink-metal-v3-")
+            || name.starts_with("pipelines-ink-metal-v2-"))
             || !name.ends_with(".tmp")
         {
             continue;
@@ -134,6 +161,14 @@ fn sweep_temporary_archives(dir: &Path, archive: &Path, started: std::time::Syst
 pub(super) struct Builder {
     vertex: Retained<ProtocolObject<dyn MTLFunction>>,
     fragment: Retained<ProtocolObject<dyn MTLFunction>>,
+    vs_flat_fill: Retained<ProtocolObject<dyn MTLFunction>>,
+    fs_flat_fill: Retained<ProtocolObject<dyn MTLFunction>>,
+    vs_rounded_solid: Retained<ProtocolObject<dyn MTLFunction>>,
+    fs_rounded_solid: Retained<ProtocolObject<dyn MTLFunction>>,
+    vs_glyph: Retained<ProtocolObject<dyn MTLFunction>>,
+    fs_glyph: Retained<ProtocolObject<dyn MTLFunction>>,
+    vs_mip: Retained<ProtocolObject<dyn MTLFunction>>,
+    fs_mip: Retained<ProtocolObject<dyn MTLFunction>>,
     layout: Retained<MTLVertexDescriptor>,
     archive: Option<Retained<ProtocolObject<dyn MTLBinaryArchive>>>,
     path: Option<PathBuf>,
@@ -162,12 +197,21 @@ impl Builder {
         let library = library(device)?;
         #[cfg(target_os = "macos")]
         drop(load);
-        let vertex = library
-            .newFunctionWithName(&NSString::from_str(VERTEX))
-            .ok_or_else(|| Error::Device("ink vertex entry".into()))?;
-        let fragment = library
-            .newFunctionWithName(&NSString::from_str(FRAGMENT))
-            .ok_or_else(|| Error::Device("ink fragment entry".into()))?;
+        let func = |name: &str, label: &str| {
+            library
+                .newFunctionWithName(&NSString::from_str(name))
+                .ok_or_else(|| Error::Device(label.into()))
+        };
+        let vertex = func(VERTEX, "ink vertex entry")?;
+        let fragment = func(FRAGMENT, "ink fragment entry")?;
+        let vs_flat_fill = func(VS_FLAT_FILL, "ink flat fill vertex entry")?;
+        let fs_flat_fill = func(FS_FLAT_FILL, "ink flat fill fragment entry")?;
+        let vs_rounded_solid = func(VS_ROUNDED_SOLID, "ink rounded solid vertex entry")?;
+        let fs_rounded_solid = func(FS_ROUNDED_SOLID, "ink rounded solid fragment entry")?;
+        let vs_glyph = func(VS_GLYPH, "ink glyph vertex entry")?;
+        let fs_glyph = func(FS_GLYPH, "ink glyph fragment entry")?;
+        let vs_mip = func(VS_MIP, "ink mip vertex entry")?;
+        let fs_mip = func(FS_MIP, "ink mip fragment entry")?;
         let layout = MTLVertexDescriptor::new();
         // SAFETY: twelve attributes fit Metal's table; buffer 1 is separate
         // from naga's viewport at buffer 0. Each attribute occupies 16 bytes.
@@ -208,6 +252,14 @@ impl Builder {
         Ok(Self {
             vertex,
             fragment,
+            vs_flat_fill,
+            fs_flat_fill,
+            vs_rounded_solid,
+            fs_rounded_solid,
+            vs_glyph,
+            fs_glyph,
+            vs_mip,
+            fs_mip,
             layout,
             archive,
             path,
@@ -215,29 +267,21 @@ impl Builder {
         })
     }
 
-    pub fn make(
+    fn make_pair(
         &self,
         device: &ProtocolObject<dyn MTLDevice>,
+        vertex: &ProtocolObject<dyn MTLFunction>,
+        fragment: &ProtocolObject<dyn MTLFunction>,
+        with_layout: bool,
         format: MTLPixelFormat,
         blend: bool,
     ) -> Result<Retained<ProtocolObject<dyn MTLRenderPipelineState>>> {
-        #[cfg(target_os = "macos")]
-        let _trace = Trace::new(
-            match (self.strict, format == MTLPixelFormat::RGBA8Unorm, blend) {
-                (true, true, true) => c"boot RGBA blend",
-                (true, true, false) => c"boot RGBA replace",
-                (true, false, true) => c"boot BGRA blend",
-                (true, false, false) => c"boot BGRA replace",
-                (false, true, true) => c"pipeline RGBA blend",
-                (false, true, false) => c"pipeline RGBA replace",
-                (false, false, true) => c"pipeline BGRA blend",
-                (false, false, false) => c"pipeline BGRA replace",
-            },
-        );
         let desc = MTLRenderPipelineDescriptor::new();
-        desc.setVertexFunction(Some(&self.vertex));
-        desc.setFragmentFunction(Some(&self.fragment));
-        desc.setVertexDescriptor(Some(&self.layout));
+        desc.setVertexFunction(Some(vertex));
+        desc.setFragmentFunction(Some(fragment));
+        if with_layout {
+            desc.setVertexDescriptor(Some(&self.layout));
+        }
         // SAFETY: attachment zero exists; its format matches the target.
         let color = unsafe { desc.colorAttachments().objectAtIndexedSubscript(0) };
         color.setPixelFormat(format);
@@ -269,34 +313,77 @@ impl Builder {
         }
     }
 
+    pub fn make(
+        &self,
+        device: &ProtocolObject<dyn MTLDevice>,
+        format: MTLPixelFormat,
+        blend: bool,
+    ) -> Result<Retained<ProtocolObject<dyn MTLRenderPipelineState>>> {
+        #[cfg(target_os = "macos")]
+        let _trace = Trace::new(
+            match (self.strict, format == MTLPixelFormat::RGBA8Unorm, blend) {
+                (true, true, true) => c"boot RGBA blend",
+                (true, true, false) => c"boot RGBA replace",
+                (true, false, true) => c"boot BGRA blend",
+                (true, false, false) => c"boot BGRA replace",
+                (false, true, true) => c"pipeline RGBA blend",
+                (false, true, false) => c"pipeline RGBA replace",
+                (false, false, true) => c"pipeline BGRA blend",
+                (false, false, false) => c"pipeline BGRA replace",
+            },
+        );
+        self.make_pair(device, &self.vertex, &self.fragment, true, format, blend)
+    }
+
     pub fn rgba(&self, device: &ProtocolObject<dyn MTLDevice>) -> Result<Pipelines> {
+        let fmt = MTLPixelFormat::RGBA8Unorm;
         Ok(Pipelines {
-            blend: self.make(device, MTLPixelFormat::RGBA8Unorm, true)?,
-            replace: self.make(device, MTLPixelFormat::RGBA8Unorm, false)?,
+            blend: self.make(device, fmt, true)?,
+            replace: self.make(device, fmt, false)?,
+            flat_fill: self.make_pair(
+                device,
+                &self.vs_flat_fill,
+                &self.fs_flat_fill,
+                true,
+                fmt,
+                true,
+            )?,
+            rounded_solid: self.make_pair(
+                device,
+                &self.vs_rounded_solid,
+                &self.fs_rounded_solid,
+                true,
+                fmt,
+                true,
+            )?,
+            glyph: self.make_pair(device, &self.vs_glyph, &self.fs_glyph, true, fmt, true)?,
+            mip: self.make_pair(device, &self.vs_mip, &self.fs_mip, false, fmt, false)?,
             cached: self.strict,
             archive: self.archive.clone().zip(self.path.clone()),
         })
     }
 }
 
-pub(super) fn pipelines(
+pub(super) fn pipelines(device: &ProtocolObject<dyn MTLDevice>) -> Result<Pipelines> {
+    let path = cache_path(device);
+    let create = |strict| Builder::open(device, path.clone(), strict)?.rgba(device);
+    create(true).or_else(|_| create(false))
+}
+
+#[cfg(target_os = "macos")]
+pub(super) fn present_pipeline(
     device: &ProtocolObject<dyn MTLDevice>,
     format: MTLPixelFormat,
-) -> Result<Pipelines> {
+) -> Result<PresentPipeline> {
     let path = cache_path(device);
     let create = |strict| {
         let builder = Builder::open(device, path.clone(), strict)?;
-        if format == MTLPixelFormat::RGBA8Unorm {
-            builder.rgba(device)
-        } else {
-            let replace = builder.make(device, format, false)?;
-            Ok(Pipelines {
-                blend: replace.clone(),
-                replace,
-                cached: strict,
-                archive: builder.archive.zip(builder.path),
-            })
-        }
+        let pipeline = builder.make(device, format, false)?;
+        Ok(PresentPipeline {
+            pipeline,
+            cached: strict,
+            archive: builder.archive.zip(builder.path),
+        })
     };
     create(true).or_else(|_| create(false))
 }
@@ -311,7 +398,7 @@ pub(super) fn cache_path(device: &ProtocolObject<dyn MTLDevice>) -> Option<PathB
         .or_else(|| std::env::var_os("XDG_CACHE_HOME").map(|p| PathBuf::from(p).join("exact")))
         .or_else(|| std::env::var_os("HOME").map(|p| PathBuf::from(p).join(".cache/exact")))?;
     // Metal's driver ships with the OS. The key includes its build, the device
-    // and AIR; v2 identifies this pipeline and vertex layout. @ref LLP 1149 D14.
+    // and AIR; v3 identifies this pipeline set and vertex layout. @ref LLP 1149 D14.
     let os = NSProcessInfo::processInfo()
         .operatingSystemVersionString()
         .to_string();
@@ -320,7 +407,7 @@ pub(super) fn cache_path(device: &ProtocolObject<dyn MTLDevice>) -> Option<PathB
         hash = (hash ^ u64::from(b)).wrapping_mul(0x100000001b3);
     }
     Some(dir.join(format!(
-        "pipelines-ink-metal-v2-{}-{hash:016x}.bin",
+        "pipelines-ink-metal-v3-{}-{hash:016x}.bin",
         device.registryID()
     )))
 }
@@ -362,9 +449,9 @@ mod tests {
         );
         std::fs::create_dir_all(&dir.0).unwrap();
         let started = process_started().unwrap();
-        let archive = dir.0.join("pipelines-ink-metal-v2-test.bin");
-        let stale = dir.0.join("pipelines-ink-metal-v2-old.123-0.tmp");
-        let current = dir.0.join("pipelines-ink-metal-v2-test.124-0.tmp");
+        let archive = dir.0.join("pipelines-ink-metal-v3-test.bin");
+        let stale = dir.0.join("pipelines-ink-metal-v3-old.123-0.tmp");
+        let current = dir.0.join("pipelines-ink-metal-v3-test.124-0.tmp");
         let unrelated = dir.0.join("another.123-0.tmp");
         for path in [&archive, &stale, &current, &unrelated] {
             let file = std::fs::File::create(path).unwrap();

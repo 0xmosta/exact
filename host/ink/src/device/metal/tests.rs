@@ -269,3 +269,70 @@ fn four_atlas_batches_retire_a_busy_slot_and_trim_releases_the_ring() {
     assert!(busy_replaced && floor);
     assert_eq!(done, Submission(0));
 }
+
+#[test]
+fn coalesced_passes_share_one_command_buffer_and_wait_resolves_intermediate_submissions() {
+    let mut d = Metal::new().unwrap();
+    let mut targets = Vec::new();
+    for _ in 0..6 {
+        targets.push(d.create_target(4, 4).unwrap());
+    }
+    let copy_dst = d.create_target(4, 4).unwrap();
+    let img = d.create_texture(TextureDesc::rgba(4, 4)).unwrap();
+    d.upload_texture(img, [0, 0], [4, 4], &[40, 80, 120, 255].repeat(16))
+        .unwrap();
+
+    // Encode 6 render passes (more than the 3-slot ring) plus a copy and an
+    // upload to an unflushed texture into one coalesced command buffer.
+    let mut submissions = Vec::new();
+    for (idx, &target) in targets.iter().enumerate() {
+        let mut enc = Encoder::new(4, 4);
+        enc.push(
+            Instance::rounded(
+                [0., 0., 4., 4.],
+                [0.; 4],
+                [(idx as f32 + 1.) / 8., 0.25, 0.5, 1.0],
+            ),
+            Bindings::default(),
+        )
+        .unwrap();
+        submissions.push(d.render(&enc.finish(), target, Some([0.; 4])).unwrap());
+    }
+    let copy_sub = d
+        .copy_region(targets[3], [0, 0], copy_dst, [0, 0], [4, 4])
+        .unwrap();
+    assert!(d.orders_upload(targets[0]).unwrap());
+    let overwrite_sub = d
+        .upload_texture(targets[0], [0, 0], [4, 4], &[9, 18, 27, 255].repeat(16))
+        .unwrap();
+
+    assert!(d.has_unflushed);
+    assert!(d.open_command.is_some());
+    assert!(d.flushed < submissions[0]);
+    assert!(overwrite_sub > copy_sub);
+
+    // Waiting on an intermediate submission flushes and completes without hanging.
+    d.wait(submissions[2]).unwrap();
+    assert!(!d.has_unflushed);
+    assert!(d.open_command.is_none());
+    assert!(d.completed().unwrap() >= overwrite_sub);
+
+    assert_eq!(d.readback(targets[0]).unwrap(), [9, 18, 27, 255].repeat(16));
+    assert_eq!(
+        d.readback(copy_dst).unwrap(),
+        d.readback(targets[3]).unwrap()
+    );
+    for (idx, &target) in targets.iter().enumerate().skip(1) {
+        let expected_r = (((idx as f32 + 1.) / 8.) * 255.0).round() as u8;
+        let pixels = d.readback(target).unwrap();
+        assert!(
+            pixels
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .all(|p| p[0].abs_diff(expected_r) <= 1 && p[3] == 255),
+            "target {idx}: {:?}",
+            &pixels[..4]
+        );
+    }
+}
