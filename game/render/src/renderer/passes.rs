@@ -478,7 +478,7 @@ impl<const ASSETS: bool> RendererWithAssets<ASSETS> {
         state.draws += hulls.draws;
         state.hull_instances += hulls.instances;
         state.hull_triangles += hulls.triangles;
-        if frame::has_sky(frame, self.sky_ready) {
+        if !state.skip_sky && frame::has_sky(frame, self.sky_ready) {
             pass.set_pipeline(if state.direct {
                 self.pipelines.sky_direct(&self.device)
             } else {

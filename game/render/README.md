@@ -54,7 +54,12 @@ moderate is `Serious`. A hook can adapt with `Hooks::max_fps`; the lower non-zer
 of it and `Game::max_fps` caps drawing. Register entities through `entities()`
 to get tick-interpolated `FrameView::pose`. Use
 `Pipelines<T>` for asynchronous candidate validation, `Needs::PENDING` until ready,
-and `error()` for a named rejected replacement. Never step or mutate the simulation.
+and `error()` for a named rejected replacement. Hooks that draw their own sky can
+override `skip_sky() -> true` (`frame.inverse_view_proj` stays populated). Hooks
+whose output always has alpha one can override `opaque_output() -> true` for
+opaque presentation. Hooks whose shaders never read `frame.irradiance` can
+override `reads_irradiance() -> false` to skip unused SH9 projection when no
+engine geometry draws. Never step or mutate the simulation.
 
 For incremental preparation, set `Hooks::ALLOWANCE` to the maximum number of
 bounded units one call may complete (LLP 1182.000 D6). Keep an ordered queue
@@ -791,7 +796,11 @@ renders a 32² RGBA16F cube whose six mips hold GGX-prefiltered radiance, roughn
 Diffuse SH follows every change; the cube is prefiltered again only when a colour
 moves more than 2% from the colours it was filtered from, or after the sky holds
 still for 30 frames, when it is made exact. A dusk dimming 0.1% a tick prefilters
-about once per 20 ticks instead of every tick.
+about once per 20 ticks instead of every tick. Both the 36 prefilter passes and
+SH9 projection are skipped on frames with no consumer (prefilter needs engine
+specular geometry; SH9 needs engine geometry or hooks with `reads_irradiance()`),
+leaving cached state dirty so the first consuming frame catches up under the
+same drift and settle rules.
 Primitive and model shaders share `ibl.wgsl`: split-sum specular samples the cube at
 the reflected direction and `roughness × 5` and scales it by Karis's analytic
 environment BRDF; diffuse is SH irradiance × base × (1 − metallic) × (1 − specular).
