@@ -146,7 +146,7 @@ pub mod router;
 pub use crate::list_api::{ListTextPolicy, ListTextPosition};
 mod revalidation;
 mod settlement;
-pub(crate) use settlement::zero;
+pub(crate) use resources::zero;
 mod sockets;
 pub use sockets::{SocketBuffer, SocketPublished, SocketReader, SocketState};
 mod activities;
