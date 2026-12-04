@@ -128,6 +128,7 @@ pub fn compile_path_advised(
         profile,
         Some((&selection, &mut warnings)),
         None,
+        &mut refused,
     );
     let mut omitted = selection.omitted();
     if !refused.errors.is_empty() {
@@ -191,6 +192,36 @@ mod scratch;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn advised_returns_the_plan_and_fresh_surface_findings_separately() {
+        let dir =
+            super::scratch::Scratch::new(format!("contract-advice-surface-{}", std::process::id()));
+        std::fs::create_dir(dir.join(".shells")).unwrap();
+        std::fs::write(
+            dir.join(".shells/surfaces.json"),
+            r#"{"world":[{"name":"seed"}]}"#,
+        )
+        .unwrap();
+        let path = dir.join("app.contract");
+        std::fs::write(
+            &path,
+            "component App\n  view\n    canvas surface=world(level=2)\n",
+        )
+        .unwrap();
+
+        let advised = compile_path_advised(
+            &path,
+            false,
+            contract_lower::Profile::Web,
+            contract_lower::MAX_WARNINGS,
+        );
+        assert!(advised.compiled.0.is_ok());
+        let surfaces = advised.surfaces.unwrap();
+        assert_eq!(surfaces.newer, None);
+        assert_eq!(surfaces.findings.len(), 1);
+        assert_eq!(surfaces.findings[0].id, "analyze-surface-arguments");
+    }
 
     #[test]
     fn shared_loading_keeps_the_independent_passes_results() {

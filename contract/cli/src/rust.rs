@@ -106,7 +106,8 @@ pub fn compile_path_for_rust(
         .flat_map(crate::modules::records)
         .map(|shape| shape.name)
         .collect();
-    let (plan, _) = crate::compile_loaded(
+    let mut refused = crate::sources::Refused::default();
+    let compiled = crate::compile_loaded(
         path,
         &app_root,
         &crate::reach::ManifestScope::main(&app_root),
@@ -117,7 +118,9 @@ pub fn compile_path_for_rust(
         contract_lower::Profile::Web,
         None,
         None,
-    )?;
+        &mut refused,
+    );
+    let (plan, _) = refused.join(compiled)?;
     Ok((plan, call_records))
 }
 

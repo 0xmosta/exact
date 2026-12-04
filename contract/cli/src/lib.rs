@@ -443,14 +443,10 @@ pub fn compile_path_source(path: &Path, src: &str) -> Result<Plan, CompileError>
         .map(|(plan, _)| plan)
         .map_err(first)
 }
-/// At most this many diagnostics from one compile, except retired spellings.
+/// Error limit for passes that bound their independent diagnostics.
 pub const MAX_DIAGNOSTICS: usize = 20;
-/// Compile a file by path, as [`compile_path`] does, and report every
-/// independent refusal rather than the first: within a pass each
-/// declaration, statement, element and attribute is checked whatever its
-/// neighbours' fate, a misspelled or mistyped call site comes before what
-/// it broke, and a pass runs only when the ones before it succeeded. At
-/// most [`MAX_DIAGNOSTICS`], except retired spellings, which are all reported.
+/// Compile a file as [`compile_path`] does, collecting independent refusals in
+/// each pass. Later passes run when their prerequisites hold.
 /// `mapped` also returns the development map.
 pub fn compile_path_all(
     path: &Path,
@@ -900,7 +896,17 @@ fn compile_path_warned(
         });
         let warned = selection.as_ref().map(|selection| (selection, &mut own));
         compile_loaded(
-            path, &app_root, &manifest, file, sources, mapped, surfaces, profile, warned, watch,
+            path,
+            &app_root,
+            &manifest,
+            file,
+            sources,
+            mapped,
+            surfaces,
+            profile,
+            warned,
+            watch,
+            &mut refused,
         )
     });
     // A warning about a program some of which was refused may be about what
@@ -923,12 +929,10 @@ fn compile_loaded(
     profile: contract_lower::Profile,
     warned: Option<(&contract_lower::WarningSelection, &mut Vec<CompileError>)>,
     watch: Option<rerun::WatchOutput>,
+    refused: &mut sources::Refused,
 ) -> Result<(Plan, Option<SourceMap>), Vec<CompileError>> {
-    let views = native::check(&file, app_root, profile).map_err(|all| {
-        all.into_iter()
-            .map(|e| sources.resolve(e))
-            .collect::<Vec<_>>()
-    })?;
+    debug_assert!(refused.data_words.is_empty());
+    let views = native::check(&file, app_root, profile, &sources, &mut refused.data_words)?;
     let _declared = contract_lower::DeclaredViews::set(
         (views.iter())
             .map(|v| (v.tag.clone(), v.declared.clone()))
@@ -981,7 +985,8 @@ fn compile_loaded(
         mapped,
         profile,
         warned.as_ref().map(|(selection, _)| (*selection, &mut own)),
-        watch,
+        // A refused entry leaves Cargo's watch scan to find image paths from source.
+        watch.filter(|_| refused.data_words.is_empty()),
     );
     if let Some((_, warned)) = warned {
         warned.extend(own.into_iter().map(|e| sources.resolve(e)));

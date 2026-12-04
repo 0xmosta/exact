@@ -157,11 +157,15 @@ fn report_all(
         let all: Vec<String> = errors.iter().chain(warnings).map(|e| e.to_json()).collect();
         println!("[{}]", all.join(","));
     } else {
-        for error in errors {
-            eprintln!("{error}{}", contract::excerpt(error));
-        }
+        print_errors(errors);
     }
     ExitCode::from(code)
+}
+
+fn print_errors(errors: &[contract::CompileError]) {
+    for error in errors {
+        eprintln!("{error}{}", contract::excerpt(error));
+    }
 }
 
 fn report_compile(
@@ -348,6 +352,22 @@ fn build(options: &Options) -> ExitCode {
             .collect(),
     };
     refused.extend(crate::ambient::check(Path::new(input)));
+    let mut words = 0;
+    if let Err(errors) = &compiled {
+        // Undeclared `data-*` words lead `compiled` (`Refused::join`) and stay
+        // outside `MAX_DIAGNOSTICS`, so text and JSON prepend them to what the
+        // build reports once those words are declared.
+        words = errors
+            .iter()
+            .take_while(|e| e.id == "bake-undeclared-data")
+            .count();
+        debug_assert!(errors[words..]
+            .iter()
+            .all(|e| e.id != "bake-undeclared-data"));
+        if !json {
+            print_errors(&errors[..words]);
+        }
+    }
     if !json && !errors_only {
         for finding in &clocks {
             eprintln!("{}", crate::warning(finding.clone()));
@@ -389,14 +409,17 @@ fn build(options: &Options) -> ExitCode {
         Ok(_) if !refused.is_empty() => return report(&refused, 1),
         Ok(compiled) => compiled,
         Err(mut errors) => {
+            let compile_refused = errors.len() > words;
             errors.extend(refused);
-            if !errors
-                .iter()
-                .any(|e| contract_syntax::migrate::is_retired(&e.id))
+            if compile_refused
+                && !errors[words..]
+                    .iter()
+                    .any(|e| contract_syntax::migrate::is_retired(&e.id))
             {
-                errors.truncate(contract::MAX_DIAGNOSTICS);
+                errors.truncate(words + contract::MAX_DIAGNOSTICS);
             }
-            return report(&errors, 1);
+            let start = if json { 0 } else { words };
+            return report(&errors[start..], 1);
         }
     };
     let report_output_error = |error| report_all(&[error], &warnings, json, 1);
