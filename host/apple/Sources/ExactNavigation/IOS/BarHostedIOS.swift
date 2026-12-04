@@ -93,7 +93,7 @@ final class HostedItemView: UIView {
         // A bar item stays bar-sized at the accessibility text sizes, where a long press shows it
         // larger (LLP 1141.004 D3); UIKit shows the viewer only at those sizes.
         addInteraction(UILargeContentViewerInteraction())
-        registerForTraitChanges([UITraitLayoutDirection.self]) { (view: HostedItemView, _) in view.setNeedsLayout() }
+        registerForTraitChanges([UITraitLayoutDirection.self, UITraitDisplayScale.self]) { (view: HostedItemView, _) in view.setNeedsLayout() }
     }
     required init?(coder: NSCoder) { nil }
 
@@ -258,7 +258,11 @@ final class HostedItemView: UIView {
         case .trailing?: rtl ? 0 : slack
         case nil: max(0, slack) / 2
         }
-        let frame = CGRect(x: x, y: (bounds.height - size.height) / 2, width: size.width, height: size.height)
+        // UIKit puts the item's edges on whole pixels, so an item an odd number of pixels taller or wider than
+        // the element would centre it on a half: the stand is on the grid its element is drawn from (PixelGridIOS)
+        let scale = traitCollection.displayScale
+        let frame = CGRect(x: PixelGrid.round(x, scale: scale), y: PixelGrid.round((bounds.height - size.height) / 2, scale: scale),
+                           width: size.width, height: size.height)
         if stand.frame != frame { stand.frame = frame }
         readout?.accessibilityFrameInContainerSpace = bounds
     }
@@ -275,7 +279,6 @@ final class BarHosted: LiftedNodes {
         let view: HostedItemView
         let parentID: UInt32
         weak var route: RouteController?
-        var room: CGSize
         /// The name the overflow menu's entry was made from (`name`).
         var menu = ""
     }
@@ -294,8 +297,11 @@ final class BarHosted: LiftedNodes {
     func item(_ i: HeaderShape.Item, in c: RouteController) -> UIBarButtonItem {
         let node = presenter.views[i.id]
         if let entry = hosted[i.id], entry.view.node === node {
-            hosted[i.id]?.route = c
+            let moved = entry.route !== c
+            if moved { hosted[i.id]?.route = c }
             style(i)
+            // Its room is another bar's
+            if moved { presenter.owners.publish() }
             return entry.item
         }
         release(i.id)
@@ -306,7 +312,8 @@ final class BarHosted: LiftedNodes {
         view.stand.addSubview(node)
         NodeView.containerMoves -= 1
         presenter.flats.containerChanged(parent.id)
-        let entry = Hosted(item: UIBarButtonItem(customView: view), view: view, parentID: parent.id, route: c, room: room(in: c))
+        presenter.regrid(node)
+        let entry = Hosted(item: UIBarButtonItem(customView: view), view: view, parentID: parent.id, route: c)
         hosted[i.id] = entry
         style(i)
         _ = view.refit()
@@ -342,31 +349,26 @@ final class BarHosted: LiftedNodes {
         entry.item.menuRepresentation = name.isEmpty ? nil : UIAction(title: name, attributes: .disabled) { _ in }
     }
 
-    /// The room the bar gives a readout: a third of its width, so a leading
-    /// and a trailing one leave a third for an inline title, and a bar
-    /// item's height.
-    private func room(in c: RouteController?) -> CGSize {
-        // A bar not laid out yet has no width: the viewport's stands in.
-        let bar = c?.navigationController?.navigationBar.bounds.width ?? 0
-        let width = bar > 0 ? bar : presenter.viewport.bounds.width
-        return CGSize(width: max(0, width / 3), height: Self.height)
+    /// The bar that shows `route`'s items: its stack's, or that of the stack it is arriving in.
+    private func bar(for route: RouteController?) -> UINavigationBar? {
+        guard let route, let stack = route.navigationController ?? route.arriving else { return nil }
+        return navigation.shownBar(of: stack)
     }
 
-    /// `c`'s bar shows the hosted items `ids`: each other one of its own goes
-    /// back, and a kept one is given its block again when the bar's width
-    /// changed.
+    /// The width the bar gives a readout: a third of its own, so a leading
+    /// and a trailing one leave a third for an inline title.
+    private func room(in route: RouteController?) -> CGFloat {
+        // A bar not laid out yet has no width: the viewport's stands in.
+        let width = bar(for: route)?.bounds.width ?? 0
+        return max(0, (width > 0 ? width : presenter.viewport.bounds.width) / 3)
+    }
+
+    /// `c`'s bar shows the hosted items `ids`: each other one of its own goes back.
     func show(_ ids: [UInt32], in c: RouteController) {
         for (id, entry) in hosted where (entry.route === c || entry.route == nil) && !ids.contains(id) { release(id) }
-        var moved = false
-        for id in ids {
-            guard let entry = hosted[id] else { continue }
-            let room = room(in: c)
-            if room != entry.room { hosted[id]?.room = room; moved = true }
-        }
         refit(ids.compactMap { hosted[$0] })
         // The projection has made the native controls of what it lifted (`ControlHost.syncShown`).
         for id in ids { name(id) }
-        if moved { presenter.owners.publish() }
     }
 
     /// Each item follows its element's laid-out size. One whose element gains
@@ -378,7 +380,7 @@ final class BarHosted: LiftedNodes {
             let showed = entry.view.shows
             guard entry.view.refit() else { continue }
             guard entry.view.shows != showed else {
-                entry.route?.navigationController?.navigationBar.setNeedsLayout()
+                bar(for: entry.route)?.setNeedsLayout()
                 continue
             }
             if showed { entry.view.keepPicture() } else { entry.view.dropPicture() }
@@ -408,9 +410,9 @@ final class BarHosted: LiftedNodes {
     func ended(_ c: RouteController) { owed.remove(ObjectIdentifier(c)) }
 
     /// The blocks the hosted elements are laid out in: their content's size,
-    /// at most the room the bar gives.
+    /// at most the bar's current room and a bar item's height.
     var blocks: [UInt32: HostBlock] {
-        hosted.mapValues { HostBlock(width: .fit($0.room.width), height: .fit($0.room.height)) }
+        hosted.mapValues { HostBlock(width: .fit(room(in: $0.route)), height: .fit(Self.height)) }
     }
 
     /// The element of `id` back in its parent, at its place, and its item gone.
@@ -420,6 +422,7 @@ final class BarHosted: LiftedNodes {
         if node.superview === entry.view.stand {
             if let parent, presenter.views[parent.id] === parent, presenter.views[node.id] === node {
                 putBack(node, into: parent)
+                presenter.regrid(node)
                 // A spinner in it is the page's again
                 presenter.controls.barReadoutChanged()
             } else {

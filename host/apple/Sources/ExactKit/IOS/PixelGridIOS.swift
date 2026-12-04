@@ -27,7 +27,7 @@
 // flight's bounds. Each box keeps its absolute layout origin, fractional, in
 // points, and its absolute drawn origin in whole device pixels, so the
 // rounding is exact however deep the tree. A container UIKit places (a cell,
-// the window) is an origin on the grid.
+// a hosted readout's stand, the window) is an origin on the grid.
 #if os(iOS) || os(tvOS)
 import UIKit
 
@@ -156,7 +156,7 @@ extension Presenter {
     /// The absolute origin `view` is placed from: that of the node whose
     /// children it is among (for a row a grouped list carried into its cell,
     /// the node it was carried from), else a container on the grid (a cell,
-    /// the window).
+    /// a hosted readout's stand, the window).
     package func gridOrigin(above view: UIView) -> GridOrigin {
         func origin(_ holder: UIView) -> GridOrigin? {
             var ancestor: UIView? = holder
@@ -166,6 +166,8 @@ extension Presenter {
         }
         guard let holder = view.superview else { return .zero }
         if let fixed = fixedOverlay.gridOrigin(above: holder) { return fixed }
+        // A hosted readout's frame is in its block's own space, in a stand its item puts on the grid (LLP 1141.004 D3)
+        if holder is HoldsBarReadout { return .zero }
         // A node lifted over the tab container is placed from its parent's origin (LLP 1083.000 D4)
         if let parent = navigation.lifted?.parent(of: view) { return parent.grid?.origin ?? .zero }
         if let found = origin(holder) { return found }
@@ -245,7 +247,9 @@ extension Presenter {
         }
         for case let child as NodeView in parent.container.subviews { regrid(child) }
         parent.scrollportHolder?.bars.compactMap(\.view).forEach(regrid) // a scroller's bars on its scrollport
-        navigation.lifted?.lifted(from: parent).forEach(regrid)
+        for child in navigation.lifted?.lifted(from: parent) ?? [] where !(child.superview is HoldsBarReadout) {
+            regrid(child)
+        }
         // A grouped list's carried rows are its children too, in their cells.
         if groupedLists?.carriesRows == true { groupedLists?.carried(from: parent.container).forEach(regrid) }
         flats.regrid(parent: parent)
@@ -301,6 +305,8 @@ extension Presenter {
         // would show the cells without them. Inside a batch, its own sync
         // carries them.
         if !applying { groupedLists?.sync(changed: []) }
+        // What holds a lifted node follows its new drawn size, as after a batch: none need follow a display's change
+        navigation.lifted?.place()
         requestProjectionSync()
     }
 
