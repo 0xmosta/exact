@@ -30,6 +30,7 @@ capabilities.
   - [Tools: what a call answers](#tools-what-a-call-answers)
 - [Views, layout, and interaction](#views-layout-and-interaction)
   - [Tabular numbers](#tabular-numbers)
+  - [Composite widgets](#composite-widgets)
   - [Announcing a change](#announcing-a-change)
   - [Sound, MIDI and media](#sound-midi-and-media)
 - [Routes and web documents](#routes-and-web-documents)
@@ -186,7 +187,8 @@ a separately keyed screen whose first child is the header, or give the header
 `appearance="none"` to keep it drawn as written on iOS), a content heading that says the bar's title
 again (`lower-title-twice`), a tab bar of one tab (`lower-single-tab`), a
 `button` with no words and no `aria-label` (`lower-button-unlabelled`), a dialog's
-role on a box (`lower-dialog-role`), an `aria-level` with no `role="heading"`
+role on a box (`lower-dialog-role`), a literal composite role with no built-in keys and no `key`
+handler (`lower-role-keys`), an `aria-level` with no `role="heading"`
 (`lower-level-without-heading`), a content-box `width="100%"` with padding, wider than
 its parent by the padding (`lower-width-padding`), a positive written border width without
 a written line style (`lower-border-unstyled`), a box whose fixed width ceiling cannot grow
@@ -3840,6 +3842,135 @@ beneath its own directory, an absolute path or a `data:` URL, a regular file of 
 64 MiB; it downloads nothing and has no app directories yet, so an `http(s)` or `app:/`
 source is an `error` there. A drive sees both after `clock +<ms>
 real`; `clock settle` can return just before them.
+
+### Composite widgets
+
+A composite widget's focus and keys come from its structure — a built-in tag or an ARIA
+`role` — rather than focus-behaviour attributes or traversal commands (LLP 1115,
+LLP 1166.000). On the web, macOS, iOS (with a hardware keyboard), Linux and Windows, a
+painted `radiogroup`, `tablist` or `menu` follows one kernel table (`roles` in
+[`schema.json`](../kernel/tables/schema.json), held to
+[`role-key-cases.json`](../kernel/tables/role-key-cases.json)) for its members, arrow keys,
+wrapping, right-to-left mirroring, skipping ineligible members, and — for `radiogroup` and
+`tablist`, where Tab reaches buttons — its single Tab stop; built-in role keys match a
+lowercase role written alone.
+
+| Widget | Write | Supplied by | Recipe / notes |
+| --- | --- | --- | --- |
+| Segmented control | `row role="radiogroup"` of `button role="radio" aria-checked=…` | Tag or role | [Remembered setting](recipes/persisted-setting.md). Platform control where projected; otherwise the kernel `roles` table on the five hosts above. |
+| Tabs | `row role="tablist"` of `button role="tab" aria-selected=…` | Tag or role | [Tabs](recipes/tabs.md). Platform control where projected; otherwise the kernel `roles` table on the five hosts above. |
+| Menu | `popover="auto" role="menu"` opened by `popovertarget` or `contextPopover` | Tag or role | [List rows](recipes/list-rows.md). Platform menu or menu surface where projected; otherwise the kernel `roles` table on the five hosts above. |
+| Single-choice picker | `select` of `option`s | Tag or role | [Grouped form](recipes/grouped-form.md). Built-in control. |
+| Date or time picker | `input type="date"`, `"time"`, `"datetime-local"` | Tag or role | [Grouped form](recipes/grouped-form.md). Built-in control. |
+| List | `list` (plain or `appearance="auto"`) | Tag or role | [List rows](recipes/list-rows.md), [grouped form](recipes/grouped-form.md). Built-in control. |
+| Placed toolbar (iOS/iPadOS `bottom`, macOS `window`) | `row role="toolbar"` with `toolbarPlacement="bottom"` or `"window"` (optional `"navigation"` on Mac window-toolbar buttons) | Tag or role (where projected) | Platform bar on iOS and iPadOS (`bottom`, directly in a route's column) and on macOS (`window`; `contract vocab toolbarPlacement`). Where not projected — off those hosts, and for `toolbarPlacement="keyboard"` on every host — the row stays authored with no built-in keys (though `toolbarPlacement` still suppresses `lower-role-keys`); handle keys as below. |
+| Combobox or command palette | `input role="combobox"` (`aria-controls`, `aria-activedescendant`) with `role="listbox"` of `role="option"` (`tabindex=-1`, `retainFocus=true`) | Recipe | [Combobox](recipes/combobox.md). `aria-controls` suppresses `lower-role-keys` when the compiler can match the listbox's `id` statically (a literal `id` it resolves from `aria-controls`, or the same expression on both); `aria-activedescendant` is read only by the web today. On the web, a command palette is the same recipe in a `dialog`: guard its `Escape` branch with `and open and hits.length > 0` so Escape closes open options and the next Escape dismisses the dialog. |
+| In-page `toolbar` (and unprojected `toolbarPlacement`), focusable `listbox` (including multi-select), `tree`, `treegrid`, `grid`, in-window `menubar` | Element with that `role` and a `key` action | App `key` action | [A hand-painted group](#a-hand-painted-group). On a literal composite `role` without built-in keys (including another spelling of `radiogroup`, `tablist` or `menu`), the compiler warns with `lower-role-keys` unless the group or a descendant has `key` or `keycapture`, another element's `aria-controls` matches its `id` statically, or a `toolbar` sets `toolbarPlacement` (which silences the warning even where the bar is not projected). Members keep their ordinary focusability: use a focusable control as each cell (such as `button role="gridcell"` in a `grid`). For the macOS menu bar, place buttons with `-exact-menu` rather than `role="menubar"`. |
+
+#### A hand-painted group
+
+Put `key=` on the member controls (a wrapper box with `key=` adds a Tab stop on the web
+and Linux; [keys](contract-grammar.md#keys)), give each mounted instance a unique `id`
+prefix for its member IDs, fallback ID and `focus()` targets, mirror `ArrowLeft` and
+`ArrowRight` with the page's writing direction (`exactPage().dir`), track current focus
+separately from the remembered stop so unfocused removal does not steal focus, and call
+`focus(id)` on a surviving neighbour — or a fallback control outside the group — when the
+focused item is removed. Roving `tabindex` keeps the group to one Tab stop on the web and
+Linux (the terminal walks every eligible control whatever its `tabindex`, while running
+arrow movement and removal recovery). On an Android phone with a hardware keyboard and on
+tvOS, arrow keys do not reach `key=`, so the example keeps every enabled member at
+`tabindex=0` when `exactPage().platform` is `"android"` or `"tvos"`:
+
+```contract
+shape Page
+  dir: string
+  platform: string
+
+component App
+  view
+    Toolbar(prefix="tools")
+
+component Toolbar
+  props
+    prefix: string
+  resource page = exactPage() as shape Page
+  state xs = ["Cut", "Off", "Copy", "Pin"]
+  state at = "Cut"
+  state cur = ""
+  derive ok = xs.filter(t => t != "Off")
+  derive allStops = page.platform == "android" or page.platform == "tvos"
+  action on(x: string)
+    at = x
+    cur = x
+  action off(x: string)
+    if cur == x
+      cur = ""
+  action set(to: option<string>, go: bool)
+    let v = match to { case some(x) => x, case none => "" }
+    at = v
+    if go
+      focus(v == "" ? `${prefix}-out` : `${prefix}-${v}`)
+  action keys(k: string, e: KeyboardEvent)
+    let n = ok.length
+    if not (e.isComposing or e.ctrlKey or e.altKey or e.metaKey) and n > 0
+      let i = max(ok.indexOf(at), 0)
+      let rtl = page.dir == "rtl"
+      let fwd = rtl ? "ArrowLeft" : "ArrowRight"
+      let back = rtl ? "ArrowRight" : "ArrowLeft"
+      let to = k == "Home" ? 0 : k == "End" ? n - 1 : k == fwd ? (i + 1) % n : k == back ? (i + n - 1) % n : -1
+      if to >= 0
+        preventDefault()
+        set(ok.at(to), true)
+  action rm(x: string)
+    let r = ok.filter(t => t != x)
+    let was = cur == x
+    if x == at or was
+      cur = ""
+      set(r.at(min(max(ok.indexOf(x), 0), r.length - 1)), was)
+    xs = xs.filter(t => t != x)
+  view
+    column
+      button "Prev" testId=`${prefix}-prev`
+      row role="toolbar" aria-label="Tools"
+        for t in xs key=t
+          button t id=`${prefix}-${t}` testId=`${prefix}-${t}` disabled=(t == "Off") tabindex=(t != "Off" and (allStops or t == at) ? 0 : -1) key=keys focus=on(t) blur=off(t) press=rm(t)
+      button "Out" id=`${prefix}-out` testId=`${prefix}-out`
+```
+
+```contract-test
+test "Tab" on web, linux
+  type "tools-prev" key "Tab"
+  expect focused "tools-Cut"
+  type "tools-Cut" key "ArrowRight"
+  expect focused "tools-Copy"
+  type "tools-Copy" key "Tab"
+  expect focused "tools-out"
+  type "tools-out" key "Shift+Tab"
+  expect focused "tools-Copy"
+  type "tools-prev" key "Tab"
+  expect focused "tools-Copy"
+
+test "keys" on web, linux
+  type "tools-Cut" key "ArrowRight"
+  expect focused "tools-Copy"
+  type "tools-Copy" key "Space"
+  expect focused "tools-Pin"
+  type "tools-Pin" key "Space"
+  expect focused "tools-Cut"
+  type "tools-Cut" key "Space"
+  expect focused "tools-out"
+
+test "all stops on android" on web, linux
+  prefer platform android
+  type "tools-prev" key "Tab"
+  expect focused "tools-Cut"
+  type "tools-Cut" key "Tab"
+  expect focused "tools-Copy"
+  type "tools-Copy" key "Tab"
+  expect focused "tools-Pin"
+  type "tools-Pin" key "Tab"
+  expect focused "tools-out"
+```
 
 ### Announcing a change
 
@@ -9728,7 +9859,7 @@ from the viewport wherever the package passes it: an alias, a `provide`, a
 `fn`; a prop's `displayMode` is the app's data; `lower-library-platform`). Not checked yet: an injected value whose
 provider is outside the package, and per-platform host entries (no syntax
 for them). A field names its active option with `aria-activedescendant`
-([combobox recipe](recipes/combobox.md)). Its names are its API: an app line or a Contract row naming a
+([combobox recipe](recipes/combobox.md)); it is read only by the web today. Its names are its API: an app line or a Contract row naming a
 name under its namespace that it doesn't define, or a param line naming one
 it lacks, fails the build (`forma-package-unknown`; the nine base names are
 no package's), and its params are named in full, a short name that names

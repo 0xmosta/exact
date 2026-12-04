@@ -220,7 +220,8 @@ remain in the Tab order, and `press` still runs. The app guards an unavailable a
 links, as unavailable to accessibility; an explicit false on a descendant
 overrides the ancestor. HTML
 `disabled` retains its separate focus and input behavior; see
-[focus order](contract-grammar.md#focus-order-tabindex).
+[focus order](contract-grammar.md#focus-order-tabindex). For composite widget roles and
+group keys, see [Composite widgets](contract-for-agents.md#composite-widgets).
 On Apple hosts, a projected tab or pressable node reports the same accessibility
 state through its native segment, UIKit bar item or title, or AppKit menu item.
 UIKit menu rows and alert actions remain selectable but read as enabled: their
