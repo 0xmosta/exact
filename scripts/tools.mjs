@@ -189,9 +189,10 @@ export class RustMissing extends Error {
     super(`error [rust-missing]: ${name} builds with Rust, which this machine does not have (cargo, with the pinned toolchain ${pin()}), and ${why}${commit}. Install Rust with rustup (https://rustup.rs), then run bun ${resolve(ROOT, 'scripts/exact.mjs')} setup`);
     this.rustMissing = true;
   }
-  /** Says it on stderr, or, for `contract build --json`, as that reply's one diagnostic, at `file`. */
-  say(json = false, file = '') {
-    if (!json) console.error(this.message);
+  /** Fails the command and reports the diagnostic in the caller's output format. */
+  say(json = false, file = '', write = console.error) {
+    process.exitCode = 1;
+    if (!json) write(this.message);
     else process.stdout.write(`${JSON.stringify([{ id: 'rust-missing', severity: 'error', message: this.message.replace(/^error \[rust-missing\]: /, ''), file, line: 0, col: 0, end_col: 0, related: [] }])}\n`);
   }
 }
@@ -270,11 +271,11 @@ export function sweepCompilerTarget({ pin, env }) {
 
 /** Select a fresh Contract compiler, building with the pinned Cargo when needed (D5).
  * A Rust-less machine receives the diagnostic in the form requested by the caller. */
-export function contractTool({ env = process.env, json = false, file = '', preferDebug = false, targetDir,
+export function contractTool({ env = process.env, json = false, file = '', onMissing = error => error.say(json, file), preferDebug = false, targetDir,
   debug = targetDir ? resolve(ROOT, targetDir, 'debug', `contract${EXE}`) : CONTRACT } = {}) {
   const built = builtContract(env, { preferDebug, debug });
   if (built) return built;
-  if (rustMissing(env)) { new RustMissing('contract', env).say(json, file); return null; }
+  if (rustMissing(env)) { onMissing(new RustMissing('contract', env)); return null; }
   if (!existsSync(debug)) console.error('exact contract: building the Contract compiler once (about a minute on a cold checkout; `exact new` starts it in the background)…');
   // Built before and stale, as after a pull: Cargo runs quietly, so say why the wait (LLP 1156.006.000 D11).
   else console.error('exact contract: rebuilding the Contract compiler, since its sources changed (about a minute)…');

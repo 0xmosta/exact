@@ -279,7 +279,7 @@ export async function devJs({ app, dist, port, host, origins, gate, lan, allowHo
     return Promise.all(toolExits);
   };
   const startup = startupBuilds();
-  startup.handoff(() => shutdown ??= (async () => { stopping = true; await stopCompilers(); process.exit(0); })());
+  startup.handoff(() => shutdown ??= (async () => { stopping = true; await stopCompilers(); process.exit(); })());
   const budget = /\|\s*Dev restart[^|]*\|\s*([^|\n]+)/.exec(readFileSync(resolve(root, 'rules/RULES.md'), 'utf8'))?.[1].trim() ?? '?';
   const t0 = Date.now();
   // A first build that fails (a refusal or a compile error) serves its
@@ -429,7 +429,8 @@ export async function devJs({ app, dist, port, host, origins, gate, lan, allowHo
         Object.assign(tool, { path: selected?.path ?? ownTool, ready: !!selected || ownFresh, built: null, child: null });
         current = tool.ready;
         checkedUntil = performance.now() + 1000;
-        console.log(tool.ready ? `design reader ready${selected?.set ? " (a tool set's)" : ''}` : `the design reader did not build (design edits take the full build):\n${new RustMissing('exact-web-js').message}`);
+        if (tool.ready) console.log(`design reader ready${selected?.set ? " (a tool set's)" : ''}`);
+        else new RustMissing('exact-web-js').say(false, '', line => console.log(`the design reader did not build (design edits take the full build):\n${line}`));
         if (waited) resumeAfterReader();
         return;
       }
@@ -1363,6 +1364,7 @@ for(;;){
         // At `close`, its last lines read: a failed step it said is the error.
         residentChild.on('close', (code) => {
           const why = `the resident loop exited ${code}`;
+          if (!starting.ready && code && rustMissing()) process.exitCode ||= code;
           if (!starting.ready) starting.failure ??= errors.trim() ? `${why}: ${gist(errors)}` : why;
           resident = null; residentChild = null; starting.ready = false; starting.phase = null; fail(new Error(why));
         });

@@ -731,7 +731,7 @@ export function faultGrants({ host, url, webDist, env = process.env } = {}) {
   return dist ? fetchOrigins(resolve(dist)) : [];
 }
 
-export async function runTests({ host, browser, file, plan, app, size, env, webDist, device = false, phone, reader, url, seed, locale, formatLocale, timeZone, epoch, platform, failFetch, storage = 'test', touch = 'agent', chrome: bars = 'agent', scale, atEnd, atStep, atLine, atResult, port, running, appServerUrl = running?.url, only, testIndex, replayLaunch, replayShots, ax } = {}) {
+export async function runTests({ host, browser, file, plan, app, size, env, webDist, device = false, phone, reader, url, seed, locale, formatLocale, timeZone, epoch, platform, failFetch, storage = 'test', touch = 'agent', chrome: bars = 'agent', scale, atEnd, atStep, atLine, atResult, port, running, appServerUrl = running?.url, only, testIndex, replayLaunch, replayShots, ax, onMissingCompiler } = {}) {
   const selected = resolveApp(app);
   // The APK carrier runs at the phone's size (agent-stdio.mjs reads `reader` the same way).
   const apk = host === 'android' && (reader ?? !!process.env.EXACT_ANDROID_READER);
@@ -750,7 +750,7 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
   try { schema = readFileSync(resolve(selected.dir, '../snapback/schema.q'), 'utf8'); } catch { /* No schema beside this app. */ }
   // What `fresh` resets: every loopback origin the app's web build fetches (its net.fetch grants).
   const backends = url ? [] : loopbackOrigins(resolve(webDist));
-  const compiler = contractTool({ targetDir: process.env.CARGO_TARGET_DIR });
+  const compiler = contractTool({ targetDir: process.env.CARGO_TARGET_DIR, onMissing: onMissingCompiler });
   if (!compiler) throw new Error('cannot compile the authored tests without the Contract compiler');
   const c = spawnSync(compiler.cmd, [...compiler.pre, 'test', resolve(file), '--app', selected.dir], { cwd: ROOT, env: compiler.env, encoding: 'utf8' });
   if (c.status !== 0) throw new Error(c.stderr?.trim() || c.error?.message || 'contract test compiler failed');

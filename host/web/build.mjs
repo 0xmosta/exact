@@ -435,7 +435,7 @@ const game = app.manifest.game !== undefined;
 const jsTarget = target !== '--wasm' && !game && !bakeOnly;
 if (sizes && (!jsTarget || checkOnly)) { console.error('web-build: --sizes needs a JS target build'); process.exit(2); }
 let inputRoots;
-try { inputRoots = webSourceRoots(app, jsTarget, render[1] ?? 'rust'); } catch (error) { if (!error.rustMissing) throw error; console.error(error.message); process.exit(1); }
+try { inputRoots = webSourceRoots(app, jsTarget, render[1] ?? 'rust'); } catch (error) { if (!error.rustMissing) throw error; error.say(); process.exit(); }
 if (checkOnly) {
   if (!jsTarget) {
     webToolchainEnv(developmentBuildEnv());

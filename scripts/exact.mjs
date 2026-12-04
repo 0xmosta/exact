@@ -765,7 +765,7 @@ async function newApp(path, {update = false, without = null, with: platforms = [
       console.log(wireSnapback(path, {artifactOnly:true}));
     // A file names what it uses (LLP 1091 D1): an app written before module
     // scope gets the `use` lines its files lack, as `contract fmt --uses` writes them.
-    if (await contract(['fmt', '--uses', resolve(path, 'app.contract')]) !== 0)
+    if (await contract(['fmt', '--uses', resolve(path, 'app.contract')]) !== 0 && !process.exitCode)
       console.log('The `use` lines above that no rule writes are the author\'s; `bun exact.mjs contract build app.contract` names them.');
     return;
   }
@@ -1242,7 +1242,7 @@ export function pattern(args, say = console.log) {
   const { said, next } = applyPattern(dir, name, { force: args.includes('--force') });
   say(said);
   refreshTypes(dir);
-  say(next);
+  if (!process.exitCode) say(next);
 }
 /** The guides `docs` reads, in the order a tie is settled: what a builder looks a section up in. */
 const GUIDES = ['docs/start-here.md', 'docs/start-here-site.md', 'docs/contract-for-agents.md', 'docs/contract-grammar.md', 'docs/agent-pitfalls.md', 'docs/game-pitfalls.md', 'docs/reference.md'];

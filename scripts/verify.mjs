@@ -1484,7 +1484,7 @@ async function main(argv) {
   catch (e) { code = 1; device = { error: e.message, exit: 1 }; if (!json) console.error(`verify: ${e.message}`); }
   if (refused) { semantics.stop(); rust.stop(); if (json && device) console.log(JSON.stringify(device)); return code; }
   const [done, rustDone] = await Promise.all([semantics.done, rust.done]);
-  const exit = code || done.exit || (rustDone?.exit ?? 0);
+  const exit = code || done.exit || rustDone?.exit || process.exitCode || 0;
   if (json) { console.log(JSON.stringify({ ...device, semantics: { exit: done.exit, output: done.output }, ...(rustDone ? { rust: rustDone.json } : {}), exit })); return exit; }
   const kept = resolve(app.dir, '.exact', 'verify', 'properties.txt');
   mkdirSync(dirname(kept), { recursive: true });

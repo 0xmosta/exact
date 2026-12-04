@@ -237,7 +237,7 @@ const unregistered = rust ? [] : unregisteredSurfaces(manifest, 'web').filter(na
 // changed (module.mjs `fresh`; `cargo run`'s own check costs ~0.4 s an edit),
 // or as the one another checkout of this machine built from these sources.
 // Where only Cargo could build it and Rust is missing, said as that, not as a failed check (LLP 1174 D5).
-const rustMissing = (error) => { if (!error.rustMissing) throw error; console.error(error.message); process.exit(1); };
+const rustMissing = (error) => { if (!error.rustMissing) throw error; error.say(); process.exit(); };
 let compiler;
 try { compiler = webCompiler(checkOnly ? { sayKept() {} } : undefined); } catch (error) { rustMissing(error); }
 let planCosts = ''; // the compiler's line of plan code by component, for the size warning at the end

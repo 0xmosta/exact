@@ -1,14 +1,21 @@
-import { test } from 'bun:test';
+import { afterEach, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { once } from 'node:events';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, resolve } from 'node:path';
 import { appManifestDigest, publicFileCards } from '../host/web/serve.mjs';
 import { checkWarnings, typeDiagnostics } from './app-cli.mjs';
+import { claimPort } from './port-lock.mjs';
 import { loopWebDist } from './web-build.mjs';
 import { modulesMissing, modulesRefusal } from './paths.mjs';
+import { createApp } from '../game/new.mjs';
+import { ROOT, hostTriple } from './tools.mjs';
+import { spawnOwned, stopAll } from './test-children.mjs';
+
+afterEach(() => stopAll());
 
 test('native live reload finds the wasm loop and honors explicit plan and dist paths', async () => {
   const { devPlan } = await import('./exact.mjs');
@@ -272,6 +279,164 @@ test("without cargo, a built web compiler or a tool set, app.ts's check says it 
     assert.deepEqual(typeDiagnostics(r.stderr, resolve(dir, 'app.contract')).map(d => d.id), ['rust-missing']);
   });
 }, 60000);
+
+async function runMissingRustDev(args, cwd, env, native) {
+  const ports = { base: 22000, span: 200, label: '#3265 dev loop' };
+  const outer = await claimPort(22000, ports);
+  let inner, child, closed;
+  let stdout = '', stderr = '', timer;
+  try {
+    inner = await claimPort(outer.port + 1, { ...ports, except: [outer.port] });
+    child = spawnOwned(process.execPath, ['exact.mjs', ...args, '--port', String(outer.port)], {
+      cwd, env: { ...env, PORT_LO: String(inner.port), PORT_HI: String(inner.port) }, stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    closed = once(child, 'close');
+    const ready = new Promise((ok, fail) => {
+      timer = setTimeout(() => fail(new Error(`the dev loop did not become ready:\n${stdout}${stderr}`)), 15_000);
+      child.stdout.setEncoding('utf8').on('data', chunk => {
+        stdout += chunk;
+        if (/^plan ready$/m.test(stdout)) ok();
+      });
+      child.stderr.setEncoding('utf8').on('data', chunk => { stderr += chunk; });
+    });
+    await Promise.race([ready, closed.then(([code]) => { throw new Error(`the dev loop exited ${code}:\n${stdout}${stderr}`); })]);
+    const url = stdout.match(/^http:\/\/127\.0\.0\.1:\d+\/$/m)?.[0];
+    assert.ok(url, stdout);
+    const page = await fetch(url, { signal: AbortSignal.timeout(5_000) });
+    assert.equal(page.status, 200);
+    assert.match(await page.text(), /\/__dev\/page/);
+    if (native) {
+      const response = await fetch(`${url}__dev/open`, { signal: AbortSignal.timeout(5_000) });
+      assert.equal(response.status, 500);
+      assert.match((await response.json()).message, /error \[rust-missing\]:/);
+    }
+    child.kill('SIGTERM');
+    const [status] = await closed;
+    return { status, stdout, stderr };
+  } finally {
+    clearTimeout(timer);
+    try { await child?.stop(5_000); await closed; } finally { inner?.give(); outer.give(); }
+  }
+}
+
+test('commands report a missing Rust toolchain once and exit non-zero (#3265)', async () => {
+  const dir = mkdtempSync(resolve(tmpdir(), 'exact-types-'));
+  try {
+    const app = resolve(dir, 'missing-rust'), home = resolve(dir, 'home');
+    createApp(app, { id: 'dev.exact.missing-rust' });
+    writeFileSync(resolve(app, 'app.forma'), '');
+    writeFileSync(resolve(app, 'second.test.contract'), readFileSync(resolve(app, 'app.test.contract')));
+    writeFileSync(resolve(app, 'gradle.lockfile'), '');
+    // The Contract CLI also looks in the checkout's fixed debug directory. Hide its compiler
+    // from these processes without moving a build other tests may use.
+    writeFileSync(resolve(app, 'bunfig.toml'), 'preload = ["./without-cached-tools.mjs"]\n');
+    const script = path => JSON.stringify(resolve(ROOT, path));
+    writeFileSync(resolve(app, 'without-cached-tools.mjs'), `
+      import { mock } from 'bun:test';
+      import { mkdirSync, writeFileSync } from 'node:fs';
+      import { resolve } from 'node:path';
+      const depInfo = { ...await import(${script('scripts/cargo-dep-info.mjs')}) };
+      mock.module(${script('scripts/cargo-dep-info.mjs')}, () => ({ ...depInfo, freshCompiler: path =>
+        path === process.env.EXACT_WEB_COMPILER && depInfo.freshCompiler(path) }));
+      if (process.env.EXACT_RUSTLESS_VERIFY_FIXTURE) {
+        const build = { ...await import(${script('scripts/web-build.mjs')}) };
+        const { appManifestDigest, buildFileCards } = await import(${script('host/web/serve.mjs')});
+        const { webInputDigests } = await import(${script('scripts/agent-launch.mjs')});
+        mock.module(${script('scripts/web-build.mjs')}, () => ({ ...build, privateWebBuild(app, ...args) {
+          const run = build.privateWebBuild(app, ...args);
+          const dist = run.dist, plan = Buffer.alloc(36 + app.id.length);
+          plan.write('EXPL'); plan.writeUInt32LE(app.id.length, 32); plan.write(app.id, 36);
+          mkdirSync(dist, { recursive: true });
+          for (const [file, bytes] of Object.entries({ 'app.plan': plan, 'routes.json': '{}', 'index.html': '', 'app.js': '' }))
+            writeFileSync(resolve(dist, file), bytes);
+          writeFileSync(resolve(dist, '.exact-build.json'), JSON.stringify({ exactBuild: 1, target: 'js',
+            app: { id: app.id, name: app.displayName }, manifestSha256: appManifestDigest(app),
+            files: buildFileCards(dist), inputRoots: [], inputs: webInputDigests(app, true, []) }));
+          return run;
+        } }));
+      }
+    `);
+    const compiler = resolve(dir, 'cached-compiler');
+    writeFileSync(compiler, `#!${process.execPath}\nconsole.error('error: fixture Contract syntax error');\nprocess.exit(1);\n`, { mode: 0o755 });
+    writeFileSync(`${compiler}.d`, `${compiler}: ${compiler}\n`);
+    const env = {
+      ...process.env, PATH: resolve(home, 'bin'), HOME: home, USERPROFILE: home,
+      XDG_CACHE_HOME: resolve(home, '.cache'),
+      CARGO_HOME: resolve(home, '.cargo'), RUSTUP_HOME: resolve(home, '.rustup'), CARGO_TARGET_DIR: resolve(dir, 'target'),
+      EXACT: ROOT, EXACT_TOOLS_ORIGIN: 'none', EXACT_FEEDBACK: '0',
+    };
+    delete env.EXACT_WEB_COMPILER;
+    delete env.EXACT_FILESYSTEM_HELPER;
+    delete env.EXACT_DEV_RESIDENT_SCRIPT;
+    delete env.EXACT_PORT;
+    delete env.EXACT_VARIANT;
+    delete env.EXACT_VARIANT_APP;
+    delete env.EXACT_WEB_BROWSER;
+    const pin = Bun.TOML.parse(readFileSync(resolve(ROOT, 'rust-toolchain.toml'), 'utf8')).toolchain.channel;
+    const cache = resolve(home, '.cache/exact/tools', hostTriple()).replace(home, '~');
+    const missing = tool => `${tool} builds with Rust, which this machine does not have (cargo, with the pinned toolchain ${pin}), and no tool set on this machine has it (${cache}). Install Rust with rustup (https://rustup.rs), then run bun ${resolve(ROOT, 'scripts/exact.mjs')} setup`;
+    const remote = ['web', '--url', 'http://127.0.0.1:1'];
+    const cases = [
+      { args: ['update'], omit: /The `use` lines above/ },
+      { args: ['pattern', 'one-screen', '--force'], omit: /^Then:/m },
+      { args: ['contract', 'vocab', 'padding'] },
+      { args: ['contract', 'build', 'app.contract', '--json'], json: true },
+      { args: ['forma', 'check', 'app.forma'] },
+      { args: ['agent', ...remote, '--test', 'app.test.contract', '--json'] },
+      { args: ['agent', ...remote, '--storage', 'review', '--json', 'tree'], tool: 'exact-filesystem' },
+      { args: ['test', ...remote, 'app.test.contract'] },
+      { args: ['test', ...remote, 'app.test.contract', 'second.test.contract'], count: 2 },
+      { args: ['lock'] },
+      { args: ['web-build', '--check'], tool: 'exact-web-js', checkout: true },
+      { args: ['agent', 'web', 'tree'], tool: 'exact-web-js' },
+      { args: ['test', 'web'], tool: 'exact-web-js' },
+      { args: ['verify', 'web'], tool: 'exact-web-js', report: true },
+      { args: ['verify', 'web', '--json', 'app.test.contract', 'second.test.contract'], verify: true },
+      ...(process.platform === 'win32' ? [] : [
+        { args: ['web'], tool: 'exact-web-js', resident: true },
+        { args: ['dev'], tool: 'exact-web-js', resident: true, native: true },
+        { args: ['dev'], tool: 'exact-web-js', resident: true, native: true, cached: true },
+      ]),
+    ];
+    const failures = [];
+    for (const { args, omit, json, tool = 'contract', checkout, report, verify, resident, native, cached, count = 1 } of cases) {
+      let result;
+      const diagnostic = `error [rust-missing]: ${missing(tool)}\n`;
+      try {
+        // A fresh Contract-only build lets verify reach the authored tests without Cargo.
+        if (verify) rmSync(resolve(app, 'app.ts'), { force: true });
+        const caseEnv = { ...env, ...(verify ? { EXACT_RUSTLESS_VERIFY_FIXTURE: '1' } : {}), ...(cached ? { EXACT_WEB_COMPILER: compiler } : {}) };
+        result = resident ? await runMissingRustDev(args, app, caseEnv, native)
+          : spawnSync(process.execPath, ['exact.mjs', ...args], { cwd: app, env: caseEnv, encoding: 'utf8', timeout: 15_000 });
+        assert.ifError(result.error);
+        assert.ok(result.status > 0, 'expected a non-zero exit status');
+        if (json) {
+          assert.equal(result.stderr, '');
+          assert.equal(result.stdout, JSON.stringify([{ id: 'rust-missing', severity: 'error', message: missing(tool), file: 'app.contract', line: 0, col: 0, end_col: 0, related: [] }]) + '\n');
+        } else if (cached) {
+          assert.match(result.stdout, /fixture Contract syntax error/);
+          assert.equal(result.stderr.match(/^error \[rust-missing\]: .*\n/gm)?.join(''), diagnostic);
+        } else if (report || resident) {
+          assert.ok((result.stdout + result.stderr).includes(diagnostic));
+        } else if (verify) {
+          const reply = JSON.parse(result.stdout);
+          assert.ok(reply.exit > 0);
+          assert.match(reply.tests?.error, /cannot compile the authored tests/);
+          assert.ok(reply.checks.length > 1);
+          for (const check of reply.checks) assert.equal(check.error, `error [rust-missing]: ${missing('exact-filesystem')}`);
+        } else {
+          const stderr = checkout ? result.stderr.replace(/^exact: Exact checkout: .*\n/, '') : result.stderr;
+          assert.equal(stderr, diagnostic.repeat(count));
+          assert.doesNotMatch(result.stdout, /error \[rust-missing\]:/);
+        }
+        if (omit) assert.doesNotMatch(result.stdout, omit);
+      } catch (error) {
+        failures.push(`${args.join(' ')} (exit ${result?.status}):\n${result?.stdout ?? ''}${result?.stderr ?? ''}${error.message}`);
+      }
+    }
+    assert.deepEqual(failures, []);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+}, 60_000);
 
 test('a native bake preserves backend flag provenance through its Cargo environment', () => {
   const root = resolve(import.meta.dir, '..'), dir = mkdtempSync(resolve(root, 'target/backend-native-'));

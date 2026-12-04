@@ -93,6 +93,7 @@ import { driveNotes, runTests, reloadWeb, fetchOrigins, loopbackOrigins, faultRe
 import { phone } from '../host/apple/devices.mjs';
 import { resolveApp, webDist as defaultWebDist } from './app.mjs';
 import { open } from './agent-session.mjs';
+import { RustMissing } from './tools.mjs';
 import { attachUnsupported } from './agent-attach.mjs';
 export {
   sourceMapReader,
@@ -235,6 +236,7 @@ export async function main(argv, injected = {}) {
       resolveApp(flags.app).dir,
       async (running, appServerUrl) => {
         const r = await (injected.runTests ?? runTests)({
+          onMissingCompiler: error => { throw error; },
           atLine,
           atResult: (t) => { at = null; report(t); },
           host,
@@ -793,6 +795,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     .then(
       code => finish(code),
       e => {
+        if (e instanceof RustMissing) { e.say(); return finish(); }
         if (refusalMessage(e.reply)) console.error(refusalMessage(e.reply));
         else console.error(e.message);
         if (process.env.EXACT_AGENT_DEBUG || process.argv.includes('--json')) console.error(e.stack);

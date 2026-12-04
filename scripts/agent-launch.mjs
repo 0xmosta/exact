@@ -17,6 +17,7 @@ import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { types as utilTypes } from 'node:util';
 import { cacheLockRoot, filesystemLock } from './filesystem.mjs';
+import { RustMissing } from './tools.mjs';
 import { webPackageBindingChanged } from '../js/bake/src/package-config.mjs';
 import { boundSettings, isSettingInput, settingInputs, sourceInputChanges } from '../js/bake/src/__exact_env.mjs';
 export { bakedSettingChanges, builtSettingLines } from '../js/bake/src/__exact_env.mjs';
@@ -313,7 +314,10 @@ export async function exclusiveWebStore(options, launch) {
   const lifetime = new Promise(resolve => { release = resolve; });
   const holding = filesystemLock(locks, `${options.storage}/.lock`, async () => { acquired(); await lifetime; });
   try { await Promise.race([ready, holding]); }
-  catch (error) { throw new Error(`--storage ${options.storage}: profile lock failed (${error.message}); close any drive of this store or use another name`); }
+  catch (error) {
+    if (error instanceof RustMissing) throw error;
+    throw new Error(`--storage ${options.storage}: profile lock failed (${error.message}); close any drive of this store or use another name`);
+  }
   const unlock = async () => { release(); await holding; };
   let recording = false, started = false;
   try {
