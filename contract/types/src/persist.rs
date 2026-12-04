@@ -21,17 +21,12 @@ const SOURCE: &str = "keep app data in a source (a resource your data module ans
 
 /// Why a state of type `t` cannot be persisted, or `None` when it can.
 fn refusal(state: &str, t: &Ty) -> Option<String> {
-    let holds_action = |t: &Ty| match t {
-        Ty::Action(_) => true,
-        Ty::Option(e) | Ty::List(e) => matches!(**e, Ty::Action(_)),
-        _ => false,
-    };
     Some(match t {
         t if scalar(t) => return None,
         Ty::Option(e) | Ty::List(e) if scalar(e) => return None,
         // `type-cannot-infer` already refuses a type nothing completes.
         t if !t.is_complete() => return None,
-        t if holds_action(t) => format!(
+        t if crate::held::holds_action(t) => format!(
             "`{state}` holds an action, which is code, not a value a launch can keep: persist \
              the setting that chooses it (a string or a number) and pick the action from that"
         ),

@@ -173,16 +173,59 @@ fn actions_are_not_compared() {
         )
     };
     let props = "component App\n  state n = 0\n  action go\n    n = 1\n  view\n    Row(tap=go, hold=go)\ncomponent Row\n  props\n    tap: action\n    hold: action\n  view\n    text `${tap == hold}`\n";
+    // An option that holds an action is no more a value than the action.
+    let held = "component App\n  view\n    Row(tap=none)\ncomponent Row\n  props\n    tap: option<action>\n  view\n    text `${tap == none}`\n";
     for (src, line) in [
         (root("go() == go()"), 7),
         (root("go != bump"), 7),
         (root("bump(1) == bump(2)"), 7),
         (props.to_string(), 12),
+        (held.to_string(), 8),
     ] {
         let file = contract_syntax::parse(&src).unwrap();
         let e = crate::check(&file, |_| false).err().unwrap();
         assert_eq!((e.id, e.span.line), ("type-operand", line), "{src}: {e}");
         assert!(e.message.contains("has no equality"), "{e}");
+    }
+}
+
+/// `map` builds a list of what its callback returns, and a list holds no
+/// action: the callback's action is refused at its body. Lowering refused
+/// most such lists, a root derive's with no place, and built a plan for
+/// two compared.
+#[test]
+fn a_map_callback_that_returns_an_action_is_refused_at_its_body() {
+    let root = |derive: &str, text: &str| {
+        format!(
+            "component App\n  state n = 0\n  state on = true\n  action go\n    n = 1\n  action bump(k: number)\n    n = k\n  derive xs = {derive}\n  view\n    text `${{{text}}}`\n"
+        )
+    };
+    // A child's derive may alias an action, and a callback that returns the
+    // alias is refused whichever of the two derives is first.
+    let child = |derives: &str| {
+        format!(
+            "component App\n  state n = 0\n  action go\n    n = 1\n  view\n    Row(run=go)\ncomponent Row\n  props\n    run: action\n{derives}  view\n    text `${{xs.length}}`\n"
+        )
+    };
+    let alias = "  derive alias = run\n";
+    let mapped = "  derive xs = [1].map(i => alias)\n";
+    for (src, line, col) in [
+        (root("[1].map(i => go)", "n"), 8, 28),
+        (root("n", "[1].map(i => go).length"), 10, 26),
+        (root("[1].map(v => go()) == [2].map(v => go())", "n"), 8, 28),
+        (root("[1].map(i => bump(i))", "n"), 8, 28),
+        (root("[1].map(i => on ? go : bump(1))", "n"), 8, 28),
+        (root("[].map(i => go)", "n"), 8, 27),
+        (child(&format!("{alias}{mapped}")), 11, 28),
+        (child(&format!("{mapped}{alias}")), 10, 28),
+    ] {
+        let file = contract_syntax::parse(&src).unwrap();
+        let e = crate::check(&file, |_| false).err().unwrap();
+        assert_eq!(
+            (e.id, e.span.line, e.span.col),
+            ("type-action-held", line, col),
+            "{src}: {e}"
+        );
     }
 }
 
