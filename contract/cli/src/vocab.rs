@@ -960,16 +960,8 @@ fn only_on(name: &str) -> Option<&'static str> {
         .map(|(_, on)| *on)
 }
 
-/// The rows `flex: <n>` sets.
-const FLEX_ROWS: [StyleId; 3] = [StyleId::FlexGrow, StyleId::FlexShrink, StyleId::FlexBasis];
-
 fn rows_of(name: &str, a: &AttrTarget) -> &'static [StyleId] {
-    match a {
-        AttrTarget::Styles(rows) => rows,
-        AttrTarget::Flex => &FLEX_ROWS,
-        AttrTarget::Shorthand => vocab::shorthand_rows(name),
-        _ => &[],
-    }
+    vocab::attr_rows(name, a)
 }
 
 fn row_json(row: StyleId) -> Value {

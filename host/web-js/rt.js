@@ -25,7 +25,7 @@ function pageLocation() {
 }
 export const launchLocation = pageLocation;
 export { fontFamily } from './font-family.js';
-export { cssNames } from './regions.js';
+export { cssNames, hasCssFunction } from './regions.js';
 import { Head, Tabs, unopened, tp, rc } from './document.js';
 export { Head, unopened, tp, rc };
 export { canSetStatus, statusSubject, fitViewport } from './document.js';

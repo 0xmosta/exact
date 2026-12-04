@@ -1116,6 +1116,11 @@ component App
   `e: MouseEvent`, keeps `e.clientX`, `e.clientY` (both 0 from a key; then leave the insets
   `auto`), and calls `showPopover("menu", source="button")`; the popover writes them as `left`
   and `top` with `margin=0` and no `position-area`. iOS keeps the menu on its invoker (LLP 1021 D2).
+- A viewport-fixed popover's literal `top` or `bottom` can use `anchor(top)`, `anchor(bottom)`, or
+  `anchor(center)` with `position-area` unset. Open it with `showPopover(id, source=…)`, use
+  `position-try-fallbacks="flip-block"` to flip to the opposite edge, and use `margin-top` or
+  `margin-bottom` for a gap. Both web targets place it; native builds emit `style-undrawn`
+  (LLP 1159.000) and terminal entries refuse it (LLP 1021 D2).
 
 A test opens one with `tap "sort"`, a long-press one with `tap "row-1" contextmenu`, then
 taps the item. A row whose `popovertarget` names another menu is its submenu.

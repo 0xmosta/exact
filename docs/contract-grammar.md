@@ -4113,6 +4113,32 @@ through the target's `change` event; cancellation uses `cancel`. Permissions,
 accepted file types, app identity, and platform support remain part of the app
 integration. A recognized command name alone does not prove those prerequisites.
 
+### Literal popover anchor insets
+
+On a viewport-fixed element with `popover`, write literal `anchor(top)`,
+`anchor(bottom)`, or `anchor(center)` in `top` or `bottom`. The element passed
+as `source=` when the popover opens supplies the implicit anchor, including
+laid-out fragments under a clip or with `visibility="hidden"`. Accompanying
+insets must be plain lengths or unset (including the winning longhands of an
+`inset` shorthand). Leave `position-area` unset.
+
+`position-try-fallbacks="flip-block"` reflects the insets, queried edge, and
+margins when the margin box overflows its inset-modified containing block;
+`center` stays the centre. Use `margin-top` or `margin-bottom` for a gap that
+follows the flip. Omitting `position-try-fallbacks` or writing `"none"` keeps
+only the authored option.
+
+`lower-anchor-inset` names unsupported literal forms: `calc()` around
+`anchor()`, inline-axis (`left`/`right`) and `inset` shorthand queries,
+fallback arguments, percentages, logical sides, class, state, and media rules,
+component-prop or bound values, queries outside the popover's own box,
+positions other than `fixed`, and combinations with `position-area`. A computed
+inset that evaluates to `anchor()` at run time is unset and journaled as
+`popover-anchor-inset`. Both web targets (JS and wasm) place these insets;
+Apple and painted native builds emit `style-undrawn` from the schema's `hosts`
+record (LLP 1159.000), and terminal entries refuse them with
+`terminal-anchor-inset`.
+
 ### Frame trace fields
 
 `stopTrace_EXPERIMENTAL` writes its trace as data with no explanations; these are its fields. The compact copy writes the totals, segments and late frames as rows whose fields its `totalColumns`, `segmentColumns` and `lateColumns` name.
