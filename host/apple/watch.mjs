@@ -58,20 +58,58 @@ export function watchInfo(app, { appInfo, group, entries, live, generation, icon
 }
 /** The profiles a signed device build embeds in the watch app and, with complications, in its widget extension:
  * each for its own App ID, granting the watch's App Group, of the iPhone app's profile's (`like`) team, prefix and
- * method, naming the phone or, for an archive, the app's devices; the longest-lived. Or a refusal naming what to
- * register. Empty for an app with no watch app. `installed` is the decoded profiles, which a test replaces. */
+ * method, naming the phone or, for an archive, the app's devices; the longest-lived. Or a refusal naming the
+ * requirements and the profiles checked. Empty for an app with no watch app. `installed` is the decoded profiles. */
 export function watchProfiles({ app, udid, like, installed = installedProfiles() }) {
   if (!watchCompanion(app)) return [];
   const watch = `${app.id}.watchkitapp`, group = `group.${watch}`;
   const sharesSecrets = app.manifest.watch?.sync?.secrets?.length > 0;
+  const devices = like.devices.length && udid ? [udid] : like.devices;
+  const keychainGrants = prefix => [`${prefix}.${watch}`, `${prefix}.*`];
+  const describeGrants = ([exact, wildcard]) => `${exact} or the wildcard ${wildcard}`;
+  const requirements = [
+    ['must be unexpired', p => profileMisfit(p)],
+    [`must belong to the iPhone app's team ${like.team}`, p => p.team === like.team ? null : "team differs from the iPhone app's"],
+    [`must share the iPhone app's App ID prefix (${like.prefix})`, p => p.prefix === like.prefix ? null : "App ID prefix differs from the iPhone app's"],
+    [`must use the ${METHODS[like.method]} signing method`, p => p.method === like.method ? null : `uses the ${METHODS[p.method]} signing method`],
+    ...(devices.length ? [[udid ? `must include this phone (${udid})` : `must include every device named by the iPhone app's profile (${devices.join(', ')})`, p => {
+      const missing = devices.filter(device => !p.devices.includes(device));
+      if (!missing.length) return null;
+      return udid ? 'does not include this phone' : `lacks coverage for required device IDs (${missing.join(', ')})`;
+    }]] : []),
+    [`must grant the App Group ${group}`, p => p.groups.includes(group) ? null : `does not grant the App Group ${group}`],
+    ...(sharesSecrets ? [[`must grant the Keychain group for its own App ID prefix (${describeGrants(keychainGrants(like.prefix))} with a matching prefix)`, p => {
+      const grants = keychainGrants(p.prefix);
+      return grants.some(grant => p.keychain?.includes(grant)) ? null : `does not grant the Keychain group ${describeGrants(grants)}`;
+    }]] : []),
+  ];
   const ids = [watch, ...(watchEntries(app, () => {}).length ? [widgetId({ id: watch })] : [])];
-  return ids.map(id => {
+  const selected = [];
+  for (const id of ids) {
     const candidates = profilesFor(id, installed).filter(iosProfile).sort(byExpiry);
-    const why = candidates.map(p => [p, profileMisfit(p, udid, like) ?? (!p.groups.includes(group) ? `does not grant the App Group ${group}` : (!sharesSecrets || (p.keychain ?? []).some(k => k === `${p.prefix}.*` || k === `${p.prefix}.${watch}`)) ? null : `does not grant the Keychain group ${p.prefix}.${watch}`)]);
-    const found = why.find(([, reason]) => !reason)?.[0];
-    if (found) return found;
-    throw new Error(`host/apple: the watch app needs a ${METHODS[like.method]} profile for ${id} as the iPhone app's (${like.name}) is, granting the App Group ${group}: ${why.length ? why.map(([p, reason]) => `"${p.name}" ${reason}`).join('; ') : 'none on this Mac is for it'}. In the Apple Developer portal, register the App ID ${id} with App Groups (${group}) and Keychain Sharing (${like.prefix}.${watch}), make a ${METHODS[like.method]} profile for it of team ${like.team}${udid ? ' that includes this phone' : ''}, and install it; or leave the watch app out with --extensions.`);
-  });
+    const evaluated = candidates.map(p => [p, requirements.map(([, mismatch]) => mismatch(p)).filter(Boolean)]);
+    const found = evaluated.find(([, failures]) => !failures.length)?.[0];
+    if (found) {
+      selected.push(found);
+      continue;
+    }
+
+    const role = id === watch ? 'Watch app' : 'Complication';
+    const explicit = p => p.appId === `${p.prefix}.${id}`;
+    const describe = p => `"${p.name}" (App ID prefix ${p.prefix}, team ${p.team})`;
+    const [watchProfile] = selected;
+    throw new Error([
+      `host/apple: no installed profile for ${id} meets every requirement.`,
+      'Requirements',
+      ...requirements.map(([requirement]) => `  - ${requirement}.`),
+      `iPhone app profile (${app.id}): ${describe(like)}.`,
+      ...(watchProfile ? [`Watch app profile (${watch}): ${describe(watchProfile)}.`] : []),
+      ...(!candidates.some(explicit) ? [`${role} profile (${id}): none installed.`] : []),
+      ...evaluated.map(([p, failures]) => `${role} ${explicit(p) ? 'profile' : 'wildcard candidate'} (${id}): ${describe(p)} — ${failures.join(', ')}.`),
+      `New App IDs use the team ID (${like.team}) as their App ID prefix. Existing App IDs retain their prefix.`,
+    ].join('\n'));
+  }
+  return selected;
 }
 export function watchEntitlements({ id, group, keychain, profile, device = false }) {
   return {

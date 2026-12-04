@@ -1,4 +1,4 @@
-import { test } from 'bun:test';
+import { describe, test } from 'bun:test';
 import assert from 'node:assert/strict';
 
 test('watch sync is an explicit binary transport selection and each companion carries its own allowlist', async () => {
@@ -33,16 +33,101 @@ test('watch and complication carry the same Keychain group', async () => {
   }
 });
 
-test('a secret replica requires a profile granting the shared Keychain group', async () => {
+describe('watch signing reports requirements and the profiles it checked', () => {
+  const id = 'dev.exact.sync', watchId = `${id}.watchkitapp`, complicationId = `${watchId}.widgets`;
+  const group = `group.${watchId}`;
+  const make = (name, bundle, prefix) => ({ name, appId: `${prefix}.${bundle}`, prefix, team: 'TEAM', method: 'development',
+    dev: true, devices: ['phone'], platforms: ['iOS'], expires: new Date('2099-01-01'), groups: [group], keychain: [`${prefix}.*`] });
+  const legacyPhone = make('Legacy iPhone', id, 'LEGACY');
+  const wildcardPhone = { ...make('iOS Team Provisioning Profile: *', '*', 'LEGACY'), groups: [] };
+  const legacyWatch = make('Legacy watch', watchId, 'LEGACY');
+  const teamWatch = make('Team watch', watchId, 'TEAM');
+  const teamWatchWithoutKeychain = { ...teamWatch, keychain: [] };
+  const teamComplication = make('Team complication', complicationId, 'TEAM');
+  const expiredWatch = { ...make('Expired watch', watchId, 'FOREIGN'), team: 'OTHER', expires: new Date('2000-01-01') };
+  const archivePhone = { ...legacyPhone, method: 'adhoc', dev: false, devices: ['phone', 'spare'] };
+  const archiveWatch = { ...legacyWatch, method: 'adhoc', dev: false };
+  const app = { id, dir: import.meta.dir, manifest: { watch: { sync: { secrets: ['seed'] } } } };
+  const withComplication = { ...app, manifest: { ...app.manifest, widgets: [{ kind: 'next', families: ['accessoryInline'] }] } };
+  const describeProfile = ({ name, prefix, team }) => `"${name}" (App ID prefix ${prefix}, team ${team})`;
+
+  test.each([
+    ['legacy wildcard iPhone and no watch profile', app, wildcardPhone, [wildcardPhone], watchId, [
+      `Watch app profile (${watchId}): none installed.`,
+      `Watch app wildcard candidate (${watchId}): ${describeProfile(wildcardPhone)} — does not grant the App Group ${group}.`,
+    ]],
+    ['explicit legacy iPhone and team-prefixed watch without the Keychain grant', app, legacyPhone, [teamWatchWithoutKeychain], watchId, [
+      `Watch app profile (${watchId}): ${describeProfile(teamWatchWithoutKeychain)} — App ID prefix differs from the iPhone app's, does not grant the Keychain group TEAM.${watchId} or the wildcard TEAM.*.`,
+    ]],
+    ['legacy iPhone and watch and no complication profile', withComplication, legacyPhone, [legacyWatch], complicationId, [
+      `Watch app profile (${watchId}): ${describeProfile(legacyWatch)}.`,
+      `Complication profile (${complicationId}): none installed.`,
+    ]],
+    ['legacy iPhone and watch and a team-prefixed complication', withComplication, legacyPhone, [legacyWatch, teamComplication], complicationId, [
+      `Watch app profile (${watchId}): ${describeProfile(legacyWatch)}.`,
+      `Complication profile (${complicationId}): ${describeProfile(teamComplication)} — App ID prefix differs from the iPhone app's.`,
+    ]],
+    ['expired foreign watch profile alongside a team-prefixed candidate', app, legacyPhone, [expiredWatch, teamWatch], watchId, [
+      `Watch app profile (${watchId}): ${describeProfile(teamWatch)} — App ID prefix differs from the iPhone app's.`,
+      `Watch app profile (${watchId}): ${describeProfile(expiredWatch)} — expired on 2000-01-01, team differs from the iPhone app's, App ID prefix differs from the iPhone app's.`,
+    ]],
+    ['Ad Hoc archive and no watch profile', app, archivePhone, [], watchId, [
+      `Watch app profile (${watchId}): none installed.`,
+    ]],
+    ['Ad Hoc archive and a watch profile missing a required device', app, archivePhone, [archiveWatch], watchId, [
+      `Watch app profile (${watchId}): ${describeProfile(archiveWatch)} — lacks coverage for required device IDs (spare).`,
+    ]],
+  ])('%s', async (_case, fixture, like, installed, failedId, rows) => {
+    const { watchProfiles } = await import('./watch.mjs');
+    const archive = like.method === 'adhoc';
+    assert.throws(() => watchProfiles({ app: fixture, udid: archive ? undefined : 'phone', like, installed }), error => {
+      assert.doesNotMatch(error.message, /\b(?:register|install|switch|enable|regenerate|use prefix)\b|EXACT_PROFILE|--extensions/i);
+      assert.deepEqual(error.message.split('\n'), [
+        `host/apple: no installed profile for ${failedId} meets every requirement.`,
+        'Requirements',
+        '  - must be unexpired.',
+        `  - must belong to the iPhone app's team ${like.team}.`,
+        `  - must share the iPhone app's App ID prefix (${like.prefix}).`,
+        `  - must use the ${archive ? 'Ad Hoc' : 'development'} signing method.`,
+        archive ? "  - must include every device named by the iPhone app's profile (phone, spare)." : '  - must include this phone (phone).',
+        `  - must grant the App Group ${group}.`,
+        `  - must grant the Keychain group for its own App ID prefix (${like.prefix}.${watchId} or the wildcard ${like.prefix}.* with a matching prefix).`,
+        `iPhone app profile (${id}): ${describeProfile(like)}.`,
+        ...rows,
+        `New App IDs use the team ID (${like.team}) as their App ID prefix. Existing App IDs retain their prefix.`,
+      ]);
+      return true;
+    });
+  });
+});
+
+test('the watch profile must grant the App Group and, for secrets, the shared Keychain group', async () => {
   const { watchProfiles } = await import('./watch.mjs');
   const app = { id: 'dev.exact.sync', manifest: { watch: { sync: { secrets: ['seed'] } } } };
   const profile = { name: 'watch', appId: 'PREFIX.dev.exact.sync.watchkitapp', prefix: 'PREFIX', team: 'TEAM',
     method: 'development', dev: true, devices: ['phone'], platforms: ['iOS'], expires: new Date(Date.now() + 86400_000),
     groups: ['group.dev.exact.sync.watchkitapp'], keychain: [] };
-  const options = { app, udid: 'phone', like: profile, installed: [profile] };
-  assert.throws(() => watchProfiles(options), /Keychain group PREFIX.dev.exact.sync.watchkitapp/);
+  const like = { ...profile, name: 'iPhone', appId: 'PREFIX.dev.exact.sync' };
+  const options = { app, udid: 'phone', like, installed: [profile] };
+  assert.throws(() => watchProfiles(options), { message: [
+    'host/apple: no installed profile for dev.exact.sync.watchkitapp meets every requirement.',
+    'Requirements',
+    '  - must be unexpired.',
+    "  - must belong to the iPhone app's team TEAM.",
+    "  - must share the iPhone app's App ID prefix (PREFIX).",
+    '  - must use the development signing method.',
+    '  - must include this phone (phone).',
+    '  - must grant the App Group group.dev.exact.sync.watchkitapp.',
+    '  - must grant the Keychain group for its own App ID prefix (PREFIX.dev.exact.sync.watchkitapp or the wildcard PREFIX.* with a matching prefix).',
+    'iPhone app profile (dev.exact.sync): "iPhone" (App ID prefix PREFIX, team TEAM).',
+    'Watch app profile (dev.exact.sync.watchkitapp): "watch" (App ID prefix PREFIX, team TEAM) — does not grant the Keychain group PREFIX.dev.exact.sync.watchkitapp or the wildcard PREFIX.*.',
+    'New App IDs use the team ID (TEAM) as their App ID prefix. Existing App IDs retain their prefix.',
+  ].join('\n') });
   profile.keychain = ['PREFIX.*'];
   assert.deepEqual(watchProfiles(options), [profile]);
+  profile.groups = [];
+  assert.throws(() => watchProfiles(options), /— does not grant the App Group group\.dev\.exact\.sync\.watchkitapp\./);
+  profile.groups = ['group.dev.exact.sync.watchkitapp'];
   profile.keychain = ['PREFIX.dev.exact.sync.watchkitapp'];
   assert.deepEqual(watchProfiles(options), [profile]);
   app.manifest.watch.sync = { state: ['liked'] };
