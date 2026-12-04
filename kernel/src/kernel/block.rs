@@ -38,6 +38,11 @@ use crate::style::resolve_calc;
 use taffy::style::{BoxSizing, LengthPercentageAuto as Lpa, Position};
 use taffy::util::{MaybeResolve, ResolveOrZero};
 
+#[cfg(test)]
+thread_local! {
+    pub(super) static HELD_COMPARISONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 #[path = "block_measure.rs"]
 mod measure;
 #[path = "block_placement.rs"]
@@ -236,13 +241,14 @@ fn is_owner(arena: &NodeArena, held: &Held) -> bool {
     held.given.is_some() && !arena.top_layer_slots.contains(held.slot)
 }
 
-/// The blocks: a few routes and open popovers at most, so a list by slot,
-/// as the covers are. And what an owner carries beside its block, which a
-/// host may give a route with no block of its own: its local insets (LLP
-/// 1123 D2, D9; `owner.rs`).
+/// The blocks in registration order, and the local insets a host can also give
+/// a route with no block of its own (LLP 1123 D2, D9; `owner.rs`).
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Blocks {
     list: Vec<Held>,
+    /// Membership by arena slot so an ancestor walk can find layout roots
+    /// without reading the blocks of other subtrees.
+    block_slots: crate::sorted::SlotSet,
     locals: Vec<(u32, [f32; 4])>,
     /// The owners in `locals`, for a lookup that finds no owner at once.
     local_slots: crate::sorted::SlotSet,
@@ -359,7 +365,7 @@ impl Blocks {
 
     /// Whether `slot` is the root of a layout of its own.
     pub(crate) fn holds(&self, slot: u32) -> bool {
-        !self.list.is_empty() && self.held(slot).is_some()
+        self.block_slots.contains(slot)
     }
 
     /// The roots of the blocks.
@@ -423,7 +429,7 @@ impl Blocks {
 
     /// `slot` gone: neither block stands, nor its local insets, nor its wait for one.
     pub(crate) fn remove(&mut self, slot: u32) {
-        self.list.retain(|b| b.slot != slot);
+        self.remove_block(slot);
         self.set_local(slot, None);
         self.shown.retain(|(s, _)| *s != slot);
         self.pending.remove(slot);
@@ -463,7 +469,16 @@ impl Blocks {
     }
 
     pub(crate) fn held(&self, slot: u32) -> Option<&Held> {
-        self.list.iter().find(|b| b.slot == slot)
+        if !self.holds(slot) {
+            return None;
+        }
+        let held = self.list.iter().find(|b| {
+            #[cfg(test)]
+            HELD_COMPARISONS.set(HELD_COMPARISONS.get() + 1);
+            b.slot == slot
+        });
+        debug_assert!(held.is_some());
+        held
     }
 
     /// What `slot`'s host cleared of its block for its content root when it was last laid out, top, right, bottom
@@ -485,7 +500,20 @@ impl Blocks {
     }
 
     fn held_mut(&mut self, slot: u32) -> Option<&mut Held> {
-        self.list.iter_mut().find(|b| b.slot == slot)
+        if !self.holds(slot) {
+            return None;
+        }
+        let held = self.list.iter_mut().find(|b| b.slot == slot);
+        debug_assert!(held.is_some());
+        held
+    }
+
+    fn remove_block(&mut self, slot: u32) {
+        if self.block_slots.remove(slot) {
+            let before = self.list.len();
+            self.list.retain(|b| b.slot != slot);
+            debug_assert_eq!(self.list.len() + 1, before);
+        }
     }
 
     fn put(&mut self, slot: u32, given: Option<HostBlock>, implied: Option<HostBlock>) {
@@ -500,26 +528,30 @@ impl Blocks {
                 }
                 (held.block, held.given, held.implied) = (block, given, implied)
             }
-            (Some(_), None) => self.list.retain(|b| b.slot != slot),
-            (None, Some(block)) => self.list.push(Held {
-                slot,
-                block,
-                used: (0.0, 0.0),
-                hidden: false,
-                given,
-                implied,
-                buried: false,
-                bar_item: false,
-                cleared: [0.0; 4],
-                offset: None,
-                key_cap: None,
-                slots: [0.0; 4],
-                regions: [None; 4],
-                content: [None; 2],
-                read_off: Default::default(),
-                space: BlockSpace::Own,
-                origin: (0.0, 0.0),
-            }),
+            (Some(_), None) => self.remove_block(slot),
+            (None, Some(block)) => {
+                let inserted = self.block_slots.insert(slot);
+                debug_assert!(inserted);
+                self.list.push(Held {
+                    slot,
+                    block,
+                    used: (0.0, 0.0),
+                    hidden: false,
+                    given,
+                    implied,
+                    buried: false,
+                    bar_item: false,
+                    cleared: [0.0; 4],
+                    offset: None,
+                    key_cap: None,
+                    slots: [0.0; 4],
+                    regions: [None; 4],
+                    content: [None; 2],
+                    read_off: Default::default(),
+                    space: BlockSpace::Own,
+                    origin: (0.0, 0.0),
+                });
+            }
             (None, None) => {}
         }
     }

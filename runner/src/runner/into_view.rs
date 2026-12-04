@@ -298,6 +298,7 @@ impl<D: DataSource> Runner<D> {
         }
         let mut receipt = self.kernel.finish_document_commit()?;
         self.mark_presses(&receipt.created);
+        self.update_resize_observations(&receipt);
         let live_unique = |keys: &mut Vec<exact_kernel::NodeKey>| {
             keys.retain(|key| self.kernel.node_by_key(*key).is_some());
             keys.sort_unstable_by_key(|key| (key.index, key.generation));

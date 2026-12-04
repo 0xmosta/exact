@@ -261,6 +261,8 @@ pub struct Ids {
     /// Instance views whose site handles `EventKind::Intersect`, pruned by
     /// [`Ids::retain`] and [`crate::Runner::intersect_due`].
     intersect: Vec<ViewId>,
+    /// New resize subscriptions awaiting the kernel commit that mounts them.
+    pub(crate) resize_mounts: Vec<ViewId>,
     /// Each plan site's work across its instances' lifetimes, by node
     /// index; empty while nothing is measured (LLP 1079 D1).
     pub(crate) work: crate::perf::Work,
@@ -278,6 +280,7 @@ pub struct Ids {
 pub(crate) struct IdsCheckpoint {
     sites: exact_kernel::id::IdMap<ViewId, NodesId>,
     intersect: Vec<ViewId>,
+    resize_mounts: Vec<ViewId>,
     theme: theme::ThemeIndex,
     tabs: tabs::Tabs,
     media_changed: bool,
@@ -288,6 +291,7 @@ impl Ids {
         IdsCheckpoint {
             sites: self.sites.clone(),
             intersect: self.intersect.clone(),
+            resize_mounts: self.resize_mounts.clone(),
             theme: self.theme.clone(),
             tabs: self.tabs.clone(),
             media_changed: self.media_changed,
@@ -297,22 +301,10 @@ impl Ids {
     pub(crate) fn restore(&mut self, saved: IdsCheckpoint) {
         self.sites = saved.sites;
         self.intersect = saved.intersect;
+        self.resize_mounts = saved.resize_mounts;
         self.theme = saved.theme;
         self.tabs = saved.tabs;
         self.media_changed = saved.media_changed;
-    }
-
-    pub(crate) fn from_last(last: ViewId) -> Self {
-        Self {
-            next: last,
-            tabs: tabs::Tabs::for_boot(),
-            defer_media: crate::page::defer_media_at_boot(),
-            ..Self::default()
-        }
-    }
-
-    pub(crate) fn last_issued(&self) -> ViewId {
-        self.next
     }
 
     fn fresh(&mut self) -> Result<ViewId, InstanceError> {
@@ -893,6 +885,9 @@ impl NodeInst {
         debug_assert!(replaced.is_none(), "fresh view id {view} already mapped");
         if u.sites.has_intersect(node) {
             u.ids.intersect.push(view);
+        }
+        if !u.discard && u.sites.has_resize(node) {
+            u.ids.resize_mounts.push(view);
         }
         if let Some(w) = u.ids.work.sites.get_mut(node.0 as usize) {
             w.created += 1;
@@ -1493,3 +1488,5 @@ mod order_tests;
 
 #[cfg(test)]
 mod site_tests;
+#[cfg(test)]
+pub(crate) use site_tests::count_allocations;

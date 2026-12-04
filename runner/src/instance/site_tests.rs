@@ -30,11 +30,11 @@ fn empty_env<'a>(plan: &'a Plan, strings: &'a crate::vm::Strings) -> Env<'a> {
 
 struct Counting;
 thread_local! {
-    static CHILD_ALLOCATIONS: Cell<Option<usize>> = const { Cell::new(None) };
+    static ALLOCATIONS: Cell<Option<usize>> = const { Cell::new(None) };
 }
 
 fn count_allocation() {
-    let _ = CHILD_ALLOCATIONS.try_with(|count| {
+    let _ = ALLOCATIONS.try_with(|count| {
         if let Some(n) = count.get() {
             count.set(Some(n + 1));
         }
@@ -59,6 +59,12 @@ unsafe impl GlobalAlloc for Counting {
 #[global_allocator]
 static ALLOCATOR: Counting = Counting;
 
+pub(crate) fn count_allocations<T>(run: impl FnOnce() -> T) -> (T, usize) {
+    assert_eq!(ALLOCATIONS.replace(Some(0)), None);
+    let result = run();
+    (result, ALLOCATIONS.replace(None).unwrap())
+}
+
 #[test]
 fn child_array_construction_reuses_the_update_buffer() {
     let mut builder = PlanBuilder::new(exact_kernel::SCHEMA_DIGEST, 1);
@@ -71,9 +77,8 @@ fn child_array_construction_reuses_the_update_buffer() {
     let child = Child::Node(NodeInst::create(&mut update, leaf, &[]).unwrap());
 
     let calls = [0, 1, 2, 3, 3].map(|width| {
-        CHILD_ALLOCATIONS.set(Some(0));
-        let children = Children::realize_n(&mut update, width, |_| Ok(child.clone()));
-        let calls = CHILD_ALLOCATIONS.replace(None).unwrap();
+        let (children, calls) =
+            count_allocations(|| Children::realize_n(&mut update, width, |_| Ok(child.clone())));
         assert_eq!(std::hint::black_box(children.unwrap()).len(), width);
         calls
     });

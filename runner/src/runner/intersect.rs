@@ -1,6 +1,6 @@
 //! Native threshold-zero observations. @ref LLP 1005 §Intersection visibility.
-use super::{DataSource, Runner};
-use exact_kernel::{id::IdMap, NodeKey, ViewId};
+use super::{observations::Observations, DataSource, Runner};
+use exact_kernel::{NodeKey, ViewId};
 
 /// One sampled entry; its generation and observer options travel with the sample.
 #[derive(Debug, Clone)]
@@ -20,11 +20,7 @@ pub struct Intersection {
 #[derive(Debug, Default)]
 pub(super) struct Intersections {
     next_order: u64,
-    observed: IdMap<NodeKey, Observed>,
-    /// Largest `observed.capacity()` seen since the current table was built.
-    /// `HashMap::capacity()` reports `len + growth_left`, which drops under
-    /// tombstones even when the backing bucket table stays large.
-    peak_capacity: usize,
+    observed: Observations<Observed>,
     #[cfg(test)]
     last_sites_visited: usize,
 }
@@ -37,57 +33,9 @@ struct Observed {
     is_intersecting: bool,
 }
 
-/// Below this capacity, pruning keeps the existing table to avoid allocation
-/// churn on ordinary pages; above it, sparse tables rebuild so `HashMap::retain`
-/// never scans thousands of empty or tombstone buckets after a spike unmounts.
-const COMPACT_FLOOR: usize = 64;
-
 impl Intersections {
-    fn clear(&mut self) {
-        self.observed.clear();
-        self.compact();
-    }
-
-    fn retain(&mut self, mut live: impl FnMut(NodeKey) -> bool) {
-        if !self.observed.is_empty() {
-            self.observed.retain(|&key, _| live(key));
-        }
-        self.compact();
-    }
-
-    fn compact(&mut self) {
-        debug_assert!(self.observed.capacity() <= self.peak_capacity);
-        if self.peak_capacity <= COMPACT_FLOOR {
-            return;
-        }
-        let len = self.observed.len();
-        if len == 0 {
-            self.observed = IdMap::default();
-            self.peak_capacity = 0;
-        } else if len.saturating_mul(4) < self.peak_capacity {
-            let mut rebuilt =
-                IdMap::with_capacity_and_hasher(len.saturating_mul(2), Default::default());
-            rebuilt.extend(self.observed.drain());
-            self.observed = rebuilt;
-            self.peak_capacity = self.observed.capacity();
-        }
-        debug_assert!(self.observed.capacity() <= self.peak_capacity);
-        debug_assert!(
-            self.peak_capacity <= COMPACT_FLOOR || self.peak_capacity <= len.saturating_mul(4)
-        );
-    }
-
-    #[cfg(debug_assertions)]
-    fn all_dead(&self, mut is_dead: impl FnMut(NodeKey) -> bool) -> bool {
-        self.observed.keys().all(|&key| is_dead(key))
-    }
-
-    fn get(&self, key: NodeKey) -> Option<&Observed> {
-        self.observed.get(&key)
-    }
-
     fn record(&mut self, entry: &Intersection) {
-        if let Some(old) = self.observed.get_mut(&entry.key) {
+        if let Some(old) = self.observed.get_mut(entry.key) {
             if old.root == entry.root && old.margin == entry.margin {
                 old.is_intersecting = entry.is_intersecting;
                 return;
@@ -108,7 +56,6 @@ impl Intersections {
                 is_intersecting: entry.is_intersecting,
             },
         );
-        self.peak_capacity = self.peak_capacity.max(self.observed.capacity());
     }
 }
 
@@ -133,11 +80,13 @@ impl<D: DataSource> Runner<D> {
                 let arena = self.kernel.arena();
                 debug_assert!(
                     self.intersections
-                        .all_dead(|key| arena.resolve(key).is_none()),
+                        .observed
+                        .iter()
+                        .all(|(key, _)| arena.resolve(key).is_none()),
                     "live intersection observation without an indexed intersect view"
                 );
             }
-            self.intersections.clear();
+            self.intersections.observed.clear();
             return Vec::new();
         }
         let Self {
@@ -157,7 +106,9 @@ impl<D: DataSource> Runner<D> {
             );
         }
         let arena = kernel.arena();
-        intersections.retain(|key| arena.resolve(key).is_some());
+        intersections
+            .observed
+            .retain(|key| arena.resolve(key).is_some());
         let mut due: Vec<(u64, Intersection)> = Vec::new();
         ids.retain_intersect(|view| {
             #[cfg(test)]
@@ -174,7 +125,7 @@ impl<D: DataSource> Runner<D> {
                 Some(crate::geometry::IntersectionRoot::Element(key)) => Some(key),
                 _ => None,
             };
-            let order = match intersections.get(key) {
+            let order = match intersections.observed.get(key) {
                 Some(old) if old.root == root && old.margin == margin => {
                     if old.is_intersecting == is_intersecting {
                         return true;

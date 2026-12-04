@@ -110,6 +110,7 @@ impl<D: DataSource> Runner<D> {
                 }
             };
         self.mark_presses(&receipt.created);
+        self.update_resize_observations(&receipt);
         let renewed = self.settle_shown(shown, &mut receipt);
         self.tally(&ops, &receipt.touched);
         for note in std::mem::take(&mut self.notes) {
@@ -133,6 +134,7 @@ impl<D: DataSource> Runner<D> {
             self.batch += 1;
             let tail = self.kernel.apply(0, self.batch, &cleanup)?;
             self.mark_presses(&tail.created);
+            self.update_resize_observations(&tail);
             self.tally(&cleanup, &tail.touched);
             take_tail(&mut receipt, tail);
         }

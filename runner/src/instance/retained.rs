@@ -1,6 +1,6 @@
 //! Match a replacement's first frame under parents that keep their native view.
 use super::place::Part;
-use super::{Ids, Tree};
+use super::{tabs, Ids, Tree};
 use exact_kernel::{Appearance, Kernel, NodeRef, NodeType, PropId, ViewId};
 use exact_plan::Plan;
 use std::collections::BTreeMap;
@@ -132,6 +132,19 @@ impl RetainedViews {
 }
 
 impl Ids {
+    pub(crate) fn from_last(last: ViewId) -> Self {
+        Self {
+            next: last,
+            tabs: tabs::Tabs::for_boot(),
+            defer_media: crate::page::defer_media_at_boot(),
+            ..Self::default()
+        }
+    }
+
+    pub(crate) fn last_issued(&self) -> ViewId {
+        self.next
+    }
+
     pub(crate) fn finish_first_frame(&mut self) {
         debug_assert!(self.kept.as_slice().is_empty());
         self.kept = Default::default();

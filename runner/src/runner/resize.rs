@@ -12,8 +12,8 @@
 
 use super::Runner;
 use crate::DataSource;
-use exact_kernel::{NodeKey, ViewId};
-use exact_plan::{EventKind, Value};
+use exact_kernel::{CommitReceipt, NodeKey, ViewId, MAX_DEPTH};
+use exact_plan::Value;
 
 /// ResizeObserverEntry's `contentRect`, DOM's `DOMRectReadOnly`: the content
 /// box, its place the padding's left and top (its offset in the padding
@@ -72,6 +72,29 @@ impl ResizeRect {
 }
 
 impl<D: DataSource> Runner<D> {
+    /// An instance can mount onto a kernel view already supplied at boot.
+    /// Resolve its subscription after the commit so it tracks the live generation.
+    pub(super) fn update_resize_observations(&mut self, receipt: &CommitReceipt) {
+        let mounted = std::mem::take(&mut self.ids.resize_mounts);
+        if !self.sites.has_resize_handlers() || self.kernel.is_detached() {
+            return;
+        }
+        let arena = self.kernel.arena();
+        let observations = &mut self.resize_observations;
+        for &key in &receipt.destroyed {
+            observations.remove(key);
+        }
+        for view in mounted {
+            // A mount can have gone away in a later phase of this commit.
+            if let Some(key) = arena.key_of(view) {
+                observations.insert(key, None);
+            }
+        }
+        if !receipt.destroyed.is_empty() {
+            observations.compact();
+        }
+    }
+
     /// The nodes with a `resize` handler whose content box, as last laid
     /// out, is not the one last delivered (none yet counts: a node is
     /// observed from its first layout), at `depth` or deeper in the tree
@@ -80,83 +103,82 @@ impl<D: DataSource> Runner<D> {
     /// A node not laid out, or under `display: none`, has an empty box, as
     /// the browser reports one.
     pub fn resize_due(&self, depth: usize) -> Vec<(ViewId, ResizeRect, usize)> {
-        let handled = |node| {
-            self.plan
-                .node(node)
-                .handlers
-                .iter()
-                .any(|h| self.plan.handler(h).event == EventKind::Resize)
-        };
-        if !self
-            .plan
-            .handlers
-            .iter()
-            .any(|h| h.event == EventKind::Resize)
-        {
-            return Vec::new();
-        }
+        self.gather_resizes(depth, || {})
+    }
+
+    fn gather_resizes(
+        &self,
+        depth: usize,
+        mut visit: impl FnMut(),
+    ) -> Vec<(ViewId, ResizeRect, usize)> {
         let arena = self.kernel.arena();
         let mut due: Vec<_> = self
-            .ids
-            .sites()
-            .filter(|(_, node)| handled(*node))
-            .filter_map(|(view, _)| {
-                let key = arena.key_of(view)?;
+            .resize_observations
+            .iter()
+            .inspect(|_| visit())
+            .filter_map(|(key, last)| {
+                let slot = arena.resolve(key)?;
+                let view = arena.local_id(slot);
                 let mut d = 0;
-                let mut at = key.index;
-                while let Some(up) = (!arena.is_root(at)).then(|| arena.parent(at)).flatten() {
+                let mut at = slot;
+                for _ in 0..MAX_DEPTH {
+                    let Some(up) = (!arena.is_root(at)).then(|| arena.parent(at)).flatten() else {
+                        break;
+                    };
                     d += 1;
                     at = up;
                 }
+                debug_assert!(arena.is_root(at) || arena.parent(at).is_none());
+                if d < depth {
+                    return None;
+                }
                 let rect = self
                     .kernel
-                    .laid_out_frame(key)
-                    .and_then(|_| self.kernel.node(view))
+                    .laid_out_node(key)
                     .map_or(ResizeRect::default(), |node| {
-                        // A percentage padding is of the containing block's
-                        // width. Layout already resolved it, against the
-                        // column width in a multi-column container (CSS
-                        // Multi-column §3.4). The parent's content box is
-                        // only the fallback when that layout is absent.
-                        let block = (!arena.is_root(key.index))
-                            .then(|| arena.parent(key.index))
-                            .flatten()
-                            .and_then(|up| self.kernel.node(arena.local_id(up)))
-                            .map_or(node.frame.width, |up| {
-                                exact_kernel::svg::scene::content_box(&self.kernel, &up).2
-                            });
-                        let resolved = self.kernel.resolved_padding(key);
-                        let env = arena.env_of(key.index);
-                        content_rect(&node, &env, block, resolved, self.stitched(key))
+                        // Published padding already uses the column width
+                        // in a multicol container (CSS Multi-column §3.4).
+                        let padding = self.kernel.resolved_padding(key).unwrap_or_else(|| {
+                            let block = node
+                                .parent
+                                .filter(|_| !node.is_root)
+                                .and_then(|up| self.kernel.node(up))
+                                .map_or(node.frame.width, |up| {
+                                    exact_kernel::svg::scene::content_box(&self.kernel, &up).2
+                                });
+                            let env = arena.env_of(key.index);
+                            let s = node.style;
+                            (
+                                s.padding_left.at_basis(&env, block),
+                                s.padding_top.at_basis(&env, block),
+                                s.padding_right.at_basis(&env, block),
+                                s.padding_bottom.at_basis(&env, block),
+                            )
+                        });
+                        content_rect(&node, padding, self.stitched(key))
                     });
-                let last = self
-                    .resized
-                    .iter()
-                    .find(|(k, _)| *k == key)
-                    .map(|(_, r)| *r);
-                (d >= depth && last != Some(rect)).then_some((view, rect, d))
+                (*last != Some(rect)).then_some((view, rect, d))
             })
             .collect();
-        // Order a depth's nodes by view, as `intersect_due` breaks its ties: mount order
-        due.sort_by_key(|(view, _, d)| (*d, *view));
+        // View IDs keep mount order through keyed moves.
+        due.sort_unstable_by_key(|(view, _, d)| (*d, *view));
         due
     }
 
     /// Note `rect` as delivered to `view`, before the host dispatches
     /// `Event::Resize(rect)` to it: the next [`Runner::resize_due`] leaves
-    /// it out until its box changes again. Return false if an earlier handler
-    /// removed the view during this round, so the host skips its event.
+    /// it out until its box changes again. Return false when the view has
+    /// no live subscription, so the host skips its event.
     pub fn resize_delivered(&mut self, view: ViewId, rect: ResizeRect) -> bool {
-        let arena = self.kernel.arena();
-        self.resized
-            .retain(|(key, _)| arena.resolve(*key).is_some());
-        let Some(key) = arena.key_of(view) else {
+        let Some(last) = self
+            .kernel
+            .arena()
+            .key_of(view)
+            .and_then(|key| self.resize_observations.get_mut(key))
+        else {
             return false;
         };
-        match self.resized.iter_mut().find(|(k, _)| *k == key) {
-            Some(entry) => entry.1 = rect,
-            None => self.resized.push((key, rect)),
-        }
+        *last = Some(rect);
         true
     }
 
@@ -185,46 +207,31 @@ impl<D: DataSource> Runner<D> {
     }
 }
 
-/// What the runner keeps: each observed node's last delivered rect.
-pub type Resized = Vec<(NodeKey, ResizeRect)>;
-
-/// ResizeObserver's `contentRect` of `node` (b6 review B2): `x` and `y` the
+/// ResizeObserver's `contentRect` of `node`: `x` and `y` are the
 /// used padding's left and top — the border is outside the padding box the
 /// rect is placed in — and the size the border box less padding and border.
-/// `stitched` is a fragmented box's border box ([`Runner::stitched`]); an
-/// unresolved padding resolves under `env` against `block`.
+/// `stitched` is a fragmented box's border box ([`Runner::stitched`]).
 fn content_rect(
     node: &exact_kernel::NodeRef<'_>,
-    env: &exact_kernel::style::Env,
-    block: f32,
-    resolved: Option<(f32, f32, f32, f32)>,
+    (left, top, right, bottom): (f32, f32, f32, f32),
     stitched: Option<(f32, f32)>,
 ) -> ResizeRect {
-    use exact_kernel::{BorderStyle, Dimension};
+    use exact_kernel::BorderStyle;
     let s = node.style;
-    let (used_l, used_t, used_r, used_b) = match resolved {
-        Some((l, t, r, b)) => (Some(l), Some(t), Some(r), Some(b)),
-        None => (None, None, None, None),
-    };
-    let pad = |used: Option<f32>, d: Dimension| used.unwrap_or_else(|| d.at_basis(env, block));
     let border = |w: f32, style: BorderStyle| match style {
         BorderStyle::None | BorderStyle::Hidden => 0.0,
         _ => w,
     };
-    let (left, top) = (
-        pad(used_l, s.padding_left.clone()),
-        pad(used_t, s.padding_top.clone()),
-    );
     let (frame_width, frame_height) = stitched.unwrap_or((node.frame.width, node.frame.height));
     let field = node.field_content_rect();
     let width = frame_width
         - left
-        - pad(used_r, s.padding_right.clone())
+        - right
         - border(s.border_width_left, s.border_style_left)
         - border(s.border_width_right, s.border_style_right);
     let height = frame_height
         - top
-        - pad(used_b, s.padding_bottom.clone())
+        - bottom
         - border(s.border_width_top, s.border_style_top)
         - border(s.border_width_bottom, s.border_style_bottom);
     ResizeRect {
@@ -237,7 +244,256 @@ fn content_rect(
 
 #[cfg(test)]
 mod tests {
-    use super::ResizeRect;
+    use super::{ResizeRect, Runner};
+    use crate::instance::count_allocations;
+    use crate::runner::observations::COMPACT_FLOOR;
+    use exact_kernel::{Kernel, NodeType, Offer, Op};
+    use exact_plan::Value;
+
+    fn boot(source: &str) -> Runner<()> {
+        let plan = contract::compile(source).unwrap();
+        let mut r =
+            Runner::boot(plan, (), Kernel::with_monospace(), Default::default(), "/").unwrap();
+        layout(&mut r);
+        r
+    }
+
+    fn layout(r: &mut Runner<()>) {
+        let root = r.kernel().roots()[0];
+        r.kernel_mut()
+            .compute_layout(root, Offer::definite(400.0, 1000.0))
+            .unwrap();
+    }
+
+    #[test]
+    fn resize_round_visits_only_handlers_in_mount_order() {
+        let mut r = boot(
+            r#"component App
+  state extra = 0
+  action addExtra
+    extra = 400
+  action note(w: number, h: number)
+    let _ = w + h
+  view
+    column
+      for i in range(40) key=i
+        box width=20 height=(i + 1) flex-shrink=0 resize=note
+      for j in range(extra) key=j
+        box height=1 flex-shrink=0
+"#,
+        );
+        let gather = |r: &Runner<()>| {
+            let mut visits = 0;
+            let due = r.gather_resizes(0, || visits += 1);
+            (due, visits)
+        };
+        let (initial, initial_visits) = gather(&r);
+        assert_eq!(initial.len(), 40);
+        for (i, (_, rect, _)) in initial.iter().enumerate() {
+            assert_eq!(rect.height, (i + 1) as f64);
+        }
+
+        let before = r.kernel().live_count();
+        r.act("addExtra", vec![]).unwrap();
+        layout(&mut r);
+        assert_eq!(r.kernel().live_count() - before, 400);
+        let (due, visits) = gather(&r);
+        assert_eq!(due, initial);
+        assert_eq!((initial_visits, visits), (40, 40));
+        for (view, rect, _) in due {
+            assert!(r.resize_delivered(view, rect));
+        }
+        assert_eq!(gather(&r), (vec![], 40));
+        assert!(!r.resize_delivered(r.kernel().roots()[0], ResizeRect::default()));
+    }
+
+    #[test]
+    fn resize_round_does_not_visit_ordinary_descendants() {
+        let mut r = boot(
+            r#"component App
+  state count = 0
+  action fill
+    count = 400
+  action note(w: number, h: number)
+    let _ = w + h
+  view
+    column width=400 height=1000 resize=note
+      for i in range(count) key=i
+        box height=1
+"#,
+        );
+        let initial = r.resize_due(0);
+        assert_eq!(initial.len(), 1);
+        let (view, rect, depth) = initial[0];
+        assert_eq!(depth, 0);
+        assert!(r.resize_delivered(view, rect));
+        let (due_before, allocations_before) = count_allocations(|| r.resize_due(0));
+
+        r.act("fill", vec![]).unwrap();
+        layout(&mut r);
+        assert_eq!(r.kernel().live_count(), 401);
+        let (due_after, allocations_after) = count_allocations(|| r.resize_due(0));
+
+        assert!(due_before.is_empty() && due_after.is_empty());
+        assert_eq!([allocations_before, allocations_after], [0, 0]);
+    }
+
+    #[test]
+    fn resize_round_reads_published_padding_without_visiting_radio_buttons() {
+        const CHILD: &str = "EXACT_RESIZE_NEUTRAL_CHILD";
+        // The metric column belongs to the process.
+        if std::env::var_os(CHILD).is_none() {
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "runner::resize::tests::resize_round_reads_published_padding_without_visiting_radio_buttons",
+                ])
+                .env(CHILD, "1")
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "{}{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+            return;
+        }
+        use exact_kernel::style::metrics::{set_column, Column};
+        set_column(Column::Neutral);
+        let mut r = boot(
+            r#"component App
+  state count = 0
+  action fill
+    count = 400
+  action pick
+    let _ = count
+  action note(w: number, h: number)
+    let _ = w + h
+  view
+    row role="radiogroup" width=400 height=1000 box-sizing="border-box" padding-left="10%" resize=note
+      for i in range(count) key=i
+        button role="radio" aria-checked=(i == 0) press=pick
+          text "Option"
+"#,
+        );
+        let initial = r.resize_due(0);
+        assert_eq!(initial.len(), 1);
+        let (view, rect, depth) = initial[0];
+        assert_eq!(
+            (rect.x, rect.width, rect.height, depth),
+            (40.0, 360.0, 1000.0, 0)
+        );
+        assert!(r.resize_delivered(view, rect));
+        let (before, allocations_before) = count_allocations(|| r.resize_due(0));
+
+        r.act("fill", vec![]).unwrap();
+        layout(&mut r);
+        let arena = r.kernel().arena();
+        assert_eq!(arena.children(arena.key_of(view).unwrap().index).len(), 400);
+        for (resized, rect, depth) in r.resize_due(0) {
+            assert_eq!((resized, depth), (view, 0));
+            assert!(r.resize_delivered(resized, rect));
+        }
+        let (after, allocations_after) = count_allocations(|| r.resize_due(0));
+
+        assert!(before.is_empty() && after.is_empty());
+        assert_eq!([allocations_before, allocations_after], [0, 0]);
+    }
+
+    #[test]
+    fn resize_observes_an_instance_mount_on_an_existing_kernel_view() {
+        let mut kernel = Kernel::with_monospace();
+        let receipt = kernel
+            .apply(
+                0,
+                1,
+                &[Op::CreateView {
+                    id: 1,
+                    node_type: NodeType::View,
+                }],
+            )
+            .unwrap();
+        let key = receipt.created[0];
+        let plan = contract::compile(
+            r#"component App
+  action note(w: number, h: number)
+    let _ = w + h
+  view
+    column width=40 height=50 resize=note
+"#,
+        )
+        .unwrap();
+        let mut r = Runner::boot(plan, (), kernel, Default::default(), "/").unwrap();
+        layout(&mut r);
+        assert_eq!(r.kernel().arena().key_of(1), Some(key));
+        let initial = r.resize_due(0);
+        assert_eq!(initial.len(), 1);
+        let (view, rect, depth) = initial[0];
+        assert_eq!((view, depth), (1, 0));
+        assert_eq!((rect.width, rect.height), (40.0, 50.0));
+        assert!(r.resize_delivered(view, rect));
+        assert!(r.resize_due(0).is_empty());
+    }
+
+    #[test]
+    fn resize_observations_compact_and_forget_removed_generations() {
+        let mut r = boot(
+            r#"component App
+  state count = 0
+  action setCount(n: number)
+    count = n
+  action note(w: number, h: number)
+    let _ = w + h
+  view
+    column
+      box width=20 height=5 resize=note
+      column
+        for i in range(count) key=i
+          box width=20 height=5 resize=note
+      for j in range(400) key=j
+        box height=1
+"#,
+        );
+        let set_count = |r: &mut Runner<()>, count| {
+            r.act("setCount", vec![Value::Number(count)]).unwrap();
+            layout(r);
+        };
+        set_count(&mut r, 128.0);
+        let initial = r.resize_due(0);
+        assert_eq!(initial.len(), 129);
+        assert!(initial[0].2 < initial[1].2);
+        for &(view, rect, _) in &initial {
+            assert!(r.resize_delivered(view, rect));
+        }
+        assert!(r.resize_due(0).is_empty());
+        assert!(r.resize_observations.capacity() >= 129);
+        let old_keys: Vec<_> = initial[1..]
+            .iter()
+            .map(|&(view, _, _)| r.kernel().arena().key_of(view).unwrap())
+            .collect();
+
+        let remembered = r.ids.remembered();
+        set_count(&mut r, 0.0);
+        assert_eq!(r.ids.remembered(), remembered);
+        assert_eq!(r.resize_observations.len(), 1);
+        assert!(r.resize_observations.capacity() <= COMPACT_FLOOR);
+        let (stale, rect, _) = initial[1];
+        assert!(!r.resize_delivered(stale, rect));
+        assert!(r.resize_due(0).is_empty());
+
+        set_count(&mut r, 1.0);
+        let due = r.resize_due(0);
+        assert_eq!(due.len(), 1);
+        let (view, rect, _) = due[0];
+        let key = r.kernel().arena().key_of(view).unwrap();
+        assert!(old_keys
+            .iter()
+            .any(|old| old.index == key.index && old.generation != key.generation));
+        assert_eq!(rect, initial[1].1);
+        assert!(r.resize_delivered(view, rect));
+        assert!(r.resize_due(0).is_empty());
+    }
 
     #[test]
     fn a_payload_is_four_finite_numbers_and_a_size_not_negative() {

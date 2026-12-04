@@ -1,4 +1,5 @@
 use super::*;
+use crate::runner::observations::COMPACT_FLOOR;
 use exact_kernel::{Kernel, Offer};
 use exact_plan::{EventKind, Value};
 
@@ -586,40 +587,4 @@ fn intersect_due_compacts_sparse_observations_after_many_to_one_unmount() {
     assert!(r.intersect_due().is_empty());
     assert_eq!(r.last_intersect_sites_visited(), 1);
     assert_index_matches_oracle(&r);
-}
-
-#[test]
-fn intersections_compact_shrinks_tombstone_heavy_table() {
-    let mut intersections = Intersections::default();
-    for i in 0..7_168u32 {
-        intersections.record(&Intersection {
-            view: i + 1,
-            is_intersecting: true,
-            intersection_ratio: 1.0,
-            key: NodeKey {
-                index: i * 4,
-                generation: 0,
-            },
-            root: None,
-            margin: "0px".to_owned(),
-        });
-    }
-    assert!(intersections.observed.capacity() >= 7_168);
-
-    // Removing the earlier entries in iteration order leaves tombstones across
-    // the densely occupied table.
-    let keeper = *intersections.observed.keys().last().unwrap();
-    let order = intersections.get(keeper).unwrap().order;
-    intersections.retain(|key| key == keeper);
-    assert_eq!(intersections.observed.len(), 1);
-    assert_eq!(intersections.get(keeper).unwrap().order, order);
-
-    // Clear removes tombstones without releasing the backing allocation.
-    let reported = intersections.observed.capacity();
-    intersections.observed.clear();
-    let allocated = intersections.observed.capacity();
-    assert!(
-        allocated <= COMPACT_FLOOR,
-        "one observation retained backing capacity {allocated} (reported {reported} before clear)"
-    );
 }

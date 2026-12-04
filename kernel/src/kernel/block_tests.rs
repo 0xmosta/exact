@@ -169,6 +169,34 @@ fn a_pane_sizes_its_roots_border_box_and_releases_it_to_the_row() {
     assert_eq!(size(&mut k), (220.0, 400.0));
 }
 
+#[test]
+fn laid_out_node_ignores_unrelated_host_blocks() {
+    use super::block::HELD_COMPARISONS;
+    let mut k = Kernel::with_monospace();
+    let children_ids = 2..402;
+    let mut ops = Vec::from(view(1, NodeType::View, &[]));
+    for id in children_ids.clone() {
+        ops.extend(view(id, NodeType::View, &[]));
+    }
+    ops.extend([children(1, children_ids.clone()), Op::AttachRoot { id: 1 }]);
+    k.apply(0, 1, &ops).unwrap();
+    k.compute_layout(1, OFFER).unwrap();
+    let root = k.node(1).unwrap();
+    let (key, frame) = (root.key, root.frame);
+    let root_comparisons = |k: &Kernel| {
+        HELD_COMPARISONS.set(0);
+        assert_eq!(k.laid_out_node(key).unwrap().frame, frame);
+        HELD_COMPARISONS.get()
+    };
+    let before = root_comparisons(&k);
+    for id in children_ids {
+        k.set_host_block(id, is(10.0, 10.0)).unwrap();
+    }
+    k.compute_layout(1, OFFER).unwrap();
+    let after = root_comparisons(&k);
+    assert_eq!([before, after], [0, 0]);
+}
+
 /// D8.3: when one block's constraints change, the other subtrees and the
 /// page around them are not laid out again. Counted four ways: paragraphs
 /// measured (by subtree), leaves the engine laid out, nodes publication

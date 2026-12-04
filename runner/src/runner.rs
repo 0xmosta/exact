@@ -45,6 +45,7 @@ mod pointer;
 pub use pointer::{AtomEvent, DropEffect, DropEvent, MouseEvent, PointerEvent, WheelEvent};
 mod intersect;
 mod mounted_reorder;
+mod observations;
 mod reorder;
 mod reorder_codec;
 mod reorder_group;
@@ -439,7 +440,7 @@ pub struct Runner<D: DataSource> {
     /// Where the host last showed each scroller (`frame`, LLP 1051.000 D1).
     scrolled: crate::geometry::Scrolled,
     /// Each `resize` handler's node and the content box last delivered.
-    resized: resize::Resized,
+    resize_observations: observations::Observations<Option<ResizeRect>>,
     intersections: intersect::Intersections,
     /// Refused requests, for `state` (LLP 1070.000 §2.2).
     into_view_refused: std::collections::VecDeque<String>,
@@ -931,7 +932,7 @@ impl<D: DataSource> Runner<D> {
             fonts: Default::default(),
             into_view: Vec::new(),
             scrolled: Default::default(),
-            resized: Vec::new(),
+            resize_observations: Default::default(),
             intersections: Default::default(),
             into_view_refused: Default::default(),
             surfaces: Vec::new(),

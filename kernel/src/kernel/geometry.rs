@@ -71,6 +71,12 @@ impl Kernel {
         Some((self.arena.frame(slot), self.unsettled(slot)))
     }
 
+    /// The live node when its last layout published a box. The query checks
+    /// its path to the layout root.
+    pub fn laid_out_node(&self, key: NodeKey) -> Option<crate::NodeRef<'_>> {
+        Some(self.node_at(self.laid_out_slot(key)?))
+    }
+
     pub(super) fn laid_out_slot(&self, key: NodeKey) -> Option<u32> {
         let slot = self.arena.resolve(key)?;
         if self.arena.is_inline_run(slot) || self.arena.flags(slot).has(NodeFlags::CREATED) {
