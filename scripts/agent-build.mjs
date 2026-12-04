@@ -31,6 +31,7 @@ import { compilerError, compilerWarnings, warningLines, depInfoInputs, newerThan
 import { CONFIG_JSON, DECLARATIONS, moduleGraph } from './module-graph.mjs';
 import { bakeOutput, bakeTarget, claimLive, developmentBuildEnv, executableName, resolveApp, shaderWatchRoots } from './app.mjs';
 import { bakeTool, linkedBakeDir } from './linked-plan.mjs';
+import { computeShellFingerprint, restoreShell, shellCacheEligible, withSingleFlightShell } from './shell-cache.mjs';
 import { childValue, launchNames } from '../js/bake/src/__exact_env.mjs';
 import { simulatorLaunch } from '../host/apple/devices.mjs';
 
@@ -55,13 +56,21 @@ export function nativeBuild(host, app, { sample = false, checked = null, hashed 
   const built = ios ? appleArtifacts(app, { destination: 'ios-simulator', host: sample }).bundle : appleRunBinary(app, sample);
   if (!existsSync(built)) return { built, missing: true, changed: [] };
   const receipt = receiptPath(host, app, { sample });
-  const backendOrigin = receipt ? JSON.parse(readFileSync(receipt, 'utf8')).build?.backendOrigin : null;
+  const receiptObj = receipt ? JSON.parse(readFileSync(receipt, 'utf8')) : null;
+  const backendOrigin = receiptObj?.build?.backendOrigin ?? null;
   let prior = null;
   try { prior = checked ? JSON.parse(checked) : null; } catch { /* a malformed check requires a full check */ }
   const digest = receipt && (prior || hashed) ? digestOf(receipt) : null;
   const same = typeof prior?.receipt === 'string' && prior.receipt === digest
     && (prior.plan === null || (typeof prior.plan === 'string' && overrideFilesPresent(prior.plan)));
-  const changed = same ? [] : receiptChanges(receipt, app, { hashed: !!hashed && hashed === digest, launch });
+  let changed;
+  if (same) changed = [];
+  else if (receiptObj?.build?.shellCache?.key && shellCacheEligible(app, { host: ios ? 'ios' : 'macos' }).eligible) {
+    const fp = computeShellFingerprint({ app, host: ios ? 'ios' : 'macos', target: receiptObj.target, root: ROOT });
+    changed = fp.key === receiptObj.build.shellCache.key ? Object.keys(planSources(app)) : [resolve(app.dir, 'app.json')];
+  } else {
+    changed = receiptChanges(receipt, app, { hashed: !!hashed && hashed === digest, launch });
+  }
   if (!ios && !sample && receipt) {
     const bundled = resolve(appleArtifacts(app).bundle, 'Contents/Resources/receipt.json');
     try {
@@ -304,6 +313,8 @@ export function planOverride(host, app, state, graph) {
 export function builtModule(app, receipt) {
   const { target } = receipt, plan = receipt.build?.compat?.embedded?.plan?.sha256;
   if (!target || !plan) return null;
+  const shellMod = resolve(appleArtifacts(app, { destination: target.includes('-ios') ? 'ios-simulator' : 'macos' }).products, 'shell-module.json');
+  if (existsSync(shellMod)) try { return JSON.parse(readFileSync(shellMod, 'utf8')); } catch {}
   const linked = linkedBakeDir({ EXACT_BAKE_OUTPUT: bakeOutput(app, developmentBuildEnv()) }, receipt.build.compat.inputs?.platform, target);
   if (digestOf(resolve(linked, 'app.plan')) === plan) try { return JSON.parse(readFileSync(resolve(linked, 'app.module.json'), 'utf8')); } catch {}
   const archive = `lib${app.crate(target.includes('-ios') ? 'ios' : 'macos').replace(/-/g, '_')}.d`;
@@ -485,6 +496,66 @@ export async function buildFirst(host, app, { say = line => console.error(line),
   }
   rmSync(overrideDir(host, app), { recursive: true, force: true }); // the build supersedes it
   const log = resolve(app.dir, '.exact', `${host}-build.log`);
+  const elig = shellCacheEligible(app, { host });
+  if (elig.eligible && build === appleBuild) {
+    const paths = appleArtifacts(app, host === 'ios' ? { destination: 'ios-simulator' } : {});
+    const fp = computeShellFingerprint({ app, host, target: paths.target, root: ROOT });
+    const tryRestore = async (entry, waited) => {
+      const tRestore = Date.now();
+      const destReceipt = resolve(paths.products, 'receipt.json');
+      const destMod = resolve(paths.products, 'shell-module.json');
+      restoreShell(entry, { destArtifact: paths.bundle, destReceipt, destModuleReceipt: destMod });
+      const restored = nativeBuild(host, app);
+      try { refuseBuild(host, restored, app); } catch {
+        rmSync(paths.bundle, { recursive: true, force: true });
+        rmSync(destReceipt, { force: true });
+        rmSync(destMod, { force: true });
+        return null;
+      }
+      const planLog = resolve(app.dir, '.exact', `${host}-plan.log`);
+      const made = await makeOverride(host, app, restored, { bake, log: planLog });
+      if (made.made) {
+        const baked = nativeBuild(host, app), override = planOverride(host, app, baked);
+        if (override) {
+          say(`shell-cache: ${label(host)} hit${waited ? ' (after waiting)' : ''} (${fp.key.slice(0, 8)}); baked plan in ${((Date.now() - tRestore) / 1000).toFixed(1)} s (skipped native compile)`);
+          for (const line of warningLines(app.dir, host, compilerWarnings(made.output))) say(line);
+          return { code: 0, plan: override.plan, receipt: baked.receipt };
+        }
+      }
+      if (made.failed) {
+        say(`${made.failed}\nthe ${label(host)} plan did not bake, so nothing was driven; its whole log: ${shown(planLog)}`);
+        return { code: 1 };
+      }
+      rmSync(paths.bundle, { recursive: true, force: true });
+      rmSync(destReceipt, { force: true });
+      rmSync(destMod, { force: true });
+      return null;
+    };
+    const sf = await withSingleFlightShell({
+      host,
+      key: fp.key,
+      label: `${app.name} (${host})`,
+      worktree: app.dir,
+      say,
+      build: async () => {
+        say(`building for ${label(host)}: ${reason}; its log: ${shown(log)}`);
+        return build(buildArgs(host, app), log, say, app);
+      },
+    });
+    if (sf.hit) {
+      const done = await tryRestore(sf.value, sf.waited);
+      if (done) return done.code ? done.code : checked(done.plan, done.receipt);
+    } else {
+      const { code, output } = sf.value;
+      if (code && retries > 0 && /Apple build busy for/.test(output)) return buildFirst(host, app, { say, build, wait, bake, retries: retries - 1 });
+      if (code) say(failureSummary(output, { host, code, log: shown(log) }));
+      else for (const line of warningLines(app.dir, host, compilerWarnings(output))) say(line);
+      if (code || !process.env.EXACT_BUILD_CHECK_OUT) return code;
+      const rebuilt = nativeBuild(host, app);
+      refuseBuild(host, rebuilt, app);
+      return checked(null, rebuilt.receipt);
+    }
+  }
   say(`building for ${label(host)}: ${reason}; its log: ${shown(log)}`);
   const { code, output } = await build(buildArgs(host, app), log, say, app);
   // Another build took the claim between the check and this one (two started together): wait for it, then decide again.

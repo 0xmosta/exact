@@ -52,7 +52,7 @@ import { dylibArgs, keptModules } from './modules.mjs';
 import { gathered, nativeIntentModule, launchIntentModule, pressesTools, swiftPMImports } from './intents.mjs';
 import { appleLinkArgs, embedLibrary, prepareLibrary } from '../../scripts/package-libraries.mjs';
 import { quiet, quietFor } from './quiet.mjs';
-import { keptCrates } from '../../scripts/kept-crates.mjs'; import { acquireSlot, applyScaledBuildJobs } from '../../scripts/build-slots.mjs'; import { acquirePooledIOS } from '../../scripts/device-pool.mjs';
+import { keptCrates } from '../../scripts/kept-crates.mjs'; import { acquireSlot, applyScaledBuildJobs } from '../../scripts/build-slots.mjs'; import { acquirePooledIOS } from '../../scripts/device-pool.mjs'; import { appleBuildCache, keepSharedArm, takeSharedArm } from '../../scripts/shell-cache.mjs';
 import { appleCargo, stableLlvmToolsFault } from '../../scripts/cargo-check.mjs';
 import { linkedPlanArgs, placeLinkedPlan } from '../../scripts/linked-plan.mjs';
 import { fitReservedPlan, repackBase, repackReceipt, reservedPlan } from './native-extras.mjs';
@@ -685,11 +685,7 @@ async function main(args, lockHeld = false) {
   // when Xcode's Metal toolchain is installed.
   const svgFilterBuilt = ios ? svgFilterLibrary(sdkName, compiled.ios, resolve(webBuildDir, svgFilterLibraryName)) : null;
   // No SDKROOT: each Cargo call asks xcrun for its target's own (scripts/cargo-check.mjs `appleCargo`).
-  const { env: cargoEnv, jobs: scaledJobs } = applyScaledBuildJobs({
-    ...developmentBuildEnv(), EXACT_WATCH_SYNC: ios && !tv && watchSyncSelected(app) ? '1' : '0', EXACT_WIDGET_GALLERY: gallery ? '1' : '0',
-    EXACT_APPLE_EXTENSIONS: [...packaged].join(','), MACOSX_DEPLOYMENT_TARGET: ios ? process.env.MACOSX_DEPLOYMENT_TARGET || HOST_MACOS : targets.macos,
-    ...(ios ? tv ? { TVOS_DEPLOYMENT_TARGET: compiled.ios } : { IPHONEOS_DEPLOYMENT_TARGET: compiled.ios } : {}),
-  });
+  const { env: cargoEnv, jobs: scaledJobs } = applyScaledBuildJobs({ ...developmentBuildEnv(), EXACT_WATCH_SYNC: ios && !tv && watchSyncSelected(app) ? '1' : '0', EXACT_WIDGET_GALLERY: gallery ? '1' : '0', EXACT_APPLE_EXTENSIONS: [...packaged].join(','), MACOSX_DEPLOYMENT_TARGET: ios ? process.env.MACOSX_DEPLOYMENT_TARGET || HOST_MACOS : targets.macos, ...(ios ? tv ? { TVOS_DEPLOYMENT_TARGET: compiled.ios } : { IPHONEOS_DEPLOYMENT_TARGET: compiled.ios } : {}) });
   const built = () => ({ target: destination, trust: cargoEnv.EXACT_UPDATE_TRUST, signing: sha1 && sha1 !== '-' ? sha1 : 'ad-hoc' }); // `--json`'s object (help.mjs `jsonBuilt`)
   // Outside apps receive these profiles through injectedProfiles (LLP 1036.001 D1).
   const production = cargoEnv.EXACT_UPDATE_TRUST === 'production';
@@ -836,8 +832,8 @@ async function main(args, lockHeld = false) {
     beside.push(step);
     return { claim, step };
   })();
-  const hostCompile = embedOnly || early || (widgetCore && !coreFrameworkBuilt) ? null : startApple('swift', [...swiftArgs, '--target', 'ExactKit'], resolve(webBuildDir, 'swift-compile.log'),
-    { cwd: pkg, env: earlyEnv() });
+  const buildCache = appleBuildCache({ app, host: ios ? 'ios' : 'macos', target, root, swiftBuildRoot, sdk, swiftc, destination, deploymentTarget: ios ? compiled.ios : targets.macos, swiftArgs, production, distribution, embedOnly, widgets, unsigned, device, tv, ipa, hostFixture: args.includes('--host'), linkMode: linksByPlan(production, args) ? 'plan' : 'all', startedAt: t0 });
+  const hostCompile = embedOnly || early || (widgetCore && !coreFrameworkBuilt) ? null : startApple('swift', [...swiftArgs, '--target', 'ExactKit'], resolve(webBuildDir, 'swift-compile.log'), { cwd: pkg, env: earlyEnv() });
   if (hostCompile) beside.push(hostCompile);
   // The host's two Rust modules (SVG islands, Canvas 2D on the GPU) are the
   // same for every app too, and start with it, in the app's profile: at
@@ -1045,7 +1041,8 @@ async function main(args, lockHeld = false) {
   const arm = (args, source, built, extra = '', own = false, optional = false, prepare = null) => { // optional: placing a failed one answers its log's path
     args = armArgs(args, built); const sources = [].concat(source), key = armSourceKey(args, sources, armKeyOptions(built, extra));
     const dir = resolve(own ? linkRoot : packagesRoot, 'arms'), cached = resolve(dir, `${key}-${basename(built)}`);
-    try { const now = new Date(); utimesSync(cached, now, now); copyFileSync(cached, built); return Object.assign(async () => true, { cached }); } catch {} // none, or evicted meanwhile
+    try { const now = new Date(); utimesSync(cached, now, now); copyFileSync(cached, built); return Object.assign(async () => true, { cached }); } catch {}
+    if (!own && !production && !distribution && takeSharedArm(key, basename(built), built)) return Object.assign(async () => true, { cached });
     mkdirSync(dir, { recursive: true });
     const start = () => {
       if (aborted) throw new Error('host/apple: build aborted');
@@ -1059,7 +1056,7 @@ async function main(args, lockHeld = false) {
       const { making, log, compile } = await running;
       if (!await compile.done({ repeated: optional })) return log;
       copyFileSync(making, built);
-      if (!prepare || armSourceKey(args, sources, armKeyOptions(built, extra)) === key) { renameSync(making, cached); evictArms(dir, basename(built)); }
+      if (!prepare || armSourceKey(args, sources, armKeyOptions(built, extra)) === key) { renameSync(making, cached); evictArms(dir, basename(built)); if (!own && !production && !distribution) keepSharedArm(key, basename(built), cached); }
       rmSync(dirname(making), { recursive: true, force: true }); return true;
     }, { cached }); // its copy's path: a probe's roster is kept beside it
   };
@@ -1351,6 +1348,7 @@ async function main(args, lockHeld = false) {
   if (!ios) {
     const bundlePath = assembleMac({intents, shared, library, moduleLibraries, packageLibraries, packageResources, serviceDylibs, macWidgets, shareTeam: signing.shareTeam, shareProfile: signing.shareProfile, sandbox: signing.sandbox, provisioning, unsigned, triple: moduleTripleFor(app, ios, device, tv), appleReach, hasWeb, webLoadName, args, app, paths, binDir, libDir, bin, loadName, hasGpu, dylib, moduleDylibs, looseArms, hasSvg, svgLoadName, modulesLoadName, modulesBuilt, svgBuilt, canvasGpuLoadName, canvasGpuBuilt, sha1, linkRoot, swiftc, buildReceipt, development, bakedCompat, rosterKeys, production, distribution, stampSdk, products, composition, sdk, bakedPlan, cleanup}, bundleTools);
     publishProducts(); release(); rmSync(webBuildDir, { recursive: true, force: true });
+    buildCache.finish({ bundlePath: paths.bundle, receiptPath: resolve(paths.products, 'receipt.json'), moduleReceiptPath: buildReceipt.linkedPlan && resolve(buildReceipt.linkedPlan, 'app.module.json') });
     if (unsigned) console.error('Mac signing input only. Verify grants, provision, sign and notarize before distribution.');
     console.log(`host/apple: ${(unsigned ? bundlePath : paths.binary).replace(root + '/', '')} (${timing()}; ${sha1 && sha1 !== '-' ? 'signed ' + sha1.slice(0, 8) : 'ad-hoc signed'}); GPU: ${gpuNote}; web arm: ${hasWeb ? webLoadName : 'none'}${modulesBuilt ? `; modules: ${modulesLoadName}` : ''}`); if (args.includes('--json')) reportBuilt({ path: bundlePath ?? paths.binary, ...built(), ...(unsigned ? { requiresResigning: true } : {}) });
     // A live source is explicit (--url or EXACT_DEV_PLAN). The shared web output may belong to another app, and
@@ -1361,8 +1359,8 @@ async function main(args, lockHeld = false) {
   // An app with widgets fits its plan into its own ExactCore (`reserve`), and a repack keeps its extension's binary.
   if (reservesPlan() || (repackable && shared && reserve)) Object.assign(buildReceipt, repackReceipt(app, buildReceipt.graph, shared && reserve ? [...packaged] : null));
   const { bundles, frameworkSymbols } = assembleIOS({intents, shared, library, moduleLibraries, packageLibraries, packageResources, serviceDylibs, triple: iosTripleFor(app, device, tv, compiled.ios), app, paths, binDir, bin, clipBin, device, development, appleReach, tv, bakedCompat, bakedPlan, ipa, linkRoot, swiftc, buildReceipt, rosterKeys, sdkName, production, distribution, stampSdk, libDir, gpuArtifacts, looseArms, modulesBuilt, modulesLoadName, hasSvg, svgBuilt, svgLoadName, svgFilterBuilt, svgFilterLibraryName, canvasGpuBuilt, canvasGpuLoadName, args, unsigned, prof, ph, sha1, composition, destination, target, sdk, hasGpu, dylib, alarm: ios && !tv && packaged.has('alarms') ? alarmActivity(packages) : null, notification: packaged.has('notifications') ? notification : null, watch: device && !tv && packaged.has('watch') && watchCompanion(app)}, bundleTools);
-  publishProducts();
-  release();
+  publishProducts(); release();
+  buildCache.finish({ bundlePath: paths.bundle, receiptPath: resolve(paths.products, 'receipt.json'), moduleReceiptPath: buildReceipt.linkedPlan && resolve(buildReceipt.linkedPlan, 'app.module.json') });
   if (!ipa && frameworkSymbols.count) console.log(`host/apple: framework symbols: ${resolve(paths.products, basename(frameworkSymbols.dir))} (${frameworkSymbols.count} frameworks, ${(frameworkSymbols.saved / 1048576).toFixed(1)} MB off them)`);
   if (ipa) {
     const payload = mkdtempSync(resolve(tmpdir(), 'exact-ipa-'));

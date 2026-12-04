@@ -48,7 +48,7 @@ import { pickIcon, placeRgba, readPng, resize } from './app-icons.mjs';
 import { decodePng, encodePng } from './png.mjs';
 import { LAYER, MASKABLE, iconBackgroundOverride, writeIconBackground } from './android-icon-background.mjs';
 import { packageStaticTrees } from '../host/web/serve.mjs';
-import { takeLock } from '../host/web/build-lock.mjs'; import { applyScaledBuildJobs, withSlotSync } from './build-slots.mjs'; import { acquirePooledAndroid } from './device-pool.mjs';
+import { takeLock } from '../host/web/build-lock.mjs'; import { applyScaledBuildJobs, withSlotSync } from './build-slots.mjs'; import { acquirePooledAndroid } from './device-pool.mjs'; import { gradleSharedCacheArgs, publishAndroidBuildShell, stageAndroidPlan } from './shell-cache.mjs';
 
 /** The oldest Android the binary runs on (the NDK's clang wrapper names it). */
 const API = ANDROID_MIN_API;
@@ -354,13 +354,8 @@ function readerDeploy(app, apk, env, reverse) {
   const held = spawnSync(tool, ['-s', serial, 'shell', `p=$(pm path ${quote(id)} 2>/dev/null | head -n 1); [ -n "$p" ] && sha256sum "\${p#package:}"`], { encoding: 'utf8' }).stdout?.split(/\s/)[0];
   if (held !== local) run(['install', '-r', apk], `install ${apk}`);
   run(['shell', `mkdir -p ${quote(dir)}`], 'prepare');
-  // The app reads the plan from the shell's directory, which it may enter but not list.
-  if (env.EXACT_PLAN) {
-    const plan = `${dir}/plan-${process.pid}.plan`;
-    run(['push', env.EXACT_PLAN, plan], 'push the plan');
-    run(['shell', `chmod 644 ${quote(plan)}`], 'chmod the plan');
-    env = { ...env, EXACT_PLAN: plan };
-  }
+  // The app reads the plan and sibling module files from the shell's directory.
+  if (env.EXACT_PLAN) env = { ...env, EXACT_PLAN: stageAndroidPlan(env.EXACT_PLAN, dir, run) };
   const vars = readerVariables(env), fixture = pushSubstitutes(vars, dir, run);
   const { lease, release: releasePorts } = reverse(tool, serial, vars);
   const cleanup = code => {
@@ -1167,7 +1162,7 @@ function assembleApk(app, env, profile, writeLocks, bundle, abis, dirs, androidP
     // Without file watching Gradle reads its inputs to decide what is up to date; a watcher that missed an edit
     // shipped the reader's old classes once (LLP 1159.002 D1). A daemon started in the locks' own Gradle home would
     // outlive the home.
-    const gradle = tasks => runGradle(['--no-watch-fs', ...(env.CI || graph.env.GRADLE_USER_HOME ? ['--no-daemon'] : []), ...tasks, ...gradleApp(app),
+    const gradle = tasks => runGradle(['--no-watch-fs', ...gradleSharedCacheArgs(development, { env }), ...(env.CI || graph.env.GRADLE_USER_HOME ? ['--no-daemon'] : []), ...tasks, ...gradleApp(app),
       `-Pabis=${abis.join(',')}`, `-PexactDevelopment=${development ? '1' : '0'}`, `-PapplicationId=${androidPackageId(app.manifest)}`, `-PappName=${app.displayName}`,
       `-PappBuildDir=${dirs.app}`, `-PcanvasBuildDir=${dirs.canvas}`, `-PvideoBuildDir=${dirs.video}`, `-PndkPath=${env.ANDROID_NDK_HOME}`, '--project-cache-dir', dirs.cache, `-Pkotlin.project.persistent.dir=${dirs.kotlin}`,
       ...developmentApkArgs(development, profile, bundle), ...gpuArgs, ...(icons.icon ? [`-PappIcon=${icons.icon}`] : []), ...(icons.banner ? [`-PappBanner=${icons.banner}`] : []), ...(launch.theme ? [`-PappTheme=${launch.theme}`] : []), `-PwidgetsBuildDir=${dirs.widgets}`, ...librariesArgs, ...extensionArgs(app, out, config, bound, firebase, development), ...graph.args], { env: { ...env, ANDROID_HOME: androidSdk(env), ...graph.env } }, process.platform, { lockAdvice: maven.length && !writeLocks ? `${app.name}: Gradle locks or verification metadata do not match its dependencies; for an intended graph change, run ${androidLockCommand(app)}, then review and commit gradle.lockfile and gradle-verification.xml` : null });
@@ -1195,6 +1190,7 @@ function assembleApk(app, env, profile, writeLocks, bundle, abis, dirs, androidP
     writeFileSync(`${path}.${process.pid}.tmp`, JSON.stringify(receipt) + '\n');
     renameSync(`${path}.${process.pid}.tmp`, path);
   }
+  if (development && !bundle) publishAndroidBuildShell({ app, target, root: resolve(READER, '../..'), apkPath: apk, moduleReceiptPath: resolve(out, 'app.module.json'), androidRecordPath: resolve(dirname(apk), 'exact-build.json'), buildMs: Date.now() - Date.parse(started), production: !development, env });
   return apk;
 }
 

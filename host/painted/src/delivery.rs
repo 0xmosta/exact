@@ -220,37 +220,74 @@ impl Module {
     pub fn local(plan: &std::path::Path, compat: &str) -> Result<Option<Self>, String> {
         let root = plan.parent().unwrap_or_else(|| std::path::Path::new("."));
         let rust = root.join("rust");
-        if !rust.exists() {
+        if rust.exists() {
+            let json: serde_json::Value =
+                serde_json::from_str(compat).map_err(|e| e.to_string())?;
+            let mode = json["inputs"]["rustMode"].as_str().unwrap_or("off");
+            let prefix = match mode {
+                "wasm" => "rust/wasm".to_string(),
+                "native" | "tiered" => {
+                    format!("rust/{mode}/{}", json["target"].as_str().unwrap_or(""))
+                }
+                _ => return Err("Rust replacement is disabled in this binary".into()),
+            };
+            let root = root.to_path_buf();
+            let read: AssetResolver = Arc::new(move |name| {
+                let path = root.join(name);
+                match std::fs::metadata(&path) {
+                    Ok(metadata) if metadata.len() > 32 << 20 => {
+                        return Err("Rust replacement exceeds 32 MiB".into())
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+                    Err(e) => return Err(e.to_string()),
+                    _ => {}
+                }
+                match std::fs::read(path) {
+                    Ok(bytes) if bytes.len() <= 32 << 20 => Ok(Some(bytes.into())),
+                    Ok(_) => Err("Rust replacement exceeds 32 MiB".into()),
+                    Err(e) => Err(e.to_string()),
+                }
+            });
+            return Self::resolve_at(&read, &prefix)?.map_or_else(
+                || Err("no Rust replacement matching this binary's executor and target".into()),
+                |module| Ok(Some(module)),
+            );
+        }
+        // Companion TypeScript Hermes module beside a local EXACT_PLAN (plan-only override).
+        let receipt_path = root.join("app.module.json");
+        let hbc_path = root.join("app.hbc");
+        let has_receipt = receipt_path.exists();
+        let has_hbc = hbc_path.exists();
+        if !has_receipt && !has_hbc {
             return Ok(None);
         }
+        if !has_receipt {
+            return Err("TypeScript replacement is missing its pairing receipt".into());
+        }
+        if !has_hbc {
+            return Err("TypeScript replacement is missing app.hbc".into());
+        }
         let json: serde_json::Value = serde_json::from_str(compat).map_err(|e| e.to_string())?;
-        let mode = json["inputs"]["rustMode"].as_str().unwrap_or("off");
-        let prefix = match mode {
-            "wasm" => "rust/wasm".to_string(),
-            "native" | "tiered" => format!("rust/{mode}/{}", json["target"].as_str().unwrap_or("")),
-            _ => return Err("Rust replacement is disabled in this binary".into()),
-        };
-        let root = root.to_path_buf();
-        let read: AssetResolver = Arc::new(move |name| {
-            let path = root.join(name);
-            match std::fs::metadata(&path) {
-                Ok(metadata) if metadata.len() > 32 << 20 => {
-                    return Err("Rust replacement exceeds 32 MiB".into())
-                }
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-                Err(e) => return Err(e.to_string()),
-                _ => {}
-            }
-            match std::fs::read(path) {
-                Ok(bytes) if bytes.len() <= 32 << 20 => Ok(Some(bytes.into())),
-                Ok(_) => Err("Rust replacement exceeds 32 MiB".into()),
-                Err(e) => Err(e.to_string()),
-            }
-        });
-        Self::resolve_at(&read, &prefix)?.map_or_else(
-            || Err("no Rust replacement matching this binary's executor and target".into()),
-            |module| Ok(Some(module)),
-        )
+        if !json["inputs"]["executors"]
+            .as_array()
+            .is_some_and(|e| e.iter().any(|e| e == "hermes"))
+        {
+            return Err("this binary runs no TypeScript module".into());
+        }
+        let receipt_meta = std::fs::metadata(&receipt_path).map_err(|e| e.to_string())?;
+        if receipt_meta.len() > 1 << 20 {
+            return Err("module receipt exceeds 1 MiB".into());
+        }
+        let receipt = std::fs::read_to_string(&receipt_path).map_err(|e| e.to_string())?;
+        let hbc_meta = std::fs::metadata(&hbc_path).map_err(|e| e.to_string())?;
+        if hbc_meta.len() > 32 << 20 {
+            return Err("module exceeds 32 MiB".into());
+        }
+        let bytes = std::fs::read(&hbc_path).map_err(|e| e.to_string())?;
+        if bytes.len() > 32 << 20 {
+            return Err("module exceeds 32 MiB".into());
+        }
+        Ok(Some(Self { receipt, bytes }))
     }
 
     fn resolve_at(assets: &AssetResolver, prefix: &str) -> Result<Option<Self>, String> {
@@ -535,5 +572,38 @@ mod tests {
             within_linked(&plan, Some(&module(&[calendar]).receipt), "{}"),
             Ok(())
         );
+    }
+
+    #[test]
+    fn local_plan_loads_companion_typescript_bytecode_when_hermes_enabled() {
+        let dir = std::env::temp_dir().join(format!(
+            "exact-local-hbc-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let plan = dir.join("app.plan");
+        std::fs::write(&plan, b"plan").unwrap();
+        // No companion files -> Ok(None).
+        assert!(Module::local(&plan, TYPESCRIPT).unwrap().is_none());
+        // Missing receipt -> error.
+        std::fs::write(dir.join("app.hbc"), b"hbc-bytes").unwrap();
+        assert_eq!(
+            Module::local(&plan, TYPESCRIPT).unwrap_err(),
+            "TypeScript replacement is missing its pairing receipt"
+        );
+        // Both present -> loads cleanly when binary runs Hermes, refused otherwise.
+        std::fs::write(dir.join("app.module.json"), br#"{"appId":"com.test"}"#).unwrap();
+        let loaded = Module::local(&plan, TYPESCRIPT).unwrap().unwrap();
+        assert_eq!(loaded.bytes, b"hbc-bytes");
+        assert!(loaded.receipt.contains("com.test"));
+        assert_eq!(
+            Module::local(&plan, RUST).unwrap_err(),
+            "this binary runs no TypeScript module"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
