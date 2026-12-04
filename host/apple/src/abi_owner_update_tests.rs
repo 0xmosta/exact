@@ -656,6 +656,62 @@ fn under_the_owner_layout_a_batch_carries_the_terms_the_reach_and_the_placement_
 }
 
 #[test]
+fn a_batch_sends_a_non_zero_root_offset_and_withdraws_it_when_its_block_leaves() {
+    let plan = contract::compile(
+        r##"component Page
+  view
+    column width="100%" height="100%"
+      column testId="route" position="absolute" top=0 right=0 bottom=0 left=80
+        box height=40
+"##,
+    )
+    .unwrap()
+    .encode();
+    let mut bridge = Bridge::new();
+    bridge.set_launch_modes(2);
+    bridge.boot(&plan, StorageModule::default(), Hooks::none(), 390.0, 844.0);
+    let k = bridge.host.as_ref().unwrap().runner().kernel();
+    let route = k.node_by_key(k.find_by_test_id("route")[0]).unwrap().id;
+    let offsets = |batch: &str| -> Vec<serde_json::Value> {
+        let batch: serde_json::Value = serde_json::from_str(batch).unwrap();
+        assert!(batch["error"].is_null(), "{batch}");
+        batch["ops"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|op| op["op"] == "rootOffset")
+            .collect()
+    };
+    let banded = record(
+        route,
+        &OwnerUpdate {
+            band: Some([0.0, 0.0, 0.0, 80.0]),
+            ..OwnerUpdate::default()
+        }
+        .encode(),
+    );
+    let first = offsets(&covers(
+        &mut bridge,
+        &[block(route, 390.0), banded.clone()].concat(),
+    ));
+    assert_eq!(
+        first,
+        vec![serde_json::json!({"op": "rootOffset", "id": route, "offset": [0, 0, 0, 80]})]
+    );
+    // Removing the host block withdraws `rootOffset` with no `offset` payload.
+    let remove: Vec<u8> = [route, 5, 0, 0, 0, 0]
+        .into_iter()
+        .flat_map(u32::to_le_bytes)
+        .collect();
+    let removed = offsets(&covers(&mut bridge, &remove));
+    assert_eq!(
+        removed,
+        vec![serde_json::json!({"op": "rootOffset", "id": route})]
+    );
+}
+
+#[test]
 fn a_batch_carries_styled_and_holder_reach_separately_until_the_childs_block_is_withdrawn() {
     let plan = contract::compile(
         r##"component Page

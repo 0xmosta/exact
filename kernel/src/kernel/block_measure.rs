@@ -408,8 +408,13 @@ impl Kernel {
         let relayout = &mut |k: &mut Kernel| -> Result<LayoutReceipt, KernelError> {
             let i = (k.arena.blocks.list.iter()).position(|b| b.slot == slot);
             let i = i.expect("the measured root holds its block");
-            let clear = cleared(&k.arena, &k.arena.blocks.list[i]);
-            let (_, offer) = k.clear_block(i, clear);
+            let held = &k.arena.blocks.list[i];
+            let (offset, from_size) = match is_owner(&k.arena, held) {
+                true => own_placement(&k.arena, held),
+                false => ([0.0; 4], [false; 4]),
+            };
+            let clear = cleared_at(&k.arena, held, offset);
+            let (_, offer) = k.clear_block(i, offset, from_size, clear);
             let tree = engine(&mut k.layout);
             let mut receipt =
                 layout::compute(&mut k.arena, tree, k.measurer.as_mut(), slot, offer)?;

@@ -32,7 +32,6 @@
 use super::{engine, Kernel};
 use crate::arena::NodeArena;
 use crate::error::{KernelError, LayoutError};
-use crate::generated::SafeAreaIgnore;
 use crate::id::{NodeFlags, Offer, ViewId};
 use crate::layout::{self, LayoutMirror, LayoutReceipt};
 use crate::style::resolve_calc;
@@ -49,7 +48,10 @@ pub use space::BlockSpace;
 #[path = "reservation.rs"]
 pub(crate) mod reservation;
 pub use measure::{BlockMeasure, FitCandidate, FitCarry, FitLimits, FitResult};
-pub(crate) use placement::{own_offset, root_offset};
+pub(crate) use placement::{
+    bar_slots_at, cleared_at, cleared_taking, cleared_taking_at, own_placement, region_slots_at,
+    root_offset,
+};
 
 /// One axis of a host's containing block.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -193,89 +195,6 @@ fn cleared(arena: &NodeArena, held: &Held) -> [f32; 4] {
     cleared_taking(arena, held, true, true)
 }
 
-/// How far past its content root's edge `held`'s root begins its bars'
-/// slots (LLP 1123 D12), given its clearance `clear`: on an edge it takes,
-/// past what its host would clear there had it not taken it, as a bar
-/// pinned to the controller view's safe-area guide lies past the band its
-/// content reaches under; 0 on every other edge, and for a root with no
-/// bars.
-fn bar_slots(arena: &NodeArena, held: &Held, clear: [f32; 4]) -> [f32; 4] {
-    if !is_owner(arena, held) || !super::bar::has_bars(arena, held.slot) {
-        return [0.0; 4];
-    }
-    let untaken = cleared_taking(arena, held, false, true);
-    std::array::from_fn(|e| (untaken[e] - clear[e]).max(0.0))
-}
-
-/// Where a region bar of `held`'s root lies on each edge (LLP 1123 D12,
-/// "Region"), in Taffy patch 81's terms: how far in from the root's edge its
-/// slot begins, less than 0 where UIKit's bar layout region lies in the band
-/// the host clears, and how far in from the two edges beside it the slot
-/// runs, as its host reported the region on the owner's view less the
-/// clearance `clear` there. On the bottom of a root that clears the
-/// keyboard the slot rests on the deeper of the region and the keyboard's
-/// top, the region's sides kept, since the owner view's region does not
-/// follow the keyboard (D7). `None` on an edge with no region, and for a
-/// root that is no owner or has no bars.
-fn region_slots(arena: &NodeArena, held: &Held, clear: [f32; 4]) -> [Option<[f32; 3]>; 4] {
-    let regions = arena.observations.bars.regions.get(&held.slot);
-    let Some(regions) =
-        regions.filter(|_| is_owner(arena, held) && super::bar::has_bars(arena, held.slot))
-    else {
-        return [None; 4];
-    };
-    let cover = super::keyboard::cover(arena, held.slot);
-    // Each distance from the root's own edge, which its placement may set past what is cleared
-    let offset = own_offset(arena, held);
-    let edge: [f32; 4] = std::array::from_fn(|e| clear[e] + offset[e]);
-    std::array::from_fn(|e| {
-        regions[e].map(|r| {
-            let (a, b) = if e % 2 == 0 { (3, 1) } else { (0, 2) };
-            [
-                r.distance.max(cover[e]) - edge[e],
-                r.sides[0] - edge[a],
-                r.sides[1] - edge[b],
-            ]
-        })
-    })
-}
-
-/// [`cleared`] with the edges its root takes of the container region taken,
-/// where `taking`, or none of them.
-fn cleared_taking(arena: &NodeArena, held: &Held, taking: bool, with_keys: bool) -> [f32; 4] {
-    if !is_owner(arena, held) {
-        return [0.0; 4];
-    }
-    let band = arena.observations.band(held.slot).unwrap_or([0.0; 4]);
-    let taken = match taking {
-        true => super::ignore::edges(arena, held.slot, SafeAreaIgnore::Container),
-        false => [false; 4],
-    };
-    let band = std::array::from_fn(|e| if taken[e] { 0.0 } else { band[e] });
-    let cover = if with_keys {
-        super::keyboard::cover(arena, held.slot)
-    } else {
-        [0.0; 4]
-    };
-    // A root its own insets place in from an edge clears only what its box does not of the band and the
-    // keyboard there, as UIKit gives a view the safe area its own frame overlaps; its padding stacks after
-    let offset = own_offset(arena, held);
-    let reserved = reservation::reserved(arena, held.slot);
-    let mut r = reserved.unwrap_or_default();
-    // Its additional insets as UIKit applied them where its host wrote and measured them, which a
-    // child controller's floor can hold short of a negative one, as the incoming band does (D11)
-    if let Some(effect) = arena
-        .observations
-        .root_effects
-        .get(&held.slot)
-        .filter(|_| reserved.is_some())
-    {
-        r.added = *effect;
-    }
-    let covered = r.inside_covered(band, cover);
-    std::array::from_fn(|e| (covered[e] - r.padding[e] - offset[e]).max(0.0) + r.padding[e])
-}
-
 /// `held`'s content root's width and height where its host fixes them, the
 /// block less `clear`, which its band, the keyboard, the root's reservations
 /// and its ignore size (LLP 1123 D16); neither for a box that is no owner,
@@ -363,6 +282,10 @@ pub(crate) struct Held {
     /// What the host cleared of it for its content root when it was last
     /// laid out (`clearance`).
     cleared: [f32; 4],
+    /// How far in from each edge of its block its root's own placement put it
+    /// with nothing cleared when it was last laid out (`own_placement`), or
+    /// `None` for a non-owner or before its first layout as an owner.
+    pub(super) offset: Option<[f32; 4]>,
     /// Any `AtMost` height cap the keyboard applied when it was last laid out (`keyboard::key_cap`).
     key_cap: Option<f32>,
     /// How far past its content root's edge its bars' slots began when it
@@ -416,13 +339,21 @@ impl Blocks {
         self.held(slot).map_or([None; 4], |b| b.regions)
     }
 
-    /// Whether `slot`'s bars' slots would begin elsewhere than at its last
-    /// layout (`bar_slots`): a band's change on an edge an owner's root takes
-    /// moves them though its clearance stays.
+    /// Whether `slot`'s bars' slots, region slots, or keyboard height cap would
+    /// differ from its last layout (`bar_slots_at`, `region_slots_at`): a band's
+    /// change on an edge an owner's root takes, or a bar region's change, moves
+    /// them though its clearance stays.
     pub(crate) fn slots_moved(arena: &NodeArena, slot: u32) -> bool {
         (arena.blocks.held(slot)).is_some_and(|b| {
-            b.slots != bar_slots(arena, b, cleared(arena, b))
-                || b.key_cap != super::keyboard::key_cap(arena, slot, b.block)
+            let bars_moved = if is_owner(arena, b) && super::bar::has_bars(arena, slot) {
+                let (offset, from_size) = own_placement(arena, b);
+                let clear = cleared_at(arena, b, offset);
+                b.slots != bar_slots_at(arena, b, offset, clear)
+                    || b.regions != region_slots_at(arena, b, offset, from_size, clear)
+            } else {
+                b.slots != [0.0; 4] || b.regions != [None; 4]
+            };
+            bars_moved || b.key_cap != super::keyboard::key_cap(arena, slot, b.block)
         })
     }
 
@@ -564,6 +495,9 @@ impl Blocks {
                 if held.given != given {
                     held.space = BlockSpace::Own;
                 }
+                if held.given.is_some() != given.is_some() {
+                    held.offset = None;
+                }
                 (held.block, held.given, held.implied) = (block, given, implied)
             }
             (Some(_), None) => self.list.retain(|b| b.slot != slot),
@@ -577,6 +511,7 @@ impl Blocks {
                 buried: false,
                 bar_item: false,
                 cleared: [0.0; 4],
+                offset: None,
                 key_cap: None,
                 slots: [0.0; 4],
                 regions: [None; 4],
@@ -1305,17 +1240,6 @@ impl Kernel {
         self.arena.blocks.held(slot).map(|b| b.used)
     }
 
-    /// Each content owner's root with how far in from each edge of its block its own placement puts it
-    /// with nothing cleared, top right bottom left (D3, [`own_offset`]): where a host measures the root
-    /// without the clearance, which a change of that clearance cannot move.
-    pub fn root_offsets(&self) -> Vec<(ViewId, [f32; 4])> {
-        let arena = &self.arena;
-        let owners = arena.blocks.list.iter().filter(|b| is_owner(arena, b));
-        owners
-            .map(|b| (arena.local_id(b.slot), own_offset(arena, b)))
-            .collect()
-    }
-
     /// The blocks under `root`, each with its offer: the lengths the host
     /// gave less what it clears for a content root, which a maximum's root
     /// is sized inside (`apply`). A block whose clearance or bars' slots
@@ -1329,25 +1253,44 @@ impl Kernel {
         let depth = |slot: u32| std::iter::successors(Some(slot), |&s| arena.parent(s)).count();
         let mut clears: Vec<_> = (arena.blocks.list.iter().enumerate())
             .filter(|(_, b)| under(b))
-            .map(|(i, b)| (depth(b.slot), i, cleared(arena, b)))
+            .map(|(i, b)| {
+                let (offset, from_size) = match is_owner(arena, b) {
+                    true => own_placement(arena, b),
+                    false => ([0.0; 4], [false; 4]),
+                };
+                (
+                    depth(b.slot),
+                    i,
+                    offset,
+                    from_size,
+                    cleared_at(arena, b, offset),
+                )
+            })
             .collect();
-        clears.sort_by_key(|&(depth, i, _)| (depth, i));
-        let clears = clears.into_iter().map(|(_, i, clear)| (i, clear));
+        clears.sort_by_key(|&(depth, i, _, _, _)| (depth, i));
         clears
-            .map(|(i, clear)| self.clear_block(i, clear))
+            .into_iter()
+            .map(|(_, i, offset, from_size, clear)| self.clear_block(i, offset, from_size, clear))
             .collect()
     }
 
-    /// Give the `i`th block its clearance `clear`, and return its root and
-    /// offer: the block less the clearance. A clearance or bars' slots that
-    /// changed restyle the block, and a clearance that moved the content
-    /// root's corner publishes it whole.
-    fn clear_block(&mut self, i: usize, clear: [f32; 4]) -> (u32, Offer) {
+    /// Give the `i`th block its placement `(offset, from_size)` and clearance
+    /// `clear`, and return its root and offer: the block less the clearance. A
+    /// clearance or bars' slots that changed restyle the block, and a clearance
+    /// that moved the content root's corner publishes it whole.
+    fn clear_block(
+        &mut self,
+        i: usize,
+        offset: [f32; 4],
+        from_size: [bool; 4],
+        clear: [f32; 4],
+    ) -> (u32, Offer) {
         let held = &self.arena.blocks.list[i];
+        let owner = is_owner(&self.arena, held);
         let content = fixed_lengths(&self.arena, held, clear);
-        let slots = bar_slots(&self.arena, held, clear);
-        let regions = region_slots(&self.arena, held, clear);
-        let no_keys = cleared_taking(&self.arena, held, true, false);
+        let slots = bar_slots_at(&self.arena, held, offset, clear);
+        let regions = region_slots_at(&self.arena, held, offset, from_size, clear);
+        let no_keys = cleared_taking_at(&self.arena, held, offset, true, false);
         let cap = super::keyboard::key_cap(&self.arena, held.slot, held.block);
         let held = &mut self.arena.blocks.list[i];
         let (slot, inner) = (held.slot, held.block.less(clear));
@@ -1357,6 +1300,7 @@ impl Kernel {
             _ => inner.height.length(),
         };
         let was = std::mem::replace(&mut held.cleared, clear);
+        held.offset = owner.then_some(offset);
         let cap_moved = std::mem::replace(&mut held.key_cap, cap) != cap;
         let slotted = std::mem::replace(&mut held.slots, slots) != slots;
         let slotted = (std::mem::replace(&mut held.regions, regions) != regions) || slotted;

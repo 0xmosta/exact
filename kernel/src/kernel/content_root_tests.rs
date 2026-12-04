@@ -344,3 +344,429 @@ fn a_block_that_sizes_the_root_or_a_row_that_moves_with_the_band_places_nothing_
         assert_eq!(k.root_offsets(), vec![(2, [0.0; 4])], "{band}");
     }
 }
+
+#[test]
+fn in_flow_fixed_size_without_margin_counts_its_far_offset_and_cached_offset_tracks_style_updates()
+{
+    // An in-flow root with a fixed width and no explicit margin row counts its far offset (D3),
+    // matching the same root with `margin-left: 0`; min-width bounds the size so it counts none.
+    let mut k = clearing(&[(StyleId::Width, "310")]);
+    k.set_owner_band(2, Some([0.0, 80.0, 0.0, 0.0]), &[])
+        .unwrap();
+    lay_out(&mut k);
+    assert_eq!(k.root_offsets(), vec![(2, [0.0, 80.0, 0.0, 0.0])]);
+    assert_eq!(frame(&k, 2).0 + frame(&k, 2).2, 310.0);
+
+    let mut bounded = clearing(&[(StyleId::Width, "310"), (StyleId::MinWidth, "400")]);
+    bounded
+        .set_owner_band(2, Some([0.0, 80.0, 0.0, 0.0]), &[])
+        .unwrap();
+    lay_out(&mut bounded);
+    assert_eq!(bounded.root_offsets(), vec![(2, [0.0; 4])]);
+
+    // Updating the root's own offset under a zero band refreshes the cached offset on the next
+    // layout so both `root_offsets()` and scroller reach stops see the new offset.
+    let mut ops = create(3..=3);
+    let set_in = [
+        (StyleId::SafeAreaIgnore, "none"),
+        (StyleId::PositionType, "absolute"),
+        (StyleId::Top, "0"),
+        (StyleId::Right, "0"),
+        (StyleId::Bottom, "0"),
+        (StyleId::Left, "80"),
+    ];
+    ops.push(style(2, vec![], &set_in));
+    ops.push(style(
+        3,
+        vec![],
+        &[
+            (StyleId::OverflowY, "scroll"),
+            (StyleId::Width, "100%"),
+            (StyleId::Height, "100%"),
+        ],
+    ));
+    ops.extend([children(1, &[2]), children(2, &[3])]);
+    let mut moved = owner(390.0, 844.0, ops);
+    moved.set_owner_layout(true);
+    moved
+        .set_owner_band(2, Some([0.0, 0.0, 0.0, 0.0]), &[])
+        .unwrap();
+    lay_out(&mut moved);
+    assert_eq!(moved.root_offsets(), vec![(2, [0.0, 0.0, 0.0, 80.0])]);
+    moved
+        .apply(0, 2, &[style(2, vec![], &[(StyleId::Left, "40")])])
+        .unwrap();
+    lay_out(&mut moved);
+    assert_eq!(moved.root_offsets(), vec![(2, [0.0, 0.0, 0.0, 40.0])]);
+    moved
+        .set_owner_band(2, Some([0.0, 0.0, 0.0, 100.0]), &[])
+        .unwrap();
+    lay_out(&mut moved);
+    assert_eq!(
+        moved
+            .scroll_terms(moved.arena.key(slot(&moved, 3)))
+            .unwrap()
+            .reach[3],
+        60.0
+    );
+}
+
+#[test]
+fn an_offset_root_places_bars_region_bars_and_stacked_reservations_from_its_border_edge() {
+    use crate::kernel::{BarRegion, Keyboard, KeyboardPolicy};
+
+    // 1. Top bar on a root set 60 points down under a 47-point top band: bar sits at 60..110 and
+    // a box below observes the bar's 50-point depth.
+    let mut ops = create(3..=4);
+    ops.push(style(
+        2,
+        vec![],
+        &[
+            (StyleId::SafeAreaIgnore, "none"),
+            (StyleId::PositionType, "absolute"),
+            (StyleId::Top, "60"),
+            (StyleId::Right, "0"),
+            (StyleId::Bottom, "0"),
+            (StyleId::Left, "0"),
+            (StyleId::Display, "flex"),
+            (StyleId::FlexDirection, "column"),
+        ],
+    ));
+    ops.push(style(
+        3,
+        vec![],
+        &[(StyleId::SafeAreaBar, "top"), (StyleId::Height, "50")],
+    ));
+    ops.push(style(
+        4,
+        vec![(StyleId::PaddingLeft, observed(Edge::Top, None))],
+        &[
+            (StyleId::PositionType, "absolute"),
+            (StyleId::Top, "0"),
+            (StyleId::Height, "10"),
+        ],
+    ));
+    ops.extend([children(1, &[2]), children(2, &[3, 4])]);
+    let mut k = owner(390.0, 844.0, ops);
+    k.set_owner_layout(true);
+    k.set_owner_band(2, Some([47.0, 0.0, 0.0, 0.0]), &[])
+        .unwrap();
+    lay_out(&mut k);
+    assert_eq!(frame(&k, 2).1, 60.0);
+    assert_eq!((frame(&k, 3).1, frame(&k, 3).3), (60.0, 50.0));
+    assert_eq!(k.observation(4).unwrap()[0], Some(50.0));
+
+    // 2. Region bar on an offset root (`left: 80`, `bottom: 20` under `[0, 0, 34, 80]`): both the
+    // region's bottom distance (24) and its left side (100) are measured from the root's own edge
+    // (`clear + offset = [0, 0, 34, 80]`), placing the bar at x=100, y=595..645 in a 951×669 block.
+    let mut ops = create(3..=4);
+    ops.push(style(
+        2,
+        vec![],
+        &[
+            (StyleId::SafeAreaIgnore, "none"),
+            (StyleId::PositionType, "absolute"),
+            (StyleId::Top, "0"),
+            (StyleId::Right, "0"),
+            (StyleId::Bottom, "20"),
+            (StyleId::Left, "80"),
+            (StyleId::Display, "flex"),
+            (StyleId::FlexDirection, "column"),
+        ],
+    ));
+    ops.push(style(4, vec![], &[(StyleId::FlexGrow, "1")]));
+    ops.push(style(
+        3,
+        vec![],
+        &[
+            (StyleId::SafeAreaBar, "bottom region"),
+            (StyleId::Height, "50"),
+        ],
+    ));
+    ops.extend([children(1, &[2]), children(2, &[4, 3])]);
+    let mut k = owner(951.0, 669.0, ops);
+    k.set_owner_layout(true);
+    k.set_owner_band(2, Some([0.0, 0.0, 34.0, 80.0]), &[])
+        .unwrap();
+    k.set_owner_bar_regions(
+        2,
+        [
+            None,
+            None,
+            Some(BarRegion {
+                distance: 24.0,
+                sides: [100.0, 16.0],
+            }),
+            None,
+        ],
+    )
+    .unwrap();
+    lay_out(&mut k);
+    assert_eq!(frame(&k, 3), (100.0, 595.0, 835.0, 50.0));
+
+    // 3. Stacking: additional inset (+20) and safe-area padding (+12) on an offset root (`top: 60`)
+    // under a 47-point band clear `(47 + 20 - 60).max(0) + 12 = 19`, putting the root at 79.
+    let mut k = clearing(&[
+        (StyleId::PositionType, "absolute"),
+        (StyleId::Top, "60"),
+        (StyleId::Right, "0"),
+        (StyleId::Bottom, "0"),
+        (StyleId::Left, "0"),
+        (StyleId::AdditionalSafeAreaTop, "20"),
+        (StyleId::SafeAreaPaddingTop, "12"),
+    ]);
+    k.set_owner_band(2, Some([47.0, 0.0, 0.0, 0.0]), &[])
+        .unwrap();
+    lay_out(&mut k);
+    assert_eq!(frame(&k, 2).1, 79.0);
+
+    // 4. Taken edge (`container left`) with `left: 80` under a 100-point band: root stays at 80 and
+    // a scroller inside it stops reaching at the root's own offset (reach 0, not 80).
+    let mut ops = create(3..=3);
+    ops.push(style(
+        2,
+        vec![],
+        &[
+            (StyleId::SafeAreaIgnore, "container left"),
+            (StyleId::PositionType, "absolute"),
+            (StyleId::Top, "0"),
+            (StyleId::Right, "0"),
+            (StyleId::Bottom, "0"),
+            (StyleId::Left, "80"),
+        ],
+    ));
+    ops.push(style(
+        3,
+        vec![],
+        &[
+            (StyleId::OverflowY, "scroll"),
+            (StyleId::Width, "100%"),
+            (StyleId::Height, "100%"),
+        ],
+    ));
+    ops.extend([children(1, &[2]), children(2, &[3])]);
+    let mut k = owner(390.0, 844.0, ops);
+    k.set_owner_layout(true);
+    k.set_owner_band(2, Some([0.0, 0.0, 0.0, 100.0]), &[])
+        .unwrap();
+    lay_out(&mut k);
+    assert_eq!(frame(&k, 2).0, 80.0);
+    assert_eq!(
+        k.scroll_terms(k.arena.key(slot(&k, 3))).unwrap().reach[3],
+        0.0
+    );
+
+    // 5. Keyboard under `resizes-content` (`top = 516`, depth 328) with `bottom: 100`: clearance is
+    // `328 - 100 = 228`, so the root's bottom edge lands at 516 (the keyboard's top).
+    let mut k = clearing(&[
+        (StyleId::PositionType, "absolute"),
+        (StyleId::Top, "0"),
+        (StyleId::Right, "0"),
+        (StyleId::Bottom, "100"),
+        (StyleId::Left, "0"),
+    ]);
+    k.set_owner_band(2, Some([0.0, 0.0, 34.0, 0.0]), &[])
+        .unwrap();
+    k.set_keyboard_policy(Some(KeyboardPolicy::ResizesContent));
+    k.set_owner_keyboard(
+        2,
+        Some(Keyboard {
+            frame: [0.0, 516.0, 390.0, 328.0],
+            docked: true,
+        }),
+    )
+    .unwrap();
+    lay_out(&mut k);
+    let (_, y, _, h) = frame(&k, 2);
+    assert_eq!(y + h, 516.0);
+
+    // 6. Taken top edge with `band > offset` (`top: 20`, `band[0] = 60`): root stays at 20 while
+    // its top bar slot begins past `untaken - clear = 40` from the root's border (y = 60..104).
+    let mut ops = create(3..=3);
+    ops.push(style(
+        2,
+        vec![],
+        &[
+            (StyleId::SafeAreaIgnore, "container top"),
+            (StyleId::PositionType, "absolute"),
+            (StyleId::Top, "20"),
+            (StyleId::Right, "0"),
+            (StyleId::Bottom, "0"),
+            (StyleId::Left, "0"),
+            (StyleId::Display, "flex"),
+            (StyleId::FlexDirection, "column"),
+        ],
+    ));
+    ops.push(style(
+        3,
+        vec![],
+        &[(StyleId::SafeAreaBar, "top"), (StyleId::Height, "44")],
+    ));
+    ops.extend([children(1, &[2]), children(2, &[3])]);
+    let mut k = owner(390.0, 844.0, ops);
+    k.set_owner_layout(true);
+    k.set_owner_band(2, Some([60.0, 0.0, 0.0, 0.0]), &[])
+        .unwrap();
+    lay_out(&mut k);
+    assert_eq!(frame(&k, 2).1, 20.0);
+    assert_eq!(frame(&k, 3), (0.0, 60.0, 390.0, 44.0));
+}
+
+#[test]
+fn fixed_size_offset_roots_place_region_bars_and_keep_pre_layout_offsets_coherent() {
+    use crate::kernel::BarRegion;
+    // 1. In-flow fixed-height root (`height: 750` in `390 x 844`):
+    //    - Under `band = [47, 0, 34, 0]`, root lays out at `y = 47..797` (47pt from block bottom).
+    //      A bottom region at `distance = 24` (`y = 820`) places a 50pt bar at `y = 770..820`
+    //      (y = 723 in root space), not shifted 47pt below the region.
+    let make_region_root = |root_rows: &[(StyleId, &str)], band: [f32; 4], region: BarRegion| {
+        let mut ops = create(3..=3);
+        ops.push(style(2, vec![], root_rows));
+        ops.push(style(
+            3,
+            vec![],
+            &[
+                (StyleId::SafeAreaBar, "bottom region"),
+                (StyleId::Height, "50"),
+            ],
+        ));
+        ops.extend([children(1, &[2]), children(2, &[3])]);
+        let mut k = owner(390.0, 844.0, ops);
+        k.set_owner_layout(true);
+        k.set_owner_band(2, Some(band), &[]).unwrap();
+        k.set_owner_bar_regions(2, [None, None, Some(region), None])
+            .unwrap();
+        lay_out(&mut k);
+        k
+    };
+    let k1 = make_region_root(
+        &[
+            (StyleId::SafeAreaIgnore, "none"),
+            (StyleId::Display, "flex"),
+            (StyleId::FlexDirection, "column"),
+            (StyleId::Height, "750"),
+        ],
+        [47.0, 0.0, 34.0, 0.0],
+        BarRegion {
+            distance: 24.0,
+            sides: [16.0, 16.0],
+        },
+    );
+    let root1 = frame(&k1, 2);
+    let bar1 = frame(&k1, 3);
+    assert_eq!(root1, (0.0, 47.0, 390.0, 750.0));
+    assert_eq!(bar1.1 + bar1.3, 820.0);
+    assert_eq!((bar1.0, bar1.2), (16.0, 358.0));
+
+    //    - Under `band = [0, 0, 120, 0]`, `clear[2] = 26`, root stays at `y = 0..750` (94pt from
+    //      block bottom). A bottom region at `distance = 100` (`y = 744`) places the bar at
+    //      `y = 694..744`.
+    let k2 = make_region_root(
+        &[
+            (StyleId::SafeAreaIgnore, "none"),
+            (StyleId::Display, "flex"),
+            (StyleId::FlexDirection, "column"),
+            (StyleId::Height, "750"),
+        ],
+        [0.0, 0.0, 120.0, 0.0],
+        BarRegion {
+            distance: 100.0,
+            sides: [16.0, 16.0],
+        },
+    );
+    let root2 = frame(&k2, 2);
+    let bar2 = frame(&k2, 3);
+    assert_eq!(root2, (0.0, 0.0, 390.0, 750.0));
+    assert_eq!(bar2.1 + bar2.3, 744.0);
+
+    //    - In-flow fixed-width root (`width: 310`) under `band = [0, 100, 0, 0]` (`clear[1] = 20`,
+    //      right border 80pt from block right) with `sides: [16, 110]`: bar spans `x = 16..280`
+    //      (width 264, 30pt inset from root's right border at 310).
+    let mut k3 = make_region_root(
+        &[
+            (StyleId::SafeAreaIgnore, "none"),
+            (StyleId::Display, "flex"),
+            (StyleId::FlexDirection, "column"),
+            (StyleId::Width, "310"),
+            (StyleId::Height, "100%"),
+        ],
+        [0.0, 100.0, 0.0, 0.0],
+        BarRegion {
+            distance: 24.0,
+            sides: [16.0, 110.0],
+        },
+    );
+    let bar3 = frame(&k3, 3);
+    assert_eq!((bar3.0, bar3.2), (16.0, 264.0));
+
+    // 2. Updating bar regions without laying out makes `measure_block` reject with "a layout is
+    //    due first" because `Blocks::slots_moved` checks `b.regions`.
+    let moved_region = BarRegion {
+        distance: 40.0,
+        sides: [16.0, 110.0],
+    };
+    assert!(k3
+        .set_owner_bar_regions(2, [None, None, Some(moved_region), None])
+        .unwrap());
+    let resize = HostBlock {
+        tactic: Default::default(),
+        width: BlockAxis::Is(390.0),
+        height: BlockAxis::Is(844.0),
+    };
+    assert!(k3.measure_block(2, resize).is_err());
+
+    // 3. Resizing an owner's host block before layout keeps the cached last-laid-out offset and
+    //    scroller reach coherent with the previous layout's frames until the next layout runs.
+    let mut ops = create(3..=3);
+    ops.push(style(
+        2,
+        vec![],
+        &[
+            (StyleId::SafeAreaIgnore, "none"),
+            (StyleId::Display, "flex"),
+            (StyleId::FlexDirection, "column"),
+            (StyleId::Width, "310"),
+            (StyleId::Height, "100%"),
+        ],
+    ));
+    ops.push(style(
+        3,
+        vec![],
+        &[
+            (StyleId::OverflowY, "scroll"),
+            (StyleId::Width, "100%"),
+            (StyleId::Height, "100%"),
+        ],
+    ));
+    ops.extend([children(1, &[2]), children(2, &[3])]);
+    let mut k = owner(390.0, 844.0, ops);
+    k.set_owner_layout(true);
+    k.set_owner_band(2, Some([0.0, 100.0, 0.0, 0.0]), &[])
+        .unwrap();
+    lay_out(&mut k);
+    assert_eq!(k.root_offsets(), vec![(2, [0.0, 80.0, 0.0, 0.0])]);
+    assert_eq!(
+        k.scroll_terms(k.arena.key(slot(&k, 3))).unwrap().reach[1],
+        0.0
+    );
+    k.set_host_block(
+        2,
+        Some(HostBlock {
+            tactic: Default::default(),
+            width: BlockAxis::Is(350.0),
+            height: BlockAxis::Is(844.0),
+        }),
+    )
+    .unwrap();
+    assert_eq!(k.root_offsets(), vec![(2, [0.0, 80.0, 0.0, 0.0])]);
+    assert_eq!(
+        k.scroll_terms(k.arena.key(slot(&k, 3))).unwrap().reach[1],
+        0.0
+    );
+    lay_out(&mut k);
+    assert_eq!(k.root_offsets(), vec![(2, [0.0, 40.0, 0.0, 0.0])]);
+    assert_eq!(
+        k.scroll_terms(k.arena.key(slot(&k, 3))).unwrap().reach[1],
+        0.0
+    );
+}
