@@ -15,6 +15,9 @@ ruling, and then those that wait for a device or for a Windows or Android sessio
 
 ## New
 
+- **The web dev loop exits 0 when stopped after `error [rust-missing]`.** `host/web-js/dev.mjs:192` reduces the typed error to its message, so the reporter never sets the failure status (seen in #3265's review: a cached web compiler and filesystem helper, no Rust, `bun exact.mjs web`, SIGTERM).
+- **With Rust absent, the web dev loop exits 2 at shutdown after its resident process refused to start for any reason.** `host/web-js/dev.mjs:1367` reads every resident startup failure as a missing toolchain (seen in #3265's review with `host.web.base` changed to `/nested/`); the resident's own missing-toolchain failure should be passed on explicitly.
+- **`scripts/exact-types.test.mjs`'s cached-compiler case fails when `TMPDIR` holds a space.** Its fixture writes dep-info paths unescaped (line 361); `scripts/tools.test.mjs` escapes them.
 - **`bun exact.mjs update` can rewrite scaffold files before refusing a missing Rust toolchain** (#3265). Report which files were written if the update fails after writing them.
 - **`bun exact.mjs update` exits 0 when Cargo cannot check the lock** (#3265). Give a failed check its own status so a script can distinguish it from reported lock drift.
 - **The Rust toolchain probe can check a different host from the one rustup selects** (#3265). On an ARM64 machine, an installed ARM64 pin can pass the probe even when rustup selects an absent x86_64 pin.
