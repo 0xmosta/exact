@@ -1247,6 +1247,8 @@ impl Em<'_> {
                         ",\"0\""
                     } else if prop == PropId::Decoding && repeated_img {
                         ",\"lazy\""
+                    } else if prop == PropId::Href && commands::link_role(plan, row, &parts) {
+                        ",\"link\""
                     } else {
                         ""
                     };

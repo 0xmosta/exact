@@ -273,8 +273,9 @@ export function P(e, name, f, fallback) {
       e.$srcGen = (e.$srcGen ?? 0) + 1;
     }
     if (PropHooks[name]?.(e, v)) return;
-    // links.js writes a link's `href`, and its `rel` and `target` with what the three need.
-    if (Links && e.localName === 'a' && /^(href|rel|target)$/.test(name)) return Links.prop(e, name, v);
+    // links.js writes a link's `href`, and its `rel` and `target` with what the three need. `fallback` is the `role`
+    // its author wrote, which links.js writes while the link has no `href`.
+    if (Links && e.localName === 'a' && /^(href|rel|target)$/.test(name)) return Links.prop(e, name, v, fallback);
     if (NOT_DOM.test(name)) return void (e['$' + name] = v);
     // media.js: `paused`, `volume`, `currentTime` … are the glue's; an `app:/` source its own
     if (e.$media && Media.mediaProp(e, name, v)) return;

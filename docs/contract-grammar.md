@@ -2150,8 +2150,8 @@ open. When a `link` or inline text run has both `href` and `press`, a plain
 tap or `Enter` runs `press` and does not follow `href`, on every host;
 `href` still supplies the URL for modified or non-primary clicks, `target`,
 `download`, context menus, drags, and accessibility. An `href` that turns
-out empty is no link: the run or `link` has no
-link colour, role or pointer and follows nothing, on every host, so a
+out empty supplies no destination, link colour, implicit link role or pointer
+and follows nothing, on every host, so a
 component may write `href=r.href` on every run and leave plain prose's empty.
 A relative path (`note/3`) has no base natively; write it from `/`. One to an absolute URL (`https://…`, `//…`) leaves the
 app: natively it opens in the system browser (the Linux host has none and

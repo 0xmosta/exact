@@ -45,6 +45,32 @@ pub(crate) fn authored_link(
     }
 }
 
+/// Whether links.js writes the `role="link"` the author wrote on a link that
+/// binds its `href`, while the link has none (expo/exact#2782). `props_of`
+/// leaves that role off an anchor with an `href`, whose own it is (HTML-AAM),
+/// and the template was projected with a sampled one (style.rs `sample`); an
+/// `a` with no `href` has no role. A route the page may present as a dialog
+/// and a reorder grip are left as they were: the page gives each a role where
+/// it finds none (input-glue.js `dialog`, group-glue.js `bind`), and one
+/// written first would take its place.
+pub(crate) fn link_role(plan: &Plan, node: &exact_plan::NodesRow, parts: &Parts) -> bool {
+    let said = |id: PropId| {
+        (node.bindings.iter().map(|b| plan.binding(b)))
+            .filter(move |b| b.kind == BindingKind::Prop && b.id == id as u16)
+    };
+    let word = |b: &exact_plan::BindingsRow| style::literal(plan, plan.code(b.expr));
+    let link = |b: exact_plan::BindingsRow| {
+        b.written && word(&b).is_some_and(|v| v.as_str() == Some("link"))
+    };
+    let dialog = |b: exact_plan::BindingsRow| {
+        word(&b).is_none_or(|v| matches!(v.as_str(), Some("modal" | "fullscreen" | "popover")))
+    };
+    parts.tag == "a"
+        && said(PropId::AccessibilityRole).last().is_some_and(link)
+        && !said(PropId::NavigationPresentation).any(dialog)
+        && said(PropId::ReorderFor).next().is_none()
+}
+
 /// Whether the node binds `href`, `rel` or `target` to other than a literal.
 fn binds_link(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
     node.bindings.iter().map(|b| plan.binding(b)).any(|b| {
@@ -280,6 +306,31 @@ mod tests {
         }
         let js = emitted("      scroll height=100\n        text \"Page\"\n");
         assert!(!js.contains("document-scroll.js"), "{js}");
+    }
+
+    /// expo/exact#2782 — links.js is handed `role="link"` only for a link
+    /// whose author wrote it and bound its `href`, and that is no route the
+    /// page may present as a dialog and no reorder grip.
+    #[test]
+    fn an_authored_link_role_goes_with_a_bound_href() {
+        let handed = |said: &str| {
+            let link = "      link href=(on ? \"/docs\" : \"\")";
+            emitted(&format!("{link}{said}\n        text \"Docs\"\n")).contains(",\"link\");")
+        };
+        assert!(handed(" role=\"link\""));
+        assert!(handed(
+            " role=\"link\" navigationKey=\"docs\" navigationPresentation=\"push\""
+        ));
+        for said in [
+            "",
+            " role=\"button\"",
+            " role=(on ? \"link\" : \"button\")",
+            " role=\"link\" navigationKey=\"docs\" navigationPresentation=\"modal\"",
+            " role=\"link\" navigationKey=\"docs\" navigationPresentation=(on ? \"modal\" : \"push\")",
+            " role=\"link\" reorderFor=\"rows\"",
+        ] {
+            assert!(!handed(said), "{said}");
+        }
     }
 
     /// @ref LLP 1047.002 D1 — button-fill.js (a bound fill on a button that is

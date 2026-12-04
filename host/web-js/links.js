@@ -14,9 +14,18 @@ function made(e, attrs, later) {
 }
 
 /** A bound `rel`, `target` or `href`, which tree.js `P` leaves to this. A tab's `rel` names its kind to the platform
- * and is no attribute (element.rs `props_of`), so the template has none (commands.rs) and a bound one is not kept. */
-function prop(e, name, v) {
-  if (name === "href") { if (v == null) e.removeAttribute(name); else if (e.getAttribute(name) !== v) e.setAttribute(name, v); }
+ * and is no attribute (element.rs `props_of`), so the template has none (commands.rs) and a bound one is not kept.
+ * `role` is the `role="link"` the link's author wrote (commands.rs `link_role`). An `a` has that role only with an
+ * `href` (HTML-AAM), so a link with none is given it where it has no role, and one given an `href` loses only that
+ * role: a role the page gave the link is neither written over nor removed. A menu takes back the role it gave a row
+ * for its `href` in an observer (menu-rows.js `menuItem`), so the link is read again after the observers. */
+function prop(e, name, v, role) {
+  if (name === "href") {
+    if (v == null) e.removeAttribute(name); else if (e.getAttribute(name) !== v) e.setAttribute(name, v);
+    const give = () => { if (!e.hasAttribute("href") && !e.hasAttribute("role")) e.setAttribute("role", role); };
+    if (role && v == null) { give(); queueMicrotask(give); }
+    else if (role && e.getAttribute("role") === role) e.removeAttribute("role");
+  }
   else if (name !== "rel" || e.getAttribute("role") !== "tab") e["$" + name] = v;
   written(e);
 }
