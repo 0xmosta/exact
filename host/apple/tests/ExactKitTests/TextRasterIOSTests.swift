@@ -515,6 +515,222 @@ final class TextRasterIOSTests: XCTestCase {
         XCTAssertTrue(node.textRasterReady, "what the scroll brought in has pixels")
     }
 
+    func testGeometryChangesBuildTheIndexOnlyWhenManyParagraphsAreOwed() throws {
+        let session = fixture("text-index-debt")
+        defer { session.destroy() }
+        let p = session.presenter
+        let parent = try XCTUnwrap(p.views[1])
+        move(p, y: 1500)
+        var paragraphs = (UInt32(3)...401).map { id in
+            let node = NodeView(id: id, kind: "text", presenter: p)
+            node.frame = CGRect(x: 0, y: 1500, width: 300, height: 40)
+            parent.addSubview(node)
+            p.textViews[id] = node
+            p.noteOwedText(node)
+            return node
+        }
+        XCTAssertEqual(p.textViews.count, 400)
+        XCTAssertEqual(p.owedText.count, 400)
+        let builds = p.textIndex.builds
+        XCTAssertFalse(p.paintVisibleText())
+        XCTAssertEqual(p.textIndex.builds, builds + 1, "a dense pass builds the index")
+
+        var warmCandidates: [UInt32] = []
+        p.textIndex.visitOwed([2, 400, 401], in: p.textViews, reach: 400, viewport: p.viewport) {
+            warmCandidates.append($0.id)
+            return true
+        }
+        XCTAssertEqual(warmCandidates, [], "the current index rejects far paragraphs before clip checks")
+
+        weak var removed: NodeView?
+        autoreleasepool {
+            let doomed = paragraphs.removeFirst()
+            removed = doomed
+            doomed.removeFromSuperview()
+            p.textViews.removeValue(forKey: doomed.id)
+            p.owedText.remove(doomed.id)
+        }
+        XCTAssertNotNil(removed, "the stale index still holds the removed view until dropped")
+        for node in paragraphs.dropLast(2) { node.frame.size.height = 0 }
+        XCTAssertEqual(p.owedText, [2, 400, 401])
+        let denseBuilds = p.textIndex.builds
+        XCTAssertFalse(p.paintVisibleText())
+        XCTAssertEqual(p.textIndex.builds, denseBuilds, "a sparse paint pass leaves the index unbuilt")
+        XCTAssertNil(removed, "the sparse pass drops the stale index and releases removed views")
+
+        move(p, y: 1600)
+        XCTAssertFalse(p.refreshVisibleText())
+        XCTAssertEqual(p.textIndex.builds, denseBuilds, "a sparse refresh leaves the index unbuilt")
+
+        move(p, y: 100)
+        XCTAssertTrue(p.paintVisibleText())
+        XCTAssertTrue(try XCTUnwrap(p.views[2]).textRasterReady)
+    }
+
+    func testOwedTextClippingAgreesAcrossTheIndexThreshold() throws {
+        let session = fixture("text-index-threshold")
+        defer { session.destroy() }
+        let p = session.presenter
+        let parent = try XCTUnwrap(p.views[1])
+        let ids = Array(UInt32(3)...321)
+        let creates: [[String: Any]] = ids.map { id in
+            ["op": "create", "id": id, "kind": "text",
+             "props": ["text": "Paragraph \(id)"], "style": ["font_size": 14.0]]
+        }
+        p.apply(wireBatch(creates + [["op": "children", "id": 1, "ids": [2] + ids]]))
+        p.views[2]?.frame = .zero
+        let clipped = NodeView(id: 323, kind: "view", presenter: p)
+        clipped.frame = CGRect(x: 50, y: 30, width: 120, height: 100)
+        clipped.clipsToBounds = true
+        parent.addSubview(clipped)
+        let outer = UIScrollView(frame: CGRect(x: 30, y: 140, width: 220, height: 100))
+        let inner = UIScrollView(frame: CGRect(x: 5, y: 45, width: 160, height: 100))
+        for port in [outer, inner] {
+            port.contentInsetAdjustmentBehavior = .never
+            port.contentSize = CGSize(width: 240, height: 600)
+        }
+        parent.addSubview(outer)
+        outer.addSubview(inner)
+        outer.contentOffset.y = 20
+        inner.contentOffset.y = 40
+        let mount = PresentationMount(frame: CGRect(x: 60, y: 180, width: 160, height: 100))
+        parent.addSubview(mount)
+        let overhangingPort = UIScrollView(frame: CGRect(x: 0, y: 0, width: 160, height: 150))
+        mount.addSubview(overhangingPort)
+        let nestedMount = PresentationMount(frame: CGRect(x: 5, y: 280, width: 160, height: 100))
+        outer.addSubview(nestedMount)
+        let farFrame = CGRect(x: 20, y: 1500, width: 100, height: 24)
+        let placements: [(UIView, CGRect)] = [
+            (parent, CGRect(x: 20, y: 95, width: 100, height: 24)),
+            (parent, CGRect(x: 20, y: 30, width: 100, height: 24)),
+            (parent, CGRect(x: 22, y: 96, width: 100, height: 24)),
+            (clipped, CGRect(x: 10, y: -50, width: 90, height: 20)),
+            (parent, CGRect(x: 20, y: 500, width: 100, height: 24)),
+            (parent, farFrame),
+            (inner, CGRect(x: 10, y: 45, width: 100, height: 24)),
+            (inner, CGRect(x: 10, y: 260, width: 100, height: 24)),
+            (inner, .zero),
+            (mount, CGRect(x: 10, y: 120, width: 100, height: 24)),
+            (nestedMount, CGRect(x: 10, y: -610, width: 100, height: 24)),
+            (overhangingPort, CGRect(x: 10, y: 120, width: 100, height: 20)),
+        ]
+        // IDs 3...42 include 3 zero-size nodes (11, 23, 35); adding 43...45 puts
+        // owedText at 40 = 320 / 8 on the sparse side, and 46 tips it to 41 (dense).
+        let activeIDs = Array(UInt32(3)...45)
+        let active: [(NodeView, CGRect)] = try activeIDs.map { id in
+            let node = try XCTUnwrap(p.views[id])
+            let (container, frame) = id <= 42 ? placements[Int(id - 3) % placements.count] : (parent, farFrame)
+            if node.superview !== container { container.addSubview(node) }
+            return (node, frame)
+        }
+        let tipping = try XCTUnwrap(p.views[46])
+        let metrics = TextRenderMetrics.shared
+        for seed: UInt32 in [3, 17, 29] {
+            var random = seed
+            outer.frame.origin.y = seed == 29 ? 1100 : 140
+            for (node, frame) in active {
+                random = 1_664_525 &* random &+ 1_013_904_223
+                let offset = CGFloat((random >> 16) % 9)
+                node.frame = frame.offsetBy(dx: offset, dy: offset)
+            }
+            tipping.frame = .zero
+            XCTAssertLessThan(try XCTUnwrap(p.views[4]).frame.minY, try XCTUnwrap(p.views[3]).frame.minY,
+                              "ID 4 sits above ID 3 so geometric order disagrees with ID order")
+            let reach = p.viewport.bounds.height
+            func acceptedIDs(reach: CGFloat) -> [UInt32] {
+                activeIDs.filter { id in
+                    guard let node = p.views[id], !node.bounds.isEmpty else { return false }
+                    let band = reach == 0 ? p.textScrollportRect(node) : p.textPreparationRect(node)
+                    return !band.isEmpty
+                }
+            }
+            p.textClips = nil
+            let expectedVisible = acceptedIDs(reach: 0)
+            let expectedLead = acceptedIDs(reach: reach)
+            XCTAssertTrue(expectedVisible.contains(3) && expectedVisible.contains(4))
+            XCTAssertFalse(expectedVisible.contains(7))
+            XCTAssertTrue(expectedLead.contains(7), "the lead includes the paragraph below the viewport")
+            XCTAssertEqual(expectedVisible.contains(9), seed != 29, "the outer scrollport can hide the inner one's text")
+            XCTAssertEqual(expectedLead.contains(9), seed != 29)
+            XCTAssertFalse(expectedVisible.contains(11), "a zero-size paragraph has no band")
+            XCTAssertFalse(expectedLead.contains(11))
+            XCTAssertTrue(expectedVisible.contains(12), "the mount lets text overflow")
+            XCTAssertFalse(expectedVisible.contains(13))
+            XCTAssertTrue(expectedLead.contains(13), "the outer scrollport limits the lead")
+            XCTAssertTrue(expectedVisible.contains(14), "the scrollport can show text beyond the mount")
+
+            p.textClips = TextClips(p.viewport, soon: 0, reach: reach)
+            XCTAssertEqual(acceptedIDs(reach: 0), expectedVisible, "TextClips agrees with the walk at reach 0")
+            XCTAssertEqual(acceptedIDs(reach: reach), expectedLead, "TextClips agrees with the walk at lead reach")
+            p.textClips = nil
+
+            for dense in [false, true] {
+                for (node, _) in active { node.dropTextRaster() }
+                tipping.dropTextRaster()
+                p.textRasters.dropKept()
+                tipping.frame = dense ? farFrame : .zero
+                // Ensure the index is stale even when tipping's frame did not change size.
+                NodeView.textGeometry &+= 1
+                XCTAssertEqual(p.textViews.count, 320)
+                XCTAssertEqual(p.owedText.count, dense ? 41 : 40)
+                let builds = p.textIndex.builds
+                metrics.start()
+                XCTAssertTrue(p.paintVisibleText())
+                metrics.stop()
+                let rows = try XCTUnwrap(metrics.snapshot(origin: 0)["rows"] as? [[Any]])
+                let published = rows.compactMap { row -> UInt32? in
+                    let kind = (row[2] as? Int).flatMap(TextRenderMetrics.Kind.init(rawValue:))
+                    guard kind == .publishPixels || kind == .publishSingleColor else { return nil }
+                    return row[3] as? UInt32
+                }
+                XCTAssertEqual(published, expectedVisible, "seed \(seed), dense \(dense): urgent publication follows ID order")
+                XCTAssertEqual(p.textIndex.builds, builds + (dense ? 1 : 0), "seed \(seed), dense \(dense)")
+            }
+
+            let sparseOwed = Set(activeIDs.filter { p.views[$0]?.bounds.isEmpty == false })
+            let denseOwed = sparseOwed.union([46])
+            XCTAssertEqual(sparseOwed.count, 40)
+            tipping.frame = farFrame
+            p.textClips = TextClips(p.viewport, soon: 0, reach: reach)
+            let index = TextIndex()
+            for owed in [sparseOwed, denseOwed] {
+                var accepted: [UInt32] = []
+                index.visitOwed(owed, in: p.textViews, reach: reach, viewport: p.viewport) { node in
+                    if !p.textPreparationRect(node).isEmpty { accepted.append(node.id) }
+                    return true
+                }
+                XCTAssertEqual(index.builds, owed == sparseOwed ? 0 : 1)
+                XCTAssertEqual(accepted.sorted(), expectedLead, "seed \(seed), lead reach, owed \(owed.count)")
+            }
+            p.textClips = nil
+        }
+    }
+
+    func testWarmDenseOwedVisitStopsAtTheFirstNearbyParagraph() throws {
+        let session = fixture("text-index-early-exit")
+        defer { session.destroy() }
+        let p = session.presenter
+        let parent = try XCTUnwrap(p.views[1])
+        let views = Dictionary(uniqueKeysWithValues: (UInt32(3)...34).map { id in
+            let node = NodeView(id: id, kind: "text", presenter: p)
+            node.frame = CGRect(x: 0, y: 500 - CGFloat(id), width: 100, height: 24)
+            parent.addSubview(node)
+            return (id, node)
+        })
+        let reach = p.viewport.bounds.height
+        let index = TextIndex()
+        var first: UInt32?
+        index.visit(views, reach: reach, viewport: p.viewport) { first = $0.id; return false }
+        XCTAssertEqual(first, 34)
+        var visited: [UInt32] = []
+        index.visitOwed(Set(views.keys), in: views, reach: reach, viewport: p.viewport) {
+            visited.append($0.id)
+            return false
+        }
+        XCTAssertEqual(visited, [34], "the proximity check stops in index order")
+        XCTAssertEqual(index.builds, 1)
+    }
+
     /// A document in its mount, under a native container (r27's inbox), is
     /// indexed by its place in the mount as it is in the viewport: a far
     /// paragraph is not visited every pass.
@@ -552,6 +768,29 @@ final class TextRasterIOSTests: XCTestCase {
         p.textClips = TextClips(p.viewport, soon: 0, reach: 0)
         defer { p.textClips = nil }
         XCTAssertEqual(p.textScrollportRect(node), walked)
+    }
+
+    func testTheMemoAnswersAsTheWalkForAScaledParagraphUnderNestedClips() throws {
+        let session = fixture("text-scaled-nested-clip")
+        defer { session.destroy() }
+        let p = session.presenter
+        let parent = try XCTUnwrap(p.views[1]), node = try XCTUnwrap(p.views[2])
+        let outer = UIView(frame: CGRect(x: 500, y: 0, width: 100, height: 100))
+        outer.clipsToBounds = true
+        parent.addSubview(outer)
+        let inner = UIView(frame: CGRect(x: 950, y: 0, width: 100, height: 100))
+        inner.clipsToBounds = true
+        outer.addSubview(inner)
+        node.removeFromSuperview()
+        node.frame = CGRect(x: 0, y: 0, width: 20, height: 20)
+        node.transform = CGAffineTransform(scaleX: 4, y: 4)
+        inner.addSubview(node)
+        let reach = p.viewport.bounds.height
+        let walked = p.textPreparationRect(node)
+        XCTAssertEqual(walked, CGRect(x: 0, y: 0, width: 20, height: 20))
+        p.textClips = TextClips(p.viewport, soon: 0, reach: reach)
+        defer { p.textClips = nil }
+        XCTAssertEqual(p.textPreparationRect(node), walked)
     }
 
     /// Regression for expo/exact#1935: fallback text drawn into `NodeView`'s

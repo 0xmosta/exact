@@ -10,8 +10,8 @@ import UIKit
 extension NodeView {
     /// Bumped whenever a box may have moved within its scroller's content:
     /// its frame, bounds or centre set, a transform put on or taken off, its
-    /// parent changed, a paragraph added or removed. A `TextIndex` built at
-    /// another value is built again before it answers.
+    /// parent changed, a paragraph added or removed. Only an index built at
+    /// the current value can rule out a paragraph.
     static var textGeometry: UInt64 = 0
     package override var frame: CGRect {
         didSet {
@@ -54,6 +54,10 @@ extension PlainView {
     }
 }
 
+extension UIView {
+    var clipsTextRaster: Bool { clipsToBounds || self is UIWindow }
+}
+
 final class TextIndex {
     private struct Entry {
         /// The paragraph's bounds in its scroller's bounds space, which
@@ -62,10 +66,8 @@ final class TextIndex {
         let node: NodeView
     }
     /// One scroller's paragraphs, those not under a transform or a view
-    /// other than a node between them and it. A mount (the document's in the
-    /// viewport's place, a route's or a sheet's view: `DocumentMountIOS.swift`,
-    /// `PresentationMount`) is a port that does not scroll: what is outside
-    /// its bounds is off screen. Without them every paragraph of a list in a
+    /// other than a node between them and it. Mounts give routes and sheets
+    /// a coordinate space for indexing. Without them every paragraph in a
     /// route was visited every pass (r27's inbox: 3,300, most of a frame).
     private final class Port {
         weak var scroller: UIView?
@@ -97,12 +99,34 @@ final class TextIndex {
         built = nil
     }
 
-    /// Each of `views` whose bounds may meet its scroller's port grown by
-    /// `reach` (in `viewport`'s points), and every paragraph whose place is
-    /// not indexed. A paragraph not visited has no band at that reach
-    /// (`Presenter.textBand`): its scroller clips it out. A visited paragraph
-    /// must still survive every enclosing clip at that reach before it can
-    /// justify a pump pass. `body` returns false to stop.
+    /// Walks owed IDs directly when the index is stale and at most one eighth
+    /// of mounted paragraphs are owed; otherwise queries the index. Order is
+    /// unspecified on both paths; callers that submit urgent rasters sort
+    /// their accepted subset.
+    func visitOwed(_ owed: Set<UInt32>, in views: [UInt32: NodeView], reach: CGFloat, viewport: UIView, _ body: (NodeView) -> Bool) {
+        if owed.isEmpty {
+            if built != nil, built != NodeView.textGeometry { reset() }
+            return
+        }
+        guard built != NodeView.textGeometry, owed.count <= views.count / 8 else {
+            visit(views, reach: reach, viewport: viewport) { !owed.contains($0.id) || body($0) }
+            return
+        }
+        // Release the stale index's references to paragraphs that went away.
+        if built != nil { reset() }
+        for id in owed {
+            guard let node = views[id] else {
+                assertionFailure("owed paragraph \(id) is not mounted")
+                continue
+            }
+            if !body(node) { return }
+        }
+    }
+
+    /// Visits paragraphs whose bounds may meet their port's clip grown by
+    /// `reach` (in `viewport` points), along with unindexed paragraphs. A
+    /// skipped paragraph has no band at that reach (`Presenter.textBand`).
+    /// The caller tests the full clip chain and returns false to stop.
     func visit(_ views: [UInt32: NodeView], reach: CGFloat, viewport: UIView, _ body: (NodeView) -> Bool) {
         #if DEBUG
         visits += 1
@@ -111,12 +135,7 @@ final class TextIndex {
         for node in loose where !body(node) { return }
         for port in ports {
             guard let scroller = port.scroller, scroller.window != nil, !scroller.isHidden else { continue }
-            guard scroller.clipsToBounds || !(scroller is UIScrollView) else {
-                for entry in port.entries where !body(entry.node) { return }
-                for entry in port.tall where !body(entry.node) { return }
-                continue
-            }
-            let band = scroller.bounds.insetBy(dx: -reach * port.unit - 1, dy: -reach * port.unit - 1)
+            let band = Self.clippingBounds(in: scroller).insetBy(dx: -reach * port.unit - 1, dy: -reach * port.unit - 1)
             func meets(_ r: CGRect) -> Bool {
                 r.maxY >= band.minY && r.minY <= band.maxY && r.maxX >= band.minX && r.minX <= band.maxX
             }
@@ -134,6 +153,17 @@ final class TextIndex {
                 i += 1
             }
         }
+    }
+
+    private static func clippingBounds(in port: UIView) -> CGRect {
+        // A mount can let its content overflow, and its enclosing scroller
+        // can move that clip without invalidating the index.
+        var clip = port
+        while !clip.clipsTextRaster {
+            guard let parent = clip.superview else { return .infinite }
+            clip = parent
+        }
+        return clip === port ? port.bounds : port.convert(clip.bounds, from: clip)
     }
 
     /// `Presenter.textBand` grows each clip by the reach in the viewport's
