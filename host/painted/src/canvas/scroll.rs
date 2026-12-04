@@ -868,6 +868,89 @@ component App
         k.node_by_key(k.find_by_test_id(name)[0]).unwrap().id
     }
 
+    const STICKY_EDGES: &str = r#"component App
+  view
+    scroll width=100 height=100 scrollbar-width="none" testId="port"
+      box width=100 height=20 position="sticky" top=0 background-color="red" testId="header"
+      box width=100 height=360 background-color="gray" testId="body"
+      box width=100 height=20 position="sticky" bottom=0 background-color="blue" testId="footer"
+"#;
+
+    fn sticky_edges(choice: PainterChoice) -> Option<Presenter<()>> {
+        let (p, error) = crate::test_device(Presenter::boot_with_fixture_fonts(
+            &crate::test_plan(STICKY_EDGES),
+            (),
+            (100., 100.),
+            1.,
+            std::path::PathBuf::new(),
+            choice,
+        ))?;
+        assert!(error.is_none(), "{error:?}");
+        Some(p)
+    }
+
+    #[test]
+    fn sticky_edges_draw_outside_reader_rows() {
+        use super::super::{stream, FINISHED, MATRIX, RRECT};
+
+        let mut p = sticky_edges(PainterChoice::Canvas).unwrap();
+        let port = id(&p, "port");
+        let drawn = [0., 150., 300.].map(|scroll| {
+            p.scroll_to(port, (0., scroll)).unwrap();
+            assert_eq!(p.scroll_of(port), (0., scroll));
+            p.frame();
+            let ops = FINISHED.with(|f| f.borrow_mut().take()).unwrap();
+            let mut bands = Vec::new();
+            let mut at = 0;
+            let mut matrix = (1., 0.);
+            while at < ops.len() {
+                let float = |i| f32::from_bits(ops[at + i]);
+                match ops[at] {
+                    MATRIX => matrix = (float(4), float(6)),
+                    RRECT if matches!(ops[at + 1], 0xffff0000 | 0xff0000ff) => {
+                        bands.push((ops[at + 1], matrix.0 * float(3) + matrix.1));
+                    }
+                    _ => {}
+                }
+                // ROW_BEGIN spans the recording, so only direct draws count.
+                at = stream::end(&ops, at).unwrap();
+            }
+            bands
+        });
+        assert_eq!(drawn, [[(0xffff0000, 0.), (0xff0000ff, 80.)]; 3]);
+    }
+
+    #[cfg(not(target_os = "android"))]
+    #[test]
+    fn sticky_edges_draw_outside_desktop_rows() {
+        for choice in [PainterChoice::Ink, PainterChoice::Gpu] {
+            let Some(mut p) = sticky_edges(choice) else {
+                continue;
+            };
+            let port = id(&p, "port");
+            for scroll in [0., 150., 300.] {
+                p.scroll_to(port, (0., scroll)).unwrap();
+                assert_eq!(p.scroll_of(port), (0., scroll));
+                let pixels = p.frame();
+                for (y, rgb) in [(10, [255, 0, 0]), (90, [0, 0, 255])] {
+                    let pixel = pixels.pixel(50, y).unwrap();
+                    assert_eq!(
+                        [pixel.red(), pixel.green(), pixel.blue()],
+                        rgb,
+                        "{choice:?}, scroll {scroll}, y {y}"
+                    );
+                }
+                let kernel = p.host().kernel();
+                for name in ["header", "footer"] {
+                    let key = kernel.find_by_test_id(name)[0];
+                    assert_eq!(p.brush.retained_row_id(key), None, "{choice:?}, {name}");
+                }
+                let body = kernel.find_by_test_id("body")[0];
+                assert!(p.brush.retained_row_id(body).is_some(), "{choice:?}");
+            }
+        }
+    }
+
     #[test]
     fn a_retained_sticky_header_stays_at_the_port() {
         let mut p = boot_on_pixels(
