@@ -192,12 +192,16 @@ if (process.argv.includes('--stress-url')) {
 // starter's two were lowered by 198 and 197 B, Caltrain's by 213 and 220 B and RealWorld's eager closure, whose
 // symbols chunk holds image-pass.js, by 151 B. RealWorld's entry measured the same, and hello and the video player
 // link none. These five moved by the two changes' own difference.
+// While a route scrolls the page `#exact-root` stays a block (refs expo/exact#2652; index.html, two rules in the
+// page's sheet and none in an entry), so an entry that names the sheet holds new file names: RealWorld's two were
+// lowered by 151 and 146 B, and the starter's raised by 21 and 25 B and Caltrain's by 5 and 1 B. Hello and the video
+// player name no sheet and do not move. These six moved by that change's own difference.
 const JS_TARGET_BYTES = {
   hello: { target: 14 * 1024, entry: 10754, eager: 10754 },
-  starter: { target: 45 * 1024, entry: 58340, eager: 72254 },
-  realworld: { target: 45 * 1024, entry: 78917, eager: 101778 },
+  starter: { target: 45 * 1024, entry: 58361, eager: 72279 },
+  realworld: { target: 45 * 1024, entry: 78766, eager: 101632 },
   'video-player': { target: 17 * 1024, entry: 35236, eager: 44073 },
-  caltrain: { target: 25 * 1024, entry: 73490, eager: 111222 },
+  caltrain: { target: 25 * 1024, entry: 73495, eager: 111223 },
 };
 
 const brotli = (b) => brotliCompressSync(b, { params: { [constants.BROTLI_PARAM_QUALITY]: 11, [constants.BROTLI_PARAM_SIZE_HINT]: b.length } }).length;
