@@ -1311,7 +1311,7 @@ writeFileSync(resolve(gen, 'page-style.json'), JSON.stringify(rules.map(rule => 
 writeFileSync(resolve(gen, 'sheet-cut.json'), JSON.stringify([...unused].sort()));
 // The app's part of the render server's CSP (LLP 1048.000 D11), which it reads at start.
 const storeKey = production ? "exact.state.#locale" : `exact.state.@${appDigest(selected.variant?.name ? realpathSync(appDir) + "#" + selected.variant.name : realpathSync(appDir))}/#locale`;
-const languageScript = languages ? await languageHead(gen, languages.names, languages.choosesLocale ? storeKey : null, contentFiles['app.js'], !production) : '';
+const languageScript = languages ? await languageHead(gen, languages.names, languages.choosesLocale ? storeKey : null, contentFiles['app.js']) : '';
 const cspFile = webCspFile(manifest);
 if (cspFile) writeFileSync(resolve(gen, 'csp.json'), cspFile);
 // app.json's `host.web.head` goes after the sheet, where no search for the shell's places (its sheet, preloads and
