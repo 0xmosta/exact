@@ -2,12 +2,41 @@
 //! its stdout a pipe, its exit status read. Print mode's SGR bytes go into
 //! a terminal emulator, so what a person would see is what is checked.
 
-use std::io::{Read, Write};
+#[cfg(unix)]
+use std::io::Read;
+use std::io::Write;
 use std::path::{Path, PathBuf};
+#[cfg(unix)]
+use std::process::Child;
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
 const BIN: &str = env!("CARGO_BIN_EXE_exact-terminal");
+
+/// The grace a watchdog gives a run before it forces the exit (D2).
+#[cfg(unix)]
+const GRACE: Duration = Duration::from_secs(2);
+
+/// How long after its forced exit is due a child may still be running: the
+/// time a loaded machine takes to wake the child's watchdog. Beside 600 busy
+/// loops on 24 cores that was 0.2 s.
+#[cfg(unix)]
+const LATE: Duration = GRACE;
+
+/// `--timeout`'s seconds for a case that a slow machine can keep from
+/// arising: a test tries each in turn.
+#[cfg(unix)]
+const TIMEOUTS: [&str; 3] = ["1", "4", "16"];
+
+/// How often a test without a timeout sets up a case that a slow machine
+/// can keep from arising.
+#[cfg(unix)]
+const TRIES: usize = 3;
+
+/// The cells in [`wide_row`]'s row, as `--columns` takes them: more bytes
+/// than [`small_pipe`] holds.
+#[cfg(unix)]
+const WIDE: &str = "100000";
 
 /// An entry `source` in a directory of its own.
 fn entry(name: &str, source: &str) -> crate::Temp {
@@ -54,54 +83,192 @@ fn large_state(n: usize) -> String {
     format!("component App\n  state rows = range({n})\n  view\n    text \"x\"\n")
 }
 
-/// A pipe out of a child that nobody reads until the test says: the
-/// child's writes block once the pipe is full.
-fn spawn_blocked(path: &Path, args: &[&str]) -> std::process::Child {
-    Command::new(BIN)
-        .arg(path)
+/// One row of [`WIDE`] cells.
+#[cfg(unix)]
+fn wide_row() -> String {
+    let cells: usize = WIDE.parse().unwrap();
+    format!(
+        "component App\n  view\n    text \"{}\"\n",
+        ".".repeat(cells)
+    )
+}
+
+/// What prints [`wide_row`] on one row, under `--timeout`'s `seconds`.
+#[cfg(unix)]
+fn wide(seconds: &str) -> [&str; 5] {
+    ["--print", "--columns", WIDE, "--timeout", seconds]
+}
+
+/// `--timeout`'s `seconds` as a duration.
+#[cfg(unix)]
+fn duration(seconds: &str) -> Duration {
+    Duration::from_secs(seconds.parse().unwrap())
+}
+
+/// A pipe that holds 64 KiB at most: its read end, and its write end for a
+/// child's stdout.
+#[cfg(unix)]
+fn small_pipe() -> (std::io::PipeReader, std::io::PipeWriter) {
+    let (read, write) = std::io::pipe().expect("a pipe");
+    // Linux, and so Android, gives a pipe 16 pages (pipe(7)), which is
+    // 256 KiB where a page is 16 KiB, so this asks for the least, one page.
+    // macOS's largest pipe is 64 KiB.
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    {
+        use std::os::fd::AsRawFd;
+        let size = unsafe { libc::fcntl(read.as_raw_fd(), libc::F_SETPIPE_SZ, 1) };
+        assert_ne!(size, -1, "{}", std::io::Error::last_os_error());
+        assert!(size <= 64 << 10, "a pipe of {size} bytes");
+    }
+    (read, write)
+}
+
+/// A child whose stdout is [`small_pipe`], read no further than its first
+/// byte. It prints more than the pipe holds, so it has booted, has its
+/// handlers in, and cannot finish while nobody reads.
+#[cfg(unix)]
+struct Blocked {
+    child: Child,
+    out: std::io::PipeReader,
+    /// The byte read.
+    first: u8,
+    /// Just before the child was spawned.
+    started: Instant,
+    /// Just after its first byte was read.
+    printed: Instant,
+}
+
+#[cfg(unix)]
+impl Blocked {
+    fn signal(&self, signal: i32) {
+        assert_eq!(unsafe { libc::kill(self.child.id() as i32, signal) }, 0);
+    }
+
+    /// When an exit forced `after` the child's start is due, at the earliest
+    /// and at the latest: the child started between `started` and `printed`.
+    fn due(&self, after: Duration) -> (Instant, Instant) {
+        (self.started + after, self.printed + after)
+    }
+
+    /// Kill and reap the child: the case it was for did not arise.
+    fn end(mut self) {
+        self.child.kill().unwrap();
+        self.child.wait().unwrap();
+    }
+
+    /// Read the child's stdout to its end and wait for it: its status code
+    /// and all it wrote.
+    fn finish(mut self) -> (i32, String) {
+        let mut out = vec![self.first];
+        self.out.read_to_end(&mut out).unwrap();
+        let status = self.child.wait().unwrap();
+        (status.code().unwrap_or(-1), String::from_utf8(out).unwrap())
+    }
+}
+
+/// `source` run with `args`, and the result of reading its first byte.
+#[cfg(unix)]
+fn start_blocked(name: &str, source: &str, args: &[&str]) -> (Blocked, std::io::Result<()>) {
+    let path = entry(name, source);
+    let (mut out, stdout) = small_pipe();
+    let started = Instant::now();
+    let child = Command::new(BIN)
+        .arg(&*path)
         .args(args)
         .stdin(Stdio::null())
-        .stdout(Stdio::piped())
+        .stdout(stdout)
         .stderr(Stdio::piped())
         .spawn()
-        .expect("spawns")
+        .expect("spawns");
+    let mut first = [0];
+    let read = out.read_exact(&mut first);
+    let printed = Instant::now();
+    let blocked = Blocked {
+        child,
+        out,
+        first: first[0],
+        started,
+        printed,
+    };
+    (blocked, read)
 }
 
+/// A child whose stdout ended before its first byte: its status code and
+/// what it said. Any other `error` of the read fails the test.
 #[cfg(unix)]
-fn signal(child: &std::process::Child, signal: i32) {
-    assert_eq!(unsafe { libc::kill(child.id() as i32, signal) }, 0);
+fn silent(mut blocked: Blocked, error: std::io::Error) -> (Option<i32>, String) {
+    assert_eq!(error.kind(), std::io::ErrorKind::UnexpectedEof, "{error}");
+    let mut said = String::new();
+    let stderr = blocked.child.stderr.as_mut().unwrap();
+    stderr.read_to_string(&mut said).unwrap();
+    (blocked.child.wait().unwrap().code(), said)
 }
 
-/// A child writing a long list, its first rows read (so it has booted and
-/// its handlers are in), then left to fill the pipe and block.
+/// [`start_blocked`], its first byte read.
 #[cfg(unix)]
-fn writing(name: &str, timeout: &str) -> (std::process::Child, Instant) {
-    let path = entry(name, &long_list(6000));
-    let started = Instant::now();
-    let mut child = spawn_blocked(&path, &["--print", "--timeout", timeout]);
-    let mut first = [0; 4096];
-    child
-        .stdout
-        .as_mut()
-        .unwrap()
-        .read_exact(&mut first)
-        .unwrap();
-    std::thread::sleep(Duration::from_millis(300));
-    (child, started)
+fn blocked(name: &str, source: &str, args: &[&str]) -> Blocked {
+    match start_blocked(name, source, args) {
+        (blocked, Ok(())) => blocked,
+        (blocked, Err(e)) => {
+            let (code, said) = silent(blocked, e);
+            panic!("the child printed nothing and exited {code:?}: {said}");
+        }
+    }
 }
 
-/// Wait for `child`, reading its stdout to the end; its status code and
-/// how long it took from `from`.
-fn finish(mut child: std::process::Child, from: Instant) -> (i32, String, Duration) {
-    let mut out = String::new();
-    child
-        .stdout
-        .take()
-        .unwrap()
-        .read_to_string(&mut out)
-        .unwrap();
-    let status = child.wait().unwrap();
-    (status.code().unwrap_or(-1), out, from.elapsed())
+/// [`blocked`] under the `timeout` that `args` give, for a case that needs
+/// the child in its write before that deadline. The deadline counts from the
+/// child's start, so a child that boots slower than its timeout records the
+/// timeout itself, or is forced out, before it writes: `None`, the child
+/// gone, when its first byte came after the deadline, or none came and it
+/// exited 124.
+#[cfg(unix)]
+fn blocked_before(name: &str, source: &str, args: &[&str], timeout: Duration) -> Option<Blocked> {
+    let (blocked, first) = start_blocked(name, source, args);
+    // The child started after `started`: this soon, its deadline was ahead.
+    let early = blocked.printed < blocked.started + timeout;
+    match first {
+        Ok(()) if early => return Some(blocked),
+        Ok(()) => blocked.end(),
+        Err(e) => {
+            let (code, said) = silent(blocked, e);
+            let timed_out = !early && code == Some(124);
+            assert!(
+                timed_out,
+                "the child printed nothing and exited {code:?}: {said}"
+            );
+        }
+    }
+    None
+}
+
+/// Wait for a child that prints one row or one object to exit while nobody
+/// reads its stdout: its status code and when the exit was seen. The host
+/// leaves a write for a signal or the timeout only between rows, so only a
+/// forced exit ends this one, and a child that finished its write fails the
+/// test. So does one still running [`LATE`] after `due`, the latest its exit
+/// is due.
+#[cfg(unix)]
+fn forced(mut blocked: Blocked, due: Instant) -> (i32, Instant) {
+    let status = loop {
+        // The clock is read before the child is asked: one still running
+        // was running at `now`.
+        let now = Instant::now();
+        if let Some(status) = blocked.child.try_wait().unwrap() {
+            break status;
+        }
+        if now >= due + LATE {
+            blocked.end();
+            panic!("the child still ran {LATE:?} after its exit was due");
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    let seen = Instant::now();
+    let mut left = Vec::new();
+    blocked.out.read_to_end(&mut left).unwrap();
+    // Every row and `--json`'s object end in `\n`.
+    assert!(!left.ends_with(b"\n"), "the write finished");
+    (status.code().unwrap_or(-1), seen)
 }
 
 #[test]
@@ -330,29 +497,17 @@ fn a_gui_plan_or_an_unreadable_one_is_refused_with_one() {
 #[cfg(unix)]
 #[test]
 fn a_closed_pipe_exits_141_without_a_panic() {
-    let rows = entry("epipe", &long_list(3000));
-    let state = entry("epipe-json", &large_state(30000));
-    for (path, args) in [
+    let (rows, state) = (long_list(3000), large_state(30000));
+    for (source, args) in [
         (&rows, &["--print"][..]),
         (&state, &["--json"][..]),
         (&rows, &["--drive", "layout", "runner-tree"][..]),
     ] {
-        let mut child = spawn_blocked(path, args);
-        let mut first = [0; 10];
-        child
-            .stdout
-            .as_mut()
-            .unwrap()
-            .read_exact(&mut first)
-            .unwrap();
-        drop(child.stdout.take());
+        let Blocked { mut child, out, .. } = blocked("epipe", source, args);
+        drop(out);
         let mut err = String::new();
-        child
-            .stderr
-            .take()
-            .unwrap()
-            .read_to_string(&mut err)
-            .unwrap();
+        let stderr = child.stderr.as_mut().unwrap();
+        stderr.read_to_string(&mut err).unwrap();
         let status = child.wait().unwrap();
         assert_eq!(status.code(), Some(141), "{args:?}: {err}");
         assert!(!err.contains("panicked"), "{err}");
@@ -387,56 +542,87 @@ fn a_timeout_runs_beforeunload_and_waits_a_second_for_busy_nodes() {
     );
 }
 
-/// A timeout while a write is blocked: the watchdog forces 124 at the
-/// deadline plus 2 s.
+/// A timeout while a write is blocked: the watchdog records it and forces
+/// 124 at the deadline plus the grace.
 #[cfg(unix)]
 #[test]
 fn a_timeout_during_a_blocked_write_is_forced_at_the_grace() {
-    let (child, started) = writing("blocked-timeout", "1");
-    // The deadline counts from the process's start, a moment after this.
-    std::thread::sleep(Duration::from_millis(5000).saturating_sub(started.elapsed()));
-    let (code, out, took) = finish(child, started);
-    assert_eq!(code, 124, "{took:?}, {} bytes", out.len());
-    assert!(took >= Duration::from_secs(3), "{took:?}");
+    for seconds in TIMEOUTS {
+        let timeout = duration(seconds);
+        let args = wide(seconds);
+        let Some(child) = blocked_before("blocked-timeout", &wide_row(), &args, timeout) else {
+            continue;
+        };
+        let (earliest, latest) = child.due(timeout + GRACE);
+        let (code, seen) = forced(child, latest);
+        assert_eq!(code, 124);
+        assert!(seen >= earliest, "{:?} early", earliest - seen);
+        return;
+    }
+    panic!("the child printed after its deadline under every timeout");
 }
 
-/// SIGTERM with stdout blocked and no deadline: forced at receipt plus 2 s.
-/// A timeout, then SIGTERM, during a blocked write: 143, the signal ranks
-/// first.
+/// SIGTERM with stdout blocked and no deadline: forced at receipt plus the
+/// grace.
 #[cfg(unix)]
 #[test]
 fn a_signal_during_a_blocked_write_is_forced_at_the_grace() {
-    for timeout in ["0", "1"] {
-        let (child, started) = writing(&format!("blocked-signal-{timeout}"), timeout);
-        // With a deadline, after it: the timeout is recorded first.
-        std::thread::sleep(Duration::from_millis(1100).saturating_sub(started.elapsed()));
+    let child = blocked("blocked-signal", &wide_row(), &wide("0"));
+    let sent = Instant::now();
+    child.signal(libc::SIGTERM);
+    let (code, seen) = forced(child, Instant::now() + GRACE);
+    assert_eq!(code, 143);
+    assert!(seen >= sent + GRACE, "{:?} early", sent + GRACE - seen);
+}
+
+/// A timeout, then SIGTERM, during a blocked write: the timeout's watchdog
+/// forces the exit at the deadline plus the grace, and the signal ranks
+/// first, 143. The signal has to arrive in that grace, and the test knows
+/// the child's start, which the deadline counts from, only to within the
+/// time a process takes to start. So it aims at the middle of the grace of a
+/// child that started at once, and the exit says whether the case arose.
+#[cfg(unix)]
+#[test]
+fn a_signal_after_the_deadline_of_a_blocked_write_ranks_first() {
+    for seconds in TIMEOUTS {
+        let timeout = duration(seconds);
+        // `--json`'s object is the blocked write that takes the least boot.
+        let args = ["--json", "--timeout", seconds];
+        let Some(child) = blocked_before("blocked-both", &large_state(30000), &args, timeout)
+        else {
+            continue;
+        };
+        let (earliest, latest) = child.due(timeout + GRACE);
+        let aim = earliest - GRACE / 2;
+        std::thread::sleep(aim.saturating_duration_since(Instant::now()));
         let sent = Instant::now();
-        signal(&child, libc::SIGTERM);
-        std::thread::sleep(Duration::from_millis(2600));
-        let (code, _, _) = finish(child, started);
-        assert_eq!(code, 143, "--timeout {timeout}");
-        assert!(sent.elapsed() >= Duration::from_secs(2));
+        child.signal(libc::SIGTERM);
+        let (code, seen) = forced(child, latest);
+        assert!(seen >= earliest, "{:?} early", earliest - seen);
+        // The signal's own watchdog forces the exit the grace after the
+        // signal. Only 143 seen sooner is the work of the timeout's, and so
+        // shows that the signal came after the deadline. 124 says the child
+        // had not taken the signal when its exit was forced, and a later 143
+        // may be the signal's watchdog's: neither shows the case.
+        match code {
+            143 if seen < sent + GRACE => return,
+            124 | 143 => continue,
+            _ => panic!("status {code}"),
+        }
     }
+    panic!("under no timeout did a signal in the grace rank first");
 }
 
 /// SIGTERM between rows of a long list: 143, and the list cut short.
 #[cfg(unix)]
 #[test]
 fn a_signal_between_rows_cuts_the_list_short() {
-    let path = entry("rows-signal", &long_list(6000));
-    let started = Instant::now();
-    let mut child = spawn_blocked(&path, &["--print", "--timeout", "0"]);
-    let mut first = [0; 4096];
-    child
-        .stdout
-        .as_mut()
-        .unwrap()
-        .read_exact(&mut first)
-        .unwrap();
-    signal(&child, libc::SIGTERM);
-    let (code, rest, _) = finish(child, started);
+    let args = ["--print", "--timeout", "0"];
+    let child = blocked("rows-signal", &long_list(6000), &args);
+    child.signal(libc::SIGTERM);
+    let (code, out) = child.finish();
     assert_eq!(code, 143);
-    assert!(!rest.contains("row 5999 "), "the list ran to its end");
+    assert!(!out.contains("row 5999 "), "the list ran to its end");
 }
 
 /// A second SIGINT forces the exit at once, with the first's status; so does
@@ -445,14 +631,21 @@ fn a_signal_between_rows_cuts_the_list_short() {
 #[test]
 fn a_second_signal_exits_at_once_with_the_first_status() {
     for second in [libc::SIGINT, libc::SIGTERM] {
-        let (child, _) = writing(&format!("twice-{second}"), "0");
-        let sent = Instant::now();
-        signal(&child, libc::SIGINT);
-        std::thread::sleep(Duration::from_millis(100));
-        signal(&child, second);
-        let (code, _, took) = finish(child, sent);
-        assert_eq!(code, 130);
-        assert!(took < Duration::from_millis(1900), "{took:?}");
+        let at_once = (0..TRIES).any(|_| {
+            let child = blocked(&format!("twice-{second}"), &wide_row(), &wide("0"));
+            let sent = Instant::now();
+            child.signal(libc::SIGINT);
+            // A SIGINT sent while the first is pending is merged into it.
+            std::thread::sleep(Duration::from_millis(100));
+            child.signal(second);
+            let (code, seen) = forced(child, Instant::now() + GRACE);
+            assert_eq!(code, 130);
+            // The grace after the first signal, its watchdog forces the
+            // exit: one seen that late shows nothing, and the case is set up
+            // again.
+            seen < sent + GRACE
+        });
+        assert!(at_once, "signal {second} after SIGINT");
     }
 }
 
@@ -461,21 +654,12 @@ fn a_second_signal_exits_at_once_with_the_first_status() {
 #[cfg(unix)]
 #[test]
 fn a_signal_during_a_json_write_that_finishes() {
-    let path = entry("json-signal", &large_state(30000));
-    let started = Instant::now();
-    let mut child = spawn_blocked(&path, &["--json", "--timeout", "0"]);
-    let mut first = [0; 1024];
-    child
-        .stdout
-        .as_mut()
-        .unwrap()
-        .read_exact(&mut first)
-        .unwrap();
-    signal(&child, libc::SIGTERM);
-    let (code, rest, _) = finish(child, started);
+    let args = ["--json", "--timeout", "0"];
+    let child = blocked("json-signal", &large_state(30000), &args);
+    child.signal(libc::SIGTERM);
+    let (code, out) = child.finish();
     assert_eq!(code, 143);
-    let whole = format!("{}{rest}", String::from_utf8_lossy(&first));
-    let state: serde_json::Value = serde_json::from_str(&whole).expect("a whole object");
+    let state: serde_json::Value = serde_json::from_str(&out).expect("a whole object");
     assert_eq!(state["exit"]["status"], 0);
 }
 
