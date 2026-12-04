@@ -23,6 +23,7 @@ capabilities.
 - [Values, expressions, and functions](#values-expressions-and-functions)
 - [State and action semantics](#state-and-action-semantics)
 - [Composition and lifetime](#composition-and-lifetime)
+  - [Compound parts and copied components](#compound-parts-and-copied-components)
 - [Data requests and side effects](#data-requests-and-side-effects)
   - [A TypeScript package for the data module](#a-typescript-package-for-the-data-module)
   - [Native sign-in](#native-sign-in-exactsign-in)
@@ -37,6 +38,8 @@ capabilities.
 - [Inspection and testing](#inspection-and-testing)
 - [Repair common mistakes](#repair-common-mistakes)
 - [Completion criteria](#completion-criteria)
+- [CSS layout and painting](#css-layout-and-painting)
+  - [Importing a shadcn or Tailwind theme](#importing-a-shadcn-or-tailwind-theme)
 
 ## Orient and choose the right layer
 
@@ -978,6 +981,58 @@ component if a subsection needs different values.
 caller's nodes in its view. The fill keeps its caller's variables and providers,
 not the receiving component's provider override. Do not invent named slots or
 render-function props.
+
+### Compound parts and copied components
+
+When you arrange a group's parts in a slot, hold the group's state in the caller
+and pass the current value and action to each part as props. Two groups that
+inject the same selection from one `provide` share that state, so place each
+group and its parts in their own caller component for independent selection.
+
+```contract
+component App
+  state format = "bold"
+  action setFormat(v: string)
+    format = v
+  view
+    ToggleGroup(label="Formatting")
+      ToggleItem(value="bold", label="Bold", current=format, onSelect=setFormat)
+      ToggleItem(value="italic", label="Italic", current=format, onSelect=setFormat)
+
+component ToggleGroup
+  props
+    label: string
+  slot
+  view
+    row role="group" aria-label=label gap=4
+      children
+
+component ToggleItem
+  props
+    value: string
+    label: string
+    current: string
+    onSelect: action
+  view
+    button label aria-pressed=(current == value) press=onSelect(value)
+```
+
+If the app has an inline `theme`, [move it to the design file](#importing-a-shadcn-or-tailwind-theme)
+before copying or importing tokens.
+
+Copy the component's `.contract` file into your app and import its components
+by relative path, for example `use ToggleGroup, ToggleItem from "./ui/toggle.contract"`.
+Copy the token declarations the component uses and their dependencies from its
+`.forma` file into the app's design file (`app.forma` by default), or
+[import the tokens](#importing-a-shadcn-or-tailwind-theme) if it ships a stylesheet.
+For any `data-*` attribute the compiler reports as
+`bake-undeclared-data`, add its word without `data-` to the `data` array in
+`app.json` (for example, `"data": ["state"]` for `data-state`).
+
+Use `aria-pressed` for toggle state. The compiler reserves `data-pressed` for
+the web host and reports `lower-data-word` on the attribute. When it checks
+an app's `data-*` attributes against `app.json`, it reports `app-manifest`
+for a reserved word such as `pressed` in the `data` array.
 
 ### One element shown in another place: `portal`
 
@@ -9874,6 +9929,96 @@ fractions, exponents and input-method composition; `inputmode` alone does not fi
 On Linux and Windows, ArrowUp and ArrowDown step the field as `stepUp()` and `stepDown()`
 do, and typed, pasted or driven text keeps only what Chrome's number editor takes. On
 Android the field is the platform's number `EditText` instead.
+
+### Importing a shadcn or Tailwind theme
+
+Before importing a shadcn or Tailwind stylesheet or copying a component's
+tokens, move any inline `theme` entries from `app.contract` to a `theme` block
+under the design file's `forma app` header. The design file is the path named
+by `app.json`'s `"forma"` key, defaulting to `app.forma`.
+Write each as `name = value` with unquoted CSS. Use the `-exact-` spelling for
+Exact role values, such as `card = -exact-secondary-grouped-background`, and
+keep references to declared tokens as written. Remove the inline block to
+avoid `forma-two-sources`.
+
+`bun exact.mjs forma import css <file>` reads custom properties on `:root` or
+`html` and dark overrides in `@media (prefers-color-scheme: dark)`. It refuses
+`.dark` blocks. For shadcn's `:root` and `.dark` blocks or Tailwind v4's
+`@theme` blocks, use the commands below. If the app has neither a design file
+nor an inline theme, create the design file with the single line `forma app`
+first. `forma serve` and `forma tool` need the file at startup. The JavaScript
+web loop picks up the new file at the same URL. If you add the file while the
+Wasm web loop is running, as for a game, restart the loop or use
+`bun exact.mjs forma serve .` for the import.
+
+Pass the loopback URL printed by the server that owns the design. This can be
+`bun exact.mjs web`, `bun exact.mjs forma serve .`, or an already-running
+`bun exact.mjs forma tool .`. Start `bun exact.mjs forma serve .` if no server
+owns the design. A second owner is refused by `.exact/forma.lock`.
+
+```sh
+bun exact.mjs forma import shadcn globals.css <server url> --app .
+bun exact.mjs forma import tailwind theme.css <server url> --app .
+```
+
+Review the held proposal while the owning server is running (stopping it drops
+the held proposal):
+
+- If `bun exact.mjs forma tool .` already owns the design, review the proposal
+  at the loopback `/__forma/tool/` URL that tool printed (default
+  `http://127.0.0.1:7740/__forma/tool/`). Do not pass `--via`: it rejects the
+  tool's own origin (exit 2).
+- Only when `bun exact.mjs web` or `bun exact.mjs forma serve .` owns the
+  design, connect the [design tool](recipes/forma.md) with `--via` and open the
+  `/__forma/tool/` URL it prints (default
+  `http://127.0.0.1:7740/__forma/tool/`):
+
+```sh
+bun exact.mjs forma tool . --via <server url>
+```
+
+Running `forma tool .` without `--via` while `web` or `forma serve` owns the
+design fails on `.exact/forma.lock`. The server writes accepted changes to the
+design file named by `app.json`'s `"forma"` key (defaulting to `app.forma`); add
+follow-up edits such as `pair=` in that same file so `forma check` verifies
+them. For shadcn Neutral it proposes 18 `shadcn.*` colours as `light-dark()`
+pairs, five chart colours with one value each, and `shadcn.radius` and
+`shadcn.radius.lg` as lengths. It reports derived radii that use `rem` in
+`calc()` and offers five optional role overrides separately. Tailwind proposes
+`tw.*` tokens from `@theme` and pairs colour values with dark overrides. A light
+and dark pair follows the colour scheme automatically. Use app axes for
+additional modes the app offers.
+
+Use a role if the platform has one, a token if it is the brand (LLP 1115).
+Decline role overrides to keep the platform palette. In particular, keep the
+default Neutral `--primary` as a token and decline its `AccentColor` offer: when
+a prominent button (`buttonStyle="filled"`, `"bordered-prominent"`,
+`"prominent-glass"`, or `"prominent-clear-glass"`) uses the design's tint, the
+build reports `forma-contrast` because its white label has 1.25:1 contrast in
+dark mode, below 3:1 (plain buttons without a prominent `buttonStyle` do not
+emit this warning). `--accent` is shadcn's hover ground, not `AccentColor`;
+leave platform control hover unsaid and use `-exact-secondary-background` in
+`:hover` on an app-drawn row. Reserve `AccentColor` for the app's tint and check
+it against white in both schemes if you set it.
+
+`contract vocab color` lists the platform roles. Omit a colour row wherever
+the platform's default already fits.
+
+| shadcn variable | Exact |
+| --- | --- |
+| `--background`, `--foreground` | Omit for the page and body text. Use `-exact-background` and `-exact-label` where explicit colours are needed. |
+| `--card`, `--card-foreground` | Use `-exact-secondary-background` for a card on the default page and inherit the text colour. |
+| `--popover`, `--popover-foreground` | Let the platform draw menus, popovers and sheets. |
+| `--primary`, `--primary-foreground` | Use `shadcn.primary` and `shadcn.primary-foreground` on app-drawn faces. Set `pair=shadcn.primary` on the foreground token in the design file to check contrast. |
+| `--secondary`, `--secondary-foreground` | Use `-exact-secondary-fill` and inherit the text colour. |
+| `--muted`, `--muted-foreground` | Use `-exact-tertiary-fill` or `-exact-secondary-background` for the ground and `-exact-secondary-label` for the text. |
+| `--accent`, `--accent-foreground` | Keep platform control hover styles. For an app-drawn row, use `-exact-secondary-background` in `:hover`. |
+| `--destructive` | Use `-exact-system-red` where a destructive colour is needed. |
+| `--border` | Use `-exact-separator`. |
+| `--input`, `--ring` | Let platform fields draw their own borders and focus rings. Use `Field`, `FieldText` or `-exact-placeholder` if you need to name the field background, ink or placeholder colour. |
+| `--radius` | Use `shadcn.radius` on app-drawn faces and cards. Omit it on controls with `buttonStyle`. |
+| `--chart-1` through `--chart-5` | Use `shadcn.chart.s1` through `shadcn.chart.s5`. |
+| `--sidebar-*` | Keep platform sidebar styling. Use tokens for a sidebar the app draws. |
 
 ### Autocomplete and passwords
 

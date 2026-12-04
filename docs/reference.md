@@ -291,6 +291,9 @@ and the files a JavaScript build names by content (`routes.json` `files`, LLP
 
 ## Inspect and format Contract
 
+The author guide shows how to [compose copied parts](contract-for-agents.md#compound-parts-and-copied-components)
+and [import shadcn or Tailwind theme tokens](contract-for-agents.md#importing-a-shadcn-or-tailwind-theme).
+
 ```sh
 cargo run -q -p contract -- build apps/messages/app.contract --json
 cargo run -q -p contract -- build apps/messages/app.contract -o /tmp/messages.plan --map
