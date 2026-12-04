@@ -4,6 +4,7 @@ import { beforeAll, expect } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { need } from '../../scripts/coverage.mjs';
+import { decodePng } from '../../scripts/png.mjs';
 import { chromium, suiteBrowser } from '../../scripts/agent-launch.mjs';
 import { renderedPages, warmRustRenderer } from './rendered-pages.mjs';
 import vectors from './served-keys.json';
@@ -280,6 +281,116 @@ for (const how of ['js', 'rust']) chromeTest(`adopting a link, a head and bound 
       expect([how, shown]).toEqual([how, ['rgb(0, 122, 255)', '600', '', '45deg', [8]]]);
     } finally { await browser.close(); server.stop(true); }
   }, { 'assets/caltrain.png': readFileSync(resolve(import.meta.dir, '../../apps/caltrain/assets/caltrain.png')) }, {}, how);
+}, 240000);
+
+// An SVG element's literal `id` is served under the DOM id the runtime's template gives its plan node, which is not
+// its view's once a keyed list or a repeated component comes before it. Adoption then writes no `id`, `href` or
+// `style`, and each reference names its element before and after: a literal and a bound `fill`, a `stroke`, a
+// `clip-path`, a `mask`, a `filter`, a marker and an `href`, in the page and in a component a list shows three times,
+// and a literal `fill` mounted once the page is adopted.
+const IDS = `routes nav
+  home "/" render=build activate=idle
+
+component Page
+  state items = ["a", "b"]
+  state copies = ["one", "two", "three"]
+  state on = true
+  state more = false
+  action press
+    more = true
+  view
+    column
+      for t in items key=t
+        text t
+      svg viewBox="0 0 100 60" width=100 height=60 testId="chart"
+        defs
+          linearGradient id="fade"
+            stop offset=0 stop-color="#ff0000"
+            stop offset=1 stop-color="#0000ff"
+          linearGradient id="again" href="#fade" testId="again"
+          clipPath id="plot"
+            rect width=90 height=60
+          mask id="hole"
+            rect width=100 height=60 fill="#ffffff"
+          filter id="soft"
+            feGaussianBlur stdDeviation=0
+          marker id="dot" markerWidth=4 markerHeight=4 refX=2 refY=2
+            circle cx=2 cy=2 r=2 fill="#000000"
+        rect width=100 height=20 fill="url(#fade)" testId="static"
+        rect y=20 width=100 height=10 fill=(on ? "url(#fade)" : "none") testId="bound"
+        if more
+          rect y=30 width=100 height=10 fill="url(#fade)" testId="late"
+        polyline points="5,45 50,55 95,45" fill="none" stroke="url(#fade)" stroke-width=2 clip-path="url(#plot)" mask="url(#hole)" filter="url(#soft)" marker-end="url(#dot)" testId="lined"
+      for c in copies key=c
+        Swatch(name=c)
+      button "more" press=press testId="more"
+
+component Swatch
+  props
+    name: string
+  view
+    svg viewBox="0 0 100 40" width=100 height=40 testId=name
+      defs
+        linearGradient id="tint"
+          stop offset=0 stop-color="#00aa00"
+      rect width=100 height=40 fill="url(#tint)" testId=\`\${name}-fill\`
+`;
+
+for (const how of ['js', 'rust']) chromeTest(`literal SVG ids after a keyed list that ${how === 'js' ? "Bun's renderer" : 'the render host'} served adopt with no write, and their references paint`, async () => {
+  await renderedPages(IDS, async (_, html, dist) => {
+    const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: req => {
+      const path = new URL(req.url).pathname;
+      return new Response(Bun.file(resolve(dist, path === '/' ? 'index.html' : path.slice(1))));
+    } });
+    const browser = await suiteBrowser();
+    try {
+      // The authored id of the element each reference names, and what is painted, from one capture: the chart's
+      // three rows at a tenth, half and nine tenths of its width, and each copy's middle.
+      const read = async page => {
+        const [named, boxes] = await page.evaluate(() => {
+          const to = url => document.getElementById(/#([^"')]+)/.exec(url)?.[1])?.dataset.exactId ?? null;
+          const at = id => document.querySelector(`[data-testid="${id}"]`), style = id => getComputedStyle(at(id));
+          const lined = style('lined');
+          return [[to(style('static').fill), to(style('bound').fill), to(at('again').getAttribute('href')),
+            ...[lined.stroke, lined.clipPath, lined.maskImage, lined.filter, lined.markerEnd].map(to),
+            ...['one', 'two', 'three'].map(copy => to(style(`${copy}-fill`).fill))],
+          ['chart', 'one', 'two', 'three'].map(id => { const { x, y, width, height } = at(id).getBoundingClientRect(); return [x, y, width, height]; })];
+        });
+        const png = decodePng(await page.screenshot());
+        const pixels = ([left, top, width, height], points) => points.map(([x, y]) => {
+          const from = (Math.floor(top + height * y) * png.width + Math.floor(left + width * x)) * 4;
+          return [...png.data.slice(from, from + 3)].join(' ');
+        });
+        const rows = [1 / 6, 5 / 12, 7 / 12].flatMap(y => [0.1, 0.5, 0.9].map(x => [x, y]));
+        return { named, painted: [pixels(boxes[0], rows), ...boxes.slice(1).map(box => pixels(box, [[0.5, 0.5]]))] };
+      };
+      const references = ['fade', 'fade', 'fade', 'fade', 'plot', 'hole', 'soft', 'dot', 'tint', 'tint', 'tint'];
+      const still = await browser.newPage({ viewport: { width: 390, height: 600 }, javaScriptEnabled: false });
+      await still.goto(server.url.href);
+      const served = await read(still);
+      await still.close();
+      // The gradient runs red to blue across the two rows that are filled, over the white page the third row shows.
+      const [chart, ...copies] = served.painted, across = ['red', 'between', 'blue'];
+      const tone = pixel => { const [r, , b] = pixel.split(' ').map(Number); return r > 2 * b ? 'red' : b > 2 * r ? 'blue' : 'between'; };
+      expect([how, served.named, chart.slice(0, 6).map(tone), chart.slice(6), copies]).toEqual([how, references, [...across, ...across],
+        Array(3).fill('255 255 255'), Array(3).fill(['0 170 0'])]);
+      const page = await browser.newPage({ viewport: { width: 390, height: 600 } });
+      await page.addInitScript(watch);
+      await page.goto(server.url.href);
+      await page.waitForFunction(() => !!globalThis.exact?.ready, null, { timeout: 10000 });
+      await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+      expect([how, await page.evaluate(() => __writes), await read(page)]).toEqual([how, {}, served]);
+      // A reference the runtime builds later names the served gradient by its class, and fills the third row.
+      await page.getByTestId('more').click();
+      await page.waitForFunction(() => !!document.querySelector('[data-testid="late"]'), null, { timeout: 10000 });
+      const late = await read(page), built = await page.evaluate(() => {
+        const fill = getComputedStyle(document.querySelector('[data-testid="late"]')).fill;
+        return document.getElementById(/#([^"')]+)/.exec(fill)?.[1])?.dataset.exactId;
+      });
+      expect([how, built, late.named, late.painted[0].slice(0, 6), late.painted[0].slice(6).map(tone), late.painted.slice(1)])
+        .toEqual([how, 'fade', references, chart.slice(0, 6), across, copies]);
+    } finally { await browser.close(); server.stop(true); }
+  }, {}, {}, how);
 }, 240000);
 
 // Rows that wait for a later slice of adoption are decided by their served paint summaries (paint.js `paintWait`). A

@@ -74,6 +74,8 @@ impl Table {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
     /// A node's entry holds what `h` gives its element: the class of its static rows and its `data-` attributes, the
     /// look set among them; a development build says its elements name their nodes; a node with neither a class nor a
     /// mark has no entry.
@@ -215,6 +217,48 @@ mod tests {
             root.contains(" id=\"icon\"") && root.contains(" href=\"#icon\""),
             "{root}"
         );
+    }
+
+    /// A literal SVG `id` is served under the DOM id the runtime's template names its plan node by, which the
+    /// node's static class and `href` name too, however many views come before the element: a keyed list's rows,
+    /// and the earlier copies of what a list repeats. The wasm runtime's document names each element for its view.
+    #[test]
+    fn a_served_literal_svg_id_is_the_templates() {
+        let source = "component App\n  state items = [\"a\", \"b\"]\n  view\n    column\n      for t in items key=t\n        text t\n      for t in items key=t\n        svg viewBox=\"0 0 24 24\"\n          defs\n            linearGradient id=\"fade\"\n              stop offset=0 stop-color=\"#000000\"\n            linearGradient id=\"again\" href=\"#fade\"\n          path d=\"M0 0H24V24H0Z\" fill=\"url(#fade)\" stroke=\"url(#again)\"\n";
+        let css = crate::emit::emit(&contract::compile(source).unwrap(), false, false)
+            .unwrap()
+            .css;
+        let (root, bare) = served(source);
+        let ids = |html: &str, name: &str| -> Vec<String> {
+            html.split(&format!(" data-exact-id=\"{name}\""))
+                .filter_map(|before| {
+                    let tag = &before[before.rfind('<')?..];
+                    let id = &tag[tag.find(" id=\"")? + 5..];
+                    Some(id[..id.find('"')?].to_string())
+                })
+                .collect()
+        };
+        let (fade, again) = (ids(&root, "fade"), ids(&root, "again"));
+        assert_eq!((fade.len(), again.len()), (2, 2), "{root}");
+        assert!(fade[0] == fade[1] && again[0] == again[1], "{root}");
+        for class in [
+            format!("fill:url(#{});", fade[0]),
+            format!("stroke:url(#{});", again[0]),
+        ] {
+            assert!(css.contains(&class), "{class}: {css}");
+            assert_eq!(root.matches(&class).count(), 2, "{class}: {root}");
+        }
+        assert_eq!(
+            root.matches(&format!(" href=\"#{}\"", fade[0])).count(),
+            2,
+            "{root}"
+        );
+        let views: BTreeSet<&str> = bare
+            .split(" id=\"x")
+            .skip(1)
+            .filter_map(|id| id.split('"').next())
+            .collect();
+        assert_eq!(views.len(), 4, "{bare}");
     }
 
     /// The runtime's template names a reference's target among the literal ids alone, so a bound `id` that holds

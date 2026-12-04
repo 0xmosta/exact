@@ -147,13 +147,23 @@ impl NodeTables {
     }
 
     /// Whether the element of plan node `site` has an `id` its author bound. The JavaScript runtime gives that
-    /// element the id's value (tree.js `P`), where a literal `id` of an SVG element is the element's own DOM
-    /// id beside `data-exact-id`, the name its author wrote (host/web-js `rows.rs` `exact_id`), and the
-    /// runtime's template names a reference's target among the literal ids alone. So the document writes a
-    /// bound id as it is held, and a reference (`url(#…)`, `href="#…"`) that no literal id answers as its
-    /// author wrote it. Two bound ids that hold one value are two elements of one DOM id, as in the runtime.
+    /// element the id's value (tree.js `P`), where a literal `id` of an SVG element is a DOM id of the
+    /// template's ([`NodeTables::view`]) beside `data-exact-id`, the name its author wrote (host/web-js
+    /// `rows.rs` `exact_id`), and the runtime's template names a reference's target among the literal ids
+    /// alone. So the document writes a bound id as it is held, and a reference (`url(#…)`, `href="#…"`) that no
+    /// literal id answers as its author wrote it. Two bound ids that hold one value are two elements of one DOM
+    /// id, as in the runtime.
     pub fn binds_id(&self, site: exact_plan::NodesId) -> bool {
         self.nodes.get(&site.0).is_some_and(|marks| marks.id)
+    }
+
+    /// The view a document for the JavaScript runtime names the DOM id of plan node `site`'s element for: the one
+    /// the runtime's template holds for that node (host/web-js `style.rs` `static_tree`). The element's literal
+    /// `id` and each reference to it are then what the runtime's `h` attributes and static class say, and
+    /// adopting them writes neither. The elements a `for` makes of one node share that DOM id, as they do in the
+    /// runtime, and a reference in any of them reaches the first in the document.
+    pub fn view(site: exact_plan::NodesId) -> exact_kernel::ViewId {
+        site.0 + 1
     }
 
     /// [`NodeTables::mark`], and then what the runtime writes on the element beside its bound style rows
