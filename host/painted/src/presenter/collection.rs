@@ -772,6 +772,9 @@ impl<D: DataSource> Presenter<D> {
         &self,
         boxes: &[PaintedBox],
     ) -> BTreeMap<ViewId, ModelScroll> {
+        if self.collection.cursors.is_empty() {
+            return BTreeMap::new();
+        }
         let mut painted: BTreeMap<_, _> = boxes
             .iter()
             .filter_map(|b| {

@@ -245,6 +245,13 @@ pub trait Backend {
     /// Fill one colour's share of a border (LLP 1053 G2): region even-odd,
     /// clipped by its side (non-zero) and optional ring (even-odd).
     fn fill_border(&mut self, part: &border::BorderFill, ts: Transform);
+    /// Whether [`Self::fill_ring`] draws a single-colour round-cornered border
+    /// ring directly, letting the walk skip building path ops.
+    fn supports_ring(&self) -> bool {
+        false
+    }
+    /// Draw a single-colour round-cornered border ring directly.
+    fn fill_ring(&mut self, _color: [u8; 4], _ring: &border::Ring, _ts: Transform) {}
     /// Draw a picture scaled into `dst`, clipped to every shape in `clips`.
     /// An explicit tint replaces its RGB through the picture's alpha alone.
     fn image(

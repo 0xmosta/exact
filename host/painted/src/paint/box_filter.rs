@@ -31,7 +31,9 @@ impl Painter {
         p: &Presented,
     ) {
         // A running transition's list over the row (LLP 1003.002 D8).
-        let moving = (walk.scene.filters)(node.id)
+        let moving = walk
+            .take_sampled_filter(node.id)
+            .unwrap_or_else(|| (walk.scene.filters)(node.id))
             .map(|f| exact_kernel::motion::filter_list(&f, node.text_color()));
         let list = moving.as_ref().unwrap_or(&node.style.filter);
         let chain = (self.backend.supports_island_image() && !list.is_none())

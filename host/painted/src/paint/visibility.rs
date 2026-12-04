@@ -1,6 +1,71 @@
 //! Whether a node shows: its computed `visibility`, or in a reordering
-//! ghost, what the ghost reveals.
-use exact_kernel::{Kernel, ViewId};
+//! ghost, what the ghost reveals, and inherited walk properties carried down
+//! the tree so children do not walk ancestors on every frame.
+use exact_kernel::{ColorValue, Kernel, NodeRef, PointerEvents, StyleId, ViewId, Visibility};
+
+/// Inherited visibility, pointer-events, and accent color propagated down the
+/// paint walk from a verified parent node.
+#[derive(Clone, Copy)]
+pub(crate) struct Inherited {
+    pub(crate) node: ViewId,
+    pub(crate) visible: bool,
+    pub(crate) pointer_events: PointerEvents,
+    pub(crate) accent: Option<ColorValue>,
+}
+
+impl Inherited {
+    /// Resolve `node`'s inherited paint properties using the parent entry when
+    /// it matches `node.parent`, falling back to ancestor walks otherwise.
+    pub(crate) fn enter(
+        slot: &mut Option<Self>,
+        kernel: &Kernel,
+        node: &NodeRef<'_>,
+        reveal: Option<ViewId>,
+    ) -> (
+        bool,
+        PointerEvents,
+        Option<exact_kernel::style::roles::AccentScope>,
+        Option<Self>,
+    ) {
+        let (visible, pointer_events, accent, scope) = if let Some(parent) =
+            slot.filter(|p| node.parent == Some(p.node))
+        {
+            let visible = if reveal == Some(node.id) {
+                true
+            } else if node.style.mask.has(StyleId::Visibility) {
+                node.style.visibility == Visibility::Visible
+            } else {
+                parent.visible
+            };
+            let pointer_events = if node.style.mask.has(StyleId::PointerEvents) {
+                node.style.pointer_events
+            } else {
+                parent.pointer_events
+            };
+            let accent = if node.style.mask.has(StyleId::AccentColor) {
+                node.style.accent_color
+            } else {
+                parent.accent
+            };
+            let scope = (accent != parent.accent)
+                .then(|| exact_kernel::style::roles::authored_accent(accent));
+            (visible, pointer_events, accent, scope)
+        } else {
+            let visible = paints(kernel, node.id, reveal);
+            let pointer_events = node.computed_row(StyleId::PointerEvents, |s| s.pointer_events);
+            let accent = accent_of(node);
+            let scope = Some(exact_kernel::style::roles::authored_accent(accent));
+            (visible, pointer_events, accent, scope)
+        };
+        let saved = slot.replace(Self {
+            node: node.id,
+            visible,
+            pointer_events,
+            accent,
+        });
+        (visible, pointer_events, scope, saved)
+    }
+}
 
 /// Whether `id` paints, is hit, and is exposed. In a ghost, [`revealed`];
 /// otherwise the computed `visibility` (inherited). A missing node does not
@@ -32,4 +97,77 @@ pub(crate) fn revealed(kernel: &Kernel, id: ViewId, root: ViewId) -> bool {
         at = arena.parent(slot);
     }
     true
+}
+
+/// The painting scope for `node` (`roles::authored_accent`): the roles drawn
+/// in the accent read the nearest `accent-color` it or an ancestor authored,
+/// as Apple's tint and the web's `var(--exact-accent, AccentColor)` do.
+pub(crate) fn accent_scope(node: &NodeRef<'_>) -> exact_kernel::style::roles::AccentScope {
+    exact_kernel::style::roles::authored_accent(accent_of(node))
+}
+
+/// The nearest `accent-color` `node` or an ancestor authored.
+pub(crate) fn accent_of(node: &NodeRef<'_>) -> Option<exact_kernel::ColorValue> {
+    node.computed_row(StyleId::AccentColor, |s| s.accent_color)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{paints, Inherited};
+    use crate::presenter::{PainterChoice, Presenter};
+    use exact_kernel::{PointerEvents, StyleId};
+
+    #[test]
+    fn inherited_enter_matches_ancestor_walks() {
+        let source = r##"
+component App
+  view
+    view testId="root" visibility="hidden" pointer-events="none" accent-color="#112233"
+      view testId="parent"
+        view testId="child" visibility="visible" pointer-events="auto"
+          view testId="leaf"
+"##;
+        let (p, error) = Presenter::boot_with(
+            &crate::test_plan(source),
+            (),
+            (100., 100.),
+            1.,
+            std::path::PathBuf::new(),
+            PainterChoice::Cpu,
+        )
+        .unwrap();
+        assert!(error.is_none(), "{error:?}");
+        let k = p.host().kernel();
+        let id = |name| k.node_by_key(k.find_by_test_id(name)[0]).unwrap().id;
+        let (root, parent, child, leaf) = (id("root"), id("parent"), id("child"), id("leaf"));
+
+        for reveal in [None, Some(parent)] {
+            let mut slot = None;
+            for node_id in [root, parent, child, leaf] {
+                let node = k.node(node_id).unwrap();
+                let (vis, pe, _scope, _saved) = Inherited::enter(&mut slot, k, &node, reveal);
+                assert_eq!(vis, paints(k, node_id, reveal));
+                assert_eq!(
+                    pe,
+                    node.computed_row(StyleId::PointerEvents, |s| s.pointer_events)
+                );
+                assert_eq!(slot.unwrap().accent, super::super::accent_of(&node));
+            }
+            // Mismatched parent in slot falls back to full ancestor walk.
+            let leaf_node = k.node(leaf).unwrap();
+            let mut stale = Some(Inherited {
+                node: root,
+                visible: true,
+                pointer_events: PointerEvents::Auto,
+                accent: None,
+            });
+            let (vis, pe, _scope, _) = Inherited::enter(&mut stale, k, &leaf_node, reveal);
+            assert_eq!(vis, paints(k, leaf, reveal));
+            assert_eq!(
+                pe,
+                leaf_node.computed_row(StyleId::PointerEvents, |s| s.pointer_events)
+            );
+            assert_eq!(stale.unwrap().accent, super::super::accent_of(&leaf_node));
+        }
+    }
 }

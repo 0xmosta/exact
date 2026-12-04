@@ -13,7 +13,12 @@ const FULL_EVERY: u32 = 64;
 
 impl Painter {
     pub(super) fn order_children(&self, children: &mut [ViewId], ranks: &BTreeMap<ViewId, i64>) {
-        if self.placements.is_empty() && !children.iter().any(|c| ranks.contains_key(c)) {
+        if self.placements.is_empty() {
+            if ranks.is_empty() || children.is_sorted_by_key(|c| ranks.get(c).copied().unwrap_or(0))
+            {
+                return;
+            }
+            children.sort_by_key(|c| ranks.get(c).copied().unwrap_or(0));
             return;
         }
         children.sort_by(

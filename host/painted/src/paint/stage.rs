@@ -174,6 +174,11 @@ impl Stage {
     pub(super) fn bare(&self, node: &NodeRef<'_>) -> bool {
         self.sheet_ground(node.id).is_some() && !node.style.written.has(StyleId::BackgroundColor)
     }
+
+    /// Whether any kept exit drawings are queued for replay.
+    pub(super) fn has_replays(&self) -> bool {
+        !self.replays.is_empty()
+    }
 }
 
 /// A removed crossing node's kept drawing, at its place in paint order.

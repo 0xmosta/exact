@@ -90,7 +90,9 @@ pub struct StreamDedup {
     last: Option<Vec<u32>>,
     moved: Vec<u32>,
     drawn: Option<Vec<u32>>,
-    scratch: Vec<u32>,
+    /// True when `last` itself is the pure drawing (contains no defining ops),
+    /// so `drawn` need not duplicate `last`'s bytes on animated frames.
+    last_pure: bool,
 }
 
 impl StreamDedup {
@@ -100,7 +102,7 @@ impl StreamDedup {
             last: None,
             moved: Vec::new(),
             drawn: None,
-            scratch: Vec::new(),
+            last_pure: false,
         }
     }
 
@@ -109,13 +111,14 @@ impl StreamDedup {
         self.last = None;
         self.moved.clear();
         self.drawn = None;
-        self.scratch.clear();
+        self.last_pure = false;
     }
 
     /// Called after a move-only frame, so the next full paint is delivered.
     pub fn reset_moved(&mut self) {
         self.last = None;
         self.drawn = None;
+        self.last_pure = false;
     }
 
     /// The ops to deliver for this frame, or `None` when the reader already shows them.
@@ -134,28 +137,44 @@ impl StreamDedup {
         if !keep && self.last.as_ref() == Some(&ops) {
             return None;
         }
-        // What the reader draws already, with nothing to define (a touch down
-        // after a stream that defined rows): no frame.
-        match super::stream::drawing_into(&ops, &mut self.scratch) {
-            Some(defs) => {
-                let same = !defs
-                    && self
-                        .drawn
-                        .as_deref()
-                        .is_some_and(|o| o == self.scratch.as_slice());
-                let mut next = self.drawn.take().unwrap_or_default();
-                std::mem::swap(&mut next, &mut self.scratch);
-                self.drawn = Some(next);
+        // Fast path: scan op headers without allocating a duplicate stream.
+        // If `ops` defines nothing and is known, compare against the previous
+        // drawing (which is `self.last` when `last_pure`, else `self.drawn`).
+        if let Some(has_defs) = stream_has_defs(&ops) {
+            if !has_defs {
+                let same = if self.last_pure {
+                    false // already checked `self.last == ops` above
+                } else {
+                    self.drawn.as_deref() == Some(ops.as_slice())
+                };
                 if same && !keep {
                     return None;
                 }
-            }
-            None => {
                 self.drawn = None;
+                self.last_pure = true;
+                return Some(self.last.insert(ops));
             }
         }
+        // Defining or unknown stream: always deliver, and cache its pure
+        // drawing (when valid) so a subsequent pure drawing with identical
+        // pixels is deduplicated without re-scanning.
+        self.drawn = super::drawing(&ops).map(|(n, _)| n);
+        self.last_pure = false;
         Some(self.last.insert(ops))
     }
+}
+
+/// Zero-allocation scan for whether `b` contains any defining op (`None` if malformed).
+fn stream_has_defs(b: &[u32]) -> Option<bool> {
+    let mut i = 0;
+    while i < b.len() {
+        let j = super::stream::end(b, i).filter(|j| *j <= b.len())?;
+        if super::stream::defines(b[i]) {
+            return Some(true);
+        }
+        i = j;
+    }
+    Some(false)
 }
 
 /// A `CLOCK_MONOTONIC` instant in ns (`System.nanoTime`, Choreographer's
@@ -461,5 +480,61 @@ mod tests {
             dedup.emit(full.clone(), false).as_deref(),
             Some(full.as_slice())
         );
+    }
+
+    #[test]
+    fn stream_dedup_handles_pure_defining_and_keep_transitions() {
+        // Pure drawing stream: one RRECT op (14 words).
+        let draw = vec![
+            crate::canvas::RRECT,
+            0,
+            0,
+            50f32.to_bits(),
+            50f32.to_bits(),
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0xff11_2233,
+        ];
+        // Defining op (ROW_FREE: 2 words) followed by the same drawing.
+        let mut with_def = vec![crate::canvas::ROW_FREE, 7];
+        with_def.extend_from_slice(&draw);
+
+        let mut dedup = super::StreamDedup::new();
+        // Pure -> same pure is deduplicated.
+        assert_eq!(
+            dedup.emit(draw.clone(), false).as_deref(),
+            Some(draw.as_slice())
+        );
+        assert_eq!(dedup.emit(draw.clone(), false), None);
+
+        // keep = true always delivers even when identical.
+        assert_eq!(
+            dedup.emit(draw.clone(), true).as_deref(),
+            Some(draw.as_slice())
+        );
+        assert_eq!(dedup.emit(draw.clone(), false), None);
+
+        // Defining + drawing always delivers, then the same pure drawing is deduplicated.
+        assert_eq!(
+            dedup.emit(with_def.clone(), false).as_deref(),
+            Some(with_def.as_slice())
+        );
+        assert_eq!(
+            dedup.emit(draw.clone(), false),
+            None,
+            "pure drawing matching prior defining stream's drawn ops is suppressed"
+        );
+        // keep = true after a defining stream delivers and transitions to last_pure.
+        assert_eq!(
+            dedup.emit(draw.clone(), true).as_deref(),
+            Some(draw.as_slice())
+        );
+        assert_eq!(dedup.emit(draw.clone(), false), None);
     }
 }

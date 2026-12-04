@@ -502,10 +502,15 @@ impl Recorder {
         ];
         if self.matrix != Some(m) {
             self.matrix = Some(m);
-            self.ops.push(MATRIX);
-            for v in m {
-                self.f(v);
-            }
+            self.ops.extend_from_slice(&[
+                MATRIX,
+                m[0].to_bits(),
+                m[1].to_bits(),
+                m[2].to_bits(),
+                m[3].to_bits(),
+                m[4].to_bits(),
+                m[5].to_bits(),
+            ]);
         }
     }
 
@@ -602,48 +607,32 @@ impl Backend for Recorder {
     }
 
     fn fill(&mut self, s: &Shape, color: [u8; 4], ts: Transform) {
-        if s.rect.2 <= 0.0 || s.rect.3 <= 0.0 || color[3] == 0 {
-            return;
-        }
-        let bounds = self.on_page(s.rect, ts);
-        if self.culled(bounds) {
-            return;
-        }
-        self.need(bounds);
-        self.transform(ts);
-        self.ops.extend([RRECT, Self::color(color)]);
-        self.rect_radii(s);
+        self.record_fill(s, color, ts);
     }
 
     fn fill_gradient(&mut self, s: &Shape, g: &GradientPaint, ts: Transform) {
         self.gradient_rect(s, g, ts);
     }
 
+    fn supports_ring(&self) -> bool {
+        true
+    }
+
+    fn fill_ring(&mut self, color: [u8; 4], ring: &crate::paint::border::Ring, ts: Transform) {
+        self.record_ring(color, ring, ts);
+    }
+
     fn fill_border(&mut self, part: &BorderFill, ts: Transform) {
+        if let (Some(ring), None) = (&part.ring, &part.clip) {
+            self.fill_ring(part.color, ring, ts);
+            return;
+        }
         let bounds = path_bounds(&part.region).and_then(|b| self.on_page(b, ts));
         if self.culled(bounds) {
             return;
         }
         self.need(bounds);
         self.transform(ts);
-        if let (Some(((o, or), (i, ir))), None) = (&part.ring, &part.clip) {
-            self.ops.extend([RING, Self::color(part.color)]);
-            for v in [o.0, o.1, o.2, o.3] {
-                self.f(v);
-            }
-            for (x, y) in or {
-                self.f(*x);
-                self.f(*y);
-            }
-            for v in [i.0, i.1, i.2, i.3] {
-                self.f(v);
-            }
-            for (x, y) in ir {
-                self.f(*x);
-                self.f(*y);
-            }
-            return;
-        }
         if let Some(clip) = &part.clip {
             self.ops.extend([CLIP_PATH, 0]);
             self.path(clip);

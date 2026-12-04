@@ -285,7 +285,7 @@ impl Ripples {
 
     /// The ripple on `node`: the one pressed on that node, not on another
     /// that had its view id.
-    fn on(&self, node: &NodeRef<'_>) -> Option<&Ripple> {
+    pub(super) fn on(&self, node: &NodeRef<'_>) -> Option<&Ripple> {
         (self.live.get(&node.id))
             .filter(|(key, _)| *key == node.key)
             .map(|(_, r)| r)

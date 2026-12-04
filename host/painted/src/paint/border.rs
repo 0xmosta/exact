@@ -18,7 +18,7 @@ use exact_kernel::corner::CornerShape;
 use exact_kernel::{BorderStyle, Dimension, Env, Kernel, NodeRef, StyleProps};
 
 /// What radii that read no environment resolve under.
-static NO_ENV: Env = Env::new(0.0, 0.0, 0.0, 0.0);
+pub(super) static NO_ENV: Env = Env::new(0.0, 0.0, 0.0, 0.0);
 
 /// A box's radii from top-left clockwise, and the environment the box's rows
 /// resolve against where one of them reads it: a length may read the safe
@@ -78,6 +78,84 @@ impl BoxPaint {
         let inset = [w[0] + p[0], w[1] + p[1], w[2] + p[2], w[3] + p[3]];
         super::field::inset_sides(&geometry.outer, inset)
     }
+
+    /// The outer `box-shadow`s, under everything else (LLP 1064 D2), the
+    /// list's first on top (LLP 1077 D4).
+    pub(super) fn shadow_fills(&self, geometry: &BoxGeometry) -> Vec<BorderFill> {
+        self.shadows
+            .iter()
+            .rev()
+            .filter(|s| !s.inset())
+            .flat_map(|s| s.fills(&geometry.outer, self.widths))
+            .collect()
+    }
+
+    /// The inset `box-shadow`s, over the background and under the border.
+    pub(super) fn inset_shadow_fills(&self, geometry: &BoxGeometry) -> Vec<BorderFill> {
+        self.shadows
+            .iter()
+            .rev()
+            .filter(|s| s.inset())
+            .flat_map(|s| s.fills(&geometry.outer, self.widths))
+            .collect()
+    }
+
+    /// The border, one fill per colour, joined as the web joins sides.
+    pub(super) fn borders(&self, geometry: &BoxGeometry) -> Vec<BorderFill> {
+        let mut fills = border_fills_styled(&geometry.outer, self.widths, self.colors, self.styles);
+        fills.extend(pattern_fills(
+            &geometry.outer,
+            self.widths,
+            self.colors,
+            self.styles,
+        ));
+        fills
+    }
+
+    pub(super) fn paint(
+        &self,
+        backend: &mut dyn super::Backend,
+        geometry: &BoxGeometry,
+        ts: tiny_skia::Transform,
+    ) {
+        // The outer shadows, the list's first on top: by the backend's blur
+        // where it has one, else as bands.
+        for s in self.shadows.iter().rev().filter(|s| !s.inset()) {
+            let bands = || s.fills(&geometry.outer, self.widths);
+            backend.box_shadow(s.blurred(&geometry.outer), &geometry.outer, &bands, ts);
+        }
+        // @ref LLP 1053.000 D2 — the backdrop filters under the background.
+        if !self.backdrop.is_none() {
+            backend.backdrop_filter(&geometry.outer, &self.backdrop, ts);
+        }
+        let back = super::bleed::geometry(geometry);
+        self.emit(&back, |shape, color| backend.fill(&shape, color, ts));
+        // The last layer first, so the first is on top (LLP 1077 D5), within
+        // the background's clip (D6).
+        if let Some(clip) = self.background_shape(&back) {
+            for g in self.gradients.iter().rev() {
+                super::gradient::paint(g, &back.outer, &clip, self.widths, backend, ts);
+            }
+        }
+        for s in self.shadows.iter().rev().filter(|s| s.inset()) {
+            let bands = || s.fills(&geometry.outer, self.widths);
+            backend.box_shadow(None, &geometry.outer, &bands, ts);
+        }
+        if self.widths == [0.0; 4] {
+            return;
+        }
+        if backend.supports_ring() {
+            if let Some((color, ring)) =
+                simple_ring(&geometry.outer, self.widths, self.colors, self.styles)
+            {
+                backend.fill_ring(color, &ring, ts);
+                return;
+            }
+        }
+        for part in self.borders(geometry) {
+            backend.fill_border(&part, ts);
+        }
+    }
 }
 
 pub(crate) fn resolve_radii(
@@ -110,12 +188,12 @@ pub enum PathOp {
 impl PathOp {
     /// Every coordinate the step carries.
     pub fn points(&self) -> impl Iterator<Item = f32> {
-        let v = match *self {
-            PathOp::Move(x, y) | PathOp::Line(x, y) => vec![x, y],
-            PathOp::Cubic(a, b, c, d, e, f) => vec![a, b, c, d, e, f],
-            PathOp::Close => vec![],
+        let (buf, len) = match *self {
+            PathOp::Move(x, y) | PathOp::Line(x, y) => ([x, y, 0.0, 0.0, 0.0, 0.0], 2),
+            PathOp::Cubic(a, b, c, d, e, f) => ([a, b, c, d, e, f], 6),
+            PathOp::Close => ([0.0; 6], 0),
         };
-        v.into_iter()
+        buf.into_iter().take(len)
     }
 }
 
@@ -315,6 +393,58 @@ fn intersection(a: (f32, f32), b: (f32, f32), c: (f32, f32), d: (f32, f32)) -> O
 /// without width or alpha.
 pub fn border_fills(shape: &Shape, widths: [f32; 4], colors: [[u8; 4]; 4]) -> Vec<BorderFill> {
     border_fills_styled(shape, widths, colors, [BorderStyle::Solid; 4])
+}
+
+/// Fast path for a single-colour solid round-cornered border: returns its
+/// colour and ring geometry without allocating any path ops. Returns `None`
+/// when the border has no visible ink, non-round corners, patterned sides,
+/// or multiple colours.
+pub(crate) fn simple_ring(
+    shape: &Shape,
+    widths: [f32; 4],
+    colors: [[u8; 4]; 4],
+    styles: [BorderStyle; 4],
+) -> Option<([u8; 4], Ring)> {
+    let (rect, radii, corners) = (shape.rect, shape.radii, shape.corners);
+    let (x, y, w, h) = rect;
+    if w <= 0.0 || h <= 0.0 || !corners.as_ref().is_none_or(|c| c.is_round()) {
+        return None;
+    }
+    let wd = widths.map(|v| v.max(0.0));
+    let mut color: Option<[u8; 4]> = None;
+    for side in 0..4 {
+        if wd[side] <= 0.0 {
+            continue;
+        }
+        if patterned(styles[side]) || colors[side][3] == 0 {
+            return None;
+        }
+        match color {
+            None => color = Some(colors[side]),
+            Some(c) if c == colors[side] => {}
+            Some(_) => return None,
+        }
+    }
+    let color = color?;
+    let outer = reduced(radii, w, h);
+    let inner: Rect4 = (
+        x + wd[3],
+        y + wd[0],
+        (w - wd[3] - wd[1]).max(0.0),
+        (h - wd[0] - wd[2]).max(0.0),
+    );
+    let less = |(a, b): (f32, f32), dx: f32, dy: f32| ((a - dx).max(0.0), (b - dy).max(0.0));
+    let inner_radii = reduced(
+        [
+            less(outer[0], wd[3], wd[0]),
+            less(outer[1], wd[1], wd[0]),
+            less(outer[2], wd[1], wd[2]),
+            less(outer[3], wd[3], wd[2]),
+        ],
+        inner.2,
+        inner.3,
+    );
+    Some((color, ((rect, outer), (inner, inner_radii))))
 }
 
 /// Solid and inset sides of a box that may also have patterned sides.
@@ -897,5 +1027,62 @@ mod tests {
             (40., 40.),
             "a radius over half the height is CSS when its neighbours fit"
         );
+    }
+
+    #[test]
+    fn simple_ring_matches_border_fills_styled_ring() {
+        const R: [u8; 4] = [200, 10, 20, 255];
+        const G: [u8; 4] = [10, 200, 20, 255];
+        const CLEAR: [u8; 4] = [0, 0, 0, 0];
+        let cases = [
+            (
+                Shape::elliptical((10., 20., 80., 50.), [(12., 12.); 4]),
+                [4., 4., 4., 4.],
+                [R; 4],
+                [BorderStyle::Solid; 4],
+            ),
+            (
+                Shape::elliptical((0., 0., 100., 60.), [(60., 60.); 4]),
+                [2., 6., 2., 6.],
+                [R; 4],
+                [BorderStyle::Solid; 4],
+            ),
+            (
+                Shape::elliptical((0., 0., 100., 60.), [(10., 10.); 4]),
+                [0., 0., 0., 5.],
+                [R; 4],
+                [BorderStyle::Solid; 4],
+            ),
+            (
+                Shape::elliptical((0., 0., 100., 60.), [(10., 10.); 4]),
+                [4., 4., 4., 4.],
+                [R, G, R, G],
+                [BorderStyle::Solid; 4],
+            ),
+            (
+                Shape::elliptical((0., 0., 100., 60.), [(10., 10.); 4]),
+                [4., 4., 4., 4.],
+                [R, CLEAR, R, R],
+                [BorderStyle::Solid; 4],
+            ),
+            (
+                Shape::elliptical((0., 0., 100., 60.), [(10., 10.); 4]),
+                [4., 4., 4., 4.],
+                [R; 4],
+                [
+                    BorderStyle::Dashed,
+                    BorderStyle::Solid,
+                    BorderStyle::Solid,
+                    BorderStyle::Solid,
+                ],
+            ),
+        ];
+        for (shape, widths, colors, styles) in cases {
+            let expected = match border_fills_styled(&shape, widths, colors, styles).as_slice() {
+                [only] => only.ring.map(|ring| (only.color, ring)),
+                _ => None,
+            };
+            assert_eq!(simple_ring(&shape, widths, colors, styles), expected);
+        }
     }
 }

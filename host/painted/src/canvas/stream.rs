@@ -132,7 +132,7 @@ pub(super) fn needs_world(b: &[u32]) -> bool {
 }
 
 /// Whether op `op` defines something the reader keeps (rather than draws).
-fn defines(op: u32) -> bool {
+pub(super) fn defines(op: u32) -> bool {
     matches!(
         op,
         FONT | FONT_AXES

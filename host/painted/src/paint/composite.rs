@@ -39,6 +39,9 @@ impl Walk<'_, '_> {
             fixed: fixed::FixedWalk::default(),
             native_passes: std::mem::take(&mut self.native_passes),
             discard_players: self.discard_players,
+            inherited: None,
+            sampled_filter: None,
+            sampled_clip: None,
         }
     }
 
