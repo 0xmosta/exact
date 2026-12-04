@@ -123,6 +123,13 @@ test or drive to investigate; it does not add another blocking check.
   hidden page. A check that something did *not* happen should wait until the
   work it watches has ended (a count of operations in flight, a join) and then
   check.
+- **A stream that stays quiet for minutes needs `timeout: false`.** Bun's `fetch`
+  times out a response that is quiet for 5 minutes, its default. On Bun 1.4.2
+  the body's reader rejected with `TimeoutError` after 6 quiet minutes, and a
+  `readline` iterator over `Readable.fromWeb(response.body)` only stopped, with
+  no line and no end. A test that reads an event stream through a longer quiet
+  passes `timeout: false` and bounds the wait itself, as
+  `host/web/deep-link.test.mjs` does for a dev loop's stream.
 - **An iOS XCTest that hangs fails at its time allowance.** `build.mjs --test --ios`
   sets the default per-test execution time allowance to 600 s: a test still
   running at its allowance fails with "Test exceeded execution time allowance",
