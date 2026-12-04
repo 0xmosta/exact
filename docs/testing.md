@@ -230,6 +230,13 @@ virtual clock retains its virtual time.
 - **Platform availability belongs in Swift.** The iOS run includes every test
   compiled for its destination, including shared classes without an `IOSTests`
   suffix. Guard platform-specific assertions with `#if os(...)`.
+- **`exact-apple`'s Rust tests read the metric column of their target.** The
+  host says the Mac's column where the target is macOS and iOS's for every
+  other (`host/apple/src/scale.rs`), so `cargo test -p exact-apple` reads the
+  Mac's on a Mac and iOS's on Linux. State a number the platform sets, such as
+  the line pitch of text that says no size, for each column
+  (`cfg!(target_os = "macos")`), and after a change to iOS's column run these
+  tests on Linux.
 - **Mac-wide state is serial.** A class whose file uses the general pasteboard,
   app activation, the mouse location or a screen capture shares one process with
   the other such classes. A window's key status and first responder belong to
