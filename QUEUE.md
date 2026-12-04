@@ -15,6 +15,8 @@ ruling, and then those that wait for a device or for a Windows or Android sessio
 
 ## New
 
+- Verify: a poisoned `answer source` step records the runner's reason only on the aggregate outcome, so the census counts `ran source <name> poisoned` as `unclassified` and a shrunk finding can name another source (`semantics/difftest/src/observe.rs:505`). Record the error after the `ran source` line. (#3074)
+- Runner: collection feedback refused by a detached kernel (`port_main = NaN`), or a valid packet with a trailing byte, returns `invalid collection feedback` without its view or site (`runner/src/runner/list_seam.rs:540`, `:502`). Resolve the owner from the mounted instance tree and keep the decoded view. (#3074)
 - **Web JS: a child made in a commit renders once with its resources' placeholders, as the runner does** (#3074, Astra r2.2).
 - **Web JS: `range` below 0 traps `RangeCount`, as `vm.rs` does; add its kind to `host/web-js/conform.mjs`** (#3074, Astra r2.5).
 - **Runner: `in_collection_row` reads `virtualized`'s value, not its presence (`shown.rs:128`)** (#3074, Grok r2).
