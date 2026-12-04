@@ -214,6 +214,8 @@ final class NodeExtras {
     var listSymbol = false
     var listRow = false
     var focusRing: CAShapeLayer?
+    /// The keyboard, or tvOS's remote, moved the focus here and it stays: its ring shows wherever the style lets it (`showFocusRing`).
+    var focusVisible = false
     var scrollEventQueued: Bool = false
     /// The last `scroll` event's values (`sendScrollEvent`).
     var lastScrollEvent: [Double] = []
@@ -554,6 +556,7 @@ extension NodeView {
         }
     }
     var focusRing: CAShapeLayer? { get { extras?.focusRing } set { if newValue != nil || extras != nil { more.focusRing = newValue } } }
+    var focusVisible: Bool { get { extras?.focusVisible ?? false } set { if newValue || extras != nil { more.focusVisible = newValue } } }
     var scrollEventQueued: Bool { get { extras?.scrollEventQueued ?? false } set { if newValue || extras != nil { more.scrollEventQueued = newValue } } }
     var lastScrollEvent: [Double] { get { extras?.lastScrollEvent ?? [] } set { if !newValue.isEmpty || extras != nil { more.lastScrollEvent = newValue } } }
     var dispatchingScrollEvent: Bool { get { extras?.dispatchingScrollEvent ?? false } set { if newValue || extras != nil { more.dispatchingScrollEvent = newValue } } }
