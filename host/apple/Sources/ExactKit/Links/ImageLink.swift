@@ -79,11 +79,30 @@ package protocol ImageLoader: AnyObject {
     /// A native view's picture source changed, or was revoked.
     func pictureChanged(_ source: String)
     func revokePicture(_ source: String)
+    /// Mark a shown, reparented, window-entering, or projected subtree as
+    /// affected by the current batch (LLP 1145 D6).
+    func affected(under root: NodeView)
+    /// Outermost post-`Presenter.apply` ready-pixel placement and optional
+    /// bounded `decoding="sync"` reveal wait (LLP 1145 D6).
+    func finishBatchReveal(in session: ExactSession, cause: RevealSource?)
+    /// Expanded split search projection laid out on its own turn, before the
+    /// commit that first shows it (LLP 1145 D6).
+    func presentProjection(_ root: NodeView, in session: ExactSession)
+    /// Put ready pixels on laid-out views under `root` without forcing layout
+    /// (for projections and transition destination snapshots, LLP 1145 D6).
+    func takeReadyPixels(under root: NodeView?)
+    /// End any unpresented reveal wait (scroll start, pause, teardown).
+    func cancelReveal(reason: String)
 }
 
 package extension ImageLoader {
     func destinationsChanged() { destinationsChanged(under: nil) }
     func rasterCleared(_ view: UInt32) {}
+    func affected(under root: NodeView) {}
+    func finishBatchReveal(in session: ExactSession, cause: RevealSource?) {}
+    func presentProjection(_ root: NodeView, in session: ExactSession) {}
+    func takeReadyPixels(under root: NodeView?) {}
+    func cancelReveal(reason: String) {}
 }
 
 /// What the core asks of animated images' players.

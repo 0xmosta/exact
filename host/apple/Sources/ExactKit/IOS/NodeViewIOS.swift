@@ -136,7 +136,11 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
             // even when the value stands (a list hiding its hidden sections every batch).
             guard super.isHidden != hidden else { return }
             super.isHidden = hidden
-            if !hidden { presenter?.shownAgain(self); materializeAppearingGlass() }
+            if !hidden {
+                presenter?.shownAgain(self); materializeAppearingGlass()
+                presenter?.session?.rasters?.affected(under: self)
+                presenter?.session?.rasters?.destinationsChanged(under: self)
+            }
             if scrollView != nil { presenter?.keyboardToolbars.backendChanged() }
         }
     }
@@ -724,6 +728,8 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
         hostTransformGestures()
         presenter?.videoVisibility?.changed(); presenter?.unshown(self)
         if window != nil {
+            presenter?.session?.rasters?.affected(under: self)
+            presenter?.session?.rasters?.destinationsChanged(under: self)
             presenter?.flushPendingFocus(); presenter?.elementScrolls.flush(); materializeJoiningGlass(); refreshTextForAppearance()
             if let presenter, !presenter.applying, scrollView?.bounds.isEmpty == false,
                presenter.collections.snapshot(id)?.atEnd == true {

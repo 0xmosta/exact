@@ -940,3 +940,20 @@ fn every_attribute_props_of_derives_is_one_data_can_give() {
     }
     assert_eq!(missing, Vec::<String>::new());
 }
+
+#[test]
+fn decoding_prop_projects_valid_words_and_defaults_others_to_async() {
+    for (input, expected) in [
+        ("sync", "sync"),
+        ("auto", "auto"),
+        ("async", "async"),
+        ("bogus", "async"),
+    ] {
+        let out = written(
+            NodeType::Image,
+            PropId::Decoding,
+            PropValue::Str(input.into()),
+        );
+        assert_eq!(out.get("decoding").map(String::as_str), Some(expected));
+    }
+}

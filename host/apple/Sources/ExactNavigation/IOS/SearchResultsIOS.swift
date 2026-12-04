@@ -233,6 +233,7 @@ final class HeaderSearchResults: UIViewController {
             clearance.clear()
             let frame = clippedAtSidebar(view.bounds, in: view)
             if mount.frame != frame { mount.frame = frame }
+            if !host.presenter.applying { host.presenter.session?.rasters?.takeReadyPixels(under: root) }
             return
         }
         // With the list hidden the search's bar and keys take nothing from the results (`searchOccupancy`), which
@@ -253,6 +254,7 @@ final class HeaderSearchResults: UIViewController {
         var frame = safe
         frame.size.height -= clearance.fit(root, in: view, allocation: frame, occupancy: occupancy, policy: policy, enabled: true)
         if mount.frame != frame { mount.frame = frame }
+        if !host.presenter.applying { host.presenter.session?.rasters?.takeReadyPixels(under: root) }
     }
 
     /// `rect`, in `view`, less what a sidebar UIKit shows over the detail covers of it, which UIKit's safe area leaves

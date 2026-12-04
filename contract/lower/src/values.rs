@@ -1174,6 +1174,7 @@ pub(crate) fn check_prop_value(
         PropId::Orientationlock => Some((&["portrait", "landscape", "portrait-primary", "portrait-secondary", "landscape-primary", "landscape-secondary", "natural", "any", "current", "none"], "`orientationlock` takes a Screen Orientation API lock type (\"portrait\", \"landscape\", \"portrait-primary\", \"portrait-secondary\", \"landscape-primary\", \"landscape-secondary\", \"natural\", \"any\"), \"current\" (the orientation the window has when the lock begins) or \"none\" (the default)")),
         PropId::AccessibilityLive => Some((&["off", "polite", "assertive"], "`aria-live` takes \"off\", \"polite\" or \"assertive\"")),
         PropId::TransformDragAxis => Some((crate::transform_drag::AXIS_WORDS, crate::transform_drag::AXIS_MSG)),
+        PropId::Decoding => Some((&["async", "sync", "auto"], "`decoding` takes \"async\" (the default), \"sync\" or \"auto\"")),
         _ => None,
     };
     if let (Some((allowed, why)), Expr::Str(s, _)) = (words, value) {

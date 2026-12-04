@@ -1342,7 +1342,7 @@ export const classifications = [
   ]),
   group("picture results", ["one-shot"], "pending image/picture source, decode generation and current presentation consumers", "UI-owned",
     "The named painted adapter reads or updates the current Presenter through the runner or its Host forwarding API. host/painted/src/image.rs and image/{workers,remote,package}.rs own pending image/decode work and current consumers; canvas picture/stream adapters target the reader. Cache bytes surviving a view do not make its presentation continuation durable.", [
-    ["painted:host/painted/src/presenter/images.rs", "Presenter::apply_reports Presenter::sync_images_policy"],
+    ["painted:host/painted/src/presenter/images.rs", "Presenter::apply_reports Presenter::reveal_before_frame_paint Presenter::sync_images_policy"],
     ["painted:host/painted/src/presenter/pictures.rs", "Presenter::pictures_out Presenter::resync_pictures"],
   ]),
   group("picker results", ["one-shot"], "current picker/share request and its app file roots", "UI-owned",

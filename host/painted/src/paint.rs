@@ -339,6 +339,7 @@ pub struct PaintedBox {
 
 mod frame;
 pub(crate) mod grid;
+pub(crate) mod reveal_walk;
 pub use crate::canvas2d::CanvasUpdate;
 pub use backend::{Backend, FrameTarget, WindowLayer, POINTER};
 pub use exact_ink::Rotation;

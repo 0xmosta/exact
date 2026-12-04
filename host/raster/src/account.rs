@@ -31,6 +31,35 @@ impl Wake {
             self.changed.notify_all();
         }
     }
+    pub fn sequence(&self) -> u64 {
+        *self.sequence.lock().unwrap()
+    }
+    /// Monotonic, sequence-checked timed wait returning once `(sequence & mask)`
+    /// differs from `(observed & mask)` or `timeout` elapses.
+    pub fn wait_since_mod(&self, observed: u64, mask: u64, timeout: std::time::Duration) -> u64 {
+        let deadline = std::time::Instant::now() + timeout;
+        let mut seq = self.sequence.lock().unwrap();
+        if (*seq & mask) != (observed & mask) {
+            return *seq;
+        }
+        if timeout.is_zero() {
+            return *seq;
+        }
+        self.waiters.fetch_add(1, Ordering::Relaxed);
+        loop {
+            let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+            if remaining.is_zero() {
+                break;
+            }
+            let (next, timed) = self.changed.wait_timeout(seq, remaining).unwrap();
+            seq = next;
+            if (*seq & mask) != (observed & mask) || timed.timed_out() {
+                break;
+            }
+        }
+        self.waiters.fetch_sub(1, Ordering::Relaxed);
+        *seq
+    }
 }
 
 pub(crate) struct BudgetAccount {

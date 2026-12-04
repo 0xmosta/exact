@@ -166,31 +166,39 @@ extension Presenter {
 extension ExactSession {
     func wireFieldAndKeyEvents() {
         presenter.fieldSelections.onChange = { [unowned self] id, value, selection in admit(id) {
-            let batch = runtime.fieldEvent(id, 52, selection.payload(value), now: now())
-            #if os(macOS)
-            if presenter.views[id]?.fieldComposing != true {
-                applyAppKitEvent(batch)
-                return
+            withRevealSource(.textInput) {
+                let batch = runtime.fieldEvent(id, 52, selection.payload(value), now: now())
+                #if os(macOS)
+                if presenter.views[id]?.fieldComposing != true {
+                    applyAppKitEvent(batch)
+                    return
+                }
+                #endif
+                apply(batch)
             }
-            #endif
-            apply(batch)
         } }
         presenter.onInput = { [unowned self] id, value in admit(id) { resumeAct(presenter.fieldSelections.takeEditAct(id)) {
-            if let edit = presenter.fieldSelections.input(id), let selection = presenter.fieldSelections.reported(id, value) {
-                #if os(macOS)
-                let unlessEmpty = clock == nil && !ExactEnv.agentFreezes && stage == nil
-                    && !edit.isComposing && presenter.views[id]?.fieldComposing == false
-                #else
-                let unlessEmpty = false
-                #endif
-                applyInput(runtime.fieldEvent(id, 54, edit.payload(value, selection), now: now()), unlessEmpty: unlessEmpty)
-            } else { applyInput(runtime.input(id, value, selection: presenter.fieldSelections.reported(id, value), now: now())) }
+            withRevealSource(.textInput) {
+                if let edit = presenter.fieldSelections.input(id), let selection = presenter.fieldSelections.reported(id, value) {
+                    #if os(macOS)
+                    let unlessEmpty = clock == nil && !ExactEnv.agentFreezes && stage == nil
+                        && !edit.isComposing && presenter.views[id]?.fieldComposing == false
+                    #else
+                    let unlessEmpty = false
+                    #endif
+                    applyInput(runtime.fieldEvent(id, 54, edit.payload(value, selection), now: now()), unlessEmpty: unlessEmpty)
+                } else { applyInput(runtime.input(id, value, selection: presenter.fieldSelections.reported(id, value), now: now())) }
+            }
         } } }
         presenter.fieldSelections.onBeforeInput = { [unowned self] id, value, selection, edit in
-            applyInput(runtime.fieldEvent(id, 53, edit.payload(value, selection), now: now()), at: id, unlessEmpty: true)
+            withRevealSource(.textInput) {
+                applyInput(runtime.fieldEvent(id, 53, edit.payload(value, selection), now: now()), at: id, unlessEmpty: true)
+            }
         }
         presenter.onKey = { [unowned self] id, press in
-            applyInput(runtime.key(id, press.payload, up: press.up, capture: press.capture, now: now()), at: id, unlessEmpty: !press.up)
+            withRevealSource(.key) {
+                applyInput(runtime.key(id, press.payload, up: press.up, capture: press.capture, now: now()), at: id, unlessEmpty: !press.up)
+            }
         }
     }
 

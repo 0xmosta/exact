@@ -461,6 +461,7 @@ fn contextual_attributes_are_refused_elsewhere() {
         ("end", "view", "1"),
         ("sandbox", "view", "\"allow-scripts\""),
         ("src", "view", "\"https://example.com\""),
+        ("decoding", "view", "\"sync\""),
         ("load", "view", "done"),
         ("message", "view", "got"),
         ("document", "view", "true"),

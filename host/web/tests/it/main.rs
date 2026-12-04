@@ -7,6 +7,7 @@ mod aria;
 mod borders;
 mod canvas;
 mod collection;
+mod decoding;
 mod dev;
 mod document;
 mod height;

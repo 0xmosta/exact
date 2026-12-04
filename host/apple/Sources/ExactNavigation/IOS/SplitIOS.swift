@@ -108,6 +108,10 @@ final class SplitIOS: NSObject, UISplitViewControllerDelegate {
             guard results.leaveSearchContainer(search), releaseResults(results, in: search) else { return nil }
             results.prepareDetailBar()
         }
+        // A transition that snapshots its destination takes ready pixels first (LLP 1145 D6).
+        if let root = arriving ? results.root : (next.last as? RouteController)?.node {
+            results.host?.presenter.session?.rasters?.takeReadyPixels(under: root)
+        }
         // A close under a chosen result keeps it on top: nothing shows a change to fade
         let cover = detail.topViewController === next.last ? nil : view.snapshotView(afterScreenUpdates: false)
         if let cover {

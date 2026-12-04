@@ -583,7 +583,9 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "surface" => AttrTarget::Surface, // the canvas's surface (LLP 1009 D3)
         // props (HTML and ARIA attribute names; `testId` is Exact's)
         "poster" | "autoplay" | "controls" | "loop" | "muted" => AttrTarget::Prop(p(name)),
-        "preload" | "playsinline" | "crossorigin" | "controlslist" => AttrTarget::Prop(p(name)),
+        "preload" | "playsinline" | "crossorigin" | "controlslist" | "decoding" => {
+            AttrTarget::Prop(p(name))
+        }
         "disablepictureinpicture" | "disableremoteplayback" => AttrTarget::Prop(p(name)),
         "volume" | "playbackRate" | "currentTime" | "paused" => AttrTarget::Prop(p(name)),
         "playbackVisibilityThreshold" => AttrTarget::Prop(p("playbackVisibilityThreshold")),

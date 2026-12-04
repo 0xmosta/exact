@@ -2074,11 +2074,15 @@ image its author wrote otherwise stays the author's on every host, iOS's carried
 included.
 
 An `image` takes no `loading` attribute: Exact decides when its picture is fetched
-(LLP 1048.007 D5). On the web a lone image loads with the page, and the page's first
-one is preloaded at high priority. An image a `for` repeats is written `loading="lazy"`, the first
-screen's rows included: the browser fetches those at the page's first layout, not
-while it parses the document, and the rest as they come near. Native hosts fetch the
-picture of every image that is mounted.
+(LLP 1048.007 D5). It takes HTML's `decoding` attribute: `"async"` (the default),
+`"sync"`, or `"auto"` (LLP 1145 D6). On the web a lone image loads with the page, and
+the page's first one is preloaded at high priority. An image a `for` repeats is written
+`loading="lazy"` unless it sets `decoding="sync"`, the first screen's rows included: the
+browser fetches lazy rows at the page's first layout, not while it parses the document,
+and the rest as they come near. Web targets pass the authored `decoding` word (defaulting
+to `"async"`) and set both `decoding` and `loading` before `src`. Native hosts take
+`"auto"` as `"async"`, decode displayed pictures as they arrive, and may wait briefly
+(up to 4 ms) on a discrete-input reveal for small on-device `"sync"` still rasters.
 
 A `button` is the platform's own control by default (LLP
 1104 D1). Your bare box

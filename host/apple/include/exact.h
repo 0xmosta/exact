@@ -129,16 +129,18 @@ typedef struct ExactRasterDemand {
     uint32_t variant;  /* storage (LLP 1100 D7): 1 sRGB8, 2 own-space 8, 3 deep 16F, 4 HDR 16F, 5 reduced 8 */
     uint64_t encoded_bytes, header_bytes, stride, scratch_bytes;
     uint32_t rank;     /* viewport order within priority (smaller = closer / more urgent) */
+    uint32_t reveal;   /* 1 reveal priority & reserve (LLP 1145 D6), 0 ordinary */
 } ExactRasterDemand;
 typedef struct ExactRasterWork {
     uint64_t permit, session, source, generation, charge;
     uint32_t width, height, variant;
 } ExactRasterWork;
-typedef struct ExactRasterReady { uint64_t lease, payload; } ExactRasterReady;
+typedef struct ExactRasterReady { uint64_t lease, payload, request, sequence; } ExactRasterReady;
 typedef struct ExactRasterStats {
     uint64_t resident_bytes, reserved_bytes, pinned_bytes, cold_bytes, retiring_bytes, peak_bytes;
     uint64_t queued, running, ready, delivery_cells, pending_jobs, subscribers, cold_entries;
     uint64_t dedup_hits, cancelled, evicted, process_running, last_refusal, waiting_budget;
+    uint64_t session_sequence;
 } ExactRasterStats;
 /* A session holding up to `budget` decoded bytes (at least 32 MiB): what
    views pin plus a cache of what they left. */
@@ -152,7 +154,8 @@ void exact_raster_session_trim_generation(uint64_t session, uint64_t generation)
 /* Forget a source's decoded entries, preserving surviving backing charges. */
 void exact_raster_session_retire_generation(uint64_t session, uint64_t generation);
 /* 0 reset, 1 pause, 2 resume, 3 shutdown, 4 trim, 5 wake a worker (a source to read),
-   6 set process decode concurrency (first argument is the running limit, clamped to 1..4). */
+   6 set process decode concurrency (first argument is the running limit, clamped to 1..4),
+   7 notify a waiting presenter on this session, 8 detach all reveal interests in this session. */
 void exact_raster_session_control(uint64_t session, uint32_t op);
 uint64_t exact_raster_request(uint64_t session, ExactRasterDemand demand);
 void exact_raster_cancel(uint64_t session, uint64_t request);

@@ -105,7 +105,13 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
             // projection that means it hides again on its next pass.
             let css = style["display"]?.string == "none" || props["fixedHidden"] == "true"
             if !(newValue && css && !hostHidden && super.isHidden) { hostHidden = newValue }
-            super.isHidden = hostHidden || css || sectionInTable
+            let wasHidden = super.isHidden
+            let hidden = hostHidden || css || sectionInTable
+            super.isHidden = hidden
+            if wasHidden && !hidden {
+                presenter?.session?.rasters?.affected(under: self)
+                presenter?.session?.rasters?.destinationsChanged(under: self)
+            }
             if shadowStand != nil { followShadowStand() }
         }
     }
@@ -1189,6 +1195,8 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
         pressMoves &+= 1
         if window == nil { holdPresenter?.mouseChain.bubbledPress?.cancel(in: self) }
         if window != nil {
+            presenter?.session?.rasters?.affected(under: self)
+            presenter?.session?.rasters?.destinationsChanged(under: self)
             retint()
             if layerBoxEligible && hasBoxPaint { layerPaintCache = nil; needsDisplay = true }
         }

@@ -131,6 +131,14 @@ impl FixedWalk {
         self.stack.pop()
     }
 
+    pub(super) fn is_painting(&self, id: ViewId) -> bool {
+        self.painting == Some(id)
+    }
+
+    pub(super) fn replace_painting(&mut self, next: Option<ViewId>) -> Option<ViewId> {
+        std::mem::replace(&mut self.painting, next)
+    }
+
     /// Whether `id` waits in a frame's queue for its flush.
     pub(super) fn has_deferred(&self, id: ViewId) -> bool {
         self.stack

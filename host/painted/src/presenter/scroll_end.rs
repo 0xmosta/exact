@@ -53,6 +53,10 @@ impl State {
 }
 
 impl<D: DataSource> Presenter<D> {
+    pub(super) fn has_active_scroll_end(&self) -> bool {
+        !self.scroll_end.pending.is_empty() || !self.scroll_end.model.is_empty()
+    }
+
     pub(super) fn scroll_activity(&self) -> bool {
         self.contact.is_some()
             || self.pointer_held.is_some()
@@ -281,6 +285,8 @@ impl<D: DataSource> Presenter<D> {
     /// Keep that stamp without advancing the Host or sampling its clock again.
     #[cfg(any(target_os = "android", test))]
     pub(crate) fn scroll_end_reader_sampled(&mut self, view: ViewId, at: f64) {
+        self.host.reveal_cause = None;
+        self.images.cancel_reveal();
         if let Some(previous) = self.scroll_end.reader_previous.remove(&view) {
             if previous.due <= at {
                 self.scroll_end

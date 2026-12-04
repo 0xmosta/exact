@@ -25,6 +25,7 @@ pub fn accepts(prop: PropId) -> Option<&'static str> {
         PropId::ParagraphDirs => Some("ltr, rtl or auto, HTML's dir words: written, one word for every line; bound, one per source line in order, separated by white space, a line past the last word taking the last"),
         PropId::TransformDragAxis => Some("both (default: free two-axis pan and pinch), x, or y, on a transformDragFor target; on x or y, pinch is disabled, perpendicular pans yield before recognition, and transformgeometry is optional"),
         PropId::TransformDragBounds => Some("two CSS length-percentages `\"<min> <max>\"` (e.g. `\"0px 320px\"`, `\"-100% 0\"`, `\"0 calc(100% - 64px)\"`) on a transformDragFor target with transformDragAxis \"x\" or \"y\"; percentages resolve against the target's border box along the axis at hold begin"),
+        PropId::Decoding => Some("async (the default), sync (wait briefly on discrete-input reveals for small on-device stills; never lazy on web), or auto (HTML's hint on web; native hosts take it as async)"),
         _ => None,
     }
 }
@@ -177,6 +178,7 @@ pub const CONTEXTUAL: &[(&str, &str)] = &[
     ("end", "`progress` with `start`"),
     ("sandbox", "`iframe`"),
     ("src", "`iframe` or `video`"),
+    ("decoding", "`image`"),
     ("load", "`iframe`, `image` or a native module"),
     ("message", "`iframe`, `canvas` or a native module"),
     ("document", "`scroll`"),

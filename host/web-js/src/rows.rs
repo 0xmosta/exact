@@ -25,9 +25,10 @@ pub(super) fn source_after_tint(
         b.kind == kind && b.id == id
     };
     if node_type == NodeType::Image
-        && order
-            .iter()
-            .any(|&(_, b)| is(b, BindingKind::Style, StyleId::TintColor as u16))
+        && order.iter().any(|&(_, b)| {
+            is(b, BindingKind::Style, StyleId::TintColor as u16)
+                || is(b, BindingKind::Prop, PropId::Decoding as u16)
+        })
     {
         order.sort_by_key(|&(_, b)| is(b, BindingKind::Prop, PropId::ImageSource as u16));
     }
@@ -1152,10 +1153,19 @@ pub(super) fn attributes(
     props: &exact_kernel::SortedMap<String, String>,
 ) -> (Vec<(String, String)>, Option<String>, String) {
     let mut attrs = Vec::new();
+    // Off the page's thread by default, and always before `src` (LLP 1145 D3, D6).
+    if element == "img" {
+        let decoding = match props.get("decoding").map(String::as_str) {
+            Some(w @ ("sync" | "auto" | "async")) => w,
+            _ => "async",
+        };
+        attrs.push(("decoding".into(), decoding.into()));
+    }
     let mut content = None;
     let mut css = String::new();
     for (name, value) in props {
         match name.as_str() {
+            "decoding" if element == "img" => {}
             "aria-keyshortcuts" if exact_plan::shortcut::portable(value) => {}
             "scrollFollowEnd" | "scrollTop" | "scrollLeft" => {}
             // An authored `autofocus=false` is kept for the agent's tree
@@ -1242,8 +1252,6 @@ pub(super) fn attributes(
             _ => attrs.push((name.clone(), value.clone())),
         }
     }
-    // Off the page's thread, so an arrival does not hold a frame (LLP 1145 D3).
-    attrs.extend((element == "img").then(|| ("decoding".into(), "async".into())));
     // A role the element has natively is not restated, as the live host leaves it off.
     let implicit = exact_web::host::implicit_role(element, |name| {
         attrs
@@ -1255,6 +1263,44 @@ pub(super) fn attributes(
         attrs.retain(|(k, v)| !(k == "role" && Some(v.as_str()) == implicit));
     }
     (attrs, content, css)
+}
+
+/// Places `loading="lazy"` before `src` on repeated images unless `decoding="sync"`,
+/// and defers a static `src` behind a dynamic `decoding` binding (LLP 1145 D6).
+pub(super) fn image_hints(
+    plan: &exact_plan::Plan,
+    element: &str,
+    id: NodesId,
+    attrs: &mut Vec<(String, String)>,
+) -> (bool, bool) {
+    if element != "img" {
+        return (false, false);
+    }
+    let repeated = exact_runner::rows::repeated(plan, id);
+    let dynamic_decoding = plan.node(id).bindings.iter().any(|b| {
+        let b = plan.binding(b);
+        b.kind == BindingKind::Prop
+            && b.id == PropId::Decoding as u16
+            && style::literal(plan, plan.code(b.expr)).is_none()
+    });
+    if dynamic_decoding {
+        let symbol = attrs.iter().any(|(k, _)| k == "data-symbol-source");
+        if !symbol {
+            let had_src = attrs.iter().any(|(k, _)| k == "src");
+            attrs.retain(|(k, _)| k != "src");
+            return (repeated, had_src);
+        }
+        return (repeated, false);
+    }
+    let sync = attrs.iter().any(|(k, v)| k == "decoding" && v == "sync");
+    if repeated && !sync {
+        let at = attrs
+            .iter()
+            .position(|(k, _)| k == "decoding")
+            .map_or(0, |i| i + 1);
+        attrs.insert(at, ("loading".into(), "lazy".into()));
+    }
+    (repeated, false)
 }
 
 /// Whether `src` begins with a scheme a package may serve: a lowercase word

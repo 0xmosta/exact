@@ -115,6 +115,13 @@ impl Images {
 
     pub(crate) fn start_canvas_reads(&mut self) {
         self.canvas_reads.retain(|name, read| {
+            if let Some((req, _)) = read.request {
+                if let Some(lease) = self.reveal.take_staged(req) {
+                    self.backend.cancel(req);
+                    self.canvas_answers.push((name.clone(), Ok(lease)));
+                    return false;
+                }
+            }
             let result = read.poll(
                 &self.backend,
                 &self.assets,
@@ -201,10 +208,12 @@ impl Read {
         if matches!(prepared, Some(Prepared::Queued | Prepared::Reading)) {
             let want = Want {
                 alive: self.alive.clone(),
+                reveal: false,
                 demand: Box::new(move |backend, header| {
                     let budget = backend.session.budget();
                     demand(header, view, source, generation, budget).map(|d| (d, true))
                 }),
+                on_outcome: None,
             };
             if backend.want(self.source.as_ref().unwrap(), want) {
                 return Ok(None);

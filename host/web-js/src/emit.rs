@@ -909,9 +909,7 @@ impl Em<'_> {
             attrs.push(("data-exact-view".into(), String::new()));
         }
         crate::symbols::path_in_source(&mut attrs);
-        if element == "img" && exact_runner::rows::repeated(plan, exact_plan::NodesId(i)) {
-            attrs.push(("loading".into(), "lazy".into()));
-        }
+        let (repeated_img, defer_src) = rows::image_hints(plan, element, NodesId(i), &mut attrs);
         let mut css = parts.css.clone();
         css.push_str(&extra);
         if !self.drag_timelines {
@@ -1170,13 +1168,16 @@ impl Em<'_> {
             }
             let admitted = b.kind == BindingKind::Prop && admitted_on_the_page(b.id);
             if let Some(v) = style::literal(plan, plan.code(b.expr)).filter(|_| !admitted) {
+                let defer_img_src =
+                    defer_src && b.kind == BindingKind::Prop && b.id == PropId::ImageSource as u16;
                 if markdown && b.kind == BindingKind::Prop && b.id == PropId::Text as u16 {
                     let source = serde_json::to_string(v.as_str().unwrap_or_default()).unwrap();
                     self.markdown(i, &e, &format!("()=>{source}"), plan.code(b.expr));
                 }
                 // Refused SVG literals still run their binding to journal the refusal.
                 let svg_animation = self.needs_svg_animation_guard(node_type, b.kind, b.id);
-                if !svg_animation
+                if !defer_img_src
+                    && !svg_animation
                     && !(b.kind == BindingKind::Prop
                         && b.id == PropId::AccessibilityKeyShortcuts as u16
                         && v.as_str().is_some_and(exact_plan::shortcut::portable))
@@ -1243,6 +1244,8 @@ impl Em<'_> {
                     self.nodes.prop(i, prop);
                     let fallback = if default_tab_stop && prop == PropId::TabIndex {
                         ",\"0\""
+                    } else if prop == PropId::Decoding && repeated_img {
+                        ",\"lazy\""
                     } else {
                         ""
                     };

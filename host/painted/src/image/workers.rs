@@ -5,13 +5,13 @@ use super::{assets::ImageInput, png_decode, remote, svg_picture, Assets, Bitmap}
 use crate::wake::Stream as UnixStream;
 use exact_raster::{
     DecodePermit, Gate, RasterSession, Refusal, ResidentBytes, COLD_ENTRIES, PENDING_JOBS,
-    SUBSCRIPTIONS,
+    REVEAL_PENDING_JOBS, SUBSCRIPTIONS,
 };
 use std::collections::BTreeMap;
 use std::io::{Cursor, Read, Seek, Write};
 #[cfg(unix)]
 use std::os::fd::{AsRawFd, RawFd};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock, Weak};
 #[cfg(test)]
 use std::time::Duration;
@@ -45,6 +45,10 @@ pub(super) struct SourceOwner {
     message: Mutex<Option<String>>,
     /// Packed `(Priority, rank)` (`image::order::pack`), updated as views scroll.
     order: AtomicU64,
+    /// Live D6 reveal interests referencing this source (LLP 1145 D6).
+    reveal_count: AtomicUsize,
+    /// Whether this source's unread header occupies a reveal reserve slot.
+    reveal_admitted: AtomicBool,
 }
 impl SourceOwner {
     pub(super) fn order(&self) -> u64 {
@@ -128,9 +132,18 @@ type DemandForHeader =
 pub(super) struct Want {
     /// The reader is still there; cleared as it goes.
     pub alive: Arc<AtomicBool>,
+    /// Whether this reader is awaited by a D6 reveal barrier.
+    pub reveal: bool,
     /// Its demand from the header, and whether it is a canvas's
     /// ([`Backend::request`]).
     pub demand: Box<DemandForHeader>,
+    /// Optional reveal barrier outcome callback (submitted request + demand, or miss reason).
+    pub on_outcome: Option<
+        Box<
+            dyn FnOnce(Result<(exact_raster::RequestId, exact_raster::Demand), &'static str>)
+                + Send,
+        >,
+    >,
 }
 struct State {
     sources: BTreeMap<u64, Weak<SourceOwner>>,
@@ -156,6 +169,7 @@ pub(super) struct Backend {
     /// paint thread ([`Backend::finish_pictures`]).
     pictures: Mutex<Vec<svg_picture::Pending>>,
     pictures_pending: AtomicBool,
+    reveal_wait_active: AtomicBool,
     #[cfg(test)]
     pub hook: Mutex<Option<Arc<DecodeHook>>>,
 }
@@ -198,6 +212,7 @@ impl Backend {
             wake_pending: AtomicBool::new(false),
             pictures: Mutex::new(Vec::new()),
             pictures_pending: AtomicBool::new(false),
+            reveal_wait_active: AtomicBool::new(false),
             #[cfg(test)]
             hook: Mutex::new(None),
         });
@@ -245,6 +260,17 @@ impl Backend {
         urgent: bool,
         order: u64,
     ) -> Result<Arc<SourceOwner>, Refusal> {
+        self.source_ranked_with_reveal(generation, name, assets, urgent, order, false)
+    }
+    pub(super) fn source_ranked_with_reveal(
+        self: &Arc<Self>,
+        generation: u64,
+        name: &str,
+        assets: &Arc<Assets>,
+        urgent: bool,
+        order: u64,
+        reveal: bool,
+    ) -> Result<Arc<SourceOwner>, Refusal> {
         Workers::process().start();
         let is_app_file = name.starts_with("app:/");
         let app_stamp = is_app_file.then(|| crate::picker::stamp(name)).flatten();
@@ -274,8 +300,33 @@ impl Backend {
                     Some(source.clone())
                 }
             });
+        let pending_in_class = |want_reveal: bool| {
+            owners
+                .iter()
+                .filter(|s| {
+                    s.reveal_admitted.load(Ordering::Acquire) == want_reveal
+                        && !s.remote.as_ref().is_some_and(|load| !load.settled())
+                        && matches!(
+                            *s.prepared.lock().unwrap(),
+                            Prepared::Queued | Prepared::Reading
+                        )
+                })
+                .count()
+        };
+        let cap = if reveal {
+            REVEAL_PENDING_JOBS
+        } else {
+            PENDING_JOBS
+        };
         let result = if let Some(source) = existing {
             source.min_order(order);
+            if reveal {
+                source.reveal_count.fetch_add(1, Ordering::AcqRel);
+                queued = matches!(
+                    *source.prepared.lock().unwrap(),
+                    Prepared::Queued | Prepared::Reading
+                );
+            }
             // Now one that fills the screen: its download, still waiting, goes first.
             if urgent {
                 self.promote(&source);
@@ -283,19 +334,7 @@ impl Backend {
             Ok(source)
         } else if state.sources.len() >= SUBSCRIPTIONS + COLD_ENTRIES + 2
             // (A missing file's source waits on no worker.)
-            || (!missing_app_file
-                && owners
-                    .iter()
-                    .filter(|s| {
-                        // A download is bounded by the downloads' own admission.
-                        !s.remote.as_ref().is_some_and(|load| !load.settled())
-                            && matches!(
-                                *s.prepared.lock().unwrap(),
-                                Prepared::Queued | Prepared::Reading
-                            )
-                    })
-                    .count()
-                    >= PENDING_JOBS)
+            || (!missing_app_file && pending_in_class(reveal) >= cap)
         {
             Err(Refusal::QueueFull)
         } else if let Some(next) = state.next_source.checked_add(1) {
@@ -336,6 +375,8 @@ impl Backend {
                     transient: Default::default(),
                     message: Default::default(),
                     order: AtomicU64::new(order),
+                    reveal_count: AtomicUsize::new(usize::from(reveal)),
+                    reveal_admitted: AtomicBool::new(reveal),
                 });
                 state.next_source = next;
                 state.sources.insert(source.id, Arc::downgrade(&source));
@@ -440,6 +481,14 @@ impl Backend {
         demand: exact_raster::Demand,
         canvas: bool,
     ) -> Result<exact_raster::RequestId, Refusal> {
+        self.request_with_reveal(demand, canvas, false)
+    }
+    pub(super) fn request_with_reveal(
+        &self,
+        demand: exact_raster::Demand,
+        canvas: bool,
+        reveal: bool,
+    ) -> Result<exact_raster::RequestId, Refusal> {
         Workers::process().start();
         let source =
             (self.state.lock().unwrap().sources.get(&demand.key.source)).and_then(Weak::upgrade);
@@ -462,10 +511,73 @@ impl Backend {
         let id = match cached {
             Some(request) => request,
             None if canvas => self.session.request_held(demand)?,
-            None => self.session.request(demand)?,
+            None => self.session.request_with_reveal(demand, reveal)?,
         };
         self.requests.lock().unwrap().insert(id);
         Ok(id)
+    }
+    pub(super) fn promote_reveal(&self, source: &SourceOwner, want: Option<Want>) -> bool {
+        let prepared = source.prepared.lock().unwrap();
+        if !matches!(*prepared, Prepared::Queued | Prepared::Reading) {
+            return false;
+        }
+        source.reveal_count.fetch_add(1, Ordering::AcqRel);
+        if let Some(want) = want {
+            let mut wants = source.wants.lock().unwrap();
+            wants
+                .retain(|w| w.alive.load(Ordering::Acquire) && !Arc::ptr_eq(&w.alive, &want.alive));
+            wants.push(want);
+        }
+        drop(prepared);
+        self.session.wake();
+        true
+    }
+    pub(super) fn set_reveal_wait_active(&self, active: bool) {
+        self.reveal_wait_active.store(active, Ordering::Release);
+    }
+    pub(super) fn has_reveal_metadata(&self) -> bool {
+        self.owners().into_iter().any(|s| {
+            s.reveal_count.load(Ordering::Acquire) > 0
+                && !s.remote.as_ref().is_some_and(|l| !l.settled())
+                && matches!(*s.prepared.lock().unwrap(), Prepared::Queued)
+        })
+    }
+    pub(super) fn detach_all_reveals(&self) -> Vec<u64> {
+        self.reveal_wait_active.store(false, Ordering::Release);
+        let mut ejected = Vec::new();
+        let mut state = self.state.lock().unwrap();
+        state.sources.retain(|_, s| s.strong_count() > 0);
+        let owners: Vec<_> = state.sources.values().filter_map(Weak::upgrade).collect();
+        let mut ordinary_pending = owners
+            .iter()
+            .filter(|s| {
+                !s.reveal_admitted.load(Ordering::Acquire)
+                    && !s.remote.as_ref().is_some_and(|l| !l.settled())
+                    && matches!(
+                        *s.prepared.lock().unwrap(),
+                        Prepared::Queued | Prepared::Reading
+                    )
+            })
+            .count();
+        for source in &owners {
+            if source.reveal_count.swap(0, Ordering::AcqRel) == 0 {
+                continue;
+            }
+            if source.reveal_admitted.load(Ordering::Acquire)
+                && matches!(*source.prepared.lock().unwrap(), Prepared::Queued)
+            {
+                if ordinary_pending < PENDING_JOBS {
+                    source.reveal_admitted.store(false, Ordering::Release);
+                    ordinary_pending += 1;
+                } else {
+                    state.sources.remove(&source.id);
+                    ejected.push(source.id);
+                }
+            }
+        }
+        drop(state);
+        drop(owners);
+        ejected
     }
     /// Paint the SVG pictures waiting for the paint thread with `text`,
     /// completing their permits as a worker completes a raster's.
@@ -511,7 +623,7 @@ impl Backend {
         let mut input = self.wake_read.lock().unwrap();
         while input.read(&mut bytes).is_ok_and(|n| n > 0) {}
     }
-    fn notify(&self) {
+    pub(super) fn notify(&self) {
         *self.revision.lock().unwrap() += 1;
         self.changed.notify_all();
         let mut out = self.wake_write.lock().unwrap();
@@ -534,10 +646,23 @@ impl Backend {
             }
         }
     }
+    #[cfg(test)]
     pub(super) fn prepare(&self) -> bool {
+        self.prepare_with_reveal(false)
+    }
+    pub(super) fn prepare_with_reveal(&self, reveal_only: bool) -> bool {
         let mut owners = self.owners();
-        owners.sort_by_cached_key(|source| (source.order(), source.id));
+        owners.sort_by_cached_key(|source| {
+            (
+                source.reveal_count.load(Ordering::Acquire) == 0,
+                source.order(),
+                source.id,
+            )
+        });
         let source = owners.iter().find(|source| {
+            if reveal_only && source.reveal_count.load(Ordering::Acquire) == 0 {
+                return false;
+            }
             if source.remote.as_ref().is_some_and(|load| !load.settled()) {
                 return false;
             }
@@ -579,8 +704,20 @@ impl Backend {
             };
             std::mem::take(&mut *source.wants.lock().unwrap())
         };
-        if let Ok(header) = result {
-            self.ask_wants(wants, header);
+        let had_reveal =
+            source.reveal_count.load(Ordering::Acquire) > 0 || wants.iter().any(|w| w.reveal);
+        match result {
+            Ok(header) => self.ask_wants(wants, header),
+            Err(_) => {
+                for want in wants {
+                    if let Some(cb) = want.on_outcome {
+                        cb(Err("header failed"));
+                    }
+                }
+            }
+        }
+        if had_reveal {
+            self.session.notify_session();
         }
         self.notify();
         true
@@ -592,15 +729,60 @@ impl Backend {
             if !want.alive.load(Ordering::Acquire) {
                 continue;
             }
-            let Ok((demand, canvas)) = (want.demand)(self, header) else {
-                continue;
+            if want.reveal {
+                let why = if header.is_svg() {
+                    Some("svg")
+                } else if header.animated {
+                    Some("animated")
+                } else if header.metadata.encoded_bytes > exact_raster::REVEAL_MAX_ENCODED_BYTES {
+                    Some("over 512 KiB")
+                } else if u64::from(header.metadata.natural.width)
+                    * u64::from(header.metadata.natural.height)
+                    > exact_raster::REVEAL_MAX_SOURCE_PIXELS
+                {
+                    Some("over 1 megapixel")
+                } else {
+                    None
+                };
+                if let Some(reason) = why {
+                    if let Some(cb) = want.on_outcome {
+                        cb(Err(reason));
+                    }
+                    continue;
+                }
+            }
+            let (demand, canvas) = match (want.demand)(self, header) {
+                Ok(v) => v,
+                Err(_) => {
+                    if let Some(cb) = want.on_outcome {
+                        cb(Err("budget"));
+                    }
+                    continue;
+                }
             };
-            let Ok(id) = self.request(demand, canvas) else {
+            if want.reveal
+                && u64::from(demand.key.pixels.width) * u64::from(demand.key.pixels.height)
+                    > exact_raster::REVEAL_MAX_OUTPUT_PIXELS
+            {
+                if let Some(cb) = want.on_outcome {
+                    cb(Err("over 2 megapixels"));
+                }
                 continue;
+            }
+            let id = match self.request_with_reveal(demand, canvas, want.reveal) {
+                Ok(id) => id,
+                Err(_) => {
+                    if let Some(cb) = want.on_outcome {
+                        cb(Err("core refused"));
+                    }
+                    continue;
+                }
             };
             // Gone after the check: its retirement may have preceded the ask.
             if !want.alive.load(Ordering::Acquire) {
                 self.cancel(id);
+            } else if let Some(cb) = want.on_outcome {
+                cb(Ok((id, demand)));
             }
         }
     }
@@ -873,6 +1055,40 @@ impl Workers {
     fn turn(&self, metadata_turn: &mut bool, before_wait: impl FnOnce()) {
         // Include work announced during either scan in the eventual wait.
         let observed = self.gate.wake_sequence();
+        // Reveal decodes and header reads go ahead of all ordinary queued work
+        // across every session in the process (LLP 1145 D6).
+        let backends = self.sessions();
+        let any_reveal = self.gate.has_reveal_work()
+            || backends
+                .iter()
+                .any(|b| b.reveal_wait_active.load(Ordering::Acquire) || b.has_reveal_metadata());
+        if any_reveal {
+            let start = {
+                let mut at = self.cursor.lock().unwrap();
+                *at = at.wrapping_add(1);
+                *at
+            };
+            if *metadata_turn {
+                *metadata_turn = false;
+                if !backends.is_empty()
+                    && (0..backends.len())
+                        .any(|i| backends[(start + i) % backends.len()].prepare_with_reveal(true))
+                {
+                    return;
+                }
+            }
+            if let Some(permit) = self.gate.next_decode() {
+                *metadata_turn = true;
+                self.complete(permit);
+                return;
+            }
+            if !backends.is_empty()
+                && (0..backends.len())
+                    .any(|i| backends[(start + i) % backends.len()].prepare_with_reveal(true))
+            {
+                return;
+            }
+        }
         // One metadata turn between decode turns, even under continuous
         // known-source pressure. A busy metadata queue also cannot starve decode.
         if !*metadata_turn {
@@ -883,7 +1099,6 @@ impl Workers {
             }
         }
         *metadata_turn = false;
-        let backends = self.sessions();
         for backend in &backends {
             backend.notify_budget_wait();
         }
@@ -893,7 +1108,8 @@ impl Workers {
             *at
         };
         if !backends.is_empty()
-            && (0..backends.len()).any(|i| backends[(start + i) % backends.len()].prepare())
+            && (0..backends.len())
+                .any(|i| backends[(start + i) % backends.len()].prepare_with_reveal(false))
         {
             return;
         }

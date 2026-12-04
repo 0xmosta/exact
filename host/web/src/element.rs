@@ -965,6 +965,14 @@ pub fn props_of(node: &NodeFacts<'_>) -> SortedMap<String, String> {
             PropId::Inert => "inert",
             PropId::Lang => "lang",
             PropId::ImageSource => "src",
+            PropId::Decoding => {
+                let word = match value.as_str() {
+                    Some(w @ ("sync" | "auto" | "async")) => w,
+                    _ => "async",
+                };
+                out.insert("decoding".into(), word.into());
+                continue;
+            }
             PropId::Src => "src",
             PropId::Poster => "poster",
             PropId::Autoplay => "autoplay",

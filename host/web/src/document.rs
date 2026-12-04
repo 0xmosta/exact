@@ -921,10 +921,21 @@ impl<S: Source> Walk<'_, '_, S> {
             .map(|z| z.clamp(-paint_order::Z_MAX, paint_order::Z_MAX));
         let z = z.map_or_else(|| "null".into(), |z| z.to_string());
         let mut attrs: Vec<(String, Option<String>)> = Vec::new();
+        if element == "img" {
+            let decoding = match props.get("decoding").map(String::as_str) {
+                Some(w @ ("sync" | "auto" | "async")) => w,
+                _ => "async",
+            };
+            attrs.push(("decoding".into(), Some(decoding.into())));
+            if decoding != "sync" && (self.lazy)(id) {
+                attrs.push(("loading".into(), Some("lazy".into())));
+            }
+        }
         let mut content: Option<String> = None;
         let mut markup: Option<String> = None;
         for (name, value) in &props {
             match name.as_str() {
+                "decoding" if element == "img" => {}
                 "aria-keyshortcuts" if exact_plan::shortcut::portable(value) => {}
                 // As the JavaScript runtime keeps it (focus.js `autofocusProp`): the browser
                 // focuses the served field at load, and a false one is kept for the agent's tree.
@@ -1051,12 +1062,6 @@ impl<S: Source> Walk<'_, '_, S> {
         }
         if let (Some(tables), Some(site)) = (self.tables, (self.site_of)(id)) {
             tables.write(site.0, &node, &mut attrs, &mut style);
-        }
-        if element == "img" {
-            attrs.push(("decoding".into(), Some("async".into())));
-            if (self.lazy)(id) {
-                attrs.push(("loading".into(), Some("lazy".into())));
-            }
         }
         // `attach`: the view id, and a tab stop for an element that hears
         // focus, blur or keys and is not one already.

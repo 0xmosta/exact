@@ -135,6 +135,8 @@ impl<D: DataSource> Presenter<D> {
             return;
         }
         self.person_scrolls += 1;
+        self.host.reveal_cause = None;
+        self.images.cancel_reveal();
         self.restore_scroll_anchors();
         // A canvas that wants input takes the wheel, and the nodes' own
         // `wheel` is still heard (review b5-b 2), as the web's element hears it.

@@ -1211,6 +1211,13 @@ impl<'a> Lowerer<'a> {
                 a.span,
             );
         }
+        if a.name == "decoding" && tag != "image" {
+            return err(
+                "lower-attr-tag",
+                format!("`decoding` belongs to `image`, not `{tag}`"),
+                a.span,
+            );
+        }
         if !svg_tag && !module && a.name == "mask" {
             return err(
                 "lower-attr-tag",

@@ -261,13 +261,20 @@ impl<D: DataSource> Presenter<D> {
         let press_generation = self
             .carries_press(target)
             .then(|| self.host.press_generation());
-        let host = &self.host;
-        let presented = |id: ViewId| host.presented(id);
         let page = if deferred {
             self.model_page()
         } else {
             self.page
         };
+        let override_scroll = displaced.as_ref().or(model_scroll.as_ref());
+        let reveal_reports = if target != FrameTarget::Geometry && !reveal_probe {
+            self.reveal_before_frame_paint(override_scroll, page, &shows, &roots)
+        } else {
+            Vec::new()
+        };
+        let paint_scroll = override_scroll.unwrap_or(&self.scroll);
+        let host = &self.host;
+        let presented = |id: ViewId| host.presented(id);
         let scene = Scene {
             kernel: host.kernel(),
             hidden: &|id| match shows.is_empty() {
@@ -280,7 +287,7 @@ impl<D: DataSource> Presenter<D> {
             paths: &|id| host.presented_path(id),
             filters: &|id| host.presented_filter(id),
             clips: &|id| host.presented_clip(id),
-            scroll: (displaced.as_ref().or(model_scroll.as_ref())).unwrap_or(&self.scroll),
+            scroll: paint_scroll,
             page,
             images: &self.images.bitmaps,
             focus: self.focus,
@@ -441,6 +448,15 @@ impl<D: DataSource> Presenter<D> {
         self.dirty = self.collection.pending();
         if self.last_frame_succeeded {
             self.image_paint_pending = false;
+            if target != FrameTarget::Geometry && !reveal_probe && !self.images.reveal.in_screenshot
+            {
+                self.images.frame_submitted();
+            }
+        }
+        if !reveal_reports.is_empty() {
+            if let Some(e) = self.host.set_intrinsics(reveal_reports) {
+                self.host.log(e);
+            }
         }
         if let Some(e) = self.sync_images() {
             self.host.log(e);

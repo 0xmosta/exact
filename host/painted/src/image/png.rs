@@ -28,6 +28,7 @@ pub(super) struct Header {
     color: u8,
     interlaced: bool,
     pub(super) orientation: u8,
+    pub(super) animated: bool,
     #[cfg(any(
         not(any(target_os = "android", windows, target_os = "macos")),
         all(target_os = "macos", test)
@@ -71,6 +72,7 @@ impl Header {
             color: PLATFORM,
             interlaced: false,
             orientation: 1,
+            animated: matches!(_format, PlatformFormat::WebpAnimated | PlatformFormat::Gif),
             #[cfg(any(
                 not(any(target_os = "android", windows, target_os = "macos")),
                 all(target_os = "macos", test)
@@ -196,6 +198,7 @@ pub(super) fn inspect_png(
         return Err(Refusal::DecodeFailed);
     }
     let mut at = 33u64;
+    let mut animated = false;
     loop {
         if at + 8 > MAX_HEADER_BYTES {
             return Err(Refusal::HeaderLimit);
@@ -212,6 +215,9 @@ pub(super) fn inspect_png(
         if end > encoded_bytes {
             return Err(Refusal::DecodeFailed);
         }
+        if &chunk[4..] == b"acTL" {
+            animated = true;
+        }
         if &chunk[4..] == b"IDAT" {
             return Ok(Header {
                 metadata: Metadata {
@@ -224,6 +230,7 @@ pub(super) fn inspect_png(
                 color: head[25],
                 interlaced: head[28] == 1,
                 orientation: 1,
+                animated,
                 #[cfg(any(
                     not(any(target_os = "android", windows, target_os = "macos")),
                     all(target_os = "macos", test)

@@ -518,3 +518,38 @@ fn a_bound_paint_fact_is_no_attribute() {
     assert!(!js.contains("data-exact-f-"), "{js}");
     assert!(js.contains("\"data-exact-zi\""), "{js}");
 }
+
+/// LLP 1145 D6: `decoding` is emitted before `src` on static and dynamic
+/// images; `decoding="sync"` suppresses `loading="lazy"` on repeated images.
+#[test]
+fn image_decoding_hint_precedes_src_and_sync_suppresses_lazy() {
+    let plan = contract::compile(
+        r#"component App
+  state mode = "sync"
+  view
+    column
+      for name in ["a", "b"] key=name
+        image `assets/${name}.png` decoding="sync"
+      for name in ["c", "d"] key=name
+        image `assets/${name}.png` decoding="auto"
+      for name in ["e", "f"] key=name
+        image "assets/static.png" decoding=mode
+"#,
+    )
+    .unwrap();
+    let js = crate::emit::emit(&plan, false, false).unwrap().js;
+    // Sync repeated image: decoding="sync", no loading="lazy".
+    assert!(js.contains("\"decoding\":\"sync\""), "{js}");
+    // Auto repeated image: decoding="auto" and loading="lazy" before src.
+    assert!(
+        js.contains("\"decoding\":\"auto\",\"loading\":\"lazy\""),
+        "{js}"
+    );
+    // Dynamic decoding on repeated image with static src: decoding P runs before src P, with "lazy" fallback.
+    let dec_pos = js.find("\"decoding\",").expect("dynamic decoding P");
+    let src_pos = js[dec_pos..]
+        .find("\"src\",")
+        .expect("deferred static src P after dynamic decoding");
+    assert!(js[dec_pos..dec_pos + src_pos].contains("\"lazy\""), "{js}");
+    assert!(!js.contains("\"src\":\"assets/static.png\""), "{js}");
+}

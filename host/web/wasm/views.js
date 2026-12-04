@@ -497,7 +497,18 @@ export function applyProps(el, set, clear, adopting = false) {
       el.removeAttribute(name);
     }
   }
+  // Set `decoding` and `loading` before `src` on an `<img>` (LLP 1145 D6).
+  if (el instanceof HTMLImageElement && set) {
+    for (const hint of ["decoding", "loading"]) {
+      if (hint in set && set[hint] !== null && el.getAttribute(hint) !== set[hint]) {
+        el.setAttribute(hint, set[hint]);
+      }
+    }
+  }
   for (const [name, value] of Object.entries(set || {})) {
+    if (el instanceof HTMLImageElement && (name === "decoding" || name === "loading")) {
+      continue;
+    }
     if (name === "draggable") {
       writeDraggable(el, value);
       continue;

@@ -376,6 +376,9 @@ impl<D: DataSource> Presenter<D> {
                 );
                 if let Some(error) = self.host.advanced(advanced).0 {
                     eprintln!("exact: {error}");
+                } else {
+                    self.images
+                        .begin_reveal(crate::image::reveal::RevealCause::TextInput);
                 }
                 self.dirty = true;
                 if let Some(error) = self.after_commit() {

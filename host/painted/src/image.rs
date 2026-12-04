@@ -94,6 +94,11 @@ pub(crate) use published::Publisher;
 #[path = "image/remote.rs"]
 mod remote;
 pub(crate) use remote::keep_on_disk;
+#[path = "image/reveal.rs"]
+pub(crate) mod reveal;
+#[cfg(test)]
+#[path = "image/reveal_tests.rs"]
+mod reveal_tests;
 #[path = "image/svg.rs"]
 mod svg_picture;
 #[cfg(test)]
@@ -366,6 +371,8 @@ pub struct Images {
     /// Scratch buffers reused across `poll()` calls to rank sources and views without allocating.
     source_orders: std::collections::HashMap<u64, u64>,
     poll_order: Vec<(u64, ViewId)>,
+    /// D6 reveal coordinator (ready delivery staging, 4 ms frame wait, metrics).
+    pub(crate) reveal: reveal::RevealState,
 }
 
 /// Accepted pixels and natural size, or explicit empty-source removal.
@@ -414,6 +421,7 @@ impl Images {
             scroll_tracker: Default::default(),
             source_orders: Default::default(),
             poll_order: Vec::new(),
+            reveal: Default::default(),
         }
     }
     pub(crate) fn generation(&self) -> u64 {
@@ -886,6 +894,7 @@ impl Images {
     fn remove(&mut self, id: ViewId) {
         if let Some(view) = self.views.remove(&id) {
             if let Some((request, _)) = view.request {
+                self.reveal.forget_staged(request);
                 self.backend.cancel(request);
             }
             self.backend.session.retire_view(view.key);
@@ -1157,57 +1166,76 @@ impl Images {
             // output/scratch reservation. Only a real budget wait downsizes.
             let mut admission_budget = SESSION_BYTES;
             if let Some((request, pixels)) = view.request {
+                let staged = (view.accepted != Some(request))
+                    .then(|| self.reveal.take_staged(request))
+                    .flatten();
                 let status = self.backend.session.status(request);
-                match status {
-                    Some(RequestStatus::Ready) => {
-                        if let Some(lease) = (view.accepted != Some(request))
-                            .then(|| self.backend.session.take_ready(request))
-                            .flatten()
-                        {
-                            if let Some(bitmap) = lease.payload::<Arc<Bitmap>>() {
-                                self.bitmaps.insert(id, bitmap.clone());
-                                let natural = bitmap.natural();
-                                if !std::mem::replace(&mut view.size_reported, true) {
-                                    view.kernel_sized = true;
-                                    reports.push((id, Some((natural.0 as f32, natural.1 as f32))));
+                if let Some(lease) = staged {
+                    if let Some(bitmap) = lease.payload::<Arc<Bitmap>>() {
+                        self.bitmaps.insert(id, bitmap.clone());
+                        let natural = bitmap.natural();
+                        if !std::mem::replace(&mut view.size_reported, true) {
+                            view.kernel_sized = true;
+                            reports.push((id, Some((natural.0 as f32, natural.1 as f32))));
+                        }
+                        view.lease = Some(lease);
+                        view.accepted = Some(request);
+                        view.displayed_source = view.source.clone();
+                        self.load_events.extend(view.settle(id, None));
+                    }
+                } else {
+                    match status {
+                        Some(RequestStatus::Ready) => {
+                            if let Some(lease) = (view.accepted != Some(request))
+                                .then(|| self.backend.session.take_ready(request))
+                                .flatten()
+                            {
+                                if let Some(bitmap) = lease.payload::<Arc<Bitmap>>() {
+                                    self.bitmaps.insert(id, bitmap.clone());
+                                    let natural = bitmap.natural();
+                                    if !std::mem::replace(&mut view.size_reported, true) {
+                                        view.kernel_sized = true;
+                                        reports
+                                            .push((id, Some((natural.0 as f32, natural.1 as f32))));
+                                    }
+                                    view.lease = Some(lease);
+                                    view.accepted = Some(request);
+                                    view.displayed_source = view.source.clone();
+                                    self.load_events.extend(view.settle(id, None));
                                 }
-                                view.lease = Some(lease);
-                                view.accepted = Some(request);
-                                view.displayed_source = view.source.clone();
-                                self.load_events.extend(view.settle(id, None));
                             }
                         }
-                    }
-                    Some(RequestStatus::Failed(e)) => {
-                        view.refusal = Some(e);
-                        self.backend.cancel(request);
-                        view.request = None;
-                        view.requested_demand = None;
-                        // A decode that fails for good (others are asked again below).
-                        if e == Refusal::DecodeFailed {
-                            self.load_events
-                                .extend(view.settle(id, Some(refusal_text(e).into())));
-                        }
-                        continue;
-                    }
-                    Some(RequestStatus::WaitingBudget) => {
-                        // Once the decodes in flight land it may fit, at the
-                        // size it asked for: only what views hold shrinks it.
-                        admission_budget =
-                            admission_budget.min(self.backend.session.unheld_bytes());
-                        let smaller = plan_view(header, view, scale, admission_budget);
-                        if smaller.as_ref().is_ok_and(|p| p.pixels != pixels) {
+                        Some(RequestStatus::Failed(e)) => {
+                            view.refusal = Some(e);
                             self.backend.cancel(request);
                             view.request = None;
                             view.requested_demand = None;
+                            // A decode that fails for good (others are asked again below).
+                            if e == Refusal::DecodeFailed {
+                                self.load_events
+                                    .extend(view.settle(id, Some(refusal_text(e).into())));
+                            }
+                            continue;
                         }
+                        Some(RequestStatus::WaitingBudget) => {
+                            // Once the decodes in flight land it may fit, at the
+                            // size it asked for: only what views hold shrinks it.
+                            admission_budget =
+                                admission_budget.min(self.backend.session.unheld_bytes());
+                            let smaller = plan_view(header, view, scale, admission_budget);
+                            if smaller.as_ref().is_ok_and(|p| p.pixels != pixels) {
+                                self.backend.cancel(request);
+                                view.request = None;
+                                view.requested_demand = None;
+                            }
+                        }
+                        None => {
+                            self.backend.forget(request);
+                            view.request = None;
+                            view.requested_demand = None;
+                        }
+                        _ => {}
                     }
-                    None => {
-                        self.backend.forget(request);
-                        view.request = None;
-                        view.requested_demand = None;
-                    }
-                    _ => {}
                 }
                 // Update queued demands in place when priority or rank changes.
                 if view.request.is_some()
@@ -1402,6 +1430,7 @@ impl Images {
         self.scroll_tracker.clear();
         self.source_orders.clear();
         self.poll_order.clear();
+        self.reveal.reset();
     }
     #[cfg(unix)]
     pub(crate) fn wake_fd(&self) -> std::os::fd::RawFd {
@@ -1433,7 +1462,8 @@ impl Images {
             "remoteCacheBytes":self.backend.downloads.as_ref().map_or(0, |d| d.cached_bytes()),
             "liveDiagnostics":self.loaded.len(),"deferred":self.deferred,
             "budgetWaits":waiting,"refusalReasons":reasons,
-            "refused":self.views.values().filter(|v| v.refusal.is_some()).count()})
+            "refused":self.views.values().filter(|v| v.refusal.is_some()).count(),
+            "reveal":self.reveal.diagnostics()})
     }
 }
 impl Drop for Images {

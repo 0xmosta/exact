@@ -811,7 +811,9 @@ impl<D: DataSource> Presenter<D> {
 
     /// The pixels, as a PNG at `path`.
     pub fn screenshot(&mut self, path: &str) -> Result<String, String> {
+        let was_screenshot = std::mem::replace(&mut self.images.reveal.in_screenshot, true);
         let frame = self.frame();
+        self.images.reveal.in_screenshot = was_screenshot;
         let png = frame.encode_png().map_err(|e| format!("png: {e}"))?;
         std::fs::write(path, png).map_err(|e| format!("write {path}: {e}"))?;
         let mut s = String::from("{\"screenshot\":");

@@ -256,6 +256,13 @@ export function P(e, name, f, fallback) {
       e.exactAuthoredTabIndex = v;
       if (v == null && fallback != null) v = fallback;
     }
+    if (name === 'decoding' && e.localName === 'img') {
+      v = v === 'sync' || v === 'auto' ? v : 'async';
+      if (fallback === 'lazy') {
+        if (v === 'sync') e.removeAttribute('loading');
+        else if (e.getAttribute('loading') !== 'lazy') e.setAttribute('loading', 'lazy');
+      }
+    }
     // A URL that navigates is written only if the web host's policy takes it (navigation.js `navigableURL`): a refused
     // link loses its `href`. An iframe's `src` and `sandbox` are iframes.js's `PropHooks`.
     if (name === 'href' && v != null && (!navigable(v) || v === '')) v = null;
