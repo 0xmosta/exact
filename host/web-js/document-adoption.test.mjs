@@ -181,7 +181,8 @@ for (const how of ['js', 'rust']) chromeTest(`adopting a page ${how === 'js' ? "
 // in while the line height is bound too (conditional on a control's shell where the runtime's template has one, and
 // the row's own value while the row holds none), a bound top border's mark, and the sizing mark of a picture, once
 // for rows that disagree. An element's bound `id` is the id it is served with, and a reference to it its author's
-// unless a literal id has that name.
+// unless a literal id has that name. A bound `z-index` is served as the attribute the paint pass reads: its integer,
+// clamped, on a box it applies to and on one it does not, and none while it is `auto` or out of the row's range.
 const BOUND = `routes nav
   home "/" render=build activate=idle
 
@@ -201,9 +202,17 @@ component Page
   state plain = "none"
   state pick = "a"
   state day = "2026-01-02"
+  state layer = 20
+  state top = 2147483647
+  state far = 3000000000
+  state lift = "5"
+  state flat = "auto"
   action press
     s = "b"
     turn = "45deg"
+    layer = 31
+    lift = "auto"
+    flat = "7"
   view
     column testId="page"
       head title=(s == "a" ? "Adopt" : "Pressed")
@@ -242,6 +251,14 @@ component Page
         option "A" value="a"
       input type="date" value=day appearance=plain font-size=size line-height=lead aria-label="day"
       text "unheld" font-size=size line-height=(off ? 2 : none) font-weight=(off ? 600 : none)
+      view
+        view z-index=layer testId="unapplied"
+      column position="relative"
+        view position="relative" z-index=layer testId="layered"
+        view position="relative" z-index=lift testId="lift"
+        view position="relative" z-index=flat testId="flat"
+        view position="relative" z-index=top testId="top"
+        view position="relative" z-index=far testId="far"
 `;
 
 for (const how of ['js', 'rust']) chromeTest(`adopting a link, a head and bound rows ${how === 'js' ? "Bun's renderer" : 'the render host'} served writes nothing`, async () => {
@@ -269,6 +286,11 @@ for (const how of ['js', 'rust']) chromeTest(`adopting a link, a head and bound 
         return [fill('shaded'), href('again'), fill('toned'), href('instance')];
       });
       expect([how, named]).toEqual([how, ['shade', 'shade', 'literal', 'icon']]);
+      const layers = () => page.evaluate(() => ['unapplied', 'layered', 'lift', 'flat', 'top', 'far'].map(id => {
+        const box = document.querySelector(`[data-testid="${id}"]`);
+        return [box.getAttribute('data-exact-zi'), getComputedStyle(box).zIndex];
+      }));
+      expect([how, await layers()]).toEqual([how, [['20', '20'], ['20', '20'], ['5', '5'], [null, 'auto'], ['2147483645', '2147483645'], [null, 'auto']]]);
       // The adopted head and rows follow their state: the served comment is the head's, the lowered rows give
       // way to their arm's class, and the angle is the bound one.
       await page.getByTestId('press').click();
@@ -279,6 +301,7 @@ for (const how of ['js', 'rust']) chromeTest(`adopting a link, a head and bound 
           [...document.querySelector('[data-testid="page"]').childNodes].filter(n => n.nodeType !== 1).map(n => n.nodeType)];
       });
       expect([how, shown]).toEqual([how, ['rgb(0, 122, 255)', '600', '', '45deg', [8]]]);
+      expect([how, await layers()]).toEqual([how, [['31', '31'], ['31', '31'], [null, 'auto'], ['7', '7'], ['2147483645', '2147483645'], [null, 'auto']]]);
     } finally { await browser.close(); server.stop(true); }
   }, { 'assets/caltrain.png': readFileSync(resolve(import.meta.dir, '../../apps/caltrain/assets/caltrain.png')) }, {}, how);
 }, 240000);
@@ -396,13 +419,15 @@ for (const how of ['js', 'rust']) chromeTest(`literal SVG ids after a keyed list
 // Rows that wait for a later slice of adoption are decided by their served paint summaries (paint.js `paintWait`). A
 // filled button that a bound `disabled` dims stacks by the host's policy, which its summary says: the passes before it
 // adopts leave its served `data-exact-policy` and `isolation` alone. A row that a bound `opacity` stacks says so
-// beside a `z-index` that does not apply to it, and is given no `isolation` to trap its child's.
+// beside a `z-index` that does not apply to it, and is given no `isolation` to trap its child's. A row with a bound
+// `z-index` is served the attribute the paint pass reads once the row adopts.
 const WAITING = `routes nav
   home "/" render=build activate=idle
 
 component Page
   state off = true
   state fade = 0.5
+  state layer = 3
   state items = ${JSON.stringify(Array.from({ length: 80 }, (_, i) => `r${i}`))}
   view
     column
@@ -410,6 +435,9 @@ component Page
         for item in items key=item
           view opacity=fade z-index=1 height=2
             view position="absolute" z-index=-1 width=2 height=2
+      column
+        for item in items key=item
+          view position="relative" z-index=layer height=1
       for item in items key=item
         button item disabled=off buttonStyle="filled"
 `;

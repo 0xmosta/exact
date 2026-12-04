@@ -13,9 +13,9 @@ pub(crate) struct Table(
 );
 
 impl Table {
-    /// Node `node`'s runtime writes `name` beside its bound style row `row`: a mark, or the property a bound font
-    /// size keeps a text style's fill in, `shell` where that fill is conditional on the control's shell. In the
-    /// order the runtime's bindings run.
+    /// Node `node`'s runtime writes `name` beside its bound style row `row`: a mark, a bound z-index's
+    /// `data-exact-zi`, or the property a bound font size keeps a text style's fill in, `shell` where that fill
+    /// is conditional on the control's shell. In the order the runtime's bindings run.
     pub(crate) fn bind(&mut self, node: u32, row: u16, name: &str, shell: bool) {
         let bound = self.1.entry(node).or_default();
         if !bound.iter().any(|(r, n, _)| *r == row && n == name) {
@@ -158,6 +158,29 @@ mod tests {
             !bare.contains("--exact-style-") && !bare.contains("data-exact-top-width"),
             "{bare}"
         );
+    }
+
+    /// A bound `z-index` is served as the runtime writes it for the paint pass (`data-exact-zi`): the integer the
+    /// node holds, clamped as the paint summary's, whether or not it applies to the box. `auto` and a value the
+    /// row does not take are no attribute.
+    #[test]
+    fn a_served_element_carries_its_bound_z_index() {
+        let (root, bare) = served(
+            "component App\n  state layer = 20\n  state top = 2147483647\n  state flat = \"auto\"\n  state far = 3000000000\n  view\n    column\n      view position=\"relative\" z-index=layer testId=\"layered\"\n      view position=\"relative\" z-index=top testId=\"top\"\n      view position=\"relative\" z-index=flat testId=\"flat\"\n      view position=\"relative\" z-index=far testId=\"far\"\n      view\n        view z-index=layer testId=\"unapplied\"\n",
+        );
+        let z = |id: &str| {
+            let at = root.find(&format!(" data-testid=\"{id}\"")).unwrap();
+            let tag = &root[root[..at].rfind('<').unwrap()..at + root[at..].find('>').unwrap()];
+            let z = tag.split_once(" data-exact-zi=\"")?.1;
+            Some(z[..z.find('"')?].to_string())
+        };
+        let served: Vec<_> = ["layered", "top", "flat", "far", "unapplied"]
+            .map(z)
+            .into_iter()
+            .map(|z| z.unwrap_or_default())
+            .collect();
+        assert_eq!(served, ["20", "2147483645", "", "", "20"], "{root}");
+        assert!(!bare.contains("data-exact-zi"), "{bare}");
     }
 
     /// A row that waits to adopt is decided by its served paint summary, which says that a bound row makes it

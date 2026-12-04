@@ -15,9 +15,10 @@ pub struct NodeMarks {
     /// Its static `data-` attributes.
     pub attrs: Vec<(String, String)>,
     /// What the runtime writes beside a bound style row, by the row and in the runtime's order: a mark
-    /// (`data-exact-top-width`), or the property a bound font size keeps a text style's fill in
-    /// (`--exact-style-line-height`). The flag says that fill is conditional on the control's shell
-    /// (`css::text_style::SHELL_LEADING`), which the runtime decides from the node's literal rows.
+    /// (`data-exact-top-width`), a bound z-index's attribute (`data-exact-zi`), or the property a bound font
+    /// size keeps a text style's fill in (`--exact-style-line-height`). The flag says that fill is conditional
+    /// on the control's shell (`css::text_style::SHELL_LEADING`), which the runtime decides from the node's
+    /// literal rows.
     pub bound: Vec<(u16, String, bool)>,
     /// Whether the runtime writes the element's `id` from a binding.
     pub id: bool,
@@ -48,6 +49,17 @@ pub fn unnamed_digest(plan: &Plan) -> Option<String> {
         plan.app_id.clear();
         plan_digest(&plan)
     })
+}
+
+/// A node's declared `z-index` as the paint pass keeps it (paint.js: `data-exact-zi`, and a paint summary's):
+/// clamped to ±`paint_order::Z_MAX`, whether or not it applies to the box, and `None` for `auto`.
+pub(crate) fn z_index(style: &exact_kernel::StyleProps) -> Option<i32> {
+    use exact_kernel::paint_order::Z_MAX;
+    let declared = style.mask.has(exact_kernel::StyleId::ZIndex);
+    style
+        .z_index
+        .filter(|_| declared)
+        .map(|z| z.clamp(-Z_MAX, Z_MAX))
 }
 
 impl NodeTables {
@@ -170,7 +182,8 @@ impl NodeTables {
     /// (host/web-js `rows.rs` `style_row`), as `node` holds them. A mark is there while its row is declared,
     /// a clear included, and `data-exact-hidden` while the display is `none`; rows that share a mark share
     /// one answer, which is there while any of them says so. A bound font size adds to `style` the property
-    /// its text style's fill is kept in, and a filled row that holds nothing is written as that property.
+    /// its text style's fill is kept in, and a filled row that holds nothing is written as that property. A
+    /// bound `z-index` is `data-exact-zi` with its integer ([`z_index`]), which paint.js reads.
     pub fn write(
         &self,
         site: u32,
@@ -207,6 +220,11 @@ impl NodeTables {
                     style.push_str(&format!("{filled}:var({name});"));
                 }
                 style.push_str(&format!("{name}:{value};"));
+            } else if name == "data-exact-zi" {
+                attrs.retain(|(n, _)| n != name);
+                if let Some(z) = z_index(node.style) {
+                    attrs.push((name.clone(), Some(z.to_string())));
+                }
             } else if !bound[..at].iter().any(|(_, earlier, _)| earlier == name) {
                 attrs.retain(|(n, _)| n != name);
                 if bound.iter().any(|(row, n, _)| n == name && says(*row)) {
