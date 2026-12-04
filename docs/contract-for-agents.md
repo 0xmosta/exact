@@ -5595,6 +5595,12 @@ folded, even if `start_url` is a detail. Beside the list the detail is shown wit
 UIKit keeps the tab bar and collapses the columns in a compact window.
 On iPad this also works on an untabbed first route. UIKit chooses the column
 width, including for a custom primary without a list.
+An iPad outside a tab also splits a first route that holds a list whose rows push,
+without `navigationSplit`. It keeps that stack pushed at every width when the list
+is a grid of columns: `display="grid"` with two or more `grid-template-columns`
+tracks, an `auto-fill` or `auto-fit` repeat, or `grid-auto-flow="column"` (or
+`"column dense"`). A grouped list is never a grid of columns. To split a grid, write
+`navigationSplit="split"` or a column width on its route.
 Use `navigationSplit="none"` to keep a stack at every width. [Navigation stack](recipes/navigation-stack.md)
 
 On the web, across two viewport segments side by side, a stack that splits shows its list

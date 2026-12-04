@@ -2550,6 +2550,16 @@ build refuses a lock that lowers a dependency of the Android shell
 (`Gradle lock lowers shell dependency`), naming the declaration, the locked version and
 the command that refreshes the locks: `--write-locks`.
 
+When `bun exact.mjs update` or `new <path> --update` pins an app whose `app.json` declares
+Android and whose directory has a `gradle.lockfile` to another Exact commit, it prints a
+notice to run `bun exact.mjs android --write-locks` if a watched file differs between the
+two commits, even by a comment, or if the two cannot be compared (the previous `exact.mjs`
+records no commit, for example). The watched files are Exact's `.gradle`, `.gradle.kts`,
+`.toml`, `gradle.properties` and `gradle-wrapper.properties` files under `host/android/`,
+each bundled package's `android/exact.json`, and Exact's Android packager and
+dependency-selection scripts. The notice runs no Gradle and leaves the exit status alone;
+packaging still catches a dependency change that a third-party package or the plan makes.
+
 `--split-bake` on a signed production build (`--bundle`, or `--release` with an
 upload key and `EXACT_UPDATE_TRUST=production`) links the bake into a separate
 image instead of the Canvas library where the host supports it, so Cargo can reuse the
