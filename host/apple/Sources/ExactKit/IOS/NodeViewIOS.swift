@@ -1137,7 +1137,7 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
     }
     func applyStyle(_ s: NodeStyle) {
         defer { presenter?.noteOwedText(self) }
-        defer { video?.update(); layoutContent(); applyCssVisibility(); if columnRecord?.columns.isEmpty == false { layoutColumnRules() } }
+        defer { video?.update(); layoutContent(); applyCssVisibility() }
         let origin = style["transform_origin"]
         let old = style
         style = s
@@ -1251,6 +1251,7 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
         if materialView != nil, scroll == nil { rehomeMaterialChildren() }
         syncGlassGroup()
         settleVibrancy()
+        if columnRecord?.columns.isEmpty == false { layoutColumnRules() }
     }
 
     var scrollWaits: Bool { swipeOwner && !scrollNeeded && !handlers.contains("scroll") && !handlers.contains("scrollend") }
