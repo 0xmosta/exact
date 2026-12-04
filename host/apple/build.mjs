@@ -52,7 +52,8 @@ import { dylibArgs, keptModules } from './modules.mjs';
 import { gathered, nativeIntentModule, launchIntentModule, pressesTools, swiftPMImports } from './intents.mjs';
 import { appleLinkArgs, embedLibrary, prepareLibrary } from '../../scripts/package-libraries.mjs';
 import { quiet, quietFor } from './quiet.mjs';
-import { keptCrates } from '../../scripts/kept-crates.mjs'; import { acquireSlot, applyScaledBuildJobs } from '../../scripts/build-slots.mjs';
+import { keptCrates } from '../../scripts/kept-crates.mjs';
+import { acquireSlotWith, applyScaledBuildJobs } from '../../scripts/build-slots.mjs';
 import { appleCargo, stableLlvmToolsFault } from '../../scripts/cargo-check.mjs';
 import { linkedPlanArgs, placeLinkedPlan } from '../../scripts/linked-plan.mjs';
 import { fitReservedPlan, repackBase, repackReceipt, reservedPlan } from './native-extras.mjs';
@@ -633,14 +634,15 @@ async function main(args, lockHeld = false) {
   // the Keychain group (LLP 1126.001 WP13); tvOS has none of them.
   let widgets = !tv && (ios ? hasEntries(app) : platformWidgetEntries(app, 'macos').length > 0);
   // Another build may take the claim first after that wait: this one waits again rather than refusing as busy.
-  const release = lockHeld ? () => {} : awaitBuildOutput(app, appleArtifacts(app, { optimize }).lock, () => console.error(`waiting for the Apple build of ${app.name} already running`));
-  const cleanup = [], beside = [], background = []; let aborted = false, stopPackages = () => {}, buildSlot = null; // what to remove, and the steps started beside the build, when it ends
+  let release = lockHeld ? () => {} : awaitBuildOutput(app, appleArtifacts(app, { optimize }).lock, () => console.error(`waiting for the Apple build of ${app.name} already running`));
+  const cleanup = [], beside = [], background = []; let aborted = false, stopPackages = () => {}; // what to remove, and the steps started beside the build, when it ends
   try {
   if (!forceRebuild && chosenSim && canFastSimulatorRun(args, { ios, device, tv, ipa, unsigned, production: process.env.EXACT_UPDATE_TRUST === 'production', distribution, packaged, gallery })) {
     const fast = await tryFastSimulatorRun({ app, dev: chosenSim, args, launchEnv, install });
     if (fast.handled) return;
   }
-  buildSlot = await acquireSlot('native-build', { label: `${app.name} (${tv ? 'tvos' : ios ? 'ios' : 'macos'})`, worktree: app.dir });
+  // A machine-wide native-build slot, freed with the claim on this app's output once its products are placed.
+  release = await acquireSlotWith('native-build', release, { label: `${app.name} (${tv ? 'tvos' : ios ? 'ios' : 'macos'})`, worktree: app.dir });
   const crate = app.crate(ios ? 'ios' : 'macos');
   const modules = app.modulesFor(tv ? 'tvos' : ios ? 'ios' : 'macos', tv ? 'ios' : undefined); // tvOS builds the iOS shell’s Swift sources.
   const gpuCrate = app.crate('gpu');
@@ -683,9 +685,14 @@ async function main(args, lockHeld = false) {
   // when Xcode's Metal toolchain is installed.
   const svgFilterBuilt = ios ? svgFilterLibrary(sdkName, compiled.ios, resolve(webBuildDir, svgFilterLibraryName)) : null;
   // No SDKROOT: each Cargo call asks xcrun for its target's own (scripts/cargo-check.mjs `appleCargo`).
+  // Several native builds at once divide the CPUs among them.
   const { env: cargoEnv, jobs: scaledJobs } = applyScaledBuildJobs({
-    ...developmentBuildEnv(), EXACT_WATCH_SYNC: ios && !tv && watchSyncSelected(app) ? '1' : '0', EXACT_WIDGET_GALLERY: gallery ? '1' : '0',
-    EXACT_APPLE_EXTENSIONS: [...packaged].join(','), MACOSX_DEPLOYMENT_TARGET: ios ? process.env.MACOSX_DEPLOYMENT_TARGET || HOST_MACOS : targets.macos,
+    ...developmentBuildEnv(),
+    EXACT_WATCH_SYNC: ios && !tv && watchSyncSelected(app) ? '1' : '0',
+    EXACT_WIDGET_GALLERY: gallery ? '1' : '0',
+    EXACT_APPLE_EXTENSIONS: [...packaged].join(','),
+    // An iOS build's Mac side is its build scripts and proc macros: the host's target, as every cargo call's.
+    MACOSX_DEPLOYMENT_TARGET: ios ? process.env.MACOSX_DEPLOYMENT_TARGET || HOST_MACOS : targets.macos,
     ...(ios ? tv ? { TVOS_DEPLOYMENT_TARGET: compiled.ios } : { IPHONEOS_DEPLOYMENT_TARGET: compiled.ios } : {}),
   });
   const built = () => ({ target: destination, trust: cargoEnv.EXACT_UPDATE_TRUST, signing: sha1 && sha1 !== '-' ? sha1 : 'ad-hoc' }); // `--json`'s object (help.mjs `jsonBuilt`)
@@ -1394,7 +1401,7 @@ async function main(args, lockHeld = false) {
     }
   };
   await (device ? place() : (await import('../../scripts/agent-launch.mjs')).simulatorApps(dev.udid, bundles.flatMap(([, kind]) => kind === 'clip' ? [] : [kind === 'host' ? `${app.id}.host` : app.id]), place, { name: dev.name }));
-  } finally { aborted = true; stopPackages(); for (const step of beside) step.stop(); await Promise.allSettled(background); for (const path of cleanup.reverse()) rmSync(path, { recursive: true, force: true }); buildSlot?.release(); release(); }
+  } finally { aborted = true; stopPackages(); for (const step of beside) step.stop(); await Promise.allSettled(background); for (const path of cleanup.reverse()) rmSync(path, { recursive: true, force: true }); release(); }
 }
 
 /** `--test`: the Swift host tests (LLP 1033 D4a). They link `ExactKit`,

@@ -1,20 +1,23 @@
-// Machine-wide OS-backed concurrency slots and single-flight build deduplication.
+// Machine-wide slots that bound how many native builds and simulator boots run at once.
 //
-// Each slot is an OS file lock (flock on macOS/Linux, LockFileEx on Windows via
-// host/web/build-lock.mjs), so a crashed or SIGKILLed process releases its slot
-// immediately with no daemon and no stale lockfile. Diagnostic owner metadata sits
-// beside the lock and is reported only while the OS lock is live.
+// Each slot is an OS file lock (flock on macOS and Linux, LockFileEx on Windows, through
+// host/web/build-lock.mjs), so a process that crashes or is killed frees its slot with no daemon
+// and no stale lock file. An owner file beside the lock names the holder for a waiter's message; it
+// is read only while the lock is held.
 //
-// Re-entrancy: a process holding a slot exports its pool in EXACT_HELD_SLOTS so a
-// nested build script it spawns never deadlocks on its parent's slot.
+// Holds of one pool within a process share that process's slot and free it when the last ends.
+// While it is held through `process.env`, the pool's token is in EXACT_HELD_SLOTS, so a build
+// script the holder spawns shares the slot rather than waiting on its parent.
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { availableParallelism, cpus, homedir, totalmem } from 'node:os';
+import { availableParallelism, homedir, totalmem } from 'node:os';
 import { resolve } from 'node:path';
 import { lockHeld, takeLock } from '../host/web/build-lock.mjs';
 
 const HELD_ENV = 'EXACT_HELD_SLOTS';
 const POLL_MS = 50;
+const GiB = 1024 ** 3;
+const MINUTE = 60_000;
 const SLEEP_BUF = new Int32Array(new SharedArrayBuffer(4));
 
 const sleepSync = (ms) => { Atomics.wait(SLEEP_BUF, 0, 0, Math.max(1, ms)); };
@@ -22,7 +25,6 @@ const sleepAsync = (ms, signal) => new Promise((done, reject) => {
   if (signal?.aborted) return reject(abortError(signal));
   const onAbort = () => { clearTimeout(timer); reject(abortError(signal)); };
   const timer = setTimeout(() => { signal?.removeEventListener('abort', onAbort); done(); }, Math.max(1, ms));
-  timer.unref?.();
   signal?.addEventListener('abort', onAbort, { once: true });
 });
 
@@ -32,28 +34,33 @@ function abortError(signal) {
   return Object.assign(new Error(typeof reason === 'string' && reason ? reason : 'slot wait aborted'), { name: 'AbortError', code: 'ABORT_ERR' });
 }
 
-const poolDefaults = {
+// `waitMs` is how long a waiter goes without any slot changing hands before it gives up: a cold build
+// of a large app takes about 15 minutes, and a simulator boot is given up after 10 (devices.mjs).
+const pools = {
   'native-build': {
     envVar: 'EXACT_MAX_NATIVE_BUILDS',
-    cap: (mem = totalmem()) => Math.max(1, Math.min(3, Math.floor(mem / (16 * 1024 ** 3)))),
+    cap: (mem) => Math.max(1, Math.min(3, Math.floor(mem / (16 * GiB)))),
+    waitMs: 30 * MINUTE,
   },
   'sim-boot': {
     envVar: 'EXACT_MAX_SIM_BOOTS',
-    cap: () => 2,
+    cap: (mem) => (mem <= 16 * GiB ? 1 : 2),
+    waitMs: 15 * MINUTE,
   },
 };
 
-/** Root directory for OS slot locks and single-flight markers. */
+/** The directory of the slot locks: `EXACT_SLOTS_DIR`, else `~/.cache/exact/slots`. */
 export function slotsRoot(env = process.env) {
   const raw = env.EXACT_SLOTS_DIR || resolve(env.HOME ?? homedir(), '.cache/exact/slots');
   mkdirSync(raw, { recursive: true });
   try { return realpathSync(raw); } catch { return resolve(raw); }
 }
 
-/** Configured capacity for `pool` (0 disables gating for that pool). */
+/** How many slots `pool` has: `cap`, else the pool's variable, else its default for this machine's
+ *  memory. 0 turns the limit off. */
 export function slotCap(pool, { env = process.env, totalMem = totalmem(), cap } = {}) {
   if (cap !== undefined) return Math.max(0, Math.floor(Number(cap)));
-  const spec = poolDefaults[pool];
+  const spec = pools[pool];
   const raw = spec ? env[spec.envVar] : undefined;
   if (raw !== undefined && raw !== '') {
     const parsed = Number.parseInt(String(raw), 10);
@@ -62,23 +69,15 @@ export function slotCap(pool, { env = process.env, totalMem = totalmem(), cap } 
   return spec ? spec.cap(totalMem) : 1;
 }
 
-const heldToken = (root, pool) => `${root}::${pool}`;
+// A token names the pool and a digest of the slot directory, so it never holds the separator.
+const heldToken = (root, pool) => `${pool}@${createHash('sha256').update(root).digest('hex').slice(0, 16)}`;
+const heldSet = (env) => new Set(String(env[HELD_ENV] ?? '').split(',').filter(Boolean));
 
-function heldSet(env = process.env) {
-  return new Set(String(env[HELD_ENV] ?? '').split(',').map((s) => s.trim()).filter(Boolean));
-}
-
-function addHeldEnv(token) {
+function setHeld(token, held) {
   const tokens = heldSet(process.env);
-  if (tokens.has(token)) return () => {};
-  tokens.add(token);
-  process.env[HELD_ENV] = [...tokens].join(',');
-  return () => {
-    const next = heldSet(process.env);
-    next.delete(token);
-    if (next.size) process.env[HELD_ENV] = [...next].join(',');
-    else delete process.env[HELD_ENV];
-  };
+  if (held) tokens.add(token); else tokens.delete(token);
+  if (tokens.size) process.env[HELD_ENV] = [...tokens].join(',');
+  else delete process.env[HELD_ENV];
 }
 
 function writeOwner(path, owner) {
@@ -96,19 +95,18 @@ function readOwner(path) {
 }
 
 const slotPaths = (root, pool, index) => ({
-  dir: resolve(root, pool),
   lock: resolve(root, pool, `slot-${index}.lock`),
   owner: resolve(root, pool, `slot-${index}.owner.json`),
 });
 
-/** Live owners currently holding slots in `pool`. */
+/** The processes holding slots of `pool` now, with what each owner file says of them. */
 export function liveSlotHolders(pool, { env = process.env, cap } = {}) {
   const root = slotsRoot(env);
-  const limit = slotCap(pool, { env, cap });
   const dir = resolve(root, pool);
   if (!existsSync(dir)) return [];
   const indices = new Set();
-  for (let i = 0; i < limit; i++) indices.add(i);
+  for (let i = 0; i < slotCap(pool, { env, cap }); i++) indices.add(i);
+  // A slot past the cap is one a holder took under a larger cap.
   try {
     for (const name of readdirSync(dir)) {
       const m = /^slot-(\d+)\.lock$/.exec(name);
@@ -118,7 +116,8 @@ export function liveSlotHolders(pool, { env = process.env, cap } = {}) {
   const holders = [];
   for (const index of [...indices].sort((a, b) => a - b)) {
     const { lock, owner } = slotPaths(root, pool, index);
-    if (!lockHeld(lock, { exclusive: true })) continue;
+    // A shared probe: it fails only against a holder's exclusive lock, never against another probe.
+    if (!lockHeld(lock)) continue;
     const meta = readOwner(owner);
     holders.push({
       slot: index,
@@ -131,19 +130,41 @@ export function liveSlotHolders(pool, { env = process.env, cap } = {}) {
   return holders;
 }
 
-/** Number of slots in `pool` currently held by live processes. */
+/** How many slots of `pool` live processes hold. */
 export function activeSlotCount(pool, options = {}) {
   return liveSlotHolders(pool, options).length;
 }
 
 function formatHolders(holders) {
   if (!holders.length) return 'another process';
-  return holders.map((h) => `${h.label}${h.pid ? ` (pid ${h.pid})` : ''}`).join(', ');
+  return holders.map((h) => `${h.label}${h.pid ? ` (pid ${h.pid}${h.worktree ? ` in ${h.worktree}` : ''})` : ''}`).join(', ');
 }
 
-function tryClaimPoolSlot(root, pool, limit, { label, worktree }) {
-  const dir = resolve(root, pool);
-  mkdirSync(dir, { recursive: true });
+// This process's holds by token: the slot, how many holds share it, and how many of them hold it
+// through `process.env` (which exports the token while any does).
+const local = new Map();
+
+function share(token, entry, env) {
+  entry.count++;
+  const exported = env === process.env;
+  if (exported && entry.exported++ === 0) setHeld(token, true);
+  let released = false;
+  return {
+    pool: entry.pool,
+    slot: entry.slot,
+    inherited: entry.count > 1,
+    disabled: false,
+    release() {
+      if (released) return;
+      released = true;
+      if (exported && --entry.exported === 0) setHeld(token, false);
+      if (--entry.count === 0) { local.delete(token); entry.free(); }
+    },
+  };
+}
+
+function tryClaim(root, pool, limit, { label, worktree }) {
+  mkdirSync(resolve(root, pool), { recursive: true });
   for (let i = 0; i < limit; i++) {
     const { lock, owner } = slotPaths(root, pool, i);
     let unlock;
@@ -153,237 +174,112 @@ function tryClaimPoolSlot(root, pool, limit, { label, worktree }) {
       if (error?.code === 'ELOCKED') continue;
       throw error;
     }
-    const meta = {
-      pid: process.pid,
-      label: label || pool,
-      worktree: worktree || process.cwd(),
-      pool,
-      slot: i,
-      started: new Date().toISOString(),
-    };
-    writeOwner(owner, meta);
-    const restoreEnv = addHeldEnv(heldToken(root, pool));
-    let released = false;
+    writeOwner(owner, { pid: process.pid, label, worktree, pool, slot: i, started: new Date().toISOString() });
     return {
       pool,
       slot: i,
-      inherited: false,
-      disabled: false,
-      release() {
-        if (released) return;
-        released = true;
-        try {
-          const current = readOwner(owner);
-          if (current?.pid === process.pid) rmSync(owner, { force: true });
-        } catch {}
-        try { unlock(); } finally { restoreEnv(); }
+      count: 0,
+      exported: 0,
+      free() {
+        try { if (readOwner(owner)?.pid === process.pid) rmSync(owner, { force: true }); } catch {}
+        unlock();
       },
     };
   }
   return null;
 }
 
-function bypassLease(pool, { inherited = false, disabled = false }) {
-  return { pool, slot: null, inherited, disabled, release() {} };
+const bypassLease = (pool, { inherited = false, disabled = false }) => ({ pool, slot: null, inherited, disabled, release() {} });
+
+// One wait for a slot, shared by the sync and async forms: `attempt()` returns `{ lease }` once it
+// has one, else `{ delay }` before the next attempt, and throws when the wait has gone on too long.
+function waitFor(pool, { label = pool, worktree = process.cwd(), cap, env = process.env, waitMs, say = (line) => console.error(line) }) {
+  const limit = slotCap(pool, { env, cap });
+  if (limit <= 0) return { attempt: () => ({ lease: bypassLease(pool, { disabled: true }) }) };
+  const root = slotsRoot(env), token = heldToken(root, pool);
+  const patience = waitMs ?? pools[pool]?.waitMs ?? 30 * MINUTE;
+  let seen = null, since = Date.now();
+  return {
+    attempt() {
+      const held = local.get(token);
+      if (held) return { lease: share(token, held, env) };
+      if (heldSet(env).has(token)) return { lease: bypassLease(pool, { inherited: true }) };
+      const claimed = tryClaim(root, pool, limit, { label, worktree });
+      if (claimed) { local.set(token, claimed); return { lease: share(token, claimed, env) }; }
+      const holders = liveSlotHolders(pool, { env, cap: limit });
+      if (seen === null) say(`build-slot: waiting for ${pool} (${holders.length}/${limit} held: ${formatHolders(holders)})`);
+      // The wait gives up only after no slot has changed hands for `patience`, so a queue that moves never times out.
+      const now = Date.now(), current = holders.map((h) => `${h.slot}:${h.pid}:${h.started}`).join(',');
+      if (current !== seen) { seen = current; since = now; }
+      if (now - since >= patience) {
+        throw Object.assign(
+          new Error(`build-slot: no ${pool} slot came free in ${patience >= MINUTE ? `${Math.round(patience / MINUTE)} min` : `${patience} ms`}; held by ${formatHolders(holders)}. Stop a holder that is stuck, or raise ${pools[pool]?.envVar ?? 'the cap'} (0 turns the limit off).`),
+          { code: 'ESLOT_TIMEOUT', pool, holders },
+        );
+      }
+      return { delay: Math.min(POLL_MS, since + patience - now) };
+    },
+  };
 }
 
-/** Synchronously acquire a slot in `pool`, waiting until one frees or `waitMs` elapses. */
-export function acquireSlotSync(pool, {
-  label = pool,
-  worktree = process.cwd(),
-  cap,
-  env = process.env,
-  waitMs = Infinity,
-  say = (line) => console.error(line),
-} = {}) {
-  const limit = slotCap(pool, { env, cap });
-  if (limit <= 0) return bypassLease(pool, { disabled: true });
-  const root = slotsRoot(env);
-  if (heldSet(env).has(heldToken(root, pool))) return bypassLease(pool, { inherited: true });
-  const deadline = Number.isFinite(waitMs) ? Date.now() + waitMs : Infinity;
-  let told = false;
-  while (true) {
-    const claimed = tryClaimPoolSlot(root, pool, limit, { label, worktree });
-    if (claimed) return claimed;
-    const holders = liveSlotHolders(pool, { env, cap: limit });
-    if (Date.now() >= deadline) {
-      throw Object.assign(
-        new Error(`build-slot: timed out waiting for ${pool} (${holders.length}/${limit} held: ${formatHolders(holders)})`),
-        { code: 'ESLOT_TIMEOUT', pool, holders },
-      );
-    }
-    if (!told) {
-      told = true;
-      say(`build-slot: waiting for ${pool} (${Math.max(holders.length, limit)}/${limit} held: ${formatHolders(holders)})`);
-    }
-    sleepSync(Math.min(POLL_MS, Math.max(1, deadline - Date.now())));
+/** A slot of `pool`, waiting until one frees. It gives up when no slot has changed hands for
+ *  `waitMs` (by default 30 minutes for a native build and 15 for a simulator boot). */
+export function acquireSlotSync(pool, options = {}) {
+  const wait = waitFor(pool, options);
+  for (;;) {
+    const { lease, delay } = wait.attempt();
+    if (lease) return lease;
+    sleepSync(delay);
   }
 }
 
-/** Asynchronously acquire a slot in `pool`, supporting AbortSignal cancellation. */
-export async function acquireSlot(pool, {
-  label = pool,
-  worktree = process.cwd(),
-  cap,
-  env = process.env,
-  waitMs = Infinity,
-  signal,
-  say = (line) => console.error(line),
-} = {}) {
-  if (signal?.aborted) throw abortError(signal);
-  const limit = slotCap(pool, { env, cap });
-  if (limit <= 0) return bypassLease(pool, { disabled: true });
-  const root = slotsRoot(env);
-  if (heldSet(env).has(heldToken(root, pool))) return bypassLease(pool, { inherited: true });
-  const deadline = Number.isFinite(waitMs) ? Date.now() + waitMs : Infinity;
-  let told = false;
-  while (true) {
+/** `acquireSlotSync`, waiting without blocking, and ending the wait when `signal` aborts. */
+export async function acquireSlot(pool, { signal, ...options } = {}) {
+  const wait = waitFor(pool, options);
+  for (;;) {
     if (signal?.aborted) throw abortError(signal);
-    const claimed = tryClaimPoolSlot(root, pool, limit, { label, worktree });
-    if (claimed) return claimed;
-    const holders = liveSlotHolders(pool, { env, cap: limit });
-    if (Date.now() >= deadline) {
-      throw Object.assign(
-        new Error(`build-slot: timed out waiting for ${pool} (${holders.length}/${limit} held: ${formatHolders(holders)})`),
-        { code: 'ESLOT_TIMEOUT', pool, holders },
-      );
-    }
-    if (!told) {
-      told = true;
-      say(`build-slot: waiting for ${pool} (${Math.max(holders.length, limit)}/${limit} held: ${formatHolders(holders)})`);
-    }
-    await sleepAsync(Math.min(POLL_MS, Math.max(1, deadline - Date.now())), signal);
+    const { lease, delay } = wait.attempt();
+    if (lease) return lease;
+    await sleepAsync(delay, signal);
   }
 }
 
-/** Run synchronous `fn(lease)` while holding a slot in `pool`. */
+/** A slot of `pool` and `release` ended by one call: the slot first, then `release`, once. A build
+ *  makes the call when its products are in place, so a launch after it (`--run`, `--logs`) holds no slot. */
+export async function acquireSlotWith(pool, release, options) {
+  const lease = await acquireSlot(pool, options);
+  let held = true;
+  return () => {
+    if (!held) return;
+    held = false;
+    try { lease.release(); } finally { release(); }
+  };
+}
+
+/** `fn(lease)` while holding a slot of `pool`. */
 export function withSlotSync(pool, options, fn) {
   if (typeof options === 'function') { fn = options; options = {}; }
   const lease = acquireSlotSync(pool, options);
   try { return fn(lease); } finally { lease.release(); }
 }
 
-/** Run async `fn(lease)` while holding a slot in `pool`. */
+/** `await fn(lease)` while holding a slot of `pool`. */
 export async function withSlot(pool, options, fn) {
   if (typeof options === 'function') { fn = options; options = {}; }
   const lease = await acquireSlot(pool, options);
   try { return await fn(lease); } finally { lease.release(); }
 }
 
-/** Compute per-build parallelism when multiple native builds share the machine, or null when solo. */
-export function scaledBuildJobs({
-  pool = 'native-build',
-  env = process.env,
-  cpuCount = typeof availableParallelism === 'function' ? availableParallelism() : cpus().length,
-  active,
-  cap,
-} = {}) {
+/** The jobs each native build gets when several hold slots (the CPUs divided among them), or null for one. */
+export function scaledBuildJobs({ pool = 'native-build', env = process.env, cpuCount = availableParallelism(), active, cap } = {}) {
   const concurrent = active ?? activeSlotCount(pool, { env, cap });
   if (concurrent <= 1) return null;
   return Math.max(1, Math.floor(Math.max(1, cpuCount) / concurrent));
 }
 
-/** Apply scaled Cargo job cap to `env` unless the caller already pinned CARGO_BUILD_JOBS. */
+/** `env` with `CARGO_BUILD_JOBS` set to `scaledBuildJobs`, unless it already names a value. */
 export function applyScaledBuildJobs(env, options = {}) {
   const jobs = scaledBuildJobs({ ...options, env: options.slotEnv ?? process.env });
   if (jobs == null || env.CARGO_BUILD_JOBS) return { env, jobs };
   return { env: { ...env, CARGO_BUILD_JOBS: String(jobs) }, jobs };
-}
-
-function inflightPaths(root, key) {
-  const digest = createHash('sha256').update(String(key)).digest('hex').slice(0, 32);
-  const dir = resolve(root, 'inflight');
-  return {
-    dir,
-    digest,
-    lock: resolve(dir, `${digest}.lock`),
-    owner: resolve(dir, `${digest}.owner.json`),
-  };
-}
-
-/**
- * Single-flight execution for a cacheable artifact `key`:
- * 1. Check cache immediately without locking.
- * 2. Take the per-key OS lock (waiting if another worktree is already building it).
- * 3. Re-check cache after acquiring the lock; only run `build()` on a second miss.
- */
-export async function singleFlight(key, {
-  check,
-  build,
-  label = String(key),
-  worktree = process.cwd(),
-  env = process.env,
-  waitMs = Infinity,
-  signal,
-  say = (line) => console.error(line),
-} = {}) {
-  if (signal?.aborted) throw abortError(signal);
-  const fast = await check();
-  if (fast != null && fast !== false) return { hit: true, waited: false, value: fast };
-  const root = slotsRoot(env);
-  const { dir, lock, owner } = inflightPaths(root, key);
-  mkdirSync(dir, { recursive: true });
-  const deadline = Number.isFinite(waitMs) ? Date.now() + waitMs : Infinity;
-  let unlock = null, waited = false, told = false;
-  while (!unlock) {
-    if (signal?.aborted) throw abortError(signal);
-    try {
-      unlock = takeLock(lock, { waitMs: 0 });
-    } catch (error) {
-      if (error?.code !== 'ELOCKED') throw error;
-      waited = true;
-      const meta = readOwner(owner);
-      const who = meta ? `${meta.label}${meta.pid ? ` (pid ${meta.pid})` : ''}` : 'another build';
-      if (Date.now() >= deadline) {
-        throw Object.assign(new Error(`single-flight: timed out waiting for ${label} (held by ${who})`), { code: 'ESLOT_TIMEOUT', key });
-      }
-      if (!told) {
-        told = true;
-        say(`single-flight: waiting for ${label} (building in ${who})`);
-      }
-      await sleepAsync(Math.min(POLL_MS, Math.max(1, deadline - Date.now())), signal);
-    }
-  }
-  writeOwner(owner, { pid: process.pid, key: String(key), label, worktree, started: new Date().toISOString() });
-  try {
-    const again = await check();
-    if (again != null && again !== false) return { hit: true, waited, value: again };
-    const value = await build();
-    return { hit: false, waited, value };
-  } finally {
-    try {
-      const current = readOwner(owner);
-      if (current?.pid === process.pid) rmSync(owner, { force: true });
-    } catch {}
-    unlock();
-  }
-}
-
-/** Snapshot all active build slots and in-flight single-flight keys for inspection (`exact status`). */
-export function slotSnapshot({ env = process.env } = {}) {
-  const root = slotsRoot(env);
-  const pools = {};
-  for (const pool of Object.keys(poolDefaults)) {
-    const cap = slotCap(pool, { env });
-    const holders = liveSlotHolders(pool, { env, cap });
-    pools[pool] = { cap, active: holders.length, holders };
-  }
-  const inflight = [];
-  const inflightDir = resolve(root, 'inflight');
-  if (existsSync(inflightDir)) {
-    for (const name of readdirSync(inflightDir)) {
-      if (!name.endsWith('.lock')) continue;
-      const lock = resolve(inflightDir, name);
-      if (!lockHeld(lock, { exclusive: true })) continue;
-      const owner = readOwner(resolve(inflightDir, name.replace(/\.lock$/, '.owner.json')));
-      inflight.push({
-        digest: name.replace(/\.lock$/, ''),
-        pid: owner?.pid ?? null,
-        label: owner?.label ?? 'in-flight build',
-        worktree: owner?.worktree ?? null,
-        started: owner?.started ?? null,
-      });
-    }
-  }
-  return { root, pools, inflight };
 }

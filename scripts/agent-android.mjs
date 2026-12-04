@@ -48,7 +48,8 @@ import { pickIcon, placeRgba, readPng, resize } from './app-icons.mjs';
 import { decodePng, encodePng } from './png.mjs';
 import { LAYER, MASKABLE, iconBackgroundOverride, writeIconBackground } from './android-icon-background.mjs';
 import { packageStaticTrees } from '../host/web/serve.mjs';
-import { takeLock } from '../host/web/build-lock.mjs'; import { applyScaledBuildJobs, withSlotSync } from './build-slots.mjs';
+import { takeLock } from '../host/web/build-lock.mjs';
+import { applyScaledBuildJobs, withSlotSync } from './build-slots.mjs';
 
 /** The oldest Android the binary runs on (the NDK's clang wrapper names it). */
 const API = ANDROID_MIN_API;

@@ -2459,6 +2459,27 @@ The JSON object has `version: 1`, `status`, `dryRun`, `target` and three lists.
 0 for `ok`, 2 for `refused`, and 1 for `busy` or `failed`. On failure,
 `error` gives the cause and `remove` lists the paths already moved.
 
+### Native builds at once
+
+Development native builds on one machine share a few slots, whichever
+checkout or app they build, so that builds in several worktrees do not run
+out of memory together. The Apple, Android and Linux builds take a
+`native-build` slot for the compile and packaging and free it before a
+`--run` or `--logs` launch. A cold simulator boot takes a `sim-boot` slot.
+
+| Variable | Default | |
+| --- | --- | --- |
+| `EXACT_MAX_NATIVE_BUILDS` | one per 16 GB of memory, 1 to 3 | `0` turns the limit off |
+| `EXACT_MAX_SIM_BOOTS` | 1 with 16 GB or less, else 2 | `0` turns the limit off |
+| `EXACT_SLOTS_DIR` | `~/.cache/exact/slots` | where the slot locks are |
+
+A build that waits says which builds hold the slots. It gives up when no slot
+has changed hands for 30 minutes (15 for a simulator boot), naming the
+holders. While several builds hold slots, each gets the machine's CPUs
+divided among them as `CARGO_BUILD_JOBS` and SwiftPM's `-j`, unless
+`CARGO_BUILD_JOBS` is set. A build script that a holder starts shares its
+slot.
+
 ### Import an iOS signing identity on a CI worker
 
 For the iOS recipe, save this as `.ci/sign-ios.sh`. Source it in the build
