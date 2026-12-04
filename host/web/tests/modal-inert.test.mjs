@@ -1,16 +1,19 @@
 import { hostFixtureFile as readFileSync } from './glue-fixture.mjs';
 import { test, expect } from 'bun:test';
 import { suiteBrowser } from '../../../scripts/agent-launch.mjs';
-import { glueClosure, glueDeclarations, glueNode } from './glue-fixture.mjs';
+import { glueClosure, glueDeclarations, glueImports, glueNode, glueStandIns } from './glue-fixture.mjs';
 
 const glue = readFileSync(new URL('../glue.js', import.meta.url), 'utf8');
 const gpuListen = glueClosure(readFileSync(new URL('../gpu-glue.js', import.meta.url), 'utf8'), ['listen'],
   ['live', 'exact', 'gpu', 'messages', 'schedule', 'inertAncestor']);
 // Execute the wasm host's actual entry points with only the runner and unrelated
 // presenters stubbed. The browser owns dialog, popover, inert and scrolling behavior.
-const shown = glueNode(glue, node => node.type === 'Property' && node.key.name === 'shown' && node.value);
-const agent = glueDeclarations(glue, ['agentReply']);
-const props = glueDeclarations(glue, ['applyProps']);
+const names = ['agentReply', 'applyProps'];
+const entries = `${glueDeclarations(glue, names)}
+  const shown = ${glueNode(glue, node => node.type === 'Property' && node.key.name === 'shown' && node.value)};`;
+// The entry points read navigation.js through the glue's own imports of it. Any other glue binding they read is the
+// page's double, or inert.
+const imports = glueImports(glue, entries);
 const html = `<style>dialog { max-height: 240px; overflow: auto; }</style>
 <main id="exact-root">
   <button id="page" data-match>Page</button>
@@ -29,19 +32,16 @@ const html = `<style>dialog { max-height: 240px; overflow: auto; }</style>
   <div inert><dialog id="popover-dialog" popover="manual" data-match>Inert popover</dialog></div>
 </main>
 <script type="module">
-  import * as nav from '/navigation.js';
-  import { backButton } from '/input-glue.js';
-  import { reveal } from '/agent-input.js';
+  ${imports.code}
   import '/document-glue.js';
-  const { inertAncestor, modalLayers, contextAt, editMenu, liveById } = nav;
+  ${glueStandIns(glue, names, imports.names)}
+  {
+  const { backButton } = await import('/input-glue.js'), { reveal } = await import('/agent-input.js');
   const root = document.getElementById('exact-root');
   const views = new Map([...root.querySelectorAll('[id]')].map(el => [el.id, el]));
-  const wasm = {}, inputReady = true, agentMode = false, tagged = reply => reply, syncMedia = () => {}, syncMarkup = () => {};
-  const host = { wasm, inputReady, backButton, reveal };
-  ${agent}
-  ${props}
-  let structuralModalLayers;
-  const shown = ${shown};
+  const agentMode = false, tagged = reply => reply;
+  const host = { wasm: {}, inputReady: true, backButton, reveal };
+  ${entries}
   window.read = () => [...root.querySelectorAll('[data-match]')].filter((el, index) => shown(el.id, index === 0)).map(el => el.id);
   window.readCandidates = count => {
     const candidates = [...root.querySelectorAll('[data-candidate]')].slice(0, count);
@@ -55,16 +55,20 @@ const html = `<style>dialog { max-height: 240px; overflow: auto; }</style>
   };
   window.agent = agentReply;
   applyProps(views.get('inside'), { contextpopover: 'inner-pop' }, []);
-  window.listenGPU = (host, canvas) => {
-    const entry = { host, el: canvas, view: 1, id: 1 }, events = [];
-    const live = () => entry, exact = { now: () => 0 };
-    const gpu = { gpu_input: (_, json) => { events.push(JSON.parse(json)); return true; } };
-    const messages = () => {}, schedule = () => {};
-    ${gpuListen}
-    listen(entry);
-    return { events, stop: () => entry.unlisten() };
-  };
+  {
+    const { inertAncestor } = await import('/navigation.js'); // gpu-glue.js's listen reads it, whether or not the entry points do
+    window.listenGPU = (host, canvas) => {
+      const entry = { host, el: canvas, view: 1, id: 1 }, events = [];
+      const live = () => entry, exact = { now: () => 0 };
+      const gpu = { gpu_input: (_, json) => { events.push(JSON.parse(json)); return true; } };
+      const messages = () => {}, schedule = () => {};
+      ${gpuListen}
+      listen(entry);
+      return { events, stop: () => entry.unlisten() };
+    };
+  }
   window.ready = true;
+  }
 </script>`;
 
 async function inBrowser(run) {

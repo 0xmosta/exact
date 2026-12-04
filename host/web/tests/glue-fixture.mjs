@@ -237,6 +237,26 @@ export function glueClosure(source, names, supplied = []) {
   return [...declarations].filter(([name]) => selected.has(name)).map(([, declaration]) => declaration.code).join('\n');
 }
 
+// For a page served beside `source` that runs `text`, taken from it, over the real modules. `code`: the source's import
+// declarations narrowed to the bindings the text reads, so an import the source comes to read arrives with it.
+// `names`: those bindings, which `glueStandIns` takes as `imported`.
+export function glueImports(source, text) {
+  const parsed = parseSync('fixture.js', text);
+  if (parsed.errors.length) throw new Error(`glue.js fixture: the text does not parse: ${parsed.errors[0].message}`);
+  const read = freeReferences(parsed.program), names = [], declarations = [];
+  for (const entry of parseSync('glue.js', source).program.body) {
+    if (entry.type !== 'ImportDeclaration') continue;
+    const taken = entry.specifiers.filter(specifier => read.has(specifier.local.name));
+    const written = specifier => source.slice(specifier.start, specifier.end), from = `from ${source.slice(entry.source.start, entry.source.end)};`;
+    // A default or a namespace specifier stands outside the braces the named ones share.
+    const named = taken.filter(specifier => specifier.type === 'ImportSpecifier');
+    for (const specifier of taken) if (specifier.type !== 'ImportSpecifier') declarations.push(`import ${written(specifier)} ${from}`);
+    if (named.length) declarations.push(`import { ${named.map(written).join(', ')} } ${from}`);
+    names.push(...taken.map(specifier => specifier.local.name));
+  }
+  return { names, code: declarations.join('\n') };
+}
+
 // Inert stand-ins for the module bindings of glue.js that `names`' declarations read, for a page that runs them: the
 // page declares its own doubles and the declarations in a block under these, so a binding the glue comes to read is
 // one that does nothing, not a ReferenceError the fixture must be taught. A stand-in is any function or object: called

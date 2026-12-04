@@ -89,3 +89,18 @@ test('the declaration closure retains state and follows only free references', (
   expect([run({ member: 5 }), run({ member: 5 })]).toEqual([{ key: 18 }, { key: 19 }]);
   expect(() => glue.glueClosure(source, ['missing'])).toThrow('glue.js fixture: missing reads the import driver: supply it');
 });
+
+test('extracted text takes from its source only the imports it reads free, as the source writes them', () => {
+  const source = `
+    import fallback, { driver, spare as other, unread, shadowed } from './driver.js';
+    import * as tools from "./tools.js";
+    import './effect.js';
+    export function run(shadowed) { return driver(other, tools.pick, fallback, shadowed.unread); }
+  `;
+  expect(glue.glueImports(source, glue.glueDeclarations(source, ['run']))).toEqual({
+    names: ['fallback', 'driver', 'other', 'tools'],
+    code: "import fallback from './driver.js';\nimport { driver, spare as other } from './driver.js';\nimport * as tools from \"./tools.js\";",
+  });
+  expect(glue.glueImports(source, 'const local = 1;')).toEqual({ names: [], code: '' });
+  expect(() => glue.glueImports(source, 'function (')).toThrow('glue.js fixture: the text does not parse: ');
+});
