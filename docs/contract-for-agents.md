@@ -2986,6 +2986,13 @@ A literal `role` must name a concrete ARIA role, or it is refused.
 `aria-activedescendant` names the active option while a field keeps focus
 ([combobox recipe](recipes/combobox.md)); the web exposes it, and other hosts carry it
 without using it.
+On the web, an empty string (`""`) — literal or bound — on a string-valued `aria-*`
+attribute (such as `aria-activedescendant`, `aria-current`, `aria-keyshortcuts`, or
+`aria-valuenow`) or on a field hint (`spellcheck`, `autocapitalize`, `autocorrect`,
+`enterkeyhint`, `inputmode`) omits or removes the DOM attribute rather than writing it
+empty; `aria-labelledby`, `aria-controls`, `aria-label`, `aria-orientation`, `aria-invalid`,
+and boolean or integer `aria-*` attributes (`aria-expanded`, `aria-level`, `aria-posinset`,
+`aria-setsize`) keep their values as written.
 
 Content pages can use `p`, `strong`, `em`, `blockquote`, `ul`, `ol` and `li`.
 The web emits the corresponding HTML elements in the built page and when the

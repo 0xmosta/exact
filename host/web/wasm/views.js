@@ -573,7 +573,7 @@ export function applyProps(el, set, clear, adopting = false) {
       }
     } else if (name === "aria-keyshortcuts") {
       const chord = resolveShortcuts(value);
-      if (chord == null) el.removeAttribute(name);
+      if (!chord) el.removeAttribute(name);
       else el.setAttribute(name, chord);
     } else if (name === "data-action") {
       el.setAttribute(name, value);

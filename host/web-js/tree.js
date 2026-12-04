@@ -245,13 +245,21 @@ export function Pf(e, k, f) {
     Paint?.facts(e);
   });
 }
-/** A dynamic prop, by the DOM name the live host uses (`applyProps`). */
+/** Clear stale DOM attributes for literal `""` props stripped by `omits_empty`
+ * when adoption reuses a served element from another branch. */
+export function Po(e, names) {
+  if (Adopt) for (const name of names) if (e.hasAttribute(name)) e.removeAttribute(name);
+}
+/** A dynamic prop, by the DOM name the live host uses (`applyProps`).
+ * `fallback` is a fallback string for `tabindex`/`decoding`, or `1` (`element_semantic.rs`
+ * `omits_empty`) so `""` removes the DOM attribute. */
 export function P(e, name, f, fallback) {
   if (PrepareTasks && ['navigationKey', 'navigationBack', 'aria-selected', 'aria-controls', 'id'].includes(name))
     (e.$taskProps ??= {})[name] = f;
   if (name === 'data-scrolldocument') Hooks.documentScroll.track(e);
   const fx = effect(() => {
     let v = f();
+    if (fallback === 1 && v === '') v = null;
     const raw = propURL(name, v == null ? null : String(v));
     v = assetUrl(e.localName, name, raw, e);
     if (name === 'tabindex') {

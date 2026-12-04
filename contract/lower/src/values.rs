@@ -958,6 +958,7 @@ pub(crate) fn aria_words(prop: PropId) -> Option<(&'static str, &'static [&'stat
             &["true", "false", "page", "step", "location", "date", "time"],
         ),
         PropId::AccessibilitySort => ("aria-sort", &["ascending", "descending", "none", "other"]),
+        PropId::AccessibilityLive => ("aria-live", &["off", "polite", "assertive"]),
         _ => return None,
     })
 }
@@ -1172,7 +1173,6 @@ pub(crate) fn check_prop_value(
         PropId::MenuOrder => Some((&["fixed", "priority", "automatic"], "`menuOrder` takes \"fixed\" (the rows as written, wherever the menu opens), \"priority\" (the first row nearest the finger) or \"automatic\" (the default: the platform's order, which on iOS shows a menu that opens upward last row first)")),
         PropId::Wakelock => Some((&["screen", "none"], "`wakelock` takes \"screen\" (the display stays awake while this element is displayed) or \"none\" (the default)")),
         PropId::Orientationlock => Some((&["portrait", "landscape", "portrait-primary", "portrait-secondary", "landscape-primary", "landscape-secondary", "natural", "any", "current", "none"], "`orientationlock` takes a Screen Orientation API lock type (\"portrait\", \"landscape\", \"portrait-primary\", \"portrait-secondary\", \"landscape-primary\", \"landscape-secondary\", \"natural\", \"any\"), \"current\" (the orientation the window has when the lock begins) or \"none\" (the default)")),
-        PropId::AccessibilityLive => Some((&["off", "polite", "assertive"], "`aria-live` takes \"off\", \"polite\" or \"assertive\"")),
         PropId::TransformDragAxis => Some((crate::transform_drag::AXIS_WORDS, crate::transform_drag::AXIS_MSG)),
         PropId::Decoding => Some((&["async", "sync", "auto"], "`decoding` takes \"async\" (the default), \"sync\" or \"auto\"")),
         _ => None,
@@ -1221,10 +1221,11 @@ pub(crate) fn check_prop_value(
             }
         }
     }
-    // ARIA's word-valued states (`aria-pressed`'s `mixed`), or a bool.
+    // ARIA's word-valued states, or a bool; literal `""` omits on the web (except `aria-invalid`).
     if let Some((attr, words)) = aria_words(prop) {
         let takes_bool = aria_takes_bool(words);
-        if matches!(value, Expr::Str(s, _) if !words.contains(&s.as_str())) {
+        let omitted = |s: &str| s.is_empty() && prop != PropId::AccessibilityInvalid;
+        if matches!(value, Expr::Str(s, _) if !omitted(s) && !words.contains(&s.as_str())) {
             let (last, rest) = words.split_last().unwrap();
             let rest: Vec<String> = rest.iter().map(|w| format!("\"{w}\"")).collect();
             let bool = if takes_bool { "a bool or " } else { "" };
