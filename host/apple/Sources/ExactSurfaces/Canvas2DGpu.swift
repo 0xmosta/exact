@@ -189,8 +189,11 @@ final class Canvas2DGpuCallbacks {
             CTRunGetGlyphs(run, CFRange(location: 0, length: 0), &g)
             CTRunGetPositions(run, CFRange(location: 0, length: 0), &p)
             me.fonts.append(f)
+            var xy = [Double]()
+            xy.reserveCapacity(n * 2)
+            for pt in p { xy.append(Double(pt.x)); xy.append(Double(pt.y)) }
             runs.append(EcgRun(font: UnsafeRawPointer(Unmanaged.passUnretained(f).toOpaque()), glyphs: me.hold(g),
-                               positions: me.hold(p.flatMap { [Double($0.x), Double($0.y)] }), count: n))
+                               positions: me.hold(xy), count: n))
         }
         count.pointee = runs.count
         return UnsafeRawPointer(me.hold(runs))

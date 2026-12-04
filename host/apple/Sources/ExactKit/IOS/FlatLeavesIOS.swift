@@ -167,12 +167,14 @@ package final class FlatLeaves {
         return reach
     }
 
+    private static let ownOps: Set<BatchOp.Kind> = [.create, .children, .frame, .content, .fieldContent, .style, .destroy, .present, .rank]
+
     /// The nodes this batch creates flat: eligible, holding only nodes made
     /// flat, and placed by the batch under a flat box or, at rank zero and
     /// not positioned, under a plain box (one it creates, or a view already there).
     private(set) var batchFlat = Set<UInt32>()
     func begin(_ batch: Batch) {
-        batchFlat.removeAll()
+        batchFlat.removeAll(keepingCapacity: true)
         var candidates = Set<UInt32>(), kinds: [UInt32: String] = [:], paints: [UInt32: FlatPaint] = [:]
         for op in batch.ops where op.op == .create {
             kinds[op.id] = op.kind
@@ -180,25 +182,30 @@ package final class FlatLeaves {
         }
         guard !candidates.isEmpty else { return }
         // Nor is one flat that an op other than the box's own names, or a drag binding, reaches.
-        let own: Set<BatchOp.Kind> = [.create, .children, .frame, .content, .fieldContent, .style, .destroy, .present, .rank]
         var parentOf: [UInt32: UInt32] = [:], kids: [UInt32: [UInt32]] = [:], ranks: [UInt32: Int64] = [:]
         for op in batch.ops {
             if op.op == .children { kids[op.id] = op.ids; for child in op.ids { parentOf[child] = op.id } }
             if op.op == .rank { ranks[op.id] = op.rank ?? 0 }
-            if !own.contains(op.op) { candidates.remove(op.id) }
+            if !Self.ownOps.contains(op.op) { candidates.remove(op.id) }
             if op.op == .transformDrag || op.op == .heightDrag {
-                for key in ["target", "clip"] { if let v = (op.payload[key] as? Int).flatMap(UInt32.init(exactly:)) { candidates.remove(v) } }
+                if let v = (op.payload["target"] as? Int).flatMap(UInt32.init(exactly:)) { candidates.remove(v) }
+                if let v = (op.payload["clip"] as? Int).flatMap(UInt32.init(exactly:)) { candidates.remove(v) }
             }
         }
         // A box holds children as a layer only when every one is flat too,
         // and it does not clip them.
+        var toRemove: [UInt32] = []
         var pruned = true
         while pruned {
             pruned = false
-            for id in Array(candidates) {
+            toRemove.removeAll(keepingCapacity: true)
+            for id in candidates {
                 guard let ids = kids[id], !ids.isEmpty else { continue }
-                if paints[id]?.clips == true || ids.contains(where: { !candidates.contains($0) }) { candidates.remove(id); pruned = true }
+                if paints[id]?.clips == true || ids.contains(where: { !candidates.contains($0) }) {
+                    toRemove.append(id); pruned = true
+                }
             }
+            for id in toRemove { candidates.remove(id) }
         }
         var decided: [UInt32: Bool] = [:]
         func flat(_ id: UInt32) -> Bool {
@@ -419,22 +426,39 @@ package final class FlatLeaves {
         let bounds = CGRect(origin: .zero, size: leaf.frame.size)
         let fill = s.fill(dark: leaf.dark)
         let r = s.radii
-        let sums = [r[0] + r[1], r[3] + r[2], r[0] + r[3], r[1] + r[2]]
-        let edges = [bounds.width, bounds.width, bounds.height, bounds.height]
-        var factor: CGFloat = 1
-        for i in 0..<4 where sums[i] > 0 { factor = min(factor, edges[i] / sums[i]) }
-        let radii = r.map { $0 * factor }
-        let radius = radii.max() ?? 0
-        let oneRadius = radii.allSatisfy { $0 == 0 || abs($0 - radius) < 0.01 }
-            && radius <= min(bounds.width, bounds.height) / 2 + 0.01
+        let r0 = r[0], r1 = r[1], r2 = r[2], r3 = r[3]
+        let a0: CGFloat, a1: CGFloat, a2: CGFloat, a3: CGFloat
+        let radius: CGFloat
+        let oneRadius: Bool
+        var corners: CACornerMask = []
+        if r0 == 0 && r1 == 0 && r2 == 0 && r3 == 0 {
+            a0 = 0; a1 = 0; a2 = 0; a3 = 0
+            radius = 0; oneRadius = true
+        } else {
+            var factor: CGFloat = 1
+            let s0 = r0 + r1; if s0 > 0 { factor = min(factor, bounds.width / s0) }
+            let s1 = r3 + r2; if s1 > 0 { factor = min(factor, bounds.width / s1) }
+            let s2 = r0 + r3; if s2 > 0 { factor = min(factor, bounds.height / s2) }
+            let s3 = r1 + r2; if s3 > 0 { factor = min(factor, bounds.height / s3) }
+            a0 = r0 * factor; a1 = r1 * factor; a2 = r2 * factor; a3 = r3 * factor
+            radius = max(max(a0, a1), max(a2, a3))
+            oneRadius = (a0 == 0 || abs(a0 - radius) < 0.01)
+                && (a1 == 0 || abs(a1 - radius) < 0.01)
+                && (a2 == 0 || abs(a2 - radius) < 0.01)
+                && (a3 == 0 || abs(a3 - radius) < 0.01)
+                && radius <= min(bounds.width, bounds.height) / 2 + 0.01
+            if a0 > 0 { corners.insert(.layerMinXMinYCorner) }
+            if a1 > 0 { corners.insert(.layerMaxXMinYCorner) }
+            if a2 > 0 { corners.insert(.layerMaxXMaxYCorner) }
+            if a3 > 0 { corners.insert(.layerMinXMaxYCorner) }
+        }
         // An HDR fill needs its own layer's range (LLP 1100 D8): promote it.
         if fill != nil, !oneRadius || ColorRange.isHDR(fill) { promote(leaf.id, style: leaf.style); return }
-        var corners: CACornerMask = []
-        let masks: [CACornerMask] = [.layerMinXMinYCorner, .layerMaxXMinYCorner, .layerMaxXMaxYCorner, .layerMinXMaxYCorner]
-        for (v, mask) in zip(radii, masks) where v > 0 { corners.insert(mask) }
         let l = leaf.layer
-        CATransaction.begin(); CATransaction.setDisableActions(true)
-        defer { CATransaction.commit() }
+        let shadows = bounds.width > 0 && bounds.height > 0 && s.shadow != nil ? BoxShadowSpec.list(s.shadow, dark: leaf.dark) : []
+        let needTransaction = !shadows.isEmpty || leaf.shadow != nil
+        if needTransaction { CATransaction.begin(); CATransaction.setDisableActions(true) }
+        defer { if needTransaction { CATransaction.commit() } }
         if l.backgroundColor != fill { l.backgroundColor = fill }
         let cornerRadius = oneRadius ? radius : 0
         if l.cornerRadius != cornerRadius { l.cornerRadius = cornerRadius }
@@ -443,14 +467,13 @@ package final class FlatLeaves {
         if l.cornerCurve != .circular { l.cornerCurve = .circular }
         let hidden = s.hidden
         if l.isHidden != hidden { l.isHidden = hidden }
-        let shadows = bounds.width > 0 && bounds.height > 0 ? BoxShadowSpec.list(s.shadow, dark: leaf.dark) : []
         if shadows.isEmpty {
             leaf.shadow?.removeFromSuperlayer(); leaf.shadow = nil
         } else {
             let caster = leaf.shadow ?? ShadowCaster()
             if caster.superlayer !== l { l.insertSublayer(caster, at: 0) }
             leaf.shadow = caster
-            let sizes = radii.map { CGSize(width: $0, height: $0) }
+            let sizes = [CGSize(width: a0, height: a0), CGSize(width: a1, height: a1), CGSize(width: a2, height: a2), CGSize(width: a3, height: a3)]
             let outline = BorderPaint.roundedRect(bounds, sizes)
             caster.cast(box: bounds, outline: outline, shadows: shadows.map { spec in
                 guard spec.spread != 0 else { return (outline, spec) }

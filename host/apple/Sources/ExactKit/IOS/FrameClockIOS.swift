@@ -54,8 +54,19 @@ package final class FrameClock: NSObject {
     /// only changes its rate or tick.
     package func want(_ owner: AnyObject, _ order: Order, rate: CAFrameRateRange = .default, tick: @escaping (CADisplayLink) -> Void) {
         let key = ObjectIdentifier(owner)
-        if users[key]?.order != order { self.order = nil }
-        users[key] = User(owner: owner, order: order, rate: rate, tick: tick)
+        if let existing = users[key] {
+            let sameOrder = existing.order == order
+            let sameRate = existing.rate == rate
+            existing.owner = owner
+            existing.order = order
+            existing.rate = rate
+            existing.tick = tick
+            if !sameOrder { self.order = nil }
+            if sameOrder && sameRate && link?.isPaused == false { return }
+        } else {
+            self.order = nil
+            users[key] = User(owner: owner, order: order, rate: rate, tick: tick)
+        }
         update()
     }
     package func drop(_ owner: AnyObject) {

@@ -248,7 +248,7 @@ package final class Presenter {
     var revealOwed = false
     /// The first root, as of the last batch, whose overflow the session's page scrolls.
     weak var documentRoot: NodeView? {
-        didSet { KeyboardDrag.bind(viewport, to: documentRoot) } // A destroyed root has already read nil
+        didSet { if oldValue !== documentRoot { KeyboardDrag.bind(viewport, to: documentRoot) } } // A destroyed root has already read nil
     }
     private var aspectFitWord: String? // the first root's `-exact-safe-area-aspect-fit` as last read (LLP 1123 D16)
     /// The safe-area insets the kernel was given (LLP 1008 §9): the
@@ -728,7 +728,7 @@ package final class Presenter {
     /// window; the browser fires no blur on removal, so neither does this
     /// host), and never while a batch is being applied — it waits for the
     /// batch to finish, then goes if its view survived it.
-    private(set) package var applying = false
+    internal(set) package var applying = false
     var waiting: [(UInt32?, () -> Void, dropped: () -> Void)] = []
     /// Paragraphs whose presented colour a batch changed, painted as it ends.
     var presentedText: Set<UInt32> = []
@@ -858,7 +858,7 @@ package final class Presenter {
         defer { inputStarted = outerInput }
         let languageChanged = takeLanguage(batch)
         defer { applyLanguage(batch, documentChanged: languageChanged); applyWakeLock(batch); applyOrientationLock(batch) }
-        if applySnapshots(batch) { return }
+        if applySnapshots(batch) || applyPresentOnly(batch, languageChanged: languageChanged) { return }
         takeRootTabs(batch); if let groups = batch.segmentGroups { segments.take(groups) }
         PaintOrder.begin(); let schemes = ColorSchemes.begin(); defer { schemes.end() }
         let post = Self.signpostLog.signpostsEnabled ? Self.signposts.beginInterval("apply") : nil
@@ -1163,7 +1163,7 @@ package final class Presenter {
             let id = op.id
             if kind == .children { touched(id, children: true) } else if ![.roots, .create, .fieldContent].contains(kind) {
                 let wordsOnly = kind == .props && op.props.keys.allSatisfy { $0 == "text" } && op.clear.allSatisfy { $0 == "text" }
-                touched(id, textChanged: [.props, .style, .destroy].contains(kind), boxChanged: kind != .paragraph && !wordsOnly)
+                touched(id, textChanged: [.props, .style, .destroy].contains(kind), boxChanged: kind != .paragraph && kind != .present && !wordsOnly)
             }
             if animating { moveOrPlace(kind == .create ? nil : views[id] ?? leaving[id]?.view) { applyOp(op, kind, id) } } else { applyOp(op, kind, id) }
         }
@@ -1195,10 +1195,7 @@ package final class Presenter {
         documentRoot = root.subviews.first as? NodeView
         let first = documentRoot
         let widget = first?.props["interactiveWidget"]
-        if widget != interactiveWidget {
-            interactiveWidget = widget
-            session?.view?.setNeedsLayout()
-        }
+        if widget != interactiveWidget { interactiveWidget = widget; session?.view?.setNeedsLayout() }
         let fit = first?.props["viewportFit"]
         if fit != viewportFit { viewportFit = fit; onViewportFit?() }
         #if os(tvOS)
@@ -1211,7 +1208,7 @@ package final class Presenter {
         let changed = touchedAndAbove(touchedIDs + geometryApplied)
         geometryApplied = []
         for id in touchedAndAbove(pressChanged) { views[id]?.endPressCrossFade() }
-        swipeActions.sync(changed: changed, reshaped: touchedAndAbove(reshapedIDs)); rowCells.sync(changed: changed)
+        let reshaped = touchedAndAbove(reshapedIDs); swipeActions.sync(changed: changed, reshaped: reshaped); rowCells.sync(changed: changed)
         groupedLists?.sync(changed: changed)
         if rowFill, pageGeometryOwed || listRowDependencies?.scrollers != scrollers { rowFill = false }
         if !rowFill { pageGeometryOwed = false; reachPageEdges() } // a list mounted now reaches its bands too
@@ -1254,7 +1251,7 @@ package final class Presenter {
         NodeView.inkPlaced(placedAnew[anewFrom...].compactMap { views[$0] })
         placedAnew.removeSubrange(anewFrom...)
         // What a node's name, state and focus read: not its box (an autofocus waiting for one is indexed).
-        let named = touchedAndAbove(batch.ops.compactMap { [.create, .props, .style, .children, .paragraph, .flow].contains($0.op) ? $0.id : nil })
+        let named = (groupedLists == nil && !menusNeedSync) ? reshaped : touchedAndAbove(reshapedIDs)
         // Finish controls and frames before UIKit synchronously lays out the destination.
         if navigation.syncOwed { rowFill = false; listRowDependencies = nil }
         ApplyProfile.time("pass.nav") { navigation.batchApplied(batch, rowsOnly: rowsOnly) }
@@ -1328,10 +1325,10 @@ package final class Presenter {
         // An open popover under the agent stays in the top layer, and a node nested beside the tab panels over their container.
         menus.children(container, want)
         navigation.lifted?.children(parent, ids, want)
-        let wanted = Set(want.map(ObjectIdentifier.init))
         var current = container.subviews
-        for case let child as NodeView in current where !wanted.contains(ObjectIdentifier(child)) && !pool.isParked(child) && !isLeaving(child) {
-            if !modals.retainsRemovedView(child) { child.removeFromSuperview() }
+        if !current.isEmpty {
+            let wanted = Set(want.map(ObjectIdentifier.init))
+            for case let child as NodeView in current where !wanted.contains(ObjectIdentifier(child)) && !pool.isParked(child) && !isLeaving(child) && !modals.retainsRemovedView(child) { child.removeFromSuperview() }
         }
         // In order, below anything else in the container (a scroll
         // view's indicators): inserting a subview at an index moves

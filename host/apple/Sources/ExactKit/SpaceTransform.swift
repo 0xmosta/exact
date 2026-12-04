@@ -11,8 +11,10 @@ import AppKit
 #endif
 
 extension NodeView {
+    static let zeroAxis: [Double] = [0, 0, 0]
+
     @inline(__always)
-    private var isZeroRotationAxis: Bool {
+    var isZeroRotationAxis: Bool {
         rotationAxis.count == 3 && rotationAxis[0] == 0 && rotationAxis[1] == 0 && rotationAxis[2] == 0
     }
 

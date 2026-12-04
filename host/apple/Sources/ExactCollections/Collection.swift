@@ -317,6 +317,8 @@ final class CollectionHost: ListHosting {
     /// scroll sequence past the corrections still to come: a message sent
     /// while the port's own follow ran was never followed.
     var animating = Set<UInt32>()
+    /// Reverse index mapping mounted row view ID -> owning collection list view ID.
+    var rowOwner: [UInt32: UInt32] = [:]
     /// Where each running animation is headed, and a later target taken
     /// when it lands (a correction, or a relative shift, that arrived
     /// while it ran).
@@ -453,7 +455,7 @@ final class CollectionHost: ListHosting {
         for view in stopIDs { stopAnimation(view) }
         animationTargets.removeAll(); owedTargets.removeAll(); startOwed.removeAll()
         pendingSerial.removeAll(); pendingToken.removeAll(); animationSerial.removeAll(); animationMoved.removeAll()
-        entries.removeAll(); dirty.removeAll(); interaction = nil; contactEvent = nil
+        entries.removeAll(); rowOwner.removeAll(); dirty.removeAll(); interaction = nil; contactEvent = nil
         fillPending.removeAll(); sliceLimits.removeAll(); glimpses.removeAll(); glimpsing.removeAll()
         building = nil; retireOwed.removeAll(); fillLimits.removeAll(); fillSent.removeAll(); fillLatency.removeAll()
         budget = CollectionTurnBudget(); rescuing.removeAll()
@@ -552,6 +554,7 @@ final class CollectionHost: ListHosting {
                 #endif
             }
             if !fillPending.isEmpty { requestFill?() }
+            syncRowOwners()
         }
         if !entries.isEmpty, stopTracking == nil { startTracking() }
         if entries.isEmpty { stopTracking?(); stopTracking = nil; interaction = nil }
@@ -662,11 +665,20 @@ final class CollectionHost: ListHosting {
     /// runner discards a report whose pin is outside its rows, and the window
     /// would stop following the scroll. Native container views may sit
     /// between nodes.
+    private func syncRowOwners() {
+        rowOwner.removeAll(keepingCapacity: true)
+        for (listID, entry) in entries {
+            for row in entry.snapshot.rows {
+                rowOwner[row.view] = listID
+            }
+        }
+    }
+
     package func owningCollection(_ descendant: UInt32?) -> UInt32? {
-        guard let descendant, let node = presenter?.views[descendant] else { return nil }
+        guard let descendant, !rowOwner.isEmpty, let node = presenter?.views[descendant] else { return nil }
         func owner(_ node: NodeView) -> UInt32? {
             guard presenter?.views[node.id] === node else { return nil }
-            return entries.first { $0.value.snapshot.rows.contains { $0.view == node.id } }?.key
+            return rowOwner[node.id]
         }
         if let id = owner(node) { return id }
         var parent = node.superview

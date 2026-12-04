@@ -140,8 +140,8 @@ final class NodePool {
         batch = nil; destroyed = nil; created = nil; claims.removeAll(); tried.removeAll()
         // A tree whose list left the window goes with it.
         for (shape, trees) in parked {
+            if trees.allSatisfy({ $0.views[0]!.window != nil }) { continue }
             let kept = trees.filter { $0.views[0]!.window != nil }
-            if kept.count == trees.count { continue }
             for tree in trees where tree.views[0]!.window == nil { drop(tree) }
             parked[shape] = kept.isEmpty ? nil : kept
         }
@@ -650,7 +650,7 @@ extension NodeView {
         // UIKit's setters are not free, even to the same value.
         if isHidden { isHidden = false }
         if presentedOpacity != 1 || alpha != 1 || boxFilter != nil { presentOpacity(1) }
-        translatePx = .zero; translatePercent = .zero; layoutOffset = .zero; stickyOffset = .zero; zoomFactor = 1; zoomShift = .zero; layoutResize = .zero; endSurface(); scale = CGPoint(x: 1, y: 1); rotate = 0; rotationAxis = [0, 0, 0]; stopPressEase(); press = PressFeedback(); dropPressPaint()
+        translatePx = .zero; translatePercent = .zero; layoutOffset = .zero; stickyOffset = .zero; zoomFactor = 1; zoomShift = .zero; layoutResize = .zero; endSurface(); scale = CGPoint(x: 1, y: 1); rotate = 0; if !isZeroRotationAxis { rotationAxis = Self.zeroAxis }; stopPressEase(); press = PressFeedback(); dropPressPaint()
         if !transform.isIdentity { transform = .identity }
         if !isUserInteractionEnabled { isUserInteractionEnabled = true }
         // With assistive technology's runtime loaded every accessibility

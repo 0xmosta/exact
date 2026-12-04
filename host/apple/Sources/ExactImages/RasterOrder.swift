@@ -1,4 +1,5 @@
 import CoreGraphics
+import ExactKit
 import Foundation
 #if os(macOS)
 import AppKit
@@ -166,5 +167,79 @@ final class RasterScrollTracker {
 
     func reset() {
         samples.removeAll()
+    }
+
+    struct AncestorOrder {
+        let root: PlatformView
+        let hidden: Bool
+        let port: CGRect
+        let travel: CGVector
+    }
+
+    private func ancestorOrder(of view: PlatformView, cache: inout [ObjectIdentifier: AncestorOrder], now: CFTimeInterval) -> AncestorOrder {
+        let key = ObjectIdentifier(view)
+        if let cached = cache[key] { return cached }
+        guard let parent = view.superview else {
+            let entry = AncestorOrder(root: view, hidden: view.isHidden, port: view.bounds, travel: .zero)
+            cache[key] = entry
+            return entry
+        }
+        let above = ancestorOrder(of: parent, cache: &cache, now: now)
+        if above.hidden || view.isHidden {
+            let entry = AncestorOrder(root: above.root, hidden: true, port: .null, travel: above.travel)
+            cache[key] = entry
+            return entry
+        }
+        var port = above.port
+        var travel = above.travel
+        #if os(macOS)
+        let clips = view is NSClipView || view.clipsToBounds || view.layer?.masksToBounds == true
+        if let clipView = view as? NSClipView {
+            let sample = self.travel(for: clipView, in: above.root, now: now)
+            if sample != .zero { travel = sample }
+        }
+        #else
+        let clips = view.clipsToBounds
+        if let scroller = view as? UIScrollView {
+            let sample = self.travel(for: scroller, in: above.root, now: now)
+            if sample != .zero { travel = sample }
+        }
+        #endif
+        if clips, !port.isEmpty { port = port.intersection(view.convert(view.bounds, to: above.root)) }
+        let entry = AncestorOrder(root: above.root, hidden: false, port: port, travel: travel)
+        cache[key] = entry
+        return entry
+    }
+
+    func viewOrder(_ view: NodeView, cache: inout [ObjectIdentifier: AncestorOrder], now: CFTimeInterval) -> RasterOrder {
+        guard view.window != nil else { return .unplaced }
+        #if !os(macOS)
+        if view.drawnByBar { return RasterOrder(priority: 0, rank: 1, urgent: false) }
+        #endif
+        if view.isHidden { return .unplaced }
+        let anc: AncestorOrder
+        if let parent = view.superview {
+            anc = ancestorOrder(of: parent, cache: &cache, now: now)
+            if anc.hidden { return .unplaced }
+        } else {
+            anc = AncestorOrder(root: view, hidden: false, port: view.bounds, travel: .zero)
+        }
+        let root = anc.root
+        let b = view.bounds
+        let probe = CGRect(origin: b.origin, size: CGSize(width: max(1, b.width), height: max(1, b.height)))
+        let box = view.convert(probe, to: root)
+        let fills: Bool
+        #if os(macOS)
+        if let content = view.window?.contentView {
+            let rect = (content === root && b.width >= 1 && b.height >= 1) ? box : view.convert(b, to: content)
+            fills = RasterRetry.fills(rect, window: content.bounds)
+        } else { fills = false }
+        #else
+        if let win = view.window {
+            let rect = (win === root && b.width >= 1 && b.height >= 1) ? box : view.convert(b, to: win)
+            fills = RasterRetry.fills(rect, window: win.bounds)
+        } else { fills = false }
+        #endif
+        return RasterOrder.score(box: box, port: anc.port, windowBounds: root.bounds, travel: anc.travel, fillsScreen: fills)
     }
 }

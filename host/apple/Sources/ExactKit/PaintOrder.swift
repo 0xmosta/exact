@@ -42,6 +42,7 @@ package enum PaintOrder {
     }
     /// A capture within an open batch must see every rank written so far.
     static func flush() {
+        guard !dirty.isEmpty else { return }
         let parents = dirty.values
         dirty = [:]
         for parent in parents { NodeView.rankChildren(of: parent) }
@@ -123,11 +124,43 @@ extension NodeView {
     }
 
     fileprivate static func rankChildren(of parent: PaintView) {
+        let all = parent.subviews
+        if DensePaintRanks.existing(parent) == nil {
+            var allZero = true
+            var needsReset = false
+            #if !os(macOS)
+            let shadowActive = Shadow.active != nil
+            #endif
+            for child in all {
+                guard child is NodeView || child is FlightClip || child.paintForeground else { continue }
+                if child.siblingPaintRank != 0 { allZero = false; break }
+                let probe = child as? ZeroRankProbe
+                if probe?.zeroRankBlocked == true { allZero = false; break }
+                #if os(macOS)
+                if (child.layer?.zPosition ?? 0) != 0 || probe?.zeroRankNeedsReset == true { needsReset = true }
+                #else
+                if shadowActive || child.layer.zPosition != 0 || probe?.zeroRankNeedsReset == true { needsReset = true }
+                #endif
+            }
+            if allZero {
+                if needsReset {
+                    CATransaction.begin(); CATransaction.setDisableActions(true)
+                    for child in all where child is NodeView || child is FlightClip || child.paintForeground {
+                        child.setPaintPosition(0)
+                    }
+                    CATransaction.commit()
+                }
+                #if os(iOS) || os(tvOS)
+                if parent.scrollHolder != nil || parent is PresentationMount { parent.keepPlatformViewsOver() }
+                #endif
+                return
+            }
+        }
         // Dense depth is an ordering key, never an animated property. This
         // also prevents cached canvas mirrors interpolating from the old order.
         CATransaction.begin(); CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
-        let children = parent.subviews.filter { $0 is NodeView || $0 is FlightClip || $0.paintForeground }
+        let children = all.filter { $0 is NodeView || $0 is FlightClip || $0.paintForeground }
         // Zero is the origin even when no child has rank zero. Native
         // decoration/content layers remain there as well.
         let distinct = Set(children.map(\.siblingPaintRank)).union([0])
@@ -449,3 +482,25 @@ extension NodeView {
     }
 }
 #endif
+
+private protocol ZeroRankProbe: AnyObject {
+    var zeroRankBlocked: Bool { get }
+    var zeroRankNeedsReset: Bool { get }
+}
+
+extension NodeView: ZeroRankProbe {
+    fileprivate var zeroRankBlocked: Bool {
+        #if os(macOS)
+        return false
+        #else
+        return bandOver != nil
+        #endif
+    }
+    fileprivate var zeroRankNeedsReset: Bool {
+        #if os(macOS)
+        return boxFilter?.picture != nil || shadowStand != nil
+        #else
+        return boxFilter?.picture != nil
+        #endif
+    }
+}

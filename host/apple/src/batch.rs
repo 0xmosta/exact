@@ -31,10 +31,10 @@ pub struct Batch {
     /// The first frame updates the native views left by the previous runner.
     pub(crate) replaces_tree: bool,
     /// The views this batch creates: each starts at its presentation's identity (`Host::present`).
-    created: std::collections::HashSet<u32>,
+    created: exact_kernel::id::IdSet<u32>,
     /// The properties this batch presents of a view it creates: one
     /// presented away from identity is no longer at it.
-    presented_new: std::collections::HashMap<u32, Vec<&'static str>>,
+    presented_new: exact_kernel::id::IdMap<u32, Vec<&'static str>>,
     /// What moves changes place or size (`Engine::spatial`): the display
     /// link asks for the panel's full rate (LLP 1061 D4).
     pub spatial: bool,
@@ -167,6 +167,25 @@ fn id_list(ids: &[u32], out: &mut String) {
     out.push(']');
 }
 
+fn push_rect(r: [f32; 4], out: &mut String) {
+    out.push('[');
+    for (i, &v) in r.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        crate::style::push_num(out, v);
+    }
+    out.push(']');
+}
+
+fn push_opt_id(id: Option<u32>, out: &mut String) {
+    if let Some(v) = id {
+        push_int(out, i64::from(v));
+    } else {
+        out.push_str("null");
+    }
+}
+
 impl Batch {
     pub(crate) fn layout_promote(
         &mut self,
@@ -176,12 +195,28 @@ impl Batch {
         children: &[(u32, [f32; 4])],
         keep: &[u32],
     ) {
-        self.ops.push(format!(
-            "{{\"op\":\"layoutPromote\",\"id\":{id},\"parent\":{parent},\"frame\":{},\"children\":{},\"keep\":{}}}",
-            serde_json::to_string(&frame).expect("layout rectangle"),
-            serde_json::to_string(children).expect("child ids"),
-            serde_json::to_string(keep).expect("retained ids")
-        ));
+        self.ops.write_with(|s| {
+            s.push_str("{\"op\":\"layoutPromote\",\"id\":");
+            push_int(s, i64::from(id));
+            s.push_str(",\"parent\":");
+            push_int(s, i64::from(parent));
+            s.push_str(",\"frame\":");
+            push_rect(frame, s);
+            s.push_str(",\"children\":[");
+            for (i, &(cid, rect)) in children.iter().enumerate() {
+                if i > 0 {
+                    s.push(',');
+                }
+                s.push('[');
+                push_int(s, i64::from(cid));
+                s.push(',');
+                push_rect(rect, s);
+                s.push(']');
+            }
+            s.push_str("],\"keep\":");
+            id_list(keep, s);
+            s.push('}');
+        });
     }
 
     /// Omitted boxes destroyed: their hit regions leave `id`'s, and a contact
@@ -197,10 +232,26 @@ impl Batch {
     }
 
     pub(crate) fn layout_hits(&mut self, id: u32, boxes: &[HitRegion]) {
-        self.ops.push(format!(
-            "{{\"op\":\"layoutHits\",\"id\":{id},\"boxes\":{}}}",
-            serde_json::to_string(boxes).expect("layout rectangles")
-        ));
+        self.ops.write_with(|s| {
+            s.push_str("{\"op\":\"layoutHits\",\"id\":");
+            push_int(s, i64::from(id));
+            s.push_str(",\"boxes\":[");
+            for (i, &(before, rect, hit_id, end)) in boxes.iter().enumerate() {
+                if i > 0 {
+                    s.push(',');
+                }
+                s.push('[');
+                push_opt_id(before, s);
+                s.push(',');
+                push_rect(rect, s);
+                s.push(',');
+                push_int(s, i64::from(hit_id));
+                s.push(',');
+                push_opt_id(end, s);
+                s.push(']');
+            }
+            s.push_str("]}");
+        });
     }
 
     /// @ref LLP 1095 D4 — the roles the app's theme replaces, by the

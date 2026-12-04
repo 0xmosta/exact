@@ -293,7 +293,7 @@ final class NodeExtras {
     var navigationPaint = NavigationPaintRole.sibling
     var edgeInteraction: AnyObject?
     var scrollportHolder: ScrollportHolder?
-    var scrollWritten: String?
+    var scrollWritten: UInt8?
     /// A hatched node whose hatch undoes its own additions: its row may be
     /// reused (LLP 1075.003.000.000 §8).
     var hatchReusable = false
@@ -606,7 +606,7 @@ extension NodeView {
         presenter.scrollAskCount &+= 1
         more.lastScrollAsk = presenter.scrollAskCount
     }
-    var scrollWritten: String? { get { extras?.scrollWritten } set { if newValue != nil || extras != nil { more.scrollWritten = newValue } } }
+    var scrollWritten: UInt8? { get { extras?.scrollWritten } set { if newValue != nil || extras != nil { more.scrollWritten = newValue } } }
     package var hatchReusable: Bool { get { extras?.hatchReusable ?? false } set { if newValue || extras != nil { more.hatchReusable = newValue } } }
     package var navigationPaint: NavigationPaintRole { get { extras?.navigationPaint ?? .sibling } set { if newValue != .sibling || extras != nil { more.navigationPaint = newValue } } }
     /// Where CSS's `scrollTop` 0 is in UIKit's offsets: past the scroller's

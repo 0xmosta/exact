@@ -172,6 +172,9 @@ impl<D: DataSource> Host<D> {
         // These geometry rows will be withheld. Force a settled retry to
         // publish them even if the kernel's last guessed boxes compare equal.
         self.layout_withheld = true;
+        if !self.flat.hits.is_empty() {
+            self.flat.dirty_hits_all = true;
+        }
         for (_, published) in self.flat.hits.values_mut() {
             *published = false;
         }

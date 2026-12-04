@@ -37,13 +37,15 @@ package enum DisplayRange {
 /// PQ/HLG space is tagged with its own peak, so an untagged PQ white doesn't
 /// draw at Core Graphics' implied 1000 nits.
 package enum ColorRange {
+    private static let extendedLinear2020 = CGColorSpace(name: CGColorSpace.extendedLinearITUR_2020)
+
     /// A colour's peak over SDR white, at least 1; 0 for a standard space.
     static func headroom(_ color: CGColor?) -> Float {
         guard let color, let space = color.colorSpace,
               CGColorSpaceUsesExtendedRange(space) || CGColorSpaceUsesITUR_2100TF(space) else { return 0 }
         // Measured in linear Rec. 2020, not read off the colour: Core Graphics
         // answers 1000 nits for any untagged PQ/HLG colour.
-        guard let linear = CGColorSpace(name: CGColorSpace.extendedLinearITUR_2020),
+        guard let linear = extendedLinear2020,
               let c = color.converted(to: linear, intent: .relativeColorimetric, options: nil)?.components, c.count == 4
         else { return 1 }
         return max(1, Float(max(c[0], c[1], c[2])))
@@ -235,7 +237,8 @@ extension NodeView {
         let own = layer
         let ink = textRasterOverflowLayer
         #endif
-        if own?.applyDrawnRange(headroom: drawnHeadroom(drawing: drawing), extended: drawnExtended, limit: limit) == true {
+        let (headroom, extended) = drawnRange(drawing: drawing)
+        if own?.applyDrawnRange(headroom: headroom, extended: extended, limit: limit) == true {
             #if os(iOS) || os(tvOS)
             setNeedsDisplay()
             #else
@@ -273,38 +276,40 @@ extension NodeView {
         return h
     }
 
-    /// The peak of what this view draws itself (a drawn box, a paragraph
-    /// drawn rather than rastered), or 0.
-    func drawnHeadroom(drawing: Bool) -> Float {
+    /// The peak and extended-component need of what this view draws itself
+    /// (a drawn box, a paragraph drawn rather than rastered) in a single pass.
+    private func drawnRange(drawing: Bool) -> (headroom: Float, extended: Bool) {
         #if os(iOS) || os(tvOS)
         let (box, text) = (boxDrawn, isParagraph && textRaster == nil)
         #else
         let (box, text) = (boxNeedsDraw, isParagraph && !rastersText)
         #endif
         var h: Float = 0
+        var extended = false
         if box {
-            for gradient in GradientLink.layers(style["background_image"], tint: gradientTint) {
-                for c in gradient.stops(dark: drawsDark).1 { h = max(h, ColorRange.headroom(c)) }
+            if let bgImage = style["background_image"] {
+                let dark = drawsDark
+                for gradient in GradientLink.layers(bgImage, tint: gradientTint) {
+                    for c in gradient.stops(dark: dark).1 {
+                        h = max(h, ColorRange.headroom(c))
+                        if !extended && ColorRange.needsExtendedComponents(c) { extended = true }
+                    }
+                }
             }
             for key in Self.drawnColorKeys {
-                h = max(h, ColorRange.headroom(cgColor(key)))
+                if let c = cgColor(key) {
+                    h = max(h, ColorRange.headroom(c))
+                    if !extended && ColorRange.needsExtendedComponents(c) { extended = true }
+                }
             }
         }
         if text { h = max(h, paragraphHeadroom(drawing: drawing)) }
-        return h
+        return (h, extended)
     }
 
-    private var drawnExtended: Bool {
-        #if os(iOS) || os(tvOS)
-        let box = boxDrawn
-        #else
-        let box = boxNeedsDraw
-        #endif
-        guard box else { return false }
-        let stops = GradientLink.layers(style["background_image"], tint: gradientTint).flatMap { $0.stops(dark: drawsDark).1 }
-        return stops.contains { ColorRange.needsExtendedComponents($0) }
-            || ["background_color", "border_color_top", "border_color_right", "border_color_bottom", "border_color_left"].contains { ColorRange.needsExtendedComponents(cgColor($0)) }
-    }
+    /// The peak of what this view draws itself (a drawn box, a paragraph
+    /// drawn rather than rastered), or 0.
+    func drawnHeadroom(drawing: Bool) -> Float { drawnRange(drawing: drawing).headroom }
 
     /// Before a paragraph draws: its backing store in the format its colours need.
     func syncDrawnRange() {

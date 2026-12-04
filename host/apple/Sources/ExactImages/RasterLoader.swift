@@ -152,8 +152,13 @@ final class RasterLoader: ImageLoader {
     #else
     private final class ScrollWatch {
         weak var scroller: UIScrollView?
+        var lastOffset: CGPoint
         let observation: NSKeyValueObservation
-        init(_ scroller: UIScrollView, _ observation: NSKeyValueObservation) { self.scroller = scroller; self.observation = observation }
+        init(_ scroller: UIScrollView, _ observation: NSKeyValueObservation) {
+            self.scroller = scroller
+            self.lastOffset = scroller.contentOffset
+            self.observation = observation
+        }
     }
     private var scrollWatches: [ObjectIdentifier: ScrollWatch] = [:]
     #endif
@@ -564,49 +569,8 @@ final class RasterLoader: ImageLoader {
     /// Viewport-order rank and priority for `view`, incorporating ancestor clips
     /// and enclosing scroll travel direction (LLP 1145 D1).
     func viewOrder(_ view: NodeView) -> RasterOrder {
-        guard view.window != nil else { return .unplaced }
-        #if !os(macOS)
-        if view.drawnByBar { return RasterOrder(priority: 0, rank: 1, urgent: false) }
-        #endif
-        var root: MediaPlatformView = view
-        while let parent = root.superview {
-            if root.isHidden { return .unplaced }
-            root = parent
-        }
-        if root.isHidden { return .unplaced }
-        let probe = CGRect(origin: view.bounds.origin, size: CGSize(width: max(1, view.bounds.width), height: max(1, view.bounds.height)))
-        let box = view.convert(probe, to: root)
-        var port = root.bounds
-        var travel = CGVector.zero
-        var ancestor = view.superview
-        while let current = ancestor {
-            #if os(macOS)
-            let clips = current is NSClipView || current.clipsToBounds || current.layer?.masksToBounds == true
-            if let clipView = current as? NSClipView {
-                let sample = scrollTracker.travel(for: clipView, in: root)
-                if travel == .zero, sample != .zero { travel = sample }
-            }
-            #else
-            let clips = current.clipsToBounds
-            if let scroller = current as? UIScrollView {
-                let sample = scrollTracker.travel(for: scroller, in: root)
-                if travel == .zero, sample != .zero { travel = sample }
-            }
-            #endif
-            if clips, !port.isEmpty { port = port.intersection(current.convert(current.bounds, to: root)) }
-            ancestor = current.superview
-        }
-        let fills: Bool
-        #if os(macOS)
-        if let content = view.window?.contentView {
-            fills = RasterRetry.fills(view.convert(view.bounds, to: content), window: content.bounds)
-        } else { fills = false }
-        #else
-        if let win = view.window {
-            fills = RasterRetry.fills(view.convert(view.bounds, to: win), window: win.bounds)
-        } else { fills = false }
-        #endif
-        return RasterOrder.score(box: box, port: port, windowBounds: root.bounds, travel: travel, fillsScreen: fills)
+        var cache: [ObjectIdentifier: RasterScrollTracker.AncestorOrder] = [:]
+        return scrollTracker.viewOrder(view, cache: &cache, now: CFAbsoluteTimeGetCurrent())
     }
     /// Rest keeps cold pictures within three eighths of the eight-viewport
     /// budget and drops cold mutable-file decodes. Memory pressure drops all cold metadata.
@@ -1184,12 +1148,14 @@ final class RasterLoader: ImageLoader {
     /// Re-rank pending sources, active downloads, and queued decodes after a scroll.
     private func reprioritizePending() {
         var bySource: [UInt64: (RasterSource, RasterOrder)] = [:]
+        var ancestorCache: [ObjectIdentifier: RasterScrollTracker.AncestorOrder] = [:]
+        let now = CFAbsoluteTimeGetCurrent()
         for viewID in Array(interests.keys) {
             guard var item = interests[viewID], let view = item.view,
                   view.loadGeneration == item.generation, view.presenter?.views[viewID] === view else { continue }
             guard !item.delivered && item.failure == nil && !item.noDestination else { continue }
             adoptWant(viewID, &item, view: view)
-            let order = viewOrder(view)
+            let order = scrollTracker.viewOrder(view, cache: &ancestorCache, now: now)
             if item.order != order {
                 item.order = order
                 interests[viewID] = item
@@ -1258,8 +1224,13 @@ final class RasterLoader: ImageLoader {
         var ancestor = view.superview
         while let current = ancestor {
             if let scroller = current as? UIScrollView, scrollWatches[ObjectIdentifier(scroller)] == nil {
-                scrollWatches[ObjectIdentifier(scroller)] = ScrollWatch(scroller, scroller.observe(\.contentOffset) { [weak self, weak scroller] _, _ in
-                    self?.scrollMoved(scroller)
+                let id = ObjectIdentifier(scroller)
+                scrollWatches[id] = ScrollWatch(scroller, scroller.observe(\.contentOffset) { [weak self, weak scroller] _, _ in
+                    guard let self, let scroller, let watch = self.scrollWatches[id] else { return }
+                    let offset = scroller.contentOffset
+                    guard offset != watch.lastOffset else { return }
+                    watch.lastOffset = offset
+                    self.scrollMoved(scroller)
                 })
             }
             ancestor = current.superview

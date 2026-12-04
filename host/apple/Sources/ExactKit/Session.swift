@@ -1246,7 +1246,7 @@ public final class ExactSession {
             while !pendingSurfaceRecords.isEmpty { let record = pendingSurfaceRecords.removeFirst(); apply(record(runtime)) }
             drainReports()
             presenter.collections.flushIfNeeded()
-            for hold in inputHolds.allObjects { hold.cancelIfInputIneligible() }
+            if inputHolds.count > 0 { for hold in inputHolds.allObjects { hold.cancelIfInputIneligible() } }
             heightInputHold?.cancelIfInputIneligible()
             transformInputHold?.cancelIfInputIneligible()
             presenter.transformGeometry.changed()

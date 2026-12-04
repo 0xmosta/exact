@@ -88,6 +88,7 @@ package protocol ListHosting: AnyObject {
     func drawnThrough(_ id: UInt32) -> UIEdgeInsets?
     func lastRequests() -> [UInt32: UInt64]
     func lastRequest(_ id: UInt32) -> UInt64
+    func invalidatePresent(_ batch: Batch)
     #else
     /// Whether `scroll`'s clip view may move: a list's scroller knob drag keeps the offset the reader saw.
     func admitsScroll(_ scroll: NSScrollView) -> Bool
@@ -107,6 +108,9 @@ extension ListHosting {
     func gestureBegan(_ view: UInt32) { gestureBegan(view, at: nil) }
     func gestureBegan(around view: @autoclosure () -> PlatformView?) { gestureBegan(around: view(), at: nil) }
     package func releaseInteractionLater() { releaseInteractionLater(ifCurrent: nil) }
+    #if os(iOS) || os(tvOS)
+    package func invalidatePresent(_ batch: Batch) {}
+    #endif
 }
 
 /// No windowed lists: nothing is owned, nothing is asked.

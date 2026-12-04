@@ -108,6 +108,8 @@ impl<D: DataSource> Host<D> {
                         let omitted = self.flat.nodes.remove(&id);
                         if omitted {
                             omitted_gone.insert(id);
+                            self.flat.dirty_hits_all = true;
+                            self.flat.paths_dirty = true;
                         }
                         self.mirror.remove(&id);
                         self.end_flight_of(id);
@@ -163,6 +165,23 @@ impl<D: DataSource> Host<D> {
             parents.sort_by_key(|&id| !self.receives(id, &movers));
         }
         for id in parents {
+            if !self.flat.nodes.is_empty() {
+                if self.flat.nodes.contains(&id) {
+                    self.flat.paths_dirty = true;
+                    if let Some(parent) = self.presented_parent(id) {
+                        self.flat.dirty_hit_parents.insert(parent);
+                    }
+                } else if self.flat.hits.contains_key(&id)
+                    || self.runner.kernel().node(id).is_some_and(|n| {
+                        n.children()
+                            .into_iter()
+                            .any(|c| self.flat.nodes.contains(&c))
+                    })
+                {
+                    self.flat.dirty_hit_parents.insert(id);
+                    self.flat.paths_dirty = true;
+                }
+            }
             self.emit_children(id, &mut batch);
         }
         for id in std::mem::take(&mut self.flat.parents) {
@@ -170,6 +189,7 @@ impl<D: DataSource> Host<D> {
                 self.emit_children(id, &mut batch);
             }
         }
+        self.refresh_flat_paths();
         self.emit_paragraphs(&mut batch);
         let roots = self.runner.roots();
         if roots != self.roots {

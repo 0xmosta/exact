@@ -202,17 +202,18 @@ extension Presenter {
         // A scroller the kernel gives terms is placed with its reach as the batch writes it (`OwnerBlocks.write`), so a
         // box and a reach that move in one batch place its scroll view once
         #if os(iOS)
-        if applying, v.extras?.scrollTerms != nil, v.scroll != nil { owners.write(v.id) } else { v.scroll?.frame = v.scrollFrame }
+        if applying, v.extras?.scrollTerms != nil, v.scroll != nil { owners.write(v.id) }
+        else if let sv = v.scroll { let f = v.scrollFrame; if sv.frame != f { sv.frame = f } }
         #else
-        v.scroll?.frame = v.scrollFrame
+        if let sv = v.scroll { let f = v.scrollFrame; if sv.frame != f { sv.frame = f } }
         #endif
         if v.fieldWaits, rect.width > 0 || rect.height > 0 { v.makeWaitingField() } // its box laid out (MenuHost.waitingFields)
         v.layoutField()
         v.layoutTextArea()
-        v.metal?.frame = v.bounds
-        v.overlay?.frame = v.bounds
+        if let m = v.metal, m.frame != v.bounds { m.frame = v.bounds }
+        if let o = v.overlay, o.frame != v.bounds { o.frame = v.bounds }
         v.placeExtension()
-        v.web?.frame = v.bounds
+        if let w = v.web, w.frame != v.bounds { w.frame = v.bounds }
         if v.reach != .zero || reached != nil { v.fitArrangement() }
         v.fitScroll()
         v.applyTransform()

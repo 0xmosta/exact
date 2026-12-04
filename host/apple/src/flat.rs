@@ -19,6 +19,9 @@ pub(super) struct Flat {
     /// Each owner's regions as last emitted, and whether a published batch
     /// carried them: a withheld layout keeps the regions, to withdraw from.
     pub(super) hits: IdMap<ViewId, (Vec<HitRegion>, bool)>,
+    pub(super) dirty_hit_parents: IdSet<ViewId>,
+    pub(super) dirty_hits_all: bool,
+    pub(super) paths_dirty: bool,
     // The last logical paths distinguish promotion from an authored move.
     paths: IdMap<ViewId, Vec<ViewId>>,
 }
@@ -84,6 +87,8 @@ impl<D: DataSource> Host<D> {
             return;
         }
         let mut eligible = IdSet::default();
+        let mut stack = Vec::new();
+        let mut candidates = Vec::new();
         for list in self.runner.collections() {
             let kernel = self.runner.kernel();
             let Some(node) = kernel.node(list.view) else {
@@ -128,8 +133,9 @@ impl<D: DataSource> Host<D> {
                 {
                     continue;
                 }
-                let mut stack = vec![row.root];
-                let mut candidates = Vec::new();
+                stack.clear();
+                candidates.clear();
+                stack.push(row.root);
                 let mut quiet = true;
                 while let Some(id) = stack.pop() {
                     let Some(node) = kernel.node(id) else {
@@ -158,21 +164,30 @@ impl<D: DataSource> Host<D> {
                     stack.extend(node.children());
                 }
                 if quiet {
-                    eligible.extend(candidates)
+                    eligible.extend(candidates.iter().copied());
                 }
             }
         }
         let order = self.runner.kernel().paint_order();
         let mut promote = Vec::new();
+        let mut newly_flat = Vec::new();
         for &(id, placed) in &order {
             // Once mirrored, a box keeps its native lifetime.
             if self.mirror.contains_key(&id) {
                 continue;
             }
             if eligible.contains(&id) && placed.rank == 0 && !placed.isolated && !placed.policy {
-                self.flat.nodes.insert(id);
+                if self.flat.nodes.insert(id) {
+                    newly_flat.push(id);
+                }
             } else if self.flat.nodes.contains(&id) {
                 promote.push(id);
+            }
+        }
+        let nodes_changed = !newly_flat.is_empty() || !promote.is_empty();
+        for id in newly_flat {
+            if let Some(parent) = self.presented_parent(id) {
+                self.flat.dirty_hit_parents.insert(parent);
             }
         }
         let paths = if promote.is_empty() {
@@ -234,11 +249,29 @@ impl<D: DataSource> Host<D> {
             }
             self.queue_layout_subtree(id);
             self.flat.parents.insert(id);
+            self.flat.dirty_hit_parents.insert(id);
             if let Some(parent) = self.presented_parent(id) {
                 self.flat.parents.insert(parent);
+                self.flat.dirty_hit_parents.insert(parent);
             }
         }
-        self.flat.paths = self.flat_paths();
+        if self.flat.nodes.is_empty() {
+            self.flat.paths.clear();
+            self.flat.paths_dirty = false;
+        } else if nodes_changed || self.flat.paths_dirty || self.flat.paths.is_empty() {
+            self.flat.paths = self.flat_paths();
+            self.flat.paths_dirty = false;
+        }
+    }
+
+    pub(super) fn refresh_flat_paths(&mut self) {
+        if self.flat.nodes.is_empty() {
+            self.flat.paths.clear();
+            self.flat.paths_dirty = false;
+        } else if self.flat.paths_dirty || self.flat.paths.is_empty() {
+            self.flat.paths = self.flat_paths();
+            self.flat.paths_dirty = false;
+        }
     }
 
     fn flat_paths(&self) -> IdMap<ViewId, Vec<ViewId>> {
@@ -343,23 +376,60 @@ impl<D: DataSource> Host<D> {
     }
 
     pub(super) fn emit_flat_hits(&mut self, batch: &mut Batch) {
-        let mut parents: IdSet<_> = self
-            .flat
-            .nodes
-            .iter()
-            .filter_map(|id| self.presented_parent(*id))
-            .collect();
-        parents.extend(self.flat.hits.keys().copied());
+        if self.flat.nodes.is_empty() && self.flat.hits.is_empty() {
+            self.flat.dirty_hits_all = false;
+            self.flat.dirty_hit_parents.clear();
+            return;
+        }
+        let parents: IdSet<_> = if self.flat.dirty_hits_all {
+            self.flat.dirty_hits_all = false;
+            self.flat.dirty_hit_parents.clear();
+            let mut all: IdSet<_> = self
+                .flat
+                .nodes
+                .iter()
+                .filter_map(|id| self.presented_parent(*id))
+                .collect();
+            all.extend(self.flat.hits.keys().copied());
+            all
+        } else {
+            let mut dirty = std::mem::take(&mut self.flat.dirty_hit_parents);
+            let kernel = self.runner.kernel();
+            for &key in &self.pending_layout {
+                let Some(node) = kernel.node_by_key(key) else {
+                    continue;
+                };
+                if self.flat.nodes.contains(&node.id) {
+                    if let Some(parent) = self.presented_parent(node.id) {
+                        dirty.insert(parent);
+                    }
+                } else if self.flat.hits.contains_key(&node.id) {
+                    dirty.insert(node.id);
+                }
+            }
+            for (&owner, &(_, published)) in &self.flat.hits {
+                if !published {
+                    dirty.insert(owner);
+                }
+            }
+            dirty
+        };
+        if parents.is_empty() {
+            return;
+        }
+        let mut stack: Vec<Result<ViewId, usize>> = Vec::new();
+        let mut children: Vec<ViewId> = Vec::new();
+        let mut boxes: Vec<(usize, [f32; 4], ViewId, usize)> = Vec::new();
         for id in parents {
             let Some(parent) = self.runner.kernel().node(id) else {
                 self.flat.hits.remove(&id);
                 continue;
             };
             // `Err(i)` closes box `i` once its descendants are walked.
-            let mut stack: Vec<Result<_, usize>> =
-                parent.children().into_iter().rev().map(Ok).collect();
-            let mut children = Vec::new();
-            let mut boxes: Vec<(usize, [f32; 4], ViewId, usize)> = Vec::new();
+            stack.clear();
+            children.clear();
+            boxes.clear();
+            stack.extend(parent.children().into_iter().rev().map(Ok));
             while let Some(entry) = stack.pop() {
                 let id = match entry {
                     Ok(id) => id,
@@ -381,8 +451,8 @@ impl<D: DataSource> Host<D> {
                 }
             }
             let hits: Vec<_> = boxes
-                .into_iter()
-                .map(|(i, rect, id, end)| {
+                .iter()
+                .map(|&(i, rect, id, end)| {
                     (
                         children.get(i).copied(),
                         rect,

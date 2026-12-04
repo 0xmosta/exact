@@ -570,11 +570,12 @@ extension ExactSession {
             entry.presentation = .full
         }
         if !landing, !insideApply, publicationsClear {
-            let mine = footprint(entry.batch)
+            if stage == nil && pending.isEmpty { return land(entry) }
+            let mine = pending.isEmpty ? nil : footprint(entry.batch)
             let mayPass = !entry.barrier
-                ? (passes(entry.batch) && pending.allSatisfy { $0.batch.sequence > made || $0.footprint.admits(mine) })
+                ? (passes(entry.batch) && (mine == nil || pending.allSatisfy { $0.batch.sequence > made || $0.footprint.admits(mine!) }))
                 : (stage == nil && pending.allSatisfy { $0.batch.sequence > made })
-            if mayPass { supersede(mine, before: made); return land(entry) }
+            if mayPass { if let mine { supersede(mine, before: made) }; return land(entry) }
         }
         wait(entry)
         if !landing, !insideApply { landFill() }

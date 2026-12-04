@@ -435,15 +435,25 @@ final class CanvasesHost {
     /// disappeared or reordered.
     nonisolated(unsafe) static var postLayoutChanged: () -> Void = { UIAccessibility.post(notification: .layoutChanged, argument: nil) }
 
+    private var placementScratch = [Float](repeating: 0, count: 10)
+
     /// After a frame, where the surface put each child (LLP 1014 D5): the
     /// homography on the child, `nil` for the kernel's frame.
     private func readPlacements(_ m: GpuModule, _ e: Entry) {
         guard e.each, let overlay = e.view.overlay else { return }
-        var h = [Float](repeating: 0, count: 10)
-        let children = overlay.subviews.compactMap { $0 as? NodeView }
+        let views = overlay.subviews
+        guard !views.isEmpty || !(overlay.accessibilityElements?.isEmpty ?? true) else { return }
+        let children = views.compactMap { $0 as? NodeView }
         for (i, child) in children.enumerated() {
-            let outcome = h.withUnsafeMutableBufferPointer { m.placement(e.id, UInt32(i), $0.baseAddress, $0.count) }
-            child.placement = outcome == 1 ? h.map { Double($0) } : nil
+            let outcome = placementScratch.withUnsafeMutableBufferPointer { m.placement(e.id, UInt32(i), $0.baseAddress, $0.count) }
+            if outcome == 1 {
+                var vals = [Double]()
+                vals.reserveCapacity(10)
+                for f in placementScratch { vals.append(Double(f)) }
+                child.placement = vals
+            } else {
+                child.placement = nil
+            }
             child.placementHidden = outcome == 2
             child.followPlacement()
         }

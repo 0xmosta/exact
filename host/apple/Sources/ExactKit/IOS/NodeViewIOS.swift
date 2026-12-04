@@ -615,13 +615,10 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
         ControlBars.left(self)
         holdGone() // out of the map: a hold on it is let go (HeldState.swift)
         cancelPressContact()
-        let previousTransform = transformHold; transformHold = nil
-        DispatchQueue.main.async { previousTransform?.cancel() }
+        if let previousTransform = transformHold { transformHold = nil; DispatchQueue.main.async { previousTransform.cancel() } }
         detachTransformGestures()
-        let previousHeight = heightHold; heightHold = nil
-        DispatchQueue.main.async { previousHeight?.cancel() }
-        let prior = swipeHold; swipeHold = nil
-        DispatchQueue.main.async { prior?.cancel() }
+        if let previousHeight = heightHold { heightHold = nil; DispatchQueue.main.async { previousHeight.cancel() } }
+        if let prior = swipeHold { swipeHold = nil; DispatchQueue.main.async { prior.cancel() } }
         presenter?.forgetParagraph(self)
         cancelSurfaceControls()
         invalidateText()
@@ -830,8 +827,10 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
         let range = CGSize(width: max(0, sv.contentSize.width + inset.right - sv.bounds.width + left + shift.x),
                            height: max(0, sv.contentSize.height + inset.bottom - sv.bounds.height + top + shift.y))
         // A zoomable scroller adds its zoom (LLP 1057.001.000 D2).
-        let zoom = extras?.zoom, event = ([point.x, point.y + top, port.width + range.width, port.height + range.height, port.width, port.height]
-            + (zoom != nil ? [sv.zoomScale] : [])).map(Double.init)
+        let zoom = extras?.zoom
+        let event: [Double] = zoom != nil
+            ? [Double(point.x), Double(point.y + top), Double(port.width + range.width), Double(port.height + range.height), Double(port.width), Double(port.height), Double(sv.zoomScale)]
+            : [Double(point.x), Double(point.y + top), Double(port.width + range.width), Double(port.height + range.height), Double(port.width), Double(port.height)]
         // a new port with the same offset is news too: a keyboard that leaves changes only the port.
         guard event != lastScrollEvent else { return }
         if let zoom { zoom.reported.append(event[6]) }
@@ -1228,12 +1227,15 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
         // Indicators and deceleration are the app's once a hatch sets them
         // (LLP 1075.003 §3.5): written when what the style says changes.
         let snap = snapDeceleration == .fast
+        let sx = ox == "scroll" || ox == "auto"
+        let sy = oy == "scroll" || oy == "auto"
         let indicators = (style["scrollbar_width"]?.string ?? "auto") != "none"
-        if let sv = scrollView, scrollWritten != "\(snap)|\(ox)|\(oy)|\(indicators)" {
-            scrollWritten = "\(snap)|\(ox)|\(oy)|\(indicators)"
+        let scrollKey: UInt8 = (snap ? 1 : 0) | (sx ? 2 : 0) | (sy ? 4 : 0) | (indicators ? 8 : 0)
+        if let sv = scrollView, scrollWritten != scrollKey {
+            scrollWritten = scrollKey
             sv.decelerationRate = snap ? .fast : .normal
-            sv.showsHorizontalScrollIndicator = (ox == "scroll" || ox == "auto") && indicators
-            sv.showsVerticalScrollIndicator = (oy == "scroll" || oy == "auto") && indicators
+            sv.showsHorizontalScrollIndicator = sx && indicators
+            sv.showsVerticalScrollIndicator = sy && indicators
         }
         bindKeyboardDismissal()
         fitScroll()
@@ -1321,7 +1323,11 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
         if let s = presenter?.session, s.firstLayoutMs == nil { s.firstLayoutMs = ExactEnv.wall() }
         super.layoutSubviews()
         if materialView != nil { applyMaterialRadius(); syncScrollCorner() } // its corners, at its size
-        syncEllipticalClip()
+        if style["mask_image"] != nil || clipPath != nil || materialView != nil || hasBoxFilter || ownMask != nil || BoxMaskState.existing(self) != nil
+            || style["corner_shape"] != nil
+            || ((clipsToBounds || clipBox != nil) && (style["border_radius"] != nil || style["border_radius_top_left"] != nil || style["border_radius_top_right"] != nil || style["border_radius_bottom_right"] != nil || style["border_radius_bottom_left"] != nil)) {
+            syncEllipticalClip()
+        }
         if style["perspective"] != nil { applyPerspective() }
         if kind == "image" { if flightLook == nil { presenter?.session?.rasters?.resized(self) }; if raster != nil { applyImageLayer() } }
         presenter?.collections.changed(id)
