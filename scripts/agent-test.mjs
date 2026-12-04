@@ -9,7 +9,7 @@ import { basename, dirname, resolve } from 'node:path';
 import { ROOT, contractTool } from './tools.mjs';
 import { packageClock, preferExtension, preferGroups } from './agent-prefer.mjs';
 import { open } from './agent.mjs';
-import { duringOp } from './agent-drag.mjs';
+import { evaluateDragCheckpoints, planDragStep } from './agent-drag-during.mjs';
 import { dragExpectation } from './agent-drag-out.mjs';
 import { equalJson } from '../host/web-js/declared-values.js';
 import { compareBox, samplePoints } from './agent-compare.mjs';
@@ -556,20 +556,31 @@ export function stateHolds(got, step) {
   }
 }
 
-function readStatePath(state, name) {
+/** Resolve a dotted state path without formatting any value on failure. */
+export function resolveStatePath(state, name) {
   const bag = { ...state.resources, ...state.derives, ...state.slots };
   const [root, ...fields] = name.split('.');
-  if (!Object.hasOwn(bag, root)) return { message: `no state named "${root}"` };
+  if (!Object.hasOwn(bag, root)) return { ok: false, kind: 'root', root };
   let value = bag[root], path = root;
   for (const field of fields) {
     if (value === null || typeof value !== 'object' || !Object.hasOwn(value, field)) {
-      const description = value !== null && typeof value === 'object' && !Array.isArray(value)
-        ? `its fields: ${Object.keys(value).join(', ')}` : `it is ${JSON.stringify(value).slice(0, 200)}`;
-      return { message: `${path} has no field "${field}" (${description})` };
+      return { ok: false, kind: 'field', path, field, value };
     }
     value = value[field]; path += `.${field}`;
   }
-  return { value };
+  return { ok: true, value };
+}
+
+export function formatStatePathError(res) {
+  if (res.kind === 'root') return `no state named "${res.root}"`;
+  const description = res.value !== null && typeof res.value === 'object' && !Array.isArray(res.value)
+    ? `its fields: ${Object.keys(res.value).join(', ')}` : `it is ${JSON.stringify(res.value).slice(0, 200)}`;
+  return `${res.path} has no field "${res.field}" (${description})`;
+}
+
+function readStatePath(state, name) {
+  const res = resolveStatePath(state, name);
+  return res.ok ? { value: res.value } : { message: formatStatePathError(res) };
 }
 
 /** Both paths read one state reply. A missing path fails before inequality can negate equality. */
@@ -1089,13 +1100,13 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
           case 'prefer-midi': { const r = await s.op({ op: 'prefer', midi: { ...(st.state ? { state: st.state } : {}), ...(st.inputs ? { inputs: st.inputs } : {}), ...(st.outputs ? { outputs: st.outputs } : {}) } }); if (r?.error) throw new Error(r.error); await s.clock('settle'); break; }
           case 'tap-midi': delivered(await s.tap(null, { midi: st.clock ? { input: st.input, clock: st.clock } : { input: st.input, data: st.data } })); input = st.line; break;
           case 'drag': {
-            const drag = { ...(st.to != null ? { to: st.to, ...(st.at ? { at: st.at } : {}) } : { dx: st.dx, dy: st.dy }), ...(st.from ? { from: st.from } : {}), ...(st.mouse ? { mouse: true } : {}), ...(st.press != null ? { press: st.press } : {}), ...(st.over != null ? { over: st.over } : {}), ...(st.hold != null ? { hold: st.hold } : {}) };
-            if (st.into != null) drag.into = st.into;
-            if (st.modifiers) drag.modifiers = st.modifiers;
-            const reads = (ops) => ops.map((op) => () => duringOp(s, op));
-            if (st.during?.length) drag.during = reads(st.during);
-            if (st.path) drag.path = st.path.map(({ during, ...leg }) => ({ ...leg, ...(during ? { during: reads(during) } : {}) }));
-            delivered(await s.tap(st.target, { drag })); input = st.line; break;
+            const { drag, checkpoints } = planDragStep(s, st);
+            const reply = await s.tap(st.target, { drag });
+            delivered(reply);
+            for (const message of evaluateDragCheckpoints(checkpoints, reply, { resolveStatePath, formatStatePathError, stateExpectation, treeExpectation, textExpectation }, { to: st.to != null })) {
+              failures.push(`${at}: ${message}`);
+            }
+            input = st.line; break;
           }
           case 'type': {
             // `append`: after the field's value as the tree shows it, the text a keyboard would add (feed F8).

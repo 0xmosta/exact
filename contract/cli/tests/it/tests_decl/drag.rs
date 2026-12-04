@@ -1,4 +1,4 @@
-use contract_syntax::Step;
+use contract_syntax::{DuringOp, Expr, StateComparison, StateOperand, Step};
 
 #[test]
 fn a_test_drags_through_waypoints_as_the_driver_does() {
@@ -18,14 +18,18 @@ fn a_test_drags_through_waypoints_as_the_driver_does() {
     };
     assert_eq!(
         (*press, modifiers.as_str(), during.as_slice()),
-        (Some(500.0), "Shift", ["state".to_string()].as_slice())
+        (
+            Some(500.0),
+            "Shift",
+            [DuringOp::Read("state".to_string())].as_slice()
+        )
     );
     assert_eq!(path.len(), 2);
     assert_eq!(
         (path[0].dx, path[0].dy, path[0].over, path[0].hold),
         (0.0, 80.0, Some(150.0), Some(100.0))
     );
-    assert_eq!(path[0].during, ["clock +50"]);
+    assert_eq!(path[0].during, [DuringOp::Read("clock +50".to_string())]);
     assert_eq!(
         (path[1].dx, path[1].over, path[1].hold),
         (-10.0, None, None)
@@ -60,4 +64,145 @@ fn a_test_drags_through_waypoints_as_the_driver_does() {
         let e = contract::tests(&format!("test \"t\"\n  tap \"a\" {line}\n")).unwrap_err();
         assert!(e.message.contains(says), "{line}: {}", e.message);
     }
+}
+
+#[test]
+fn drag_during_admits_single_reply_expectations_and_refuses_others_by_name() {
+    let src = concat!(
+        "test \"drag checkpoints\"\n",
+        "  tap \"area\" drag 0 -40 mouse hold 300 during \"expect state moves >= 1\" \"expect tree has \\\"ghost\\\"\" \"expect text \\\"status\\\" == \\\"dragging\\\"\" then 0 -40 over 150 during \"state\" \"expect state y == state target\" \"expect tree missing \\\"hint\\\"\"\n",
+        "  tap \"knob\" drag to \"slot\" mouse during \"expect state moves >= 1\"\n",
+        "  tap \"hold\" drag 0 0 hold 300 during \"state\"\n",
+    );
+    let tests = contract::tests(src).unwrap();
+    let Step::Drag { during, path, .. } = &tests[0].steps[0] else {
+        panic!("{:?}", tests[0].steps[0]);
+    };
+    assert!(matches!(
+        &during[0],
+        DuringOp::Expect(s) if matches!(
+            s.as_ref(),
+            Step::ExpectState { name, comparison: StateComparison::AtLeast, value: StateOperand::Literal(Expr::Number(n, _)), span }
+                if name == "moves" && *n == 1.0 && span.line == 2
+        )
+    ));
+    assert!(matches!(
+        &during[1],
+        DuringOp::Expect(s) if matches!(s.as_ref(), Step::ExpectTree { target, present: true, span } if target == "ghost" && span.line == 2)
+    ));
+    assert!(matches!(
+        &during[2],
+        DuringOp::Expect(s) if matches!(s.as_ref(), Step::ExpectText { target, value, span } if target == "status" && value == "dragging" && span.line == 2)
+    ));
+    assert!(matches!(&path[0].during[0], DuringOp::Read(op) if op == "state"));
+    assert!(matches!(
+        &path[0].during[1],
+        DuringOp::Expect(s) if matches!(s.as_ref(), Step::ExpectState { name, comparison: StateComparison::Equal, value: StateOperand::State(other), .. } if name == "y" && other == "target")
+    ));
+    let json: serde_json::Value = serde_json::from_str(&contract::tests_json(&tests)).unwrap();
+    assert_eq!(json[0]["steps"][0]["during"][0]["op"], "expect-state");
+    assert_eq!(json[0]["steps"][0]["during"][1]["op"], "expect-tree");
+    assert_eq!(json[0]["steps"][0]["during"][2]["op"], "expect-text");
+    assert_eq!(json[0]["steps"][0]["path"][0]["during"][0], "state");
+    assert_eq!(
+        json[0]["steps"][0]["path"][0]["during"][1]["state"],
+        "target"
+    );
+    assert_eq!(
+        json[0]["steps"][0]["path"][0]["during"][2]["present"],
+        false
+    );
+
+    for (op, expected) in [
+        ("expect layout \\\"a\\\" top >= 10", "expect layout"),
+        (
+            "expect sample \\\"a\\\" at 1 1 == \\\"#ff0000\\\"",
+            "expect sample",
+        ),
+        (
+            "expect screenshot \\\"a\\\" matches \\\"ref.png\\\"",
+            "expect screenshot",
+        ),
+        ("expect disabled \\\"a\\\"", "expect disabled"),
+        ("expect enabled \\\"a\\\"", "expect enabled"),
+        ("expect focused \\\"a\\\"", "expect focused"),
+        ("expect refusal \\\"save\\\"", "expect refusal"),
+        ("expect sent save times == 1", "expect sent"),
+        ("expect sound has \\\"a.wav\\\"", "expect sound"),
+        (
+            "expect mediasession owner == \\\"v\\\"",
+            "expect mediasession",
+        ),
+        ("expect wakelock held", "expect wakelock"),
+        ("expect drag \\\"a\\\" none", "expect drag"),
+        ("expect perf query a == 1", "expect perf"),
+        ("expect no failures", "expect no failures"),
+        ("expect midi has \\\"out\\\" 90", "expect midi"),
+    ] {
+        let e = contract::tests(&format!(
+            "test \"t\"\n  tap \"a\" drag 0 -40 during \"{op}\"\n"
+        ))
+        .unwrap_err();
+        assert_eq!(e.id, "syntax-expected-step", "{op}: {e}");
+        assert!(e.message.contains(expected), "{op}: {}", e.message);
+    }
+
+    for (drag, says) in [
+        (
+            "drag 0 0 hold 300 during \"expect state moves >= 1\"",
+            "stationary",
+        ),
+        (
+            "drag 0 -40 then 0 0 hold 300 during \"expect state moves >= 1\"",
+            "leg 2",
+        ),
+        (
+            "drag 0 -40 during \"expect state a == 1\\nexpect state b == 2\"",
+            "single line",
+        ),
+        ("drag 0 -40 during \"expect\\nstate a == 1\"", "single line"),
+    ] {
+        let e = contract::tests(&format!("test \"t\"\n  tap \"a\" {drag}\n")).unwrap_err();
+        assert!(e.message.contains(says), "{drag}: {}", e.message);
+    }
+
+    // Plain reads stay uncapped; checkpoint expectations are capped at 32 per leg.
+    assert!(contract::tests(&format!(
+        "test \"t\"\n  tap \"a\" drag 0 -40 during{} \"expect state moves >= 1\"\n",
+        " \"state\"".repeat(33)
+    ))
+    .is_ok());
+    let e = contract::tests(&format!(
+        "test \"t\"\n  tap \"a\" drag 0 -40 during{}\n",
+        " \"expect state moves >= 1\"".repeat(33)
+    ))
+    .unwrap_err();
+    assert!(e.message.contains("at most 32"), "{}", e.message);
+
+    // State-path operands inside `during` type-check against the app's declarations.
+    let dir = std::env::temp_dir().join(format!("exact-drag-expect-types-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let app = dir.join("app.contract");
+    std::fs::write(
+        &app,
+        "component App\n  state moves = 0\n  state label = \"ok\"\n  view\n    text label\n",
+    )
+    .unwrap();
+    let mut ok = contract::tests(
+        "test \"ok\"\n  tap \"a\" drag 0 -40 during \"expect state moves >= state moves\"\n",
+    )
+    .unwrap();
+    assert!(contract::resolve_test_states_path(&app, &mut ok).is_ok());
+    let mut bad = contract::tests(
+        "test \"bad\"\n  tap \"a\" drag 0 -40 during \"expect state moves == state label\"\n",
+    )
+    .unwrap();
+    let errs = contract::resolve_test_states_path(&app, &mut bad).unwrap_err();
+    assert!(
+        errs[0].message.contains("cannot compare"),
+        "{}",
+        errs[0].message
+    );
+    let _ = std::fs::remove_dir_all(&dir);
 }

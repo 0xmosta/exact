@@ -1,6 +1,27 @@
 //! Authored tests: a `test` block and its steps (LLP 1017 P7).
 use crate::{Expr, Span, TapForm};
 
+/// One entry in a drag leg's `during` clause: a plain read or clock op, or a
+/// single-reply expectation checked against its waypoint's recorded reply after
+/// the gesture lifts (LLP 1080.000 §11 AR6).
+#[derive(Debug, Clone, PartialEq)]
+pub enum DuringOp {
+    /// A quoted read or clock op (`tree`, `layout`, `state`, `logs`, `screenshot`, `clock`).
+    Read(String),
+    /// A single-reply expectation (`ExpectState`, `ExpectTree`, or `ExpectText`).
+    Expect(Box<Step>),
+}
+
+impl DuringOp {
+    /// The span of a checkpoint expectation, or `None` for a plain read or clock op.
+    pub fn expect_span(&self) -> Option<Span> {
+        match self {
+            Self::Read(_) => None,
+            Self::Expect(step) => Some(step.span()),
+        }
+    }
+}
+
 /// A drag's `then dx dy [over ms] [hold ms] [during "op" …]`: a further leg
 /// of the same contact, from where the one before ended.
 #[derive(Debug, Clone, PartialEq)]
@@ -13,8 +34,8 @@ pub struct DragLeg {
     pub over: Option<f64>,
     /// Milliseconds held after the move.
     pub hold: Option<f64>,
-    /// Quoted reads or `clock`, after the move and before the hold.
-    pub during: Vec<String>,
+    /// Quoted reads, `clock`, or checkpoint expectations, after the move and before the hold.
+    pub during: Vec<DuringOp>,
 }
 
 /// The comparison in an authored `expect state` step.
@@ -149,7 +170,7 @@ pub enum Step {
         hold: Option<f64>,
         /// Quoted ops run while the finger is down, after the move, before
         /// the hold. Empty when the step names none.
-        during: Vec<String>,
+        during: Vec<DuringOp>,
         /// `modifiers "Shift+Meta"`: the keys held from the press to the lift
         /// (empty for none).
         modifiers: String,

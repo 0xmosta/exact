@@ -722,6 +722,13 @@ pub fn resolve_test_states_path(
                     ..
                 } => out.push(step),
                 Step::Perf { steps, .. } => relations(steps, out),
+                Step::Drag { during, path, .. } => {
+                    for op in during.iter().chain(path.iter().flat_map(|leg| &leg.during)) {
+                        if let contract_syntax::DuringOp::Expect(step) = op {
+                            relations(std::slice::from_ref(step.as_ref()), out);
+                        }
+                    }
+                }
                 _ => {}
             }
         }

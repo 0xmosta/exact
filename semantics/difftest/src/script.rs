@@ -692,6 +692,10 @@ mod tests {
             ("close", "close"),
             ("type \"add\" key \"Enter\" down", "type key (held)"),
             ("tap \"add\" hover", "tap (not a plain press)"),
+            (
+                "tap \"add\" drag 0 -40 mouse hold 300 during \"expect state n >= 1\"",
+                "drag",
+            ),
             ("pick \"file\" cancel", "pick"),
             ("resize 800x600", "resize"),
             ("prefer color-scheme dark", "prefer"),

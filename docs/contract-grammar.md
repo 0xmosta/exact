@@ -1506,11 +1506,27 @@ step); `mouse` makes it the left button on the web, with the page's pointer
 with the mouse anyway). A finger's drag the browser takes to scroll an
 ancestor ends in `panrelease` and a `pan cancelled` journal line naming the
 `touch-action` that keeps it. `during "op" …`: each quoted op is a read
-(`tree`, `layout`, `state`, `logs`, `screenshot`) or `clock`, run while the finger
-is down, after its leg's move and before its hold. A test file runs these reads
-and compares nothing, and refuses an `expect` there; a drive returns them in its
-reply's `during` list (`bun exact.mjs agent macos 'tap knob drag 0 40 mouse hold
-300 during "state"'`), which is how to inspect what a drag shows while it is held.
+(`tree`, `layout`, `state`, `logs`, `screenshot`), `clock`, or — on a leg that
+moves — a single-reply expectation (`expect state …`, `expect tree has|missing
+"…"`, `expect text "…" == "…"`), run while the contact is down, after its leg's
+move and before its hold (LLP 1080.000 §11 AR6). Plain reads return their
+replies in a drive's `during` list (`bun exact.mjs agent macos 'tap knob drag 0
+40 mouse hold 300 during "state"'`) and are not compared in a test file. A
+checkpoint expectation sends the same plain `state` or `tree` read at the
+waypoint, keeps its reply, and compares it once in order after the drag lifts —
+one sample with no retry (an ordinary `expect` step after the drag reads the
+state after lift), failing with its leg number (`checkpoint 1: moves is 0,
+expected >= 1`). Because a plain `state` read masks live password field values,
+a checkpoint `expect state` whose state operand contains a masked value is refused by
+leg number without printing either value (authored literals are not checked). What a
+checkpoint asserts is the reply read at that waypoint and nothing about how the
+drag ended: the drag step itself passes or fails exactly as a plain `during`
+drag does, so a test that cares how the gesture ended asserts it with an
+`expect` after the step. Stationary legs (`dx` and `dy` both 0, including a
+`drag to` whose resolved delta is zero, which is refused before pointer input is
+sent), more than 32
+checkpoint expectations on one leg, and every other `expect` form (such as
+`expect layout`, `expect sample` and `expect screenshot`) are refused by name.
 The gesture takes its `press`,
 `over` and `hold` on the test's clock, so `performanceNow()` in the app's pointer
 actions reads them: a move's samples are a frame apart on the clock, the first

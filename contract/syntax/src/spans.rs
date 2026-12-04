@@ -99,7 +99,6 @@ leaves!(
     MutationMode,
     TapForm,
     TicketAnswer,
-    crate::DragLeg,
     PropertyKind,
     PropertyForm,
     ParamValue,
@@ -204,6 +203,18 @@ record_variants! {
 // MIDI's test steps carry no spans of their own.
 impl VisitSpans for crate::MidiStep {
     fn visit_spans(&mut self, _: &mut impl FnMut(&mut Span)) {}
+}
+impl VisitSpans for crate::DuringOp {
+    fn visit_spans(&mut self, visit: &mut impl FnMut(&mut Span)) {
+        if let Self::Expect(step) = self {
+            step.visit_spans(visit);
+        }
+    }
+}
+impl VisitSpans for crate::DragLeg {
+    fn visit_spans(&mut self, visit: &mut impl FnMut(&mut Span)) {
+        self.during.visit_spans(visit);
+    }
 }
 record_variants! {
     Stmt {

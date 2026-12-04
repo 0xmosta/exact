@@ -649,6 +649,12 @@ fn tests(args: &[String]) -> ExitCode {
                                 ..
                             } => true,
                             Step::Perf { steps, .. } => steps.iter().any(needs_program),
+                            Step::Drag { during, path, .. } => during
+                                .iter()
+                                .chain(path.iter().flat_map(|leg| &leg.during))
+                                .any(|op| {
+                                    matches!(op, contract_syntax::DuringOp::Expect(s) if needs_program(s))
+                                }),
                             _ => false,
                         }
                     }

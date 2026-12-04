@@ -476,10 +476,19 @@ export async function partTap({ s, host, touch }, target, opts = {}) {
   const aim = await s.op({ op: 'tap', id: node.id, part: name, aim: true });
   if (aim.error) throw new Error(aim.error);
   // One real click at the aimed point (`clicks 1 at x y`, the mouse form that takes a point on any node); a touch on iOS.
-  await s.tap(of, { ...opts, ...(host === 'ios' ? {} : { clicks: 1 }), at: aim.aimed.at });
+  // A drag starts at the aimed point (unless `from` is explicit) and forwards its drag/during reply fields.
+  const inner = await s.tap(of, opts.drag
+    ? { ...opts, drag: { ...opts.drag, ...(opts.drag.from === undefined ? { from: aim.aimed.at } : {}) } }
+    : { ...opts, ...(host === 'ios' ? {} : { clicks: 1 }), at: aim.aimed.at });
+  if (inner?.delivery === 'unsupported') return { ...inner, target, part: name };
   const landed = await s.op({ op: 'tap', id: node.id, part: name, landed: aim.aimed.token });
   if (landed.error) throw new Error(landed.error);
-  return { ...landed, target, at: aim.aimed.at };
+  const carried = opts.drag ? {
+    ...(inner?.drag ? { drag: inner.drag } : {}), ...(inner?.lifted ? { lifted: inner.lifted } : {}),
+    ...(inner?.during ? { during: inner.during } : {}), ...(inner?.scrolled ? { scrolled: inner.scrolled } : {}),
+    ...(inner?.note ? { note: inner.note } : {}),
+  } : {};
+  return { ...carried, ...landed, target, at: aim.aimed.at };
 }
 
 /** Where each app session's scroll track was last read to (`perf frames track`), per driver and session label (a

@@ -1,6 +1,6 @@
 //! The tests as JSON for the driver (LLP 1012).
 
-use contract_syntax::{Expr, Step, TapForm, TestDecl, TicketAnswer};
+use contract_syntax::{DuringOp, Expr, Step, TapForm, TestDecl, TicketAnswer};
 
 /// A JSON string.
 fn q(s: &str, out: &mut String) {
@@ -59,7 +59,7 @@ fn steps_json(steps: &[Step], s: &mut String) {
 }
 
 /// A drag leg's `during` ops, when it names any.
-fn during_json(during: &[String], s: &mut String) {
+fn during_json(during: &[DuringOp], s: &mut String) {
     if during.is_empty() {
         return;
     }
@@ -68,7 +68,16 @@ fn during_json(during: &[String], s: &mut String) {
         if i > 0 {
             s.push(',');
         }
-        q(op, s);
+        match op {
+            DuringOp::Read(text) => q(text, s),
+            DuringOp::Expect(step) => {
+                debug_assert!(matches!(
+                    step.as_ref(),
+                    Step::ExpectState { .. } | Step::ExpectTree { .. } | Step::ExpectText { .. }
+                ));
+                step_json(step, s);
+            }
+        }
     }
     s.push(']');
 }

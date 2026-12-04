@@ -5,9 +5,99 @@
 
 use super::steps::during_read;
 use super::*;
+use crate::VisitSpans;
 
 /// The most `then` legs a drag takes, as the driver's `dragArguments` bounds them.
 const MOST_LEGS: usize = 7;
+
+/// The most `during "expect …"` assertions one drag leg takes (plain reads stay uncapped).
+const MOST_DURING_EXPECTS: usize = 32;
+
+/// Name a non-admitted `expect` step so a `during` refusal names what it rejected.
+fn refused_during_expect_name(step: &Step) -> &'static str {
+    match step {
+        Step::ExpectLayout { .. } => "expect layout",
+        Step::ExpectSample { .. } => "expect sample",
+        Step::ExpectScreenshot { .. } => "expect screenshot",
+        Step::ExpectDisabled { disabled: true, .. } => "expect disabled",
+        Step::ExpectDisabled {
+            disabled: false, ..
+        } => "expect enabled",
+        Step::ExpectFocused { .. } => "expect focused",
+        Step::ExpectRefusal { .. } => "expect refusal",
+        Step::ExpectSent { .. } => "expect sent",
+        Step::ExpectSound { .. } => "expect sound",
+        Step::ExpectMediaSession { .. } | Step::ExpectMediaSessionAction { .. } => {
+            "expect mediasession"
+        }
+        Step::ExpectWakelock { .. } => "expect wakelock",
+        Step::ExpectDrag { .. } => "expect drag",
+        Step::ExpectPerf { .. } => "expect perf",
+        Step::ExpectNoFailures { .. } => "expect no failures",
+        Step::Midi { .. } => "expect midi",
+        _ => "expect",
+    }
+}
+
+/// Parse one quoted `during` entry: a single-reply checkpoint expectation
+/// (`expect state`, `expect tree`, `expect text`) or a plain read/clock op.
+fn parse_during_op(op: String, span: Span) -> R<DuringOp> {
+    let trimmed = op.trim();
+    if trimmed.split_whitespace().next() == Some("expect") {
+        if op.contains(['\n', '\r']) {
+            return Err(SyntaxError {
+                id: "syntax-expected-step",
+                message: format!("`during` {op:?} must be a single line"),
+                span,
+            });
+        }
+        let tokens = Lexer::tokenize_at(trimmed, span).map_err(|e| SyntaxError {
+            id: e.id,
+            message: format!("`during` {op:?}: {}", e.message),
+            span,
+        })?;
+        let mut sub = Parser::new(tokens);
+        let mut step = sub.step().map_err(|e| SyntaxError {
+            id: e.id,
+            message: format!("`during` {op:?}: {}", e.message),
+            span,
+        })?;
+        if !matches!(sub.peek_kind(), TokenKind::Eof) {
+            return Err(SyntaxError {
+                id: "syntax-expected-step",
+                message: format!(
+                    "`during` {op:?} must hold one expectation, found trailing {}",
+                    describe(sub.peek_kind())
+                ),
+                span,
+            });
+        }
+        step.visit_spans(&mut |s| *s = span);
+        return match &step {
+            Step::ExpectState { .. } | Step::ExpectTree { .. } | Step::ExpectText { .. } => {
+                Ok(DuringOp::Expect(Box::new(step)))
+            }
+            _ => Err(SyntaxError {
+                id: "syntax-expected-step",
+                message: format!(
+                    "`during` does not admit `{}`: only single-reply `expect state`, `expect tree` and `expect text` run at a drag waypoint",
+                    refused_during_expect_name(&step)
+                ),
+                span,
+            }),
+        };
+    }
+    if during_read(&op) {
+        return Ok(DuringOp::Read(op));
+    }
+    Err(SyntaxError {
+        id: "syntax-expected-step",
+        message: format!(
+            "`during` {op:?} is not a read, the clock, or an expectation (`tree`, `layout`, `state`, `logs`, `screenshot`, `clock`, `expect state`, `expect tree`, `expect text`)"
+        ),
+        span,
+    })
+}
 
 impl Parser {
     /// After `tap "id" drag`: `to "B" [at x y]` or `dx dy`, then the options
@@ -116,15 +206,24 @@ impl Parser {
                 "over" => leg.over = Some(self.step_number("milliseconds")?),
                 "hold" => leg.hold = Some(self.step_number("milliseconds")?),
                 "during" => {
+                    let mut expects = 0usize;
                     while let TokenKind::Str(op) = self.peek_kind().clone() {
+                        let op_span = self.peek().span;
                         self.next();
-                        if !during_read(&op) {
-                            return self.err(
-                                "syntax-expected-step",
-                                format!("`during` {op:?} is not a read or the clock (tree, layout, state, logs, screenshot, clock)"),
-                            );
+                        let parsed = parse_during_op(op, op_span)?;
+                        if matches!(parsed, DuringOp::Expect(_)) {
+                            if expects == MOST_DURING_EXPECTS {
+                                return Err(SyntaxError {
+                                    id: "syntax-expected-step",
+                                    message: format!(
+                                        "a drag leg takes at most {MOST_DURING_EXPECTS} `during` expectations"
+                                    ),
+                                    span: op_span,
+                                });
+                            }
+                            expects += 1;
                         }
-                        leg.during.push(op);
+                        leg.during.push(parsed);
                     }
                     if leg.during.is_empty() {
                         return self.err(
@@ -137,6 +236,44 @@ impl Parser {
             }
         }
         self.newline()?;
+        // Checkpoint expectations require a leg that moves (LLP 1080.000 §11 AR6).
+        // `drag to` resolves its delta from layout at run time and is checked there.
+        for (i, (check_motion, leg)) in std::iter::once((to.is_none(), &first))
+            .chain(path.iter().map(|leg| (true, leg)))
+            .enumerate()
+        {
+            if check_motion && leg.dx == 0.0 && leg.dy == 0.0 {
+                if let Some(expect_span) = leg.during.iter().find_map(DuringOp::expect_span) {
+                    let at_leg = if i == 0 {
+                        String::new()
+                    } else {
+                        format!(" on leg {}", i + 1)
+                    };
+                    return Err(SyntaxError {
+                        id: "syntax-expected-step",
+                        message: format!(
+                            "`during \"expect …\"`{at_leg} requires a leg that moves (non-zero dx or dy); stationary legs are refused"
+                        ),
+                        span: expect_span,
+                    });
+                }
+            }
+        }
+        debug_assert!(std::iter::once(&first).chain(&path).all(|leg| {
+            let mut expects = 0usize;
+            for op in &leg.during {
+                if let DuringOp::Expect(step) = op {
+                    expects += 1;
+                    assert!(matches!(
+                        step.as_ref(),
+                        Step::ExpectState { .. }
+                            | Step::ExpectTree { .. }
+                            | Step::ExpectText { .. }
+                    ));
+                }
+            }
+            expects <= MOST_DURING_EXPECTS
+        }));
         Ok(Step::Drag {
             target,
             dx,

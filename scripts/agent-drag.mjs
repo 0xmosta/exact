@@ -135,6 +135,7 @@ function dragLeg(opts) {
 export const dragLegs = (opts) => [opts, ...(opts.path ?? [])].map(({ dx, dy, press = 0, over = 250, hold = 0, during = [] }) => ({ dx, dy, press, over, hold, during }));
 export function dragArguments(opts) {
   if (opts.into !== undefined && opts.into !== 'keyboard') throw new MalformedOperation('drag: into takes keyboard');
+  if (opts.beforeInput !== undefined && typeof opts.beforeInput !== 'function') throw new MalformedOperation('drag: beforeInput is a function');
   if (opts.path !== undefined && (!Array.isArray(opts.path) || !opts.path.length || opts.path.length > 7 || opts.to !== undefined)) throw new MalformedOperation('drag: path is one to seven further legs, each with dx, dy, over, hold and during; drag to takes no path');
   dragLeg(opts);
   for (const leg of opts.path ?? []) {
@@ -263,6 +264,7 @@ export async function dragTap({ s, carrier, node, target, host, timing, tapRefus
     const real = carrier.touches ? ['past the screen a drag is the scroll view\'s own (recognized), not a real touch: one ends inside the screen'] : [];
     return noted(await s.landed({ ...r, target, ...(scrolled ? { scrolled } : {}), drag: said, carrier: host, mode: timing }), [...real, ...still(r, target), ...await reorderNotes(s, mark)]);
   }
+  if (opts.beforeInput) opts.beforeInput(legs);
   // Each op runs with input refused; the runner path bounds each one by the gesture.
   const held = (op) => async () => { s.held = target; try { return await op(); } finally { s.held = null; } };
   if (carrier.touches) {
