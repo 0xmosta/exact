@@ -230,6 +230,163 @@ fn a_scrollers_band_is_how_deep_its_owners_band_lies_over_its_reached_frame() {
 }
 
 #[test]
+fn a_scrollers_band_clamps_to_the_spaces_band_when_the_scroller_overflows_it() {
+    let band = |k: &Kernel, id: ViewId| k.scroll_band(k.arena.key(slot(k, id))).unwrap();
+    // A scroller extending 30 points past its space's bottom takes 0 under a zero band and at most
+    // the band's 34 under a 34-point band (never 30 or 64), matching D9/D14 band overlap.
+    let overflow = [
+        (
+            3,
+            vec![(StyleId::Height, "774"), (StyleId::FlexShrink, "0")],
+        ),
+        (
+            4,
+            scroller(&[
+                (StyleId::FlexGrow, "0"),
+                (StyleId::FlexShrink, "0"),
+                (StyleId::Height, "100"),
+            ]),
+        ),
+    ];
+    let zero = owner_with(Some([0.0; 4]), &[], &overflow, &[], &[], None);
+    assert_eq!(frame(&zero, 4), (0.0, 774.0, 390.0, 100.0));
+    assert_eq!(band(&zero, 4), [0.0; 4]);
+    let barred = owner_with(
+        Some(BAND),
+        &[(StyleId::SafeAreaIgnore, "container")],
+        &overflow,
+        &[],
+        &[],
+        None,
+    );
+    assert_eq!(frame(&barred, 4), (0.0, 774.0, 390.0, 100.0));
+    assert_eq!(band(&barred, 4), [0.0, 0.0, 34.0, 0.0]);
+    // Ending 10 points above the bottom edge (24 points inside the 34-point bottom band) with reach
+    // off reports the 24-point partial overlap.
+    let partial = owner_with(
+        Some(BAND),
+        &[(StyleId::SafeAreaIgnore, "container")],
+        &[(
+            4,
+            scroller(&[
+                (StyleId::FlexGrow, "0"),
+                (StyleId::PositionType, "absolute"),
+                (StyleId::Left, "0"),
+                (StyleId::Top, "734"),
+                (StyleId::Width, "390"),
+                (StyleId::Height, "100"),
+                reach("none")[0],
+                reach("none")[1],
+            ]),
+        )],
+        &[],
+        &[],
+        None,
+    );
+    assert_eq!(frame(&partial, 4), (0.0, 734.0, 390.0, 100.0));
+    assert_eq!(terms(&partial, 4).reach, [0.0; 4]);
+    assert_eq!(band(&partial, 4), [0.0, 0.0, 24.0, 0.0]);
+    // Reaching into session margins with a zero band leaves scroll_band at 0 while reserved carries the margins.
+    let fit = page(MARGINS, &[], &[(2, scroller(&[]))]);
+    assert_eq!(band(&fit, 2), [0.0; 4]);
+    assert_eq!(
+        terms(&fit, 2).reserved,
+        [None, Some(84.0), Some(34.0), None]
+    );
+}
+
+#[test]
+fn an_overflowing_scroller_takes_no_phantom_reserved_inset_under_margins_or_reservations() {
+    // On a fitted page with bottom margin 34, a scroller overflowing 30 points past the bottom does
+    // not reach into the margin and takes no phantom 30-point reserved inset.
+    let overflow_page = page(
+        MARGINS,
+        &[],
+        &[
+            (
+                2,
+                vec![(StyleId::Height, "574"), (StyleId::FlexShrink, "0")],
+            ),
+            (
+                3,
+                scroller(&[
+                    (StyleId::FlexGrow, "0"),
+                    (StyleId::FlexShrink, "0"),
+                    (StyleId::Height, "100"),
+                ]),
+            ),
+        ],
+    );
+    assert_eq!(frame(&overflow_page, 3), (0.0, 574.0, 382.0, 100.0));
+    let t = terms(&overflow_page, 3);
+    assert_eq!(t.reach[2], 0.0);
+    assert_eq!(t.reserved[2], None);
+
+    // Reaching through both an ancestor's 16-point safe-area padding and the 34-point session
+    // margin carries their 50-point sum.
+    let stacked_page = page(
+        MARGINS,
+        &[
+            (StyleId::BoxSizing, "border-box"),
+            (StyleId::SafeAreaPaddingBottom, "16"),
+        ],
+        &[(2, scroller(&[]))],
+    );
+    assert_eq!(frame(&stacked_page, 2), (0.0, 0.0, 382.0, 628.0));
+    let t = terms(&stacked_page, 2);
+    assert_eq!(t.reach[2], 50.0);
+    assert_eq!(t.reserved[2], Some(50.0));
+
+    // Under an ancestor reservation that cancels a 34-point bottom band to 0, or adds 20 over a
+    // zero band, a scroller overflowing 30 points past the bottom clamps to 0 and 20 (never 30 or 50).
+    let holder = |extra: &'static str| {
+        vec![
+            (StyleId::AdditionalSafeAreaBottom, extra),
+            (StyleId::Display, "flex"),
+            (StyleId::FlexDirection, "column"),
+            (StyleId::Height, "100%"),
+        ]
+    };
+    let inside = [
+        (
+            6,
+            3,
+            vec![(StyleId::Height, "774"), (StyleId::FlexShrink, "0")],
+        ),
+        (
+            6,
+            4,
+            scroller(&[
+                (StyleId::FlexGrow, "0"),
+                (StyleId::FlexShrink, "0"),
+                (StyleId::Height, "100"),
+            ]),
+        ),
+    ];
+    let canceled = owner_with(
+        Some(BAND),
+        &[(StyleId::SafeAreaIgnore, "container")],
+        &[(6, holder("-34"))],
+        &inside,
+        &[],
+        None,
+    );
+    assert_eq!(frame(&canceled, 4), (0.0, 774.0, 390.0, 100.0));
+    assert_eq!(terms(&canceled, 4).reserved[2], Some(0.0));
+
+    let added = owner_with(
+        Some([0.0; 4]),
+        &[],
+        &[(6, holder("20"))],
+        &inside,
+        &[],
+        None,
+    );
+    assert_eq!(frame(&added, 4), (0.0, 774.0, 390.0, 100.0));
+    assert_eq!(terms(&added, 4).reserved[2], Some(20.0));
+}
+
+#[test]
 fn reach_goes_to_a_reserving_ancestors_padding_edge_clear_of_the_band() {
     // 6, 200 below the band, adds 20 on its top: 4, laid out clear of it at 267, reaches 6's
     // padding edge, 20 up, not the allocation's edge, and reserves the 20

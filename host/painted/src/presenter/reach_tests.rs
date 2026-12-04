@@ -589,6 +589,45 @@ fn under_the_owner_layout_a_scroller_with_nothing_to_clear_keeps_no_claim() {
     assert!(p.host.safe_area.scroll_claim(key).is_none());
 }
 
+/// Under the owner layout, a scroller that extends past a zero-band viewport keeps no phantom bottom
+/// band claim and aligns `reveal` against its full port height.
+#[test]
+fn under_the_owner_layout_an_overflowing_scroller_takes_no_phantom_band_claim() {
+    let rows: String = (0..40)
+        .map(|i| format!("        box height=50 testId=\"row-{i}\" flex-shrink=0\n"))
+        .collect();
+    let source = format!(
+        r##"component App
+  view
+    column width=400
+      box height=230 flex-shrink=0
+      scroll testId="port" height=100 flex-shrink=0
+{rows}      box height=400 flex-shrink=0
+"##
+    );
+    let (mut p, error) = Presenter::boot_with(
+        &crate::test_plan(&source),
+        (),
+        (400., 300.),
+        1.,
+        PathBuf::new(),
+        PainterChoice::Cpu,
+    )
+    .unwrap();
+    assert!(error.is_none(), "{error:?}");
+    p.host.runner_mut().kernel_mut().set_owner_layout(true);
+    assert_eq!(p.after_commit(), None);
+    p.frame();
+    let port = id(&p, "port");
+    let key = p.host().kernel().node(port).unwrap().key;
+    assert_eq!(p.rect_of(port), Some((0., 230., 400., 100.)));
+    assert!(p.host().kernel().scroll_terms(key).is_some());
+    assert!(p.host.safe_area.scroll_claim(key).is_none());
+    let row = id(&p, "row-30");
+    let _ = p.reveal(row).unwrap();
+    assert_eq!(p.scroll_of(port).1, 1475.);
+}
+
 /// Claims set together settle a pending anchor correction against every scroller's new range: a scroller at 95 of
 /// 100 whose anchored row moves 20 down lands at 115 once its new claim's bottom inset raises its range to 120,
 /// whichever claim is set first.
