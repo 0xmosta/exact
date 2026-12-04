@@ -165,6 +165,7 @@ impl<const ASSETS: bool> RendererWithAssets<ASSETS> {
             color_format: wgpu::TextureFormat::Rgba16Float,
             depth_format: wgpu::TextureFormat::Depth32Float,
             sample_count: self.pipelines.samples,
+            targets_generation: self.targets_generation,
             poses,
         };
         let mut times = [None; 6];
@@ -177,11 +178,12 @@ impl<const ASSETS: bool> RendererWithAssets<ASSETS> {
             crate::Needs::NONE
         };
         if !hooks.drawable() {
-            self.hook_metrics
-                .as_mut()
-                .unwrap()
-                .record_stages(times, hooks, false, cpu);
-            return Ok(self.encode_assets(encoder, target, size_px, frame));
+            let stats = self.encode_assets(encoder, target, size_px, frame);
+            let attachment_bytes = self.attachment_bytes();
+            let metrics = self.hook_metrics.as_mut().unwrap();
+            metrics.attachment_bytes = attachment_bytes;
+            metrics.record_stages(times, hooks, false, cpu);
+            return Ok(stats);
         }
         if H::ENABLED && ASSETS {
             self.check_custom_materials(hooks.materials())?;
@@ -233,8 +235,12 @@ impl<const ASSETS: bool> RendererWithAssets<ASSETS> {
         // Keep depth retained after an effect reads it: toggling the effect or
         // crossing water must not replace the attachments, bloom and SSAO.
         self.effects_retained |= soft || shafts;
-        // A direct frame leaves the HDR attachments as they are, unused.
+        // A direct frame leaves the HDR attachments as they are, unused,
+        // and releases any hook targets from an earlier hooked frame.
         let scene_copy = if direct {
+            if self.hook_targets.take().is_some() {
+                self.bump_targets_generation();
+            }
             self.prepare_direct(target.texture().size(), counting);
             false
         } else {
@@ -253,9 +259,13 @@ impl<const ASSETS: bool> RendererWithAssets<ASSETS> {
                         self.targets.for_counting(&self.device)
                     });
                 self.live_hdr = Some(std::mem::replace(&mut self.targets, look));
+                // No view a hook currently reads changes here (`for_counting` shares
+                // `resolved`), but bump so no cached bind group outlives a `self.targets` swap.
+                self.bump_targets_generation();
             }
             scene_copy
         };
+        view.targets_generation = self.targets_generation;
         self.water.prepare(
             &self.device,
             &self.pipelines,
@@ -264,7 +274,7 @@ impl<const ASSETS: bool> RendererWithAssets<ASSETS> {
             frame.water.map(|_| crate::water::from_above(frame)),
             shafts,
         );
-        let cascades = self.prepare_effects(frame);
+        let cascades = self.prepare_effects(frame, needs);
         let map = frame.environment_map.and_then(|m| {
             let texture = self.models.textures.get(m.texture).filter(|t| t.active)?;
             Some(crate::ibl::MapSource {
@@ -703,14 +713,25 @@ impl<const ASSETS: bool> RendererWithAssets<ASSETS> {
     // Whether the frame copies its scene for a hook.
     fn prepare_targets(&mut self, size: (u32, u32), needs: crate::Needs, occlusion: bool) -> bool {
         let scene_copy = needs.contains(crate::Needs::SCENE_COPY);
-        // Occlusion reads the forward pass's depth too.
+        let attachments = needs.attachments();
+        // Keep the union of requested attachment bits while non-empty so conditional
+        // toggles (such as skipping SCENE_COPY) avoid churning GPU textures and bind groups.
+        let allocated = if attachments == crate::Needs::NONE {
+            crate::Needs::NONE
+        } else {
+            self.hook_targets
+                .as_ref()
+                .map_or(attachments, |t| t.needs | attachments)
+        };
+        // Occlusion and retained hook depth read the forward pass's depth too.
         let retained = self.pipelines.depth_prepass
-            || scene_copy
             || occlusion
-            || needs.contains(crate::Needs::FINAL_DEPTH);
+            || allocated.contains(crate::Needs::SCENE_COPY)
+            || allocated.contains(crate::Needs::FINAL_DEPTH);
         let replace_targets = size.0 > self.targets.size.0
             || size.1 > self.targets.size.1
             || retained != self.targets.retained;
+        let mut changed = false;
         if replace_targets {
             let bucket = |n: u32| n.div_ceil(64) * 64;
             let capacity = (
@@ -729,38 +750,42 @@ impl<const ASSETS: bool> RendererWithAssets<ASSETS> {
                 self.pipelines.samples,
             );
             self.texture_creations += if self.pipelines.samples == 1 { 2 } else { 3 };
+            changed = true;
         }
-        if needs.attachments() == crate::Needs::NONE {
+        if attachments == crate::Needs::NONE {
             if self.hook_targets.take().is_some() {
-                self.bloom = None;
+                changed = true;
             }
         } else if replace_targets
             || self
                 .hook_targets
                 .as_ref()
-                .is_none_or(|t| t.size != self.targets.size || t.needs != needs.attachments())
+                .is_none_or(|t| t.size != self.targets.size || !t.needs.contains(attachments))
         {
             let targets = crate::hooks::HookTargets::new(
                 &self.device,
                 &self.targets,
                 &self.pipelines,
                 &self.uniform,
-                needs,
+                allocated,
             );
             self.texture_creations += targets.texture_count();
             if let Some(metrics) = &mut self.hook_metrics {
                 metrics.engine.textures += targets.texture_count();
-                metrics.engine.pipelines += u64::from(retained);
-                metrics.engine.buffers += u64::from(retained);
+                metrics.engine.pipelines += u64::from(targets.has_depth());
+                metrics.engine.buffers += u64::from(targets.has_depth());
             }
             self.hook_targets = Some(targets);
-            self.bloom = None;
+            changed = true;
+        }
+        if changed {
+            self.bump_targets_generation();
         }
         scene_copy
     }
 
     // Shadow maps and bloom follow the frame's effects; disabled effects release them.
-    fn prepare_effects(&mut self, frame: &FrameInput<'_>) -> Option<Cascades> {
+    fn prepare_effects(&mut self, frame: &FrameInput<'_>, needs: crate::Needs) -> Option<Cascades> {
         let cascades = frame
             .sun
             .filter(|sun| sun.illuminance != 0.0)
@@ -792,15 +817,21 @@ impl<const ASSETS: bool> RendererWithAssets<ASSETS> {
         self.prepare_local(frame);
         self.refresh_shadow_sample();
         if frame.environment.bloom.is_some() {
-            if self.bloom.is_none() {
+            let hdr = self
+                .hook_targets
+                .as_ref()
+                .map_or(&self.targets.resolved, |t| {
+                    t.hdr(&self.targets.resolved, needs)
+                });
+            if let Some(bloom) = &mut self.bloom {
+                bloom.set_source(&self.device, &self.pipelines, &self.uniform, hdr);
+            } else {
                 self.bloom = Some(BloomTargets::new(
                     &self.device,
                     self.targets.size,
                     &self.pipelines,
                     &self.uniform,
-                    self.hook_targets
-                        .as_ref()
-                        .map_or(&self.targets.resolved, |t| t.hdr(&self.targets.resolved)),
+                    hdr,
                 ));
                 self.texture_creations += BloomTargets::TEXTURES;
             }
@@ -895,6 +926,16 @@ impl<const ASSETS: bool> RendererWithAssets<ASSETS> {
         }
     }
 
+    fn attachment_bytes(&self) -> u64 {
+        let extra = self
+            .hook_targets
+            .as_ref()
+            .map_or(0, crate::hooks::HookTargets::bytes_per_pixel);
+        u64::from(self.targets.size.0)
+            * u64::from(self.targets.size.1)
+            * (if self.pipelines.samples == 1 { 12 } else { 56 } + extra)
+    }
+
     fn finish_stats<H: crate::Hooks>(
         &mut self,
         hooks: &H,
@@ -917,21 +958,9 @@ impl<const ASSETS: bool> RendererWithAssets<ASSETS> {
         stats.direct_frames = self.direct_frames;
         if H::ENABLED {
             let needs = state.needs;
+            let attachment_bytes = self.attachment_bytes();
             let metrics = self.hook_metrics.as_mut().unwrap();
-            let extra = if state.scene_copy { 12 } else { 0 }
-                + if needs.contains(crate::Needs::FINAL_DEPTH) {
-                    4
-                } else {
-                    0
-                }
-                + if needs.contains(crate::Needs::HDR_POST) {
-                    8
-                } else {
-                    0
-                };
-            metrics.attachment_bytes = u64::from(self.targets.size.0)
-                * u64::from(self.targets.size.1)
-                * (if self.pipelines.samples == 1 { 12 } else { 56 } + extra);
+            metrics.attachment_bytes = attachment_bytes;
             metrics.record_stages(
                 state.times,
                 hooks,

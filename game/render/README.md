@@ -260,7 +260,18 @@ geometry that draws without sampling the scene, `surface` for geometry that
 samples the scene copy, and optional HDR post before bloom/tone. Geometry uses
 `Game::samples` (`Game::SAMPLES`, 4× MSAA by default; one under the `Low` rung of `Game::quality`); hooks use `FrameView.sample_count`. `SCENE_COPY` supplies resolved HDR and positive view-space depth (zero for
 sky); `FINAL_DEPTH` requests final sampled depth independently; `HDR_POST` supplies
-a distinct HDR output. Respect the active rectangle inside bucketed textures.
+an HDR output distinct from `PostInputs.input` (reusing `SceneCopy.color`'s storage
+whenever both `SCENE_COPY` and `HDR_POST` are allocated, even on frames where only
+`HDR_POST` is active). While at least one attachment bit (`SCENE_COPY`, `HDR_POST`,
+`FINAL_DEPTH`) remains set on a drawable hook, `HookTargets` retains the union of
+allocated attachments so toggling `SCENE_COPY` off skips the copy and continuation
+without churning textures; clearing all attachment bits (for example returning
+`Needs::NONE` or `Needs::ANIMATE` alone) or a non-drawable hook frame releases them.
+`FrameView.targets_generation` is non-zero and increases whenever engine scene or hook
+attachment views are created, resized, reallocated, or swapped (settled after `prepare`
+for `surface` and `post`) so hooks can cache bind groups across steady frames, keying
+any optional `PostInputs` depth bindings on their presence as well. Respect the active
+rectangle inside bucketed textures.
 The refractor writes depth. Transparent objects behind it and intersecting
 refractors are outside this first composition contract.
 

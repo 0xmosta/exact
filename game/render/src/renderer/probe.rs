@@ -226,6 +226,8 @@ impl<const ASSETS: bool> RendererWithAssets<ASSETS> {
     pub(crate) fn end_look(&mut self) {
         if let Some(live) = self.live_hdr.take() {
             self.look_hdr = Some(std::mem::replace(&mut self.targets, live));
+            // Pairs with the swap into `look_hdr` so no cached bind group outlives a `self.targets` swap.
+            self.bump_targets_generation();
         }
         if let Some(saved) = self.look_levels.take() {
             self.levels.restore(&saved);

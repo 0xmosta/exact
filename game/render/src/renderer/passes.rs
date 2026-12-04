@@ -337,13 +337,10 @@ impl<const ASSETS: bool> RendererWithAssets<ASSETS> {
                     None
                 } else if direct.is_some() {
                     Some(target)
+                } else if state.scene_copy {
+                    Some(self.hook_targets.as_ref().unwrap().scene().unwrap().color)
                 } else {
-                    Some(
-                        self.hook_targets
-                            .as_ref()
-                            .and_then(|t| t.scene())
-                            .map_or(&self.targets.resolved, |scene| scene.color),
-                    )
+                    Some(&self.targets.resolved)
                 },
                 depth_slice: None,
                 ops: wgpu::Operations {
@@ -668,21 +665,21 @@ impl<const ASSETS: bool> RendererWithAssets<ASSETS> {
         view: &crate::FrameView<'_>,
     ) -> Result<(), RenderError> {
         if let Some(targets) = &self.hook_targets {
-            if targets.resolve_depth(
-                encoder,
-                &self.queue,
-                frame,
-                state.size,
-                false,
-                self.depth_split(),
-            ) && frame.timestamps.is_some()
-            {
-                self.mark(23);
-            }
             if state.needs.contains(crate::Needs::FINAL_DEPTH) {
+                if targets.resolve_depth(
+                    encoder,
+                    &self.queue,
+                    frame,
+                    state.size,
+                    false,
+                    self.depth_split(),
+                ) && frame.timestamps.is_some()
+                {
+                    self.mark(23);
+                }
                 state.draws += 1;
             }
-            if let Some(inputs) = targets.post(&self.targets.resolved) {
+            if let Some(inputs) = targets.post(&self.targets.resolved, state.needs) {
                 let start = state.measure.then(crate::perf::Stamp::now);
                 timing::encoder_stamp(&self.device, encoder, frame.timestamps, 21, false);
                 self.probe_note(|| Drew::Summary("hook post"));
@@ -749,7 +746,9 @@ impl<const ASSETS: bool> RendererWithAssets<ASSETS> {
             0,
             self.hook_targets
                 .as_ref()
-                .map_or(&self.targets.tone_bind, |t| t.tone(&self.targets.tone_bind)),
+                .map_or(&self.targets.tone_bind, |t| {
+                    t.tone(&self.targets.tone_bind, state.needs)
+                }),
             &[],
         );
         pass.draw(0..3, 0..1);

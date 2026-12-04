@@ -36,6 +36,9 @@ struct PostTarget {
 }
 struct Depth {
     uniform: wgpu::Buffer,
+    uploaded: std::cell::Cell<Option<[u8; depth_interface::depth::DepthView::SIZE]>>,
+    #[cfg(test)]
+    writes: std::cell::Cell<u64>,
     bind: wgpu::BindGroup,
     pipeline: wgpu::RenderPipeline,
 }
@@ -77,8 +80,13 @@ impl HookTargets {
                 .create_view(&Default::default())
         };
         let scene = needs.contains(Needs::SCENE_COPY).then(|| {
+            let label = if needs.contains(Needs::HDR_POST) {
+                "game opaque snapshot / post HDR"
+            } else {
+                "game opaque snapshot"
+            };
             (
-                texture("game opaque snapshot", wgpu::TextureFormat::Rgba16Float),
+                texture(label, wgpu::TextureFormat::Rgba16Float),
                 texture("game opaque depth", wgpu::TextureFormat::R32Float),
             )
         });
@@ -86,7 +94,12 @@ impl HookTargets {
             .contains(Needs::FINAL_DEPTH)
             .then(|| texture("game final depth", wgpu::TextureFormat::R32Float));
         let post = needs.contains(Needs::HDR_POST).then(|| {
-            let view = texture("game post HDR", wgpu::TextureFormat::Rgba16Float);
+            // `scene.0` is unused after `surface` finishes, so aliasing it as
+            // `PostInputs::output` saves a full-resolution Rgba16Float attachment.
+            let view = match &scene {
+                Some((color, _)) => color.clone(),
+                None => texture("game post HDR", wgpu::TextureFormat::Rgba16Float),
+            };
             let tone = device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("game post tone source"),
                 layout: &pipelines.tone_layout,
@@ -165,6 +178,9 @@ impl HookTargets {
             );
             Depth {
                 uniform,
+                uploaded: std::cell::Cell::new(None),
+                #[cfg(test)]
+                writes: std::cell::Cell::new(0),
                 bind,
                 pipeline,
             }
@@ -179,27 +195,65 @@ impl HookTargets {
         }
     }
     pub fn texture_count(&self) -> u64 {
-        self.scene.is_some() as u64 * 2
-            + self.final_depth.is_some() as u64
-            + self.post.is_some() as u64
+        u64::from(self.scene.is_some()) * 2
+            + u64::from(self.final_depth.is_some())
+            + u64::from(self.post.is_some() && self.scene.is_none())
+    }
+    pub fn bytes_per_pixel(&self) -> u64 {
+        u64::from(self.scene.is_some()) * 12
+            + u64::from(self.final_depth.is_some()) * 4
+            + u64::from(self.post.is_some() && self.scene.is_none()) * 8
+    }
+    pub fn has_depth(&self) -> bool {
+        self.depth.is_some()
+    }
+    #[cfg(test)]
+    pub fn depth_uniform_writes(&self) -> u64 {
+        self.depth.as_ref().map_or(0, |d| d.writes.get())
     }
     pub fn scene(&self) -> Option<SceneCopy<'_>> {
         self.scene
             .as_ref()
             .map(|(color, depth)| SceneCopy { color, depth })
     }
-    pub fn hdr<'a>(&'a self, fallback: &'a wgpu::TextureView) -> &'a wgpu::TextureView {
-        self.post.as_ref().map_or(fallback, |post| &post.view)
+    pub fn hdr<'a>(
+        &'a self,
+        fallback: &'a wgpu::TextureView,
+        needs: Needs,
+    ) -> &'a wgpu::TextureView {
+        if needs.contains(Needs::HDR_POST) {
+            self.post.as_ref().map_or(fallback, |post| &post.view)
+        } else {
+            fallback
+        }
     }
-    pub fn tone<'a>(&'a self, fallback: &'a wgpu::BindGroup) -> &'a wgpu::BindGroup {
-        self.post.as_ref().map_or(fallback, |post| &post.tone)
+    pub fn tone<'a>(&'a self, fallback: &'a wgpu::BindGroup, needs: Needs) -> &'a wgpu::BindGroup {
+        if needs.contains(Needs::HDR_POST) {
+            self.post.as_ref().map_or(fallback, |post| &post.tone)
+        } else {
+            fallback
+        }
     }
-    pub fn post<'a>(&'a self, input: &'a wgpu::TextureView) -> Option<PostInputs<'a>> {
+    pub fn post<'a>(
+        &'a self,
+        input: &'a wgpu::TextureView,
+        needs: Needs,
+    ) -> Option<PostInputs<'a>> {
+        if !needs.contains(Needs::HDR_POST) {
+            return None;
+        }
         self.post.as_ref().map(|post| PostInputs {
             input,
             output: &post.view,
-            depth: self.final_depth.as_ref(),
-            opaque_depth: self.scene.as_ref().map(|(_, d)| d),
+            depth: self
+                .final_depth
+                .as_ref()
+                .filter(|_| needs.contains(Needs::FINAL_DEPTH)),
+            opaque_depth: self
+                .scene
+                .as_ref()
+                .filter(|_| needs.contains(Needs::SCENE_COPY))
+                .map(|(_, d)| d),
         })
     }
     pub fn resolve_depth(
@@ -223,7 +277,13 @@ impl HookTargets {
             inverse_projection: frame.proj.inverse().to_cols_array_2d(),
             viewport: [size.0 as f32, size.1 as f32, split, 0.],
         };
-        queue.write_buffer(&depth.uniform, 0, &u.bytes());
+        let bytes = u.bytes();
+        if depth.uploaded.get() != Some(bytes) {
+            queue.write_buffer(&depth.uniform, 0, &bytes);
+            depth.uploaded.set(Some(bytes));
+            #[cfg(test)]
+            depth.writes.set(depth.writes.get() + 1);
+        }
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some(if opaque {
                 "game opaque depth resolve"
@@ -255,3 +315,7 @@ impl HookTargets {
 mod depth_interface {
     include!(concat!(env!("OUT_DIR"), "/depth_interface.rs"));
 }
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "targets_tests.rs"]
+mod tests;

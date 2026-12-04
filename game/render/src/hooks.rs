@@ -255,6 +255,15 @@ pub struct FrameView<'a> {
     pub depth_format: wgpu::TextureFormat,
     /// Geometry pipeline sample count. Fullscreen post uses one sample.
     pub sample_count: u32,
+    /// Non-zero monotonic generation of the engine's scene and hook attachment
+    /// views; never repeats in the process. Updated after `prepare` and `needs`
+    /// settle the frame's attachments, so read it in `surface` and `post` (not
+    /// `prepare`) to cache `BindGroup`s referencing `SceneCopy` or `PostInputs`
+    /// views. Retained attachment unions keep the same generation while
+    /// `PostInputs::depth` or `PostInputs::opaque_depth` toggles between `Some`
+    /// and `None` with `Needs`; caches binding optional depth views must also
+    /// key on their presence.
+    pub targets_generation: u64,
     pub(crate) poses: &'a Poses,
 }
 impl FrameView<'_> {
@@ -320,9 +329,10 @@ impl<'a> HookGpu<'a> {
     }
 }
 
-/// Immutable pre-surface inputs. Linear depth is positive view-space Z; zero is sky.
+/// Pre-surface inputs valid during `surface`. Linear depth is positive view-space Z; zero is sky.
 pub struct SceneCopy<'a> {
     /// Resolved linear HDR colour, distinct from the continuation's resolve target.
+    /// Valid only during `surface`; `post` overwrites its storage when `HDR_POST` is allocated.
     pub color: &'a wgpu::TextureView,
     /// R32Float nearest-sample linear view depth. Sample with textureLoad.
     pub depth: &'a wgpu::TextureView,
@@ -331,7 +341,9 @@ pub struct SceneCopy<'a> {
 pub struct PostInputs<'a> {
     /// Final resolved linear HDR scene.
     pub input: &'a wgpu::TextureView,
-    /// Separate linear HDR output consumed by both bloom and tone.
+    /// Linear HDR output distinct from `input`, consumed by both bloom and tone.
+    /// Contents are undefined when `post` begins and may reuse `SceneCopy::color`'s
+    /// storage once `surface` finishes.
     pub output: &'a wgpu::TextureView,
     /// Final linear depth, only when FINAL_DEPTH was requested.
     pub depth: Option<&'a wgpu::TextureView>,

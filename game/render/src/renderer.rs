@@ -113,6 +113,7 @@ pub struct RendererWithAssets<const ASSETS: bool> {
     // This frame's visible environment map is resident.
     pub(crate) sky_ready: bool,
     pub(crate) targets: Targets,
+    targets_generation: u64,
     // Particle looks retain their own colour/depth when the live frame's are transient.
     look_hdr: Option<Targets>,
     // While encoding a look, `targets` holds its attachments and these hold the live ones.
@@ -131,14 +132,14 @@ pub struct RendererWithAssets<const ASSETS: bool> {
     pub(crate) direct_frames: u64,
     counts: Stats,
     shadows: Option<ShadowMaps>,
-    bloom: Option<BloomTargets>,
+    pub(crate) bloom: Option<BloomTargets>,
     ssao: Option<crate::ssao::Ssao>,
     pub(crate) water: crate::water::Passes,
     water_effects: crate::WaterEffects,
     texture_creations: u64,
     hook_binding: Option<crate::hooks::FrameBinding>,
     custom_bindings: Option<crate::hooks::MaterialBindings>,
-    hook_targets: Option<crate::hooks::HookTargets>,
+    pub(crate) hook_targets: Option<crate::hooks::HookTargets>,
     pub(crate) idle_hook_reads: Option<std::cell::RefCell<Vec<crate::hooks::HookRead>>>,
     pub(crate) hook_metrics: Option<Box<crate::hooks::metrics::Metrics>>,
     /// A look frame's instruments, armed for one encode (`probe.rs`).
@@ -433,6 +434,7 @@ impl<const ASSETS: bool> RendererWithAssets<ASSETS> {
             effects_retained: false,
             sky_ready: false,
             targets,
+            targets_generation: next_targets_generation(),
             direct_targets: None,
             look_hdr: None,
             live_hdr: None,
@@ -903,6 +905,9 @@ impl<const ASSETS: bool> RendererWithAssets<ASSETS> {
     pub(crate) fn mark(&self, pair: u32) {
         self.timed.set(self.timed.get() | 1 << pair);
     }
+    fn bump_targets_generation(&mut self) {
+        self.targets_generation = next_targets_generation();
+    }
     pub(crate) fn rebind(&mut self) {
         self.scene_binds = scene_binds(
             &self.device,
@@ -997,6 +1002,11 @@ fn scene_binds(
             entries: &entries,
         })
     })
+}
+
+fn next_targets_generation() -> u64 {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
 
 pub(crate) fn viewport(pass: &mut wgpu::RenderPass<'_>, size: (u32, u32)) {
