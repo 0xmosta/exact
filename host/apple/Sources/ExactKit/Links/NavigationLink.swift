@@ -631,6 +631,9 @@ package protocol NavigationHosting: AnyObject {
     func barButtonItem(_ node: NodeView) -> (bar: UINavigationBar, item: UIBarButtonItem, of: UINavigationItem)?
     #if os(iOS)
     func bottomItem(_ id: UInt32) -> (UIBarButtonItem, UINavigationController)?
+    /// Every bar button item made for an authored node, with the node's id: each route's navigation bar and bottom
+    /// toolbar items, and each dialog bar's.
+    func madeBarItems() -> [(id: UInt32, item: UIBarButtonItem)]
     #endif
     /// The tabs a route's search scope control shows, by segment; nil when
     /// `segments` is no route's scope control.
@@ -964,6 +967,7 @@ package final class NoNavigation: NavigationHosting {
     package func barButtonItem(_ node: NodeView) -> (bar: UINavigationBar, item: UIBarButtonItem, of: UINavigationItem)? { nil }
     #if os(iOS)
     package func bottomItem(_ id: UInt32) -> (UIBarButtonItem, UINavigationController)? { nil }
+    package func madeBarItems() -> [(id: UInt32, item: UIBarButtonItem)] { [] }
     #endif
     package func searchScopeTabs(of segments: UISegmentedControl) -> [UInt32]? { nil }
     #endif
