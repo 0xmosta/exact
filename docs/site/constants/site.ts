@@ -5,13 +5,13 @@ const ORIGIN = 'https://exact.expo.dev';
 export const site = {
   origin: (process.env.SITE_ORIGIN ?? ORIGIN).replace(/\/+$/, ''),
   name: 'Exact Docs',
-  homeTitle: 'Exact: an all-platform app framework by Expo - Exact Docs',
+  homeTitle: 'Exact: agent-native, all-platform framework by Expo - Exact Docs',
   locale: 'en_US',
   twitterSite: '@expo',
   shareImage: '/assets/exact-og-image.png',
   description:
-    'Exact is an all-platform framework for real apps on the web, iOS, macOS, Android, Linux, and more.',
-  keywords: 'all-platform app framework, Expo Exact, Rust',
+    'Exact is an agent-native, all-platform app framework from Expo. Built for speed with no compromises on the web, iOS, macOS, Android, Linux, and more.',
+  keywords: 'agent-native app framework, all-platform app framework, Expo Exact, Rust',
   webmcpOriginTrialToken:
     'AnQxrs1KnhL72eAzKvIlV9rJj1DUyVLko9tec3HGfVEmUzoZqie+drTHKDnxJwL+ixq76fA5uXLWg5CDo80bsAsAAABOeyJvcmlnaW4iOiJodHRwczovL2V4YWN0LmV4cG8uZGV2OjQ0MyIsImZlYXR1cmUiOiJXZWJNQ1AiLCJleHBpcnkiOjE4MDYzNjQ4MDB9',
 };

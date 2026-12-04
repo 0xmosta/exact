@@ -498,11 +498,37 @@ pages.forEach(page => {
   writeFileSync(join(OUT, `${page.route}.ts`), `export default ${JSON.stringify(data)};\n`);
 });
 
+const homePrinciples = (tokens: Token[]) => {
+  const slug = slugger();
+  let heading = '';
+  const items: { id: string; number: string; title: string; description: string }[] = [];
+  let inSection = false;
+  for (const token of tokens) {
+    if (token.type === 'heading' && token.depth === 2) {
+      if (inSection) break;
+      heading = plain((token as Tokens.Heading).tokens);
+      inSection = true;
+      continue;
+    }
+    if (!inSection) continue;
+    if (token.type === 'heading' && token.depth === 3) {
+      const title = plain((token as Tokens.Heading).tokens);
+      items.push({ id: slug(title), number: String(items.length + 1).padStart(2, '0'), title, description: '' });
+    } else if (token.type === 'paragraph' && items.length && !items[items.length - 1].description) {
+      items[items.length - 1].description = plain((token as Tokens.Paragraph).tokens);
+    }
+  }
+  return items.length ? { heading, items } : { heading: '', items: [] };
+};
+const principles = homePrinciples(pages.find(p => p.route === 'home')?.tokens ?? []);
+
 const nav = {
   year: `${new Date().getUTCFullYear()}`,
   shareImage: ORIGIN ? ORIGIN + site.shareImage : '',
   siteName: site.name,
   homeTitle: site.homeTitle,
+  principlesHeading: principles.heading,
+  principles: principles.items,
   agentIntro: AGENT_INTRO,
   startPrompt: START_PROMPT,
   startLabel: 'docs/start-here.md',

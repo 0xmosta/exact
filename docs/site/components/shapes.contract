@@ -125,6 +125,12 @@ shape AgentLink
   detail: string
   href: string
 
+shape Principle
+  id: string
+  number: string
+  title: string
+  description: string
+
 shape NavSuggestion
   title: string
   items: NavItem[]
@@ -137,6 +143,8 @@ shape Nav
   shareImage: string
   siteName: string
   homeTitle: string
+  principlesHeading: string
+  principles: Principle[]
   agentIntro: string
   startPrompt: string
   startLabel: string

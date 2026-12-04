@@ -1,7 +1,11 @@
-test "the home page has the hero, the agent prompt, the setup prompt and a card for each section"
+test "the home page has the hero, the agent prompt, the three principles, the setup prompt and a card for each section"
   size 1440x900
   expect tree has "home-page"
   expect tree has "agent-pill"
+  expect tree has "principles"
+  expect tree has "principle-agent-native"
+  expect tree has "principle-speed-is-king"
+  expect tree has "principle-no-compromises"
   expect tree has "setup-prompt"
   expect tree missing "setup-prompt-full"
   expect tree has "setup-markdown"

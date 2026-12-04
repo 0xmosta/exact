@@ -1,4 +1,4 @@
-use Page, Nav, NavItem, Hit from "./shapes.contract"
+use Page, Nav, NavItem, Principle, Hit from "./shapes.contract"
 use CopyButton, Frame, Bar, Label, Body from "./code.contract"
 use Item, ActionText from "./toc.contract"
 
@@ -17,6 +17,16 @@ component Avatar
   view
     view display="flex" align-items="center" justify-content="center" width=20 height=20 flex-shrink=0 border-radius="50%" border="1px solid var(--color-background-default)" background-color=fill margin-left=(first ? 0 : -4)
       image icon aria-hidden=true width=12 height=12 color=ink
+
+component PrincipleCard
+  props
+    item: Principle
+  view
+    column gap=6 padding=24 border="0.5px solid var(--color-border-default)" border-radius="var(--radius-lg)" background-color="var(--color-background-default)" testId=`principle-${item.id}`
+      text item.number font-family="var(--font-mono)" font-size="var(--text-xs)" font-weight=500 line-height=1 color="var(--color-text-secondary)" margin-bottom=18 data-markdown-ignore="true"
+      h3 font-size="var(--text-base)" font-weight=600 line-height=1.4 color="var(--color-text-default)"
+        text item.title
+      text item.description font-size="var(--text-sm)" font-weight=500 line-height=1.45 color="var(--color-text-secondary)"
 
 component Card
   props
@@ -74,9 +84,10 @@ component Setup
       button press=toggle appearance="none" aria-expanded=shown position="relative" display="flex" align-items="center" height=32 margin-top=-16 padding="0 12px" border="1px solid var(--color-border-secondary)" border-radius="var(--radius-full)" background-color="var(--color-background-default)" testId="setup-more"
         text (shown ? "Show less" : "Show more") font-size="var(--text-sm)" font-weight=500 color="var(--color-text-default)"
 
-// Nico's Home frame, for Exact: a hero, the one prompt an agent needs, the setup prompt, and a card for
-// each sidebar section that opens its first page. The setup prompt is pages/home.md's; the cards are
-// constants/navigation.ts's, as are the agent rows, which open sections of pages/agents.md.
+// Nico's Home frame, for Exact: a hero, the one prompt an agent needs, Exact's three principles,
+// the setup prompt, and a card for each sidebar section that opens its first page. The principles
+// and setup prompt are pages/home.md's; the cards are constants/navigation.ts's, as are the agent
+// rows, which open sections of pages/agents.md.
 component Home
   props
     page: Page
@@ -99,7 +110,14 @@ component Home
           text "Teach your agent how to use Exact:" font-family="var(--font-mono)" font-size="var(--text-xs)" line-height=1.25 color="var(--color-text-secondary)"
           text nav.startLabel font-family="var(--font-mono)" font-size="var(--text-xs)" line-height=1.25 color="var(--color-text-default)" white-space="nowrap"
           CopyButton(id="start-prompt", source=nav.startPrompt, copiedId=copiedId, copyBlock=copyBlock)
-      column margin-top=72 data-home-section="set-up-exact"
+      if nav.principles.length > 0
+        column margin-top=72 data-home-section="principles" testId="principles"
+          h2 class=SectionTitle
+            text nav.principlesHeading
+          view class=Grid
+            for p in nav.principles key=p.id
+              PrincipleCard(item=p)
+      column margin-top=64 data-home-section="set-up-exact"
         h2 class=SectionTitle
           text "Set up Exact"
         text "Give this prompt to your coding agent. It makes an app, installs the tools it needs and starts its dev loop. It asks before installing Bun or Rust." margin-top=4 font-size="var(--text-sm)" font-weight=500 line-height=1.4 color="var(--color-text-secondary)"
