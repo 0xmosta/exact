@@ -1104,7 +1104,8 @@ export function act(fn, types, skip = 0, names) {
 export const Hosts = {
   // media.js's where a plan has media; without any, the same refusal
   requestFullscreen: id =>
-    Media ? Media.requestFullscreen(id) : say(`requestFullscreen: refused: no video with id "${id}"`),
+    id === undefined ? say('requestFullscreen refused: not built on this host yet')
+    : Media ? Media.requestFullscreen(id) : say(`requestFullscreen: refused: no video with id "${id}"`),
   // an element's, by id (minesweeper F3); list.js takes a row's
   scrollIntoView: (id, block, inline, behavior) => {
     const e = liveById(id);

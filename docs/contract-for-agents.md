@@ -7375,10 +7375,11 @@ installed cohort (dropping or reordering fields is admitted, while reading a
 field or type absent from the installed binary is refused and requires a new
 binary).
 
-`exactViewport().displayMode` is a string: the current CSS display
-mode on the web, `fullscreen`, `window-controls-overlay` (the tall title row
-`display_override` asks for) or `standalone` on macOS, `standalone` on other
-native hosts. Declare it on the resource's shape; `state.device.displayMode`
+`exactViewport().displayMode` reads the current CSS display mode on the web.
+macOS and Windows report `fullscreen` while the window is in full screen,
+`window-controls-overlay` when the overlay is enabled, and `standalone`
+otherwise. Other native hosts report `standalone`. Declare the string on the
+resource's shape. `state.device.displayMode`
 reports it too. `prefer display-mode standalone` substitutes it on Apple and
 in Chrome, from a page's boot and through a reload, so a test on the web
 reaches an app's standalone branch; the browser's own `display-mode` media
