@@ -102,7 +102,7 @@ extension NodeView {
         let clip = sv.contentView, at = clip.bounds.origin
         if owed {
             // Nor while AppKit's live scroll, a zoom or a list's own scroll moves it, nor before it has a box.
-            guard hasScrollLayoutBox, hiddenScroll == nil, !clip.bounds.isEmpty, !sv.liveScrolling, sv.zoom?.magnifying != true,
+            guard hasLayoutBox, hiddenScroll == nil, !clip.bounds.isEmpty, !sv.liveScrolling, sv.zoom?.magnifying != true,
                   presenter?.collections.animating.contains(id) != true, presenter?.collections.snapshot(id)?.underWay != true else { return }
         } else {
             guard ProcessInfo.processInfo.systemUptime - sv.wheelAt > 0.3 else { return }

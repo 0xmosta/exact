@@ -830,7 +830,7 @@ final class RasterLoaderTests: XCTestCase {
         settle { loader.testReconciliations > before }
     }
     #endif
-    func testReplacementKeepsBackingAndNaturalGeometryUntilMatchingAcceptance() throws {
+    func testReplacementKeepsBackingUntilMatchingAcceptance() throws {
         let (root, resolver, presenter, node, loader, window) = try fixture()
         defer { loader.shutdown(); node.raster = nil; window.close(); try? FileManager.default.removeItem(at: root) }
         try png(root, "a.png", width: 4000, height: 2000, identity: 1)

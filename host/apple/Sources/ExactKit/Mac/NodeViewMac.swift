@@ -76,7 +76,16 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
     var liveText: String?
     package var props: [String: String] = [:] { didSet { presenter?.propsChanged(self); presenter?.mouseChain.bubbledPress?.validate() } }
     var nativeActiveRefusals: [String: String] = [:]
-    package var style: NodeStyle = [:]
+    package var style: NodeStyle = [:] {
+        didSet { if oldValue["display"] != style["display"] { Self.scrollLayoutEpoch &+= 1 } }
+    }
+    /// `hasLayoutBox`'s cache (LayoutBox.swift).
+    package static var scrollLayoutEpoch: UInt64 = 0
+    package var scrollLayoutSeen: UInt64?
+    package var scrollLayoutBox = true
+    #if DEBUG
+    static var scrollLayoutWalksForTests = 0
+    #endif
     /// What the host's own writers hid (a covered route, a tab a native control
     /// stands in for, a placement); a `display: none` box is hidden besides, as
     /// CSS removes it with its subtree, or its texts paint at its 0×0 frame's
@@ -217,7 +226,8 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
     var symbolRefusal: String?
     var symbolClip: NSView?
     var image: NSImage?
-    package var raster: (any ImageLease)? { didSet { layerPaintCache = nil } }
+    package var displayedSource: String?
+    package var raster: (any ImageLease)? { didSet { layerPaintCache = nil; if raster == nil { displayedSource = nil; presenter?.session?.rasters?.rasterCleared(id) } } }
     package var imageSource: String?
     package var loadGeneration = 0
     package var pressed = false { didSet { if pressed != oldValue { pressChanged() } } }
@@ -467,7 +477,8 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
     }
 
     /// One bounded, session-owned pipeline. Replacement keeps the old raster
-    /// and original intrinsic geometry until a matching new backing is accepted.
+    /// and natural size until a matching new backing is accepted, or the new
+    /// source fails for good (LLP 1145 D5).
     func loadImage(_ source: String) {
         let previousSource = imageSource, previousGeneration = loadGeneration
         imageSource = source; MediaLink.pictureChanged?(self)
@@ -476,9 +487,9 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
         clearSymbol(); image = nil
         if previousSource?.hasPrefix("symbol:") == true { presenter?.intrinsic(id, nil) }
         guard let session = presenter?.session else { return }
-        if session.rasters?.load(self, source: source, resolver: session.app.resolver) != true {
-            imageSource = previousSource; loadGeneration = previousGeneration
-        }
+        // A source the loader refuses is this view's now, and leaves no picture (LLP 1145 D5)
+        guard let rasters = session.rasters else { imageSource = previousSource; loadGeneration = previousGeneration; return }
+        rasters.load(self, source: source, resolver: session.app.resolver)
     }
 
     /// The lease is this load's: shown, its natural size answered for the
@@ -491,6 +502,15 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
         if let c = canvasAbove { c.needsCapture = true; canvases?.scheduleCapture() }
         presenter.boxFilters?.changed(self)
         return lease.image.naturalSize
+    }
+
+    /// The picture leaves the view and its box is drawn empty: a package's
+    /// picture revoked, or a source that failed for good (LLP 1145 D5). Its
+    /// player, filters and canvas capture follow, as they follow an accepted one.
+    package func withdrawRaster() {
+        raster = nil; ImageLink.animated?.attach(self); applyImageLayer(); needsDisplay = true
+        if let c = canvasAbove { c.needsCapture = true; canvases?.scheduleCapture() }
+        presenter?.boxFilters?.changed(self)
     }
 
     /// The view is gone: no load in flight may report for it.
@@ -551,6 +571,8 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
     /// group innermost (`GlassGroup.swift`).
     package var container: NSView { glassGroupContent ?? baseContainer }
     package var grid: GridPlace? // where layout put this box and where it is drawn (`PixelGridMac.swift`)
+    /// Whether `applyFrame` has laid this view out (LLP 1145 D5).
+    package var hasPresenterFrame = false
 
     /// Something under a canvas repainted outside a batch (LLP 1014 D4 b, c):
     /// the canvas captures again on this run-loop turn — unless the draw is
@@ -951,6 +973,7 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
         style = s
         if kind == "image", old["image_rendering"] != s["image_rendering"] { presenter?.session?.rasters?.resized(self) }
         if old["display"] != s["display"] { isHidden = hostHidden }
+        if old["display"] != s["display"] { presenter?.session?.rasters?.destinationsChanged(under: self) }
         if old["zoom"] != s["zoom"], kind == "iframe" { updateEmbedded() } // the guest's page zoom (LLP 1020.002 D6)
         if old["cursor"] != s["cursor"] { window?.invalidateCursorRects(for: self) }
         if old["appearance"] != s["appearance"] { needsLayout = true } // a form row's bezel (FormRowsMac.swift)
@@ -1113,6 +1136,8 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
     }
 
     package override func viewDidMoveToSuperview() {
+        Self.scrollLayoutEpoch &+= 1
+        presenter?.session?.rasters?.destinationsChanged(under: self)
         pressMoves &+= 1
         super.viewDidMoveToSuperview()
         overflowClipGeometryChanged()

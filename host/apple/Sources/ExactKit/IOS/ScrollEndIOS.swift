@@ -87,7 +87,7 @@ extension NodeView {
     func scrollEndMoved(_ sv: UIScrollView) {
         // A collapse (`display: none`) clamps the offset and sends no
         // `scroll`: nothing to end, and not a position to compare with.
-        guard (handlers.contains("scrollend") || presenter?.collections.owns(id) == true || presenter?.session?.timerAdmissions.enabled == true), hasScrollLayoutBox else { return }
+        guard (handlers.contains("scrollend") || presenter?.collections.owns(id) == true || presenter?.session?.timerAdmissions.enabled == true), hasLayoutBox else { return }
         let end = scrollEnd ?? ScrollEnd()
         scrollEnd = end
         guard end.moved(left: sv.contentOffset.x + scrollLeftInset(sv), top: sv.contentOffset.y, inset: scrollTopInset(sv), scale: sv.zoomScale) else { return }
@@ -138,7 +138,7 @@ extension NodeView {
     /// The scroll is over: its last `scroll` first, then `scrollend`, once.
     func endScroll() {
         finishPendingSnap()
-        guard presenter?.views[id] === self, let end = scrollEnd, !end.live, end.take(), hasScrollLayoutBox else { return }
+        guard presenter?.views[id] === self, let end = scrollEnd, !end.live, end.take(), hasLayoutBox else { return }
         // The last `scroll` may run its handler at once, and a batch it
         // commits may give this view to another node.
         let node = id, token = incarnation

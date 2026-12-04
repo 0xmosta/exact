@@ -30,9 +30,74 @@ impl<D: DataSource> Presenter<D> {
         }
     }
 
+    /// Remove `drop_ids` from `requests.waiting`, suppressing any still queued
+    /// and sending a cancel message to the shell for any already dispatched.
+    fn retire_picture_ids(&mut self, drop_ids: Vec<u32>) {
+        if drop_ids.is_empty() {
+            return;
+        }
+        for id in &drop_ids {
+            self.requests.waiting.remove(id);
+        }
+        let mut suppressed = Vec::new();
+        self.requests.queued.retain(|(id, _)| {
+            if drop_ids.contains(id) {
+                suppressed.push(*id);
+                false
+            } else {
+                true
+            }
+        });
+        let mut notified = false;
+        for id in drop_ids {
+            if suppressed.contains(&id) {
+                continue;
+            }
+            let _ = self.queue(Request::CancelPicture(id));
+            notified = true;
+        }
+        if notified {
+            self.executor.notify();
+        }
+    }
+
+    /// Drop queued shell requests and release waiting entries for package
+    /// tickets retired by hide, replacement, removal, or revocation (LLP 1145 D5).
+    pub(crate) fn retire_pictures(&mut self) {
+        let retired = self.images.take_retired_package_tickets();
+        if retired.is_empty() {
+            return;
+        }
+        let drop_ids: Vec<u32> = self
+            .requests
+            .waiting
+            .iter()
+            .filter_map(|(&id, w)| match w {
+                Waiting::Picture { ticket, .. } if retired.contains(ticket) => Some(id),
+                _ => None,
+            })
+            .collect();
+        self.retire_picture_ids(drop_ids);
+    }
+
+    /// The image store is being replaced (activated update or development
+    /// reload): retire every old picture request so no queued ask or late
+    /// shell reply reaches the new generation (LLP 1145 D5).
+    pub(crate) fn pictures_replaced(&mut self) {
+        let _ = self.images.take_retired_package_tickets();
+        let drop_ids: Vec<u32> = self
+            .requests
+            .waiting
+            .iter()
+            .filter_map(|(&id, w)| matches!(w, Waiting::Picture { .. }).then_some(id))
+            .collect();
+        self.retire_picture_ids(drop_ids);
+    }
+
     /// The pictures the last image sync asked for: each admitted and asked
     /// of the shell, or refused. The boxes a refusal empties.
     pub(crate) fn pictures_out(&mut self) -> Vec<crate::image::Report> {
+        self.retire_pictures();
         let mut reports = Vec::new();
         let mut asked = false;
         for ask in self.images.package_asks() {
@@ -45,7 +110,10 @@ impl<D: DataSource> Presenter<D> {
                 None => None,
             };
             if let Some(why) = refusal {
-                reports.extend(self.images.package_answer(ask.ticket, Err((true, why))));
+                reports.extend(
+                    self.images
+                        .package_answer(ask.ticket, Err(crate::image::PackageError::Refused(why))),
+                );
                 continue;
             }
             let body = serde_json::json!({
@@ -58,7 +126,13 @@ impl<D: DataSource> Presenter<D> {
                 "agent": admitted["agent"],
             });
             let id = self.queue(Request::Module(body.to_string()));
-            (self.requests.waiting).insert(id, Waiting::Picture(ask.ticket));
+            (self.requests.waiting).insert(
+                id,
+                Waiting::Picture {
+                    generation: self.images.generation(),
+                    ticket: ask.ticket,
+                },
+            );
             asked = true;
         }
         if asked {
@@ -70,12 +144,15 @@ impl<D: DataSource> Presenter<D> {
     /// The shell's answer to picture request `id`: its pixels, RGBA
     /// premultiplied, or the implementation's error. Whether it waited.
     pub fn picture_answered(&mut self, id: u32, answer: Result<tiny_skia::Pixmap, String>) -> bool {
-        let Some(Waiting::Picture(ticket)) = self.requests.waiting.get(&id) else {
+        let Some(&Waiting::Picture { generation, ticket }) = self.requests.waiting.get(&id) else {
             return false;
         };
-        let ticket = *ticket;
         self.requests.waiting.remove(&id);
-        let reports = (self.images).package_answer(ticket, answer.map_err(|why| (false, why)));
+        if generation != self.images.generation() {
+            return false;
+        }
+        let reports = (self.images)
+            .package_answer(ticket, answer.map_err(crate::image::PackageError::Failed));
         self.apply_reports(reports);
         true
     }
@@ -89,20 +166,34 @@ impl<D: DataSource> Presenter<D> {
             self.host.canvas_picture_changed(source, &mut self.images);
         }
         let reports = self.images.package_changed(source, revoked);
+        self.retire_pictures();
         self.apply_reports(reports);
         self.resync_pictures();
     }
 
     /// A picture request cancelled, or answered with JSON (`{"error"}`)
-    /// instead of pixels: its box emptied, and a cancelled one asked again
-    /// after the next commit.
-    pub(super) fn picture_cancelled(&mut self, ticket: u64, answer: Option<&str>) {
-        let why = answer
-            .and_then(|a| serde_json::from_str::<serde_json::Value>(a).ok())
-            .and_then(|v| v["error"].as_str().map(str::to_owned));
-        let refused = answer.is_none();
-        let why = why.unwrap_or_else(|| "cancelled".into());
-        let reports = self.images.package_answer(ticket, Err((refused, why)));
+    /// instead of pixels: JSON errors fail the assignment and empty the box,
+    /// while a shell cancellation retries after the next commit without
+    /// emitting `error` (LLP 1145 D5).
+    pub(super) fn picture_cancelled(&mut self, generation: u64, ticket: u64, answer: Option<&str>) {
+        if generation != self.images.generation() {
+            return;
+        }
+        let outcome = match answer {
+            None => crate::image::PackageError::Cancelled,
+            Some(body) => {
+                let why = serde_json::from_str::<serde_json::Value>(body)
+                    .ok()
+                    .and_then(|v| v["error"].as_str().map(str::to_owned))
+                    .unwrap_or_else(|| "cancelled".into());
+                crate::image::PackageError::Failed(why)
+            }
+        };
+        let reports = self.images.package_answer(ticket, Err(outcome));
         self.apply_reports(reports);
     }
 }
+
+#[cfg(test)]
+#[path = "pictures_tests.rs"]
+mod tests;

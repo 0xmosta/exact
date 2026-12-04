@@ -58,7 +58,7 @@ extension NodeView {
     /// owes an end; a resize does not.
     func scrollEndMoved() {
         // A collapse (`display: none`) clamps the origin and sends no `scroll`.
-        guard (handlers.contains("scrollend") || presenter?.session?.timerAdmissions.enabled == true), hasScrollLayoutBox, let o = scroll?.contentView.bounds.origin else { return }
+        guard (handlers.contains("scrollend") || presenter?.session?.timerAdmissions.enabled == true), hasLayoutBox, let o = scroll?.contentView.bounds.origin else { return }
         let end = scrollEnd ?? ScrollEnd()
         scrollEnd = end
         guard end.moved(left: o.x, top: o.y, scale: scroll?.magnification ?? 1) else { return }
@@ -68,7 +68,7 @@ extension NodeView {
     /// The scroll is over: its last `scroll` first, then `scrollend`, once.
     func endScroll() {
         finishPendingSnap()
-        guard (handlers.contains("scrollend") || presenter?.session?.timerAdmissions.enabled == true), presenter?.views[id] === self, let end = scrollEnd, end.elementAnimation == nil, end.take(), hasScrollLayoutBox else { return }
+        guard (handlers.contains("scrollend") || presenter?.session?.timerAdmissions.enabled == true), presenter?.views[id] === self, let end = scrollEnd, end.elementAnimation == nil, end.take(), hasLayoutBox else { return }
         // The last `scroll` may run its handler at once; this view may be gone after.
         sendScrollEvent()
         guard presenter?.views[id] === self else { return }

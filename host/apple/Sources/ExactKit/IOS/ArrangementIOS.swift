@@ -196,6 +196,8 @@ package final class ArrangementHost {
     /// The panes UIKit hid at the last pass, after its layout, which the covers read: a report can find UIKit's views
     /// partway through a change
     package private(set) var hidden: Set<UInt32> = []
+    /// Panes observed hidden synchronously in `layoutChanged()`, independent of the deferred-published `hidden` cover set.
+    private var liveHidden: Set<UInt32> = []
     /// Each pane's own safe area, which its content reads (LLP 1123 D9), as UIKit gives its controller's view
     private(set) var insets = LocalInsetsReport()
     /// Those the kernel is told are covered whole
@@ -203,6 +205,8 @@ package final class ArrangementHost {
     private var reaches: [UInt32: BottomReach] = [:]
     private var children: [UInt32: [UInt32]] = [:]
     private(set) var entries: [UInt32: Entry] = [:]
+    /// Pane nodes currently held by an arrangement, for O(1) visibility checks from `NodeView.hasLayoutBox`.
+    private var paneHolders: [UInt32: (entry: Entry, holder: ArrangementPaneController)] = [:]
 
     final class Entry {
         let node: NodeView
@@ -347,6 +351,7 @@ package final class ArrangementHost {
             let panes = ids.compactMap { presenter.views[$0] }
             let entry = Entry(node: node, controller: controller, panes: panes) { [weak self] in self?.layoutChanged() }
             entries[id] = entry
+            for holder in entry.holders { paneHolders[holder.node.id] = (entry, holder) }
             give(id, to: controller, animated: false)
             owner.addChild(controller)
             controller.view.frame = node.container.bounds
@@ -393,6 +398,7 @@ package final class ArrangementHost {
     private func retire(_ entry: Entry) {
         // Before the panes move, whose callbacks a pass may be running under
         for pane in entry.panes { reaches[pane.id] = nil }
+        for holder in entry.holders where paneHolders[holder.node.id]?.holder === holder { paneHolders[holder.node.id] = nil }
         // Exact's part on each pane goes with it, what an app set there staying (LLP 1123 D11)
         for holder in entry.holders {
             ContributionsIOS.existing(on: holder)?.write(ContributionsIOS.Identity(node: holder.node.id, operation: .containerClearance), .zero)
@@ -420,16 +426,39 @@ package final class ArrangementHost {
     /// owners' values and the route's covers under it.
     func scrollInsetMoved(_ id: UInt32) { if insetScrollers[id] != nil { layoutChanged() } }
 
+    private func syncLiveHidden() {
+        let nowHidden = Set(hiddenPanes)
+        let newlyHidden = nowHidden.subtracting(liveHidden)
+        let newlyShown = liveHidden.subtracting(nowHidden)
+        guard !newlyHidden.isEmpty || !newlyShown.isEmpty else { return }
+        NodeView.scrollLayoutEpoch &+= 1
+        liveHidden = nowHidden
+        guard let rasters = presenter.session?.rasters else { return }
+        for id in newlyHidden {
+            if let pane = presenter.views[id] { rasters.destinationsChanged(under: pane) }
+        }
+        if !newlyShown.isEmpty { rasters.destinationsChanged() }
+    }
+
     private func layoutChanged() {
         NodeView.scrollLayoutEpoch &+= 1
+        // Drop live raster handoffs synchronously whenever a pane becomes hidden,
+        // independently of deferred inset and cover work (LLP 1145 D5).
+        syncLiveHidden()
         guard !layoutPending else { return }
         layoutPending = true
         // Read UIKit's safe area after its current layout has finished
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             layoutPending = false
+            // Reconcile live visibility for any change that occurred without a
+            // synchronous callback before this deferred pass ran (LLP 1145 D5).
+            syncLiveHidden()
             // With nothing arranged too: the panes of a retired arrangement give their covers and their own insets up
+            let shown = hidden
             hidden = Set(hiddenPanes)
+            // A pane hidden or shown hides its pictures without laying them out (LLP 1145 D5)
+            if hidden != shown { presenter.session?.rasters?.destinationsChanged() }
             let arranging = !entries.isEmpty || !insetScrollers.isEmpty
             if arranging {
                 syncInsets()
@@ -630,6 +659,12 @@ package final class ArrangementHost {
         }
     }
 
+    /// Whether `node` is a pane whose native container currently hides it.
+    func hides(_ node: NodeView) -> Bool {
+        guard let (entry, holder) = paneHolders[node.id], holder.node === node else { return false }
+        return entry.isHidden(holder)
+    }
+
     /// Each shown pane's controller, by its node: an owner whose update is sampled with its block
     /// (LLP 1123 D2, `OwnerBlocks.samplesOwners`).
     package var shownPanes: [UInt32: UIViewController] {
@@ -670,9 +705,12 @@ package final class ArrangementHost {
     }
 
     func reset() {
+        let hadHidden = !hidden.isEmpty || !liveHidden.isEmpty
         for entry in entries.values { retire(entry) }
-        entries = [:]; requests = [:]; authored = [:]; refusals = [:]; children = [:]; hidden = []; reaches = [:]; insets = LocalInsetsReport()
+        entries = [:]; paneHolders = [:]; requests = [:]; authored = [:]; refusals = [:]; children = [:]; hidden = []; liveHidden = []; reaches = [:]; insets = LocalInsetsReport()
+        if hadHidden { NodeView.scrollLayoutEpoch &+= 1 }
         syncInsets()
+        if hadHidden { presenter.session?.rasters?.destinationsChanged() }
     }
 }
 #endif
@@ -681,9 +719,9 @@ package final class ArrangementHost {
 import UIKit
 
 extension Presenter {
-    func arrangementHides(_ id: UInt32) -> Bool {
+    func arrangementHides(_ node: NodeView) -> Bool {
         #if os(iOS)
-        if #available(iOS 27.1, *) { return arrangements.hiddenPanes.contains(id) }
+        if #available(iOS 27.1, *) { return arrangements.hides(node) }
         #endif
         return false
     }

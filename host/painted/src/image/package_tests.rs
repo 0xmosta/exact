@@ -117,7 +117,7 @@ fn a_refusal_empties_the_box_and_is_asked_again_after_a_commit() {
     assert_eq!(
         images.package_answer(
             ask.ticket,
-            Err((true, "permission photos is prompt".into()))
+            Err(PackageError::Refused("permission photos is prompt".into())),
         ),
         [(roots[0], None)]
     );
@@ -142,7 +142,10 @@ fn an_implementation_failure_is_not_asked_again_until_the_source_changes() {
     let roots = k.roots();
     images.sync(&k, &roots);
     let ask = images.package_asks().remove(0);
-    images.package_answer(ask.ticket, Err((false, "NotFoundError".into())));
+    images.package_answer(
+        ask.ticket,
+        Err(PackageError::Failed("NotFoundError".into())),
+    );
     commit(&mut k);
     images.sync(&k, &roots);
     assert!(images.package_asks().is_empty());

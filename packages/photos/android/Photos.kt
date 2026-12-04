@@ -403,25 +403,50 @@ class PhotosModule(context: ExtensionContext) : ExactExtension(context) {
         app.contentResolver.query(uri, arrayOf(MediaStore.Images.Media._ID), null, null, null)?.use { it.moveToFirst() } == true
     } catch (e: SecurityException) { false }
 
-    override fun picture(source: String, width: Int, height: Int, fit: String, owned: Boolean, reply: (Bitmap?, String?) -> Unit) {
+    override fun picture(source: String, width: Int, height: Int, fit: String, owned: Boolean,
+                         cancel: dev.exact.canvas.PictureCancellation, reply: (Bitmap?, String?) -> Unit) {
+        if (cancel.isCanceled) return
         val id = source.removePrefix("photos:")
-        if (context.agent) return agentPicture(id, width, height, fit, owned, reply)
+        if (context.agent) return agentPicture(id, width, height, fit, owned, cancel, reply)
         val uri = Uri.parse(id)
-        work.execute {
-            try {
+        cancel.whenSignal(work) { querySignal ->
+            if (cancel.isCanceled) return@whenSignal
+            val size = try {
                 val columns = arrayOf(MediaStore.Images.Media.WIDTH, MediaStore.Images.Media.HEIGHT, MediaStore.Images.Media.ORIENTATION)
-                val size = app.contentResolver.query(uri, columns, null, null, null)
+                app.contentResolver.query(uri, columns, null, null, null, querySignal)
                     ?.use { if (it.moveToFirst()) upright(it.getInt(0), it.getInt(1), it.getInt(2)) else null }
-                    ?: return@execute reply(null, "NotFoundError")
-                val longest = longest(size, width, height, fit)
-                val bitmap = app.contentResolver.loadThumbnail(uri, Size(longest, longest), null)
-                main.post { drawn += id }
-                reply(bitmap, null)
-            } catch (e: SecurityException) {
+            } catch (_: android.os.OperationCanceledException) {
+                if (!cancel.isCanceled) reply(null, null)
+                return@whenSignal
+            } catch (_: SecurityException) {
                 // Another app's photo under the add line alone (D6): an unresolved image.
-                reply(null, if (owned) "NotFoundError" else "NotAllowedError")
-            } catch (e: java.io.IOException) {
-                reply(null, "NotFoundError")
+                if (!cancel.isCanceled) reply(null, if (owned) "NotFoundError" else "NotAllowedError")
+                return@whenSignal
+            } catch (_: java.io.IOException) {
+                if (!cancel.isCanceled) reply(null, "NotFoundError")
+                return@whenSignal
+            }
+            if (size == null) {
+                if (!cancel.isCanceled) reply(null, "NotFoundError")
+                return@whenSignal
+            }
+            if (cancel.isCanceled) return@whenSignal
+            val longest = longest(size, width, height, fit)
+            cancel.whenSignal(work) { thumbSignal ->
+                if (cancel.isCanceled) return@whenSignal
+                try {
+                    val bitmap = app.contentResolver.loadThumbnail(uri, Size(longest, longest), thumbSignal)
+                    if (cancel.isCanceled) return@whenSignal
+                    main.post { drawn += id }
+                    reply(bitmap, null)
+                } catch (_: android.os.OperationCanceledException) {
+                    if (!cancel.isCanceled) reply(null, null)
+                } catch (_: SecurityException) {
+                    // Another app's photo under the add line alone (D6): an unresolved image.
+                    if (!cancel.isCanceled) reply(null, if (owned) "NotFoundError" else "NotAllowedError")
+                } catch (_: java.io.IOException) {
+                    if (!cancel.isCanceled) reply(null, "NotFoundError")
+                }
             }
         }
     }
@@ -616,15 +641,18 @@ class PhotosModule(context: ExtensionContext) : ExactExtension(context) {
                 .put("generationModified", if (Build.VERSION.SDK_INT >= 30) a.generationModified else JSONObject.NULL))
     }
 
-    private fun agentPicture(id: String, width: Int, height: Int, fit: String, owned: Boolean, reply: (Bitmap?, String?) -> Unit) {
+    private fun agentPicture(id: String, width: Int, height: Int, fit: String, owned: Boolean,
+                             cancel: dev.exact.canvas.PictureCancellation, reply: (Bitmap?, String?) -> Unit) {
+        if (cancel.isCanceled) return
         val asset = library.asset(id) ?: run {
             say("picture $id at ${width}x$height: NotFoundError")
             return reply(null, "NotFoundError")
         }
         say("picture $id at ${width}x$height $fit${if (owned) " owned" else ""}")
         work.execute {
+            if (cancel.isCanceled) return@execute
             val bitmap = library.picture(asset, width, height, fit)
-            reply(bitmap, if (bitmap == null) "UnknownError" else null)
+            if (!cancel.isCanceled) reply(bitmap, if (bitmap == null) "UnknownError" else null)
         }
     }
 

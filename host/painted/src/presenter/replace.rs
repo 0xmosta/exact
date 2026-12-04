@@ -246,6 +246,7 @@ impl<D: DataSource> Presenter<D> {
         self.read_ranges();
         self.give_clock();
         self.modules_replaced();
+        self.pictures_replaced();
         self.auth_replaced();
         self.opens_replaced();
         self.frame_partitions_asked();

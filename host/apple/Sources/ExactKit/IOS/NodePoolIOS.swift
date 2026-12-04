@@ -146,7 +146,7 @@ final class NodePool {
             parked[shape] = kept.isEmpty ? nil : kept
         }
         // A reused view the batch gave no frame has a fresh view's.
-        for view in unframed.values { if view.frame != .zero { presenter.moveOrPlace(view) { view.frame = .zero } }; view.grid = nil }
+        for view in unframed.values { if view.frame != .zero { presenter.moveOrPlace(view) { view.frame = .zero } }; view.grid = nil; view.hasPresenterFrame = false }
         unframed.removeAll()
     }
     /// Reused views, until the batch frames them.
@@ -573,7 +573,7 @@ extension NodeView {
         // A symbol keeps its glyph and key: the same symbol again costs no
         // image, and `finishReuse` reports its size under the new id.
         buttonRasterView = nil
-        raster = nil; imageSource = nil
+        raster = nil; imageSource = nil; hasPresenterFrame = false
         if symbolView == nil { image = nil }
         // Its effect is the last row's: the next row's starts afresh (LLP 1077 D12).
         if let leaf = symbolView { SymbolEffectState.of(leaf).endEffect(on: leaf) }

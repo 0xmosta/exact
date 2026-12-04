@@ -3637,7 +3637,12 @@ usual. Keep a picked photo by copying it to
 
 An `image` hears HTML `<img>`'s two events, once per source, on every host: `load=` when the picture
 is ready (no payload), and `error=` when it does not
-load, with a `message` that says why (`error=failed` runs `action failed(message:
+load. On the native hosts a picture under `display: none` is not decoded: it
+fires `load` once its bytes are there and its natural size is read, so one kept hidden until its `load`
+still shows, and if its decode then fails where it shows it is left empty with nothing more fired; a package's
+picture is the exception, waiting without asking its implementation until it shows and firing `load` when it
+is drawn. A new source that fails for good leaves the picture empty, not showing the one before it (LLP 1145 D5).
+The `error` comes with a `message` that says why (`error=failed` runs `action failed(message:
 string)`; `error=failed("icon")` passes `"icon"` before it). Natively the
 message is the reason (`HTTP 404`, `Could not connect to the server.`, `not an image
 format this host decodes`), and a link it quotes has no query; the browser gives none, so the web says `the image did

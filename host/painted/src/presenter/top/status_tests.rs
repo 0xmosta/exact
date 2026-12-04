@@ -344,6 +344,40 @@ fn a_placed_status_img_loads_without_a_box_and_reloads_at_the_new_dpi() {
 }
 
 #[test]
+fn a_css_hidden_status_img_decodes_while_projected_and_stops_when_unprojected() {
+    let assets = std::env::current_dir()
+        .unwrap()
+        .join("target")
+        .join(format!("exact-status-hidden-img-{}", std::process::id()));
+    std::fs::create_dir_all(&assets).unwrap();
+    let mut png = Pixmap::new(64, 32).unwrap();
+    png.fill(tiny_skia::Color::from_rgba8(20, 220, 40, 255));
+    png.save_png(assets.join("status.png")).unwrap();
+    let source = TRAY.replace(
+        "image \"symbol:star\"",
+        "image \"status.png\" display=\"none\"",
+    );
+    let mut p = boot_at(&source, assets.clone());
+    p.place_status_items();
+    p.frame();
+    let image = p.status_items()[0].image.unwrap();
+
+    p.sync_status_images(&[(image, 24)]);
+    p.wait_images(std::time::Duration::from_secs(10));
+    let icon = p.status_icon(image, 24, 1., false).unwrap().unwrap();
+    assert_eq!((icon.width(), icon.height()), (24, 24));
+    assert!(icon.pixel(12, 12).unwrap().green() > 200);
+
+    // Removing the status projection drops the destination: bitmap goes cold and no decode remains owed.
+    p.sync_status_images(&[]);
+    p.wait_images(std::time::Duration::from_secs(10));
+    assert!(!p.images().bitmaps.contains_key(&image));
+    assert!(!p.images().pending());
+    assert!(!p.images().pending_shown());
+    std::fs::remove_dir_all(assets).unwrap();
+}
+
+#[test]
 fn status_submenus_expose_expansion_and_return_to_their_parent() {
     use crate::presenter::access::{act, flag};
     let source = TRAY.replace("        hr", "        button testId=\"more\" popovertarget=\"more-menu\"\n          text \"More\"\n        hr")

@@ -71,11 +71,16 @@ abstract class ExactExtension(val context: ExtensionContext) {
     /**
      * Picture [source] of the interface's `img` scheme (`photos:<id>`, LLP 1133.019 D2, D11 item 1) for a box of
      * [width] by [height] device pixels at `object-fit` [fit], once the runner admitted it: [reply] once, from any
-     * thread, with the picture upright and no larger than the box needs, or null and an error code (`NotFoundError`),
-     * which empties the box. [owned]: admitted as the app's own item alone (D6), drawn only where the platform says it
-     * is.
+     * thread, with the picture upright and no larger than the box needs, null and an error code (`NotFoundError`) on
+     * permanent failure (which empties the box), or `(null, null)` on a retryable provider-side cancellation while
+     * [cancel] is still live. [owned]: admitted as the app's own item alone (D6), drawn only where the platform says it
+     * is. [cancel] is retired immediately when the host hides, replaces, or revokes the picture before it finishes
+     * (LLP 1145 D5); implementations check [PictureCancellation.isCanceled] before entering queued work, wrap cancellable
+     * platform calls in [PictureCancellation.whenSignal] (or [PictureCancellation.withSignal] / [PictureCancellation.acquireSignal]
+     * on dedicated worker threads), and register callbacks via [PictureCancellation.onCancel].
      */
-    open fun picture(source: String, width: Int, height: Int, fit: String, owned: Boolean, reply: (android.graphics.Bitmap?, String?) -> Unit) =
+    open fun picture(source: String, width: Int, height: Int, fit: String, owned: Boolean,
+                     cancel: PictureCancellation, reply: (android.graphics.Bitmap?, String?) -> Unit) =
         reply(null, "NotSupportedError")
 
     /** The state the runner holds of each permission this extension's interfaces declare, by name, told with
@@ -742,6 +747,53 @@ internal object Extensions {
     private val roster: Map<String, (ExtensionContext) -> ExactExtension> get() = written?.extensions ?: emptyMap()
     fun config(name: String): JSONObject = written?.config?.get(name)?.let { JSONObject(it) } ?: JSONObject()
     private val made = HashMap<String, ExactExtension>()
+    /** Picture request ids retired by the owner thread before main-thread dispatch (LLP 1145 D5). */
+    private val retiredPictures = java.util.concurrent.ConcurrentHashMap<Int, Boolean>()
+    /** In-flight picture requests on main or provider executors, retired immediately and signalled off-thread. */
+    private val inFlightPictures = java.util.concurrent.ConcurrentHashMap<Int, PictureCancellation>()
+
+    /** Record picture cancellations on the owner thread as soon as [Native.requests] drains them,
+     * so queued work sees [PictureCancellation.isCanceled] immediately while platform signals and
+     * extension callbacks run on isolated off-thread executors without re-entering a borrowed host. */
+    fun notePictureCancellations(words: IntArray) {
+        var i = 0
+        while (i + 3 <= words.size) {
+            val kind = words[i]; val body = i + 3
+            i = body + words[i + 2]
+            if (i > words.size) return
+            if (kind != Requests.CANCEL_PICTURE || i <= body) continue
+            val target = words[body]
+            if (target == 0) continue
+            retiredPictures[target] = true
+            inFlightPictures.remove(target)?.let(PictureCancels::retire)
+        }
+    }
+
+    internal fun finishPictureCancel(target: Int) {
+        if (target == 0) return
+        retiredPictures.remove(target)
+        inFlightPictures.remove(target)?.let(PictureCancels::retire)
+        PictureCancels.pumpIfPending()
+    }
+
+    /** Unregister an answered or refused picture request once its reply reaches the host thread;
+     * returns true if the request was still registered (not already retired by the host). */
+    internal fun finishPictureDelivery(id: Int): Boolean = inFlightPictures.remove(id) != null
+
+    internal fun hasInFlightPictureForTests(id: Int): Boolean = inFlightPictures.containsKey(id)
+
+    internal fun flushPictureCancelsForTests(timeoutMs: Long = 5_000L) = PictureCancels.flushForTests(timeoutMs)
+
+    internal fun clearPictureStateForTests() {
+        retiredPictures.clear()
+        val active = inFlightPictures.values.toList()
+        inFlightPictures.clear()
+        for (cancel in active) PictureCancels.retire(cancel)
+    }
+
+    internal fun installForTests(name: String, extension: ExactExtension?) {
+        if (extension == null) made.remove(name) else made[name] = extension
+    }
     /** The one session's track table. */
     val tracks = Tracks()
     var credentials = CredentialSheets()
@@ -864,11 +916,61 @@ internal object Extensions {
                     }
                     val width = pixels("width") ?: return refuse()
                     val height = pixels("height") ?: return refuse()
-                    extension.picture(source, width, height, request.optString("fit", "fill"), request.optBoolean("owned")) { bitmap, error ->
-                        if (answered.compareAndSet(false, true)) {
-                            val pixels = bitmap?.let(::software)
-                            Exact.picture(id, pixels, if (pixels == null) error ?: "UnknownError" else null)
+                    if (retiredPictures.remove(id) != null) return
+                    val cancel = PictureCancellation()
+                    // Single atomic claim for reply / retryable cancellation: losing peers never
+                    // unregister the winning delivery's `inFlightPictures[id]` handle.
+                    fun claimOutcome(): Boolean {
+                        cancel.settle()
+                        if (!answered.compareAndSet(false, true)) return false
+                        if (cancel.isCanceled) {
+                            inFlightPictures.remove(id, cancel)
+                            return false
                         }
+                        return true
+                    }
+                    fun handlePictureFailure(e: Throwable) {
+                        if (e is android.os.OperationCanceledException) {
+                            if (claimOutcome()) Exact.answer(id, null)
+                            return
+                        }
+                        if (!answered.compareAndSet(false, true)) {
+                            if (e !is Exception) throw e
+                            return
+                        }
+                        val alreadyRetired = cancel.isCanceled
+                        PictureCancels.retire(cancel)
+                        inFlightPictures.remove(id, cancel)
+                        if (e !is Exception) throw e
+                        if (!alreadyRetired) {
+                            Log.e("exact", "extension call $id: $e")
+                            Exact.refuseModule(id, "Error", e.message)
+                        }
+                    }
+                    cancel.onDeferredFailure = ::handlePictureFailure
+                    inFlightPictures[id] = cancel
+                    if (retiredPictures.remove(id) != null) {
+                        inFlightPictures.remove(id, cancel)
+                        PictureCancels.retire(cancel)
+                        return
+                    }
+                    try {
+                        extension.picture(source, width, height, request.optString("fit", "fill"), request.optBoolean("owned"), cancel) { bitmap, error ->
+                            if (!claimOutcome()) return@picture
+                            if (bitmap == null && error == null) {
+                                Exact.answer(id, null)
+                            } else {
+                                val pixels = try {
+                                    bitmap?.let(::software)
+                                } catch (e: Throwable) {
+                                    inFlightPictures.remove(id, cancel)
+                                    throw e
+                                }
+                                Exact.picture(id, pixels, if (pixels == null) error ?: "UnknownError" else null)
+                            }
+                        }
+                    } catch (e: Throwable) {
+                        handlePictureFailure(e)
                     }
                 }
                 !released.isNullOrEmpty() -> {

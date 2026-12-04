@@ -159,6 +159,10 @@ extension Presenter {
         v.fitScroll()
         v.applyTransform()
         if v.surface != nil { v.applySurface() } // its size is the laid-out one plus `layoutResize`
+        if v.kind == "image" {
+            v.hasPresenterFrame = true
+            if v.hasLayoutBox, v.bounds.width <= 0 || v.bounds.height <= 0, v.flightLook == nil { session?.rasters?.resized(v) }
+        }
         v.layoutContent()
         stickies.regridded(v.id)
     }

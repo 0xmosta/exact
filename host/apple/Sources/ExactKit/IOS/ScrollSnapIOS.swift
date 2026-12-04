@@ -170,7 +170,7 @@ extension NodeView {
         guard ScrollSnap.Kind(style["scroll_snap_type"]?.string)?.mandatory == true else { return state.finishTypeChange() }
         if owed {
             // Not while a finger, UIKit, the app's own scroll or a zoom moves it, nor before it has a box or a held offset is written.
-            guard hasScrollLayoutBox, hiddenScroll == nil, pendingScrollTop == nil, pendingScrollLeft == nil, !sv.bounds.isEmpty,
+            guard hasLayoutBox, hiddenScroll == nil, pendingScrollTop == nil, pendingScrollLeft == nil, !sv.bounds.isEmpty,
                   !scrollUnderWay(sv), !authorOwnsScroll(sv), !sv.isZooming, !sv.isZoomBouncing, !followingEndAnimated, toTopBegan == nil,
                   scrollEnd?.live != true else { return }
         } else {

@@ -88,6 +88,7 @@ final class NodeAside {
     package var fitContentHeight: CGFloat?
     var image: UIImage?
     var raster: (any ImageLease)?
+    package var displayedSource: String?
     package var imageLayer: CALayer?
     package var imageSource: String?
     package var loadGeneration = 0
@@ -358,6 +359,7 @@ extension NodeView {
         get { aside?.raster }
         set {
             if newValue != nil || aside != nil { asideMade.raster = newValue }
+            if newValue == nil { aside?.displayedSource = nil; presenter?.session?.rasters?.rasterCleared(id) }
             if newValue == nil, let l = imageLayer { l.removeFromSuperlayer(); imageLayer = nil }
             // An extension's mirror shows the picture as well (`placeMirror`)
             if newValue == nil { (boxExtension?.view as? ExtensionView)?.dropPicture() }
@@ -369,6 +371,7 @@ extension NodeView {
     /// An image's pixels as a sublayer's contents (`applyImageLayer`).
     package var imageLayer: CALayer? { get { aside?.imageLayer } set { if newValue != nil || aside != nil { asideMade.imageLayer = newValue } } }
     package var imageSource: String? { get { aside?.imageSource } set { if newValue != nil || aside != nil { asideMade.imageSource = newValue } } }
+    package var displayedSource: String? { get { aside?.displayedSource } set { if newValue != nil || aside != nil { asideMade.displayedSource = newValue } } }
     package var loadGeneration: Int { get { aside?.loadGeneration ?? 0 } set { if newValue != 0 || aside != nil { asideMade.loadGeneration = newValue } } }
     var paintGhosts: Int { get { aside?.paintGhosts ?? 0 } set { if newValue != 0 || aside != nil { asideMade.paintGhosts = newValue } } }
     var ghostParent: NodeView? { get { aside?.ghostParent } set { if newValue != nil || aside != nil { asideMade.ghostParent = newValue } } }

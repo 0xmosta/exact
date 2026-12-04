@@ -36,8 +36,14 @@ package protocol ImageLoader: AnyObject {
     @discardableResult func load(_ view: NodeView, source: String, resolver: AssetResolver) -> Bool
     /// `view` no longer wants its source.
     func cancel(_ view: UInt32)
+    /// `view`'s accepted raster was cleared (withdrawn, symbol, reuse, or removal).
+    func rasterCleared(_ view: UInt32)
     /// `view`'s size or rendering changed: its decode may need another size.
     func resized(_ view: NodeView)
+    /// A style's `display` changed, which hides or shows a subtree without
+    /// laying out the views it hides: a picture there may have gained or lost
+    /// its box. `root`, when given, bounds the moved subtree.
+    func destinationsChanged(under root: NodeView?)
     /// `view`'s dynamic range limit changed.
     func rangeChanged(_ view: NodeView)
     /// The display's scale or colour space changed.
@@ -73,6 +79,11 @@ package protocol ImageLoader: AnyObject {
     /// A native view's picture source changed, or was revoked.
     func pictureChanged(_ source: String)
     func revokePicture(_ source: String)
+}
+
+package extension ImageLoader {
+    func destinationsChanged() { destinationsChanged(under: nil) }
+    func rasterCleared(_ view: UInt32) {}
 }
 
 /// What the core asks of animated images' players.

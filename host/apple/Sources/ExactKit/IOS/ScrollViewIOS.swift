@@ -820,7 +820,7 @@ extension Presenter {
     /// that came later would write a position over the reader's scroll made meanwhile by any means, VoiceOver's or
     /// the keyboard's among them.
     package func writeCarriedScrolls() {
-        let carried = pendingScrolls.filter { views[$0].map { $0.extras?.pendingScrollTransfer == true && $0.hasScrollLayoutBox } ?? false }
+        let carried = pendingScrolls.filter { views[$0].map { $0.extras?.pendingScrollTransfer == true && $0.hasLayoutBox } ?? false }
         guard !carried.isEmpty else { return }
         for id in carried where views[id]?.groupedOwner == true { views[id]?.scrollView?.layoutIfNeeded() }
         writePendingScrolls(carried, laidOut: true)
@@ -1199,7 +1199,7 @@ extension NodeView {
         // Hold a saved position, and a position written meanwhile, until the port has a size. A pane UIKit shows again,
         // or one UIKit hid when its arrangement ends, stays covered whole, laid out as `display: none`, until the covers
         // that follow are delivered, and a write before then would clamp to the top.
-        if hiddenScroll != nil, let sv = scrollView, sv.bounds.isEmpty, hasScrollLayoutBox { return }
+        if hiddenScroll != nil, let sv = scrollView, sv.bounds.isEmpty, hasLayoutBox { return }
         defer { pendingScrollTop = nil; pendingScrollLeft = nil }
         guard let sv = scrollView else { return }
         // A position Exact carries (`retainScrollPosition`) gives way to a scroll under way, before anything here stops it
@@ -1211,7 +1211,7 @@ extension NodeView {
         // It replaces an element reveal, as on the Mac (LLP 1070.000 §14).
         if pendingScrollTop != nil || pendingScrollLeft != nil { presenter?.elementScrolls.cutReveal(sv) }
         if pendingScrollTop != nil { retainedScrollTop = nil }
-        guard hasScrollLayoutBox else {
+        guard hasLayoutBox else {
             if hiddenScroll == nil {
                 hiddenScroll = beforeLayoutScroll.map { CGPoint(x: $0.offset.x + $0.leftInset, y: $0.offset.y + $0.topInset) } ?? .zero
             }

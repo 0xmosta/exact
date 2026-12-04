@@ -762,7 +762,7 @@ fn images() -> Images {
 }
 
 #[test]
-fn a_url_is_decoded_and_a_failed_one_keeps_what_was_shown() {
+fn a_url_is_decoded_and_a_failed_one_leaves_no_picture() {
     let origin = serve(|path, _| match path {
         "/a.png" => Answer::Body(png(6, 4, [200, 0, 0, 255])),
         "/text" => Answer::Body(b"not a picture".to_vec()),
@@ -776,17 +776,18 @@ fn a_url_is_decoded_and_a_failed_one_keeps_what_was_shown() {
     assert_eq!(reports, vec![(1, Some((6., 4.)))]);
     assert_eq!(shown(&images), Some((url, (6, 4))));
 
-    // A source that fails keeps the picture before it, as Apple's loader
-    // does; a first source that fails shows nothing.
-    for path in ["/missing.png", "/text"] {
+    // A source that fails for good leaves no picture and no natural size,
+    // the one before it included, as Apple's loader does (LLP 1145 D5); a
+    // first source that fails shows nothing.
+    for (path, cleared) in [("/missing.png", vec![(1, None)]), ("/text", vec![])] {
         set(&mut k, &format!("{origin}{path}"));
         let mut reports = images.sync(&k, &k.roots());
         reports.extend(until(&mut images, |images| {
             images.views[&1].refusal.is_some()
         }));
-        assert!(reports.is_empty(), "{path}: {reports:?}");
+        assert_eq!(reports, cleared, "{path}");
         assert_eq!(images.views[&1].refusal, Some(Refusal::DecodeFailed));
-        assert!(images.bitmaps.contains_key(&1), "{path}");
+        assert!(!images.bitmaps.contains_key(&1), "{path}");
         assert!(!images.pending(), "{path}");
         let mut first = Images::with_assets(Assets::embedded(std::path::PathBuf::new()));
         let k = kernel(&format!("{origin}{path}"));

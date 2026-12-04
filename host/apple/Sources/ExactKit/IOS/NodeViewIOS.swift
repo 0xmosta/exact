@@ -742,6 +742,8 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
     package var container: UIView { glassGroupView?.contentView ?? baseContainer }
     /// Where layout put this box and where it is drawn (`PixelGridIOS.swift`).
     package var grid: GridPlace?
+    /// Whether `applyFrame` has laid this view out (LLP 1145 D5).
+    package var hasPresenterFrame = false
 
     package func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
         presenter?.scrollPump.dragBegan(scrollView)
@@ -817,7 +819,7 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
     }
     func sendScrollEvent() {
         guard handlers.contains("scroll"), let sv = scrollView,
-              presenter?.views[id] === self, hasScrollLayoutBox else { return }
+              presenter?.views[id] === self, hasLayoutBox else { return }
         let left = scrollLeftInset(sv), top = scrollTopInset(sv), shift = (sv as? ScrollView)?.contentShift ?? .zero
         let point = CGPoint(x: sv.contentOffset.x + left, y: sv.contentOffset.y)
         // CSS's extents (`ScrollEvent`): the port inside UI insets (native
@@ -1043,38 +1045,13 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
         ])
     }
 
-    // A pane hidden by its native container retains its scroll position as display:none does.
-    // An ancestor's display or parent changes every descendant's answer.
-    static var scrollLayoutEpoch: UInt64 = 0
-    private var scrollLayoutSeen: UInt64?
-    private var scrollLayoutBox = true
+    /// `hasLayoutBox`'s cache (LayoutBox.swift).
+    package static var scrollLayoutEpoch: UInt64 = 0
+    package var scrollLayoutSeen: UInt64?
+    package var scrollLayoutBox = true
     #if DEBUG
     static var scrollLayoutWalksForTests = 0
     #endif
-    var hasScrollLayoutBox: Bool {
-        #if os(iOS)
-        // UIKit can hide an arranged pane without a batch or a reparenting.
-        let cacheable: Bool
-        if #available(iOS 27.1, *) {
-            cacheable = presenter?.arrangements.entries.isEmpty != false
-        } else { cacheable = true }
-        #else
-        let cacheable = true
-        #endif
-        if cacheable, scrollLayoutSeen == Self.scrollLayoutEpoch { return scrollLayoutBox }
-        #if DEBUG
-        Self.scrollLayoutWalksForTests += 1
-        #endif
-        scrollLayoutSeen = Self.scrollLayoutEpoch
-        scrollLayoutBox = true
-        var ancestor: UIView? = self
-        while let current = ancestor {
-            if let node = current as? NodeView,
-               node.style["display"]?.string == "none" || node.presenter?.arrangementHides(node.id) == true { scrollLayoutBox = false; break }
-            ancestor = current.superview
-        }
-        return scrollLayoutBox
-    }
 
     var kernelContentBox: CGRect?
     /// The padding layout resolved and sent with `kernelContentBox`: top,
@@ -1138,6 +1115,7 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
     package static var containerMoves = 0
     package override func didMoveToSuperview() {
         Self.scrollLayoutEpoch &+= 1
+        presenter?.session?.rasters?.destinationsChanged(under: self)
         if Self.containerMoves == 0 { pressEpoch &+= 1; cancelPressContact(reparenting: true); presenter?.unshown(self) } // a new parent: shown elsewhere
         super.didMoveToSuperview()
         if superview != nil { presenter?.session?.natives.retryWaitingScreens(in: self) }
@@ -1166,6 +1144,7 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
         #endif
         if kind == "image", old["image_rendering"] != s["image_rendering"] { presenter?.session?.rasters?.resized(self) }
         if old["display"] != s["display"] || old["visibility"] != s["visibility"] { isHidden = hostHidden }
+        if old["display"] != s["display"] { presenter?.session?.rasters?.destinationsChanged(under: self) }
         if old["zoom"] != s["zoom"], kind == "iframe" { updateEmbedded() } // the guest's page zoom (LLP 1020.002 D6)
         if old["color_scheme"] != s["color_scheme"] { applyColorScheme() }
         applyTint(from: old)

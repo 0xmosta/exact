@@ -37,7 +37,7 @@ extension NodeView {
               case let raw = sv.contentView.bounds.origin,
               case let point = NSPoint(x: raw.x - sv.contentShift.x, y: raw.y - sv.contentShift.y),
               point != lastScrollEvent,
-              presenter?.views[id] === self, hasScrollLayoutBox else { return }
+              presenter?.views[id] === self, hasLayoutBox else { return }
         lastScrollEvent = point
         // CSS's extents (`ScrollEvent`): the port, and the port plus the range the clip
         // view clamps to, so at the end `scrollHeight - scrollTop - clientHeight` is 0 (chat F4).
@@ -47,19 +47,10 @@ extension NodeView {
                                port.width, port.height].map(Double.init))
     }
 
-    var hasScrollLayoutBox: Bool {
-        var ancestor: NSView? = self
-        while let current = ancestor {
-            if let node = current as? NodeView, node.style["display"]?.string == "none" { return false }
-            ancestor = current.superview
-        }
-        return true
-    }
-
     func applyPendingScroll(instant: Bool = false) {
         defer { pendingScrollTop = nil; pendingScrollLeft = nil }
         guard let sv = scroll, let doc = sv.documentView else { return }
-        guard hasScrollLayoutBox else {
+        guard hasLayoutBox else {
             if hiddenScroll == nil { hiddenScroll = beforeLayoutScroll ?? .zero }
             return
         }

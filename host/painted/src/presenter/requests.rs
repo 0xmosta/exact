@@ -55,6 +55,8 @@ pub enum Request {
     Auth(String, String, String, bool),
     /// Forget the reader's auth wait, by its request id. The browser owns its tab.
     AuthEnd(u32),
+    /// Cancel a retired package picture request, by its request id (LLP 1145 D5).
+    CancelPicture(u32),
     /// Play this haptic.
     Haptic(Haptic),
     /// Put this text on the clipboard.
@@ -196,6 +198,7 @@ impl Request {
             Request::Activity(_) => 24,
             Request::VideoPictureInPicture(_) => 25,
             Request::ShowFile(_) => 26,
+            Request::CancelPicture(_) => 27,
         }
     }
 }
@@ -273,9 +276,12 @@ pub(super) enum Waiting {
     },
     /// A date or time control's picker: its answer is the control's value.
     Pick(ViewId),
-    /// A package's picture (`pictures.rs`): answered with its pixels, by
-    /// the image sync's ticket.
-    Picture(u64),
+    /// A package's picture (`pictures.rs`): answered with its pixels, bound to
+    /// the issuing image-store generation and ticket.
+    Picture {
+        generation: u64,
+        ticket: u64,
+    },
     /// None after the input is replaced: still consume and remove the
     /// shell's copies, but never deliver them to the new input.
     Files(Option<ViewId>),
@@ -387,7 +393,7 @@ fn encode(id: u32, request: &Request, out: &mut Vec<i32>) {
                 ]);
             }
         }
-        Request::AuthEnd(id) => out.push(*id as i32),
+        Request::AuthEnd(id) | Request::CancelPicture(id) => out.push(*id as i32),
         Request::Haptic(haptic) => out.push(*haptic as i32),
         Request::Share(share) => {
             // Which of the three the app gave (bit 0 the title, 1 the text,
@@ -1139,7 +1145,9 @@ impl<D: DataSource> Presenter<D> {
                 }
                 None => self.host.log(format!("picker: dismissed for {node}")),
             },
-            Waiting::Picture(ticket) => self.picture_cancelled(ticket, answer),
+            Waiting::Picture { generation, ticket } => {
+                self.picture_cancelled(generation, ticket, answer)
+            }
             Waiting::Auth { ticket, .. } => {
                 let (status, message) = match answer {
                     Some("unavailable") => (501, "no system browser on this host"),

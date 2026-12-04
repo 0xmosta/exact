@@ -13,7 +13,7 @@ extension NodeView {
         scrollAnchor = nil
         // A hidden (`display: none`) follower is left to `hiddenScroll`, which
         // puts its offset back when the box returns.
-        guard let sv = scroll, let doc = sv.documentView, hasScrollLayoutBox else { return }
+        guard let sv = scroll, let doc = sv.documentView, hasLayoutBox else { return }
         let top = sv.contentView.bounds.minY
         if props["scrollFollowEnd"] == "true" {
             let maximum = max(0, doc.bounds.height - sv.contentView.bounds.height)

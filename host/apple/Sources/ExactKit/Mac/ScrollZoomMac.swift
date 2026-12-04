@@ -72,7 +72,7 @@ extension NodeView {
     /// the child, and a `scrollZoom` written, about the port's centre.
     func settleZoom() {
         guard let sv = scroll else { return }
-        guard let range = zoomRange, sv.scrollsX, sv.scrollsY, let child = zoomChild(sv), hasScrollLayoutBox else {
+        guard let range = zoomRange, sv.scrollsX, sv.scrollsY, let child = zoomChild(sv), hasLayoutBox else {
             if sv.zoom != nil { dropZoom(sv) }
             return
         }
@@ -185,7 +185,7 @@ extension NodeView {
     /// A zoomable scroller's `scroll` (LLP 1057.001.000 D2): offsets and
     /// extents in zoomed points, and the zoom.
     func sendZoomScrollEvent(_ sv: ChainingScrollView, _ zoom: ScrollZoomMac) {
-        guard handlers.contains("scroll"), presenter?.views[id] === self, hasScrollLayoutBox else { return }
+        guard handlers.contains("scroll"), presenter?.views[id] === self, hasLayoutBox else { return }
         let clip = sv.contentView, i = sv.contentInsets, z = sv.magnification, o = clip.bounds.origin
         let document = sv.documentView?.frame.size ?? .zero, port = clip.frame.size
         let extent = CGSize(width: max(port.width, i.left + document.width * z + i.right), height: max(port.height, i.top + document.height * z + i.bottom))

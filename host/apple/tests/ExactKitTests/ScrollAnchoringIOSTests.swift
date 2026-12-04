@@ -110,22 +110,22 @@ final class ScrollAnchoringIOSTests: XCTestCase {
         let (p, _) = fixture(top: 200)
         defer { p.reset(); window.isHidden = true }
         let node = try XCTUnwrap(p.views[1])
-        XCTAssertTrue(node.hasScrollLayoutBox)
+        XCTAssertTrue(node.hasLayoutBox)
         let walks = NodeView.scrollLayoutWalksForTests
-        for _ in 0..<120 { XCTAssertTrue(node.hasScrollLayoutBox) }
+        for _ in 0..<120 { XCTAssertTrue(node.hasLayoutBox) }
         XCTAssertEqual(NodeView.scrollLayoutWalksForTests, walks)
         let parent = NodeView(id: 100, kind: "view", presenter: p)
         parent.style = ["display": .string("none")]
         parent.addSubview(p.viewport)
-        XCTAssertFalse(node.hasScrollLayoutBox, "moving an ancestor invalidates descendants")
+        XCTAssertFalse(node.hasLayoutBox, "moving an ancestor invalidates descendants")
         parent.style = [:]
-        XCTAssertTrue(node.hasScrollLayoutBox, "a direct ancestor style write invalidates descendants")
+        XCTAssertTrue(node.hasLayoutBox, "a direct ancestor style write invalidates descendants")
         p.apply(wireBatch([["op": "style", "id": 1, "style": ["display": "none"]]]))
-        XCTAssertFalse(node.hasScrollLayoutBox)
+        XCTAssertFalse(node.hasLayoutBox)
         p.apply(wireBatch([["op": "style", "id": 1, "style": ["display": "block"]]]))
-        XCTAssertTrue(node.hasScrollLayoutBox)
+        XCTAssertTrue(node.hasLayoutBox)
         window.addSubview(p.viewport)
-        XCTAssertTrue(node.hasScrollLayoutBox)
+        XCTAssertTrue(node.hasLayoutBox)
     }
 
     func testAFoldAboveThePortLeavesTheContentStill() {

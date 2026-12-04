@@ -300,7 +300,9 @@ impl<D: DataSource> Presenter<D> {
         let has_picture_zoom = self.zooms.has_picture_zoom();
         let placed = |id: ViewId| -> crate::image::order::Placement {
             use crate::image::order::{score_rect, Placement, RANK_UNPLACED};
-            if status_sizes.contains_key(&id) || bar_sizes.contains_key(&id) {
+            if status_sizes.get(&id).is_some_and(|&s| s > 0)
+                || bar_sizes.get(&id).is_some_and(|&(s, _)| s > 0)
+            {
                 return Placement {
                     visible: true,
                     on_screen: true,

@@ -278,6 +278,7 @@ final class RasterPriorityTests: XCTestCase {
             viewID: 77,
             generation: 1,
             boundsSize: CGSize(width: 40, height: 40),
+            hasDestination: true,
             displayScale: 1,
             objectFit: "fill",
             imageRendering: nil,

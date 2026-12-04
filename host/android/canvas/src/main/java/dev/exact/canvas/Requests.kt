@@ -135,6 +135,7 @@ internal class Requests(private val activity: ExactActivity) {
                     ASSETS -> { sound?.reroot(); activity.assetsMoved() }
                     WINDOW_TITLE -> activity.title = if (body == i) appTitle else string(words, body).first
                     DRAG -> drag(words, body)
+                    CANCEL_PICTURE -> if (i > body) Extensions.finishPictureCancel(words[body])
                 }
             } catch (e: RuntimeException) {
                 // The platform refused (no activity to start from, a full clipboard transaction): the app goes on.
@@ -362,6 +363,7 @@ internal class Requests(private val activity: ExactActivity) {
                     PRESENCE -> Presence.check(string(words, body).first)
                     VIDEO_PICTURE -> if (i != body) pictureTarget(words, body).tell("pictureinpictureerror", "activity unavailable", "")
                     ACTIVITY -> Activities.request(string(words, body).first)
+                    CANCEL_PICTURE -> if (i > body) Extensions.finishPictureCancel(words[body])
                 }
             }
         }
@@ -430,6 +432,7 @@ internal class Requests(private val activity: ExactActivity) {
         const val ACTIVITY = 24
         const val VIDEO_PICTURE = 25
         const val SHOW_FILE = 26
+        const val CANCEL_PICTURE = 27
         private fun pictureTarget(words: IntArray, at: Int) = MediaAllocation(words[at], words[at + 1], words[at + 2],
             (words[at + 3].toLong() and 0xffffffffL) or (words[at + 4].toLong() shl 32))
         /** How long after the activity is in front again a share sheet's choice is still waited for. */

@@ -343,7 +343,7 @@ impl<D: DataSource> Presenter<D> {
             self.scroll_into(target, true, true, at_start);
             self.fragment_anchor = self
                 .images
-                .pending()
+                .pending_shown()
                 .then_some((target, self.person_scrolls));
             // HTML moves the sequential focus navigation starting point to
             // the target; a focus elsewhere would take the next Tab instead.
@@ -445,7 +445,7 @@ impl<D: DataSource> Presenter<D> {
         }
         let (page, scroll) = (self.page, self.scroll.clone());
         self.scroll_into(target, true, true, at_start);
-        if !self.images.pending() {
+        if !self.images.pending_shown() {
             self.fragment_anchor = None;
         }
         self.page != page || self.scroll != scroll

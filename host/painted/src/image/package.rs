@@ -10,7 +10,12 @@
 use super::{Bitmap, Images, Report};
 use exact_kernel::{ObjectFit, ViewId};
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+
+/// Globally monotonic package-picture tickets so an older generation's shell
+/// reply can never collide with a replacement store's ticket (LLP 1145 D5).
+static NEXT_TICKET: AtomicU64 = AtomicU64::new(1);
 
 /// One picture to ask for: the presenter admits it, then sends it.
 #[derive(Debug, Clone, PartialEq)]
@@ -25,6 +30,19 @@ pub struct Ask {
     pub height: u32,
     /// `object-fit`'s word: what the implementation draws the picture for.
     pub fit: &'static str,
+}
+
+/// Why a package picture ask did not return pixels.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PackageError {
+    /// Permanent implementation failure (`NotFoundError`, decode failure, JSON error).
+    Failed(String),
+    /// Admission denied (or no shell serves pictures): clears the box, retries
+    /// after a later commit, and delivers `error` at most once for this assignment.
+    Refused(String),
+    /// Retryable shell cancellation with no answer: retries after a later commit
+    /// without clearing shown pixels or delivering `error` (LLP 1145 D5).
+    Cancelled,
 }
 
 /// Where a view's package picture is.
@@ -42,9 +60,17 @@ struct Wanted {
     /// The implementation failed or revoked it: not asked again until the
     /// source changes or is announced.
     failed: bool,
+    /// Explicit revocation already applied to this assignment: repeated
+    /// revocations are idempotent (LLP 1133.019 D2).
+    revoked: bool,
     /// Admission refused it: asked again after the next commit, by which
     /// the app may have been granted it or the implementation bound.
     refused: bool,
+    /// The shell cancelled the ask with no answer: asked again after the next
+    /// commit without releasing fragment anchoring or emitting `error`.
+    cancelled: bool,
+    /// Whether the last sync saw this view displayed and visible.
+    visible: bool,
 }
 
 #[derive(Debug, Default)]
@@ -53,9 +79,11 @@ pub(crate) struct Pictures {
     schemes: Vec<String>,
     views: BTreeMap<ViewId, Wanted>,
     asks: Vec<Ask>,
-    next: u64,
-    /// The kernel epoch of the last sync: a commit since lets refusals be
-    /// asked again.
+    /// Tickets retired since the presenter last drained them, so queued or
+    /// waiting shell requests are suppressed or released (LLP 1145 D5).
+    retired: Vec<u64>,
+    /// The kernel epoch of the last sync: a commit since lets refusals and
+    /// cancellations be asked again.
     epoch: Option<u64>,
 }
 
@@ -83,6 +111,7 @@ impl Pictures {
             self.epoch = Some(epoch);
             for w in self.views.values_mut() {
                 w.refused = false;
+                w.cancelled = false;
             }
         }
     }
@@ -101,22 +130,35 @@ impl Pictures {
         let w = self.views.entry(id).or_default();
         let changed = w.source != source;
         if changed {
+            if let Some(old) = w.ticket.take() {
+                self.asks.retain(|a| a.ticket != old);
+                self.retired.push(old);
+            }
             *w = Wanted {
                 source: source.to_owned(),
                 ..Wanted::default()
             };
+        }
+        w.visible = visible;
+        if !visible {
+            if let Some(old) = w.ticket.take() {
+                self.asks.retain(|a| a.ticket != old);
+                self.retired.push(old);
+                w.asked = w.showing;
+            }
+            return;
         }
         let pixels = (
             desired.0.ceil().max(1.) as u32,
             desired.1.ceil().max(1.) as u32,
         );
         let grown = w.shown && (pixels.0 > w.asked.0 * 3 / 2 || pixels.1 > w.asked.1 * 3 / 2);
-        if visible && w.ticket.is_none() && !w.failed && !w.refused && (!w.shown || grown) {
-            self.next += 1;
-            w.ticket = Some(self.next);
+        if w.ticket.is_none() && !w.failed && !w.refused && !w.cancelled && (!w.shown || grown) {
+            let ticket = NEXT_TICKET.fetch_add(1, Ordering::Relaxed);
+            w.ticket = Some(ticket);
             w.asked = pixels;
             self.asks.push(Ask {
-                ticket: self.next,
+                ticket,
                 source: source.to_owned(),
                 width: pixels.0,
                 height: pixels.1,
@@ -126,14 +168,26 @@ impl Pictures {
     }
 
     pub(super) fn forget(&mut self, id: ViewId) {
-        self.views.remove(&id);
+        if let Some(w) = self.views.remove(&id) {
+            if let Some(old) = w.ticket {
+                self.asks.retain(|a| a.ticket != old);
+                self.retired.push(old);
+            }
+        }
+    }
+
+    /// Whether shown view `id` awaits its first drawable package picture
+    /// (for fragment anchoring, LLP 1145 D5).
+    pub(super) fn awaits_first_draw(&self, id: ViewId, source: &str) -> bool {
+        self.views
+            .get(&id)
+            .is_some_and(|w| w.source == source && w.visible && !w.shown && !w.failed && !w.refused)
     }
 
     /// No view and nothing asked, the schemes kept: a reset generation's.
     pub(super) fn reset(self) -> Self {
         Self {
             schemes: self.schemes,
-            next: self.next,
             ..Self::default()
         }
     }
@@ -155,12 +209,17 @@ impl Images {
         std::mem::take(&mut self.package.asks)
     }
 
-    /// Ask `ticket`'s answer: the picture, RGBA premultiplied, or why not
-    /// (`refused` by admission, else the implementation's failure).
+    /// Package ask tickets retired by hide, replacement, removal, or revocation
+    /// since the presenter last drained them (LLP 1145 D5).
+    pub(crate) fn take_retired_package_tickets(&mut self) -> Vec<u64> {
+        std::mem::take(&mut self.package.retired)
+    }
+
+    /// Ask `ticket`'s answer: the picture, RGBA premultiplied, or why not.
     pub fn package_answer(
         &mut self,
         ticket: u64,
-        answer: Result<tiny_skia::Pixmap, (bool, String)>,
+        answer: Result<tiny_skia::Pixmap, PackageError>,
     ) -> Vec<Report> {
         let Some((&id, w)) =
             (self.package.views.iter_mut()).find(|(_, w)| w.ticket == Some(ticket))
@@ -168,8 +227,16 @@ impl Images {
             return Vec::new();
         };
         w.ticket = None;
+        if self.views.get(&id).is_some_and(|v| v.source != w.source) {
+            return Vec::new();
+        }
+        let can_show = w.visible && self.views.get(&id).is_none_or(|v| v.displayed && v.visible);
         match answer {
             Ok(pixels) => {
+                if !can_show {
+                    w.asked = w.showing;
+                    return Vec::new();
+                }
                 let natural = (pixels.width(), pixels.height());
                 let bytes = u64::from(natural.0) * u64::from(natural.1) * 4;
                 // No room in the budget now: asked again at a later sync, at the
@@ -184,13 +251,53 @@ impl Images {
                 w.showing = w.asked;
                 self.bitmaps
                     .insert(id, Arc::new(Bitmap::decoded(pixels, natural, charge)));
+                if let Some(view) = self.views.get_mut(&id) {
+                    view.kernel_sized = true;
+                    view.size_reported = true;
+                    view.displayed_source = view.source.clone();
+                    self.load_events.extend(view.settle(id, None));
+                }
                 vec![(id, Some((natural.0 as f32, natural.1 as f32)))]
             }
-            Err((refused, _)) => {
-                w.refused = refused;
-                w.failed = !refused;
+            Err(PackageError::Cancelled) => {
+                w.cancelled = true;
+                w.asked = w.showing;
+                Vec::new()
+            }
+            Err(PackageError::Failed(why)) => {
+                w.refused = false;
+                w.cancelled = false;
+                w.failed = true;
                 w.shown = false;
                 self.bitmaps.remove(&id);
+                if let Some(view) = self.views.get_mut(&id) {
+                    view.kernel_sized = false;
+                    view.size_reported = false;
+                    view.displayed_source.clear();
+                    self.load_events.extend(view.settle(id, Some(why)));
+                }
+                vec![(id, None)]
+            }
+            Err(PackageError::Refused(why)) => {
+                w.refused = true;
+                w.cancelled = false;
+                w.failed = false;
+                w.shown = false;
+                self.bitmaps.remove(&id);
+                if let Some(view) = self.views.get_mut(&id) {
+                    view.kernel_sized = false;
+                    view.size_reported = false;
+                    view.displayed_source.clear();
+                    if !std::mem::replace(&mut view.settled, true) {
+                        self.load_events.push(super::LoadEvent {
+                            id,
+                            key: view.key.view,
+                            source: view.source.clone(),
+                            assignment: view.assignment,
+                            error: Some(why),
+                        });
+                    }
+                }
                 vec![(id, None)]
             }
         }
@@ -200,22 +307,81 @@ impl Images {
     /// revoked it (every box showing it emptied; a reply in flight dropped).
     pub fn package_changed(&mut self, source: &str, revoked: bool) -> Vec<Report> {
         let mut reports = Vec::new();
+        let mut retired = Vec::new();
+        let mut revoked_ids = std::collections::HashSet::new();
         for (id, w) in &mut self.package.views {
             if w.source != source {
                 continue;
             }
-            w.ticket = None;
-            w.failed = revoked;
             if revoked {
+                revoked_ids.insert(*id);
+                if w.revoked {
+                    continue;
+                }
+                w.revoked = true;
+                w.failed = true;
+                w.refused = false;
+                w.cancelled = false;
+                if let Some(old) = w.ticket.take() {
+                    retired.push(old);
+                }
                 w.shown = false;
-                self.bitmaps.remove(id);
-                reports.push((*id, None));
+                let had_bitmap = self.bitmaps.remove(id).is_some();
+                if let Some(view) = self.views.get_mut(id) {
+                    let was_displayed = view.displayed_source == source && had_bitmap;
+                    let had_size = view.kernel_sized || view.size_reported || was_displayed;
+                    let emit = !view.settled || was_displayed;
+                    view.kernel_sized = false;
+                    view.size_reported = false;
+                    view.displayed_source.clear();
+                    (view.settled, view.errored) = (true, true);
+                    if emit {
+                        self.load_events.push(super::LoadEvent {
+                            id: *id,
+                            key: view.key.view,
+                            source: view.source.clone(),
+                            assignment: view.assignment,
+                            error: Some("revoked".into()),
+                        });
+                    }
+                    if had_size || emit {
+                        reports.push((*id, None));
+                    }
+                } else {
+                    reports.push((*id, None));
+                }
             } else {
+                if let Some(old) = w.ticket.take() {
+                    retired.push(old);
+                }
+                w.revoked = false;
+                w.failed = false;
+                w.cancelled = false;
                 // Asked again at the next sync; the old picture shows meanwhile.
                 w.shown = false;
             }
         }
+        // Revocation also clears any view still displaying `source` while a
+        // replacement is loading, keeping the replacement's request intact.
+        if revoked {
+            for (&id, view) in &mut self.views {
+                if revoked_ids.contains(&id) || view.displayed_source != source {
+                    continue;
+                }
+                self.bitmaps.remove(&id);
+                view.lease = None;
+                view.displayed_source.clear();
+                if view.kernel_sized && !view.size_reported {
+                    view.kernel_sized = false;
+                    reports.push((id, None));
+                }
+            }
+        }
         // The next sync runs, though nothing committed.
+        if !retired.is_empty() {
+            self.package.asks.retain(|a| !retired.contains(&a.ticket));
+            self.package.retired.extend(retired);
+        }
         self.settled = None;
         reports
     }

@@ -597,7 +597,7 @@ fn raster_demand_follows_the_content_box_fit_and_device_scale() {
 }
 
 #[test]
-fn resize_buckets_and_invalid_source_cancel_without_discarding_accepted_pixels() {
+fn resize_buckets_and_an_invalid_source_takes_the_accepted_pixels_down() {
     let data = encoded(4000, 2000, [42, 80, 90, 255]);
     let header = png_decode::inspect(&mut std::io::Cursor::new(&data), data.len() as u64).unwrap();
     assert!(!resize_changes_decode(
@@ -610,16 +610,16 @@ fn resize_buckets_and_invalid_source_cancel_without_discarding_accepted_pixels()
     let mut images = Images::with_assets(assets());
     images.sync(&k, &k.roots());
     images.wait(SETTLED);
-    let old = images.bitmaps[&1].clone();
     source(&mut k, 1, &"x".repeat(4097));
-    images.sync(&k, &k.roots());
+    // A source that fails for good leaves no picture and no natural size (LLP 1145 D5).
+    assert_eq!(images.sync(&k, &k.roots()), vec![(1, None)]);
     assert!(images.views[&1].request.is_none());
     assert_eq!(images.views[&1].refusal, Some(Refusal::DecodeFailed));
-    assert!(Arc::ptr_eq(&old, &images.bitmaps[&1]));
+    assert!(!images.bitmaps.contains_key(&1));
 }
 
 #[test]
-fn an_inline_image_loads_at_the_data_url_limit_and_keeps_its_pixels_above_it() {
+fn an_inline_image_loads_at_the_data_url_limit_and_leaves_no_picture_above_it() {
     use base64::Engine;
     let png = base64::engine::general_purpose::STANDARD.encode(encoded(2, 3, [42, 80, 90, 255]));
     let mut url = format!("data:image/png;base64,{png}");
@@ -637,9 +637,10 @@ fn an_inline_image_loads_at_the_data_url_limit_and_keeps_its_pixels_above_it() {
     assert_eq!(bitmap.natural(), (2, 3));
     url.push(' ');
     source(&mut k, 1, &url);
-    images.sync(&k, &k.roots());
+    // A source that fails for good leaves no picture and no natural size (LLP 1145 D5).
+    assert_eq!(images.sync(&k, &k.roots()), vec![(1, None)]);
     assert_eq!(images.views[&1].refusal, Some(Refusal::DecodeFailed));
-    assert!(Arc::ptr_eq(&bitmap, &images.bitmaps[&1]));
+    assert!(!images.bitmaps.contains_key(&1));
 }
 
 #[test]

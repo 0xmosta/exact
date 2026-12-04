@@ -16,7 +16,8 @@ extension NodeView {
     }
 
     /// One bounded, session-owned pipeline. Replacement keeps the old raster
-    /// and original intrinsic geometry until a matching new backing is accepted.
+    /// and natural size until a matching new backing is accepted, or the new
+    /// source fails for good (LLP 1145 D5).
     func loadImage(_ source: String) {
         let previousSource = imageSource, previousGeneration = loadGeneration
         imageSource = source
@@ -25,9 +26,9 @@ extension NodeView {
         clearSymbol(); image = nil
         if previousSource?.hasPrefix("symbol:") == true { presenter?.intrinsic(id, nil) }
         guard let session = presenter?.session else { return }
-        if session.rasters?.load(self, source: source, resolver: session.app.resolver) != true {
-            imageSource = previousSource; loadGeneration = previousGeneration
-        }
+        // A source the loader refuses is this view's now, and leaves no picture (LLP 1145 D5)
+        guard let rasters = session.rasters else { imageSource = previousSource; loadGeneration = previousGeneration; return }
+        rasters.load(self, source: source, resolver: session.app.resolver)
     }
 
     /// The lease is this load's: shown, its natural size answered for the
@@ -43,6 +44,17 @@ extension NodeView {
         presenter.boxFilters?.changed(self)
         if drawnByBar { presenter.navigation.barPictureArrived(self) }
         return lease.image.naturalSize
+    }
+
+    /// The picture leaves the view and its box is drawn empty: a package's
+    /// picture revoked, or a source that failed for good (LLP 1145 D5). Its
+    /// player, filters, canvas capture and bar item follow, as they follow an
+    /// accepted one.
+    package func withdrawRaster() {
+        raster = nil; ImageLink.animated?.attach(self); applyImageLayer(); setNeedsDisplay()
+        if let c = canvasAbove { c.needsCapture = true; canvases?.scheduleCapture() }
+        presenter?.boxFilters?.changed(self)
+        if drawnByBar { presenter?.navigation.barPictureArrived(self) }
     }
 }
 #endif

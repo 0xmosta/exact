@@ -940,14 +940,14 @@ export const classifications = [
     ["painted:host/painted/src/fetch.rs", "fetch_app fetch_changed fetch_design is_url Poller::due_in Poller::new Poller::poll Poller::say Poller::says"],
   ]),
   group("picture results", ["one-shot"], "pending image/picture source, decode generation and current presentation consumers", "UI-owned",
-    "host/painted/src/image.rs and image/{workers,remote,package}.rs own pending image/decode work and current consumers; canvas picture/stream adapters target the reader. Cache bytes surviving a view do not make its presentation continuation durable.", [
+    "host/painted/src/image.rs and image/{workers,remote,package,waits}.rs own pending image/decode work and current consumers; canvas picture/stream adapters target the reader. Cache bytes surviving a view do not make its presentation continuation durable.", [
     ["painted:host/painted/src/canvas.rs", "pending_pictures Recorder::new"],
     ["painted:host/painted/src/canvas/jni_picture.rs", "pixels"],
     ["painted:host/painted/src/canvas/picture.rs", "Picture::height Picture::width"],
     ["painted:host/painted/src/canvas/stream.rs", "drawing"],
-    ["painted:host/painted/src/image.rs",
-      "Images::assets Images::diagnostics Images::fit Images::has_refusals Images::new Images::paint_with Images::pending Images::poll Images::renew Images::reset " +
-      "Images::resolve Images::retry_due_in Images::stats Images::sync Images::wait"],
+    ["painted:host/painted/src/image.rs", "Images::assets Images::diagnostics Images::fit Images::has_refusals Images::new Images::paint_with Images::poll Images::renew Images::reset " +
+      "Images::resolve Images::stats Images::sync"],
+    ["painted:host/painted/src/image/waits.rs", "Images::pending Images::retry_due_in Images::wait"],
     ["painted:host/painted/src/image/assets.rs", "Assets::embedded Assets::path Assets::read Assets::read_asset Assets::root Assets::selected Assets::take_refusal"],
     ["painted:host/painted/src/package.rs", "Context::publish_image Notifier::picture_changed Notifier::publish_image"],
     ["painted:host/painted/src/image/published.rs", "PublishedImage::new"],

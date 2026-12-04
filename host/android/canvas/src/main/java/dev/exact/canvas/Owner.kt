@@ -372,9 +372,29 @@ internal class Owner(private val hwbuf: Boolean, private val fast: Boolean, prio
         Native.requests()?.let { postRequests(it, to) }
     }
 
-    private fun postRequests(words: IntArray, to: Handler) {
-        val module = this.module
-        postMain(to) { if (!ended) asked?.invoke(words, module) ?: Requests.detached(words, module) }
+    private class PendingRequest(val words: IntArray, val module: ModuleSession?) {
+        var delivered = false
+    }
+
+    private val pendingRequests = ConcurrentLinkedQueue<PendingRequest>()
+
+    internal fun postRequests(words: IntArray, to: Handler) {
+        Extensions.notePictureCancellations(words)
+        val entry = PendingRequest(words, this.module)
+        pendingRequests.add(entry)
+        postMain(to) { drainRequestsThrough(entry) }
+    }
+
+    private fun drainRequestsThrough(target: PendingRequest) {
+        if (ended) { pendingRequests.clear(); return }
+        if (target.delivered) return
+        while (true) {
+            if (ended) { pendingRequests.clear(); return }
+            val next = pendingRequests.poll() ?: return
+            next.delivered = true
+            asked?.invoke(next.words, next.module) ?: Requests.detached(next.words, next.module)
+            if (next === target) return
+        }
     }
 
     /** The window ([Native.window]): told before [boot] so the host is laid out in it from its first frame, and
@@ -615,12 +635,12 @@ internal class Owner(private val hwbuf: Boolean, private val fast: Boolean, prio
      * journal line as `{"journal"}` (`presenter::Handed`). */
     fun agentTurn(requests: IntArray?): String {
         check(Looper.myLooper() == thread.looper)
-        if (requests != null) postRequests(requests, main)
+        if (requests != null) postRequests(requests, if (awaitingColdDraw) mainNow else main)
         return org.json.JSONArray().apply {
             for (h in replies.take()) put(when (h) {
                 is OwnerReplies.Handed.After -> JSONObject().put("timer", h.timer).put("due", h.due)
-                is OwnerReplies.Handed.Answer -> org.json.JSONArray().put(h.id).put(h.value ?: org.json.JSONObject.NULL)
-                is OwnerReplies.Handed.Refused -> JSONObject().put("id", h.id).put("error", h.error).put("message", h.message)
+                is OwnerReplies.Handed.Answer -> { Extensions.finishPictureDelivery(h.id); org.json.JSONArray().put(h.id).put(h.value ?: org.json.JSONObject.NULL) }
+                is OwnerReplies.Handed.Refused -> { Extensions.finishPictureDelivery(h.id); JSONObject().put("id", h.id).put("error", h.error).put("message", h.message) }
                 is OwnerReplies.Handed.Changed -> h.topic
                 is OwnerReplies.Handed.Picture -> org.json.JSONObject().put("picture", h.source).put("revoked", h.revoked)
                 is OwnerReplies.Handed.Journal -> org.json.JSONObject().put("journal", h.line)
@@ -1035,15 +1055,40 @@ internal object Exact {
      * what a surface's first frame is timed from (`x_log_surfaces=1`). */
     var touched = 0L
 
+    private val mainWakeTask = Runnable {
+        if (owner == null) mainThreadTurned()
+    }
+
+    /** Schedule one coalesced `mainThreadTurned()` on the next main-looper turn so replies delivered
+     * on main outside an active `ExactView.pump()` still paint without re-entering an in-progress turn. */
+    private fun scheduleMainTurnWake() {
+        sensorMain.removeCallbacks(mainWakeTask)
+        sensorMain.post(mainWakeTask)
+    }
+
+    /** Run [f] on the main thread where the Rust host lives in `owner=0` mode: off-main replies
+     * hop onto the main looper and wake the reader, and main-thread replies schedule a coalesced
+     * reader wake so asynchronous main-looper replies on an idle reader paint without subsequent input. */
+    private fun onMainHost(f: () -> Unit) {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            f()
+            scheduleMainTurnWake()
+        } else {
+            sensorMain.post { f(); mainThreadTurned() }
+        }
+    }
+
     /** The answer to a request exact2 made ([Native.answer]), or its cancellation (null): on exact2's thread. */
     fun answer(id: Int, answer: String?) {
         val o = owner
-        if (o != null) o.hand(OwnerReplies.Handed.Answer(id, answer)) else Native.answer(id, answer)
+        if (o != null) o.hand(OwnerReplies.Handed.Answer(id, answer))
+        else onMainHost { Extensions.finishPictureDelivery(id); Native.answer(id, answer) }
     }
 
     fun refuseModule(id: Int, error: String, message: String?) {
         val o = owner
-        if (o != null) o.hand(OwnerReplies.Handed.Refused(id, error, message)) else Native.refuseModule(id, error, message)
+        if (o != null) o.hand(OwnerReplies.Handed.Refused(id, error, message))
+        else onMainHost { Extensions.finishPictureDelivery(id); Native.refuseModule(id, error, message) }
     }
 
     /** A package calls an app handler on the host's thread and publishes what it changed. */
@@ -1123,7 +1168,8 @@ internal object Exact {
     /** A package's picture for request [id] ([Native.picture]), or why there is none: on exact2's thread. */
     fun picture(id: Int, bitmap: android.graphics.Bitmap?, error: String?) {
         val o = owner
-        if (o != null) o.call { Native.picture(id, bitmap, error) } else Native.picture(id, bitmap, error)
+        if (o != null) o.call { if (Extensions.finishPictureDelivery(id)) Native.picture(id, bitmap, error) }
+        else onMainHost { if (Extensions.finishPictureDelivery(id)) Native.picture(id, bitmap, error) }
     }
     /** Picture [source] changed or was revoked ([Native.pictureChanged]): on exact2's thread, in order with what the
      * extensions tell ([changed]). */

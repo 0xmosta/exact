@@ -71,7 +71,7 @@ extension NodeView {
             if extras?.zoom != nil { dropZoom() }
             return
         }
-        guard let sv = scroll, sv.scrollsX, sv.scrollsY, let child = zoomChild, hasScrollLayoutBox else { return dropZoom() }
+        guard let sv = scroll, sv.scrollsX, sv.scrollsY, let child = zoomChild, hasLayoutBox else { return dropZoom() }
         let zoom: ScrollZoom
         if let made = extras?.zoom { zoom = made } else {
             zoom = ScrollZoom()
