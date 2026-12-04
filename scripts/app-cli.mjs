@@ -430,15 +430,21 @@ async function verbRun({ dir, name, game = false, commit = null, exact2, args },
   // text (its scripts/help.mjs) and starts nothing. An app's own verb gets its arguments as given. `all` anywhere
   // among them asks for a verb's whole text (`web --help all`, `help web all`, `help all web`); with no verb it is
   // the index (`--help all`, `help all`), never a verb (LLP 1116.010 D2).
-  const known = (a) => verbs[a] || own[a];
+  const orchVerbs = new Set(['gc', 'stop', 'worktree', 'status']);
+  const known = (a) => verbs[a] || own[a] || orchVerbs.has(a);
   const helpFlag = verb === 'contract' ? contractHelpRequested(rest) : rest.includes('--help') || rest.includes('-h');
-  const asked = !verb || ['help', '--help', '-h'].includes(verb) ? rest.find(known) ?? rest.find((a) => !a.startsWith('-') && a !== 'all') ?? '' : verbs[verb] && helpFlag ? verb : null;
+  const asked = !verb || ['help', '--help', '-h'].includes(verb) ? rest.find(known) ?? rest.find((a) => !a.startsWith('-') && a !== 'all') ?? '' : (verbs[verb] || orchVerbs.has(verb)) && helpFlag ? verb : null;
   if (asked !== null) {
     const help = await import(resolve(exact2, 'scripts/help.mjs')).catch(() => null);
     if (!help) { console.error(`no Exact checkout at ${exact2}: EXACT names the checkout`); return 1; }
-    const code = help.printHelp(asked, { verbs: Object.keys(verbs), own, all: rest.includes('all') });
+    const helpVerbs = asked && orchVerbs.has(asked) && !verbs[asked] ? [...Object.keys(verbs), asked] : Object.keys(verbs);
+    const code = help.printHelp(asked, { verbs: helpVerbs, own, all: rest.includes('all') });
     if (asked === '' && code === 0) console.log(`\n${checkoutLine(exact2)}`);
     return code;
+  }
+  if ((verb === 'gc' || verb === 'stop' || verb === 'worktree') || (verb === 'status' && (!game || rest.includes('--machine') || rest.includes('--json')))) {
+    const orch = await import(resolve(exact2, 'scripts/orchestration.mjs'));
+    return orch.runOrchestrationCli(verb, rest, { cwd: dir, root: exact2 });
   }
   if ((verb === 'web' || verb === 'dev') && rest.includes('--ready') && !game) {
     console.error(`${verb} --ready waits for a game's dev loop, which serves while it builds; an app's ${verb} prints its URL once it serves`);
@@ -547,7 +553,8 @@ async function verbRun({ dir, name, game = false, commit = null, exact2, args },
   // A native verb names its platform in app.json the first time, after that platform's setup rows, and keeps the
   // generated workspace current unless the app authored one (LLP 1153 D1.2; scripts/app-shells.mjs). A drive's
   // host counts (`test ios`). Absent from a checkout that lacks the module (the scaffold's test SDK), it is skipped.
-  const platform = game || helpFlag ? null : (await import(resolve(exact2, 'scripts/app-shells.mjs')).catch(() => null))?.platformOf(verb, host);
+  const planOnly = ['ios', 'mac', 'android'].includes(verb) && rest.includes('--plan');
+  const platform = game || helpFlag || planOnly ? null : (await import(resolve(exact2, 'scripts/app-shells.mjs')).catch(() => null))?.platformOf(verb, host);
   if (verb === 'ios' && process.platform === 'linux' && rest.includes('--run') && !rest.includes('--help')) {
     console.error('ios --run needs an iOS simulator or connected iPhone; bun exact.mjs ios builds the bundle on Linux/WSL'); return log(2);
   }
@@ -730,7 +737,7 @@ if (verb === 'contract') {
   // A verb that builds, runs, compiles or checks the app prepares first (`beforeBuild`); a drive prepared above. An
   // app's own command keeps its name (a game's verify, an app's check) and prepares nothing.
   const prepares = beforeBuild[verb];
-  if (declared.before_build !== undefined && !own[verb] && (typeof prepares === 'function' ? prepares(rest) : prepares)) {
+  if (!planOnly && declared.before_build !== undefined && !own[verb] && (typeof prepares === 'function' ? prepares(rest) : prepares)) {
     // The verbs whose scripts refuse a flag they do not take (`guardFlags`)
     if (['dev', 'web', 'web-build', 'serve', 'verify', 'ios', 'mac', 'linux', 'android', 'snapback', 'pattern', 'share', 'deploy', 'push'].includes(verb)) {
       const refused = await refusedFlag();
@@ -800,7 +807,7 @@ async function jsonBuild(spawned, args, verb, reply) {
   await Promise.race([ended, new Promise((done) => setTimeout(done, 2000).unref())]);
   let result = null;
   try { result = JSON.parse(said.trim().split('\n').at(-1)); } catch {}
-  if (!code && typeof result?.path === 'string') { reply(result); return 0; }
+  if (!code && (typeof result?.path === 'string' || result?.plan === true)) { reply(result); return 0; }
   const error = code ? `${verb} failed (exit ${code}); what it said is on stderr` : `${verb} built nothing it could name; what it said is on stderr`;
   console.error(error);
   reply({ code: 'build_failed', error });

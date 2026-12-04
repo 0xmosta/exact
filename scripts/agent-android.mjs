@@ -48,7 +48,7 @@ import { pickIcon, placeRgba, readPng, resize } from './app-icons.mjs';
 import { decodePng, encodePng } from './png.mjs';
 import { LAYER, MASKABLE, iconBackgroundOverride, writeIconBackground } from './android-icon-background.mjs';
 import { packageStaticTrees } from '../host/web/serve.mjs';
-import { takeLock } from '../host/web/build-lock.mjs'; import { applyScaledBuildJobs, withSlotSync } from './build-slots.mjs'; import { acquirePooledAndroid } from './device-pool.mjs'; import { gradleSharedCacheArgs, publishAndroidBuildShell, stageAndroidPlan } from './shell-cache.mjs';
+import { takeLock } from '../host/web/build-lock.mjs'; import { applyScaledBuildJobs, withSlotSync } from './build-slots.mjs'; import { acquirePooledAndroid } from './device-pool.mjs'; import { gradleSharedCacheArgs, publishAndroidBuildShell, stageAndroidPlan } from './shell-cache.mjs'; import { prepareBuildHost, printBuildPlan } from './orchestration.mjs';
 
 /** The oldest Android the binary runs on (the NDK's clang wrapper names it). */
 const API = ANDROID_MIN_API;
@@ -1443,13 +1443,14 @@ if (import.meta.main && process.argv[2] === 'reverse') {
   if (args.includes('--optimize') && !apkWanted) throw new Error('--optimize takes an APK or bundle build, not --headless');
   const abis = androidAbis(args.includes('--abis') ? args[args.indexOf('--abis') + 1] : undefined);
   const targets = abis.map(abi => ANDROID_ABIS[abi]);
+  const app = resolveApp(name);
+  if (args.includes('--plan')) { printBuildPlan({ app, host: 'android', target: targets[0], root: resolve(READER, '../..'), json: args.includes('--json'), production: bundle || args.includes('--release') || process.env.EXACT_UPDATE_TRUST === 'production' }); process.exit(0); }
   // Check the pinned toolchain's targets; without rustup, Cargo reports a missing target itself.
   const rustup = spawnSync('rustup', ['target', 'list', '--installed', '--toolchain', PINNED_RUST], { encoding: 'utf8' });
   for (const target of targets) if (rustup.status === 0 && !rustup.stdout.split('\n').includes(target)) {
     console.error(`the pinned toolchain ${PINNED_RUST} has no ${target} target: rustup target add ${target} --toolchain ${PINNED_RUST}`);
     process.exit(1);
   }
-  const app = resolveApp(name);
   // A headless build makes the app's Linux host for the phone: an app with none is refused before anything compiles.
   let hostBin;
   if (!apkWanted) try { hostBin = linuxBin(app); } catch (error) { console.error(error.message); process.exit(1); }
@@ -1479,6 +1480,7 @@ if (import.meta.main && process.argv[2] === 'reverse') {
     if (absent.length) { console.error(`${app.name} depends on ${absent.join(', ')}, which ${absent.length > 1 ? 'are' : 'is'} not installed: run bun install`); process.exit(1); }
     if (install) try { androidDevice(); } catch (error) { if (!/^no Android device/.test(error.message)) { console.error(error.message); process.exit(1); } }
     const started = Date.now(), opt = args.indexOf('--optimize'), prod = androidProduction(app, opt >= 0 ? args[opt + 1] : undefined);
+    if (trust !== 'production' && !bundle) await prepareBuildHost({ app, host: 'android', targetPath: app.target });
     const apk = withSlotSync('native-build', { label: `${app.name} (android)`, worktree: app.dir }, () => buildApk(app, applyScaledBuildJobs(env).env, bundle || args.includes('--release') ? prod.profile : HOST_DEV, args.includes('--write-locks'), bundle, abis, args.includes('--split-bake')));
     if (!apk) process.exit(1);
     console.log(apk);

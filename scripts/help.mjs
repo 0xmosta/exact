@@ -57,7 +57,7 @@ const DRIVE_INTERNAL = ['--app <name>', '--session <label>', '--pid <pid>', '--o
 const NATIVE_PORTS = 'iOS simulator: a Unix socket; --device: a free TCP port; macOS, Linux, Android: stdio.';
 
 // host/apple/build.mjs's flags, which `ios` and `mac` both run: each documents its own, and takes the rest.
-const APPLE = ['--painted-benchmark', '--watchos', '--watch-sim <udid>', '--ios', '--tvos', '--device', '--run', '--no-install', '--prebuild', '--release', '--host', '--embed', '--bundle', '--distribution', '--appstore', '--ad-hoc', '--sandbox', '--unsigned', '--development', '--extensions <kinds>', '--test', '--only <Class,…>',
+const APPLE = ['--painted-benchmark', '--watchos', '--watch-sim <udid>', '--ios', '--tvos', '--device', '--run', '--no-install', '--plan', '--prebuild', '--release', '--host', '--embed', '--bundle', '--distribution', '--appstore', '--ad-hoc', '--sandbox', '--unsigned', '--development', '--extensions <kinds>', '--test', '--only <Class,…>',
   '--archive <out.ipa>', '--sim <udid|name>', '--phone <udid|name>', '--url <url>', '--optimize <speed|size|balanced>', '--link <plan>', '--widget-gallery', '--no-live', '--rebuild', '--logs', '--pick'];
 const appleRest = (documented) => APPLE.filter((spec) => !documented.some(([row]) => specs(row).some((d) => name(d) === name(spec))));
 const OPTIMIZE = ['--optimize speed|size|balanced', 'production Rust and ExactKit; default balanced on iOS/tvOS, size for embeds, speed on Mac; a game keeps speed and refuses size and balanced; app.json host.ios|macos.optimize overrides the default'];
@@ -84,7 +84,38 @@ export const HELP = {
     body: 'Mounts the driver and generated operations, builds assets/snapback4.wasm, and names the server to start.',
     example: 'bun exact.mjs snapback --port 4410',
   },
-  status: {line:'the game\'s web and prove runs: phase and elapsed time', usage:'bun exact.mjs status', flags:[], body:'Lists the game\'s web and prove invocations with their phase, elapsed time, previous duration and exit status.', example:'bun exact.mjs status'},
+  status: {line:'machine status (or a game\'s web/prove runs)', usage:'bun exact.mjs status [--machine] [--json]', flags:[['--machine · --json', 'show machine slots, owned devices, shell cache, worktrees and disk · machine status as JSON']], body:'Shows active build slots, owned simulators/emulators, shared shell cache, registered worktrees and free disk space (for a game without --machine/--json, lists web and prove runs).', example:'bun exact.mjs status --json'},
+  gc: {
+    line: 'reclaim idle owned devices, dormant targets and shared caches',
+    usage: 'bun exact.mjs gc [--dry-run] [--all] [--json]',
+    flags: [
+      ['--dry-run', 'report what would be reclaimed without deleting anything'],
+      ['--all', 'reclaim all unleased owned devices, idle targets and shared caches'],
+      ['--json', 'reclaim summary as JSON'],
+    ],
+    body: 'Reclaims orphaned or idle owned simulators/AVDs, dormant worktree target/ directories (skipping active locks) and LRU shared shell/Swift caches.',
+    example: 'bun exact.mjs gc --dry-run',
+  },
+  stop: {
+    line: 'shut down owned simulators/emulators for this worktree',
+    usage: 'bun exact.mjs stop [--dir <path>] [--all] [--json]',
+    flags: [
+      ['--dir <path> · --all', 'stop owned devices assigned to <path> (default: current directory) · stop all unleased owned devices'],
+      ['--json', 'stopped device list as JSON'],
+    ],
+    body: 'Shuts down and parks unleased Exact-owned simulators and Android emulators without touching user devices.',
+    example: 'bun exact.mjs stop',
+  },
+  worktree: {
+    line: 'add, warm or safely remove a git worktree',
+    usage: 'bun exact.mjs worktree <add <path> [git args…] | warm [<path>] | remove <path> [--force]> [--json]',
+    flags: [
+      ['--force', 'with remove: remove even with uncommitted changes or unpushed commits'],
+      ['--json', 'result as JSON'],
+    ],
+    body: 'add creates a git worktree and warms it; warm clones node_modules when lockfiles match, registers the worktree and reports shell-cache readiness (works on any worktree); remove stops owned devices, cleans target/, removes the worktree and reaps its orphaned devices.',
+    example: 'bun exact.mjs worktree warm',
+  },
   dev: {
     line: 'dev server with live reload and platform keys',
     usage: 'bun exact.mjs dev [--ios|--mac|--android|--open] [--sim <udid|name>] [--port <n>] [--lan] [--no-interactive]',
@@ -263,7 +294,7 @@ Ports    none to choose: test's and agent's (headless Chrome over a pipe; a simu
     common: ['ios [--run] [--sim <name>]    build for a simulator; --run launches it'],
     flags: [
       ['--run · --logs', 'also launch it (in Simulator.app, or on the phone); --logs streams simulator app logs in the foreground until ^C'],
-      ['--no-install', 'build and sign the simulator .app, and install it on no simulator; the default on Linux/WSL'],
+      ['--no-install · --plan', 'build and sign the simulator .app without installing (Linux/WSL default) · predict shell reuse vs full rebuild and exit'],
       jsonBuilt(', signing (an identity\'s SHA-1, or ad-hoc), installed ({name, udid}, unless --no-install, --unsigned or --archive)', '; not with --run, --prebuild or --test'),
       PREBUILD,
       RELEASE,
@@ -390,7 +421,7 @@ Ports    none. Runs to completion.`,
     flags: [
       ['--run', 'launch it once installed'],
       ['--url <url>', 'with --run: the app follows that dev server (web\'s URL) for live reload; a loopback port is reversed onto the device'],
-      ['--no-install', 'build without querying or installing on a device'],
+      ['--no-install · --plan', 'build without querying or installing on a device · predict shell reuse vs full rebuild and exit'],
       ['--release', 'production Rust profile (balanced by default; speed for games) and full R8; set EXACT_UPDATE_TRUST=production for distribution'],
       ['--optimize speed|size|balanced', 'production Rust profile for --release or --bundle; default balanced (speed for games); app.json host.android.optimize overrides the default'],
       ['--bundle', 'build a production .aab with an upload key; implies --release and no install'],
@@ -697,7 +728,7 @@ export function helpText(verb, { all = false } = {}) {
 /** The index: each verb of an app's exact.mjs, then the app's own (app.json `commands`), then the forms a build uses
  * (LLP 1116.009 D6: builders read `help` and then four or five verbs' `--help` for the same flags, each a step carried in
  * context to the end; every flag a form names is one its script parses, help.test.mjs). */
-export function indexText({ verbs = Object.keys(HELP).filter((v) => !['new', 'add'].includes(v)), own = {} } = {}) {
+export function indexText({ verbs = Object.keys(HELP).filter((v) => !['new', 'add', 'gc', 'stop', 'worktree'].includes(v)), own = {} } = {}) {
   const names = [...verbs, ...Object.keys(own)], width = Math.max(...names.map((v) => v.length));
   const line = (verb) => HELP[verb]?.line ?? (own[verb] ? `app.json commands: ${own[verb].join(' ')}` : '');
   const forms = verbs.flatMap((verb) => HELP[verb]?.common ?? []);

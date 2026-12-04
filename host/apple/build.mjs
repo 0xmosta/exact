@@ -52,7 +52,7 @@ import { dylibArgs, keptModules } from './modules.mjs';
 import { gathered, nativeIntentModule, launchIntentModule, pressesTools, swiftPMImports } from './intents.mjs';
 import { appleLinkArgs, embedLibrary, prepareLibrary } from '../../scripts/package-libraries.mjs';
 import { quiet, quietFor } from './quiet.mjs';
-import { keptCrates } from '../../scripts/kept-crates.mjs'; import { acquireSlot, applyScaledBuildJobs } from '../../scripts/build-slots.mjs'; import { acquirePooledIOS } from '../../scripts/device-pool.mjs'; import { appleBuildCache, keepSharedArm, takeSharedArm } from '../../scripts/shell-cache.mjs';
+import { keptCrates } from '../../scripts/kept-crates.mjs'; import { acquireSlot, applyScaledBuildJobs } from '../../scripts/build-slots.mjs'; import { acquirePooledIOS } from '../../scripts/device-pool.mjs'; import { appleBuildCache, keepSharedArm, takeSharedArm } from '../../scripts/shell-cache.mjs'; import { prepareBuildHost, printBuildPlan } from '../../scripts/orchestration.mjs';
 import { appleCargo, stableLlvmToolsFault } from '../../scripts/cargo-check.mjs';
 import { linkedPlanArgs, placeLinkedPlan } from '../../scripts/linked-plan.mjs';
 import { fitReservedPlan, repackBase, repackReceipt, reservedPlan } from './native-extras.mjs';
@@ -578,6 +578,7 @@ async function main(args, lockHeld = false) {
     process.env.EXACT_UPDATE_TRUST = 'production';
   }
   const packaged = extensionKinds(args), app = quietFor(resolveApp(args.find((a, i) => !a.startsWith('--') && !['--sim', '--phone', '--url', '--archive', '--optimize', '--link', '--watch-sim', '--extensions'].includes(args[i - 1]))), root);
+  if (args.includes('--plan')) { printBuildPlan({ app, host: ios ? 'ios' : 'macos', target: ios ? rustTarget : bakeTarget('macos'), root, json: args.includes('--json'), production: distribution || process.env.EXACT_UPDATE_TRUST === 'production', linkMode: linksByPlan(distribution || process.env.EXACT_UPDATE_TRUST === 'production', args) ? 'plan' : 'all' }); return; }
   const notification = packaged.has('notifications') || !ios || tv || args.includes('--watchos') ? notificationService(app) : null;
   if (ios && !notification) packaged.delete('notifications');
   const notificationRefusal = notificationServicePlatformRefusal(notification, args.includes('--watchos') ? 'watchOS' : tv ? 'tvOS' : ios ? 'ios' : 'macOS'); if (notificationRefusal) { console.error(notificationRefusal.replace(notification.directory, relative(app.dir, notification.directory))); process.exitCode = 1; return; }
@@ -642,6 +643,7 @@ async function main(args, lockHeld = false) {
     const fast = await tryFastSimulatorRun({ app, dev: chosenSim, args, launchEnv, install });
     if (fast.handled) return;
   }
+  if (!distribution && process.env.EXACT_UPDATE_TRUST !== 'production') await prepareBuildHost({ app, host: tv ? 'tvos' : ios ? 'ios' : 'macos', targetPath: app.target });
   buildSlot = await acquireSlot('native-build', { label: `${app.name} (${tv ? 'tvos' : ios ? 'ios' : 'macos'})`, worktree: app.dir });
   const crate = app.crate(ios ? 'ios' : 'macos');
   const modules = app.modulesFor(tv ? 'tvos' : ios ? 'ios' : 'macos', tv ? 'ios' : undefined); // tvOS builds the iOS shell’s Swift sources.

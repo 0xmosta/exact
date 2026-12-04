@@ -1376,12 +1376,13 @@ async function main(argv) {
   if (!verb || verb === '--help' || verb === '-h' || verb === 'help') return console.log(USAGE);
   if (verb !== 'contract' && argv.some(arg => arg === '--help' || arg === '-h')) return console.log(helpText(verb, { all: argv.includes('all') }) ?? USAGE);
   if (verb === 'game' && name === 'vocab') return import('../game/vocab.mjs').then(m => m.main(rest));
+  if (['gc', 'stop', 'worktree'].includes(verb)) return import('./orchestration.mjs').then(m => m.runOrchestrationCli(verb, argv.slice(1))).then(code => process.exit(code));
   if (verb === 'status' || verb === 'web' && rest.includes('--ready')) {
+    const dir = name && !name.startsWith('-') ? resolve(name) : process.cwd();
+    if (verb === 'status' && (argv.includes('--machine') || argv.includes('--json') || !gameDefaults(dir))) return import('./orchestration.mjs').then(m => m.runOrchestrationCli('status', argv.slice(1))).then(code => process.exit(code));
     const {readStatus, formatStatus, waitReady} = await import('../game/status.mjs');
-    const dir = name ? resolve(name) : process.cwd();
     if (verb === 'status') return console.log(formatStatus(readStatus(dir)));
-    const row = await waitReady(dir, {timeout:Number(rest.includes('--timeout') ? rest[rest.indexOf('--timeout') + 1] : 600)});
-    return console.log(`READY ${row.url}`);
+    return console.log(`READY ${(await waitReady(dir, {timeout:Number(rest.includes('--timeout') ? rest[rest.indexOf('--timeout') + 1] : 600)})).url}`);
   }
   if (verb === 'setup') {
     const flags = argv.slice(1);
@@ -1406,8 +1407,7 @@ async function main(argv) {
   if (verb === 'forma' && name === 'pair') return import('./forma-pairing.mjs').then(m => m.pairCode(rest)).then(code => process.exit(code));
   if (verb === 'forma' && name === 'tool') return import('./forma-server.mjs').then(m => m.toolCommand(rest)).then(code => process.exit(code));
   if (verb === 'forma') return process.exit(await contract(['forma', ...argv.slice(1)]));
-  if (verb === 'hatch') return hatch(guardFlags('hatch', argv.slice(1)));
-  if (verb === 'add') return add(guardFlags('add', argv.slice(1)));
+  if (verb === 'hatch') return hatch(guardFlags('hatch', argv.slice(1))); if (verb === 'add') return add(guardFlags('add', argv.slice(1)));
   if (verb === 'pattern') return pattern(guardFlags('pattern', argv.slice(1)));
   // Words, never flags: a CSS name (`-exact-exit-animation`) is one, and --help was answered above.
   if (verb === 'docs') return docs(argv.slice(1));
