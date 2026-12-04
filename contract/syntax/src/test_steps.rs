@@ -132,6 +132,8 @@ pub enum Step {
         target: String,
         /// Which input: a press, unless the step names another.
         form: TapForm,
+        /// An explicit point in CSS pixels from the target's top-left corner.
+        at: Option<(f64, f64)>,
         /// `modifiers "Shift+Meta"`: the keys held through a press (empty
         /// for none; gallery F20).
         modifiers: String,

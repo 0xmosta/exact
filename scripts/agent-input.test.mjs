@@ -1,8 +1,74 @@
 // Geometry used to address input, including nodes the presenter does not mirror.
 import { test } from 'bun:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { open } from './agent.mjs';
+import { tapWords } from './agent-keys.mjs';
 import { launchFacts } from './agent-launch.mjs';
+
+test('authored tap points reach the session and report the line that failed', () => {
+  const target = 'reader pad';
+  const parseTap = tail => tapWords([target, ...tail.split(' ')]);
+  const tails = ['at 0.05 2', 'contextmenu at 22 31', 'dblclick at 52 16'];
+  const operations = tails.map(tail => `tap "${target}" ${tail}`);
+  const tapCalls = [
+    ...tails.map(parseTap),
+    parseTap('contextmenu at -1 2'),
+  ];
+  const root = join(import.meta.dir, '..'), scratch = join(root, 'target');
+  mkdirSync(scratch, { recursive: true });
+  const dir = mkdtempSync(join(scratch, 'authored-taps-')), file = join(dir, 'app.test.contract');
+  const refusal = 'contextmenu at must be inside the target box';
+  const lines = [
+    'always "ready"', '  expect state ready == true',
+    ...operations.flatMap((op, i) => [`test "tap ${i + 1}"`, `  ${op}`]),
+    'test "refused point"', '  perf', `    tap "${target}" contextmenu at -1 2`,
+    `  tap "${target}" at 1 2`,
+  ];
+  try {
+    writeFileSync(join(dir, 'app.contract'), 'component App\n  state ready = true\n  view\n    text "Test"\n');
+    writeFileSync(file, lines.join('\n') + '\n');
+    // A private module registry keeps the session stub local to this run.
+    const child = spawnSync(process.execPath, ['--eval', `
+      import { mock } from 'bun:test';
+      const calls = [];
+      mock.module('./scripts/agent.mjs', () => ({ open: async () => {
+        let ready = true;
+        return {
+          host: 'web', now: 0,
+          async tap(...args) {
+            calls.push(args);
+            if (args[1]?.at?.[0] < 0) return { error: ${JSON.stringify(refusal)} };
+            ready = false;
+          },
+          async perf() { return { sites: [] }; },
+          async state() { return { slots: { ready }, mutationRequests: 0 }; },
+          async op() { return { lines: [] }; },
+          async layout() {}, async declaration() {}, async clock() {}, async close() {},
+        };
+      } }));
+      const { runTests } = await import('./scripts/agent-test.mjs');
+      const { results } = await runTests({
+        host: 'web', browser: 'safari', app: ${JSON.stringify(dir)}, file: ${JSON.stringify(file)},
+        url: 'http://fixture.invalid/',
+        env: { EXACT_AGENT_TIMING: 'agent' },
+      });
+      console.log(JSON.stringify({ calls, results }));
+    `], { cwd: root, encoding: 'utf8', timeout: 60_000 });
+    assert.equal(child.status, 0, child.stderr || child.error?.message);
+    const { calls, results } = JSON.parse(child.stdout);
+    assert.deepEqual(calls, tapCalls);
+    for (const [i, op] of operations.entries()) {
+      const [failure] = results[i].failures;
+      assert.ok(failure.includes(`  at step 1: ${op} (`), failure);
+    }
+    assert.deepEqual(results.at(-1).failures, [`refused point: line ${lines.length - 1}: ${refusal}`]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 60_000);
 
 test('a point on a viewless iOS node uses its layout and is revealed before input', async () => {
   const calls = [], box = { x: 10, y: 1000, w: 44, h: 44 }, viewport = { w: 420, h: 900 };

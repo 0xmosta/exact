@@ -46,6 +46,87 @@ pub fn tests_json(tests: &[TestDecl]) -> String {
     s
 }
 
+#[test]
+fn positioned_taps_keep_their_form_and_point_through_formatting_and_perf() {
+    let src = "test \"positions\"\n  perf\n    tap \"pad\" at 40 30\n    tap \"pad\" contextmenu at 0.05 2\n    tap \"pad\" dblclick at -1 3\n";
+    let tests = crate::tests(src).unwrap();
+    let formatted = contract_syntax::fmt::format(src).unwrap();
+    assert_eq!(
+        tests_json(&tests),
+        tests_json(&crate::tests(&formatted).unwrap())
+    );
+    let json: serde_json::Value = serde_json::from_str(&tests_json(&tests)).unwrap();
+    assert_eq!(
+        json[0]["steps"][0]["steps"],
+        serde_json::json!([
+            {"op": "tap", "target": "pad", "form": "press", "at": [40, 30], "line": 3},
+            {"op": "tap", "target": "pad", "form": "contextmenu", "at": [0.05, 2], "line": 4},
+            {"op": "tap", "target": "pad", "form": "dblclick", "at": [-1, 3], "line": 5},
+        ])
+    );
+    assert!(crate::tests("test \"dot\"\n  tap \"pad\" at .05 2\n").is_err());
+    assert!(crate::tests("test \"order\"\n  tap \"pad\" at 1 2 contextmenu\n").is_err());
+}
+
+#[test]
+fn other_tap_forms_refuse_the_extra_point() {
+    for (step, form) in [
+        ("tap midi \"keys\" 90 3c 64", "midi"),
+        ("tap midi \"keys\" clock 120 100", "midi"),
+        ("tap \"@browser\" dismissed", "held ticket"),
+        ("tap \"@browser\" \"at\"", "held ticket"),
+        ("tap listed alarms \"wake\"", "listed"),
+        ("tap listed alarms \"wake\" kind alarm stop", "listed"),
+        ("tap \"pad\" hover", "hover"),
+        ("tap \"pad\" dblclick touch", "dblclick touch"),
+        ("tap \"pad\" pinch 1.5 at 4 2", "pinch"),
+        ("tap \"pad\" swipe down at 4 2", "swipe"),
+        ("tap \"pad\" wheel -3 4", "wheel"),
+        ("tap \"pad\" history -1", "history"),
+        ("tap \"pad\" into \"row\"", "into"),
+        ("tap \"pad\" modifiers \"\"", "modifiers"),
+        ("tap \"pad\" modifiers \"Shift\"", "modifiers"),
+        ("tap \"pad\" mediasession \"play\"", "mediasession"),
+        ("tap \"pad\" mediasession \"seekto\" 10", "mediasession"),
+        (
+            "tap \"pad\" drop file \"a\" text \"b\" url \"https://example.com\"",
+            "drop",
+        ),
+        ("tap \"pad\" drag 10 -5", "drag"),
+        ("tap \"pad\" drag to \"row\" at 4 2", "drag"),
+        ("tap \"pad\" drag 10 -5 from 4 2 then 5 0 over 100", "drag"),
+    ] {
+        crate::tests(&format!("test \"t\"\n  {step}\n")).unwrap();
+        let error = crate::tests(&format!("test \"t\"\n  {step} at 1 2\n")).unwrap_err();
+        assert_eq!(error.id, "syntax-tap-point-unsupported", "{step}");
+        assert_eq!(
+            error.message,
+            format!("the `{form}` tap form does not support a point in a test"),
+            "{step}"
+        );
+    }
+}
+
+#[test]
+fn tap_point_refusal_names_the_full_form() {
+    for (tail, form) in [
+        ("contextmenu modifiers \"Shift\"", "contextmenu modifiers"),
+        ("dblclick modifiers \"\"", "dblclick modifiers"),
+        ("hover modifiers \"Shift\"", "hover modifiers"),
+        ("wheel -3 4 hold", "wheel hold"),
+        ("down", "down"),
+    ] {
+        let error =
+            crate::tests(&format!("test \"t\"\n  tap \"pad\" {tail} at 1 2\n")).unwrap_err();
+        assert_eq!(error.id, "syntax-tap-point-unsupported", "{tail}");
+        assert_eq!(
+            error.message,
+            format!("the `{form}` tap form does not support a point in a test"),
+            "{tail}"
+        );
+    }
+}
+
 /// A list of steps as JSON, each with its line.
 fn steps_json(steps: &[Step], s: &mut String) {
     s.push('[');
@@ -94,6 +175,7 @@ fn step_json(step: &Step, s: &mut String) {
             target,
             form,
             modifiers,
+            at,
             ..
         } => {
             s.push_str("{\"op\":\"tap\",\"target\":");
@@ -149,6 +231,15 @@ fn step_json(step: &Step, s: &mut String) {
                         s.push_str(&format!(",\"seconds\":{n}"));
                     }
                 }
+            }
+            if let Some((x, y)) = at {
+                debug_assert!(
+                    matches!(
+                        form,
+                        TapForm::Press | TapForm::Hover | TapForm::Dblclick | TapForm::Contextmenu
+                    ) && modifiers.is_empty()
+                );
+                s.push_str(&format!(",\"at\":[{x},{y}]"));
             }
             if !modifiers.is_empty() {
                 s.push_str(",\"modifiers\":");

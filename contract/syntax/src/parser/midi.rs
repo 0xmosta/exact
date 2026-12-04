@@ -79,14 +79,12 @@ impl Parser {
                     "`tap midi \"<input>\" clock <bpm> <ms>` takes a tempo above 0 and a length",
                 );
             }
-            self.newline()?;
             return Ok(Step::Midi {
                 step: MidiStep::TapClock { input, bpm, ms },
                 span,
             });
         }
         let data = self.midi_bytes(USAGE)?;
-        self.newline()?;
         Ok(Step::Midi {
             step: MidiStep::Tap { input, data },
             span,

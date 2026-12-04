@@ -39,6 +39,7 @@ mod steps;
 mod steps_keyboard;
 mod steps_launch;
 mod steps_stream;
+mod tap_step;
 mod theme;
 mod ticket_step;
 mod tool;

@@ -235,7 +235,6 @@ impl Parser {
                 _ => unreachable!("the words above"),
             }
         }
-        self.newline()?;
         // Checkpoint expectations require a leg that moves (LLP 1080.000 §11 AR6).
         // `drag to` resolves its delta from layout at run time and is checked there.
         for (i, (check_motion, leg)) in std::iter::once((to.is_none(), &first))

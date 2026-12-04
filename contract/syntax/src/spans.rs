@@ -186,7 +186,7 @@ macro_rules! record_variants {
 }
 record_variants! {
     Step {
-        Scroll { target, span }, Tap { target, form, modifiers, span }, Drag { target, dx, dy, to, from, mouse, into, press, over, hold, during, modifiers, path, span },
+        Scroll { target, span }, Tap { target, form, at, modifiers, span }, Drag { target, dx, dy, to, from, mouse, into, press, over, hold, during, modifiers, path, span },
         Size { width, height, span }, At { location, span }, Epoch { value, span }, TimeZone { zone, span },
         Locale { tag, span }, Prefer { name, value, span }, PreferExtension { key, value, span }, PreferPlatform { platform, span }, Seed { seed, span }, SignedIn { key, account, span }, Secret { name, value, span }, Stored { name, value, window, span }, Fresh { seed, span }, BeforeData { span }, FailFetch { prefix, times, span }, FailSource { source, message, times, span }, AnswerFetch { prefix, method, response, span }, AnswerStream { prefix, method, stream, span }, AnswerSource { source, value, span }, PassFetch { prefix, span }, HoldFetch { prefix, method, span }, ReleaseFetch { prefix, method, span }, PassSource { source, span }, PassStream { prefix, span }, Request { method, path, body, persona, status, span }, Type { target, text, append, span }, Key { target, key, phase, duration, span },
         DropStream { prefix, span }, Pick { target, paths, span }, Authorize { cancel, span }, Presence { answer, span }, Ticket { target, answer, span }, TapListed { state, key, kind, choice, key_field, span }, Clipboard { target, edit, text, span },

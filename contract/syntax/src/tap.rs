@@ -3,7 +3,7 @@
 /// Which input a `tap` step gives: the driver's `tap` forms (LLP 1012).
 #[derive(Debug, Clone, PartialEq)]
 pub enum TapForm {
-    /// A press: down and up at the node's middle.
+    /// A press at the explicit point or the node's middle.
     Press,
     /// `hover`: a pointer over it.
     Hover,

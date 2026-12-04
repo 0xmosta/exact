@@ -672,6 +672,15 @@ export function propertyHolds(line, state, previous) {
   }
 }
 
+function positionedTap(step) {
+  if (!step.at || !['press', 'contextmenu', 'dblclick'].includes(step.form)) return null;
+  const form = step.form === 'press' ? '' : step.form;
+  return {
+    operation: `tap ${JSON.stringify(step.target)}${form ? ` ${form}` : ''} at ${step.at.join(' ')}`,
+    options: { ...(form ? { [form]: true } : {}), at: step.at },
+  };
+}
+
 async function propertyFailure(p, line, state, previous, s, file, test, step, index, host) {
   const label = ['boot', 'reload'].includes(step.op) ? step.op
     : step.op === 'clock' ? `clock ${step.arg}`
@@ -679,7 +688,7 @@ async function propertyFailure(p, line, state, previous, s, file, test, step, in
     : step.op === 'fold' ? `fold ${step.degrees}`
     : step.op === 'presence' ? `presence ${step.answer}`
     : step.op === 'ticket' ? (step.text !== undefined ? `type ${JSON.stringify(`@${step.target}`)} ${JSON.stringify(step.text)}` : `tap ${JSON.stringify(`@${step.target}`)} ${/^\S+$/.test(step.choice) ? step.choice : JSON.stringify(step.choice)}`)
-    : `${step.op} ${JSON.stringify(step.target)}${step.op === 'type' ? ` ${JSON.stringify(step.text)}` : ''}`;
+    : (step.op === 'tap' && positionedTap(step)?.operation) || `${step.op} ${JSON.stringify(step.target)}${step.op === 'type' ? ` ${JSON.stringify(step.text)}` : ''}`;
   const location = at => `${at.file}:${at.line}:${at.col}`;
   const out = [`PROPERTY ${JSON.stringify(p.name)} is false on ${host}`,
     `  property line: ${file}:${line.line}`,
@@ -1048,6 +1057,7 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
       // The test's last line, a `perf` block's steps included.
       const last = Math.max(...t.steps.flatMap((x) => [x.line, ...(x.steps ?? []).map((y) => y.line)]));
       const runStep = async (st, n, at) => {
+        current = st.line;
         atLine?.({ name: t.name, index, line: st.line, last, op: st.op });
         if (n < leading) return;
         if (INPUTS.has(st.op)) await settleFired();
@@ -1084,7 +1094,7 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
           }
           // The driver's `tap` forms (feed F10): `into` brings a virtualized list's row into view by its key.
           case 'tap': {
-            const opts = st.form === 'into' ? { into: { key: st.key } }
+            const opts = positionedTap(st)?.options ?? (st.form === 'into' ? { into: { key: st.key } }
               : st.form === 'pinch' ? { pinch: st.scale, ...(st.at ? { at: st.at } : {}) }
               : st.form === 'dblclick' && st.touch ? { dblclick: true, touch: true }
               : st.form === 'swipe' ? { swipe: st.direction, ...(st.at ? { at: st.at } : {}) }
@@ -1093,7 +1103,7 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
               : st.form === 'drop' ? { drop: st.files.map((f) => resolve(dirname(file), f)), ...(st.text != null ? { text: st.text } : {}), ...(st.url != null ? { url: st.url } : {}) }
               : st.form === 'mediasession' ? { mediaSession: st.action, ...(st.seconds != null ? { seconds: st.seconds } : {}) }
               : st.form !== 'press' ? { [st.form]: true }
-              : st.modifiers ? { modifiers: st.modifiers } : undefined;
+              : st.modifiers ? { modifiers: st.modifiers } : undefined);
             delivered(await s.tap(st.target, opts)); input = st.line; break;
           }
           // MIDI (LLP 1125 §4): the ports a request finds, and a message from an input now.
@@ -1326,6 +1336,7 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
             const under = new Map();
             for (const name of new Set(named)) if (!components.has(name)) { try { under.set(name, await s.perf(name)); } catch { /* neither a component nor a view on screen: its expect says so */ } }
             for (const inner of st.steps) await runStep(inner, Infinity, `${t.name}: line ${inner.line}`);
+            current = st.line;
             measured = { line: st.line, components, whole: perfDelta(whole, await s.perf()), under: new Map() };
             for (const [name, before] of under) measured.under.set(name, perfDelta(before, await s.perf(name)));
             break;
@@ -1360,7 +1371,6 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
       for (const [n, st] of (failures.length ? [] : t.steps).entries()) {
         const at = `${t.name}: line ${st.line}`;
         if (closedAt != null) { failures.push(`${at}: the window closed at line ${closedAt}, so nothing after it runs`); break; }
-        current = st.line;
         try {
           await runStep(st, n, at);
           if (atStep && closedAt == null && (INPUTS.has(st.op) || st.op === 'reload')) {
@@ -1369,7 +1379,7 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
             if (next === 'stop' || next === 'done') break;
           }
         } catch (e) {
-          failures.push(`${at}: ${e.message}`);
+          failures.push(`${t.name}: line ${current}: ${e.message}`);
           break;
         }
       }

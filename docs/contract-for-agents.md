@@ -8323,7 +8323,12 @@ A test whose text depends on the date names its `epoch`; without one it runs at
 the driver's 2026-01-01 UTC. A drive or test whose app talks to a live backend
 (`snapback4 dev` runs on real time) says `--epoch now` or `epoch now`: the
 machine's clock, read once at launch, from which `clock` moves the date as
-before, so the app's dates agree with the server's but differ run to run. The steps are `tap "id" [hover|dblclick|contextmenu]`,
+before, so the app's dates agree with the server's but differ run to run.
+A test can finish `tap "id" [dblclick|contextmenu]` with `at <x> <y>`, as in
+`tap "paragraph" contextmenu at 40 30`. The offsets are CSS pixels from the
+target's top-left corner. Use numbers such as `0.05`. The parser accepts a
+leading minus, and the agent reports its own refusal if the point is outside
+the box or covered. Other steps include `tap "id" hover`,
 `tap "id" modifiers "Shift+Meta"` (a press with keys held),
 `tap "list" into "key"` (a virtualized list's row brought into view by its key,
 so the next step can tap a row outside the rendered window),

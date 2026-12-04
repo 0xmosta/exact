@@ -15,6 +15,13 @@ ruling, and then those that wait for a device or for a Windows or Android sessio
 
 ## New
 
+- **An agent tap on a view named `midi` can send MIDI bytes.** `tap "midi" at 40 30` reads as bytes for an input named `at` when both coordinates look like hex bytes (`scripts/agent-keys.mjs:443`).
+- **A point covered by another element is reported as the middle.** The web agent prints “covers its middle” for a positioned tap (`scripts/agent-web.mjs:811`).
+- **An out-of-bounds positioned drop is reported as a press.** The agent labels the point as “a press” (`scripts/agent-input.mjs:267`).
+- **An entity tap ignores an out-of-bounds point.** `tap "scene:cube" at -1 0` presses the projected centre (`scripts/agent-input.mjs:194`).
+- **A hatch part tap replaces an out-of-bounds point.** `tap "panel/button" at -1 0` clicks where the host aimed (`scripts/agent-inspect.mjs:479`).
+- **`hover` takes no `at <x> <y>` in authored tests or the agent CLI.** The session refuses a point on a hover (`scripts/agent-keys.mjs`). Admit it in `tapWords`, `tapArguments` and each hover-capable carrier together.
+- **Points on held contacts, wheels and presses with modifiers in authored tests.** Decide how each form interacts with the test clock and `perf` before admitting it.
 - **Report warnings inside a component once per source site** (#3270). Calling a component more than once can count the same warning for each use. Deduplicate at collection.
 - **Include `app.ts` warnings in the text build's ranked preview** (#3270). The TypeScript check can print a warning after a full preview without counting it in the remainder.
 - **Count Cargo warnings from a game's web bake in `verify`** (#3270). The game leg does not carry those warnings into the report.

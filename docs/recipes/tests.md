@@ -19,7 +19,7 @@ test "a duplicate stays a draft and the list survives reload"
 
 | Step | What it does |
 | --- | --- |
-| `tap "id"` (`… contextmenu`) | Press or long-press by ID, text or label. Disabled controls fail. |
+| `tap "id" [contextmenu/dblclick] [at <x> <y>]` | Press or long-press by ID, text or label if enabled. |
 | `type "id" "text"`, `type "id" key "Enter"` | Set a value or press a key. Dates use `"2026-10-10"`, checkboxes `"true"`. |
 | `tap "@browser" dismissed`, `type "@date" "…"` | Answer a held ticket by capability or target. |
 | `expect text "id" == "…"` | Text, then value, then descendants' text. |

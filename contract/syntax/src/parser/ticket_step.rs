@@ -53,7 +53,9 @@ impl Parser {
                 }
                 _ => return self.err("syntax-expected-step", expected),
             };
-            if !matches!(self.peek_kind(), TokenKind::Newline | TokenKind::Eof) {
+            if !self.at_ident("at")
+                && !matches!(self.peek_kind(), TokenKind::Newline | TokenKind::Eof)
+            {
                 return self.err("syntax-expected-step", expected);
             }
             TicketAnswer::Choice(choice)

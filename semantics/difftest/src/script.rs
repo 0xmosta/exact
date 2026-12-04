@@ -421,6 +421,7 @@ fn deliver(step: &Step) -> Result<Option<Item>, String> {
             target,
             form: contract_syntax::TapForm::Press,
             modifiers,
+            at: None,
             ..
         } if modifiers.is_empty() => Item::Event(Event::Tap(target.clone())),
         Step::Type {
@@ -585,6 +586,8 @@ fn kind_name(kind: &str) -> String {
 fn step_kind(step: &Step) -> String {
     match step {
         Step::Clock { arg, .. } => format!("clock {}", arg.split_whitespace().next().unwrap_or("")),
+        // The oracle sends events to a node by id and has no layout or hit testing.
+        Step::Tap { at: Some(_), .. } => "tap at a point".into(),
         Step::Tap {
             form, modifiers, ..
         } if *form != contract_syntax::TapForm::Press || !modifiers.is_empty() => {
@@ -692,6 +695,9 @@ mod tests {
             ("close", "close"),
             ("type \"add\" key \"Enter\" down", "type key (held)"),
             ("tap \"add\" hover", "tap (not a plain press)"),
+            ("tap \"add\" at 4 2", "tap at a point"),
+            ("tap \"add\" contextmenu at 4 2", "tap at a point"),
+            ("tap \"add\" dblclick at 4 2", "tap at a point"),
             (
                 "tap \"add\" drag 0 -40 mouse hold 300 during \"expect state n >= 1\"",
                 "drag",

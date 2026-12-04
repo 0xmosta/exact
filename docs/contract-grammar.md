@@ -953,12 +953,17 @@ extension-key = ? a drive key of the form extension.name or extension.name#impor
 step          = "tap" "midi" STRING ( HEX { HEX } | "clock" NUMBER NUMBER ) NL
                                                      (* bytes into an input; or clock ticks: bpm, ms *)
               | "tap" STRING ( IDENT | STRING ) NL   (* when target starts with `@`: answer a held ticket by capability or target, e.g. `tap "@browser" dismissed` *)
-              | "tap" STRING [ "hover" | "dblclick" | "contextmenu"
+              | "tap" "listed" IDENT STRING [ "kind" ( IDENT | STRING ) ] [ IDENT | STRING ] NL
+              | "tap" STRING [ "dblclick" | "contextmenu" ] [ tap-point ] NL
+              | "tap" STRING ( "hover" | "dblclick" "touch"
                   | "pinch" NUMBER [ "at" NUMBER NUMBER ]
+                  | "swipe" ( "left" | "right" | "up" | "down" ) [ "at" NUMBER NUMBER ]
                   | "wheel" [ "-" ] NUMBER [ "-" ] NUMBER
                   | "history" [ "-" ] NUMBER
                   | "into" STRING
-                  | "modifiers" STRING | "mediasession" STRING [ NUMBER ] ] NL
+                  | "modifiers" STRING | "mediasession" STRING [ NUMBER ]
+                  | "drop" ( "file" | "text" | "url" ) STRING
+                      { ( "file" | "text" | "url" ) STRING } ) NL
               | "tap" STRING "drag" ( "to" STRING [ "at" NUMBER NUMBER ]
                   | [ "-" ] NUMBER [ "-" ] NUMBER )
                   { ( "press" | "over" | "hold" ) NUMBER | "modifiers" STRING
@@ -1025,6 +1030,7 @@ step          = "tap" "midi" STRING ( HEX { HEX } | "clock" NUMBER NUMBER ) NL
               | "expect" "midi" ( "sent" | "missing" ) STRING HEX { HEX } [ "at" NUMBER ] NL
               | "expect" "mediasession" ( IDENT "==" ( STRING | "none" )
                   | ( "has" | "missing" ) STRING ) NL ;
+tap-point     = "at" [ "-" ] NUMBER [ "-" ] NUMBER ;
 measure       = "width" | "height" | "x" | "y" | "left" | "right" | "top" | "bottom" | "centerX" | "centerY" | "baseline" ;
 midi-fact     = "midi.state" ( "prompt" | "granted" | "denied" | "unavailable" )
               | ( "midi.inputs" | "midi.outputs" ) STRING ;  (* names, comma-separated *)
@@ -1573,8 +1579,14 @@ from another app carrying the files, each `file` once and its path from the
 test file's folder, the plain text and the link, at least one of them
 ([Pointer](#pointer), `drop`). It runs where drops do
 ([the reference's table](reference.md#files-dropped-or-pasted)).
-`tap "id" dblclick` and `contextmenu` are the driver's forms of the same names
-(no Linux carrier double-clicks). `tap "list" into "key"` brings a virtualized
+`tap "id"`, `tap "id" contextmenu`, and `tap "id" dblclick` accept a final
+`at <x> <y>`. Offsets are in CSS pixels from the target's
+top-left corner. Use Contract numbers, such as `0.05`. A leading minus is
+accepted by the parser. For inputs a carrier supports, the agent refuses points
+outside the target or covered by another view and reports the reason on the
+test step. The compiler refuses `hover` with a point. Positioned double
+clicks use the Chromium, macOS or iOS carrier. Linux does not carry double clicks.
+`tap "list" into "key"` brings a virtualized
 list's row into view by its key, so a row outside the rendered window can be
 tapped by its own id on the next step. For a mounted target, `scroll "id"`
 brings its middle into view through the enclosing scrollers without pressing it.

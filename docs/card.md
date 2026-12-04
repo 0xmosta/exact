@@ -88,7 +88,7 @@ RoundButton(label="Start", tint=some("-exact-system-green"), press=toggle, disab
 AnswerTile(label="Paris", status="idle", press=pick("Paris"), testId="answer-paris")
 
 test steps (app.test.contract, docs/contract-grammar.md)
-tap "id" (… contextmenu)
+tap "id" [contextmenu/dblclick] [at <x> <y>]
 type "id" "text", type "id" key "Enter"
 tap "@browser" dismissed, type "@date" "…"
 expect text "id" == "…"
