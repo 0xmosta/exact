@@ -539,8 +539,14 @@ engine's saved types.
   occlusion: scenes with SSAO on change pixels slightly (intended; `High` is the
   former full-resolution cost and look).
 - Bloom defaults to threshold 1, intensity 0.16, radius 1.5: one-sided knee, 13-tap
-  downsampling and additive tent upsampling. Up to six RGBA16F levels, stopping
-  before either dimension falls below 8; tiny outputs retain one level.
+  downsampling and additive tent upsampling. Up to six octaves (stopping before
+  either dimension falls below 8; tiny outputs retain one) plus the two bright-tap
+  grids use `Rg11b10Ufloat` (4 B/px) when the device grants
+  `RG11B10UFLOAT_RENDERABLE`, falling back to `Rgba16Float` (8 B/px) otherwise.
+  Each bright, downsample and upsample pass clamps to `[0, 31744]` on both formats
+  so additive upsampling stays `<= 63488`, strictly below 10-bit blue's `64512`
+  finite ceiling. The logical-size uniform buffer uploads only when the target's
+  logical size changes or its bloom targets are recreated.
 - Sky and environment lighting share zenith/horizon/ground colours. A constant
   sky without disc or differing fog colour uses the clear directly. `sun_disc` is
   angular radius in radians. Fog integrates exponential distance and Y-height
@@ -842,7 +848,8 @@ HDR/depth/bloom attachments grow in 64-pixel buckets; shrinking reuses them.
 Viewports and post-pass UVs respect logical size. Discarded 4× MSAA colour/depth
 attachments request transient storage (a no-op where unsupported). ACES-fitted
 tonemapping (or `ToneMapping::None`) applies sRGB transfer once. HDR reads sanitize NaN and clamp to
-[0,65472]; bright-pass sanitization precedes filtering.
+[0,65472]; bright-pass sanitization precedes filtering, and each bloom pass caps
+its output at 31744 so additive upsampling stays finite in `Rg11b10Ufloat`.
 
 ## WorldSurface and feed
 

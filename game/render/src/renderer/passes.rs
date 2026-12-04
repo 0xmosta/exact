@@ -659,7 +659,7 @@ impl<const ASSETS: bool> RendererWithAssets<ASSETS> {
 
     /// Final depth, the hook's HDR post, bloom and the tone curve into `target`.
     pub(super) fn encode_post<H: crate::Hooks>(
-        &self,
+        &mut self,
         encoder: &mut wgpu::CommandEncoder,
         target: &wgpu::TextureView,
         state: &mut Resolved,
@@ -699,7 +699,7 @@ impl<const ASSETS: bool> RendererWithAssets<ASSETS> {
             self.probe_note(|| Drew::Summary("bloom"));
         }
         self.probe_note(|| Drew::Fixed("tone"));
-        if let Some(bloom) = &self.bloom {
+        if let Some(bloom) = &mut self.bloom {
             let passes = bloom.encode(
                 &self.queue,
                 encoder,
