@@ -454,6 +454,14 @@ change the native state inside that pair, then wait for the runner to apply it
   exit outside Bun's test runner. A test about the browser process (it kills
   the browser, or needs a kept profile, a headed window or flags of its own)
   launches its own.
+- **A test's Chromium lays out no scrollbar.** `cdpBrowser()` and the agent's
+  web host pass `--hide-scrollbars` (`NO_SCROLLBARS`), as Playwright's headless
+  launch does. A Mac draws its scrollbars over the content or, with a mouse
+  attached, beside it, where each takes 15 px of its scroller's box; hidden,
+  a page measures the same on both. A test that launches its own Chromium to
+  measure a page passes the flag too. A test about scrollbars that take room
+  gets them from `suiteBrowser('chromium', { args:
+  ['--disable-features=OverlayScrollbar'], ignoreDefaultArgs: [NO_SCROLLBARS] })`.
 - **Register a test per engine through `engineTests()`.** With `const
   engineTest = await engineTests()` (`scripts/coverage.mjs`),
   `engineTest[engine](name, fn)` (or `.each`) runs the test or, when that
