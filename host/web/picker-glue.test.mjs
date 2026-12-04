@@ -78,6 +78,14 @@ for (const storage of ['available', 'absent', 'refused', 'unprepared']) {
           await delivery.settled(()=>[entry]);
           return { direct, page, shared, gpu:gpuText, share: share.startsWith('share: refused:') ? 'refused' : share };
         }
+        // A URL the cache stops answering still reads in the task of the lookup that replaced or dropped it,
+        // and is revoked a task later (picker-glue.js `retire`). Call this as that lookup answers, before
+        // any other await: its timer is set after the cache's, so it fires after it.
+        const retirement = async url => {
+          const held = await fetch(url).then(() => true, () => false);
+          await new Promise(resolve => setTimeout(resolve, 0));
+          return { held, revoked: await fetch(url).then(() => false, () => true) };
+        };
         const original = await picker.appURL(path);
         const result = {
           sent,
@@ -102,34 +110,36 @@ for (const storage of ['available', 'absent', 'refused', 'unprepared']) {
           const before = await store.stat(path);
           await store.writeFile(path, new TextEncoder().encode('replaced'));
           const updated = await exact.appURL(path, appId);
+          const originalRetired = await retirement(original);
           Object.assign(result, {
             sameMetadata: before.modifiedMs === (await store.stat(path)).modifiedMs && before.size === (await store.stat(path)).size,
             stored: new TextDecoder().decode(await store.readFile(path)),
             updated: await (await fetch(updated)).text(),
             cachedUpdate: await picker.appURL(path) === updated,
-            originalRevoked: await fetch(original).then(() => false, () => true),
+            originalRetired,
             updatedReaders: await readers(),
           });
           // Recreate without an intervening URL lookup, so deletion cannot clear the cache.
           await store.rm(path);
           await store.putBlob(path, new File(['recreate'], 'notes.txt', { type: 'text/plain' }));
           const recreated = await picker.appURL(path);
+          result.updatedRetired = await retirement(updated);
           result.recreated = await (await fetch(recreated)).text();
-          result.updatedRevoked = await fetch(updated).then(() => false, () => true);
           await store.rm(path);
           result.deleted = await picker.appURL(path);
-          result.recreatedRevoked = await fetch(recreated).then(() => false, () => true);
+          result.recreatedRetired = await retirement(recreated);
           result.deletedReaders = await readers();
           return result;
         } finally { store.close(); }
       }, storage);
+      const retired = { held: true, revoked: true };
       expect(result).toEqual({
         sent: [[7, 26, 'app:/tmp/picked/notes.txt\tnotes.txt\ttext/plain\t8\t\t\t']],
         original: 'original', cached: true, missing: '',
         readers: { direct: 'original', page: 'original', shared: 'original', gpu: 'original', share: 'share: shared' },
         ...(storage === 'unprepared' ? { directoryRefused: true, otherFile: 'stored' } : {}),
         ...(storage === 'available' ? { sameMetadata: true, stored: 'replaced', updated: 'replaced', cachedUpdate: true,
-          originalRevoked: true, recreated: 'recreate', updatedRevoked: true, deleted: '', recreatedRevoked: true,
+          originalRetired: retired, recreated: 'recreate', updatedRetired: retired, deleted: '', recreatedRetired: retired,
           updatedReaders: { direct: 'replaced', page: 'replaced', shared: 'replaced', gpu: 'replaced', share: 'share: shared' },
           deletedReaders: { direct: '', page: '', shared: '', gpu: '', share: 'refused' } } : {}),
       });

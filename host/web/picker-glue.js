@@ -46,10 +46,10 @@ export async function appFile(path, appId) {
 const urlPending = new Map();
 /** An `app:/` source for an `image` or `video` (D7): an object URL for the
  * app's current file in its store, or this page's unstored pick — or '' when
- * there is none. A file that changed gets a new URL; the last one is revoked.
- * Concurrent readers of the same path share the newest in-flight lookup instead
- * of observing an empty cache while the later read is still pending, and
- * completed misses retain no map entries. */
+ * there is none. A file that changed gets a new URL; the last one is revoked,
+ * as a deleted file's is (`retire`). Concurrent readers of the same path share
+ * the newest in-flight lookup instead of observing an empty cache while the
+ * later read is still pending, and completed misses retain no map entries. */
 async function appURL(path, appId) {
   let promise;
   promise = (async () => {
@@ -61,7 +61,7 @@ async function appURL(path, appId) {
       if (urlPending.get(path) !== promise) return urlPending.get(path) ?? urls.get(path)?.[0] ?? '';
       const was = urls.get(path);
       urls.delete(path);
-      if (was) setTimeout(() => URL.revokeObjectURL(was[0]), 0);
+      if (was) retire(was[0]);
       return ''; // no such file, or not an app:/data|cache|tmp path: nothing to show
     } finally {
       if (urlPending.get(path) === promise) urlPending.delete(path);
@@ -75,9 +75,18 @@ function made(path, blob, version) {
   if (was && was[1] === version) return was[0];
   const url = URL.createObjectURL(blob);
   urls.set(path, [url, version]);
-  // Defer revocation one tick so an element optimistically showing the prior URL swaps first.
-  if (was) setTimeout(() => URL.revokeObjectURL(was[0]), 0);
+  if (was) retire(was[0]);
   return url;
+}
+// A URL the cache has stopped answering is revoked in the next task, not at
+// once. An element shown the cached URL earlier in this task (symbols.js
+// `appSource`, at its mount) resolves it in a microtask (HTML, "update the
+// image data"), and in Chromium a URL revoked before that microtask fails to
+// load. By the next task that fetch holds its blob, which a revoke does not
+// take from it (URL Standard, "blob URL entry"), and the reader this lookup
+// answers has taken the new URL.
+function retire(url) {
+  setTimeout(() => URL.revokeObjectURL(url), 0);
 }
 globalThis.exact.appURL = appURL;
 globalThis.exact.appURLCached = path => urls.get(path)?.[0] ?? null;
