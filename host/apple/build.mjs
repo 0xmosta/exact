@@ -403,6 +403,8 @@ export const infoPlist = (app, device = false, { executable = appleExecutableNam
     CFBundleDisplayName: name,
     CFBundlePackageType: 'APPL',
     ...bundleVersion(),
+    // An EAS build's id, which Observe reports as `expo.eas_build.id`, as expo-observe does.
+    ...(process.env.EAS_BUILD_ID ? { ExactEASBuildID: process.env.EAS_BUILD_ID } : {}),
     CFBundleSupportedPlatforms: [tv ? (device ? 'AppleTVOS' : 'AppleTVSimulator') : device ? 'iPhoneOS' : 'iPhoneSimulator'],
     DTPlatformName: tv ? (device ? 'appletvos' : 'appletvsimulator') : device ? 'iphoneos' : 'iphonesimulator',
     MinimumOSVersion: ios.minimumOS ?? '17.0',

@@ -451,6 +451,15 @@ class HeadlessLaunchTest {
         assertEquals("4294967338", Host.environment["EXACT_ANDROID_VERSION_CODE"])
     }
 
+    @Test fun theEasBuildIdReachesTheHostForObserve() {
+        val app = RuntimeEnvironment.getApplication()
+        val info = shadowOf(app.packageManager).getInternalMutablePackageInfo(app.packageName).applicationInfo!!
+        val id = "0b4c5a1e-3f0d-4c62-9d1a-7e2f8b6c4d10"
+        info.metaData = Bundle().apply { putString("dev.exact.eas_build_id", id) }
+        headless()
+        assertEquals(id, Host.environment["EXACT_EAS_BUILD_ID"])
+    }
+
     @Test fun aLoopSelectionBelongsToOneInstallAndDrivesCanOverrideIt() {
         val app = RuntimeEnvironment.getApplication()
         val saved = "http://127.0.0.1:8765/"
