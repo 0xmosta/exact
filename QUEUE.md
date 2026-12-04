@@ -15,6 +15,9 @@ ruling, and then those that wait for a device or for a Windows or Android sessio
 
 ## New
 
+- **An `exact-map` whose authored `position` is `static` does not contain its surface on the web** (#3266). The surface fills the nearest positioned ancestor.
+- **The web GPU refusal overlay can override an authored position** (`host/web/gpu-refusal.js:43`). A host that gains a class with `position` while the overlay is open stays `relative` because the overlay sets that value inline.
+- **A GPU-placed child on the web can lose its authored position** (`host/web/gpu-children.js:97`). When placement begins with the child static, its inline `position: relative` overrides a later authored class.
 - **`assertOwnTarget` accepts a target directory that does not exist yet, and never reads Cargo's `build_directory`** (2026-12-04; run in review of #3024's head verifier). `scripts/app.mjs` returns when `CARGO_TARGET_DIR` names a missing directory, so Cargo then creates it inside another checkout; and intermediates go to `build.build-dir` unchecked. Check both effective output directories through their nearest existing ancestor. Every caller shares the gap.
 - **The watch signing refusal says no profile is installed when the only one is for another platform** (2026-12-04; run in review of #3247). `host/apple/watch.mjs` filters by platform before it makes the per-profile rows, so a tvOS-only profile for the watch App ID is not shown. Make the platform a named requirement like the rest.
 - **A failed `expect state` on a password slot prints the password** (2026-12-04; read, not run). `scripts/agent-test.mjs` reads state with `reveal: true` for `expect-state` and `expect-sent`, and the mismatch message carries the value read, so a test log can hold a live credential. A drag checkpoint refuses a masked operand instead (#1766); decide whether the ordinary step should compare without printing.

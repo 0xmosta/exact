@@ -22,6 +22,7 @@ const TILE = 256;
 const MIN_ZOOM = 1;
 const REST_MS = 250;
 const STYLE = `
+:where(exact-map) { position: relative; }
 .exact-map { position: absolute; inset: 0; overflow: hidden; background: #dfe6ea; touch-action: none; user-select: none; cursor: grab; outline-offset: -2px; color-scheme: inherit; }
 .exact-map.dragging { cursor: grabbing; }
 .exact-map .tile { position: absolute; width: ${TILE}px; height: ${TILE}px; transform-origin: 0 0; pointer-events: none; }
@@ -165,7 +166,6 @@ class ExactMap {
     this.plain = !!implementation?.plain();
     this.maxZoom = Number(this.config.maxZoom) || 19;
     this.warned = new Set();
-    element.style.position ||= 'relative';
     this.map = doc.createElement('div');
     this.map.className = 'exact-map';
     this.map.tabIndex = 0;

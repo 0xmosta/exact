@@ -4,6 +4,9 @@ import { suiteBrowser } from '../../../scripts/agent-launch.mjs';
 import { engineTests } from '../../../scripts/coverage.mjs';
 import { accessibleMarkerName, parseCssColor, roster } from '../web/index.js';
 
+const mapSource = readFileSync(new URL('../web/index.js', import.meta.url), 'utf8');
+const hostStyle = readFileSync(new URL('../../../host/web/index.html', import.meta.url), 'utf8').match(/<style>([\s\S]*?)<\/style>/)[1];
+
 for (const [longitude, zoom, dx, dy, expected] of [
   [-122.404, 15, 0, 0, -122.404],
   [-122.404, 15, 80, 0, -122.40056677246094],
@@ -48,8 +51,8 @@ for (const [longitude, marker, zoom, expected] of [
 
 async function mapPage(browser, options = {}) {
   const page = await browser.newPage({ viewport: { width: 600, height: 600 }, ...options });
-  await page.setContent('<div id="map" style="position:absolute;left:100px;top:100px;width:400px;height:400px"></div>');
-  await page.addStyleTag({ content: readFileSync(new URL('../../../host/web/index.html', import.meta.url), 'utf8').match(/<style>([\s\S]*?)<\/style>/)[1] });
+  await page.setContent('<exact-map id="map" style="position:absolute;left:100px;top:100px;width:400px;height:400px"></exact-map>');
+  await page.addStyleTag({ content: hostStyle });
   await page.evaluate(async source => {
     const { roster, implementation } = await import(`data:text/javascript,${encodeURIComponent(source)}`);
     window.moves = [];
@@ -68,7 +71,7 @@ async function mapPage(browser, options = {}) {
         emit: (name, camera) => moves.push({ name, camera }),
       },
     });
-  }, readFileSync(new URL('../web/index.js', import.meta.url), 'utf8'));
+  }, mapSource);
   await page.waitForFunction(() => map.size.w === 400);
   await page.clock.setFixedTime(1000);
   await page.clock.pauseAt(1000);
@@ -183,7 +186,112 @@ for (const key of ['Enter', 'Space']) {
 }
 
 const engineTest = await engineTests();
+
+async function mapLayoutPage(browser, columns, styles, moduleFirst = false) {
+  const page = await browser.newPage({ viewport: { width: 800, height: 1000 } });
+  // The web host emits a flex column and custom element with authored rows in classes.
+  await page.setContent(`<main id="exact-root">${columns.map(maps => `<div class="c1">${maps.map(name =>
+    `<exact-map class="${name}" aria-label="Map"></exact-map>`).join('')}</div>`).join('')}</main>`);
+  await page.addStyleTag({ content: hostStyle });
+  await page.evaluate(async ({ source, styles, moduleFirst }) => {
+    const app = document.createElement('style');
+    app.textContent = `.c1 { display: flex; flex-direction: column; position: relative; width: 480px; height: 300px; }
+      :where(exact-map) { display: block; }
+      ${styles}`;
+    if (!moduleFirst) document.head.append(app);
+    const { roster, implementation } = await import(`data:text/javascript,${encodeURIComponent(source)}`);
+    const tile = document.createElement('canvas');
+    tile.width = tile.height = 256;
+    const ctx = tile.getContext('2d');
+    ctx.fillStyle = '#43865c';
+    ctx.fillRect(0, 0, tile.width, tile.height);
+    const impl = implementation({ config: { tiles: `${tile.toDataURL()}#{z}/{x}/{y}` } });
+    document.querySelectorAll('exact-map').forEach((element, view) => {
+      new roster['exact-map'].view({
+        element, view, implementation: impl,
+        props: { latitude: '37.7946', longitude: '-122.404', zoomLevel: '14' },
+        events: { load() {} },
+      });
+    });
+    if (moduleFirst) document.head.append(app);
+  }, { source: mapSource, styles, moduleFirst });
+  return page;
+}
+
+function mapLayout(hosts) {
+  return hosts.evaluateAll(maps => maps.map(host => {
+    const box = el => {
+      const { x, y, width, height } = el.getBoundingClientRect();
+      return { x, y, width, height };
+    };
+    return {
+      position: getComputedStyle(host).position,
+      host: box(host), surface: box(host.firstElementChild), column: box(host.parentElement),
+    };
+  }));
+}
+
 for (const engine of ['chromium', 'firefox', 'webkit']) {
+  engineTest[engine].each([['app before module', false], ['module before app', true]])(
+    `${engine}: authored map positions win with styles in order %s`, async (_order, moduleFirst) => {
+      const browser = await suiteBrowser(engine);
+      try {
+        const page = await mapLayoutPage(browser, [['c2'], ['c3', 'c4', 'c5']], `
+          .c2 { position: absolute; inset: 0; }
+          .c3, .c4, .c5 { width: 200px; height: 70px; }
+          .c3 { position: fixed; top: 10px; left: 10px; }
+          .c4 { position: sticky; top: 0; }
+          .c5 { position: relative; top: 10px; }
+        `, moduleFirst);
+        const [absolute, ...others] = await mapLayout(page.locator('exact-map'));
+        expect(absolute.host).toEqual(absolute.column);
+        expect(absolute.surface).toEqual(absolute.column);
+        expect([absolute, ...others].map(map => map.position)).toEqual(['absolute', 'fixed', 'sticky', 'relative']);
+        for (const map of others) {
+          expect(map.host).toMatchObject({ width: 200, height: 70 });
+          expect(map.surface).toEqual(map.host);
+        }
+        const tile = page.locator('exact-map.c2 img.tile').first();
+        expect(await tile.evaluate(async image => {
+          await image.decode();
+          return [image.naturalWidth, image.naturalHeight];
+        }, undefined, { timeout: 3000 })).toEqual([256, 256]);
+      } finally {
+        await browser.close();
+      }
+    },
+  );
+
+  engineTest[engine](`${engine}: default-position maps keep their flex and explicit-size geometry`, async () => {
+    const browser = await suiteBrowser(engine);
+    try {
+      const page = await mapLayoutPage(browser, [['c2'], ['c3']], `
+        .c2 { flex: 1; }
+        .c3 { width: 100%; height: 300px; }
+      `);
+      const layout = await mapLayout(page.locator('exact-map'));
+      expect(layout).toEqual([0, 300].map(y => {
+        const box = { x: 0, y, width: 480, height: 300 };
+        return { position: 'relative', host: box, surface: box, column: box };
+      }));
+    } finally {
+      await browser.close();
+    }
+  });
+
+  engineTest[engine](`${engine}: an authored static map's surface fills its positioned ancestor`, async () => {
+    const browser = await suiteBrowser(engine);
+    try {
+      const page = await mapLayoutPage(browser, [['c2']], '.c2 { position: static; width: 200px; height: 70px; }');
+      const [map] = await mapLayout(page.locator('exact-map'));
+      expect(map.position).toBe('static');
+      expect(map.host).toMatchObject({ width: 200, height: 70 });
+      expect(map.surface).toEqual(map.column);
+    } finally {
+      await browser.close();
+    }
+  });
+
   engineTest[engine]('map zoom glyphs stay centred under the host reset at 390 px', async () => {
     const browser = await suiteBrowser(engine);
     try {
