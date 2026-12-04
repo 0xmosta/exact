@@ -568,3 +568,150 @@ fn android_mapping_refuses_unknown_keys_and_needs_a_title() {
         assert!(error.contains(edit), "{error}");
     }
 }
+
+#[test]
+fn snapshot_widget_and_activity_plans_carry_manifest_lang() {
+    let dir = std::env::temp_dir().join(format!(
+        "exact-snapshot-lang-{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let source = r#"shape CardProps
+  title: string
+
+component App
+  view
+    text "App"
+
+component Card
+  props
+    title: string
+  view
+    text title
+
+component Activity
+  props
+    title: string
+  view
+    view slot="lockScreen"
+      text title
+    view slot="compactLeading"
+      text title
+    view slot="compactTrailing"
+      text title
+    view slot="minimal"
+      text title
+    view slot="expanded"
+      view slot="leading"
+        text title
+      view slot="trailing"
+        text title
+      view slot="center"
+        text title
+      view slot="bottom"
+        text title
+"#;
+    std::fs::write(dir.join("app.contract"), source).unwrap();
+    std::fs::write(
+        dir.join("watch.contract"),
+        "shape Page\n  lang: string\ncomponent WatchApp\n  resource page = exactPage() as shape Page\n  view\n    text page.lang\n",
+    )
+    .unwrap();
+    // A stray app.json beside a nested entry must be ignored in favour of the owning app's.
+    std::fs::create_dir_all(dir.join("views")).unwrap();
+    std::fs::write(
+        dir.join("views/app.json"),
+        r#"{"app":{"id":"test.stray","name":"Stray"},"lang":"fr"}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("views/detail.contract"),
+        "shape Page\n  lang: string\n  dir: string\ncomponent Detail\n  resource page = exactPage() as shape Page\n  view\n    text `${page.lang}|${page.dir}`\n",
+    )
+    .unwrap();
+    let manifest_json = json!({
+        "app": { "id": "test.snapshot.lang", "name": "Snapshot Lang" },
+        "lang": "pt-BR",
+        "widgets": [{
+            "kind": "card",
+            "component": "Card",
+            "props": "CardProps",
+            "refresh": "refreshCard",
+            "families": ["systemSmall"],
+            "preview": { "title": "Olá" }
+        }],
+        "live_activities": [{
+            "kind": "live-card",
+            "component": "Activity",
+            "state": "CardProps",
+            "preview": { "title": "Olá" }
+        }],
+        "watch": {
+            "source": "watch.contract",
+            "component": "WatchApp"
+        }
+    });
+    std::fs::write(dir.join("app.json"), manifest_json.to_string()).unwrap();
+    struct NoData;
+    impl exact_runner::DataSource for NoData {
+        fn query(
+            &mut self,
+            source: &str,
+            _: &[exact_runner::Value],
+        ) -> Result<exact_runner::Value, exact_runner::DataError> {
+            Err(exact_runner::DataError::UnknownSource(source.into()))
+        }
+    }
+    let manifest = Manifest::read(&dir).unwrap();
+    let app_plan = crate::compile_path(&dir.join("app.contract")).unwrap();
+    let (nested_plan, _) =
+        crate::compile_path_in_app_with_warnings(&dir.join("views/detail.contract"), &dir, false)
+            .0
+            .unwrap();
+    let direct_watch = crate::compile_watch(&dir, &manifest.watch().unwrap().unwrap()).unwrap();
+    let entries = compile_entries(&dir, &manifest).unwrap();
+    assert_eq!(app_plan.manifest_lang(), "pt-BR");
+    assert_eq!(nested_plan.manifest_lang(), "pt-BR");
+    assert_eq!(nested_plan.app_id, "test.snapshot.lang");
+    assert_eq!(direct_watch.manifest_lang(), "pt-BR");
+    assert_eq!(entries["watch"].plan.manifest_lang(), "pt-BR");
+    for kind in ["card", "live-card"] {
+        let plan = &entries[kind].plan;
+        assert_eq!(
+            plan.manifest_lang(),
+            "pt-BR",
+            "snapshot entry {kind} carries manifest lang"
+        );
+        let decoded = exact_plan::Plan::decode_snapshot(&plan.encode(), kind).unwrap();
+        assert_eq!(decoded.manifest_lang(), "pt-BR");
+        let runner = exact_runner::Runner::boot(
+            decoded,
+            NoData,
+            exact_kernel::Kernel::with_monospace(),
+            exact_runner::Viewport::sized(320.0, 200.0),
+            "/",
+        )
+        .unwrap();
+        assert_eq!(runner.page_lang(), "pt-BR");
+    }
+    let nested_runner = exact_runner::Runner::boot(
+        nested_plan,
+        NoData,
+        exact_kernel::Kernel::with_monospace(),
+        exact_runner::Viewport::sized(320.0, 200.0),
+        "/",
+    )
+    .unwrap();
+    assert_eq!(nested_runner.page_lang(), "pt-BR");
+    let mut bad = manifest.clone();
+    bad.json["lang"] = json!("pt_BR");
+    let errors = compile_entries(&dir, &bad).unwrap_err();
+    assert!(
+        errors.iter().any(|e| e.id == "snapshot-manifest"),
+        "{errors:?}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -1192,13 +1192,46 @@ fn for_data_bind_keeps_source_signatures_without_ui_tables_or_strings() {
 /// every plan-reading host rebuilds for it.
 /// The `-apple-system` stack member kind (`StackMemberKind`, last;
 /// expo/exact#2626): every plan-reading host rebuilds for it.
+/// Manifest document language (header `lang`; LLP 1069.000 D2, LLP 1115.000
+/// D4.6, expo/exact#2794): every plan-reading host rebuilds for it.
 /// The digest covers all of `tables/format.json`, including comments.
 #[test]
 fn the_format_digest_is_pinned() {
     assert_eq!(
-        FORMAT_DIGEST, 0x1601_e11f_5408_83a6,
+        FORMAT_DIGEST, 0x89cd_1510_76a4_096c,
         "the plan format digest moved: if intended, name the break and the hosts that move"
     );
+}
+
+#[test]
+fn header_lang_round_trips_and_refuses_invalid_tags() {
+    let mut b = PlanBuilder::new(0, 0);
+    b.set_lang("pt-BR");
+    let plan = b.finish().unwrap();
+    let decoded = Plan::decode(&plan.encode()).unwrap();
+    assert_eq!(decoded.manifest_lang(), "pt-BR");
+
+    let empty = PlanBuilder::new(0, 0).finish().unwrap();
+    let decoded_empty = Plan::decode(&empty.encode()).unwrap();
+    assert_eq!(decoded_empty.manifest_lang(), "en");
+
+    let mut mutated = decoded;
+    mutated.set_lang("");
+    assert_eq!(
+        Plan::decode(&mutated.encode()).unwrap().manifest_lang(),
+        "en"
+    );
+
+    let mut bad = PlanBuilder::new(0, 0);
+    bad.set_lang("en_US");
+    assert!(matches!(
+        bad.finish(),
+        Err(PlanError::BadReference {
+            table: "header",
+            field: "lang",
+            ..
+        })
+    ));
 }
 
 /// Only `-apple-system` is drawn as another kind. It follows the kinds an

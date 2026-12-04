@@ -231,12 +231,11 @@ impl Server {
         }
         variants.warm(files);
         let lang = (plan.locale.is_none() || plan.locales.len() <= 1).then(|| {
-            plan.locales.first().map_or((String::new(), "ltr"), |row| {
-                (
-                    plan.str(row.name).to_string(),
-                    if row.rtl { "rtl" } else { "ltr" },
-                )
-            })
+            plan.locales
+                .first()
+                .map_or((plan.manifest_lang(), "ltr"), |row| {
+                    (plan.str(row.name), if row.rtl { "rtl" } else { "ltr" })
+                })
         });
         let hints = crate::stream::preload_paths(&shell);
         // @ref LLP 1048.007 D4 — a rendered page carries its own rules of the build's analyzed sheet, whatever the
@@ -253,7 +252,7 @@ impl Server {
             Default::default()
         };
         let early = lang.zip(composed.as_ref()).map(|((lang, dir), at)| {
-            [true, false].map(|preload| page::head_js(&shell, at, &lang, dir, preload, false))
+            [true, false].map(|preload| page::head_js(&shell, at, lang, dir, preload, false))
         });
         let content = crate::files::content_files(&serve.dist)
             .into_values()

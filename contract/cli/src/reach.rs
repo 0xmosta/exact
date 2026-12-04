@@ -11,18 +11,76 @@ use crate::{native, CompileError, Manifest};
 use contract_syntax::{File, Node, Span};
 use exact_plan::Plan;
 use serde_json::{json, Value};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-/// Read `app.json` beside the app, where there is one, into `plan`.
+/// The owning app directory whose `app.json` governs a compiled entry and
+/// whether that entry is the app's main `app.contract`.
+pub(crate) struct ManifestScope {
+    pub(crate) dir: PathBuf,
+    pub(crate) app_entry: bool,
+}
+
+impl ManifestScope {
+    pub(crate) fn main(app_root: &Path) -> Self {
+        Self {
+            dir: app_root.to_path_buf(),
+            app_entry: true,
+        }
+    }
+
+    pub(crate) fn resolve(
+        path: &Path,
+        app_root: &Path,
+        app_dir: Option<&Path>,
+    ) -> Result<Self, Vec<CompileError>> {
+        match app_dir {
+            Some(app) => {
+                let dir = crate::canonical_dir(app, path)?;
+                let main = dir.join("app.contract");
+                let app_entry = path == main
+                    || path
+                        .canonicalize()
+                        .ok()
+                        .zip(main.canonicalize().ok())
+                        .is_some_and(|(a, b)| a == b);
+                Ok(Self { dir, app_entry })
+            }
+            None => Ok(Self::main(app_root)),
+        }
+    }
+}
+
+/// Apply an owning app manifest's identity (`app.id`) and document language
+/// (`lang`) to `plan`. Shared by every entry kind (app, widget, Live Activity,
+/// watch, and nested entries).
+pub(crate) fn apply_manifest_header(
+    manifest: &Manifest,
+    plan: &mut Plan,
+) -> Result<(), (&'static str, String)> {
+    if !plan.app_id.is_empty() && plan.app_id != manifest.id {
+        return Err((
+            "app-identity",
+            format!(
+                "the plan names app {}, but app.json names {}",
+                plan.app_id, manifest.id
+            ),
+        ));
+    }
+    let tag = manifest.lang().map_err(|m| ("app-manifest", m))?;
+    plan.set_lang(tag.unwrap_or(""));
+    plan.app_id.clone_from(&manifest.id);
+    Ok(())
+}
+
+/// Read the owning app's `app.json` from `scope.dir` (the explicit app
+/// directory when given, never beside a nested entry file) into `plan`.
 pub(crate) fn from_manifest(
     path: &Path,
-    app_root: &Path,
+    scope: &ManifestScope,
     file: &File,
     plan: &mut Plan,
 ) -> Result<(), Vec<CompileError>> {
-    if !app_root.join("app.json").is_file() && !app_root.join(".shells/app.json").is_file() {
-        return Ok(());
-    }
+    let app_entry = scope.app_entry;
     let refused = |id: &str, message: String| {
         vec![CompileError {
             pass: "app",
@@ -33,16 +91,10 @@ pub(crate) fn from_manifest(
             related: Box::new([]),
         }]
     };
-    let manifest = Manifest::read(app_root).map_err(|m| refused("app-manifest", m))?;
-    if !plan.app_id.is_empty() && plan.app_id != manifest.id {
-        return Err(refused(
-            "app-identity",
-            format!(
-                "the plan names app {}, but app.json names {}",
-                plan.app_id, manifest.id
-            ),
-        ));
-    }
+    let Some(manifest) = Manifest::find(&scope.dir).map_err(|m| refused("app-manifest", m))? else {
+        return Ok(());
+    };
+    apply_manifest_header(&manifest, plan).map_err(|(id, m)| refused(id, m))?;
     // @ref LLP 1075.003.000.001 §4.3 — each hatch word with the platforms
     // that handle it, under the plan's signature: a host calls a word only
     // where the plan says its platform handles it.
@@ -53,15 +105,17 @@ pub(crate) fn from_manifest(
     let shortcuts = (manifest.json.get("shortcuts").and_then(|s| s.as_array()))
         .filter(|s| !s.is_empty())
         .cloned();
-    let uses = |extension: &str| (plan.modules.iter()).any(|m| plan.str(m.extension) == extension);
+    let uses = |plan: &Plan, extension: &str| {
+        (plan.modules.iter()).any(|m| plan.str(m.extension) == extension)
+    };
     let navigates = navigation_root(file);
-    if !navigates && (shortcuts.is_some() || uses("quick-actions")) {
+    if !navigates && ((app_entry && shortcuts.is_some()) || uses(plan, "quick-actions")) {
         return Err(refused(
             "quick-actions-root",
             "a quick action opens its url at the navigation root, and the root component's outermost node has no `navigate=` (LLP 1133.023 D1; docs/recipes/navigation-stack.md)".into(),
         ));
     }
-    if !navigates && uses("search-index") {
+    if !navigates && uses(plan, "search-index") {
         return Err(refused(
             "search-index-root",
             "a search result opens its entry's url at the navigation root, and the root component's outermost node has no `navigate=` (LLP 1133.023 D1; docs/recipes/navigation-stack.md)".into(),
@@ -87,8 +141,12 @@ pub(crate) fn from_manifest(
     // The synthetic store's catalogue (LLP 1133.015 §9): the products the
     // agent's purchases sell, which each name's substitute carries and the
     // runner hands the implementation bound under the agent.
-    if let Some(at) = manifest.json.pointer("/purchases/catalog") {
-        let catalog = catalog(app_root, at).map_err(|m| refused("purchases-catalog", m))?;
+    if let Some(at) = manifest
+        .json
+        .pointer("/purchases/catalog")
+        .filter(|_| app_entry || uses(plan, "purchases"))
+    {
+        let catalog = catalog(&scope.dir, at).map_err(|m| refused("purchases-catalog", m))?;
         for i in 0..plan.modules.len() {
             if plan.str(plan.modules[i].extension) != "purchases" {
                 continue;
@@ -98,6 +156,11 @@ pub(crate) fn from_manifest(
             sub["catalog"] = catalog.clone();
             plan.set_module_substitute(i, &sub.to_string());
         }
+    }
+    // Controls and intents faces are owned exclusively by the main app entry;
+    // alternate and watch entries define none of the main entry's tools.
+    if !app_entry {
+        return Ok(());
     }
     // Controls are the app's own entry's; a watch entry has none.
     let controls = match path.file_name().is_some_and(|n| n == "app.contract") {
@@ -118,7 +181,6 @@ pub(crate) fn from_manifest(
         crate::controls::add(&controls, &root, navigates, plan)
             .map_err(|(id, m)| refused(id, m))?;
     }
-    plan.app_id = manifest.id;
     Ok(())
 }
 

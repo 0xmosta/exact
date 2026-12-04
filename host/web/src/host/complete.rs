@@ -104,7 +104,7 @@ impl<D: DataSource> Host<D> {
             self.collections = collections;
             batch.collections(&self.collections);
         }
-        let language = self.runner.resolved_locale();
+        let language = self.runner.page_lang();
         if self.language.as_deref() != Some(language) {
             batch.language(language, self.runner.direction());
             self.language = Some(language.into());

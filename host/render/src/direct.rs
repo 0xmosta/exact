@@ -183,7 +183,7 @@ pub(crate) fn render_js<D: DataSource + 'static, F: Fn() -> D>(
             .and_then(|n| n.props.str(id).map(str::to_owned))
     };
     let ahead = Document {
-        lang: runner.resolved_locale().into(),
+        lang: runner.page_lang().into(),
         dir: runner.direction().into(),
         root: String::new(),
         viewport_fit: first(exact_kernel::PropId::ViewportFit),

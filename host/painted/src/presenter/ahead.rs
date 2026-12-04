@@ -155,7 +155,7 @@ impl<D: DataSource> Presenter<D> {
         } else {
             Direction::Ltr
         };
-        let language = runner.resolved_locale();
+        let language = runner.page_lang();
         if kernel
             .apply_document(0, 1, ops, Some((language, direction)))
             .is_err()

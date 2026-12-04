@@ -11,17 +11,25 @@ struct AppDir(PathBuf);
 
 impl AppDir {
     fn new(source: &str, tables: &[(&str, &str)]) -> AppDir {
+        let app = Self::without_strings(source, &[]);
+        std::fs::create_dir_all(app.0.join("strings")).unwrap();
+        for (name, json) in tables {
+            std::fs::write(app.0.join(name), json).unwrap();
+        }
+        app
+    }
+
+    fn without_strings(source: &str, files: &[(&str, &str)]) -> AppDir {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
         let dir = std::env::temp_dir().join(format!(
             "exact-contract-strings-{}-{}",
             std::process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));
-        std::fs::create_dir_all(dir.join("strings")).unwrap();
+        std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("app.contract"), source).unwrap();
-        for (name, json) in tables {
-            let path = dir.join(name);
-            std::fs::write(path, json).unwrap();
+        for (name, content) in files {
+            std::fs::write(dir.join(name), content).unwrap();
         }
         AppDir(dir)
     }
@@ -951,4 +959,163 @@ fn format_time_iso_skips_cldr_tables_and_stays_ascii_under_arabic_locale() {
     assert!(plan.format.is_some());
     let r = launch(&plan, "ar-EG", Vec::new());
     assert_eq!(text(&r, "shown"), "14:13:20");
+}
+
+#[test]
+fn page_lang_and_dir_follow_tables_manifest_set_locale_and_host_direction() {
+    let source = r#"shape Time
+  resolvedLocale: string
+shape Page
+  lang: string
+  dir: enum<"ltr", "rtl">
+shape DirOnly
+  dir: string
+shape OnlineOnly
+  onLine: bool
+component App
+  resource time = exactTime() as shape Time
+  resource page = exactPage() as shape Page
+  resource dirOnly = exactPage() as shape DirOnly
+  resource onlineOnly = exactPage() as shape OnlineOnly
+  action pick(tag: string)
+    setLocale(tag)
+  view
+    column
+      text `${time.resolvedLocale}|${page.lang}|${page.dir}|${dirOnly.dir}|${onlineOnly.onLine}` testId="facts"
+      Badge()
+component Badge
+  resource page = exactPage() as shape Page
+  view
+    text `${page.lang}:${page.dir}` testId="child"
+"#;
+    // 1. Without strings tables and with no manifest lang: resolvedLocale is "",
+    //    exactPage().lang is "en", exactPage().dir is "ltr".
+    let bare = source.replace("  action pick(tag: string)\n    setLocale(tag)\n", "");
+    let app = AppDir::without_strings(&bare, &[]);
+    let plan = app.compile().unwrap();
+    contract::check(&plan).unwrap();
+    let r = boot(plan);
+    assert_eq!(r.resolved_locale(), "");
+    assert_eq!(r.page_lang(), "en");
+    assert_eq!(text(&r, "facts"), "|en|ltr|ltr|true");
+    assert_eq!(text(&r, "child"), "en:ltr");
+    assert!(
+        exact_runner::agent::state(&r).contains(r#""language":{"lang":"en","dir":"ltr"}"#),
+        "{}",
+        exact_runner::agent::state(&r)
+    );
+
+    // 2. Without strings tables, app.json's `lang` supplies exactPage().lang and
+    //    document presentation/inspection while exactTime().resolvedLocale stays "".
+    let app = AppDir::without_strings(
+        &bare,
+        &[(
+            "app.json",
+            r#"{"app":{"id":"test.lang","name":"Lang"},"lang":"pt-BR"}"#,
+        )],
+    );
+    let plan = app.compile().unwrap();
+    assert_eq!(plan.manifest_lang(), "pt-BR");
+    contract::check(&plan).unwrap();
+    let r = boot(plan);
+    assert_eq!(r.resolved_locale(), "");
+    assert_eq!(r.page_lang(), "pt-BR");
+    assert_eq!(text(&r, "facts"), "|pt-BR|ltr|ltr|true");
+    assert_eq!(text(&r, "child"), "pt-BR:ltr");
+    assert!(
+        exact_runner::agent::state(&r).contains(r#""language":{"lang":"pt-BR","dir":"ltr"}"#),
+        "{}",
+        exact_runner::agent::state(&r)
+    );
+
+    // 2b. A valid BCP 47 tag longer than 64 bytes (as `app.schema.json` admits) compiles.
+    let long_tag = "en-x-abcdefgh-ijklmnop-qrstuvwx-yz012345-abcdef01-abcdef02-abcdef03";
+    let long_app = AppDir::without_strings(
+        &bare,
+        &[(
+            "app.json",
+            &format!(r#"{{"app":{{"id":"test.lang","name":"Lang"}},"lang":"{long_tag}"}}"#),
+        )],
+    );
+    let long_plan = long_app.compile().unwrap();
+    assert_eq!(long_plan.manifest_lang(), long_tag);
+    contract::check(&long_plan).unwrap();
+    let r = boot(long_plan);
+    assert_eq!(r.page_lang(), long_tag);
+    assert_eq!(text(&r, "child"), format!("{long_tag}:ltr"));
+
+    // 3. Invalid app.json `lang` is refused at compile time.
+    let bad = AppDir::without_strings(
+        &bare,
+        &[(
+            "app.json",
+            r#"{"app":{"id":"test.lang","name":"Lang"},"lang":"en_US"}"#,
+        )],
+    );
+    assert_eq!(bad.refusals(), ["app-manifest"]);
+
+    // 4. With strings tables, the resolved table wins over manifest `lang`, and
+    //    both `set_place` and `setLocale` update `exactPage().lang` and `dir`.
+    let app = AppDir::new(
+        source,
+        &[
+            (
+                "app.json",
+                r#"{"app":{"id":"test.lang","name":"Lang"},"lang":"pt-BR"}"#,
+            ),
+            ("strings/en.json", EN),
+            ("strings/de.json", EN),
+            ("strings/ar.json", EN),
+        ],
+    );
+    let plan = app.compile().unwrap();
+    contract::check(&plan).unwrap();
+    let mut r = launch(&plan, "en-US", Vec::new());
+    assert_eq!(text(&r, "facts"), "en|en|ltr|ltr|true");
+    assert_eq!(text(&r, "child"), "en:ltr");
+
+    r.set_place("de-DE", "UTC", None).unwrap();
+    assert_eq!(text(&r, "facts"), "de|de|ltr|ltr|true");
+    assert_eq!(text(&r, "child"), "de:ltr");
+
+    r.set_place("ar-EG", "UTC", None).unwrap();
+    assert_eq!(text(&r, "facts"), "ar|ar|rtl|rtl|true");
+    assert_eq!(text(&r, "child"), "ar:rtl");
+
+    r.act("pick", vec![Value::str("de")]).unwrap();
+    assert_eq!(text(&r, "facts"), "de|de|ltr|ltr|true");
+    assert_eq!(text(&r, "child"), "de:ltr");
+
+    r.act("pick", vec![Value::str("ar")]).unwrap();
+    assert_eq!(text(&r, "facts"), "ar|ar|rtl|rtl|true");
+    assert_eq!(text(&r, "child"), "ar:rtl");
+
+    r.act("pick", vec![Value::str("")]).unwrap();
+    assert_eq!(text(&r, "facts"), "ar|ar|rtl|rtl|true");
+
+    r.set_place("en-US", "UTC", None).unwrap();
+    assert_eq!(text(&r, "facts"), "en|en|ltr|ltr|true");
+
+    // 5. A launch host direction (e.g. macOS process direction) overrides table dir.
+    let host_ltr = exact_runner::time::Launch {
+        place: Some(exact_runner::time::Place {
+            locale: "ar-EG".into(),
+            ..Default::default()
+        }),
+        direction: Some(exact_kernel::Direction::Ltr),
+        ..exact_runner::time::Launch::NONE
+    };
+    let r = exact_runner::time::launching_with(host_ltr, || boot(plan.clone()));
+    assert_eq!(text(&r, "facts"), "ar|ar|ltr|ltr|true");
+
+    // 6. `direction` is not a field on `exactPage`; bake refuses it naming `lang` and `dir`.
+    let bad_field = contract::compile(
+        "shape Page\n  direction: string\ncomponent App\n  resource page = exactPage() as shape Page\n  view\n    text page.direction\n",
+    )
+    .unwrap();
+    let err = contract::check(&bad_field).unwrap_err();
+    assert!(
+        format!("{err:?}").contains("bake-page-field") && format!("{err:?}").contains("dir"),
+        "{err:?}"
+    );
 }

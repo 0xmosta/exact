@@ -415,3 +415,58 @@ test("a scroll answers a geometry fact again, and what the browser reports of a 
     expect(said.filter(m => m.startsWith('geometry-feedback')).length).toBe(3);
   } finally { Object.assign(globalThis, prior); rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('exactPage answers lang and dir from resolved tables or manifest lang and refreshes selectively', async () => {
+  const dir = mkdtempSync(resolve(tmpdir(), 'exact-page-lang-dir-'));
+  const prior = globalThis.document;
+  try {
+    delete globalThis.document;
+    copyFileSync(resolve(import.meta.dir, 'facts.js'), resolve(dir, 'facts.js'));
+    writeFileSync(resolve(dir, 'navigation.js'), await bundleHostModule(resolve(import.meta.dir, '../..'), 'navigation.js'));
+    writeFileSync(resolve(dir, 'rt.js'), `
+      export const deferForReplacement = () => false;
+      export const data = {}, Sounds = {}, Resources = [
+        { name: 'both', source: 'exactPage' },
+        { name: 'dirOnly', source: 'exactPage' },
+        { name: 'onlineOnly', source: 'exactPage' },
+      ];
+      export const refreshed = [];
+      export let currentLanguage = null;
+      let onRefresh = null;
+      export const resolvedLanguage = () => currentLanguage;
+      export const setCurrentLanguage = v => { currentLanguage = v; };
+      export const untracked = f => f();
+      export const onLanguageRefresh = f => { onRefresh = f; };
+      export const triggerLanguageRefresh = dirChanged => onRefresh?.(dirChanged);
+      export function commit(f) { f(); }
+      export function R(r) { refreshed.push(r.name); }
+      export const Refusal = Error, Kept = () => '', say = () => {};
+    `);
+    const { page } = await import(resolve(dir, 'facts.js'));
+    const rt = await import(resolve(dir, 'rt.js'));
+    const readers = { both: [['lang', 'dir']], dirOnly: [['dir']], onlineOnly: [['onLine']] };
+    // Without strings tables and with no manifest lang: defaults to "en" and "ltr",
+    // ignoring a mutable `<html lang>` written by a head script.
+    globalThis.document = { documentElement: { lang: 'fr' } };
+    page(readers);
+    expect(rt.data.reserved.exactPage(null, null, 'both')).toEqual(['en', 'ltr']);
+    page(readers, 'en');
+    expect(rt.data.reserved.exactPage(null, null, 'both')).toEqual(['en', 'ltr']);
+    // Without strings tables, a manifest lang supplies page.lang while dir stays "ltr".
+    page(readers, 'pt-BR');
+    expect(rt.data.reserved.exactPage(null, null, 'both')).toEqual(['pt-BR', 'ltr']);
+    // Resolved strings tables win over the manifest lang and supply dir.
+    rt.setCurrentLanguage(['ar', 'rtl']);
+    expect(rt.data.reserved.exactPage(null, null, 'both')).toEqual(['ar', 'rtl']);
+    expect(rt.data.reserved.exactPage(null, null, 'dirOnly')).toEqual(['rtl']);
+    // Selective refresh: language-only change refreshes lang readers, not dir-only or onLine-only.
+    rt.triggerLanguageRefresh(false);
+    expect(rt.refreshed.splice(0)).toEqual(['both']);
+    // Direction change refreshes both lang and dir readers, still not onLine-only.
+    rt.triggerLanguageRefresh(true);
+    expect(rt.refreshed.splice(0)).toEqual(['both', 'dirOnly']);
+  } finally {
+    if (prior === undefined) delete globalThis.document; else globalThis.document = prior;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

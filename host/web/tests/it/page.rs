@@ -668,6 +668,22 @@ fn resolved_language_is_published_at_boot_and_after_switching() {
         .contains(r#""op":"language""#));
     let batch = host.set_place("de", "UTC", None, None);
     assert!(batch.contains(r#"{"op":"language","lang":"en","dir":"ltr"}"#));
+
+    // Without strings tables, app.json's `lang` is emitted to the document and batch
+    // while `resolved_locale()` stays empty.
+    let mut bare =
+        contract::compile("component App\n  view\n    text \"Olá\" testId=\"text\"\n").unwrap();
+    bare.set_lang("pt-BR");
+    let bare = contract::bake(bare, Says("")).unwrap();
+    let (host, batch) = Host::boot(&bare.encode(), Says(""), Default::default(), "/").unwrap();
+    assert!(
+        batch.contains(r#"{"op":"language","lang":"pt-BR","dir":"ltr"}"#),
+        "{batch}"
+    );
+    assert_eq!(host.runner().resolved_locale(), "");
+    assert_eq!(host.runner().page_lang(), "pt-BR");
+    let doc = host.document().unwrap();
+    assert_eq!((doc.lang.as_str(), doc.dir.as_str()), ("pt-BR", "ltr"));
 }
 
 #[test]

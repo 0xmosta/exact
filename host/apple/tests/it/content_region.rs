@@ -280,7 +280,7 @@ fn a_region_carries_the_paragraphs_indent_and_hyphenation_settings() {
         assert_eq!(wire["hyphens"], code, "{hyphens}");
         assert_eq!(wire["direction"], 1);
         assert_eq!(wire["whiteSpace"], 1);
-        assert_eq!(wire["language"], h.runner().resolved_locale());
+        assert_eq!(wire["language"], h.runner().page_lang());
     }
 }
 #[test]

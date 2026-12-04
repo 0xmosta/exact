@@ -15,6 +15,8 @@ shape Page
   visibilityState: string
   onLine: bool
   canShare: bool
+  lang: string
+  dir: string
 shape Delivery
   stream: string
   seq: number
@@ -41,7 +43,7 @@ component Locale
       text t("count", n=n, who="you") testId="count"
       text t("escaped") testId="escaped"
       text `${time.locale} ${time.formatLocale} ${time.resolvedLocale}` testId="time"
-      text `${page.visibilityState} ${page.onLine} ${page.canShare}` testId="page"
+      text `${page.visibilityState} ${page.onLine} ${page.canShare} ${page.lang} ${page.dir}` testId="page"
       text `${delivery.stream} ${delivery.seq} ${delivery.staged} [${delivery.sunset}]` testId="delivery"
       text `${hud.score} [${hud.label}] ${hud.tags.length}` testId="hud"
       button press=more testId="more"

@@ -501,3 +501,88 @@ fn freezing_without_a_reader_commits_nothing() {
         .is_none());
     assert!(r.page().frozen);
 }
+
+#[test]
+fn page_lang_and_dir_answer_from_resolved_table_or_manifest() {
+    use std::{cell::RefCell, rc::Rc};
+    struct RecordingMeasurer {
+        inner: exact_kernel::MonospaceMeasurer,
+        languages: Rc<RefCell<Vec<String>>>,
+    }
+    impl exact_kernel::TextMeasurer for RecordingMeasurer {
+        fn set_language(&mut self, language: &str) {
+            self.languages.borrow_mut().push(language.to_owned());
+            self.inner.set_language(language);
+        }
+        fn measure(
+            &mut self,
+            req: &exact_kernel::TextMeasureRequest<'_>,
+        ) -> exact_kernel::TextMetrics {
+            self.inner.measure(req)
+        }
+    }
+    let source = "shape Time\n  resolvedLocale: string\nshape Page\n  lang: string\n  dir: enum<\"ltr\", \"rtl\">\ncomponent App\n  resource time = exactTime() as shape Time\n  resource page = exactPage() as shape Page\n  view\n    text `${time.resolvedLocale}|${page.lang}|${page.dir}` testId=\"out\"\n";
+    let plan = contract::compile(source).unwrap();
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    let mut r = Runner::boot(
+        plan.clone(),
+        Deferred::default(),
+        Kernel::new(Box::new(RecordingMeasurer {
+            inner: exact_kernel::MonospaceMeasurer::default(),
+            languages: seen.clone(),
+        })),
+        Viewport::default(),
+        "/",
+    )
+    .unwrap();
+    assert!(r.reads_page_field("lang") && r.reads_page_field("dir"));
+    assert!(!r.reads_page_field("onLine"));
+    assert_eq!(r.resolved_locale(), "");
+    assert_eq!(r.page_lang(), "en");
+    assert_eq!(seen.borrow().as_slice(), &["en"]);
+    assert_eq!(
+        r.resource("time"),
+        Some(&Value::record(vec![Value::str("")]))
+    );
+    assert_eq!(
+        r.resource("page"),
+        Some(&Value::record(vec![Value::str("en"), Value::str("ltr")]))
+    );
+    // Changing unrelated page facts does not recommit a lang/dir-only reader.
+    assert!(r
+        .set_page(exact_runner::Page {
+            has_focus: false,
+            on_line: false,
+            ..r.page()
+        })
+        .unwrap()
+        .is_none());
+
+    // A plan carrying app.json's `lang` answers it for `exactPage().lang` and
+    // hands it to the kernel's measurer while `exactTime().resolvedLocale` stays `""`.
+    let mut with_lang = plan;
+    with_lang.set_lang("pt-BR");
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    let r = Runner::boot(
+        with_lang,
+        Deferred::default(),
+        Kernel::new(Box::new(RecordingMeasurer {
+            inner: exact_kernel::MonospaceMeasurer::default(),
+            languages: seen.clone(),
+        })),
+        Viewport::default(),
+        "/",
+    )
+    .unwrap();
+    assert_eq!(r.resolved_locale(), "");
+    assert_eq!(r.page_lang(), "pt-BR");
+    assert_eq!(seen.borrow().as_slice(), &["pt-BR"]);
+    assert_eq!(
+        r.resource("time"),
+        Some(&Value::record(vec![Value::str("")]))
+    );
+    assert_eq!(
+        r.resource("page"),
+        Some(&Value::record(vec![Value::str("pt-BR"), Value::str("ltr")]))
+    );
+}

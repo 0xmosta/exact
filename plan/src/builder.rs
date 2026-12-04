@@ -578,6 +578,12 @@ impl PlanBuilder {
         self.plan.router = Some(slot);
     }
 
+    /// The manifest's `lang` (BCP 47 tag from `app.json`; LLP 1069.000 D2,
+    /// LLP 1115.000 D4.6). Empty means absent (`"en"`).
+    pub fn set_lang(&mut self, lang: &str) {
+        self.plan.lang = lang.into();
+    }
+
     /// One locale's texts, `(key, text)` sorted by key, and its format data
     /// (`""` for none); the first locale is the base. @ref LLP 1060 D3;
     /// LLP 1054.000.003 D6.

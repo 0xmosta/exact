@@ -140,7 +140,7 @@ impl<D: DataSource> Runner<D> {
 
     /// Whether resource `i`'s shape names `field`; a shape that is no
     /// record is asked again, to be refused.
-    fn page_shape_names(&self, i: usize, field: &str) -> bool {
+    pub(super) fn page_shape_names(&self, i: usize, field: &str) -> bool {
         let ty = self.plan.type_(self.resource_row(i).ty);
         ty.kind != TypeKind::Record
             || ty
@@ -203,6 +203,16 @@ impl<D: DataSource> Runner<D> {
             }
             if name == "presented" {
                 fields.push(Value::Bool(self.presented.value()));
+                continue;
+            }
+            if name == "lang" {
+                fields.push(Value::str(self.page_lang()));
+                continue;
+            }
+            if name == "dir" {
+                let dir = self.direction();
+                debug_assert!(matches!(dir, "ltr" | "rtl"));
+                fields.push(Value::str(dir));
                 continue;
             }
             match self.page.field(name) {

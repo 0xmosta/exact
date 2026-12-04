@@ -514,6 +514,9 @@ export let Writes = null,
 // What settles physical output on a page freeze (output.js): null unless the plan makes sounds, haptics or MIDI
 let Output = null;
 export const useOutput = o => { Output = o; };
+// Locale slot comparison once per commit (strings.js): null unless the plan has strings tables.
+let LocaleCommit = null;
+export const useLocaleCommit = f => { LocaleCommit = f; };
 // Cut by code point; a write's value or a source's error may be long, or private.
 const why = (step, m, c = [...m]) =>
     `while ${step}: ${c.length > WHY_MAX ? `${c.slice(0, WHY_MAX).join('')}… (${c.length - WHY_MAX} more characters in the journal)` : m}`,
@@ -760,6 +763,7 @@ export function commit(f, what = 'commit', finished, presenceSnap = false) {
     step = Booting ? 'building the view' : `running the ${what}`;
   Origin.as(cause, () => {
     try {
+      const beforeLocale = LocaleCommit?.();
       untracked(f);
       step = 'landing its writes and sends';
       tick();
@@ -771,6 +775,7 @@ export function commit(f, what = 'commit', finished, presenceSnap = false) {
         write(n, v);
         if (n.m && !n.landing) n.m.forget(undo);
       }
+      LocaleCommit?.(beforeLocale);
       for (const [m, source, args, own] of Sends) m.send(source, args, undo, own);
       // an assignment beside a send wins
       for (const [n] of Writes) if (n.m && !n.landing && Sends.some(x => x[0] === n.m)) n.m.forget(undo);

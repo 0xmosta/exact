@@ -113,6 +113,7 @@ pub fn compile_path_advised(
     let compiled = compile_loaded(
         path,
         &root,
+        &crate::reach::ManifestScope::main(&root),
         file,
         sources,
         mapped,

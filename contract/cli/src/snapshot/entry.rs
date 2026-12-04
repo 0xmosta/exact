@@ -64,12 +64,16 @@ pub fn compile_entries(
     let path = app.join("app.contract");
     let src = crate::read_source(&path)?;
     let (file, sources) = crate::sources::load(&path, &src, app)?;
+    let apply_header = |plan: &mut Plan| {
+        crate::reach::apply_manifest_header(manifest, plan)
+            .map_err(|(_, m)| vec![refusal("snapshot-manifest", m, Span::default())])
+    };
     let mut entries = BTreeMap::new();
     let mut errors = Vec::new();
     for widget in widgets {
         match compile_widget(file.clone(), &widget, Some(app)) {
             Ok(mut plan) => {
-                plan.app_id.clone_from(&manifest.id);
+                apply_header(&mut plan)?;
                 entries.insert(
                     widget.kind.clone(),
                     Entry {
@@ -84,7 +88,7 @@ pub fn compile_entries(
     for activity in activities {
         match super::activities::compile_file(file.clone(), &activity, Some(app)) {
             Ok(mut plan) => {
-                plan.app_id.clone_from(&manifest.id);
+                apply_header(&mut plan)?;
                 entries.insert(
                     activity.kind.clone(),
                     Entry {
@@ -104,7 +108,7 @@ pub fn compile_entries(
                     crate::watch_sync::plans(&watch.sync, &phone, &plan)
                         .map_err(|m| refusal("watch-sync", m, Span::default()))?;
                 }
-                plan.app_id.clone_from(&manifest.id);
+                apply_header(&mut plan)?;
                 entries.insert(
                     WATCH_KIND.to_owned(),
                     Entry {

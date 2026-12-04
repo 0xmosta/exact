@@ -858,7 +858,7 @@ pub fn state_masking<D: DataSource>(
     s.push_str("},\"replacement\":");
     runner.replacement_state_json(&mut s);
     s.push_str(",\"language\":{\"lang\":");
-    quote(runner.resolved_locale(), &mut s);
+    quote(runner.page_lang(), &mut s);
     s.push_str(",\"dir\":");
     quote(runner.direction(), &mut s);
     // The host's date and place facts (LLP 1027.000.000 D3), so two agent

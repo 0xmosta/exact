@@ -155,3 +155,41 @@ fn a_site_that_renders_does_not_start_without_its_sheet_and_node_tables() {
         );
     }
 }
+
+#[test]
+fn streamed_and_buffered_pages_follow_the_plans_manifest_lang_over_the_shell() {
+    super::warm_transport();
+    let source = "shape Page\n  lang: string\n  dir: string\nroutes nav\n  home \"/\" render=request\n\ncomponent App\n  resource page = exactPage() as shape Page\n  view\n    main\n      text `${page.lang}|${page.dir}`\n";
+    let omitted = contract::compile(source).unwrap();
+    let dir = site("sheet-lang-omitted", &omitted);
+    let pt_shell = JS_SHELL
+        .replace("<html lang=\"en\">", "<html lang=\"pt-BR\">")
+        .replace("p{margin:0}", "main{margin:0}aside{color:red}");
+    std::fs::write(dir.join("shell.html"), pt_shell).unwrap();
+    let served = serving(Server::bind(serve(&dir), omitted, "").unwrap(), || Nothing);
+    let (streamed, _) = super::boot::navigate(served.addr, "/");
+    let (status, _, buffered) = get(served.addr, "/");
+    assert_eq!(status, 200);
+    for (kind, html) in [("streamed", &streamed), ("buffered", &buffered)] {
+        assert!(
+            html.starts_with("<!doctype html>\n<html lang=\"en\" dir=\"ltr\">"),
+            "{kind}: {html}"
+        );
+        assert!(html.contains(">en|ltr<"), "{kind}: {html}");
+    }
+
+    let mut declared = contract::compile(source).unwrap();
+    declared.set_lang("pt-BR");
+    let dir = site("sheet-lang-declared", &declared);
+    let served = serving(Server::bind(serve(&dir), declared, "").unwrap(), || Nothing);
+    let (streamed, _) = super::boot::navigate(served.addr, "/");
+    let (status, _, buffered) = get(served.addr, "/");
+    assert_eq!(status, 200);
+    for (kind, html) in [("streamed", &streamed), ("buffered", &buffered)] {
+        assert!(
+            html.starts_with("<!doctype html>\n<html lang=\"pt-BR\" dir=\"ltr\">"),
+            "{kind}: {html}"
+        );
+        assert!(html.contains(">pt-BR|ltr<"), "{kind}: {html}");
+    }
+}

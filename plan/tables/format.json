@@ -44,6 +44,11 @@
       "name": "routes_external_fallback",
       "codec": "opt:routes",
       "_comment": "@ref LLP 1038 D2/D8 (expo/exact#2250): table-level fallback route for refused external entries when declared on `routes <slot>`."
+    },
+    {
+      "name": "lang",
+      "codec": "string",
+      "_comment": "@ref LLP 1069.000 D2 (LLP 1115.000 D4.6): the manifest's `lang` (BCP 47 tag from `app.json`), or empty when absent (which reads as `\"en\"`). Used by `exactPage().lang` when the app has no strings tables."
     }
   ],
   "_about": "The single declaration authority for the plan: its tables, the expression VM's opcodes, the stdlib roster, and the enum vocabularies. plan/build.rs generates the row structs, the canonical encoder, the validating decoder, the opcode and stdlib enums, and FORMAT_DIGEST from this file. Nothing here is hand-mirrored anywhere else. Kernel node types, props, and style rows are NOT declared here: plan rows carry the kernel's ordinals as numbers, and the crates that give them meaning take the vocabulary from exact-kernel (LLP 1004 D2).",

@@ -2110,11 +2110,13 @@ More: docs/recipes/rest-backend.md
 ## rtl: an app in Arabic, Hebrew, Persian or Urdu (right to left)
 names: right-to-left, RTL, dir, bidi, I18nManager, isRTL, forceRTL, writing-direction, layout-direction
 
-An app's direction comes from the strings table it shows (LLP 1060): with `strings/ur.json`
-shown, the web's document is `lang="ur" dir="rtl"`, and a native host lays out and reads aloud
-right to left, so rows and alignment mirror with no `direction` written. The table shown is the
-one for the person's language, else the base. The base is `en` unless app.json names another,
-so an app only in Urdu says:
+An app's direction comes from the strings table it shows (LLP 1060), except on hosts that fix
+their process layout direction at launch (such as macOS, where a left-to-right Mac process keeps
+rows and alignment left to right): with `strings/ur.json` shown, the web's document is
+`lang="ur" dir="rtl"`, and native hosts without a fixed launch direction lay out right to left so
+rows and alignment mirror with no `direction` written, while reading aloud uses the table's
+language. The table shown is the one for the person's language, else the base. The base is `en`
+unless app.json names another, so an app only in Urdu says:
 
 ```json
 { "strings": { "base": "ur" } }
@@ -2122,7 +2124,11 @@ so an app only in Urdu says:
 
 `strings/ur.json` then holds every key a `t("key")` reads, as `{"title": "سلام"}`. Without
 that line, a build with no `strings/en.json` is refused (`strings-base-missing`). On the web the
-agent's `state` shows the page's as `language {"lang":"ur","dir":"rtl"}`.
+agent's `state` shows the page's as `language {"lang":"ur","dir":"rtl"}`. To read the page's
+writing direction or language in a component, declare `dir` (`"ltr"` | `"rtl"`) and `lang` on an
+`exactPage()` resource (`exactPage().dir`, `exactPage().lang`); on hosts that fix their process
+direction at launch (such as macOS), `exactPage().dir` reflects the process direction over the
+table's.
 
 `direction="rtl"` is CSS's, for one box: it mirrors that box's content and leaves the page's
 `lang` and `dir` alone. Use it for a run that reads against the page, as `direction="ltr"` on a

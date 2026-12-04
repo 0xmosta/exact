@@ -125,7 +125,16 @@ pub fn reserved(plan: &Plan, body: &mut String, viewport_ahead: bool) -> Result<
             ));
         }
         if !readers.is_empty() {
-            let _ = write!(body, "${name}({{{}}});", readers.join(","));
+            if source == "exactPage" {
+                let _ = write!(
+                    body,
+                    "${name}({{{}}},{});",
+                    readers.join(","),
+                    serde_json::to_string(plan.manifest_lang()).unwrap()
+                );
+            } else {
+                let _ = write!(body, "${name}({{{}}});", readers.join(","));
+            }
             imports.push(format!("{name} as ${name}"));
         }
     }
@@ -416,17 +425,33 @@ fn event_only_extensions_have_web_loaders() {
 
 #[test]
 fn frozen_is_a_valid_page_field_and_unknown_names_refuse() {
-    let source = "shape Page\n  frozen: bool\ncomponent App\n  resource page = exactPage() as shape Page\n  view\n    text `${page.frozen}`\n";
-    let plan = contract::compile(source).unwrap();
+    let source = "shape Page\n  frozen: bool\n  lang: string\n  dir: enum<\"ltr\", \"rtl\">\ncomponent App\n  resource page = exactPage() as shape Page\n  view\n    text `${page.frozen}|${page.lang}|${page.dir}`\n";
+    let mut plan = contract::compile(source).unwrap();
     let mut body = String::new();
     assert!(reserved(&plan, &mut body, false)
         .unwrap()
         .contains("page as $page"));
-    assert!(body.contains("frozen"));
+    assert!(body.contains("\"frozen\",\"lang\",\"dir\""));
+    assert!(body.contains("},\"en\");"), "{body}");
+    plan.set_lang("en");
+    let mut explicit_en = String::new();
+    reserved(&plan, &mut explicit_en, false).unwrap();
+    assert_eq!(explicit_en, body);
+    plan.set_lang("pt-BR");
+    let mut with_lang = String::new();
+    reserved(&plan, &mut with_lang, false).unwrap();
+    assert!(with_lang.contains("},\"pt-BR\");"), "{with_lang}");
     let plan = contract::compile(&source.replace("frozen", "freezing")).unwrap();
     assert!(reserved(&plan, &mut String::new(), false)
         .unwrap_err()
         .contains("has no `freezing`"));
+    let bad_dir = contract::compile(
+        "shape Page\n  direction: string\ncomponent App\n  resource page = exactPage() as shape Page\n  view\n    text page.direction\n",
+    )
+    .unwrap();
+    assert!(reserved(&bad_dir, &mut String::new(), false)
+        .unwrap_err()
+        .contains("has no `direction`"));
 }
 
 #[test]

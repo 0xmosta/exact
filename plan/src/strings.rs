@@ -157,7 +157,39 @@ pub fn format_tag(table: &str, format_locale: &str) -> String {
     }
 }
 
+/// Whether `tag` is a valid manifest `lang` (matches `scripts/app.schema.json`'s
+/// `^[A-Za-z]{2,3}(-[A-Za-z0-9]{1,8})*$`).
+pub fn is_manifest_lang(tag: &str) -> bool {
+    let mut subtags = tag.split('-');
+    let language = subtags.next().unwrap_or_default();
+    (2..=3).contains(&language.len())
+        && language.bytes().all(|b| b.is_ascii_alphabetic())
+        && subtags
+            .all(|s| (1..=8).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_alphanumeric()))
+}
+
 impl Plan {
+    /// The app's declared document language from `app.json`'s `lang`, or `"en"` when
+    /// absent (LLP 1069.000 D2; LLP 1115.000 D4.6).
+    pub fn manifest_lang(&self) -> &str {
+        if self.lang.is_empty() {
+            "en"
+        } else {
+            &self.lang
+        }
+    }
+
+    /// Set the app's declared document language (`app.json`'s `lang`) after
+    /// lowering, or `""` when absent (`"en"`). Panics if non-empty and not
+    /// accepted by [`is_manifest_lang`] (LLP 1069.000 D2; LLP 1115.000 D4.6).
+    pub fn set_lang(&mut self, lang: &str) {
+        assert!(
+            lang.is_empty() || is_manifest_lang(lang),
+            "manifest lang `{lang}` is not a valid BCP 47 tag"
+        );
+        self.lang = lang.into();
+    }
+
     /// The table the viewer's `requested` locale (BCP 47) reads: the
     /// longest subtag prefix a table is named for, compared without case
     /// (RFC 4647 lookup: `zh-Hant-TW`, `zh-Hant`, `zh`), else the base.
@@ -223,6 +255,9 @@ impl Plan {
             row: row as u32,
             field,
         };
+        if !self.lang.is_empty() && !is_manifest_lang(&self.lang) {
+            return Err(bad("header", 0, "lang"));
+        }
         match self.locale {
             Some(id) => {
                 let slot = self.slot(id);
@@ -316,5 +351,52 @@ mod tests {
         assert_eq!(fill("{missing}", |_| None, 9).as_deref(), Some("{missing}"));
         assert_eq!(fill("literal", |_| None, 6), None);
         assert_eq!(fill("{x}", |_| Some(""), 0).as_deref(), Some(""));
+    }
+
+    #[test]
+    fn manifest_lang_validates_bcp47_subset_and_defaults_to_en() {
+        let long_private_use =
+            "en-x-abcdefgh-ijklmnop-qrstuvwx-yz012345-abcdef01-abcdef02-abcdef03";
+        for valid in [
+            "en",
+            "pt-BR",
+            "zh-Hant-TW",
+            "ast",
+            "es-419",
+            long_private_use,
+        ] {
+            assert!(is_manifest_lang(valid), "{valid}");
+        }
+        for invalid in [
+            "",
+            "e",
+            "english",
+            "en_US",
+            "en-",
+            "-en",
+            "en--US",
+            "en-123456789",
+            "\"><script>",
+        ] {
+            assert!(!is_manifest_lang(invalid), "{invalid}");
+        }
+        let b = crate::builder::PlanBuilder::new(0, 0);
+        assert_eq!(b.finish().unwrap().manifest_lang(), "en");
+        let mut b = crate::builder::PlanBuilder::new(0, 0);
+        b.set_lang("pt-BR");
+        assert_eq!(b.finish().unwrap().manifest_lang(), "pt-BR");
+        let mut b = crate::builder::PlanBuilder::new(0, 0);
+        b.set_lang(long_private_use);
+        assert_eq!(b.finish().unwrap().manifest_lang(), long_private_use);
+        let mut b = crate::builder::PlanBuilder::new(0, 0);
+        b.set_lang("en_US");
+        assert!(matches!(
+            b.finish(),
+            Err(PlanError::BadReference {
+                table: "header",
+                field: "lang",
+                ..
+            })
+        ));
     }
 }

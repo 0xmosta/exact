@@ -861,7 +861,14 @@ fn main() {
         } else {
             rust_type(&parse_codec(&f.codec))
         };
-        let _ = writeln!(w, "    pub {}: {ty},", f.name);
+        // `lang` stays crate-private so external readers go through `Plan::manifest_lang()`
+        // and never miss its `"en"` default (LLP 1069.000 D2).
+        let vis = if f.name == "lang" {
+            "pub(crate)"
+        } else {
+            "pub"
+        };
+        let _ = writeln!(w, "    {vis} {}: {ty},", f.name);
     }
     let _ = writeln!(w, "    /// Interned strings.");
     let _ = writeln!(w, "    pub strings: crate::pool::Strings,");

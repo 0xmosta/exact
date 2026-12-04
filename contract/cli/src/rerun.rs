@@ -34,6 +34,7 @@ impl NativeWatch<'_> {
             None,
             None,
             Some(crate::CompileCapture::Watch(output)),
+            None,
         )
     }
 }

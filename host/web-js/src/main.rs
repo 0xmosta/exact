@@ -513,9 +513,12 @@ fn main() -> ExitCode {
         eprintln!("--frame requires the owning app.contract as input");
         return ExitCode::from(2);
     }
-    let compile = || match frame.as_deref() {
-        Some(frame) => contract::compile_frame_with_warnings(path, frame, true),
-        None => contract::compile_path_all_with_warnings(path, true),
+    let compile = || match (frame.as_deref(), app.as_deref()) {
+        (Some(frame), _) => contract::compile_frame_with_warnings(path, frame, true),
+        (None, Some(app)) => {
+            contract::compile_path_in_app_with_warnings(path, std::path::Path::new(app), true)
+        }
+        (None, None) => contract::compile_path_all_with_warnings(path, true),
     };
     // The dev loop watches every package the Contract reads (LLP 1091 D10),
     // even when this compile fails: the fix may be in the library.

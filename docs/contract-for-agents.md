@@ -5935,8 +5935,9 @@ regional format the platform's own formatters use: macOS and iOS's Region, so En
 with a Korean region is `en-US` and `en-KR`, with the hour cycle the user forces as
 `-u-hc-h23` or `-u-hc-h12`, so `Intl.DateTimeFormat(time.formatLocale)` writes the time in
 the device's 12- or 24-hour cycle; Android's locale with that hour cycle; `locale` where a host keeps none apart),
-`timeZone` (IANA), `resolvedLocale` (the language of
-the string table the app shows, `""` with no tables) and `seed` (a whole number
+`timeZone` (IANA), `resolvedLocale` (the language of the strings table the app shows,
+`""` with no tables; for the page's own language with or without tables, read
+`exactPage().lang`) and `seed` (a whole number
 below 2^32, drawn once per launch, so `%` and `>>> 0` take all of it; mix a round
 into it in 32-bit steps, as the [random recipe](recipes/random-and-shuffle.md) does). A read does not itself schedule a future render, and a
 derive that reads `performanceNow()` is not read again as time passes, and when it is read
@@ -7100,7 +7101,14 @@ on an Android phone therefore reports `web`.
 `canOpenFiles`, `name` (the window's name: `main` in the app's first window on
 every host, a link's `target` in the window it opened, empty in a `_blank` one;
 every window runs the root's tasks, so `task t when page.name == "main"` runs
-once however many are open), and `hasFocus` (`document.hasFocus()`: the app's window has the
+once however many are open), `lang` (the page's language: the resolved strings
+table's tag when the app has strings tables, else `app.json`'s `lang`, defaulting to
+`"en"`; unlike `exactTime().resolvedLocale`, which is `""` without tables), `dir`
+(`"ltr"` or `"rtl"`, the page's writing direction — declare `dir: string` or
+`dir: enum<"ltr", "rtl">`; follows the platform's process direction where fixed at
+launch, such as macOS, else the resolved strings table's script direction, else
+`"ltr"`; `lang` follows `setLocale` and host locale reports, and `dir` follows them
+wherever the host does not fix process direction), and `hasFocus` (`document.hasFocus()`: the app's window has the
 system's focus; false while another app or window is in front, so an app can
 choose an in-window message over a system notification), `persisted` and
 `restores` (the back/forward cache: `persisted` is true while the page is put

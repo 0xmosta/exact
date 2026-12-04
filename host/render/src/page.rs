@@ -74,7 +74,7 @@ pub(crate) fn page_at(
         html.replace_range(at..stop, with);
         Ok(())
     };
-    let lang = lang_attr(shell, &rendered.document.lang);
+    let lang = lang_attr(&rendered.document.lang);
     cut(
         &mut html,
         "<html",
@@ -465,25 +465,14 @@ fn preloads(shell: &str, places: &Places) -> Vec<(usize, usize)> {
     found
 }
 
-/// A rendered page's `<html lang>` value, escaped: the language of the
-/// strings table the render resolved, or, for a plan with no table (`lang`
-/// is empty), the one the shell carries, which the build wrote from the
-/// manifest's `lang` (LLP 1115.000 D4.6).
-fn lang_attr(shell: &str, lang: &str) -> String {
-    if !lang.is_empty() {
-        return lang
-            .replace('&', "&amp;")
-            .replace('"', "&quot;")
-            .replace('<', "&lt;");
-    }
-    // As the build wrote it, escaped already.
-    let tag = shell
-        .find("<html")
-        .and_then(|at| shell[at..].find('>').map(|end| &shell[at..at + end]));
-    tag.and_then(|tag| tag.split(" lang=\"").nth(1))
-        .and_then(|value| value.split('"').next())
-        .unwrap_or("")
-        .to_string()
+/// A rendered page's `<html lang>` value, escaped: supplied by the plan
+/// (the resolved strings table, else `Plan::manifest_lang()`, defaulting
+/// to `"en"`; LLP 1069.000 D2, LLP 1115.000 D4.6).
+fn lang_attr(lang: &str) -> String {
+    let lang = if lang.is_empty() { "en" } else { lang };
+    lang.replace('&', "&amp;")
+        .replace('"', "&quot;")
+        .replace('<', "&lt;")
 }
 
 /// One of the shell's `modulepreload` lines (`<link …>\n`), marked
@@ -520,7 +509,7 @@ pub(crate) fn head_js(
     scroll: bool,
 ) -> String {
     let at = &js.at;
-    let lang = lang_attr(shell, lang);
+    let lang = lang_attr(lang);
     let mut out = String::with_capacity(at.root + 1024);
     out.push_str(&shell[..at.html.0]);
     let _ = std::fmt::Write::write_fmt(
@@ -1426,7 +1415,7 @@ mod tests {
     fn a_page_head_leaves_out_the_seams_preload() {
         let shell = "<!doctype html>\n<html lang=\"en\">\n<meta charset=\"utf-8\">\n<base href=\"/\">\n<title>Site</title>\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<link rel=\"modulepreload\" href=\"./app.js\">\n<link rel=\"modulepreload\" href=\"./ts-data.js\" data-exact-asks>\n<style></style>\n<div id=\"exact-root\"></div>\n<script type=\"module\" data-entry src=\"./app.js\"></script>\n";
         let js = Js::of(shell).unwrap();
-        let head = head_js(shell, &js, "", "ltr", true, false);
+        let head = head_js(shell, &js, "en", "ltr", true, false);
         assert!(
             head.contains("<link rel=\"modulepreload\" href=\"./app.js\" fetchpriority=\"low\">\n"),
             "{head}"
@@ -1434,19 +1423,21 @@ mod tests {
         assert!(!head.contains("ts-data.js"), "{head}");
     }
 
-    /// LLP 1115.000 D4.6: a rendered page keeps the manifest's `lang`, which
-    /// the build wrote on the shell, when its plan has no strings table to
-    /// name a language (`lang` empty); a resolved table's language still wins.
+    /// LLP 1069.000 D2, LLP 1115.000 D4.6: a rendered page's `<html lang>`
+    /// comes from the plan (resolved table, else `Plan::manifest_lang()`,
+    /// defaulting to `"en"`), never from the shell's `<html lang>`.
     #[test]
-    fn a_rendered_page_keeps_the_shells_lang_when_the_plan_names_none() {
+    fn a_rendered_page_uses_the_plans_lang_over_the_shells() {
         let shell = "<!doctype html>\n<html lang=\"pt-BR\">\n<meta charset=\"utf-8\">\n<base href=\"/\">\n<title>Olá</title>\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<style></style>\n<div id=\"exact-root\"></div>\n<script type=\"module\" data-entry src=\"./app.js\"></script>\n";
         let js = Js::of(shell).unwrap();
+        let head = head_js(shell, &js, "en", "ltr", true, false);
+        assert!(head.contains("<html lang=\"en\" dir=\"ltr\">"), "{head}");
         let head = head_js(shell, &js, "", "ltr", true, false);
-        assert!(head.contains("<html lang=\"pt-BR\" dir=\"ltr\">"), "{head}");
+        assert!(head.contains("<html lang=\"en\" dir=\"ltr\">"), "{head}");
         let head = head_js(shell, &js, "fr", "ltr", true, false);
         assert!(head.contains("<html lang=\"fr\" dir=\"ltr\">"), "{head}");
-        assert_eq!(lang_attr("<html lang=\"pt-BR\">", ""), "pt-BR");
-        assert_eq!(lang_attr("<html>", ""), "");
-        assert_eq!(lang_attr("<html lang=\"en\">", "a\"b"), "a&quot;b");
+        assert_eq!(lang_attr(""), "en");
+        assert_eq!(lang_attr("pt-BR"), "pt-BR");
+        assert_eq!(lang_attr("a\"b"), "a&quot;b");
     }
 }

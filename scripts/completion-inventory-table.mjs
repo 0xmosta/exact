@@ -101,7 +101,7 @@ export const classifications = [
     ["runner:runner/src/runner/surface_colors.rs", "Runner::refresh_surface_colors"],
     ["runner:runner/src/runner/surface_record.rs", "Runner::set_surface_record Runner::surface_refusals"],
     ["runner:runner/src/runner/theme.rs", "Runner::set_token Runner::set_tokens"],
-    ["runner:runner/src/runner/time.rs", "Runner::chosen_locale Runner::direction Runner::place Runner::resolved_locale Runner::set_place Runner::set_place_formatted Runner::set_time Runner::wall_time"],
+    ["runner:runner/src/runner/time.rs", "Runner::chosen_locale Runner::direction Runner::page_lang Runner::place Runner::resolved_locale Runner::set_place Runner::set_place_formatted Runner::set_time Runner::wall_time"],
     ["runner:runner/src/runner/viewport.rs", "Runner::refresh_geometry Runner::set_fold Runner::set_keyboard_height Runner::set_preferences Runner::set_view Runner::set_viewport Runner::viewport"],
     ["runner:runner/src/page.rs", "Keyboard::from_code"],
     ["runner:runner/src/viewport.rs", "ScreenOrientation::from_code ScreenOrientation::rotated"],

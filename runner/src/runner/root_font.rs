@@ -103,7 +103,7 @@ impl<D: DataSource> Runner<D> {
         } else {
             exact_kernel::Direction::Ltr
         };
-        (self.resolved_locale().to_owned(), direction)
+        (self.page_lang().to_owned(), direction)
     }
 
     /// The root font size in CSS pixels, as last set; 16 until a host says.

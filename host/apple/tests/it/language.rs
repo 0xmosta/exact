@@ -55,3 +55,47 @@ fn resolved_language_is_published_at_boot_and_after_switching() {
     assert!(batch.contains(r#"{"op":"language","lang":"en","dir":"ltr"}"#));
     assert!(batch.contains(&paragraph), "{batch}");
 }
+
+#[test]
+fn manifest_lang_reaches_the_apple_presenter_without_strings_tables() {
+    use std::{cell::RefCell, rc::Rc};
+    struct RecordingMeasurer {
+        inner: MonospaceMeasurer,
+        languages: Rc<RefCell<Vec<String>>>,
+    }
+    impl exact_kernel::TextMeasurer for RecordingMeasurer {
+        fn set_language(&mut self, language: &str) {
+            self.languages.borrow_mut().push(language.to_owned());
+            self.inner.set_language(language);
+        }
+        fn measure(
+            &mut self,
+            req: &exact_kernel::TextMeasureRequest<'_>,
+        ) -> exact_kernel::TextMetrics {
+            self.inner.measure(req)
+        }
+    }
+    let mut plan =
+        contract::compile("component App\n  view\n    text \"Olá\" testId=\"text\"\n").unwrap();
+    plan.set_lang("pt-BR");
+    let plan = contract::bake(plan, NoData).unwrap();
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    let (host, batch) = Host::boot(
+        &plan.encode(),
+        NoData,
+        Box::new(RecordingMeasurer {
+            inner: MonospaceMeasurer::default(),
+            languages: seen.clone(),
+        }),
+        400.0,
+        300.0,
+    )
+    .unwrap();
+    assert!(
+        batch.contains(r#"{"op":"language","lang":"pt-BR","dir":"ltr"}"#),
+        "{batch}"
+    );
+    assert_eq!(host.runner().resolved_locale(), "");
+    assert_eq!(host.runner().page_lang(), "pt-BR");
+    assert_eq!(seen.borrow().as_slice(), &["pt-BR"]);
+}

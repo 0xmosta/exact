@@ -9,10 +9,11 @@
 //! (`document.hasFocus()`, #114), how the browser loaded the page
 //! (Navigation Timing's `type`), and whether the page is put away in, and
 //! how often it came back from, the back/forward cache (`pagehide` and
-//! `pageshow` with `persisted`), and the window's name (`window.name`,
-//! fixed at launch: [`crate::time::Launch`]), and whether a picture of the page has
+//! `pageshow` with `persisted`), the window's name (`window.name`,
+//! fixed at launch: [`crate::time::Launch`]), whether a picture of the page has
 //! been presented (`presented`, kept apart from the wire's bits, which are all
-//! taken). The host observes them; the app reads them
+//! taken), and the document's language and writing direction (`lang`, `dir`:
+//! HTML's `<html lang dir>`). The host observes them; the app reads them
 //! by field name from one reserved source. The word also carries the
 //! device's GPU tier, which an app reads as `exactViewport().gpuTier`.
 //! @ref LLP 1069.000 D2, D6; LLP 1003.001 D9; LLP 1069.003 D5; LLP 1069.010 D2, D8; LLP 1125 D12; LLP 1139.003 D2
@@ -39,6 +40,8 @@ pub const FIELDS: &[&str] = &[
     "iframePartition",
     "name",
     "presented",
+    "lang",
+    "dir",
 ];
 
 /// The executor that owns the page. A renderer producing a web document runs

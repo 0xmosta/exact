@@ -109,6 +109,7 @@ pub fn compile_path_for_rust(
     let (plan, _) = crate::compile_loaded(
         path,
         &app_root,
+        &crate::reach::ManifestScope::main(&app_root),
         file,
         sources,
         false,

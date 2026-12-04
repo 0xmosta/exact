@@ -18,8 +18,9 @@ const dir = mkdtempSync(resolve(tmpdir(), 'exact-js-lang-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 test('the JS build\'s shell and a rendered page keep the manifest\'s lang', async () => {
+  const contract = 'shape Time\n  resolvedLocale: string\nshape Page\n  lang: string\n  dir: string\ncomponent App\n  resource time = exactTime() as shape Time\n  resource page = exactPage() as shape Page\n  view\n    column\n      text "Olá, mundo" testId="hello"\n      text `${time.resolvedLocale}|${page.lang}|${page.dir}` testId="facts"\n';
   writeFileSync(resolve(dir, 'app.json'), JSON.stringify({ name: 'Olá', lang: 'pt-BR', app: { id: 'com.example.ola', name: 'Olá' }, host: { web: {} } }));
-  writeFileSync(resolve(dir, 'app.contract'), 'component App\n  view\n    text "Olá, mundo" testId="hello"\n');
+  writeFileSync(resolve(dir, 'app.contract'), contract);
   const dist = resolve(dir, 'dist');
   const build = spawnSync(process.execPath, ['host/web-js/build.mjs', 'ola', '--out', dist, '--render', 'js'], { cwd: ROOT, encoding: 'utf8', env: { ...process.env, EXACT_APP_DIR: dir } });
   expect(build.status, build.stderr).toBe(0);
@@ -28,6 +29,19 @@ test('the JS build\'s shell and a rendered page keep the manifest\'s lang', asyn
   const page = await renderer(dist)('/');
   expect(page.html).toStartWith('<!doctype html>\n<html lang="pt-BR" dir="ltr">\n');
   expect(page.html).toContain('Olá, mundo');
+  expect(page.html).toContain('|pt-BR|ltr');
+
+  // A nested --contract entry reads the owning app's manifest lang, never an app.json beside the entry.
+  mkdirSync(resolve(dir, 'views'), { recursive: true });
+  writeFileSync(resolve(dir, 'views/app.json'), JSON.stringify({ name: 'Wrong', lang: 'fr', app: { id: 'com.example.wrong', name: 'Wrong' }, host: { web: {} } }));
+  const nested = resolve(dir, 'views/detail.contract');
+  writeFileSync(nested, contract);
+  const nestedDist = resolve(dir, 'dist-nested');
+  const nestedBuild = spawnSync(process.execPath, ['host/web-js/build.mjs', 'ola', '--contract', nested, '--out', nestedDist, '--render', 'js'], { cwd: ROOT, encoding: 'utf8', env: { ...process.env, EXACT_APP_DIR: dir } });
+  expect(nestedBuild.status, nestedBuild.stderr).toBe(0);
+  const nestedPage = await renderer(nestedDist)('/');
+  expect(nestedPage.html).toStartWith('<!doctype html>\n<html lang="pt-BR" dir="ltr">\n');
+  expect(nestedPage.html).toContain('|pt-BR|ltr');
 }, 120000);
 
 test('a chosen language commits atomically, persists, and initializes the next launch', async () => {
@@ -48,26 +62,41 @@ test('a chosen language commits atomically, persists, and initializes the next l
   async function launch(chooses = true) {
     const here = resolve(dir, `runtime-${boots++}`);
     mkdirSync(here);
-    const real = ['rt.js', 'clock.js', 'resources.js', 'tree.js', 'events.js', 'pieces.js', 'mount.js', 'strings.js', 'chosen.js', 'shape.js', 'overlay.js', 'roster.js', 'router.js', 'route-pattern.js', 'schedule.js', 'resource-inspection.js', 'held.js', 'uploads.js'];
-    stageRuntime(here, real, { 'navigation.js': { reportPlace: '() => "en-US\\0UTC\\0seed\\0en-US"' } });
+    const real = ['rt.js', 'clock.js', 'resources.js', 'tree.js', 'events.js', 'pieces.js', 'mount.js', 'strings.js', 'chosen.js', 'facts.js', 'shape.js', 'overlay.js', 'roster.js', 'router.js', 'route-pattern.js', 'schedule.js', 'resource-inspection.js', 'held.js', 'uploads.js'];
+    stageRuntime(here, real, { 'navigation.js': { reportPlace: '() => "en-US\\0UTC\\0seed\\0en-US"', launchPlatform: '() => null' } });
     const rt = await import(resolve(here, 'rt.js'));
     const choice = chooses ? await import(resolve(here, 'chosen.js')) : null;
+    const facts = await import(resolve(here, 'facts.js'));
     rt.strings([['en', false, { greeting: 'Hello' }], ['de', false, { greeting: 'Hallo' }], ['ar', true, { greeting: 'مرحبا' }]]);
     const slot = rt.sig(rt.locale(), 's');
     choice?.localeSlot(slot);
     const initial = rt.text(slot(), 'greeting', []).join('');
+    const pageAsks = [], timeAsks = [];
+    facts.page({ pageBoth: [['lang', 'dir']], pageDir: [['dir']], pageOnline: [['onLine']] }, 'en');
+    const rawPage = rt.data.reserved.exactPage;
+    rt.data.reserved.exactPage = (...args) => { pageAsks.push(args[2]); return rawPage(...args); };
+    const pageBoth = rt.res('pageBoth', 'exactPage', () => [], '', [], '{ss}', ['', '']);
+    const pageDir = rt.res('pageDir', 'exactPage', () => [], '', [], '{s}', ['']);
+    const pageOnline = rt.res('pageOnline', 'exactPage', () => [], '', [], '{b}', [true]);
     rt.language(slot);
-    rt.data.answer = () => ({ v: rt.resolvedLocale() });
+    rt.data.answer = () => { timeAsks.push(rt.resolvedLocale()); return { v: rt.resolvedLocale() }; };
     const time = rt.res('time', 'exactTime', () => [], '', [], 's', '');
-    return { ...rt, ...choice, slot, initial, time };
+    return { ...rt, ...choice, slot, initial, time, pageBoth, pageDir, pageOnline, pageAsks, timeAsks };
   }
   try {
     const r = await launch();
-    expect([r.initial, r.time(), r.resolvedLanguage()]).toEqual(['Hello', 'en', ['en', 'ltr']]);
+    expect([r.initial, r.time(), r.resolvedLanguage(), r.pageBoth(), r.pageDir(), r.pageOnline()]).toEqual(['Hello', 'en', ['en', 'ltr'], ['en', 'ltr'], ['ltr'], [true]]);
+    r.pageAsks.length = 0;
+    r.timeAsks.length = 0;
     // The page already carries the resolved table's `lang` and `dir` (render.mjs `htmlTag`): the start writes neither.
     expect(htmlWrites).toEqual([]);
-    expect(r.commit(() => r.setLocale('de-DE'))).toBe(true);
-    expect([r.slot(), r.time(), r.locale(), values.get(key)]).toEqual(['de', 'de', 'de', '"de-DE"']);
+    // Intermediate choices that return to the initial table refresh nothing.
+    expect(r.commit(() => { r.setLocale('ar'); r.setLocale('en'); })).toBe(true);
+    expect([r.slot(), r.pageBoth(), r.pageDir(), r.pageAsks, r.timeAsks]).toEqual(['en', ['en', 'ltr'], ['ltr'], [], []]);
+    // Intermediate RTL choice ending in another LTR table refreshes only `lang` and `exactTime`, never `dir`-only.
+    expect(r.commit(() => { r.setLocale('ar'); r.setLocale('de-DE'); })).toBe(true);
+    expect([r.slot(), r.time(), r.locale(), r.pageBoth(), r.pageDir(), values.get(key)]).toEqual(['de', 'de', 'de', ['de', 'ltr'], ['ltr'], '"de-DE"']);
+    expect([r.pageAsks.splice(0), r.timeAsks.splice(0)]).toEqual([['pageBoth'], ['de']]);
     expect(htmlWrites.splice(0)).toEqual([['lang', 'de']]);
     expect((await launch()).initial).toBe('Hallo');
     expect((await launch(false)).initial).toBe('Hello');
@@ -81,10 +110,13 @@ test('a chosen language commits atomically, persists, and initializes the next l
     let refuseArabic = true;
     r.memo(() => { if (r.slot() === 'ar' && refuseArabic) throw new r.Refusal('stop'); return 0; })();
     expect(r.commit(() => r.setLocale('ar'))).toBe(false);
-    expect([r.slot(), r.time(), r.locale(), values.get(key)]).toEqual(['de', 'de', 'de', '"de-DE"']);
+    expect([r.slot(), r.time(), r.locale(), r.pageBoth(), r.pageDir(), values.get(key)]).toEqual(['de', 'de', 'de', ['de', 'ltr'], ['ltr'], '"de-DE"']);
     refuseArabic = false;
+    r.pageAsks.length = 0;
     expect(r.commit(() => { r.setLocale('en'); r.setLocale('ar'); })).toBe(true);
-    expect([r.slot(), r.time(), r.resolvedLanguage(), values.get(key)]).toEqual(['ar', 'ar', ['ar', 'rtl'], '"ar"']);
+    expect([r.slot(), r.time(), r.resolvedLanguage(), r.pageBoth(), r.pageDir(), values.get(key)]).toEqual(['ar', 'ar', ['ar', 'rtl'], ['ar', 'rtl'], ['rtl'], '"ar"']);
+    // Direction changed (ltr -> rtl): both `lang` and `dir` readers re-asked, never `onLine`-only.
+    expect(r.pageAsks.splice(0)).toEqual(['pageBoth', 'pageDir']);
     // Every launch above shares the page, and each wrote its own `lang`; none before this changed `dir`.
     expect([html.attributes, htmlWrites.filter(([name]) => name === 'dir')]).toEqual([{ lang: 'ar', dir: 'rtl' }, [['dir', 'rtl']]]);
     r.commit(() => r.setLocale('bad tag'));
@@ -98,8 +130,15 @@ test('a chosen language commits atomically, persists, and initializes the next l
     expect(values.get(key)).toBe('"ar"');
     r.commit(() => {});
     expect(values.get(key)).toBe('"de"');
+    r.pageAsks.length = 0;
     r.commit(() => r.setLocale(''));
-    expect([r.slot(), r.time(), r.locale(), values.has(key)]).toEqual(['en', 'en', 'en', false]);
+    expect([r.slot(), r.time(), r.locale(), r.pageBoth(), r.pageDir(), values.has(key)]).toEqual(['en', 'en', 'en', ['en', 'ltr'], ['ltr'], false]);
+    expect(r.pageAsks.splice(0)).toEqual(['pageBoth']);
+    // A delayed launch table write (`language-assets.js` `place` commit) refreshes `exactPage` selectively too.
+    r.commit(() => r.W(r.slot, 'de'), 'place');
+    expect([r.pageBoth(), r.pageDir(), r.pageAsks.splice(0)]).toEqual([['de', 'ltr'], ['ltr'], ['pageBoth']]);
+    r.commit(() => r.W(r.slot, 'ar'), 'place');
+    expect([r.pageBoth(), r.pageDir(), r.pageAsks.splice(0)]).toEqual([['ar', 'rtl'], ['rtl'], ['pageBoth', 'pageDir']]);
     expect((await launch()).initial).toBe('Hello');
   } finally {
     if (original === undefined) delete globalThis.localStorage; else globalThis.localStorage = original;
@@ -128,7 +167,10 @@ test('the wasm host\'s language op writes only the attribute that differs', asyn
   // A rendered page already carries both (host/render/src/page.rs).
   expect(language('pt-BR', 'ltr')).toEqual([]);
   expect(language('ar', 'rtl')).toEqual([['lang', 'ar'], ['dir', 'rtl']]);
-  // A plan with no strings table names no language, and the page keeps the one it has.
-  expect(language('', 'ltr')).toEqual([['dir', 'ltr']]);
-  expect(attributes).toEqual({ lang: 'ar', dir: 'ltr' });
+  // A no-table plan with manifest `lang="pt-BR"` emits both attributes; switching back updates both.
+  expect(language('pt-BR', 'ltr')).toEqual([['lang', 'pt-BR'], ['dir', 'ltr']]);
+  expect(attributes).toEqual({ lang: 'pt-BR', dir: 'ltr' });
+  // Only the attribute that differs is written.
+  expect(language('de', 'ltr')).toEqual([['lang', 'de']]);
+  expect(attributes).toEqual({ lang: 'de', dir: 'ltr' });
 });

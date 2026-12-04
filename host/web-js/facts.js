@@ -99,7 +99,7 @@ const AGENT_ADMITTED = true;
 // One reporter per session for both sources (`exactViewport().gpuTier` is a
 // page fact), and the agent's `prefer` page group (LLP 1069.000 D6) sets it,
 // whichever of them the plan reads.
-let pageFacts, pageReaders = {}, pageFreezes = false, pageWatching = false, viewportChanged = () => {}, pageChanged = () => {};
+let pageFacts, pageReaders = {}, pageManifestLang = "en", pageFreezes = false, pageWatching = false, viewportChanged = () => {}, pageChanged = () => {};
 const reporter = () => pageFacts !== undefined ? pageFacts : typeof document === "object" && document.createElement
   ? (pageFacts = pageReporter(AGENT_ADMITTED && typeof location === "object" && ["", "1"].includes(new URL(globalThis.performance?.getEntriesByType?.("navigation")[0]?.name ?? location.href).searchParams.get("agent")))) : null;
 function shareReporter() {
@@ -107,12 +107,24 @@ function shareReporter() {
   if (!facts) return;
   (globalThis.exact ??= {}).page = { prefer: p => { facts.prefer(p); pageChanged(); if (p?.["gpu-tier"] || p?.["screen-reader"]) viewportChanged(); return facts.read(); }, read: () => facts.read() };
 }
-const pageFields = f => ({ platform: launchPlatform() ?? "web", visibilityState: f["visibility-state"], frozen: f.frozen, onLine: f.online, canShare: f["can-share"], canShareFiles: f["can-share-files"], canSharePictures: f["can-share-pictures"], canOpenFiles: f["can-open-files"], pictureInPictureEnabled: globalThis.document?.pictureInPictureEnabled === true, hasFocus: f["has-focus"], navigationType: f["navigation-type"], persisted: f.persisted, restores: f.restores, iframePartition: f["iframe-partition"] === true, name: windowName(), presented: f.presented === true });
+// Read outside reactive tracking so `onLine`-only or `dir`-only `exactPage` readers do not subscribe to `#locale`.
+const currentLanguage = () => rt.untracked ? rt.untracked(() => rt.resolvedLanguage?.()) : rt.resolvedLanguage?.();
+const pageLang = () => currentLanguage()?.[0] || pageManifestLang;
+const pageDir = () => currentLanguage()?.[1] ?? "ltr";
+const pageFields = f => ({ platform: launchPlatform() ?? "web", visibilityState: f["visibility-state"], frozen: f.frozen, onLine: f.online, canShare: f["can-share"], canShareFiles: f["can-share-files"], canSharePictures: f["can-share-pictures"], canOpenFiles: f["can-open-files"], pictureInPictureEnabled: globalThis.document?.pictureInPictureEnabled === true, hasFocus: f["has-focus"], navigationType: f["navigation-type"], persisted: f.persisted, restores: f.restores, iframePartition: f["iframe-partition"] === true, name: windowName(), presented: f.presented === true, lang: pageLang(), dir: pageDir() });
 // `window.name`, an empty one set to `main` the first time it is read, so the tab the person opened is `main` and one a
 // link's `target` opened keeps its name (LLP 1030.004 D2). A render has no window: `main`.
 const windowName = () => typeof window === "object" && typeof window.name === "string" ? (window.name ||= "main") : "main";
-export function page(readers) {
+export function page(readers, manifestLang = "en") {
   pageReaders = readers;
+  pageManifestLang = manifestLang || "en";
+  rt.onLanguageRefresh?.(dirChanged => {
+    for (const r of Resources) {
+      if (r.source !== "exactPage") continue;
+      const names = pageReaders[r.name]?.[0];
+      if (!names || names.includes("lang") || (dirChanged && names.includes("dir"))) R(r);
+    }
+  });
   const facts = reporter();
   (data.reserved ??= {}).exactPage = (_, a, name) => {
     // A render has no page: the bake's answer (runner/src/page.rs `Page::default`).

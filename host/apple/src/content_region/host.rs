@@ -59,12 +59,7 @@ impl<D: DataSource> Host<D> {
     pub(crate) fn region_request_json_known(&self, id: u64, known: u64) -> Result<String, String> {
         slot_region(&self.content_region)
             .ok_or("no content region")?
-            .request_json(
-                self.runner.kernel(),
-                id,
-                known,
-                self.runner.resolved_locale(),
-            )
+            .request_json(self.runner.kernel(), id, known, self.runner.page_lang())
     }
     /// Selected immutable publication identity, including retained old content.
     pub fn region_publication_id(&self) -> Option<u64> {

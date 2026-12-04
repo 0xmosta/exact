@@ -594,3 +594,93 @@ component App
         "intents-destroys-door",
     );
 }
+
+#[test]
+fn an_alternate_entry_still_checks_reach_modules_it_uses() {
+    let app = App::new("alt-modules", SOURCE);
+    std::fs::write(
+        app.0.join("app.json"),
+        json!({ "app": { "id": "com.exact.alt", "name": "Alt" }, "lang": "pt-BR" }).to_string(),
+    )
+    .unwrap();
+    let alt_quick = app.0.join("alt-quick.contract");
+    std::fs::write(
+        &alt_quick,
+        "use clearAppShortcuts from \"@exact/quick-actions\"\ncomponent Alt\n  action clear\n    clearAppShortcuts()\n  view\n    text \"Alt\"\n",
+    )
+    .unwrap();
+    let without_app = contract::compile_path_all_with_warnings(&alt_quick, false)
+        .0
+        .err()
+        .expect("without --app must refuse quick-actions without navigate=");
+    assert!(
+        format!("{without_app:?}").contains("quick-actions-root"),
+        "without --app: {without_app:?}"
+    );
+    let with_app = contract::compile_path_in_app_with_warnings(&alt_quick, &app.0, false)
+        .0
+        .err()
+        .expect("with --app must refuse quick-actions without navigate=");
+    assert!(
+        format!("{with_app:?}").contains("quick-actions-root"),
+        "with --app: {with_app:?}"
+    );
+    let alt_search = app.0.join("alt-search.contract");
+    std::fs::write(
+        &alt_search,
+        "use deleteContentIndexEntry from \"@exact/search-index\"\ncomponent Alt\n  action remove\n    deleteContentIndexEntry(id=\"a\")\n  view\n    text \"Alt\"\n",
+    )
+    .unwrap();
+    let with_app_search = contract::compile_path_in_app_with_warnings(&alt_search, &app.0, false)
+        .0
+        .err()
+        .expect("with --app must refuse search-index without navigate=");
+    assert!(
+        format!("{with_app_search:?}").contains("search-index-root"),
+        "with --app: {with_app_search:?}"
+    );
+}
+
+#[test]
+fn an_alternate_entry_ignores_main_entry_manifest_declarations() {
+    let main_source = "routes nav\n  home \"/\"\ncomponent App\n  derive current = top(nav)\n  state n = 0\n  tool log writes \"Log.\" = log\n  action log\n    n = n + 1\n  action follow(url: string)\n    nav = go(nav, url)\n  view\n    main navigationKey=`${current.id}` navigate=follow\n      text `${n}`\n";
+    let app = App::new("alt-main-only", main_source);
+    std::fs::write(
+        app.0.join("app.json"),
+        json!({
+            "app": { "id": "com.exact.altmain", "name": "Alt Main" },
+            "lang": "pt-BR",
+            "shortcuts": [{ "name": "Home", "url": "/" }],
+            "intents": { "tools": { "log": { "title": "Log", "doors": ["apple"] } } },
+            "controls": [{ "kind": "log", "title": "Log", "symbol": "plus", "tool": "log" }]
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let alt = app.0.join("alt.contract");
+    std::fs::write(&alt, "component Alt\n  view\n    text \"Alt\"\n").unwrap();
+    let (alt_plan, _) = contract::compile_path_in_app_with_warnings(&alt, &app.0, false)
+        .0
+        .unwrap_or_else(|e| panic!("alternate entry should ignore main-only declarations: {e:?}"));
+    assert_eq!(alt_plan.manifest_lang(), "pt-BR");
+    assert_eq!(alt_plan.app_id, "com.exact.altmain");
+    assert!(alt_plan.controls.is_empty());
+
+    let main_path = app.0.join("app.contract");
+    let (main_plan, _) = contract::compile_path_in_app_with_warnings(&main_path, &app.0, false)
+        .0
+        .unwrap_or_else(|e| panic!("main entry: {e:?}"));
+    assert_eq!(main_plan.manifest_lang(), "pt-BR");
+    assert!(!main_plan.str(main_plan.tools[0].face).is_empty());
+    assert_eq!(main_plan.controls.len(), 1);
+
+    std::fs::write(&main_path, main_source.replace(" navigate=follow", "")).unwrap();
+    let refused = contract::compile_path_in_app_with_warnings(&main_path, &app.0, false)
+        .0
+        .err()
+        .expect("main entry without navigate= must be refused");
+    assert!(
+        format!("{refused:?}").contains("quick-actions-root"),
+        "main entry without navigate=: {refused:?}"
+    );
+}

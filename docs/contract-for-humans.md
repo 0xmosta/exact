@@ -1777,7 +1777,12 @@ A browser or server-rendered web page reports `web`, a terminal app reports
 on an Android phone therefore reports `web`.
 
 `exactPage` answers the page's facts by the web's names: `visibilityState`
-(`"visible"` or `"hidden"`), `onLine`, `canShare`, `canOpenFiles`, and
+(`"visible"` or `"hidden"`), `onLine`, `canShare`, `canOpenFiles`, `lang` (the
+page's language: the resolved strings table when the app has tables, else
+`app.json`'s `lang`, defaulting to `"en"`), `dir` (`"ltr"` or `"rtl"`, the page's
+writing direction; `string` or `enum<"ltr", "rtl">`: the host's process direction
+where fixed at launch, such as macOS, else the resolved strings table's script
+direction, else `"ltr"`), and
 `hasFocus`, which is `document.hasFocus()`: true while the app's window has the
 system's focus, false while another app or window is in front. An app that
 tells the person something can show it in the window while it has focus and
@@ -1818,8 +1823,10 @@ the exact tag to shorter tags, then to the base. An app's own language setting
 calls `setLocale("de")` in its action, and `setLocale("")` for "System": the
 choice stands over the host's locale, is kept across launches, and applies before
 the next launch's first frame, so the setting needs no mount task.
-`exactTime().resolvedLocale` follows it; `locale` and `formatLocale` stay the
-device's. See
+`exactTime().resolvedLocale` (which is `""` when the app has no strings tables)
+and `exactPage().lang` follow it; `exactPage().dir` follows the selected table's
+script direction except where the host fixes its process direction at launch (as
+macOS does); `locale` and `formatLocale` stay the device's. See
 [the locale fixture](../host/web-js/conformance/locale) and
 [the string tests](../contract/cli/tests/it/strings.rs).
 

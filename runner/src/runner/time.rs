@@ -214,8 +214,9 @@ impl<D: DataSource> Runner<D> {
         self.time
     }
 
-    /// The language of the displayed strings. Without tables, language is
-    /// unknown (HTML's empty `lang`), rather than the viewer's preferred locale.
+    /// The selected strings table's tag, or `""` when the plan has no tables
+    /// (`exactTime().resolvedLocale`). For the document's language (which falls
+    /// back to `app.json`'s `lang`, default `"en"`), use [`Self::page_lang`].
     pub fn resolved_locale(&self) -> &str {
         self.plan
             .locale
@@ -229,6 +230,37 @@ impl<D: DataSource> Runner<D> {
             })
             .or_else(|| self.plan.locales.first().map(|row| self.plan.str(row.name)))
             .unwrap_or("")
+    }
+
+    /// The page's language (LLP 1069.000 D2; LLP 1115.000 D4.6): the resolved
+    /// strings table when the app has tables, else the manifest's `lang` (`"en"`
+    /// when absent). Never empty.
+    pub fn page_lang(&self) -> &str {
+        let resolved = self.resolved_locale();
+        let lang = if resolved.is_empty() {
+            self.plan.manifest_lang()
+        } else {
+            resolved
+        };
+        debug_assert!(!lang.is_empty());
+        lang
+    }
+
+    /// `exactPage` resources whose declared shape names a document language
+    /// field that changed (`lang` or `dir`).
+    fn language_page_readers(&self, lang_changed: bool, dir_changed: bool) -> Vec<usize> {
+        if !lang_changed && !dir_changed {
+            return Vec::new();
+        }
+        self.resource_rows()
+            .enumerate()
+            .filter_map(|(i, row)| {
+                (self.plan.str(row.source) == crate::page::SOURCE
+                    && ((lang_changed && self.page_shape_names(i, "lang"))
+                        || (dir_changed && self.page_shape_names(i, "dir"))))
+                .then_some(i)
+            })
+            .collect()
     }
 
     /// The document's CSS direction: the platform's where the host told one
@@ -339,13 +371,24 @@ impl<D: DataSource> Runner<D> {
             |r, _, mut readers| {
                 // The locale slot is part of this fact's commit (LLP 1060 D4):
                 // the table the app's choice resolves to, else the viewer's.
+                let before = r
+                    .plan
+                    .locale
+                    .map(|_| (r.page_lang().to_owned(), r.direction()));
                 let written = r.write_locale();
-                if !written.is_empty() && readers.is_empty() {
-                    readers = r
-                        .resource_rows()
-                        .enumerate()
-                        .filter_map(|(i, row)| (r.plan.str(row.source) == SOURCE).then_some(i))
-                        .collect();
+                if !written.is_empty() {
+                    if readers.is_empty() {
+                        readers = r
+                            .resource_rows()
+                            .enumerate()
+                            .filter_map(|(i, row)| (r.plan.str(row.source) == SOURCE).then_some(i))
+                            .collect();
+                    }
+                    if let Some((before_lang, before_dir)) = before {
+                        let lang_changed = r.page_lang() != before_lang;
+                        let dir_changed = r.direction() != before_dir;
+                        readers.extend(r.language_page_readers(lang_changed, dir_changed));
+                    }
                 }
                 let result = if readers.is_empty() && written.is_empty() {
                     if r.live_times.is_empty() {
@@ -423,15 +466,19 @@ impl<D: DataSource> Runner<D> {
     /// The commit's `setLocale`s from `from` on, each applied and taken
     /// out, before its settlement: the app's choice is kept in the store
     /// (so the next launch's first frame reads it), the locale slot takes
-    /// the table it resolves to, and every `exactTime` is asked again for
-    /// `resolvedLocale`. `setLocale("")` forgets the choice. No host is
-    /// told: each reads the resolved table after the commit, as after
-    /// `set_place`.
+    /// the table it resolves to, every `exactTime` is asked again for
+    /// `resolvedLocale`, and any `exactPage` reader whose shape names a
+    /// changed `lang` or `dir` is asked again. `setLocale("")` forgets the
+    /// choice. No host is told: each reads the resolved table after the
+    /// commit, as after `set_place`.
     pub(super) fn take_set_locale(&mut self, from: usize) {
         // A call's work leaves it to D4a's filter, which refuses it (`calls.rs`).
-        if self.cause().is_call() {
+        if self.cause().is_call() || !self.commands[from..].iter().any(|c| c.name == "setLocale") {
             return;
         }
+        let before_lang = self.page_lang().to_owned();
+        let before_dir = self.direction();
+        let mut locale_written = false;
         let mut i = from;
         while i < self.commands.len() {
             if self.commands[i].name != "setLocale" {
@@ -463,11 +510,19 @@ impl<D: DataSource> Runner<D> {
                 self.store.keep(CHOSEN, text.into_bytes());
             }
             if !self.write_locale().is_empty() {
-                let readers: Vec<usize> = self
+                locale_written = true;
+            }
+        }
+        if locale_written {
+            let lang_changed = self.page_lang() != before_lang;
+            let dir_changed = self.direction() != before_dir;
+            if lang_changed || dir_changed {
+                let mut readers: Vec<usize> = self
                     .resource_rows()
                     .enumerate()
                     .filter_map(|(i, row)| (self.plan.str(row.source) == SOURCE).then_some(i))
                     .collect();
+                readers.extend(self.language_page_readers(lang_changed, dir_changed));
                 for r in readers {
                     self.force_refresh(r);
                 }

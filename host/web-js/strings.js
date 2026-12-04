@@ -1,7 +1,7 @@
 // Localized strings (LLP 1060).
 import { reportPlace } from './navigation.js';
 import { Refusal } from './shape.js';
-import { commit, effect, W, R } from './rt.js';
+import { commit, effect, useLocaleCommit, W, R } from './rt.js';
 import { Resources } from './resources.js';
 // The plan's tables, base first: [name, rtl, {key: text}]. The locale slot
 // holds the table the viewer's launch locale reads before state initializes;
@@ -53,15 +53,33 @@ export function text(name, key, pairs, emit) {
 }
 /** The resolved table sets the document's `lang` and `dir` (LLP 1060, ruled). */
 let LocaleSlot = null;
+let PageLanguageRefresh = null;
+const tableRtl = name => !!table(name)?.[1];
+function localeCommit(before) {
+  if (!LocaleSlot) return;
+  const now = LocaleSlot.n.v;
+  if (before === undefined) return now;
+  if (now !== before) {
+    for (const r of Resources) if (r.source === 'exactTime') R(r);
+    PageLanguageRefresh?.(tableRtl(now) !== tableRtl(before));
+  }
+}
+export const bindLocale = slot => {
+  LocaleSlot = slot;
+  useLocaleCommit(localeCommit);
+};
+export const onLanguageRefresh = f => {
+  PageLanguageRefresh = f;
+};
 /** `exactTime.resolvedLocale`: the table the strings read, "" with none (runner/src/runner/time.rs). */
 export const resolvedLocale = () => resolvedLanguage()?.[0] ?? '';
 /** The resolved table's `[lang, dir]`, which a rendered page carries (render.mjs), or null with no table. */
 export const resolvedLanguage = () => {
-  const t = LocaleSlot && (table(LocaleSlot()) ?? Texts[0]);
+  const t = LocaleSlot ? (table(LocaleSlot()) ?? Texts[0]) : (Texts.length ? (table(locale()) ?? Texts[0]) : null);
   return t ? [t[0], t[1] ? 'rtl' : 'ltr'] : null;
 };
 export function language(slot) {
-  LocaleSlot = slot;
+  bindLocale(slot);
   // Set the locale slot and refresh exactTime in one commit, as the host's first set_place does
   commit(() => {
     W(slot, locale());

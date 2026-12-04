@@ -1377,7 +1377,7 @@ impl<D: DataSource> Host<D> {
     }
 
     fn emit_language(&mut self, batch: &mut Batch) {
-        let language = self.runner.resolved_locale();
+        let language = self.runner.page_lang();
         if self.language.as_deref() != Some(language) {
             batch.language(language, self.runner.direction());
             self.language = Some(language.into());

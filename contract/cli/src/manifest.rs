@@ -43,6 +43,19 @@ impl Manifest {
             .pointer("/variant/base")
             .and_then(serde_json::Value::as_str)
     }
+
+    /// The app's declared BCP 47 language (`app.json`'s `lang`), validated
+    /// against `scripts/app.schema.json`'s pattern.
+    pub fn lang(&self) -> Result<Option<&str>, String> {
+        let Some(value) = self.json.get("lang") else {
+            return Ok(None);
+        };
+        value
+            .as_str()
+            .filter(|tag| exact_plan::strings::is_manifest_lang(tag))
+            .map(Some)
+            .ok_or_else(|| "`lang` is a BCP 47 tag, as in \"en\" or \"pt-BR\"".into())
+    }
     /// Resolve the replacement executor baked into a platform/environment.
     /// Matches `scripts/app.mjs::rustPolicy` (LLP 1029.000 §2): global,
     /// environment, platform, then platform environment; true means auto.
@@ -138,6 +151,27 @@ impl Manifest {
         Ok(placement)
     }
 
+    /// Path to `app_dir`'s declared manifest: a game's resolved
+    /// `.shells/app.json` when present, else `app.json`, or `None` when
+    /// `app_dir` declares neither.
+    pub fn file_in(app_dir: &Path) -> Option<std::path::PathBuf> {
+        let resolved = app_dir.join(".shells/app.json");
+        if resolved.is_file() {
+            return Some(resolved);
+        }
+        let direct = app_dir.join("app.json");
+        direct.is_file().then_some(direct)
+    }
+
+    /// Read `app_dir`'s declared manifest (`.shells/app.json` or `app.json`),
+    /// returning `Ok(None)` when `app_dir` declares neither.
+    pub fn find(app_dir: &Path) -> Result<Option<Manifest>, String> {
+        if Self::file_in(app_dir).is_none() {
+            return Ok(None);
+        }
+        Self::read(app_dir).map(Some)
+    }
+
     /// `app.json` in `app_dir`, or the derived defaults: `com.exact.<name>`
     /// and the directory's name capitalized.
     pub fn read(app_dir: &Path) -> Result<Manifest, String> {
@@ -164,13 +198,7 @@ impl Manifest {
             }
         };
         // Game bakes resolve authored defaults once; the compiler reads that same dialect.
-        let resolved = app_dir.join(".shells/app.json");
-        let path = if resolved.is_file() {
-            resolved
-        } else {
-            app_dir.join("app.json")
-        };
-        if !path.exists() {
+        let Some(path) = Self::file_in(app_dir) else {
             if let Some(name) = selected {
                 variant::resolve(&mut serde_json::json!({}), name)?;
             }
@@ -180,7 +208,7 @@ impl Manifest {
                 name: display,
                 declared: false,
             });
-        }
+        };
         let text =
             std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
         let mut json: serde_json::Value =

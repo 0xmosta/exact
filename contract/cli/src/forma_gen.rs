@@ -498,6 +498,7 @@ pub fn compile_path_swift(
         None,
         None,
         Some(crate::CompileCapture::Swift(&mut swift)),
+        None,
     )?;
     Ok((plan, map, swift))
 }
