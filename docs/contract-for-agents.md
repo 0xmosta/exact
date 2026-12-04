@@ -1891,6 +1891,7 @@ A mixed app imports `TypeScriptSources` and `TypeScriptAnswer` from
 Run `bun exact.mjs contract build app.contract` to generate and check that narrowed
 declaration. Standalone `contract types` has no Rust roster; `Sources` always
 describes the complete seam. See [the provider types](reference.md#generate-typescript-data-source-types).
+Use [feature sources](recipes/feature-sources.md) to compose `app.ts`'s answer table from feature files.
 A shape has no exported name in the `.d.ts`: name one by its source,
 `type Recipe = Result<'recipe'>` (a list's element: `Result<'recipes'>[number]`;
 an optional answer is `… | null`, so `NonNullable<Result<'find'>>`).

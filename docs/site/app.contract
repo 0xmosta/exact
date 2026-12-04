@@ -84,6 +84,7 @@ routes nav
   recipeErrorAlert "/recipes/error-alert" render=build activate=idle
   recipeExpoBuildAndroid "/recipes/expo-build-android" render=build activate=idle
   recipeExpoBuildIos "/recipes/expo-build-ios" render=build activate=idle
+  recipeFeatureSources "/recipes/feature-sources" render=build activate=idle
   recipeFetchLoadingError "/recipes/fetch-loading-error" render=build activate=idle
   recipeFilesAndGrants "/recipes/files-and-grants" render=build activate=idle
   recipeFirstLaunch "/recipes/first-launch" render=build activate=idle
