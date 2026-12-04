@@ -141,10 +141,11 @@ worker lane a take can post work when it drops.
 
 Each `Jobs` owns its pool. A hook with two queues has two pools. A live
 `take` starts the native pool if work is queued. With an empty queue, the first
-later `submit` starts the pool. Take before submitting in `prepare` so the queue
-knows the current clock mode. Submit only on an advancing frame. A pool uses
-up to four threads at the platform's default priority, leaving two logical
-CPUs when possible. If no worker can start, the queue runs inline.
+later `submit` or `submit_batch` starts the pool. Take before submitting in
+`prepare` so the queue knows the current clock mode. Submit only on an advancing
+frame. A pool uses up to sixteen threads (bounded by `Limits::running`) at the
+platform's default priority, leaving two logical CPUs when possible. If no
+worker can start, the queue runs inline.
 
 WebAssembly runs jobs inline without a transport or until a take sees a ready
 worker. The agent's clock runs jobs inline as the iterator advances.
@@ -219,12 +220,15 @@ attempts and requeues out and arrived jobs in original order, including traps.
 Submission, cancellation and clear can discard buffers or withdraw asks.
 
 Protocol version 1 clones the compiled module and transfers input and output
-buffers. Send each attempt as two 32-bit words. Each worker holds one batch
-of 1–16 jobs. A refused post accepts none. At take exit, queues ask while they
-have wire work, room under both limits, and time or a late unit. An ask lasts
-250 ms unless withdrawn for a limit, deadline or refusal. Posting renews the
-queue's own ask. The idle worker goes
-to the least recently served active queue, with never-served queues first.
+buffers. Browser transport starts up to eight workers, leaving two logical CPUs
+when possible. Send each attempt as two 32-bit words. Each worker holds one
+batch of 1–16 jobs; queues default to 16 and can set a lower cap with
+`Jobs::with_max_batch_size` or `Jobs::set_max_batch_size` to reduce
+head-of-line latency on heavy jobs. A refused post accepts none. At take exit,
+queues ask while they have wire work, room under both limits, and time or a
+late unit. An ask lasts 250 ms unless withdrawn for a limit, deadline or
+refusal. Posting renews the queue's own ask. The idle worker goes to the least
+recently served active queue, with never-served queues first.
 Successful posts update that order.
 
 The script stores replies without calling the module. A start must match the
