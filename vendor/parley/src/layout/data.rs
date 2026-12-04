@@ -658,6 +658,7 @@ impl<B: Brush> LayoutData<B> {
         let glyph_positions = glyph_buffer.glyph_positions();
         let scale_factor = font_size / units_per_em;
         let cluster_range_start = self.clusters.len();
+        self.clusters.reserve(char_infos.len());
         let is_rtl = bidi_level & 1 == 1;
         if !is_rtl {
             run.advance = process_clusters(
@@ -712,7 +713,7 @@ impl<B: Brush> LayoutData<B> {
                 }
             }
         }
-        if source_text.contains('\u{ad}') {
+        if !source_text.is_ascii() && source_text.contains('\u{ad}') {
             let font = &self.fonts[font_index];
             let font_ref = skrifa::FontRef::from_index(font.data.as_ref(), font.index).unwrap();
             let hyphen = {
@@ -917,16 +918,18 @@ impl<B: Brush> LayoutData<B> {
                             } else {
                                 0.0
                             };
-                            let has_after = self.items[item_pos + 1..].iter().any(|next| {
-                                match next.kind {
-                                    LayoutItemKind::TextRun => {
-                                        !self.runs[next.index].cluster_range.is_empty()
-                                    }
-                                    LayoutItemKind::InlineBox => {
-                                        self.inline_boxes[next.index].kind == InlineBoxKind::InFlow
-                                    }
-                                }
-                            });
+                            let has_after =
+                                self.items[item_pos + 1..]
+                                    .iter()
+                                    .any(|next| match next.kind {
+                                        LayoutItemKind::TextRun => {
+                                            !self.runs[next.index].cluster_range.is_empty()
+                                        }
+                                        LayoutItemKind::InlineBox => {
+                                            self.inline_boxes[next.index].kind
+                                                == InlineBoxKind::InFlow
+                                        }
+                                    });
                             let box_end = if has_clone && has_after {
                                 self.clone_end_for_box(ibox.id)
                             } else {

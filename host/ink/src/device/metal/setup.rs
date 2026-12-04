@@ -402,10 +402,10 @@ pub(super) fn cache_path(device: &ProtocolObject<dyn MTLDevice>) -> Option<PathB
     let os = NSProcessInfo::processInfo()
         .operatingSystemVersionString()
         .to_string();
-    let mut hash = 0xcbf29ce484222325u64;
-    for b in LIBRARY.iter().copied().chain(os.bytes()) {
-        hash = (hash ^ u64::from(b)).wrapping_mul(0x100000001b3);
-    }
+    let mut hasher = crate::hash::Crc32cHasher::new();
+    std::hash::Hasher::write(&mut hasher, LIBRARY);
+    std::hash::Hasher::write(&mut hasher, os.as_bytes());
+    let hash = std::hash::Hasher::finish(&hasher);
     Some(dir.join(format!(
         "pipelines-ink-metal-v3-{}-{hash:016x}.bin",
         device.registryID()

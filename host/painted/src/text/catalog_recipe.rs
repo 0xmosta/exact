@@ -20,7 +20,7 @@ pub(crate) struct CatalogSnapshot {
     density: f32,
     families: Vec<Vec<FamilyChoice>>,
     system_alone: Vec<u16>,
-    declared: HashMap<(u16, u16, bool), catalog::FaceId>,
+    declared: exact_ink::hash::FxMap<(u16, u16, bool), catalog::FaceId>,
     sans: String,
 }
 /// What preparing a generation cost: faces and the files behind them. No
@@ -42,7 +42,7 @@ pub(super) struct Recipe {
     density: f32,
     families: Vec<Vec<FamilyChoice>>,
     system_alone: Vec<u16>,
-    declared: HashMap<(u16, u16, bool), catalog::FaceId>,
+    declared: exact_ink::hash::FxMap<(u16, u16, bool), catalog::FaceId>,
     sans: String,
     pub cost: CaptureCost,
 }

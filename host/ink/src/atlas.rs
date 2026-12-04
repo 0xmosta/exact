@@ -1,50 +1,9 @@
 //! Shelf pages stay valid while a frame or kept row references them. @ref LLP 1149 D4, D8.
 use crate::device::{Device, Error, Format, Result, Submission, TextureDesc};
+pub(crate) use crate::hash::FxMap;
 use crate::instance::TextureId;
-use std::collections::HashMap;
-use std::hash::{BuildHasherDefault, Hasher};
 mod upload;
 use upload::PagePixels;
-
-#[derive(Default)]
-pub(crate) struct FxHasher(u64);
-
-impl Hasher for FxHasher {
-    #[inline]
-    fn finish(&self) -> u64 {
-        self.0
-    }
-
-    #[inline]
-    fn write(&mut self, mut bytes: &[u8]) {
-        const K: u64 = 0x517cc1b727220a95;
-        while bytes.len() >= 8 {
-            let word = u64::from_ne_bytes(bytes[..8].try_into().unwrap());
-            self.0 = (self.0.rotate_left(5) ^ word).wrapping_mul(K);
-            bytes = &bytes[8..];
-        }
-        if bytes.len() >= 4 {
-            let word = u32::from_ne_bytes(bytes[..4].try_into().unwrap()) as u64;
-            self.0 = (self.0.rotate_left(5) ^ word).wrapping_mul(K);
-            bytes = &bytes[4..];
-        }
-        for &b in bytes {
-            self.0 = (self.0.rotate_left(5) ^ u64::from(b)).wrapping_mul(K);
-        }
-    }
-
-    #[inline]
-    fn write_u32(&mut self, i: u32) {
-        self.0 = (self.0.rotate_left(5) ^ u64::from(i)).wrapping_mul(0x517cc1b727220a95);
-    }
-
-    #[inline]
-    fn write_u64(&mut self, i: u64) {
-        self.0 = (self.0.rotate_left(5) ^ i).wrapping_mul(0x517cc1b727220a95);
-    }
-}
-
-pub(crate) type FxMap<K, V> = HashMap<K, V, BuildHasherDefault<FxHasher>>;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Entry {

@@ -4,6 +4,7 @@ pub mod atlas;
 pub mod counters;
 pub mod device;
 pub mod glyph;
+pub mod hash;
 pub mod image;
 pub mod instance;
 pub mod layer;

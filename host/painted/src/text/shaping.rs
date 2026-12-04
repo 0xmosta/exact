@@ -69,6 +69,8 @@ fn chrome(cx: LineBreakContext) -> Option<bool> {
 static CHROME: &parley::LineBreakOverrideFn = &(chrome as fn(LineBreakContext) -> Option<bool>);
 
 /// One run's style over `range` of the text being built.
+/// Callers must not set non-empty `FontVariations` or `FontFeatures` via
+/// `push_default` on `builder`, as empty per-run values omit redundant pushes.
 pub(super) fn push_style(
     builder: &mut RangedBuilder<'_, u32>,
     run: &Run,
@@ -98,20 +100,36 @@ pub(super) fn push_style(
     // fontique's synthesis, and `font-variation-settings` after it, each axis
     // winning over the weight's, the width's and the size's (CSS Fonts 4
     // §7.2, LLP 1019 D9).
-    let mut axes = Vec::new();
-    if run.optical_sizing {
-        axes.push(parley::FontVariation::new(
-            parley::setting::Tag::new(b"opsz"),
-            run.size,
-        ));
+    let custom_axes = run.variations.axes();
+    if custom_axes.is_empty() {
+        if run.optical_sizing {
+            let opsz = [parley::FontVariation::new(
+                parley::setting::Tag::new(b"opsz"),
+                run.size,
+            )];
+            builder.push(
+                StyleProperty::FontVariations(parley::FontVariations::List(
+                    std::borrow::Cow::Borrowed(&opsz),
+                )),
+                range.clone(),
+            );
+        }
+    } else {
+        let mut axes = Vec::with_capacity(custom_axes.len() + usize::from(run.optical_sizing));
+        if run.optical_sizing {
+            axes.push(parley::FontVariation::new(
+                parley::setting::Tag::new(b"opsz"),
+                run.size,
+            ));
+        }
+        axes.extend(custom_axes.iter().map(|(tag, value)| {
+            parley::FontVariation::new(parley::setting::Tag::new(&tag.to_be_bytes()), *value)
+        }));
+        builder.push(
+            StyleProperty::FontVariations(parley::FontVariations::List(axes.into())),
+            range.clone(),
+        );
     }
-    axes.extend(run.variations.axes().iter().map(|(tag, value)| {
-        parley::FontVariation::new(parley::setting::Tag::new(&tag.to_be_bytes()), *value)
-    }));
-    builder.push(
-        StyleProperty::FontVariations(parley::FontVariations::List(axes.into())),
-        range.clone(),
-    );
     if run.stretch != 100.0 {
         builder.push(
             StyleProperty::FontWidth(parley::FontWidth::from_percentage(run.stretch)),
@@ -124,12 +142,17 @@ pub(super) fn push_style(
             range.clone(),
         );
     }
-    let features = run.features();
-    if !features.is_empty() {
-        builder.push(
-            StyleProperty::FontFeatures(parley::FontFeatures::List(features.into())),
-            range,
-        );
+    if run.font_variant_numeric & 1 != 0
+        || run.font_variant_ligatures != 0
+        || !run.font_features.features().is_empty()
+    {
+        let features = run.features();
+        if !features.is_empty() {
+            builder.push(
+                StyleProperty::FontFeatures(parley::FontFeatures::List(features.into())),
+                range,
+            );
+        }
     }
 }
 
@@ -315,8 +338,6 @@ impl ShapedSource {
         let half = (minimum - ascent - descent - leading) / 2.0;
         let strut = (ascent + half, descent + leading + half);
         let run_metrics: Vec<_> = spec.runs.iter().map(|r| catalog.font_metrics(r)).collect();
-        let families: Vec<Vec<FamilyChoice>> =
-            spec.runs.iter().map(|r| catalog.choice(r.family)).collect();
         let wrap = if spec.white_space.model().wraps() {
             parley::TextWrapMode::Wrap
         } else {
@@ -355,7 +376,7 @@ impl ShapedSource {
         let count = edit.prefix.len() + pieces.len() + edit.suffix.len();
         let mut lines = Vec::with_capacity(count);
         lines.extend_from_slice(edit.prefix);
-        let mut repeated = HashMap::new();
+        let mut repeated = exact_ink::hash::FxMap::default();
         let edges = run_edges(&spec, &pieces);
         for ((start, text, runs, boxes, _), edges) in pieces.into_iter().zip(edges) {
             let h = lines.len();
@@ -409,6 +430,7 @@ impl ShapedSource {
             SHAPE_LINES.with(|n| n.set(n.get() + 1));
             text_bytes += text.len();
             let catalog = &mut *catalog;
+            let families = &catalog.families;
             let mut builder = catalog
                 .layout
                 .ranged_builder(&mut catalog.fonts, &text, 1.0, false);
@@ -424,7 +446,7 @@ impl ShapedSource {
                     &spec.runs[*index],
                     range.clone(),
                     *index as u32 - run_base,
-                    &families[*index],
+                    catalog::family_slice(families, spec.runs[*index].family),
                 );
             }
             // An inline box's room separates the characters either side of
@@ -706,6 +728,18 @@ impl ShapedSource {
             let shift = if rtl { 0.0 } else { rest };
             let n = layout.len();
             let styles = layout.styles();
+            let lines_to_extract = left.map_or(n, |l| l.min(n));
+            out.lines.reserve(lines_to_extract);
+            let clusters: usize = layout
+                .lines()
+                .take(lines_to_extract)
+                .flat_map(|l| l.items_nonpositioned())
+                .map(|it| match it {
+                    parley::LineItem::Run(r) => r.len(),
+                    parley::LineItem::InlineBox(_) => 0,
+                })
+                .sum();
+            out.glyphs.reserve(clusters);
             for (i, line) in layout.lines().enumerate() {
                 let start = out.glyphs.len() as u32;
                 let content = lines::extract(

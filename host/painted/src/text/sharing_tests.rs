@@ -591,3 +591,70 @@ fn ltr_text_that_starts_rtl_hangs_its_trailing_spaces_at_the_right() {
         );
     }
 }
+
+/// The printable ASCII shaping fast path and lazy fontique fallback loading
+/// must produce identical glyphs, advances, positions, and faces to the
+/// general multi-style / non-ASCII shaping path.
+#[test]
+fn ascii_shaping_fast_path_matches_general_path_and_fallbacks() {
+    let mut engine = compact_fixture_engine();
+    let sample = "AV WA ffi 0123456789 #* (hello) [world] {a+b=c} ~!@$%^&_-|:;,.<>/?";
+    let base = crate::paint::text_spec(&exact_kernel::StyleProps::default(), sample);
+    let fast = engine.paragraph(&base, Some(220.0));
+
+    // Appending a non-ASCII NBSP forces the general shaping path (not pure ASCII)
+    // while keeping every preceding ASCII byte's shaping identical on the first run.
+    let general_text = format!("{sample}\u{00a0}");
+    let general_spec = crate::paint::text_spec(&exact_kernel::StyleProps::default(), &general_text);
+    let general = engine.paragraph(&general_spec, Some(10_000.0));
+    let fast_unwrapped = engine.paragraph(&base, Some(10_000.0));
+
+    let fast_glyphs: Vec<_> = fast_unwrapped
+        .layout_runs()
+        .flat_map(|r| r.glyphs.iter().copied())
+        .collect();
+    let general_glyphs: Vec<_> = general
+        .layout_runs()
+        .flat_map(|r| r.glyphs.iter().copied())
+        .take(fast_glyphs.len())
+        .collect();
+    assert!(!fast_glyphs.is_empty());
+    assert_eq!(fast_glyphs.len(), general_glyphs.len());
+    for (f, g) in fast_glyphs.iter().zip(&general_glyphs) {
+        assert_eq!(
+            (f.start, f.end, f.glyph_id, f.face),
+            (g.start, g.end, g.glyph_id, g.face)
+        );
+        assert!((f.x - g.x).abs() < 1e-4, "x mismatch: {} vs {}", f.x, g.x);
+        assert!((f.y - g.y).abs() < 1e-4, "y mismatch: {} vs {}", f.y, g.y);
+        assert!((f.w - g.w).abs() < 1e-4, "w mismatch: {} vs {}", f.w, g.w);
+    }
+
+    // Wrapped multi-line ASCII must deduplicate faces across lines cleanly.
+    assert!(fast.lines().lines.len() >= 2, "expected wrapped lines");
+    assert_eq!(
+        fast.lines().faces.len(),
+        1,
+        "single face deduplicated across lines"
+    );
+
+    // Non-ASCII fallback after ASCII must still resolve via lazy fontique fallbacks.
+    let mut full_engine = crate::text::fixtures::engine();
+    let mixed = crate::paint::text_spec(
+        &exact_kernel::StyleProps::default(),
+        "Hello \u{2615} \u{1f44d}",
+    );
+    let mixed_p = full_engine.paragraph(&mixed, Some(300.0));
+    let mixed_glyphs: Vec<_> = mixed_p
+        .layout_runs()
+        .flat_map(|r| r.glyphs.iter().copied())
+        .collect();
+    assert!(
+        mixed_p.lines().faces.len() >= 2,
+        "lazy fallback must select fallback faces"
+    );
+    assert!(
+        mixed_glyphs.iter().any(|g| g.start >= 6 && g.glyph_id != 0),
+        "lazy fallback must resolve non-ASCII glyphs"
+    );
+}

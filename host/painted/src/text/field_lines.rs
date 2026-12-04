@@ -58,9 +58,9 @@ impl Glyphs {
             })
     }
 
-    pub(in crate::text) fn previously_counted_bytes(
+    pub(in crate::text) fn previously_counted_bytes<S: std::hash::BuildHasher>(
         &self,
-        seen: &mut HashSet<*const Block>,
+        seen: &mut HashSet<*const Block, S>,
     ) -> usize {
         self.field.as_ref().map_or(0, |f| {
             f.blocks

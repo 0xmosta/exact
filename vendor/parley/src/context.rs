@@ -35,6 +35,7 @@ pub struct LayoutContext<B: Brush = [u8; 4]> {
 
     // u16: style index for character
     pub(crate) info: Vec<(CharInfo, u16)>,
+    pub(crate) line_boundaries: Vec<usize>,
     pub(crate) scx: ShapeContext,
 
     // Unicode analysis data sources (provided by icu)
@@ -55,6 +56,7 @@ impl<B: Brush> LayoutContext<B> {
             ranged_style_builder: RangedStyleBuilder::default(),
             tree_style_builder: TreeStyleBuilder::default(),
             info: vec![],
+            line_boundaries: vec![],
             analysis_data_sources: AnalysisDataSources::new(),
             complex_breaks: None,
             scx: ShapeContext::default(),
@@ -216,6 +218,7 @@ impl<B: Brush> LayoutContext<B> {
         self.inline_boxes.clear();
         self.shaping_breaks.clear();
         self.info.clear();
+        self.line_boundaries.clear();
         self.bidi.clear();
     }
 }

@@ -244,6 +244,38 @@ impl Lines {
         self.faces.push(face);
         (self.faces.len() - 1) as u16
     }
+    /// Look up or insert a face from a Parley run without cloning `font` or
+    /// allocating `coords` when the face is already present.
+    pub(super) fn face_for_run(
+        &mut self,
+        font: &FontData,
+        coords: &[i16],
+        synthesis: fontique::Synthesis,
+        weight: u16,
+    ) -> u16 {
+        let skew = synthesis.skew().is_some();
+        if let Some(i) = self
+            .faces
+            .iter()
+            .position(|f| &f.font == font && &*f.coords == coords && f.skew == skew)
+        {
+            return i as u16;
+        }
+        let coords = if coords.is_empty() {
+            static EMPTY: std::sync::OnceLock<Arc<[i16]>> = std::sync::OnceLock::new();
+            Arc::clone(EMPTY.get_or_init(|| Arc::from([] as [i16; 0])))
+        } else {
+            Arc::from(coords)
+        };
+        self.faces.push(Face {
+            font: font.clone(),
+            coords,
+            skew,
+            synthesis,
+            weight,
+        });
+        (self.faces.len() - 1) as u16
+    }
     /// Release spare capacity once the width is complete. Ordinary
     /// paragraphs keep a little spare; this is not a memory limit.
     pub(super) fn tighten(&mut self) {
@@ -544,13 +576,12 @@ pub(super) fn extract(
             }
         };
         let synthesis = run.synthesis();
-        let face = out.face(Face {
-            font: run.font().clone(),
-            coords: Arc::from(run.normalized_coords()),
-            skew: synthesis.skew().is_some(),
+        let face = out.face_for_run(
+            run.font(),
+            run.normalized_coords(),
             synthesis,
-            weight: run.font_attrs().weight.value().round().clamp(1.0, 1000.0) as u16,
-        });
+            run.font_attrs().weight.value().round().clamp(1.0, 1000.0) as u16,
+        );
         let size = run.font_size();
         let level = run.bidi_level();
         for cluster in run.visual_clusters() {

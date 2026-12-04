@@ -6,16 +6,13 @@ pub(super) fn path(info: &wgpu::AdapterInfo, shader: &str) -> Option<PathBuf> {
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("XDG_CACHE_HOME").map(|d| PathBuf::from(d).join("exact")))
         .or_else(|| std::env::var_os("HOME").map(|d| PathBuf::from(d).join(".cache/exact")))?;
-    // FNV-1a identifies the source and device; wgpu's cache header validates
+    // CRC32C identifies the source and device; wgpu's cache header validates
     // the payload. A layout change increments the prefix alongside the shader.
-    let mut hash = 0xcbf29ce484222325u64;
-    for byte in shader
-        .bytes()
-        .chain(info.driver.bytes())
-        .chain(info.driver_info.bytes())
-    {
-        hash = (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3);
-    }
+    let mut hasher = crate::hash::Crc32cHasher::new();
+    std::hash::Hasher::write(&mut hasher, shader.as_bytes());
+    std::hash::Hasher::write(&mut hasher, info.driver.as_bytes());
+    std::hash::Hasher::write(&mut hasher, info.driver_info.as_bytes());
+    let hash = std::hash::Hasher::finish(&hasher);
     let safe: String = key
         .chars()
         .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })

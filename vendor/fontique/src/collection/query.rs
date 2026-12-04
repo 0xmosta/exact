@@ -39,6 +39,7 @@ pub struct Query<'a> {
     source_cache: &'a mut SourceCache,
     attributes: Attributes,
     fallbacks: Option<FallbackKey>,
+    fallbacks_loaded: bool,
 }
 
 impl<'a> Query<'a> {
@@ -51,6 +52,7 @@ impl<'a> Query<'a> {
             source_cache,
             attributes: Attributes::default(),
             fallbacks: None,
+            fallbacks_loaded: false,
         }
     }
 
@@ -87,8 +89,10 @@ impl<'a> Query<'a> {
             for family in &mut self.state.families {
                 family.clear_fonts();
             }
-            for family in &mut self.state.fallback_families {
-                family.clear_fonts();
+            if self.fallbacks_loaded {
+                for family in &mut self.state.fallback_families {
+                    family.clear_fonts();
+                }
             }
             self.attributes = attributes;
         }
@@ -98,21 +102,9 @@ impl<'a> Query<'a> {
     pub fn set_fallbacks(&mut self, key: impl Into<FallbackKey>) {
         let key = key.into();
         if self.fallbacks != Some(key) {
-            self.state.fallback_families.clear();
-            self.state.fallback_families.extend(
-                self.collection
-                    .fallback_families(key)
-                    .map(CachedFamily::new),
-            );
-            // HACK: always add a Han font to the fallback list to capture
-            // punctuation in the common script
-            // See <https://github.com/linebender/parley/issues/597>
-            self.state.fallback_families.extend(
-                self.collection
-                    .fallback_families(FallbackKey::new(Script::from_bytes(*b"Hani"), None))
-                    .map(CachedFamily::new),
-            );
             self.fallbacks = Some(key);
+            self.fallbacks_loaded = false;
+            self.state.fallback_families.clear();
         }
     }
 
@@ -157,6 +149,25 @@ impl<'a> Query<'a> {
             {
                 return;
             }
+        }
+        if !self.fallbacks_loaded {
+            self.state.fallback_families.clear();
+            if let Some(key) = self.fallbacks {
+                self.state.fallback_families.extend(
+                    self.collection
+                        .fallback_families(key)
+                        .map(CachedFamily::new),
+                );
+                // HACK: always add a Han font to the fallback list to capture
+                // punctuation in the common script
+                // See <https://github.com/linebender/parley/issues/597>
+                self.state.fallback_families.extend(
+                    self.collection
+                        .fallback_families(FallbackKey::new(Script::from_bytes(*b"Hani"), None))
+                        .map(CachedFamily::new),
+                );
+            }
+            self.fallbacks_loaded = true;
         }
         matches_in(
             self.collection,

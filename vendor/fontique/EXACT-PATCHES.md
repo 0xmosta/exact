@@ -74,6 +74,12 @@ here pass.
    support and visits each subset of the matching style. Android supplies its
    Noto symbol subsets under the same family name. A platform can supply a
    file-specific fallback for bare symbols after the requested families miss.
+8. **Lazy fallback family population.** `Query::set_fallbacks` records the
+   requested `FallbackKey` without eagerly populating `QueryState::fallback_families`,
+   materializing that list inside `matches_for_symbol` only when both requested
+   families and symbol fallback miss. Avoids building and dropping dozens of
+   unused `CachedFamily` entries on every query satisfied by the primary face.
+   No behaviour changes.
 
 `Cargo.toml` also carries the empty `[workspace]` boundary described below;
 retain it when updating. All remaining archive files are byte-for-byte upstream.

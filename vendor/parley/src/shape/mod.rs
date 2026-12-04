@@ -69,6 +69,7 @@ pub(crate) struct ShapeContext {
     shape_data_cache: LruCache<cache::ShapeDataKey, harfrust::ShaperData>,
     shape_instance_cache: LruCache<cache::ShapeInstanceId, harfrust::ShaperInstance>,
     shape_plan_cache: LruCache<cache::ShapePlanId, harfrust::ShapePlan>,
+    ascii_coverage_cache: LruCache<cache::ShapeDataKey, u128>,
     unicode_buffer: Option<harfrust::UnicodeBuffer>,
     features: Vec<harfrust::Feature>,
     char_cluster: CharCluster,
@@ -76,18 +77,22 @@ pub(crate) struct ShapeContext {
 
 impl Default for ShapeContext {
     fn default() -> Self {
-        const MAX_ENTRIES: usize = 16;
+        const MAX_ENTRIES: usize = 64;
         Self {
             measure: None,
             shape_data_cache: LruCache::new(MAX_ENTRIES),
             shape_instance_cache: LruCache::new(MAX_ENTRIES),
             shape_plan_cache: LruCache::new(MAX_ENTRIES),
+            ascii_coverage_cache: LruCache::new(MAX_ENTRIES),
             unicode_buffer: Some(harfrust::UnicodeBuffer::new()),
             features: Vec::new(),
             char_cluster: CharCluster::default(),
         }
     }
 }
+
+/// Bitmask covering printable ASCII bytes `0x20..=0x7E` (95 characters).
+const ALL_PRINTABLE_ASCII: u128 = ((1_u128 << (0x7E - 0x20 + 1)) - 1) << 0x20;
 
 struct Item {
     style_index: u16,
@@ -171,13 +176,17 @@ pub(crate) fn shape_text<'a, B: Brush>(
         let mut starts = None;
         let mut settles = false;
         if script == Script::Common {
-            let set = extensions.get_script_extensions_val(ch);
-            match set.iter().find(|&s| real_script(s)) {
-                Some(first) if !set.contains(&item.script) => {
-                    script = first;
-                    starts = Some(set);
+            if ch.is_ascii() {
+                script = item.script;
+            } else {
+                let set = extensions.get_script_extensions_val(ch);
+                match set.iter().find(|&s| real_script(s)) {
+                    Some(first) if !set.contains(&item.script) => {
+                        script = first;
+                        starts = Some(set);
+                    }
+                    _ => script = item.script,
                 }
-                _ => script = item.script,
             }
         } else if !real_script(script) {
             script = item.script;
@@ -380,6 +389,159 @@ fn emoji_presentation(grapheme: &str) -> Option<bool> {
     })
 }
 
+#[allow(clippy::too_many_arguments)]
+fn shape_segment<B: Brush>(
+    rcx: &ResolveContext,
+    item: &Item,
+    fb_script: fontique::Script,
+    scx: &mut ShapeContext,
+    text_range: &core::ops::Range<usize>,
+    segment_start_offset: usize,
+    segment_end_offset: usize,
+    segment_text: &str,
+    segment_infos: &[(CharInfo, u16)],
+    font: &SelectedFont,
+    layout: &mut Layout<B>,
+) {
+    // Shape this font segment with harfrust
+    let font_ref = harfrust::FontRef::from_index(font.font.blob.as_ref(), font.font.index).unwrap();
+
+    // Create harfrust shaper
+    let shaper_data = scx.shape_data_cache.entry(
+        cache::ShapeDataKey::new(font.font.blob.id(), font.font.index),
+        || harfrust::ShaperData::new(&font_ref),
+    );
+    let instance = scx.shape_instance_cache.entry(
+        cache::ShapeInstanceKey::new(
+            font.font.blob.id(),
+            font.font.index,
+            &font.font.synthesis,
+            rcx.variations(item.variations),
+        ),
+        || {
+            harfrust::ShaperInstance::from_variations(
+                &font_ref,
+                variations_iter(&font.font.synthesis, rcx.variations(item.variations)),
+            )
+        },
+    );
+
+    let direction = if item.level & 1 != 0 {
+        harfrust::Direction::RightToLeft
+    } else {
+        harfrust::Direction::LeftToRight
+    };
+    let hb_script = script_to_harfrust(fb_script);
+    let language = item
+        .locale
+        .as_ref()
+        .and_then(|lang| lang.language().parse::<harfrust::Language>().ok());
+    scx.features.clear();
+    for feature in rcx.features(item.features).unwrap_or(&[]) {
+        scx.features.push(harfrust::Feature::new(
+            harfrust::Tag::new(&feature.tag.to_bytes()),
+            feature.value as u32,
+            ..,
+        ));
+    }
+    let harf_shaper = shaper_data
+        .shaper(&font_ref)
+        .instance(Some(instance))
+        .build();
+    let shaper_plan = scx.shape_plan_cache.entry(
+        cache::ShapePlanKey::new(
+            font.font.blob.id(),
+            font.font.index,
+            &font.font.synthesis,
+            direction,
+            hb_script,
+            language.clone(),
+            &scx.features,
+            rcx.variations(item.variations),
+        ),
+        || {
+            harfrust::ShapePlan::new(
+                &harf_shaper,
+                direction,
+                Some(hb_script),
+                language.as_ref(),
+                &scx.features,
+            )
+        },
+    );
+
+    // Prepare harfrust buffer
+    let prepare = |mut buffer: harfrust::UnicodeBuffer| {
+        buffer.clear();
+        buffer.reserve(segment_text.len());
+        // The cluster ID indexes a scalar's CharInfo, including newlines.
+        for (i, ch) in segment_text.chars().enumerate() {
+            buffer.add(ch, i as u32);
+        }
+        buffer.set_direction(direction);
+        buffer.set_script(hb_script);
+        if let Some(lang) = &language {
+            buffer.set_language(lang.clone());
+        }
+        buffer
+    };
+    let options = || {
+        ShapeOptions::new()
+            .plan(Some(&*shaper_plan))
+            .features(&scx.features)
+            .point_size(Some(item.size))
+    };
+    let buffer = mem::take(&mut scx.unicode_buffer).unwrap();
+    let glyph_buffer = harf_shaper.shape(prepare(buffer), options());
+
+    let mut advances = scx
+        .measure
+        .as_ref()
+        .and_then(|measure| {
+            measure(&AdvanceRequest {
+                font: &font.font,
+                size: item.size,
+                rtl: item.level & 1 != 0,
+                text: segment_text,
+                variations: rcx.variations(item.variations).unwrap_or_default(),
+                features: rcx.features(item.features).unwrap_or_default(),
+                locale: item.locale.as_ref().map(|l| l.language()),
+                infos: glyph_buffer.glyph_infos(),
+                positions: glyph_buffer.glyph_positions(),
+                units_per_em: harf_shaper.units_per_em() as f32,
+            })
+        })
+        .filter(|a| a.glyphs.len() == glyph_buffer.len());
+    if let Some(measured) = advances.as_mut().filter(|a| !a.reattach.is_empty()) {
+        let scale = item.size / harf_shaper.units_per_em() as f32;
+        let widened = harf_shaper.shape(
+            prepare(harfrust::UnicodeBuffer::new()),
+            options().font_funcs(Some(&mut attachment::FindBases)),
+        );
+        attachment::place_marks(&glyph_buffer, &widened, measured, scale);
+    }
+    // Push harfrust-shaped run for the entire segment
+    layout.data.push_run(
+        FontData::new(font.font.blob.clone(), font.font.index),
+        item.size,
+        font.attrs,
+        font.font.synthesis,
+        &glyph_buffer,
+        advances.as_ref(),
+        item.level,
+        item.style_index,
+        item.word_spacing,
+        item.letter_spacing,
+        segment_text,
+        segment_infos,
+        (text_range.start + segment_start_offset)..(text_range.start + segment_end_offset),
+        harf_shaper.coords(),
+    );
+
+    // Replace buffer to reuse allocation in next iteration.
+    scx.unicode_buffer = Some(glyph_buffer.clear());
+}
+
 fn shape_item<'a, B: Brush>(
     fq: &mut Query<'a>,
     rcx: &'a ResolveContext,
@@ -400,12 +562,40 @@ fn shape_item<'a, B: Brush>(
     let mut font_selector =
         FontSelector::new(fq, rcx, styles, first_style_index, fb_script, item.locale);
 
+    // Fast path for single-style printable ASCII runs covered by the primary face:
+    // every byte in 0x20..=0x7E is a standalone UAX #29 grapheme cluster with no
+    // combining marks or emoji-presentation requirement on a non-color face, so
+    // one cached bitmask check replaces per-character grapheme segmentation and
+    // font selection.
+    if !item_text.is_empty()
+        && item_text.bytes().all(|b| (0x20..=0x7E).contains(&b))
+        && item_infos.iter().all(|(_, si)| *si == first_style_index)
+    {
+        if let Some(font) =
+            font_selector.try_single_primary_ascii(item_text, &mut scx.ascii_coverage_cache)
+        {
+            shape_segment(
+                rcx,
+                item,
+                fb_script,
+                scx,
+                text_range,
+                0,
+                item_text.len(),
+                item_text,
+                item_infos,
+                &font,
+                layout,
+            );
+            return;
+        }
+    }
+
     let grapheme_cluster_boundaries = analysis_data_sources
         .grapheme_segmenter()
         .segment_str(item_text);
     let mut item_infos_iter = item_infos.iter();
     let mut code_unit_offset_in_string = text_range.start;
-    let char_cluster = &mut scx.char_cluster;
 
     // Build an iterator of boundaries and consume the first segment to seed the loop
     let mut boundaries_iter = grapheme_cluster_boundaries.skip(1);
@@ -418,15 +608,15 @@ fn shape_item<'a, B: Brush>(
         &item_text[last_boundary..current_boundary],
         &mut item_infos_iter,
         &mut code_unit_offset_in_string,
-        char_cluster,
+        &mut scx.char_cluster,
     );
 
-    let mut current_font = font_selector.select_font(char_cluster, analysis_data_sources);
+    let mut current_font = font_selector.select_font(&mut scx.char_cluster, analysis_data_sources);
 
     // Main segmentation loop (based on swash shape_clusters) - only within current item
     while let Some(font) = current_font.take() {
         // Collect all clusters for this font segment
-        let cluster_range = char_cluster.range();
+        let cluster_range = scx.char_cluster.range();
         let segment_start_offset = cluster_range.start as usize - text_range.start;
         let mut segment_end_offset = cluster_range.end as usize - text_range.start;
 
@@ -438,17 +628,18 @@ fn shape_item<'a, B: Brush>(
                 &item_text[last_boundary..current_boundary],
                 &mut item_infos_iter,
                 &mut code_unit_offset_in_string,
-                char_cluster,
+                &mut scx.char_cluster,
             );
 
-            if let Some(next_font) = font_selector.select_font(char_cluster, analysis_data_sources)
+            if let Some(next_font) =
+                font_selector.select_font(&mut scx.char_cluster, analysis_data_sources)
             {
                 if next_font != font {
                     current_font = Some(next_font);
                     break;
                 } else {
                     // Same font - add to current segment
-                    segment_end_offset = char_cluster.range().end as usize - text_range.start;
+                    segment_end_offset = scx.char_cluster.range().end as usize - text_range.start;
                 }
             } else {
                 // No font determined, continue to next cluster
@@ -458,154 +649,25 @@ fn shape_item<'a, B: Brush>(
 
         // Shape this font segment with harfrust
         let segment_text = &item_text[segment_start_offset..segment_end_offset];
-        // Shape the entire segment text including newlines
-        // The line breaking algorithm will handle newlines automatically
-
-        // TODO: How do we want to handle errors like this?
-        let font_ref =
-            harfrust::FontRef::from_index(font.font.blob.as_ref(), font.font.index).unwrap();
-
-        // Create harfrust shaper
-        let shaper_data = scx.shape_data_cache.entry(
-            cache::ShapeDataKey::new(font.font.blob.id(), font.font.index),
-            || harfrust::ShaperData::new(&font_ref),
-        );
-        let instance = scx.shape_instance_cache.entry(
-            cache::ShapeInstanceKey::new(
-                font.font.blob.id(),
-                font.font.index,
-                &font.font.synthesis,
-                rcx.variations(item.variations),
-            ),
-            || {
-                harfrust::ShaperInstance::from_variations(
-                    &font_ref,
-                    variations_iter(&font.font.synthesis, rcx.variations(item.variations)),
-                )
-            },
-        );
-
-        let direction = if item.level & 1 != 0 {
-            harfrust::Direction::RightToLeft
-        } else {
-            harfrust::Direction::LeftToRight
-        };
-        let hb_script = script_to_harfrust(fb_script);
-        let language = item
-            .locale
-            .as_ref()
-            .and_then(|lang| lang.language().parse::<harfrust::Language>().ok());
-        scx.features.clear();
-        for feature in rcx.features(item.features).unwrap_or(&[]) {
-            scx.features.push(harfrust::Feature::new(
-                harfrust::Tag::new(&feature.tag.to_bytes()),
-                feature.value as u32,
-                ..,
-            ));
-        }
-        let harf_shaper = shaper_data
-            .shaper(&font_ref)
-            .instance(Some(instance))
-            .build();
-        let shaper_plan = scx.shape_plan_cache.entry(
-            cache::ShapePlanKey::new(
-                font.font.blob.id(),
-                font.font.index,
-                &font.font.synthesis,
-                direction,
-                hb_script,
-                language.clone(),
-                &scx.features,
-                rcx.variations(item.variations),
-            ),
-            || {
-                harfrust::ShapePlan::new(
-                    &harf_shaper,
-                    direction,
-                    Some(hb_script),
-                    language.as_ref(),
-                    &scx.features,
-                )
-            },
-        );
-
-        // Prepare harfrust buffer
-        let prepare = |mut buffer: harfrust::UnicodeBuffer| {
-            buffer.clear();
-            buffer.reserve(segment_text.len());
-            // The cluster ID indexes a scalar's CharInfo, including newlines.
-            for (i, ch) in segment_text.chars().enumerate() {
-                buffer.add(ch, i as u32);
-            }
-            buffer.set_direction(direction);
-            buffer.set_script(hb_script);
-            if let Some(lang) = &language {
-                buffer.set_language(lang.clone());
-            }
-            buffer
-        };
-        let options = || {
-            ShapeOptions::new()
-                .plan(Some(&*shaper_plan))
-                .features(&scx.features)
-                .point_size(Some(item.size))
-        };
-        let buffer = mem::take(&mut scx.unicode_buffer).unwrap();
-        let glyph_buffer = harf_shaper.shape(prepare(buffer), options());
-
         // Extract relevant CharInfo slice for this segment
         let char_start = char_range.start + item_text[..segment_start_offset].chars().count();
         let segment_char_start = char_start - char_range.start;
         let segment_char_count = segment_text.chars().count();
         let segment_infos =
             &item_infos[segment_char_start..(segment_char_start + segment_char_count)];
-
-        let mut advances = scx
-            .measure
-            .as_ref()
-            .and_then(|measure| {
-                measure(&AdvanceRequest {
-                    font: &font.font,
-                    size: item.size,
-                    rtl: item.level & 1 != 0,
-                    text: segment_text,
-                    variations: rcx.variations(item.variations).unwrap_or_default(),
-                    features: rcx.features(item.features).unwrap_or_default(),
-                    locale: item.locale.as_ref().map(|l| l.language()),
-                    infos: glyph_buffer.glyph_infos(),
-                    positions: glyph_buffer.glyph_positions(),
-                    units_per_em: harf_shaper.units_per_em() as f32,
-                })
-            })
-            .filter(|a| a.glyphs.len() == glyph_buffer.len());
-        if let Some(measured) = advances.as_mut().filter(|a| !a.reattach.is_empty()) {
-            let scale = item.size / harf_shaper.units_per_em() as f32;
-            let widened = harf_shaper.shape(
-                prepare(harfrust::UnicodeBuffer::new()),
-                options().font_funcs(Some(&mut attachment::FindBases)),
-            );
-            attachment::place_marks(&glyph_buffer, &widened, measured, scale);
-        }
-        // Push harfrust-shaped run for the entire segment
-        layout.data.push_run(
-            FontData::new(font.font.blob.clone(), font.font.index),
-            item.size,
-            font.attrs,
-            font.font.synthesis,
-            &glyph_buffer,
-            advances.as_ref(),
-            item.level,
-            item.style_index,
-            item.word_spacing,
-            item.letter_spacing,
+        shape_segment(
+            rcx,
+            item,
+            fb_script,
+            scx,
+            text_range,
+            segment_start_offset,
+            segment_end_offset,
             segment_text,
             segment_infos,
-            (text_range.start + segment_start_offset)..(text_range.start + segment_end_offset),
-            harf_shaper.coords(),
+            &font,
+            layout,
         );
-
-        // Replace buffer to reuse allocation in next iteration.
-        scx.unicode_buffer = Some(glyph_buffer.clear());
     }
 }
 
@@ -679,6 +741,52 @@ impl<'a, 'b, B: Brush> FontSelector<'a, 'b, B> {
             variations,
             features,
         }
+    }
+
+    fn try_single_primary_ascii(
+        &mut self,
+        item_text: &str,
+        ascii_coverage: &mut LruCache<cache::ShapeDataKey, u128>,
+    ) -> Option<SelectedFont> {
+        let stack = self
+            .rcx
+            .stack(self.styles[self.style_index as usize].font_family)
+            .unwrap_or(&[]);
+        if stack.is_empty() {
+            return None;
+        }
+        let attrs = self.attrs;
+        let mut selected = None;
+        self.query.matches_with(|font| {
+            // Only accept the very first face if it came from the requested
+            // family stack (before symbol/script fallbacks) and has no color
+            // table (so presentation_matches is unconditionally true for text).
+            if !font.has_color && stack.iter().any(|f| f.id == font.family.0) {
+                let mask = *ascii_coverage.entry(
+                    cache::ShapeDataKey::new(font.blob.id(), font.index),
+                    || {
+                        let Some(charmap) = font.charmap() else {
+                            return 0_u128;
+                        };
+                        let mut bits = 0_u128;
+                        for b in 0x20_u8..=0x7E_u8 {
+                            if charmap.map(b as char).is_some_and(|g| g != 0) {
+                                bits |= 1_u128 << b;
+                            }
+                        }
+                        bits
+                    },
+                );
+                if mask == ALL_PRINTABLE_ASCII || item_text.bytes().all(|b| (mask >> b) & 1 != 0) {
+                    selected = Some(SelectedFont {
+                        font: font.clone(),
+                        attrs,
+                    });
+                }
+            }
+            fontique::QueryStatus::Stop
+        });
+        selected
     }
 
     fn select_font(
