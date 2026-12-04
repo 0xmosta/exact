@@ -183,7 +183,8 @@ or `app.ts` edit updates the running app without rebuilding the APK.
 
 A bare `bun exact.mjs verify`, `test` or `agent` runs on a target `app.json` names:
 the web when it names the web or nothing, else the first that runs on this machine (iOS,
-Windows or Android; for `test` and `agent`, macOS and Linux too). There is no `verify macos` or `verify linux`. Inspect the launched native app for
+Windows or Android; for `test` and `agent`, also macOS on a Mac and Linux on a Mac or
+Linux). There is no `verify macos` or `verify linux`. Inspect the launched native app for
 features that headless checks cannot exercise, such as hardware capture or native
 panels, and say what remains untested. Read the whole verification report:
 counted findings can accompany exit zero. Fix app findings for at most three

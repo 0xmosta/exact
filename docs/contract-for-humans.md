@@ -61,8 +61,9 @@ bun scripts/exact.mjs new ../hello
 
 The new app has `app.contract` (its interface), `app.ts` (its data module),
 `app.json` (its manifest) and `app.test.contract`; a native verb generates its host
-crates under `.exact/`. It consumes this checkout by path. Its generated `exact.mjs`
-runs the web and native commands (`bun exact.mjs test`, for example; `bun exact.mjs
+crates under `.exact/`. It consumes this checkout by path; `EXACT=<path>` names another
+checkout, and the app's verbs run with `EXACT` set to the checkout they use. Its generated
+`exact.mjs` runs the web and native commands (`bun exact.mjs test`, for example; `bun exact.mjs
 test web tests/*.test.contract` runs the files named, from the current directory,
 in turn); run it with no verb to list them, and see the [tooling reference](reference.md).
 Stopping or killing `bun exact.mjs web` stops its dev server too.
@@ -1389,7 +1390,11 @@ a `none` arm keeps the platform padding. Other expressions keep that padding
 because they may evaluate to `none`. Write explicit padding to control it.
 The title-to-subtitle gap stays the platform's
 unless you write your own gap. A row's own `min-height` alone still works
-on a standard cell. A section written `background-color="transparent"` has no card: its rows sit on the list's background with no separators or corners, as a profile header does (LLP 1084 §6.2). That literal is the only `background-color` a section takes, and not beside a `class`; a section that gains and loses its card is two sections under `if`.
+on a standard cell. A section written `background-color="transparent"` has no card: its rows sit on the list's background with no separators or corners, as a profile header does (LLP 1084 §6.2). That literal, written as is, is the only `background-color` a section takes, and such a
+section takes no `class`. Another colour is refused because the system draws the card, and a
+computed value is refused even when it comes to `"transparent"`, because whether a section
+has a card is fixed when the app is built. A section that gains and loses its card is two
+sections under `if`.
 
 ```text
 list appearance="auto" listStyle="inset-grouped" flex=1
@@ -1893,10 +1898,16 @@ an origin, a signing key, and the configured signed streams. Before
 changing trust or publishing, read [the reference](reference.md) on
 `EXACT_UPDATE_TRUST` (LLP 1030.000). Writing Contract does not require inventing a deployment
 service. `bun exact.mjs push` publishes a working-tree edit to installed release binaries
-immediately; `--watch` repeats it on save. It needs a production build receipt or
+immediately; `--watch` repeats it on save. A save to any file under `assets/` or `deck/`
+(whatever its type) or to a source file starts a push; a save under `.exact/`, `target/`,
+`node_modules/` or `.git/` does not. `push` needs a production build receipt or
 existing stream and the signing key. It has no dry run and publishes no web root.
 To put an iOS app on someone's iPhone, run `bun exact.mjs share`: it
 builds the app and prints an AppDrop link that installs it with their own Apple ID.
+An app that takes updates on iPhone (`deploy.store.ios` is not `"0"`) needs a
+verification key in `deploy.signing.keys`. Without one, `share` stops before it builds,
+with code `update_keys_missing`. Add `"deploy": { "store": { "ios": "0" } }` to
+`app.json` for a build that takes no updates, or name a key.
 With `EXACT_EXPERIMENTAL=1`, `share` builds on Exact Build when this machine cannot build
 for iOS (no Xcode on a Mac, no Apple cross SDK on Linux, or another system), or on any
 machine when `EXACT_BUILD=1` is also set. The first such share stops with code `exact_build_login`

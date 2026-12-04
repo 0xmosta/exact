@@ -961,6 +961,7 @@ What a port writes from habit, what the compiler says, and what to write (the eu
 | `color="rgba(0,0,0,0.5)"`, `"#00000080"` | `lower-colour-one-scheme` (warning) | a role (`-exact-secondary-label`, `-exact-fill`), `light-dark(<light>, <dark>)`, or nothing |
 | `` text `${n} cards` `` | `lower-count-plural` (warning) | `` `${n} ${n == 1 ? "card" : "cards"}` `` |
 | `0% rotate=-2deg` in `keyframes` | `syntax-unquoted-length` | `0% rotate="-2deg"`, each keyframe on one line |
+| `width=50%`, `height=100%` | `syntax-unquoted-length`, at the number and the `%` | `width="50%"`: a value with a unit is a string. `width=a % b` stays a remainder |
 | `tags.find(t => …)` | `syntax-method-call` | `first(tags.filter(t => …))`; in each row of a list, `lower-row-lookup` (warning): join it in the data module |
 | a helper action reading state its caller just set | `analyze-read-after-assign` (warning) | `let next = …` in the caller, `n = next`, pass `next` |
 | `width=120` on a box of text | `lower-text-px-width` (warning) | let the content size it, or, where the width should grow with the text, `` width=`${120 / 17}rem` ``: 120 pt at iOS's default text size, where `7.5rem` is 127.5 pt |
@@ -1909,7 +1910,11 @@ price: answers arrive `Later`, outside the action's transaction (LLP 1027.002 D1
   `src="app:/data/doc.pdf"` (also `app:/cache` and `app:/tmp`). The host
   reads it as its file type and keeps the authored sandbox; a missing or
   refused app file fires `error`, without a successful `load`. This does
-  not provide a portable fit-to-width PDF viewer or toolbar controls.
+  not provide a portable fit-to-width PDF viewer or toolbar controls. On Android an
+  `iframe` loads `http`, `https`, `data`, `about` and `blob` URLs as given, and a
+  `//` source as `https:`. A source with no scheme is a file the app ships (leading
+  slashes dropped). Any other source, `app:/` included, and a path that names no
+  shipped file or leads outside them, shows an error page, and the host logs why.
 
 - **`EXACT_MAC_BIN` overrides the bundled macOS launch and skips the freshness
   check.** A bare executable named by this override has no bundled App Transport
@@ -2599,8 +2604,9 @@ price: answers arrive `Later`, outside the action's transaction (LLP 1027.002 D1
 ## Games
 
 - **`exact new --game` refuses `--name` and `--bundle-id`.** Those flags name an app.
-  Create the game with `exact new <path> --game`, then set `app.name` and `app.id`
-  in its generated `app.json` before the first build. (Camera fixture, 2026-11-12.)
+  Create the game with `exact new <path> --game`. Its id is `com.exact.<name>` until
+  `app.json` says otherwise. Before the first build, set `app.name` and `app.id` in its
+  `app.json` (create the file if it is absent). (Camera fixture, 2026-11-12.)
 
 - **Game wrappers under `.shells/` are regenerated.** Edit the root `app.json`,
   `app.contract` and `logic/`, or an authored `render/` crate. Put added logic

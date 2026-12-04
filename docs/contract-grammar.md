@@ -160,7 +160,10 @@ is required, each other line at most once but `header`, and `graphql` takes no
 declares the same shape (`type-source-declared`).
 
 A font face's weight is a whole number in 1–1000. Keyframe percentages are in
-0–100; `from` and `to` are 0% and 100%. Lowering checks whether keyframe properties
+0–100; `from` and `to` are 0% and 100%. Blocks at one offset whose timing
+functions are equal (a block with none takes the animation's) are one keyframe,
+and the later value wins. Where they differ, the animation ends on the last
+block at 100%, as in Chrome. Lowering checks whether keyframe properties
 are animatable and constant-call values can be evaluated at compilation.
 Constant calls use the runtime's pure operations: list literals, `.at()`, option
 `match` expressions, templates and pure built-ins such as `toFixed` and
@@ -700,7 +703,8 @@ expanded in place: the callee's statements run where the call stands, in the
 caller's one commit, reading the state the action started with. Its arguments
 complete the callee's parameters after any curried where it was bound; no event
 payload is appended. A call gives no value (`type-call-value`), passes no action
-as an argument (`type-call-action-arg`), and never recurses, directly or through
+as an argument (`type-call-action-arg`; an alias of an action is refused too, and a list
+or option that holds an action is `type-action-held`), and never recurses, directly or through
 other actions (`syntax-call-cycle`). An action whose calls would expand past
 1,024 statements is `syntax-call-size`. `let` is recognized as the
 local-declaration statement when followed by a name; a writable slot named `let`
@@ -718,7 +722,9 @@ follow-up when a kept plain HTTP read lands or fails. A change confined to call
 arguments earns none. Streams follow their existing rules. Admission of an
 eligible persisted answer at boot (LLP 1027.005) and `current` (below) compare
 the call arguments alone. The call may be empty. `with` requires at least one
-expression. `else` follows the shape.
+expression. `else` follows the shape. A clause written after its place is
+refused with `syntax-resource-clause-order`, which names the order: `with`,
+`when`, `as shape`, `else`, then `transient` or `keep`.
 
 A resource's optional `when cond`, before `as shape`, asks it only while `cond`, a
 `bool`, holds (LLP 1161.002; `type-when-not-bool`). While it is false the resource
@@ -1004,7 +1010,7 @@ step          = "tap" "midi" STRING ( HEX { HEX } | "clock" NUMBER NUMBER ) NL
               | "close" NL                           (* the window's close button *)
               | "back" NL                            (* the platform's Back *)
               | "screenshot" STRING NL
-              | "perf" NL block( step { step } )       (* counts its steps' work; no launch line, `clock … real` or `perf` in it *)
+              | "perf" NL block( step { step } )       (* counts its steps' work; no launch line, `session`, `perf` or `expect perf` in it, nor a step that waits on the wall clock: `clock … real`, `clock held`, `clock until`, `rotate`, `fold`, `background`, `await keyboard` *)
               | "expect" "perf" ( "query" IDENT | ( "built" | "evaluated" ) STRING ) ( "==" | "<=" ) NUMBER NL
                                                      (* a count of the last `perf` block *)
               | "expect" "no" "failures" NL           (* nothing failed that the test did not arrange *)
@@ -1967,10 +1973,15 @@ plan; a host carries none.
   `en-GB` prints `26 Sep 2026` and `13:02`, `de-CH` `1'234.5`. An app that wants a
   region's formats ships that region's table, which may be `{}` (it reads the base).
 - **The viewer's 12- or 24-hour choice applies**: `exactTime().formatLocale`'s
-  `-u-hc-h12` or `-u-hc-h23`, which Apple's hosts tell when the person set one. The
-  viewer's region does not otherwise change a format.
+  `-u-hc-h12` or `-u-hc-h23`, which Apple's hosts tell when the person set one. A
+  table whose own name forces a cycle (`en-u-hc-h23`) keeps it over the viewer's. A
+  table named with a Unicode extension (`de-u-ca-gregory`) formats as its language
+  and region (`de`); of the extension's keys only `hc` changes a format. The viewer's region does not otherwise change a format.
 - **Digits are the locale's own** (`ar-EG` and `fa` print their digits, `ar` Latin
-  ones), as `Intl` and Apple choose them. **Dates are Gregorian** in every locale
+  ones), as `Intl` and Apple choose them. **Money and percentages keep their own
+  symbols and grouping**, which CLDR sets apart from a number's (`de-AT` groups a
+  number with a no-break space but money with a period: `€ 1.234,50` beside
+  `1 234,5`). **Dates are Gregorian** in every locale
   (`Intl`'s `-u-ca-gregory`): `th`, `fa` and `ar-SA` print Gregorian years where
   their platforms default to another calendar.
 - **`formatDay`'s words** are CLDR's relative day names with a capital first letter
@@ -2146,7 +2157,10 @@ A relative path (`note/3`) has no base natively; write it from `/`. One to an ab
 app: natively it opens in the system browser (the Linux host has none and
 logs it), and on the web in a new
 browsing context (`target="_blank" rel="external noopener"`), so the app is
-still there when the reader comes back. On the web, `target="_self"` keeps
+still there when the reader comes back. A `rel` you write keeps its tokens; the
+host adds `noopener` (and `external` for an absolute URL's default target) only
+when they are missing, in any letter case (`rel="noreferrer"` gives
+`noreferrer external noopener`). On the web, `target="_self"` keeps
 such a link in the page (it replaces the app). `mailto:` and `tel:` links go
 to their handlers everywhere.
 
@@ -3520,7 +3534,11 @@ The web forwards the browser's metadata. AppKit and Linux intercept ordinary
 field edits and paste before applying them; AppKit's undo/redo responder
 commands are cancelable too. UIKit's delegate observes ordinary edits,
 but undo operations that bypass its delegate remain a host limit. Linux
-has no native field undo history. The Markdown editor's events are these,
+has no native field undo history. An edit in a field of Android's reader asks
+`beforeinput` first, with `insertText`, `insertCompositionText` or
+`deleteContentBackward`; `preventDefault()` keeps a cancelable edit out, and the
+field takes back the text from before. A caret move there that leaves the text
+unchanged queues `selectionchange`. The Markdown editor's events are these,
 over its source ([Markdown](#markdown-markup-format-select)).
 
 ```text
@@ -3650,10 +3668,11 @@ macOS, iOS and iPadOS with a hardware keyboard, Linux):
   a character is typed into the focused field, Backspace deletes, Enter
   commits an input (its `change`, when its value changed, as HTML's does)
   and then submits it (`submit`), breaks a textarea's line (a textarea has no
-  `submit`, as in HTML) or presses a button, Space presses a button (Enter
-  and Space press any element with a `press` handler as they do a button,
-  Enter alone a `role="link"`; give it `role="button"` to be announced as one),
-  Tab moves the focus, arrows move the caret; on the web arrows, Space and
+  `submit`, as in HTML) or presses a button, Space presses a button (Enter and
+  Space press any element with a `press` handler as they do a button, Enter alone
+  a `role="link"`; give it `role="button"` to be announced as one), on the painted
+  hosts Space toggles a focused checkbox or switch (its `press`, then `input` and
+  `change`; Enter does not), Tab moves the focus, arrows move the caret; on the web arrows, Space and
   the page keys also scroll the page or the focus's scroller (a native
   scroller does not scroll by key, so there is nothing there to prevent).
   On a native host a screen reader's step of an `input type="range"`
@@ -3671,7 +3690,10 @@ macOS, iOS and iPadOS with a hardware keyboard, Linux):
   without pressing (Left/Right, mirrored in RTL, or Up/Down with
   `aria-orientation="vertical"`), with Home/End reaching its ends. A `role="menu"`
   painted in the page moves by Up/Down and Home/End among its buttons, links
-  and `menuitem`s without pressing, and each item stays a Tab stop.
+  and `menuitem`s without pressing, and each item stays a Tab stop. On the painted
+  hosts, a link in a line of text (a `text` run with an `href`) takes
+  focus as on the web: the menu's arrows reach it, Tab stops on it, and Enter
+  follows it.
 - **Claiming a key.** An action run by a `key` event that calls the host
   command `preventDefault()` is the handler's `event.preventDefault()`: that
   default does not happen. Ancestors' handlers still hear the key, as they do
@@ -3924,6 +3946,13 @@ an `href` (the web's `<a>`, which `disabled` does not touch). Tab and Shift-Tab 
 and wrap on the web, macOS, iPadOS's hardware keyboard and Linux; tvOS's remote skips a
 negative value and keeps UIKit's geometric order.
 
+On the painted hosts (Linux, Windows, Android) a select, a range and a file control are
+Tab stops, and a press focuses each, as in Chrome. A date or time control is a stop only
+where its press opens a picker (the platform's, or the agent's); with none it takes no
+press or key. A focused file, date or time control takes Space and Enter as a click. Tab
+also scrolls the new focus into view: each scroller above it, then the page, moves only as far as it
+must, as `focus()` does in a browser.
+
 On the Mac which elements are stops by kind follows the person's Keyboard navigation
 setting (System Settings ▸ Keyboard), as in every Mac app. Off, the default, Tab moves
 between text fields and what takes keys of its own (a box that is no button with
@@ -3939,7 +3968,11 @@ button as Space does, before a dialog's default button, as Chromium presses a fo
 `<button>` on Enter. The web does that already, and other hosts ignore the property.
 A `tabindex` you write wins either way: `0` or more is always a stop, a negative one never. A button that
 `focus(id)` or `autofocus` reached while it is no stop still goes on to the next stop
-with Tab, and back to the one before with Shift-Tab. Under the agent the setting is the
+with Tab, and back to the one before with Shift-Tab. On the Mac, a fragment navigation takes
+the focus from a control of the page that is not a text control (its `blur` runs), and Tab and
+Shift-Tab then start at the fragment's target, as from HTML's sequential focus navigation
+starting point. Focus in a text control, in another session or in the containing app stays
+where it is. Under the agent the setting is the
 drive's, off unless it says `prefer keyboard-navigation true` (`state.focus.keyboardNavigation`
 reads it); a `type <id> key Tab` after that walks every control.
 
