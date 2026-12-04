@@ -444,7 +444,14 @@ impl Service {
                 d.saturating_duration_since(Instant::now())
             });
             match rx.recv_timeout(wait) {
-                Ok(e) => self.event(&e),
+                Ok(e) => {
+                    self.event(&e);
+                    // A send that `background` makes due carries the events queued behind it,
+                    // such as a startup the journal replays after it.
+                    for e in rx.try_iter() {
+                        self.event(&e);
+                    }
+                }
                 Err(mpsc::RecvTimeoutError::Timeout) => {}
                 Err(mpsc::RecvTimeoutError::Disconnected) => return self.dispatch(),
             }
@@ -573,6 +580,11 @@ impl Service {
                 return;
             }
             "navigation" => self.navigation(e, wall),
+            "background" => {
+                // Send now, not after the debounce: Android may stop the process.
+                self.due = Some(Instant::now());
+                return;
+            }
             "app.attributes" => {
                 self.globals = rules::attributes(&e["attributes"]).0;
                 return;

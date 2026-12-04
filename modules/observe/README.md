@@ -65,6 +65,8 @@ The attributes are a shape constructed in place. These follow Observe's rules:
 - keys starting with `expo.` and the keys `session.id` and `event.name` are dropped;
 - at most 128 attributes are kept.
 
+A service sends the rows it queues 5 seconds after the first of them, and at once when the app leaves the foreground: when the page hides on the web and Android, on `willResignActive` and `didEnterBackground` on iOS, and when the app hides on macOS. iOS holds a background task until that send ends, but it can still suspend the app first; what was not sent goes when the app runs again.
+
 On Apple, the local `recent` query reports `sent: true` only for rows acknowledged by the server. Rows skipped by configuration or sampling, or rejected without a retry, advance processing without reporting delivery.
 
 The web exporter drops queued rows when configuration, sampling or development mode prevents dispatch. It retains metadata only for the current session and sessions with queued rows. The tabs of an app share one queue in `localStorage`; one tab at a time sends it, holding a Web Lock, so each row is sent once.
