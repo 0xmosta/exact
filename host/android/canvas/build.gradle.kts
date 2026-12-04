@@ -75,7 +75,11 @@ android {
     // Gradle's default 512 MB worker holds.
     testOptions {
         unitTests.isIncludeAndroidResources = true
-        unitTests.all { it.maxHeapSize = "1g" }
+        unitTests.all {
+            it.maxHeapSize = "1g"
+            // `DetachedRequestsTest` reads exact2's kinds here: a change to them runs the tests again.
+            it.inputs.file("../../painted/src/presenter/requests.rs")
+        }
     }
 }
 

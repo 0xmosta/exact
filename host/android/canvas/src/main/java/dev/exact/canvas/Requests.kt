@@ -348,11 +348,10 @@ internal class Requests(private val activity: ExactActivity) {
     companion object {
         /**
          * The requests in [words] with no activity to act on them. No UI can open, so each request exact2 waits on is
-         * settled at once, by its id or by the call its kind answers through. exact2 keeps one left unanswered: a share
-         * is journaled only when a reader is made again, as dismissed, and a control whose picker has not answered
-         * opens no other. Process-owned waits still receive their cleanup, and the extensions, which outlive the
-         * activity, still answer their calls: one that needs an activity says so in its answer. What exact2 only tells
-         * is dropped. `DetachedRequestsTest` has a row for every kind.
+         * settled at once, by its id or by the call its kind answers through: nothing else would settle it.
+         * Process-owned waits still receive their cleanup, and the extensions, which outlive the activity, still answer
+         * their calls: one that needs an activity says so in its answer. What exact2 only tells is dropped.
+         * `DetachedRequestsTest` has a row for every kind.
          */
         fun detached(words: IntArray, module: ModuleSession? = ModuleSession.current) {
             var i = 0

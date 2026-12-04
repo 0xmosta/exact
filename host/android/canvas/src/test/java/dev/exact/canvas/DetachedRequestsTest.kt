@@ -1,5 +1,6 @@
 package dev.exact.canvas
 
+import java.io.File
 import java.lang.reflect.Modifier
 import org.json.JSONObject
 import org.junit.After
@@ -27,7 +28,7 @@ class DetachedRequestsTest {
         companion object {
             val heard = ArrayList<String>()
             @JvmStatic @Implementation fun __staticInitializer__() {}
-            @JvmStatic @Implementation fun answer(id: Int, answer: String?) { heard += "answer $id: $answer" }
+            @JvmStatic @Implementation fun answer(id: Int, answer: String?) { heard += if (answer == null) "cancel $id" else "answer $id: $answer" }
             @JvmStatic @Implementation fun refuseModule(id: Int, error: String, message: String?) { heard += "refused $id: $error" }
             @JvmStatic @Implementation fun presence(answer: String) { heard += "presence ${JSONObject(answer).getLong("call")}" }
             /** A send's answer carries its ticket; the list that follows it answers nothing. */
@@ -72,8 +73,8 @@ class DetachedRequestsTest {
         "OPEN" to Ask(string("https://example.com/"), "answer $ID: failed"),
         "SHARE" to Ask(intArrayOf(0b010) + string("") + string("A note") + string(""), "answer $ID: activity unavailable"),
         "SHOW_FILE" to Ask(string("app:/data/report.pdf") + string("Report"), "answer $ID: activity unavailable"),
-        // A picker answers null when it is dismissed; any text would be the control's new value.
-        "PICK" to Ask(intArrayOf(7) + string("date") + string("2026-12-04") + string("") + string("") + string("") + intArrayOf(0, 0), "answer $ID: null"),
+        // A picker is cancelled when it is dismissed: any text would be the control's new value.
+        "PICK" to Ask(intArrayOf(7) + string("date") + string("2026-12-04") + string("") + string("") + string("") + intArrayOf(0, 0), "cancel $ID"),
         "FILES" to Ask(intArrayOf(7, 0, 0), "answer $ID: file picker: activity unavailable"),
         "AUTH" to Ask(string("https://example.com/authorize") + string("https://example.com/callback") + string("state") + intArrayOf(0), "answer $ID: cancelled"),
         // The extensions outlive the activity and answer for themselves: here, that no module takes the call.
@@ -105,10 +106,14 @@ class DetachedRequestsTest {
     )
 
     @Test fun everyKindExact2WaitsOnIsAnsweredWithNoActivity() {
-        // The kinds are the reader's `Int` constants.
+        // The kinds are the reader's `Int` constants, one for each kind exact2 writes (`Request::kind`) but the
+        // desktop's file dialog, which is never sent to this reader.
         val kinds = Requests::class.java.declaredFields
             .filter { Modifier.isStatic(it.modifiers) && it.type == Int::class.javaPrimitiveType }
             .associate { it.name to it.getInt(null) }
+        val written = Regex("""Request::(\w+)\(.*\) => (\d+),""").findAll(File("../../painted/src/presenter/requests.rs").readText())
+            .filter { it.groupValues[1] != "FileDialog" }.map { it.groupValues[2].toInt() }.toList()
+        assertEquals("the reader has a constant for every kind exact2 writes", written.sorted(), kinds.values.sorted())
         assertEquals("every kind has a row in `asked`", kinds.keys.sorted(), asked.keys.sorted())
         val heard = asked.mapValues { (name, ask) ->
             Host.heard.clear()
