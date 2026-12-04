@@ -5,7 +5,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { hostname, tmpdir } from 'node:os';
 import { dirname, resolve } from 'node:path';
 import { engineTests, need, notApplicable } from './coverage.mjs';
-import { cdpBrowser, chromium, driveStore, exclusiveWebStore, launchFacts, removeDriveStore, suiteBrowser, webNeeds, quitBrowser, pollUntil } from './agent-launch.mjs';
+import { cdpBrowser, chromium, driveStore, exclusiveWebStore, launchFacts, removeDriveStore, suiteBrowser, webkitHome, webNeeds, quitBrowser, pollUntil } from './agent-launch.mjs';
 import { evaluateAgentRequest } from './agent-playwright.mjs';
 import { resolveApp } from './app.mjs';
 import { open, webFrame } from './agent.mjs';
@@ -712,6 +712,23 @@ test('suite owns contexts on one browser', async () => {
     }
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }, 45000);
+
+// Without the home, `kept` is made in ~/Library/WebKit/org.webkit.Playwright and stays there.
+notApplicable(process.platform === 'darwin' ? null : 'macOS only', { test: engineTest.webkit })(
+  "a persistent WebKit context given a home keeps its pages' origin-private files under it", async () => {
+  const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response('<!doctype html>', { headers: { 'content-type': 'text/html' } }) });
+  const home = mkdtempSync(resolve(tmpdir(), 'exact-webkit-home-'));
+  try {
+    const { webkit } = await import('playwright-core');
+    const context = await webkit.launchPersistentContext(home, webkitHome(home));
+    try {
+      const page = await context.newPage();
+      await page.goto(server.url.href);
+      await page.evaluate(async () => { await (await navigator.storage.getDirectory()).getDirectoryHandle('kept', { create: true }); });
+      expect([...new Bun.Glob('**/FileSystem/kept').scanSync({ cwd: home, onlyFiles: false })]).toHaveLength(1);
+    } finally { await context.close(); }
+  } finally { server.stop(true); rmSync(home, { recursive: true, force: true }); }
+}, 30000);
 
 test('the benchmark handles a missing initial page, retries navigation and closes Chrome on failures', () => {
   const dir = mkdtempSync(resolve(tmpdir(), 'exact-bench-close-'));
