@@ -45,6 +45,8 @@ try {
   });
   const mounted = await text('mount');
   check('chrome', 'mount cannot read', mounted === 'NotAllowedError: clipboard.readText: NotAllowedError: person-required', mounted);
+  const probed = await text('probe');
+  check('chrome', 'a browser with clipboard-read permission still has no probe', probed === 'NotSupportedError | NotSupportedError | NotSupportedError', probed);
   const supports = await text('supports');
   check('chrome', 'ClipboardItem.supports answers from the declaration', supports === 'image/png=true text/plain=true text/html=true image/svg+xml=false', supports);
   const pixel = { png: '255,0,0', 'png-bytes': '255,0,0', both: '255,0,0', apng: '0,255,0' };

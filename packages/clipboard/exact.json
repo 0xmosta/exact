@@ -3,7 +3,7 @@
   "name": "@exact/clipboard",
   "version": "1.0.0",
   "substitute": "implementation",
-  "grants": ["clipboard.read"],
+  "grants": ["clipboard.read", "clipboard.probe"],
   "shapes": {
     "ClipboardItem": {
       "record": {
@@ -26,6 +26,34 @@
     }
   },
   "names": [
+    {
+      "send": "has",
+      "contract": false,
+      "params": ["type"],
+      "options": {
+        "type": "string"
+      },
+      "answers": "bool",
+      "origin": "app",
+      "foreground": true,
+      "grants": ["clipboard.probe"],
+      "substitute": {
+        "unsupported": ["android", "linux", "terminal", "tvos", "web", "windows"]
+      }
+    },
+    {
+      "send": "changeCount",
+      "contract": false,
+      "params": [],
+      "options": {},
+      "answers": "string",
+      "origin": "app",
+      "foreground": true,
+      "grants": ["clipboard.probe"],
+      "substitute": {
+        "unsupported": ["android", "linux", "terminal", "tvos", "web", "windows"]
+      }
+    },
     {
       "send": "read",
       "contract": false,

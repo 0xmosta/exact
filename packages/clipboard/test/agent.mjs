@@ -34,8 +34,11 @@ for (const host of hosts.length ? hosts : ['web']) {
     await s.clock('data');
     const supports = (await texts(s)).supports;
     check(host, 'ClipboardItem.supports answers from the declaration', supports === 'image/png=true text/plain=true text/html=true image/svg+xml=false', supports);
-    const denied = (await texts(s)).mount;
+    const { mount: denied, probe } = await texts(s);
     check(host, 'mount cannot read', denied === 'NotAllowedError: clipboard.readText: NotAllowedError: person-required', denied);
+    check(host, 'probe on mount', host === 'web'
+      ? probe === 'NotSupportedError | NotSupportedError | NotSupportedError'
+      : probe === 'false | false | string', probe);
     let writes = 0, sha = {};
     for (const [kind, answer, landed] of KINDS) {
       await s.tap(kind);

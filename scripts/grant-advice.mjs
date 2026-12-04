@@ -31,7 +31,7 @@ export function grantLines(grants, table = readFileSync(resolve(ROOT, 'runner/sr
     return [...lines];
   };
   const targets = { 'auth.apple': '<client id>', 'auth.google': '<client id>', 'auth.passkey': '<rp id>', 'payment.apple-pay': '<merchant id>' };
-  const alone = ['browser.automation', 'clipboard.read', 'payment.google-pay', 'doc.keep'];
+  const alone = ['browser.automation', 'clipboard.read', 'clipboard.probe', 'payment.google-pay', 'doc.keep'];
   return grants.map((grant) => {
     if (grant.startsWith('device.')) return device(grant.slice('device.'.length));
     return [alone.includes(grant) ? grant : `${grant} ${targets[grant] ?? '<its target>'}`];

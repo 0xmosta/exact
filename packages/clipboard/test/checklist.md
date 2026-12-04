@@ -13,6 +13,17 @@ paste prompt. **Allow Paste** displays the seeded text. Tap **Copy with Contract
 and then **Paste**. The fixture displays “Contract copy” without another prompt.
 The agent round trip uses a private pasteboard and needs no system permission.
 
+## Clipboard probes with paste privacy enabled
+
+Copy external text, then open the fixture without tapping a control.
+The probe result reads `false | true | string` and the system shows no
+paste banner or alert. Repeat with an external screenshot and expect
+`true | false | string` if the screenshot has no plain-text alternative.
+On macOS, test with Paste from Other Apps set to Ask or with the [AppKit
+pasteboard privacy developer preview](https://developer.apple.com/documentation/updates/appkit#macOS-pasteboard-privacy)
+enabled for the fixture. Run the fixture without the agent or bind the real
+clipboard.
+
 ## macOS, the real pasteboard
 
 Run the fixture with `EXACT_DEVICE=real` (`bun exact.mjs agent macos`

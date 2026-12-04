@@ -275,6 +275,9 @@ every lander, and debt that is causing bugs.
 
 ## P2: improvements with a consumer or a measured cost
 
+- **Clipboard probes on Android** (#3239). Use `ClipboardManager.getPrimaryClipDescription()` for MIME types without fetching the clip.
+- **Clipboard probes on Windows** (#3239). Use `IsClipboardFormatAvailable` and `GetClipboardSequenceNumber` to check formats and changes without reading clipboard data.
+
 - **Android's frame-ring test can lose count** (2026-11-14). `WindowFramesTest.aFrameWrittenOverWhileItIsCopiedIsLostNeverTorn` has counted fewer than its 200,000 frames as read or lost (199,416 and 159,459) in full JVM runs on a loaded machine; the next run passed unchanged. Check the publication and drain ordering in `WindowFrames` and the test's completion condition.
 - Run `host/apple/inspect-gate.test.mjs` on a busy Mac. Both Swift package inspection tests exceeded Bun’s default five-second timeout and passed with a longer timeout, taking 9.8 and 15.4 seconds.
 - `contract`'s `package_designs::a_missing_package_design_watches_its_path_without_watching_the_package_tree` failed twice on 2026-11-14 in a full `cargo test --tests` on a Mac (`contract/cli/tests/it/package_designs.rs:134`) and passes alone. `asset_paths::svg_image_build_inputs_are_reported_to_cargo`, which runs itself as a child process, failed once the same way on the Mac (`contract/cli/tests/it/asset_paths.rs:404`); the whole `contract --test it` suite then passed three times running.

@@ -23,6 +23,14 @@ function reading(clipboard) {
   return { clip: implementation({ agent: true, clipboard, log: () => {}, files: { read: () => read } }), finish: () => { finish(); return new Promise(ok => setTimeout(ok)); } };
 }
 
+test('the browser and its agent substitute expose no clipboard probe', () => {
+  for (const agent of [true, false]) {
+    const clip = implementation({ agent, clipboard: { item: { 'text/plain': 'private' } } });
+    expect(clip.has).toBeUndefined();
+    expect(clip.changeCount).toBeUndefined();
+  }
+});
+
 test('a write that completes while an earlier one reads its file stays on the clipboard', async () => {
   const { clip, finish } = reading();
   const first = clip.write({ data: [{ 'image/png': 'app:/data/big.png' }] }, { request: 1 });

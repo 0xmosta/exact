@@ -207,7 +207,7 @@ const sourceTuple = (source) => {
   }
   return null;
 };
-const exactOnly = (source) => /^(#|surface\.read |surface\.write |device\.|runtime\.|auth\.|net\.dns-sd |process\.spawn |secret\.hold |env\.read login:|env\.launch |doc\.keep$|clipboard\.read$|browser\.automation$|payment\.google-pay$|payment\.apple-pay )/.test(source);
+const exactOnly = (source) => /^(#|surface\.read |surface\.write |device\.|runtime\.|auth\.|net\.dns-sd |process\.spawn |secret\.hold |env\.read login:|env\.launch |doc\.keep$|clipboard\.(read|probe)$|browser\.automation$|payment\.google-pay$|payment\.apple-pay )/.test(source);
 const entryMatchesSource = ([, source, grant, error]) => {
   if (grant === null) {
     return error !== null || exactOnly(source);

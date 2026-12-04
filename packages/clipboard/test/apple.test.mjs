@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
-test.skipIf(process.platform !== 'darwin')('macOS readText selects the same first plain-text item as read', () => {
+test.skipIf(process.platform !== 'darwin')('macOS clipboard reads and probes share representation rules', () => {
   const root = resolve(import.meta.dir, '../../..');
   mkdirSync(join(root, 'target'), { recursive: true });
   const out = mkdtempSync(join(root, 'target/clipboard-read-'));

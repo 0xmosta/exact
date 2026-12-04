@@ -7158,6 +7158,21 @@ returns clipboard items. Inspect `item.types` and call
 the 64 MiB and 64-million-pixel bounds. File access uses the app's ordinary
 file grants.
 
+On macOS and iOS, foreground data code can declare `clipboard.probe` to
+use `await has(type)` and `await changeCount()` without a press or a
+system paste alert. `has("text/plain")` checks for a representation that
+conforms to plain text. `has("image/png")` checks for PNG, TIFF or any
+other image type that ImageIO can decode for `read()`. Both checks use
+the formats advertised by individual pasteboard items.
+Other MIME types return false on Apple, including HTML and a URL with no
+plain-text representation.
+A later read can still fail if the pasteboard changes, access is refused,
+or the data cannot be decoded or exceeds the read limits.
+`changeCount()` returns an opaque string. Compare two values from the
+same session for equality only. Under the agent both methods use the
+session pasteboard by default. On other targets both reject
+`NotSupportedError`.
+
 On macOS, iOS and the web, a clipboard item can carry formatted text.
 Supply the plain-text alternative explicitly when writing for both rich and
 plain-text fields.

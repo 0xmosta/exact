@@ -55,6 +55,8 @@ public final class ClipboardModule: ExactPackage {
 
     public func later(_ name: String, _ args: [String: Any], preferred: Any?, reply: @escaping ([String: Any]) -> Void) {
         switch name {
+        case "has", "changeCount":
+            reply(probe(name, args))
         case "read", "readText":
             read(textOnly: name == "readText", reply: reply)
         case "write":
@@ -225,8 +227,6 @@ public final class ClipboardModule: ExactPackage {
         return items
     }
 
-    private func preferredImageType(_ item: ReadItem) -> String? { item.availableType(from: [.png, .tiff])?.rawValue }
-
     private func readFailure(text: Bool = false, loaded: Bool = false) -> FileRefusal {
         if #available(macOS 15.4, *), [.ask, .alwaysDeny].contains(board.accessBehavior) {
             return FileRefusal(code: "NotAllowedError", message: "pasteboard access was refused")
@@ -236,7 +236,9 @@ public final class ClipboardModule: ExactPackage {
     }
 
     private func types(_ item: ReadItem) -> [String] { item.types.map(\.rawValue) }
-    private func text(_ item: ReadItem, _ type: String) throws -> String? { item.string(forType: .init(type)) }
+    private func text(_ item: ReadItem, _ representation: Representation) throws -> String? {
+        item.string(forType: .init(representation.identifier))
+    }
     private func data(_ item: ReadItem, _ type: String) throws -> Data? { item.data(forType: .init(type)) }
     #else
     private var board: UIPasteboard? {
@@ -262,10 +264,6 @@ public final class ClipboardModule: ExactPackage {
         return types.enumerated().map { ReadItem(board: board, index: IndexSet(integer: $0.offset), types: $0.element, change: change) }
     }
 
-    private func preferredImageType(_ item: ReadItem) -> String? {
-        [UTType.png.identifier, UTType.tiff.identifier].first(where: item.types.contains)
-    }
-
     private func readFailure(text: Bool = false, loaded: Bool = false) -> FileRefusal {
         // UIKit returns nil without a reason when the person denies the paste.
         if !substituting && !loaded { return FileRefusal(code: "NotAllowedError", message: "pasteboard contents unavailable") }
@@ -274,14 +272,14 @@ public final class ClipboardModule: ExactPackage {
     }
 
     private func types(_ item: ReadItem) -> [String] { item.types }
-    private func text(_ item: ReadItem, _ type: String) throws -> String? {
+    private func text(_ item: ReadItem, _ representation: Representation) throws -> String? {
         try checkCurrent(item)
-        let value = item.board.values(forPasteboardType: type, inItemSet: item.index)?.first
+        let value = item.board.values(forPasteboardType: representation.identifier, inItemSet: item.index)?.first
         try checkCurrent(item)
         if let text = value as? String { return text }
         guard let value else { return nil }
         guard let bytes = value as? Data else { throw TextError.invalidEncoding }
-        return try Self.decodeText(bytes, type: type)
+        return try Self.decodeText(bytes, type: representation.format)
     }
     private func data(_ item: ReadItem, _ type: String) throws -> Data? {
         try checkCurrent(item)
@@ -295,7 +293,70 @@ public final class ClipboardModule: ExactPackage {
     }
     #endif
 
-    private static let imageTypes = Set(CGImageSourceCopyTypeIdentifiers() as! [String])
+    private static let imageTypes = Set((CGImageSourceCopyTypeIdentifiers() as! [String])
+        .compactMap { UTType($0) }.filter { $0.conforms(to: .image) })
+
+    // Use the resolved type for matching and the advertised identifier for lookup.
+    private typealias Representation = (identifier: String, format: UTType)
+
+    private static func imageType(_ types: [String]) -> Representation? {
+        var tiff: Representation?
+        var other: Representation?
+        for identifier in types {
+            guard let format = UTType(identifier) else { continue }
+            if format == .png { return (identifier, format) }
+            if format == .tiff {
+                tiff = tiff ?? (identifier, format)
+            } else if other == nil, imageTypes.contains(format) {
+                other = (identifier, format)
+            }
+        }
+        return tiff ?? other
+    }
+
+    private static func plainTextType(_ identifier: String) -> Representation? {
+        guard let format = UTType(identifier), format.conforms(to: .plainText) else { return nil }
+        return (identifier, format)
+    }
+
+    private func probe(_ name: String, _ args: [String: Any]) -> [String: Any] {
+        #if os(macOS)
+        let board = self.board
+        // Apple's alert-free detection example enumerates pasteboardItems. Each item's types are metadata.
+        // https://developer.apple.com/documentation/appkit/nspasteboard/changecount
+        // https://developer.apple.com/documentation/appkit/nspasteboarditem/detectedmetadata(for:)
+        // https://developer.apple.com/documentation/appkit/nspasteboarditem/types
+        #else
+        guard let board else { return ["error": "NotReadableError", "message": "private pasteboard unavailable"] }
+        // UIKit lists types(forItemSet:) among the APIs that avoid notifications and alerts.
+        // changeCount tracks edits and reactivation without fetching representations.
+        // https://developer.apple.com/documentation/uikit/uipasteboard#Using-pasteboards
+        // https://developer.apple.com/documentation/uikit/uipasteboard/changecount
+        #endif
+        if name == "changeCount" { return ["exact:answer": String(board.changeCount)] }
+        assert(name == "has")
+        guard let type = args["type"] as? String else {
+            return ["error": "TypeError", "message": "has takes a MIME type string"]
+        }
+        let offers: ([String]) -> Bool
+        switch type {
+        case "text/plain": offers = { $0.contains { Self.plainTextType($0) != nil } }
+        case "image/png": offers = { Self.imageType($0) != nil }
+        default: return ["exact:answer": false]
+        }
+        #if os(macOS)
+        // The board-wide type list can include AppKit conversions that no item advertises.
+        if let items = board.pasteboardItems {
+            return ["exact:answer": items.contains { offers(types($0)) }]
+        }
+        #else
+        if let items = board.types(forItemSet: nil) {
+            return ["exact:answer": items.contains(where: offers)]
+        }
+        if board.numberOfItems == 0 { return ["exact:answer": false] }
+        #endif
+        return ["error": "NotReadableError", "message": "pasteboard types unavailable"]
+    }
 
     private func read(textOnly: Bool, reply: @escaping ([String: Any]) -> Void) {
         readSerial += 1
@@ -334,12 +395,9 @@ public final class ClipboardModule: ExactPackage {
                         guard textBytes <= Self.mostText else { throw FileRefusal(code: "DataError", message: "text/plain is over 1 MiB") }
                         record["text/plain"] = text
                     }
-                    let offered = types(item)
-                    if let type = preferredImageType(item) ?? offered.first(where: {
-                        Self.imageTypes.contains($0) && UTType($0)?.conforms(to: .image) == true
-                    }), let format = UTType(type) {
-                        guard let data = try data(item, type) else { throw readFailure(loaded: !record.isEmpty || !records.isEmpty) }
-                        let (path, url) = try keepPNG(data, type: format, total: &imageBytes)
+                    if let image = Self.imageType(types(item)) {
+                        guard let data = try data(item, image.identifier) else { throw readFailure(loaded: !record.isEmpty || !records.isEmpty) }
+                        let (path, url) = try keepPNG(data, type: image.format, total: &imageBytes)
                         files.append(url)
                         record["image/png"] = path
                     }
@@ -358,19 +416,20 @@ public final class ClipboardModule: ExactPackage {
     }
 
     private func plainText(_ item: ReadItem, loaded: Bool = false) throws -> String? {
-        let plain = types(item).filter { UTType($0)?.conforms(to: .plainText) == true }
+        let plain = types(item).compactMap(Self.plainTextType)
         if plain.isEmpty { return nil }
-        let standard = UTType.utf8PlainText.identifier
+        let preferred = plain.filter { $0.format == .utf8PlainText }
+        let other = plain.filter { $0.format != .utf8PlainText }
         var invalid = false
-        for type in (plain.contains(standard) ? [standard] : []) + plain.filter({ $0 != standard }) {
+        for representation in preferred + other {
             do {
                 let value: String?
-                if type == UTType.utf16PlainText.identifier || type == UTType.utf16ExternalPlainText.identifier
-                    || type == "com.apple.traditional-mac-plain-text" {
-                    guard let bytes = try data(item, type) else { continue }
+                let (identifier, type) = representation
+                if type == .utf16PlainText || type == .utf16ExternalPlainText || type == Self.macRomanTextType {
+                    guard let bytes = try data(item, identifier) else { continue }
                     value = try Self.decodeText(bytes, type: type)
                 } else {
-                    value = try text(item, type)
+                    value = try text(item, representation)
                 }
                 if let value { return try boundedText(value) }
             } catch TextError.invalidEncoding {
@@ -383,8 +442,10 @@ public final class ClipboardModule: ExactPackage {
 
     private enum TextError: Error { case invalidEncoding }
 
-    static func decodeText(_ bytes: Data, type: String) throws -> String {
-        let wide = type == UTType.utf16PlainText.identifier || type == UTType.utf16ExternalPlainText.identifier
+    private static let macRomanTextType = UTType("com.apple.traditional-mac-plain-text")
+
+    static func decodeText(_ bytes: Data, type: UTType) throws -> String {
+        let wide = type == .utf16PlainText || type == .utf16ExternalPlainText
         guard bytes.count <= (wide ? 2 * mostText + 2 : mostText) else {
             throw FileRefusal(code: "DataError", message: "text/plain is over 1 MiB")
         }
@@ -392,13 +453,13 @@ public final class ClipboardModule: ExactPackage {
         if wide {
             guard bytes.count.isMultiple(of: 2) else { throw TextError.invalidEncoding }
             // External UTF-16 defaults to big endian. Native UTF-16 without a BOM uses host byte order.
-            if type == UTType.utf16ExternalPlainText.identifier || bytes.starts(with: [0xff, 0xfe]) || bytes.starts(with: [0xfe, 0xff]) {
+            if type == .utf16ExternalPlainText || bytes.starts(with: [0xff, 0xfe]) || bytes.starts(with: [0xfe, 0xff]) {
                 encoding = .utf16
             } else {
                 encoding = UInt16(littleEndian: 1) == 1 ? .utf16LittleEndian : .utf16BigEndian
             }
         } else {
-            encoding = type == "com.apple.traditional-mac-plain-text" ? .macOSRoman : .utf8
+            encoding = type == macRomanTextType ? .macOSRoman : .utf8
         }
         guard let string = String(data: bytes, encoding: encoding) else { throw TextError.invalidEncoding }
         return string

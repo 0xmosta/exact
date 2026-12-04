@@ -104,6 +104,23 @@ test('read returns ClipboardItems, omits absent representations and rejects a mi
   } finally { globalThis.__exact_module = before; }
 });
 
+test('probe bindings forward the MIME type and preserve the boolean and opaque token', async () => {
+  const before = globalThis.__exact_module;
+  globalThis.__exact_module = (body) => {
+    sent.push(body);
+    return Promise.resolve(body.send === 'has' ? false : 'clipboard-token');
+  };
+  try {
+    const { has, changeCount } = await load('ios');
+    expect(await has('image/png')).toBe(false);
+    expect(await changeCount()).toBe('clipboard-token');
+    expect(sent.map(({ send, args }) => [send, args])).toEqual([
+      ['has', { type: 'image/png' }],
+      ['changeCount', {}],
+    ]);
+  } finally { globalThis.__exact_module = before; }
+});
+
 test('native read responses carry a full MiB of escaped plain text', async () => {
   const { read, readText } = await load('ios');
   const text = '\u0001'.repeat(1 << 20);

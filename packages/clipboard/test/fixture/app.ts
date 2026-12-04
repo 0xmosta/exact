@@ -1,9 +1,9 @@
 import type { Answer, Sources } from './app.contract.d.ts';
-import { read, readText, write, writeText, ClipboardItem } from '@exact/clipboard';
+import { changeCount, has, read, readText, write, writeText, ClipboardItem } from '@exact/clipboard';
 
 // The suite writes the id `exact new` gave the app.
 export const appId = '__APP_ID__';
-export const grants = 'clipboard.read\nfs.read app:/tmp\nfs.write app:/tmp/copy';
+export const grants = 'clipboard.read\nclipboard.probe\nfs.read app:/tmp\nfs.write app:/tmp/copy';
 
 // An 8×8 red PNG carrying a `tEXt` chunk the sanitized write drops; an APNG whose default image (red) is not
 // part of its animation, frame 0 green and frame 1 blue; a PNG whose header declares 9000×9000 pixels; and the
@@ -20,6 +20,10 @@ const sources: Sources = {
   pasteText: async () => ({ text: await readText() }),
   readOnMount: async () => {
     try { await readText(); return { text: 'read on mount' }; } catch (e) { return { text: said(e) }; }
+  },
+  probeOnMount: async () => {
+    const answers = await Promise.allSettled([has('image/png'), has('text/plain'), changeCount()]);
+    return { text: answers.map((r, i) => r.status === 'rejected' ? r.reason.name : i === 2 ? typeof r.value : String(r.value)).join(' | ') };
   },
   supports: async () => ({ text: ['image/png', 'text/plain', 'text/html', 'image/svg+xml'].map(t => `${t}=${ClipboardItem.supports(t)}`).join(' ') }),
   copy: async ([kind], _store, storage) => {

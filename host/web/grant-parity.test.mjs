@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { createGrantSet, scopedGrantSet } from './grant-admission.js';
+import { coversPath, createGrantSet, rawGrantText, scopedGrantSet } from './grant-admission.js';
 import { hostFixtureFile } from './tests/glue-fixture.mjs';
 import { suiteBrowser } from '../../scripts/agent-launch.mjs';
 import { webCompiler } from '../web-js/module.mjs';
@@ -21,6 +21,13 @@ function normalized(spec) {
     return JSON.parse(result.stdout);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }
+
+test('the clipboard probe grant preserves file grants on the web', () => {
+  const spec = 'clipboard.probe\nfs.write app:/tmp/copy';
+  const set = createGrantSet(normalized(spec));
+  expect(rawGrantText(set)).toBe(spec);
+  expect(coversPath(set, 'fs.write', 'app:/tmp/copy/file.png')).toBe(true);
+});
 
 test('module-glue prepare accepts normalized formatting and exact-only grants', async () => {
   const set = createGrantSet(structuredClone(normalized('net.fetch https://api.example\nauth.session https://login.example')));

@@ -1,5 +1,13 @@
 # @exact/clipboard
 
+On macOS and iOS, foreground data code with the `clipboard.probe` grant can
+call `await has("image/png")` to decide whether to offer Paste Image. It
+checks which formats the clipboard advertises without fetching data or
+showing a paste alert. `await changeCount()` returns a string token. Compare
+tokens from the same session for equality only. The agent probes its session
+pasteboard by default. Other targets reject both calls with
+`NotSupportedError`.
+
 A Paste button sends a mutation whose data source declares `clipboard.read`.
 Call `await readText()` for the first plain-text item or `await read()` for the
 list of items. Each item has `types` and `getType(type)`. On Android, the
@@ -22,7 +30,7 @@ open stalls, queued items get a share of the remaining time. A second image
 read during the first rejects with `NotReadableError`. Provider-backed
 `readText()` has four workers of its own. Inline text needs no worker.
 
-An agent drive reads the text copied in its own session by default.
+An agent drive reads its own session pasteboard by default.
 
 See the [clipboard reference](../../docs/reference.md#clipboard-images) for
 writes, platform formats and the Apple paste permission (LLP 1133.006 D6–D7).

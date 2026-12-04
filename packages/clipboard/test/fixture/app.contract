@@ -21,6 +21,7 @@ component Fixture
   mutation wrote as shape Line
   resource supported = supports() as shape Line
   resource mounted = readOnMount() as shape Line
+  resource probed = probeOnMount() as shape Line
   action paste
     send wrote = copy("read")
   action openURL
@@ -46,6 +47,7 @@ component Fixture
       input aria-label="Paste with Return" submit=openURL testId="paste-key"
       text mounted.text testId="mount"
       text supported.text testId="supports"
+      text probed.text testId="probe"
       match wrote
         case some(w)
           text w.text testId="wrote"

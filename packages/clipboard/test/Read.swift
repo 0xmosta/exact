@@ -3,20 +3,30 @@ import ExactPackage
 import ImageIO
 import UniformTypeIdentifiers
 
+private final class PromisedText: NSObject, NSPasteboardItemDataProvider {
+    func pasteboard(_ pasteboard: NSPasteboard?, item: NSPasteboardItem, provideDataForType type: NSPasteboard.PasteboardType) {
+        preconditionFailure("the clipboard probe fetched a promised representation")
+    }
+}
+
 @main
 struct ReadTests {
     static func main() {
         let session = UUID().uuidString
+        let directory = URL(fileURLWithPath: CommandLine.arguments[0]).deletingLastPathComponent()
         let context = ExactPackageContext(agent: true, session: session, hostSession: session,
-                                          changed: { _ in }, log: { _ in }, now: { 0 }, file: { _ in nil })
+                                          changed: { _ in }, log: { _ in }, now: { 0 },
+                                          file: { directory.appendingPathComponent(String($0.dropFirst("app:/".count))) })
         let module = ClipboardModule(context: context)
         let board = NSPasteboard(name: .init("exact.agent.clipboard." + session))
         defer { board.releaseGlobally() }
 
-        func call(_ name: String) -> [String: Any] {
+        func call(_ name: String, _ args: [String: Any] = [:]) -> [String: Any] {
             var answer: [String: Any]?
-            module.later(name, [:], preferred: nil) { answer = $0 }
-            precondition(answer == nil, "clipboard \(name) must run off the main thread (#2302)")
+            module.later(name, args, preferred: nil) { answer = $0 }
+            if name == "read" || name == "readText" {
+                precondition(answer == nil, "clipboard \(name) must run off the main thread (#2302)")
+            }
             let end = Date(timeIntervalSinceNow: 10)
             while answer == nil && Date() < end { _ = RunLoop.main.run(mode: .default, before: end) }
             return answer!
@@ -78,8 +88,8 @@ struct ReadTests {
         let legacy = NSPasteboardItem()
         precondition(legacy.setData("café".data(using: .macOSRoman)!, forType: .init(legacyType)))
         check([legacy], ["café"])
-        precondition((try? ClipboardModule.decodeText(Data([0xff, 0x80]), type: UTType.utf8PlainText.identifier)) == nil)
-        precondition((try? ClipboardModule.decodeText(Data([0xff]), type: UTType.utf16PlainText.identifier)) == nil)
+        precondition((try? ClipboardModule.decodeText(Data([0xff, 0x80]), type: .utf8PlainText)) == nil)
+        precondition((try? ClipboardModule.decodeText(Data([0xff]), type: .utf16PlainText)) == nil)
         let pixels = CGContext(data: nil, width: 8, height: 4, bitsPerComponent: 8, bytesPerRow: 32,
                                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
         let jpeg = NSMutableData()
@@ -95,6 +105,67 @@ struct ReadTests {
         precondition(mixed.count == 1 && mixed[0].string(forType: .string) == "note")
         precondition(mixed[0].data(forType: .html) != nil && mixed[0].data(forType: .png) != nil)
         precondition(NSImage(data: mixed[0].data(forType: .tiff)!) != nil)
+
+        func binaryItem(_ bytes: Data, _ identifier: String) -> NSPasteboardItem {
+            let item = NSPasteboardItem()
+            precondition(item.setData(bytes, forType: .init(identifier)))
+            return item
+        }
+        // A 16×16 Windows cursor with a 32-bit bitmap and an empty transparency mask.
+        var cursor = Data([0, 0, 2, 0, 1, 0, 16, 16, 0, 0, 0, 0, 0, 0, 104, 4, 0, 0, 22, 0, 0, 0])
+        cursor.append(contentsOf: [40, 0, 0, 0, 16, 0, 0, 0, 32, 0, 0, 0, 1, 0, 32, 0])
+        cursor.append(Data(count: 24))
+        cursor.append(Data(repeating: 255, count: 16 * 16 * 4))
+        cursor.append(Data(count: 16 * 4))
+        let externalUTF16 = Data([0, 0xe9])
+        let uppercaseUTF16 = "PUBLIC.UTF16-EXTERNAL-PLAIN-TEXT"
+        let fixtures: [(String, [NSPasteboardItem], Set<String>)] = [
+            ("empty", [], []),
+            ("plain text", [item("text", plain)], ["text/plain"]),
+            ("PNG", [binaryItem(image.png, UTType.png.identifier)], ["image/png"]),
+            ("PNG with uppercase identifier", [binaryItem(image.png, "PUBLIC.PNG")], ["image/png"]),
+            ("JPEG", [binaryItem(jpeg as Data, UTType.jpeg.identifier)], ["image/png"]),
+            ("JPEG with uppercase identifier", [binaryItem(jpeg as Data, "PUBLIC.JPEG")], ["image/png"]),
+            ("Windows cursor", [binaryItem(cursor, "com.microsoft.cur")], []),
+            ("UTF-16 text with uppercase identifier", [binaryItem(externalUTF16, uppercaseUTF16)], ["text/plain"]),
+            ("text and image in separate items", [item("text", .string), binaryItem(image.png, UTType.png.identifier)], ["text/plain", "image/png"]),
+            ("URL alone", [item("https://example.org/", .URL)], []),
+            ("HTML alone", [item(html, .html)], []),
+        ]
+        func changeToken() -> String {
+            let reply = call("changeCount")
+            guard let token = reply["exact:answer"] as? String else { fatalError("changeCount: \(reply)") }
+            return token
+        }
+        let promised = NSPasteboardItem()
+        precondition(promised.setDataProvider(PromisedText(), forTypes: [.string]))
+        board.clearContents()
+        precondition(board.writeObjects([promised]))
+        precondition(call("has", ["type": "text/plain"])["exact:answer"] as? Bool == true)
+        var failures: [String] = []
+        for (name, items, expected) in fixtures {
+            let before = changeToken()
+            board.clearContents()
+            if !items.isEmpty { precondition(board.writeObjects(items)) }
+            let after = changeToken()
+            precondition(after != before, name)
+            let reply = call("read")
+            guard let records = reply["exact:answer"] as? [[String: String]] else {
+                failures.append("\(name): \(reply)")
+                continue
+            }
+            let readTypes = Set(records.flatMap(\.keys))
+            precondition(readTypes == expected, "\(name): \(readTypes)")
+            for type in ["text/plain", "image/png", "image/jpeg", "text/uri-list", "text/html"] {
+                let reply = call("has", ["type": type])
+                if reply["exact:answer"] as? Bool != readTypes.contains(type) {
+                    failures.append("\(name), \(type): \(reply)")
+                }
+            }
+            precondition(changeToken() == after, name)
+        }
+        precondition(failures.isEmpty, failures.joined(separator: "\n"))
+        check([binaryItem(externalUTF16, uppercaseUTF16)], ["é"])
         let full = String(repeating: "é", count: 524288)
         check([item(full, .string)], [full])
         board.clearContents()
