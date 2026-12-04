@@ -251,7 +251,16 @@ other absolute length, a percentage, a viewport length, `auto`,
 `env(-exact-<region>-inset-*)`, the safe area where the box is,
 `var(--exact-safe-area-inset-*)` (LLP 1123 D9), or a `calc()`, `min()`, `max()`
 or `clamp()` of these (`clamp(15px, env(safe-area-inset-bottom), 60px)`; LLP
-1001 §2). Anything else is `lower-attr-value`, with the kernel's reason.
+1001 §2). When an ordinary length row written directly as a whole string literal
+names an unknown dotted Forma token (`width="space.missing"`,
+`padding="space.card"`), the compiler reports `forma-unknown-token` at that
+literal; when building `app.contract` with neither `app.forma` nor an inline
+`theme`, the message directs you to `app.forma`'s `theme` block, and when
+building any other entry that loaded no app design, it states that no app design
+was loaded for this entry. Any other invalid length, row rewritten from
+`var(...)`, substituted component argument, specific authoring refusal, pre-fold
+declared name (such as a colour token refused as `forma-kind`), or name under a
+loaded library or unparsed package namespace keeps its own diagnostic.
 
 Viewport lengths are quoted CSS strings (`width="100vw"`), not Contract numbers.
 The ten supported spellings are `vw`, `vh`, `vmin`, `vmax`, `svw`, `svh`,
