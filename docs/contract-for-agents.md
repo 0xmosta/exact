@@ -5383,6 +5383,7 @@ route rendered so, `shell.html`, and `routes.json`, the route table in the plan'
 route's pattern, render policy and `notfound`. When the app has static media (`img`, `video`
 and `audio` sources, a `video` poster), `routes.json` also holds `mediaAssets`, each media
 file's content hash, and the render server writes the hashed URLs into the pages it renders.
+The output directory must be new, empty, or contain an earlier Exact web build, and must not itself be a symbolic link.
 A route whose render draws randomness
 (`crypto.getRandomValues` or `crypto.randomUUID`, for example) cannot be `render=build`, since
 its page would give every reader the same random values: the build fails, naming the route;
