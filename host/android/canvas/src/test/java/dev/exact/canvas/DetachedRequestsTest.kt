@@ -21,7 +21,8 @@ import org.robolectric.annotation.Implements
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [31], manifest = Config.NONE, shadows = [DetachedRequestsTest.Host::class])
 class DetachedRequestsTest {
-    /** exact2, as the reader reaches it with no owner: each call that settles something it waits on. */
+    /** exact2, as the reader reaches it with no owner: each call that settles something it waits on, with all that
+     * names what it settles. */
     @Implements(Native::class, isInAndroidSdk = false)
     class Host {
         companion object {
@@ -36,7 +37,7 @@ class DetachedRequestsTest {
                 if (answer.has("ticket")) heard += "activity ${answer.getLong("ticket")}: ${answer.getInt("status")}"
             }
             @JvmStatic @Implementation fun media(id: Int, slot: Int, generation: Int, session: Long, event: String, payload: String, state: String) {
-                heard += "media $id: $event: $payload"
+                heard += "media $id, slot $slot, generation $generation, session $session: $event: $payload"
             }
             @JvmStatic @Implementation fun journal(line: String) { heard += "journal: $line" }
             @JvmStatic @Implementation fun liftEnded(lift: Int, taken: Boolean) { heard += "lift $lift ended, taken $taken" }
@@ -81,7 +82,9 @@ class DetachedRequestsTest {
         // A check that is no person's act is refused before any authenticator is asked.
         "Presence" to Ask(string("""{"call":5}"""), "presence 5"),
         "Activity" to Ask(string("""{"ticket":6,"command":"unknown","args":[]}"""), "activity 6: 400"),
-        "VideoPictureInPicture" to Ask(intArrayOf(7, 1, 2, 3, 0), "media 7: pictureinpictureerror: activity unavailable"),
+        // Node 7's allocation, slot 1 of generation 2, in the session whose low word is 3 and high word 4.
+        "VideoPictureInPicture" to Ask(intArrayOf(7, 1, 2, 3, 4),
+            "media 7, slot 1, generation 2, session ${3L or (4L shl 32)}: pictureinpictureerror: activity unavailable"),
         // Node 7's box and finger, no service, its text, no URL, file, formatted text or picture, and lift 8.
         "Drag" to Ask(intArrayOf(7, 10, 20, 30, 40, 15, 25, 0) + string("A note") + string("") + intArrayOf(0) + string("") + intArrayOf(0, 8),
             "journal: drag: not begun: activity unavailable", "lift 8 ended, taken false"),
@@ -104,17 +107,23 @@ class DetachedRequestsTest {
         "WindowTitle" to Ask(string("Inbox")),
     )
 
-    /** Each variant's number on the wire, read from the arms of `Request::kind`: an arm that is not
-     * `Request::Name(…) => number,` fails the test. The desktop's file dialog is left out, as it is never sent to
-     * this reader. */
+    /** Each variant's number on the wire, read from the arms of `Request::kind`. An arm that is not
+     * `Request::Name(…) => number,` fails the test, and so does a variant with two arms or a number with two
+     * variants, where a row could not send the one request its variant writes. The desktop's file dialog is left
+     * out, as it is never sent to this reader. */
     private fun written(): Map<String, Int> {
         val arms = File("../../painted/src/presenter/requests.rs").readText()
             .substringAfter("fn kind(&self) -> i32 {", "").substringAfter("match self {", "").substringBefore("}")
         val arm = Regex("""Request::(\w+)(?:\(.*\))? => (\d+),""")
-        return arms.lines().map { it.trim() }.filter { it.isNotEmpty() && !it.startsWith("//") }.associate {
-            val read = arm.matchEntire(it) ?: throw AssertionError("an arm of `Request::kind` this test cannot read: $it")
-            read.groupValues[1] to read.groupValues[2].toInt()
-        } - "FileDialog"
+        val read = arms.lines().map { it.trim() }.filter { it.isNotEmpty() && !it.startsWith("//") }.map {
+            val parts = arm.matchEntire(it) ?: throw AssertionError("an arm of `Request::kind` this test cannot read: $it")
+            parts.groupValues[1] to parts.groupValues[2].toInt()
+        }
+        assertEquals("variants with more than one arm in `Request::kind`", emptySet<String>(),
+            read.groupBy { it.first }.filterValues { it.size > 1 }.keys)
+        assertEquals("numbers `Request::kind` gives more than one variant", emptySet<Int>(),
+            read.groupBy { it.second }.filterValues { it.size > 1 }.keys)
+        return read.toMap() - "FileDialog"
     }
 
     @Test fun everyKindExact2WaitsOnIsAnsweredWithNoActivity() {

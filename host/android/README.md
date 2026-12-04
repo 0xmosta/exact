@@ -646,8 +646,8 @@ transparent. The starting window still goes when the first frame is drawn (`Exac
 
 Every other call here goes from the reader into exact2. What an app asks of the platform goes the other way, and all
 of it takes one channel: exact2's presenter **queues a request and wakes the reader**, the reader **takes the queue
-and acts on the main thread**, and a request that has an answer is **answered or cancelled later by its id**. No
-capability has a call of its own.
+and acts on the main thread**, and a request that has an answer is **answered or cancelled later**: by its id, or
+by the call the table names for its kind. No capability has a call of its own to ask through.
 
 - **The wake** is the one the reader already waits on: the first descriptor of `Native.fds()` (the executor's, which
   a data source's replies also wake). A request does not wait for a paint: a haptic changes no pixel, and a frame may
@@ -660,8 +660,8 @@ capability has a call of its own.
   at 1 and are never reused.
 - **An answer** is `Native.answer(id, String?)` on exact2's thread (`Exact.answer`): the answer's text, or null when
   the request was cancelled. An id that waits for no answer changes nothing. When a reader is made again, exact2
-  cancels what the last one was asked and never answered, and tells the new one the state again. A few kinds answer
-  by a call of their own, which the table names: a package's picture (`Native.picture`), a presence check
+  cancels what the last one was asked and never answered, and tells the new one the state again. A few kinds are
+  answered through another call, which the table names: a package's picture (`Native.picture`), a presence check
   (`Native.presence`), a drag (`Native.liftBegan`, `Native.liftEnded`), a live activity (`Native.activities`) and a
   video's picture in picture (`Native.media`).
 

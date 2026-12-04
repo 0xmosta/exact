@@ -77,9 +77,18 @@ android {
         unitTests.isIncludeAndroidResources = true
         unitTests.all {
             it.maxHeapSize = "1g"
-            // The tests read files outside the module (exact2's request kinds, the drag cases, fixtures), which Gradle
-            // does not see change: asked for, they run, never taken as up to date or from the build cache.
-            it.outputs.upToDateWhen { false }
+            // The files outside the module that the tests read: a change to one runs them again.
+            it.inputs.files(
+                "../../painted/src/presenter/requests.rs",
+                "../../painted/tests/fonts/Inter-Regular.ttf",
+                "../../../plan/src/drag_html/cases.json",
+                "../../../scripts/fixtures/space.web.png",
+                "../../../scripts/fixtures/picker/every-tag.jpg",
+                "../../../scripts/fixtures/picker/oriented-gps.jpg",
+                "../../../apps/canvas-gallery/assets/ExposureSansOriginal03-Regular.ttf",
+                "../../../packages/camera/fixture/clip.mp4",
+                "../../../vendor/ibex/crates/ibex2/src/transport/testdata/distrusted/trusted-leaf.der",
+            )
         }
     }
 }
