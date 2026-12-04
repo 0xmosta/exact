@@ -831,6 +831,15 @@ fn active_translate_refuses_a_third_axis() {
             "{error}"
         );
     }
+    let error = contract::compile(
+        "component App\n  view\n    view\n      :active\n        translate = \"50vh\"\n",
+    )
+    .expect_err("viewport translate is not yet admitted");
+    let message = error.to_string();
+    assert!(
+        message.contains("x and optional y") && !message.contains("optional z"),
+        "{message}"
+    );
 }
 
 #[test]

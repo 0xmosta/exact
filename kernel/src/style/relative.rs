@@ -445,7 +445,7 @@ pub(crate) fn pixels_only(id: StyleId) -> bool {
     use StyleId::*;
     matches!(
         id,
-        StrokeWidth | StrokeDashoffset | TranslateZ | Perspective | TextStrokeWidth
+        StrokeWidth | StrokeDashoffset | Perspective | TextStrokeWidth
     )
 }
 
@@ -637,6 +637,17 @@ fn prepare_length_math(id: StyleId, text: &str) -> Result<PreparedLength, StyleV
 /// Dispatch a length by its final byte, after CSS whitespace. Viewport units
 /// share final bytes with cell and pixel lengths, so those try both parsers.
 pub(crate) fn prepare(id: StyleId, value: &StyleValue) -> Result<PreparedLength, StyleValueError> {
+    debug_assert!(
+        !matches!(
+            id,
+            StyleId::Translate
+                | StyleId::TranslatePercent
+                | StyleId::TranslateZ
+                | StyleId::PressTranslate
+                | StyleId::PressTranslatePercent
+        ),
+        "translate rows are handled by space::set_translation before relative::prepare"
+    );
     // A text style is a keyword, so no last byte tells it: every name and
     // alias begins `-` (LLP 1115 D3), which only a negative length shares.
     if let StyleValue::Text(text) = value {
@@ -886,6 +897,16 @@ mod tests {
             .flat_map(|s| [s.to_ascii_uppercase(), s]);
         let texts: Vec<String> = texts.iter().map(|t| t.to_string()).chain(styles).collect();
         for id in StyleId::ALL {
+            if matches!(
+                id,
+                StyleId::Translate
+                    | StyleId::TranslatePercent
+                    | StyleId::TranslateZ
+                    | StyleId::PressTranslate
+                    | StyleId::PressTranslatePercent
+            ) {
+                continue;
+            }
             for value in [
                 StyleValue::Auto,
                 StyleValue::Number(12.0),

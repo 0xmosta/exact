@@ -1249,6 +1249,9 @@ fn generate(schema: &Schema, digest: u64) -> String {
     // A length or number token's name is its value in the node's slice (LLP 1121 D7).
     w.push_str("        let measured = crate::style::theme::measured(id, value);\n        let value = measured.as_ref().unwrap_or(value);\n");
     w.push_str("        let metric = crate::style::metrics::of(id, value);\n        let Some(value) = metric.as_ref().map_or(Some(value), Option::as_ref) else { return Ok(()) };\n");
+    w.push_str(
+        "        if crate::style::space::set_translation(self, id, value)? { return Ok(()) }\n",
+    );
     w.push_str("        let (relative, converted) = crate::style::relative::prepare(id, value)?;\n        let value = converted.as_ref().unwrap_or(value);\n");
     writeln!(w, "        match id {{").unwrap();
     // Rows that convert alike share one conversion, then store by row: the

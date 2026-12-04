@@ -766,20 +766,15 @@ pub fn press_keyframes_css(text: &str) -> String {
                 );
             }
         } else if let Some(value) = declaration.strip_prefix("translate:") {
-            let Some((px, pct)) =
-                exact_kernel::style::space::translate(value.trim_end_matches(';'))
+            let Ok(translation) =
+                exact_kernel::style::space::translation(value.trim_end_matches(';'), false)
             else {
                 continue;
             };
             for (name, px, pct) in [
-                ("x", px.x, pct.x),
-                ("y", px.y, pct.y),
-                (
-                    "z",
-                    exact_kernel::style::space::translate_z(value.trim_end_matches(';'))
-                        .unwrap_or(0.0),
-                    0.0,
-                ),
+                ("x", translation.px.x, translation.percent.x),
+                ("y", translation.px.y, translation.percent.y),
+                ("z", translation.z, 0.0),
             ] {
                 push_text!(&mut out, "--exact-translate-{}:", name);
                 translate_axis(&mut out, px, pct);

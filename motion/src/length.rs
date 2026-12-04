@@ -5,7 +5,7 @@
 //! percentage, or a `calc()` of them (CSS Values 4 §10.1), held as px plus a
 //! percentage, which is how CSS interpolates it. The kernel reads the
 //! `translate` attribute with its own math functions (`exact_kernel`'s
-//! `space::translate`), which also take `min()`, `max()` and `clamp()` that
+//! `space::translation`), which also take `min()`, `max()` and `clamp()` that
 //! simplify to px plus a percentage; this grammar is `calc()`'s sums and
 //! products.
 

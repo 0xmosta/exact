@@ -380,8 +380,8 @@ impl NodeInst {
 pub(super) fn is_plain_2d_translate(s: &str) -> bool {
     !s.contains('(')
         && (1..=2).contains(&s.split_ascii_whitespace().count())
-        && exact_kernel::style::space::translate(s)
-            .is_some_and(|(_, percent)| percent == exact_kernel::style::Vec2::default())
+        && exact_kernel::style::space::translation(s, false)
+            .is_ok_and(|t| t.percent == exact_kernel::style::Vec2::default())
 }
 
 /// The string node `n`'s `prop` is bound to, when that binding is a literal.
