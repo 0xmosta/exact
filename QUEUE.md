@@ -15,6 +15,7 @@ ruling, and then those that wait for a device or for a Windows or Android sessio
 
 ## New
 
+- Web: a `dragleave` handler that unmounts two enclosing drop zones at once, with no exit animation, leaves the outer zone without its owed `dragleave` (`host/web/documents-glue.js:788`: `finish()` takes both visits out of the tracker before either handler runs, so retirement cannot find the outer one). Deliver owed leaves by taking one visit at a time. (#2790)
 - **End an ancestor's drop hover on macOS** (#2790 item 1, LLP 1094.001 D2). Send `dragleave` to the other entered zones when a descendant takes the drop in `FileDragMac.swift`.
 - **End an ancestor's drop hover on painted hosts and Windows** (#2790 item 1, LLP 1094.001 D2). Send `dragleave` to the other entered zones in `host/painted/src/presenter/file_drop.rs` and `host/windows/src/window/file_drop.rs`.
 - **End an ancestor's drop hover on UIKit and Android** (#2790 item 1, LLP 1094.001 D2). Send `dragleave` to the other entered zones when a descendant takes the drop.
