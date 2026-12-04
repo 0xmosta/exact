@@ -200,7 +200,7 @@ pub mod frames;
 mod glyphs;
 #[path = "canvas/gradient.rs"]
 mod gradient;
-#[cfg(target_os = "android")]
+#[cfg(any(target_os = "android", test))]
 #[path = "canvas/input.rs"]
 mod input;
 #[path = "canvas/plane.rs"]

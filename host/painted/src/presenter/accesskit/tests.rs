@@ -222,3 +222,39 @@ fn visibility_hidden_controls_are_omitted_and_reject_stale_set_value() {
         Some(&exact_runner::Value::Number(30.0))
     );
 }
+
+#[test]
+fn show_context_menu_request_dispatches_bare_contextmenu_without_pointer_state() {
+    let mut p = window(
+        r##"component App
+  state log = "none"
+  action opened(e: PointerEvent)
+    log = `${round(e.clientX)},${round(e.clientY)}@${e.offsetX},${e.offsetY}|${e.button}:${e.buttons}:${e.pressure}|${e.pointerType}#${e.pointerId}|${e.shiftKey}`
+  view
+    column padding="40px 24px"
+      column contextmenu=opened width=200 height=80
+        text "Message body"
+"##,
+    );
+    p.serve_overlays();
+    p.frame();
+    let mut tree = WindowTree::default();
+    let first = update(&mut tree, &mut p).unwrap();
+    let msg = first
+        .nodes
+        .iter()
+        .find(|(_, n)| {
+            n.label() == Some("Message body") && n.supports_action(Action::ShowContextMenu)
+        })
+        .expect("node supporting ShowContextMenu")
+        .0;
+
+    p.hold_modifier("ShiftLeft", true);
+    tree.action(&mut p, request(Action::ShowContextMenu, msg, None), 40.);
+    p.hold_modifier("ShiftLeft", false);
+
+    assert_eq!(
+        p.host().runner().slot("log"),
+        Some(&exact_runner::Value::str("0,0@0,0|0:0:0|mouse#1|false"))
+    );
+}

@@ -238,7 +238,21 @@ impl<D: DataSource> Presenter<D> {
             }
         }
         self.top.lift = source.map(|source| (source, x, y));
-        self.open_context_menu(menu, x, y, now_ms)
+        // Capture the record while the contact is still held, before
+        // `pointer_cancel` clears `pointer_held` or lets a handler move `id`.
+        // Button -1 and buttons 0 match Chromium's touch long-press
+        // `contextmenu` (`Button::kNoButton`, no button-down bit).
+        let record = menu
+            .as_ref()
+            .filter(|(_, _, hears)| *hears)
+            .and_then(|(id, _, _)| self.pointer_record_or_client(*id, x, y, -1, 0));
+        debug_assert!(
+            !menu.as_ref().is_some_and(|(_, _, hears)| *hears)
+                || !x.is_finite()
+                || !y.is_finite()
+                || record.is_some()
+        );
+        self.open_context_menu(menu, x, y, now_ms, record)
     }
 
     pub(in crate::presenter) fn arrange_hold_at(
@@ -274,17 +288,21 @@ impl<D: DataSource> Presenter<D> {
 
     /// The context menu a long press at (`x`, `y`) found, opened: what a
     /// finger held there opens when no drag takes it, and what an
-    /// assistive service's long click opens. Whether there was one.
+    /// assistive service's long click opens. A pointer long press supplies
+    /// its `PointerEvent` record; an assistive service passes `None` and
+    /// dispatches bare `Event::Contextmenu`. Whether there was one.
     pub(in crate::presenter) fn open_context_menu(
         &mut self,
         menu: Option<(ViewId, Option<String>, bool)>,
         x: f32,
         y: f32,
         now_ms: f64,
+        record: Option<exact_runner::PointerEvent>,
     ) -> bool {
         let Some((id, names, hears)) = menu else {
             return false;
         };
+        debug_assert!(x.is_finite() && y.is_finite());
         self.top.long_presses = self.top.long_presses.wrapping_add(1);
         if let Err(e) = self.pointer_cancel(now_ms) {
             self.host.log(e);
@@ -292,7 +310,8 @@ impl<D: DataSource> Presenter<D> {
         // The platform's own long-press click.
         self.request(Request::Haptic(Haptic::ImpactHeavy));
         if hears {
-            let error = self.host.dispatch_at(id, Event::Contextmenu, now_ms);
+            let event = record.map_or(Event::Contextmenu, Event::ContextmenuAt);
+            let error = self.host.dispatch_at(id, event, now_ms);
             if let Some(e) = error.or(self.after_commit()) {
                 eprintln!("exact: {e}");
             }

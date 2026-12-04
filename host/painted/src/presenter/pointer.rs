@@ -77,6 +77,26 @@ pub(crate) fn has_primary<D: DataSource>(p: &Presenter<D>) -> bool {
     p.pointer_held.is_some()
 }
 
+fn record_at(
+    offset: (f32, f32),
+    (x, y): (f32, f32),
+    (button, buttons): (i8, u8),
+    (kind, id): (PointerKind, u32),
+    held: exact_runner::KeyModifiers,
+) -> Option<PointerEvent> {
+    let label = kind.label();
+    let mut record = PointerEvent::parse(&format!(
+        "{},{},{button},{},{},{label},{id},{x},{y}",
+        offset.0,
+        offset.1,
+        buttons,
+        if buttons != 0 { 0.5 } else { 0.0 }
+    ))?;
+    // The modifiers held (gallery F20), as a `MouseEvent` has them.
+    record.held = held;
+    Some(record)
+}
+
 fn record_for<D: DataSource>(
     p: &mut Presenter<D>,
     view: ViewId,
@@ -89,17 +109,14 @@ fn record_for<D: DataSource>(
     let (ox, oy, _, _) = p.rect_of(view)?;
     let kernel = p.host.kernel();
     let (left, top, _, _) = exact_kernel::svg::scene::content_box(kernel, &kernel.node(view)?);
-    let label = kind.label();
-    let mut record = PointerEvent::parse(&format!(
-        "{},{},{button},{},{},{label},{id},{x},{y}",
-        x - ox - left,
-        y - oy - top,
-        buttons,
-        if buttons != 0 { 0.5 } else { 0.0 }
-    ))?;
-    // The modifiers held (gallery F20), as a `MouseEvent` has them.
-    record.held = p.modifiers();
-    Some(record)
+    let held = p.modifiers();
+    record_at(
+        (x - ox - left, y - oy - top),
+        (x, y),
+        (button, buttons),
+        (kind, id),
+        held,
+    )
 }
 
 fn finish_finger<D: DataSource>(
@@ -302,6 +319,19 @@ impl<D: DataSource> Presenter<D> {
         None
     }
 
+    fn primary_contact(&self) -> (PointerKind, u32) {
+        if self.pointer_held.is_some() {
+            (self.pointers.primary_kind, self.pointers.primary_id)
+        } else {
+            let id = if self.direct() {
+                self.pointers.primary_id.max(2)
+            } else {
+                1
+            };
+            (self.pointer_kind, id)
+        }
+    }
+
     /// The record of a viewport point as `view` sees it, from its content
     /// box, and the viewport point itself (`clientX`, LLP 1094 D11): the
     /// button that changed (DOM's number, -1 for none) and those held.
@@ -313,17 +343,31 @@ impl<D: DataSource> Presenter<D> {
         button: i8,
         buttons: u8,
     ) -> Option<PointerEvent> {
-        let (kind, id) = if self.pointer_held.is_some() {
-            (self.pointers.primary_kind, self.pointers.primary_id)
-        } else {
-            let id = if self.direct() {
-                self.pointers.primary_id.max(2)
-            } else {
-                1
-            };
-            (self.pointer_kind, id)
-        };
+        let (kind, id) = self.primary_contact();
         record_for(self, view, (x, y), button, buttons, kind, id)
+    }
+
+    /// Like [`Self::pointer_record`], but keeps the viewport point, contact
+    /// and modifiers with `(0, 0)` offsets when `view` has no painted box
+    /// (for instance a `visibility="hidden"` inline ancestor).
+    pub(super) fn pointer_record_or_client(
+        &mut self,
+        view: ViewId,
+        x: f32,
+        y: f32,
+        button: i8,
+        buttons: u8,
+    ) -> Option<PointerEvent> {
+        let contact = self.primary_contact();
+        record_for(self, view, (x, y), button, buttons, contact.0, contact.1).or_else(|| {
+            record_at(
+                (0.0, 0.0),
+                (x, y),
+                (button, buttons),
+                contact,
+                self.modifiers(),
+            )
+        })
     }
 
     pub(super) fn pointer_dispatch(

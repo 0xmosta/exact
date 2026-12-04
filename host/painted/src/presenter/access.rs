@@ -1258,7 +1258,7 @@ impl<D: DataSource> Presenter<D> {
                 let (x, y) = painted.center();
                 let menu = self.context_menu_at(x, y);
                 self.top.lift = None;
-                self.open_context_menu(menu, x, y, now_ms)
+                self.open_context_menu(menu, x, y, now_ms, None)
             }
             (act::DRAG, _) if node.flags & flag::DRAG != 0 && live(self) => {
                 self.access_drag(node.view, now_ms)

@@ -2872,7 +2872,9 @@ opens no menu. On a Mac and in a browser on one it comes on the button's down, a
 `pointerdown`.
 A Control-click there is a secondary click too: where a `contextmenu` or
 `contextPopover` answers it, it holds the primary button and Control, and
-nothing presses. A secondary click in a modal dialog reaches an ancestor's
+nothing presses. On Android, a recognized long press carries the held point in
+client and content-box coordinates with `button` -1, `buttons` 0, `pressure` 0
+and the contact's `pointerType`. A secondary click in a modal dialog reaches an ancestor's
 `contextmenu` behind it, but that ancestor's `contextPopover` stays shut,
 since the modal makes it inert; a press bubbling to an invoker behind the
 modal follows the same rule ([Events](#events)).
