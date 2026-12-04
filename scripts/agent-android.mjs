@@ -40,7 +40,7 @@ import { packageConfigs, sourceString } from '../js/bake/src/package-config.mjs'
 import { recordBuiltSettings } from '../js/bake/src/__exact_env.mjs';
 export { composeArgs } from './android-manifest.mjs';
 import { androidLibraryArgs, backupExcludeArgs, systemWidgets, carAppService, configMetaData, assembleWithManifestPermissions, extensionFactories, mlKitInitializer, fragmentPermissions, manifestFragment, withAppLinks, withProtocolHandlers, withMetaData, withAuthCallbacks } from './android-manifest.mjs';
-import { mavenRepositories, mavenRepositoryProvenance } from './android-maven.mjs';
+import { APP_ANDROID_LOCK_COMMAND, mavenRepositories, mavenRepositoryProvenance } from './android-maven.mjs';
 import { androidLinkFilters, androidLinkNotes } from './links.mjs';
 import { androidShareActivity } from './share-target.mjs';
 import { CHANNELS_RECEIVER, androidNotificationResources, googleServices } from './android-channels.mjs';
@@ -1200,7 +1200,7 @@ function assembleApk(app, env, profile, writeLocks, bundle, abis, dirs, androidP
 
 /** Where to run the lock-writing command, through the app's launcher or this repository. */
 export function androidLockCommand(app) {
-  if (existsSync(resolve(app.dir, 'exact.mjs'))) return `in ${quote(app.dir)}: bun exact.mjs android --write-locks`;
+  if (existsSync(resolve(app.dir, 'exact.mjs'))) return `in ${quote(app.dir)}: ${APP_ANDROID_LOCK_COMMAND}`;
   // The name alone finds only `apps/<name>`; any other directory is named in EXACT_APP_DIR, said in words
   // because a shell and PowerShell assign a variable differently.
   const root = resolve(READER, '../..'), named = resolve(app.dir) === resolve(root, 'apps', app.name);
