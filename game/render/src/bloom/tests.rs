@@ -165,6 +165,7 @@ fn bright_matches_its_reference_at_edges_odd_sizes_and_nonfinite_inputs() {
         let expected_view = expected.create_view(&Default::default());
         let mut encoder = gpu.device.create_command_encoder(&Default::default());
         targets.bright(
+            &gpu.device,
             &mut encoder,
             &pipelines,
             None,

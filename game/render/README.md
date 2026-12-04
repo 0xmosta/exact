@@ -341,11 +341,14 @@ Culling does not reduce CPU draw calls; measurements are in
 
 ## Forward variants for tiling GPUs
 
-The forward pipelines beyond the eight made at construction are made on first use
+All primitive forward pipelines compile lazily on first use
 (`Pipelines::forward_variant`), keyed by what the frame needs. Native renderers
 keep a uniform-driven fallback while a worker compiles a new live-settings
-variant. *Lean* compiles without the fill and local lights and the grid when no light or material uses
-them: their registers, unused, cost a mobile GPU most of its occupancy. *Early*
+variant; `wasm32` synchronously compiles the first variant in each class and
+the base eight keys (`0..8`), using the fallback for later variants in a class.
+*Lean* compiles without the fill and local lights and the grid when no light or
+material uses them: their registers, unused, cost a mobile GPU most of its
+occupancy. *Early*
 forces depth tests before shading (`SHADER_EARLY_DEPTH_TEST`) when no slot in the batch is
 fading, whose dither discards. *Uniform* reads a one-colour sky's irradiance and
 radiance without evaluating either. *Direct* ([below](#direct-frames)) draws a
@@ -829,15 +832,23 @@ slot (negative spacing). Uploads stay twelve floats per instance and there is no
 extra texture or pipeline. Non-grid materials skip the grid branch. The cubes
 bench explicitly disables fog/bloom to retain its effects-off fast path.
 
-Twenty primitive/effect pipelines compile at renderer startup: eight forward, two
-shadow, one sky, two tone, three bloom, three culling compute and the environment
-prefilter. This is startup work, not per-frame work. The
-model family is lazy: two shared shader modules and three shared pipeline layouts,
-with only the material/winding variants needed by arrived models. All four
-shadow/fog combinations for each used forward variant are prepared during asset
-delivery; changing effects during play never compiles a model pipeline. Declared
-content becomes Loaded independently; device readiness waits for preparation and
-texture uploads before drawing. Disabling effects skips their passes and releases their attachments.
+Engine render and compute pipelines (`forward`, `shadow`, `sky`, `sky_direct`,
+`tone`, `bloom`/`bright*`, `cull` compute, and `environment` prefilter and
+authored-map SH) and their shader modules compile lazily on first use rather
+than at renderer startup. The environment specular cube prefilter waits until
+a frame draws scene batches, while authored-map SH projection still runs for
+`frame.irradiance`. The model family is likewise lazy: two lazy shader modules
+and three shared pipeline layouts, compiling only the material/winding variants
+drawn or warmed by `Game::PREPARE` (which shares its per-frame warm-up budget
+across the environment prefilter, culling compute pipelines, and prepared model
+variants). `pipelineCreations` counts actual created pipelines across engine,
+culling, environment, water, model, outline, skinning, and quad pipelines,
+excluding look-frame diagnostic probes and ephemeral passes. Enabling an unused
+effect or crossing an even/odd bloom size parity after the ready frame compiles
+its pipeline on first use, which counts in `afterReady.pipelineCreations` and
+saves to the pipeline cache on submit. Declared content becomes Loaded
+independently; device readiness waits for preparation and texture uploads
+before drawing. Disabling effects skips their passes and releases their attachments.
 HDR/depth/bloom attachments grow in 64-pixel buckets; shrinking reuses them.
 Viewports and post-pass UVs respect logical size. Discarded 4× MSAA colour/depth
 attachments request transient storage (a no-op where unsupported). ACES-fitted

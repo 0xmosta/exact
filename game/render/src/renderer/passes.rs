@@ -282,7 +282,7 @@ impl<const ASSETS: bool> RendererWithAssets<ASSETS> {
             }
         } else {
             self.probe_variant(usize::from(group.mirrored));
-            bound.pipeline(pass, &self.pipelines.shadow[usize::from(group.mirrored)]);
+            bound.pipeline(pass, self.pipelines.shadow(&self.device, group.mirrored));
         }
         bound.group(pass, 1, camera);
     }
@@ -482,7 +482,7 @@ impl<const ASSETS: bool> RendererWithAssets<ASSETS> {
             pass.set_pipeline(if state.direct {
                 self.pipelines.sky_direct(&self.device)
             } else {
-                &self.pipelines.sky
+                self.pipelines.sky(&self.device)
             });
             pass.set_bind_group(0, &self.scene_binds[self.current], &[0]);
             pass.draw(0..3, 0..1);
@@ -701,6 +701,7 @@ impl<const ASSETS: bool> RendererWithAssets<ASSETS> {
         self.probe_note(|| Drew::Fixed("tone"));
         if let Some(bloom) = &self.bloom {
             let passes = bloom.encode(
+                &self.device,
                 &self.queue,
                 encoder,
                 &self.pipelines,
@@ -741,7 +742,7 @@ impl<const ASSETS: bool> RendererWithAssets<ASSETS> {
             multiview_mask: None,
         });
         viewport(&mut pass, state.size);
-        pass.set_pipeline(&self.pipelines.tone[usize::from(self.bloom.is_some())]);
+        pass.set_pipeline(self.pipelines.tone(&self.device, self.bloom.is_some()));
         if let Some(bloom) = &self.bloom {
             pass.set_bind_group(1, &bloom.binds[0], &[0]);
         }

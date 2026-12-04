@@ -10,6 +10,7 @@
 use crate::buffers::bytes;
 use exact_gpu::wgpu;
 use glam::Vec3;
+use std::sync::OnceLock;
 
 /// Cube face size and mip count: mip `m` is roughness `m / (MIPS - 1)`.
 pub(crate) const SIZE: u32 = 32;
@@ -21,13 +22,14 @@ pub(crate) struct EnvironmentLight {
     pub view: wgpu::TextureView,
     pub sampler: wgpu::Sampler,
     faces: Vec<wgpu::TextureView>,
-    pipeline: wgpu::RenderPipeline,
+    directions: bool,
+    pipeline: OnceLock<wgpu::RenderPipeline>,
     uniform: wgpu::Buffer,
     layout: wgpu::BindGroupLayout,
     bind: wgpu::BindGroup,
-    // The SH projection of authored maps, made with the first map.
-    sh_pipeline: Option<wgpu::ComputePipeline>,
-    module: wgpu::ShaderModule,
+    // The SH projection of authored maps, compiled on first encode with a map.
+    sh_pipeline: OnceLock<wgpu::ComputePipeline>,
+    module: OnceLock<wgpu::ShaderModule>,
     /// SH9 of an authored map, projected on the GPU; copied into the frame
     /// uniform's `irradiance` while the map lights the scene.
     pub sh: wgpu::Buffer,
@@ -55,11 +57,7 @@ pub(crate) struct EnvironmentLight {
 }
 
 impl EnvironmentLight {
-    pub fn new(
-        device: &wgpu::Device,
-        directions: bool,
-        cache: Option<&wgpu::PipelineCache>,
-    ) -> Self {
+    pub fn new(device: &wgpu::Device, directions: bool) -> Self {
         let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("game environment radiance"),
             size: wgpu::Extent3d {
@@ -178,52 +176,17 @@ impl EnvironmentLight {
             ..Default::default()
         });
         let bind = map_bind(device, &layout, &uniform, &placeholder, &map_sampler, &sh);
-        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("game environment prefilter"),
-            source: wgpu::ShaderSource::Wgsl(crate::pipeline::ENVIRONMENT.into()),
-        });
-        let pipeline = crate::perf::pipeline(|| {
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some("game environment prefilter"),
-                layout: Some(
-                    &device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-                        label: Some("game environment prefilter"),
-                        bind_group_layouts: &[Some(&layout)],
-                        immediate_size: 0,
-                    }),
-                ),
-                vertex: wgpu::VertexState {
-                    module: &module,
-                    entry_point: Some("vs"),
-                    buffers: &[],
-                    compilation_options: Default::default(),
-                },
-                fragment: Some(wgpu::FragmentState {
-                    module: &module,
-                    entry_point: Some("fs"),
-                    targets: &[Some(wgpu::TextureFormat::Rgba16Float.into())],
-                    compilation_options: wgpu::PipelineCompilationOptions {
-                        constants: &[("DIRECTIONS", if directions { 1.0 } else { 0.0 })],
-                        ..Default::default()
-                    },
-                }),
-                primitive: Default::default(),
-                depth_stencil: None,
-                multisample: Default::default(),
-                multiview_mask: None,
-                cache,
-            })
-        });
         Self {
             view,
             sampler,
             faces,
-            pipeline,
+            directions,
+            pipeline: OnceLock::new(),
             uniform,
             layout,
             bind,
-            sh_pipeline: None,
-            module,
+            sh_pipeline: OnceLock::new(),
+            module: OnceLock::new(),
             sh,
             sh_pending: false,
             sky_view: placeholder.clone(),
@@ -239,6 +202,87 @@ impl EnvironmentLight {
             irradiance: [0.; 36],
             updates: 0,
         }
+    }
+
+    /// Environment pipelines compiled so far (prefilter render + authored-map SH compute).
+    pub fn pipeline_count(&self) -> u64 {
+        u64::from(self.pipeline.get().is_some()) + u64::from(self.sh_pipeline.get().is_some())
+    }
+
+    /// Compile the prefilter render pipeline if not already built (for `Game::PREPARE`).
+    /// Returns true if compilation happened now.
+    pub fn warm_prefilter(
+        &self,
+        device: &wgpu::Device,
+        cache: Option<&wgpu::PipelineCache>,
+    ) -> bool {
+        if self.pipeline.get().is_some() {
+            return false;
+        }
+        let _ = self.prefilter_pipeline(device, cache);
+        true
+    }
+
+    fn module(&self, device: &wgpu::Device) -> &wgpu::ShaderModule {
+        self.module.get_or_init(|| {
+            device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("game environment prefilter"),
+                source: wgpu::ShaderSource::Wgsl(crate::pipeline::ENVIRONMENT.into()),
+            })
+        })
+    }
+
+    fn prefilter_pipeline(
+        &self,
+        device: &wgpu::Device,
+        cache: Option<&wgpu::PipelineCache>,
+    ) -> &wgpu::RenderPipeline {
+        self.pipeline.get_or_init(|| {
+            let module = self.module(device);
+            crate::perf::pipeline(|| {
+                device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                    label: Some("game environment prefilter"),
+                    layout: Some(
+                        &device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                            label: Some("game environment prefilter"),
+                            bind_group_layouts: &[Some(&self.layout)],
+                            immediate_size: 0,
+                        }),
+                    ),
+                    vertex: wgpu::VertexState {
+                        module,
+                        entry_point: Some("vs"),
+                        buffers: &[],
+                        compilation_options: Default::default(),
+                    },
+                    fragment: Some(wgpu::FragmentState {
+                        module,
+                        entry_point: Some("fs"),
+                        targets: &[Some(wgpu::TextureFormat::Rgba16Float.into())],
+                        compilation_options: wgpu::PipelineCompilationOptions {
+                            constants: &[("DIRECTIONS", if self.directions { 1.0 } else { 0.0 })],
+                            ..Default::default()
+                        },
+                    }),
+                    primitive: Default::default(),
+                    depth_stencil: None,
+                    multisample: Default::default(),
+                    multiview_mask: None,
+                    cache,
+                })
+            })
+        })
+    }
+
+    fn sh_pipeline(
+        &self,
+        device: &wgpu::Device,
+        cache: Option<&wgpu::PipelineCache>,
+    ) -> &wgpu::ComputePipeline {
+        self.sh_pipeline.get_or_init(|| {
+            let module = self.module(device);
+            sh_pipeline(device, &self.layout, module, cache)
+        })
     }
 
     /// Project a changed sky and queue its prefilter for the next `encode`.
@@ -265,9 +309,6 @@ impl EnvironmentLight {
             rebind = true;
         }
         if key != self.map {
-            if map.is_some() && self.sh_pipeline.is_none() {
-                self.sh_pipeline = Some(sh_pipeline(device, &self.layout, &self.module));
-            }
             self.map = key;
             self.key = None;
             self.prefiltered = None;
@@ -349,21 +390,28 @@ impl EnvironmentLight {
     }
 
     /// Render the pending prefilter: one small pass per face and mip, and an
-    /// authored map's SH projection.
+    /// authored map's SH projection. When `prefilter` is false (no engine scene
+    /// batches sample the specular cube), pending cube work waits until a frame
+    /// needs it while authored-map SH projection still runs for `frame.irradiance`.
     pub fn encode(
         &mut self,
+        device: &wgpu::Device,
+        cache: Option<&wgpu::PipelineCache>,
         encoder: &mut wgpu::CommandEncoder,
         timestamps: Option<&wgpu::QuerySet>,
+        prefilter: bool,
     ) -> bool {
         if std::mem::take(&mut self.sh_pending) {
+            let pipeline = self.sh_pipeline(device, cache);
             let mut pass = encoder.begin_compute_pass(&Default::default());
-            pass.set_pipeline(self.sh_pipeline.as_ref().unwrap());
+            pass.set_pipeline(pipeline);
             pass.set_bind_group(0, &self.bind, &[0]);
             pass.dispatch_workgroups(1, 1, 1);
         }
-        if !std::mem::take(&mut self.pending) {
+        if !prefilter || !std::mem::take(&mut self.pending) {
             return false;
         }
+        let pipeline = self.prefilter_pipeline(device, cache);
         let last = self.faces.len() - 1;
         for (i, face) in self.faces.iter().enumerate() {
             let timestamp_writes =
@@ -384,7 +432,7 @@ impl EnvironmentLight {
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
-            pass.set_pipeline(&self.pipeline);
+            pass.set_pipeline(pipeline);
             pass.set_bind_group(0, &self.bind, &[(i as u64 * STRIDE) as u32]);
             pass.draw(0..3, 0..1);
         }
@@ -397,6 +445,7 @@ fn sh_pipeline(
     device: &wgpu::Device,
     layout: &wgpu::BindGroupLayout,
     module: &wgpu::ShaderModule,
+    cache: Option<&wgpu::PipelineCache>,
 ) -> wgpu::ComputePipeline {
     crate::perf::pipeline(|| {
         device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
@@ -411,7 +460,7 @@ fn sh_pipeline(
             module,
             entry_point: Some("sh"),
             compilation_options: Default::default(),
-            cache: None,
+            cache,
         })
     })
 }
@@ -722,10 +771,10 @@ mod tests {
             .collect()
     }
     fn prefiltered(gpu: &exact_gpu::Gpu, directions: bool, e: &Environment) -> EnvironmentLight {
-        let mut light = EnvironmentLight::new(&gpu.device, directions, None);
+        let mut light = EnvironmentLight::new(&gpu.device, directions);
         light.prepare(&gpu.device, &gpu.queue, e, None);
         let mut encoder = gpu.device.create_command_encoder(&Default::default());
-        light.encode(&mut encoder, None);
+        light.encode(&gpu.device, None, &mut encoder, None, true);
         gpu.queue.submit([encoder.finish()]);
         light
     }
@@ -886,7 +935,7 @@ mod tests {
             &texels,
         );
         let view = texture.create_view(&Default::default());
-        let mut light = EnvironmentLight::new(&gpu.device, false, None);
+        let mut light = EnvironmentLight::new(&gpu.device, false);
         let source = || MapSource {
             rotation: 0.,
             view: &view,
@@ -901,7 +950,7 @@ mod tests {
             Some(source()),
         );
         let mut encoder = gpu.device.create_command_encoder(&Default::default());
-        light.encode(&mut encoder, None);
+        light.encode(&gpu.device, None, &mut encoder, None, true);
         gpu.queue.submit([encoder.finish()]);
         assert!(light.mapped());
         let up = sample(&gpu, &light, 0., &[Vec3::Y, -Vec3::Y]);
@@ -926,7 +975,7 @@ mod tests {
         };
         light.prepare(&gpu.device, &gpu.queue, &sky, Some(source()));
         let mut encoder = gpu.device.create_command_encoder(&Default::default());
-        light.encode(&mut encoder, None);
+        light.encode(&gpu.device, None, &mut encoder, None, true);
         gpu.queue.submit([encoder.finish()]);
         assert_eq!(light.updates, updates);
         // An animated intensity scales at sample time: nothing is filtered again.
@@ -940,7 +989,7 @@ mod tests {
             }),
         );
         let mut encoder = gpu.device.create_command_encoder(&Default::default());
-        light.encode(&mut encoder, None);
+        light.encode(&gpu.device, None, &mut encoder, None, true);
         gpu.queue.submit([encoder.finish()]);
         assert_eq!((light.updates, light.ambient_scale()), (updates, 2.5));
         // Removing it returns to the procedural sky.
@@ -953,11 +1002,11 @@ mod tests {
         let Some(gpu) = crate::test_device::device_or_skip(exact_gpu::fixture::device()) else {
             return;
         };
-        let mut light = EnvironmentLight::new(&gpu.device, false, None);
+        let mut light = EnvironmentLight::new(&gpu.device, false);
         let step = |light: &mut EnvironmentLight, e: &Environment| {
             light.prepare(&gpu.device, &gpu.queue, e, None);
             let mut encoder = gpu.device.create_command_encoder(&Default::default());
-            light.encode(&mut encoder, None);
+            light.encode(&gpu.device, None, &mut encoder, None, true);
             gpu.queue.submit([encoder.finish()]);
             light.updates
         };

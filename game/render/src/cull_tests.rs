@@ -697,7 +697,7 @@ fn cull_lists_preserve_model_slots_across_many_draw_groups() {
     use exact_gpu::wgpu;
     let Some(gpu) = gpu() else { return };
     let (device, queue) = (&gpu.device, &gpu.queue);
-    let mut cull = Cull::new(device, None);
+    let mut cull = Cull::new(device);
     let mut slots = Vec::new();
     for group in 0..72 {
         let start = slots.len() as u32;
@@ -775,7 +775,7 @@ fn cull_lists_preserve_model_slots_across_many_draw_groups() {
     );
     for iteration in 0..3 {
         let mut encoder = device.create_command_encoder(&Default::default());
-        assert!(cull.encode(&mut encoder, 0, None));
+        assert!(cull.encode(device, None, &mut encoder, 0, None));
         queue.submit([encoder.finish()]);
         let words = |buffer: &wgpu::Buffer| {
             crate::skinning::tests::read(&gpu, buffer, buffer.size())
@@ -855,7 +855,7 @@ fn posed_palettes_and_cull_slots_match_cpu_reference() {
     });
     skin.set(device, queue, &frame, &records).unwrap();
     skin.feed(queue, &world, &entities, true);
-    let mut cull = Cull::new(device, None);
+    let mut cull = Cull::new(device);
     cull.groups.push(Group {
         batch: 0,
         range: 0..72,
@@ -940,7 +940,7 @@ fn posed_palettes_and_cull_slots_match_cpu_reference() {
     );
     let mut encoder = device.create_command_encoder(&Default::default());
     skin.encode(&mut encoder, None);
-    assert!(cull.encode(&mut encoder, 0, None));
+    assert!(cull.encode(device, None, &mut encoder, 0, None));
     queue.submit([encoder.finish()]);
     let read = |b: &wgpu::Buffer| crate::skinning::tests::read(&gpu, b, b.size());
     let palette = read(&skin.palette.raw);

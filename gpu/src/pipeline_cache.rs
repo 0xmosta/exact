@@ -373,6 +373,9 @@ impl PipelineCache {
             if shared.save_metal(false) {
                 return;
             }
+            if self.handle.is_none() {
+                return;
+            }
             let added = work.saturating_sub(self.observed);
             self.observed = work;
             for disk in &mut shared.disk.lock().unwrap().disks {
@@ -602,6 +605,71 @@ mod tests {
         assert!(disk.writer.is_none());
         assert_eq!(disk.saved, 1);
         drop(disk);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn lazy_work_growth_snapshots_after_idle_frames_and_handleless_save_is_noop() {
+        let dir = directory();
+        let path = dir.join("lazy");
+        let mut disk = Disk::new(path.clone(), 42);
+        // Idle frames with zero new pipelines start no writer.
+        for _ in 0..2 {
+            disk.save(0, true, || {
+                panic!("zero added work must not start a writer")
+            });
+            assert!(disk.writer.is_none());
+        }
+        assert!(!path.exists());
+
+        // Lazy compilation on a later frame triggers a snapshot.
+        disk.save(3, true, || Some(b"frame-2".to_vec()));
+        disk.reap(true);
+        assert_eq!(disk.saved, 3);
+        assert_eq!(
+            unpack(&std::fs::read(&path).unwrap(), 42),
+            Some(&b"frame-2"[..])
+        );
+
+        // Steady frames do not rewrite; further lazy growth writes again.
+        disk.save(0, true, || panic!("steady work must not start a writer"));
+        assert!(disk.writer.is_none());
+        disk.save(2, true, || Some(b"frame-4".to_vec()));
+        disk.reap(true);
+        assert_eq!(disk.saved, 5);
+        assert_eq!(
+            unpack(&std::fs::read(&path).unwrap(), 42),
+            Some(&b"frame-4"[..])
+        );
+        drop(disk);
+
+        // Without a native handle or Metal archive, PipelineCache::save starts no writer.
+        if let Some(gpu) = crate::fixture::device_or_skip(crate::fixture::device()) {
+            let noop_path = dir.join("noop");
+            let shared = Arc::new(Shared {
+                _device: gpu.device.clone(),
+                identity: 0,
+                handle: None,
+                disk: Mutex::new(Persistence {
+                    disks: vec![Disk::new(noop_path.clone(), 42)],
+                    invalidated: false,
+                    #[cfg(any(target_os = "macos", target_os = "ios", target_os = "tvos"))]
+                    metal_work: None,
+                }),
+                #[cfg(any(target_os = "macos", target_os = "ios", target_os = "tvos"))]
+                metal: None,
+            });
+            let mut cache = PipelineCache {
+                handle: None,
+                shared: Some(shared.clone()),
+                observed: 0,
+            };
+            cache.save(4);
+            let state = shared.disk.lock().unwrap();
+            assert!(state.disks[0].writer.is_none());
+            assert_eq!(state.disks[0].attempts, 0);
+            assert!(!noop_path.exists());
+        }
         std::fs::remove_dir_all(dir).unwrap();
     }
 

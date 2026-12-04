@@ -67,8 +67,14 @@ impl<const ASSETS: bool> RendererWithAssets<ASSETS> {
         .expect("empty hooks cannot refuse")
     }
 
-    /// After the encoded frame's submit: map what it copied for reading.
+    /// After the encoded frame's submit: map what it copied for reading and
+    /// persist any newly compiled pipelines.
     pub(crate) fn submitted(&mut self) {
+        self.submitted_without_cache();
+        self.save_pipeline_cache();
+    }
+
+    pub(crate) fn submitted_without_cache(&mut self) {
         // A look keeps its saved levels until submission; it cannot validate
         // cache writes from an earlier, discarded live encoder.
         if let Some(cache) = self
@@ -83,6 +89,12 @@ impl<const ASSETS: bool> RendererWithAssets<ASSETS> {
         }
         self.pipelines.reap_specializations();
         self.cull.map_counts();
+    }
+
+    /// Snapshot the Vulkan pipeline cache when `handle` is present; Apple Metal
+    /// saves its shared `BinaryArchive` once per submit in `exact-gpu` after
+    /// all canvases and `warm_prepared` finish.
+    pub(crate) fn save_pipeline_cache(&mut self) {
         if self.pipelines.cache.handle.is_some() {
             let work = self.residency_work().pipeline_creations;
             self.pipelines.cache.save(work);
@@ -398,7 +410,14 @@ impl<const ASSETS: bool> RendererWithAssets<ASSETS> {
             hull_instances: 0,
             hull_triangles: 0,
         };
-        if self.environment.encode(encoder, frame.timestamps) {
+        let has_scene_batches = self.batches.iter().any(|b| !b.slots.is_empty());
+        if self.environment.encode(
+            &self.device,
+            self.pipelines.cache.handle.as_ref(),
+            encoder,
+            frame.timestamps,
+            has_scene_batches,
+        ) {
             self.mark(timing::ENVIRONMENT);
         }
         if self.environment.mapped() {
@@ -427,7 +446,13 @@ impl<const ASSETS: bool> RendererWithAssets<ASSETS> {
         if self.occluding {
             self.encode_occluders(encoder);
         }
-        self.cull_drew = self.cull.encode(encoder, self.current, frame.timestamps);
+        self.cull_drew = self.cull.encode(
+            &self.device,
+            self.pipelines.cache.handle.as_ref(),
+            encoder,
+            self.current,
+            frame.timestamps,
+        );
         if self.cull_drew && frame.timestamps.is_some() {
             self.mark(timing::CULL);
         }

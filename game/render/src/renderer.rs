@@ -42,7 +42,7 @@ pub(crate) struct Mesh {
     pub(crate) boxed: bool,
 }
 
-/// Persistent GPU arenas, tick history and draw lists; model pipelines compile on first use.
+/// Persistent GPU arenas, tick history and draw lists; engine pipelines compile on first use.
 /// Storage capacity is declared by `STORAGE_BINDINGS`; uses 4× MSAA HDR and WebGPU.
 pub struct RendererWithAssets<const ASSETS: bool> {
     pub(crate) device: wgpu::Device,
@@ -207,7 +207,7 @@ impl<const ASSETS: bool> RendererWithAssets<ASSETS> {
             Some((start..at, mirrored))
         })
     }
-    /// Compile effect pipelines for this output format and retain the device/queue.
+    /// Retain the device and queue for this output format; engine pipelines compile on first use.
     /// Draw targets must match this format; RGBA/BGRA unorm and sRGB are supported.
     /// Particle capacity prepares with emitters; asset arenas may compact retired spans.
     /// Whether a frame that needs no HDR image draws tonemapped straight into the
@@ -299,8 +299,7 @@ impl<const ASSETS: bool> RendererWithAssets<ASSETS> {
             wgpu::BufferUsages::STORAGE,
             "game attachment matrices",
         );
-        let environment =
-            crate::ibl::EnvironmentLight::new(device, false, pipelines.cache.handle.as_ref());
+        let environment = crate::ibl::EnvironmentLight::new(device, false);
         let lights = crate::lights::Lights::new(device);
         let retained_binds = scene_binds(
             device,
@@ -313,7 +312,7 @@ impl<const ASSETS: bool> RendererWithAssets<ASSETS> {
             &environment,
             &lights,
         );
-        let cull = crate::cull::Cull::new(device, pipelines.cache.handle.as_ref());
+        let cull = crate::cull::Cull::new(device);
         let culled_key = (cull.compacted.raw.clone(), cull.binding());
         let culled_binds = scene_binds(
             device,

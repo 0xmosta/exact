@@ -156,6 +156,12 @@ struct Shafts {
 }
 
 impl Passes {
+    /// Water pipelines compiled so far (surface from below/above and shafts).
+    pub fn pipeline_count(&self) -> u64 {
+        self.surface.iter().filter(|p| p.is_some()).count() as u64
+            + u64::from(self.shafts.is_some())
+    }
+
     /// Make what this frame draws: the surface's pipeline from `side` (Some
     /// above, with water), the shafts' and their bindings over `targets` when
     /// `shafts`.

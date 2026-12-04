@@ -1059,7 +1059,7 @@ impl<G: Game, P: Executor, const ASSETS: bool, H: crate::Hooks> WorldSurface<G, 
         let Some((renderer, _)) = &mut self.render else {
             return;
         };
-        renderer.submitted();
+        renderer.submitted_without_cache();
         if let Some(report) = &mut self.perf.reporting {
             report.submitted();
         }
@@ -1070,6 +1070,7 @@ impl<G: Game, P: Executor, const ASSETS: bool, H: crate::Hooks> WorldSurface<G, 
             renderer.warm_prepared(G::PREPARE);
             self.perf.keep_pipeline_time(!self.perf.live);
         }
+        renderer.save_pipeline_cache();
         let frame = self.sim.as_mut().map_or(0, Sim::trace_frame);
         if let Some(timing) = &mut self.gpu_timing {
             timing.submitted(&renderer.queue, timed, frame);

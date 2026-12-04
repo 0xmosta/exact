@@ -38,7 +38,7 @@ impl<const ASSETS: bool> RendererWithAssets<ASSETS> {
             .write(&self.queue, &self.local_plan.views);
         while self.local_culls.len() < views.div_ceil(crate::cull::VIEWS) as usize {
             self.local_culls.push(LocalCull {
-                cull: Cull::new(&self.device, self.pipelines.cache.handle.as_ref()),
+                cull: Cull::new_sharing(&self.device, &self.cull),
                 binds: None,
             });
         }
@@ -181,7 +181,13 @@ impl<const ASSETS: bool> RendererWithAssets<ASSETS> {
         }
         for local in &self.local_culls {
             if !local.cull.groups.is_empty() {
-                local.cull.encode(encoder, self.current, None);
+                local.cull.encode(
+                    &self.device,
+                    self.pipelines.cache.handle.as_ref(),
+                    encoder,
+                    self.current,
+                    None,
+                );
             }
         }
     }

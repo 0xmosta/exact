@@ -159,6 +159,7 @@ impl BloomTargets {
 
     pub fn encode(
         &self,
+        device: &wgpu::Device,
         queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
         pipelines: &Pipelines,
@@ -184,12 +185,19 @@ impl BloomTargets {
             data[(6 + i) * 64 + 1] = sizes[i + 1].1 as f32;
         }
         queue.write_buffer(&self.sampling, 0, crate::buffers::bytes(&data));
-        let split = self.bright(encoder, pipelines, timestamps, size, &self.levels[0]);
+        let split = self.bright(
+            device,
+            encoder,
+            pipelines,
+            timestamps,
+            size,
+            &self.levels[0],
+        );
         for (i, &size) in sizes.iter().enumerate().take(count).skip(1) {
             let bind = &self.binds[i - 1];
             self.pass(
                 encoder,
-                &pipelines.bloom[0],
+                pipelines.bloom(device, false),
                 i,
                 bind,
                 false,
@@ -202,7 +210,7 @@ impl BloomTargets {
         for i in (0..count - 1).rev() {
             self.pass(
                 encoder,
-                &pipelines.bloom[1],
+                pipelines.bloom(device, true),
                 i,
                 &self.binds[i + 1],
                 true,
@@ -220,6 +228,7 @@ impl BloomTargets {
     /// reference's single pass. Whether it took two.
     pub(crate) fn bright(
         &self,
+        device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
         pipelines: &Pipelines,
         timestamps: Option<&wgpu::QuerySet>,
@@ -262,7 +271,7 @@ impl BloomTargets {
             draw(
                 encoder,
                 &[attach(&self.split[0]), attach(&self.split[1])],
-                &pipelines.bright_split,
+                pipelines.bright_split(device),
                 &self.source,
                 (half.0 + 2, half.1 + 2),
                 (true, false),
@@ -270,7 +279,7 @@ impl BloomTargets {
             draw(
                 encoder,
                 &[attach(target)],
-                &pipelines.bright_join,
+                pipelines.bright_join(device),
                 &self.join,
                 half,
                 (false, true),
@@ -279,7 +288,7 @@ impl BloomTargets {
             draw(
                 encoder,
                 &[attach(target)],
-                &pipelines.bright,
+                pipelines.bright(device),
                 &self.source,
                 half,
                 (true, true),

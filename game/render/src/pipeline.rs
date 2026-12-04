@@ -1,194 +1,22 @@
+mod models;
+mod shaders;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests;
+#[cfg(not(target_arch = "wasm32"))]
+mod workers;
+
+pub(crate) use models::ModelPipelines;
+pub(crate) use shaders::*;
+
 use crate::Vertex;
 use exact_gpu::wgpu;
-use std::sync::OnceLock;
+use std::sync::{
+    atomic::{AtomicU64, Ordering},
+    Arc, OnceLock,
+};
 
-/// Packed shader pieces (build.rs strips comments, keeping line numbers). Each
-/// assembled module is a list of these, never an edited string.
-macro_rules! piece {
-    ($name:literal) => {
-        include_str!(concat!(env!("OUT_DIR"), "/", $name, ".wgsl"))
-    };
-}
-const FRAME: &str = piece!("frame");
-/// A quad module as build.rs assembled and validated it (quads.rs): `base`
-/// `particle` (dots) or `sprite` (textured quads), `kind` `plain`, `soft`,
-/// `count` or `soft_count` (a look frame's probe variants), at `samples` 1 or 4.
-pub(crate) fn quad_module(base: &str, kind: &str, samples: u32) -> &'static str {
-    macro_rules! quads {
-        ($($name:literal)*) => {
-            match format!("{base}_{kind}_{samples}").as_str() {
-                $($name => include_str!(concat!(env!("OUT_DIR"), "/quad/", $name, ".wgsl")),)*
-                other => unreachable!("no quad module {other}"),
-            }
-        };
-    }
-    quads!(
-        "particle_plain_1" "particle_soft_1" "particle_count_1" "particle_soft_count_1"
-        "sprite_plain_1" "sprite_soft_1" "sprite_count_1" "sprite_soft_count_1"
-        "particle_plain_4" "particle_soft_4" "particle_count_4" "particle_soft_count_4"
-        "sprite_plain_4" "sprite_soft_4" "sprite_count_4" "sprite_soft_count_4"
-    )
-}
-/// Every quad module, as the renderer compiles it.
-#[cfg(test)]
-fn quad_sources() -> Vec<String> {
-    let mut out = Vec::new();
-    for samples in [1, 4] {
-        for base in ["particle", "sprite"] {
-            for kind in ["plain", "soft", "count", "soft_count"] {
-                out.push(quad_module(base, kind, samples).to_string());
-            }
-        }
-    }
-    out
-}
-pub(crate) const OCCLUSION: &str = piece!("occlusion");
-pub(crate) const SHADOW_SEED: &str = piece!("shadow_seed");
-
-/// The occlusion pass's depth-only vertex shader (occlusion.rs).
-pub(crate) fn occluder_source() -> String {
-    [FRAME, TRANSFORM, piece!("occluder")].concat()
-}
-const TRANSFORM: &str = piece!("transform");
-const SHADOW_SAMPLE: &str = piece!("shadow_sample");
-const NO_SHADOW_SAMPLE: &str = piece!("no_shadow_sample");
-const IBL: &str = piece!("ibl");
-const FORWARD: &str = piece!("forward");
-const LIGHTS: &str = piece!("lights");
-const FADE: &str = piece!("fade");
-const TONE: &str = piece!("tone");
-const MODEL: &str = piece!("model");
-const CAUSTICS: &str = piece!("caustics");
-/// The water's surface and its shafts (water.rs).
-pub(crate) fn water_source() -> String {
-    [FRAME, TONE, piece!("sky"), CAUSTICS, piece!("water")].concat()
-}
-pub(crate) fn shafts_source() -> String {
-    [FRAME, CAUSTICS, piece!("shafts")].concat()
-}
-/// The environment prefilter, a standalone module (ibl.rs).
-pub(crate) const ENVIRONMENT: &str = piece!("environment");
-
-/// frame.wgsl's declaration of the surface colour's float, and its half
-/// precision form, which caps a specular peak at 2048 to keep it finite.
-const SHADING_F32: &str = "alias shading = f32; const SHADING_LIMIT = 3.0e38;";
-const SHADING_F16: &str = "alias shading = f16; const SHADING_LIMIT = 2048.0;";
-/// A forward module with its surface colour arithmetic in half precision, for
-/// a device with SHADER_F16: a mobile GPU runs it at twice the rate in half the
-/// registers. Positions, depth, directions and shadows stay f32 (frame.wgsl).
-pub(crate) fn half_precision(source: &str) -> String {
-    assert!(
-        source.contains(SHADING_F32),
-        "a forward module declares `shading`"
-    );
-    format!("enable f16;\n{}", source.replace(SHADING_F32, SHADING_F16))
-}
-
-/// `early`: with the forced-early-depth entry points (`forward_early.wgsl`), which
-/// need the device's SHADER_EARLY_DEPTH_TEST.
-fn primitive_sources(early: bool) -> [String; 5] {
-    let forward_early = if early { piece!("forward_early") } else { "" };
-    [
-        [
-            FRAME,
-            CAUSTICS,
-            TRANSFORM,
-            SHADOW_SAMPLE,
-            IBL,
-            FADE,
-            LIGHTS,
-            TONE,
-            FORWARD,
-            forward_early,
-        ]
-        .concat(),
-        [FRAME, TRANSFORM, FADE, piece!("shadow")].concat(),
-        [FRAME, TONE, piece!("sky")].concat(),
-        [FRAME, TONE, piece!("tonemap")].concat(),
-        [FRAME, piece!("bloom")].concat(),
-    ]
-}
-
-/// The PBR module with the forced-early-depth entry points.
-#[cfg(test)]
-pub(crate) fn early_forward_source() -> String {
-    primitive_forward_source(true)
-}
-#[cfg(test)]
-pub(crate) fn primitive_forward_source(early: bool) -> String {
-    primitive_sources(early)[0].clone()
-}
-
-#[cfg(test)]
-pub(crate) fn shader_sources() -> Vec<String> {
-    let [a, b, c, d, e] = primitive_sources(false);
-    let models = [model_source(false), model_source(true)];
-    let [f, g] = models;
-    let mut all = vec![
-        a,
-        b,
-        c,
-        d,
-        e,
-        f,
-        g,
-        cull_source(),
-        ENVIRONMENT.into(),
-        outline_source(),
-        SHADOW_SEED.into(),
-        water_source(),
-        depth_source(&shafts_source(), 1),
-        shafts_source(),
-    ];
-    all.extend(quad_sources());
-    all
-}
-
-/// Frustum culling reuses the scene's transform bindings (0-5) in compute.
-pub(crate) fn cull_source() -> String {
-    [FRAME, TRANSFORM, piece!("cull")].concat()
-}
-
-#[cfg(test)]
-pub(crate) fn model_source(shadow: bool) -> String {
-    model_sources(shadow, false)
-}
-pub(crate) fn model_sources(shadow: bool, early: bool) -> String {
-    // Separate entry points leave the primitive path free of texture bindings/samples.
-    // Group 1 is the cascade camera in shadow passes, so sampling is stubbed there.
-    let (sample, tail) = if shadow {
-        (NO_SHADOW_SAMPLE, piece!("model_shadow"))
-    } else {
-        (SHADOW_SAMPLE, "")
-    };
-    [
-        FRAME,
-        CAUSTICS,
-        TRANSFORM,
-        sample,
-        IBL,
-        FADE,
-        LIGHTS,
-        TONE,
-        FORWARD,
-        piece!("model_vertex"),
-        MODEL,
-        tail,
-        if early && !shadow {
-            piece!("model_early")
-        } else {
-            ""
-        },
-    ]
-    .concat()
-}
-
-/// Pipelines every renderer creates at construction: eight forward, two shadow,
-/// sky, two tone, three bloom, three culling compute and the environment prefilter.
-pub(crate) const STARTUP_PIPELINES: u64 = 20;
-
-/// Forward variant bits beyond the eight made at construction (shadowed, fogged,
-/// mirrored); [`Pipelines::forward_variant`] makes the rest on first use.
+/// Forward variant bits beyond shadowed (1), fogged (2), and mirrored (4);
+/// [`Pipelines::forward_variant`] compiles each variant lazily on first use.
 pub(crate) const LEAN: usize = 8;
 pub(crate) const EARLY: usize = 16;
 pub(crate) const DIRECT: usize = 32;
@@ -219,28 +47,31 @@ pub(crate) struct Pipelines {
     pub half: bool,
     pub matte_models: bool,
     pub models: Option<ModelPipelines>,
-    pub forward: [wgpu::RenderPipeline; 8],
-    variants: std::sync::Arc<[OnceLock<wgpu::RenderPipeline>; 2048]>,
+    variants: Arc<[OnceLock<wgpu::RenderPipeline>; 2048]>,
     primitive_fallback: [OnceLock<wgpu::RenderPipeline>; 16],
     #[cfg(not(target_arch = "wasm32"))]
-    primitive_workers: Specializations,
+    primitive_workers: workers::Specializations,
     camera_depth: [OnceLock<wgpu::RenderPipeline>; 8],
+    shadow: [OnceLock<wgpu::RenderPipeline>; 2],
+    sky: OnceLock<wgpu::RenderPipeline>,
     sky_direct: OnceLock<wgpu::RenderPipeline>,
-    pbr: wgpu::ShaderModule,
-    sky_module: wgpu::ShaderModule,
+    tone: [OnceLock<wgpu::RenderPipeline>; 2],
+    bloom: [OnceLock<wgpu::RenderPipeline>; 2],
+    /// The bright pass at an odd size: the reference's (`bright_reference`).
+    bright: OnceLock<wgpu::RenderPipeline>,
+    /// The bright pass in two at an even size: its taps on two half-size
+    /// grids, then their weighed sum (bloom.wgsl `bright_split`, `bright_join`).
+    bright_split: OnceLock<wgpu::RenderPipeline>,
+    bright_join: OnceLock<wgpu::RenderPipeline>,
+    pbr: OnceLock<wgpu::ShaderModule>,
+    shadow_shader: OnceLock<wgpu::ShaderModule>,
+    sky_shader: OnceLock<wgpu::ShaderModule>,
+    tone_shader: OnceLock<wgpu::ShaderModule>,
+    bloom_shader: OnceLock<wgpu::ShaderModule>,
+    engine_created: Arc<AtomicU64>,
     format: wgpu::TextureFormat,
     /// The device forces early depth tests: the EARLY variants exist.
     pub early: bool,
-    pub shadow: [wgpu::RenderPipeline; 2],
-    pub sky: wgpu::RenderPipeline,
-    pub tone: [wgpu::RenderPipeline; 2],
-    pub bloom: [wgpu::RenderPipeline; 2],
-    /// The bright pass at an odd size: the reference's (`bright_reference`).
-    pub bright: wgpu::RenderPipeline,
-    /// The bright pass in two at an even size: its taps on two half-size
-    /// grids, then their weighed sum (bloom.wgsl `bright_split`, `bright_join`).
-    pub bright_split: wgpu::RenderPipeline,
-    pub bright_join: wgpu::RenderPipeline,
     pub scene_layout: wgpu::BindGroupLayout,
     pub tone_layout: wgpu::BindGroupLayout,
     pub shadow_layout: wgpu::BindGroupLayout,
@@ -450,249 +281,35 @@ impl Pipelines {
         let early = device
             .features()
             .contains(wgpu::Features::SHADER_EARLY_DEPTH_TEST);
-        let sources = primitive_sources(early);
         let half = device.features().contains(wgpu::Features::SHADER_F16);
-        let pbr_source = if half {
-            half_precision(&sources[0])
-        } else {
-            sources[0].clone()
-        };
-        let shaders: [_; 5] = std::array::from_fn(|i| {
-            device.create_shader_module(wgpu::ShaderModuleDescriptor {
-                label: Some(
-                    [
-                        "game PBR",
-                        "game shadow",
-                        "game sky",
-                        "game ACES",
-                        "game bloom",
-                    ][i],
-                ),
-                source: wgpu::ShaderSource::Wgsl(
-                    if i == 0 { &pbr_source } else { &sources[i] }
-                        .as_str()
-                        .into(),
-                ),
-            })
-        });
-        let vertex_layout = vertex_layout();
-        let forward = std::array::from_fn(|i| {
-            let shadow = i & 1 != 0;
-            let layouts = [Some(&scene_layout), Some(&shadow_layout)];
-            make_pipeline(
-                device,
-                cache.handle.as_ref(),
-                &shaders[0],
-                "game forward",
-                "vs",
-                Some(if shadow { "fs_shadow" } else { "fs" }),
-                &layouts,
-                &vertex_layout,
-                scene_depth(true, wgpu::CompareFunction::Less, Default::default()),
-                samples,
-                wgpu::TextureFormat::Rgba16Float,
-                None,
-                &[
-                    ("FOG", if i & 2 != 0 { 1.0 } else { 0.0 }),
-                    ("SHADOW_FILTER", 0.),
-                ],
-                i & 4 != 0,
-                true,
-            )
-        });
-        // Depth only, with a fragment stage that drops Opacity-faded texels so
-        // primitive shadows dither and vanish with the primitive.
-        let shadow = std::array::from_fn(|i| {
-            let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-                label: Some("game shadow"),
-                bind_group_layouts: &[Some(&scene_layout), Some(&camera_layout)],
-                immediate_size: 0,
-            });
-            crate::perf::pipeline(|| {
-                device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                    label: Some("game shadow"),
-                    layout: Some(&layout),
-                    vertex: wgpu::VertexState {
-                        module: &shaders[1],
-                        entry_point: Some("vs_shadow"),
-                        buffers: &vertex_layout,
-                        compilation_options: Default::default(),
-                    },
-                    fragment: Some(wgpu::FragmentState {
-                        module: &shaders[1],
-                        entry_point: Some("fs_shadow"),
-                        targets: &[],
-                        compilation_options: Default::default(),
-                    }),
-                    primitive: wgpu::PrimitiveState {
-                        front_face: if i != 0 {
-                            wgpu::FrontFace::Cw
-                        } else {
-                            wgpu::FrontFace::Ccw
-                        },
-                        cull_mode: Some(wgpu::Face::Back),
-                        ..Default::default()
-                    },
-                    depth_stencil: scene_depth(
-                        true,
-                        wgpu::CompareFunction::Less,
-                        Default::default(),
-                    ),
-                    multisample: Default::default(),
-                    multiview_mask: None,
-                    cache: cache.handle.as_ref(),
-                })
-            })
-        });
-        let sky = sky_pipeline(
-            device,
-            cache.handle.as_ref(),
-            &shaders[2],
-            &scene_layout,
-            None,
-            samples,
-        );
-        let tone = std::array::from_fn(|i| {
-            let layouts = [Some(&tone_layout), Some(&bloom_layout)];
-            make_pipeline(
-                device,
-                cache.handle.as_ref(),
-                &shaders[3],
-                "game ACES",
-                "vs",
-                Some(if i == 0 { "fs" } else { "fs_bloom" }),
-                &layouts[..i + 1],
-                &[],
-                None,
-                1,
-                format,
-                None,
-                &[("ENCODE_SRGB", if format.is_srgb() { 0.0 } else { 1.0 })],
-                false,
-                true,
-            )
-        });
-        let additive = wgpu::BlendComponent {
-            src_factor: wgpu::BlendFactor::One,
-            dst_factor: wgpu::BlendFactor::One,
-            operation: wgpu::BlendOperation::Add,
-        };
-        let bloom = std::array::from_fn(|i| {
-            make_pipeline(
-                device,
-                cache.handle.as_ref(),
-                &shaders[4],
-                "game bloom",
-                "vs",
-                Some(["down", "up"][i]),
-                &[Some(&bloom_layout)],
-                &[],
-                None,
-                1,
-                wgpu::TextureFormat::Rgba16Float,
-                (i == 1).then_some(wgpu::BlendState {
-                    color: additive,
-                    alpha: additive,
-                }),
-                &[],
-                false,
-                true,
-            )
-        });
-        let bright = make_pipeline(
-            device,
-            cache.handle.as_ref(),
-            &shaders[4],
-            "game bloom bright",
-            "vs",
-            Some("bright_reference"),
-            &[Some(&bloom_layout)],
-            &[],
-            None,
-            1,
-            wgpu::TextureFormat::Rgba16Float,
-            None,
-            &[],
-            false,
-            true,
-        );
-        let split_target = Some(wgpu::ColorTargetState {
-            format: wgpu::TextureFormat::Rgba16Float,
-            blend: None,
-            write_mask: wgpu::ColorWrites::ALL,
-        });
-        let bright_split = crate::perf::pipeline(|| {
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some("game bloom bright split"),
-                layout: Some(
-                    &device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-                        label: Some("game bloom bright split"),
-                        bind_group_layouts: &[Some(&bloom_layout)],
-                        immediate_size: 0,
-                    }),
-                ),
-                vertex: wgpu::VertexState {
-                    module: &shaders[4],
-                    entry_point: Some("vs"),
-                    buffers: &[],
-                    compilation_options: Default::default(),
-                },
-                fragment: Some(wgpu::FragmentState {
-                    module: &shaders[4],
-                    entry_point: Some("bright_split"),
-                    targets: &[split_target.clone(), split_target],
-                    compilation_options: Default::default(),
-                }),
-                primitive: Default::default(),
-                depth_stencil: None,
-                multisample: Default::default(),
-                multiview_mask: None,
-                cache: cache.handle.as_ref(),
-            })
-        });
-        let bright_join = make_pipeline(
-            device,
-            cache.handle.as_ref(),
-            &shaders[4],
-            "game bloom bright join",
-            "vs",
-            Some("bright_join"),
-            &[Some(&bloom_join_layout)],
-            &[],
-            None,
-            1,
-            wgpu::TextureFormat::Rgba16Float,
-            None,
-            &[],
-            false,
-            true,
-        );
-        let [pbr, _, sky_module, _, _] = shaders;
         Self {
             cache,
             samples,
             depth_prepass,
             matte_models: false,
             models: None,
-            forward,
-            variants: std::sync::Arc::new(std::array::from_fn(|_| OnceLock::new())),
+            variants: Arc::new(std::array::from_fn(|_| OnceLock::new())),
             primitive_fallback: std::array::from_fn(|_| OnceLock::new()),
             #[cfg(not(target_arch = "wasm32"))]
-            primitive_workers: Specializations::default(),
+            primitive_workers: workers::Specializations::default(),
             camera_depth: std::array::from_fn(|_| OnceLock::new()),
+            shadow: std::array::from_fn(|_| OnceLock::new()),
+            sky: OnceLock::new(),
             sky_direct: OnceLock::new(),
-            pbr,
-            sky_module,
+            tone: std::array::from_fn(|_| OnceLock::new()),
+            bloom: std::array::from_fn(|_| OnceLock::new()),
+            bright: OnceLock::new(),
+            bright_split: OnceLock::new(),
+            bright_join: OnceLock::new(),
+            pbr: OnceLock::new(),
+            shadow_shader: OnceLock::new(),
+            sky_shader: OnceLock::new(),
+            tone_shader: OnceLock::new(),
+            bloom_shader: OnceLock::new(),
+            engine_created: Arc::new(AtomicU64::new(0)),
             format,
             early,
             half,
-            shadow,
-            sky,
-            tone,
-            bloom,
-            bright,
-            bright_split,
-            bright_join,
             scene_layout,
             tone_layout,
             shadow_layout,
@@ -701,29 +318,7 @@ impl Pipelines {
             bloom_join_layout,
         }
     }
-}
 
-pub(crate) struct ModelPipelines {
-    pub cache: Option<wgpu::PipelineCache>,
-    pub material: wgpu::BindGroupLayout,
-    pub instance: wgpu::BindGroupLayout,
-    /// `MODEL_GENERAL` slots, on the heap: built on the stack they overflow a test thread's.
-    pub forward: std::sync::Arc<[OnceLock<wgpu::RenderPipeline>]>,
-    /// By class; a layered class's 2048 above its unlayered twin's.
-    pub fallback: Box<[OnceLock<wgpu::RenderPipeline>]>,
-    #[cfg(not(target_arch = "wasm32"))]
-    workers: Specializations,
-    pub camera_depth: [OnceLock<wgpu::RenderPipeline>; 16],
-    pub shadow: [OnceLock<wgpu::RenderPipeline>; 8],
-    shaders: [wgpu::ShaderModule; 2],
-    layouts: [wgpu::PipelineLayout; 3],
-    /// Opaque depth programs have no fragment stage and so read no material:
-    /// their layouts (camera depth, then shadow casting) take an empty group 2,
-    /// bound once per pass, where the others take each draw's material.
-    depth_layouts: [wgpu::PipelineLayout; 2],
-    no_material: wgpu::BindGroup,
-}
-impl Pipelines {
     pub fn reap_specializations(&self) {
         #[cfg(not(target_arch = "wasm32"))]
         {
@@ -752,203 +347,91 @@ impl Pipelines {
         self.format
     }
 
-    pub fn variant_count(&self) -> u64 {
-        self.variants.iter().filter(|p| p.get().is_some()).count() as u64
-            + self
-                .primitive_fallback
-                .iter()
-                .filter(|p| p.get().is_some())
-                .count() as u64
-            + u64::from(self.sky_direct.get().is_some())
-            + self
-                .camera_depth
-                .iter()
-                .filter(|p| p.get().is_some())
-                .count() as u64
+    /// Non-model engine pipelines compiled so far by this `Pipelines` instance.
+    pub fn engine_pipeline_count(&self) -> u64 {
+        self.engine_created.load(Ordering::Acquire)
     }
 
-    pub fn prepare_model(&mut self, device: &wgpu::Device) {
-        self.models.get_or_insert_with(|| {
-            let material = crate::model_pipeline::material_layout(device);
-            let instance = crate::model_pipeline::instance_layout(device);
-            let shaders = std::array::from_fn(|i| {
-                device.create_shader_module(wgpu::ShaderModuleDescriptor {
-                    label: Some("game model shader"),
-                    source: wgpu::ShaderSource::Wgsl({
-                        let source = model_sources(i == 1, self.early);
-                        // The forward module shades; the shadow module only casts.
-                        if i == 0 && self.half {
-                            half_precision(&source).into()
-                        } else {
-                            source.into()
-                        }
-                    }),
-                })
-            });
-            let layout = |camera: &wgpu::BindGroupLayout, material| {
-                device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-                    label: Some("game model pipeline layout"),
-                    bind_group_layouts: &[
-                        Some(&self.scene_layout),
-                        Some(camera),
-                        Some(material),
-                        Some(&instance),
-                    ],
-                    immediate_size: 0,
-                })
-            };
-            let layouts = std::array::from_fn(|i| {
-                layout(
-                    if i < 2 {
-                        &self.shadow_layout
-                    } else {
-                        &self.camera_layout
-                    },
-                    &material,
-                )
-            });
-            let empty = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-                label: Some("game no material"),
-                entries: &[],
-            });
-            let depth_layouts = [
-                layout(&self.shadow_layout, &empty),
-                layout(&self.camera_layout, &empty),
-            ];
-            let no_material = device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("game no material"),
-                layout: &empty,
-                entries: &[],
-            });
-            ModelPipelines {
-                cache: self.cache.handle.clone(),
-                material,
-                instance,
-                forward: (0..MODEL_GENERAL).map(|_| OnceLock::new()).collect(),
-                fallback: (0..4096).map(|_| OnceLock::new()).collect(),
-                #[cfg(not(target_arch = "wasm32"))]
-                workers: Specializations::default(),
-                camera_depth: std::array::from_fn(|_| OnceLock::new()),
-                shadow: std::array::from_fn(|_| OnceLock::new()),
-                shaders,
-                layouts,
-                depth_layouts,
-                no_material,
-            }
-        });
-    }
-
-    pub fn model_variant(
+    fn init_engine<'a>(
         &self,
-        device: &wgpu::Device,
-        key: usize,
-        shadow: bool,
-    ) -> &wgpu::RenderPipeline {
-        let family = self.models.as_ref().unwrap();
-        let make = |key, shadow| {
-            crate::model_pipeline::pipeline(
-                device,
-                self.cache.handle.as_ref(),
-                &family.shaders[usize::from(shadow)],
-                match (shadow, key & 32 != 0) {
-                    (true, true) => &family.depth_layouts[1],
-                    (true, false) => &family.layouts[2],
-                    (false, _) => &family.layouts[0],
-                },
-                key,
-                shadow,
-                (self.samples, self.format),
-                (self.early, key & PREPASS != 0, false, self.matte_models),
-            )
-        };
-        if shadow {
-            let index = usize::from(key & 4 != 0) + 2 * usize::from(key & 16 != 0);
-            // Coverage is also the fallback for a later Opacity change. These
-            // depth-only programs are small; no lighting cross-product exists.
-            let coverage = family.shadow[index].get_or_init(|| make(key & !32, true));
-            return if key & 32 == 0 {
-                coverage
-            } else {
-                family.shadow[index + 4].get_or_init(|| make(key, true))
-            };
-        }
-        let slot = &family.forward[key];
-        if let Some(pipeline) = slot.get() {
-            return pipeline;
-        }
-        {
-            let class = key & (4 | 8 | 16 | 64 | PREPASS | MODEL_DIRECT | MODEL_LAYERED);
-            let fallback_index =
-                |class: usize| class & 2047 | usize::from(class & MODEL_LAYERED != 0) << 11;
-            #[cfg(target_arch = "wasm32")]
-            let first = family.fallback[fallback_index(class)].get().is_none();
-            // Uniform-driven opaque and coverage programs handle live settings.
-            // The opaque fallback must retain early depth while a worker specializes it.
-            let coverage = family.fallback[fallback_index(class)]
-                .get_or_init(|| make(class | MODEL_GENERAL | 3, false));
-            let opaque = (class & 8 == 0).then(|| {
-                family.fallback[fallback_index(class | 32)]
-                    .get_or_init(|| make(class | MODEL_GENERAL | 3 | 32, false))
-            });
-            let fallback = if key & 32 != 0 {
-                opaque.unwrap()
-            } else {
-                coverage
-            };
-            #[cfg(target_arch = "wasm32")]
-            if first {
-                return slot.get_or_init(|| make(key, false));
-            }
-            #[cfg(not(target_arch = "wasm32"))]
-            {
-                let slots = family.forward.clone();
-                let device = device.clone();
-                let shader = family.shaders[0].clone();
-                let layout = family.layouts[0].clone();
-                let cache = self.cache.handle.clone();
-                let (target, early) = ((self.samples, self.format), self.early);
-                let matte = self.matte_models;
-                family.workers.start(key, move || {
-                    slots[key].get_or_init(|| {
-                        crate::model_pipeline::pipeline(
-                            &device,
-                            cache.as_ref(),
-                            &shader,
-                            &layout,
-                            key,
-                            false,
-                            target,
-                            (early, key & PREPASS != 0, false, matte),
-                        )
-                    });
-                });
-            }
-            fallback
-        }
+        slot: &'a OnceLock<wgpu::RenderPipeline>,
+        make: impl FnOnce() -> wgpu::RenderPipeline,
+    ) -> &'a wgpu::RenderPipeline {
+        slot.get_or_init(|| {
+            let pipeline = make();
+            self.engine_created.fetch_add(1, Ordering::Release);
+            pipeline
+        })
     }
-}
 
-impl Pipelines {
+    fn pbr_shader(&self, device: &wgpu::Device) -> &wgpu::ShaderModule {
+        self.pbr.get_or_init(|| {
+            let source = primitive_forward_source(self.early);
+            let source = if self.half {
+                half_precision(&source)
+            } else {
+                source
+            };
+            device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("game PBR"),
+                source: wgpu::ShaderSource::Wgsl(source.into()),
+            })
+        })
+    }
+
+    fn shadow_shader(&self, device: &wgpu::Device) -> &wgpu::ShaderModule {
+        self.shadow_shader.get_or_init(|| {
+            device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("game shadow"),
+                source: wgpu::ShaderSource::Wgsl(shadow_source().into()),
+            })
+        })
+    }
+
+    fn sky_shader(&self, device: &wgpu::Device) -> &wgpu::ShaderModule {
+        self.sky_shader.get_or_init(|| {
+            device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("game sky"),
+                source: wgpu::ShaderSource::Wgsl(sky_source().into()),
+            })
+        })
+    }
+
+    fn tone_shader(&self, device: &wgpu::Device) -> &wgpu::ShaderModule {
+        self.tone_shader.get_or_init(|| {
+            device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("game ACES"),
+                source: wgpu::ShaderSource::Wgsl(tone_source().into()),
+            })
+        })
+    }
+
+    fn bloom_shader(&self, device: &wgpu::Device) -> &wgpu::ShaderModule {
+        self.bloom_shader.get_or_init(|| {
+            device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("game bloom"),
+                source: wgpu::ShaderSource::Wgsl(bloom_source().into()),
+            })
+        })
+    }
+
     /// Forward variant `key`: shadowed (1), fogged (2), mirrored (4), lean (no
     /// fill or local lights, no grid material), early (depth tested before shading), direct
     /// (tonemapped into the target's format) and uniform (a one-colour sky's
-    /// irradiance). The first eight are made at construction; the rest on first use.
+    /// irradiance). Every variant compiles lazily on first use.
     pub fn forward_variant(&self, device: &wgpu::Device, key: usize) -> &wgpu::RenderPipeline {
+        let slot = &self.variants[key];
+        if let Some(pipeline) = slot.get() {
+            return pipeline;
+        }
         let class = key & (4 | DIRECT | PREPASS);
         let index = 2
             * (usize::from(class & 4 != 0)
                 + 2 * usize::from(class & DIRECT != 0)
                 + 4 * usize::from(class & PREPASS != 0));
-        if key < 8 && self.primitive_fallback[index].get().is_some() {
-            return &self.forward[key];
-        }
-        let slot = &self.variants[key];
-        if let Some(pipeline) = slot.get() {
-            return pipeline;
-        }
-        let device = device.clone();
+        let device_owned = device.clone();
         let cache = self.cache.handle.clone();
-        let shader = self.pbr.clone();
+        let shader = self.pbr_shader(device).clone();
         let scene_layout = self.scene_layout.clone();
         let shadow_layout = self.shadow_layout.clone();
         let (samples, format, supports_early) = (self.samples, self.format, self.early);
@@ -968,7 +451,7 @@ impl Pipelines {
             let flag = |bit| if key & bit != 0 { 1.0 } else { 0.0 };
             let direct = key & DIRECT != 0;
             make_pipeline(
-                &device,
+                &device_owned,
                 cache.as_ref(),
                 &shader,
                 "game forward",
@@ -1017,36 +500,38 @@ impl Pipelines {
                 true,
             )
         };
-        {
-            #[cfg(target_arch = "wasm32")]
-            let first = self.primitive_fallback[index].get().is_none();
-            let coverage =
-                self.primitive_fallback[index].get_or_init(|| build(class | PRIMITIVE_GENERAL | 3));
-            let opaque = self.early.then(|| {
-                self.primitive_fallback[index + 1]
-                    .get_or_init(|| build(class | PRIMITIVE_GENERAL | 3 | EARLY))
-            });
-            let fallback = if key & EARLY != 0 {
-                opaque.unwrap()
-            } else {
-                coverage
-            };
-            if key < 8 {
-                return &self.forward[key];
-            }
-            #[cfg(target_arch = "wasm32")]
-            if first {
-                return slot.get_or_init(|| build(key));
-            }
-            #[cfg(not(target_arch = "wasm32"))]
-            {
-                let slots = self.variants.clone();
-                self.primitive_workers.start(key, move || {
-                    slots[key].get_or_init(|| build(key));
-                });
-            }
-            fallback
+        #[cfg(target_arch = "wasm32")]
+        let first = self.primitive_fallback[index].get().is_none();
+        let coverage = self.init_engine(&self.primitive_fallback[index], || {
+            build(class | PRIMITIVE_GENERAL | 3)
+        });
+        let opaque = self.early.then(|| {
+            self.init_engine(&self.primitive_fallback[index + 1], || {
+                build(class | PRIMITIVE_GENERAL | 3 | EARLY)
+            })
+        });
+        let fallback = if key & EARLY != 0 {
+            opaque.unwrap()
+        } else {
+            coverage
+        };
+        #[cfg(target_arch = "wasm32")]
+        if first || key < 8 {
+            return self.init_engine(slot, || build(key));
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let slots = self.variants.clone();
+            let created = self.engine_created.clone();
+            self.primitive_workers.start(key, move || {
+                slots[key].get_or_init(|| {
+                    let pipeline = build(key);
+                    created.fetch_add(1, Ordering::Release);
+                    pipeline
+                });
+            });
+        }
+        fallback
     }
 
     pub fn camera_depth(
@@ -1056,79 +541,254 @@ impl Pipelines {
         fading: bool,
         direct: bool,
     ) -> &wgpu::RenderPipeline {
-        self.camera_depth[usize::from(mirrored) + 2 * usize::from(fading) + 4 * usize::from(direct)]
-            .get_or_init(|| {
-                make_pipeline(
-                    device,
-                    self.cache.handle.as_ref(),
-                    &self.pbr,
-                    "camera depth",
-                    // Without fading, position only; `fs_depth` reads the slot.
-                    if fading { "vs" } else { "vs_depth" },
-                    (fading || direct).then_some(if fading {
-                        "fs_depth"
-                    } else {
-                        "camera_depth_empty"
-                    }),
-                    &[Some(&self.scene_layout), Some(&self.shadow_layout)],
-                    &vertex_layout(),
-                    scene_depth(true, wgpu::CompareFunction::Less, Default::default()),
-                    self.samples,
-                    if direct {
-                        self.format
-                    } else {
-                        wgpu::TextureFormat::Depth32Float
-                    },
-                    None,
-                    &[],
-                    mirrored,
-                    false,
-                )
-            })
-    }
-    /// Group 2 of an opaque model's depth program.
-    pub fn no_material(&self) -> &wgpu::BindGroup {
-        &self.models.as_ref().unwrap().no_material
-    }
-    pub fn model_camera_depth(&self, device: &wgpu::Device, key: usize) -> &wgpu::RenderPipeline {
-        let family = self.models.as_ref().unwrap();
-        let index = usize::from(key & 4 != 0)
-            + 2 * usize::from(key & 16 != 0)
-            + 4 * usize::from(key & 32 != 0)
-            + 8 * usize::from(key & MODEL_DIRECT != 0);
-        let make = |key: usize| {
-            crate::model_pipeline::pipeline(
+        let index = usize::from(mirrored) + 2 * usize::from(fading) + 4 * usize::from(direct);
+        self.init_engine(&self.camera_depth[index], || {
+            make_pipeline(
                 device,
                 self.cache.handle.as_ref(),
-                &family.shaders[0],
-                if key & 32 != 0 {
-                    &family.depth_layouts[0]
+                self.pbr_shader(device),
+                "camera depth",
+                // Without fading, position only; `fs_depth` reads the slot.
+                if fading { "vs" } else { "vs_depth" },
+                (fading || direct).then_some(if fading {
+                    "fs_depth"
                 } else {
-                    &family.layouts[0]
+                    "camera_depth_empty"
+                }),
+                &[Some(&self.scene_layout), Some(&self.shadow_layout)],
+                &vertex_layout(),
+                scene_depth(true, wgpu::CompareFunction::Less, Default::default()),
+                self.samples,
+                if direct {
+                    self.format
+                } else {
+                    wgpu::TextureFormat::Depth32Float
                 },
-                key,
+                None,
+                &[],
+                mirrored,
                 false,
-                (self.samples, self.format),
-                (false, false, true, self.matte_models),
             )
-        };
-        let coverage = family.camera_depth[index & !4].get_or_init(|| make(key & !32));
-        if key & 32 == 0 {
-            coverage
-        } else {
-            family.camera_depth[index].get_or_init(|| make(key))
-        }
+        })
     }
-    /// The sky tonemapped into the target, for direct frames.
-    pub fn sky_direct(&self, device: &wgpu::Device) -> &wgpu::RenderPipeline {
-        self.sky_direct.get_or_init(|| {
+
+    /// Depth-only primitive shadow caster, with a fragment stage that drops
+    /// Opacity-faded texels so primitive shadows dither and vanish with them.
+    pub fn shadow(&self, device: &wgpu::Device, mirrored: bool) -> &wgpu::RenderPipeline {
+        self.init_engine(&self.shadow[usize::from(mirrored)], || {
+            let shader = self.shadow_shader(device);
+            let vertex_layout = vertex_layout();
+            let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("game shadow"),
+                bind_group_layouts: &[Some(&self.scene_layout), Some(&self.camera_layout)],
+                immediate_size: 0,
+            });
+            crate::perf::pipeline(|| {
+                device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                    label: Some("game shadow"),
+                    layout: Some(&layout),
+                    vertex: wgpu::VertexState {
+                        module: shader,
+                        entry_point: Some("vs_shadow"),
+                        buffers: &vertex_layout,
+                        compilation_options: Default::default(),
+                    },
+                    fragment: Some(wgpu::FragmentState {
+                        module: shader,
+                        entry_point: Some("fs_shadow"),
+                        targets: &[],
+                        compilation_options: Default::default(),
+                    }),
+                    primitive: wgpu::PrimitiveState {
+                        front_face: if mirrored {
+                            wgpu::FrontFace::Cw
+                        } else {
+                            wgpu::FrontFace::Ccw
+                        },
+                        cull_mode: Some(wgpu::Face::Back),
+                        ..Default::default()
+                    },
+                    depth_stencil: scene_depth(
+                        true,
+                        wgpu::CompareFunction::Less,
+                        Default::default(),
+                    ),
+                    multisample: Default::default(),
+                    multiview_mask: None,
+                    cache: self.cache.handle.as_ref(),
+                })
+            })
+        })
+    }
+
+    /// The sky into the HDR target.
+    pub fn sky(&self, device: &wgpu::Device) -> &wgpu::RenderPipeline {
+        self.init_engine(&self.sky, || {
             sky_pipeline(
                 device,
                 self.cache.handle.as_ref(),
-                &self.sky_module,
+                self.sky_shader(device),
+                &self.scene_layout,
+                None,
+                self.samples,
+            )
+        })
+    }
+
+    /// The sky tonemapped into the target, for direct frames.
+    pub fn sky_direct(&self, device: &wgpu::Device) -> &wgpu::RenderPipeline {
+        self.init_engine(&self.sky_direct, || {
+            sky_pipeline(
+                device,
+                self.cache.handle.as_ref(),
+                self.sky_shader(device),
                 &self.scene_layout,
                 Some(self.format),
                 self.samples,
+            )
+        })
+    }
+
+    /// ACES tonemap into the output format, with or without bloom.
+    pub fn tone(&self, device: &wgpu::Device, bloom: bool) -> &wgpu::RenderPipeline {
+        let i = usize::from(bloom);
+        self.init_engine(&self.tone[i], || {
+            let layouts = [Some(&self.tone_layout), Some(&self.bloom_layout)];
+            make_pipeline(
+                device,
+                self.cache.handle.as_ref(),
+                self.tone_shader(device),
+                "game ACES",
+                "vs",
+                Some(if bloom { "fs_bloom" } else { "fs" }),
+                &layouts[..i + 1],
+                &[],
+                None,
+                1,
+                self.format,
+                None,
+                &[("ENCODE_SRGB", if self.format.is_srgb() { 0.0 } else { 1.0 })],
+                false,
+                true,
+            )
+        })
+    }
+
+    /// Bloom downsample (`up == false`) or additive upsample (`up == true`).
+    pub fn bloom(&self, device: &wgpu::Device, up: bool) -> &wgpu::RenderPipeline {
+        let i = usize::from(up);
+        self.init_engine(&self.bloom[i], || {
+            let additive = wgpu::BlendComponent {
+                src_factor: wgpu::BlendFactor::One,
+                dst_factor: wgpu::BlendFactor::One,
+                operation: wgpu::BlendOperation::Add,
+            };
+            make_pipeline(
+                device,
+                self.cache.handle.as_ref(),
+                self.bloom_shader(device),
+                "game bloom",
+                "vs",
+                Some(["down", "up"][i]),
+                &[Some(&self.bloom_layout)],
+                &[],
+                None,
+                1,
+                wgpu::TextureFormat::Rgba16Float,
+                up.then_some(wgpu::BlendState {
+                    color: additive,
+                    alpha: additive,
+                }),
+                &[],
+                false,
+                true,
+            )
+        })
+    }
+
+    /// Odd-size bright pass (`bright_reference`).
+    pub fn bright(&self, device: &wgpu::Device) -> &wgpu::RenderPipeline {
+        self.init_engine(&self.bright, || {
+            make_pipeline(
+                device,
+                self.cache.handle.as_ref(),
+                self.bloom_shader(device),
+                "game bloom bright",
+                "vs",
+                Some("bright_reference"),
+                &[Some(&self.bloom_layout)],
+                &[],
+                None,
+                1,
+                wgpu::TextureFormat::Rgba16Float,
+                None,
+                &[],
+                false,
+                true,
+            )
+        })
+    }
+
+    /// Even-size bright split pass (`bright_split`).
+    pub fn bright_split(&self, device: &wgpu::Device) -> &wgpu::RenderPipeline {
+        self.init_engine(&self.bright_split, || {
+            let shader = self.bloom_shader(device);
+            let split_target = Some(wgpu::ColorTargetState {
+                format: wgpu::TextureFormat::Rgba16Float,
+                blend: None,
+                write_mask: wgpu::ColorWrites::ALL,
+            });
+            crate::perf::pipeline(|| {
+                device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                    label: Some("game bloom bright split"),
+                    layout: Some(
+                        &device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                            label: Some("game bloom bright split"),
+                            bind_group_layouts: &[Some(&self.bloom_layout)],
+                            immediate_size: 0,
+                        }),
+                    ),
+                    vertex: wgpu::VertexState {
+                        module: shader,
+                        entry_point: Some("vs"),
+                        buffers: &[],
+                        compilation_options: Default::default(),
+                    },
+                    fragment: Some(wgpu::FragmentState {
+                        module: shader,
+                        entry_point: Some("bright_split"),
+                        targets: &[split_target.clone(), split_target],
+                        compilation_options: Default::default(),
+                    }),
+                    primitive: Default::default(),
+                    depth_stencil: None,
+                    multisample: Default::default(),
+                    multiview_mask: None,
+                    cache: self.cache.handle.as_ref(),
+                })
+            })
+        })
+    }
+
+    /// Even-size bright join pass (`bright_join`).
+    pub fn bright_join(&self, device: &wgpu::Device) -> &wgpu::RenderPipeline {
+        self.init_engine(&self.bright_join, || {
+            make_pipeline(
+                device,
+                self.cache.handle.as_ref(),
+                self.bloom_shader(device),
+                "game bloom bright join",
+                "vs",
+                Some("bright_join"),
+                &[Some(&self.bloom_join_layout)],
+                &[],
+                None,
+                1,
+                wgpu::TextureFormat::Rgba16Float,
+                None,
+                &[],
+                false,
+                true,
             )
         })
     }
@@ -1269,231 +929,4 @@ pub(crate) fn make_pipeline(
             cache,
         })
     })
-}
-
-/// A single-sample depth load uses mip zero where MSAA uses sample zero.
-pub(crate) fn depth_source(source: &str, samples: u32) -> String {
-    if samples == 1 {
-        source
-            .replace("texture_depth_multisampled_2d", "texture_depth_2d")
-            .replace("textureNumSamples(depth)", "1u")
-    } else {
-        source.into()
-    }
-}
-
-pub(crate) fn outline_source() -> String {
-    [
-        FRAME,
-        TRANSFORM,
-        FADE,
-        TONE,
-        piece!("model_vertex"),
-        piece!("outline"),
-    ]
-    .concat()
-    .replace(
-        "const OUTLINE_OFFSET: bool = false;",
-        "const OUTLINE_OFFSET: bool = true;",
-    )
-}
-
-#[cfg(all(test, not(target_arch = "wasm32")))]
-mod model_variant_tests {
-    use super::*;
-
-    #[test]
-    fn first_primitive_draw_uses_fallback_while_worker_specializes() {
-        let Some(gpu) = crate::test_device::device_or_skip(exact_gpu::fixture::device()) else {
-            return;
-        };
-        let p = Pipelines::with_samples(&gpu.device, wgpu::TextureFormat::Rgba8Unorm, 1);
-        for key in [LEAN | SINGLE_CASCADE, LEAN | SINGLE_CASCADE | 4] {
-            let selected = p.forward_variant(&gpu.device, key);
-            let index = 2 * usize::from(key & 4 != 0);
-            assert_eq!(selected, p.primitive_fallback[index].get().unwrap());
-            let specialized = p.variants[key].wait();
-            assert_eq!(specialized, p.forward_variant(&gpu.device, key));
-        }
-    }
-
-    #[test]
-    fn model_preparation_compiles_only_requested_variants_and_reuses_them() {
-        let Some(gpu) = crate::test_device::device_or_skip(exact_gpu::fixture::device()) else {
-            return;
-        };
-        let mut p = Pipelines::with_samples(&gpu.device, wgpu::TextureFormat::Rgba8Unorm, 1);
-        p.prepare_model(&gpu.device);
-        let family = p.models.as_ref().unwrap();
-        assert!(family.forward.iter().all(|v| v.get().is_none()));
-        assert!(family.shadow.iter().all(|v| v.get().is_none()));
-        for key in [32 + 64, 3 + 32 + 64 + 128 + 256, 3 + 8 + 16] {
-            let selected = p.model_variant(&gpu.device, key, false);
-            let class = key & (4 | 8 | 16 | 64 | PREPASS);
-            assert_eq!(
-                selected,
-                family.fallback[class | (key & 32)].get().unwrap(),
-                "even the first draw of a family uses its ready fallback"
-            );
-            let pipeline = family.forward[key].wait();
-            assert_eq!(pipeline, p.model_variant(&gpu.device, key, false));
-        }
-        for key in [0, 4 + 16 + 32] {
-            let pipeline = p.model_variant(&gpu.device, key, true).clone();
-            assert_eq!(&pipeline, p.model_variant(&gpu.device, key, true));
-        }
-        assert_eq!(
-            family.forward.iter().filter(|v| v.get().is_some()).count(),
-            3
-        );
-        assert_eq!(
-            family.shadow.iter().filter(|v| v.get().is_some()).count(),
-            3
-        );
-    }
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-#[derive(Clone, Copy, Default)]
-struct Attempt {
-    running: bool,
-    tries: u8,
-    retry_frames: u8,
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-struct Specializations(std::sync::Mutex<Workers>);
-#[cfg(not(target_arch = "wasm32"))]
-struct Workers {
-    attempts: Box<[Attempt]>,
-    handles: Vec<(usize, std::thread::JoinHandle<()>)>,
-}
-#[cfg(not(target_arch = "wasm32"))]
-impl Default for Specializations {
-    fn default() -> Self {
-        Self(std::sync::Mutex::new(Workers {
-            attempts: vec![Attempt::default(); MODEL_GENERAL].into_boxed_slice(),
-            handles: Vec::new(),
-        }))
-    }
-}
-#[cfg(not(target_arch = "wasm32"))]
-impl Specializations {
-    fn start(&self, key: usize, work: impl FnOnce() + Send + 'static) {
-        self.start_with(key, || {
-            std::thread::Builder::new()
-                .name("exact specialization".into())
-                .spawn(work)
-        });
-    }
-
-    fn start_with(
-        &self,
-        key: usize,
-        spawn: impl FnOnce() -> std::io::Result<std::thread::JoinHandle<()>>,
-    ) {
-        let mut workers = self.0.lock().unwrap();
-        let attempt = &mut workers.attempts[key];
-        if attempt.running || attempt.tries == 3 || attempt.retry_frames != 0 {
-            return;
-        }
-        attempt.tries += 1;
-        match spawn() {
-            Ok(handle) => {
-                attempt.running = true;
-                workers.handles.push((key, handle));
-            }
-            Err(error) => {
-                attempt.running = false;
-                attempt.retry_frames = 60;
-                eprintln!("game specialization spawn failed: {error}");
-            }
-        }
-    }
-
-    fn reap(&self, wait: bool) {
-        let mut workers = self.0.lock().unwrap();
-        for attempt in &mut workers.attempts {
-            attempt.retry_frames = attempt.retry_frames.saturating_sub(1);
-        }
-        let mut i = 0;
-        while i < workers.handles.len() {
-            if wait || workers.handles[i].1.is_finished() {
-                let (key, worker) = workers.handles.swap_remove(i);
-                let attempt = &mut workers.attempts[key];
-                attempt.running = false;
-                if worker.join().is_err() {
-                    attempt.retry_frames = 60;
-                    eprintln!("game specialization worker panicked for key {key}");
-                }
-            } else {
-                i += 1;
-            }
-        }
-    }
-}
-#[cfg(not(target_arch = "wasm32"))]
-impl Drop for Specializations {
-    fn drop(&mut self) {
-        // No worker may execute artifact code after gpu_unload returns.
-        self.reap(true);
-    }
-}
-
-#[cfg(all(test, not(target_arch = "wasm32")))]
-mod worker_tests {
-    use super::*;
-
-    #[test]
-    fn spawn_failure_and_panic_clear_running_and_retry_with_a_bound() {
-        let workers = Specializations::default();
-        workers.start_with(17, || Err(std::io::Error::other("injected spawn failure")));
-        assert!(!workers.0.lock().unwrap().attempts[17].running);
-        workers.start_with(17, || panic!("retry must wait for later frames"));
-        for _ in 0..60 {
-            workers.reap(false);
-        }
-        workers.start(17, || panic!("injected worker panic"));
-        workers.reap(true);
-        assert!(!workers.0.lock().unwrap().attempts[17].running);
-        for _ in 0..60 {
-            workers.reap(false);
-        }
-        let result = std::sync::Arc::new(OnceLock::new());
-        let output = result.clone();
-        workers.start(17, move || {
-            output.set(42).unwrap();
-        });
-        workers.reap(true);
-        assert_eq!(result.get(), Some(&42));
-        assert!(workers.0.lock().unwrap().handles.is_empty());
-        workers.start_with(17, || panic!("three attempts exhaust the key's budget"));
-        // A different key still compiles after one key exhausts its budget.
-        workers.start(18, || {});
-        workers.reap(true);
-        assert_eq!(workers.0.lock().unwrap().attempts[18].tries, 1);
-    }
-
-    #[test]
-    fn frames_reap_completed_workers_without_waiting_for_live_ones() {
-        let workers = Specializations::default();
-        let (release, wait) = std::sync::mpsc::channel();
-        workers.start(1, move || {
-            wait.recv().unwrap();
-        });
-        workers.start_with(1, || panic!("only one worker per key"));
-        workers.reap(false);
-        assert_eq!(workers.0.lock().unwrap().handles.len(), 1);
-        workers.start(2, || {});
-        let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        while !workers.0.lock().unwrap().handles[1].1.is_finished() {
-            assert!(std::time::Instant::now() < end);
-            std::thread::yield_now();
-        }
-        workers.reap(false);
-        assert_eq!(workers.0.lock().unwrap().handles.len(), 1);
-        assert!(!workers.0.lock().unwrap().attempts[2].running);
-        release.send(()).unwrap();
-        drop(workers);
-    }
 }
