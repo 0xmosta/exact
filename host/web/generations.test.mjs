@@ -1,12 +1,12 @@
 // A page is served from the build it booted (generations.mjs; theme2's ruling on the build-swap pair): a page's
 // files all come from one build while another replaces it, old builds are kept while their pages may ask and reaped
 // as the ruling keeps them, and a generation path is checked strictly.
-import { expect, spyOn, test } from 'bun:test';
+import { afterAll, beforeAll, describe, expect, spyOn, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { createServer } from 'node:http';
 import { takeLock } from './build-lock.mjs';
 import { buildTreeFile, replaceBuild, serveBuildTree } from './serve.mjs';
@@ -16,20 +16,32 @@ import { BESIDE, STAGE, beside } from './beside.mjs';
 import { serveToolFiles } from '../../scripts/forma-tool-files.mjs';
 import { fileURLToPath } from 'node:url';
 
-/** A JS-target build naming `k` in every file: its document (base `/`) and the shell beside it, its module, a lazy
+/** A JS-target build naming `k` in every file: its document and the shell beside it, its module, a lazy
  * chunk named by `k` as a hashed chunk is, its plan; and its receipt. */
-function build(dir, k) {
+function build(dir, k, shell, entry = 'app.js') {
   mkdirSync(dir, { recursive: true });
-  for (const page of ['index.html', 'shell.html']) writeFileSync(join(dir, page), `<!doctype html><html><head><base href="/"><script type="module" src="./app.js"></script></head><body>build ${k}</body></html>`);
-  writeFileSync(join(dir, 'app.js'), `build ${k}`);
+  const html = shell === undefined
+    ? `<!doctype html><html><head><base href="/"><script type="module" data-entry src="./app.js"></script></head><body>build ${k}</body></html>`
+    : `${shell}\n<!-- build ${k} -->`;
+  for (const page of ['index.html', 'shell.html']) writeFileSync(join(dir, page), html);
+  writeFileSync(join(dir, entry), `build ${k}`);
   writeFileSync(join(dir, `chunk-${k}.js`), `build ${k}`);
   writeFileSync(join(dir, 'app.plan'), `build ${k}`);
-  writeFileSync(join(dir, '.exact-build.json'), JSON.stringify({ exactBuild: 1, target: 'js', files: [{ name: 'app.js', sha256: String(k) }] }));
+  writeFileSync(join(dir, '.exact-build.json'), JSON.stringify({ exactBuild: 1, target: 'js', files: [{ name: entry, sha256: String(k) }] }));
   return dir;
 }
-const workspace = () => { const root = mkdtempSync(join(tmpdir(), 'exact-generations-')); return { root, dist: join(root, 'dist'), stage: (k) => build(join(root, `stage-${k}`), k) }; };
+const workspace = (...shell) => { const root = mkdtempSync(join(tmpdir(), 'exact-generations-')); return { root, dist: join(root, 'dist'), stage: (k) => build(join(root, `stage-${k}`), k, ...shell) }; };
 const text = (r) => (r.body == null ? null : Buffer.from(r.body).toString());
-const baseOf = (html) => /<base href="([^"]+)">/.exec(html)?.[1];
+function entryDirectory(html) {
+  const page = 'http://generation.test/';
+  let base, entry;
+  new HTMLRewriter()
+    .on('base[href]', { element: tag => { base ??= tag.getAttribute('href'); } })
+    .on('script[data-entry][src]', { element: tag => { entry ??= tag.getAttribute('src'); } })
+    .transform(html);
+  expect(entry).toBeDefined();
+  return new URL('.', new URL(entry, new URL(base ?? page, page))).pathname;
+}
 
 // `sitePages`'s renderer, made with its generation's reader: a page of the shell and the module, each read as it renders.
 const reading = (made = () => {}) => ({ pageServer: (read) => {
@@ -383,55 +395,75 @@ test.each([[false, false], [false, true], [true, false], [true, true]])('render 
   }
 });
 
-test('a page booted on one build gets that build\'s files after another lands; the path by name mixes them (the negative control)', async () => {
-  const { root, dist, stage } = workspace();
-  try {
-    replaceBuild(stage(1), dist);
-    // The page: its document names its generation in its base.
-    const page = await servedFile(dist, '/', 'text/html');
-    expect([page.status, text(page)]).toEqual([200, expect.stringContaining('build 1')]);
-    const base = baseOf(text(page));
-    expect(base).toBe(`/.exact/gen/${generationOf(dist)}/`);
-    replaceBuild(stage(2), dist);
-    // Build 2 in place: the page's module, chunk and plan are still build 1's, from the kept tree.
-    for (const file of ['app.js', 'chunk-1.js', 'app.plan']) expect(text(await servedFile(dist, base + file))).toBe('build 1');
-    // The path by name, as servers read it before: the module is build 2's now, and the chunk gone (the mix).
-    expect(readFileSync(buildTreeFile(dist, '/app.js').path, 'utf8')).toBe('build 2');
-    expect(buildTreeFile(dist, '/chunk-1.js')).toBe(null);
-    // A new page boots build 2.
-    expect(baseOf(text(await servedFile(dist, '/', 'text/html')))).toBe(`/.exact/gen/${generationOf(dist)}/`);
-  } finally { rmSync(root, { recursive: true, force: true }); }
-});
+describe('generation entry URLs', () => {
+  let fixture, shell, entry;
+  beforeAll(async () => {
+    const repo = resolve(import.meta.dir, '../..');
+    mkdirSync(join(repo, 'target'), { recursive: true });
+    fixture = mkdtempSync(join(repo, 'target/generation-entry-'));
+    writeFileSync(join(fixture, 'app.json'), '{"name":"Generation Entry","app":{"id":"test.generation-entry","name":"Generation Entry"}}');
+    writeFileSync(join(fixture, 'app.contract'), 'component App\n  view\n    text "Generation entry"\n');
+    const out = join(fixture, 'dist');
+    const child = Bun.spawn([process.execPath, 'host/web-js/build.mjs', fixture, '--out', out, '--render', 'none', '--production'], {
+      cwd: repo, env: { ...process.env, EXACT_UPDATE_TRUST: 'production' }, stdout: 'pipe', stderr: 'pipe',
+    });
+    const [code, stdout, stderr] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
+    expect(code, stdout + stderr).toBe(0);
+    shell = readFileSync(join(out, 'shell.html'), 'utf8');
+    entry = JSON.parse(readFileSync(join(out, 'routes.json'), 'utf8')).files['app.js'];
+  }, 120_000);
+  afterAll(() => { if (fixture) rmSync(fixture, { recursive: true, force: true }); });
 
-test('a page\'s files all come from one build while 100 builds replace it', async () => {
-  const { root, dist, stage } = workspace();
-  let k = 0, done = false, mixed = 0, pages = 0;
-  try {
-    replaceBuild(stage(0), dist);
-    // Each build waits its turn in a stage of its own, made before the swap (as the builds' are), at most eight builds to
-    // a page read: a read that meets a swap at every pass of its lookup, as each does on a loaded machine, is busy (503).
-    const writer = (async () => {
-      while (k < 100 && !done) {
-        const s = stage(++k);
-        replaceBuild(s, dist);
-        do { await new Promise((ok) => setTimeout(ok, 1)); } while (!done && pages < k / 8);
-      }
-      done = true;
-    })();
-    while (!done) {
+  test('a page booted on one build gets that build\'s files after another lands; the path by name mixes them (the negative control)', async () => {
+    const { root, dist, stage } = workspace(shell, entry);
+    try {
+      replaceBuild(stage(1), dist);
+      // Follow the directory of the module the page will start.
       const page = await servedFile(dist, '/', 'text/html');
-      if (page.status === 503) continue;
-      const booted = /build (\d+)/.exec(text(page))[1], base = baseOf(text(page));
-      const files = await Promise.all(['app.js', `chunk-${booted}.js`, 'app.plan'].map((f) => servedFile(dist, base + f)));
-      // A page whose build was reaped meanwhile is told so (410), never served another build's file.
-      for (const f of files) if (f.status !== 410 && text(f) !== `build ${booted}`) mixed++;
-      pages++;
-      await new Promise((ok) => setTimeout(ok, 0)); // (the writer's turn: these reads resolve without one)
-    }
-    await writer;
-    expect(pages).toBeGreaterThan(10);
-    expect(mixed).toBe(0);
-  } finally { done = true; rmSync(root, { recursive: true, force: true }); }
+      expect([page.status, text(page)]).toEqual([200, expect.stringContaining('build 1')]);
+      const directory = entryDirectory(text(page));
+      expect(directory).toBe(`/.exact/gen/${generationOf(dist)}/`);
+      replaceBuild(stage(2), dist);
+      // Build 2 in place: the page's module, chunk and plan are still build 1's, from the kept tree.
+      for (const file of [entry, 'chunk-1.js', 'app.plan']) expect(text(await servedFile(dist, directory + file))).toBe('build 1');
+      // The path by name, as servers read it before: the module is build 2's now, and the chunk gone (the mix).
+      expect(readFileSync(buildTreeFile(dist, '/' + entry).path, 'utf8')).toBe('build 2');
+      expect(buildTreeFile(dist, '/chunk-1.js')).toBe(null);
+      // A new page boots build 2.
+      expect(entryDirectory(text(await servedFile(dist, '/', 'text/html')))).toBe(`/.exact/gen/${generationOf(dist)}/`);
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
+  test('a page\'s files all come from one build while 100 builds replace it', async () => {
+    const { root, dist, stage } = workspace(shell, entry);
+    let k = 0, done = false, mixed = 0, pages = 0;
+    try {
+      replaceBuild(stage(0), dist);
+      // Each build waits its turn in a stage of its own, made before the swap (as the builds' are), at most eight builds to
+      // a page read: a read that meets a swap at every pass of its lookup, as each does on a loaded machine, is busy (503).
+      const writer = (async () => {
+        while (k < 100 && !done) {
+          const s = stage(++k);
+          replaceBuild(s, dist);
+          do { await new Promise((ok) => setTimeout(ok, 1)); } while (!done && pages < k / 8);
+        }
+        done = true;
+      })();
+      while (!done) {
+        const page = await servedFile(dist, '/', 'text/html');
+        if (page.status === 503) continue;
+        const booted = /build (\d+)/.exec(text(page))[1], directory = entryDirectory(text(page));
+        const files = await Promise.all([entry, `chunk-${booted}.js`, 'app.plan'].map((f) => servedFile(dist, directory + f)));
+        // A page whose build was reaped meanwhile is told so (410), never served another build's file.
+        for (const f of files) if (f.status !== 410 && text(f) !== `build ${booted}`) mixed++;
+        pages++;
+        await new Promise((ok) => setTimeout(ok, 0)); // (the writer's turn: these reads resolve without one)
+      }
+      await writer;
+      expect(pages).toBeGreaterThan(10);
+      expect(mixed).toBe(0);
+    } finally { done = true; rmSync(root, { recursive: true, force: true }); }
+  });
 });
 
 test('builds are kept by generation and reaped as the ruling keeps them: the newest 3, the leased, the young, within the cap', async () => {

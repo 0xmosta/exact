@@ -5,6 +5,283 @@ fn hex(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
 
+fn modulepreloads(html: &str, page: &url::Url, eager_only: bool) -> Vec<url::Url> {
+    let mut parser = std::process::Command::new("bun")
+        .args([
+            "--eval",
+            r#"
+const [, page, mode] = process.argv;
+let base;
+const preloads = [];
+new HTMLRewriter()
+  .on('base[href]', { element: tag => { base ??= tag.getAttribute('href'); } })
+  .on('link[rel~="modulepreload" i][href]', { element: tag => {
+    if (mode === 'all' || !tag.hasAttribute('data-exact-asks')) preloads.push(tag.getAttribute('href'));
+  } })
+  .transform(await Bun.stdin.text());
+const root = new URL(base ?? page, page);
+console.log(JSON.stringify(preloads.map(href => new URL(href, root).href)));
+"#,
+            "--",
+            page.as_str(),
+            if eager_only { "eager" } else { "all" },
+        ])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    parser
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(html.as_bytes())
+        .unwrap();
+    let parsed = parser.wait_with_output().unwrap();
+    assert!(
+        parsed.status.success(),
+        "{}",
+        String::from_utf8_lossy(&parsed.stderr)
+    );
+    let mut urls: Vec<_> = serde_json::from_slice::<Vec<String>>(&parsed.stdout)
+        .unwrap()
+        .iter()
+        .map(|url| url::Url::parse(url).unwrap())
+        .collect();
+    urls.sort();
+    urls
+}
+
+fn split_link_value(value: &str, delimiter: char) -> impl Iterator<Item = &str> {
+    // Delimiters in the URI reference or a quoted parameter belong to that link.
+    let (mut target, mut quoted, mut escaped) = (false, false, false);
+    value.split(move |ch| {
+        if escaped {
+            escaped = false;
+        } else if quoted {
+            escaped = ch == '\\';
+            if ch == '"' {
+                quoted = false;
+            }
+        } else if target {
+            target = ch != '>';
+        } else {
+            match ch {
+                '<' => target = true,
+                '"' => quoted = true,
+                _ if ch == delimiter => return true,
+                _ => {}
+            }
+        }
+        false
+    })
+}
+
+fn hinted_modulepreloads(headers: &str, page: &url::Url) -> Vec<url::Url> {
+    let mut urls = Vec::new();
+    for (_, value) in headers
+        .lines()
+        .filter_map(|line| line.split_once(':'))
+        .filter(|(name, _)| name.eq_ignore_ascii_case("Link"))
+    {
+        for link in split_link_value(value, ',') {
+            let (uri, parameters) = link
+                .trim()
+                .strip_prefix('<')
+                .unwrap()
+                .split_once('>')
+                .unwrap();
+            let relation = split_link_value(parameters, ';')
+                .filter_map(|parameter| parameter.split_once('='))
+                .find(|(name, _)| name.trim().eq_ignore_ascii_case("rel"));
+            if relation.is_some_and(|(_, value)| {
+                value
+                    .trim()
+                    .trim_matches('"')
+                    .split_ascii_whitespace()
+                    .any(|rel| rel.eq_ignore_ascii_case("modulepreload"))
+            }) {
+                urls.push(page.join(uri).unwrap());
+            }
+        }
+    }
+    urls.sort();
+    urls
+}
+
+#[test]
+fn early_hints_match_page_preloads_at_the_root_and_for_a_release() {
+    super::super::warm_transport();
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let fixture =
+        super::super::Dist(repo.join(format!("target/render-hints-{}", std::process::id())));
+    std::fs::create_dir_all(&*fixture).unwrap();
+    std::fs::write(
+        fixture.join("app.json"),
+        r#"{"name":"Hints","app":{"id":"test.render-hints","name":"Hints"}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        fixture.join("app.contract"),
+        r#"routes nav
+  home "/"
+    live "/live/:post" render=request activate=idle
+
+shape Post
+  title: string
+
+component App
+  resource post = post(params(nav, "post")) as shape Post else emptyPost()
+  view
+    text post.title
+"#,
+    )
+    .unwrap();
+    // A file grant adds static preloads alongside the entry.
+    std::fs::write(
+        fixture.join("app.ts"),
+        r#"export const grants = 'fs.read app:/data';
+export async function answer(_name: string, _args: unknown, _store: unknown,
+    storage: { fs: { readFile(path: string): Promise<unknown> } }) {
+  await storage.fs.readFile('app:/data/notes');
+  return { title: 'notes' };
+}
+export function emptyPost() { return { title: '' }; }
+"#,
+    )
+    .unwrap();
+    let dir = fixture.join("dist");
+    let built = std::process::Command::new("bun")
+        .args(["host/web-js/build.mjs"])
+        .arg(&*fixture)
+        .arg("--out")
+        .arg(&dir)
+        .args(["--render", "none", "--production"])
+        .env("EXACT_UPDATE_TRUST", "production")
+        .current_dir(&repo)
+        .output()
+        .unwrap();
+    assert!(
+        built.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&built.stdout),
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let shell_path = dir.join("shell.html");
+    let shell = std::fs::read_to_string(&shell_path).unwrap();
+    let storage_preload = r#"<link rel="modulepreload" href="./storage-fs.js""#;
+    assert!(
+        shell.contains(storage_preload),
+        "the built shell needs a storage-fs.js preload"
+    );
+    let versioned = shell.replace(
+        storage_preload,
+        r#"<link rel="modulepreload" href="./storage-fs.js?v=1""#,
+    );
+    std::fs::write(&shell_path, &versioned).unwrap();
+    let released = std::process::Command::new("bun")
+        .args([
+            "--eval",
+            r#"
+import { webRelease } from './scripts/deploy.mjs';
+import { webReleasePath } from './scripts/origin.mjs';
+const { files, pointer } = webRelease(process.argv[1]);
+await Bun.write(process.argv[2], files.find(file => file.name === 'shell.html').body);
+console.log('/' + webReleasePath(pointer.id) + '/');
+"#,
+            "--",
+        ])
+        .arg(&dir)
+        .arg(fixture.join("release-shell.html"))
+        .current_dir(&repo)
+        .output()
+        .unwrap();
+    assert!(
+        released.status.success(),
+        "{}",
+        String::from_utf8_lossy(&released.stderr)
+    );
+    let release = std::str::from_utf8(&released.stdout).unwrap().trim();
+    let plan = exact_plan::Plan::decode(&std::fs::read(dir.join("app.plan")).unwrap()).unwrap();
+
+    let page = url::Url::parse("http://blog.test/live/7?q=1").unwrap();
+    let eager = modulepreloads(&versioned, &page, true);
+    assert!(
+        eager.len() >= 2,
+        "the built shell needs multiple eager modulepreloads: {eager:?}"
+    );
+    for url in &eager {
+        assert!(
+            dir.join(url.path().trim_start_matches('/')).is_file(),
+            "{url}"
+        );
+    }
+
+    for root in ["/", release] {
+        if root == release {
+            std::fs::copy(fixture.join("release-shell.html"), &shell_path).unwrap();
+        }
+        let config = Serve {
+            dist: dir.to_path_buf(),
+            port: 0,
+            name: "Hints".into(),
+            origin: None,
+            deadline: BOUND,
+            renders: 1,
+            queue: 8,
+            viewport: Default::default(),
+            lifetime: Duration::from_secs(120),
+            generations: None,
+        };
+        let served = serving(Server::bind(config, plan.clone(), "").unwrap(), || Posts);
+        let mut stream = TcpStream::connect_timeout(&served.addr, BOUND).unwrap();
+        stream.set_read_timeout(Some(BOUND)).unwrap();
+        stream.set_write_timeout(Some(BOUND)).unwrap();
+        stream
+            .write_all(
+                b"GET /live/7?q=1 HTTP/1.1\r\nHost: blog.test\r\nCDN-Loop: example\r\nConnection: close\r\n\r\n",
+            )
+            .unwrap();
+        let mut response = String::new();
+        stream
+            .take(1024 * 1024)
+            .read_to_string(&mut response)
+            .unwrap();
+        let (hint, answer) = response.split_once("\r\n\r\n").unwrap();
+        assert!(
+            hint.starts_with("HTTP/1.1 103 Early Hints\r\n"),
+            "{root}: {hint}"
+        );
+        let (head, body) = answer.split_once("\r\n\r\n").unwrap();
+        assert!(head.starts_with("HTTP/1.1 200 OK\r\n"), "{root}: {head}");
+        let chunked = head
+            .lines()
+            .any(|line| line.eq_ignore_ascii_case("transfer-encoding: chunked"));
+        let unchunked;
+        let html = if chunked {
+            unchunked = unchunk(body.as_bytes());
+            std::str::from_utf8(&unchunked).unwrap()
+        } else {
+            body
+        };
+        let preloads = modulepreloads(html, &page, false);
+        let expected: Vec<_> = eager
+            .iter()
+            .map(|url| {
+                let mut url = url.clone();
+                url.set_path(&format!("{root}{}", url.path().trim_start_matches('/')));
+                url
+            })
+            .collect();
+        assert_eq!(preloads, expected, "modulepreloads at {root}");
+        assert_eq!(
+            hinted_modulepreloads(hint, &page),
+            preloads,
+            "103 modulepreload Link URLs at {root}"
+        );
+    }
+}
+
 fn launch(dist: &Path, kept: Option<&Path>, build: &[u8]) -> Served {
     super::super::warm_transport();
     std::fs::write(dist.join("app.wasm"), build).unwrap();
@@ -238,7 +515,9 @@ fn a_named_build_goes_against_the_earlier_one_the_browser_holds() {
     let ask = |target: &str, extra: &str| {
         fetch_bytes(
             addr,
-            &format!("GET {target} HTTP/1.1\r\nAccept-Encoding: gzip, br, dcb\r\nAvailable-Dictionary: :{hash}:\r\n{extra}\r\n"),
+            &format!(
+                "GET {target} HTTP/1.1\r\nAccept-Encoding: gzip, br, dcb\r\nAvailable-Dictionary: :{hash}:\r\n{extra}\r\n"
+            ),
         )
     };
     // The URL names the build, so it caches for good, and a browser may keep
@@ -297,7 +576,9 @@ fn a_named_build_goes_against_the_earlier_one_the_browser_holds() {
     let unknown = exact_data::envelope::base64(&[0u8; 32]);
     let (_, headers, _) = fetch_bytes(
         addr,
-        &format!("GET {named} HTTP/1.1\r\nAccept-Encoding: dcb\r\nAvailable-Dictionary: :{unknown}:\r\n\r\n"),
+        &format!(
+            "GET {named} HTTP/1.1\r\nAccept-Encoding: dcb\r\nAvailable-Dictionary: :{unknown}:\r\n\r\n"
+        ),
     );
     assert_eq!(header(&headers, "content-encoding"), None);
     let old_url = format!("/app.wasm?v={}", &hex(&earlier)[..16]);
@@ -306,7 +587,9 @@ fn a_named_build_goes_against_the_earlier_one_the_browser_holds() {
     let (headers, body) = loop {
         let (status, headers, body) = fetch_bytes(
             addr,
-            &format!("GET {old_url} HTTP/1.1\r\nAccept-Encoding: br, dcb\r\nAvailable-Dictionary: :{current_hash}:\r\n\r\n"),
+            &format!(
+                "GET {old_url} HTTP/1.1\r\nAccept-Encoding: br, dcb\r\nAvailable-Dictionary: :{current_hash}:\r\n\r\n"
+            ),
         );
         assert_eq!(status, 200);
         if header(&headers, "content-encoding") == Some("dcb") {
@@ -326,7 +609,9 @@ fn a_named_build_goes_against_the_earlier_one_the_browser_holds() {
     );
     let (status, headers, conditional) = fetch_bytes(
         addr,
-        &format!("GET {old_url} HTTP/1.1\r\nAccept-Encoding: br, dcb\r\nAvailable-Dictionary: :{current_hash}:\r\nIf-None-Match: {old_etag}\r\n\r\n"),
+        &format!(
+            "GET {old_url} HTTP/1.1\r\nAccept-Encoding: br, dcb\r\nAvailable-Dictionary: :{current_hash}:\r\nIf-None-Match: {old_etag}\r\n\r\n"
+        ),
     );
     assert_eq!((status, conditional.len()), (304, 0));
     assert_eq!(header(&headers, "etag"), Some(old_etag));

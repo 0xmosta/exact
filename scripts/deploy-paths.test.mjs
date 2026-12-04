@@ -435,6 +435,19 @@ test('async runs each module drive whole and keeps its failure until it runs aga
   }
 });
 
+test('a complete web build rerun clears an earlier failure without a suite owner', () => {
+  const name = 'web-build-test';
+  const selection = { ...asyncLane.nothing(), webBuild: true };
+  const [, , args] = asyncLane.checks('new', 'old', selection).find(([step]) => step === name);
+  const log = 'host/web/file-pinning.test.mjs:\n(fail) wasm target > webkit: file requests stay under the root and release [10.00ms]\n';
+  const found = failures(name, log, 1);
+  expect(found).toEqual([`${name}: wasm target > webkit: file requests stay under the root and release`]);
+  const owned = owners(name, log, found, args);
+  const ran = { checks: { [name]: { status: 0, complete: true, covers: asyncLane.covers(name, selection) } }, failures: [] };
+  retainSkippedFailures(found, ran, owned);
+  expect(ran.failures).toEqual([]);
+});
+
 test('async compiles tvOS per commit with no simulator, and tier 2 installs it', () => {
   const steps = asyncLane.checks('new', 'old', {lane: [], glue: []});
   expect(steps.find(([name]) => name === 'tvos')).toEqual(['tvos', 'env', ['EXACT_JS_ENGINE=stub', 'bun', 'host/apple/build.mjs', '--tvos', '--no-install']]);
