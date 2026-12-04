@@ -337,7 +337,7 @@ extension SplitIOSTests {
         // The count's batch is made and held, as one behind a fill is, and lands inside UIKit's expansion
         var counted: Batch?
         navigation.listPress(rowCount, in: list.owner) {
-            let batch = session.runtime.press(rowCount, now: session.now())
+            let batch = session.runtime.press(rowCount, splitRow: session.pressSplitRow, now: session.now())
             counted = batch
             session.pending.append(PendingBatch(batch: batch))
         }
@@ -357,6 +357,284 @@ extension SplitIOSTests {
         XCTAssertTrue(held, "both batches applied and held during the move")
         settled(session, split, "book c beside the list") { !split.controller.isCollapsed && has(session, "book-c") && split.detailRoutes.count == 1 }
         until("the row that opened book c selected") { selectedRows(list) == [rowPress] }
+    }
+
+    /// @ref LLP 1127 D14, D15 — a page shows beside the list, and its row's press lands inside UIKit's collapse
+    /// question, which UIKit's proposal answers with the list. The batch's projection is held with its reveal owed,
+    /// so the pass after the move shows the page over the folded list. The reveal is paid once: after a Back to the
+    /// list, a batch that opens nothing leaves the list in front.
+    func testARowsPressDuringACollapseShowsItsPageOnceTheSplitRests() throws {
+        guard hostedWindowScene() != nil else { throw missing("scene", "UIKit animates a pop only in a window a scene holds") }
+        let session = try boot(size: CGSize(width: 1100, height: 800), width: .regular), agent = Agent(session: session)
+        let split = try split(session), navigation = session.presenter.navigationHost
+        until("expanded") { !split.controller.isCollapsed && !agent.nativeInFlight() }
+        try tap(session, "row-page")
+        until("the page is beside the list") { has(session, "page-page") && split.detailRoutes.count == 1 && !agent.nativeInFlight() }
+        let page = try XCTUnwrap(split.detailRoutes.first)
+        let row = try node(session, "row-page").id, list = try node(session, "books")
+        proposals?.collapse = .primary
+        var held = false
+        let asked = split.columnsWillChange
+        split.columnsWillChange = {
+            asked()
+            guard !held else { return }
+            navigation.listPress(row, in: list) { session.presenter.press(row) }
+            held = navigation.pendingSync
+        }
+        try resizeNow(.compact)
+        split.columnsWillChange = asked
+        XCTAssertTrue(held, "the batch's projection is held during the move")
+        settled(session, split, "the page over the folded list") { split.controller.isCollapsed && split.nested && split.detailRoutes.first === page }
+        split.list.popViewController(animated: true)
+        until("back at the list") { !split.nested && split.list.transitionCoordinator == nil && !agent.nativeInFlight() }
+        try tap(session, "row-forget")
+        until("the root says none") { session.presenter.views.values.contains { $0.props["navigationSplitRestore"] == "none" } }
+        waitForMainQueue("the turn a reveal would come in")
+        XCTAssertTrue(!split.nested && split.kept.first === page, "the list stays in front, the page behind it")
+    }
+
+    /// @ref LLP 1127 D16 — beside book a, Count's row is tapped while the session lands other batches, so its batch
+    /// waits and UIKit's selection stays on Count. The batch changes no row and no view; once it lands, the sidebar
+    /// selects book a's row again.
+    func testASidebarRestoresTheDetailRowWhenACountPressLands() throws {
+        let session = try boot(size: CGSize(width: 1100, height: 800), width: .regular), agent = Agent(session: session)
+        let split = try split(session), list = try booksList(session)
+        let rowA = try node(session, "row-a").id, rowCount = try node(session, "row-count").id
+        until("expanded") { !split.controller.isCollapsed && !agent.nativeInFlight() }
+        try tap(session, "row-a")
+        until("book a beside the list, its row selected") { selectedRows(list) == [rowA] && !agent.nativeInFlight() }
+        let detail = try XCTUnwrap(split.detailRoutes.first)
+        let path = try XCTUnwrap(list.source.indexPath(for: rowCount))
+
+        // Hold the batch in the session's normal input queue while UIKit selects Count.
+        session.landing = true
+        list.collection.selectItem(at: path, animated: false, scrollPosition: [])
+        list.collectionView(list.collection, didSelectItemAt: path)
+        session.landing = false
+        XCTAssertTrue(session.splitPressWaiting(in: list.owner.id))
+        XCTAssertEqual(selectedRows(list), [rowCount], "UIKit keeps Count selected while the batch waits")
+
+        session.landFill()
+        XCTAssertFalse(session.splitPressWaiting(in: list.owner.id))
+        XCTAssertTrue(split.detailRoutes.first === detail, "Count leaves book a in the detail")
+        XCTAssertEqual(selectedRows(list), [rowA], "landing Count restores the detail's selection")
+    }
+
+    /// What a split hears from a batch (`NavigationHost.hearPress`): of assignments (a `router` op) and presses of
+    /// its own rows (`SplitIOS.pressedLists`), the newest numbered one is heard for the next sync, while a batch
+    /// that is neither is ignored; the newest assignment heard decides the reveal (`SplitIOS.heardAssignment`): a
+    /// press's assignment owes a reveal under its number, a newer assignment no press of this split made takes the
+    /// debt and keeps out an older press's assignment, a press with no assignment leaves it, and an older assignment
+    /// leaves a newer held one.
+    func testASplitHearsTheNewestAssignmentOrPressAndNamesItsRevealDebt() throws {
+        let session = try boot(size: CGSize(width: 1100, height: 800), width: .regular), agent = Agent(session: session)
+        let split = try split(session), navigation = session.presenter.navigationHost
+        until("expanded") { !split.controller.isCollapsed && !navigation.syncOwed && !agent.nativeInFlight() }
+        let books = try node(session, "books").id
+        let rowA = try node(session, "row-a").id, rowB = try node(session, "row-b").id
+        func batch(_ sequence: UInt64, row: UInt32?, router: Bool) -> Batch {
+            var batch = wireBatch(router ? [["op": "router", "location": "/x"]] : [])
+            batch.sequence = sequence
+            batch.splitPress = row.map { SplitPress(row: $0, list: books, writesRouter: router) }
+            return batch
+        }
+        let debt = { split.heardAssignment.flatMap { $0.owesReveal ? $0.sequence : nil } }
+        split.pressedLists.insert(books) // as `listPress` leaves it
+        XCTAssertNil(split.heardPress)
+        XCTAssertNil(split.heardAssignment)
+
+        navigation.hearPress(batch(70, row: rowA, router: true))
+        XCTAssertEqual(split.heardPress?.sequence, 70)
+        XCTAssertEqual(split.heardPress?.press?.row, rowA, "a press's router batch is heard")
+        XCTAssertEqual(debt(), 70, "and owes a reveal under its number")
+
+        navigation.hearPress(batch(20, row: rowB, router: true))
+        XCTAssertEqual(split.heardPress?.sequence, 70)
+        XCTAssertEqual(split.heardPress?.press?.row, rowA, "an older numbered router batch leaves the newer press")
+        XCTAssertEqual(debt(), 70, "and leaves the debt")
+
+        navigation.hearPress(batch(75, row: nil, router: false))
+        XCTAssertEqual(split.heardPress?.sequence, 70)
+        XCTAssertEqual(split.heardPress?.press?.row, rowA, "a batch with neither a router op nor a split row press is not heard")
+        XCTAssertEqual(debt(), 70)
+
+        navigation.hearPress(batch(80, row: rowB, router: false))
+        XCTAssertEqual(split.heardPress?.sequence, 80)
+        XCTAssertEqual(split.heardPress?.press?.row, rowB, "a newer press with no router op takes the credit from an older assignment")
+        XCTAssertEqual(debt(), 70, "and leaves the debt")
+
+        navigation.hearPress(batch(65, row: rowA, router: false))
+        XCTAssertEqual(split.heardPress?.sequence, 80)
+        XCTAssertEqual(split.heardPress?.press?.row, rowB, "an older press with no router op leaves the newer press")
+        XCTAssertEqual(debt(), 70, "and leaves the debt")
+
+        navigation.hearPress(batch(50, row: rowA, router: true))
+        XCTAssertEqual(split.heardPress?.sequence, 80)
+        XCTAssertEqual(split.heardPress?.press?.row, rowB, "an older assignment leaves a newer press with no router op")
+        XCTAssertEqual(debt(), 70, "and leaves the newer debt")
+
+        navigation.hearPress(batch(90, row: nil, router: true))
+        XCTAssertEqual(split.heardPress?.sequence, 90)
+        XCTAssertNil(split.heardPress?.press, "a newer router batch no press made takes the press away")
+        XCTAssertEqual(split.heardAssignment?.sequence, 90)
+        XCTAssertEqual(split.heardAssignment?.owesReveal, false, "and takes the debt")
+
+        navigation.hearPress(batch(88, row: rowB, router: true))
+        XCTAssertEqual(split.heardPress?.sequence, 90)
+        XCTAssertNil(split.heardPress?.press, "an older press's assignment leaves the newer press-less assignment")
+        XCTAssertEqual(split.heardAssignment?.sequence, 90)
+        XCTAssertEqual(split.heardAssignment?.owesReveal, false, "and brings back no reveal debt")
+
+        navigation.hearPress(batch(88, row: rowB, router: false))
+        XCTAssertEqual(split.heardPress?.sequence, 90)
+        XCTAssertNil(split.heardPress?.press, "an older press does not overwrite a newer press-less assignment")
+        XCTAssertEqual(split.heardAssignment?.sequence, 90)
+        XCTAssertEqual(split.heardAssignment?.owesReveal, false)
+
+        split.heardPress = nil
+        navigation.hearPress(batch(100, row: rowA, router: false))
+        XCTAssertEqual(split.heardPress?.sequence, 100)
+        XCTAssertEqual(split.heardPress?.press?.row, rowA, "with nothing heard, a press with no router op is heard")
+        XCTAssertNil(debt(), "and owes no reveal")
+
+        split.heardAssignment = (70, true)
+        split.heardPress = nil
+        navigation.hearPress(batch(60, row: nil, router: true))
+        XCTAssertEqual(split.heardPress?.sequence, 60)
+        XCTAssertNil(split.heardPress?.press)
+        XCTAssertEqual(debt(), 70, "an older assignment leaves a newer held reveal debt")
+
+        // A press of a list the split does not record is not the split's
+        split.pressedLists.remove(books)
+        navigation.hearPress(batch(110, row: rowA, router: true))
+        XCTAssertEqual(split.heardPress?.sequence, 110)
+        XCTAssertNil(split.heardPress?.press, "with the list unrecorded, a press's router batch is heard as an assignment with no press")
+        XCTAssertEqual(split.heardAssignment?.sequence, 110)
+        XCTAssertEqual(split.heardAssignment?.owesReveal, false, "and clears the held debt")
+
+        navigation.hearPress(batch(120, row: rowA, router: false))
+        XCTAssertEqual(split.heardPress?.sequence, 110)
+        XCTAssertNil(split.heardPress?.press, "with the list unrecorded, a press with no router op is not heard")
+        XCTAssertEqual(split.heardAssignment?.sequence, 110)
+        XCTAssertEqual(split.heardAssignment?.owesReveal, false)
+    }
+
+    /// LLP 1127 D14: `SplitIOS.show` forgets the heard assignment it read. UIKit calls out during a column's write,
+    /// and a press's assignment whose batch is applied there owes a reveal of its own, which that projection leaves.
+    func testAProjectionLeavesARevealDebtHeardDuringItsWrite() throws {
+        let session = try boot(size: CGSize(width: 1100, height: 800), width: .regular), agent = Agent(session: session)
+        let split = try split(session), navigation = session.presenter.navigationHost
+        try tap(session, "row-a")
+        until("the book beside the list") {
+            !split.controller.isCollapsed && split.detailRoutes.count == 1 && !navigation.syncOwed && !agent.nativeInFlight()
+        }
+        let list = try XCTUnwrap(split.shown.first), books = try node(session, "books").id
+        var newer = wireBatch([["op": "router", "location": "/x"]])
+        newer.sequence = 9
+        newer.splitPress = SplitPress(row: try node(session, "row-b").id, list: books, writesRouter: true)
+        split.pressedLists.insert(books) // as `listPress` leaves it
+        split.heardAssignment = (5, true)
+        var heard = false
+        try withNavigationStackWrites(shouldRefuse: { _, _ in false }, observe: { nav, _, _ in
+            guard nav === split.detail, !heard else { return }
+            heard = true
+            navigation.hearPress(newer)
+        }) {
+            XCTAssertTrue(split.show([list], animated: false), "the projection went through")
+        }
+        XCTAssertTrue(heard, "the projection wrote the detail column")
+        XCTAssertEqual(split.heardAssignment?.sequence, 9, "the assignment heard during the write stays")
+        XCTAssertEqual(split.heardAssignment?.owesReveal, true, "and still owes its reveal")
+    }
+
+    /// LLP 1127 D14: `SplitIOS.show` pays the reveal it read only while that assignment is still the newest heard.
+    /// An assignment no press made, heard during a column's write, takes the reveal away, so the folded list stays
+    /// in front with the page kept behind it and that assignment left for the next projection.
+    func testAProjectionPaysNoRevealAnAssignmentHeardDuringItsWriteTook() throws {
+        let session = try boot(), agent = Agent(session: session), navigation = session.presenter.navigationHost
+        let split = try split(session)
+        try tap(session, "row-page")
+        until("the page is pushed") { split.nested && split.shown.count == 2 && !agent.nativeInFlight() }
+        let root = try XCTUnwrap(split.shown.first), page = try XCTUnwrap(split.detailRoutes.first)
+        split.list.popViewController(animated: true)
+        until("the list shows") { !split.nested && !agent.nativeInFlight() }
+        XCTAssertTrue(split.kept.first === page, "UIKit keeps the page")
+        let listDelegate = split.list.delegate, detailDelegate = split.detail.delegate
+        split.list.delegate = nil
+        split.detail.delegate = nil
+        defer { split.list.delegate = listDelegate; split.detail.delegate = detailDelegate }
+        split.list.setViewControllers([root, UIViewController()], animated: false)
+        var newer = wireBatch([["op": "router", "location": "/x"]])
+        newer.sequence = 9
+        split.heardAssignment = (5, true)
+        var heard = false
+        try withNavigationStackWrites(shouldRefuse: { _, _ in false }, observe: { nav, _, _ in
+            guard nav === split.list, !heard else { return }
+            heard = true
+            navigation.hearPress(newer)
+        }) {
+            XCTAssertTrue(split.show([root, page], animated: false), "the projection went through")
+        }
+        XCTAssertTrue(heard, "the projection wrote the list column")
+        waitForMainQueue("the turn a reveal would come in")
+        XCTAssertTrue(!split.nested && split.kept.first === page, "the list stays in front, the page behind it")
+        XCTAssertEqual(split.heardAssignment?.sequence, 9, "the assignment heard during the write stays")
+        XCTAssertEqual(split.heardAssignment?.owesReveal, false, "and owes no reveal")
+    }
+
+    /// LLP 1127 D3, D14: a detail route keyed by state rather than a router arrives in a batch with no `router` op;
+    /// the press of the split's row that made the batch still credits that base and owes no reveal.
+    func testADetailArrivingWithoutARouterOpCreditsItsPressedRow() throws {
+        let session = try boot(size: CGSize(width: 1100, height: 800), width: .regular), agent = Agent(session: session)
+        let split = try split(session), navigation = session.presenter.navigationHost
+        until("expanded") { !split.controller.isCollapsed && !navigation.syncOwed && !agent.nativeInFlight() }
+        let root = try XCTUnwrap(navigation.container)
+        let list = try XCTUnwrap(split.shown.first)
+        let books = try node(session, "books").id, row = try node(session, "row-press").id
+        session.presenter.onCovers = nil
+        let detail: UInt32 = 900_001
+        var batch = wireBatch([
+            ["op": "create", "id": detail, "kind": "column", "props": ["navigationKey": "requested-detail"]],
+            ["op": "children", "id": root.id, "ids": [list.node.id, detail]],
+            ["op": "props", "id": root.id, "set": ["navigationKey": "requested-detail"]]
+        ])
+        batch.sequence = session.runtime.sequence.newest + 1
+        batch.splitPress = SplitPress(row: row, list: books, writesRouter: false)
+        split.pressedLists.insert(books) // as `listPress` leaves it
+        session.presenter.apply(batch)
+        XCTAssertEqual(split.detailRoutes.last?.key, "requested-detail")
+        XCTAssertEqual(split.pressedRows[detail]?.row, row, "the pressed row is credited without a router op")
+        XCTAssertNil(split.heardAssignment, "a batch with no router op owes no reveal")
+    }
+
+    /// A batch of collection snapshots alone, or of `present` ops alone, skips the presenter's passes and the
+    /// projection (`applySnapshots`, `applyPresentOnly`); one a split's row's press made is projected all the same,
+    /// since the columns' write of its sync tells the sidebar the detail's row again.
+    func testABatchARowsPressMadeIsProjected() throws {
+        let session = try boot(size: CGSize(width: 1100, height: 800), width: .regular), agent = Agent(session: session)
+        let split = try split(session), navigation = session.presenter.navigationHost
+        until("expanded") { !split.controller.isCollapsed && !navigation.syncOwed && !agent.nativeInFlight() }
+        let press = SplitPress(row: try node(session, "row-count").id, list: try node(session, "books").id, writesRouter: false)
+
+        var snapshots = wireBatch([["op": "collections", "items": []]])
+        var synced = navigation.syncCalls
+        session.presenter.apply(snapshots)
+        XCTAssertEqual(navigation.syncCalls, synced, "snapshots alone are not projected")
+        split.pressedLists.insert(press.list) // as `listPress` leaves it
+        snapshots.splitPress = press
+        session.presenter.apply(snapshots)
+        XCTAssertGreaterThan(navigation.syncCalls, synced, "a row's press's snapshot batch is")
+        XCTAssertFalse(split.pressedLists.contains(press.list), "and its column write clears the record")
+
+        var present = wireBatch([["op": "present", "id": Int(press.list), "property": "opacity", "x": 1.0, "y": 0.0]])
+        synced = navigation.syncCalls
+        session.presenter.apply(present)
+        XCTAssertEqual(navigation.syncCalls, synced, "present ops alone are not projected")
+        split.pressedLists.insert(press.list) // as `listPress` leaves it
+        present.splitPress = press
+        session.presenter.apply(present)
+        XCTAssertGreaterThan(navigation.syncCalls, synced, "a row's press's present batch is")
+        XCTAssertFalse(split.pressedLists.contains(press.list), "and its column write clears the record")
     }
 
     private func booksList(_ session: ExactSession) throws -> GroupedListView {

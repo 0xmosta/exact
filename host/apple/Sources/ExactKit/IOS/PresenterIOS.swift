@@ -666,6 +666,8 @@ package final class Presenter {
     var inlineHoverTransition: UInt64 = 0
     /// The modifiers held for the press being sent (its `MouseEvent`'s; gallery F20).
     var pressHeld = ""
+    /// The split's row whose press is being sent, which its batch carries (`NavigationHost.listPress`).
+    package var pressSplitRow: (row: UInt32, list: UInt32)?
     /// Where its touch lifted in the viewport, its `MouseEvent`'s `clientX`/`clientY`
     /// (LLP 1021 D2); none for a key's press, which DOM puts at 0, 0.
     var pressPoint: CGPoint?
@@ -828,6 +830,7 @@ package final class Presenter {
     /// and makes its correction without the presenter's whole finalization
     /// pass, unless work waits on a batch (a focus, a callback, a scroll).
     private func applySnapshots(_ batch: Batch) -> Bool {
+        assert(batch.splitPress == nil)
         guard !applying, !pageGeometryOwed, batch.error == nil, !batch.controls, batch.rootTabs == nil, batch.segmentGroups == nil, !batch.splitChanged, !batch.ops.isEmpty, batch.ops.allSatisfy({ $0.op == .collections }),
               waiting.isEmpty, pendingScrolls.isEmpty, pendingFocus == nil else { return false }
         collections.beginBatch(batch)
@@ -855,7 +858,8 @@ package final class Presenter {
         defer { inputStarted = outerInput }
         let languageChanged = takeLanguage(batch)
         defer { applyLanguage(batch, documentChanged: languageChanged); applyWakeLock(batch); applyOrientationLock(batch) }
-        if applySnapshots(batch) || applyPresentOnly(batch, languageChanged: languageChanged) { return }
+        // A batch a split's row's press made always runs the projection (`NavigationHost.batchApplied`).
+        if batch.splitPress == nil, applySnapshots(batch) || applyPresentOnly(batch, languageChanged: languageChanged) { return }
         takeRootTabs(batch); if let groups = batch.segmentGroups { segments.take(groups) }
         PaintOrder.begin(); let schemes = ColorSchemes.begin(); defer { schemes.end() }
         let post = Self.signpostLog.signpostsEnabled ? Self.signposts.beginInterval("apply") : nil

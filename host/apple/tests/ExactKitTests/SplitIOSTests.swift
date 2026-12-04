@@ -529,14 +529,17 @@ final class SplitIOSTests: XCTestCase {
     }
 
     /// Neither column can finish the projection while its setter refuses.
-    /// Both recover, and the newer numbered batch credits its row even when
-    /// a lower numbered sync is the last one requested in the same write.
+    /// Both recover, and the greatest numbered heard batch credits its row,
+    /// though an older press's batch and a newer batch that is neither an
+    /// assignment nor a press (the report that follows a press) reach the same
+    /// write.
     func testRefusedSplitColumnWritesRetryAndKeepTheGreatestSequence() throws {
         let session = try boot(size: CGSize(width: 1100, height: 800), width: .regular)
         let split = try split(session), navigation = session.presenter.navigationHost
         showListOverDetail(split)
         let root = try XCTUnwrap(navigation.container)
         let list = try XCTUnwrap(split.shown.first)
+        let books = try node(session, "books").id
         let newerRow = try node(session, "row-a").id, olderRow = try node(session, "row-b").id
         let obstruction = UIViewController()
         let listDelegate = split.list.delegate, detailDelegate = split.detail.delegate
@@ -557,10 +560,15 @@ final class SplitIOSTests: XCTestCase {
             guard nav === split.detail, refuseDetail, (routes.last as? RouteController)?.key == "requested-detail" else { return false }
             if detailRefusals == 0 {
                 XCTAssertTrue(navigation.syncing)
-                split.presses = [.init(row: newerRow, after: 69, through: 70), .init(row: olderRow, after: 19, through: 20)]
-                for sequence: UInt64 in [70, 20, 0] {
-                    var batch = wireBatch([])
+                // Let the merged sync credit the requested detail as a new base while the write is refused.
+                split.lastBase = nil
+                split.pressedLists.insert(books) // as `listPress` leaves it
+                let batches: [(UInt64, UInt32?, Bool)] = [(70, newerRow, true), (20, olderRow, true), (0, nil, false), (80, nil, false)]
+                for (sequence, row, router) in batches {
+                    var batch = wireBatch(router ? [["op": "router", "location": "/x"]] : [])
                     batch.sequence = sequence
+                    batch.splitPress = row.map { SplitPress(row: $0, list: books, writesRouter: true) }
+                    navigation.hearPress(batch)
                     navigation.sync(batch)
                 }
             }
@@ -580,7 +588,9 @@ final class SplitIOSTests: XCTestCase {
             XCTAssertEqual(split.controller.displayMode, .oneOverSecondary)
             XCTAssertEqual(navigation.lastTransition, "completed")
             XCTAssertTrue(navigation.stackWritesOwed)
-            XCTAssertEqual(split.presses.map(\.landed), [true, false])
+            XCTAssertEqual(split.pressedRows.values.map(\.row), [newerRow], "the newer numbered press's row")
+            XCTAssertEqual(split.heardAssignment?.sequence, 70, "a refused projection keeps the heard assignment")
+            XCTAssertEqual(split.heardAssignment?.owesReveal, true, "and its owed reveal")
 
             refuseDetail = false
             until("the detail lands and is revealed") {
@@ -588,6 +598,7 @@ final class SplitIOSTests: XCTestCase {
             }
             XCTAssertEqual(navigation.lastTransition, "idle")
             XCTAssertFalse(navigation.stackWritesOwed)
+            XCTAssertNil(split.heardAssignment, "the projection that went through forgets the assignment")
         }
     }
 
@@ -795,17 +806,22 @@ final class SplitIOSTests: XCTestCase {
         var held: [Batch] = []
         for row in [rowPress, rowCount] {
             navigation.listPress(row, in: list.owner) {
-                let batch = session.runtime.press(row, now: session.now())
+                let batch = session.runtime.press(row, splitRow: session.pressSplitRow, now: session.now())
                 held.append(batch)
                 session.pending.append(PendingBatch(batch: batch))
             }
         }
-        XCTAssertEqual(split.presses.count, 2, "the presses wait for their batches")
+        XCTAssertEqual(held.compactMap { $0.splitPress?.row }, [rowPress, rowCount], "each waiting batch carries its own row")
         XCTAssertNil(navigation.sidebarSelection(list.owner), "the sidebar keeps the pressed row meanwhile")
-        session.pending.removeAll()
-        held.forEach { session.apply($0) }
+        // The first lands while Count's waits behind it, as it does while a fill is landing
+        session.landing = true
+        session.land(session.pending.removeFirst())
+        XCTAssertTrue(has(session, "book-c"), "the first press's batch applied")
+        XCTAssertTrue(session.splitPressWaiting(in: books), "Count's still waits")
+        XCTAssertNil(navigation.sidebarSelection(list.owner), "so the sidebar still keeps the pressed row")
+        session.landing = false
+        session.landFill()
         until("book c is the detail") { has(session, "book-c") && split.detailRoutes.count == 1 && !agent.nativeInFlight() }
-        until("the presses ended") { split.presses.isEmpty }
         until("the row whose press brought it selected, not Count's") { selected() == [rowPress] }
     }
 

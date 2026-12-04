@@ -248,15 +248,10 @@ extension ExactSession {
         return batch
     }
 
-    /// The row of a split's list the press being sent is, which its batch carries (`Batch.splitPress`,
-    /// SplitMac.swift); iOS's split leaves its selection to UIKit.
-    var pressSplitRow: (row: UInt32, list: UInt32)? {
-        #if os(macOS)
-        presenter.pressSplitRow
-        #else
-        nil
-        #endif
-    }
+    /// The row of a split's list whose press is being sent, which the press's batch carries, and a navigation's
+    /// made within it as `navigate` says (`Batch.splitPress`): a Mac table's row (PresenterMac.swift) or a UIKit
+    /// grouped list's (`NavigationHost.listPress`).
+    var pressSplitRow: (row: UInt32, list: UInt32)? { presenter.pressSplitRow }
 }
 
 #if os(iOS) || os(tvOS)

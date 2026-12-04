@@ -69,12 +69,12 @@ extension NavigationHost {
         requestSplitReconcile()
     }
 
-    /// Hold `batch` while UIKit moves a split in the window or the pass after a move has records left, before the
-    /// sync's first UIKit effect: the pass projects the router as it then stands (`runHeldSync`). What the batch did
-    /// to the router is read now, with no UIKit effect (`readRouterWhileHeld`): a Back the pass replays resolves
-    /// among the batch's routes, and the row's press that made the batch is credited with the stack the batch left
-    /// (LLP 1127 D15, D16). Returns whether it held.
-    func holdForSplitMove(_ batch: Batch) -> Bool {
+    /// Hold a sync while UIKit moves a split in the window or the pass after a move has records left, before the
+    /// sync's first UIKit effect: the pass projects the router as it then stands (`runHeldSync`). What the sync's
+    /// batch did to the router is read at the hold, with no UIKit effect (`readRouterWhileHeld`): a Back the pass
+    /// replays resolves among the batch's routes, and the row's press that made the heard batch is credited with
+    /// the stack it left (`creditPress`; LLP 1127 D15, D16). Returns whether it held.
+    func holdForSplitMove() -> Bool {
         guard splitsAdapting || splitRecordsPending else { return false }
         if let stack = readRouterWhileHeld(), let split {
             // The rule the batch's runner read names the new routes' locations, which the projection gives the split
@@ -83,7 +83,7 @@ extension NavigationHost {
                 split.rule = rule
                 split.listNode = rule.list
             }
-            creditPresses(split, batch: batch.sequence, stack: stack)
+            creditPress(split, stack: stack)
         }
         projectionHeld = true
         requestSplitReconcile()

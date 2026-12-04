@@ -154,13 +154,57 @@ extension SplitIOSTests {
         try tap(session, "row-page")
         until("the page is pushed") { split.nested && split.shown.count == 2 && !agent.nativeInFlight() }
         let page = try XCTUnwrap(split.detailRoutes.first)
-        let row = try node(session, "row-page").id, list = try XCTUnwrap(split.list.stackRoutes.first?.view)
+        let row = try node(session, "row-page").id, list = try node(session, "books")
         split.list.popViewController(animated: true)
         XCTAssertTrue(navigation.changing, "UIKit's pop to the list is under way")
         navigation.listPress(row, in: list) { session.presenter.press(row) }
-        XCTAssertTrue(split.presses.isEmpty, "the press ended")
+        XCTAssertFalse(session.splitPressWaiting(in: list.id), "the press's batch has applied")
         XCTAssertTrue(navigation.pendingSync, "and its sync waits for the pop")
         until("the page shows again") { split.nested && split.detailRoutes.first === page && !agent.nativeInFlight() }
+    }
+
+    /// LLP 1127 D14: a navigation an embedder makes with `navigate` while a row's press is being sent (not
+    /// `followed`, as its `openURL` handler calls it) carries the row and owes the reveal, here with its sync waiting
+    /// behind UIKit's pop to the folded list.
+    func testANavigationInsideARowsPressShowsTheKeptPage() throws {
+        guard hostedWindowScene() != nil else { throw missing("scene", "UIKit animates a pop only in a window a scene holds") }
+        let session = try boot(), agent = Agent(session: session), navigation = session.presenter.navigationHost
+        let split = try split(session)
+        try tap(session, "row-page")
+        until("the page is pushed") { split.nested && split.shown.count == 2 && !agent.nativeInFlight() }
+        let page = try XCTUnwrap(split.detailRoutes.first)
+        let row = try node(session, "row-page").id, list = try node(session, "books")
+        split.list.popViewController(animated: true)
+        XCTAssertTrue(navigation.changing, "UIKit's pop to the list is under way")
+        navigation.listPress(row, in: list) { XCTAssertTrue(session.navigate("/page/p"), "embedder navigates within the press") }
+        XCTAssertFalse(session.splitPressWaiting(in: list.id), "the navigation's batch has applied")
+        XCTAssertTrue(navigation.pendingSync, "and its sync waits for the pop")
+        until("the page shows again") { split.nested && split.detailRoutes.first === page && !agent.nativeInFlight() }
+    }
+
+    /// LLP 1127 D14: a later router assignment no press of this split's rows made supersedes an unpaid reveal debt.
+    /// Behind UIKit's pop to the folded list, a row's press navigates to the kept page and owes a reveal; before the
+    /// pop ends, an assignment outside any press drops that debt, so the list stays in front once the pop finishes.
+    func testALaterAssignmentWithNoPressDropsAnOwedReveal() throws {
+        guard hostedWindowScene() != nil else { throw missing("scene", "UIKit animates a pop only in a window a scene holds") }
+        let session = try boot(), agent = Agent(session: session), navigation = session.presenter.navigationHost
+        let split = try split(session)
+        try tap(session, "row-page")
+        until("the page is pushed") { split.nested && split.shown.count == 2 && !agent.nativeInFlight() }
+        let page = try XCTUnwrap(split.detailRoutes.first)
+        let row = try node(session, "row-page").id, list = try node(session, "books")
+        split.list.popViewController(animated: true)
+        XCTAssertTrue(navigation.changing, "UIKit's pop to the list is under way")
+        navigation.listPress(row, in: list) { XCTAssertTrue(session.navigate("/page/p"), "row press navigates to the kept page") }
+        XCTAssertEqual(split.heardAssignment?.owesReveal, true, "the row press's assignment owes a reveal")
+        XCTAssertTrue(session.navigate("/page/p"), "a later assignment outside any press supersedes it")
+        XCTAssertNotEqual(split.heardAssignment?.owesReveal, true, "the later assignment drops the unpaid debt")
+        XCTAssertTrue(navigation.pendingSync, "the sync waits for the pop")
+        until("back at the list, the sync run") {
+            !split.nested && split.list.transitionCoordinator == nil && !navigation.pendingSync && !agent.nativeInFlight()
+        }
+        waitForMainQueue("the turn a reveal would come in")
+        XCTAssertTrue(!split.nested && split.kept.first === page, "the list stays in front, the page behind it")
     }
 
     /// Expanded, popping the sole `RouteController` off `split.detail` empties `split.detailRoutes` and flips
@@ -218,6 +262,117 @@ extension SplitIOSTests {
         XCTAssertEqual(held?["interactive"] as? Bool, false, "modal sheet coordinator does not leak into split interactive transition: \(String(describing: held))")
         delegate.interaction.cancel()
         until("the interactive presentation cancels") { split.controller.transitionCoordinator == nil && split.controller.presentedViewController == nil }
+    }
+
+    /// LLP 1127 D14: a row's press whose batch takes the row's own list away (a search's results, closed by the
+    /// choice) owes its reveal all the same. Here the batch names a list no view is left for, and the page UIKit keeps
+    /// behind the folded list shows again.
+    func testARowsPressWhoseListIsGoneShowsTheKeptPage() throws {
+        let session = try boot(), agent = Agent(session: session)
+        let split = try split(session)
+        try tap(session, "row-page")
+        until("the page is pushed") { split.nested && split.shown.count == 2 && !agent.nativeInFlight() }
+        let page = try XCTUnwrap(split.detailRoutes.first), row = try node(session, "row-page").id
+        split.list.popViewController(animated: true)
+        until("the list shows") { !split.nested && !agent.nativeInFlight() }
+        XCTAssertTrue(split.kept.first === page, "UIKit keeps the page")
+        // As `listPress` leaves the split and the presenter for a row of a list no view is left for
+        split.pressedLists.insert(.max)
+        session.presenter.pressSplitRow = (row: row, list: .max)
+        XCTAssertTrue(session.navigate("/page/p", followed: true), "the row's link is followed")
+        session.presenter.pressSplitRow = nil
+        until("the page shows again") { split.nested && split.detailRoutes.first === page && !agent.nativeInFlight() }
+    }
+
+    /// LLP 1127 D14: a split's record of a row's press lasts the press (`SplitIOS.pressedLists`), through a press
+    /// made within it (which carries its own row until it returns) and a write of the columns while it is being sent
+    /// (a field's flushed `selectionchange`, or the press's own first batch before an embedder's `navigate`), so a
+    /// navigation later in the press is still this split's and shows the kept page again.
+    func testARowsPressKeepsItsRecordWhileItIsSentAndShowsTheKeptPage() throws {
+        let session = try boot(), agent = Agent(session: session), navigation = session.presenter.navigationHost
+        let split = try split(session)
+        try tap(session, "row-page")
+        until("the page is pushed") { split.nested && split.shown.count == 2 && !agent.nativeInFlight() }
+        let page = try XCTUnwrap(split.detailRoutes.first)
+        let row = try node(session, "row-page").id, other = try node(session, "row-a").id, list = try node(session, "books")
+        split.list.popViewController(animated: true)
+        until("the list shows") { !split.nested && !agent.nativeInFlight() }
+        XCTAssertTrue(split.kept.first === page, "UIKit keeps the page")
+        navigation.listPress(row, in: list) {
+            navigation.listPress(other, in: list) {
+                XCTAssertEqual(session.pressSplitRow?.row, other, "a row's press made within the press carries its own row")
+            }
+            XCTAssertEqual(session.pressSplitRow?.row, row, "and the press carries its row again once that one returns")
+            XCTAssertTrue(split.pressedLists.contains(list.id), "with the split's record of the list kept")
+            // A write of the columns with no batch of the press waiting reaches `tellSidebarRow` through `syncSplit`
+            navigation.sync(wireBatch([]))
+            XCTAssertTrue(split.pressedLists.contains(list.id), "and so does a write of the columns while the press is sent")
+            XCTAssertTrue(session.navigate("/page/p"), "a navigation made later in the press is still this split's")
+        }
+        XCTAssertFalse(split.pressedLists.contains(list.id), "the record ends once the press returns with no batch waiting")
+        until("the page shows again") { split.nested && split.detailRoutes.first === page && !agent.nativeInFlight() }
+    }
+
+    /// LLP 1127 D14: the batch that commits a router assignment owes the reveal, so a row's press whose action can
+    /// write the router and commits nothing owes none. Behind UIKit's pop to the folded list the app names the kept
+    /// page again, which no act made, and then Count's dispatch is sent as the press of a row whose action writes
+    /// the router: the list stays in front.
+    func testARowPressThatCommitsNoRouterAssignmentOwesNoReveal() throws {
+        guard hostedWindowScene() != nil else { throw missing("scene", "UIKit animates a pop only in a window a scene holds") }
+        let session = try boot(), agent = Agent(session: session), navigation = session.presenter.navigationHost
+        let split = try split(session)
+        try tap(session, "row-page")
+        until("the page is pushed") { split.nested && split.shown.count == 2 && !agent.nativeInFlight() }
+        let page = try XCTUnwrap(split.detailRoutes.first)
+        let rowPress = try node(session, "row-press").id, count = try node(session, "row-count").id
+        let list = try node(session, "books")
+        split.list.popViewController(animated: true)
+        XCTAssertTrue(navigation.changing, "UIKit's pop to the list is under way")
+        XCTAssertTrue(session.navigate("/page/p"), "the app names the page again")
+        navigation.listPress(rowPress, in: list) {
+            let batch = session.runtime.press(count, splitRow: session.pressSplitRow, now: session.now())
+            XCTAssertEqual(batch.splitPress?.writesRouter, true, "the row statically writes the router")
+            XCTAssertFalse(batch.ops.contains { $0.op == .router }, "the press committed no router assignment")
+            session.apply(batch)
+        }
+        XCTAssertTrue(navigation.pendingSync, "the sync waits for the pop")
+        until("back at the list, the sync run") {
+            !split.nested && split.list.transitionCoordinator == nil && !navigation.pendingSync && !agent.nativeInFlight()
+        }
+        waitForMainQueue("the turn a reveal would come in")
+        XCTAssertTrue(!split.nested && split.kept.first === page, "the list stays in front, the page behind it")
+    }
+
+    /// LLP 1127 D14: a tab's split that is not selected drops the reveal a row's press owed it (`syncInactiveSplit`),
+    /// where nothing of it changed too, and its folded list is in front when the person comes back to the tab.
+    func testAnInactiveTabsSplitDropsItsRevealDebtAndKeepsItsList() throws {
+        guard UIDevice.current.userInterfaceIdiom == .pad else { throw XCTSkip("the tab split is iPad only") }
+        guard hostedWindowScene() != nil else { throw missing("scene", "UIKit presents a selected tab in its window scene") }
+        let session = try boot("SPLIT_TABS", size: CGSize(width: 402, height: 874), width: .compact)
+        let navigation = session.presenter.navigationHost, agent = Agent(session: session)
+        let library = try split(session)
+        until("collapsed") { library.controller.isCollapsed && !agent.nativeInFlight() }
+        try tap(session, "library-North")
+        until("North is pushed") { library.nested && library.shown.count == 2 && !agent.nativeInFlight() }
+        let north = try XCTUnwrap(library.detailRoutes.first)
+        library.list.popViewController(animated: true)
+        until("Library shows its list, keeping North") { !library.nested && library.kept.first === north && !agent.nativeInFlight() }
+        let row = try node(session, "library-North").id, list = try node(session, "list-library")
+        let browse = try node(session, "tab-browse").id
+        navigation.listPress(row, in: list) { session.presenter.press(browse) }
+        until("Browse is selected") { navigation.routerTab == 1 && !agent.nativeInFlight() }
+        XCTAssertNil(library.heardAssignment, "an inactive tab's split forgets its heard assignment")
+        XCTAssertTrue(!library.nested && library.kept.first === north, "Library keeps its list in front")
+        // Where nothing of the split changed and no press waits, its sync still forgets the assignment and the heard press
+        library.heardAssignment = (1, true)
+        library.heardPress = (1, SplitPress(row: row, list: list.id, writesRouter: true))
+        navigation.sync(wireBatch([]))
+        XCTAssertNil(library.heardAssignment, "an unchanged inactive split forgets its assignment before returning early")
+        XCTAssertNil(library.heardPress, "an unchanged inactive split drops its heard press before returning early")
+        try tap(session, "tab-library")
+        until("Library is selected again") { navigation.split === library && navigation.routerTab == 0 && !agent.nativeInFlight() }
+        waitForMainQueue("the turn a reveal would come in")
+        XCTAssertTrue(!library.nested && library.kept.first === north, "coming back to Library keeps its list in front, North behind it")
     }
 
     /// Waits until the stack's first route says `navigationSplitRestore="none"`.

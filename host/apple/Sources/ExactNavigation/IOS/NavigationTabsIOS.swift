@@ -425,7 +425,7 @@ extension NavigationHost {
     }
 
     /// Each batch: every other tab's stack, the selected tab, its items.
-    func syncTabs(_ p: Projection, sequence: UInt64) {
+    func syncTabs(_ p: Projection) {
         guard tabOwner != nil, let tabs = p.tabs else { return }
         // Re-adopt a replacement over unchanged panels and remove the standalone bar projected earlier in this batch
         if adoptedTablist != tabs.tablist.id {
@@ -465,7 +465,7 @@ extension NavigationHost {
         // written once the move ends.
         for index in navs.indices where index != p.at {
             if let columns = tabSplits[tabPanels[index]] {
-                syncInactiveSplit(columns, base(p.wanted[index]), sequence: sequence)
+                syncInactiveSplit(columns, base(p.wanted[index]))
                 continue
             }
             let stack = routesStack(index) ?? navs[index]
@@ -1060,12 +1060,17 @@ extension NavigationHost {
         measuredTablist = nil
     }
 
-    /// After a batch: the projection, unless the batch only moved a list's
-    /// rows and nothing is owed; then what presentations inherit, the
-    /// authored tablist's covers, and, while the tab bar shows an accessory or
-    /// the tablist names one, its pass once the batch ends.
+    /// After a batch: each split hears it where it committed a router
+    /// assignment or a press of the split's row made it (`hearPress`); then
+    /// the projection, unless the batch only moved a list's rows, nothing is
+    /// owed and no press of a split's row made it (the columns' write of its
+    /// sync tells the sidebar the detail's row again,
+    /// `tellSidebarRow`); then what presentations inherit, the authored
+    /// tablist's covers, and, while the tab bar shows an accessory or the
+    /// tablist names one, its pass once the batch ends.
     func batchApplied(_ batch: Batch, rowsOnly: Bool) {
-        if !rowsOnly || syncOwed { sync(batch) }
+        hearPress(batch)
+        if !rowsOnly || syncOwed || batch.splitPress != nil { sync(batch) }
         else if batch.ops.isEmpty {
             // Page facts can carry no ops after UIKit sized an inactive owner.
             fitOwner()

@@ -167,8 +167,9 @@ extension NavigationHost {
     }
 
     /// The stack in the split's columns, its routes projected into each,
-    /// while UIKit moves neither them nor the columns (`changing`). Returns
-    /// whether a lifted header or a column move holds the projection.
+    /// while UIKit moves neither them nor the columns (`changing`). `reveal`,
+    /// where given, decides the detail's reveal alone (`SplitIOS.show`).
+    /// Returns whether a lifted header or a column move holds the projection.
     func syncSplit(_ split: SplitIOS, _ wanted: [RouteController], animated: Bool, reveal: Bool? = nil) -> Bool {
         let stack = wanted
         let firstDetail = stack.dropFirst().first
@@ -189,12 +190,7 @@ extension NavigationHost {
         if changingRoutes, liftHeld { return true }
         let location = stack.count > 1 ? stack.last.flatMap { split.rule?.locations[$0.node.id] } : nil
         let relocated = location != nil && split.topLocation != nil && location != split.topLocation && stack.last === split.detailRoutes.last
-        // A row's press whose navigation the router took owes the detail a reveal, the same visit too: the row of the
-        // detail kept behind the folded list shows it again (LLP 1127 D14)
-        let revision = presenter.session?.routerRevision ?? 0
-        let owed = reveal ?? (split.revealOwed && stack.count > 1 ? true : nil)
-        if owed == true { split.startDetailUnchosen = false }
-        guard split.show(stack, animated: animated, relocated: relocated, revealsDetail: owed) else {
+        guard split.show(stack, animated: animated, relocated: relocated, revealsDetail: reveal) else {
             #if os(iOS)
             if split.pairedSearch?.placesResultsInDetail == true {
                 scheduleSplitProjection()
@@ -207,28 +203,23 @@ extension NavigationHost {
         split.paintSidebar()
         syncSplitBack(split)
         split.topLocation = location
-        split.syncedRevision = revision
-        split.revealOwed = false
         if changingRoutes { lastTransition = "idle" }
         // A press that opened a detail may hand its control's focus to the arriving route's first autofocus (PressHandoffIOS)
         if let arrived = split.detailRoutes.last, !priorDetail.contains(where: { $0 === arrived }) { presenter.pressShows(arrived.node) }
         // A sidebar's selected row follows the detail's base, a `replace` of its item included (LLP 1127 D3, D7)
         split.pressedRows = split.pressedRows.filter { id, _ in stack.contains { $0.node.id == id } }
-        let row = detailRow(split, in: split.rule, base: stack.dropFirst().first)
-        if !split.controller.isCollapsed, let list = split.listNode, row != split.sidebarRow {
-            split.sidebarRow = row
-            presenter.groupedLists?.sync(changed: [list])
-        }
-        // Slices published before a press's batch land ahead of it: only the presses' own batches end them
-        if !split.presses.isEmpty, split.presses.allSatisfy(\.landed) { endPress(split, poll: false) }
+        tellSidebarRow(split, base: firstDetail)
         if !split.laysOutItself { ApplyProfile.time("nav.layout") { split.controller.view.layoutIfNeeded() } }
         return false
     }
 
     /// An inactive tab keeps its columns and its row. Read its rule without replacing the active tab's subscription.
-    func syncInactiveSplit(_ columns: SplitIOS, _ routes: [RouteController], sequence: UInt64) {
+    func syncInactiveSplit(_ columns: SplitIOS, _ routes: [RouteController]) {
+        // The router's top is in another tab, and an assignment owes a reveal where its top is in N1 (LLP 1127 D14)
+        columns.heardAssignment = nil
         let changed = !columns.held.elementsEqual(routes, by: ===)
-        guard changed || !columns.presses.isEmpty else {
+        guard changed || !columns.pressedLists.isEmpty else {
+            columns.heardPress = nil
             #if os(iOS)
             reconcileBackHistory(in: columns.list)
             reconcileBackHistory(in: columns.detail)
@@ -251,7 +242,7 @@ extension NavigationHost {
             columns.rule = nil
             columns.listNode = nil
         }
-        creditPresses(columns, batch: sequence, stack: routes.map(\.node))
+        creditPress(columns, stack: routes.map(\.node))
         if changed && (columns.inTransition || routesInFlight(routes)) {
             tabsHeld = true
             for owner in [columns.controller, columns.list, columns.detail] {
@@ -266,8 +257,7 @@ extension NavigationHost {
         columns.paintSidebar()
         syncSplitBack(columns)
         columns.pressedRows = columns.pressedRows.filter { id, _ in routes.contains { $0.node.id == id } }
-        columns.sidebarRow = detailRow(columns, in: columns.rule, base: routes.dropFirst().first)
-        if let list = columns.listNode { presenter.groupedLists?.sync(changed: [list]) }
+        tellSidebarRow(columns, base: firstDetail, always: true)
     }
 
     /// A route pushed within N1 zooms from its `navigationSource` in the
@@ -486,12 +476,26 @@ extension NavigationHost {
     }
 
     /// The row of the split's list whose detail shows, which a sidebar keeps
-    /// selected; nil, keeping the row a person pressed, while a row's press
-    /// has batches still to apply (`listPress`).
-    func sidebarSelection(_ view: UIView) -> UInt32?? {
-        guard let columns = sidebar(containing: view) else { return .some(nil) }
-        guard columns.presses.isEmpty else { return nil }
+    /// selected; nil, keeping the row a person pressed, from a press of one
+    /// of `list`'s rows until the press is over (`SplitIOS.pressedLists`).
+    func sidebarSelection(_ list: NodeView) -> UInt32?? {
+        guard let columns = sidebar(containing: list) else { return .some(nil) }
+        guard !columns.pressedLists.contains(list.id) else { return nil }
         return columns === split ? detailRow : .some(columns.sidebarRow)
+    }
+
+    /// At a write of the split's columns: each list whose row's press is over (`pressOver`) leaves the record and
+    /// is told the detail's row, changed or not, since UIKit's selection is still on the pressed row
+    /// (`SplitIOS.pressedLists`); and the split's list is told where the row changed (`always`: either way).
+    /// Collapsed, the list is no sidebar and is told nothing.
+    private func tellSidebarRow(_ split: SplitIOS, base: RouteController?, always: Bool = false) {
+        var lists = split.pressedLists.filter(pressOver)
+        split.pressedLists.subtract(lists)
+        guard always || !split.controller.isCollapsed else { return }
+        let row = detailRow(split, in: split.rule, base: base)
+        if always || row != split.sidebarRow, let list = split.listNode { lists.insert(list) }
+        split.sidebarRow = row
+        if !lists.isEmpty { presenter.groupedLists?.sync(changed: lists) }
     }
 
     /// `detailRow(in:)` by the runner's rule; nil while the runner cannot
@@ -518,61 +522,80 @@ extension NavigationHost {
         return rule?.current
     }
 
-    /// A press of a row in the split's list column, collapsed or expanded:
-    /// a base that a batch the runtime makes during `press` brings or moves,
-    /// which no row links to, is that row's while it keeps that location
-    /// (LLP 1127 D3), as a detail that comes while a Mac table's row is
-    /// pressed (SplitMac.swift). Such a batch may apply after `press`
-    /// returns, behind a fill in flight; each batch is judged as it syncs
-    /// (`creditPresses`), and the press ends once none waits (`endPress`).
-    func listPress(_ row: UInt32, in view: UIView, _ press: () -> Void) {
-        guard let split, let list = split.list.stackRoutes.first?.viewIfLoaded, view.isDescendant(of: list),
-              let sequence = presenter.session?.runtime.sequence else { return press() }
-        split.presses.append(.init(row: row, after: sequence.newest))
-        let index = split.presses.count - 1
+    /// A press of a row of `list`, a grouped list in a split's list column,
+    /// collapsed or expanded: the batch the press makes carries the row
+    /// (`Presenter.pressSplitRow`, `Batch.splitPress`), as the batch of a Mac
+    /// table's row does (PresenterMac.swift), and the split records the list
+    /// while the press lasts (`SplitIOS.pressedLists`), so the press is that
+    /// split's though a batch of it moves the list or takes it away
+    /// (`splitPress(_:in:)`). A base the batch brings or moves is the row's
+    /// wherever the batch applies (`hearPress`, `creditPress`), behind a fill
+    /// in flight too. A row's press made within another's carries its own row,
+    /// and the outer's again once it returns. The record ends as `press`
+    /// returns, if the press is over (`pressOver`); else at the columns' first
+    /// write after it is (`tellSidebarRow`).
+    func listPress(_ row: UInt32, in list: NodeView, _ press: () -> Void) {
+        guard let split = allSplits.first(where: { listColumn($0, contains: list) }) else { return press() }
+        let outer = presenter.pressSplitRow
+        presenter.pressSplitRow = (row: row, list: list.id)
+        split.pressedLists.insert(list.id)
         press()
-        if split.presses.indices.contains(index) { split.presses[index].through = sequence.newest }
-        endPress(split)
+        presenter.pressSplitRow = outer
+        if pressOver(list.id) { split.pressedLists.remove(list.id) }
     }
 
-    /// Each batch's sync, after its projection and before any hold, or a
-    /// batch a split's move holds, at the hold (`holdForSplitMove`): a base
-    /// the batch brought or moved, against the base the batch before it
-    /// left, which no row links to, is the row's whose press made the batch
-    /// (the latest press's, when several did). So a press that changed
-    /// nothing credits nothing, and a sync UIKit's transition holds is
-    /// judged all the same. A press whose batch the router took owes the
-    /// detail a reveal from here, whenever its sync runs (`revealOwed`).
-    func creditPresses(_ split: SplitIOS, batch sequence: UInt64, stack: [NodeView]) {
+    /// Whether a press of a row of `list` is over: none is being sent, and no batch one made waits to apply.
+    private func pressOver(_ list: UInt32) -> Bool {
+        presenter.pressSplitRow?.list != list && presenter.session?.splitPressWaiting(in: list) != true
+    }
+
+    private func listColumn(_ split: SplitIOS, contains list: NodeView) -> Bool {
+        split.list.stackRoutes.first?.viewIfLoaded.map(list.isDescendant(of:)) == true
+    }
+
+    /// A batch's row press, where it is `split`'s: a press is the split's it
+    /// was made in, which records its list while the press lasts
+    /// (`SplitIOS.pressedLists`), wherever the batch left the list's view.
+    func splitPress(_ press: SplitPress?, in split: SplitIOS) -> SplitPress? {
+        guard let press, split.pressedLists.contains(press.list) else { return nil }
+        return press
+    }
+
+    /// Each applied batch, before its sync (`batchApplied`). A split hears a
+    /// batch that committed a router assignment (a `router` op) and one a
+    /// press of its rows made (`splitPress(_:in:)`), and its next sync credits
+    /// the newest heard (`SplitIOS.heardPress`, `creditPress`); a batch that
+    /// is neither (a report, a tick, a fill) leaves what was heard. The newest
+    /// assignment heard since the columns were last written decides the reveal
+    /// (`SplitIOS.heardAssignment`, LLP 1127 D14): one a press of this split's
+    /// rows made owes the detail one reveal, and one no such press made owes
+    /// none.
+    func hearPress(_ batch: Batch) {
+        let assigned = batch.ops.contains { $0.op == .router }
+        for split in allSplits {
+            let press = splitPress(batch.splitPress, in: split)
+            guard assigned || press != nil else { continue }
+            if batch.sequence >= split.heardPress?.sequence ?? 0 { split.heardPress = (batch.sequence, press) }
+            if assigned, batch.sequence >= split.heardAssignment?.sequence ?? 0 { split.heardAssignment = (batch.sequence, press != nil) }
+        }
+    }
+
+    /// Each sync, after its projection and before any hold, or a sync a
+    /// split's move holds, at the hold (`holdForSplitMove`): a base the sync
+    /// brought or moved, against the base the sync before left, which no row
+    /// links to, is the row's whose press made the heard batch (`hearPress`),
+    /// while it keeps that location (LLP 1127 D3). The press is taken whether
+    /// or not it is credited, so a press that changed nothing credits nothing,
+    /// and a sync UIKit's transition holds is judged all the same.
+    func creditPress(_ split: SplitIOS, stack: [NodeView]) {
+        let press = split.heardPress?.press
+        split.heardPress = nil
         let base = stack.dropFirst().first.map { (id: $0.id, at: split.rule?.locations[$0.id]) }
         let before = split.lastBase
         split.lastBase = base
-        let made = split.presses.indices.filter { split.presses[$0].after < sequence && sequence <= split.presses[$0].through }
-        guard let latest = made.last else { return }
-        for i in made { split.presses[i].landed = true }
-        if stack.count > 1, (presenter.session?.routerRevision ?? 0) != split.syncedRevision { split.revealOwed = true }
-        guard let base, base.id != before?.id || base.at != before?.at, split.rule?.rows[base.id] == nil else { return }
-        split.pressedRows[base.id] = (split.presses[latest].row, base.at)
-    }
-
-    /// End the presses once the session holds none of their batches, and
-    /// show the sidebar's row for the detail, which waited for them
-    /// (`sidebarSelection`). Asked at each sync of the split once every
-    /// press has had a batch credited and, with `poll`, each frame until
-    /// then, for batches the session drops as changing nothing.
-    private func endPress(_ split: SplitIOS, poll: Bool = true) {
-        guard !split.presses.isEmpty else { return }
-        if presenter.session?.batchesWaiting == true {
-            if poll {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 1.0 / 60) { [weak self, weak presenter = livePresenter, weak split] in
-                    guard let self, presenter != nil, let split else { return }
-                    endPress(split)
-                }
-            }
-            return
-        }
-        split.presses = []
-        if !split.controller.isCollapsed, let list = split.listNode { presenter.groupedLists?.sync(changed: [list]) }
+        guard let press, let base, base.id != before?.id || base.at != before?.at,
+              split.rule?.rows[base.id] == nil else { return }
+        split.pressedRows[base.id] = (press.row, base.at)
     }
 
     #if EXACT_AGENT

@@ -432,8 +432,11 @@ final class StageFrames: NSObject {
 }
 
 extension ExactSession {
-    /// Whether a batch the runtime made still waits to apply: a stage being prepared or one behind it.
-    package var batchesWaiting: Bool { stage != nil || !pending.isEmpty }
+    /// Whether a batch that a press of a row of `list` made (`Batch.splitPress`) still waits to apply: the stage
+    /// being prepared or one behind it.
+    package func splitPressWaiting(in list: UInt32) -> Bool {
+        stage?.batch.splitPress?.list == list || pending.contains { $0.batch.splitPress?.list == list }
+    }
     /// Under the agent's clock and `EXACT_FILL_SYNC` a staged batch leaves nothing to a later turn (T9, T12).
     private var stagesAtOnce: Bool { clock != nil || !ExactEnv.postsLiveWork }
 

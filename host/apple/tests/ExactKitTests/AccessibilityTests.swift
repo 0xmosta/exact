@@ -832,7 +832,7 @@ final class AccessibilityTests: XCTestCase {
         XCTAssertTrue(w.makeFirstResponder(nil))
         let rows = (0..<12).map { "        text \"row \($0)\"\n" }.joined()
         XCTAssertTrue(session.apply(try compile(Self.launchSource + "      column\n" + rows + "      input testId=\"added\" value=\"\" autofocus=true\n")))
-        XCTAssertFalse(session.batchesWaiting, "a replacement's batch is not staged")
+        XCTAssertTrue(session.stage == nil && session.pending.isEmpty, "a replacement's batch is not staged")
         p.syncAccessibility() // a later batch's sync
         XCTAssertNil(p.focusedNode)
         withExtendedLifetime(w) {}

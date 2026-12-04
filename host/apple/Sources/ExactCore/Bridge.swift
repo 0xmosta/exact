@@ -177,9 +177,10 @@ package struct SplitRead {
 /// press made: the pressed view, the list it was a row of, and whether its press
 /// writes the router. An action's press reads that on the owner before it is
 /// dispatched (`exact_press_writes_router`; nil for a view that hears no press),
-/// so a press that removes or recycles its row still answers for it; a link the
-/// row follows in the window attaches its row to the navigation batch it makes,
-/// as a press that writes the router.
+/// so a press that removes or recycles its row still answers for it; a
+/// navigation made while the press is being sent attaches its row to the batch
+/// it makes, as a press that writes the router: on the Mac a link the row
+/// followed, on iOS any navigation (`ExactSession.navigate`).
 package struct SplitPress: Equatable {
     package let row: UInt32, list: UInt32, writesRouter: Bool?
     package init(row: UInt32, list: UInt32, writesRouter: Bool?) { (self.row, self.list, self.writesRouter) = (row, list, writesRouter) }

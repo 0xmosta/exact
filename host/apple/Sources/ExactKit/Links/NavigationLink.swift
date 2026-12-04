@@ -514,11 +514,13 @@ package protocol NavigationHosting: AnyObject {
     /// `.sidebar`, which an embedder may set otherwise (LLP 1127 D3).
     func sidebarMaterial(_ view: UIView) -> Bool
     /// The row of a sidebar list whose detail shows, which stays selected;
-    /// `.some(nil)` for none, and nil while the runner cannot say.
-    func sidebarSelection(_ list: UIView) -> UInt32??
+    /// `.some(nil)` for none, and nil while the runner cannot say or a press
+    /// of one of the list's rows is not over.
+    func sidebarSelection(_ list: NodeView) -> UInt32??
     /// A grouped list's `row`, in `list`, pressed by `press`: in a split's
-    /// list column, a detail its batches bring is the row's (LLP 1127 D3).
-    func listPress(_ row: UInt32, in list: UIView, _ press: () -> Void)
+    /// list column, the batch the press makes carries the row, and a detail
+    /// that batch brings is the row's (LLP 1127 D3).
+    func listPress(_ row: UInt32, in list: NodeView, _ press: () -> Void)
 
     // Focus and transitions: separate answers, each read where it is read today.
     var defersFocus: Bool { get }
@@ -876,8 +878,8 @@ package final class NoNavigation: NavigationHosting {
     package func showsAsSidebar(_ list: UIView) -> Bool { false }
     package func showsInInspector(_ view: UIView) -> Bool { false }
     package func sidebarMaterial(_ view: UIView) -> Bool { false }
-    package func sidebarSelection(_ list: UIView) -> UInt32?? { .some(nil) }
-    package func listPress(_ row: UInt32, in list: UIView, _ press: () -> Void) { press() }
+    package func sidebarSelection(_ list: NodeView) -> UInt32?? { .some(nil) }
+    package func listPress(_ row: UInt32, in list: NodeView, _ press: () -> Void) { press() }
 
     package var defersFocus: Bool { syncing || mounting }
     package var inTransition: Bool { defersFocus }

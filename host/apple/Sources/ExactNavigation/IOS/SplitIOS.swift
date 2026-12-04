@@ -210,36 +210,34 @@ final class SplitIOS: NSObject, UISplitViewControllerDelegate {
     /// The list whose rows made the stack a split, which keeps it one while
     /// it has no row to act on (`Runtime.stackSplit`'s `retaining`).
     var listNode: UInt32?
-    /// The row the sidebar list was last told is the detail's (`syncSplit`).
+    /// The row the sidebar list was last told is the detail's (`NavigationHost.tellSidebarRow`).
     var sidebarRow: UInt32?
+    /// The lists a row's press was made in, in this split's list column (`NavigationHost.listPress`): while the
+    /// press is being sent and, where it leaves a batch waiting, until the columns' first write after none waits
+    /// (`tellSidebarRow`). Meanwhile the sidebar keeps the pressed row (`sidebarSelection`), and a batch that
+    /// carries a press of one of these lists is this split's (`splitPress(_:in:)`).
+    var pressedLists: Set<UInt32> = []
     /// Each base a row's press brought or moved, by its route, with the row
-    /// and the base's location then (`NavigationHost.listPress`).
+    /// and the base's location when credited (`NavigationHost.creditPress`).
     var pressedRows: [UInt32: (row: UInt32, at: String?)] = [:]
-    /// The rows' presses, oldest first, until the session holds none of
-    /// their batches (`NavigationHost.listPress`).
-    var presses: [Press] = []
-    struct Press {
-        let row: UInt32
-        /// The batches the press made, numbered above `after` and through
-        /// `through`, and whether one of them has synced (`creditPresses`).
-        let after: UInt64
-        var through: UInt64 = .max, landed = false
-    }
-    /// The router's revision the columns were last written for: a row's press that advances it owes the detail one
-    /// reveal, its stack changed or not (LLP 1127 D14, `NavigationHost.syncSplit`).
-    var syncedRevision: UInt64 = 0
-    /// A row's press whose batch the router took owes the detail a reveal until the columns are next written, even when
-    /// the press ends first, as it does when a transition holds its sync (LLP 1127 D14)
-    var revealOwed = false
-    /// The base, by its route, and its location, as the last batch synced
-    /// left them (`NavigationHost.creditPresses`).
+    /// The newest router assignment this split heard since its columns were last written
+    /// (`NavigationHost.hearPress`): its batch's number, and whether it owes the detail a reveal (LLP 1127 D14), as
+    /// one a press of this split's rows made does. `show` pays that reveal, and forgets the assignment it read on a
+    /// projection that went through; a tab's split that is not selected forgets it (`syncInactiveSplit`).
+    var heardAssignment: (sequence: UInt64, owesReveal: Bool)?
+    /// The newest batch this split heard since its last sync, which the next credits (`NavigationHost.hearPress`,
+    /// `creditPress`): its number and the press of this split's row that made it, if one did.
+    var heardPress: (sequence: UInt64, press: SplitPress?)?
+    /// The base, by its route, and its location, as this split's last sync
+    /// left them (`NavigationHost.creditPress`).
     var lastBase: (id: UInt32, at: String?)?
     /// The runner's rule as this sync's `reshape` read it, and the location
     /// of N1's top when it was last shown: a `replace` keeps the route and
     /// moves its location, and is a new detail all the same (`show`).
     var rule: StackSplit?
     var topLocation: String?
-    /// The latest requested stack, root first, reapplied when the move settles.
+    /// The stack `show` was last given, root first, which a collapse's answer (`projectedDetailTop`) and the search's
+    /// results projection read.
     private var stack: [RouteController] = []
     /// What `changed` last reported.
     private var told: Showing?
@@ -665,12 +663,26 @@ final class SplitIOS: NSObject, UISplitViewControllerDelegate {
     /// a new detail replaces the last at once, as a hand-built split's does.
     /// `show(_:)` reveals a new detail under a list shown over it, and the
     /// list over the detail alone when the stack goes back to its root
-    /// (LLP 1127 D6); collapsed, it pushes and pops N1. `relocated`: N1's
-    /// top stays and shows another location. Returns whether the projection
-    /// went through, including a stack already in place.
+    /// (LLP 1127 D6); collapsed, it pushes and pops N1. A reveal the newest
+    /// heard assignment owes (`heardAssignment`, LLP 1127 D14) reveals the
+    /// detail whether or not its routes moved, while it stays the newest heard;
+    /// `revealsDetail`, where given, decides alone. `relocated`: N1's top stays
+    /// and shows another location. Returns whether the projection went through,
+    /// including a stack already in place: one that did forgets the assignment
+    /// it read, leaving any newer one heard during its writes, and a refused
+    /// one leaves it.
     @discardableResult
     func show(_ stack: [RouteController], animated: Bool, relocated: Bool = false, revealsDetail: Bool? = nil) -> Bool {
         self.stack = stack
+        let heard = heardAssignment
+        // The assignment read owes its reveal while it is the newest heard: one heard during a write decides its own
+        var owed: Bool? {
+            revealsDetail ?? (heard?.owesReveal == true && heardAssignment?.sequence == heard?.sequence && stack.count > 1 ? true : nil)
+        }
+        if owed == true { startDetailUnchosen = false }
+        func forget() {
+            if heardAssignment?.sequence == heard?.sequence { heardAssignment = nil }
+        }
         // UIKit is moving N1 between the columns: the router's stack shows once
         // the move rests (`NavigationHost.reconcileSplits`). Written now, the
         // columns would be set from the split's state before the move, and
@@ -684,7 +696,9 @@ final class SplitIOS: NSObject, UISplitViewControllerDelegate {
         guard let root = stack.first else {
             keepTransition([])
             if !list.viewControllers.isEmpty, !write([], list, false) { return false }
-            return Self.same(detail.viewControllers, [empty]) || write([empty], detail, false)
+            guard Self.same(detail.viewControllers, [empty]) || write([empty], detail, false) else { return false }
+            forget()
+            return true
         }
         let rest = Array(stack.dropFirst())
         // Compare with the routes the columns hold, so a request kept during a move still reveals its detail, and so does
@@ -695,11 +709,10 @@ final class SplitIOS: NSObject, UISplitViewControllerDelegate {
         let column: [UIViewController] = [root] + (nested ? [detail] : [])
         if !Self.same(list.viewControllers, column), !write(column, list, false) { return false }
         let collapsed = controller.isCollapsed
-        let revealDetail = revealsDetail ?? moved
         var showsPrimary = rest.isEmpty
         #if os(iOS)
         if paired {
-            if revealDetail && !rest.isEmpty { searchState.collapseToPrimary = false }
+            if owed ?? moved, !rest.isEmpty { searchState.collapseToPrimary = false }
             showsPrimary = showsPrimary || searchState.collapseToPrimary
         }
         #endif
@@ -711,6 +724,7 @@ final class SplitIOS: NSObject, UISplitViewControllerDelegate {
             #if os(iOS)
             if needsResultsProjection { return false }
             #endif
+            forget()
             return true
         }
         #if os(iOS)
@@ -761,6 +775,8 @@ final class SplitIOS: NSObject, UISplitViewControllerDelegate {
         // A write that made UIKit collapse or expand the split leaves the reveal to the pass after that move, which
         // projects again with the reveal still owed (`NavigationHost.reconcileSplits`)
         guard controller.isCollapsed == collapsed, !laysOutItself else { return false }
+        let revealDetail = owed ?? moved
+        forget()
         if collapsed {
             // UIKit animates the push of N1 itself when it is outside N0
             if !rest.isEmpty, !nested, revealDetail { reveal(.secondary, animated: animated) }

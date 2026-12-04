@@ -51,7 +51,7 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
     /// The route on top of the stack in front: the one the person sees.
     var activeRoute: RouteController? { (navigation?.topViewController ?? bootOwner?.route ?? primaryPlain?.route) as? RouteController }
     private(set) var syncing = false
-    /// Child lists, commands and the greatest published sequence held for the next projection.
+    /// Child lists and commands held for the next projection.
     private var heldSync: Batch?
     /// The queued continuation owns `heldSync` after the synchronous pass limit.
     private var syncContinuation: DispatchWorkItem?
@@ -566,12 +566,11 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
     func sync(_ batch: Batch) {
         presenter.listRowDependencies = nil
         syncCalls += 1
-        // Keep child lists for lifted nodes, commands for boot ownership and sequences for press attribution.
+        // Keep child lists for lifted nodes and commands for boot ownership.
         // The next pass reads everything else from the tree.
         if syncing || syncContinuation != nil {
             var held = heldSync ?? Batch(ops: [], timers: false, motion: false, clock: nil, error: nil)
             held.ops.append(contentsOf: batch.ops.filter { $0.op == .children || $0.op == .command })
-            held.sequence = max(held.sequence, batch.sequence)
             heldSync = held
             return
         }
@@ -579,7 +578,6 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
         // Apply work held during the initial install after the enclosing batch's ops
         if let held = heldSync {
             next.ops.append(contentsOf: held.ops)
-            next.sequence = max(next.sequence, held.sequence)
             heldSync = nil
         }
         syncing = true
@@ -629,7 +627,7 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
         guard window != nil else { return }
         nativeMove = .none; settled = false
         // While UIKit moves a split in the window, a batch writes nothing before the move rests, its teardown included
-        if holdForSplitMove(batch) {
+        if holdForSplitMove() {
             owePress()
             return
         }
@@ -687,9 +685,9 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
         let inspecting = inspectorRoute(parts, wanted)
         if inspecting != nil { parts = Array(parts.prefix(1)) }
         // Before any hold: the press whose batch opened the detail selects its row
-        if let split { creditPresses(split, batch: batch.sequence, stack: wanted[parts[0]].map(\.node)) }
+        if let split { creditPress(split, stack: wanted[parts[0]].map(\.node)) }
         // The other tabs' stacks, the selected tab and its items (LLP 1075.003 §3.7).
-        if p.tabs != nil { syncTabs(p, sequence: batch.sequence) }
+        if p.tabs != nil { syncTabs(p) }
         // Initial content draws before a presentation covers it.
         if parts.count > 1, let session = presenter.session, session.firstDrawMs == nil { return }
         let covered = searchCovered(by: Array(wanted[parts[0]]),

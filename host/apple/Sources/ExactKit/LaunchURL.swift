@@ -40,10 +40,19 @@ extension ExactSession {
             log("navigate refused: no navigation root handler or matching route")
             return nil
         }
-        // A link a row of a split's list followed is that row's press, which navigates (`Batch.splitPress`)
+        // A navigation made while a split's row's press is being sent is that row's press (`Batch.splitPress`). On
+        // iOS every such navigation is, an embedder's `navigate` answering the link it was handed (`openURL`) among
+        // them: `NavigationHost.hearPress` reads the batch's own `router` op. The Mac's split takes the press's word
+        // that it wrote the router and gives it the standing detail (`SplitMac.read`), so there only a link the row
+        // followed carries the row.
+        #if os(macOS)
         let row = followed ? pressSplitRow.map { SplitPress(row: $0.row, list: $0.list, writesRouter: true) } : nil
-        if followed { return applyInput { go().map { var batch = $0; batch.splitPress = row; return batch } }.map { $0.error == nil } ?? false }
-        guard let batch = go() else { return false }
+        #else
+        let row = pressSplitRow.map { SplitPress(row: $0.row, list: $0.list, writesRouter: true) }
+        #endif
+        let tagged = { go().map { var batch = $0; batch.splitPress = row; return batch } }
+        if followed { return applyInput(tagged).map { $0.error == nil } ?? false }
+        guard let batch = tagged() else { return false }
         apply(batch)
         return batch.error == nil
     }

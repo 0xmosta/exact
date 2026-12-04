@@ -67,9 +67,9 @@ extension GroupedListView {
 
     /// Runs the press of row `id`, its cell selected (by UIKit for a
     /// standard row, by `GroupedListHost.pressSelected` for a custom one), as
-    /// UIKit's selection of a tapped row does: through the split's record of
-    /// the row whose press made the detail (`listPress`). Then a sidebar's
-    /// selection is the detail's row again once the press's batches are
+    /// UIKit's selection of a tapped row does: through the split, so the
+    /// batch the press makes carries its row (`listPress`). Then a sidebar's
+    /// selection is the detail's row again once the press's batch has
     /// applied, whatever the press did (opened its detail, a sheet, or
     /// nothing); a row whose press pushed a screen over the list's (`screen`,
     /// read before anything the tap ran) stays selected under it, as a table

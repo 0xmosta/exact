@@ -82,7 +82,7 @@ extension Presenter {
             fieldsWaiting.removeAll(); regionsUntold.removeAll(); regionMeasures = PositionArea.MeasureCache()
             hoveredInline = nil; hovered = nil; editing = nil; inputStarted = nil
             cancelPendingFocus(); focusAsked = nil; autofocusedThisTurn = nil; pressHandoff = nil
-            defaultPrevented = false; propagationStopped = false; pressHeld = ""; pressPoint = nil
+            defaultPrevented = false; propagationStopped = false; pressHeld = ""; pressPoint = nil; pressSplitRow = nil
             scrollPump.reset(); textIndex.reset(); textClips = nil
             textViews.removeAll(); owedText.removeAll(); movingText.removeAll(); presentedText.removeAll(); changedText.removeAll()
             drags.reset(); nativeGeometry.reset()
@@ -98,6 +98,7 @@ extension Presenter {
     /// Fast path for 120 Hz pure-`.present` motion ticks: skips collection,
     /// control, menu, accessibility, navigation, and full-tree sync passes.
     func applyPresentOnly(_ batch: Batch, languageChanged: Bool) -> Bool {
+        assert(batch.splitPress == nil)
         guard !applying, !languageChanged, !batch.ops.isEmpty,
               !batch.replacesTree, batch.rides.isEmpty,
               !batch.splitChanged, batch.routeInspectors == nil,
