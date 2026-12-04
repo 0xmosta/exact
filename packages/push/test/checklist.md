@@ -92,7 +92,7 @@ means the token belongs to the other environment (the other `HOST`).
 
 Use an app that exchanges its subscription as
 [the reference](../../../docs/reference.md#expo-push-on-ios-and-ipados) shows.
-Its bundle id is the one the EAS project named by `extra.eas.projectId` holds
+Its bundle id is the one the Expo project named by `extra.eas.projectId` holds
 the team's APNs key for. Mocked fetch covers the exchange's request; these
 steps cover Expo's answer and the delivery.
 
@@ -109,7 +109,7 @@ steps cover Expo's answer and the delivery.
 ## Android through Expo
 
 Use the reporter's POCO X6 Pro (Android 14, HyperOS), the Firebase client for
-its package id and the EAS project holding that Firebase project's FCM v1
+its package id and the Expo project holding that Firebase project's FCM v1
 credentials. Build and install the app from the [push recipe](../../../docs/recipes/push.md),
 open it once, allow notifications, and register its Expo token with the backend.
 Confirm the live subscription has both `android.installationId` and

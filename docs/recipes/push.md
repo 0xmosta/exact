@@ -4,7 +4,7 @@ Add `push` and `notifications` with `bun exact.mjs add push` and
 `bun exact.mjs add notifications`. Put the Firebase client's
 `google-services.json` beside `app.json`; its package name must match the
 Android app id. Configure the same Firebase project's FCM v1 credentials
-in the EAS project, as [Expo's setup guide](https://docs.expo.dev/push-notifications/fcm-credentials/)
+in the Expo project, as [Expo's setup guide](https://docs.expo.dev/push-notifications/fcm-credentials/)
 describes.
 Add these fields to `app.json`. The channel's name is a key in the app's
 string tables; put `"channel.urgencies": "Urgencies"` in each locale.
@@ -13,7 +13,7 @@ new channel id.
 
 ```json
 {
-  "extra": { "eas": { "projectId": "your-EAS-project-UUID" } },
+  "extra": { "eas": { "projectId": "your-Expo-project-UUID" } },
   "host": { "android": { "notificationChannels": [
     { "id": "urgencies", "name": "channel.urgencies", "importance": "high",
       "sound": "assets/urgencynotification.wav" }
@@ -23,7 +23,7 @@ new channel id.
 
 The [complete app example](../reference.md#android-expo-push-example) subscribes
 from a press, exchanges each live FCM token with Expo, and handles a data
-message by posting on `urgencies`. Its imported `app.json` names the EAS project;
+message by posting on `urgencies`. Its imported `app.json` names the Expo project;
 the subscription names the installed package. Grant `net.fetch https://exp.host` and the
 backend's origin. Await the handler's work so the wake owns it.
 

@@ -185,7 +185,7 @@ final class ObserveService {
     }
 
     /// Observe's `updates/updateDownloadTime`: from the first request to the update being staged.
-    /// The update id is Exact's envelope digest, not an EAS update id.
+    /// The update id is Exact's envelope digest, not an Expo update id.
     func updateDownload(_ e: [String: Any], wall: Double) {
         guard let store, let seconds = e["seconds"] as? Double else { return }
         store.run("INSERT INTO metrics (session, time, category, name, value, updateId, params) VALUES (?, ?, ?, ?, ?, ?, ?)",

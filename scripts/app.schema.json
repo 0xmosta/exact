@@ -7,7 +7,7 @@
   "properties": {
     "extra": {
       "type": "object",
-      "description": "App configuration imported by app.ts. extra.eas.projectId is the EAS project used by @exact/push/expo.",
+      "description": "App configuration imported by app.ts. extra.eas.projectId is the Expo project used by @exact/push/expo.",
       "properties": {
         "eas": {"type": "object", "properties": {"projectId": {"type": "string", "minLength": 1}}}
       }

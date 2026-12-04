@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-// Deploys the auth fixture's public origin, https://exact-auth-fixture.expo.app, on EAS Hosting (LLP 1133.011
+// Deploys the auth fixture's public origin, https://exact-auth-fixture.expo.app, on Expo Hosting (LLP 1133.011
 // §13 question 4; the domain named and approved by Charlie, 2026-10-26), and checks it. It serves:
 //
 //   /.well-known/apple-app-site-association  `webcredentials` for <host.ios.team>.<app id>, and for
@@ -7,7 +7,7 @@
 //   /.well-known/assetlinks.json             `get_login_creds` for the package and `host.android.certificates` (D6)
 //   POST /passkey/…                          the relying party: relying-party.mjs through origin-routes.mjs
 //
-// `scripts/origin.mjs` has no EAS Hosting adapter (LLP 1030.003 D7), so this drives `eas` itself, on an export it
+// `scripts/origin.mjs` has no Expo Hosting adapter (LLP 1030.003 D7), so this drives `eas` itself, on an export it
 // writes by hand in the layout `expo export` makes for a server output: `client/` static files, and `server/`
 // with `_expo/routes.json` and the API route bundles.
 //

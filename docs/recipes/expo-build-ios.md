@@ -1,7 +1,7 @@
-# Recipe: build iOS with EAS
+# Recipe: build iOS with Expo Build
 
 Use the [native CI preparation](../reference.md#native-ci-preparation):
-add the separate Expo config, EAS profile and `.ci/prepare-native.sh`.
+add the separate Expo config, Expo Build profile and `.ci/prepare-native.sh`.
 Add [`.ci/sign-ios.sh`](../reference.md#import-an-ios-signing-identity-on-a-ci-worker)
 and its certificate/profile secrets. These are app-owned workflow files;
 Exact uses its ordinary archive command (LLP 1030.003 D6, D8).
@@ -11,7 +11,7 @@ least 1024 px in `icons` or `host.ios.icon`. Xcode must provide iPhoneOS
 27.1 or newer; `DEVELOPER_DIR` selects it when several Xcodes are installed.
 No simulator or phone is needed for an app without native-view probes.
 
-Create `.eas/build/eas-ios.yml`:
+Create `.eas/build/expo-ios.yml`:
 
 ```yaml
 build:
@@ -37,14 +37,14 @@ build:
           path: out.ipa
 ```
 
-Set `EXACT_VERSION` in the EAS profile; it becomes
+Set `EXACT_VERSION` in the Expo Build profile; it becomes
 `CFBundleShortVersionString`, while the resolved build number becomes
 `CFBundleVersion`. Set `EXACT_NON_EXEMPT_ENCRYPTION` to your app's `true`
 or `false` answer for export compliance. If the app uses an Exact update
 store, supply its `EXACT_UPDATE_RECEIPT`, or `EXACT_UPDATE_GENESIS=1` for a
 new stream. With `deploy.store.ios: "0"`, no receipt is needed.
 
-After linking the EAS project, installing credentials and initializing its
+After linking the Expo project, installing credentials and initializing its
 build counter, submit with `bunx eas build --platform ios --profile exact
 --non-interactive`. `out.ipa` is relative to the app directory;
 `artifact.json` reports its absolute path, production trust and signing
@@ -56,8 +56,8 @@ To check packaging locally without Apple credentials, omit the signing
 step and add `--unsigned`. That archive has an ad-hoc signature and must
 be re-signed before distribution. It is not a store submission.
 
-On an EAS worker these steps have built an `.ipa` signed with EAS-managed
-credentials, with the build number from EAS's counter. An upload, a store
+On an Expo Build worker these steps have built an `.ipa` signed with Expo-managed
+credentials, with the build number from Expo's counter. An upload, a store
 submission and a start on a device have not been run with them. Store
 records, capabilities, credentials and submission remain the publisher's
 work.

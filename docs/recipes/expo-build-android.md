@@ -1,19 +1,19 @@
-# Recipe: build Android with EAS
+# Recipe: build Android with Expo Build
 
 Use [native CI preparation](../reference.md#native-ci-preparation) for the
-separate Expo config, EAS profile and `.ci/prepare-native.sh`. Declare
+separate Expo config, build profile and `.ci/prepare-native.sh`. Declare
 `host.android` in the Exact manifest. The image needs JDK 17+ and Android
 command-line tools. Set `JAVA_HOME` to the JDK (or put both `java` and
-`javac` on PATH), and `ANDROID_HOME` to the SDK. `ANDROID_NDK_HOME` can
-select an NDK explicitly; otherwise Exact finds one under the SDK.
+`javac` on PATH), and `ANDROID_HOME` to the SDK. `ANDROID_NDK_HOME` selects
+an NDK; otherwise Exact finds one under the SDK.
 
-In EAS production, create `EXACT_KEYSTORE` as a secret file variable
-containing the upload keystore that signs the bundle. Create secret strings
+In Expo production, create `EXACT_KEYSTORE` as a secret file variable with
+the upload keystore that signs the bundle. Create secret strings
 `EXACT_KEYSTORE_PASSWORD`, `EXACT_KEY_ALIAS` and `EXACT_KEY_PASSWORD`.
 The [reference](../reference.md#import-an-ios-signing-identity-on-a-ci-worker)
-covers EAS-managed credentials.
+covers Expo-managed credentials.
 
-Create `.eas/build/eas-android.yml`:
+Create `.eas/build/expo-android.yml`:
 
 ```yaml
 build:
@@ -55,14 +55,14 @@ production trust (LLP 1030.003 D6, D8). With `deploy.store.android`
 absent or `"0"`, every change ships as a new build. At `"A"`, the bake needs
 public verification keys in `deploy.signing.keys` and `EXACT_UPDATE_RECEIPT`
 for an existing stream or `EXACT_UPDATE_GENESIS=1` for a new one (LLP 1030.006).
-Keep the private publishing key off EAS.
+Keep the private publishing key off Expo.
 For an APK, set `EXACT_UPDATE_TRUST=production` and use
 `android --release --no-install --json`; its path is
 `target/android/app/outputs/apk/release/app-release.apk`. Neither command
 contacts adb. JSON reports the artifact path; logs go to stderr.
 
 Run `bunx eas build --platform android --profile exact --non-interactive`
-after the account, credentials and build counter are ready. EAS workers
-have built the APK and a bundle signed with an EAS-managed upload key this
+once the account, credentials and build counter are ready. Expo workers
+have built the APK and a bundle signed with an Expo-managed upload key this
 way; an upload, Play submission and device start have not been run. The
 publisher owns the Play record, upload key and submission credentials.

@@ -8,7 +8,7 @@ Add these fields to `app.json`:
 
 ```json
 "launch": ["observe"],
-"moduleConfig": { "observe": { "projectId": "<EAS project id>" } }
+"moduleConfig": { "observe": { "projectId": "<Expo project id>" } }
 ```
 
 These settings are optional:

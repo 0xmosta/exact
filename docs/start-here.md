@@ -201,7 +201,7 @@ bun exact.mjs contract vocab for match persist grouped-form choice   # keywords,
 bun exact.mjs contract vocab timers dates-and-days task        # a timer, a day's log
 ```
 
-For EAS Build, use [iOS](recipes/eas-ios.md) or [Android](recipes/eas-android.md).
+For Expo Build, use [iOS](recipes/expo-build-ios.md) or [Android](recipes/expo-build-android.md).
 
 |Pattern|Already has|
 |---|---|

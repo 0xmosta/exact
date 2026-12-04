@@ -2707,7 +2707,7 @@ standard `/.exact/install/` page for web/iOS/macOS with configured installation
 methods, and let a Mac development server invoke its existing simulator or device
 build for a local Simulator or paired phone. Unblocks sharing one honest
 installation URL and a local Apple development loop; the generic Go launcher,
-distributable IPA, EAS/AppDrop adapter and
+distributable IPA, Expo/AppDrop adapter and
 automatic provider provisioning remain behind proving this consumer. No new
 update service or production native carrier is introduced.
 
@@ -2716,7 +2716,7 @@ update service or production native carrier is introduced.
 identity or profile for a consumer that re-signs it (AppDrop). Unblocks handing
 an app to AppDrop without a stub profile; refused for apps with GPU modules,
 whose baked digests a re-signer would break. No AppDrop adapter is added; the
-distributable IPA and EAS/AppDrop adapter above stay deferred otherwise.
+distributable IPA and Expo/AppDrop adapter above stay deferred otherwise.
 
 **AppDrop lane, 2026-10-14 (Eliot; Charlie, waiver, 2026-10-22):** "for decisions,
 recs are ok", accepting the recommendation to waive the take for this lane and
@@ -2732,7 +2732,7 @@ its link and the git branch it came from in the app's gitignored
 with no account, committed state or AppDrop server change. It lifts the
 `--unsigned` waiver's GPU refusal: a GPU card's digest leaves out a Mach-O's code
 signature (`code_digest`), so a re-signer keeps it and a code change still breaks
-it. The EAS adapter, signed distribution IPAs and automatic provisioning stay
+it. The Expo adapter, signed distribution IPAs and automatic provisioning stay
 deferred. **`share` (Charlie, waiver, 2026-11-02):** "Yes commit anything you think
 is good", answering Eliot's "Can merge the exact2 part that just auto-uploads to
 appdrop on the build?"
@@ -2745,11 +2745,11 @@ bounded event, browser executors and the shared AppKit/UIKit/Linux geometry
 slice; native qualification remains open. Container
 queries, derive-time frame and general live-position feedback stay deferred.
 
-**EAS Build compatibility (Charlie, 2026-11-12, #48; LLP 1030.003 D6, D8):**
+**Expo Build compatibility (Charlie, 2026-11-12, #48; LLP 1030.003 D6, D8):**
 "Def want to make Exact work well w EAS Build" ([issue comment](https://github.com/expo/exact/issues/48#issuecomment-6807074446)).
 The owner admitted unattended native build commands, signing/version inputs,
-Android App Bundle output and one EAS recipe per platform on 2026-11-12. This unblocks an app repository's
-custom EAS build. Provider adapters and automatic account, credential and
+Android App Bundle output and one Expo Build recipe per platform on 2026-11-12. This unblocks an app repository's
+custom Expo build. Provider adapters and automatic account, credential and
 store provisioning remain deferred.
 
 **A second window at a route (LLP 1030.004; expo/exact#335, #280 item 7).** A

@@ -2196,13 +2196,13 @@ Chromium's system libraries.
 
 ### Native CI preparation
 
-The [EAS iOS](recipes/eas-ios.md) and [EAS Android](recipes/eas-android.md)
+The [Expo Build iOS](recipes/expo-build-ios.md) and [Expo Build Android](recipes/expo-build-android.md)
 recipes use the ordinary native builders (LLP 1030.003 D6, D8). Exact does
-not manage an EAS account, credentials, build counters or store submissions.
+not manage an Expo account, credentials, build counters or store submissions.
 These examples describe a single-target app; extensions need their own
 matching profiles, as described in the widget signing sections.
 
-Keep Exact's `app.json`. Add a separate `app.config.js` for EAS, returning
+Keep Exact's `app.json`. Add a separate `app.config.js` for Expo Build that returns
 only Expo's configuration rather than merging Exact's manifest:
 
 ```js
@@ -2210,19 +2210,19 @@ module.exports = {
   name: 'My app', slug: 'my-app', version: process.env.EXACT_VERSION || '1.0.0',
   ios: { bundleIdentifier: 'com.example.myapp' },
   android: { package: 'com.example.myapp' },
-  extra: { eas: { projectId: 'YOUR-EAS-PROJECT-ID' } },
+  extra: { eas: { projectId: 'YOUR-EXPO-PROJECT-ID' } },
 };
 ```
 
 Match `ios.bundleIdentifier` to Exact's `app.id` and `android.package` to
 `host.android.id` (default: `app.id` with hyphens replaced by underscores).
-Link the EAS project and install
-`expo-modules-autolinking` as a development dependency for EAS's config
+Link the Expo project and install
+`expo-modules-autolinking` as a development dependency for Expo's config
 resolver (`bun add --dev expo-modules-autolinking`; commit the lockfile).
-EAS CLI reads it from the app's `node_modules` on the machine that runs
+The `eas` CLI reads it from the app's `node_modules` on the machine that runs
 `eas build`, so run `bun install` there first: without it, `eas build -p ios`
-fails in its entitlements step, before anything is sent to EAS.
-Exact does not need Expo or React Native at run time. Pin EAS CLI in the app's
+fails in its entitlements step, before anything is sent to Expo.
+Exact does not need Expo or React Native at run time. Pin the `eas` CLI in the app's
 dev dependencies too (`bun add --dev --exact eas-cli`). `exact new` and
 `bun exact.mjs update` record the Exact commit in `exact.mjs` as
 `const commit = "<40-hex>";`, so `.ci/prepare-native.sh` reads it directly
@@ -2239,8 +2239,8 @@ unless `EXACT_REF` overrides it. This `eas.json` uses file secrets for signing:
       "autoIncrement": true,
       "bun": "1.4.2",
       "env": { "EXACT_VERSION": "1.0.0" },
-      "ios": { "config": "eas-ios.yml", "image": "macos-tahoe-26.6-xcode-27.2" },
-      "android": { "config": "eas-android.yml", "image": "ubuntu-26.04-jdk-17-ndk-r27b-sdk-58" }
+      "ios": { "config": "expo-ios.yml", "image": "macos-tahoe-26.6-xcode-27.2" },
+      "android": { "config": "expo-android.yml", "image": "ubuntu-26.04-jdk-17-ndk-r27b-sdk-58" }
     }
   }
 }
@@ -2249,10 +2249,10 @@ unless `EXACT_REF` overrides it. This `eas.json` uses file secrets for signing:
 Image names above are the reporter's working choices; choose an available
 image with Xcode 27.1+ for iOS, or JDK 17+ and Android command-line tools for
 Android. Bun must satisfy Exact's `package.json` engines range. Initialize
-EAS's remote build counters above any number already uploaded; do not assume
+Expo's remote build counters above any number already uploaded; do not assume
 the first remote build increments an existing store number. Resolve the
 build config before reading `eas.job.version.buildNumber` or `versionCode`.
-See [EAS custom builds](https://docs.expo.dev/custom-builds/schema/) and
+See [Expo Build custom builds](https://docs.expo.dev/custom-builds/schema/) and
 [build configuration](https://docs.expo.dev/build/eas-json/).
 
 Save the following as `.ci/prepare-native.sh` in the app repository. The
@@ -2261,7 +2261,7 @@ Rust targets and Hermes bundles, with no simulator, and fetches the crates
 Exact's lock names: Exact's tools build offline, and a worker's empty Cargo
 registry stops the first of them. Bun, git, curl and unzip come from the
 selected image. For a clean local worker, install Bun
-1.4.2 first and omit the final two EAS `set-env` calls.
+1.4.2 first and omit the final two Expo Build `set-env` calls.
 
 ```sh
 #!/bin/sh
@@ -2350,11 +2350,11 @@ The JSON object has `version: 1`, `status`, `dryRun`, `target` and three lists.
 ### Import an iOS signing identity on a CI worker
 
 For the iOS recipe, save this as `.ci/sign-ios.sh`. Source it in the build
-step so the exported identity reaches Exact. In the EAS production
+step so the exported identity reaches Exact. In the Expo production
 environment, create secret file variables `CI_IOS_P12` and `EXACT_PROFILE`,
 and a secret string `CI_IOS_P12_PASSWORD`. The files are a distribution
 certificate with its private key and a matching App Store provisioning
-profile. EAS supplies file variables as paths; see its
+profile. Expo supplies file variables as paths; see its
 [file-variable documentation](https://docs.expo.dev/eas/environment-variables/faq/).
 Use only on an ephemeral worker: this selects a temporary keychain for the
 step. Do not turn on shell tracing around credentials.
@@ -2377,12 +2377,12 @@ test -n "$EXACT_IDENTITY"
 export EXACT_IDENTITY
 ```
 
-If EAS already manages the credentials, download them through `eas
+If Expo already manages the credentials, download them through `eas
 credentials` for these secret files, or adapt the step to decode
 `eas.job.secrets.buildCredentials`: iOS uses the chosen target's
 `distributionCertificate.dataBase64` (base64), its `password`, and
 `provisioningProfileBase64`; Android uses `keystore.dataBase64`,
-`keystorePassword`, `keyAlias` and `keyPassword`. When using EAS-managed
+`keystorePassword`, `keyAlias` and `keyPassword`. When using Expo-managed
 job credentials, remove `withoutCredentials`. Select the intended iOS
 target explicitly when there are several. Do not use
 `eas/configure_ios_credentials`: it expects an Xcode project. Exact signs
@@ -5084,7 +5084,7 @@ policy; a server must keep alerts available for the app to reconcile.
 `getExpoPushTokenAsync(subscription, manifest, options)` from
 `@exact/push/expo` exchanges the subscription's token through Expo's service:
 `android.token` as an FCM token, or `apple.deviceToken` as an APNs one. Pass the
-app's imported `app.json`: `extra.eas.projectId` names its EAS project. The
+app's imported `app.json`: `extra.eas.projectId` names its Expo project. The
 subscription's `appId` supplies the installed package or bundle id, with the
 selected variant's suffix and, on Android, its normalization.
 
@@ -5113,7 +5113,7 @@ includes the handler, channel and backend send.
 
 ### Expo push on iOS and iPadOS
 
-The app needs no Firebase file. Give the EAS project an Apple Push
+The app needs no Firebase file. Give the Expo project an Apple Push
 Notifications service key with `eas credentials`, as
 [Expo's setup guide](https://docs.expo.dev/push-notifications/push-notifications-setup/#get-credentials-for-development-builds)
 describes. The Contract is the Android example's below, without the `push`

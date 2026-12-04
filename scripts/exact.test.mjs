@@ -1437,13 +1437,13 @@ test.skipIf(process.platform === 'win32')('setup reports Gradle SDK packages and
   } finally { rmSync(root, { recursive: true, force: true }); }
 }, 60_000);
 
-// These recipes use job values directly; EAS also supports inputs on run steps.
-test('EAS recipes export resolved job versions directly and upload the native artifacts', () => {
+// These recipes use job values directly; Expo Build also supports inputs on run steps.
+test('Expo Build recipes export resolved job versions directly and upload the native artifacts', () => {
   for (const [platform, version, artifact] of [
     ['ios', 'buildNumber', 'out.ipa'],
     ['android', 'versionCode', 'target/android/app/outputs/bundle/release/app-release.aab'],
   ]) {
-    const doc = readFileSync(resolve(import.meta.dir, `../docs/recipes/eas-${platform}.md`), 'utf8');
+    const doc = readFileSync(resolve(import.meta.dir, `../docs/recipes/expo-build-${platform}.md`), 'utf8');
     const { build } = Bun.YAML.parse(/```yaml\n([\s\S]*?)```/.exec(doc)[1]);
     const steps = build.steps;
     assert.equal(steps[0], 'eas/checkout');
@@ -1462,9 +1462,9 @@ test('EAS recipes export resolved job versions directly and upload the native ar
   }
 });
 
-test.skipIf(!existsSync('/bin/sh'))('EAS recipes have valid shell syntax after job versions resolve', () => {
+test.skipIf(!existsSync('/bin/sh'))('Expo Build recipes have valid shell syntax after job versions resolve', () => {
   for (const platform of ['ios', 'android']) {
-    const doc = readFileSync(resolve(import.meta.dir, `../docs/recipes/eas-${platform}.md`), 'utf8');
+    const doc = readFileSync(resolve(import.meta.dir, `../docs/recipes/expo-build-${platform}.md`), 'utf8');
     const { build } = Bun.YAML.parse(/```yaml\n([\s\S]*?)```/.exec(doc)[1]);
     for (const { run } of build.steps.filter(step => step.run)) {
       const command = run.command.replaceAll(/\$\{ eas\.job\.version\.(buildNumber|versionCode) }/g, '42');

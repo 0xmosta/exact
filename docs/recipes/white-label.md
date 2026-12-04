@@ -66,5 +66,5 @@ wrote:
   drive names the command that rebuilds.
 - **Stores**: each brand's id takes its own signing profile and store record,
   under one Apple team and Play account or its own; Exact needs nothing more.
-  Exact archives ([EAS iOS](eas-ios.md)); uploading is the app's. Two teams,
+  Exact archives ([Expo Build iOS](expo-build-ios.md)); uploading is the app's. Two teams,
   two Play accounts and store submission have not been run with this layout.

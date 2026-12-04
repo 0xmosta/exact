@@ -79,11 +79,11 @@ routes nav
   recipeDragFormattedText "/recipes/drag-formatted-text" render=build activate=idle
   recipeDragIn "/recipes/drag-in" render=build activate=idle
   recipeDragOut "/recipes/drag-out" render=build activate=idle
-  recipeEasAndroid "/recipes/eas-android" render=build activate=idle
-  recipeEasIos "/recipes/eas-ios" render=build activate=idle
   recipeEditSheet "/recipes/edit-sheet" render=build activate=idle
   recipeEditableRows "/recipes/editable-rows" render=build activate=idle
   recipeErrorAlert "/recipes/error-alert" render=build activate=idle
+  recipeExpoBuildAndroid "/recipes/expo-build-android" render=build activate=idle
+  recipeExpoBuildIos "/recipes/expo-build-ios" render=build activate=idle
   recipeFetchLoadingError "/recipes/fetch-loading-error" render=build activate=idle
   recipeFilesAndGrants "/recipes/files-and-grants" render=build activate=idle
   recipeFirstLaunch "/recipes/first-launch" render=build activate=idle
