@@ -15,6 +15,7 @@ ruling, and then those that wait for a device or for a Windows or Android sessio
 
 ## New
 
+- **The two renderers disagree on which header is a bar where routes sit under a plain column** (2026-12-03, seen while testing `9a65a5f0b`; run for the served pages, not for adoption). With routes (`navigationKey` children) under a column that names no `navigationBack`, Bun's renderer serves the route's `header` with `data-exact-bar` and the render host serves it without (`host/web/src/document_bars.rs` marks a bar only under a navigation root). What the JS runtime writes when it adopts the render host's page there was not run.
 - **`clock settle` can seek past the end of motion** (Part of #3242). A timer removes a view at 100 ms during its 200 ms opacity transition. Both web targets and headless Linux seek to 200 ms. Recheck settlement at timed commits before advancing farther, preserving the order of requests and frames.
 - **The headless semantics receipt claims `clock settle` advances to animation ends** (Part of #3242). The verifier stops at 1 ms after an `after(1, …)` task runs during a 200 ms opacity transition. Both web targets and headless Linux advance to 200 ms. Update the receipt in `semantics/difftest/src/settle.rs` to describe the verifier's timer advances and omitted host motion.
 - **Web JS reports success for a backward clock seek** (Part of #3242). At 100 ms, `clock 99` succeeds and leaves the clock at 100 ms. Web wasm and headless Linux refuse the seek, as LLP 1012 §2 requires. Refuse the seek in the web JS agent.
