@@ -113,6 +113,13 @@ fn app_meta(app: &Value, config: &Value, development: bool) -> Map<String, Value
     }))
 }
 
+/// [`app_meta`] with what the platform knows, which wins: Android's APK version and build number.
+fn build_meta(app: &Value, config: &Value, development: bool) -> Map<String, Value> {
+    let mut meta = app_meta(app, config, development);
+    meta.extend(platform_meta().into_iter().filter(|(_, v)| !v.is_null()));
+    meta
+}
+
 /// The launch part: no I/O, no parsing, no thread until startup is reported.
 pub fn launch(ctx: LaunchContext) {
     let session = session_id();
@@ -136,7 +143,7 @@ pub fn launch(ctx: LaunchContext) {
             .or_else(|| info.payload().downcast_ref::<String>().cloned())
             .unwrap_or_default();
         let parse = |text: &str| serde_json::from_str::<Value>(text).unwrap_or_default();
-        let meta = app_meta(&parse(app), &parse(config), development);
+        let meta = build_meta(&parse(app), &parse(config), development);
         let record = json!({
             "session": crash_session, "sessionStart": start, "time": journal::wall(),
             "meta": meta, "type": "panic", "message": message,
@@ -413,8 +420,7 @@ impl Service {
             session,
             config: Value::Object(config),
         };
-        let mut meta = platform_meta();
-        meta.extend(app_meta(app, &s.config, development));
+        let meta = build_meta(app, &s.config, development);
         s.entry = json!({ "start": start, "meta": meta });
         if log_enabled() {
             eprintln!("observe: service started, session {}", s.session);
@@ -863,6 +869,7 @@ impl Service {
         s("service.name", &meta["appIdentifier"]);
         s("service.version", &meta["appVersion"]);
         s("expo.app.name", &meta["appName"]);
+        s("expo.app.build_number", &meta["appBuildNumber"]);
         s("expo.environment", &meta["environment"]);
         json!({ "attributes": a })
     }

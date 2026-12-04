@@ -20,7 +20,7 @@ These settings are optional:
 
 On Apple, the launch part installs fatal-signal handlers, starts a network-path monitor and enables battery monitoring on iOS. Its deferred service loads after startup; a direct native query can load it on demand. Pending crash records live in the app's Application Support directory.
 
-Android reports its OS version and device model. Its launch-module interface does not expose battery or connectivity facts, so those attributes are omitted.
+Android reports its OS version, device model, and the APK's `versionName` and `versionCode` as the app version and build number. Linux and the web report `app.json`'s `version` and no build number. Android's launch-module interface does not expose battery or connectivity facts, so those attributes are omitted.
 
 ## Metrics
 
