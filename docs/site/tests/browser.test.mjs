@@ -171,6 +171,169 @@ test('the sidebar can be shown after a full reload with it hidden', () => withPa
   expect(new URL(page.url()).pathname).toBe('/recipes/website');
 }));
 
+test('hiding and showing the sidebar keeps rail icons on-screen, avoids sidebar-rail overlap, stays behind the frame, and moves the article monotonically', async () => {
+  const sampleMotion = async (page, trigger, settled) => {
+    const startMainX = await page.getByTestId('page').evaluate(el => el.getBoundingClientRect().left);
+    await page.evaluate(() => {
+      window.__motionSamples = [];
+      window.__sampling = true;
+      const read = () => {
+        const sidebar = document.querySelector('[data-testid="sidebar-shown"], [data-testid="sidebar-hidden"]');
+        const rail = document.querySelector('[data-testid="sidebar-rail"], [data-testid="sidebar-rail-shown"]');
+        const frame = document.querySelector('[data-testid="page-frame"]');
+        const main = document.querySelector('[data-testid="page"]');
+        const railIcons = [...document.querySelectorAll('[data-testid="sidebar-show"] img, [data-testid="search-rail"] img')]
+          .map(img => img.getBoundingClientRect().left);
+        window.__motionSamples.push({
+          railIconMinLeft: Math.min(...railIcons),
+          sidebarRight: sidebar.getBoundingClientRect().right,
+          sidebarOpacity: Number(getComputedStyle(sidebar).opacity),
+          railOpacity: Number(getComputedStyle(rail).opacity),
+          frameLeft: frame.getBoundingClientRect().left,
+          mainLeft: main.getBoundingClientRect().left,
+        });
+        if (window.__sampling) requestAnimationFrame(read);
+      };
+      requestAnimationFrame(read);
+    });
+    await trigger();
+    await page.waitForFunction(settled);
+    await page.evaluate(() => new Promise(done => requestAnimationFrame(() => { window.__sampling = false; done(); })));
+    const samples = await page.evaluate(() => window.__motionSamples);
+    const endMainX = await page.getByTestId('page').evaluate(el => el.getBoundingClientRect().left);
+    return { startMainX, endMainX, samples };
+  };
+
+  await withPage({}, async page => {
+    await visit(page, '/start');
+    const close = await sampleMotion(
+      page,
+      () => page.getByTestId('sidebar-hide').click(),
+      () => Math.round(document.querySelector('[data-testid="page-frame"]').getBoundingClientRect().left) === 56
+        && Number(getComputedStyle(document.querySelector('[data-testid="sidebar-rail-shown"]')).opacity) === 1,
+    );
+    const open = await sampleMotion(
+      page,
+      () => page.getByTestId('sidebar-show').click(),
+      () => Math.round(document.querySelector('[data-testid="page-frame"]').getBoundingClientRect().left) === 266
+        && Number(getComputedStyle(document.querySelector('[data-testid="sidebar-shown"]')).opacity) === 1,
+    );
+    for (const [direction, run] of [['close', close], ['open', open]]) {
+      const [low, high] = [Math.min(run.startMainX, run.endMainX), Math.max(run.startMainX, run.endMainX)];
+      for (const s of run.samples) {
+        expect([direction, s.railIconMinLeft >= 0]).toEqual([direction, true]);
+        if (s.sidebarRight > 0) expect([direction, Math.min(s.sidebarOpacity, s.railOpacity) < 0.15]).toEqual([direction, true]);
+        expect([direction, s.sidebarRight <= s.frameLeft + 1]).toEqual([direction, true]);
+        expect([direction, s.mainLeft >= low - 1 && s.mainLeft <= high + 1]).toEqual([direction, true]);
+      }
+    }
+  });
+
+  await withPage({ reducedMotion: 'reduce' }, async page => {
+    await visit(page, '/start');
+    await page.getByTestId('sidebar-hide').click();
+    await page.waitForFunction(() => Math.round(document.querySelector('[data-testid="page-frame"]').getBoundingClientRect().left) === 56);
+    const runningLayout = await page.evaluate(() => document.getAnimations().filter(a => a.id === 'exact-layout-move').length);
+    expect(runningLayout).toBe(0);
+    await page.getByTestId('sidebar-show').click();
+    await page.waitForFunction(() => Math.round(document.querySelector('[data-testid="page-frame"]').getBoundingClientRect().left) === 266);
+    expect(await page.evaluate(() => document.getAnimations().filter(a => a.id === 'exact-layout-move').length)).toBe(0);
+  });
+});
+
+test('toggling the sidebar keeps the page frame pinned when scrolled, avoids narrow-desktop overflow, and preserves pre-paint alignment', async () => {
+  const sampleFrame = async (page, trigger, settled) => {
+    await page.evaluate(() => {
+      window.__frameSamples = [];
+      window.__samplingFrame = true;
+      const read = () => {
+        const frame = document.querySelector('[data-testid="page-frame"]');
+        const stand = frame?.previousElementSibling?.hasAttribute('data-exiting') ? frame.previousElementSibling : null;
+        const shown = (stand?.firstElementChild ?? frame).getBoundingClientRect();
+        const main = document.querySelector('[data-testid="page"]').getBoundingClientRect();
+        const tocEl = document.querySelector('[data-testid="toc"]');
+        const toc = tocEl && tocEl.getBoundingClientRect().width > 0 ? tocEl.getBoundingClientRect() : null;
+        window.__frameSamples.push({
+          standPosition: stand ? getComputedStyle(stand).position : null,
+          standZIndex: stand ? getComputedStyle(stand).zIndex : null,
+          top: Math.round(shown.top),
+          right: Math.round(shown.right),
+          bottom: Math.round(shown.bottom),
+          mainRight: Math.round(main.right),
+          tocLeft: toc ? Math.round(toc.left) : null,
+        });
+        if (window.__samplingFrame) requestAnimationFrame(read);
+      };
+      requestAnimationFrame(read);
+    });
+    await trigger();
+    await page.waitForFunction(settled);
+    await page.evaluate(() => new Promise(done => requestAnimationFrame(() => { window.__samplingFrame = false; done(); })));
+    return page.evaluate(() => window.__frameSamples);
+  };
+
+  for (const [label, viewport, scrollY] of [
+    ['scrolled-1440', { width: 1440, height: 900 }, 1200],
+    ['roomy-1280', { width: 1280, height: 900 }, 0],
+    ['narrow-1000', { width: 1000, height: 900 }, 0],
+  ]) {
+    await withPage({ viewport }, async page => {
+      await visit(page, '/start');
+      if (scrollY) await page.evaluate(y => window.scrollTo(0, y), scrollY);
+      const close = await sampleFrame(
+        page,
+        () => page.getByTestId('sidebar-hide').click(),
+        () => Math.round(document.querySelector('[data-testid="page-frame"]').getBoundingClientRect().left) === 56
+          && !document.querySelector('[data-testid="page-frame"]').previousElementSibling?.hasAttribute('data-exiting'),
+      );
+      const open = await sampleFrame(
+        page,
+        () => page.getByTestId('sidebar-show').click(),
+        () => Math.round(document.querySelector('[data-testid="page-frame"]').getBoundingClientRect().left) === 266
+          && !document.querySelector('[data-testid="page-frame"]').previousElementSibling?.hasAttribute('data-exiting'),
+      );
+      for (const [direction, samples] of [['close', close], ['open', open]]) {
+        for (const s of samples) {
+          if (s.standPosition) expect([label, direction, s.standPosition, s.standZIndex !== '-1']).toEqual([label, direction, 'fixed', true]);
+          expect([label, direction, s.top, s.right, s.bottom]).toEqual([label, direction, 16, viewport.width - 16, viewport.height - 16]);
+          expect([label, direction, s.mainRight <= s.right]).toEqual([label, direction, true]);
+          if (s.tocLeft !== null) expect([label, direction, s.mainRight <= s.tocLeft]).toEqual([label, direction, true]);
+        }
+      }
+    });
+  }
+
+  // Reloading with the sidebar hidden paints the frame and article in their collapsed places before hydration.
+  await withPage({}, async page => {
+    await visit(page, '/start');
+    await page.getByTestId('sidebar-hide').click();
+    await page.waitForFunction(() => Math.round(document.querySelector('[data-testid="page-frame"]').getBoundingClientRect().left) === 56);
+    const release = Promise.withResolvers();
+    await page.route(/\/[A-Za-z0-9_-]+\.js$/, async route => {
+      await release.promise;
+      await route.continue();
+    });
+    try {
+      await page.goto(origin + '/start', { waitUntil: 'domcontentloaded' });
+      const prepaint = await page.evaluate(() => ({
+        booted: document.getElementById('exact-root').hasAttribute('data-boot-ms'),
+        frameLeft: Math.round(document.querySelector('[data-testid="page-frame"]').getBoundingClientRect().left),
+        mainLeft: Math.round(document.querySelector('[data-testid="page"]').getBoundingClientRect().left),
+      }));
+      release.resolve();
+      await page.waitForSelector('#exact-root[data-boot-ms]');
+      const booted = await page.evaluate(() => ({
+        frameLeft: Math.round(document.querySelector('[data-testid="page-frame"]').getBoundingClientRect().left),
+        mainLeft: Math.round(document.querySelector('[data-testid="page"]').getBoundingClientRect().left),
+      }));
+      expect(prepaint).toEqual({ booted: false, frameLeft: 56, mainLeft: booted.mainLeft });
+      expect(booted.frameLeft).toBe(56);
+    } finally {
+      release.resolve();
+    }
+  });
+});
+
 test("a sidebar group's chevron sits at the right end of its row, after a one-line title too", () => withPage({}, async page => {
   await visit(page, '/reference/contract-grammar');
   const rows = await page.locator('[data-testid^="nav-toggle-"]').evaluateAll(toggles => toggles.map(toggle =>
