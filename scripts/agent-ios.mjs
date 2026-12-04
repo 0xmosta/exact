@@ -30,6 +30,7 @@ import {
   simulatorScreenshot,
 } from '../host/apple/devices.mjs';
 import { appleExecutableName, resolveApp } from './app.mjs';
+import { acquirePooledIOS } from './device-pool.mjs';
 export const simulatorOrientation = name => simulatorTurns.some(turn => turn.scene === name);
 const appContainers = new Map();
 const containerKey = (udid, id) => JSON.stringify([udid, id]);
@@ -66,9 +67,11 @@ export async function openIOS({
   const override = plan || Object.hasOwn(extra, 'EXACT_PLAN') || hostFixture ? null : planOverride('ios', a, built);
   if (override) plan = override.plan;
   else refuseBuild('ios', built, a, { sample: hostFixture });
-  const dev = simulator(undefined, { app: id, dir: a.dir, cached: true, hint: '--sim <udid|name> (or EXACT_SIM)' });
+  const pooled = acquirePooledIOS({ worktree: a.dir, appId: id });
+  if (pooled?.created) forgetSimulator(pooled.dev.udid);
+  const dev = simulator(pooled?.dev.udid, { app: id, dir: a.dir, cached: true, hint: '--sim <udid|name> (or EXACT_SIM)' });
   try {
-    return await withSoftwareKeyboard(dev, () =>
+    const carrier = await withSoftwareKeyboard(dev, () =>
       exclusiveIOS(dev.udid, id, () =>
         // An AX drive turns UIKit's accessibility runtime on for its launch (`withAccessibilityRuntime`).
         withAccessibilityRuntime(dev.udid, touch === 'agent' && ax, accessibility => // `ax`, not a bool of it: verify's is 'try'
@@ -83,7 +86,13 @@ export async function openIOS({
         ),
       ),
     );
+    if (pooled) {
+      const innerClose = carrier.close.bind(carrier);
+      carrier.close = async () => { try { await innerClose(); } finally { pooled.release(); } };
+    }
+    return carrier;
   } catch (error) {
+    pooled?.release();
     forgetSimulator(dev.udid, { retryBoot: error.retrySimulator });
     for (const key of appContainers.keys()) if (JSON.parse(key)[0] === dev.udid) appContainers.delete(key);
     throw error;

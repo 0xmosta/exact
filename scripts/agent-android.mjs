@@ -48,7 +48,7 @@ import { pickIcon, placeRgba, readPng, resize } from './app-icons.mjs';
 import { decodePng, encodePng } from './png.mjs';
 import { LAYER, MASKABLE, iconBackgroundOverride, writeIconBackground } from './android-icon-background.mjs';
 import { packageStaticTrees } from '../host/web/serve.mjs';
-import { takeLock } from '../host/web/build-lock.mjs'; import { applyScaledBuildJobs, withSlotSync } from './build-slots.mjs';
+import { takeLock } from '../host/web/build-lock.mjs'; import { applyScaledBuildJobs, withSlotSync } from './build-slots.mjs'; import { acquirePooledAndroid } from './device-pool.mjs';
 
 /** The oldest Android the binary runs on (the NDK's clang wrapper names it). */
 const API = ANDROID_MIN_API;
@@ -199,7 +199,7 @@ export function androidDeploy(app, bin, env, appServerUrl, backend) {
   const reverse = (tool, serial, vars) => reverseForDrive(tool, serial, reversedPorts(vars, appServerUrl, backend));
   if (bin.endsWith('.apk')) return readerDeploy(app, bin, env, reverse);
   if (env.EXACT_AGENT === 'live') throw new Error('android --live requires the reader APK. Set EXACT_ANDROID_BIN to an APK.');
-  const serial = androidDevice(env), tool = adb(env);
+  const pooled = acquirePooledAndroid({ worktree: app.dir, appId: app.id, env }), serial = pooled?.serial ?? androidDevice(env), tool = adb(env);
   const base = `/data/local/tmp/exact/${app.id}`, home = `${base}/home`;
   const dir = `${base}/run-${process.pid}-${Date.now().toString(36)}`, exe = basename(bin);
   const run = (args, what) => {
@@ -231,15 +231,15 @@ export function androidDeploy(app, bin, env, appServerUrl, backend) {
   }
   Object.assign(vars, { HOME: home, EXACT_ASSETS: dir, EXACT_NATIVE_LIBS: dir, EXACT_PAINTER: env.EXACT_PAINTER ?? 'cpu' });
   const assignments = Object.entries(vars).map(([k, v]) => `${k}=${quote(v)}`).join(' ');
-  const shot = `${dir}/agent-shot.png`, { lease, release: releasePorts } = reverse(tool, serial, vars);
+  const shot = `${dir}/agent-shot.png`, { lease, release: releasePorts } = reverse(tool, serial, vars), releaseAll = () => { releasePorts(); pooled?.release(); };
   return {
-    serial, dir, shot, cleanup: releasePorts,
+    serial, dir, shot, cleanup: releaseAll,
     spawn: (args = []) => {
       const command = `cd ${quote(dir)} && env ${assignments} ${[`./${exe}`, ...args].map(quote).join(' ')}; s=$?; cd / && rm -rf ${quote(dir)}; exit $s`;
       const child = lease.ports.length
         ? spawnCarrier(['headless', tool, serial, command, JSON.stringify(lease)], env)
         : spawn(tool, ['-s', serial, 'shell', '-T', command], { stdio: ['pipe', 'pipe', 'pipe'] });
-      return child.on('close', releasePorts).on('error', releasePorts);
+      return child.on('close', releaseAll).on('error', releaseAll);
     },
     pull(path) {
       const r = spawnSync(tool, ['-s', serial, 'pull', shot, resolve(path)], { encoding: 'utf8' });
@@ -343,7 +343,7 @@ function readerDeploy(app, apk, env, reverse) {
   refuseIdSuffix(env);
   const id = androidPackageId(app.manifest ?? { app }), built = apkRecord(app, apk)?.package; // as the Gradle shell names the package
   if (built && built !== id) throw new Error(`android --reader: ${apk} installs as ${built}, not ${id}: build it again (bun exact.mjs android${app.manifest?.variant ? ` --variant ${app.manifest.variant.name}` : ''})`);
-  const serial = androidDevice(env), tool = adb(env);
+  const pooled = acquirePooledAndroid({ worktree: app.dir, appId: id, env }), serial = pooled?.serial ?? androidDevice(env), tool = adb(env);
   const dir = `/data/local/tmp/exact/${id}`, shot = `${dir}/reader-shot-${process.pid}.png`;
   const run = (args, what) => {
     const r = spawnSync(tool, ['-s', serial, ...args], { encoding: 'utf8' });
@@ -366,14 +366,14 @@ function readerDeploy(app, apk, env, reverse) {
   const cleanup = code => {
     if (code !== 0 && code !== RELAY_CLEANED_ERROR) spawnSync(tool, ['-s', serial, 'shell', 'am', 'force-stop', id], { timeout: 5000 });
     if (fixture) spawnSync(tool, ['-s', serial, 'shell', 'rm', '-f', fixture], { timeout: 5000 });
-    releasePorts();
+    releasePorts(); pooled?.release();
   };
   const { EXACT_AGENT_STORED: storedSeed, ...publicVars } = vars;
   return {
     serial, dir, shot, cleanup,
     spawn: () => spawnCarrier(['relay', serial, id, JSON.stringify(publicVars), JSON.stringify(lease)],
       storedSeed ? { ...env, EXACT_ANDROID_RELAY_STORED: storedSeed } : env)
-      .on('close', cleanup).on('error', releasePorts),
+      .on('close', cleanup).on('error', () => { releasePorts(); pooled?.release(); }),
     pull(path) {
       const r = spawnSync(tool, ['-s', serial, 'pull', shot, resolve(path)], { encoding: 'utf8' });
       if (r.status !== 0) throw new Error(`adb pull the screenshot: ${(r.stderr || r.stdout).trim()}`);

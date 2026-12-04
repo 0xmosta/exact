@@ -52,7 +52,7 @@ import { dylibArgs, keptModules } from './modules.mjs';
 import { gathered, nativeIntentModule, launchIntentModule, pressesTools, swiftPMImports } from './intents.mjs';
 import { appleLinkArgs, embedLibrary, prepareLibrary } from '../../scripts/package-libraries.mjs';
 import { quiet, quietFor } from './quiet.mjs';
-import { keptCrates } from '../../scripts/kept-crates.mjs'; import { acquireSlot, applyScaledBuildJobs } from '../../scripts/build-slots.mjs';
+import { keptCrates } from '../../scripts/kept-crates.mjs'; import { acquireSlot, applyScaledBuildJobs } from '../../scripts/build-slots.mjs'; import { acquirePooledIOS } from '../../scripts/device-pool.mjs';
 import { appleCargo, stableLlvmToolsFault } from '../../scripts/cargo-check.mjs';
 import { linkedPlanArgs, placeLinkedPlan } from '../../scripts/linked-plan.mjs';
 import { fitReservedPlan, repackBase, repackReceipt, reservedPlan } from './native-extras.mjs';
@@ -611,13 +611,15 @@ async function main(args, lockHeld = false) {
     const live = await discoverDevLoop(app.dir);
     if (live) { launchEnv = { ...launchEnv, EXACT_DEV_PLAN: live.url }; console.error(`host/apple: connecting to running dev loop at ${live.url} (--no-live for standalone)`); }
   }
-  let chosenSim = null;
-  if (ios && !device && !ipa && !args.includes('--no-install') && !args.includes('--prebuild')) {
-    chosenSim = await resolveHumanSimulator(args.includes('--sim') ? args[args.indexOf('--sim') + 1] : undefined, {
-      tv, app: app.id, dir: app.dir, hint: '--sim <udid|name> (or EXACT_SIM)', forcePick: wantPick,
-      interactive: (args.includes('--run') || wantPick) && canPromptInteractive(args),
-    });
-    if (!chosenSim) return; // cancelled interactive picker
+  let chosenSim = null, pooledSim = null;
+  if (ios && !device && !ipa && !args.includes('--prebuild')) {
+    const interactive = (args.includes('--run') || wantPick) && canPromptInteractive(args);
+    const simPick = args.includes('--sim') ? args[args.indexOf('--sim') + 1] : undefined;
+    if (!interactive && !wantPick) pooledSim = acquirePooledIOS({ pick: simPick, worktree: app.dir, appId: app.id, tv, interactive, hideWindow: !args.includes('--run') });
+    if (!args.includes('--no-install')) {
+      chosenSim = pooledSim?.dev ?? await resolveHumanSimulator(simPick, { tv, app: app.id, dir: app.dir, hint: '--sim <udid|name> (or EXACT_SIM)', forcePick: wantPick, interactive });
+      if (!chosenSim) return; // cancelled interactive picker
+    }
   }
   if (!existsSync(resolve(app.target, 'apple-swift'))) { const room = freeSpace(app.dir); if (room && room.gb < ROOM_GB) console.warn(`host/apple: a first build here; ${room.text}`); } // a cold build (LLP 1156.000 D3)
   // A build of this app already running (a --prebuild's) is waited for, as test and agent wait for it, and a background
@@ -1394,7 +1396,7 @@ async function main(args, lockHeld = false) {
     }
   };
   await (device ? place() : (await import('../../scripts/agent-launch.mjs')).simulatorApps(dev.udid, bundles.flatMap(([, kind]) => kind === 'clip' ? [] : [kind === 'host' ? `${app.id}.host` : app.id]), place, { name: dev.name }));
-  } finally { aborted = true; stopPackages(); for (const step of beside) step.stop(); await Promise.allSettled(background); for (const path of cleanup.reverse()) rmSync(path, { recursive: true, force: true }); buildSlot?.release(); release(); }
+  } finally { aborted = true; stopPackages(); for (const step of beside) step.stop(); await Promise.allSettled(background); for (const path of cleanup.reverse()) rmSync(path, { recursive: true, force: true }); buildSlot?.release(); pooledSim?.release(); release(); }
 }
 
 /** `--test`: the Swift host tests (LLP 1033 D4a). They link `ExactKit`,

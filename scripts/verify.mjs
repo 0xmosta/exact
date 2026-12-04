@@ -1295,19 +1295,19 @@ async function deviceMain(argv, emitJSON, declined, ended) {
       const s = heldSize; heldSize = null;
       try { s.finish(); } finally { if (forgetSize) { forgetSize(); forgetSize = null; } }
     } else if (forgetSize) { forgetSize(); forgetSize = null; }
-    if (phoneKeyboard) {
-      const kb = phoneKeyboard;
-      phoneKeyboard = null;
-      try { await kb.close(); } catch {}
-    }
+    if (phoneKeyboard) { const kb = phoneKeyboard; phoneKeyboard = null; try { await kb.close(); } catch {} }
+    if (pooledPhone) { const p = pooledPhone; pooledPhone = null; p.release(); }
   };
+  let pooledPhone = null;
   try {
     const wantsDuo = host === 'ios' && !scopedDuo && (app.manifest.host?.ios?.deviceFamily ?? ['iphone']).includes('iphone');
     let phoneUdid = null, resolvedDuo = null;
     if (host === 'ios') {
-      const [{ chooseSimulator, simulator, withSoftwareKeyboard }, { holdAccessibilityRuntime }] = await Promise.all([import('../host/apple/devices.mjs'), import('../host/apple/touches.mjs')]);
-      let phoneDev = null;
-      try { phoneDev = chooseSimulator(sim, { app: app.id, dir: app.dir, rememberChoice: false }); } catch {}
+      const [{ chooseSimulator, forgetSimulator, simulator, withSoftwareKeyboard }, { holdAccessibilityRuntime }, { acquirePooledIOS }] = await Promise.all([import('../host/apple/devices.mjs'), import('../host/apple/touches.mjs'), import('./device-pool.mjs')]);
+      pooledPhone = acquirePooledIOS({ pick: sim, worktree: app.dir, appId: app.id });
+      if (pooledPhone?.created) forgetSimulator(pooledPhone.dev.udid);
+      let phoneDev = pooledPhone?.dev ?? null;
+      if (!phoneDev) try { phoneDev = chooseSimulator(sim, { app: app.id, dir: app.dir, rememberChoice: false }); } catch {}
       phoneUdid = phoneDev?.udid ?? null;
       if (phoneDev?.udid) {
         // Pin Phone's UDID before spawning parallel Duo so later lookups never drift onto the Duo.

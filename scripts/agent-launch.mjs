@@ -23,7 +23,8 @@ import { boundSettings, isSettingInput, settingInputs, sourceInputChanges } from
 export { bakedSettingChanges, builtSettingLines } from '../js/bake/src/__exact_env.mjs';
 import { backendOriginSelection, literalBackendOrigin, selectBackendOrigin } from '../js/bake/src/typescript.mjs';
 import { besidePattern } from '../host/web/beside.mjs';
-import { chooseSimulator, phone, simulatorLaunch, simulatorTempDirectory } from '../host/apple/devices.mjs';
+import { chooseSimulator, forgetSimulator, phone, simulatorLaunch, simulatorTempDirectory } from '../host/apple/devices.mjs';
+import { acquirePooledAndroid, acquirePooledIOS } from './device-pool.mjs';
 import { androidDevice } from './agent-android.mjs';
 import { findLinuxBin } from './app-shells.mjs';
 import { bakeOutput, gpuModules, linuxBinary, moduleDirectory, pendingBuildInputs, readBuilds, resolveApp, windowsFile, shaderWatchRoots, webDist } from './app.mjs';
@@ -224,11 +225,21 @@ export function netOptions(environment = process.env) {
 export function resolveDevice(host, flags, appId) {
   if ((host === 'ios' || host === 'host-ios') && flags.device) { const ph = phone(flags.phone); flags.phone = ph.udid; return `phone ${ph.udid}`; }
   if (host === 'ios' || host === 'host-ios') {
-    const sim = chooseSimulator(undefined, { app: host === 'host-ios' ? `${appId}.host` : appId, dir: resolveApp(flags.app).dir, cached: true, hint: '--sim <udid|name> (or EXACT_SIM)' });
+    const dir = resolveApp(flags.app).dir, id = host === 'host-ios' ? `${appId}.host` : appId;
+    const pooled = acquirePooledIOS({ worktree: dir, appId: id });
+    if (pooled) {
+      if (pooled.created) forgetSimulator(pooled.dev.udid);
+      return `simulator ${pooled.dev.udid}`;
+    }
+    const sim = chooseSimulator(undefined, { app: id, dir, cached: true, hint: '--sim <udid|name> (or EXACT_SIM)' });
     process.env.EXACT_SIM = sim.udid;
     return `simulator ${sim.udid}`;
   }
-  if (host === 'android') { const serial = androidDevice(process.env); process.env.ANDROID_SERIAL = serial; return `android ${serial}`; }
+  if (host === 'android') {
+    const pooled = acquirePooledAndroid({ worktree: resolveApp(flags.app).dir, appId });
+    if (pooled) return `android ${pooled.serial}`;
+    const serial = androidDevice(process.env); process.env.ANDROID_SERIAL = serial; return `android ${serial}`;
+  }
   return 'this machine';
 }
 /** The store a drive that names none uses: on a native host, `default`, so the app's files are kept from one drive
