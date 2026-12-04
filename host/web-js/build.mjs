@@ -36,7 +36,7 @@ import { buildEditor, buildFlow, buildMarkdown, buildModule, buildMotion, module
 import { appDigest, developmentStore } from '../../scripts/agent-launch.mjs';
 import { productionManifestImports, settingLines } from '../../js/bake/src/__exact_env.mjs';
 import { colorSchemeMeta, interfaceStyle, launchBackground, launchSplash, schemeHead, withInterfaceStyle, withLook } from '../web/look.mjs';
-import { copyStaticTreeIfPresent } from '../web/serve.mjs';
+import { packageStaticTrees } from '../web/serve.mjs';
 const here = dirname(fileURLToPath(import.meta.url)), root = resolve(here, '../..');
 const args = process.argv.slice(2);
 // A path names the app as EXACT_APP_DIR does (scripts/app.mjs resolveApp), so
@@ -322,7 +322,7 @@ if (ts && unregistered.length && !captured.facts.exported.includes('draw')) {
   compilePlan(unregistered, opt('--plan') ?? resolve(gen, 'app.plan'));
 }
 const plan = readFileSync(resolve(gen, 'app.js'), 'utf8'), contentFiles = {}, languages = splitLanguages(plan, contentFiles, out);
-if (!servedFrame) for (const tree of ['assets', 'deck']) copyStaticTreeIfPresent(resolve(appDir, tree), resolve(out, tree));
+if (!servedFrame) packageStaticTrees(appDir, out, ['assets', 'deck']);
 if (ts) for (const { name, path, file } of (await import(resolve(root, 'js/bake/src/typescript.mjs'))).capturedAssets(tsStage)) copyBytes(file, resolve(out, 'assets', name, path));
 const assets = servedFrame ? noopAssetHasher() : createAssetHasher(out, contentFiles);
 writeFileSync(resolve(out, 'manifest.json'), JSON.stringify(rewriteManifestAssets(webManifest, assets, siteBase), null, 2) + '\n');

@@ -179,9 +179,11 @@ test('leading launch lines do not advance testMutationClock before the first del
     `
     import assert from 'node:assert/strict';
     import { mock } from 'bun:test';
+    import * as agent from ${JSON.stringify(fileURLToPath(new URL('./agent.mjs', import.meta.url)))};
     let now = 0, requests = 1;
     const tapTimes = [];
     mock.module(${JSON.stringify(fileURLToPath(new URL('./agent.mjs', import.meta.url)))}, () => ({
+      ...agent,
       open: async () => ({
         host: 'web',
         session: 'main',
