@@ -355,9 +355,10 @@ active stack's Back control for 0.8 seconds. They require an exposed menu before
 selecting a destination, then check controller and visit identity with repeated
 URLs, with and without authored navigation. A missing menu keeps its accessibility
 snapshot and reports an unqualified interaction as a skip.
-On iPhone 18 Pro with iOS 27.0, the long press performs an adjacent Back in both
-fixtures and exposes no menu. Nonadjacent selection, repeated-URL identity and
-authored navigation through the menu remain unqualified there.
+On iPhone 18 Pro and iPhone 17 with iOS 27.0, and on a closed iPhone Duo with iOS 27.1,
+the long press performs an adjacent Back in both fixtures and exposes no menu.
+Nonadjacent selection, repeated-URL identity and authored navigation through the
+menu remain unqualified there.
 
 Tests that declare `missing("hinge", …)` need an open iPhone Duo's scene. A Duo
 simulator boots closed, and a clone is a boot. So on a simulator with a hinge the
