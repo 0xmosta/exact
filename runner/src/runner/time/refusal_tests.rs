@@ -130,22 +130,24 @@ fn a_refused_topic_refresh_leaves_later_words_and_topics_in_order() {
     ] {
         native.changed(topic);
     }
-    // Said during the refused refresh: an event that already waits, and a new one.
-    r.data().meanwhile = vec![event("chime"), event("late")];
+    // Said during the refused refresh: the word that waits last, an older
+    // one, and a new one.
+    r.data().meanwhile = vec![event("toll"), event("chime"), event("late")];
 
     assert_ratio_refused(r.apply_announced().1);
     assert_eq!(r.data_ref().second_asks, second_asks);
     assert!(handled(&r, journal_start).is_empty());
     assert!(r.has_announced());
 
-    // Said again while they wait: each once, as before the turn.
-    native.changed(&event("chime"));
+    // Said again while they wait: the last word and a topic, each once, as
+    // before the turn.
+    native.changed(&event("late"));
     native.changed("second changed");
     let (receipts, error) = r.apply_announced();
     assert!(error.is_none(), "{error:?}");
     assert_eq!(receipts.len(), 1);
     assert_eq!(r.data_ref().second_asks, second_asks + 1);
-    let expected = ["chime", "second", "toll", "late"];
+    let expected = ["chime", "second", "toll", "chime", "late"];
     assert_eq!(handled(&r, journal_start), expected);
     assert!(!r.has_announced());
 
@@ -153,6 +155,64 @@ fn a_refused_topic_refresh_leaves_later_words_and_topics_in_order() {
     assert!(error.is_none(), "{error:?}");
     assert!(receipts.is_empty());
     assert_eq!(handled(&r, journal_start), expected);
+}
+
+#[test]
+fn a_word_the_refused_turn_left_last_stands_for_its_repeat() {
+    let (mut r, _) = runner();
+    let journal_start = r.journal().count();
+    let native = r.native_slot();
+    native.changed("first changed");
+    native.changed(&event("chime"));
+    // Said during the refused refresh, which leaves `chime` unhandled.
+    r.data().meanwhile = vec![event("chime"), event("toll"), event("chime")];
+
+    assert_ratio_refused(r.apply_announced().1);
+    let (_, error) = r.apply_announced();
+    assert!(error.is_none(), "{error:?}");
+    assert_eq!(handled(&r, journal_start), ["chime", "toll", "chime"]);
+}
+
+#[test]
+fn a_disclosure_joins_the_one_the_refused_turn_left_last() {
+    let (mut r, _) = runner();
+    let native = r.native_slot();
+    let lamp = |state: &str| format!(r#"exact-state:{{"extension":"lamp","state":{state}}}"#);
+    native.changed("first changed");
+    native.changed(&lamp(r#"{"on":true,"hue":1}"#));
+    // Said during the refused refresh, which leaves the first unhandled.
+    r.data().meanwhile = vec![lamp(r#"{"on":false}"#)];
+
+    assert_ratio_refused(r.apply_announced().1);
+    let queue = &r.announced.queue.lock().unwrap().items;
+    let [super::Announced::Word(word)] = queue.as_slice() else {
+        panic!("one word waits");
+    };
+    let said: serde_json::Value =
+        serde_json::from_str(word.strip_prefix("exact-state:").unwrap()).unwrap();
+    let joined = serde_json::json!({ "extension": "lamp", "state": { "on": false, "hue": 1 } });
+    assert_eq!(said, joined);
+}
+
+#[test]
+fn words_queued_during_a_refused_turn_keep_the_places_they_took() {
+    let (mut r, _) = runner();
+    let native = r.native_slot();
+    native.changed("first changed");
+    // Said during the refused refresh: a claim on each side of an event that
+    // the 256 events after it displace, which leaves the claims side by side.
+    let claim = r#"exact-foreground-service:{"extension":"bell","kind":"call","types":["phoneCall"],"claimed":true}"#;
+    let mut meanwhile = vec![claim.to_owned(), event("e0"), claim.to_owned()];
+    meanwhile.extend((1..=256).map(|seq| event(&format!("e{seq}"))));
+    r.data().meanwhile = meanwhile;
+
+    assert_ratio_refused(r.apply_announced().1);
+    let (_, error) = r.apply_announced();
+    assert!(error.is_none(), "{error:?}");
+    let claims = r
+        .journal()
+        .filter(|line| line.ends_with("foreground service phoneCall: claimed"));
+    assert_eq!(claims.count(), 2);
 }
 
 #[test]

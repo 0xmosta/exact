@@ -547,6 +547,21 @@ fn an_implementation_s_disclosure_is_listed() {
         state["media-capture"]["permissions"].is_object(),
         "beside the runner's own"
     );
+    // Said again after another, before one pump: the last one said stands,
+    // beside a field only an earlier one named.
+    say(&r, "media-capture", json!({ "muted": true }));
+    for lease in [true, false, true] {
+        say(
+            &r,
+            "media-capture",
+            json!({ "tracks": [{ "id": "track-1", "lease": lease }] }),
+        );
+    }
+    r.apply_announced();
+    let state: Json = serde_json::from_str(&r.extensions_json().unwrap()).unwrap();
+    let disclosed = &state["media-capture"]["implementation"];
+    assert_eq!(disclosed["tracks"][0]["lease"], true);
+    assert_eq!(disclosed["muted"], true);
 }
 
 const CAMERA_APP: &str = r#"use takePhotoWithCameraApp, Photo from "@exact/camera"

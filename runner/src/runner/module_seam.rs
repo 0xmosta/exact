@@ -193,8 +193,7 @@ pub trait Modules<D: DataSource> {
 
     /// A disclosure an implementation said: its fields kept.
     fn disclosed_told(&self, r: &mut Runner<D>, body: &str) {
-        let v: Json = serde_json::from_str(body).unwrap_or_default();
-        if !(v["extension"].is_string() && v["state"].is_object()) {
+        if super::modules::Disclosure::parse(body).is_none() {
             r.log(format!("an implementation's state is unreadable: {body}"));
         }
     }

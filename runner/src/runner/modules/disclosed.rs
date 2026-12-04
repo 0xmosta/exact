@@ -9,6 +9,7 @@
 
 use super::super::{DataSource, Runner};
 use super::Json;
+use serde_json::json;
 use std::collections::BTreeMap;
 
 /// The prefix of a `changed` topic that is an implementation's disclosure:
@@ -21,24 +22,45 @@ pub(in crate::runner) struct Disclosed {
     by: BTreeMap<String, serde_json::Map<String, Json>>,
 }
 
+/// One disclosure: an extension and the fields it names.
+pub(in crate::runner) struct Disclosure {
+    pub(in crate::runner) extension: String,
+    pub(in crate::runner) fields: serde_json::Map<String, Json>,
+}
+
+impl Disclosure {
+    /// The disclosure the control word `word` says, when it is a readable one.
+    pub(in crate::runner) fn read(word: &str) -> Option<Self> {
+        Self::parse(word.strip_prefix(STATED)?)
+    }
+
+    /// The disclosure `body` says, when it is readable.
+    pub(in crate::runner) fn parse(body: &str) -> Option<Self> {
+        let Json::Object(mut said) = serde_json::from_str(body).ok()? else {
+            return None;
+        };
+        match (said.remove("extension")?, said.remove("state")?) {
+            (Json::String(extension), Json::Object(fields)) => Some(Self { extension, fields }),
+            _ => None,
+        }
+    }
+
+    /// The control word that says it.
+    pub(in crate::runner) fn word(&self) -> String {
+        let said = json!({ "extension": self.extension, "state": self.fields });
+        format!("{STATED}{said}")
+    }
+}
+
 impl<D: DataSource> Runner<D> {
     /// A disclosure an implementation said: its fields kept.
     pub(super) fn disclosed_told_linked(&mut self, body: &str) {
-        let v: Json = serde_json::from_str(body).unwrap_or_default();
-        let (Some(extension), Some(fields)) = (v["extension"].as_str(), v["state"].as_object())
-        else {
+        let Some(Disclosure { extension, fields }) = Disclosure::parse(body) else {
             self.log(format!("an implementation's state is unreadable: {body}"));
             return;
         };
-        let kept = self
-            .extensions
-            .disclosed
-            .by
-            .entry(extension.to_owned())
-            .or_default();
-        for (k, v) in fields {
-            kept.insert(k.clone(), v.clone());
-        }
+        let disclosed = &mut self.extensions.disclosed;
+        disclosed.by.entry(extension).or_default().extend(fields);
     }
 
     /// `extension`'s disclosed fields, if it said any.

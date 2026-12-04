@@ -25,9 +25,23 @@ pub(crate) enum Announced {
     Word(String),
     /// A driver-queued mid-test `answer source` refresh (#2322).
     Source(String),
-    /// What a refused turn did not deliver at its end (module events, wakes
-    /// and calls), owed to the next call. It names no topic.
-    Owed,
+}
+
+/// The prefixes under which a module says a control word through `changed`.
+/// Whatever else it announces is a topic.
+const SAID: [&str; 7] = [
+    super::modules::EMITTED,
+    super::wakes::EXPIRED,
+    super::wakes::TOLD,
+    super::modules::CHOSEN,
+    super::modules::HYDRATED,
+    super::modules::STATED,
+    super::modules::CLAIMED,
+];
+
+/// Whether a module says `text` as a control word.
+fn said(text: &str) -> bool {
+    SAID.iter().any(|prefix| text.starts_with(prefix))
 }
 
 // A declaration's hold applies only after the runner takes the announcements.
@@ -38,6 +52,9 @@ struct AnnouncementBatch {
     items: Vec<Announced>,
     emitted: usize,
     dropped: usize,
+    /// Whether a refused turn left what it delivers at its end (module
+    /// events, wakes and calls) to the next call.
+    owed: bool,
 }
 
 /// Whether `item` is a module's emitted event.
@@ -46,25 +63,74 @@ fn emitted(item: &Announced) -> bool {
 }
 
 impl AnnouncementBatch {
-    fn push_native(&mut self, topic: &str) {
-        if (self.items.iter())
-            .any(|item| matches!(item, Announced::Native(t) | Announced::Word(t) if t == topic))
-        {
+    /// Queue what a module announced, by the queue's rules (LLP 1016.002 D3).
+    fn push_native(&mut self, text: &str) {
+        if !said(text) {
+            // A topic names what to ask again, and the ask reads what the
+            // device holds then: a copy that waits answers for a later one.
+            let waits = |item: &Announced| matches!(item, Announced::Native(t) if t == text);
+            if !self.items.iter().any(waits) {
+                self.items.push(Announced::Native(text.to_owned()));
+            }
             return;
         }
-        if topic.starts_with(super::modules::EMITTED) {
+        // A word is told in the order it was said, so only one that repeats
+        // the entry just before it adds nothing. An older copy does not stand
+        // for it: `claimed`, `released`, `claimed` must end claimed.
+        let last = self.items.last();
+        if !matches!(last, Some(Announced::Native(t) | Announced::Word(t)) if t == text) {
+            self.push_word(text);
+        }
+    }
+
+    /// Queue `text`, a control word that does not repeat the entry before it.
+    fn push_word(&mut self, text: &str) {
+        // A disclosure is a value, each field replacing the one of its name
+        // said before. One that follows its extension's own joins it, which
+        // tells the runner what telling both would: nothing was said between.
+        if let Some(stated) = super::modules::Disclosure::read(text) {
+            if let Some(Announced::Native(last) | Announced::Word(last)) = self.items.last_mut() {
+                let earlier = super::modules::Disclosure::read(last);
+                if let Some(mut kept) = earlier.filter(|kept| kept.extension == stated.extension) {
+                    kept.fields.extend(stated.fields);
+                    *last = kept.word();
+                    return;
+                }
+            }
+        }
+        // Only an emitted event is displaced. Every other word is owed to its
+        // module or its person, and waits for the pump as a topic does.
+        if text.starts_with(super::modules::EMITTED) {
             if self.emitted == EMITTED_MAX {
                 let oldest = (self.items.iter())
                     .position(emitted)
                     .expect("the batch counts each emitted event");
                 self.items.remove(oldest);
+                self.join_topics(oldest);
                 self.dropped = self.dropped.saturating_add(1);
             } else {
                 self.emitted += 1;
             }
             debug_assert!(self.emitted <= EMITTED_MAX);
         }
-        self.items.push(Announced::Native(topic.to_owned()));
+        self.items.push(Announced::Native(text.to_owned()));
+    }
+
+    /// Leave each topic once in the run that removing the word at `at`
+    /// joined: one commit now refreshes the topics on both its sides, and
+    /// [`Changed::topic`] keeps a run free of copies only as it grows.
+    fn join_topics(&mut self, at: usize) {
+        let topics = |item: &&Announced| matches!(item, Announced::Topic(_));
+        let start = at - self.items[..at].iter().rev().take_while(topics).count();
+        let mut next = at;
+        while let Some(Announced::Topic(later)) = self.items.get(next) {
+            let earlier = &self.items[start..at];
+            if (earlier.iter()).any(|item| matches!(item, Announced::Topic(t) if t == later)) {
+                self.items.remove(next);
+            } else {
+                next += 1;
+            }
+        }
     }
 }
 
@@ -94,12 +160,11 @@ impl AnnouncedQueue {
             .push(Announced::Source(source.to_owned()));
     }
 
+    /// Whether the next call has nothing to do: no entry waits, and no
+    /// refused turn left it a delivery.
     pub(crate) fn is_empty(&self) -> bool {
-        self.queue
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .items
-            .is_empty()
+        let queue = self.queue.lock().unwrap_or_else(|e| e.into_inner());
+        queue.items.is_empty() && !queue.owed
     }
 
     fn take(&self) -> AnnouncementBatch {
@@ -118,15 +183,16 @@ impl AnnouncedQueue {
                 emitted: unreached.iter().filter(|item| emitted(item)).count(),
                 dropped: newer.dropped,
                 items: unreached,
+                owed: true,
             };
-            for item in newer.items {
+            for (nth, item) in newer.items.into_iter().enumerate() {
                 match item {
-                    Announced::Native(topic) => queue.push_native(&topic),
+                    // Only the first can repeat what the turn left: each of
+                    // the others was queued behind what was said before it.
+                    Announced::Native(text) if nth > 0 && said(&text) => queue.push_word(&text),
+                    Announced::Native(text) => queue.push_native(&text),
                     other => queue.items.push(other),
                 }
-            }
-            if !(queue.items.iter()).any(|item| matches!(item, Announced::Owed)) {
-                queue.items.push(Announced::Owed);
             }
         }
         if let Some(listener) = &self.listener {
@@ -639,15 +705,6 @@ impl<D: DataSource> Runner<D> {
         items: &mut VecDeque<Announced>,
         receipts: &mut Vec<CommitReceipt>,
     ) -> Result<(), RunnerError> {
-        let said = [
-            super::modules::EMITTED,
-            super::wakes::EXPIRED,
-            super::wakes::TOLD,
-            super::modules::CHOSEN,
-            super::modules::HYDRATED,
-            super::modules::STATED,
-            super::modules::CLAIMED,
-        ];
         let mut changed = Vec::new();
         while let Some(item) = items.pop_front() {
             // A source's refresh and what a module said are handled in order,
@@ -666,10 +723,9 @@ impl<D: DataSource> Runner<D> {
                 }
                 Announced::Native(raw) => {
                     for topic in self.declaration_topics(vec![raw]).into_iter().rev() {
-                        items.push_front(if said.iter().any(|p| topic.starts_with(p)) {
-                            Announced::Word(topic)
-                        } else {
-                            Announced::Topic(topic)
+                        items.push_front(match said(&topic) {
+                            true => Announced::Word(topic),
+                            false => Announced::Topic(topic),
                         });
                     }
                 }
@@ -677,7 +733,6 @@ impl<D: DataSource> Runner<D> {
                     receipts.extend(self.changed(ResourceChange::Source(&source))?);
                 }
                 Announced::Word(word) => self.apply_announced_word(&word, receipts)?,
-                Announced::Owed => {}
             }
         }
         self.changed_together(&mut changed, receipts)
@@ -840,52 +895,154 @@ mod refusal_tests;
 
 #[cfg(test)]
 mod tests {
+    use super::super::modules::{CLAIMED, EMITTED, STATED};
     use super::*;
     use exact_kernel::Kernel;
+    use serde_json::{json, Value as Json};
     use std::sync::Arc;
 
-    #[test]
-    fn the_announcement_bound_drops_only_the_oldest_emitted_events() {
+    /// A listening runner whose plan links no module.
+    fn listening() -> Runner<()> {
         let plan = contract::compile("component App\n  view\n    text \"fixture\"\n").unwrap();
         let mut runner =
             Runner::boot(plan, (), Kernel::with_monospace(), Default::default(), "/").unwrap();
         runner.listen(Arc::new(|| {}));
+        runner
+    }
+
+    /// The control word by which a module emits its event `button<seq>`.
+    fn event(seq: usize) -> String {
+        format!(r#"{EMITTED}{{"extension":"fixture","event":"button{seq}","args":[],"seq":{seq}}}"#)
+    }
+
+    /// The control word by which a module says it made or released a claim.
+    fn claim(claimed: bool) -> String {
+        format!(
+            r#"{CLAIMED}{{"extension":"fixture","kind":"location","types":["location"],"claimed":{claimed}}}"#
+        )
+    }
+
+    /// What follows `before` in each journal line that has it, in order.
+    fn journaled<'a>(runner: &'a Runner<()>, before: &str) -> Vec<&'a str> {
+        (runner.journal())
+            .filter_map(|line| line.split_once(before))
+            .map(|(_, after)| after)
+            .collect()
+    }
+
+    #[test]
+    fn the_announcement_bound_drops_only_the_oldest_emitted_events() {
+        let mut runner = listening();
         let native = runner.native_slot();
-        let emitted = super::super::modules::EMITTED;
         runner.announced.push_native("fixture.state");
         native.changed("fixture.state");
         let changed = Changed::live(runner.announced.listener.as_ref().unwrap());
-        let event_like_topic = format!("{emitted}topic");
+        let event_like_topic = format!("{EMITTED}topic");
         changed.topic(&event_like_topic);
         runner.announce_source("fixture");
+        // A claim after each event, made and released by turns: no claim
+        // repeats the entry before it, and the order told shows any lost.
+        let claimed = |seq: usize| seq.is_multiple_of(2);
         for seq in 0..258 {
-            native.changed(&format!(
-                r#"{emitted}{{"extension":"fixture","event":"button{seq}","args":[],"seq":{seq}}}"#
-            ));
+            native.changed(&event(seq));
+            native.changed(&claim(claimed(seq)));
         }
 
         {
             let queue = &runner.announced.queue.lock().unwrap().items;
-            assert_eq!(queue.len(), 259, "256 events plus the other announcements");
+            let waiting = "256 events, 258 claims and the other announcements";
+            assert_eq!(queue.len(), 517, "{waiting}");
             assert!(matches!(&queue[0], Announced::Native(topic) if topic == "fixture.state"));
             assert!(matches!(&queue[1], Announced::Topic(topic) if topic == &event_like_topic));
         }
         assert_eq!(runner.announced.take_source().as_deref(), Some("fixture"));
         assert!(runner.apply_announced().1.is_none());
-        let heard: Vec<_> = runner
-            .journal()
-            .filter_map(|line| line.split_once("fixture.button"))
-            .map(|(_, event)| event.strip_suffix(": no handler hears it").unwrap())
+        let heard: Vec<_> = (journaled(&runner, "fixture.button").into_iter())
+            .map(|event| event.strip_suffix(": no handler hears it").unwrap())
             .collect();
         let expected: Vec<_> = (2..258).map(|seq| seq.to_string()).collect();
         assert_eq!(heard, expected);
+        let told: Vec<_> = (0..258)
+            .map(|seq| if claimed(seq) { "claimed" } else { "released" })
+            .collect();
+        assert_eq!(journaled(&runner, "foreground service location: "), told);
         assert!(!runner.has_announced());
         assert!(runner.apply_announced().1.is_none());
-        let drops: Vec<_> = runner
-            .journal()
-            .filter_map(|line| line.split_once("module announcements: dropped "))
-            .map(|(_, dropped)| dropped)
+        let dropped = journaled(&runner, "module announcements: dropped ");
+        assert_eq!(dropped, ["2 emitted events"]);
+    }
+
+    #[test]
+    fn a_displaced_event_leaves_the_topics_around_it_once() {
+        let runner = listening();
+        let native = runner.native_slot();
+        let changed = Changed::live(runner.announced.listener.as_ref().unwrap());
+        for seq in 0..258 {
+            changed.topic("meter");
+            native.changed(&event(seq));
+        }
+        let queue = &runner.announced.queue.lock().unwrap().items;
+        let meters =
+            |item: &&Announced| matches!(item, Announced::Topic(topic) if topic == "meter");
+        assert_eq!(
+            queue.iter().filter(meters).count(),
+            256,
+            "one before each event"
+        );
+        assert_eq!(queue.len(), 512);
+    }
+
+    #[test]
+    fn a_word_said_again_is_told_after_what_was_said_between() {
+        let mut runner = listening();
+        let native = runner.native_slot();
+        // The second `claimed` repeats the entry just before it; the last does not.
+        for claimed in [true, true, false, true] {
+            native.changed(&claim(claimed));
+        }
+        assert!(runner.apply_announced().1.is_none());
+        let told = journaled(&runner, "foreground service location: ");
+        assert_eq!(told, ["claimed", "released", "claimed"]);
+    }
+
+    #[test]
+    fn a_disclosure_joins_its_extension_s_one_said_just_before() {
+        let runner = listening();
+        let native = runner.native_slot();
+        let say = |extension: &str, state: Json| {
+            let said = json!({ "extension": extension, "state": state });
+            native.changed(&format!("{STATED}{said}"));
+        };
+        say("lamp", json!({ "on": true, "hue": 1 }));
+        say("lamp", json!({ "on": false }));
+        say("lamp", json!({ "on": true, "dim": 2 }));
+        // Each of these was said after something else, and waits by itself.
+        native.changed(&claim(true));
+        say("lamp", json!({ "on": false }));
+        say("fan", json!({ "on": true }));
+        native.changed(&format!("{STATED}unreadable"));
+        say("fan", json!({ "on": false }));
+
+        let queue = &runner.announced.queue.lock().unwrap().items;
+        let waiting: Vec<_> = (queue.iter())
+            .map(|item| match item {
+                Announced::Native(word) => match word.strip_prefix(STATED) {
+                    Some(said) => serde_json::from_str(said).unwrap_or(Json::Null),
+                    None => json!("claim"),
+                },
+                _ => unreachable!("only words were said"),
+            })
             .collect();
-        assert_eq!(drops, ["2 emitted events"]);
+        let state =
+            |extension: &str, state: Json| json!({ "extension": extension, "state": state });
+        let expected = [
+            state("lamp", json!({ "on": true, "hue": 1, "dim": 2 })),
+            json!("claim"),
+            state("lamp", json!({ "on": false })),
+            state("fan", json!({ "on": true })),
+            Json::Null,
+            state("fan", json!({ "on": false })),
+        ];
+        assert_eq!(waiting, expected);
     }
 }

@@ -77,7 +77,7 @@ use super::event::absent_is_none;
 use admit::Route;
 pub use declared::AppState;
 pub(super) use declared::{CHOSEN, HYDRATED};
-pub(super) use disclosed::STATED;
+pub(super) use disclosed::{Disclosure, STATED};
 pub(super) use events::EMITTED;
 pub(super) use services::CLAIMED;
 use std::sync::{Arc, Mutex};
