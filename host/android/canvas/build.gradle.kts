@@ -77,8 +77,9 @@ android {
         unitTests.isIncludeAndroidResources = true
         unitTests.all {
             it.maxHeapSize = "1g"
-            // `DetachedRequestsTest` reads exact2's kinds here: a change to them runs the tests again.
-            it.inputs.file("../../painted/src/presenter/requests.rs")
+            // The tests read files outside the module (exact2's request kinds, the drag cases, fixtures), which Gradle
+            // does not see change: asked for, they run, never taken as up to date or from the build cache.
+            it.outputs.upToDateWhen { false }
         }
     }
 }

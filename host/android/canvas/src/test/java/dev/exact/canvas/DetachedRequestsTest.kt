@@ -1,7 +1,6 @@
 package dev.exact.canvas
 
 import java.io.File
-import java.lang.reflect.Modifier
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -16,8 +15,8 @@ import org.robolectric.annotation.Implements
 
 /**
  * With no activity to act on a request ([Requests.detached]), exact2 still hears back about every kind it waits on:
- * nothing else settles a share, a picker or a drag it asked for then. [asked] has a row for each kind, so a new kind
- * is given its answer here or is said to have none.
+ * nothing else settles a share, a picker or a drag it asked for then. [asked] has a row for each kind exact2 writes,
+ * so a new kind is given its answer here or is said to have none.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [31], manifest = Config.NONE, shadows = [DetachedRequestsTest.Host::class])
@@ -67,54 +66,60 @@ class DetachedRequestsTest {
 
     private class Ask(val words: IntArray, vararg val heard: String)
 
-    /** Each kind's words as exact2 writes them (`presenter::requests::encode`) in request [ID], and what exact2 hears
-     * of it with no activity: nothing for a kind it waits on nothing for. */
+    /** Each kind by its variant in `presenter::Request`: its words as exact2 writes them (`requests::encode`) in
+     * request [ID], and what exact2 hears of it with no activity: nothing for a kind it waits on nothing for. */
     private val asked = mapOf(
-        "OPEN" to Ask(string("https://example.com/"), "answer $ID: failed"),
-        "SHARE" to Ask(intArrayOf(0b010) + string("") + string("A note") + string(""), "answer $ID: activity unavailable"),
-        "SHOW_FILE" to Ask(string("app:/data/report.pdf") + string("Report"), "answer $ID: activity unavailable"),
+        "Open" to Ask(string("https://example.com/"), "answer $ID: failed"),
+        "Share" to Ask(intArrayOf(0b010) + string("") + string("A note") + string(""), "answer $ID: activity unavailable"),
+        "ShowFile" to Ask(string("app:/data/report.pdf") + string("Report"), "answer $ID: activity unavailable"),
         // A picker is cancelled when it is dismissed: any text would be the control's new value.
-        "PICK" to Ask(intArrayOf(7) + string("date") + string("2026-12-04") + string("") + string("") + string("") + intArrayOf(0, 0), "cancel $ID"),
-        "FILES" to Ask(intArrayOf(7, 0, 0), "answer $ID: file picker: activity unavailable"),
-        "AUTH" to Ask(string("https://example.com/authorize") + string("https://example.com/callback") + string("state") + intArrayOf(0), "answer $ID: cancelled"),
+        "Pick" to Ask(intArrayOf(7) + string("date") + string("2026-12-04") + string("") + string("") + string("") + intArrayOf(0, 0), "cancel $ID"),
+        "Files" to Ask(intArrayOf(7, 0, 0), "answer $ID: file picker: activity unavailable"),
+        "Auth" to Ask(string("https://example.com/authorize") + string("https://example.com/callback") + string("state") + intArrayOf(0), "answer $ID: cancelled"),
         // The extensions outlive the activity and answer for themselves: here, that no module takes the call.
-        "MODULE" to Ask(string("""{"op":"ping"}"""), "refused $ID: NotSupportedError"),
+        "Module" to Ask(string("""{"op":"ping"}"""), "refused $ID: NotSupportedError"),
         // A check that is no person's act is refused before any authenticator is asked.
-        "PRESENCE" to Ask(string("""{"call":5}"""), "presence 5"),
-        "ACTIVITY" to Ask(string("""{"ticket":6,"command":"unknown","args":[]}"""), "activity 6: 400"),
-        "VIDEO_PICTURE" to Ask(intArrayOf(7, 1, 2, 3, 0), "media 7: pictureinpictureerror: activity unavailable"),
+        "Presence" to Ask(string("""{"call":5}"""), "presence 5"),
+        "Activity" to Ask(string("""{"ticket":6,"command":"unknown","args":[]}"""), "activity 6: 400"),
+        "VideoPictureInPicture" to Ask(intArrayOf(7, 1, 2, 3, 0), "media 7: pictureinpictureerror: activity unavailable"),
         // Node 7's box and finger, no service, its text, no URL, file, formatted text or picture, and lift 8.
-        "DRAG" to Ask(intArrayOf(7, 10, 20, 30, 40, 15, 25, 0) + string("A note") + string("") + intArrayOf(0) + string("") + intArrayOf(0, 8),
+        "Drag" to Ask(intArrayOf(7, 10, 20, 30, 40, 15, 25, 0) + string("A note") + string("") + intArrayOf(0) + string("") + intArrayOf(0, 8),
             "journal: drag: not begun: activity unavailable", "lift 8 ended, taken false"),
         // These end a wait of the reader's own.
-        "AUTH_END" to Ask(intArrayOf(40)),
-        "CANCEL_PICTURE" to Ask(intArrayOf(40)),
+        "AuthEnd" to Ask(intArrayOf(40)),
+        "CancelPicture" to Ask(intArrayOf(40)),
         // The rest are told: exact2 waits on nothing for them.
-        "HAPTIC" to Ask(intArrayOf(1)),
-        "COPY" to Ask(string("A note")),
-        "BACK" to Ask(intArrayOf(1)),
-        "KEYBOARD" to Ask(intArrayOf(1, 0)),
-        "SURFACE" to Ask(intArrayOf(1, 0)),
-        "KEEP_SCREEN_ON" to Ask(intArrayOf(1)),
-        "HATCH" to Ask(intArrayOf(6, 1)),
-        "ORIENTATION" to Ask(intArrayOf(0)),
-        "PAD_INPUT" to Ask(intArrayOf(1)),
-        "SURFACE_HAPTIC" to Ask(intArrayOf(7) + string("{}")),
-        "SOUND" to Ask(string("""{"ops":[]}""")),
-        "ASSETS" to Ask(string("")),
-        "WINDOW_TITLE" to Ask(string("Inbox")),
+        "Haptic" to Ask(intArrayOf(1)),
+        "Copy" to Ask(string("A note")),
+        "Back" to Ask(intArrayOf(1)),
+        "Keyboard" to Ask(intArrayOf(1, 0)),
+        "Surface" to Ask(intArrayOf(1, 0)),
+        "KeepScreenOn" to Ask(intArrayOf(1)),
+        "Hatch" to Ask(intArrayOf(6, 1)),
+        "Orientation" to Ask(intArrayOf(0)),
+        "PadInput" to Ask(intArrayOf(1)),
+        "SurfaceHaptic" to Ask(intArrayOf(7) + string("{}")),
+        "Sound" to Ask(string("""{"ops":[]}""")),
+        "Assets" to Ask(string("")),
+        "WindowTitle" to Ask(string("Inbox")),
     )
 
+    /** Each variant's number on the wire, read from the arms of `Request::kind`: an arm that is not
+     * `Request::Name(…) => number,` fails the test. The desktop's file dialog is left out, as it is never sent to
+     * this reader. */
+    private fun written(): Map<String, Int> {
+        val arms = File("../../painted/src/presenter/requests.rs").readText()
+            .substringAfter("fn kind(&self) -> i32 {", "").substringAfter("match self {", "").substringBefore("}")
+        val arm = Regex("""Request::(\w+)(?:\(.*\))? => (\d+),""")
+        return arms.lines().map { it.trim() }.filter { it.isNotEmpty() && !it.startsWith("//") }.associate {
+            val read = arm.matchEntire(it) ?: throw AssertionError("an arm of `Request::kind` this test cannot read: $it")
+            read.groupValues[1] to read.groupValues[2].toInt()
+        } - "FileDialog"
+    }
+
     @Test fun everyKindExact2WaitsOnIsAnsweredWithNoActivity() {
-        // The kinds are the reader's `Int` constants, one for each kind exact2 writes (`Request::kind`) but the
-        // desktop's file dialog, which is never sent to this reader.
-        val kinds = Requests::class.java.declaredFields
-            .filter { Modifier.isStatic(it.modifiers) && it.type == Int::class.javaPrimitiveType }
-            .associate { it.name to it.getInt(null) }
-        val written = Regex("""Request::(\w+)\(.*\) => (\d+),""").findAll(File("../../painted/src/presenter/requests.rs").readText())
-            .filter { it.groupValues[1] != "FileDialog" }.map { it.groupValues[2].toInt() }.toList()
-        assertEquals("the reader has a constant for every kind exact2 writes", written.sorted(), kinds.values.sorted())
-        assertEquals("every kind has a row in `asked`", kinds.keys.sorted(), asked.keys.sorted())
+        val kinds = written()
+        assertEquals("every kind exact2 writes has a row in `asked`", kinds.keys.sorted(), asked.keys.sorted())
         val heard = asked.mapValues { (name, ask) ->
             Host.heard.clear()
             Requests.detached(intArrayOf(kinds.getValue(name), ID, ask.words.size) + ask.words, null)

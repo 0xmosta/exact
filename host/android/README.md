@@ -660,7 +660,10 @@ capability has a call of its own.
   at 1 and are never reused.
 - **An answer** is `Native.answer(id, String?)` on exact2's thread (`Exact.answer`): the answer's text, or null when
   the request was cancelled. An id that waits for no answer changes nothing. When a reader is made again, exact2
-  cancels what the last one was asked and never answered, and tells the new one the state again.
+  cancels what the last one was asked and never answered, and tells the new one the state again. A few kinds answer
+  by a call of their own, which the table names: a package's picture (`Native.picture`), a presence check
+  (`Native.presence`), a drag (`Native.liftBegan`, `Native.liftEnded`), a live activity (`Native.activities`) and a
+  video's picture in picture (`Native.media`).
 
 | Kind | Request | Words after the count | What the reader does | Answer |
 |---|---|---|---|---|
