@@ -3085,7 +3085,13 @@ any drawn gradient does there.
 
 For scrolling, provide a bound and inspect measured layout. For virtualized
 lists, use `list virtualized=true` (no other tag takes it), one direct keyed
-`for`, and one flow root per row. A vertical list with `appearance="none"`
+`for`, and one flow root per row. On the web, give each row of a
+`role="listbox"` list `role="option"`, on the row itself or on the element named
+by its `swipeContent`. The option reports its position and the size of the full
+list while mounted; native HTML item roles (such as a radio in a `radiogroup`)
+and plain buttons in a menu report the same values. Under a non-list role, an
+element authored with `role="none"` or `role="presentation"` receives no
+generated position. A vertical list with `appearance="none"`
 may also hold fixed content before and after that `for`; a second direct `for`
 needs an element around it (all its rows mount). Fixed content cannot hold a
 virtualized list. Fixed roots require nonnegative margin lengths, including percentages and
@@ -3447,6 +3453,14 @@ Scrolling moves the selected option without changing its sizing region until
 another option wins. Flips transform margins before percentages resolve there;
 `flip-start` also exchanges `width`/`height`,
 `min-width`/`min-height` and `max-width`/`max-height`.
+
+For a viewport-wide card that follows its source vertically on the web, leave
+`position-area` unset and write `left=14 right=14 top="anchor(bottom)"`. Open
+it with `showPopover(id, source=wordId)`, use `position-try-fallbacks="flip-block"`
+to flip above the source when it overflows below, and use `margin-top` or
+`margin-bottom` for a gap that follows the flip. Both web targets place these
+insets; native builds emit `style-undrawn` (LLP 1159.000) and terminal entries
+refuse them. See [Literal popover anchor insets](contract-grammar.md#literal-popover-anchor-insets).
 
 A route with `navigationPresentation="modal"` is the same sheet on the Mac
 (LLP 1115.002 D7.4), as large as its content (an authored `width` or `height`
@@ -5637,7 +5651,10 @@ main navigationKey=`${top(nav).id}` navigationBack="close" navigate=follow displ
   button with `appearance="none"` stays authored in place while the rest
   of the header still projects. A title button keeps its contents; an authored Back
   replaces UIKit’s Back. Search or a header tablist can opt out on that element
-  (a tab button alone does not opt its parent out of segments). Tabs retain their
+  or on a box around it (a tab button alone does not opt its parent out of
+  segments). One that opts out stays in the page and takes no place in the bar:
+  the next search field (on iOS) or tablist (on iOS and tvOS) that does not opt
+  out is the bar's. Tabs retain their
   panels and stacks; other styling alone does not opt a header out. The `opacity`
   of the header's heading, a box around it, its avatar or its subtitle (written,
   bound, transitioned or driven by a scroll timeline) shows on the bar's title
@@ -5736,7 +5753,8 @@ main navigationKey=`${top(nav).id}` navigationBack="close" navigate=follow displ
     symbols, dots and at most one picture, readouts of words, symbols and dots, one
     search field and a tablist of two or more tabs that each show a title alone.
     Anything else (a readout holding a spinner, a pressable title, a tablist of one tab,
-    a second search field) sends the whole header to the page. For the targets your app
+    a second search field, a search field or tablist that writes `appearance="none"` or
+    sits in a box that does) sends the whole header to the page. For the targets your app
     ships, the compiler names each readout Android or tvOS leaves out and the first part
     the Mac has no place for, once a header (`header-item-left-out`, information); it
     does not name the title's own parts, and where an `if` or a `match` decides which
@@ -7361,10 +7379,11 @@ installed cohort (dropping or reordering fields is admitted, while reading a
 field or type absent from the installed binary is refused and requires a new
 binary).
 
-`exactViewport().displayMode` is a string: the current CSS display
-mode on the web, `fullscreen`, `window-controls-overlay` (the tall title row
-`display_override` asks for) or `standalone` on macOS, `standalone` on other
-native hosts. Declare it on the resource's shape; `state.device.displayMode`
+`exactViewport().displayMode` reads the current CSS display mode on the web.
+macOS and Windows report `fullscreen` while the window is in full screen,
+`window-controls-overlay` when the overlay is enabled, and `standalone`
+otherwise. Other native hosts report `standalone`. Declare the string on the
+resource's shape. `state.device.displayMode`
 reports it too. `prefer display-mode standalone` substitutes it on Apple and
 in Chrome, from a page's boot and through a reload, so a test on the web
 reaches an app's standalone branch; the browser's own `display-mode` media

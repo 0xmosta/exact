@@ -290,6 +290,42 @@ instead of 238.6. Versioned builds, stage files whose names match their content,
 and the files a JavaScript build names by content (`routes.json` `files`, LLP
 1153.004) are cached as immutable; other files revalidate.
 
+## Keep a card under its source
+
+Open the card with `showPopover("card", source="word")`. Give it independent
+inline insets so its width follows the viewport.
+
+```contract
+column id="card" popover="auto" left=14 right=14 top="anchor(bottom)" position-try-fallbacks="flip-block"
+  text definition
+```
+
+`top="anchor(bottom)"` places the card below the source. The flip tries the
+card above the source when its margin box overflows below. Add `margin-top=8`
+for an 8 px gap; the flip applies it as a bottom margin. The source's laid-out
+bounds track scrolling, viewport size, and layout, and a plain opposite inset
+stays fixed to its viewport edge as the anchor moves. When `display="none"`
+removes the source's box, the queried inset becomes `auto`. Removing the source
+element or switching away from its route dismisses the card.
+
+Both web targets (JS and wasm) place these block insets with native CSS and log
+`popover-anchor-inset` if the browser cannot position a popover against its
+implicit source. Chrome shipped
+[`anchor()` in 125](https://developer.chrome.com/release-notes/125) and
+[implicit popover anchors in 133](https://developer.chrome.com/release-notes/133);
+[Firefox 147](https://www.firefox.com/en-US/firefox/147.0/releasenotes/) and
+[Safari 26](https://webkit.org/blog/17333/webkit-features-in-safari-26-0/) also
+ship CSS anchor positioning, and the web host opts into the implicit source
+with `position-anchor: auto` as required by
+[Firefox 151](https://www.firefox.com/en-US/firefox/151.0/releasenotes/) and
+[Safari 27](https://webkit.org/blog/18325/webkit-features-for-safari-27-0/).
+Apps shipping Apple or painted native targets receive an LLP 1159.000
+`style-undrawn` build note (`contract vocab top` and `contract vocab bottom`
+list the native gaps) until those hosts implement block anchor insets; terminal
+entries refuse them with `terminal-anchor-inset`. See
+[the grammar](contract-grammar.md#literal-popover-anchor-insets) for the
+admitted forms.
+
 ## Inspect and format Contract
 
 The author guide shows how to [compose copied parts](contract-for-agents.md#compound-parts-and-copied-components)
@@ -7237,7 +7273,10 @@ end of the text when `url` is not mapped. On Apple it is the first web link the 
 attached, without any userinfo: `https://name:password@x.test/trip` arrives as
 `https://x.test/trip`. An Apple build derives a share extension
 from the member and an Android build its intent filters; the web's member takes the
-text members only. `apps/fieldnotes` receives text and files this way.
+text members only. Set `share_target.hosts` to a non-empty list of hosts
+(`"ios"`, `"macos"`, `"android"`, `"web"`) to register only on those
+hosts; omitting `hosts` registers on every supporting host. `apps/fieldnotes` receives
+text and files this way.
 
 On iOS and macOS the extension saves the share in an inbox. By default (`"claim": "delivered"`),
 the app claims each share once and removes its inbox record when it delivers the action route and
@@ -7255,7 +7294,7 @@ until app data code explicitly acknowledges it (LLP 1133.024 D1, D3, D4):
 - The build refuses `"claim": "acknowledged"` beside `share_target.handle`, refuses the reserved
   parameter name `_exact_share` in `share_target.params`, strips `claim` on the web (where
   `acknowledgeShare` rejects with `NotSupportedError`, `status: 501`), and refuses
-  `"claim": "acknowledged"` on Android.
+  `"claim": "acknowledged"` when the share target registers on Android.
 The extension’s checkmark means the share reached the inbox; the app’s submission may still be
 pending.
 
