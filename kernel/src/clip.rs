@@ -255,10 +255,10 @@ impl LiftShape {
     /// says it better than the grammar does.
     pub fn check(css: &str) -> Result<Self, Option<&'static str>> {
         let css = css.trim();
-        if css == "auto" {
+        if css.eq_ignore_ascii_case("auto") {
             return Ok(Self(None));
         }
-        if css == "none" {
+        if css.eq_ignore_ascii_case("none") {
             return Err(Some("`none` is `clip-path`'s: a lift always has an outline, so write `auto` for the node's own or a shape"));
         }
         let shape = ClipPath::parse(css).ok_or(None)?;
@@ -504,7 +504,10 @@ mod basic_tests {
     #[test]
     fn a_lift_shape_is_auto_or_a_clip_paths_shape_and_never_none_or_a_url() {
         use super::LiftShape;
-        assert_eq!(LiftShape::parse("auto"), Some(LiftShape::default()));
+        // Its keywords are CSS keywords, in any ASCII case (CSS Values 4 §3.1).
+        for auto in ["auto", "AUTO", "Auto"] {
+            assert_eq!(LiftShape::parse(auto), Some(LiftShape::default()), "{auto}");
+        }
         assert_eq!(LiftShape::default().css(), "auto");
         for css in [
             "inset(-12px round 20px)",
@@ -522,7 +525,12 @@ mod basic_tests {
                 "{css} round-trips through its text"
             );
         }
-        assert!(matches!(LiftShape::check("none"), Err(Some(why)) if why.contains("`auto`")));
+        for none in ["none", "NONE", "None"] {
+            assert!(
+                matches!(LiftShape::check(none), Err(Some(why)) if why.contains("`auto`")),
+                "{none}"
+            );
+        }
         assert!(
             matches!(LiftShape::check("url(#clip)"), Err(Some(why)) if why.contains("SVG clip path"))
         );
