@@ -2,6 +2,6 @@
 // links an image module (symbols.rs `Use::link`). image-pass.js reads the link and not rt.js because it loads in
 // symbols.js's chunk where symbols.js is one (image-source.js; LLP 1047.002 §3).
 import { isInputClick } from './navigation.js';
-import { After, Hooks, onEnd } from './rt.js';
+import { After, Hooks, adopting, onEnd } from './rt.js';
 import { rt } from './rt-link.js';
-Object.assign(rt, { After, Hooks, onEnd, isInputClick });
+Object.assign(rt, { After, Hooks, adopting, onEnd, isInputClick });

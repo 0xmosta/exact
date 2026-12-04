@@ -163,7 +163,8 @@ test('a page with no declared fonts loads none', async () => {
 }, 120000);
 
 // What a page does once whatever its state runs ahead of the first render (mount.js `ahead`): the first `Intl` read
-// (`exactTime`'s place), the tint-rule scan (a tinted picture) and the safe-area probe (`exactViewport`'s insets).
+// (`exactTime`'s place) and the safe-area probe (`exactViewport`'s insets). A tinted picture asks for none: the build
+// names the classes that tint (symbols.rs `Sheet`), so no sheet's rules are scanned for them.
 const ONCE = [
   'routes nav',
   '  home "/" render=build activate=idle',
@@ -191,8 +192,7 @@ const order = () => {
   const log = (globalThis.__order = []);
   const options = Intl.DateTimeFormat.prototype.resolvedOptions;
   Intl.DateTimeFormat.prototype.resolvedOptions = function () { log.push('intl'); return options.call(this); };
-  // A scan reads each rule's selector (image-pass.js `collect`). A picture with a class asks each sheet only how many
-  // rules it holds, to learn whether the scan still stands.
+  // A scan of a sheet for the rules that tint would read each rule's selector.
   const selector = Object.getOwnPropertyDescriptor(CSSStyleRule.prototype, 'selectorText');
   Object.defineProperty(CSSStyleRule.prototype, 'selectorText', { ...selector, get() { log.push('scan'); return selector.get.call(this); } });
   const computed = globalThis.getComputedStyle;
@@ -224,14 +224,14 @@ test("a page's one-time work runs in a task before the first render's, and in th
   try {
     browser = await suiteBrowser();
     server = serve(dir, null);
-    // Each piece once and in order, then a task of its own for the first render, which scans no sheet again.
+    // Each piece once and in order, then a task of its own for the first render. No sheet is scanned.
     const reader = await steps(browser, server.url.href);
-    expect(reader.before).toEqual(['intl', 'scan', 'probe', 'post', 'task', 'probe']);
+    expect(reader.before).toEqual(['intl', 'probe', 'post', 'task', 'probe']);
     expect(reader.after).not.toContain('scan');
     // Under the agent the first render is the entry's own task, and does that work itself (the place is the drive's).
     const agent = await steps(browser, server.url.href + '?agent');
     expect(agent.before).toEqual(['probe']);
-    expect(agent.after).toContain('scan');
+    expect(agent.after).not.toContain('scan');
   } finally { await browser?.close(); server?.stop(true); rmSync(dir, { recursive: true, force: true }); }
 }, 120000);
 
@@ -249,7 +249,7 @@ test("a page past its language deadline does its one-time work in a task before 
     server = serve(dir, new Promise(r => { release = r; }), '.css');
     const late = await steps(browser, server.url.href, () => { globalThis.exact = { get languageDeadline() { return 0; }, set languageDeadline(at) {} }; });
     // The first render's task reads the place again for its language, which costs little after the first read.
-    expect(late.before).toEqual(['intl', 'scan', 'probe', 'post', 'task', 'intl']);
+    expect(late.before).toEqual(['intl', 'probe', 'post', 'task', 'intl']);
     expect(late.after).not.toContain('scan');
   } finally { release?.(); await browser?.close(); server?.stop(true); rmSync(dir, { recursive: true, force: true }); }
 }, 120000);

@@ -145,11 +145,10 @@ test('a bound raster writes its tint mask during rendering without reading brows
   }
 });
 
-// The entry replaces a served page's sheet with the plan's (build.mjs): the document then holds as many sheets as
-// before, and another could come to hold more rules than it did.
-test('a class that tints is found in a sheet that replaced another, and in a rule a sheet gained', async () => {
+// The build names the classes whose rule declares a tint (symbols.rs `Sheet`), so a page reads no rule of the sheets
+// it holds: a served page's, the plan's that replaces it, a piece's, an embedding page's.
+test('a picture is tinted by a class the build names, and no sheet of the document is read', async () => {
   const { symbols } = await import(resolve(dir, 'symbols.js'));
-  const rule = name => ({ selectorText: `.${name}`, style: { getPropertyValue: k => (k === '--exact-tint' ? 'red' : '') } });
   const templated = name => {
     const image = new Img();
     image.classList = [name];
@@ -158,21 +157,17 @@ test('a class that tints is found in a sheet that replaced another, and in a rul
       return image.hasAttribute('data-exact-tinted');
     } finally { PropHooks.src(image, null); }
   };
-  const sheets = document.styleSheets;
+  const sheets = Object.getOwnPropertyDescriptor(document, 'styleSheets');
   globalThis.__exactRender = true;
   try {
+    Object.defineProperty(document, 'styleSheets', { configurable: true, get() { throw new Error('a pass read the document\'s sheets'); } });
+    symbols({}, 'c3 c7');
+    expect([templated('c3'), templated('c7'), templated('c4')]).toEqual([true, true, false]);
+    // symbols.js as a chunk that arrives later is told no class: `rasters` was (image-pass.js).
     symbols({});
-    const grown = { cssRules: [rule('page')] };
-    document.styleSheets = [grown];
-    expect([templated('page'), templated('plan')]).toEqual([true, false]);
-    document.styleSheets = [{ cssRules: [rule('plan')] }];
-    expect([templated('page'), templated('plan')]).toEqual([false, true]);
-    document.styleSheets = [grown];
-    expect(templated('late')).toBe(false);
-    grown.cssRules.push(rule('late'));
-    expect(templated('late')).toBe(true);
+    expect([templated('c7'), templated('c4')]).toEqual([true, false]);
   } finally {
-    document.styleSheets = sheets;
+    Object.defineProperty(document, 'styleSheets', sheets);
     delete globalThis.__exactRender;
   }
 });

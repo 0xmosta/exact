@@ -384,8 +384,9 @@ copyBytes(resolve(here, 'picture-in-picture.js'), resolve(gen, 'picture-in-pictu
 // nested shape) once hid `exactTime` and its app could not boot.
 const sources = JSON.parse(plan.match(/export const sources=(\{.*?\});export const wait=/)?.[1] ?? '{}');
 const time = Object.hasOwn(sources, 'exactTime');
-// Done once ahead of the first render (mount.js `ahead`): the first `Intl` read, the tint-rule scan, the safe-area probe. `symbolsFirst`: the plan binds an image's source, and `exact.ready` is its first render's wait for symbols.js (image-source.js `first`).
-const symbolsFirst = plan.includes('export{first}from"./image-source.js"'), prepares = /from"\.\/(symbols|image-pass)\.js"/.test(plan), once = [time && 'reportPlace', prepares && 'prepare', /"safeArea[A-Z]/.test(plan) && 'environment'].filter(Boolean);
+// Done once ahead of the first render (mount.js `ahead`): the first `Intl` read, the safe-area probe. `symbolsFirst`: the plan binds an image's source, and `exact.ready` is its first render's wait for symbols.js (image-source.js `first`).
+// `pictures`: the plan links an image module. Such a plan's first render takes `ahead`'s task whatever work that has: started in the task that swaps a served page's sheet for the plan's, it would hold the restyle the swap asks for.
+const symbolsFirst = plan.includes('export{first}from"./image-source.js"'), pictures = /from"\.\/(symbols|image-pass)\.js"/.test(plan), once = [time && 'reportPlace', /"safeArea[A-Z]/.test(plan) && 'environment'].filter(Boolean);
 // A native module's names and extensions (modules.js, LLP 1133.002 D13): each extension's web implementation is a chunk
 // of its own, `ext-<name>.js`, loaded outside the agent on first use; an extension with none answers by name.
 const moduleFlag = existsSync(resolve(gen, 'modules.flag')) ? JSON.parse(readFileSync(resolve(gen, 'modules.flag'), 'utf8')) : { extensions: {}, sources: [] };
@@ -620,7 +621,7 @@ writeFileSync(resolve(gen, 'main.js'), [
   ...(documents ? ["import './page-checkpoint.js';"] : []), ...(ts && !seamLazy ? ["import './held-hooks.js';"] : []),
   ...(ts || rustLinked ? ["import './store.js';"] : []), // the store's persistence, for the only code that uses it
   ...(!ts && rustLinked ? ["import { canvasCommitted } from './rt.js'; import { rt as Link } from './rt-link.js'; Link.canvasCommitted = canvasCommitted;"] : []), // a Rust request's canvas capture (admission.js; ts-link.js for app.ts)
-  `import app, { sources, wait${symbolsFirst ? ', first' : ''} } from './app.js';`, ...(prepares ? [`import { prepare } from './image-pass.js';`] : []), ...(once.includes('environment') ? ["import { environment } from './navigation.js';"] : []),
+  `import app, { sources, wait${symbolsFirst ? ', first' : ''} } from './app.js';`, ...(once.includes('environment') ? ["import { environment } from './navigation.js';"] : []),
   ...(devReload ? ["import { prepareDev } from './checkpoint.js';", "const finishDev = prepareDev();"] : []),
   ...(files ? ["import './files.js';"] : []),
   ...(soundTable ? [`import { install as sounds } from './sounds.js'; sounds(${soundTable});`] : []),
@@ -636,7 +637,7 @@ writeFileSync(resolve(gen, 'main.js'), [
   // its own lines below use and what production glue reads from `globalThis.exact` (`journal`, `clock`: arrange.js;
   // `views`: media-glue.js; `viewId`: navigation.js; `After`: motion.js); the agent adapter, inspect and the dev
   // loop read the rest, so a development page names them too.
-  `import { data, journal, clock, commit, inflight, Views, viewId, After, Clocked, R, resolvedLocale, Resources${pageModules && !ts ? ', painted' : ''}${once.length ? ', ahead' : ''}${production ? '' : ', DEVELOPMENT_STORE, Kept, agentMode, advance, heldAsks, heldReplies, Mutations, writeRecords, goTo'} } from './rt.js';`,
+  `import { data, journal, clock, commit, inflight, Views, viewId, After, Clocked, R, resolvedLocale, Resources${pageModules && !ts ? ', painted' : ''}${once.length || pictures ? ', ahead' : ''}${production ? '' : ', DEVELOPMENT_STORE, Kept, agentMode, advance, heldAsks, heldReplies, Mutations, writeRecords, goTo'} } from './rt.js';`,
   ...(!production ? [`if (DEVELOPMENT_STORE) globalThis.__exactSeedStored?.(Kept('state'), Kept('secret'), ${JSON.stringify(plainSecretNames)});`] : []),
   `data.appId = ${JSON.stringify(readManifest(appDir, app).app.id)};`,
   ...(secretNames.length ? [`import { install as secrets } from './store-reader.js'; secrets(${JSON.stringify(secretNames)});`] : []),
@@ -713,7 +714,7 @@ writeFileSync(resolve(gen, 'main.js'), [
   // Agent random streams initialize synchronously in ts-seed.js before app.ts evaluates (LLP 1195.000 D2.5).
   `const seeded = ${production ? 'null' : "agentMode() && new URL(location.href).searchParams.has('failFetch') ? import('./agent-names.js').then(m => { globalThis.__exactSourceTypes = m.sourceTypes; }) : null"};`,
   // The language deadline bounds the waits, not the one-time work, which then has its own task with the sheets there are.
-  `const aheadOf = ${once.length ? `waits => ahead([${once}], waits)` : '() => null'}, prepared = ${languages ? 'null' : 'aheadOf([fonts, sheet, answers, seeded])'};`,
+  `const aheadOf = ${once.length || pictures ? `waits => ahead([${once}], waits)` : '() => null'}, prepared = ${languages ? 'null' : 'aheadOf([fonts, sheet, answers, seeded])'};`,
   `if ((sheet || answers || seeded || prepared${languages ? " || inLanguage" : ""}) && !fonts) { (globalThis.exact ??= {}).ready = new Promise(r => { booted = r; });${production ? '' : ' clock.agent = agentMode();'} }`,
   languages ? `const go = (f, module) => { const waits = Promise.all([answers, Promise.race([Promise.all([fonts, sheet, seeded, module]), globalThis.exact.languageLaunch.deadline])]); return (aheadOf([waits]) ?? waits).then(() => inLanguage(f)).catch(e => { const l = globalThis.exact.languageLaunch; l?.finish(); l?.report('adoption failed: ' + e, document.documentElement.lang); throw e; }); };` : `const waits = [fonts, sheet, answers, seeded, prepared].filter(Boolean), go = f => waits.length ? Promise.all(waits).then(f) : f();`,
   // Under the agent, an animation the first renders start (an indeterminate progress's turn) is held at the clock it

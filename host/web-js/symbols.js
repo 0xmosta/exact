@@ -12,7 +12,7 @@ import { symbolSize, symbolPlaceholder, symbolMask, syncSymbolPlaceholder, symbo
 // symbol or a file (image-source.js). The app fills the runtime link through symbols-link.js before this module runs.
 import { rt } from "./rt-link.js";
 import { loadOnce } from '../web/load-once.js';
-import { Images, ScaleDown, image, template, taken, runFullRefresh, watch } from "./image-pass.js";
+import { Images, ScaleDown, image, template, taken, runFullRefresh, watch, sheet } from "./image-pass.js";
 
 const { PropHooks, Hooks, inflight, journal, clock, data, onMount } = rt;
 const loads = {}, AppURLs = new Map();
@@ -79,8 +79,11 @@ function everyRole() {
 }
 /** The load of every role, once a source has asked for it: image-source.js's wait for a symbol lasts until it lands. */
 export const roles = () => loads.All;
-/** `table`: role → [path, filled], for sources a binding names. Answers the refresh of every image it keeps. */
-export function symbols(table) {
+/** `table`: role → [path, filled], for sources a binding names; `tints`: the sheet's tinted classes, where the app
+ * imports this module (image-pass.js `sheet`; one that loads it has told `rasters`). Answers the refresh of every
+ * image it keeps. */
+export function symbols(table, tints) {
+  if (tints) sheet(tints);
   Table = table;
   AppURLs.clear();
   if (typeof document === "undefined") return;

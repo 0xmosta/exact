@@ -519,3 +519,48 @@ for (const engine of ['chromium', 'webkit']) engineTest[engine](`${engine}: a pa
     expect([engine, template, errors]).toEqual([engine, [true, true], []]);
   } finally { await browser.close(); server.stop(true); }
 }, 90000);
+
+// GitHub #2652: what the pictures cost a served page's start. The build tells the pass which classes tint and which
+// pictures a rule can fit by their box (symbols.rs `Sheet`), so the page reads no rule of its sheets; and the pass
+// that follows the adopting commit waits for the frame, so the start's task reads no picture's computed style. (The
+// `load` handler is what starts the page before a reader's input.)
+const SERVED_RASTERS = `${ROUTES}component App
+  state loads = 0
+  action loaded
+    loads = loads + 1
+  view
+    column
+      image "assets/a.svg" width=80 height=40 -exact-tint-color="#ff0000" load=loaded testId="plain"
+      image "assets/a.svg" width=80 height=40 object-fit="scale-down" -exact-tint-color="#ff0000" testId="boxed"
+`;
+let servedRasters;
+for (const engine of ['chromium', 'webkit']) engineTest[engine](`${engine}: a served page's tinted pictures are fitted in the frame after it is adopted, and no sheet's rules are read`, async () => {
+  const dist = (servedRasters ??= build('served-rasters', SERVED_RASTERS, 'js')), server = serve(dist), browser = await suiteBrowser(engine);
+  try {
+    const page = await browser.newPage(), errors = [];
+    page.on('pageerror', error => errors.push(String(error)));
+    await page.addInitScript(() => {
+      // Each read of a picture's computed style in order, by whether a frame's callback made it; and each read of a
+      // sheet's rules.
+      globalThis.reads = []; globalThis.rules = 0;
+      let inFrame = false;
+      const computed = window.getComputedStyle, frame = window.requestAnimationFrame;
+      window.getComputedStyle = function (el, ...rest) { if (el?.localName === 'img') reads.push(`${el.dataset.testid} ${inFrame ? 'frame' : 'task'}`); return computed.call(this, el, ...rest); };
+      window.requestAnimationFrame = f => frame.call(window, t => { inFrame = true; try { f(t); } finally { inFrame = false; } });
+      const sheet = Object.getOwnPropertyDescriptor(CSSStyleSheet.prototype, 'cssRules');
+      Object.defineProperty(CSSStyleSheet.prototype, 'cssRules', { ...sheet, get() { rules++; return sheet.get.call(this); } });
+    });
+    await page.goto(server.url.href);
+    await booted(page);
+    await twoFrames(page);
+    const seen = await page.evaluate(() => ({
+      first: [...new Set(reads.slice(0, reads.findIndex(read => !read.endsWith(' frame')) >>> 0))], rules,
+      fitted: !!document.querySelector('[data-testid="boxed"]').style.getPropertyValue('--exact-tint-fit'),
+      masks: [...document.images].map(i => i.style.getPropertyValue('mask-image')),
+    }));
+    // The reads that come before any task's are the first pass's, of both pictures: one whose mask is its class's
+    // and one a rule can fit by its box (image-pass.js `unfit`). A later task's read, such as the one a picture's
+    // `load` makes, is not the start's.
+    expect([engine, seen, errors]).toEqual([engine, { first: ['plain frame', 'boxed frame'], rules: 0, fitted: true, masks: ['', ''] }, []]);
+  } finally { await browser.close(); server.stop(true); }
+}, 90000);

@@ -481,7 +481,8 @@ pub fn emit(plan: &Plan, site_attrs: bool, dev_reload: bool) -> Result<Output, S
     }
     // Symbols (symbols.js, or image-source.js ahead of it): a bound source
     // picks its role, or an icon token (LLP 1121 D10), from the plan's own table.
-    let symbols = em.symbols.link(plan);
+    let sheet = crate::symbols::Sheet::new(&em.classes, &em.media_rules);
+    let symbols = em.symbols.link(plan, &sheet);
     body.push_str(symbols.as_ref().map_or("", |s| &s.1));
     if paint {
         let painting = em.uses.rt("usePaint");

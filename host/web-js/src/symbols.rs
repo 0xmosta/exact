@@ -118,6 +118,60 @@ pub(crate) struct Piece {
     pub names: bool,
 }
 
+/// What image-pass.js needs to know of the plan's sheet. The build says it,
+/// so that a page reads no rule of its sheets as it starts (GitHub #2652).
+pub(crate) struct Sheet {
+    /// The classes whose rule declares `--exact-tint`, spaced: a picture of
+    /// one is tinted (image-pass.js `tinted`).
+    tinted: String,
+    /// A selector for every picture a rule can fit by its box, which is a
+    /// rule whose `--exact-tint-size` is a `var()` (css.rs writes it for
+    /// `scale-down`): its class, or the `data-exact-media` id of a
+    /// breakpoint's rule (image-pass.js `unfit`).
+    boxed: String,
+}
+
+impl Sheet {
+    pub(crate) fn new(classes: &[String], media: &crate::media::Table) -> Sheet {
+        let declares = |css: &str, name: &str, value: &str| {
+            css.split(';')
+                .filter_map(|d| d.strip_prefix(name))
+                .any(|v| v.contains(value))
+        };
+        let of = |name: &'static str, value: &'static str| {
+            (classes.iter().enumerate())
+                .filter(move |(_, css)| declares(css, name, value))
+                .map(|(at, _)| at + 1)
+        };
+        let boxed = move |css: &str| declares(css, "--exact-tint-size:", "var(");
+        Sheet {
+            tinted: of("--exact-tint:", "")
+                .map(|n| format!("c{n}"))
+                .collect::<Vec<_>>()
+                .join(" "),
+            boxed: of("--exact-tint-size:", "var(")
+                .map(|n| format!(".c{n}"))
+                .chain(
+                    media
+                        .ids(boxed)
+                        .map(|id| format!("[data-exact-media=\"{id}\"]")),
+                )
+                .collect::<Vec<_>>()
+                .join(","),
+        }
+    }
+
+    /// `rasters`' arguments (image-pass.js): the two, less what is empty at the end.
+    fn arguments(&self) -> String {
+        let text = |s: &str| serde_json::to_string(s).unwrap();
+        match (self.tinted.as_str(), self.boxed.as_str()) {
+            ("", "") => String::new(),
+            (tinted, "") => text(tinted),
+            (tinted, boxed) => format!("{},{}", text(tinted), text(boxed)),
+        }
+    }
+}
+
 /// What the plan's images ask together.
 #[derive(Default)]
 pub(crate) struct Use {
@@ -155,8 +209,10 @@ impl Use {
     /// source may read. A string that only starts one elsewhere is the
     /// tint's own test of its source (contract/lower/src/symbols/ink.rs). A
     /// tinted raster's template is image-pass.js's, alone or handed to
-    /// image-source.js for the files a bound source names.
-    pub(crate) fn link(&self, plan: &Plan) -> Option<(String, String)> {
+    /// image-source.js for the files a bound source names. Whichever module
+    /// starts the pass is told what `sheet` holds: symbols.js only the
+    /// tinted classes, since its pass reads every tinted raster.
+    pub(crate) fn link(&self, plan: &Plan, sheet: &Sheet) -> Option<(String, String)> {
         const SYMBOLS_LINK: &str = "import\"./symbols-link.js\";";
         const PASS_LINK: &str = "import\"./image-link.js\";";
         const SOURCE: &str = "import{sources as $sources}from\"./image-source.js\";export{first}from\"./image-source.js\";";
@@ -164,12 +220,23 @@ impl Use {
         let whole = |s: &str| named(s) && s != "symbol:" && s != "app:/";
         let named =
             self.names || plan.icons.iter().next().is_some() || plan.strings.iter().any(whole);
-        let rasters = if self.tinted { "$rasters()" } else { "" };
+        let rasters = match self.tinted {
+            true => format!("$rasters({})", sheet.arguments()),
+            false => String::new(),
+        };
+        let rasters = rasters.as_str();
         match (self.any, self.start, self.bound) {
             (false, ..) => None,
             (true, true, _) => Some((
                 format!("{SYMBOLS_LINK}import{{symbols as $symbols}}from\"./symbols.js\";"),
-                format!("$symbols({});", table(plan, self.bound)),
+                match sheet.tinted.as_str() {
+                    "" => format!("$symbols({});", table(plan, self.bound)),
+                    tinted => format!(
+                        "$symbols({},{});",
+                        table(plan, self.bound),
+                        serde_json::to_string(tinted).unwrap()
+                    ),
+                },
             )),
             (true, false, true) => {
                 let table = table(plan, named);
@@ -275,7 +342,7 @@ mod tests {
                 .collect();
             modules.sort_unstable();
             let modules: Vec<&str> = modules.into_iter().map(|(_, m)| m).collect();
-            let call = ["$symbols(", "$sources(", "$rasters()"]
+            let call = ["$symbols(", "$sources(", "$rasters("]
                 .into_iter()
                 .find_map(|f| js.find(f))
                 .map(|at| js[at..].split(';').next().unwrap().to_string());
@@ -298,8 +365,13 @@ mod tests {
             (format!("image {SOURCE} width=16 height=16 -exact-tint-color=\"#FF0000\""), "symbols-link image-source image-pass", "$sources($rasters())".into(), true),
             (format!("image {SOURCE} width=16 height=16 -exact-tint-color=(on ? \"#FF0000\" : \"#00FF00\")"), "symbols-link image-source image-pass", "$sources($rasters())".into(), true),
             ("image (on ? \"symbol:share\" : \"assets/a.png\") width=16 height=16 -exact-tint-color=\"#FF0000\"".into(), "symbols-link image-source image-pass", format!("$sources($rasters(),{table})"), true),
-            ("image \"assets/a.png\" width=16 height=16 -exact-tint-color=\"#FF0000\"".into(), "image-link image-pass", "$rasters()".into(), false),
+            // The pass is told the sheet's tinted classes, and which pictures a rule can fit by their box. (A bound
+            // source's tint, above, is a row of its own style: its ink follows what the source is.)
+            ("image \"assets/a.png\" width=16 height=16 -exact-tint-color=\"#FF0000\"".into(), "image-link image-pass", "$rasters(\"c2\")".into(), false),
+            ("image \"assets/a.png\" width=16 height=16 object-fit=\"scale-down\" -exact-tint-color=\"#FF0000\"".into(), "image-link image-pass", "$rasters(\"c2\",\".c2\")".into(), false),
+            ("image \"assets/a.png\" width=16 height=16 -exact-tint-color=\"#FF0000\"\n        @media (min-width: 600px)\n          object-fit=\"scale-down\"".into(), "image-link image-pass", "$rasters(\"c2\",\"[data-exact-media=\\\"1\\\"]\")".into(), false),
             ("image \"symbol:share\" width=16 height=16".into(), "symbols-link symbols", "$symbols({})".into(), false),
+            ("image \"symbol:share\" width=16 height=16\n      image \"assets/a.png\" width=16 height=16 -exact-tint-color=\"#FF0000\"".into(), "symbols-link symbols", "$symbols({},\"c3\")".into(), false),
         ] {
             assert_eq!(linked(&node), (modules.to_string(), call, first), "{node}");
         }
@@ -313,7 +385,8 @@ mod tests {
             tinted: false,
             names: false,
         }));
-        let (imports, call) = images.link(&b.finish().unwrap()).unwrap();
+        let sheet = super::Sheet::new(&[], &Default::default());
+        let (imports, call) = images.link(&b.finish().unwrap(), &sheet).unwrap();
         assert!(imports.contains("./image-source.js"), "{imports}");
         assert!(call.starts_with("$sources(null,{\"icon.sq\":"), "{call}");
     }

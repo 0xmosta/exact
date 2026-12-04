@@ -49,6 +49,16 @@ impl Table {
         Some(id)
     }
 
+    /// The `data-exact-media` ids with a rule that `declares`.
+    pub(crate) fn ids<'a>(
+        &'a self,
+        declares: impl Fn(&str) -> bool + 'a,
+    ) -> impl Iterator<Item = usize> + 'a {
+        let sets = self.sets.iter().enumerate();
+        sets.filter(move |(_, (entries, _))| entries.iter().any(|(_, decls)| declares(decls)))
+            .map(|(at, _)| at + 1)
+    }
+
     /// Each node's `data-exact-media` id, for the node table (`node_table.rs`).
     pub(crate) fn node_ids(&self) -> &BTreeMap<u32, usize> {
         &self.node_ids

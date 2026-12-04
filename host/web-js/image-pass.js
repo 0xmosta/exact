@@ -144,11 +144,14 @@ function flush() {
 // agent's clock, whose jump expects the pass within it, and one in a hidden document, which gets no frame. A pass
 // that draws symbols writes a symbol's placeholder, which sizes the symbol in that frame only where an image has a
 // `data:` source's size by the next microtask checkpoint, as Chromium's has; WebKit loads it in a later task, so
-// there no such pass waits. The rasters' pass (`plain`) writes none, and waits in every engine.
+// there no such pass waits. The rasters' pass (`plain`) writes none, and waits in every engine. It also waits after
+// the commit that adopts a served page, whatever task that is: the reader has seen those pictures as the document
+// fits them since it was painted, so a paint before the pass shows nothing new, and the start's task reads no style
+// for them (GitHub #2652).
 let Framed = 0, Sized;
 function framed() {
   if (!Images.size || rt.clock.agent || document.visibilityState !== "visible") return false;
-  if (Framed) return true;
+  if (Framed || Refresh.plain && rt.adopting()) return true;
   const e = globalThis.event;
   if (!(e instanceof UIEvent) || e instanceof FocusEvent || !e.isTrusted && !rt.isInputClick(e)) return false;
   if (Refresh.plain) return true;
@@ -176,48 +179,18 @@ function scheduleAll() {
 // the tint, by the page's rule for `data-exact-tinted` (index.html). A source that becomes a raster takes the mark and
 // its file as the mask; one that becomes a symbol (or no tint) drops them, and what `tintFit` wrote.
 const TEMPLATE = ["mask-image", "mask-size", "mask-position", "--exact-tint-fit"];
-// The selectors whose rules declare `--exact-tint` (the class rules nest under the root's selector, as `& .c1`), read
-// from the sheets once, and again when the document holds another sheet (the plan's, in place of a served page's; a
-// loaded piece's) or one holds another count of rules: the scan per image built was 6% of a scrolling feed's task time
-// (LLP 1071.001 A5).
-let Tints = null, Sheets = [], Counts = [];
-const collect = (rules, into) => { for (const r of rules) { if (r.selectorText && r.style?.getPropertyValue("--exact-tint")) into.add(r.selectorText.replace(/^&\s*/, "")); if (r.cssRules) collect(r.cssRules, into); } };
-const count = sh => { try { return sh.cssRules.length; } catch { return 0; } }; // another origin's sheet gives no rule
-const tints = () => {
-  const sheets = document.styleSheets;
-  if (!Tints || sheets.length !== Sheets.length || Sheets.some((sh, i) => sh !== sheets[i] || Counts[i] !== count(sh))) {
-    Sheets = [...sheets]; Counts = Sheets.map(count); Tints = new Set();
-    Sheets.forEach((sh, i) => { if (Counts[i]) collect(sh.cssRules, Tints); });
-  }
-  return Tints;
-};
-const tinted = e => {
-  if (e.style.getPropertyValue("--exact-tint")) return true;
-  if (!e.classList.length) return false;
-  const rules = tints();
-  return [...e.classList].some(c => rules.has("." + c));
-};
-// A selector for every picture a rule of the build can fit by its box: the classes and the valued attributes in the
-// selector of each rule whose `--exact-tint-size` is a `var()`, which css.rs writes for `scale-down`. A breakpoint's
-// rule names its pictures by attribute (`[data-exact-media]`, media.rs); what tells a rule's state is left out, so a
-// picture matches whether or not the rule applies now. Read from the sheets `tints` read, and again when it reads
-// them again.
-let Boxed, BoxedOf;
-const boxed = () => {
-  const of = tints();
-  if (BoxedOf !== of) {
-    BoxedOf = of;
-    const found = new Set();
-    const keep = rules => { for (const r of rules) { if (r.style?.getPropertyValue("--exact-tint-size").includes("var(")) for (const c of r.selectorText?.match(/\.[\w-]+|\[[\w-]+="[^"]*"\]/g) ?? []) found.add(c); if (r.cssRules) keep(r.cssRules); } };
-    Sheets.forEach((sh, i) => { if (Counts[i]) keep(sh.cssRules); });
-    Boxed = [...found].join();
-  }
-  return Boxed;
-};
+// What the build says of its sheet (symbols.rs `Sheet`), so that no pass reads a rule: the classes whose rule declares
+// `--exact-tint`, and a selector for every picture a rule can fit by its box, which is a rule whose `--exact-tint-size`
+// is a `var()` (css.rs writes it for `scale-down`), by its class or, for a breakpoint's rule, its `data-exact-media`
+// id. The selector says nothing of a rule's state, so a picture matches whether or not the rule applies now. A sheet
+// the build did not write (an embedding page's) tints no picture by a class.
+let Tints = new Set(), Boxed = "";
+export const sheet = (tints = "", boxed = "") => { Tints = new Set(tints.split(" ")); Boxed = boxed; };
+const tinted = e => e.style.getPropertyValue("--exact-tint") || [...e.classList].some(c => Tints.has(c));
 /** Whether the rasters' pass must read a tinted raster's computed style to fit its mask. The page's rule (index.html)
  * fits a mask by what a build writes beside `object-fit` and `object-position` (css.rs, style.rs), so most pictures
  * need no pass and a commit that changes them reads nothing. One needs it that a rule can fit by its box
- * (`scale-down`, `boxed`), whatever fit is written on it, since the rule may win or come to apply; whose written fit
+ * (`scale-down`, `Boxed`), whatever fit is written on it, since the rule may win or come to apply; whose written fit
  * or position only computed style resolves (a `var()`, a value the browser refuses); whose mask is its class's, which
  * `tintPass` checks against its source; or that a pass has written a fit to. symbols.js's pass, which reads its
  * symbols whatever they are, reads every tinted raster with them: a plan that draws symbols links none of this. */
@@ -226,7 +199,7 @@ function unfit(e) {
   const reads = !own("mask-image") || own("mask-size") || own("mask-position")
     // A written fit beside the size the build writes for it (style.rs), which `scale-down`'s and a `var()`'s are not.
     || fit && own("--exact-tint-size") !== ({ fill: "100% 100%", none: "auto" }[fit] ?? fit)
-    || boxed() && e.matches(boxed())
+    || Boxed && e.matches(Boxed)
     || at && (at.includes("(") || !globalThis.CSS?.supports?.("object-position", at));
   if (!reads) ScaleDown.delete(e);
   return reads;
@@ -291,12 +264,10 @@ export function watch(refresh) {
   }
   return schedule;
 }
-/** What this module does once for a page whatever its state, the tint-rule scan: the entry runs it in a task before
- * the first render's (build.mjs). */
-export const prepare = () => void tints();
-/** The pass for a page that tints rasters and has no symbols.js yet. Answers `template`, which a bound source that is
- * a file goes through (image-source.js). */
-export function rasters() {
+/** The pass for a page that tints rasters and has no symbols.js yet, told what the build's sheet holds (`sheet`).
+ * Answers `template`, which a bound source that is a file goes through (image-source.js). */
+export function rasters(tints, boxed) {
+  sheet(tints, boxed);
   // A literal raster as it is built or adopted; symbols.js takes a symbol and an `app:/` file too.
   rt.Hooks.image = e => template(e, e.getAttribute("src"), true);
   if (typeof document === "undefined") return template;
