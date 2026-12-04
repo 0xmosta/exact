@@ -974,11 +974,15 @@ final class BarHostedIOSTests: XCTestCase {
         waitFor("the bar is laid out") { ready.isDescendant(of: nav.navigationBar) && !ready.bounds.isEmpty }
         p.press(try node("show-updating", in: p).id)
         waitFor("the readout has its item") { self.shown("updating", on: home) != nil }
-        let view = try XCTUnwrap(item("updating", on: home).customView as? HostedItemView)
-        waitFor("UIKit lays the readout out at its whole width") {
-            view.isDescendant(of: nav.navigationBar) && view.size.width > 0 && abs(view.bounds.width - view.size.width) < 0.5
+        let view = try XCTUnwrap(item("updating", on: home).customView as? HostedItemView), bar = nav.navigationBar
+        // UIKit brings a new item in enlarged and then draws it at its own size, a hand-built item too. In a 402 pt
+        // bar the 97.7 pt readout starts 117.2 pt wide at x 298.8 on iOS 26.5, past the bar's edge, and is its own
+        // width 0.16 s later; on iOS 27.0 it starts 113.7 pt wide at x 280.3, inside the bar.
+        waitFor("UIKit brings the readout in at its whole width") {
+            view.isDescendant(of: bar) && view.size.width > 0 && abs(view.bounds.width - view.size.width) < 0.5
+                && abs(view.convert(view.bounds, to: bar).width - view.size.width) < 0.5
         }
-        let slot = try XCTUnwrap(view.superview), bar = nav.navigationBar
+        let slot = try XCTUnwrap(view.superview)
         XCTAssertTrue(slot.bounds.insetBy(dx: -0.5, dy: -0.5).contains(view.convert(view.stand.frame, to: slot)), "drawn inside its item")
         let safe = bar.bounds.inset(by: UIEdgeInsets(top: 0, left: bar.safeAreaInsets.left, bottom: 0, right: bar.safeAreaInsets.right))
         XCTAssertTrue(safe.insetBy(dx: -0.5, dy: -0.5).contains(view.convert(view.stand.frame, to: bar)), "and inside the bar's safe area")

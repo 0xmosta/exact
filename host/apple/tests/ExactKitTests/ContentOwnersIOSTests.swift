@@ -20,7 +20,7 @@ final class ContentOwnersIOSTests: XCTestCase {
         let session = try fixture("screen-route-backend", scene.coordinateSpace.bounds.size, plan: "EXACT_EDGE_EFFECT_PLAN")
         let p = session.presenter
         XCTAssertNil(Agent(session: session).tap(["id": Int(try node(session, "tab-mixed").id)])["error"])
-        until("the mixed document settles") { p.navigationHost.activeRoute?.node.props["testId"] == "route-mixed" && !p.navigationHost.inTransition }
+        until("the mixed document settles, its tab shown") { p.navigationHost.activeRoute?.node.props["testId"] == "route-mixed" && !Agent(session: session).nativeInFlight() }
         let route = try XCTUnwrap(p.navigationHost.activeRoute)
         let content = try node(session, "document-mixed"), authored = content.style
         let mount = try XCTUnwrap(route.node.superview)
@@ -61,7 +61,7 @@ final class ContentOwnersIOSTests: XCTestCase {
         let p = session.presenter, root = try XCTUnwrap(p.root.subviews.first as? NodeView)
         p.apply(wireBatch([["op": "props", "id": Int(root.id), "set": ["interactiveWidget": policy]]]))
         XCTAssertNil(Agent(session: session).tap(["id": Int(try node(session, "tab-mixed").id)])["error"])
-        until("the mixed document settles") { p.navigationHost.activeRoute?.node.props["testId"] == "route-mixed" && !p.navigationHost.inTransition }
+        until("the mixed document settles, its tab shown") { p.navigationHost.activeRoute?.node.props["testId"] == "route-mixed" && !Agent(session: session).nativeInFlight() }
         let route = try XCTUnwrap(p.navigationHost.activeRoute)
         let document = try XCTUnwrap(try node(session, "document-mixed").scrollView)
         if policy == "resizes-visual" {

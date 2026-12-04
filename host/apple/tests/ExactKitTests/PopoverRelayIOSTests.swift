@@ -94,10 +94,11 @@ final class PopoverRelayIOSTests: XCTestCase {
         var doubled: [UInt32] = [], contexts: [UInt32] = [], pointers: [String] = []
         p.onDblclick = { doubled.append($0) }
         p.onContextmenu = { contexts.append($0) }
-        p.onPointer = { id, kind, _ in pointers.append("\(id) \(kind == .down ? "down" : "up")") }
+        p.onPointer = { id, kind, _ in pointers.append("\(id) \(kind)") }
         p.onPanSample = nil
+        root.handlers.insert("pointercancel")
         for target in [root, popover] {
-            if target === popover { popover.handlers = ["pointerdown", "pointerup", "dblclick", "contextmenu"] }
+            if target === popover { popover.handlers = root.handlers }
             for event in ["dblclick", "contextmenu"] {
                 target.props["disabled"] = event == "contextmenu" ? "true" : nil
                 let reply = agent.tap(["id": 3, event: true])
@@ -105,15 +106,19 @@ final class PopoverRelayIOSTests: XCTestCase {
                 XCTAssertEqual(reply["tapped"] as? Int, Int(target.id), "\(reply)")
             }
             target.props.removeValue(forKey: "disabled")
-            let down = try XCTUnwrap(agent.recognizedPan("down", ["id": 3]))
-            XCTAssertNil(down["error"], "\(down)")
-            XCTAssertTrue(agent.panContact?.pointer?.node === target)
-            _ = agent.recognizedPan("cancel", [:])
+            // A contact that lifts ends in `pointerup`, a cancelled one in `pointercancel`.
+            for end in ["up", "cancel"] {
+                let down = try XCTUnwrap(agent.recognizedPan("down", ["id": 3]))
+                XCTAssertNil(down["error"], "\(down)")
+                XCTAssertTrue(agent.panContact?.pointer?.node === target)
+                XCTAssertNil(agent.recognizedPan(end, [:])?["error"])
+            }
         }
         XCTAssertEqual(doubled, [1, 2])
         XCTAssertEqual(contexts, [1, 2])
-        // The popover's down and up bubble to its authored parent, as a finger's do (`pointerParent`).
-        XCTAssertEqual(pointers, ["1 down", "1 up", "2 down", "1 down", "2 up", "1 up"])
+        // The popover's down and each end bubble to its authored parent, as a finger's do (`pointerParent`).
+        XCTAssertEqual(pointers, ["1 down", "1 up", "1 down", "1 cancel",
+                                  "2 down", "1 down", "2 up", "1 up", "2 down", "1 down", "2 cancel", "1 cancel"])
     }
 
     func testDisabledLinkRefusesInvocationButKeepsItsContextMenu() throws {

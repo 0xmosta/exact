@@ -360,12 +360,15 @@ final class PressFocusIOSTests: XCTestCase {
             let touch = try textTouch(p), inside = touch.point
             text.touchesBegan([touch], with: nil)
             let original = try XCTUnwrap(button.pressContact)
+            // A node holds one press, so a down replaces only a contact already
+            // cancelled, as a disable or a reparenting cancels it.
+            button.cancelPressContact()
+            XCTAssertTrue(original.cancelled)
             // Reuse the same UITouch deliberately: address equality cannot
             // distinguish two contact records, without relying on an allocator.
             button.touchesBegan([touch], with: nil)
             let replacement = try XCTUnwrap(button.pressContact)
             XCTAssertFalse(replacement === original)
-            XCTAssertTrue(original.cancelled)
             let dimmed = button.press.dimmedAt
             switch phase {
             case "move":
