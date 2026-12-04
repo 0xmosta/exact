@@ -248,6 +248,7 @@ export function compileFixtures(root, run, env, dir, prefix, appId) {
     ['split-boot', 'SPLIT_BOOT'],
     ['split-change', 'SPLIT_CHANGE'],
     ['split-late', 'SPLIT_LATE'],
+    ['split-grid', 'SPLIT_GRID'],
     ['split-ground', 'SPLIT_GROUND'],
     ['search-levels', 'SEARCH_LEVELS'],
   ];
