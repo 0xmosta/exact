@@ -359,6 +359,107 @@ extension SearchLevelsIOSTests {
             screen(field).maxY <= keys.frame.minY && edge() <= screen(field).minY + 0.5
         }
     }
+
+    /// Closing compact search (for example on a folded iPhone Duo cover screen where UIKit briefly widens the vertical
+    /// bar's safe area during search dismissal) never re-measures or animates the route's list rows to a different
+    /// width: neither the leaf keyboard guide nor a transient safe-area callback lays out the split or route mid-close.
+    func testClosingCompactSearchKeepsTheRoutesRowsAtTheirWidth() throws {
+        guard UIApplication.shared.connectedScenes.first is UIWindowScene else {
+            throw missing("scene", "UIKit presents search and its keyboard in a window scene")
+        }
+        guard #available(iOS 26.0, *) else { throw XCTSkip("integrated search is available from iOS 26") }
+        guard ProcessInfo.processInfo.environment["EXACT_TOUCH_PORT"] != nil else {
+            throw missing("touch", "build.mjs --test --ios starts the XCTest touch runner")
+        }
+        try closingCompactSearchKeepsRowWidth(ownerLayout: false, queries: ["", "Fuji"])
+    }
+
+    func testUnderTheOwnerLayoutClosingCompactSearchKeepsTheRoutesRowsAtTheirWidth() throws {
+        guard UIApplication.shared.connectedScenes.first is UIWindowScene else {
+            throw missing("scene", "UIKit presents search and its keyboard in a window scene")
+        }
+        guard #available(iOS 26.0, *) else { throw XCTSkip("integrated search is available from iOS 26") }
+        guard ProcessInfo.processInfo.environment["EXACT_TOUCH_PORT"] != nil else {
+            throw missing("touch", "build.mjs --test --ios starts the XCTest touch runner")
+        }
+        try closingCompactSearchKeepsRowWidth(ownerLayout: true, queries: [""])
+    }
+
+    @available(iOS 26.0, *)
+    private func closingCompactSearchKeepsRowWidth(ownerLayout: Bool, queries: [String]) throws {
+        let fixture = try boot(fullScreen: true, ownerLayout: ownerLayout)
+        let sceneWindow = try XCTUnwrap(window)
+        let scene = try XCTUnwrap(sceneWindow.windowScene)
+        try fixture.navigate("/cover-search")
+        try fixture.navigate("/keys-over-sidebar")
+        fixture.settle("the compact home route is settled")
+
+        let books = try fixture.node("books")
+        let collection = try XCTUnwrap(books.scrollView as? UICollectionView, "the route's list is a grouped list")
+        let searchNode = try fixture.node("search")
+        let resting = try XCTUnwrap(collection.visibleCells.sorted { $0.frame.minY < $1.frame.minY }.first).frame.width
+        XCTAssertGreaterThan(resting, 0, "rows have a laid-out width before search opens")
+
+        let touch = try TouchRunner(self)
+        defer { touch.connection.cancel() }
+        func closeButtonFrame() throws -> CGRect? {
+            let elements = (try touch.ask(["op": "tree"])["elements"] as? [[String: Any]]) ?? []
+            return elements.first {
+                ["Button", "ToolbarButton"].contains($0["type"] as? String ?? "")
+                    && ["close", "cancel"].contains(($0["label"] as? String ?? "").lowercased())
+                    && $0["enabled"] as? Bool == true
+            }.flatMap { el -> CGRect? in
+                guard let f = el["frame"] as? [Double], f.count == 4 else { return nil }
+                return CGRect(x: f[0], y: f[1], width: f[2], height: f[3])
+            }
+        }
+
+        for query in queries {
+            let shown = expectation(forNotification: UIResponder.keyboardDidShowNotification, object: nil)
+            XCTAssertNil(fixture.agent.tap(["id": Int(searchNode.id)])["error"], fixture.searchFacts)
+            wait(for: [shown], timeout: 15)
+            waitFor("search opens", facts: { fixture.searchFacts }) { fixture.search.controller.isActive }
+            fixture.settle("search is open")
+            if !query.isEmpty {
+                XCTAssertNil(fixture.agent.type(["id": Int(searchNode.id), "text": query])["error"], fixture.searchFacts)
+                fixture.settle("query is delivered")
+            }
+
+            var samples = 0, still = 0, keysDown = false
+            var deviations: [String] = []
+            let down = NotificationCenter.default.addObserver(forName: UIResponder.keyboardDidHideNotification, object: nil, queue: .main) { _ in keysDown = true }
+            defer { NotificationCenter.default.removeObserver(down) }
+            let start = CACurrentMediaTime()
+            let sampler = EachFrame {
+                let at = String(format: "%.3f", CACurrentMediaTime() - start)
+                var animating = false
+                for cell in collection.visibleCells where !cell.isHidden && cell.window != nil {
+                    samples += 1
+                    let laid = cell.frame.width
+                    let shownWidth = cell.layer.presentation()?.frame.width ?? laid
+                    if abs(laid - resting) > 0.5 || abs(shownWidth - resting) > 0.5 {
+                        deviations.append("\(at) laid \(String(format: "%.1f", laid)) drawn \(String(format: "%.1f", shownWidth)) rest \(String(format: "%.1f", resting)) anim \(cell.layer.animationKeys() ?? [])")
+                    }
+                    animating = animating || cell.layer.animationKeys() != nil
+                }
+                let rests = keysDown && !fixture.search.controller.isActive && !animating && !fixture.agent.nativeInFlight()
+                still = rests ? still + 1 : 0
+            }
+            if let btn = try closeButtonFrame() {
+                let point = scene.coordinateSpace.convert(CGPoint(x: btn.midX, y: btn.midY), from: sceneWindow.screen.coordinateSpace)
+                var request = try TouchRunner.aim(point, in: sceneWindow)
+                request["op"] = "tap"
+                XCTAssertEqual(try touch.ask(request)["done"] as? Bool, true, "tapping native Close button \(btn)")
+            } else {
+                fixture.search.controller.isActive = false
+            }
+            waitFor("search closes and rows rest for ten frames", cap: 10, facts: { fixture.searchFacts }) { still >= 10 }
+            sampler.stop()
+
+            XCTAssertGreaterThan(samples, 0, "rows were sampled during search close (query='\(query)')")
+            XCTAssertEqual(deviations, [], "rows changed width while closing search (ownerLayout=\(ownerLayout), query='\(query)'): " + deviations.prefix(10).joined(separator: "; "))
+        }
+    }
 }
 
 /// Runs `body` on each display frame until `stop`, which ends the display link's hold on it.

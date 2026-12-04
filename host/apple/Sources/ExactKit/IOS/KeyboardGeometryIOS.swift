@@ -319,12 +319,10 @@ package final class KeyboardGeometryCoordinatorIOS: NSObject {
         #endif
         guard let view = session.view, view.window != nil else { return 0 }
         if refit, !view.fitting, !session.presenter.applying, !Owner.shared.isServingMain {
-            view.installKeyboardProbe()
-            view.setNeedsLayout()
-            view.layoutIfNeeded()
+            view.fitKeyboardGuide()
         }
         guard hasKeys(session), view.hasKeyboardGuide else { return 0 }
-        let guide = view.keyboardLayoutGuide.layoutFrame
+        let guide = view.keyboardGuideFrame
         guard guide.height > 0 else { return 0 }
         let presenter = session.presenter
         let safe = view.safeAreaInsets

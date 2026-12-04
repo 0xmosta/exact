@@ -76,11 +76,77 @@ public final class ExactView: UIView {
     private var hingeAct: PersonAct?
     private static let regionRereadLimit = 5
     private var lastDisplayScale: CGFloat = 0
-    private var keyboardProbe: UIView?
+    #if !os(tvOS)
+    /// A leaf view filling `ExactView` that owns the `UIKeyboardLayoutGuide` constraint so UIKit's
+    /// `-[UIWindow layoutViewsForTrackedGuides]` lays out only this leaf view (never `ExactView`
+    /// and its `UISplitViewController` / `UINavigationController` descendants) during keyboard
+    /// animations.
+    private final class KeyboardGuideHost: UIView {
+        let probe = UIView()
+        var onLayout: (() -> Void)?
+        var laidCount = 0
+
+        override init(frame: CGRect) {
+            super.init(frame: frame)
+            isUserInteractionEnabled = false
+            accessibilityElementsHidden = true
+            autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            keyboardLayoutGuide.usesBottomSafeArea = false
+            probe.isHidden = true
+            probe.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(probe)
+            NSLayoutConstraint.activate([
+                probe.topAnchor.constraint(equalTo: keyboardLayoutGuide.topAnchor),
+                probe.leadingAnchor.constraint(equalTo: leadingAnchor),
+                probe.widthAnchor.constraint(equalToConstant: 0),
+                probe.heightAnchor.constraint(equalToConstant: 0),
+            ])
+        }
+
+        required init?(coder: NSCoder) { nil }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            laidCount &+= 1
+            onLayout?()
+        }
+    }
+    private var keyboardGuideHost: KeyboardGuideHost?
+    #endif
+    private var keyboardProbe: UIView? {
+        #if !os(tvOS)
+        keyboardGuideHost?.probe
+        #else
+        nil
+        #endif
+    }
+    /// The leaf view owning the `UIKeyboardLayoutGuide`, if installed.
+    package var keyboardGuideOwner: UIView? {
+        #if !os(tvOS)
+        keyboardGuideHost
+        #else
+        nil
+        #endif
+    }
     var hasKeyboardGuide: Bool { keyboardProbe != nil }
     var keyboardProbeAnimating: Bool { !(keyboardProbe?.layer.animationKeys()?.isEmpty ?? true) }
+    /// The docked keyboard guide's frame in this view's bounds, read from the leaf guide host.
+    package var keyboardGuideFrame: CGRect {
+        #if !os(tvOS)
+        guard let host = keyboardGuideHost else { return .zero }
+        return host.convert(host.keyboardLayoutGuide.layoutFrame, to: self)
+        #else
+        return .zero
+        #endif
+    }
     /// What this view adds beside the viewport, for `layout agree` (LLP 1080.001 D3).
-    var inspectionOwned: [UIView] { keyboardProbe.map { [$0] } ?? [] }
+    var inspectionOwned: [UIView] {
+        #if !os(tvOS)
+        keyboardGuideHost.map { [$0.probe, $0] } ?? []
+        #else
+        []
+        #endif
+    }
     private var editingObservers: [NSObjectProtocol] = []
     private var sceneGeometry: NSKeyValueObservation?
     private var sceneObservers: [NSObjectProtocol] = []
@@ -307,32 +373,41 @@ public final class ExactView: UIView {
         (editingObservers + sceneObservers).forEach(NotificationCenter.default.removeObserver)
     }
 
-    /// A zero-size dependent makes UIKit lay this view out as its keyboard
-    /// guide moves: frame notifications alone omit interactive drag frames.
+    /// A leaf view with a zero-size dependent makes UIKit lay that leaf out as
+    /// its keyboard guide moves (frame notifications alone omit interactive
+    /// drag frames) without laying out `ExactView` or its navigation hierarchy.
     /// It comes with the first keyboard, not before: a constraint anywhere in
     /// the window gives the window a layout engine, and every view added
     /// after joins it (`_switchToLayoutEngine:`), which a list pays for each
-    /// view of each row it builds. No node view uses a constraint. The window's
-    /// own keyboard sampler comes after it (`KeyboardSampleIOS`), so this probe's
-    /// constraint is still the one whose layout lays the view out at once.
+    /// view of each row it builds. No node view uses a constraint.
     #if !os(tvOS)
     func installKeyboardProbe() {
         defer { if let window { KeyboardSampleIOS.install(in: window) } }
-        guard keyboardProbe == nil else { return }
-        keyboardLayoutGuide.usesBottomSafeArea = false
-        let probe = UIView()
-        keyboardProbe = probe
-        probe.isHidden = true
-        probe.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(probe)
-        NSLayoutConstraint.activate([
-            probe.topAnchor.constraint(equalTo: keyboardLayoutGuide.topAnchor),
-            probe.leadingAnchor.constraint(equalTo: leadingAnchor),
-            probe.widthAnchor.constraint(equalToConstant: 0),
-            probe.heightAnchor.constraint(equalToConstant: 0),
-        ])
+        guard keyboardGuideHost == nil else { return }
+        let host = KeyboardGuideHost(frame: bounds)
+        keyboardGuideHost = host
+        insertSubview(host, at: 0)
+        if window != nil { host.layoutIfNeeded() }
+        host.onLayout = { [weak self] in self?.fit(layoutOwner: false) }
     }
     #endif
+
+    /// Reconciles keyboard geometry by laying out only the leaf guide host and fitting, without
+    /// calling `layoutIfNeeded()` on `ExactView` or its primary navigation owner.
+    func fitKeyboardGuide() {
+        #if !os(tvOS)
+        installKeyboardProbe()
+        guard let host = keyboardGuideHost else { fit(layoutOwner: false); return }
+        if host.frame != bounds { host.frame = bounds }
+        let before = host.laidCount
+        host.setNeedsLayout()
+        host.layoutIfNeeded()
+        if host.laidCount == before { fit(layoutOwner: false) }
+        #else
+        setNeedsLayout()
+        layoutIfNeeded()
+        #endif
+    }
 
     /// The first root's `viewport-fit` prop (`"cover"` or nothing).
     public var viewportFit: String? { session.presenter.viewportFit }
@@ -580,7 +655,7 @@ public final class ExactView: UIView {
     /// Fit the session to its safe area and derive keyboard avoidance from its guide.
     /// Native containers stay full size; their editing route owns avoidance.
     /// An ordinary page resizes its viewport or insets its content.
-    package func fit(boot: Bool = true) {
+    package func fit(boot: Bool = true, layoutOwner: Bool = true) {
         guard !fitting else {
             // A keyboard-guide change can lay this view out synchronously.
             // Marking it dirty in that layout would keep UIKit in the same pass.
@@ -595,12 +670,12 @@ public final class ExactView: UIView {
             return
         }
         fitting = true
-        fitSession(boot: boot)
+        fitSession(boot: boot, layoutOwner: layoutOwner)
         fitting = false
         if session.state != .destroyed { session.presenter.owners.finishFitReveal() }
     }
 
-    private func fitSession(boot: Bool = true) {
+    private func fitSession(boot: Bool = true, layoutOwner: Bool = true) {
         guard session.state != .destroyed else { return }
         let presenter = session.presenter
         // A native callback served for the owner cannot resize the runtime
@@ -711,12 +786,11 @@ public final class ExactView: UIView {
             regions = LayoutRegionsIOS.insets(of: self, viewport: cover ? frame : frame.intersection(bounds.inset(by: safe)))
         }
         presenter.placeDocumentMount()
-        // Establish UIKit's containing bounds before sampling route blocks, except while UIKit moves a split's columns
-        // (a fold collapsing it, in UIKit's rotation): it lays them out itself, and laying their bars out here can
-        // assert. The routes report their blocks as that layout runs (`viewDidLayoutSubviews`).
+        // Establish UIKit's containing bounds before sampling route blocks, except while UIKit
+        // moves a split's columns or during a keyboard-only guide update.
         if let owner = presenter.navigation.primaryOwner ?? presenter.navigation.bootHolder {
             presenter.navigation.fitOwner()
-            if !presenter.navigation.columnsLayoutHeld { owner.view.layoutIfNeeded() }
+            if layoutOwner, !presenter.navigation.columnsLayoutHeld { owner.view.layoutIfNeeded() }
         }
         guard size.width > 0, size.height > 0 else { return }
         // The fold (LLP 1078 D5): the container's active division regions,

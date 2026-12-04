@@ -334,10 +334,7 @@ package final class Presenter {
         #if !os(tvOS)
         view.installKeyboardProbe()
         #endif
-        let change = {
-            view.setNeedsLayout()
-            view.layoutIfNeeded()
-        }
+        let change = { view.fitKeyboardGuide() }
         // Inherit an active animation; apply interactive transition geometry without a separate one
         if ExactEnv.agentFreezes || duration <= 0 || UIView.inheritedAnimationDuration > 0 || navigation.hasInteractiveTransition { change(); return }
         UIView.animate(withDuration: duration, delay: 0, options: [UIView.AnimationOptions(rawValue: curve << 16), .beginFromCurrentState, .allowUserInteraction], animations: change)

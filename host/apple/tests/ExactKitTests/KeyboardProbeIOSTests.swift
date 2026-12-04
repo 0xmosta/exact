@@ -90,8 +90,8 @@ final class KeyboardProbeIOSTests: XCTestCase {
         XCTAssertFalse(view.fitPending, "nothing is queued before the fit")
         let inFit = try passes(of: view) { view.fit() }
         XCTAssertTrue(view.hasKeyboardGuide)
-        XCTAssertTrue((1...3).contains(inFit), "UIKit lays the view out inside the fit that adds the guide, and that layout ends: \(inFit) passes")
-        XCTAssertTrue(view.fitPending, "the re-entered fit queued its layout")
+        XCTAssertEqual(inFit, 0, "adding the keyboard guide on its leaf host does not lay out ExactView: \(inFit) passes")
+        XCTAssertFalse(view.fitPending, "no re-entered fit is queued")
         turn(view)
         XCTAssertFalse(view.fitPending, "the next turn ran it")
         XCTAssertTrue(try settles(view), "the view settles")
@@ -102,9 +102,8 @@ final class KeyboardProbeIOSTests: XCTestCase {
         guard hostedWindowScene() != nil else { throw missing("scene", "the keyboard guide is a scene window's") }
         let (session, view, _, prompt) = try fixture("keyboard-probe-batch-fit")
         let presenter = session.presenter
-        XCTAssertTrue(prompt.becomeFirstResponder())
-        view.fit()
-        XCTAssertTrue(view.fitPending, "adding the guide reenters the fit and queues a layout")
+        presenter.whileResetting { view.fit() }
+        XCTAssertTrue(view.fitPending, "a deferred fit queues a layout for the next main-queue turn")
         let oldWidth = presenter.viewport.frame.width
         view.autoresizingMask = []
         let command = presenter.onCommand

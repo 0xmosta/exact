@@ -284,7 +284,7 @@ extension NavigationHost {
     /// `setContentScrollView` holds (`scrollEdgesOwed`) and modal presentation setup (`safeAreaOwed`).
     func refreshScrollEdgesInTransition(in routes: [RouteController]? = nil) {
         for c in routes ?? Array(controllers.values) where presenter.views[c.node.id] === c.node {
-            guard c.inStack, !c.scrollEdgesOwed, !c.safeAreaOwed, !isDismissingModal(c) else { continue }
+            guard c.inStack, !c.scrollEdgesOwed, !c.safeAreaNeedsLayout, !isDismissingModal(c) else { continue }
             let departing = isDeparting(c)
             guard barSettlement(for: c, in: c.navigationController, departing: departing).settled else { continue }
             selectScrollEdges(of: c)

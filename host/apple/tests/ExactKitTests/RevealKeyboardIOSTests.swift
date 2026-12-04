@@ -273,7 +273,7 @@ final class RevealKeyboardIOSTests: XCTestCase {
             XCTAssertEqual(p.viewport.contentInset.bottom, 0)
             XCTAssertEqual(p.viewport.verticalScrollIndicatorInsets.bottom, 0)
             wait(for: [hidden], timeout: 10)
-            XCTAssertEqual(view.keyboardLayoutGuide.layoutFrame.height, 0)
+            XCTAssertEqual(view.keyboardGuideFrame.height, 0)
             XCTAssertEqual(p.viewport.frame, full)
             window.isHidden = true
             session.destroy()
@@ -300,7 +300,7 @@ final class RevealKeyboardIOSTests: XCTestCase {
         let sampler = KeyboardGuideSampler {
             frames += 1
             guard p.hasKeyboardEditor, let top = p.keyboardTop else { return }
-            let guide = view.keyboardLayoutGuide.layoutFrame
+            let guide = view.keyboardGuideFrame
             guard guide.height > 0 else { return }
             compared += 1
             let live = view.convert(CGPoint(x: 0, y: guide.minY), to: window).y
@@ -712,7 +712,8 @@ private final class KeyboardGuideFixture {
         let action = unsafeBitCast(actionOriginal, to: (@convention(c) (UIApplication, Selector, Selector, AnyObject?, AnyObject?, UIEvent?) -> Bool).self)
         let frameBlock: @convention(block) (UILayoutGuide) -> CGRect = { [weak self] guide in
             if guide is UIKeyboardLayoutGuide, let self, let container = guide.owningView, let presenter = self.presenter,
-               container === presenter.session?.view || container === presenter.modalHost.coordinateView {
+               container === presenter.session?.view || container === presenter.session?.view?.keyboardGuideOwner
+                   || container === presenter.modalHost.coordinateView {
                 let edge = self.top.map { container.convert(CGPoint(x: 0, y: $0), from: container.window).y } ?? container.bounds.maxY
                 return CGRect(x: 0, y: edge, width: container.bounds.width, height: max(0, container.bounds.maxY - edge))
             }

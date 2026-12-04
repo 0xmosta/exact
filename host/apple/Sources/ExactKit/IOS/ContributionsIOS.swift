@@ -279,6 +279,9 @@ package enum SafeAreaSteps {
     nonisolated(unsafe) private static var depth = 0
     nonisolated(unsafe) private static var held: [(Reaction, () -> Void)] = []
 
+    /// Whether a `stepping` block is currently running Exact's own safe-area writes.
+    package static var isStepping: Bool { depth > 0 }
+
     /// Run `reaction` for `owner` now, or once when the stepping under way ends.
     package static func react(_ owner: AnyObject, file: StaticString = #fileID, line: UInt = #line, _ reaction: @escaping () -> Void) {
         guard depth > 0 else { return reaction() }

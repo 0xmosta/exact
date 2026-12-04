@@ -459,7 +459,8 @@ extension Agent {
     func keyboardBox() -> CGRect? {
         #if os(iOS)
         guard let container = presenter.keyboardContainer, presenter.keyboardGuideTop(in: container) != nil else { return nil }
-        let vp = presenter.viewport, r = container.convert(container.keyboardLayoutGuide.layoutFrame, to: vp)
+        let frame = (container as? ExactView)?.keyboardGuideFrame ?? container.keyboardLayoutGuide.layoutFrame
+        let vp = presenter.viewport, r = container.convert(frame, to: vp)
         return r.offsetBy(dx: -vp.pageOrigin.x, dy: -vp.pageOrigin.y)
         #else
         return nil

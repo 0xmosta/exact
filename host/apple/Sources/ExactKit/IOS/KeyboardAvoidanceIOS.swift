@@ -765,8 +765,13 @@ extension Presenter {
         return nil
         #else
         guard let window = container.window, hasKeyboardEditor else { return nil }
-        if let view = container as? ExactView, !view.hasKeyboardGuide { return nil }
-        let guide = container.keyboardLayoutGuide.layoutFrame
+        let guide: CGRect
+        if let view = container as? ExactView {
+            guard view.hasKeyboardGuide else { return nil }
+            guide = view.keyboardGuideFrame
+        } else {
+            guide = container.keyboardLayoutGuide.layoutFrame
+        }
         if guide.height > 0 { return guide.minY }
         guard let end = keyboardEndFrame else { return nil }
         let inWindow = window.convert(end, from: window.screen.coordinateSpace)
