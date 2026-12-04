@@ -767,6 +767,153 @@ final class OwnerUpdateIOSTests: XCTestCase {
         XCTAssertEqual(keyboard.frame.height, expected.height, accuracy: 0.5)
     }
 
+    /// LLP 1123 stage 5: under the owner layout, `Presenter.viewport` and `RouteController.contentViewport`
+    /// take their visual-viewport keyboard insets through D14's writer without writing legacy search-key
+    /// safe-area contributions; under legacy layout, both viewports stay unclaimed.
+    func testUnderTheOwnerLayoutImplicitViewportsUseD14WriterAndSkipSearchKeyContributions() throws {
+        guard hostedWindowScene() != nil else { throw missing("scene", "implicit viewports lay out in a scene window") }
+        let ownerSession = try fixture(ownerLayout: true)
+        let ownerPresenter = ownerSession.presenter
+        let ownerRoot = try XCTUnwrap(ownerPresenter.root.subviews.first as? NodeView)
+        ownerPresenter.apply(wireBatch([["op": "props", "id": Int(ownerRoot.id), "set": ["interactiveWidget": "resizes-visual"]]]))
+        let (ownerRouteSurface, ownerRouteView) = try firstRoute(ownerSession)
+        let ownerRoute = try XCTUnwrap(ownerRouteSurface as? RouteController)
+        ownerRoute.usesPageViewport = true
+        ownerRoute.mount()
+        ownerRouteView.layoutIfNeeded()
+
+        #if EXACT_INSPECT
+        ScrollInsetsIOS.foreignWrites = []
+        #endif
+
+        // Session viewport (`Presenter.setKeyboardInset`) when not fixed to a native container mount.
+        ownerPresenter.hostDocument(fixed: false)
+        ownerPresenter.setKeyboardInset(220)
+        XCTAssertTrue(ownerPresenter.viewport.writtenWhole, "owner layout drives Presenter.viewport via D14's writer")
+        XCTAssertEqual(ownerPresenter.viewport.contentInset.bottom, 220, accuracy: 0.5)
+        XCTAssertEqual(ownerPresenter.viewport.verticalScrollIndicatorInsets.bottom, 220, accuracy: 0.5)
+        // Pinned reveal room on Presenter.viewport clears cleanly when fixing the document (`amount -> 0`).
+        ownerPresenter.pinnedRoom.grow(ownerPresenter.viewport, by: 36)
+        XCTAssertEqual(ownerPresenter.viewport.contentInset.bottom, 256, accuracy: 0.5)
+        ownerPresenter.hostDocument(fixed: true)
+        XCTAssertEqual(ownerPresenter.viewport.contentInset.bottom, 0, accuracy: 0.5, "fixing the document clears reveal room and releases the viewport")
+        XCTAssertFalse(ownerPresenter.viewport.writtenWhole)
+        XCTAssertTrue(ownerPresenter.viewport.automaticallyAdjustsScrollIndicatorInsets)
+
+        // Route content viewport (`RouteController.fitContentViewport`): drives `contentViewport` via
+        // D14's writer and supports `PinnedRoom.grow` with `documentNode != nil`.
+        let scroll = try XCTUnwrap(ownerRoute.contentViewport)
+        XCTAssertTrue(scroll.documentNode === ownerRoute.node)
+        let win = try XCTUnwrap(ownerRouteView.window)
+        let topInWindow = ownerRouteView.convert(CGPoint(x: 0, y: ownerRouteView.bounds.maxY - 240), to: win).y
+        let editor = UITextField(frame: CGRect(x: 10, y: 10, width: 100, height: 30))
+        ownerRouteView.addSubview(editor)
+        defer { editor.removeFromSuperview() }
+        XCTAssertTrue(editor.becomeFirstResponder())
+        ownerPresenter.keyboardTop = topInWindow
+        ownerRoute.fitContentViewport(in: ownerRouteView.bounds, editor: .some(editor))
+        XCTAssertTrue(scroll.writtenWhole, "owner layout drives RouteController.contentViewport via D14's writer")
+        XCTAssertEqual(scroll.contentInset.bottom, 240, accuracy: 1.0)
+        XCTAssertEqual(scroll.verticalScrollIndicatorInsets.bottom, 240, accuracy: 1.0)
+        ownerPresenter.pinnedRoom.grow(scroll, by: 40)
+        XCTAssertEqual(scroll.contentInset.bottom, 280, accuracy: 1.0, "PinnedRoom expands route contentViewport through writer")
+        XCTAssertEqual(scroll.implicitPortInsets.bottom, 240, accuracy: 1.0)
+        ownerRoute.usesPageViewport = false
+        ownerRoute.mount()
+        XCTAssertFalse(scroll.writtenWhole, "unmounting contentViewport releases its writer claim")
+        XCTAssertEqual(scroll.implicitRevealRoom, 0, accuracy: 0.5)
+        editor.resignFirstResponder()
+
+        // Under resizes-content with the keyboard up, an unclaimed implicit viewport keeps its live
+        // `PinnedRoom` reveal room across repeated layout passes, and clears it once the keyboard ends.
+        ownerPresenter.apply(wireBatch([["op": "props", "id": Int(ownerRoot.id), "set": ["interactiveWidget": "resizes-content"]]]))
+        ownerPresenter.hostDocument(fixed: false)
+        ownerPresenter.keyboardTop = topInWindow
+        ownerPresenter.pinnedRoom.grow(ownerPresenter.viewport, by: 28)
+        XCTAssertFalse(ownerPresenter.viewport.writtenWhole)
+        ownerPresenter.setKeyboardInset(220)
+        XCTAssertEqual(ownerPresenter.viewport.contentInset.bottom, 28, accuracy: 0.5,
+                       "resizes-content layout pass must not wipe live unclaimed viewport reveal room")
+        ownerPresenter.keyboardTop = nil
+        ownerPresenter.setKeyboardInset(0)
+        XCTAssertEqual(ownerPresenter.viewport.contentInset.bottom, 0, accuracy: 0.5,
+                       "clearing keyboardTop unwinds unclaimed viewport reveal room")
+
+        ownerRoute.usesPageViewport = true
+        ownerRoute.mount()
+        ownerRouteView.layoutIfNeeded()
+        let contentScroll = try XCTUnwrap(ownerRoute.contentViewport)
+        XCTAssertTrue(editor.becomeFirstResponder())
+        ownerPresenter.keyboardTop = topInWindow
+        ownerPresenter.pinnedRoom.grow(contentScroll, by: 32)
+        ownerRoute.fitContentViewport(in: ownerRouteView.bounds, editor: .some(editor))
+        XCTAssertEqual(contentScroll.contentInset.bottom, 32, accuracy: 0.5,
+                       "resizes-content fitContentViewport must not wipe live unclaimed reveal room")
+        ownerPresenter.keyboardTop = nil
+        ownerRoute.fitContentViewport(in: ownerRouteView.bounds, editor: .some(editor))
+        XCTAssertEqual(contentScroll.contentInset.bottom, 0, accuracy: 0.5,
+                       "clearing keyboardTop unwinds unclaimed route contentViewport reveal room")
+        editor.resignFirstResponder()
+        ownerRoute.usesPageViewport = false
+        ownerRoute.mount()
+
+        // Under resizes-content with no route-owned editor, owner layout skips legacy `fitSearchKeys`
+        // (no `.keyboardInsets` safe-area contribution written on the route controller).
+        ownerPresenter.keyboardTop = topInWindow
+        let keyContrib = ContributionsIOS.Identity(node: ownerRoute.node.id, operation: .keyboardInsets)
+        SafeAreaSteps.stepping { ownerRoute.fitContentViewport(in: ownerRouteView.bounds, editor: .some(nil)) }
+        XCTAssertEqual(ContributionsIOS.existing(on: ownerRoute)?.effect(of: keyContrib) ?? .zero, .zero,
+                       "owner layout writes no legacy fitSearchKeys safe-area contribution")
+        // Presenter.reset() releases any claimed session viewport.
+        ownerPresenter.apply(wireBatch([["op": "props", "id": Int(ownerRoot.id), "set": ["interactiveWidget": "resizes-visual"]]]))
+        ownerPresenter.hostDocument(fixed: false)
+        ownerPresenter.setKeyboardInset(160)
+        XCTAssertTrue(ownerPresenter.viewport.writtenWhole)
+        ownerPresenter.reset()
+        XCTAssertFalse(ownerPresenter.viewport.writtenWhole, "Presenter.reset releases the viewport claim")
+        #if EXACT_INSPECT
+        XCTAssertEqual(ScrollInsetsIOS.foreignWrites, [])
+        #endif
+
+        // Clean up first window before booting the legacy fixture.
+        window?.isHidden = true
+        window = nil
+
+        // Legacy layout stays neutral: implicit viewports remain unclaimed and `fitSearchKeys` still writes.
+        let legacySession = try fixture(ownerLayout: false)
+        let legacyPresenter = legacySession.presenter
+        let legacyRoot = try XCTUnwrap(legacyPresenter.root.subviews.first as? NodeView)
+        legacyPresenter.apply(wireBatch([["op": "props", "id": Int(legacyRoot.id), "set": ["interactiveWidget": "resizes-visual"]]]))
+        legacyPresenter.hostDocument(fixed: false)
+        legacyPresenter.setKeyboardInset(180)
+        XCTAssertFalse(legacyPresenter.viewport.writtenWhole, "legacy layout leaves Presenter.viewport unclaimed")
+        XCTAssertEqual(legacyPresenter.viewport.contentInset.bottom, 180, accuracy: 0.5)
+        let (legacyRouteSurface, legacyRouteView) = try firstRoute(legacySession)
+        let legacyRoute = try XCTUnwrap(legacyRouteSurface as? RouteController)
+        legacyRoute.usesPageViewport = true
+        legacyRoute.mount()
+        legacyRouteView.layoutIfNeeded()
+        let legacyScroll = try XCTUnwrap(legacyRoute.contentViewport)
+        let legacyWin = try XCTUnwrap(legacyRouteView.window)
+        let legacyEditor = UITextField(frame: CGRect(x: 10, y: 10, width: 100, height: 30))
+        legacyRouteView.addSubview(legacyEditor)
+        defer { legacyEditor.removeFromSuperview() }
+        XCTAssertTrue(legacyEditor.becomeFirstResponder())
+        legacyPresenter.keyboardTop = legacyRouteView.convert(CGPoint(x: 0, y: legacyRouteView.bounds.maxY - 200), to: legacyWin).y
+        legacyRoute.fitContentViewport(in: legacyRouteView.bounds, editor: .some(legacyEditor))
+        XCTAssertFalse(legacyScroll.writtenWhole, "legacy layout leaves RouteController.contentViewport unclaimed")
+        XCTAssertEqual(legacyScroll.contentInset.bottom, 200, accuracy: 1.0)
+        legacyEditor.resignFirstResponder()
+        legacyRoute.usesPageViewport = false
+        legacyRoute.mount()
+        legacyPresenter.apply(wireBatch([["op": "props", "id": Int(legacyRoot.id), "set": ["interactiveWidget": "resizes-content"]]]))
+        legacyPresenter.keyboardTop = legacyRouteView.convert(CGPoint(x: 0, y: legacyRouteView.bounds.maxY - 240), to: legacyWin).y
+        let legacyContrib = ContributionsIOS.Identity(node: legacyRoute.node.id, operation: .keyboardInsets)
+        SafeAreaSteps.stepping { legacyRoute.fitContentViewport(in: legacyRouteView.bounds, editor: .some(nil)) }
+        XCTAssertGreaterThan(ContributionsIOS.existing(on: legacyRoute)?.effect(of: legacyContrib).bottom ?? 0, 100,
+                             "legacy layout still applies fitSearchKeys so the owner-layout bypass assertion is non-vacuous")
+    }
+
     private func until(_ what: String, _ seconds: Double = 5, _ done: () -> Bool) {
         let deadline = Date().addingTimeInterval(seconds)
         while !done(), Date() < deadline { RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.02)) }

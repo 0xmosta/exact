@@ -447,7 +447,13 @@ final class RouteController: UIViewController, UIScrollViewDelegate {
         } else if !usesPageViewport, let scroll = contentViewport {
             contentViewport = nil
             KeyboardDrag.bind(scroll, to: nil) // retired: no longer the route's
-            keyboardInset.apply(0, to: scroll)
+            host?.presenter.pinnedRoom.clearImplicit(scroll)
+            if scroll.writtenWhole {
+                ScrollInsetsIOS.release(scroll)
+                keyboardInset.reset()
+            } else {
+                keyboardInset.apply(0, to: scroll)
+            }
             node.movingRoute(into: view) { view.addSubview(node) }
             scroll.removeFromSuperview()
         }
@@ -481,26 +487,45 @@ final class RouteController: UIViewController, UIScrollViewDelegate {
     func fitContentViewport(in block: CGRect? = nil, editor: UIView?? = nil) {
         let view = surface
         var fitsPairedSearch = false
+        var pairedFallbackOverlap: CGFloat = 0
         #if os(iOS)
         // The keys as the route's safe area under a search in the bar, read once the ledger's writes
         // settle, since a write's layout would read a prefix of them
         if let host {
             let presenter = host.presenter
-            let field = editor ?? presenter.keyboardEditor
             let occupancy = host.searchOccupancy(in: view)
             let paired = occupancy != nil && navigationController.map { host.split?.holds($0) == true } == true
             fitsPairedSearch = paired
-            SafeAreaSteps.react(self) { [weak self, weak field] in self?.fitSearchKeys(editor: field, paired: paired) }
-            if paired, let occupancy, let split = host.split {
-                let allocation = (block ?? presenter.owners.block(in: view)).intersection(view.bounds.inset(by: view.safeAreaInsets))
-                let live = navigationController === split.list
-                    ? host.splitPrimaryExposed && split.pairedSearch?.results?.coversList != true
-                    : !host.isInactiveRoute(containing: node)
-                searchBottomClearance = searchClearance.fit(node, in: view, allocation: allocation, occupancy: occupancy,
-                                                            policy: presenter.keyboardPolicy, enabled: live, fallback: contentViewport)
-            } else {
+            if presenter.session?.ownerLayout == true {
                 searchClearance.clear()
                 searchBottomClearance = 0
+                if paired, let occupancy, let split = host.split, view.window != nil,
+                   presenter.keyboardPolicy != "overlays-content", !SearchClearance.ignoresKeyboard(node),
+                   !presenter.hasKeyboardScroller(in: node) {
+                    let live = navigationController === split.list
+                        ? host.splitPrimaryExposed && split.pairedSearch?.results?.coversList != true
+                        : !host.isInactiveRoute(containing: node)
+                    if live {
+                        let safeAllocation = (block ?? presenter.owners.block(in: view)).intersection(view.bounds.inset(by: view.ordinaryBand ?? view.safeAreaInsets))
+                        var residual = occupancy
+                        if node.props["keyboardAvoidance"] == "none" { residual.bar = .null; residual.band = .null }
+                        pairedFallbackOverlap = min(safeAllocation.height, max(0, residual.bottomDepth(in: safeAllocation)))
+                    }
+                }
+            } else {
+                let field = editor ?? presenter.keyboardEditor
+                SafeAreaSteps.react(self) { [weak self, weak field] in self?.fitSearchKeys(editor: field, paired: paired) }
+                if paired, let occupancy, let split = host.split {
+                    let allocation = (block ?? presenter.owners.block(in: view)).intersection(view.bounds.inset(by: view.safeAreaInsets))
+                    let live = navigationController === split.list
+                        ? host.splitPrimaryExposed && split.pairedSearch?.results?.coversList != true
+                        : !host.isInactiveRoute(containing: node)
+                    searchBottomClearance = searchClearance.fit(node, in: view, allocation: allocation, occupancy: occupancy,
+                                                                policy: presenter.keyboardPolicy, enabled: live, fallback: contentViewport)
+                } else {
+                    searchClearance.clear()
+                    searchBottomClearance = 0
+                }
             }
         }
         #endif
@@ -525,7 +550,17 @@ final class RouteController: UIViewController, UIScrollViewDelegate {
             let keys = view.convert(CGPoint(x: 0, y: top), from: window).y
             overlap = min(allocation.height, max(0, allocation.maxY - keys))
         }
-        keyboardInset.apply(overlap, to: scroll)
+        if presenter.session?.ownerLayout == true {
+            overlap = max(overlap, pairedFallbackOverlap)
+            if overlap > 0 {
+                presenter.pinnedRoom.adoptImplicit(scroll, in: view)
+            } else if scroll.writtenWhole || presenter.keyboardTop == nil || !presenter.ownsKeyboard(in: view) {
+                presenter.pinnedRoom.clearImplicit(scroll)
+            }
+            ScrollInsetsIOS.writeImplicitKeyboard(scroll, in: view, amount: overlap)
+        } else {
+            keyboardInset.apply(overlap, to: scroll)
+        }
         if oldSize != scroll.bounds.size || oldContent != size || oldInset != scroll.contentInset {
             let offset = PixelGrid.offset(scroll.contentOffset, in: scroll)
             if offset != scroll.contentOffset { ScrollView.writingOffset { scroll.contentOffset = offset } }
@@ -604,7 +639,14 @@ final class RouteController: UIViewController, UIScrollViewDelegate {
 
     /// Gives back its page's scroller as the route ends: it no longer scrolls for the node (`KeyboardDrag.bind`).
     func releasePage() {
-        if let scroll = contentViewport { KeyboardDrag.bind(scroll, to: nil) }
+        if let scroll = contentViewport {
+            KeyboardDrag.bind(scroll, to: nil)
+            host?.presenter.pinnedRoom.clearImplicit(scroll)
+            if scroll.writtenWhole {
+                ScrollInsetsIOS.release(scroll)
+                keyboardInset.reset()
+            }
+        }
     }
     private func finishRetirement() {
         guard let retiringRoot else { return }

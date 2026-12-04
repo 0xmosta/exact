@@ -70,6 +70,31 @@ extension Presenter {
         if fixed.bounds != fixedBounds { fixed.bounds = fixedBounds }
         if fixed.center != viewport.center { fixed.center = viewport.center }
     }
+
+    /// Writes `amount` as the session viewport's visual-viewport keyboard inset: through D14's writer
+    /// under the owner layout (LLP 1123 stage 5), or `keyboardViewportInset` under legacy layout.
+    func applyViewportKeyboardInset(_ amount: CGFloat) {
+        let owner = viewport.superview ?? viewport
+        guard session?.ownerLayout == true else {
+            keyboardViewportInset.apply(amount, to: viewport)
+            return
+        }
+        if amount > 0 {
+            pinnedRoom.adoptImplicit(viewport, in: owner)
+        } else if viewport.writtenWhole || documentFixed || dialogs.top != nil || keyboardTop == nil {
+            pinnedRoom.clearImplicit(viewport)
+        }
+        ScrollInsetsIOS.writeImplicitKeyboard(viewport, in: owner, amount: amount)
+    }
+
+    /// Whether any descendant scroller of `route` already holds a non-zero kernel keyboard term
+    /// under the owner layout (`RouteController.fitContentViewport` paired-search fallback check).
+    package func hasKeyboardScroller(in route: NodeView) -> Bool {
+        scrollers.contains { id in
+            guard let node = views[id], node.isDescendant(of: route) else { return false }
+            return (node.extras?.scrollTerms?.keyboard[2] ?? 0) > 0
+        }
+    }
 }
 
 #endif

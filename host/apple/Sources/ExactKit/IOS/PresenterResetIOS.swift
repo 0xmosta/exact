@@ -17,6 +17,7 @@ extension Presenter {
                 v.documentNode = nil
                 v.scrollportBars = []
                 v.childLists = [:]
+                if v.writtenWhole { ScrollInsetsIOS.release(v) }
             }
             listRowDependencies = nil
             resetFragments()

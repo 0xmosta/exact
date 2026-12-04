@@ -150,7 +150,7 @@ extension Presenter {
         guard let window = sv.window else { return 0 }
         let owner = scrollingNode(of: sv)
         let bounds = sv.pageBounds
-        let insets = portInsets ?? owner?.scrollPortInsets(sv) ?? sv.adjustedContentInset
+        let insets = portInsets ?? owner?.scrollPortInsets(sv) ?? sv.implicitPortInsets
         let localPort = CGRect(
             x: min(bounds.minX + insets.left, bounds.maxX),
             y: min(bounds.minY + insets.top, bounds.maxY),
@@ -210,7 +210,7 @@ extension Presenter {
     private func show(_ node: NodeView, rect: CGRect? = nil, in sv: UIScrollView, keep: Bool, covered: CGFloat = 0) -> Bool {
         let field = node.convert(rect ?? node.bounds, to: sv)
         let owner = scrollingNode(of: sv)
-        var visible = sv.pageBounds.inset(by: owner?.scrollPortInsets(sv) ?? sv.adjustedContentInset)
+        var visible = sv.pageBounds.inset(by: owner?.scrollPortInsets(sv) ?? sv.implicitPortInsets)
         visible.size.height = max(0, visible.height - covered)
         var r = field.insetBy(dx: 0, dy: -8)
         if keep, let span = Self.kept(node, field: field, in: sv) {
@@ -425,14 +425,43 @@ extension Presenter {
 /// built screen's bottom inset does for its toolbar. Taken as the field is
 /// revealed and given back when the keyboard goes, never at rest. The active
 /// scroll backend keeps this room alongside native content padding.
-final class PinnedRoom {
+package final class PinnedRoom {
     private struct Grown {
         weak var scroll: UIScrollView?
         weak var node: NodeView?
         var added: CGFloat
         var writerHeld: Bool
+        var implicitViewport: Bool
     }
     private var grown: [ObjectIdentifier: Grown] = [:]
+
+    /// Transfers any pre-claim legacy reveal room on an implicit host viewport (`Presenter.viewport`,
+    /// `RouteController.contentViewport`) into `ScrollView.implicitRevealRoom` before D14's writer
+    /// snapshots `Baseline`, preventing leaked baseline insets or foreign writes on release.
+    package func adoptImplicit(_ sv: UIScrollView, in owner: UIView) {
+        let id = ObjectIdentifier(sv)
+        guard sv.window != nil, sv.isDescendant(of: owner),
+              let room = grown[id], !room.writerHeld, !sv.writerHolds,
+              let scroll = sv as? ScrollView else { return }
+        sv.contentInset.bottom -= room.added
+        scroll.implicitRevealRoom += room.added
+        grown[id] = Grown(scroll: sv, node: nil, added: scroll.implicitRevealRoom, writerHeld: true, implicitViewport: true)
+    }
+
+    /// Clears any reveal room tracked on an implicit host viewport when its keyboard overlap ends or
+    /// its host disables viewport scrolling (`documentFixed`, policy change, teardown).
+    package func clearImplicit(_ sv: UIScrollView) {
+        let id = ObjectIdentifier(sv)
+        if let room = grown[id], room.implicitViewport {
+            grown.removeValue(forKey: id)
+            if !room.writerHeld, !sv.writerHolds {
+                sv.contentInset.bottom -= room.added
+            }
+        }
+        if let scroll = sv as? ScrollView, scroll.implicitRevealRoom != 0 {
+            scroll.implicitRevealRoom = 0
+        }
+    }
 
     /// `extra` more points below the content, on top of what it already took.
     /// Only its own share of the inset is added and taken back: a page band
@@ -442,18 +471,32 @@ final class PinnedRoom {
     func grow(_ sv: UIScrollView, by extra: CGFloat) {
         let id = ObjectIdentifier(sv)
         if sv.writerHolds {
-            guard let node = scrollingNode(of: sv), node.extras?.scrollTerms != nil else { return }
-            let oldRoom = node.extras?.pinnedRoom ?? 0
-            let next = oldRoom + extra
-            node.more.pinnedRoom = next
-            guard node.writeTerms() else {
-                node.more.pinnedRoom = oldRoom
+            if let node = scrollingNode(of: sv) {
+                guard node.extras?.scrollTerms != nil else { return }
+                let oldRoom = node.extras?.pinnedRoom ?? 0
+                let next = oldRoom + extra
+                node.more.pinnedRoom = next
+                guard node.writeTerms() else {
+                    node.more.pinnedRoom = oldRoom
+                    return
+                }
+                grown[id] = Grown(scroll: sv, node: node, added: next, writerHeld: true, implicitViewport: false)
                 return
             }
-            grown[id] = Grown(scroll: sv, node: node, added: next, writerHeld: true)
+            guard let scroll = sv as? ScrollView, scroll.window != nil, let rewrite = scroll.rewriteApplied else { return }
+            let oldRoom = scroll.implicitRevealRoom
+            let next = oldRoom + extra
+            scroll.implicitRevealRoom = next
+            guard rewrite() else {
+                scroll.implicitRevealRoom = oldRoom
+                return
+            }
+            grown[id] = Grown(scroll: sv, node: nil, added: next, writerHeld: true, implicitViewport: true)
             return
         }
-        var room = grown[id] ?? Grown(scroll: sv, node: scrollingNode(of: sv), added: 0, writerHeld: false)
+        let ownerNode = scrollingNode(of: sv)
+        var room = grown[id].flatMap { !$0.writerHeld ? $0 : nil }
+            ?? Grown(scroll: sv, node: ownerNode, added: 0, writerHeld: false, implicitViewport: ownerNode == nil)
         room.added += extra
         grown[id] = room
         sv.contentInset.bottom += extra
@@ -482,7 +525,7 @@ final class PinnedRoom {
                 return
             }
         }
-        grown[id] = Grown(scroll: sv, node: node, added: room, writerHeld: true)
+        grown[id] = Grown(scroll: sv, node: node, added: room, writerHeld: true, implicitViewport: false)
     }
 
     /// Drops tracked reveal room when a scroll backend is detached, recycled, or released from terms,
@@ -509,9 +552,14 @@ final class PinnedRoom {
             guard room.writerHeld else { continue }
             if let node, let sv = room.scroll, node.isDescendant(of: sv) { continue }
             grown.removeValue(forKey: id)
-            if let owner = room.scroll.flatMap(scrollingNode(of:)) ?? room.node, owner.extras?.pinnedRoom != 0 {
-                owner.more.pinnedRoom = 0
-                owner.writeTerms()
+            if let owner = room.scroll.flatMap(scrollingNode(of:)) ?? room.node {
+                if owner.extras?.pinnedRoom != 0 {
+                    owner.more.pinnedRoom = 0
+                    owner.writeTerms()
+                }
+            } else if let scroll = room.scroll as? ScrollView, scroll.implicitRevealRoom != 0 {
+                scroll.implicitRevealRoom = 0
+                if scroll.window != nil { _ = scroll.rewriteApplied?() } else { scroll.scheduleRewrite() }
             }
         }
     }
@@ -521,9 +569,14 @@ final class PinnedRoom {
         for (id, room) in grown where !keep.contains(id) {
             guard room.writerHeld else { continue }
             grown.removeValue(forKey: id)
-            if let node = room.scroll.flatMap(scrollingNode(of:)) ?? room.node, node.extras?.pinnedRoom != 0 {
-                node.more.pinnedRoom = 0
-                node.writeTerms()
+            if let node = room.scroll.flatMap(scrollingNode(of:)) ?? room.node {
+                if node.extras?.pinnedRoom != 0 {
+                    node.more.pinnedRoom = 0
+                    node.writeTerms()
+                }
+            } else if let scroll = room.scroll as? ScrollView, scroll.implicitRevealRoom != 0 {
+                scroll.implicitRevealRoom = 0
+                if scroll.window != nil { _ = scroll.rewriteApplied?() } else { scroll.scheduleRewrite() }
             }
         }
     }
@@ -536,17 +589,22 @@ final class PinnedRoom {
         var kept: [ObjectIdentifier: Grown] = [:]
         for (id, room) in grown {
             if room.writerHeld {
-                if !includeWriterHeld {
+                if !includeWriterHeld && !room.implicitViewport {
                     kept[id] = room
                     continue
                 }
-                if let node = room.scroll.flatMap(scrollingNode(of:)) ?? room.node, node.extras?.pinnedRoom != 0 {
-                    node.more.pinnedRoom = 0
-                    node.writeTerms()
+                if let node = room.scroll.flatMap(scrollingNode(of:)) ?? room.node {
+                    if node.extras?.pinnedRoom != 0 {
+                        node.more.pinnedRoom = 0
+                        node.writeTerms()
+                    }
+                } else if let scroll = room.scroll as? ScrollView, scroll.implicitRevealRoom != 0 {
+                    scroll.implicitRevealRoom = 0
+                    if scroll.window != nil { _ = scroll.rewriteApplied?() } else { scroll.scheduleRewrite() }
                 }
                 continue
             }
-            guard let sv = room.scroll else { continue }
+            guard let sv = room.scroll, !sv.writerHolds else { continue }
             sv.contentInset.bottom -= room.added
             let high = max(-sv.adjustedContentInset.top, sv.contentSize.height + sv.adjustedContentInset.bottom - sv.bounds.height)
             if sv.contentOffset.y > high {

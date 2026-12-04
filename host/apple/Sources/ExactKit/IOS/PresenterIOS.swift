@@ -269,9 +269,9 @@ package final class Presenter {
     /// The keyboard's overlap with the viewport before avoidance, derived by `ExactView.fit`.
     package var keyboardInset: CGFloat = 0
     /// The keyboard's own contribution to the viewport's shared insets.
-    private let keyboardViewportInset = KeyboardInset()
+    let keyboardViewportInset = KeyboardInset()
     /// What scrollers took below their content to show a field above pinned content, while the keyboard is up (`PinnedRoom`).
-    let pinnedRoom = PinnedRoom()
+    package let pinnedRoom = PinnedRoom()
     /// A native prompt outside the session's mounts, associated by its creator.
     package weak var keyboardPrompt: UITextField?
 
@@ -346,7 +346,7 @@ package final class Presenter {
     func setKeyboardInset(_ overlap: CGFloat) {
         keyboardInset = overlap
         let amount = keyboardPolicy == "resizes-visual" && !documentFixed ? overlap : 0
-        keyboardViewportInset.apply(amount, to: viewport)
+        applyViewportKeyboardInset(amount)
     }
 
     /// The viewport's size in points: what the kernel lays out under, the

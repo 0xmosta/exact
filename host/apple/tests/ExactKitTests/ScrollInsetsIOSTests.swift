@@ -700,6 +700,108 @@ final class ScrollInsetsIOSTests: XCTestCase {
         XCTAssertTrue(scroll.automaticallyAdjustsScrollIndicatorInsets)
     }
 
+    /// LLP 1123 stage 5: an implicit host viewport stays unclaimed at rest, preserves top/side
+    /// indicator clearance beyond the device band while claimed, routes pinned reveal room through
+    /// D14's writer even when `documentNode != nil` (as on `RouteController.contentViewport`), adopts
+    /// pre-claim legacy reveal room without polluting baseline, clears room on `release(writerHeld: false)`
+    /// and detached re-entry without tearing down the claim, and restores UIKit's default indicator
+    /// adjustment on zero release.
+    func testImplicitKeyboardWriterAndRevealRoom() throws {
+        guard let scene = hostedWindowScene() else { throw missing("scene", "D14's writer requires a scene window") }
+        let scroll = Viewport()
+        let documentNode = NodeView(id: 99, kind: "view", presenter: Presenter())
+        scroll.documentNode = documentNode
+        scroll.contentInsetAdjustmentBehavior = .never
+        let (_, owner) = try scrollView(in: scene, scroll)
+        window?.rootViewController?.additionalSafeAreaInsets = UIEdgeInsets(top: 64, left: 20, bottom: 0, right: 0)
+        owner.layoutIfNeeded()
+        let topSafe = owner.safeAreaInsets.top
+        #if EXACT_INSPECT
+        ScrollInsetsIOS.foreignWrites = []
+        #endif
+
+        XCTAssertFalse(ScrollInsetsIOS.writeImplicitKeyboard(scroll, in: owner, amount: 0))
+        XCTAssertFalse(scroll.writtenWhole, "unclaimed at rest")
+        XCTAssertTrue(scroll.automaticallyAdjustsScrollIndicatorInsets)
+
+        // Pre-claim legacy reveal room adopted cleanly before baseline snapshot (skipped if detached).
+        let pinned = PinnedRoom()
+        let detached = ScrollView()
+        pinned.grow(detached, by: 25)
+        pinned.adoptImplicit(detached, in: owner)
+        XCTAssertEqual(detached.contentInset.bottom, 25, accuracy: 0.5, "detached adoptImplicit is a no-op")
+        XCTAssertEqual(detached.implicitRevealRoom, 0, accuracy: 0.5)
+        pinned.release()
+        XCTAssertEqual(detached.contentInset.bottom, 0, accuracy: 0.5, "legacy release still unwinds detached room")
+
+        pinned.grow(scroll, by: 30)
+        XCTAssertEqual(scroll.contentInset.bottom, 30, accuracy: 0.5)
+        pinned.adoptImplicit(scroll, in: owner)
+        XCTAssertEqual(scroll.contentInset.bottom, 0, accuracy: 0.5, "baseline cleared before first claim")
+        XCTAssertEqual(scroll.implicitRevealRoom, 30, accuracy: 0.5)
+
+        XCTAssertTrue(ScrollInsetsIOS.writeImplicitKeyboard(scroll, in: owner, amount: 260))
+        XCTAssertTrue(scroll.writtenWhole)
+        XCTAssertFalse(scroll.automaticallyAdjustsScrollIndicatorInsets)
+        XCTAssertEqual(scroll.contentInsetAdjustmentBehavior, .never)
+        XCTAssertEqual(scroll.contentInset.bottom, 290, accuracy: 0.5, "keyboard + adopted reveal room")
+        XCTAssertEqual(scroll.implicitPortInsets.bottom, 260, accuracy: 0.5, "reveal room excluded from alignment port")
+        XCTAssertEqual(scroll.verticalScrollIndicatorInsets.top, topSafe, accuracy: 0.5,
+                       "top indicator preserves bar/safe-area clearance beyond device band while claimed")
+        XCTAssertEqual(scroll.verticalScrollIndicatorInsets.bottom, 260, accuracy: 0.5)
+
+        // Additional reveal room on a Viewport with `documentNode != nil` goes through D14's writer.
+        pinned.grow(scroll, by: 14)
+        XCTAssertEqual(scroll.implicitRevealRoom, 44, accuracy: 0.5)
+        XCTAssertEqual(scroll.contentInset.bottom, 304, accuracy: 0.5)
+        XCTAssertEqual(scroll.implicitPortInsets.bottom, 260, accuracy: 0.5)
+
+        // `release(writerHeld: false)` clears implicit viewport reveal rooms (undocked/clear keyboard).
+        pinned.release(writerHeld: false)
+        XCTAssertEqual(scroll.implicitRevealRoom, 0, accuracy: 0.5)
+        XCTAssertEqual(scroll.contentInset.bottom, 260, accuracy: 0.5)
+
+        // Detached release preserves the writer claim across offscreen layout and rewrites on ancestor re-entry.
+        let holder = UIView(frame: owner.bounds)
+        owner.addSubview(holder)
+        holder.addSubview(scroll)
+        scroll.frame = holder.bounds
+        owner.layoutIfNeeded()
+        pinned.grow(scroll, by: 24)
+        XCTAssertEqual(scroll.contentInset.bottom, 284, accuracy: 0.5)
+        holder.removeFromSuperview()
+        pinned.release()
+        XCTAssertEqual(scroll.implicitRevealRoom, 0, accuracy: 0.5)
+        XCTAssertTrue(scroll.writtenWhole, "detachment does not tear down another controller's writer claim")
+        scroll.layoutSubviews()
+        owner.addSubview(holder)
+        scroll.layoutIfNeeded()
+        XCTAssertEqual(scroll.contentInset.bottom, 260, accuracy: 0.5, "ancestor window re-entry rewrites cleared reveal room")
+
+        // A plain host-owned ScrollView (not a Viewport, `scrollingNode == nil`) also carries `implicitRevealRoom`.
+        let plain = ScrollView(frame: owner.bounds)
+        plain.contentSize = CGSize(width: owner.bounds.width, height: 2000)
+        owner.addSubview(plain)
+        XCTAssertTrue(ScrollInsetsIOS.writeImplicitKeyboard(plain, in: owner, amount: 180))
+        pinned.grow(plain, by: 20)
+        XCTAssertEqual(plain.contentInset.bottom, 200, accuracy: 0.5)
+        pinned.release()
+        XCTAssertEqual(plain.contentInset.bottom, 180, accuracy: 0.5)
+        ScrollInsetsIOS.release(plain)
+        plain.removeFromSuperview()
+
+        // Dropping amount to 0 with no reveal room releases back to baseline (restoring indicator auto-adjustment).
+        XCTAssertFalse(ScrollInsetsIOS.writeImplicitKeyboard(scroll, in: owner, amount: 0))
+        XCTAssertFalse(scroll.writtenWhole)
+        XCTAssertTrue(scroll.automaticallyAdjustsScrollIndicatorInsets, "default indicator adjustment restored at rest")
+        XCTAssertEqual(scroll.contentInset, .zero)
+        XCTAssertNil(scroll.rewrite)
+        XCTAssertNil(scroll.rewriteApplied)
+        #if EXACT_INSPECT
+        XCTAssertEqual(ScrollInsetsIOS.foreignWrites, [], "every inset write came through D14's writer")
+        #endif
+    }
+
     /// An Exact list following its end, filling the root view of a window of `scene`, 3000 tall,
     /// and the root view, the owner's view here.
     private func follower(in scene: UIWindowScene) throws -> (ScrollView, UIView) {

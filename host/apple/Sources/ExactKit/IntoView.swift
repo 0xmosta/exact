@@ -420,7 +420,7 @@ extension Presenter {
     /// Page clearance is kernel padding, so its bars do not appear in `adjustedContentInset`.
     /// A reveal still aligns inside the part of that page UIKit leaves visible.
     private func elementPageInsets(_ scroll: UIScrollView) -> UIEdgeInsets {
-        var inset = scroll.adjustedContentInset
+        var inset = scroll.implicitPortInsets
         guard let route = scroll.superview?.next as? any RouteSurface,
               route.contentViewport === scroll else { return inset }
         let safe = scroll.safeAreaInsets, off = RouteGeometry.clearanceOff(route.node)

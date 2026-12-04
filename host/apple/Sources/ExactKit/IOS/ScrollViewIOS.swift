@@ -211,7 +211,7 @@ package class ScrollView: UIScrollView, SafeIndicators {
     package internal(set) var snapPages = false
     package override func layoutSubviews() {
         super.layoutSubviews()
-        if rewriteOwed { rewriteOwed = false; rewrite?() }
+        if rewriteOwed, window != nil { rewriteOwed = false; rewrite?() }
         fitContent() // the port's size may have changed
         settlePort()
         syncIndicators()
@@ -278,8 +278,15 @@ package class ScrollView: UIScrollView, SafeIndicators {
     package var writtenWhole = false { didSet { safeIndicators.sync(self) } }
     /// D14's writer with the inputs it last wrote this scroll view with (`ScrollInsetsIOS.write`).
     package var rewrite: (() -> Void)?
+    /// Same rewrite closure returning whether the write ran (`false` if detached or owner gone).
+    package var rewriteApplied: (() -> Bool)?
     package var baseline: ScrollInsetsIOS.Baseline?
     package var written: ScrollInsetsIOS.Baseline?
+    /// Extra bottom reveal room held by `PinnedRoom` for a host-owned scroll view not mounted as a
+    /// node's scroller (`self is Viewport || scrollingNode == nil`, such as `Presenter.viewport`,
+    /// `RouteController.contentViewport`, or `DialogSheetController.scroller`), kept out of its
+    /// alignment port (`implicitPortInsets`).
+    package var implicitRevealRoom: CGFloat = 0
     package override var automaticallyAdjustsScrollIndicatorInsets: Bool {
         didSet {
             safeIndicators.sync(self)
@@ -303,14 +310,22 @@ package class ScrollView: UIScrollView, SafeIndicators {
         safeIndicators.sync(self)
         // UIKit moved the band over it: the writer measures it anew with the same terms in its layout, once UIKit has
         // settled the adjustment that follows the band, not while UIKit is still handing the band down
-        if writtenWhole, rewrite != nil, !rewriteOwed { rewriteOwed = true; setNeedsLayout() }
+        scheduleRewrite()
+    }
+    /// Marks a claimed scroll view to rewrite on its next layout pass (safe-area change or window re-entry).
+    package func scheduleRewrite() {
+        guard writtenWhole, rewrite != nil else { return }
+        rewriteOwed = true
+        if window != nil { setNeedsLayout() }
     }
     private var rewriteOwed = false
     #if os(iOS)
     package override func didMoveToWindow() {
         super.didMoveToWindow()
         // The writer skips a scroller out of a window: it writes one that enters a window now, or with the batch's others
-        if window != nil, let node = scrollingNode, node.scroll === self { node.writeKeptTerms() }
+        guard window != nil else { return }
+        if let node = scrollingNode, node.scroll === self { node.writeKeptTerms() }
+        else { scheduleRewrite() }
     }
     #endif
     /// UIKit exposes an indicator and its thumb to accessibility even when
