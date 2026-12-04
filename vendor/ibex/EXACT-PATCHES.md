@@ -1464,3 +1464,14 @@ which took the currency's two digits as the minimum and threw a RangeError. An
 explicit minimum above the maximum still throws. Exact's
 `pure::a_currency_formats_with_fewer_fraction_digits_than_its_own` checks it.
 Replay on a refresh unless upstream adopts the 2023 rule.
+
+## Local patch 61, a currency's fraction digits are the defaults only in standard notation
+
+`bindings/intl_number_format.js` reads `notation` before the fraction-digit
+defaults, and it and `stdlib/intl.rs` take the currency's digits as the defaults
+only in standard notation, as ECMA-402's InitializeNumberFormat does. Scientific,
+engineering and compact notation take a decimal number's 0 and 3, so
+`{ style: "currency", currency: "USD", notation: "scientific" }` formats 1234.5
+as `$1.235E3`, as Chrome does; upstream wrote `$1.23E3`. Exact's
+`pure::a_currency_takes_its_own_fraction_digits_only_in_standard_notation`
+checks it. Replay on a refresh unless upstream adopts the rule.

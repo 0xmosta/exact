@@ -170,11 +170,14 @@
     var unitDisplay = stringOption(opts, "unitDisplay", ["short", "narrow", "long"], "short");
     if (currency !== undefined) currency = asciiUpper(currency);
 
-    var minimumFractionDefault = style === "currency" ? raw.currencyDigits(currency) : 0;
-    var maximumFractionDefault = style === "currency" ? minimumFractionDefault :
+    var notation = stringOption(opts, "notation", ["standard", "scientific", "engineering", "compact"], "standard");
+    // ECMA-402 InitializeNumberFormat: the currency's digits are the defaults
+    // only in standard notation.
+    var currencyDefaults = style === "currency" && notation === "standard";
+    var minimumFractionDefault = currencyDefaults ? raw.currencyDigits(currency) : 0;
+    var maximumFractionDefault = currencyDefaults ? minimumFractionDefault :
       (style === "percent" ? 0 : 3);
 
-    var notation = stringOption(opts, "notation", ["standard", "scientific", "engineering", "compact"], "standard");
     var minimumIntegerDigits = defaultNumberOption(opts.minimumIntegerDigits, 1, 21, 1, "minimumIntegerDigits");
     // ECMA-402 2020 reads all four properties in this order, then coerces only
     // the significant pair or the fraction pair selected by precedence.

@@ -421,13 +421,16 @@ impl NumberFormat {
         };
 
         let currency_default = currency.as_deref().map(currency_digits).unwrap_or(0);
-        let (minimum_fraction_default, maximum_fraction_default) = if style == Style::Currency {
-            (currency_default, currency_default)
-        } else if style == Style::Percent {
-            (0, 0)
-        } else {
-            (0, 3)
-        };
+        // ECMA-402 InitializeNumberFormat: the currency's digits are the
+        // defaults only in standard notation.
+        let (minimum_fraction_default, maximum_fraction_default) =
+            if style == Style::Currency && notation == "standard" {
+                (currency_default, currency_default)
+            } else if style == Style::Percent {
+                (0, 0)
+            } else {
+                (0, 3)
+            };
         let precision = if minimum_significant.is_some() || maximum_significant.is_some() {
             let minimum = minimum_significant.unwrap_or(1);
             let maximum = maximum_significant.unwrap_or(21);
