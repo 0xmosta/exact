@@ -215,6 +215,53 @@ fn words_queued_during_a_refused_turn_keep_the_places_they_took() {
     assert_eq!(claims.count(), 2);
 }
 
+/// How many times the runner was told the fixture's claim.
+fn claims(r: &Runner<Device>) -> usize {
+    r.journal()
+        .filter(|line| line.ends_with("foreground service phoneCall: claimed"))
+        .count()
+}
+
+const CLAIM: &str = r#"exact-foreground-service:{"extension":"bell","kind":"call","types":["phoneCall"],"claimed":true}"#;
+
+// Open (second review round, Astra's first finding): `put_back` takes the
+// claim for a repeat of the one the turn left, because the event said
+// between them was displaced before the turn was refused.
+#[test]
+fn a_word_said_after_a_displaced_event_does_not_repeat_what_the_turn_left() {
+    let (mut r, _) = runner();
+    let native = r.native_slot();
+    native.changed("first changed");
+    native.changed(CLAIM);
+    let mut meanwhile = vec![event("e0"), CLAIM.to_owned()];
+    meanwhile.extend((1..=256).map(|seq| event(&format!("e{seq}"))));
+    r.data().meanwhile = meanwhile;
+
+    assert_ratio_refused(r.apply_announced().1);
+    let (_, error) = r.apply_announced();
+    assert!(error.is_none(), "{error:?}");
+    assert_eq!(claims(&r), 2);
+}
+
+// Open (second review round, Astra's second finding): the topic said again is
+// answered by the copy the turn left, so the claim behind it repeats the entry
+// just before it, as it does when no turn is refused; `put_back` queues it.
+#[test]
+fn a_word_behind_a_topic_the_turn_left_waiting_repeats_the_word_before_it() {
+    let (mut r, _) = runner();
+    let native = r.native_slot();
+    native.changed("first changed");
+    native.changed(&event("toll"));
+    native.changed("meter");
+    native.changed(CLAIM);
+    r.data().meanwhile = vec!["meter".to_owned(), CLAIM.to_owned()];
+
+    assert_ratio_refused(r.apply_announced().1);
+    let (_, error) = r.apply_announced();
+    assert!(error.is_none(), "{error:?}");
+    assert_eq!(claims(&r), 1);
+}
+
 #[test]
 fn a_refused_source_refresh_leaves_later_topics_and_words_in_order() {
     let (mut r, wakes) = runner();
