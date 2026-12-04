@@ -266,9 +266,10 @@ component App
   state menu = false
   state theme = "system" persist
   state sidebar = true persist
-  // Only animate the sidebar and rail after an explicit toggle so persisted state restores without mount motion.
+  // False until the reader first toggles the sidebar, so a hidden sidebar restored from storage does not animate.
   state sidebarAnimated = false
-  // True while the sidebar shows or hides, the only time the frame border and article layout transitions run.
+  // True while the sidebar shows or hides, the only time the frame's and the article's layout transitions run: the
+  // article is as tall as its content, so at any other time it would animate each new page's height.
   state sliding = false
   state opened: string[] = []
   state navToggled: string[] = []
@@ -526,8 +527,9 @@ component App
             row gap=6 align-items="center"
               image (menu ? "symbol:close" : "symbol:menu") aria-hidden=true font-size="var(--text-sm)" color="var(--color-icon-default)"
               text (menu ? "Close" : "Menu") font-size="var(--text-sm)"
-      // Keep the sidebar and rail at their resting widths on wide viewports so icons never re-center off-screen.
-      // Moving the sidebar by `left` under `-exact-layout-transition` keeps its reversal lockstepped with the frame border.
+      // The sidebar and the rail keep their controls clear of the left safe area, beside the sensor housing in landscape.
+      // Both keep their widths and the sidebar moves by `left`: a rail that narrowed would re-centre its icons past the
+      // window's edge, and a layout transition on `left` keeps step with the frame's when a toggle reverses midway.
       column width=atLeast(wideFrom(), "calc(266px + var(--exact-safe-area-inset-left))") box-sizing="border-box" padding-left=atLeast(wideFrom(), "var(--exact-safe-area-inset-left)") opacity=(sidebar ? 1 : 0) pointer-events=(sidebar ? "auto" : "none")
         -exact-layout-transition=(not sliding or still ? "none" : sidebar ? "240ms cubic-bezier(0.32, 0.72, 0, 1)" : "200ms cubic-bezier(0.32, 0.72, 0, 1)")
         transition=(not sidebarAnimated ? "none" : still ? (sidebar ? "opacity 120ms cubic-bezier(0.23, 1, 0.32, 1)" : "none") : sidebar ? "opacity 160ms 60ms cubic-bezier(0.23, 1, 0.32, 1)" : "opacity 100ms cubic-bezier(0.23, 1, 0.32, 1)")
