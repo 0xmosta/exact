@@ -169,7 +169,8 @@ and serve the output directory. The app supplies the design, theme and declared
 data sources. A frame that needs navigation declares its own routes.
 
 Use `build --json` before and after the edit. It returns one JSON array with the
-compiler's errors and every unaccepted warning.
+compiler's errors and every unaccepted warning. Diagnostics with the same id,
+file, line, column and message appear once, and limits count distinct entries.
 An empty array means there were no diagnostics. Text builds show the first 20
 ranked warnings and report how many were left out. With `--json`, stderr stays
 empty apart from a note if the compiler itself needs to build. The app launcher

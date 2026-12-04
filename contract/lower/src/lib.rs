@@ -115,8 +115,8 @@ mod warnings;
 mod zoom;
 
 pub use dataset::{data_words, hatch_words};
-pub use error::LowerError;
 pub(crate) use error::{err, err_one};
+pub use error::{DistinctSet, LowerError};
 pub use fields::Profile;
 pub use identity::compiler_identity;
 pub use lint::{lint, lint_unused};
@@ -326,7 +326,7 @@ struct FontUse {
     italic: Option<bool>,
 }
 
-/// At most this many refusals from one lowering.
+/// At most this many distinct refusals from one lowering.
 pub const MAX_REFUSALS: usize = 20;
 
 /// Lower a checked file to a plan.
@@ -399,17 +399,17 @@ pub fn lower_all(
     asset_errors.extend(warnings::header_bar::refused(checked, profile));
     let result = match result {
         Ok(built) if asset_errors.is_empty() => Ok(built),
-        Ok(_) => {
-            asset_errors.truncate(MAX_REFUSALS);
-            Err(asset_errors)
-        }
+        Ok(_) => Err(asset_errors),
         Err(errors) => {
             asset_errors.extend(errors);
-            asset_errors.truncate(MAX_REFUSALS);
             Err(asset_errors)
         }
     };
-    result.map_err(theme::shown_errors)
+    result.map_err(|all| {
+        let mut errors = theme::shown_distinct(all, MAX_REFUSALS);
+        values::name_template_holes(checked, &mut errors);
+        errors
+    })
 }
 
 fn lower_with_sites(
@@ -527,15 +527,9 @@ fn lower_with_sites(
             Ok((plan, l.sites))
         }
         Err(fatal) => {
-            let mut all = std::mem::take(&mut l.errors);
-            for e in fatal {
-                if !all.contains(&e) {
-                    all.push(e);
-                }
-            }
+            let mut all = l.errors;
+            all.extend(fatal);
             handlers::swipe::supersede(&mut all);
-            all.truncate(MAX_REFUSALS);
-            values::name_template_holes(checked, &mut all);
             Err(all)
         }
     }
@@ -556,6 +550,8 @@ fn lower_body(
     } = checked;
     let root = &ex.root;
     let root_types = &types.components[0];
+    let params = params::tokens(file);
+    theme::set_shown(params.clone());
     l.declare_fonts(file, asset_root)?;
     l.declare_sounds(file, asset_root)?;
     // Bound before any style is parsed, the profiles first: an entry may be
@@ -566,6 +562,7 @@ fn lower_body(
         root,
         names_tokens_outside_views(file, root_types),
         asset_root,
+        params,
     );
     // The design server's build: what it reads is known (`retention_only`).
     if theme::retained::stops_at_retention() {
@@ -649,8 +646,12 @@ fn lower_body(
             });
         }
     }
-    lint::action_targets(checked, &mut l.errors);
-    transform_drag::check_view(checked, &mut l.errors);
+    {
+        let mut refusals = error::Refusals::new();
+        lint::action_targets(checked, &mut refusals);
+        transform_drag::check_view(checked, &mut refusals);
+        l.errors.extend(refusals.into_vec());
+    }
     l.check_anatomy(file);
     l.errors.extend(provenance::check(checked));
     let refused = l.declare_keyframes(file);
