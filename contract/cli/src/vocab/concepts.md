@@ -2037,7 +2037,12 @@ component App
 - `bun exact.mjs forma import css tokens.css` writes a stylesheet's `:root` custom properties
   into `app.forma`, a `prefers-color-scheme: dark` redeclaration as `light-dark()`, between
   `// forma:import tokens.css` and `// forma:end`; after an edit, import again. A `.dark` or
-  `[data-theme]` scope, or a value built around a `var()`, is refused by name.
+  `[data-theme]` scope, or a value built around a `var()`, is refused by name. For `:root`
+  with `.dark` (the dark side of a colour pair) or a named theme (`.theme-blue`,
+  `[data-theme=blue]`), use `forma import shadcn`; for Tailwind v4 `@theme` themes, use
+  `forma import tailwind`. Both propose renamed tokens (`shadcn.*` and `tw.*` by default:
+  `var(--shadcn.ink)` for shadcn's `--ink`, `var(--tw.ink)` for Tailwind's `--color-ink`);
+  write each accepted token's name as it appears in `app.forma`.
 - A token of another kind (`color="var(--space)"` for a length) is refused as its name is.
 - JavaScript's `var`, a name inside an action, is `let` (`contract vocab let`).
 
@@ -2083,7 +2088,13 @@ styles, by CSS's name and value (`padding=16`, `font-family="Georgia, serif"`). 
 inherits are inherited, so `font-family` and `color` on the root reach every text below it. A
 `style Name` block at file scope is a class that an element takes with `class=Name`; its own
 attributes win over the class's. A stylesheet's custom properties become the app's design:
-`bun exact.mjs forma import css tokens.css`, then `var(--name)` names one (`contract vocab var`).
+`bun exact.mjs forma import css tokens.css` writes `:root` and `prefers-color-scheme: dark`
+variables by name, `forma import shadcn` proposes `shadcn.*` tokens (by default) for `:root`,
+`.dark` (dark pairs), and named themes (`.theme-blue`, `[data-theme=blue]`), and
+`forma import tailwind` proposes `tw.*` tokens (by default) for Tailwind v4 `@theme`. Once in
+`app.forma`, write a token by its name in `app.forma` or as `var(--<name>)` — for example
+`var(--ink)`, `var(--shadcn.ink)` (from shadcn's `--ink`), or `var(--tw.ink)` (from Tailwind's
+`--color-ink`) (`contract vocab var`).
 
 ```contract
 style Card
@@ -2098,7 +2109,7 @@ component App
         text "Ivysaur"
 ```
 
-More: docs/recipes/web-look.md
+More: docs/recipes/web-look.md, docs/recipes/forma.md
 
 ## cache: keeping an API's answers (HTTP caching, memoizing)
 names: caching, http-cache, cache-control, max-age, memoize, memoization
