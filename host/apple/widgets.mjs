@@ -229,7 +229,16 @@ const tree = dir => readdirSync(dir, { withFileTypes: true }).flatMap(e => e.isD
  * (`placeCoreFramework`). */
 export function prepareWidgetCore({ directory, swiftBuildRoot, swiftArgs, swiftc, triple, device, platform = 'ios' }) {
   const scratch = resolve(swiftBuildRoot, 'core');
-  const args = swiftArgs.map(a => a === swiftBuildRoot ? scratch : a);
+  // ExactCore.framework is a dynamic library shared across separate link units (the app and its extensions),
+  // so strip `-internalize-at-link`, which assumes a single link unit.
+  const args = [];
+  for (let i = 0; i < swiftArgs.length; i++) {
+    if (swiftArgs[i] === '-Xswiftc' && swiftArgs[i + 1] === '-Xfrontend' && swiftArgs[i + 2] === '-Xswiftc' && swiftArgs[i + 3] === '-internalize-at-link') {
+      i += 3;
+      continue;
+    }
+    args.push(swiftArgs[i] === swiftBuildRoot ? scratch : swiftArgs[i]);
+  }
   const key = createHash('sha256').update(JSON.stringify([args, swiftc, triple, 'versioned-framework-module-bundles']));
   for (const file of [resolve(pkg, 'Package.swift'), ...readdirSync(resolve(pkg, 'include')).map((header) => resolve(pkg, 'include', header)), ...['ExactCore', 'ExactSnapshot', 'CExact'].flatMap(name => tree(resolve(pkg, 'Sources', name)))].sort()) key.update(file).update(readFileSync(file));
   const base = resolve(directory, key.digest('hex').slice(0, 20));
