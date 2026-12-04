@@ -3,7 +3,7 @@
 //! It compiles the app's Contract, bakes the first frame through the source, and writes the plan, the compatibility
 //! id and the entry (`entry.rs`) the crate includes.
 use contract::DataSource;
-use std::{env, fs, path::Path, path::PathBuf};
+use std::{collections::BTreeSet, env, fs, path::Path, path::PathBuf};
 
 /// What differs between the two generators' host crates.
 pub struct Shape {
@@ -52,6 +52,51 @@ pub struct Entry<'a> {
     pub constructor: &'a str,
     /// The compatibility inputs.
     pub inputs: &'a serde_json::Value,
+}
+
+#[derive(Default)]
+pub(crate) struct ContractSources {
+    pub app: BTreeSet<PathBuf>,
+    pub watch: BTreeSet<PathBuf>,
+}
+
+/// Watch the app's Contract entries for Cargo and keep each entry's source paths.
+pub(crate) fn watch_app<T>(
+    app: &Path,
+    manifest: &contract::Manifest,
+    main: Option<&Path>,
+    parallel: bool,
+    compile_main: impl FnOnce(contract::NativeWatch<'_>) -> T,
+) -> Result<(ContractSources, Option<T>), String> {
+    let watch = manifest.watch()?.map(|entry| app.join(entry.source));
+    let mut sources = ContractSources::default();
+    // Widgets and live activities select components from app.contract.
+    let entries = [
+        (main, &mut sources.app, Some(compile_main)),
+        (watch.as_deref(), &mut sources.watch, None),
+    ];
+    let mut compiled_main = None;
+    for (path, sources, compile) in entries {
+        let Some(path) = path else { continue };
+        let (graph, compiled) =
+            contract::watch_native_build(path, parallel && compile.is_some(), |watch| {
+                compile.map(|compile| compile(watch))
+            });
+        sources.extend(
+            graph
+                .sources
+                .into_iter()
+                .map(|source| source.path)
+                .filter(|path| {
+                    path.is_absolute() && path.extension().is_some_and(|e| e == "contract")
+                }),
+        );
+        if let Some(compiled) = compiled {
+            debug_assert!(compiled_main.is_none());
+            compiled_main = Some(compiled);
+        }
+    }
+    Ok((sources, compiled_main))
 }
 
 /// Bake the app at `app_dir` (relative to the crate) for `platform` (`web`, `apple`, `linux`, `android`, `windows`)
@@ -115,12 +160,12 @@ pub fn bake<D: DataSource>(
         }
     }
     let source = app.join("app.contract");
+    let manifest = contract::Manifest::read(&app).unwrap_or_else(|e| panic!("app.json: {e}"));
     let parallel = cfg!(windows)
         && platform == "windows"
         && env::var_os("CARGO").is_some()
         && env::var("NUM_JOBS").as_deref() != Ok("1");
-    let (graph, (manifest, compiled)) = contract::watch_native_build(&source, parallel, |watch| {
-        let manifest = contract::Manifest::read(&app).unwrap_or_else(|e| panic!("app.json: {e}"));
+    let (sources, compiled) = watch_app(&app, &manifest, Some(&source), parallel, |watch| {
         let development = matches!(
             env::var("EXACT_UPDATE_TRUST").as_deref(),
             Ok("development") | Err(env::VarError::NotPresent)
@@ -141,17 +186,18 @@ pub fn bake<D: DataSource>(
             println!("cargo:rerun-if-env-changed=EXACT_FORMA_SWIFT");
             env::var("EXACT_FORMA_SWIFT").as_deref() == Ok("1")
         };
-        let compiled = if project_swift {
+        if project_swift {
             contract::forma_gen::compile_path_swift(path, mapped)
         } else {
             watch
                 .compile(path, mapped)
                 .map(|(plan, map)| (plan, map, None))
-        };
-        (manifest, compiled)
-    });
-    let (plan, map, swift) =
-        compiled.unwrap_or_else(|errors| panic!("app.contract: {}", errors[0]));
+        }
+    })
+    .unwrap_or_else(|e| panic!("app.json: {e}"));
+    let (plan, map, swift) = compiled
+        .expect("the main entry was supplied")
+        .unwrap_or_else(|errors| panic!("app.contract: {}", errors[0]));
     if shape.shortcuts {
         for warning in contract::shortcut_findings(&app.join("app.contract")).unwrap_or_default() {
             println!("cargo:warning={}", warning.to_string().replace('\n', " "));
@@ -194,7 +240,7 @@ pub fn bake<D: DataSource>(
         Some(&grants),
         None,
         host_work,
-        crate::compat::Sources::compiled(&plan, map.as_ref(), graph),
+        crate::compat::Sources::compiled(&plan, map.as_ref(), sources),
     )
     .unwrap_or_else(|e| panic!("compatibility id: {e}"));
     drop((plan, map));

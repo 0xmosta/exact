@@ -177,16 +177,29 @@ pub(crate) fn emit(
             }
         }
     }
-    let inputs = compiled.map_or_else(
-        || contract::source_graph(&app.join("app.contract")),
-        |s| s.graph,
-    );
-    graph["contractSources"] = json!(inputs
-        .sources
-        .into_iter()
-        .map(|s| s.path)
-        .filter(|p| p.is_absolute() && p.extension().is_some_and(|ext| ext == "contract"))
-        .collect::<Vec<_>>());
+    // Handwritten Rust and TypeScript builds reach the receipt without the generated host's scan.
+    let contract_sources = match compiled {
+        Some(compiled) => compiled.contract_sources,
+        None => {
+            // A handwritten build can supply app.plan without an app.contract.
+            let main = app.join("app.contract");
+            let present = main
+                .try_exists()
+                .map_err(|e| format!("{}: {e}", main.display()))?;
+            crate::host::watch_app(
+                app,
+                manifest,
+                present.then_some(main.as_path()),
+                false,
+                |_| (),
+            )?
+            .0
+        }
+    };
+    graph["contractSources"] = json!(contract_sources.app);
+    if !contract_sources.watch.is_empty() {
+        graph["watchContractSources"] = json!(contract_sources.watch);
+    }
     std::fs::write(out.join("artifacts.json"), graph.to_string()).map_err(|e| e.to_string())?;
     compat.target = target.into();
     compat.embedded = json!({"seq":0,"plan":plan_card,"assets":assets,"entryDigest":null,
@@ -1329,6 +1342,8 @@ fn hash(bytes: &[u8]) -> String {
 mod launch;
 #[cfg(test)]
 mod launch_tests;
+#[cfg(all(test, unix))]
+mod plist_tests;
 #[cfg(test)]
 mod sources_tests;
 #[cfg(test)]

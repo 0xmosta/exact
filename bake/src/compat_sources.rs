@@ -1,4 +1,5 @@
 use super::{compatibility_id_inner, Compat};
+use crate::host::ContractSources;
 use contract::Manifest;
 use std::path::Path;
 
@@ -119,17 +120,21 @@ pub(crate) struct Sources<'a> {
 pub(crate) struct Compiled<'a> {
     pub plan: &'a exact_plan::Plan,
     pub map: Option<&'a contract::SourceMap>,
-    pub graph: contract::SourceGraph,
+    pub contract_sources: ContractSources,
 }
 
 impl<'a> Sources<'a> {
     pub(crate) fn compiled(
         plan: &'a exact_plan::Plan,
         map: Option<&'a contract::SourceMap>,
-        graph: contract::SourceGraph,
+        contract_sources: ContractSources,
     ) -> Self {
         Self {
-            compiled: Some(Compiled { plan, map, graph }),
+            compiled: Some(Compiled {
+                plan,
+                map,
+                contract_sources,
+            }),
             ..Self::default()
         }
     }

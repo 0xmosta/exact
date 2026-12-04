@@ -25,6 +25,174 @@ impl Drop for App {
 }
 
 #[test]
+fn cargo_rebakes_the_watch_entry_and_its_import_for_generated_hosts() {
+    check_watch_rebake(
+        "cargo_rebakes_the_watch_entry_and_its_import_for_generated_hosts",
+        true,
+    );
+}
+
+#[test]
+fn cargo_rebakes_the_watch_entry_and_its_import_for_handwritten_hosts() {
+    check_watch_rebake(
+        "cargo_rebakes_the_watch_entry_and_its_import_for_handwritten_hosts",
+        false,
+    );
+}
+
+fn check_watch_rebake(test: &str, generated: bool) {
+    if std::env::var_os("EXACT_TEST_WATCH_BAKE").is_some() {
+        println!(); // Start the first Cargo directive on its own line after libtest's output.
+        if generated {
+            exact_bake::host::bake(
+                "ios",
+                "",
+                &exact_bake::host::Shape::APP,
+                (),
+                false,
+                "()",
+                "()",
+                |_| Some(String::new()),
+            );
+        } else {
+            let app = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap());
+            let out = PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
+            let target = std::env::var("TARGET").unwrap();
+            println!("cargo:rerun-if-changed=app.json");
+            let source = app.join("app.contract");
+            let plan = if source.exists() {
+                contract::compile_path(&source).unwrap()
+            } else {
+                contract::compile("component App\n  view\n    text \"PREBUILT\"\n").unwrap()
+            };
+            let baked = contract::bake(plan, ()).unwrap();
+            std::fs::write(out.join("app.plan"), baked.encode()).unwrap();
+            let manifest = contract::Manifest::read(&app).unwrap();
+            exact_bake::compatibility_id(&app, "ios", &target, &manifest, Some(""), false).unwrap();
+        }
+        return;
+    }
+
+    let mut app = App::new(test);
+    app.0 = app.0.canonicalize().unwrap();
+    app.write(
+        "Cargo.toml",
+        "[workspace]\n[package]\nname = 'watch-fixture'\nversion = '0.0.0'\nedition = '2021'\n[lib]\npath = 'lib.rs'\n",
+    );
+    app.write("lib.rs", "");
+    // Reuse this binary as the baker so the fixture only compiles its own crate.
+    app.write(
+        "build.rs",
+        &format!(
+            r#"fn main() {{
+                let status = std::process::Command::new({:?})
+                    .args(["--exact", "{test}", "--nocapture"])
+                    .env("EXACT_TEST_WATCH_BAKE", "1")
+                    .status().unwrap();
+                assert!(status.success());
+            }}"#,
+            std::env::current_exe().unwrap(),
+        ),
+    );
+    let manifest = r#"{"app":{"id":"com.exact.watch-fixture","name":"Watch fixture"},"rust":false,"deploy":{"store":{"ios":"0"}}}"#;
+    let mut with_watch: Value = serde_json::from_str(manifest).unwrap();
+    with_watch["watch"] = serde_json::json!({"source":"wrist.contract","component":"Watch"});
+    app.write("app.json", &with_watch.to_string());
+    let main = app.write(
+        "app.contract",
+        "component App\n  view\n    text \"PHONE\"\n",
+    );
+    std::fs::create_dir_all(app.0.join("node_modules/@fixture/caption")).unwrap();
+    let package = app.write(
+        "node_modules/@fixture/caption/package.json",
+        r#"{"name":"@fixture/caption","exports":"./caption.contract"}"#,
+    );
+    let watch_source = |text: &str| {
+        format!("use Caption from \"@fixture/caption\"\ncomponent Watch\n  view\n    view\n      text \"{text}\"\n      Caption()\n")
+    };
+    let caption_source = |text: &str| format!("component Caption\n  view\n    text \"{text}\"\n");
+    let watch = app.write("wrist.contract", &watch_source("WATCH_BEFORE"));
+    let caption = "node_modules/@fixture/caption/caption.contract";
+    app.write(caption, &caption_source("CAPTION_BEFORE"));
+
+    let build = || {
+        let output = Command::new(env!("CARGO"))
+            .args(["build", "--offline", "-vv", "--message-format=json"])
+            .current_dir(&app.0)
+            .env("CARGO_TARGET_DIR", app.0.join("target"))
+            .env("EXACT_ASSET_ROOTS", "")
+            .env("EXACT_UPDATE_TRUST", "development")
+            .env_remove("EXACT_BAKE_OUTPUT")
+            .env_remove("EXACT_RUST_BUNDLE")
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert!(output.status.success(), "{stderr}");
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        let out = stdout
+            .lines()
+            .filter(|line| line.starts_with('{'))
+            .map(|line| serde_json::from_str::<Value>(line).unwrap())
+            .find(|line| line["reason"] == "build-script-executed")
+            .expect("Cargo must report the build script's output directory");
+        let directives = stdout
+            .lines()
+            .filter_map(|line| line.strip_prefix("[watch-fixture 0.0.0] cargo:"))
+            .map(str::to_owned)
+            .collect::<std::collections::BTreeSet<_>>();
+        (PathBuf::from(out["out_dir"].as_str().unwrap()), directives)
+    };
+    let assert_text = |out: &Path, expected: &str| {
+        let plan = exact_plan::Plan::decode(&std::fs::read(out.join("plans/watch.plan")).unwrap())
+            .unwrap();
+        assert!(
+            plan.strings.iter().any(|text| text == expected),
+            "watch plan lacks {expected}"
+        );
+    };
+    let changed = |path: &Path| format!("rerun-if-changed={}", path.display());
+    let (out, mut watch_directives) = build();
+    assert_text(&out, "WATCH_BEFORE");
+    assert_text(&out, "CAPTION_BEFORE");
+    app.write("wrist.contract", &watch_source("WATCH_AFTER"));
+    assert_text(&build().0, "WATCH_AFTER");
+    app.write(caption, &caption_source("CAPTION_AFTER"));
+    assert_text(&build().0, "CAPTION_AFTER");
+    for _ in 0..2 {
+        assert!(build().1.is_empty(), "Cargo reran the unchanged bake");
+    }
+
+    assert!(watch_directives.contains(&changed(&watch)));
+    assert!(watch_directives.contains(&changed(&app.0.join(caption))));
+    assert!(watch_directives.contains(&changed(&package)));
+    let graph: Value =
+        serde_json::from_slice(&std::fs::read(out.join("artifacts.json")).unwrap()).unwrap();
+    assert_eq!(graph["contractSources"], serde_json::json!([main]));
+    assert_eq!(
+        graph["watchContractSources"],
+        serde_json::json!([app.0.join(caption), watch])
+    );
+    app.write("app.json", manifest);
+    app.write("app.contract", &watch_source("WATCH_AFTER"));
+    let (_, app_directives) = build();
+    assert!(app_directives.contains(&changed(&main)));
+    watch_directives.remove(&changed(&watch));
+    assert_eq!(watch_directives, app_directives);
+
+    if !generated {
+        std::fs::remove_file(&main).unwrap();
+        assert!(
+            !build().1.is_empty(),
+            "removing app.contract must trigger a bake"
+        );
+        assert!(
+            build().1.is_empty(),
+            "Cargo reran the bake without app.contract"
+        );
+    }
+}
+
+#[test]
 fn help_succeeds_without_reading_or_changing_files() {
     let app = App::new("help");
     for command in [None, Some("compat")] {

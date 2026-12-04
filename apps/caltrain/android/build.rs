@@ -12,7 +12,6 @@ fn main() {
     if exact_bake::host::take_android_linked(&[]).unwrap_or_else(|e| panic!("Android bake: {e}")) {
         return;
     }
-    contract::rerun_if_changed(std::path::Path::new("../app.contract"));
     let plan = match contract::compile_path(std::path::Path::new("../app.contract")) {
         Ok(p) => p,
         Err(e) => panic!("app.contract:{e}"),

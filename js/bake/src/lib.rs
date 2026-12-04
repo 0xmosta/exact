@@ -477,8 +477,6 @@ fn build_sources(
             }
         }
     }
-    // And the Contract libraries the app uses, wherever they are installed.
-    contract::rerun_if_changed(&root.join("app.contract"));
     Ok(())
 }
 

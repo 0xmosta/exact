@@ -1055,8 +1055,9 @@ export function receiptChanges(receipt, app, { hashed = false, launch, retained 
   // (LLP 1116.008 D2): the build's own start bounds it, else (an older receipt) the receipt's time.
   const since = Math.min(statSync(receipt).mtimeMs, Date.parse(started) || Infinity);
   // A Contract file the build did not compile (one no `use` reaches) is no input of it; a receipt without the list keeps all.
-  const compiled = build?.graph?.contractSources;
-  const ignored = notBuildInput(app.dir, shaderWatchRoots(app), compiled?.length ? new Set(compiled.map(path => resolve(path))) : null);
+  const { contractSources, watchContractSources } = build?.graph ?? {};
+  const compiled = new Set([...(contractSources ?? []), ...(watchContractSources ?? [])].map(path => resolve(path)));
+  const ignored = notBuildInput(app.dir, shaderWatchRoots(app), compiled.size ? compiled : null);
   // A game's proof, pins and helper scripts are not native inputs either
   // (game/proof.mjs shares gameNonInput). A non-game keeps every real source.
   const game = path => Boolean(app.manifest?.game) && gameNonInput(relative(app.dir, path));
