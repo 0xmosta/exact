@@ -108,13 +108,12 @@ test or drive to investigate; it does not add another blocking check.
   - A drive or an authored test: `clock settle` or `clock data` for what the
     app has in flight. A stream counts as landed when its first mapped value
     commits (LLP 1016.000 D5), so for state a protocol reaches later (a socket's
-    READY after its HELLO) write `clock until state <path> == <literal> within <ms>`, not
-    `clock +N real`: the clock stays frozen while it polls `state` on real
-    time, and a miss fails naming the last value. A task due a commit later
-    (`after(1, …)`) is reached for certain by `clock +1`: `clock data` fires no
-    timer, and `clock settle` fires one only if an input or an answer armed it or
-    it lies on the way to a motion's end. After a `reload` or a navigation, step
-    `clock +1`.
+    READY after its HELLO) use `clock until state <path> == <literal> within <ms>`.
+    The clock stays frozen while it polls `state` on real time, and a miss
+    names the last value. `clock data` lands replies at the current virtual
+    time and leaves timers pending. `clock settle` can advance to an
+    `after(1, …)` task even when it was armed at mount and no motion is running.
+    Use `clock +N` to advance to a timer's due time directly.
 - **Poll only when nothing notifies, and poll cheaply.** Every 50–100 ms, with a
   limit of tens of seconds that only stops hanging tests. A shorter interval can
   be considered for state that is cheap to read in the test's own process, when
@@ -131,6 +130,29 @@ test or drive to investigate; it does not add another blocking check.
 - **Keep waits simple.** A wait reads as one condition and one bound. If
   observing an event needs a new hook, the hook is small and read-only (for
   example `Module::storage_in_flight`).
+
+`clock settle` can advance virtual time for the host's motion. The amount
+can differ across hosts. For an exact time after settling in a host-driven
+test, seek forward to a time in milliseconds since launch.
+
+```text
+  clock settle
+  clock 30000
+```
+
+Choose a seek that issues no mutation requests if the next step needs to read
+the exact time. The test driver adds 1 ms per mutation request after each step,
+including requests issued by timers during a seek. The headless semantics
+verifier checks the test prefix before an absolute `clock` step.
+
+The host measurements below use a 200 ms opacity transition, two sheet
+entrances and immediate source replies.
+
+| Host | `clock settle` for opacity | `clock settle` per sheet | `clock data` |
+| --- | --- | --- | --- |
+| Web JS | 200 ms | 400 ms | 0 ms |
+| Web wasm | 200 ms | 400 ms | 0 ms |
+| Headless Linux | 200 ms | 0 ms | 0 ms |
 
 On iOS, `background 1000` in a drive or an authored test opens Settings,
 waits one second after the app reports leaving the foreground, and brings

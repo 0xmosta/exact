@@ -8116,9 +8116,9 @@ wait with `clock until state <path> == <literal> within <ms>`: real time with th
 until it equals the literal; a miss fails naming the last value. The literal is JSON, compared whole: a string
 in double quotes, a number, true, false, null or a list of those (`== "READY"`, `== []`, `== ["a", 1]`); the parser refuses
 anything else.
-`clock settle` also runs the clock to where the last running finite, unpaused
-transition or animation ends, firing the timers due on the way, so a test on a timer's grid moves with it,
-and on past a task due a commit later (`after(1, …)`, which an input or an answer armed) until none is.
+`clock settle` can advance virtual time for running finite, unpaused transitions
+and animations, firing timers due on the way. It can also advance to a task
+due within 1 ms, including one armed at mount (`after(1, …)`).
 `clock data` takes clock ownership, including after `--timing platform`: it freezes
 platform timing at the current instant and leaves the clock held after the reply.
 It lands data without moving that clock: the data module's activation and
@@ -8399,15 +8399,12 @@ A failed expect names any resource that
 failed, and why; with no input before it, the requests still in flight (the boot's
 own, or what a `clock +N` left on real time). An input step ends with what it settled: an answer the data
 module gave in the input's turn, and its mutation's `then`, are there for the
-next step. Otherwise the clock stands still between steps: a reply on real time
-(a store's, the network's) or a transition an input started lands at a `clock`
-step, so `clock settle` before the `expect` that depends on it. Storage work that
-has answered by the end of a web input may still be pending on iOS, macOS or
-Linux: before a later step depends on its reply or its mutation's `then`, use
-`clock data` (or `clock settle`, if motion should finish too). A timer
-(`after`, `every(ms)`) fires when the clock reaches or passes its time: `clock
-settle` fires it only if it reaches it while advancing to a motion's end, so
-move to it with `clock +N` (a `task … after(1, restore)` needs `clock +1`).
+next step. Storage work that has answered by the end of a web input may still
+be pending on iOS, macOS or Linux. Use `clock data` to land pending replies and
+run their `then` actions at the current virtual time. Use `clock settle` before
+an `expect` that depends on motion having settled. It can also advance to a task
+due within 1 ms, even if the task was armed at mount and no motion is running.
+Use `clock +N` to advance to a timer's due time directly.
 `type "id" key "Name"`
 focuses the target if it takes the focus (else leaves the focus where it is)
 and presses the key as a keyboard would on every host: its `key` handlers,

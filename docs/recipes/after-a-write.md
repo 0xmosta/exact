@@ -85,5 +85,5 @@ test "a refused add keeps its text and says why; the next one clears it"
 The module has no clock or randomness: a write that dates or rolls is sent
 `time.epochAtZero + performanceNow()` and `time.seed` (`exactTime()`), the seed mixed
 with what the write changes. A row seeded at install sorts by its given stamp until a write
-restamps it. The agent's clock stands still at 2026-01-01 until `clock +N`: step it
-between a test's writes, or they tie.
+restamps it. In an authored test, the driver advances the clock by 1 ms per mutation
+request after each step.

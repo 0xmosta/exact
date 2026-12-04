@@ -1,7 +1,7 @@
 # Recipe: tests
 
 `app.test.contract` drives `testId`s (`bun exact.mjs test web`, `test ios`, `verify`).
-Each test clears storage and awaits data. [Groceries](../start-here.md).
+Tests clear storage and await data. [Groceries](../start-here.md).
 
 ```contract-test
 test "a duplicate stays a draft and the list survives reload"
@@ -19,30 +19,40 @@ test "a duplicate stays a draft and the list survives reload"
 
 | Step | What it does |
 | --- | --- |
-| `tap "id"` (`… contextmenu`) | Press or long-press. `tap "Milk"` matches text/label. Disabled controls fail. |
-| `type "id" "text"`, `type "id" key "Enter"` | Set a select, date (`"2026-10-10"`) or checkbox (`"true"`), or press a key. |
-| `tap "@browser" dismissed`, `type "@date" "…"` | Answer a held device/package ticket by capability or target. |
+| `tap "id"` (`… contextmenu`) | Press or long-press by ID, text or label. Disabled controls fail. |
+| `type "id" "text"`, `type "id" key "Enter"` | Set a value or press a key. Dates use `"2026-10-10"`, checkboxes `"true"`. |
+| `tap "@browser" dismissed`, `type "@date" "…"` | Answer a held ticket by capability or target. |
 | `expect text "id" == "…"` | Text, then value, then descendants' text. |
 | `expect tree has "id"` (`missing`) · `expect disabled "id"` (`enabled`) · `expect focused "id"` · `expect state draft == ""` | In tree · disabled · focused · state value. |
-| `clock data` · `clock settle` · `clock +5000` · `reload` | Land replies · end transitions · step virtual time · reload on same store and date. |
-| `tap "intro" drag 0 -170 over 400 hold 200` | Android drags from hit, releasing at 600 ms on agent clock. |
-| `rotate <orientation>` | Wait for iOS simulator turn ([driving iOS](ios-driving.md)). |
-| `back` | Platform Back cancels a dialog, dismisses a sheet or pops a route. |
+| `clock data` · `clock settle` · `clock +5000` · `reload` | Land replies · end transitions · add 5 s · reload with same store and date. |
+| `tap "intro" drag 0 -170 over 400 hold 200` | Drag on Android and release at 600 ms. |
+| `rotate <orientation>` | [Turn the iOS simulator](ios-driving.md). |
+| `back` | Cancel a dialog, dismiss a sheet or pop a route. |
 | `presence allow` (`cancel`, `fail`, `lockout`, `invalidated`) | Answer the user-presence prompt. |
 | `fail`, `pass`, `hold`, `release fetch` · `drop stream` | Fail · clear · park/release · end streams. |
 | `answer fetch`, `answer stream`, `pass stream`, `answer source` | HTTP (`with 200 {…}`), streams (`event`/`bytes`/`end`/`fail`), or source answers. |
-| `request POST "/items" {…} as grace expect 409` | Write via [app server](rest-backend.md#where-the-server-lives) (empty per test; 2xx or `expect N`). |
+| `request POST "/items" {…} as grace expect 409` | Use the [app server](rest-backend.md#where-the-server-lives), empty per test. |
 | `size 390x844`, `at "/item/7#moves"`, `epoch`, `time-zone`, `locale`, `seed`, `before data` | Start a test or file. |
 
 [Grammar and limits](../contract-grammar.md#authored-tests).
 
-`expect state` takes `==`, `!=`, `>=`, `<=` or `in 0 1` against literals or `state <path>`. Use `clock data` before reading a reply (iOS needs it); `clock settle` after a sheet, alert or push. Test refusals. Pin `epoch`, `time-zone`. Name screens. Open a tab first. Avoid real-time waits.
+`expect state` compares literals or `state <path>` with `==`, `!=`, `>=`,
+`<=` or `in 0 1`. Pin `epoch` and `time-zone`. Test refusals. Open a tab first.
+
+`clock data` lands replies at the current time. `clock settle` can advance
+virtual time for host motion. For an exact time in a host-driven test,
+seek forward in ms since launch without issuing mutation requests.
+
+```text
+  clock settle
+  clock 30000
+```
 
 ## Before you call it done
 
-`verify` checks launch, test ends, relaunch light/dark on web & iOS (`verify ios <glob>`, `--duo none`; end full).
-Check alerts at largest text; `squeezed` scrollers report port/content extents.
-Web reloads flag changed saved values; `aria-invalid` marks drafts.
-End a test per screen. Shots: `.exact/verify/`.
+`verify` checks launch, test ends and light/dark relaunch on web and iOS
+(`verify ios <glob>`, `--duo none`; end full). End a test per screen. Shots are in `.exact/verify/`.
+Check alerts at largest text. `squeezed` reports scroller extents.
+Web reloads flag changed saved values. `aria-invalid` marks drafts.
 `app.json`: `"verify": {"accept": [{"finding": "contrast", "node": "<testId>", "why": "…"}]}`.
 `agent web --storage s1 …` keeps its store.

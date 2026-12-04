@@ -1623,12 +1623,10 @@ painted dialog) is refused: `view <id> is inert under the open modal dialog`. Se
 dialog has closed, the same `tap` runs.
 An input step ends with what it settled (an answer given in the input's turn,
 and its mutation's `then`; on a native host, not one given while another
-answer's storage is in flight, LLP 1097); otherwise the clock stands still between steps:
-what an input starts (a reply on real time, a transition) lands at a `clock`
-step, as `clock settle` (or `clock data`, which lands replies and their `then`s
-without moving the clock); a timer fires when the clock reaches or passes its time
-(`clock +N`), and `clock settle` fires one only if it reaches it while advancing
-to a motion's end.
+answer's storage is in flight, LLP 1097). Use `clock data` to land pending
+replies and run their `then` actions at the current virtual time. `clock settle`
+can advance virtual time for motion and can reach a task due within 1 ms even
+without motion. Use `clock +N` to advance to a timer's due time directly.
 `expect text` reads the node's text, else a control's value (a `select`'s chosen
 value, not its options), else its descendants' text in order (a button's label),
 else a field's value: the text in its editor, which is not its bound `value`
