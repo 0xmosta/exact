@@ -1,4 +1,4 @@
-import { host, root, views, authoredDisabled, motion, focusAutofocus, messageFrames, retiredViews, writeIn, now, moduleReady, messageViews, focus, compositionFlush, composing, heldValues, markupPending, iframeLoading, frameNav, loadAfterPaint, log, documentsGlue, agentMode, picker, inflight, encoder, keyChord } from "../glue.js";
+import { host, root, views, authoredDisabled, motion, focusAutofocus, messageFrames, retiredViews, writeIn, now, moduleReady, messageViews, focus, compositionFlush, composing, heldValues, markupPending, iframeLoading, frameNav, loadAfterPaint, log, documentsGlue, agentMode, picker, inflight, encoder, keyChord, notifyKeyboardGeometry } from "../glue.js";
 import { guestMessageAuthorized, scrollDrag, pageScroller, scrollPort, sourceField, controlEvent, onSelection, inertAncestor } from "../navigation.js";
 import { send } from "./commit.js";
 import { writeValue, syncMarkup, imageEvents } from "./views.js";
@@ -18,6 +18,7 @@ export function setInputReady(ready) {
   if (ready) {
     motion.commit();
     focusAutofocus();
+    notifyKeyboardGeometry();
   }
 }
 function ensureMessageListener() {

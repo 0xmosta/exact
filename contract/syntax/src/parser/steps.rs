@@ -173,6 +173,7 @@ impl Parser {
                 Step::Rotate { .. } => Some("`rotate` waits for the scene on the wall clock, so it cannot run in a `perf` block".to_string()),
                 Step::Fold { .. } => Some("`fold` waits for the simulator hinge on the wall clock, so it cannot run in a `perf` block".to_string()),
                 Step::Background { .. } => Some("`background` waits on iOS and the wall clock, so it cannot run in a `perf` block".to_string()),
+                Step::AwaitKeyboard { .. } => Some("`await keyboard` waits on the wall clock, so it cannot run in a `perf` block".to_string()),
                 Step::Session { .. } => Some("a `perf` block measures one session's work: put `session` before the block".to_string()),
                 // `clock +N real`, `clock held` and `clock until` let real
                 // time pass while the agent's clock stands.
@@ -838,6 +839,8 @@ impl Parser {
                 }
                 Step::Background { ms: ms as u32, span }
             }
+            "keyboard" => self.keyboard_step(span)?,
+            "await" => self.await_step(span)?,
             "clock" => {
                 let arg = match self.peek_kind().clone() {
                     TokenKind::Ident(w) if w == "settle" || w == "data" => {
@@ -1365,7 +1368,7 @@ impl Parser {
                 return Err(SyntaxError {
                     id: "syntax-expected-step",
                     message: format!(
-                    "expected `tap`, `scroll`, `type`, `pick`, `authorize`, `presence`, `clock`, `fold`, `rotate`, `resize`, `reload`, `close`, `back`, `session`, `screenshot`, `prefer`, `request`, `expect`, or a launch line (`size`, `epoch`, `time-zone`, `locale`, `seed`, `signed-in`, `secret`, `stored`, `fresh`, `before data`), found `{other}`"
+                    "expected `tap`, `scroll`, `type`, `pick`, `authorize`, `presence`, `clock`, `fold`, `rotate`, `keyboard`, `await`, `resize`, `reload`, `close`, `back`, `session`, `screenshot`, `prefer`, `request`, `expect`, or a launch line (`size`, `epoch`, `time-zone`, `locale`, `seed`, `signed-in`, `secret`, `stored`, `fresh`, `before data`), found `{other}`"
                 ),
                     span,
                 })

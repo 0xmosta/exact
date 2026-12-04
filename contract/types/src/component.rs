@@ -759,6 +759,7 @@ pub(crate) fn handler_attr(name: &str) -> bool {
             | "stop"
             | "navigate"
             | "historyswipe"
+            | "keyboardgeometrychange"
             | "currententrychange"
             | "navigatesuccess"
             | "navigateerror"

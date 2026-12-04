@@ -376,6 +376,7 @@ async function bootNow(bytes, assets = host.devAssets, current = () => true, mod
   shaderCommit?.();
   // Tear down without yielding; ownership guards refuse retired views.
   host.incarnation += 1;
+  host.announcedKeyboard = 0;
   globalThis.exact.generation = host.incarnation;
   // A queued surface belongs to the plan that named it. The GPU device may
   // finish loading across a reload; no old surface request may join the new

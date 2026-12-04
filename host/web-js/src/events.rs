@@ -94,6 +94,8 @@ pub(crate) fn binder(event: EventKind) -> Option<&'static str> {
         | EventKind::Navigateerror => Some("onFrameNavigation"),
         // @ref LLP 1020.002 D7 — a capture's `FrameCapture`, always refused on the web.
         EventKind::Capture => Some("onFrameCapture"),
+        // @ref LLP 1039 D11 — the root `main` hears `keyboardgeometrychange` after D9 commits.
+        EventKind::Keyboardgeometrychange => Some("onKeyboardGeometry"),
         _ => None,
     }
 }
@@ -149,6 +151,7 @@ mod tests {
             Navigatesuccess,
             Navigateerror,
             Capture,
+            Keyboardgeometrychange,
             Load,
             Error,
         ] {

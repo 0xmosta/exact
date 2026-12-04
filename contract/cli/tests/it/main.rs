@@ -166,6 +166,7 @@ mod insets;
 mod instance;
 mod instance_work;
 mod intersect;
+mod keyboard_geometry;
 mod keyframes;
 mod keyup;
 mod language_model;

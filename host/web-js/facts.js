@@ -74,13 +74,18 @@ export function viewport(readers) {
   // @ref LLP 1063 D6 — a resize takes new boxes without animating, what the app commits to answer it included
   const size = () => `${innerWidth}x${innerHeight}`;
   let told = `${atBoot.width}x${atBoot.height}`;
-  const changed = again("exactViewport", "viewport", () => told !== (told = size()));
+  const changed = () => {
+    if (rt.deferForReplacement(changed)) return;
+    const ok = asShown(pageShown(), () => commit(() => { for (const r of Resources) if (r.source === "exactViewport") R(r); }, "viewport", undefined, told !== (told = size())));
+    if (ok !== false) rt.notifyKeyboardGeometry?.();
+  };
   addEventListener("resize", changed);
   globalThis.visualViewport?.addEventListener("resize", changed);
   onKeyboard(changed, globalThis, atBoot.keyboardHeight); // LLP 1039 D9
   onPreferences(changed);
   onFold(changed);
   viewportChanged = changed;
+  (globalThis.exact ??= {}).keyboardChanged = changed;
   shareReporter();
   // The agent's `prefer` fold group (LLP 1078 D7): an empty one re-reads the browser, a filled one is the substitute,
   // re-answered when the agent announces it (`FOLD_EVENT`, which `onFold` hears) once its whole `prefer` is applied.

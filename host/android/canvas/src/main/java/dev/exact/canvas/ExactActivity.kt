@@ -122,8 +122,10 @@ open class ExactActivity : Activity() {
     /** The process's gamepads ([Pads]): every key and motion event is offered to them first. */
     private val pads: Pads get() = Pads.attach(this)
 
-    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean =
-        pads.key(event, requests.padInput) || super.dispatchKeyEvent(event)
+    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+        hadSessionInput = true
+        return pads.key(event, requests.padInput) || super.dispatchKeyEvent(event)
+    }
     override fun dispatchGenericMotionEvent(event: android.view.MotionEvent): Boolean =
         pads.motion(event, requests.padInput) || super.dispatchGenericMotionEvent(event)
     override fun onEnterAnimationComplete() {
@@ -134,6 +136,7 @@ open class ExactActivity : Activity() {
         private set
     /** Every touch of the window, seen by a drag out of the app first ([DragOut.touched]). */
     override fun dispatchTouchEvent(event: android.view.MotionEvent): Boolean {
+        hadSessionInput = true
         when (event.actionMasked) {
             android.view.MotionEvent.ACTION_DOWN -> windowTouch = true
             android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> windowTouch = false
@@ -223,6 +226,11 @@ open class ExactActivity : Activity() {
         // here (D3.3).
         root.setOnApplyWindowInsetsListener { _, insets -> window(insets); insets }
         root.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> window() }
+        root.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: View) { keyboardGeometry?.onWindowAttached() }
+            override fun onViewDetachedFromWindow(v: View) { keyboardGeometry?.onWindowDetached() }
+        })
+        syncKeyboardGeometryCallback()
         // A freeform window can move without laying out its children again.
         val location = IntArray(2)
         root.viewTreeObserver.addOnPreDrawListener {
@@ -621,15 +629,69 @@ open class ExactActivity : Activity() {
 
     private var loopNotice: DevLoop.Notice? = null
 
+    private var hostWantsKeyboardResting = false
+    private var bootChromeSeen = false
+    private var hadSessionInput = false
+    private var keyboardGeometry: KeyboardGeometryTracker? = null
+
     /** Tell the host the keyboard as its inset animation moves it, which the inset dispatch gives only at its ends (LLP
-     * 1123 D7), while this reader reads. Activation (stage 5) calls it: registering an inset animation callback changes
-     * how Android runs the keyboard's animation, so no shipping reader registers one before then. */
+     * 1123 D7), while this reader reads. On API 31+ LLP 1039 D11 manages the `WindowInsetsAnimation.Callback` lazily:
+     * installed only while the app hears `keyboardgeometrychange`, a drive runs (from its start), or an owner follows
+     * the keys, and removed when nothing does. */
     internal fun followKeyboard() {
+        if (Build.VERSION.SDK_INT >= 31) {
+            hostWantsKeyboardResting = true
+            syncKeyboardGeometryCallback()
+            return
+        }
         if (Build.VERSION.SDK_INT < 30) return
         root.setWindowInsetsAnimationCallback(KeyboardProgress { depth ->
             if (stopped || !reads()) return@KeyboardProgress
             view.owner?.keyboardProgress(depth) ?: Native.keyboardProgress(depth)
         })
+    }
+
+    internal fun keyboardGeometryDragStart() {
+        keyboardGeometry?.onControlledDragStart()
+    }
+
+    internal fun keyboardGeometryDragEnd() {
+        keyboardGeometry?.onControlledDragEnd()
+    }
+
+    private fun syncKeyboardGeometryCallback() {
+        if (Build.VERSION.SDK_INT < 31 || !::root.isInitialized) return
+        val want = hostWantsKeyboardResting || agentCarried() || driver is AgentDrive
+        val tracker = keyboardGeometry ?: KeyboardGeometryTracker(
+            onMotion = { windowToken, generation, unknown ->
+                if (!stopped && reads()) {
+                    view.owner?.keyboardMotion(windowToken, generation, unknown)
+                        ?: try { Native.keyboardMotion(windowToken, generation, unknown) } catch (_: UnsatisfiedLinkError) {}
+                }
+            },
+            onRestingSample = { windowToken, generation, imeBottomPx, seedSilent ->
+                if (!stopped && reads()) {
+                    view.owner?.keyboardResting(windowToken, generation, imeBottomPx, seedSilent)
+                        ?: try { Native.keyboardResting(windowToken, generation, imeBottomPx, seedSilent) } catch (_: UnsatisfiedLinkError) {}
+                }
+            },
+            onProgressDepth = { depth ->
+                if (!stopped && reads()) {
+                    view.owner?.keyboardProgress(depth) ?: Native.keyboardProgress(depth)
+                }
+            },
+            readCurrentImeBottomPx = {
+                if (!root.isAttachedToWindow) null
+                else root.rootWindowInsets?.getInsets(android.view.WindowInsets.Type.ime())?.bottom
+            },
+        ).also {
+            keyboardGeometry = it
+            if (root.isAttachedToWindow) it.onWindowAttached()
+        }
+        val lateInstall = bootChromeSeen || hadSessionInput
+        if (tracker.setInstalled(want, lateInstall)) {
+            root.setWindowInsetsAnimationCallback(if (want) KeyboardGeometryCallback(tracker) else null)
+        }
     }
     private lateinit var root: Root
 
@@ -721,14 +783,18 @@ open class ExactActivity : Activity() {
             else placement.bounds.width() to placement.bounds.height()
         val density = Device.scale(this)
         val edges = geometry(insets, placement)
+        val imeBottom = edges[10]
+        if (imeBottom > 0) hadSessionInput = true
         loopNotice?.place(maxOf(edges[0], edges[4]), maxOf(edges[1], edges[5]))
         val now = Triple(size, density, edges.toList())
-        if (now == toldWindow) return
-        toldWindow = now
-        view.deviceScale = density
-        val owner = view.owner
-        if (owner != null) owner.window(size.first, size.second, density, edges)
-        else { Native.window(size.first, size.second, density, edges); view.invalidate() }
+        if (now != toldWindow) {
+            toldWindow = now
+            view.deviceScale = density
+            val owner = view.owner
+            if (owner != null) owner.window(size.first, size.second, density, edges)
+            else { Native.window(size.first, size.second, density, edges); view.invalidate() }
+        }
+        keyboardGeometry?.onWindowInsetsApplied(imeBottom)
     }
 
     /** What the host says to draw around the page ([Native.chrome]): the page's place in the window (x, y, width and
@@ -736,7 +802,13 @@ open class ExactActivity : Activity() {
      * edges it keeps out of, which is the window's background; the two bars' icon appearances; and whether the bars
      * give way to the page (LLP 1105 D7). */
     private fun chrome(c: IntArray) {
-        loopNotice?.show(c[5] ushr 3)
+        loopNotice?.show((c[5] ushr 3) and 0x7)
+        val wantResting = (c[5] and (1 shl 6)) != 0
+        if (wantResting != hostWantsKeyboardResting || !bootChromeSeen) {
+            hostWantsKeyboardResting = wantResting
+            syncKeyboardGeometryCallback()
+            bootChromeSeen = true
+        }
         for (child in listOfNotNull<View>(view, natives ?: return, fields)) {
             child.layoutParams = FrameLayout.LayoutParams(c[2], c[3]).apply {
                 gravity = android.view.Gravity.TOP or android.view.Gravity.LEFT

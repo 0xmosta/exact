@@ -599,6 +599,14 @@ impl Lowerer<'_> {
                 );
             }
         }
+        // @ref LLP 1039 D11 — only the root `main` hears `keyboardgeometrychange`.
+        if has(&["keyboardgeometrychange"]) && !(first && tag == "main") {
+            return err(
+                "lower-keyboardgeometrychange-root",
+                "`keyboardgeometrychange` belongs to the root `main`",
+                *span,
+            );
+        }
         crate::aspect_fit::check(first, expanded, *span)?;
         crate::overscan::check(first, expanded)?;
         // @ref LLP 1121 D8 — the state parts, folded or recorded.

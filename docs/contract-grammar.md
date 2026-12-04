@@ -1289,7 +1289,13 @@ sets the top, right, bottom and left safe-area insets for CSS `env()` and
 `exactViewport()`, even at the same viewport size. Each inset is a whole number
 from 0 to 10,000 CSS pixels. Starting a fresh session clears the override.
 Native hosts use the device's insets. Folds (`posture`, `segments`, `gap`) and mode
-pins require a drive. Defaults
+pins require a drive. `keyboard height <points>` sets a synthetic resting keyboard overlap
+in logical points (0 up) and commits it through `exactViewport().keyboardHeight` before
+delivering `keyboardgeometrychange` if it changed; `keyboard height clear` restores the
+host's own keyboard geometry. `await keyboard overlap` and `await keyboard no overlap` wait
+on iOS Simulator and Android API 31+ for the current generation's resting overlap to be
+above zero or zero (5 s bound, refused inside `perf` blocks, and failing immediately naming
+`keyboard height` on hosts with no resting samples). Defaults
 merge by resolved fact name, so aliases override each other; duplicate leading
 lines for one fact are errors. A bad name or value fails that test at its line.
 A package substitute uses the drive's key `<extension>.<name>[#<import-path>]`.
@@ -2552,6 +2558,7 @@ its `href` without reaching an ancestor's `press` handler.
 | Zero or one `AtomEvent` (the action takes it or leaves it) | `atompress`, on a node with `atoms=` ([inline atoms](#inline-atoms-atom-atoms-atomfaces-atompress)) |
 | Zero or one frame record (the action takes it or leaves it) | on an `iframe`: `currententrychange`, `navigatesuccess` and `navigateerror` (`FrameNavigation`), `capture` (`FrameCapture`), `download` (`FrameDownload`), `newwindow` (`FrameNewWindow`) and `userpromptopened` (`FrameUserPrompt`) |
 | Zero or one `MIDIMessageEvent` (the action takes it or leaves it) | `midimessage`, on an element with `midiinputs=` ([MIDI](#midi-exactmidi-sendmidi-midimessage)) |
+| Zero or one `KeyboardGeometryEvent` (the action takes it or leaves it) | `keyboardgeometrychange`, on the root `main`: `height` (number), the committed resting overlap `exactViewport().keyboardHeight` now holds, in logical points (iOS, Android API 31+, web; macOS, desktop Linux, Windows and tvOS emit none outside `keyboard height`) |
 | Zero or one `MouseEvent` (the action takes it or leaves it) | `press`: the modifier keys held, `shiftKey`, `ctrlKey`, `altKey`, `metaKey` (a shift-click, a ⌘-click; all false from a keyboard or assistive activation), and where the pointer was, `clientX`, `clientY`, from the viewport (0, 0 from a keyboard or assistive activation, as Chrome's; a popover's `left`/`top` can open it there, LLP 1021 D2) |
 | None | `enterpictureinpicture`, `leavepictureinpicture`, `beforeunload`, `cancel`, `close`, `scrollend`, `scrolldragstart`, `focus`, `blur`, `submit`, `load`, `dblclick`, `swipe`, `refresh`, `loadedmetadata`, `play`, `playing`, `pause`, `ended`, `waiting`, `seeking`, `seeked`, `ratechange`, `volumechange`, `canplay`, `reachstart`, `reachend` |
 

@@ -530,6 +530,17 @@ fn step_json(step: &Step, s: &mut String) {
         Step::Background { ms, .. } => {
             s.push_str(&format!("{{\"op\":\"background\",\"ms\":{ms}"));
         }
+        Step::KeyboardHeight { points, .. } => match points {
+            Some(points) => {
+                s.push_str(&format!("{{\"op\":\"keyboard-height\",\"points\":{points}"))
+            }
+            None => s.push_str("{\"op\":\"keyboard-height\",\"clear\":true"),
+        },
+        Step::AwaitKeyboard { overlap, .. } => {
+            s.push_str(&format!(
+                "{{\"op\":\"await-keyboard\",\"overlap\":{overlap}"
+            ));
+        }
         Step::Clock { arg, .. } => {
             s.push_str("{\"op\":\"clock\",\"arg\":");
             q(arg, s);
@@ -1059,6 +1070,46 @@ fn a_session_step_names_the_label_the_driver_switches_to() {
         "  session \"\"",
         "  session main extra",
         "  perf\n    session settings",
+    ] {
+        assert!(
+            crate::tests(&format!("test \"t\"\n{bad}\n")).is_err(),
+            "{bad}"
+        );
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn keyboard_height_and_await_keyboard_steps_parse_and_refuse_wall_wait_in_perf() {
+    let parsed = crate::tests(
+        "test \"keys\"\n  keyboard height 291\n  keyboard height 0\n  keyboard height 12.5\n  keyboard height clear\n  await keyboard overlap\n  await keyboard no overlap\n  perf\n    keyboard height 250\n",
+    )
+    .unwrap();
+    let json: serde_json::Value = serde_json::from_str(&crate::tests_json(&parsed)).unwrap();
+    assert_eq!(
+        json[0]["steps"],
+        serde_json::json!([
+            {"op":"keyboard-height", "points":291, "line":2},
+            {"op":"keyboard-height", "points":0, "line":3},
+            {"op":"keyboard-height", "points":12.5, "line":4},
+            {"op":"keyboard-height", "clear":true, "line":5},
+            {"op":"await-keyboard", "overlap":true, "line":6},
+            {"op":"await-keyboard", "overlap":false, "line":7},
+            {"op":"perf", "steps":[{"op":"keyboard-height", "points":250, "line":9}], "line":8},
+        ])
+    );
+    for bad in [
+        "  keyboard",
+        "  keyboard height",
+        "  keyboard height -1",
+        "  keyboard height 10 extra",
+        "  keyboard height clear extra",
+        "  await",
+        "  await keyboard",
+        "  await keyboard no",
+        "  await keyboard overlap extra",
+        "  perf\n    await keyboard overlap",
+        "  perf\n    await keyboard no overlap",
     ] {
         assert!(
             crate::tests(&format!("test \"t\"\n{bad}\n")).is_err(),

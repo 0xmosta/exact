@@ -656,6 +656,24 @@ pub enum Step {
         /// Where.
         span: Span,
     },
+    /// `keyboard height <points|clear>` (LLP 1039 D11): set a synthetic resting
+    /// keyboard overlap in logical points (0 or more), or clear it back to the
+    /// host's own keyboard geometry.
+    KeyboardHeight {
+        /// Synthetic overlap in logical points, or `None` to clear.
+        points: Option<f64>,
+        /// Where.
+        span: Span,
+    },
+    /// `await keyboard overlap` / `await keyboard no overlap` (LLP 1039 D11):
+    /// wait on iOS simulator or Android API 31+ for the current generation's
+    /// accepted resting overlap to be > 0 or == 0.
+    AwaitKeyboard {
+        /// `true` for `overlap` (> 0), `false` for `no overlap` (== 0).
+        overlap: bool,
+        /// Where.
+        span: Span,
+    },
     /// `expect state name <comparison> <operand>`: a slot, derive, or resource from the
     /// `state` reply, or a field of one (`name.field.field`, feed F10), or a
     /// list index (`rows.0`, drums R7).

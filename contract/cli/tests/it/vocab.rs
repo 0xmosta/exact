@@ -453,67 +453,56 @@ fn contextual_attributes_are_refused_elsewhere() {
         (
             "audiovisualBackgroundPlaybackPolicy",
             "view",
-            "audiovisualBackgroundPlaybackPolicy=\"continue\"",
+            "\"continue\"",
         ),
-        ("datetime", "view", "datetime=0"),
-        ("format", "view", "format=\"relative\""),
-        ("start", "view", "start=0"),
-        ("end", "view", "end=1"),
-        ("sandbox", "view", "sandbox=\"allow-scripts\""),
-        ("src", "view", "src=\"https://example.com\""),
-        ("load", "view", "load=done"),
-        ("message", "view", "message=got"),
-        ("document", "view", "document=true"),
-        ("historyswipe", "view", "historyswipe=done"),
-        ("reachstart", "view", "reachstart=done"),
-        ("reachend", "view", "reachend=done"),
-        ("text-transform", "input", "text-transform=\"uppercase\""),
-        ("transform", "view", "transform=\"skewX(10deg)\""),
-        ("selectionchange", "view", "selectionchange=done"),
-        ("beforeinput", "view", "beforeinput=done"),
-        ("name", "view", "name=\"station\""),
-        ("markup", "view", "markup=\"markdown\""),
+        ("datetime", "view", "0"),
+        ("format", "view", "\"relative\""),
+        ("start", "view", "0"),
+        ("end", "view", "1"),
+        ("sandbox", "view", "\"allow-scripts\""),
+        ("src", "view", "\"https://example.com\""),
+        ("load", "view", "done"),
+        ("message", "view", "got"),
+        ("document", "view", "true"),
+        ("historyswipe", "view", "done"),
+        ("keyboardgeometrychange", "view", "done"),
+        ("reachstart", "view", "done"),
+        ("reachend", "view", "done"),
+        ("text-transform", "input", "\"uppercase\""),
+        ("transform", "view", "\"skewX(10deg)\""),
+        ("selectionchange", "view", "done"),
+        ("beforeinput", "view", "done"),
+        ("name", "view", "\"station\""),
+        ("markup", "view", "\"markdown\""),
         (
             "metadata",
             "view",
-            "metadata=MediaMetadata(title=\"a\", artist=\"\", album=\"\", artwork=\"\")",
+            "MediaMetadata(title=\"a\", artist=\"\", album=\"\", artwork=\"\")",
         ),
-        ("seekbackward", "view", "seekbackward=done"),
-        ("seekforward", "view", "seekforward=done"),
-        ("seekto", "view", "seekto=done"),
-        ("previoustrack", "view", "previoustrack=done"),
-        ("nexttrack", "view", "nexttrack=done"),
-        ("stop", "view", "stop=done"),
-        ("seekbackwardOffset", "view", "seekbackwardOffset=15"),
-        ("seekforwardOffset", "view", "seekforwardOffset=15"),
-        ("colspan", "view", "colspan=2"),
-        ("rowspan", "view", "rowspan=2"),
-        ("scope", "view", "scope=\"col\""),
-        ("partition", "view", "partition=\"persist:work\""),
-        ("zoom", "view", "zoom=1.5"),
-        ("currententrychange", "view", "currententrychange=done"),
-        ("navigatesuccess", "view", "navigatesuccess=done"),
-        ("navigateerror", "view", "navigateerror=done"),
-        ("newwindow", "view", "newwindow=done"),
-        ("download", "view", "download=done"),
-        ("capture", "view", "capture=done"),
-        ("userpromptopened", "view", "userpromptopened=done"),
-        (
-            "apple.allowsBackForwardNavigationGestures",
-            "view",
-            "apple.allowsBackForwardNavigationGestures=true",
-        ),
-        (
-            "apple.allowsMagnification",
-            "view",
-            "apple.allowsMagnification=true",
-        ),
-        ("apple.magnification", "view", "apple.magnification=2"),
-        (
-            "apple.inactiveSchedulingPolicy",
-            "view",
-            "apple.inactiveSchedulingPolicy=\"throttle\"",
-        ),
+        ("seekbackward", "view", "done"),
+        ("seekforward", "view", "done"),
+        ("seekto", "view", "done"),
+        ("previoustrack", "view", "done"),
+        ("nexttrack", "view", "done"),
+        ("stop", "view", "done"),
+        ("seekbackwardOffset", "view", "15"),
+        ("seekforwardOffset", "view", "15"),
+        ("colspan", "view", "2"),
+        ("rowspan", "view", "2"),
+        ("scope", "view", "\"col\""),
+        ("partition", "view", "\"persist:work\""),
+        ("zoom", "view", "1.5"),
+        ("currententrychange", "view", "done"),
+        ("navigatesuccess", "view", "done"),
+        ("navigateerror", "view", "done"),
+        ("newwindow", "view", "done"),
+        ("download", "view", "done"),
+        ("capture", "view", "done"),
+        ("userpromptopened", "view", "done"),
+        ("apple.allowsBackForwardNavigationGestures", "view", "true"),
+        ("apple.allowsMagnification", "view", "true"),
+        ("apple.magnification", "view", "2"),
+        ("apple.inactiveSchedulingPolicy", "view", "\"throttle\""),
     ];
     let listed: Vec<&str> = contract_lower::vocab::CONTEXTUAL
         .iter()
@@ -521,18 +510,18 @@ fn contextual_attributes_are_refused_elsewhere() {
         .collect();
     let tested: Vec<&str> = cases.iter().map(|(n, _, _)| *n).collect();
     assert_eq!(listed, tested, "every CONTEXTUAL entry needs a case");
-    for (name, tag, attr) in cases.iter().chain([&("robots", "view", "robots=\"x\"")]) {
-        let source =
-            format!("component App\n  action done\n    let x = 1\n  action got(data: string)\n    let y = data\n  view\n    {tag} {attr}\n");
+    for (name, tag, val) in cases.iter().chain([&("robots", "view", "\"x\"")]) {
+        let source = format!(
+            "component App\n  action done\n    let x = 1\n  action got(data: string)\n    let y = data\n  view\n    {tag} {name}={val}\n"
+        );
         let error = contract::compile(&source).unwrap_err();
-        let id = if matches!(*name, "reachstart" | "reachend") {
-            "lower-collection-edge"
-        } else if *name == "historyswipe" {
-            "lower-navigate-root"
-        } else {
-            "lower-attr-tag"
+        let id = match *name {
+            "reachstart" | "reachend" => "lower-collection-edge",
+            "historyswipe" => "lower-navigate-root",
+            "keyboardgeometrychange" => "lower-keyboardgeometrychange-root",
+            _ => "lower-attr-tag",
         };
-        assert_eq!(error.id, id, "{tag} {attr}: {error}");
+        assert_eq!(error.id, id, "{tag} {name}={val}: {error}");
     }
 }
 

@@ -1,0 +1,17 @@
+shape Viewport
+  keyboardHeight: number
+
+component App
+  resource viewport = exactViewport() as shape Viewport
+  state events: number[] = []
+  state seenViewport: number[] = []
+  state query = ""
+  action onKeys(ev: KeyboardGeometryEvent)
+    events = events.concat([ev.height])
+    seenViewport = seenViewport.concat([viewport.keyboardHeight])
+  action setQuery(v: string)
+    query = v
+  view
+    main keyboardgeometrychange=onKeys
+      input value=query input=setQuery testId="field" placeholder="Search"
+      text "{events.length}" testId="count"

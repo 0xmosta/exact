@@ -18,6 +18,8 @@ import {
   contextAt,
   liveById,
   isInputClick,
+  keyboardInset,
+  onKeyboard,
 } from './navigation.js';
 import { Owner, onEnd, onMount, Origin, Media, inflight, Sounds, Flushing, FocusQueue, commit, Writes, Finishes, deferForReplacement } from './rt.js';
 import { clock, advanceBeforeInput } from './clock.js';
@@ -34,6 +36,7 @@ export let KeyEvent = null,
 // run as `app` while the page shows (`asShown`), keeping no cause of their own while hidden.
 const OBSERVED = new Set([
   'load', 'beforeunload', 'midimessage', 'framenavigation', 'framecapture', 'transformgeometry',
+  'keyboardgeometrychange',
   'loadedmetadata', 'durationchange', 'timeupdate', 'play', 'playing', 'pause', 'ended', 'waiting',
   'seeking', 'seeked', 'ratechange', 'volumechange', 'canplay', 'fullscreenchange',
 ]);
@@ -554,6 +557,30 @@ export const onClipboard = (e, kind, f, l) => {
   return l(kind, handler);
 };
 export const onToggle = (e, kind, f, l) => l(kind, ev => f([ev.oldState, ev.newState]));
+// @ref LLP 1039 D11 — `keyboardgeometrychange` on the root `main`, dispatched after D9 commits when overlap changes.
+let keyboardListener = null, announcedKeyboard = 0;
+export function notifyKeyboardGeometry() {
+  const next = keyboardInset();
+  if (next === announcedKeyboard) return;
+  announcedKeyboard = next;
+  const active = keyboardListener;
+  if (active && active.e.isConnected && !active.own?.gone) active.f([next]);
+}
+export const onKeyboardGeometry = (e, kind, f) => {
+  if (globalThis.__exactRender) return;
+  const entry = { e, f, own: Owner };
+  keyboardListener = entry;
+  onEnd(() => { if (keyboardListener === entry) keyboardListener = null; });
+  const ex = (globalThis.exact ??= {});
+  if (!ex.keyboardChanged) {
+    const changed = () => {
+      if (!deferForReplacement(changed)) notifyKeyboardGeometry();
+    };
+    ex.keyboardChanged = changed;
+    globalThis.visualViewport?.addEventListener('resize', changed);
+    onKeyboard(changed);
+  }
+};
 // a capture's `FrameCapture`, always the refusal (frame-navigation.js, LLP 1020.002 D7)
 export const onFrameCapture = (e, kind, f, l) =>
   l('exactcapture', ev => f(['path', 'width', 'height', 'error', 'message'].map(k => ev.detail[k])));

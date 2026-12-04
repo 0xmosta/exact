@@ -22,6 +22,8 @@
 //! Desktop Linux has no shell that calls this: its viewport is the display,
 //! and its insets stay zero.
 use super::*;
+#[path = "keyboard.rs"]
+mod keyboard;
 
 /// A window's size and the system's insets on it, in points; each inset is
 /// top, right, bottom, left.
@@ -97,6 +99,8 @@ pub(super) struct State {
     /// reader's [`Presenter::reader_frame_focused`]): a keyboard that rises
     /// for a field in it keeps the frame in view.
     guest: Option<(ViewId, exact_kernel::NodeKey, u64)>,
+    /// LLP 1039 D11: resting keyboard overlap reconciliation state.
+    d11: keyboard::State,
 }
 
 impl<D: DataSource> Presenter<D> {
@@ -250,12 +254,13 @@ impl<D: DataSource> Presenter<D> {
             ),
         };
         // The keyboard's top edge in the window, and how much of the frame
-        // it covers.
+        // it covers (or the agent's synthetic overlap, LLP 1039 D11).
         let top = window.size.1 - window.keyboard[2];
-        let keyboard = match window.keyboard[2] > 0.0 {
+        let host_keyboard = match window.keyboard[2] > 0.0 {
             true => (frame[1] + frame[3] - top).clamp(0.0, frame[3]),
             false => 0.0,
         };
+        let keyboard = self.keyboard_effective_overlap(host_keyboard);
         let unobscured_frame = frame;
         if keyboard > 0.0 && policy != Keyboard::Overlays {
             frame[3] = (frame[3] - keyboard).max(1.0);
@@ -283,7 +288,6 @@ impl<D: DataSource> Presenter<D> {
         self.dirty |= self.window.frame != Some(frame) || moved || self.brush.bands != bands;
         self.brush.bands = bands;
         self.window.frame = Some(frame);
-        self.window.keyboard = keyboard;
         // The size, the insets and the keyboard's overlap in one commit (LLP
         // 1039 D9): a reader of `height` and `keyboardHeight` never sees the
         // keys without the viewport they shrank, nor a rotation's insets
@@ -310,6 +314,10 @@ impl<D: DataSource> Presenter<D> {
             moved.then_some(keyboard),
             segments,
         );
+        if error.is_none() {
+            self.window.keyboard = keyboard;
+            self.did_accept_keyboard_overlap(keyboard);
+        }
         // The shell's bars take their room of the page as it is now placed.
         error = error.or(self.fit_bars());
         // The field being edited stays above the keyboard, or the frame

@@ -161,6 +161,40 @@ impl<D: DataSource + Default> CanvasHost<D> {
             .set_keyboard_progress((depth >= 0).then(|| depth as f32 / self.scale));
     }
 
+    /// LLP 1039 D11: IME animation / controlled drag started, or a late callback installed.
+    pub fn keyboard_motion(
+        &mut self,
+        window_token: u64,
+        generation: u64,
+        late_install_unknown: bool,
+    ) {
+        self.p
+            .android_keyboard_motion(window_token, generation, late_install_unknown);
+    }
+
+    /// LLP 1039 D11: dedicated resting IME inset sample queued FIFO behind `set_window`.
+    pub fn keyboard_resting(
+        &mut self,
+        window_token: u64,
+        generation: u64,
+        ime_bottom_px: i32,
+        seed_silent: bool,
+    ) {
+        if !(self.scale.is_finite() && self.scale > 0.0) {
+            return;
+        }
+        let pts = ime_bottom_px.max(0) as f32 / self.scale;
+        self.p
+            .android_keyboard_resting(window_token, generation, pts, seed_silent);
+        self.fitted();
+        self.force = true;
+    }
+
+    /// LLP 1039 D11: snapshot for Android `AgentDrive` `await keyboard` waiters.
+    pub fn keyboard_wait_status(&self) -> [i32; 5] {
+        self.p.keyboard_wait_status()
+    }
+
     /// Before a paint: a commit may have changed what the root says of the
     /// window (`viewport-fit`, `interactive-widget`).
     pub(super) fn fit(&mut self) {
@@ -195,7 +229,8 @@ impl<D: DataSource + Default> CanvasHost<D> {
     /// system bars (LLP 1105 D7). `None` while nothing changed.
     pub fn chrome(&mut self) -> Option<[i32; 6]> {
         let mut now = pack_chrome(self.p.chrome(), self.scale);
-        now[5] |= self.p.development_status() << 3;
+        now[5] |= (self.p.development_status() & 0x7) << 3;
+        now[5] |= i32::from(self.p.wants_keyboard_resting()) << 6;
         if self.shell.chrome == Some(now) {
             return None;
         }

@@ -7006,6 +7006,15 @@ focus is scrolled into view above them, unless it is there already.
 on macOS, desktop Linux and Windows. On a native host it changes in
 the commit that shrinks the viewport, so `height + keyboardHeight` holds still
 while the keys move; on the web the sum moves with the keys.
+To run work once the keys come to rest without subscribing to every frame of `exactViewport()`,
+bind `keyboardgeometrychange` on the root `main`. Its action may take
+`KeyboardGeometryEvent(height: number)` — the committed overlap `exactViewport().keyboardHeight`
+now holds, delivered after the geometry commit so both agree. It fires on iOS and Android API 31+
+when the resting overlap changes, and on the web when the overlap changes; keep fallback paths
+because a person can type before keys rest, keys may already be up, and desktop hosts emit none.
+A drive can synthesize an overlap with `keyboard height <points>` / `keyboard height clear` or
+wait for rest on iOS Simulator and Android API 31+ with `await keyboard overlap` /
+`await keyboard no overlap`.
 With a hardware keyboard iOS still shows a short bar of its own, and this is
 its height: a row of the app's own on the keys that suits only a software keyboard
 tests a height (`when viewport.keyboardHeight >= 120`). A `row role="toolbar"

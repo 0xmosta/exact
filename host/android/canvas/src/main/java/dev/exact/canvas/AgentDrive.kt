@@ -106,7 +106,23 @@ class AgentDrive(name: String, private val waitSeed: Boolean = false) : Drive {
                     if (reply.has("error")) { main { held.close() }; finger = null }
                     say(tagged(reply))
                 } else if (AX.containsMatchIn(line)) say(ax(line))
-                else if (request?.has("scrollDrag") == true && request.has("probe")) {
+                else if (request?.optString("op") == "keyboard" && request.has("await")) {
+                    val want = request.optString("await")
+                    if (want != "overlap" && want != "no-overlap") {
+                        say(tagged(problem("await keyboard expects `overlap` or `no-overlap`").put("malformed", true)))
+                    } else if (android.os.Build.VERSION.SDK_INT < 31) {
+                        val label = if (want == "overlap") "overlap" else "no overlap"
+                        say(tagged(problem("await keyboard $label: Android before API 31 has no keyboard resting samples; use `keyboard height <points>`")))
+                    } else {
+                        val owner = Exact.owner
+                        if (owner == null) {
+                            say(tagged(problem("await keyboard: requires exact2 on its own owner thread")))
+                        } else {
+                            val timeoutMs = request.optLong("timeoutMs", 5_000L).coerceAtLeast(10L)
+                            say(tagged(owner.awaitKeyboard(wantOverlap = want == "overlap", timeoutMs = timeoutMs)))
+                        }
+                    }
+                } else if (request?.has("scrollDrag") == true && request.has("probe")) {
                     say(Exact.agent(request.put("longPressMs", android.view.ViewConfiguration.getLongPressTimeout()).toString()))
                 } else {
                     val answer = Exact.agent(line)

@@ -241,6 +241,12 @@ impl Event {
             71 => super::DropEvent::parse_end(payload)
                 .map(Event::Dragover)
                 .ok_or("invalid dragover event"),
+            // @ref LLP 1039 D11 — the keyboard's resting overlap in logical points (73).
+            73 => exact_num::parse_f64(payload)
+                .ok()
+                .filter(|h| h.is_finite() && *h >= 0.0)
+                .map(Event::KeyboardGeometryChange)
+                .ok_or("invalid keyboard geometry event"),
             57 => Event::paste_files_payload(payload).ok_or("invalid clipboard event"),
             // @ref LLP 1020.002 D2, D5 — an iframe's guest: its event, then the record.
             58 => super::event::frame_navigation::FrameNavigation::parse(payload)

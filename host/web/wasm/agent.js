@@ -1,5 +1,5 @@
-import { views, ask, shownValue, host, INHERITED_CSS, now, root, iframeLoading, waiting, httpHelpers, loadGpuIfNeeded, heldNamed, loadAfterPaint, stageLoaded, loadStage, agentMode, gpuInPlay, register, seek, postSurface, deferFulfill, documentsGlue, picker, t0, log, readOut, presence, byTicket, writeIn, pageFacts, pageChanged, foldChanged, followOffset, pieces, moduleReady, SETTLE_DEADLINE_MS, mediaAttached, GLIDE_BOUND_MS, collections, settleCandidate } from "../glue.js";
-import { inertAncestor, routeFlags, navigation, environment, preferFold, FOLD_EVENT, preferDisplayMode, foldEnv, typedControl, settleValue } from "../navigation.js";
+import { views, ask, shownValue, host, INHERITED_CSS, now, root, iframeLoading, waiting, httpHelpers, loadGpuIfNeeded, heldNamed, loadAfterPaint, stageLoaded, loadStage, agentMode, gpuInPlay, register, seek, postSurface, deferFulfill, documentsGlue, picker, t0, log, readOut, presence, byTicket, writeIn, pageFacts, pageChanged, notifyKeyboardGeometry, foldChanged, followOffset, pieces, moduleReady, SETTLE_DEADLINE_MS, mediaAttached, GLIDE_BOUND_MS, collections, settleCandidate } from "../glue.js";
+import { inertAncestor, routeFlags, navigation, environment, keyboardInset, preferKeyboardHeight, preferFold, FOLD_EVENT, preferDisplayMode, foldEnv, typedControl, settleValue } from "../navigation.js";
 import { applyBatch, sendBatch } from "./commit.js";
 import { replacements } from "./boot.js";
 import { loadOnce } from '../load-once.js';
@@ -409,7 +409,7 @@ function agentReply(request) {
           responder: active ? active.localName : null,
           pending: null
         };
-        const overlap = Math.max(0, innerHeight - (globalThis.visualViewport?.height ?? innerHeight));
+        const overlap = keyboardInset();
         const policy = document.querySelector("[interactiveWidget]")?.getAttribute("interactiveWidget") ?? "resizes-visual";
         st.keyboard = {
           visible: overlap > 0,
@@ -487,6 +487,25 @@ function agentReply(request) {
         }
         // @ref LLP 1080.001 D1, D2
         return tagged(reply);
+      }
+      case "keyboard": {
+        if (request.await != null) {
+          return tagged({ error: "await keyboard: web has no keyboard resting samples; use `keyboard height <points>` to drive keyboard geometry changes" });
+        }
+        if (request.clear !== true && typeof request.height !== "number") {
+          return tagged({ malformed: true, error: "keyboard: expected height <points>, clear, or await" });
+        }
+        try {
+          const height = preferKeyboardHeight(request.clear === true ? null : request.height);
+          pageChanged();
+          notifyKeyboardGeometry();
+          return tagged({ keyboard: { height, synthetic: request.clear !== true } });
+        } catch (e) {
+          return tagged({
+            error: e.message,
+            ...e.malformed === true ? { malformed: true } : {}
+          });
+        }
       }
       case "midi":
       case "prefer": {

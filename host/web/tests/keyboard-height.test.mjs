@@ -313,3 +313,78 @@ test('under resizes-content keys that shrink only the visual viewport shorten th
     await new Promise(requestAnimationFrame);
   };
 } }), 180000);
+
+// LLP 1039 D11: `keyboardgeometrychange` on root `main` fires after D9 commits,
+// agrees with `exactViewport().keyboardHeight`, handles `keyboard height <points|clear>`,
+// ignores real keyboard changes while overridden, and refuses `await keyboard` naming `keyboard height`.
+test('keyboardgeometrychange fires after D9 commit, honors keyboard height override, and refuses await keyboard', () => served([
+  'shape Viewport',
+  '  keyboardHeight: number',
+  'component App',
+  '  resource viewport = exactViewport() as shape Viewport',
+  '  state log = ""',
+  '  action onKeys(e: KeyboardGeometryEvent)',
+  '    log = `${log}${e.height}/${viewport.keyboardHeight};`',
+  '  view',
+  '    main keyboardgeometrychange=onKeys',
+  '      text log testId="log"',
+  '',
+].join('\n'), async ({ page }) => {
+  const log = () => page.evaluate(async () => (await exact.agentSettled({ op: 'state' })).slots.log);
+  const keys = height => page.evaluate(height => {
+    window.keys = height;
+    visualViewport.dispatchEvent(new Event('resize'));
+  }, height);
+  expect(await log()).toBe('');
+  await keys(291);
+  expect(await log()).toBe('291/291;');
+  // Unchanged overlap announces nothing.
+  await keys(291);
+  expect(await log()).toBe('291/291;');
+  // Synthetic keyboard height overrides real keyboard while tracking it underneath.
+  const set = await page.evaluate(() => exact.agentSettled({ op: 'keyboard', height: 320 }));
+  expect(set.keyboard).toEqual({ height: 320, synthetic: true });
+  expect(await log()).toBe('291/291;320/320;');
+  // Real keyboard changes while overridden do not publish.
+  await keys(180);
+  expect(await log()).toBe('291/291;320/320;');
+  // Synthetic zero announces 0.
+  expect((await page.evaluate(() => exact.agentSettled({ op: 'keyboard', height: 0 }))).keyboard).toEqual({ height: 0, synthetic: true });
+  expect(await log()).toBe('291/291;320/320;0/0;');
+  // Clear restores tracked real keyboard height (180) and announces it.
+  expect((await page.evaluate(() => exact.agentSettled({ op: 'keyboard', clear: true }))).keyboard).toEqual({ height: 180, synthetic: false });
+  expect(await log()).toBe('291/291;320/320;0/0;180/180;');
+  // `await keyboard overlap` and `no overlap` fail immediately naming `keyboard height`.
+  for (const which of ['overlap', 'no-overlap']) {
+    const reply = await page.evaluate(w => exact.agentSettled({ op: 'keyboard', await: w }), which);
+    expect(reply.error).toContain('keyboard height');
+  }
+}, { init: () => {
+  const height = Object.getOwnPropertyDescriptor(VisualViewport.prototype, 'height').get;
+  Object.defineProperty(VisualViewport.prototype, 'height', { configurable: true, get() { return height.call(this) - (window.keys ?? 0); } });
+} }), 180000);
+
+// LLP 1039 D11: JS target registers keyboard listeners when root `main` hears
+// `keyboardgeometrychange` even if the app does not read `exactViewport()`.
+test('keyboardgeometrychange works without exactViewport()', () => served([
+  'component App',
+  '  state heights = ""',
+  '  action onKeys(e: KeyboardGeometryEvent)',
+  '    heights = `${heights}${e.height};`',
+  '  view',
+  '    main keyboardgeometrychange=onKeys',
+  '      text heights testId="heights"',
+  '',
+].join('\n'), async ({ page }) => {
+  const heights = () => page.evaluate(async () => (await exact.agentSettled({ op: 'state' })).slots.heights);
+  expect(await heights()).toBe('');
+  await page.evaluate(() => { window.keys = 260; visualViewport.dispatchEvent(new Event('resize')); });
+  expect(await heights()).toBe('260;');
+  await page.evaluate(() => exact.agentSettled({ op: 'keyboard', height: 0 }));
+  expect(await heights()).toBe('260;0;');
+  await page.evaluate(() => exact.agentSettled({ op: 'keyboard', clear: true }));
+  expect(await heights()).toBe('260;0;260;');
+}, { init: () => {
+  const height = Object.getOwnPropertyDescriptor(VisualViewport.prototype, 'height').get;
+  Object.defineProperty(VisualViewport.prototype, 'height', { configurable: true, get() { return height.call(this) - (window.keys ?? 0); } });
+} }), 180000);

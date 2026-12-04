@@ -86,6 +86,8 @@ pub fn event_record(attr: &str) -> Option<&'static str> {
         "toggle" => Some("ToggleEvent"),
         // @ref LLP 1115.000 D5.5 — the history swipe the host tracks.
         "historyswipe" => Some("HistorySwipeEvent"),
+        // @ref LLP 1039 D11 — the software keyboard's resting overlap.
+        "keyboardgeometrychange" => Some("KeyboardGeometryEvent"),
         "press" => Some("MouseEvent"),
         "copy" | "cut" | "paste" => Some("ClipboardEvent"),
         "selectionchange" => Some("Selection"),
@@ -256,6 +258,11 @@ pub(super) fn declare(shapes: &mut Shapes) {
             ("targetLeft".into(), target()),
             ("targetTop".into(), target()),
         ],
+    );
+    // @ref LLP 1039 D11 — `keyboardgeometrychange` on the root `main`, after D9 commits.
+    shapes.map.insert(
+        "KeyboardGeometryEvent".into(),
+        vec![("height".into(), Ty::Number)],
     );
     shapes.map.insert(
         "MarkdownSelection".into(),

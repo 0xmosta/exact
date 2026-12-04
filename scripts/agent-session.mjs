@@ -968,6 +968,17 @@ export async function open({
       if (s.held) throw new Error(`a drag's finger is down (${s.held}): only reads and the clock until it lifts`);
       return carrier.fold(degrees, angle => s.landed({ degrees: angle, carrier: host }));
     },
+    async keyboardHeight(points) {
+      if (s.held) throw new Error(`a drag's finger is down (${s.held}): only reads and the clock until it lifts`);
+      if (points === null || points === 'clear') return s.landed(await s.op({ op: 'keyboard', clear: true }));
+      if (typeof points !== 'number' || !Number.isFinite(points) || points < 0)
+        throw new MalformedOperation('keyboard height takes a finite number of logical points from 0 up, or clear');
+      return s.landed(await s.op({ op: 'keyboard', height: points }));
+    },
+    async awaitKeyboard(overlap) {
+      if (s.held) throw new Error(`a drag's finger is down (${s.held}): only reads and the clock until it lifts`);
+      return s.landed(await s.op({ op: 'keyboard', await: overlap ? 'overlap' : 'no-overlap' }));
+    },
     background(ms) {
       if (!Number.isInteger(ms) || ms < 0 || ms > 2147483647) throw new MalformedOperation('background takes a whole number of milliseconds from 0 through 2147483647');
       if (!carrier.background) throw new Error('background needs the iOS simulator or a connected iPhone');
@@ -981,7 +992,7 @@ export async function open({
   if (attach !== undefined) {
     const refuse = (op, why) => async () => { throw new Error(`${op}: ${why}`); };
     const withheld = (op) => refuse(op, carrier.host === 'web' ? 'unsupported: an attached tab is read, not driven' : 'unsupported: an attached session\'s input is a plain tap, a text entry and a declared tool\'s call, once the person allows it');
-    for (const [method, op] of [['pointer', 'tap'], ['prefer', 'prefer'], ['resize', 'resize'], ['closeWindow', 'close'], ['back', 'back'], ['background', 'background']]) s[method] = withheld(op);
+    for (const [method, op] of [['pointer', 'tap'], ['prefer', 'prefer'], ['resize', 'resize'], ['closeWindow', 'close'], ['back', 'back'], ['background', 'background'], ['keyboardHeight', 'keyboard'], ['awaitKeyboard', 'await']]) s[method] = withheld(op);
     Object.assign(s, carrier.input);
     s.clock = (spec = 'settle') => attachedClock(s, spec);
     s.film = refuse('screenshot', 'film of an attached app is not built yet: it would sample the wall clock (LLP 1012.000 D3)');

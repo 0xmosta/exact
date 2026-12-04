@@ -585,6 +585,8 @@ public final class Agent {
                 frames["health"] = session.frameHealth.reply(virtual: session.clock != nil)
                 emit(frames)
             }
+        case "keyboard":
+            asynchronous = handleKeyboard(req, emit: emit, completed: completed)
         case "pictureHold":
             emit(["error": "pictureHold is internal to the agent"])
         default:

@@ -1,4 +1,4 @@
-import { onVisualViewport, listItem, syncListItemRoles, sheetLeaves, liveById, sourceField, popoverCommand, contextAt, placePopovers, grantOrigins, createGrantSet, grantError, rawGrantText, scopedGrantSet, deferredFulfill, refusal, commitGuestOrigin, guestMessageAuthorized, pageGivenFiles, focusController, runFocusCommands, controlEvent, environment, onKeyboard, preferences, updateCode, orientationCode, onPreferences, inertAncestor, modalLayers, stampOpenings, editMenu, navigation, afterPaintPieces, afterPaint, presenceLoader, animationClock, scrollFollowers, renderMarkup, navigableURL, navigates, refuseURL, frameURL, dataURL, releaseAssets, devFirst, reportPlace, reportTime, launchLocation, pageReporter, appRootFontSize, valuedControl, typedControl, settleValue, foldBits, foldEnv, onFold, preferFold, fold, animationClocks, onSelection, noteFit, refitTexts, pageTitle, pageStore, routeFlags, scrollDrag, pageScroller, isDocumentScroll, syncDocumentScrollLock } from "./navigation.js";
+import { onVisualViewport, listItem, syncListItemRoles, sheetLeaves, liveById, sourceField, popoverCommand, contextAt, placePopovers, grantOrigins, createGrantSet, grantError, rawGrantText, scopedGrantSet, deferredFulfill, refusal, commitGuestOrigin, guestMessageAuthorized, pageGivenFiles, focusController, runFocusCommands, controlEvent, environment, keyboardInset, onKeyboard, preferences, updateCode, orientationCode, onPreferences, inertAncestor, modalLayers, stampOpenings, editMenu, navigation, afterPaintPieces, afterPaint, presenceLoader, animationClock, scrollFollowers, renderMarkup, navigableURL, navigates, refuseURL, frameURL, dataURL, releaseAssets, devFirst, reportPlace, reportTime, launchLocation, pageReporter, appRootFontSize, valuedControl, typedControl, settleValue, foldBits, foldEnv, onFold, preferFold, fold, animationClocks, onSelection, noteFit, refitTexts, pageTitle, pageStore, routeFlags, scrollDrag, pageScroller, isDocumentScroll, syncDocumentScrollLock } from "./navigation.js";
 import { send, applyBatch } from "./wasm/commit.js";
 import { positionContexts, contextPanel } from "./wasm/context.js";
 import { refreshSymbols, syncViewportFit } from "./wasm/views.js";
@@ -9,7 +9,7 @@ import { loadOnce, retryTransient, isTransientLoadError, isModuleFetchError, cla
 placePopovers();
 stampOpenings();
 // @ref LLP 1007 §3: the wasm DOM host and its live session state.
-export const host = {};
+export const host = { announcedKeyboard: 0 };
 host.guestOutline = undefined;
 host.guestTap = undefined;
 host.guestType = undefined;
@@ -483,10 +483,24 @@ export const pageFacts = pageReporter(agentMode), pageChanged = () => {
     if (host.toldSize !== `${innerWidth}x${innerHeight}`) {
       resizeRunner();
     } else if (host.wasm.exact_set_viewport_geometry && document.body) {
-      applyBatch(JSON.parse(readOut(host.wasm.exact_set_viewport_geometry(writeIn(pageGeometry())))));
+      const batch = JSON.parse(readOut(host.wasm.exact_set_viewport_geometry(writeIn(pageGeometry()))));
+      applyBatch(batch);
+      if (!batch.error) notifyKeyboardGeometry();
     }
   }
 };
+// @ref LLP 1039 D11 — notify the root `main`'s `keyboardgeometrychange` handler after D9 commits when the overlap changes.
+export function notifyKeyboardGeometry() {
+  if (!host.wasm || !host.incarnation || !host.inputReady) return;
+  const next = keyboardInset();
+  if (next === host.announcedKeyboard) return;
+  const main = root.firstElementChild;
+  const id = main?.dataset?.view != null ? Number(main.dataset.view) : null;
+  host.announcedKeyboard = next;
+  if (id != null && main.exactHandlers?.includes("keyboardgeometrychange") && !retiredViews.has(main)) {
+    send(host.wasm.exact_dispatch(id, 73, writeIn(String(next)), now()));
+  }
+}
 pageFacts.onChange(pageChanged);
 // @ref LLP 1039 D9 — the page's geometry as the browser resolves it: the safe-area insets, the segments and the keyboard's overlap
 export const pageGeometry = () => {
@@ -512,6 +526,7 @@ const resizeRunner = () => {
     // preference, the fold) is applied as a commit's is: the moves under way keep running, and what the app commits in
     // answer plays.
     applyBatch(resized ? presence.resize(batch) : batch);
+    if (!batch.error) notifyKeyboardGeometry();
   }
 };
 // The window's `resize` comes here alone: the page's facts follow the size, never before it.

@@ -54,6 +54,12 @@ object Native {
     /** The software keyboard's bottom inset in pixels as its inset animation shows it, each frame while one runs, and
      * -1 once it ends (LLP 1123 D7): what an owner's update reports of the keyboard as it moves. */
     @JvmStatic external fun keyboardProgress(depth: Int)
+    /** LLP 1039 D11: IME motion started or a late callback installed on API 31+. */
+    @JvmStatic external fun keyboardMotion(windowToken: Long, generation: Long, lateInstallUnknown: Boolean)
+    /** LLP 1039 D11: dedicated resting IME sample queued FIFO behind [window]. */
+    @JvmStatic external fun keyboardResting(windowToken: Long, generation: Long, imeBottomPx: Int, seedSilent: Boolean)
+    /** LLP 1039 D11: resting status snapshot `[restingKnown, acceptedBits, lastRestingBits, hasLastResting, unknown]`. */
+    @JvmStatic external fun keyboardWaitStatus(): IntArray
     /** What the reader draws around the page, when that is not what this last returned (else null): where the page is
      * in the window (x, y, width, height, in pixels), the colour behind it and in the edges it keeps out of (ARGB),
      * and 1 when its scheme is dark (the bars' icons are then light). */

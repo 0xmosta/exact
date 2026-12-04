@@ -185,6 +185,11 @@ pub const CONTEXTUAL: &[(&str, &str)] = &[
         "historyswipe",
         "the navigation root (the first root, with `navigationKey`); a `HistorySwipeEvent` for each step of the history swipe macOS tracks, nothing on other hosts",
     ),
+    // @ref LLP 1039 D11 — `nodes.rs` refuses it elsewhere.
+    (
+        "keyboardgeometrychange",
+        "the root `main`; a `KeyboardGeometryEvent(height: number)` after D9 commits the software keyboard's resting overlap",
+    ),
     (
         "reachstart",
         "`list virtualized=true` with one direct `for`",

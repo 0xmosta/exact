@@ -1017,7 +1017,7 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
       };
       // Before an input while counted faults are outstanding: those that fired leave the check, so a press the app
       // answers with `close()` cannot take an unfired one's evidence with it (LLP 1103 D3).
-      const INPUTS = new Set(['tap', 'tap-listed', 'drag', 'type', 'key', 'pick', 'authorize', 'presence', 'ticket', 'clipboard', 'resize', 'fold', 'rotate', 'back']);
+      const INPUTS = new Set(['tap', 'tap-listed', 'drag', 'type', 'key', 'pick', 'authorize', 'presence', 'ticket', 'clipboard', 'resize', 'fold', 'rotate', 'keyboard-height', 'await-keyboard', 'back']);
       const settleFired = async () => {
         if (!armed.size && !armedSources.size) return;
         const faults = (await s.state()).faults ?? [];
@@ -1167,6 +1167,8 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
           // shows changes until it reads again.
           case 'request': await serverRequest(server, st); unpolled = st.line; break;
           case 'rotate': delivered(await s.rotate(st.orientation)); input = st.line; break;
+          case 'keyboard-height': delivered(await s.keyboardHeight(st.clear ? null : st.points)); input = st.line; break;
+          case 'await-keyboard': delivered(await s.awaitKeyboard(st.overlap)); input = st.line; break;
           case 'fold': {
             const r = await s.fold(st.degrees);
             delivered(r);

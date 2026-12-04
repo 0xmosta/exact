@@ -123,6 +123,54 @@ macro_rules! canvas_jni_keys {
             with(|h| h.launch(&href));
         }
 
+        /// LLP 1039 D11: Android API 31+ IME motion started or late callback installed.
+        #[no_mangle]
+        pub unsafe extern "system" fn Java_dev_exact_canvas_Native_keyboardMotion(
+            _env: *mut JNIEnv,
+            _class: jclass,
+            window_token: jlong,
+            generation: jlong,
+            late_install_unknown: jboolean,
+        ) {
+            with(|h| {
+                h.keyboard_motion(
+                    window_token.max(0) as u64,
+                    generation.max(0) as u64,
+                    late_install_unknown == JNI_TRUE,
+                )
+            });
+        }
+
+        /// LLP 1039 D11: Android API 31+ resting IME sample queued FIFO behind `Native.window`.
+        #[no_mangle]
+        pub unsafe extern "system" fn Java_dev_exact_canvas_Native_keyboardResting(
+            _env: *mut JNIEnv,
+            _class: jclass,
+            window_token: jlong,
+            generation: jlong,
+            ime_bottom_px: jint,
+            seed_silent: jboolean,
+        ) {
+            with(|h| {
+                h.keyboard_resting(
+                    window_token.max(0) as u64,
+                    generation.max(0) as u64,
+                    ime_bottom_px,
+                    seed_silent == JNI_TRUE,
+                )
+            });
+        }
+
+        /// LLP 1039 D11: resting status snapshot for Android `AgentDrive` `await keyboard` waiters.
+        #[no_mangle]
+        pub unsafe extern "system" fn Java_dev_exact_canvas_Native_keyboardWaitStatus(
+            env: *mut JNIEnv,
+            _class: jclass,
+        ) -> jintArray {
+            let words = with(|h| h.keyboard_wait_status()).unwrap_or([0, 0, 0, 0, 0]);
+            ints(env, &words)
+        }
+
         /// That activity's share (`CanvasHost::launch_share`).
         #[no_mangle]
         pub unsafe extern "system" fn Java_dev_exact_canvas_Native_launchShare(

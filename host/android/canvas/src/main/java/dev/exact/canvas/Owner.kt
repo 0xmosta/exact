@@ -403,12 +403,91 @@ internal class Owner(private val hwbuf: Boolean, private val fast: Boolean, prio
         handler.post { Native.keyboardProgress(depth) }
     }
 
+    /** LLP 1039 D11: IME motion started or a late callback installed, queued FIFO on the exact thread. */
+    fun keyboardMotion(windowToken: Long, generation: Long, lateInstallUnknown: Boolean) {
+        handler.post {
+            try { Native.keyboardMotion(windowToken, generation, lateInstallUnknown) } catch (_: UnsatisfiedLinkError) {}
+            checkKeyboardWaiters()
+        }
+    }
+
+    /** LLP 1039 D11: dedicated resting IME sample carrying `(windowToken, generation)`, queued FIFO behind [window]. */
+    fun keyboardResting(windowToken: Long, generation: Long, imeBottomPx: Int, seedSilent: Boolean) {
+        handler.post {
+            try { Native.keyboardResting(windowToken, generation, imeBottomPx, seedSilent) } catch (_: UnsatisfiedLinkError) {}
+            if (watching) produce()
+            checkKeyboardWaiters()
+        }
+    }
+
+    private class KeyboardWaiter(val wantOverlap: Boolean) {
+        val latch = java.util.concurrent.CountDownLatch(1)
+        @Volatile var reply: JSONObject? = null
+    }
+
+    private val keyboardWaiters = java.util.concurrent.CopyOnWriteArrayList<KeyboardWaiter>()
+
+    /** LLP 1039 D11: `await keyboard [no] overlap` (called from `AgentDrive` thread, off `Owner` looper).
+     * Registers before sampling, checks immediately, and wakes on reconciliation up to [timeoutMs]. */
+    fun awaitKeyboard(wantOverlap: Boolean, timeoutMs: Long = 5_000L): JSONObject {
+        val waiter = KeyboardWaiter(wantOverlap)
+        // Register BEFORE sampling (LLP 1039 D11).
+        keyboardWaiters.add(waiter)
+        handler.post { checkKeyboardWaiters() }
+        val completed = try {
+            waiter.latch.await(timeoutMs.coerceAtLeast(10L), java.util.concurrent.TimeUnit.MILLISECONDS)
+        } catch (_: InterruptedException) {
+            false
+        }
+        keyboardWaiters.remove(waiter)
+        if (completed) {
+            waiter.reply?.let { return it }
+        }
+        val status = try {
+            ask { try { Native.keyboardWaitStatus() } catch (_: UnsatisfiedLinkError) { intArrayOf(0, 0, 0, 0, 0) } }
+        } catch (_: Exception) {
+            intArrayOf(0, 0, 0, 0, 0)
+        }
+        val accepted = Float.fromBits(status[1])
+        val resting = if (status[3] != 0) formatOverlap(Float.fromBits(status[2])) else "none"
+        val motion = if (status[0] == 0) " (in motion)" else ""
+        val label = if (wantOverlap) "overlap" else "no overlap"
+        val seconds = if (timeoutMs % 1000L == 0L) "${timeoutMs / 1000L}" else "${timeoutMs / 1000.0}"
+        return JSONObject().put(
+            "error",
+            "await keyboard $label: timed out after ${seconds}s (last accepted overlap: ${formatOverlap(accepted)}, last resting overlap: $resting$motion)",
+        )
+    }
+
+    private fun formatOverlap(v: Float): String =
+        if (v == v.toInt().toFloat()) v.toInt().toString() else String.format(java.util.Locale.US, "%.2f", v)
+
+    private fun checkKeyboardWaiters() {
+        if (keyboardWaiters.isEmpty()) return
+        val status = try { Native.keyboardWaitStatus() } catch (_: UnsatisfiedLinkError) { return }
+        if (status.size < 5) return
+        val restingKnown = status[0] != 0 && status[4] == 0
+        if (!restingKnown) return
+        val accepted = Float.fromBits(status[1])
+        for (waiter in keyboardWaiters) {
+            val matches = if (waiter.wantOverlap) accepted > 0f else accepted == 0f
+            if (matches && keyboardWaiters.remove(waiter)) {
+                waiter.reply = JSONObject().put(
+                    "keyboard",
+                    JSONObject().put("height", accepted.toDouble()).put("resting", true),
+                )
+                waiter.latch.countDown()
+            }
+        }
+    }
+
     fun window(width: Int, height: Int, scale: Float, insets: IntArray) {
         val number = ++windowSent
         handler.post {
             Native.window(width, height, scale, insets)
             windowRead = number
             if (watching) produce()
+            checkKeyboardWaiters()
         }
     }
 
@@ -660,7 +739,7 @@ internal class Owner(private val hwbuf: Boolean, private val fast: Boolean, prio
     /** Run [f] on the exact thread and wait for it (Back, a surface's window): rare, and the answer is needed now. */
     fun <T> sync(publish: Boolean = true, f: () -> T): T {
         if (Looper.myLooper() == thread.looper) return f()
-        return waitForOwner(null) { f().also { if (publish) produce() } }
+        return waitForOwner(null) { f().also { if (publish) produce(); checkKeyboardWaiters() } }
     }
 
     private fun <T> waitForOwner(waitMs: Long?, work: () -> T): T {

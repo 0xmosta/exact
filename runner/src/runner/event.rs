@@ -115,6 +115,8 @@ pub enum Event {
     Scrolldragend(super::host_kinds::ScrollDrag),
     /// The platform's history swipe, as the host tracks it.
     Historyswipe(super::host_kinds::HistorySwipe),
+    /// The software keyboard's resting overlap changed, in logical points (LLP 1039 D11).
+    KeyboardGeometryChange(f64),
     /// A text field's selection changed (HTML's `select`, x2apps codeedit
     /// #2): its text, and the selection its `InputEvent` reports.
     FieldSelect(String, super::FieldSelection),
@@ -532,6 +534,9 @@ impl Event {
             ),
             Event::Wheel(w) => Some(w.value()),
             Event::Historyswipe(s) => Some(s.value()),
+            Event::KeyboardGeometryChange(height) => {
+                Some(Value::record(vec![Value::Number(*height)]))
+            }
             Event::Scrolldragend(d) => Some(d.value()),
             Event::MidiMessage(m) => Some(m.value()),
             Event::Drop(d)
@@ -646,6 +651,9 @@ impl Event {
             }
             Self::Pan(x, y) if !pixel(x) || !pixel(y) => Some("pan"),
             Self::PanRelease(vx, vy) if !vx.is_finite() || !vy.is_finite() => Some("panrelease"),
+            Self::KeyboardGeometryChange(height) if !height.is_finite() || height < 0.0 => {
+                Some("keyboardgeometrychange")
+            }
             Self::HeightRelease { height, velocity } if !valid_height_release(height, velocity) => {
                 Some("heightrelease")
             }
@@ -805,6 +813,7 @@ impl<D: DataSource> Runner<D> {
             Event::Scrolldragstart => "scrolldragstart",
             Event::Scrolldragend(_) => "scrolldragend",
             Event::Historyswipe(_) => "historyswipe",
+            Event::KeyboardGeometryChange(_) => "keyboardgeometrychange",
             Event::Select { .. } | Event::FieldSelect(..) => "select",
             Event::Hover(true) => "hover in",
             Event::Hover(false) => "hover out",
@@ -921,6 +930,7 @@ impl<D: DataSource> Runner<D> {
                 | Event::Scrolldragstart
                 | Event::Scrolldragend(_)
                 | Event::Historyswipe(_)
+                | Event::KeyboardGeometryChange(_)
         ) {
             let kind = match event {
                 Event::Media(kind, _) => kind,
@@ -929,6 +939,7 @@ impl<D: DataSource> Runner<D> {
                 Event::Scrolldragstart => EventKind::Scrolldragstart,
                 Event::Scrolldragend(_) => EventKind::Scrolldragend,
                 Event::Historyswipe(_) => EventKind::Historyswipe,
+                Event::KeyboardGeometryChange(_) => EventKind::Keyboardgeometrychange,
                 _ => EventKind::Cancel,
             };
             let has_handler = self
@@ -1001,6 +1012,11 @@ impl<D: DataSource> Runner<D> {
             Event::Scrolldragstart => (EventKind::Scrolldragstart, None, "scrolldragstart"),
             Event::Scrolldragend(_) => (EventKind::Scrolldragend, None, "scrolldragend"),
             Event::Historyswipe(_) => (EventKind::Historyswipe, None, "historyswipe"),
+            Event::KeyboardGeometryChange(_) => (
+                EventKind::Keyboardgeometrychange,
+                None,
+                "keyboardgeometrychange",
+            ),
             Event::Select {
                 formats,
                 mixed,
@@ -1240,7 +1256,8 @@ fn observed(event: &Event) -> bool {
         | Event::MidiMessage(..)
         | Event::FrameNavigation(..)
         | Event::FrameRecord(..)
-        | Event::TransformGeometry { .. } => true,
+        | Event::TransformGeometry { .. }
+        | Event::KeyboardGeometryChange(_) => true,
         _ => false,
     }
 }

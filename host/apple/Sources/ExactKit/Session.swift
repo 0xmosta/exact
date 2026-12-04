@@ -519,7 +519,7 @@ public final class ExactSession {
     private var pendingApplyCallbacks: [(epoch: Int, landed: (() -> Void)?, dropped: (() -> Void)?)] = []
     var pendingShareAcks: [([String: Any], SessionLease)] = []
     /// Authentication sessions this session opened (`Auth.swift`, LLP 1069.006).
-    let authSessions = AuthSessions()
+    let authSessions = AuthSessions(); package let keyboardGeometry = KeyboardGeometryState()
 
     /// Live sessions by handle: what a wake looks up (a stranger's is dropped).
     nonisolated(unsafe) static var live: [ExactRuntime: WeakSession] = [:]
@@ -926,7 +926,7 @@ public final class ExactSession {
         treeIsIn()
         if batch.error == nil { tellTime(); refuseUnheardLaunch(); ExactLaunch.shared.treeApplied(self, path: "baked") }
         // A fresh runner must receive the view's current viewport and insets.
-        if batch.error == nil { view?.rebooted() }
+        if batch.error == nil { keyboardGeometryRebooted(); view?.rebooted() }
         // Pictures decoded while the boot applied paint in its first frame.
         if batch.error == nil { rasters?.bootPass() }
         applyMs = (CACurrentMediaTime() - tApply) * 1000
@@ -1027,7 +1027,7 @@ public final class ExactSession {
         tellTime()
         refuseUnheardLaunch()
         ExactLaunch.shared.treeApplied(self, path: label)
-        view?.rebooted()
+        keyboardGeometryRebooted(); view?.rebooted()
         autofocusHeld = false
         if restart { presenter.restarted(foundFocus: found); if !batch.replacesTree, let kept { presenter.restoreFocus(kept, tree: runtime.ask(exact_tree, "{}")) } }
         state = .ready
@@ -1089,6 +1089,7 @@ public final class ExactSession {
         runWaitingWork()
         drainReports()
         workEnded()
+        if !batch.refused && batch.error == nil { keyboardGeometry.retryPendingCommit(in: self) }
         if presentation == .appKitEvent { relayStore(batch) }
         advanceIfDue()
     }
@@ -1263,6 +1264,7 @@ public final class ExactSession {
             }
             ExactLaunch.shared.applied(self, batch, orientationChanged: orientationChanged)
             workEnded()
+            if !batch.refused && batch.error == nil { keyboardGeometry.retryPendingCommit(in: self) }
             #if os(macOS)
             regions.flush()
             #endif
@@ -1400,10 +1402,11 @@ public final class ExactSession {
         var change = change; change.segments = fold?.rects
         guard booted, state != .destroyed, !change.isEmpty else { return false }
         if let screen = change.screen { screenSize = screen }
-        let batch = runtime.view(change)
+        let batch = runtime.view(change); let refused = batch.refused || batch.held || batch.busy || batch.error != nil
         if let fold, batch.error == nil { presenter.fold = fold }
         applyUnlessEmpty(batch, scrolled: true, resized: change.size != nil)
-        return batch.refused
+        if let kb = change.keyboard { recordKeyboardCommit(Double(kb), refused: refused) }
+        return refused
     }
     private(set) var screenSize: CGSize? // the screen last told, for the agent's synthetic segments
     /// The appearance last reported for the session, and each node view found painting motion in another (a sheet's override, say), by id.
@@ -1460,7 +1463,7 @@ public final class ExactSession {
     public func destroy() {
         guard state != .destroyed else { return }
         runtime.completions.close()
-        state = .destroyed
+        state = .destroyed; keyboardGeometryDestroyed()
         #if os(iOS) || os(tvOS)
         view?.sessionEnded()
         #endif

@@ -712,7 +712,8 @@ extension Presenter {
         if guide.height > 0 { return guide.minY }
         guard let end = keyboardEndFrame else { return nil }
         let inWindow = window.convert(end, from: window.screen.coordinateSpace)
-        guard inWindow.intersects(window.bounds) else { return nil }
+        if let sample = KeyboardSampleIOS.existing(in: window)?.sample, !sample.docked { return nil }
+        guard inWindow.intersects(window.bounds), inWindow.width >= window.bounds.width - 1 else { return nil }
         let inContainer = container.convert(inWindow, from: window)
         return inContainer.height > 0 && inContainer.minY < container.bounds.maxY ? max(0, inContainer.minY) : nil
         #endif

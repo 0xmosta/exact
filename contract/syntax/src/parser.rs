@@ -36,6 +36,7 @@ mod source_decl;
 mod state_step;
 mod states;
 mod steps;
+mod steps_keyboard;
 mod steps_launch;
 mod steps_stream;
 mod theme;

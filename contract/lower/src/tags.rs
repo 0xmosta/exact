@@ -555,6 +555,8 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "navigate" => AttrTarget::Handler("navigate"),
         // @ref LLP 1115.000 D5.5 — the history swipe the host tracks.
         "historyswipe" => AttrTarget::Handler("historyswipe"),
+        // @ref LLP 1039 D11 — the software keyboard's resting overlap on the root `main`.
+        "keyboardgeometrychange" => AttrTarget::Handler("keyboardgeometrychange"),
         // @ref LLP 1020.002 D2 — an iframe's guest, by the Navigation API's
         // event names (an iframe's `navigate=` is its guest's too).
         "currententrychange" => AttrTarget::Handler("currententrychange"),

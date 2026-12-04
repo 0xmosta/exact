@@ -51,13 +51,15 @@ internal class Dismissal(private val view: ExactView) {
     fun lifted(velocity: Float) {
         if (!following) return
         following = false
-        if (control?.lifted(velocity) == true) view.fields?.dismiss()
+        control?.lifted(velocity)
     }
 
     @android.annotation.TargetApi(30)
     private class Control(private val view: ExactView) {
         private var asking: android.os.CancellationSignal? = null
         private var held: android.view.WindowInsetsAnimationController? = null
+        private var active: android.view.WindowInsetsAnimationController? = null
+        private var finishingAway = false
         private var finger = 0f
 
         fun moved(y: Float) {
@@ -67,7 +69,7 @@ internal class Dismissal(private val view: ExactView) {
             if (ime > 0 && asking == null && finger >= view.rootView.height - ime) ask()
         }
 
-        /** Whether the keyboard goes. */
+        /** Finish the controlled animation; clears focus in `onFinished` rather than issuing a second hide (LLP 1039 D11). */
         fun lifted(velocity: Float): Boolean {
             asking?.cancel(); asking = null
             val c = held ?: return false
@@ -75,6 +77,7 @@ internal class Dismissal(private val view: ExactView) {
             val shown = c.shownStateInsets.bottom
             val fling = android.view.ViewConfiguration.get(view.context).scaledMinimumFlingVelocity
             val away = velocity > fling || (velocity > -fling && c.currentInsets.bottom < shown / 2)
+            finishingAway = away
             c.finish(!away)
             return away
         }
@@ -90,12 +93,25 @@ internal class Dismissal(private val view: ExactView) {
                         if (asking !== signal) { c.finish(true); return }
                         asking = null
                         held = c
+                        active = c
+                        finishingAway = false
+                        (view.context as? ExactActivity)?.keyboardGeometryDragStart()
                         follow(c)
                     }
-                    override fun onFinished(c: android.view.WindowInsetsAnimationController) { if (held === c) held = null }
-                    override fun onCancelled(c: android.view.WindowInsetsAnimationController?) {
+                    override fun onFinished(c: android.view.WindowInsetsAnimationController) {
+                        val wasAway = finishingAway
+                        finishingAway = false
                         if (held === c) held = null
+                        if (active === c) active = null
+                        if (wasAway) view.fields?.clearFocusOnly()
+                        (view.context as? ExactActivity)?.keyboardGeometryDragEnd()
+                    }
+                    override fun onCancelled(c: android.view.WindowInsetsAnimationController?) {
+                        finishingAway = false
+                        if (held === c) held = null
+                        if (active === c) active = null
                         if (asking === signal) asking = null
+                        (view.context as? ExactActivity)?.keyboardGeometryDragEnd()
                     }
                 })
         }

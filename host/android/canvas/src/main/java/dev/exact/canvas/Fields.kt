@@ -830,9 +830,15 @@ internal class Fields(context: Context) : FrameLayout(context) {
     /** A drag put the keyboard away ([Dismissal]): the field that holds the focus lets go of it, which exact2 hears
      * as the person's, and the keyboard goes. */
     fun dismiss() {
+        clearFocusOnly()
+        hide()
+    }
+
+    /** Clear the focused field's focus without sending a second `hideSoftInputFromWindow` while a controlled drag
+     * animation finishes (LLP 1039 D11). */
+    fun clearFocusOnly() {
         val f = focused
         if (f != null && view?.requestFocus() != true) f.text.clearFocus()
-        hide()
     }
 
     /** A surface of the top layer is over the page ([on]), or no longer ([Surfaces], LLP 1115.001 D10). Under one
