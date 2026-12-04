@@ -154,33 +154,56 @@ fn has_zero_byte(x: u64) -> u64 {
     x.wrapping_sub(0x0101_0101_0101_0101) & !x & 0x8080_8080_8080_8080
 }
 
+#[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+#[inline(always)]
+fn has_neon() -> bool {
+    #[cfg(target_vendor = "apple")]
+    {
+        true
+    }
+    #[cfg(not(target_vendor = "apple"))]
+    {
+        std::arch::is_aarch64_feature_detected!("neon")
+    }
+}
+
+#[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+#[target_feature(enable = "neon")]
+unsafe fn scan_string_plain_neon(bytes: &[u8], mut i: usize) -> (usize, bool) {
+    use std::arch::aarch64::*;
+    let len = bytes.len();
+    let v_quote = vdupq_n_u8(b'"');
+    let v_slash = vdupq_n_u8(b'\\');
+    let v_ctrl = vdupq_n_u8(0x20);
+    while len - i >= 16 {
+        let v = vld1q_u8(bytes.as_ptr().add(i));
+        let m = vorrq_u8(
+            vorrq_u8(vceqq_u8(v, v_quote), vceqq_u8(v, v_slash)),
+            vcltq_u8(v, v_ctrl),
+        );
+        if vmaxvq_u8(m) != 0 {
+            let nibbles = vget_lane_u64::<0>(vreinterpret_u64_u8(vshrn_n_u16::<4>(
+                vreinterpretq_u16_u8(m),
+            )));
+            return (i + (nibbles.trailing_zeros() >> 2) as usize, true);
+        }
+        i += 16;
+    }
+    (i, false)
+}
+
 /// First index in `bytes` from `at` where the byte is `< 0x20`, `"` or `\`.
 #[inline]
 pub(crate) fn scan_string_plain(bytes: &[u8], mut i: usize) -> usize {
     let len = bytes.len();
     #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
-    {
-        use std::arch::aarch64::*;
-        // SAFETY: NEON (ASIMD) is baseline on AArch64; `len - i >= 16` bounds every load.
-        unsafe {
-            let v_quote = vdupq_n_u8(b'"');
-            let v_slash = vdupq_n_u8(b'\\');
-            let v_ctrl = vdupq_n_u8(0x20);
-            while len - i >= 16 {
-                let v = vld1q_u8(bytes.as_ptr().add(i));
-                let m = vorrq_u8(
-                    vorrq_u8(vceqq_u8(v, v_quote), vceqq_u8(v, v_slash)),
-                    vcltq_u8(v, v_ctrl),
-                );
-                if vmaxvq_u8(m) != 0 {
-                    let nibbles = vget_lane_u64::<0>(vreinterpret_u64_u8(vshrn_n_u16::<4>(
-                        vreinterpretq_u16_u8(m),
-                    )));
-                    return i + (nibbles.trailing_zeros() >> 2) as usize;
-                }
-                i += 16;
-            }
+    if len - i >= 16 && has_neon() {
+        // SAFETY: `has_neon()` verified NEON support; `len - i >= 16` bounds every load.
+        let (next, found) = unsafe { scan_string_plain_neon(bytes, i) };
+        if found {
+            return next;
         }
+        i = next;
     }
     while len - i >= 8 {
         let w = u64::from_le_bytes(bytes[i..i + 8].try_into().unwrap());

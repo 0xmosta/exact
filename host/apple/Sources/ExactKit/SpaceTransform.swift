@@ -11,16 +11,32 @@ import AppKit
 #endif
 
 extension NodeView {
+    @inline(__always)
+    private var isZeroRotationAxis: Bool {
+        rotationAxis.count == 3 && rotationAxis[0] == 0 && rotationAxis[1] == 0 && rotationAxis[2] == 0
+    }
+
     /// The node's transform in space when it has one — a rotation out of the
     /// screen's plane or a z translation — about `origin` (from the layer's
     /// anchor), else nil and the 2D path applies. `shift` is what a lifted
     /// Arrange row already moved by its frame (macOS).
     func spaceTransform(origin d: CGPoint, scale s: CGPoint, shift: CGPoint = .zero) -> CATransform3D? {
-        let axis = rotationAxis == [0, 0, 0] ? (style["rotate_axis"]?.numbers ?? [0, 0, 1]) : rotationAxis
+        let ax: CGFloat, ay: CGFloat, az: CGFloat
+        if isZeroRotationAxis {
+            if let nums = style["rotate_axis"]?.numbers {
+                guard nums.count == 3 else { return nil }
+                ax = nums[0]; ay = nums[1]; az = nums[2]
+            } else {
+                ax = 0; ay = 0; az = 1
+            }
+        } else {
+            guard rotationAxis.count == 3 else { return nil }
+            ax = rotationAxis[0]; ay = rotationAxis[1]; az = rotationAxis[2]
+        }
         let z = number("translate_z")
-        guard axis.count == 3, (axis[0] != 0 || axis[1] != 0 || z != 0) else { return nil }
+        guard ax != 0 || ay != 0 || z != 0 else { return nil }
         var t = CATransform3DMakeTranslation(translate.x - shift.x + d.x, translate.y - shift.y + d.y, z)
-        t = CATransform3DRotate(t, rotate * .pi / 180, axis[0], axis[1], axis[2])
+        t = CATransform3DRotate(t, rotate * .pi / 180, ax, ay, az)
         t = CATransform3DScale(t, s.x, s.y, 1)
         return CATransform3DTranslate(t, -d.x, -d.y, 0)
     }
@@ -29,8 +45,14 @@ extension NodeView {
     /// moved along z. Only such a box is drawn off its frame in a way the
     /// platform's own hit test cannot see.
     var standsInSpace: Bool {
-        let axis = rotationAxis == [0, 0, 0] ? (style["rotate_axis"]?.numbers ?? [0, 0, 1]) : rotationAxis
-        return (axis.count == 3 && (axis[0] != 0 || axis[1] != 0)) || number("translate_z") != 0
+        if isZeroRotationAxis {
+            if let nums = style["rotate_axis"]?.numbers, nums.count == 3, (nums[0] != 0 || nums[1] != 0) {
+                return true
+            }
+        } else if rotationAxis.count == 3, (rotationAxis[0] != 0 || rotationAxis[1] != 0) {
+            return true
+        }
+        return number("translate_z") != 0
     }
 
     /// Where Core Animation draws the box, as a homography (row major, as

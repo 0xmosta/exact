@@ -143,7 +143,7 @@ extension TextEngine {
     }
     func controlFont(size: CGFloat, weight: Int, family: Int, italic: Bool) -> NSFont? {
         guard family == platformControlID.map(Int.init), let base = platformControlFont else { return nil }
-        let key = "control/\(family)/\(size)/\(weight)/\(italic)"
+        let key = TextEngine.FontKey(family: family, size: size, weight: weight, italic: italic, control: true)
         if let font = fonts[key] { return font }
         if size == base.pointSize, weight == Self.controlWeight(base), italic == base.fontDescriptor.symbolicTraits.contains(.italic) {
             return cacheFont(base, for: key)

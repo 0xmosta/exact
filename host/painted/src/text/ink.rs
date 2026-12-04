@@ -243,6 +243,19 @@ impl Paragraph {
     }
 }
 
+#[cfg(target_arch = "aarch64")]
+#[inline(always)]
+fn has_neon() -> bool {
+    #[cfg(target_vendor = "apple")]
+    {
+        true
+    }
+    #[cfg(not(target_vendor = "apple"))]
+    {
+        std::arch::is_aarch64_feature_detected!("neon")
+    }
+}
+
 /// Blit one glyph at integer device coordinates, matching tiny-skia 0.12's
 /// highp `SourceOver` (+ optional `MaskU8`) byte-for-byte without compiling a
 /// raster pipeline per glyph. Skips transparent pixels and copies opaque ones.
@@ -259,6 +272,10 @@ pub(super) fn blit_glyph_identity(
     height: u32,
     rows: &mut std::ops::Range<u32>,
 ) -> bool {
+    #[cfg(target_arch = "aarch64")]
+    if !has_neon() {
+        return false;
+    }
     let tw = target.width() as i32;
     let th = target.height() as i32;
     if mask.is_some_and(|m| m.width() != target.width() || m.height() != target.height()) {
@@ -311,7 +328,13 @@ pub(super) fn blit_glyph_identity(
                 let src_row = &src_data[s_off..s_off + count * 4];
                 let dst_row = &mut dst_data[d_off..d_off + count * 4];
                 #[cfg(target_arch = "aarch64")]
-                let i = blit_row_highp_neon(dst_row, src_row, count);
+                // SAFETY: `blit_glyph_identity` verified `has_neon()` at entry.
+                let i = {
+                    #[allow(unsafe_code)]
+                    unsafe {
+                        blit_row_highp_neon(dst_row, src_row, count)
+                    }
+                };
                 #[cfg(not(target_arch = "aarch64"))]
                 let i = 0;
                 for (dst_px, src_px) in dst_row[i * 4..]
@@ -363,68 +386,88 @@ pub(super) fn blit_glyph_identity(
 }
 
 #[cfg(target_arch = "aarch64")]
-#[inline(always)]
-fn blit_row_highp_neon(dst_row: &mut [u8], src_row: &[u8], count: usize) -> usize {
+#[target_feature(enable = "neon")]
+#[allow(unsafe_code)]
+unsafe fn blit_row_highp_neon(dst_row: &mut [u8], src_row: &[u8], count: usize) -> usize {
     use std::arch::aarch64::*;
     let mut i = 0;
-    // SAFETY: NEON (ASIMD) is baseline on AArch64; `i + 4 <= count` bounds
-    // every 16-byte load/store within `dst_row` and `src_row`.
-    #[allow(unsafe_code)]
-    unsafe {
-        let factor = vdupq_n_f32(1.0 / 255.0);
-        let one = vdupq_n_f32(1.0);
-        let zero = vdupq_n_f32(0.0);
-        let scale255 = vdupq_n_f32(255.0);
-        let zero16 = vdup_n_u16(0);
-        let to_f32 = |v: uint8x8_t| {
-            let u32x4 = vmovl_u16(vget_low_u16(vmovl_u8(v)));
-            vmulq_f32(vcvtq_f32_u32(u32x4), factor)
-        };
-        let to_u8 = |v: float32x4_t| {
-            let clamped = vminq_f32(vmaxq_f32(v, zero), one);
-            let u32x4 = vcvtnq_u32_f32(vmulq_f32(clamped, scale255));
-            vqmovn_u16(vcombine_u16(vqmovn_u32(u32x4), zero16))
-        };
-        while i + 4 <= count {
-            let s_ptr = src_row.as_ptr().add(i * 4);
-            let d_ptr = dst_row.as_mut_ptr().add(i * 4);
-            let src_raw = vld1q_u8(s_ptr);
-            if vmaxvq_u32(vreinterpretq_u32_u8(src_raw)) == 0 {
-                i += 4;
-                continue;
-            }
-            let sr_sb = vuzp1q_u8(src_raw, src_raw);
-            let sg_sa = vuzp2q_u8(src_raw, src_raw);
-            let sa_u8 = vuzp2_u8(vget_low_u8(sg_sa), vget_low_u8(sg_sa));
-            if vminv_u8(sa_u8) == 255 {
-                vst1q_u8(d_ptr, src_raw);
-                i += 4;
-                continue;
-            }
-            let sr = to_f32(vuzp1_u8(vget_low_u8(sr_sb), vget_low_u8(sr_sb)));
-            let sb = to_f32(vuzp2_u8(vget_low_u8(sr_sb), vget_low_u8(sr_sb)));
-            let sg = to_f32(vuzp1_u8(vget_low_u8(sg_sa), vget_low_u8(sg_sa)));
-            let sa = to_f32(sa_u8);
-            let dst_raw = vld1q_u8(d_ptr);
-            let dr_db = vuzp1q_u8(dst_raw, dst_raw);
-            let dg_da = vuzp2q_u8(dst_raw, dst_raw);
-            let dr = to_f32(vuzp1_u8(vget_low_u8(dr_db), vget_low_u8(dr_db)));
-            let db = to_f32(vuzp2_u8(vget_low_u8(dr_db), vget_low_u8(dr_db)));
-            let dg = to_f32(vuzp1_u8(vget_low_u8(dg_da), vget_low_u8(dg_da)));
-            let da = to_f32(vuzp2_u8(vget_low_u8(dg_da), vget_low_u8(dg_da)));
-            let inv = vsubq_f32(one, sa);
-            let ur = to_u8(vaddq_f32(vmulq_f32(dr, inv), sr));
-            let ug = to_u8(vaddq_f32(vmulq_f32(dg, inv), sg));
-            let ub = to_u8(vaddq_f32(vmulq_f32(db, inv), sb));
-            let ua = to_u8(vaddq_f32(vmulq_f32(da, inv), sa));
-            let rg = vreinterpret_u16_u8(vzip1_u8(ur, ug));
-            let ba = vreinterpret_u16_u8(vzip1_u8(ub, ua));
-            let out = vreinterpretq_u8_u16(vcombine_u16(vzip1_u16(rg, ba), vzip2_u16(rg, ba)));
-            vst1q_u8(d_ptr, out);
+    let factor = vdupq_n_f32(1.0 / 255.0);
+    let one = vdupq_n_f32(1.0);
+    let zero = vdupq_n_f32(0.0);
+    let scale255 = vdupq_n_f32(255.0);
+    let zero16 = vdup_n_u16(0);
+    let to_f32 = |v: uint8x8_t| {
+        let u32x4 = vmovl_u16(vget_low_u16(vmovl_u8(v)));
+        vmulq_f32(vcvtq_f32_u32(u32x4), factor)
+    };
+    let to_u8 = |v: float32x4_t| {
+        let clamped = vminq_f32(vmaxq_f32(v, zero), one);
+        let u32x4 = vcvtnq_u32_f32(vmulq_f32(clamped, scale255));
+        vqmovn_u16(vcombine_u16(vqmovn_u32(u32x4), zero16))
+    };
+    while i + 4 <= count {
+        let s_ptr = src_row.as_ptr().add(i * 4);
+        let d_ptr = dst_row.as_mut_ptr().add(i * 4);
+        let src_raw = vld1q_u8(s_ptr);
+        if vmaxvq_u32(vreinterpretq_u32_u8(src_raw)) == 0 {
             i += 4;
+            continue;
         }
+        let sr_sb = vuzp1q_u8(src_raw, src_raw);
+        let sg_sa = vuzp2q_u8(src_raw, src_raw);
+        let sa_u8 = vuzp2_u8(vget_low_u8(sg_sa), vget_low_u8(sg_sa));
+        if vminv_u8(sa_u8) == 255 {
+            vst1q_u8(d_ptr, src_raw);
+            i += 4;
+            continue;
+        }
+        let sr = to_f32(vuzp1_u8(vget_low_u8(sr_sb), vget_low_u8(sr_sb)));
+        let sb = to_f32(vuzp2_u8(vget_low_u8(sr_sb), vget_low_u8(sr_sb)));
+        let sg = to_f32(vuzp1_u8(vget_low_u8(sg_sa), vget_low_u8(sg_sa)));
+        let sa = to_f32(sa_u8);
+        let dst_raw = vld1q_u8(d_ptr);
+        let dr_db = vuzp1q_u8(dst_raw, dst_raw);
+        let dg_da = vuzp2q_u8(dst_raw, dst_raw);
+        let dr = to_f32(vuzp1_u8(vget_low_u8(dr_db), vget_low_u8(dr_db)));
+        let db = to_f32(vuzp2_u8(vget_low_u8(dr_db), vget_low_u8(dr_db)));
+        let dg = to_f32(vuzp1_u8(vget_low_u8(dg_da), vget_low_u8(dg_da)));
+        let da = to_f32(vuzp2_u8(vget_low_u8(dg_da), vget_low_u8(dg_da)));
+        let inv = vsubq_f32(one, sa);
+        let ur = to_u8(vaddq_f32(vmulq_f32(dr, inv), sr));
+        let ug = to_u8(vaddq_f32(vmulq_f32(dg, inv), sg));
+        let ub = to_u8(vaddq_f32(vmulq_f32(db, inv), sb));
+        let ua = to_u8(vaddq_f32(vmulq_f32(da, inv), sa));
+        let rg = vreinterpret_u16_u8(vzip1_u8(ur, ug));
+        let ba = vreinterpret_u16_u8(vzip1_u8(ub, ua));
+        let out = vreinterpretq_u8_u16(vcombine_u16(vzip1_u16(rg, ba), vzip2_u16(rg, ba)));
+        vst1q_u8(d_ptr, out);
+        i += 4;
     }
     i
+}
+
+#[cfg(target_arch = "aarch64")]
+#[target_feature(enable = "neon")]
+#[allow(unsafe_code)]
+unsafe fn blend_highp_pixel_neon(dst: &mut [u8; 4], src: [u8; 4], cov: u8) {
+    use std::arch::aarch64::*;
+    let factor = vdupq_n_f32(1.0 / 255.0);
+    let load = |px: [u8; 4]| {
+        let u8x8 = vreinterpret_u8_u32(vdup_n_u32(u32::from_ne_bytes(px)));
+        let u32x4 = vmovl_u16(vget_low_u16(vmovl_u8(u8x8)));
+        vmulq_f32(vcvtq_f32_u32(u32x4), factor)
+    };
+    let mut s = load(src);
+    if cov != 255 {
+        s = vmulq_f32(s, vdupq_n_f32(cov as f32 / 255.0));
+    }
+    let inv = vsubq_f32(vdupq_n_f32(1.0), vdupq_laneq_f32::<3>(s));
+    let res = vaddq_f32(vmulq_f32(load(*dst), inv), s);
+    let res = vminq_f32(vmaxq_f32(res, vdupq_n_f32(0.0)), vdupq_n_f32(1.0));
+    let u32x4 = vcvtnq_u32_f32(vmulq_f32(res, vdupq_n_f32(255.0)));
+    let u16x4 = vqmovn_u32(u32x4);
+    let u8x8 = vqmovn_u16(vcombine_u16(u16x4, u16x4));
+    *dst = vget_lane_u32::<0>(vreinterpret_u32_u8(u8x8)).to_ne_bytes();
 }
 
 #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
@@ -432,28 +475,10 @@ fn blit_row_highp_neon(dst_row: &mut [u8], src_row: &[u8], count: usize) -> usiz
 fn blend_highp_pixel(dst: &mut [u8; 4], src: [u8; 4], cov: u8) {
     #[cfg(target_arch = "aarch64")]
     {
-        use std::arch::aarch64::*;
-        // NEON (ASIMD) is baseline on AArch64. Matches tiny-skia highp
-        // separate mul+add source-over and FCVTNS ties-to-even rounding.
+        // SAFETY: `blit_glyph_identity` verified `has_neon()` at entry.
         #[allow(unsafe_code)]
         unsafe {
-            let factor = vdupq_n_f32(1.0 / 255.0);
-            let load = |px: [u8; 4]| {
-                let u8x8 = vreinterpret_u8_u32(vdup_n_u32(u32::from_ne_bytes(px)));
-                let u32x4 = vmovl_u16(vget_low_u16(vmovl_u8(u8x8)));
-                vmulq_f32(vcvtq_f32_u32(u32x4), factor)
-            };
-            let mut s = load(src);
-            if cov != 255 {
-                s = vmulq_f32(s, vdupq_n_f32(cov as f32 / 255.0));
-            }
-            let inv = vsubq_f32(vdupq_n_f32(1.0), vdupq_laneq_f32::<3>(s));
-            let res = vaddq_f32(vmulq_f32(load(*dst), inv), s);
-            let res = vminq_f32(vmaxq_f32(res, vdupq_n_f32(0.0)), vdupq_n_f32(1.0));
-            let u32x4 = vcvtnq_u32_f32(vmulq_f32(res, vdupq_n_f32(255.0)));
-            let u16x4 = vqmovn_u32(u32x4);
-            let u8x8 = vqmovn_u16(vcombine_u16(u16x4, u16x4));
-            *dst = vget_lane_u32::<0>(vreinterpret_u32_u8(u8x8)).to_ne_bytes();
+            blend_highp_pixel_neon(dst, src, cov);
         }
     }
     #[cfg(target_arch = "x86_64")]
@@ -484,7 +509,7 @@ fn blend_highp_pixel(dst: &mut [u8; 4], src: [u8; 4], cov: u8) {
 }
 
 /// Blit one glyph clipped against an integer device rectangle without a mask.
-#[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
+#[cfg(not(target_arch = "x86_64"))]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn draw_glyph_rect_clipped(
     target: &mut tiny_skia::Pixmap,
@@ -1145,7 +1170,7 @@ impl TextEngine {
         }
         let paint = PixmapPaint::default();
         let slots = slots(&mut catalog, paragraph.layouts());
-        #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
+        #[cfg(not(target_arch = "x86_64"))]
         let mut scratch = Vec::new();
         let glyph_identity = glyph_ts.is_identity();
         let mut resolved_mask: Option<Option<Rc<Mask>>> = None;
@@ -1220,7 +1245,7 @@ impl TextEngine {
             } else {
                 None
             };
-            #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
+            #[cfg(not(target_arch = "x86_64"))]
             if let Some(rect_clip) = rect_clip {
                 draw_glyph_rect_clipped(
                     target,
@@ -1317,6 +1342,10 @@ mod tests {
     #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
     #[test]
     fn blit_glyph_identity_matches_tiny_skia_with_rect_clip_core_and_mask() {
+        #[cfg(target_arch = "aarch64")]
+        if !has_neon() {
+            return;
+        }
         use tiny_skia::{Color, FillRule, PathBuilder, Rect};
         let mut glyph = Pixmap::new(19, 17).unwrap();
         for (i, p) in glyph.pixels_mut().iter_mut().enumerate() {

@@ -639,6 +639,103 @@ final class BatchDecodeTests: XCTestCase {
         XCTAssertEqual(reply.value?.values, [1,2,3]); XCTAssertEqual(reply.batch.timerDueMs, 123.25)
         XCTAssertNil(TransformDragReply(Data(#"{"batch":{"ops":[{}]}}"#.utf8)))
     }
+
+    func testSimdStringAndIdBoundaries() throws {
+        // Exercise 16-byte SIMD string() and skip() across lengths 0..35 with
+        // ASCII, escapes, colons, "icc:" markers, UTF-8, and invalid controls.
+        for len in 0...35 {
+            let plain = String(repeating: "a", count: len)
+            let json = Data("\"\(plain)\"".utf8)
+            try json.withUnsafeBytes { raw in
+                var r = BatchReader(bytes: raw.bindMemory(to: UInt8.self))
+                XCTAssertEqual(try r.string(), plain)
+                try r.end()
+            }
+            try json.withUnsafeBytes { raw in
+                var r = BatchReader(bytes: raw.bindMemory(to: UInt8.self))
+                try r.skip()
+                try r.end()
+            }
+            // Escaped character at every offset 0...len
+            let escInput = Data("\"\(plain)\\n\(plain)\"".utf8)
+            try escInput.withUnsafeBytes { raw in
+                var r = BatchReader(bytes: raw.bindMemory(to: UInt8.self))
+                XCTAssertEqual(try r.string(), "\(plain)\n\(plain)")
+                try r.end()
+            }
+            try escInput.withUnsafeBytes { raw in
+                var r = BatchReader(bytes: raw.bindMemory(to: UInt8.self))
+                try r.skip()
+                try r.end()
+            }
+            // Multi-byte UTF-8 (2-, 3-, and 4-byte scalars) at every prefix offset
+            let utf8 = "\(plain)é—😀\(plain)"
+            let utf8Json = Data("\"\(utf8)\"".utf8)
+            try utf8Json.withUnsafeBytes { raw in
+                var r = BatchReader(bytes: raw.bindMemory(to: UInt8.self))
+                XCTAssertEqual(try r.string(), utf8)
+                try r.end()
+            }
+            try utf8Json.withUnsafeBytes { raw in
+                var r = BatchReader(bytes: raw.bindMemory(to: UInt8.self))
+                try r.skip()
+                try r.end()
+            }
+            // Unescaped control byte must be rejected at every offset
+            var bad = Array("\"\(plain)".utf8)
+            bad.append(0x07)
+            bad.append(contentsOf: "\(plain)\"".utf8)
+            try bad.withUnsafeBufferPointer { buf in
+                var r1 = BatchReader(bytes: buf)
+                XCTAssertThrowsError(try r1.string())
+                var r2 = BatchReader(bytes: buf)
+                XCTAssertThrowsError(try r2.skip())
+            }
+            // Invalid UTF-8 continuation byte must be rejected at every offset
+            var badUtf8 = Array("\"\(plain)".utf8)
+            badUtf8.append(0xC3)
+            badUtf8.append(0x28)
+            badUtf8.append(contentsOf: "\(plain)\"".utf8)
+            try badUtf8.withUnsafeBufferPointer { buf in
+                var r1 = BatchReader(bytes: buf)
+                XCTAssertThrowsError(try r1.string())
+                var r2 = BatchReader(bytes: buf)
+                XCTAssertThrowsError(try r2.skip())
+            }
+        }
+        // Raw "icc:" at every SIMD lane offset must bypass StyleCache
+        for pad in 0...20 {
+            let key = String(repeating: "k", count: max(1, pad))
+            let wire = Data("{\"\(key)\":\"icc:profile-\(pad).icc\"}".utf8)
+            try wire.withUnsafeBytes { raw in
+                var r = BatchReader(bytes: raw.bindMemory(to: UInt8.self))
+                let s = try r.style()
+                XCTAssertEqual(s[key]?.string, "icc:profile-\(pad).icc")
+                try r.end()
+            }
+        }
+        // Integer id() fast path and exact fallback boundaries
+        let validIds: [(String, UInt32)] = [
+            ("0", 0), ("1", 1), ("42", 42), ("999999999", 999_999_999),
+            ("1000000000", 1_000_000_000), ("4294967295", UInt32.max),
+            ("0.0", 0), ("1e3", 1000), ("-0", 0), (" 7 ", 7),
+        ]
+        for (rawId, expected) in validIds {
+            let data = Data(rawId.utf8)
+            try data.withUnsafeBytes { raw in
+                var r = BatchReader(bytes: raw.bindMemory(to: UInt8.self))
+                XCTAssertEqual(try r.id(), expected, rawId)
+                try r.end()
+            }
+        }
+        for badId in ["00", "01", "-1", "4294967296", "12.5", "", "abc"] {
+            let data = Data(badId.utf8)
+            try data.withUnsafeBytes { raw in
+                var r = BatchReader(bytes: raw.bindMemory(to: UInt8.self))
+                XCTAssertThrowsError(try { _ = try r.id(); try r.end() }(), badId)
+            }
+        }
+    }
 }
 
 #if os(macOS)

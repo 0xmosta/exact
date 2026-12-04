@@ -546,7 +546,7 @@ package final class TextEngine {
     /// Whether this engine is a measurer whose answers are published: its
     /// residency then keeps shaped text only, the table the answers.
     private var publishes: Bool { painter != nil && (answers?.limit ?? 0) > 0 }
-    private(set) package var fonts: [String: PlatformFont] = [:]
+    private(set) package var fonts: [FontKey: PlatformFont] = [:]
     private var residency: TextResidency
     package var residencyStats: TextResidencyStats { residency.stats }
     /// The NodeView's existing cachedTextLayout is the accepted lease. The
@@ -626,7 +626,7 @@ package final class TextEngine {
     /// candidate `removeAll` calls detach through copy-on-write.
     package final class Checkpoint {
         private let pendingFonts: [URL]
-        private let fonts: [String: PlatformFont]
+        private let fonts: [FontKey: PlatformFont]
         private let residency: TextResidency
         private let catalog: [Int: [RegisteredFace]]
         private let familyStacks: [String: Int]
@@ -772,6 +772,7 @@ package final class TextEngine {
     package func font(size: CGFloat, weight: Int, family: Int, italic: Bool, numeric: Int, ligatures: Int = 0,
                       stretch: CGFloat = 100, variations: [FontAxis] = [], features settings: [FontFeature] = []) -> PlatformFont {
         let base = font(size: size, weight: weight, family: family, italic: italic, stretch: stretch, variations: variations)
+        if (numeric & 1) == 0 && ligatures == 0 && settings.isEmpty { return base }
         var features = (numeric & 1 != 0 ? [("tnum", 1)] : []) + TextEngine.ligatureFeatures(ligatures)
         for f in settings {
             features.removeAll { $0.0 == f.tag }
@@ -779,7 +780,8 @@ package final class TextEngine {
         }
         guard !features.isEmpty else { return base }
         let named = features.map { "\($0.0)=\($0.1)" }.joined(separator: ",")
-        let key = "\(family)/\(size)/\(weight)/\(italic)/\(stretch)/\(FontAxis.key(variations))/\(named)"
+        let extra = variations.isEmpty ? "f:\(named)" : "f:\(FontAxis.key(variations))/\(named)"
+        let key = FontKey(family: family, size: size, weight: weight, italic: italic, stretch: stretch, extra: extra)
         if let f = fonts[key] { return f }
         let settings = features.map { [kCTFontOpenTypeFeatureTag: $0.0, kCTFontOpenTypeFeatureValue: $0.1] } as CFArray
         let descriptor = CTFontDescriptorCreateWithAttributes([kCTFontFeatureSettingsAttribute: settings] as CFDictionary)
@@ -794,8 +796,8 @@ package final class TextEngine {
     package func font(size: CGFloat, weight: Int, family: Int, italic: Bool, stretch: CGFloat = 100,
                       variations: [FontAxis] = []) -> PlatformFont {
         if let f = presentation?.controlFont(self, size: size, weight: weight, family: family, italic: italic) { return f }
-        let key = stretch == 100 && variations.isEmpty ? "\(family)/\(size)/\(weight)/\(italic)"
-            : "\(family)/\(size)/\(weight)/\(italic)/\(stretch)/\(FontAxis.key(variations))"
+        let key = FontKey(family: family, size: size, weight: weight, italic: italic, stretch: stretch,
+                          extra: variations.isEmpty ? nil : "v:\(FontAxis.key(variations))")
         if let f = fonts[key] { return f }
         if let faces = catalog[family], !faces.isEmpty {
             let face = TextEngine.matched(faces, weight: weight, italic: italic, stretch: stretch)
@@ -830,7 +832,7 @@ package final class TextEngine {
 
     /// Sizes and axes can change every frame. Bound every insertion, including
     /// the named weights and generic fallbacks a request resolves recursively.
-    package func cacheFont(_ font: PlatformFont, for key: String) -> PlatformFont {
+    package func cacheFont(_ font: PlatformFont, for key: FontKey) -> PlatformFont {
         if fonts.count >= 256 { clearFonts() }
         fonts[key] = font
         return font

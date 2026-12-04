@@ -495,7 +495,6 @@ extension NodeView {
     /// uniform border following the curve, the radius clipping children only
     /// where the overflow clips.
     package func applyBoxLayer() {
-        defer { syncEllipticalClip(); applyColorRanges() }
         let progressTrack = kind == "control" && props["type"] == "progress" && props["value"] != nil
         let authored = presenter?.segments.control(of: id) == nil && !groundIsSheets && !groundIsSplitColumns && !groundIsSessionCanvas && !progressTrack ? cgColor("background_color") : nil
         let ground = authored == nil ? fieldGround : nil
@@ -518,8 +517,13 @@ extension NodeView {
            vibrancyView == nil, flightLook == nil,
            layer.backgroundColor == nil, layer.borderWidth == 0, layer.cornerRadius == 0 {
             boxDrawn = false
+            if style["mask_image"] != nil || clipPath != nil || materialView != nil || hasBoxFilter || ownMask != nil || BoxMaskState.existing(self) != nil {
+                syncEllipticalClip()
+            }
+            applyColorRanges()
             return
         }
+        defer { syncEllipticalClip(); applyColorRanges() }
         let c0: CGColor?, c1: CGColor?, c2: CGColor?, c3: CGColor?
         if anyBorder {
             let top = color(Self.borderColorKeys[0], .clear)

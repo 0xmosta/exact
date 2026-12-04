@@ -18,6 +18,12 @@ internal object GlyphAdvances {
     private data class Face(val id: Long, val index: Int, val axes: String)
     private data class Resolved(val typeface: Typeface, val memoryFont: Font? = null)
     private val faces = LruCache<Face, Resolved>(32)
+    private val locales = LruCache<String, Locale>(16)
+
+    private fun locale(tag: String): Locale {
+        if (tag.isEmpty()) return Locale.getDefault()
+        return locales.get(tag) ?: Locale.forLanguageTag(tag).also { locales.put(tag, it) }
+    }
 
     private fun face(key: Face, path: String, bytes: ByteBuffer?): Resolved {
         faces.get(key)?.let { return it }
@@ -51,7 +57,7 @@ internal object GlyphAdvances {
 
     /** Line-break UTF-16 offsets from Android's ICU dictionary segmenter (API 24+, 0 APK bytes; expo/exact#2339). */
     @JvmStatic fun lineBreaks(text: String, locale: String): IntArray {
-        val loc = if (locale.isEmpty()) Locale.getDefault() else Locale.forLanguageTag(locale)
+        val loc = locale(locale)
         val it = android.icu.text.BreakIterator.getLineInstance(loc)
         it.setText(text)
         val out = IntArray(text.length.coerceAtLeast(1))
@@ -70,7 +76,7 @@ internal object GlyphAdvances {
         val resolved = face(Face(id, index, axes), path, bytes)
         paint.typeface = resolved.typeface
         paint.fontFeatureSettings = features.ifEmpty { null }
-        paint.textLocale = if (locale.isEmpty()) Locale.getDefault() else Locale.forLanguageTag(locale)
+        paint.textLocale = locale(locale)
         paint.textSize = size
         // The first two slots carry the CSS tab's space and the discretionary hyphen.
         val base = 2 + text.size

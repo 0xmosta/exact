@@ -77,11 +77,16 @@ const STACK_CAP: usize = 32;
 const LOCALS_CAP: usize = 16;
 const SBUF_CAP: usize = exact_plan::InlineStr::CAP;
 
-/// Reusable value-slot scratch for `fast::eval`, avoiding per-call zero-init
-/// and drop loops over 48 `Option<Value>` slots when expressions are numeric.
+/// Reusable slot scratch for `fast::eval`, avoiding per-call stack zero-init
+/// (~446 bytes) and drop loops over 48 `Option<Value>` slots on hot scalar evals.
 pub(super) struct FastScratch {
     st_val: [Option<Value>; STACK_CAP],
     lc_val: [Option<Value>; LOCALS_CAP],
+    st_tag: [u8; STACK_CAP],
+    st_num: [f64; STACK_CAP],
+    lc_tag: [u8; LOCALS_CAP],
+    lc_num: [f64; LOCALS_CAP],
+    sbuf: [u8; SBUF_CAP],
 }
 
 impl Default for FastScratch {
@@ -89,6 +94,11 @@ impl Default for FastScratch {
         Self {
             st_val: [const { None }; STACK_CAP],
             lc_val: [const { None }; LOCALS_CAP],
+            st_tag: [0u8; STACK_CAP],
+            st_num: [0.0f64; STACK_CAP],
+            lc_tag: [0u8; LOCALS_CAP],
+            lc_num: [0.0f64; LOCALS_CAP],
+            sbuf: [0u8; SBUF_CAP],
         }
     }
 }
@@ -434,17 +444,17 @@ fn run_ops(
     env: &Env<'_>,
     scratch: &mut FastScratch,
 ) -> Option<Value> {
-    let mut st_tag = [0u8; STACK_CAP];
-    let mut st_num = [0.0f64; STACK_CAP];
+    let st_tag = &mut scratch.st_tag;
+    let st_num = &mut scratch.st_num;
     let mut sp: usize = 0;
     let mut st_mask: u32 = 0;
 
-    let mut lc_tag = [0u8; LOCALS_CAP];
-    let mut lc_num = [0.0f64; LOCALS_CAP];
+    let lc_tag = &mut scratch.lc_tag;
+    let lc_num = &mut scratch.lc_num;
     let mut lp: usize = 0;
     let mut lc_mask: u32 = 0;
 
-    let mut sbuf = [0u8; SBUF_CAP];
+    let sbuf = &mut scratch.sbuf;
     let mut slen: usize = 0;
     let mut sbuf_active = false;
 
@@ -829,7 +839,7 @@ fn run_ops(
                 match st_tag[sp - 1] {
                     TAG_NUM => {
                         if !sbuf_active {
-                            if let Some(w) = write_number_fast(st_num[sp - 1], &mut sbuf) {
+                            if let Some(w) = write_number_fast(st_num[sp - 1], sbuf) {
                                 slen = w;
                                 sbuf_active = true;
                                 st_tag[sp - 1] = TAG_SBUF;

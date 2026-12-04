@@ -374,31 +374,14 @@ pub(super) fn blend(bytes: &mut [u8], rgba: [u16; 4]) {
         offset
     };
     #[cfg(target_arch = "aarch64")]
-    let offset = {
-        use std::arch::aarch64::*;
-        let mut offset = 0;
-        // NEON (ASIMD) is baseline on AArch64. Unaligned loads/stores stay within
-        // each complete 16-byte chunk; all products and sums fit in unsigned u16.
+    let offset = if has_neon() {
+        // SAFETY: `has_neon()` verified NEON support; chunk loop bounds every 16-byte load/store.
         #[allow(unsafe_code)]
         unsafe {
-            let inv = vdup_n_u8(inverse as u8);
-            let rounding = vdupq_n_u16(255);
-            let src_lanes = [
-                rgba[0], rgba[1], rgba[2], rgba[3], rgba[0], rgba[1], rgba[2], rgba[3],
-            ];
-            let src = vld1q_u16(src_lanes.as_ptr());
-            while offset + 16 <= bytes.len() {
-                let ptr = bytes.as_mut_ptr().add(offset);
-                let dst = vld1q_u8(ptr);
-                let lo = vmlal_u8(rounding, vget_low_u8(dst), inv);
-                let hi = vmlal_u8(rounding, vget_high_u8(dst), inv);
-                let lo = vaddq_u16(src, vshrq_n_u16::<8>(lo));
-                let hi = vaddq_u16(src, vshrq_n_u16::<8>(hi));
-                vst1q_u8(ptr, vcombine_u8(vqmovn_u16(lo), vqmovn_u16(hi)));
-                offset += 16;
-            }
+            blend_row_neon(bytes, rgba, inverse)
         }
-        offset
+    } else {
+        0
     };
     for pixel in bytes[offset..].as_chunks_mut::<4>().0 {
         for i in 0..4 {
@@ -406,6 +389,44 @@ pub(super) fn blend(bytes: &mut [u8], rgba: [u16; 4]) {
             pixel[i] = (rgba[i] + ((pixel[i] as u16 * inverse + 255) >> 8)) as u8;
         }
     }
+}
+
+#[cfg(target_arch = "aarch64")]
+#[inline(always)]
+fn has_neon() -> bool {
+    #[cfg(target_vendor = "apple")]
+    {
+        true
+    }
+    #[cfg(not(target_vendor = "apple"))]
+    {
+        std::arch::is_aarch64_feature_detected!("neon")
+    }
+}
+
+#[cfg(target_arch = "aarch64")]
+#[target_feature(enable = "neon")]
+#[allow(unsafe_code)]
+unsafe fn blend_row_neon(bytes: &mut [u8], rgba: [u16; 4], inverse: u16) -> usize {
+    use std::arch::aarch64::*;
+    let mut offset = 0;
+    let inv = vdup_n_u8(inverse as u8);
+    let rounding = vdupq_n_u16(255);
+    let src_lanes = [
+        rgba[0], rgba[1], rgba[2], rgba[3], rgba[0], rgba[1], rgba[2], rgba[3],
+    ];
+    let src = vld1q_u16(src_lanes.as_ptr());
+    while offset + 16 <= bytes.len() {
+        let ptr = bytes.as_mut_ptr().add(offset);
+        let dst = vld1q_u8(ptr);
+        let lo = vmlal_u8(rounding, vget_low_u8(dst), inv);
+        let hi = vmlal_u8(rounding, vget_high_u8(dst), inv);
+        let lo = vaddq_u16(src, vshrq_n_u16::<8>(lo));
+        let hi = vaddq_u16(src, vshrq_n_u16::<8>(hi));
+        vst1q_u8(ptr, vcombine_u8(vqmovn_u16(lo), vqmovn_u16(hi)));
+        offset += 16;
+    }
+    offset
 }
 
 #[cfg(test)]

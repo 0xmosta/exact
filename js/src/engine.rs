@@ -139,29 +139,89 @@ mod real {
         pending_high: Option<u16>,
     }
 
+    #[cfg(target_arch = "aarch64")]
+    #[inline(always)]
+    fn has_neon() -> bool {
+        #[cfg(target_vendor = "apple")]
+        {
+            true
+        }
+        #[cfg(not(target_vendor = "apple"))]
+        {
+            std::arch::is_aarch64_feature_detected!("neon")
+        }
+    }
+
+    #[cfg(target_arch = "aarch64")]
+    #[target_feature(enable = "neon")]
+    unsafe fn is_all_ascii_neon(bytes: &[u8]) -> Option<usize> {
+        use std::arch::aarch64::{vld1q_u8, vmaxvq_u8, vorrq_u8};
+        let mut i = 0;
+        let ptr = bytes.as_ptr();
+        while i + 32 <= bytes.len() {
+            let a = vld1q_u8(ptr.add(i));
+            let b = vld1q_u8(ptr.add(i + 16));
+            if vmaxvq_u8(vorrq_u8(a, b)) >= 0x80 {
+                return None;
+            }
+            i += 32;
+        }
+        if i + 16 <= bytes.len() {
+            if vmaxvq_u8(vld1q_u8(ptr.add(i))) >= 0x80 {
+                return None;
+            }
+            i += 16;
+        }
+        Some(i)
+    }
+
+    #[cfg(target_arch = "aarch64")]
+    #[target_feature(enable = "neon")]
+    unsafe fn append_utf16_ascii_neon(out: &mut String, units: &[u16], mut i: usize) -> usize {
+        use std::arch::aarch64::{
+            vld1q_u16, vmaxvq_u16, vmovn_high_u16, vmovn_u16, vorrq_u16, vst1_u8, vst1q_u8,
+        };
+        let vec = out.as_mut_vec();
+        let remaining = units.len() - i;
+        if vec.capacity() - vec.len() < remaining {
+            vec.reserve(remaining);
+        }
+        let mut len = vec.len();
+        let dst = vec.as_mut_ptr();
+        let src = units.as_ptr();
+        while i + 16 <= units.len() {
+            let lo = vld1q_u16(src.add(i));
+            let hi = vld1q_u16(src.add(i + 8));
+            if vmaxvq_u16(vorrq_u16(lo, hi)) >= 0x80 {
+                break;
+            }
+            let packed = vmovn_high_u16(vmovn_u16(lo), hi);
+            vst1q_u8(dst.add(len), packed);
+            len += 16;
+            i += 16;
+        }
+        while i + 8 <= units.len() {
+            let v = vld1q_u16(src.add(i));
+            if vmaxvq_u16(v) >= 0x80 {
+                break;
+            }
+            vst1_u8(dst.add(len), vmovn_u16(v));
+            len += 8;
+            i += 8;
+        }
+        vec.set_len(len);
+        i
+    }
+
     fn is_all_ascii(bytes: &[u8]) -> bool {
         let mut i = 0;
         #[cfg(target_arch = "aarch64")]
-        {
-            use std::arch::aarch64::{vld1q_u8, vmaxvq_u8, vorrq_u8};
-            // SAFETY: NEON (ASIMD) is baseline on AArch64; `i + 32 <= bytes.len()` bounds loads.
-            unsafe {
-                let ptr = bytes.as_ptr();
-                while i + 32 <= bytes.len() {
-                    let a = vld1q_u8(ptr.add(i));
-                    let b = vld1q_u8(ptr.add(i + 16));
-                    if vmaxvq_u8(vorrq_u8(a, b)) >= 0x80 {
-                        return false;
-                    }
-                    i += 32;
-                }
-                if i + 16 <= bytes.len() {
-                    if vmaxvq_u8(vld1q_u8(ptr.add(i))) >= 0x80 {
-                        return false;
-                    }
-                    i += 16;
-                }
-            }
+        if bytes.len() >= 16 && has_neon() {
+            // SAFETY: `has_neon()` verified NEON support; chunk checks bound every load.
+            let Some(next) = (unsafe { is_all_ascii_neon(bytes) }) else {
+                return false;
+            };
+            i = next;
         }
         while i + 8 <= bytes.len() {
             let word = u64::from_ne_bytes(bytes[i..i + 8].try_into().unwrap());
@@ -198,44 +258,13 @@ mod real {
         if i < units.len() {
             out.reserve(units.len() - i);
         }
+        #[cfg(target_arch = "aarch64")]
+        let neon = has_neon();
         while i < units.len() {
             #[cfg(target_arch = "aarch64")]
-            if units[i] < 0x80 && i + 8 <= units.len() {
-                use std::arch::aarch64::{
-                    vld1q_u16, vmaxvq_u16, vmovn_high_u16, vmovn_u16, vorrq_u16, vst1_u8, vst1q_u8,
-                };
-                // SAFETY: only verified ASCII bytes (< 0x80) are written into reserved spare capacity.
-                unsafe {
-                    let vec = out.as_mut_vec();
-                    let remaining = units.len() - i;
-                    if vec.capacity() - vec.len() < remaining {
-                        vec.reserve(remaining);
-                    }
-                    let mut len = vec.len();
-                    let dst = vec.as_mut_ptr();
-                    let src = units.as_ptr();
-                    while i + 16 <= units.len() {
-                        let lo = vld1q_u16(src.add(i));
-                        let hi = vld1q_u16(src.add(i + 8));
-                        if vmaxvq_u16(vorrq_u16(lo, hi)) >= 0x80 {
-                            break;
-                        }
-                        let packed = vmovn_high_u16(vmovn_u16(lo), hi);
-                        vst1q_u8(dst.add(len), packed);
-                        len += 16;
-                        i += 16;
-                    }
-                    while i + 8 <= units.len() {
-                        let v = vld1q_u16(src.add(i));
-                        if vmaxvq_u16(v) >= 0x80 {
-                            break;
-                        }
-                        vst1_u8(dst.add(len), vmovn_u16(v));
-                        len += 8;
-                        i += 8;
-                    }
-                    vec.set_len(len);
-                }
+            if neon && units[i] < 0x80 && i + 8 <= units.len() {
+                // SAFETY: `neon` verified NEON support; only verified ASCII (< 0x80) is written.
+                i = unsafe { append_utf16_ascii_neon(out, units, i) };
                 if i == units.len() {
                     break;
                 }

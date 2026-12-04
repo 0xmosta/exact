@@ -1193,7 +1193,7 @@ package final class Presenter {
             case .surface:
                 if let v = views[id] { subsystemTracked.insert(id); session?.canvases.surface(view: v, name: op.payload["name"] as? String ?? "", values: op.payload["values"] as? Data ?? Data("[]".utf8)) }
             case .canvas2d: if session?.drainingForQuit != true, let v = views[id] { subsystemTracked.insert(id); canvas2d.apply(id, op.payload, layer: v.layer) }
-            case .svg: if let v = views[id] { subsystemTracked.insert(id); svg?.scene(id, op.payload, layer: v.layer, dark: v.drawsDark, clock: session?.clock, limit: v.style["dynamic_range_limit"]?.string, tint: v.viewTint) }
+            case .svg: if let v = views[id] { v.hasSvgScene = true; subsystemTracked.insert(id); svg?.scene(id, op.payload, layer: v.layer, dark: v.drawsDark, clock: session?.clock, limit: v.style["dynamic_range_limit"]?.string, tint: v.viewTint) }
             case .animations:
                 subsystemTracked.insert(id)
                 boxAnimations.animations(id, op.payload, layer: views[id]?.layer, clock: session?.clock)

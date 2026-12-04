@@ -510,23 +510,33 @@ impl NodeArena {
         }
         // Only inherited rows walk ancestors. Use row IDs to skip providers
         // without building their styles or consulting the session's theme.
+        static STARTS: std::sync::LazyLock<[StyleMask; 4]> = std::sync::LazyLock::new(|| {
+            [
+                inherited_structural_rows(),
+                super::text_style::start_rows(),
+                super::control_text::start_rows(),
+                super::bar_text::rows(),
+            ]
+        });
         let inherited = id.inherited();
-        let mut starts = if inherited {
-            static STARTS: std::sync::LazyLock<[StyleMask; 4]> = std::sync::LazyLock::new(|| {
-                [
-                    inherited_structural_rows(),
-                    super::text_style::start_rows(),
-                    super::control_text::start_rows(),
-                    super::bar_text::rows(),
-                ]
-            });
-            STARTS.map(|mask| mask.has(id))
-        } else {
-            [true; 4]
-        };
+        let mut starts = STARTS.map(|mask| mask.has(id));
+        if !inherited {
+            starts[0] = true;
+        }
         starts[0] &= self.has_structural_candidates();
         starts[3] &= self.bar_text.start.is_some();
         let check_starts = starts != [false; 4];
+        if !inherited {
+            if check_starts && !original.written.has(id) {
+                if let Some(start) = self
+                    .style_starts_for(slot, starts)
+                    .find(|start| start.mask.has(id))
+                {
+                    return start;
+                }
+            }
+            return original;
+        }
         let mut cur = Some(slot);
         while let Some(s) = cur {
             let own = &self.styles[s as usize];
@@ -540,9 +550,6 @@ impl NodeArena {
                 if let Some(start) = start {
                     return start;
                 }
-            }
-            if !inherited {
-                return own;
             }
             cur = self.parents[s as usize];
         }

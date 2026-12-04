@@ -25,6 +25,19 @@ fn sample(center: f32, extent: u32, nearest: bool) -> Sample {
     }
 }
 
+#[cfg(target_arch = "aarch64")]
+#[inline(always)]
+fn has_neon() -> bool {
+    #[cfg(target_vendor = "apple")]
+    {
+        true
+    }
+    #[cfg(not(target_vendor = "apple"))]
+    {
+        std::arch::is_aarch64_feature_detected!("neon")
+    }
+}
+
 pub(super) fn draw(
     target: &mut Pixmap,
     source: PixmapRef<'_>,
@@ -32,6 +45,10 @@ pub(super) fn draw(
     mask: Option<&Mask>,
     horizontal: &mut Vec<Sample>,
 ) -> bool {
+    #[cfg(target_arch = "aarch64")]
+    if !has_neon() {
+        return false;
+    }
     if !transform.is_finite()
         || transform.kx != 0.
         || transform.ky != 0.
@@ -158,36 +175,48 @@ fn blend(
     }
     #[cfg(target_arch = "aarch64")]
     {
-        use std::arch::aarch64::*;
-        // NEON (ASIMD) is baseline on AArch64. Pixel loads use checked four-byte
-        // slices; all SIMD values stay in registers, matching tiny-skia highp
-        // separate mul+add rounding and ties-to-even u8 conversion.
+        // SAFETY: `draw()` verified `has_neon()` before calling `blend()`.
         #[allow(unsafe_code)]
         unsafe {
-            let factor = vdupq_n_f32(1. / 255.);
-            let load = |pixel: &[u8]| {
-                let packed = u32::from_ne_bytes(pixel.try_into().expect("RGBA"));
-                let u8x8 = vreinterpret_u8_u32(vdup_n_u32(packed));
-                let u16x8 = vmovl_u8(u8x8);
-                let u32x4 = vmovl_u16(vget_low_u16(u16x8));
-                vmulq_f32(vcvtq_f32_u32(u32x4), factor)
-            };
-            let mut color = vdupq_n_f32(0.);
-            for i in 0..if nearest { 1 } else { 4 } {
-                let pixel = load(&source[taps[i] * 4..taps[i] * 4 + 4]);
-                color = vaddq_f32(vmulq_f32(vdupq_n_f32(weights[i]), pixel), color);
-            }
-            color = vmulq_f32(color, vdupq_n_f32(coverage as f32 / 255.));
-            let alpha = vdupq_laneq_f32::<3>(color);
-            let inverse = vsubq_f32(vdupq_n_f32(1.), alpha);
-            let result = vaddq_f32(vmulq_f32(load(out), inverse), color);
-            let result = vminq_f32(vmaxq_f32(result, vdupq_n_f32(0.)), vdupq_n_f32(1.));
-            let result = vcvtnq_u32_f32(vmulq_f32(result, vdupq_n_f32(255.)));
-            let u16x4 = vqmovn_u32(result);
-            let u8x8 = vqmovn_u16(vcombine_u16(u16x4, u16x4));
-            out.copy_from_slice(&vget_lane_u32::<0>(vreinterpret_u32_u8(u8x8)).to_ne_bytes());
+            blend_neon(out, source, taps, weights, coverage, nearest);
         }
     }
+}
+
+#[cfg(target_arch = "aarch64")]
+#[target_feature(enable = "neon")]
+#[allow(unsafe_code)]
+unsafe fn blend_neon(
+    out: &mut [u8],
+    source: &[u8],
+    taps: [usize; 4],
+    weights: [f32; 4],
+    coverage: u8,
+    nearest: bool,
+) {
+    use std::arch::aarch64::*;
+    let factor = vdupq_n_f32(1. / 255.);
+    let load = |pixel: &[u8]| {
+        let packed = u32::from_ne_bytes(pixel.try_into().expect("RGBA"));
+        let u8x8 = vreinterpret_u8_u32(vdup_n_u32(packed));
+        let u16x8 = vmovl_u8(u8x8);
+        let u32x4 = vmovl_u16(vget_low_u16(u16x8));
+        vmulq_f32(vcvtq_f32_u32(u32x4), factor)
+    };
+    let mut color = vdupq_n_f32(0.);
+    for i in 0..if nearest { 1 } else { 4 } {
+        let pixel = load(&source[taps[i] * 4..taps[i] * 4 + 4]);
+        color = vaddq_f32(vmulq_f32(vdupq_n_f32(weights[i]), pixel), color);
+    }
+    color = vmulq_f32(color, vdupq_n_f32(coverage as f32 / 255.));
+    let alpha = vdupq_laneq_f32::<3>(color);
+    let inverse = vsubq_f32(vdupq_n_f32(1.), alpha);
+    let result = vaddq_f32(vmulq_f32(load(out), inverse), color);
+    let result = vminq_f32(vmaxq_f32(result, vdupq_n_f32(0.)), vdupq_n_f32(1.));
+    let result = vcvtnq_u32_f32(vmulq_f32(result, vdupq_n_f32(255.)));
+    let u16x4 = vqmovn_u32(result);
+    let u8x8 = vqmovn_u16(vcombine_u16(u16x4, u16x4));
+    out.copy_from_slice(&vget_lane_u32::<0>(vreinterpret_u32_u8(u8x8)).to_ne_bytes());
 }
 
 #[cfg(test)]

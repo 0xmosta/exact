@@ -582,6 +582,7 @@ extension NodeView {
     /// (`invalidateText`, `textRasterGeometryChanged`, `dropTextRaster`).
     var textRasterSettled: Bool { textRasterReady && textRasterWhole }
     func textRasterGeometryChanged() {
+        guard isParagraph || textRaster != nil || textRasterLayer != nil || textRasterKey != nil else { return }
         // Laid out to nothing (a text that became a collapsed space, as
         // stopwatch's status line did on Reset, LLP 1116.005 D4), it paints
         // nothing. Neither the pump nor UIKit's `draw(_:)`, which lets go of

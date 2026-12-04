@@ -435,48 +435,38 @@ fn pass(px: &mut [f32], len: usize, lines: usize, step: usize, stride: usize, si
             let r = *r;
             let total = *total;
             #[cfg(target_arch = "aarch64")]
-            {
-                use std::arch::aarch64::*;
-                // SAFETY: NEON is baseline on AArch64; `j` is bounds-checked to
-                // `0..len` and `line`/`tmp` have length `len * 4`.
+            let used_neon = if has_neon() {
+                // SAFETY: `has_neon()` verified NEON support; `line`/`tmp` have `len * 4` floats.
                 #[allow(unsafe_code)]
                 unsafe {
-                    let vtotal = vdupq_n_f32(total);
-                    let lp = line.as_ptr();
-                    let tp = tmp.as_mut_ptr();
-                    for i in 0..len as isize {
-                        let mut acc = vdupq_n_f32(0.0);
-                        for (k, &wgt) in weights.iter().enumerate() {
-                            let j = i + k as isize - r;
-                            if j < 0 || j >= len as isize {
-                                continue;
-                            }
-                            let px4 = vld1q_f32(lp.add(j as usize * 4));
-                            acc = vaddq_f32(acc, vmulq_f32(px4, vdupq_n_f32(wgt)));
-                        }
-                        vst1q_f32(tp.add(i as usize * 4), vdivq_f32(acc, vtotal));
-                    }
+                    convolve_small_neon(&line, &mut tmp, len, r, weights, total);
                 }
-            }
+                true
+            } else {
+                false
+            };
             #[cfg(not(target_arch = "aarch64"))]
-            for i in 0..len as isize {
-                let mut acc = [0.0f32; 4];
-                for (k, &wgt) in weights.iter().enumerate() {
-                    let j = i + k as isize - r;
-                    if j < 0 || j >= len as isize {
-                        continue;
+            let used_neon = false;
+            if !used_neon {
+                for i in 0..len as isize {
+                    let mut acc = [0.0f32; 4];
+                    for (k, &wgt) in weights.iter().enumerate() {
+                        let j = i + k as isize - r;
+                        if j < 0 || j >= len as isize {
+                            continue;
+                        }
+                        let off = j as usize * 4;
+                        acc[0] += line[off] * wgt;
+                        acc[1] += line[off + 1] * wgt;
+                        acc[2] += line[off + 2] * wgt;
+                        acc[3] += line[off + 3] * wgt;
                     }
-                    let off = j as usize * 4;
-                    acc[0] += line[off] * wgt;
-                    acc[1] += line[off + 1] * wgt;
-                    acc[2] += line[off + 2] * wgt;
-                    acc[3] += line[off + 3] * wgt;
+                    let out = i as usize * 4;
+                    tmp[out] = acc[0] / total;
+                    tmp[out + 1] = acc[1] / total;
+                    tmp[out + 2] = acc[2] / total;
+                    tmp[out + 3] = acc[3] / total;
                 }
-                let out = i as usize * 4;
-                tmp[out] = acc[0] / total;
-                tmp[out + 1] = acc[1] / total;
-                tmp[out + 2] = acc[2] / total;
-                tmp[out + 3] = acc[3] / total;
             }
             std::mem::swap(&mut line, &mut tmp);
         } else {
@@ -502,6 +492,81 @@ fn pass(px: &mut [f32], len: usize, lines: usize, step: usize, stride: usize, si
     }
 }
 
+#[cfg(target_arch = "aarch64")]
+#[inline(always)]
+fn has_neon() -> bool {
+    #[cfg(target_vendor = "apple")]
+    {
+        true
+    }
+    #[cfg(not(target_vendor = "apple"))]
+    {
+        std::arch::is_aarch64_feature_detected!("neon")
+    }
+}
+
+#[cfg(target_arch = "aarch64")]
+#[target_feature(enable = "neon")]
+#[allow(unsafe_code)]
+unsafe fn convolve_small_neon(
+    line: &[f32],
+    tmp: &mut [f32],
+    len: usize,
+    r: isize,
+    weights: &[f32],
+    total: f32,
+) {
+    use std::arch::aarch64::*;
+    assert!(line.len() >= len * 4 && tmp.len() >= len * 4);
+    let vtotal = vdupq_n_f32(total);
+    let lp = line.as_ptr();
+    let tp = tmp.as_mut_ptr();
+    for i in 0..len as isize {
+        let mut acc = vdupq_n_f32(0.0);
+        for (k, &wgt) in weights.iter().enumerate() {
+            let j = i + k as isize - r;
+            if j < 0 || j >= len as isize {
+                continue;
+            }
+            let px4 = vld1q_f32(lp.add(j as usize * 4));
+            acc = vaddq_f32(acc, vmulq_f32(px4, vdupq_n_f32(wgt)));
+        }
+        vst1q_f32(tp.add(i as usize * 4), vdivq_f32(acc, vtotal));
+    }
+}
+
+#[cfg(target_arch = "aarch64")]
+#[target_feature(enable = "neon")]
+#[allow(unsafe_code)]
+unsafe fn boxed_neon(
+    src: &[f32],
+    dst: &mut [f32],
+    len: usize,
+    left: usize,
+    right: usize,
+    size: f32,
+) {
+    use std::arch::aarch64::*;
+    assert!(src.len() >= len * 4 && dst.len() >= len * 4);
+    let mut acc = vdupq_n_f32(0.0);
+    let vsize = vdupq_n_f32(size);
+    let sp = src.as_ptr();
+    let dp = dst.as_mut_ptr();
+    for j in 0..=right.min(len - 1) {
+        acc = vaddq_f32(acc, vld1q_f32(sp.add(j * 4)));
+    }
+    for i in 0..len {
+        vst1q_f32(dp.add(i * 4), vdivq_f32(acc, vsize));
+        let add = i + right + 1;
+        if add < len {
+            acc = vaddq_f32(acc, vld1q_f32(sp.add(add * 4)));
+        }
+        if i >= left {
+            acc = vsubq_f32(acc, vld1q_f32(sp.add((i - left) * 4)));
+        }
+    }
+}
+
 /// A box blur over `[i − left, i + right]`, transparent past the ends.
 fn boxed(src: &[f32], dst: &mut [f32], len: usize, left: usize, right: usize) {
     if len == 0 {
@@ -509,32 +574,14 @@ fn boxed(src: &[f32], dst: &mut [f32], len: usize, left: usize, right: usize) {
     }
     let size = (left + right + 1) as f32;
     #[cfg(target_arch = "aarch64")]
-    {
-        use std::arch::aarch64::*;
-        assert!(src.len() >= len * 4 && dst.len() >= len * 4);
-        // SAFETY: NEON is baseline on AArch64 and all indices `j, i, add, sub < len`.
+    if has_neon() {
+        // SAFETY: `has_neon()` verified NEON support; `boxed_neon` asserts slice lengths.
         #[allow(unsafe_code)]
         unsafe {
-            let mut acc = vdupq_n_f32(0.0);
-            let vsize = vdupq_n_f32(size);
-            let sp = src.as_ptr();
-            let dp = dst.as_mut_ptr();
-            for j in 0..=right.min(len - 1) {
-                acc = vaddq_f32(acc, vld1q_f32(sp.add(j * 4)));
-            }
-            for i in 0..len {
-                vst1q_f32(dp.add(i * 4), vdivq_f32(acc, vsize));
-                let add = i + right + 1;
-                if add < len {
-                    acc = vaddq_f32(acc, vld1q_f32(sp.add(add * 4)));
-                }
-                if i >= left {
-                    acc = vsubq_f32(acc, vld1q_f32(sp.add((i - left) * 4)));
-                }
-            }
+            boxed_neon(src, dst, len, left, right, size);
         }
+        return;
     }
-    #[cfg(not(target_arch = "aarch64"))]
     {
         let mut acc = [0.0f32; 4];
         // The window for i = 0 is [−left, right].

@@ -21,9 +21,11 @@ pub type IdSet<K> = HashSet<K, BuildHasherDefault<IdHasher>>;
 pub struct IdHasher(u64);
 
 impl Hasher for IdHasher {
+    #[inline(always)]
     fn finish(&self) -> u64 {
         self.0
     }
+    #[inline]
     fn write(&mut self, bytes: &[u8]) {
         let (chunks, rest) = bytes.as_chunks::<8>();
         for chunk in chunks {
@@ -37,12 +39,15 @@ impl Hasher for IdHasher {
             self.write_u64(tail | ((rest.len() as u64) << 56));
         }
     }
+    #[inline(always)]
     fn write_u32(&mut self, value: u32) {
         self.write_u64(u64::from(value));
     }
+    #[inline(always)]
     fn write_usize(&mut self, value: usize) {
         self.write_u64(value as u64);
     }
+    #[inline(always)]
     fn write_u64(&mut self, value: u64) {
         self.0 = (self.0.rotate_left(5) ^ value).wrapping_mul(0x517c_c1b7_2722_0a95);
     }

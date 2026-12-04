@@ -563,7 +563,7 @@ final class SvgHost: SvgScenes {
         let spec = payload["scene"] as? [String: Any] ?? [:]
         payloads[id] = spec
         scene.apply(spec, dark: dark, clock: clock)
-        if let view = layer.delegate as? NodeView { place(id, in: view.contentBox()) }
+        if let view = layer.delegate as? NodeView { view.hasSvgScene = true; place(id, in: view.contentBox()) }
         scene.root.applyColorRange(limit: limit, deep: true)
         (layer.delegate as? NodeView)?.overflowClipGeometryChanged()
     }

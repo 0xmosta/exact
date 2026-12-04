@@ -161,6 +161,7 @@ internal class Player(private val fonts: Map<Int, Font>) {
     }
     private fun restoreMatrix() { current.set(savedMatrices[--matrixDepth].matrix) }
     private val backdropBounds = RectF()
+    private val sampleValues = FloatArray(9)
 
     /** [anim] over [bounds]: drawn at the origin, under a translation, with bounds of its size alone. Android 10's
      * `AnimatedImageDrawable` drew a strip of its frames, or nothing, at bounds away from the origin. */
@@ -194,7 +195,7 @@ internal class Player(private val fonts: Map<Int, Font>) {
      * hardware bitmap is drawn without a readback. */
     private inline fun sampleImage(c: Canvas, width: Int, height: Int, target: RectF, live: Boolean = false, draw: (Canvas, RectF, Paint) -> Unit) {
         if (imageMode != 2 || width <= 0 || height <= 0) { draw(c, target, imagePaint); return }
-        val matrixValues = FloatArray(9)
+        val matrixValues = sampleValues
         current.getValues(matrixValues)
         val nx = kotlin.math.floor(target.width() * layerScale * kotlin.math.hypot(matrixValues[0], matrixValues[3]) / width + 0.5f).coerceAtLeast(1f)
         val ny = kotlin.math.floor(target.height() * layerScale * kotlin.math.hypot(matrixValues[1], matrixValues[4]) / height + 0.5f).coerceAtLeast(1f)
@@ -797,14 +798,25 @@ internal class Player(private val fonts: Map<Int, Font>) {
         val h = Math.ceil(((iconBounds.bottom + grow) * sy + v[5]).toDouble()).toInt() + 1 - t.toInt()
         if (w <= 0 || h <= 0 || w > Icons.MAX || h > Icons.MAX) return false
         var h1 = 1125899906842597L; var h2 = 0x9E3779B97F4A7C15uL.toLong()
-        fun mix(x: Int) { h1 = 31 * h1 + x; h2 = (h2 xor x.toLong()) * 0x100000001b3L }
-        for (k in from until to) mix(b.get(k))
-        mix(paint.color); mix(sx.toRawBits()); mix(sy.toRawBits()); mix(path.fillType.ordinal)
+        for (k in from until to) {
+            val x = b.get(k); h1 = 31 * h1 + x; h2 = (h2 xor x.toLong()) * 0x100000001b3L
+        }
+        val c0 = paint.color; h1 = 31 * h1 + c0; h2 = (h2 xor c0.toLong()) * 0x100000001b3L
+        val c1 = sx.toRawBits(); h1 = 31 * h1 + c1; h2 = (h2 xor c1.toLong()) * 0x100000001b3L
+        val c2 = sy.toRawBits(); h1 = 31 * h1 + c2; h2 = (h2 xor c2.toLong()) * 0x100000001b3L
+        val c3 = path.fillType.ordinal; h1 = 31 * h1 + c3; h2 = (h2 xor c3.toLong()) * 0x100000001b3L
         if (paint.style == Paint.Style.STROKE) {
-            mix(paint.strokeWidth.toRawBits()); mix(paint.strokeCap.ordinal); mix(paint.strokeJoin.ordinal); mix(paint.strokeMiter.toRawBits()); mix(7)
+            val s0 = paint.strokeWidth.toRawBits(); h1 = 31 * h1 + s0; h2 = (h2 xor s0.toLong()) * 0x100000001b3L
+            val s1 = paint.strokeCap.ordinal; h1 = 31 * h1 + s1; h2 = (h2 xor s1.toLong()) * 0x100000001b3L
+            val s2 = paint.strokeJoin.ordinal; h1 = 31 * h1 + s2; h2 = (h2 xor s2.toLong()) * 0x100000001b3L
+            val s3 = paint.strokeMiter.toRawBits(); h1 = 31 * h1 + s3; h2 = (h2 xor s3.toLong()) * 0x100000001b3L
+            h1 = 31 * h1 + 7; h2 = (h2 xor 7L) * 0x100000001b3L
         }
         // The fraction of a pixel it sits at is part of the picture.
-        mix(((v[2] - Math.floor(v[2].toDouble()).toFloat()) * 8f).toInt()); mix(((v[5] - Math.floor(v[5].toDouble()).toFloat()) * 8f).toInt())
+        val fx = ((v[2] - Math.floor(v[2].toDouble()).toFloat()) * 8f).toInt()
+        val fy = ((v[5] - Math.floor(v[5].toDouble()).toFloat()) * 8f).toInt()
+        h1 = 31 * h1 + fx; h2 = (h2 xor fx.toLong()) * 0x100000001b3L
+        h1 = 31 * h1 + fy; h2 = (h2 xor fy.toLong()) * 0x100000001b3L
         val key = Icons.Key(h1, h2, to - from)
         var e = Icons.map[key]
         if (e == null) {
@@ -839,9 +851,9 @@ internal class Player(private val fonts: Map<Int, Font>) {
         val inner = Math.max(0f, hw - half); val outer = hw + half
         val n = k / 4 * 18
         if (mesh.size < n * 2) { mesh = FloatArray(n * 2); meshColors = IntArray(n) }
+        val dst = mesh; val dstCol = meshColors
         val solid = stroke.color; val clear = solid and 0x00ffffff
         var q = 0; var m = 0; var v = 0
-        fun put(x: Float, y: Float, col: Int) { mesh[m] = x; mesh[m + 1] = y; m += 2; meshColors[v++] = col }
         while (q < k) {
             val x0 = s[q]; val y0 = s[q + 1]; val x1 = s[q + 2]; val y1 = s[q + 3]
             val dx = x1 - x0; val dy = y1 - y0
@@ -849,14 +861,25 @@ internal class Player(private val fonts: Map<Int, Font>) {
             if (len > 0f) {
                 val ux = -dy / len; val uy = dx / len
                 val ix = ux * inner; val iy = uy * inner; val ox = ux * outer; val oy = uy * outer
+                val x0p = x0 + ix; val y0p = y0 + iy; val x0m = x0 - ix; val y0m = y0 - iy
+                val x1p = x1 + ix; val y1p = y1 + iy; val x1m = x1 - ix; val y1m = y1 - iy
+                val x0op = x0 + ox; val y0op = y0 + oy; val x0om = x0 - ox; val y0om = y0 - oy
+                val x1op = x1 + ox; val y1op = y1 + oy; val x1om = x1 - ox; val y1om = y1 - oy
                 // Core.
-                put(x0 + ix, y0 + iy, solid); put(x0 - ix, y0 - iy, solid); put(x1 + ix, y1 + iy, solid)
-                put(x0 - ix, y0 - iy, solid); put(x1 - ix, y1 - iy, solid); put(x1 + ix, y1 + iy, solid)
+                dst[m] = x0p; dst[m + 1] = y0p; dst[m + 2] = x0m; dst[m + 3] = y0m; dst[m + 4] = x1p; dst[m + 5] = y1p
+                dst[m + 6] = x0m; dst[m + 7] = y0m; dst[m + 8] = x1m; dst[m + 9] = y1m; dst[m + 10] = x1p; dst[m + 11] = y1p
+                dstCol[v] = solid; dstCol[v + 1] = solid; dstCol[v + 2] = solid
+                dstCol[v + 3] = solid; dstCol[v + 4] = solid; dstCol[v + 5] = solid
                 // The two edges.
-                put(x0 + ox, y0 + oy, clear); put(x0 + ix, y0 + iy, solid); put(x1 + ox, y1 + oy, clear)
-                put(x0 + ix, y0 + iy, solid); put(x1 + ix, y1 + iy, solid); put(x1 + ox, y1 + oy, clear)
-                put(x0 - ix, y0 - iy, solid); put(x0 - ox, y0 - oy, clear); put(x1 - ix, y1 - iy, solid)
-                put(x0 - ox, y0 - oy, clear); put(x1 - ox, y1 - oy, clear); put(x1 - ix, y1 - iy, solid)
+                dst[m + 12] = x0op; dst[m + 13] = y0op; dst[m + 14] = x0p; dst[m + 15] = y0p; dst[m + 16] = x1op; dst[m + 17] = y1op
+                dst[m + 18] = x0p; dst[m + 19] = y0p; dst[m + 20] = x1p; dst[m + 21] = y1p; dst[m + 22] = x1op; dst[m + 23] = y1op
+                dstCol[v + 6] = clear; dstCol[v + 7] = solid; dstCol[v + 8] = clear
+                dstCol[v + 9] = solid; dstCol[v + 10] = solid; dstCol[v + 11] = clear
+                dst[m + 24] = x0m; dst[m + 25] = y0m; dst[m + 26] = x0om; dst[m + 27] = y0om; dst[m + 28] = x1m; dst[m + 29] = y1m
+                dst[m + 30] = x0om; dst[m + 31] = y0om; dst[m + 32] = x1om; dst[m + 33] = y1om; dst[m + 34] = x1m; dst[m + 35] = y1m
+                dstCol[v + 12] = solid; dstCol[v + 13] = clear; dstCol[v + 14] = solid
+                dstCol[v + 15] = clear; dstCol[v + 16] = clear; dstCol[v + 17] = solid
+                m += 36; v += 18
             }
             q += 4
         }

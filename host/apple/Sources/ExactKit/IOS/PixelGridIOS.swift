@@ -184,7 +184,7 @@ extension Presenter {
         v.grid = place
         // A frame is set untransformed (UIKit's `frame` is undefined
         // under a transform); the presentation goes back on after.
-        v.transform = .identity
+        if v.transform != .identity { v.transform = .identity }
         // A box that does not scroll is drawn past its frame by its reach (LLP 1123 D13)
         let reached = v.reached(place)
         let framed = reached?.frame ?? v.unreachedFrame(at: place)

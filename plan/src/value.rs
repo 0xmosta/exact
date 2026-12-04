@@ -544,8 +544,21 @@ impl Strings {
     }
 }
 
+#[inline]
 fn text_hash(s: &str) -> u64 {
-    s.as_bytes().iter().fold(0, |h, &b| mix(h, b as u64))
+    let bytes = s.as_bytes();
+    let (words, rest) = bytes.as_chunks::<8>();
+    let mut h = bytes.len() as u64;
+    for word in words {
+        h = mix(h, u64::from_le_bytes(*word));
+    }
+    if !rest.is_empty() {
+        let mut tail = [0u8; 8];
+        tail[..rest.len()].copy_from_slice(rest);
+        h = mix(h, u64::from_le_bytes(tail));
+    }
+    // Mix low entropy into the top 12 bits used by `Strings::get` (`>> 52`).
+    mix(h, h >> 32)
 }
 
 /// Equal records and short lists in one decoded value share one
@@ -764,6 +777,21 @@ mod decode_tests {
         ]));
         let s = strs(&Value::from_bytes(&small.to_bytes()).unwrap());
         assert!(!Str::ptr_eq(&s[0], &s[1]), "a small value makes no table");
+    }
+
+    #[test]
+    fn word_chunked_text_hash_distributes_top_bits_across_lengths() {
+        use std::collections::HashSet;
+        let mut buckets = HashSet::new();
+        for len in 0..=32 {
+            let s = format!("{}{:02}", "x".repeat(len), len);
+            buckets.insert((super::text_hash(&s) >> 52) as usize % 4096);
+        }
+        assert!(
+            buckets.len() >= 30,
+            "expected spread across top 12 bits, got {}",
+            buckets.len()
+        );
     }
 
     fn objects(v: &Value) -> Vec<Items> {

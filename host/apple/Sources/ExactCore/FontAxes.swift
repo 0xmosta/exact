@@ -136,11 +136,33 @@ extension TextEngine {
     /// kind's on bit, then its off bit. Core Text applies the tags to AAT faces
     /// too; a kind left unsaid keeps the face's default.
     package static func ligatureFeatures(_ bits: Int) -> [(String, Int)] {
+        guard bits != 0 else { return [] }
         let kinds: [([String], Int)] = [(["liga", "clig"], 0), (["dlig"], 2), (["hlig"], 4), (["calt"], 6)]
         return kinds.flatMap { tags, shift -> [(String, Int)] in
             let on = bits >> shift & 1 != 0, off = bits >> (shift + 1) & 1 != 0
             guard on || off else { return [] }
             return tags.map { ($0, on ? 1 : 0) }
+        }
+    }
+
+    /// Zero-allocation value key for `fonts` lookup (no string interpolation or float formatting on hot hits).
+    package struct FontKey: Hashable {
+        let family: Int
+        let sizeBits: UInt64
+        let weight: Int
+        let italic: Bool
+        let control: Bool
+        let stretchBits: UInt64
+        let extra: String?
+
+        package init(family: Int, size: CGFloat, weight: Int, italic: Bool, control: Bool = false, stretch: CGFloat = 100, extra: String? = nil) {
+            self.family = family
+            self.sizeBits = (size == 0 ? 0.0 : Double(size)).bitPattern
+            self.weight = weight
+            self.italic = italic
+            self.control = control
+            self.stretchBits = (stretch == 0 ? 0.0 : Double(stretch)).bitPattern
+            self.extra = extra
         }
     }
 }

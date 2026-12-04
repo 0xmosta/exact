@@ -111,9 +111,11 @@ package final class FlatLeaves {
     /// view (LLP 1075.003 §3.3): on iOS a hatch reads them only from a route;
     /// and `faceBoxSize`, which only a box holding a text or a symbol (a
     /// face, `BoxFace`) is read for, and such a box is never flat.
+    private static func isViewless(_ key: String) -> Bool {
+        key == "dataset" || key == "faceBoxSize"
+    }
     static func onlyData(_ op: BatchOp) -> Bool {
-        let viewless: Set<String> = ["dataset", "faceBoxSize"]
-        return op.props.keys.allSatisfy(viewless.contains) && op.clear.allSatisfy(viewless.contains)
+        op.props.keys.allSatisfy(isViewless) && op.clear.allSatisfy(isViewless)
     }
     /// A props op for `id`: kept (true), or the caller promotes it.
     func props(_ id: UInt32, _ op: BatchOp) -> Bool {
