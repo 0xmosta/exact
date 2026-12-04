@@ -206,9 +206,9 @@ internal object ActivityStyles {
         }
     }
 
-    /** Whether [field] in [schema]'s `properties` permits `null` (true if schema is absent or field is nullable). */
+    /** Whether [field] in [schema]'s `properties` permits `null` (fails closed as false if schema or property is absent). */
     fun schemaFieldAllowsNull(schema: JSONObject?, field: String): Boolean {
-        val prop = schema?.optJSONObject("properties")?.optJSONObject(field) ?: return true
+        val prop = schema?.optJSONObject("properties")?.optJSONObject(field) ?: return false
         return conformsSchema(null, prop)
     }
 
@@ -386,5 +386,97 @@ internal object ActivityStyles {
         "reminder" -> Notification.CATEGORY_REMINDER
         "service" -> Notification.CATEGORY_SERVICE
         else -> null
+    }
+
+    /** Validate that [state] conforms to [schema] (when present) and satisfies every mapped field in [row]. */
+    fun validateState(row: Activities.Row, state: JSONObject, schema: JSONObject?): String? {
+        fun JSONObject.optNull(k: String): Any? = if (!has(k) || isNull(k)) null else get(k)
+        fun JSONArray.optNull(i: Int): Any? = if (i >= length() || isNull(i)) null else get(i)
+        if (schema != null && !conformsSchema(state, schema)) {
+            return "activity ${row.kind}'s state does not match its schema"
+        }
+        if (state.optNull(row.title) !is String) {
+            return "activity ${row.kind}'s state has no string ${row.title}, which its notification's title shows"
+        }
+        val stringFields = listOfNotNull(row.text, row.subText, row.chip, row.url, row.largeIcon) + row.actions.mapNotNull { it.urlField }
+        for (field in stringFields) {
+            if (!state.has(field)) return "activity ${row.kind}'s state has no field $field"
+            val value = state.optNull(field)
+            if (value == null) {
+                if (schema != null && !schemaFieldAllowsNull(schema, field)) return "activity ${row.kind}'s $field is required and cannot be null"
+                continue
+            }
+            if (value !is String) return "activity ${row.kind}'s $field is not a string"
+        }
+        for (field in listOfNotNull(row.progress, row.time)) {
+            if (!state.has(field)) return "activity ${row.kind}'s state has no field $field"
+            val value = state.optNull(field)
+            if (value == null) {
+                if (schema != null && !schemaFieldAllowsNull(schema, field)) return "activity ${row.kind}'s $field is required and cannot be null"
+                continue
+            }
+            if (value !is Number) return "activity ${row.kind}'s $field is not a number"
+        }
+        row.indeterminate?.let { field ->
+            if (!state.has(field)) return "activity ${row.kind}'s state has no field $field"
+            val value = state.optNull(field)
+            if (value == null) {
+                if (schema != null && !schemaFieldAllowsNull(schema, field)) return "activity ${row.kind}'s $field is required and cannot be null"
+            } else if (value !is Boolean) {
+                return "activity ${row.kind}'s $field is not a boolean"
+            }
+        }
+        row.segments?.let { field ->
+            if (!state.has(field)) return "activity ${row.kind}'s state has no field $field"
+            val value = state.optNull(field)
+            if (value == null) {
+                if (!schemaFieldAllowsNull(schema, field)) return "activity ${row.kind}'s $field is required and cannot be null"
+            } else {
+                if (value !is JSONArray) return "activity ${row.kind}'s $field is not a list"
+                for (i in 0 until value.length()) {
+                    val item = value.optNull(i) as? JSONObject ?: return "activity ${row.kind}'s $field[$i] is not a record"
+                    val len = item.optNull("length") as? Number
+                    if (len == null || !len.toDouble().isFinite() || len.toDouble() <= 0.0) {
+                        return "activity ${row.kind}'s $field[$i].length must be a positive number"
+                    }
+                    val color = item.optNull("color")
+                    if (color != null && color !is String) return "activity ${row.kind}'s $field[$i].color must be a string"
+                }
+            }
+        }
+        row.points?.let { field ->
+            if (!state.has(field)) return "activity ${row.kind}'s state has no field $field"
+            val value = state.optNull(field)
+            if (value == null) {
+                if (!schemaFieldAllowsNull(schema, field)) return "activity ${row.kind}'s $field is required and cannot be null"
+            } else {
+                if (value !is JSONArray) return "activity ${row.kind}'s $field is not a list"
+                for (i in 0 until value.length()) {
+                    val item = value.optNull(i) as? JSONObject ?: return "activity ${row.kind}'s $field[$i] is not a record"
+                    val pos = item.optNull("position") as? Number
+                    if (pos == null || !pos.toDouble().isFinite() || pos.toDouble() < 0.0) {
+                        return "activity ${row.kind}'s $field[$i].position must be a non-negative number"
+                    }
+                    val color = item.optNull("color")
+                    if (color != null && color !is String) return "activity ${row.kind}'s $field[$i].color must be a string"
+                }
+            }
+        }
+        row.metrics?.let { field ->
+            if (!state.has(field)) return "activity ${row.kind}'s state has no field $field"
+            val value = state.optNull(field)
+            if (value == null) {
+                if (!schemaFieldAllowsNull(schema, field)) return "activity ${row.kind}'s $field is required and cannot be null"
+            } else {
+                if (value !is JSONArray) return "activity ${row.kind}'s $field is not a list"
+                for (i in 0 until value.length()) {
+                    val item = value.optNull(i) as? JSONObject ?: return "activity ${row.kind}'s $field[$i] is not a record"
+                    if (item.optNull("label") !is String || item.optNull("value") !is String) {
+                        return "activity ${row.kind}'s $field[$i] must have string label and value"
+                    }
+                }
+            }
+        }
+        return null
     }
 }

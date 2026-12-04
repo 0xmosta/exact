@@ -1426,6 +1426,10 @@ An `updateActivity` with an alert alerts again, with its text as the
 accessibility ticker; a stale date is listed as `stale` once past.
 `endActivity` with `"immediate"` removes the notification; `"default"` leaves an
 ordinary, dismissable one for four hours, and Unix milliseconds until then.
+Ending account-bound Live Activities on sign-out is the app's responsibility on
+both Apple (ActivityKit) and Android: enumerate `exactActivities().activities`
+and call `endActivity(id, state, "immediate")`, which cancels the notification
+and revokes its tap intent and push capability `token`.
 
 Declare the placements in that one component's view with `view slot="lockScreen"`,
 `view slot="compactLeading"`, `view slot="compactTrailing"`, `view slot="minimal"`

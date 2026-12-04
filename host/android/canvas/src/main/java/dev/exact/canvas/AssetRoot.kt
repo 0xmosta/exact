@@ -120,32 +120,45 @@ object AssetRoot {
         if (!Files.regular(recordFile) || recordFile.length() > MAX_RECORD_BYTES) return ResolvedRoot.Unknown
         val record = runCatching { JSONObject(recordFile.readText(Charsets.UTF_8)) }.getOrNull()
             ?: return ResolvedRoot.Unknown
-        // Match `update/src/store/record.rs:96`: only an exact integer `codec == STORE_CODEC` selects an OTA entry;
-        // records missing an integer codec (Fresh) or using another codec (Obsolete/Foreign) select entry zero.
+        // Match `update/src/store/record.rs:96` and `update/src/store.rs:435`: require exact integer
+        // `codec == STORE_CODEC` and non-empty stream identity (`channel` + `compatibilityId`); records
+        // lacking them are reset by Rust to entry zero.
         val codecRaw = record.opt("codec")
         val codec = when {
             codecRaw is Int -> codecRaw.toLong()
             codecRaw is Long -> codecRaw
             else -> return ResolvedRoot.Apk
         }
-        if (codec != STORE_CODEC) return ResolvedRoot.Apk
+        if (codec != STORE_CODEC || !hasValidStreamIdentity(record)) return ResolvedRoot.Apk
+
+        val bad = HashSet<String>()
+        record.optJSONArray("bad")?.let { arr ->
+            for (i in 0 until arr.length()) arr.optString(i).takeIf { it.isNotEmpty() }?.let(bad::add)
+        }
+        val failures = record.optLong("failures", 0L)
+        val rawSelected = record.optString("selected", "").takeIf { record.has("selected") && !record.isNull("selected") }
+        val rawLastGood = record.optString("lastGood", "").takeIf { record.has("lastGood") && !record.isNull("lastGood") }
+        val effectiveSelected = when {
+            rawSelected == null -> null
+            failures >= 2L -> rawLastGood?.takeIf { it != rawSelected && it !in bad }
+            rawSelected in bad -> rawLastGood?.takeIf { it !in bad }
+            else -> rawSelected
+        }
 
         val allowedOtaDirs = ArrayList<File>()
         var anySelected = false
         var anyLastGood = false
-        if (record.has("selected") && !record.isNull("selected")) {
+        if (effectiveSelected != null) {
             anySelected = true
-            val selected = record.optString("selected", "")
-            if (!isSafeEntryId(selected)) return ResolvedRoot.Unknown
-            val assetsDir = verifiedOtaDir(app, File(File(File(updateDir, "entries"), selected), "assets"))
+            if (!isSafeEntryId(effectiveSelected)) return ResolvedRoot.Unknown
+            val assetsDir = verifiedOtaEntryAssets(app, updateDir, effectiveSelected)
                 ?: return ResolvedRoot.Unknown
             allowedOtaDirs.add(assetsDir)
         }
-        if (record.has("lastGood") && !record.isNull("lastGood")) {
+        if (rawLastGood != null && rawLastGood !in bad) {
             anyLastGood = true
-            val lastGood = record.optString("lastGood", "")
-            if (!isSafeEntryId(lastGood)) return ResolvedRoot.Unknown
-            val assetsDir = verifiedOtaDir(app, File(File(File(updateDir, "entries"), lastGood), "assets"))
+            if (!isSafeEntryId(rawLastGood)) return ResolvedRoot.Unknown
+            val assetsDir = verifiedOtaEntryAssets(app, updateDir, rawLastGood)
             if (assetsDir != null) allowedOtaDirs.add(assetsDir)
         }
         if (!anySelected) return ResolvedRoot.Apk
@@ -157,6 +170,17 @@ object AssetRoot {
         }
         val persisted = verifiedOtaDir(app, File(recorded)) ?: return ResolvedRoot.Unknown
         return if (allowedOtaDirs.any { sameFile(it, persisted) }) ResolvedRoot.Ota(persisted) else ResolvedRoot.Unknown
+    }
+
+    private fun hasValidStreamIdentity(record: JSONObject): Boolean {
+        val stream = record.optJSONObject("stream") ?: return false
+        return stream.optString("channel", "").isNotEmpty() && stream.optString("compatibilityId", "").isNotEmpty()
+    }
+
+    private fun verifiedOtaEntryAssets(app: Context, updateDir: File, entryId: String): File? {
+        val entryDir = verifiedOtaDir(app, File(File(updateDir, "entries"), entryId)) ?: return null
+        if (!Files.regular(File(entryDir, "app.plan")) || !Files.regular(File(entryDir, "exact.json"))) return null
+        return verifiedOtaDir(app, File(entryDir, "assets"))
     }
 
     /** Materialize [relativePath] strictly from [resolved], never touching the APK under [ResolvedRoot.Ota] or [ResolvedRoot.Unknown]. */
@@ -481,7 +505,7 @@ object AssetRoot {
                 codecRaw is Long -> codecRaw
                 else -> continue
             }
-            if (codec != STORE_CODEC) continue
+            if (codec != STORE_CODEC || !hasValidStreamIdentity(record)) continue
             if ((record.has("selected") && !record.isNull("selected")) ||
                 (record.has("lastGood") && !record.isNull("lastGood"))
             ) {

@@ -625,6 +625,11 @@ class ActivitiesTest {
         val otaB = File(updateDir, "entries/ota_gen_b/assets")
         File(otaA, "plans").mkdirs(); File(otaA, "activities").mkdirs()
         File(otaB, "plans").mkdirs(); File(otaB, "activities").mkdirs()
+        File(otaA.parentFile!!, "app.plan").writeBytes(byteArrayOf(1))
+        File(otaA.parentFile!!, "exact.json").writeText("{}")
+        File(otaB.parentFile!!, "app.plan").writeBytes(byteArrayOf(1))
+        File(otaB.parentFile!!, "exact.json").writeText("{}")
+        val streamJson = """"stream":{"channel":"production","compatibilityId":"compat-1","seq":1}"""
         val digestA = "1".repeat(64)
         val digestB = "2".repeat(64)
         File(otaA, "plans/activities.json").writeText("""[{"kind":"remote","shape":"$digestA"}]""")
@@ -635,7 +640,7 @@ class ActivitiesTest {
         File(otaB, "activities/remote.schema.json").writeText(
             """{"type":"object","properties":{"title":{"type":"string"},"detail":{"type":"string"},"gate":{"type":"string"}},"required":["title","detail","gate"],"additionalProperties":false}""",
         )
-        File(updateDir, "record.json").writeText("""{"codec":2,"selected":"ota_gen_a"}""")
+        File(updateDir, "record.json").writeText("""{"codec":2,"selected":"ota_gen_a",$streamJson}""")
         Host.assetRootOverride = otaA.path
         AssetRoot.recordActiveRoot(context, otaA.path)
 
@@ -645,7 +650,7 @@ class ActivitiesTest {
             val token = tokenFor(id)
 
             // 2. Install Generation B (adds required `gate` field); process switches to B AND GC deletes A!
-            File(updateDir, "record.json").writeText("""{"codec":2,"selected":"ota_gen_b","lastGood":"ota_gen_a"}""")
+            File(updateDir, "record.json").writeText("""{"codec":2,"selected":"ota_gen_b","lastGood":"ota_gen_a",$streamJson}""")
             Host.assetRootOverride = otaB.path
             AssetRoot.recordActiveRoot(context, otaB.path)
             otaA.parentFile!!.deleteRecursively()
@@ -660,11 +665,13 @@ class ActivitiesTest {
             )))
             assertEquals("Gen A Update", posts(id).single { !it.summary() }.notification.extras.getString(Notification.EXTRA_TITLE))
 
-            // 3b. A record.json without integer codec==2 selects APK entry zero in cold process (matching Rust record.rs:96).
+            // 3b. A record.json without integer codec==2 OR without stream identity selects APK entry zero in cold process (matching Rust store.rs:435).
             Host.assetRootOverride = null
             File(updateDir, "record.json").writeText("""{"selected":"ota_gen_b"}""")
             assertSame(AssetRoot.ResolvedRoot.Apk, AssetRoot.resolveRoot(context, presenterLive = false))
             File(updateDir, "record.json").writeText("""{"codec":2,"selected":"ota_gen_b"}""")
+            assertSame(AssetRoot.ResolvedRoot.Apk, AssetRoot.resolveRoot(context, presenterLive = false))
+            File(updateDir, "record.json").writeText("""{"codec":2,"selected":"ota_gen_b",$streamJson}""")
             assertTrue(AssetRoot.resolveRoot(context, presenterLive = false) is AssetRoot.ResolvedRoot.Ota)
             Host.assetRootOverride = otaB.path
 
@@ -695,15 +702,19 @@ class ActivitiesTest {
         }
     }
 
-    @Test fun privateTickerSuppressedSignOutCancelsAndRevokesTapsAndRequiredListRejectsNull() {
+    @Test fun privateCountdownRedactsPublicVersionTickerSuppressedAndStrictNullChecksEnforced() {
         Activities.rows = mapOf(
             "priv" to Activities.Row(
-                kind = "priv", channel = "trips", title = "title", text = "detail",
-                url = "url", metrics = "metrics", visibility = "private", push = true,
+                kind = "priv", channel = "trips", title = "title", text = "detail", subText = "sub",
+                time = "at", chronometer = "countdown", url = "url", metrics = "metrics",
+                visibility = "private", push = true,
             ),
             "pub" to Activities.Row(
                 kind = "pub", channel = "trips", title = "title", text = "detail",
                 visibility = "public", push = true,
+            ),
+            "noschema" to Activities.Row(
+                kind = "noschema", channel = "trips", title = "title", metrics = "metrics",
             ),
         )
         AssetRoot.prepare(context)
@@ -712,31 +723,51 @@ class ActivitiesTest {
         File(root, "plans").mkdirs(); File(root, "activities").mkdirs()
         File(root, "plans/activities.json").writeText("""[{"kind":"priv","shape":"$digest"},{"kind":"pub","shape":"$digest"}]""")
         File(root, "activities/priv.schema.json").writeText(
-            """{"type":"object","properties":{"title":{"type":"string"},"detail":{"type":"string"},"url":{"type":"string"},"metrics":{"type":"array","items":{"type":"object","properties":{"label":{"type":"string"},"value":{"type":"string"}},"required":["label","value"]}}},"required":["title","detail","url","metrics"],"additionalProperties":false}""",
+            """{"type":"object","properties":{"title":{"type":"string"},"detail":{"type":"string"},"sub":{"type":"string"},"at":{"type":"number"},"url":{"type":"string"},"metrics":{"type":"array","items":{"type":"object","properties":{"label":{"type":"string"},"value":{"type":"string"}},"required":["label","value"]}}},"required":["title","detail","sub","at","url","metrics"],"additionalProperties":false}""",
         )
         File(root, "activities/pub.schema.json").writeText(
             """{"type":"object","properties":{"title":{"type":"string"},"detail":{"type":"string"}},"required":["title","detail"],"additionalProperties":false}""",
         )
         try {
-            // Required non-null metrics list must reject null locally.
-            val bad = send("startActivity", "priv", JSONObject().put("title", "T").put("detail", "D").put("url", "/a").put("metrics", JSONObject.NULL))
-            assertEquals(400, bad.getInt("status"))
+            val pickupAt = System.currentTimeMillis() + 300_000L
+            // Required non-null metrics list and required non-null subText must reject null locally.
+            val badMetrics = send("startActivity", "priv", JSONObject().put("title", "T").put("detail", "D").put("sub", "S").put("at", pickupAt).put("url", "/a").put("metrics", JSONObject.NULL))
+            assertEquals(400, badMetrics.getInt("status"))
+            val badSub = send("startActivity", "priv", JSONObject().put("title", "T").put("detail", "D").put("sub", JSONObject.NULL).put("at", pickupAt).put("url", "/a").put("metrics", JSONArray()))
+            assertEquals(400, badSub.getInt("status"))
+            // Even when schema is unavailable, a mapped list rejects null (fail-closed).
+            val badNoSchemaList = send("startActivity", "noschema", JSONObject().put("title", "T").put("metrics", JSONObject.NULL))
+            assertEquals(400, badNoSchemaList.getInt("status"))
 
-            // Private activity suppresses tickerText on alert; public activity sets it.
-            val privId = send("startActivity", "priv", JSONObject().put("title", "Order").put("detail", "Sec").put("url", "/orders/9").put("metrics", JSONArray())).getJSONObject("body").getString("id")
+            // Private countdown supplies an explicit redacted publicVersion omitting `when` and chronometer flags.
+            val privId = send(
+                "startActivity", "priv",
+                JSONObject().put("title", "Clinic Pickup").put("detail", "Gate B").put("sub", "Med").put("at", pickupAt).put("url", "/orders/9").put("metrics", JSONArray()),
+            ).getJSONObject("body").getString("id")
+            val privNotif = posts(privId).single { !it.summary() }.notification
+            assertEquals(Notification.VISIBILITY_PRIVATE, privNotif.visibility)
+            assertNotNull("private countdown must supply a redacted publicVersion", privNotif.publicVersion)
+            val pubVer = privNotif.publicVersion!!
+            assertFalse("redacted publicVersion must hide when timestamp", pubVer.extras.getBoolean(Notification.EXTRA_SHOW_WHEN, true))
+            assertFalse("redacted publicVersion must disable chronometer", pubVer.extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER, true))
+            assertFalse("redacted publicVersion must disable countdown", pubVer.extras.getBoolean(Notification.EXTRA_CHRONOMETER_COUNT_DOWN, true))
+            assertNotEquals("Clinic Pickup", pubVer.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString())
+            assertNull(pubVer.extras.getCharSequence(Notification.EXTRA_TEXT))
+
             val privToken = tokenFor(privId)
-            val tapIntentCopy = android.content.Intent(shadowOf(posts(privId).single { !it.summary() }.notification.contentIntent).savedIntent)
-            assertTrue("active same-account tap is accepted", Activities.acceptTap(context, android.content.Intent(tapIntentCopy)))
+            val tapIntentCopy = android.content.Intent(shadowOf(privNotif.contentIntent).savedIntent)
+            assertTrue("active notification tap is accepted", Activities.acceptTap(context, android.content.Intent(tapIntentCopy)))
 
             assertTrue(Activities.handlePush(context, mapOf(
                 "exact_activity" to "update", "id" to privId, "token" to privToken, "shape" to digest,
                 "alert" to "Sensitive OTP 4242",
-                "state" to """{"title":"Order","detail":"Updated","url":"/orders/9","metrics":[]}""",
+                "state" to """{"title":"Clinic Pickup","detail":"Updated","sub":"Med","at":$pickupAt,"url":"/orders/9","metrics":[]}""",
             )))
             assertNull("private activity must never expose alert in tickerText", posts(privId).single { !it.summary() }.notification.tickerText)
 
             val pubId = send("startActivity", "pub", JSONObject().put("title", "Game").put("detail", "1-0")).getJSONObject("body").getString("id")
             val pubToken = tokenFor(pubId)
+            assertNull("public activity needs no redacted publicVersion", posts(pubId).single { !it.summary() }.notification.publicVersion)
             assertTrue(Activities.handlePush(context, mapOf(
                 "exact_activity" to "update", "id" to pubId, "token" to pubToken, "shape" to digest,
                 "alert" to "Goal!",
@@ -748,11 +779,11 @@ class ActivitiesTest {
             Activities.DismissReceiver().onReceive(context, android.content.Intent("dev.exact.activity.DISMISS").putExtra("dev.exact.activity.id", privId))
             assertEquals("instance-less dismiss must not cancel live activity", 2, posts(privId).size)
 
-            // Sign-out cancels all active activities, invalidates prior tap intent, and rejects prior tokens.
-            Activities.onSignOut(context)
-            shadowOf(Looper.getMainLooper()).idle()
-            assertTrue("sign-out cancels all activities", posts(privId).isEmpty() && posts(pubId).isEmpty())
-            assertFalse("prior-account tap intent must be rejected after sign-out", Activities.acceptTap(context, android.content.Intent(tapIntentCopy)))
+            // App-driven sign-out via endActivity("immediate") cancels activities, invalidates prior tap intent, and revokes push token.
+            send("endActivity", privId, JSONObject().put("title", "Done").put("detail", "Bye").put("sub", "Med").put("at", pickupAt).put("url", "/orders/9").put("metrics", JSONArray()), "immediate")
+            send("endActivity", pubId, JSONObject().put("title", "Done").put("detail", "Bye"), "immediate")
+            assertTrue("immediate end cancels activities", posts(privId).isEmpty() && posts(pubId).isEmpty())
+            assertFalse("ended activity tap intent must be rejected", Activities.acceptTap(context, android.content.Intent(tapIntentCopy)))
         } finally {
             File(root, "plans/activities.json").delete()
             File(root, "activities/priv.schema.json").delete()
@@ -916,7 +947,9 @@ class ActivitiesTest {
             shadowOf(Looper.getMainLooper()).idle()
             assertEquals("Seq Six", posts(id).single { !it.summary() }.notification.extras.getString(Notification.EXTRA_TITLE))
 
-            // Kept end ("default" 4h policy): tap intent MUST stay accepted while still visible before endedUntil.
+            // Kept end ("default" 4h policy) uses a distinct PendingIntent identifier so a dropped kept-end
+            // never mutates the live ongoing notification's PendingIntent, and pre-end live taps are rejected once ended.
+            val liveTapBeforeEnd = android.content.Intent(shadowOf(posts(id).single { !it.summary() }.notification.contentIntent).savedIntent)
             send(
                 "endActivity",
                 id,
@@ -924,17 +957,24 @@ class ActivitiesTest {
                 "default",
             )
             val endedTap = android.content.Intent(shadowOf(posts(id).single { !it.summary() }.notification.contentIntent).savedIntent)
+            assertNotEquals(
+                "kept-end tap must have distinct identifier from live tap so FLAG_UPDATE_CURRENT cannot mutate live tap",
+                liveTapBeforeEnd.identifier,
+                endedTap.identifier,
+            )
+            assertEquals("live tap intent must remain un-mutated (ENDED=0)", 0L, liveTapBeforeEnd.getLongExtra("dev.exact.activity.ended", 0L))
             assertTrue("kept-ended notification tap must remain accepted before endedUntil", Activities.acceptTap(context, android.content.Intent(endedTap)))
+            assertFalse("stale pre-end live tap must be rejected once kept-end is shown", Activities.acceptTap(context, android.content.Intent(liveTapBeforeEnd)))
 
             // Expired kept-ended tap intent (e.g. process crashed before settle wrote meta) MUST be rejected via intent extra.
             val expiredEndedTap = android.content.Intent(endedTap).putExtra("dev.exact.activity.ended", System.currentTimeMillis() - 1_000L)
             assertFalse("expired kept-ended intent extra must be rejected even if meta had not settled", Activities.acceptTap(context, expiredEndedTap))
 
-            // Sign-out revokes even kept-ended tap intents and persists dismissed instance across process restart.
+            // Once Android removes the child from the shade (e.g. timeout), even an old tap lacking ENDED is rejected.
             val endedDelete = android.content.Intent(shadowOf(posts(id).single { !it.summary() }.notification.deleteIntent).savedIntent)
-            Activities.onSignOut(context)
-            shadowOf(Looper.getMainLooper()).idle()
-            assertFalse("signed-out kept-ended tap must be rejected", Activities.acceptTap(context, android.content.Intent(endedTap)))
+            manager.cancel(id, 0x61637476)
+            assertFalse("tap for removed shade notification must be rejected", Activities.acceptTap(context, android.content.Intent(endedTap)))
+            assertFalse("stale live tap after removal must be rejected", Activities.acceptTap(context, android.content.Intent(liveTapBeforeEnd)))
 
             // Persisted dismissed instance survives resetForTests() even if meta is still present (simulating process restart).
             val id2 = send(
@@ -952,14 +992,14 @@ class ActivitiesTest {
             assertFalse("dismissed instance must stay rejected after process restart", Activities.acceptTap(context, android.content.Intent(tap2)))
             assertNotNull(endedDelete)
 
-            // Cold AssetRoot.resolveRoot with unset KEY_APP_ID and hyphenated exact/<app-id>/update/record.json (codec=2)
+            // Cold AssetRoot.resolveRoot with unset KEY_APP_ID and hyphenated exact/<app-id>/update/record.json (codec=2 + stream)
             // fails closed EVEN when exact/<packageName> already exists without an active OTA!
             val exactDir = File(context.noBackupFilesDir, "exact")
             val pkgDir = File(exactDir, context.packageName).apply { mkdirs() }
             val hyphenRecord = File(exactDir, "my-hyphen-app/update/record.json").apply { parentFile!!.mkdirs() }
             try {
                 context.getSharedPreferences("exact.asset_root", Context.MODE_PRIVATE).edit().clear().commit()
-                hyphenRecord.writeText("""{"codec":2,"selected":"${"a".repeat(64)}","lastGood":null}""")
+                hyphenRecord.writeText("""{"codec":2,"selected":"${"a".repeat(64)}","lastGood":null,"stream":{"channel":"production","compatibilityId":"compat-1","seq":1}}""")
                 assertEquals(AssetRoot.ResolvedRoot.Unknown, AssetRoot.resolveRoot(context, presenterLive = false))
             } finally {
                 pkgDir.deleteRecursively()
@@ -971,7 +1011,7 @@ class ActivitiesTest {
         }
     }
 
-    @Test fun staleGenerationSettleAndSettlePushAbortAndExpiredKeptEndCancelsOngoingSummary() {
+    @Test fun crashReconcilesDisplayedFcmPostOrphanInstanceCleanedAndActiveTombstoneSurvivesEviction() {
         Activities.rows = mapOf(
             "remote" to Activities.Row(
                 kind = "remote", channel = "trips", title = "title", text = "detail", push = true,
@@ -986,70 +1026,82 @@ class ActivitiesTest {
             """{"type":"object","properties":{"title":{"type":"string"},"detail":{"type":"string"}},"required":["title","detail"],"additionalProperties":false}""",
         )
         try {
-            // 1. Stale accountGen during settle() (own != null, e.g. sign-out bumped generation before main-thread cleanup)
-            // must NOT reply 200 or commit state; it cancels and replies 400.
-            val id = send("startActivity", "remote", JSONObject().put("title", "Before").put("detail", "A")).getJSONObject("body").getString("id")
+            // 1. Process death after Android accepts FCM seq=7 (before settlePush commits):
+            //    reconcileDisplayedPost promotes state 7 and seq=7 on restart and rejects delayed seq=6!
+            val id = send("startActivity", "remote", JSONObject().put("title", "Seq 5").put("detail", "Init")).getJSONObject("body").getString("id")
+            val token = tokenFor(id)
+            assertTrue(Activities.handlePush(context, mapOf(
+                "exact_activity" to "update", "id" to id, "token" to token, "shape" to digest, "seq" to "5",
+                "state" to """{"title":"Seq 5","detail":"Committed"}""",
+            )))
+            shadowOf(Looper.getMainLooper()).idle()
+
+            // Post seq=7 via handlePush, then simulate process death BEFORE settlePush commits states/meta.seq:
+            // revert committed state & meta.seq back to 5 while leaving Android's shade showing seq=7's POST mark
+            // and meta.pendingPosts holding seq=7's candidate!
+            assertTrue(Activities.handlePush(context, mapOf(
+                "exact_activity" to "update", "id" to id, "token" to token, "shape" to digest, "seq" to "7",
+                "state" to """{"title":"Seq 7","detail":"Accepted"}""",
+            )))
+            val shadeMark7 = posts(id).single { !it.summary() }.notification.extras.getLong("dev.exact.activity.post")
+            val statesPrefs = context.getSharedPreferences("exact.activities", Context.MODE_PRIVATE)
             val metaPrefs = context.getSharedPreferences("exact.activities.meta", Context.MODE_PRIVATE)
-            val beforeGen = metaPrefs.getLong("_account_generation", 0L)
-            val pendingClass = Class.forName("dev.exact.canvas.Activities\$Pending")
-            val pendingCtor = pendingClass.declaredConstructors.first { it.parameterCount == 9 }.apply { isAccessible = true }
-            val settleMethod = Activities::class.java.getDeclaredMethod(
-                "settle", Context::class.java, Long::class.javaPrimitiveType, String::class.java,
-                pendingClass, Int::class.javaPrimitiveType,
-            ).apply { isAccessible = true }
-            val settlePushMethod = Activities::class.java.getDeclaredMethod(
-                "settlePush", Context::class.java, String::class.java,
-                pendingClass, Int::class.javaPrimitiveType,
-            ).apply { isAccessible = true }
-            val pendingField = Activities::class.java.getDeclaredField("pending").apply { isAccessible = true }
-            @Suppress("UNCHECKED_CAST")
-            val pendingMap = pendingField.get(Activities) as MutableMap<String, Any>
-
-            // Put an unsettled in-flight op for accountGen = beforeGen in pending[id], then simulate onSignOut()
-            // bumping _account_generation before its main-thread cleanup runs.
-            val liveExtras1 = android.os.Bundle(posts(id).single { !it.summary() }.notification.extras)
-            val opOwn = pendingCtor.newInstance(
-                liveExtras1.getLong("dev.exact.activity.post"), liveExtras1, beforeGen, 9001L,
-                """{"title":"Stale","detail":"B"}""", null, null, null, false,
+            val preRestartMeta = JSONObject(metaPrefs.getString(id, null)!!)
+            // Put seq=7 into pendingPosts and roll committed state/seq back to 5 as if killed right after notify().
+            preRestartMeta.put("seq", 5L)
+            preRestartMeta.put(
+                "pendingPosts",
+                JSONArray().put(
+                    JSONObject()
+                        .put("mark", shadeMark7)
+                        .put("state", """{"title":"Seq 7","detail":"Accepted"}""")
+                        .put("seq", 7L),
+                ),
             )
-            pendingMap[id] = opOwn
-            metaPrefs.edit().putLong("_account_generation", beforeGen + 1).commit()
-            Exact.live = true
-            Host.reports.clear()
-            settleMethod.invoke(Activities, context, 9001L, id, opOwn, 5)
-            val replyOwn = Host.reports.single { it.optLong("ticket") == 9001L }
-            assertEquals("stale-generation own settle must reply 400, never 200", 400, replyOwn.getInt("status"))
-            assertTrue("stale-generation own post must be cancelled", posts(id).isEmpty())
-            assertFalse("stale-generation settle must not emit activity list", Host.reports.any { it.has("activities") })
-
-            // Superseded pre-sign-out op (own == null) must also reply 400 rather than leaking ticket.
-            Host.reports.clear()
-            val staleSuperseded = pendingCtor.newInstance(1L, null, beforeGen, 9002L, null, null, null, null, false)
-            settleMethod.invoke(Activities, context, 9002L, id, staleSuperseded, 5)
-            val replySuperseded = Host.reports.single { it.optLong("ticket") == 9002L }
-            assertEquals("superseded stale-generation settle must reply 400 instead of dropping ticket", 400, replySuperseded.getInt("status"))
-
-            // 2. Stale accountGen during settlePush() must abort without committing or calling report().
-            val id2 = send("startActivity", "remote", JSONObject().put("title", "PushStart").put("detail", "1")).getJSONObject("body").getString("id")
-            val gen2 = metaPrefs.getLong("_account_generation", 0L)
-            val liveExtras2 = android.os.Bundle(posts(id2).single { !it.summary() }.notification.extras)
-            val opPush = pendingCtor.newInstance(
-                liveExtras2.getLong("dev.exact.activity.post"), liveExtras2, gen2, null,
-                """{"title":"PushStale","detail":"2"}""", null, null, null, false,
+            metaPrefs.edit().putString(id, preRestartMeta.toString()).commit()
+            statesPrefs.edit().putString(id, """{"title":"Seq 5","detail":"Committed"}""").commit()
+            Activities.resetForTests()
+            Activities.rows = mapOf(
+                "remote" to Activities.Row(kind = "remote", channel = "trips", title = "title", text = "detail", push = true),
             )
-            pendingMap[id2] = opPush
-            metaPrefs.edit().putLong("_account_generation", gen2 + 1).commit()
+
+            // Delayed seq=6 arrives after restart: must reconcile seq=7 from shade mark and REJECT seq=6!
+            assertTrue(Activities.handlePush(context, mapOf(
+                "exact_activity" to "update", "id" to id, "token" to token, "shape" to digest, "seq" to "6",
+                "state" to """{"title":"Delayed 6","detail":"Stale"}""",
+            )))
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals("Seq 7", posts(id).single { !it.summary() }.notification.extras.getString(Notification.EXTRA_TITLE))
             Host.reports.clear()
-            settlePushMethod.invoke(Activities, context, id2, opPush, 5)
-            assertTrue("stale-generation settlePush must cancel post", posts(id2).isEmpty())
-            assertTrue("stale-generation settlePush must not call report()", Host.reports.isEmpty())
+            Activities.resumed()
+            val reported7 = Host.reports.last { it.has("activities") }.getJSONArray("activities").getJSONObject(0)
+            assertEquals("""{"title":"Seq 7","detail":"Accepted"}""", reported7.getString("state"))
+
+            // 2. Orphaned notification lacking INSTANCE UUID is cancelled and excluded on report() (pre-1.0 rule).
+            val orphanId = "orphan-no-instance"
+            val orphanNotif = Notification.Builder(context, "trips")
+                .setSmallIcon(android.R.drawable.ic_dialog_info)
+                .setContentTitle("Legacy")
+                .setExtras(android.os.Bundle().apply {
+                    putString("dev.exact.activity.kind", "remote")
+                    putLong("dev.exact.activity.started", System.currentTimeMillis())
+                })
+                .build()
+            manager.notify(orphanId, 0x61637476, orphanNotif)
+            statesPrefs.edit().putString(orphanId, """{"title":"Legacy","detail":"Old"}""").commit()
+            Host.reports.clear()
+            Activities.resumed()
+            assertTrue("instance-less orphan must be cancelled during report()", posts(orphanId).isEmpty())
+            val listedIds = Host.reports.last { it.has("activities") }.getJSONArray("activities").let { arr ->
+                (0 until arr.length()).map { arr.getJSONObject(it).getString("id") }
+            }
+            assertFalse("instance-less orphan must not be enumerated", orphanId in listedIds)
 
             // 3. Kept-end whose ended timestamp has already elapsed (ended <= now) must cancel BOTH child and ongoing summary in report().
             val id3 = send("startActivity", "remote", JSONObject().put("title", "Short").put("detail", "Live")).getJSONObject("body").getString("id")
             val endAt = System.currentTimeMillis() + 5_000L
             send("endActivity", id3, JSONObject().put("title", "Ended").put("detail", "Done"), endAt)
             assertEquals(2, posts(id3).size)
-            // Simulate an already-expired child whose ongoing summary was never replaced (e.g., settled after ended).
             val child = posts(id3).single { !it.summary() }.notification
             child.extras.putLong("dev.exact.activity.ended", System.currentTimeMillis() - 1_000L)
             val sum = posts(id3).single { it.summary() }.notification
@@ -1057,7 +1109,19 @@ class ActivitiesTest {
             Host.reports.clear()
             Activities.resumed()
             assertTrue("expired kept-end and its ongoing summary must both be cancelled on report()", posts(id3).isEmpty())
-            assertEquals(0, Host.reports.last { it.has("activities") }.getJSONArray("activities").length())
+
+            // 4. Tombstone eviction past 64 entries must NEVER evict an entry whose child is still present in activeNotifications.
+            val id4 = send("startActivity", "remote", JSONObject().put("title", "Pinned").put("detail", "Wait")).getJSONObject("body").getString("id")
+            val inst4 = posts(id4).single { !it.summary() }.notification.extras.getString("dev.exact.activity.instance")!!
+            // Seed 70 dummy dismissed tombstones AFTER id4:inst4 while id4 stays active in NotificationManager.
+            val dummyArr = JSONArray().put("$id4:$inst4")
+            for (k in 0 until 70) dummyArr.put("old-$k:inst-$k")
+            metaPrefs.edit().putString("_dismissed_instances", dummyArr.toString()).commit()
+            // Trigger markDismissed for another inactive id to invoke writeDismissedSet eviction.
+            val markMethod = Activities::class.java.getDeclaredMethod("markDismissed", Context::class.java, String::class.java, String::class.java).apply { isAccessible = true }
+            markMethod.invoke(Activities, context, "extra-dismiss", "extra-inst")
+            val persistedAfter = metaPrefs.getString("_dismissed_instances", "")!!
+            assertTrue("active dismissed notification tombstone must survive 65+ tombstone eviction", persistedAfter.contains("$id4:$inst4"))
         } finally {
             File(root, "plans/activities.json").delete()
             File(root, "activities/remote.schema.json").delete()
