@@ -5,7 +5,6 @@ import android.os.HandlerThread
 import android.os.Looper
 import android.view.MotionEvent
 import android.view.Choreographer
-import java.nio.ByteOrder
 import java.nio.IntBuffer
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.FutureTask
@@ -778,7 +777,7 @@ internal class Owner(private val hwbuf: Boolean, private val fast: Boolean, prio
         if (fresh == null && (told != null || fields != null || bars != null || access != null)) {
             if (bars != null) {
                 val pics = Native.pendingPictures()
-                if (pics.isNotEmpty()) traceSection("exact pictures") {
+                if (pics != null && pics.isNotEmpty()) traceSection("exact pictures") {
                     for (k in pics.indices step 3) if (!made.containsKey(pics[k])) made[pics[k]] = makePicture(pics[k], pics[k + 1], pics[k + 2], hwbuf)
                 }
             }
@@ -787,13 +786,10 @@ internal class Owner(private val hwbuf: Boolean, private val fast: Boolean, prio
             if (!notifying.getAndSet(true)) postMain { notifying.set(false); published() }
         }
         if (fresh != null) {
-            // A heap copy: no native allocation or Cleaner per stream, at up to a stream a frame.
-            val words = IntArray(fresh.capacity() / 4)
-            fresh.order(ByteOrder.LITTLE_ENDIAN).asIntBuffer().get(words)
-            val ints = IntBuffer.wrap(words)
+            val ints = IntBuffer.wrap(fresh)
             // The pictures this stream announces, made here before the main thread needs them.
             val pics = Native.pendingPictures()
-            if (pics.isNotEmpty()) {
+            if (pics != null && pics.isNotEmpty()) {
                 android.os.Trace.beginSection("exact pictures")
                 for (k in pics.indices step 3) if (!made.containsKey(pics[k])) made[pics[k]] = makePicture(pics[k], pics[k + 1], pics[k + 2], hwbuf)
                 android.os.Trace.endSection()

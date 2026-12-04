@@ -161,6 +161,7 @@ internal class Player(private val fonts: Map<Int, Font>) {
     }
     private fun restoreMatrix() { current.set(savedMatrices[--matrixDepth].matrix) }
     private val backdropBounds = RectF()
+    private val backdropInv = Matrix()
     private val sampleValues = FloatArray(9)
 
     /** [anim] over [bounds]: drawn at the origin, under a translation, with bounds of its size alone. Android 10's
@@ -294,8 +295,8 @@ internal class Player(private val fonts: Map<Int, Font>) {
         c.setMatrix(here)
         path.rewind(); path.addRoundRect(savedRect, savedRadii, Path.Direction.CW); c.clipPath(path)
         // Back to this canvas's own coordinates, where the node sits at (l, t).
-        val inv = Matrix(); here.invert(inv)
-        c.concat(inv)
+        here.invert(backdropInv)
+        c.concat(backdropInv)
         c.drawRenderNode(node)
         c.restore()
     }
@@ -306,6 +307,7 @@ internal class Player(private val fonts: Map<Int, Font>) {
         var parentPlacements: ArrayList<PaintedOrigins.Placement>? = null
     }
     private val filters = ArrayList<Filtered>()
+    private val openGroups = ArrayList<OpenGroup>(4)
 
     /**
      * A box's CSS `filter` (op 53 at [at], LLP 1172.023.001 D1): what follows up to its op 54 is recorded into a node
@@ -621,6 +623,10 @@ internal class Player(private val fonts: Map<Int, Font>) {
     private var circleStart = 0f
     private var circleDir = 1f
     private val oval = RectF()
+    private val circlePx = FloatArray(5)
+    private val circlePy = FloatArray(5)
+    private val circleMx = FloatArray(4)
+    private val circleMy = FloatArray(4)
 
     private fun findCircle(b: IntBuffer, at: Int) {
         circle = false
@@ -631,7 +637,7 @@ internal class Player(private val fonts: Map<Int, Font>) {
         val x0 = f(b, i + 1); val y0 = f(b, i + 2)
         i += 3
         // The on-curve points, then each cubic's midpoint.
-        val px = FloatArray(5); val py = FloatArray(5); val mx = FloatArray(4); val my = FloatArray(4)
+        val px = circlePx; val py = circlePy; val mx = circleMx; val my = circleMy
         px[0] = x0; py[0] = y0
         for (k in 0 until 4) {
             if (b.get(i) != 2) return
@@ -994,10 +1000,10 @@ internal class Player(private val fonts: Map<Int, Font>) {
         val base = canvas.save()
         val matrixBase = matrixDepth
         val filterBase = filters.size
+        val groupBase = openGroups.size
         // Each recording starts locally; stream matrices supply the device coordinates.
         current.reset(); canvas.setMatrix(current)
         var c: Canvas = canvas
-        val openGroups = ArrayList<OpenGroup>(2)
         try {
         // Each edge carries the enclosing canvas clip in its recording's coordinates.
         // Inside a scroll group, derive rectangular clips from the stream stack rather than
@@ -1010,7 +1016,7 @@ internal class Player(private val fonts: Map<Int, Font>) {
             }
             val clip = if (!origins.frameClips) null
             else if (hasPort) port?.let { android.graphics.Rect(it) }
-            else if (openGroups.isNotEmpty() || inGroup) scrollPort(b, openGroups.lastOrNull()?.clipBase ?: matrixBase)
+            else if (openGroups.size > groupBase || inGroup) scrollPort(b, if (openGroups.size > groupBase) openGroups[openGroups.lastIndex].clipBase else matrixBase)
             else if (c.saveCount > (if (c === canvas) base + 1 else 1) + saves) {
                 val save = c.save()
                 c.setMatrix(null)
@@ -1025,7 +1031,7 @@ internal class Player(private val fonts: Map<Int, Font>) {
                 children = filter.parentPlacements
                 var nestedFilter = false
                 for (k in filterBase until filters.size - 1) if (filters[k].node != null) { nestedFilter = true; break }
-                inRootPlacements = openGroups.isEmpty() && !nestedFilter
+                inRootPlacements = openGroups.size == groupBase && !nestedFilter
                 filter.parentPlacements = null
             }
             c = filterClose(c)
@@ -1077,18 +1083,19 @@ internal class Player(private val fonts: Map<Int, Font>) {
                         val d = density()
                         val plain = values[1] == 0f && values[3] == 0f && values[6] == 0f && values[7] == 0f && values[8] == 1f &&
                             Math.abs(values[0] - d) < 1e-4f && Math.abs(values[4] - d) < 1e-4f
-                        val m = Matrix()
                         if (plain) {
                             current.mapRect(backdropBounds, rect)
                             val x = Math.round(backdropBounds.left).toFloat()
                             val y = Math.round(backdropBounds.top).toFloat()
-                            m.setTranslate(x, y)
+                            matrix.setTranslate(x, y)
                             placed(node, x, y)
+                            c.setMatrix(matrix)
                         } else {
-                            m.set(current); m.preTranslate(rect.left, rect.top); m.preScale(1f / d, 1f / d)
-                            placed(node, 0f, 0f, matrix = m)
+                            val m = if (origins != null) Matrix(current) else matrix.apply { set(current) }
+                            m.preTranslate(rect.left, rect.top); m.preScale(1f / d, 1f / d)
+                            if (origins != null) placed(node, 0f, 0f, matrix = m)
+                            c.setMatrix(m)
                         }
-                        c.setMatrix(m)
                         c.drawRenderNode(node)
                         c.restore()
                     }
@@ -1363,7 +1370,7 @@ internal class Player(private val fonts: Map<Int, Font>) {
                     }
                 }
                 21 -> {
-                    if (openGroups.isNotEmpty()) {
+                    if (openGroups.size > groupBase) {
                         val og = openGroups.removeAt(openGroups.lastIndex)
                         if (!og.reused) {
                             og.node.endRecording()
@@ -1371,13 +1378,13 @@ internal class Player(private val fonts: Map<Int, Font>) {
                             children = og.parentChildren
                             var nestedFilter = false
                             for (k in filterBase until filters.size) if (filters[k].node != null) { nestedFilter = true; break }
-                            inRootPlacements = openGroups.isEmpty() && !nestedFilter
+                            inRootPlacements = openGroups.size == groupBase && !nestedFilter
                             c = og.outer
                             restoreMatrix()
                             shiftX = og.shiftX; shiftY = og.shiftY
                             layerFallback = og.fallback
                         }
-                        val portBase = openGroups.lastOrNull()?.clipBase ?: matrixBase
+                        val portBase = if (openGroups.size > groupBase) openGroups[openGroups.lastIndex].clipBase else matrixBase
                         val box = scrollPort(b, portBase)
                         placed(og.node, -shiftX, -shiftY, port = box, hasPort = true)
                         drawScrollPort(c, holder?.invoke(og.id) ?: og.node, box)
@@ -1396,7 +1403,7 @@ internal class Player(private val fonts: Map<Int, Font>) {
         }
         // A backdrop's replay of what is under it can stop inside a filter.
         while (filters.size > filterBase) closeFilter()
-        while (openGroups.isNotEmpty()) {
+        while (openGroups.size > groupBase) {
             val og = openGroups.removeAt(openGroups.lastIndex)
             if (!og.reused) {
                 og.node.endRecording()
@@ -1407,10 +1414,25 @@ internal class Player(private val fonts: Map<Int, Font>) {
                 layerFallback = og.fallback
             }
         }
-        canvas.restoreToCount(base)
-        matrixDepth = matrixBase
         origins?.record(into, placements ?: emptyList())
-        } finally { layerFallback = prevFallback }
+        } finally {
+            while (filters.size > filterBase) {
+                filters.last().parentPlacements = null
+                c = filterClose(c)
+            }
+            while (openGroups.size > groupBase) {
+                val og = openGroups.removeAt(openGroups.lastIndex)
+                if (!og.reused) {
+                    og.node.endRecording()
+                    c = og.outer
+                    restoreMatrix()
+                    shiftX = og.shiftX; shiftY = og.shiftY
+                }
+            }
+            canvas.restoreToCount(base)
+            matrixDepth = matrixBase
+            layerFallback = prevFallback
+        }
     }
 
     private companion object {

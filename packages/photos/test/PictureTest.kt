@@ -53,7 +53,7 @@ class PictureTest {
             }
             @JvmStatic @Implementation fun answer(id: Int, answer: String?) {}
             @JvmStatic @Implementation fun background(busy: Boolean) = -1.0
-            @JvmStatic @Implementation fun frame(vsync: Boolean): java.nio.ByteBuffer? = null
+            @JvmStatic @Implementation fun frame(vsync: Boolean): IntArray? = null
             @JvmStatic @Implementation fun scrollers(): IntArray? = null
             @JvmStatic @Implementation fun fields(): IntArray? = null
             @JvmStatic @Implementation fun bars(): IntArray? = null

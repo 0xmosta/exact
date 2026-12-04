@@ -30,4 +30,20 @@ class GlyphAdvancesTest {
             assertNotEquals("must not break immediately after Khmer COENG", '\u17D2', khmer[pos - 1])
         }
     }
+
+    @Test fun measureFastReturnsNullForUnknownFaceKey() {
+        assertNull(
+            GlyphAdvances.measureFast(
+                faceKey = 999_999,
+                features = "",
+                locale = "en-US",
+                size = 16f,
+                text = "hello".toCharArray(),
+                rtl = false,
+                extra = 0,
+                glyphs = null,
+                spans = null,
+            ),
+        )
+    }
 }

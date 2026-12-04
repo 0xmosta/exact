@@ -12,7 +12,6 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewTreeObserver
 import java.io.File
-import java.nio.ByteOrder
 import java.nio.IntBuffer
 
 /** Canvas reader for exact2's op stream (host/painted/src/canvas.rs; LLP 1076 §3.3).
@@ -913,9 +912,7 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
             val fresh = traceSection("exact native frame") {
                 Native.frame(vsync).also { if (it != null) picture = Native.presentToken() }
             }
-            fresh?.order(ByteOrder.LITTLE_ENDIAN)?.asIntBuffer()?.let { b ->
-                val words = IntArray(b.limit()); b.get(words); IntBuffer.wrap(words)
-            }
+            fresh?.let(IntBuffer::wrap)
         }
         if (stream != null && natives?.prepare(stream, structure) { post { pump() } } == false) {
             pendingStream = stream to picture

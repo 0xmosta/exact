@@ -220,6 +220,23 @@ pub unsafe fn attach(env: *mut JNIEnv, scale: f32) {
 /// # Safety
 /// `env` is the JNI call's.
 pub unsafe fn java(env: *mut JNIEnv, s: &str) -> jstring {
+    // Every UTF-8 byte encodes to at most one UTF-16 code unit.
+    if s.len() <= 128 {
+        let mut units = [0u16; 128];
+        let mut len = 0;
+        if s.is_ascii() {
+            for &b in s.as_bytes() {
+                units[len] = u16::from(b);
+                len += 1;
+            }
+        } else {
+            for u in s.encode_utf16() {
+                units[len] = u;
+                len += 1;
+            }
+        }
+        return ((**env).NewString.expect("jni"))(env, units.as_ptr(), len as i32);
+    }
     let units: Vec<u16> = s.encode_utf16().collect();
     ((**env).NewString.expect("jni"))(env, units.as_ptr(), units.len() as i32)
 }
@@ -235,7 +252,16 @@ pub unsafe fn text(env: *mut JNIEnv, s: jstring) -> String {
         return String::new();
     }
     let n = ((**env).GetStringLength.expect("jni"))(env, s).max(0);
-    let mut units = vec![0u16; n as usize];
+    if n == 0 {
+        return String::new();
+    }
+    let len = n as usize;
+    if len <= 128 {
+        let mut units = [0u16; 128];
+        ((**env).GetStringRegion.expect("jni"))(env, s, 0, n, units.as_mut_ptr());
+        return String::from_utf16_lossy(&units[..len]);
+    }
+    let mut units = vec![0u16; len];
     ((**env).GetStringRegion.expect("jni"))(env, s, 0, n, units.as_mut_ptr());
     String::from_utf16_lossy(&units)
 }

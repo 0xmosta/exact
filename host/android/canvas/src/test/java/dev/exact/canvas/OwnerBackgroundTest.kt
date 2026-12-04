@@ -8,7 +8,6 @@ import android.os.Looper
 import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.ViewConfiguration
-import java.nio.ByteBuffer
 import java.time.Duration
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -53,7 +52,7 @@ class OwnerBackgroundTest {
             var pending = false
             var delivered = 0
             var applying = false
-            var paint: ByteBuffer? = null
+            var paint: IntArray? = null
             var onFrame: (() -> Unit)? = null
             var chromeStatement: IntArray? = null
             var request: IntArray? = null
@@ -80,8 +79,8 @@ class OwnerBackgroundTest {
                 if (pending) { pending = false; delivered++ }
                 return (due - SystemClock.uptimeMillis()).toDouble()
             }
-            @JvmStatic @Implementation fun frame(vsync: Boolean): ByteBuffer? { frames++; onFrame?.invoke(); return paint.also { paint = null } }
-            @JvmStatic @Implementation fun pendingPictures() = IntArray(0)
+            @JvmStatic @Implementation fun frame(vsync: Boolean): IntArray? { frames++; onFrame?.invoke(); return paint.also { paint = null } }
+            @JvmStatic @Implementation fun pendingPictures(): IntArray? = null
             @JvmStatic @Implementation fun requests(): IntArray? = request.also { request = null }
             @JvmStatic @Implementation fun scrollers(): IntArray? = scrollStatement.also { scrollStatement = null }
             @JvmStatic @Implementation fun scrolled(id: Int, dx: Float, dy: Float, rev: Int) {
@@ -111,7 +110,7 @@ class OwnerBackgroundTest {
         ShadowChoreographer.setPaused(true)
         Host.frameDemand = true
         try {
-            Host.paint = ByteBuffer.allocate(8).order(java.nio.ByteOrder.LITTLE_ENDIAN).apply { putInt(22); putInt(0); rewind() }
+            Host.paint = intArrayOf(22, 0)
             view.pump(vsync = true)
             assertFalse(getField<Boolean>(view, "turnPosted"))
             view.step()
@@ -226,7 +225,7 @@ class OwnerBackgroundTest {
     }
 
     private fun turn(word: Int) {
-        Host.paint = ByteBuffer.allocate(0)
+        Host.paint = IntArray(0)
         Host.chromeStatement = intArrayOf(word)
     }
 

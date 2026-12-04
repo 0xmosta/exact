@@ -187,6 +187,7 @@ mod jni {
         vm: *mut JavaVM,
         class: jclass,
         decode: jmethodID,
+        recycle: jmethodID,
     }
     // SAFETY: a JavaVM pointer, a global reference and a method id are the
     // process's, valid on every thread.
@@ -229,10 +230,41 @@ mod jni {
             };
             if decode.is_null() {
                 ((**env).ExceptionClear.expect("jni"))(env);
+                if !local.is_null() {
+                    ((**env).DeleteLocalRef.expect("jni"))(env, local);
+                }
                 return None;
             }
             let class = ((**env).NewGlobalRef.expect("jni"))(env, local);
-            Some(Decoder { vm, class, decode })
+            ((**env).DeleteLocalRef.expect("jni"))(env, local);
+            if class.is_null() {
+                ((**env).ExceptionClear.expect("jni"))(env);
+                return None;
+            }
+            let bitmap =
+                ((**env).FindClass.expect("jni"))(env, c"android/graphics/Bitmap".as_ptr());
+            let recycle = if bitmap.is_null() {
+                ((**env).ExceptionClear.expect("jni"))(env);
+                std::ptr::null_mut()
+            } else {
+                let id = ((**env).GetMethodID.expect("jni"))(
+                    env,
+                    bitmap,
+                    c"recycle".as_ptr(),
+                    c"()V".as_ptr(),
+                );
+                if id.is_null() {
+                    ((**env).ExceptionClear.expect("jni"))(env);
+                }
+                ((**env).DeleteLocalRef.expect("jni"))(env, bitmap);
+                id
+            };
+            Some(Decoder {
+                vm,
+                class,
+                decode,
+                recycle,
+            })
         });
     }
 
@@ -335,17 +367,9 @@ mod jni {
                 AndroidBitmap_unlockPixels(env, bitmap);
                 ok = true;
             }
-            let class = ((**env).GetObjectClass.expect("jni"))(env, bitmap);
-            let recycle = ((**env).GetMethodID.expect("jni"))(
-                env,
-                class,
-                c"recycle".as_ptr(),
-                c"()V".as_ptr(),
-            );
-            if !recycle.is_null() {
-                ((**env).CallVoidMethodA.expect("jni"))(env, bitmap, recycle, std::ptr::null());
+            if !d.recycle.is_null() {
+                ((**env).CallVoidMethodA.expect("jni"))(env, bitmap, d.recycle, std::ptr::null());
             }
-            ((**env).DeleteLocalRef.expect("jni"))(env, class);
             ((**env).DeleteLocalRef.expect("jni"))(env, bitmap);
         }
         if !source.is_null() {

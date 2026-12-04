@@ -38,8 +38,6 @@ import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
 import org.robolectric.shadows.ShadowChoreographer
 import org.robolectric.util.ReflectionHelpers
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -69,14 +67,11 @@ class HeadlessLaunchTest {
             var bootResult = true
             var bootEntered: CountDownLatch? = null
             var releaseBoot: CountDownLatch? = null
-            var paint: ByteBuffer? = null
+            var paint: IntArray? = null
             var chrome: IntArray? = null
 
-            fun rectangle(color: Int, top: Float = 8f): ByteBuffer {
-                val words = intArrayOf(2, color, 8f.toBits(), top.toBits(), 16f.toBits(), 8f.toBits()) + IntArray(8)
-                return ByteBuffer.allocate(words.size * 4).order(ByteOrder.LITTLE_ENDIAN)
-                    .apply { asIntBuffer().put(words) }
-            }
+            fun rectangle(color: Int, top: Float = 8f): IntArray =
+                intArrayOf(2, color, 8f.toBits(), top.toBits(), 16f.toBits(), 8f.toBits()) + IntArray(8)
 
             @JvmStatic @Implementation fun __staticInitializer__() {}
             @JvmStatic @Implementation fun start(width: Int, height: Int, scale: Float, dir: String, store: String, live: Boolean): Boolean {
@@ -108,11 +103,11 @@ class HeadlessLaunchTest {
                     chrome = intArrayOf(0, 16, width, height - 16, Color.TRANSPARENT, 0)
                 }
             }
-            @JvmStatic @Implementation fun frame(vsync: Boolean): ByteBuffer? {
+            @JvmStatic @Implementation fun frame(vsync: Boolean): IntArray? {
                 told += "frame"
                 return paint.also { paint = null }
             }
-            @JvmStatic @Implementation fun pendingPictures() = IntArray(0)
+            @JvmStatic @Implementation fun pendingPictures(): IntArray? = null
             @JvmStatic @Implementation fun chrome(): IntArray? = chrome.also { chrome = null }
             @JvmStatic @Implementation fun drew(): Boolean { turns += "drew"; return false }
             @JvmStatic @Implementation fun dataActive(unshown: Boolean): Int { turns += "dataActive $unshown"; return 1 }

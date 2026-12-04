@@ -1,7 +1,6 @@
 package dev.exact.canvas
 
 import android.graphics.Bitmap
-import java.nio.ByteBuffer
 
 /** exact2 on the main thread: layout, shaping and the paint walk, recorded as Canvas ops. */
 object Native {
@@ -65,7 +64,7 @@ object Native {
      * and 1 when its scheme is dark (the bars' icons are then light). */
     @JvmStatic external fun chrome(): IntArray?
     /** Publish pending work. A Choreographer turn also delivers frame tasks. */
-    @JvmStatic external fun frame(vsync: Boolean): ByteBuffer?
+    @JvmStatic external fun frame(vsync: Boolean): IntArray?
     @JvmStatic external fun poll(): Boolean
     /** Advance tasks without recording a frame; milliseconds until the next task, or -1 while idle. */
     @JvmStatic external fun background(applying: Boolean): Double
@@ -505,8 +504,8 @@ object Native {
     @JvmStatic external fun imageBuffer(id: Int): android.hardware.HardwareBuffer?
     /** Decode pictures straight into GPU buffers ([imageBuffer]) from now on. */
     @JvmStatic external fun hardwarePictures(on: Boolean)
-    /** Pictures announced and not fetched yet: id, width, height triples. */
-    @JvmStatic external fun pendingPictures(): IntArray
+    /** Pictures announced and not fetched yet: id, width, height triples, or null when none. */
+    @JvmStatic external fun pendingPictures(): IntArray?
     /** The feed: the scroller a finger last moved up or down, or a driver's [scroll] found (its group's id in the
      * stream); 0 before either. */
     @JvmStatic external fun feed(): Int

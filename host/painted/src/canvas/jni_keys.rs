@@ -40,25 +40,67 @@ macro_rules! canvas_jni_keys {
         #[no_mangle]
         pub unsafe extern "system" fn Java_dev_exact_canvas_Native_hostedBack(
             env: *mut JNIEnv,
-            _class: jclass,
+            class: jclass,
             on: jboolean,
         ) -> jboolean {
-            // Both the host and its JNI environment belong to this Java thread. Local references
-            // live only for one JNI entry, so resolve the reader in the notifying call's frame.
+            struct BackTarget {
+                class: jclass,
+                method: $crate::canvas::jni_sys::jmethodID,
+            }
+            // SAFETY: global class reference and static method ID are valid process-wide.
+            unsafe impl Send for BackTarget {}
+            unsafe impl Sync for BackTarget {}
+            static BACK: std::sync::OnceLock<Option<BackTarget>> = std::sync::OnceLock::new();
+            // Both the host and its JNI environment belong to this Java thread.
             thread_local! {
                 static READER_ENV: std::cell::Cell<*mut JNIEnv> = const { std::cell::Cell::new(std::ptr::null_mut()) };
             }
             fn notify(words: &[i32]) {
                 let env = READER_ENV.get();
+                let Some(Some(target)) = BACK.get() else {
+                    return;
+                };
                 unsafe {
-                    let class = ((**env).FindClass.expect("jni"))(env, c"dev/exact/canvas/Native".as_ptr());
-                    let method = ((**env).GetStaticMethodID.expect("jni"))(env, class, c"requestBack".as_ptr(), c"([I)V".as_ptr());
                     let layers = ints(env, words);
-                    ((**env).CallStaticVoidMethodA.expect("jni"))(env, class, method, [$crate::canvas::jni_sys::jvalue { l: layers }].as_ptr());
+                    if layers.is_null() {
+                        if ((**env).ExceptionCheck.expect("jni"))(env) != 0 {
+                            ((**env).ExceptionClear.expect("jni"))(env);
+                        }
+                        return;
+                    }
+                    ((**env).CallStaticVoidMethodA.expect("jni"))(
+                        env,
+                        target.class,
+                        target.method,
+                        [$crate::canvas::jni_sys::jvalue { l: layers }].as_ptr(),
+                    );
                     ((**env).DeleteLocalRef.expect("jni"))(env, layers);
-                    ((**env).DeleteLocalRef.expect("jni"))(env, class);
+                    if ((**env).ExceptionCheck.expect("jni"))(env) != 0 {
+                        ((**env).ExceptionClear.expect("jni"))(env);
+                    }
                 }
             }
+            BACK.get_or_init(|| {
+                let method = ((**env).GetStaticMethodID.expect("jni"))(
+                    env,
+                    class,
+                    c"requestBack".as_ptr(),
+                    c"([I)V".as_ptr(),
+                );
+                if method.is_null() {
+                    ((**env).ExceptionClear.expect("jni"))(env);
+                    return None;
+                }
+                let global = ((**env).NewGlobalRef.expect("jni"))(env, class);
+                if global.is_null() {
+                    ((**env).ExceptionClear.expect("jni"))(env);
+                    return None;
+                }
+                Some(BackTarget {
+                    class: global,
+                    method,
+                })
+            });
             READER_ENV.set(env);
             flag(with(|h| h.hosted_back((on != 0).then_some(notify))).is_some())
         }

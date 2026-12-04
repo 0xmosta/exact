@@ -14,7 +14,9 @@ struct Face {
     ascii: Option<[u32; 95]>,
 }
 
-thread_local! { static LAST: RefCell<Option<Face>> = const { RefCell::new(None) }; }
+const CACHE_CAP: usize = 16;
+
+thread_local! { static CACHE: RefCell<Vec<Face>> = const { RefCell::new(Vec::new()) }; }
 
 pub(super) fn on_pens(run: &AdvanceRequest<'_>) -> bool {
     if run.rtl
@@ -24,29 +26,36 @@ pub(super) fn on_pens(run: &AdvanceRequest<'_>) -> bool {
     {
         return false;
     }
-    LAST.with_borrow_mut(|last| {
+    CACHE.with_borrow_mut(|cache| {
         let id = run.font.blob.id();
         let index = run.font.index;
-        if last.as_ref().is_none_or(|f| f.id != id || f.index != index) {
+        let pos = if let Some(pos) = cache.iter().position(|f| f.id == id && f.index == index) {
+            if pos > 0 {
+                cache[..=pos].rotate_right(1);
+            }
+            0
+        } else {
             let ascii = FontRef::from_index(run.font.blob.data(), index)
                 .ok()
                 .and_then(inspect);
-            *last = Some(Face { id, index, ascii });
-        }
-        last.as_ref()
-            .and_then(|f| f.ascii.as_ref())
-            .is_some_and(|ids| {
-                run.text
-                    .bytes()
-                    .zip(run.infos)
-                    .zip(run.positions)
-                    .enumerate()
-                    .all(|(i, ((c, g), p))| {
-                        g.cluster as usize == i
-                            && ids[(c - b' ') as usize] == g.glyph_id
-                            && p.x_offset == 0
-                    })
-            })
+            if cache.len() == CACHE_CAP {
+                cache.pop();
+            }
+            cache.insert(0, Face { id, index, ascii });
+            0
+        };
+        cache[pos].ascii.as_ref().is_some_and(|ids| {
+            run.text
+                .bytes()
+                .zip(run.infos)
+                .zip(run.positions)
+                .enumerate()
+                .all(|(i, ((c, g), p))| {
+                    g.cluster as usize == i
+                        && ids[(c - b' ') as usize] == g.glyph_id
+                        && p.x_offset == 0
+                })
+        })
     })
 }
 
