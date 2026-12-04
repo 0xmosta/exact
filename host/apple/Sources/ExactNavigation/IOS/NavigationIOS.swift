@@ -1062,9 +1062,9 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
     var defersFocus: Bool { changing || syncing || mounting }
     var inTransition: Bool { defersFocus || pendingSync || splitAskOwed }
 
-    /// An explicit focus request may reach the arriving screen once UIKit mounts it.
+    /// An explicit focus request may reach the arriving screen once UIKit mounts it, except a push in a non-fullscreen modal (CoreAutoLayout crashes updating a split keyboard mid-push on iOS 27).
     func isArriving(_ node: NodeView) -> Bool {
-        guard node.headerField == nil, !syncing, !mounting, let navigation, let transition = pushOrPop(on: navigation),
+        guard node.headerField == nil, !syncing, !mounting, modalNavigation == nil || presenter.modalHost.presentation == "fullscreen", let navigation, let transition = pushOrPop(on: navigation),
               let route = transition.viewController(forKey: transition.isCancelled ? .from : .to) as? RouteController else { return false }
         return presenter.authored(node, inside: route.node)
     }
@@ -1121,7 +1121,7 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
         #if os(iOS)
         if pairedSearch?.placesResultsInDetail == true { stack = shownKeys }
         #endif
-        let transition: [String: Any] = ["interactive": navigation?.transitionCoordinator?.isInteractive ?? false,
+        let transition: [String: Any] = ["interactive": navigation.flatMap { pushOrPop(on: $0)?.isInteractive } == true || (modalNavigation == nil && split?.interactiveTransition == true),
                                          "phase": changing || pendingSync || presenter.modalHost.inTransition ? "in-progress" : lastTransition]
         let root = container ?? presenter.root.subviews.first as? NodeView
         let top = navigation?.topViewController as? RouteController
@@ -1362,7 +1362,7 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
             // left a band of it unpainted, or a cancelled pop the source).
             presenter.paintVisibleText()
             if !left {
-                presenter.flushPendingFocus()
+                presenter.flushPendingFocus(); if navigationController === modalNavigation { presenter.syncAccessibility() }
                 presenter.elementScrolls.flush()
             }
             #if os(iOS)

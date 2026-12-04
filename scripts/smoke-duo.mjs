@@ -437,11 +437,11 @@ async function suite({ open: openSession, check: record }, reset) {
       return false;
     };
     const control = (n) => ['Pressable', 'Control', 'TextInput'].includes(n.type) || n.props.heightDragFor != null || (n.handlers ?? []).some((h) => ['press', 'input', 'change'].includes(h));
-    const drawn = s.chrome === 'agent' && near(a[1], b[1]) && await tabBarFrame(s) !== undefined;
+    const drawn = s.chrome === 'agent' && near(a[1], b[1]) && await tabBarFrame(s) !== undefined, tol = 0.5 / (l.screen?.scale || 1) + 0.02; // half-pixel snap at .5 segment edges
     const standIn = (n) => drawn && n.props.accessibilityRole === 'tab' && nodes.get(n.parent)?.props.testId === 'tab-bar';
     const on = l.nodes.filter((m) => {
       const n = nodes.get(m.id);
-      return n && !n.inactive && control(n) && !exempt(n) && !standIn(n) && m.w > 0 && m.h > 0 && m.x < band[0] + band[2] && m.x + m.w > band[0] && m.y < band[1] + band[3] && m.y + m.h > band[1];
+      return n && !n.inactive && control(n) && !exempt(n) && !standIn(n) && m.w > 0 && m.h > 0 && m.x < band[0] + band[2] - tol && m.x + m.w > band[0] + tol && m.y < band[1] + band[3] - tol && m.y + m.h > band[1] + tol;
     });
     check(on.length === 0, `${tag}: no control on the band ${JSON.stringify(band)}: ${JSON.stringify(on.map((m) => ({ id: m.testId ?? m.id, x: m.x, y: m.y, w: m.w, h: m.h })))}`);
   };

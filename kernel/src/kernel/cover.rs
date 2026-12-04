@@ -370,19 +370,34 @@ fn scroller_insets_bottom(arena: &NodeArena, slot: u32) -> bool {
         // order, and keep their places: such a box is known by the inset the platform gives one
         // of its panes (`Inset`). Under the owner layout an owner's inset is its own band's, and
         // no owner's root has a place
-        let arranges = !arena.observations.owner_layout
-            && children.iter().any(|&c| {
-                super::block::owns(arena, c) && matches!(arena.cover(c), Some(HostCover::Inset(_)))
-            });
-        let flowing = |&&c: &&u32| {
+        let in_flow = |c: u32| {
             !layout_hidden(arena, c)
                 // A head is the document's metadata: no box (LLP 1048.003 D1).
                 && !arena.node_type(c).is_metadata()
                 // A popover or fixed box is out of flow (`style::top_layer`, LLP 1083.001).
                 && !crate::style::top_layer::layout_position(arena, c).is_out_of_flow()
                 && !arena.cover(c).is_some_and(HostCover::replaces)
-                && (arranges || !super::block::owns(arena, c))
         };
+        let arranges = !arena.observations.owner_layout
+            && children.iter().any(|&c| {
+                in_flow(c)
+                    && super::block::owns(arena, c)
+                    && matches!(arena.cover(c), Some(HostCover::Inset(_)))
+            });
+        let flowing = |&&c: &&u32| in_flow(c) && (arranges || !super::block::owns(arena, c));
+        // A box whose host arranges its flowing children (`UIArrangementViewController`) decides their
+        // order itself: in laptop overlay mode UIKit places the first child on the lower segment and
+        // the last on the upper one. When every flowing child is an arranged pane inset by the host,
+        // any pane inset at the bottom owns the route's foot.
+        if arranges
+            && children.iter().filter(flowing).all(|&c| {
+                super::block::owns(arena, c) && matches!(arena.cover(c), Some(HostCover::Inset(_)))
+            })
+        {
+            return children.iter().filter(flowing).any(
+                |&c| matches!(arena.cover(c), Some(HostCover::Inset([_, bottom])) if bottom > 0.0),
+            );
+        }
         let Some(&last) = children.iter().rev().find(flowing) else {
             return false;
         };

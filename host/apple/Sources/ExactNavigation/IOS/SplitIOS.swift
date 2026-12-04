@@ -601,6 +601,14 @@ final class SplitIOS: NSObject, UISplitViewControllerDelegate {
             || [list, detail].contains { $0.transitionCoordinator?.presentationStyle == UIModalPresentationStyle.none }
     }
 
+    /// Whether UIKit is running an interactive navigation transition on the on-window split or its columns.
+    var interactiveTransition: Bool {
+        controller.viewIfLoaded?.window != nil && [controller, list, detail].contains {
+            guard $0.viewIfLoaded?.window != nil, let coordinator = $0.transitionCoordinator else { return false }
+            return coordinator.isInteractive && coordinator.presentationStyle == .none
+        }
+    }
+
     /// How deep the stack is that `nav`'s pop recognizer pops, for the gate
     /// (`NavigationHost.popMayBegin`, LLP 1127 D10); nil for a stack not the
     /// split's. N1's pops its routes while it shows them. Collapsed, N0's pops

@@ -266,13 +266,13 @@ fn a_box_in_its_own_block_beside_a_scroller_leaves_it_the_covered_boxs_bottom() 
 }
 
 #[test]
-fn the_last_pane_arranged_in_a_covered_box_takes_its_bottom_where_the_platform_insets_it() {
+fn an_arranged_pane_in_a_covered_box_takes_its_bottom_where_the_platform_insets_it() {
     // 2, covered, holds 3, whose scrollers 4 and 5 their host arranges in 3's box, each in a
-    // block of its own. With the owner layout off, while the platform insets either pane the
-    // last one shown ends 3, as the last child in flow would: inset at the bottom it takes 2's
-    // bottom clearance, and inset at the top alone or not at all it leaves 2 the clearance. 2
-    // keeps it too while neither pane is inset, and under the owner layout, where an owner's
-    // inset is its own band's, turned on or off live
+    // block of its own. With the owner layout off, UIKit decides which pane sits on the bottom
+    // segment (second in split, first in laptop-fold overlay): when every shown pane is inset by
+    // the platform, any pane inset at the bottom takes 2's bottom clearance, while an uninset
+    // non-scrolling last pane (`None`) or panes inset at the top alone leave 2 the clearance.
+    // Under the owner layout every owner's inset is its own band's, turned on or off live.
     let mut k = Kernel::with_monospace();
     let mut ops = create(1..=5);
     ops.push(style(1, &[(StyleId::Height, "844")]));
@@ -297,8 +297,10 @@ fn the_last_pane_arranged_in_a_covered_box_takes_its_bottom_where_the_platform_i
         for (first, second, kept) in [
             (inset(34.0), inset(34.0), taken),
             (inset(0.0), inset(34.0), taken),
-            (inset(34.0), inset(0.0), BAND[2]),
+            (inset(34.0), inset(0.0), taken),
             (inset(34.0), None, BAND[2]),
+            (inset(0.0), inset(0.0), BAND[2]),
+            (inset(0.0), None, BAND[2]),
             (inset(34.0), Some(HostCover::Whole), taken),
             (None, None, BAND[2]),
             (None, inset(34.0), taken),

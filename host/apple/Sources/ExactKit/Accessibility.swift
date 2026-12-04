@@ -911,6 +911,9 @@ extension Presenter {
             // as `focus()` gives it, once the push that mounted it settles.
             let projected = node.headerField != nil
             guard shown || projected, let window = node.window ?? root.window else { continue }
+            // A non-fullscreen modal's push defers autofocus until the transition ends (CoreAutoLayout crashes
+            // updating a split keyboard mid-push on iOS 27).
+            if !projected, navigation.defersAutofocus(node) { continue }
             autofocusProcessed.insert(ObjectIdentifier(node))
             guard !hasFocus(window) else {
                 HostLog.note(session, "focus: autofocus #\(node.id) not applied: \(Self.focusHolder(in: window)) holds the focus")

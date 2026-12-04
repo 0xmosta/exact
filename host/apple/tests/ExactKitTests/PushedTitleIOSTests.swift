@@ -602,6 +602,110 @@ final class PushedTitleIOSTests: XCTestCase {
         }
     }
 
+    /// An animated push inside a presented sheet defers `autofocus` (and explicit `focusNode`) until the push
+    /// transition finishes, without polluting `pendingFocusNode` for `autofocus`, so UIKit never raises a previously
+    /// split keyboard mid-push (which crashes CoreAutoLayout on iOS 27).
+    func testSheetPushDefersAutofocusUntilTransitionCompletes() throws {
+        guard hostedWindowScene() != nil else {
+            throw missing("scene", "a sheet presentation needs the hosted app's window scene")
+        }
+        let (session, _, _) = try fixture()
+        let p = session.presenter
+        try press("home-open-sheet")
+        until("the sheet is presented") {
+            p.modalHost.presentation == "modal" && !p.modalHost.inTransition && p.navigationHost.modalNavigation?.viewControllers.count == 1
+        }
+        let modalNav = try XCTUnwrap(p.navigationHost.modalNavigation)
+        try press("sheet-open-edit")
+        until("the push starts inside the sheet") {
+            modalNav.viewControllers.count == 2 && self.session?.presenter.views.values.contains { $0.props["testId"] == "edit-draft" } == true
+        }
+        let draft = try XCTUnwrap(p.views.values.first { $0.props["testId"] == "edit-draft" })
+        let field = try XCTUnwrap(draft.field)
+        XCTAssertNotNil(modalNav.transitionCoordinator, "the sheet push runs animated")
+        XCTAssertFalse(p.navigationHost.isArriving(draft), "a push inside a presented sheet does not focus mid-push")
+        XCTAssertTrue(p.navigationHost.defersAutofocus(draft), "autofocus defers until the sheet push settles")
+        XCTAssertFalse(field.isFirstResponder, "the autofocused field waits until the sheet push settles")
+        XCTAssertNil(p.pendingFocusNode, "deferred autofocus does not queue an authored pendingFocus")
+        until("the sheet push settles and focuses the field") {
+            self.rests(modalNav, 2) && field.isFirstResponder && !p.navigationHost.defersAutofocus(draft)
+        }
+        // Explicit `focusNode` mid-sheet-push also waits via `pendingFocusNode`, and settles cleanly.
+        modalNav.popViewController(animated: false)
+        until("back at the sheet root") { self.rests(modalNav, 1) }
+        try press("sheet-open-edit")
+        until("the second push starts inside the sheet") {
+            modalNav.viewControllers.count == 2 && self.session?.presenter.views.values.contains { $0.props["testId"] == "edit-draft" && $0 !== draft } == true
+        }
+        let second = try XCTUnwrap(p.views.values.first { $0.props["testId"] == "edit-draft" && $0 !== draft })
+        let secondField = try XCTUnwrap(second.field)
+        p.focusNode(second)
+        XCTAssertTrue(p.pendingFocusNode === second, "explicit focus queues pendingFocus mid-sheet-push")
+        XCTAssertFalse(secondField.isFirstResponder, "explicit focus waits until the sheet push settles")
+        until("the second sheet push settles and flushes pending focus") {
+            self.rests(modalNav, 2) && secondField.isFirstResponder && p.pendingFocusNode == nil
+        }
+    }
+
+    /// A push inside a `fullscreen` modal still permits immediate arrival focus (`isArriving == true`,
+    /// `defersAutofocus == false`), unlike a non-fullscreen sheet push.
+    func testFullscreenModalPushAllowsImmediateArrivalFocus() throws {
+        guard let scene = hostedWindowScene() else {
+            throw missing("scene", "a fullscreen modal push needs the hosted app's window scene")
+        }
+        let session = ExactApp.shared.makeSession(label: "fullscreen-push-focus")
+        self.session = session
+        XCTAssertNotNil(session.boot(plan: Data(), size: CGSize(width: 402, height: 874)).error)
+        let view = ExactView(session: session), host = UIViewController()
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        host.view.addSubview(view)
+        view.frame = host.view.bounds
+        self.window = window
+        let p = session.presenter
+        p.viewport.frame = host.view.bounds
+        session.firstDrawMs = ExactEnv.wall()
+        func frame(_ id: Int, _ height: Double = 874) -> [String: Any] {
+            ["op": "frame", "id": id, "x": 0.0, "y": 0.0, "w": 402.0, "h": height]
+        }
+        p.apply(wireBatch([
+            ["op": "create", "id": 1, "kind": "view", "props": ["navigationBack": "back", "navigationKey": "home"]], frame(1),
+            ["op": "create", "id": 2, "kind": "view", "props": ["navigationKey": "home"]], frame(2),
+            ["op": "children", "id": 1, "ids": [2]], ["op": "roots", "ids": [1]],
+        ]))
+        p.apply(wireBatch([
+            ["op": "create", "id": 3, "kind": "view", "props": ["navigationKey": "full", "navigationPresentation": "fullscreen"]], frame(3),
+            ["op": "children", "id": 1, "ids": [2, 3]],
+            ["op": "props", "id": 1, "set": ["navigationKey": "full"]],
+        ]))
+        until("the fullscreen modal is presented") {
+            p.modalHost.presentation == "fullscreen" && !p.modalHost.inTransition && p.navigationHost.modalNavigation?.viewControllers.count == 1
+        }
+        let modalNav = try XCTUnwrap(p.navigationHost.modalNavigation)
+        p.apply(wireBatch([
+            ["op": "create", "id": 4, "kind": "view", "props": ["navigationKey": "child"]], frame(4),
+            ["op": "create", "id": 5, "kind": "input", "props": ["autofocus": "true", "testId": "full-input"]], frame(5, 44),
+            ["op": "children", "id": 4, "ids": [5]],
+            ["op": "children", "id": 1, "ids": [2, 3, 4]],
+            ["op": "props", "id": 1, "set": ["navigationKey": "child"]],
+        ]))
+        until("the push starts inside the fullscreen modal") {
+            modalNav.viewControllers.count == 2 && p.views[5] != nil
+        }
+        let input = try XCTUnwrap(p.views[5])
+        let field = try XCTUnwrap(input.field)
+        XCTAssertNotNil(modalNav.transitionCoordinator, "the fullscreen modal push runs animated")
+        XCTAssertTrue(p.navigationHost.isArriving(input), "a push inside a fullscreen modal allows arrival focus")
+        XCTAssertFalse(p.navigationHost.defersAutofocus(input), "a push inside a fullscreen modal does not defer autofocus")
+        until("the fullscreen modal push focuses immediately on arrival") {
+            field.isFirstResponder
+        }
+        until("the fullscreen modal push settles with focus") {
+            self.rests(modalNav, 2) && field.isFirstResponder
+        }
+    }
+
 }
 
 #endif

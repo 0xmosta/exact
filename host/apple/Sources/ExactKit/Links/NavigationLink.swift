@@ -508,6 +508,7 @@ package protocol NavigationHosting: AnyObject {
     /// Whether `controller` presents a route that is closed and yet to be dismissed.
     func retires(_ controller: UIViewController) -> Bool
     func isArriving(_ node: NodeView) -> Bool
+    func defersAutofocus(_ node: NodeView) -> Bool
 
     // The boot owner: `bootOwnerDrawn` answers true only when it holds `ready`.
     func finishBootOwner()
@@ -857,6 +858,7 @@ package final class NoNavigation: NavigationHosting {
     package var transitioning: Bool { false }
     package var hasInteractiveTransition: Bool { false }
     package func isArriving(_ node: NodeView) -> Bool { false }
+    package func defersAutofocus(_ node: NodeView) -> Bool { false }
 
     package func finishBootOwner() {}
     package func bootOwnerDrawn(_ ready: @escaping () -> Void) -> Bool { false }

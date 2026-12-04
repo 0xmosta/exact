@@ -163,6 +163,63 @@ extension SplitIOSTests {
         until("the page shows again") { split.nested && split.detailRoutes.first === page && !agent.nativeInFlight() }
     }
 
+    /// Expanded, popping the sole `RouteController` off `split.detail` empties `split.detailRoutes` and flips
+    /// `split.front` (`navigation.navigation`) to `split.list` mid-swipe (as paired search does when popping back
+    /// to `HeaderSearchResults`): `observation().transition.interactive` still reports the detail pop and clears
+    /// once settled.
+    func testObservationReportsInteractiveDuringAnExpandedDetailPop() throws {
+        guard hostedWindowScene() != nil else { throw missing("scene", "UIKit animates a pop only in a window a scene holds") }
+        let session = try boot(size: CGSize(width: 1100, height: 800), width: .regular)
+        let agent = Agent(session: session), navigation = session.presenter.navigationHost, split = try split(session)
+        try tap(session, "row-a")
+        until("the book beside the list") { !split.controller.isCollapsed && split.detailRoutes.count == 1 && !agent.nativeInFlight() }
+        let book = try XCTUnwrap(split.detailRoutes.first)
+        let under = UIViewController()
+        split.detail.setViewControllers([under, book], animated: false)
+        let pop = InteractivePop()
+        navigation.setAppDelegate(split.detail, pop)
+        defer { navigation.setAppDelegate(split.detail, nil) }
+        pop.interactive = true
+        split.detail.popViewController(animated: true)
+        until("UIKit's drag shows the view beneath the sole detail route") { under.viewIfLoaded?.window != nil }
+        pop.interaction.update(0.4)
+        XCTAssertTrue(navigation.navigation === split.list, "emptying detailRoutes flips navigation to split.list mid-swipe")
+        XCTAssertNil(navigation.navigation?.transitionCoordinator, "split.list itself has no coordinator during the detail pop")
+        let held = navigation.observation()["transition"] as? [String: Any]
+        XCTAssertEqual(held?["interactive"] as? Bool, true, "observation reports the detail's interactive pop: \(String(describing: held))")
+        XCTAssertEqual(held?["phase"] as? String, "in-progress", "observation reports the pop in progress: \(String(describing: held))")
+        pop.interaction.finish()
+        pop.interactive = false
+        until("the detail pop finishes") { split.detail.transitionCoordinator == nil && !agent.nativeInFlight() }
+        let settled = navigation.observation()["transition"] as? [String: Any]
+        XCTAssertEqual(settled?["interactive"] as? Bool, false, "observation clears interactive once settled: \(String(describing: settled))")
+    }
+
+    /// An interactive modal sheet presented over the split (`presentationStyle != .none`, while `modalNavigation == nil`)
+    /// must not leak `transition.interactive == true` through `SplitIOS.interactiveTransition`.
+    func testObservationIgnoresInteractiveModalOverSplit() throws {
+        guard hostedWindowScene() != nil else { throw missing("scene", "UIKit animates a presentation only in a window a scene holds") }
+        let session = try boot(size: CGSize(width: 1100, height: 800), width: .regular)
+        let agent = Agent(session: session), navigation = session.presenter.navigationHost, split = try split(session)
+        try tap(session, "row-a")
+        until("the book beside the list") { !split.controller.isCollapsed && split.detailRoutes.count == 1 && !agent.nativeInFlight() }
+        let delegate = InteractiveSheetModal()
+        let sheet = UIViewController()
+        sheet.modalPresentationStyle = .custom
+        sheet.transitioningDelegate = delegate
+        split.controller.present(sheet, animated: true)
+        until("UIKit attaches an interactive modal coordinator to the split") {
+            split.controller.transitionCoordinator?.isInteractive == true
+        }
+        delegate.interaction.update(0.4)
+        XCTAssertNil(navigation.modalNavigation, "non-route modal presentation leaves modalNavigation nil")
+        XCTAssertNotEqual(split.controller.transitionCoordinator?.presentationStyle, UIModalPresentationStyle.none)
+        let held = navigation.observation()["transition"] as? [String: Any]
+        XCTAssertEqual(held?["interactive"] as? Bool, false, "modal sheet coordinator does not leak into split interactive transition: \(String(describing: held))")
+        delegate.interaction.cancel()
+        until("the interactive presentation cancels") { split.controller.transitionCoordinator == nil && split.controller.presentedViewController == nil }
+    }
+
     /// Waits until the stack's first route says `navigationSplitRestore="none"`.
     private func untilRestoreNone(_ session: ExactSession) {
         until("the root says none") { session.presenter.views.values.contains { $0.props["navigationSplitRestore"] == "none" } }
@@ -194,6 +251,22 @@ extension SplitIOSTests {
         window.frame = CGRect(origin: .zero, size: size)
         window.rootViewController?.view.subviews.first?.frame = window.bounds
         window.traitOverrides.horizontalSizeClass = width
+    }
+}
+
+private final class InteractiveSheetModal: NSObject, UIViewControllerTransitioningDelegate, UIViewControllerAnimatedTransitioning {
+    let interaction = UIPercentDrivenInteractiveTransition()
+    func animationController(forPresented presented: UIViewController, presenting: UIViewController, source: UIViewController) -> UIViewControllerAnimatedTransitioning? { self }
+    func interactionControllerForPresentation(using animator: UIViewControllerAnimatedTransitioning) -> UIViewControllerInteractiveTransitioning? { interaction }
+    func transitionDuration(using context: UIViewControllerContextTransitioning?) -> TimeInterval { 0.2 }
+    func animateTransition(using context: UIViewControllerContextTransitioning) {
+        guard let to = context.viewController(forKey: .to), let view = context.view(forKey: .to) else { return context.completeTransition(false) }
+        view.frame = context.finalFrame(for: to)
+        view.alpha = 0
+        context.containerView.addSubview(view)
+        UIView.animate(withDuration: transitionDuration(using: context), animations: { view.alpha = 1 }) { _ in
+            context.completeTransition(!context.transitionWasCancelled)
+        }
     }
 }
 #endif

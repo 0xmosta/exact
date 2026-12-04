@@ -405,6 +405,16 @@ extension NavigationHost: NavigationHosting {
         arrangementScrollers(in: route, top: true) + arrangementScrollers(in: route, top: false)
     }
 
+    /// Whether a non-fullscreen modal's animated push or pop holds `node`'s autofocus until the transition ends:
+    /// raising a previously split keyboard mid-push inside a presented sheet crashes CoreAutoLayout on iOS 27.
+    func defersAutofocus(_ node: NodeView) -> Bool {
+        guard let modal = modalNavigation, presenter.modalHost.presentation != "fullscreen",
+              let transition = pushOrPop(on: modal),
+              let route = transition.viewController(forKey: transition.isCancelled ? .from : .to) as? RouteController
+        else { return false }
+        return presenter.authored(node, inside: route.node)
+    }
+
     #if os(iOS)
     func titleSurface(for node: NodeView) -> (any UIView & TitleMenuSurface)? { projectedTitle(for: node) }
     #endif

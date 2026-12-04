@@ -39,12 +39,23 @@ export async function searchDuo({ root, compile, plans, open, pose, settle, chec
     await tap('result-a');
     const detail = await session.state();
     check(detail.navigation.url === '/book/a' && detail.navigation.stack.length === 2, 'search: Home and its direct child are the only visits');
-    // A swipe back from the detail's edge, completed or returned while held
+    // A swipe back from the detail's edge (collapsed) or unobstructed content beside the sidebar (expanded),
+    // completed or returned while held
     const swipe = async (cancel, backs) => {
-      const { w, h } = (await session.layout('book-a')).node.space.local;
-      const distance = w * (cancel ? 0.28 : 0.65);
-      await session.tap('book-a', { drag: {
-        from: [5, h / 2], dx: distance, dy: 0, over: 400, hold: 500,
+      const { local: { w, h } } = (await session.layout('book-a')).node.space;
+      const { window: content, local: { w: cw, h: ch } } = (await session.layout('detail-scroll')).node.space;
+      const beside = content.x > 1;
+      const target = beside ? 'detail-scroll' : 'book-a';
+      const span = beside ? cw : w;
+      const startX = beside ? Math.round(cw * 0.2) : 5;
+      let startY = (beside ? ch : h) / 2;
+      if (beside) {
+        const contact = (await session.layout('contact-starts-route')).node.space.window;
+        startY = Math.min(ch - 20, Math.max(startY, Math.round(contact.y + contact.h - content.y + 24)));
+      }
+      const distance = span * (cancel ? 0.28 : 0.65);
+      await session.tap(target, { drag: {
+        from: [startX, startY], dx: distance, dy: 0, over: 400, hold: 500,
         during: [async () => {
           const held = await session.state();
           check(held.navigation.transition.interactive && held.slots.backs === backs, 'search: the held swipe owes no Back yet');
@@ -80,7 +91,7 @@ export async function searchDuo({ root, compile, plans, open, pose, settle, chec
         if (!page.truncated) return { log, seq };
       }
     };
-    const touchChrome = async (name, matches, { press = 0, calibration } = {}) => {
+    const touchChrome = async (name, matches, { press = 0, releaseClear = false, calibration } = {}) => {
       // A node's tap waits out SpringBoard's fold cloak, which takes a touch played under it (host/apple/cloak.mjs)
       await session.carrier.touches.cloak?.clear();
       const { aim, error } = calibration ?? await session.op({ op: 'tap', id: search.id, aim: { press: true } });
@@ -91,11 +102,18 @@ export async function searchDuo({ root, compile, plans, open, pose, settle, chec
       if (controls.length !== 1) throw new Error(`search exposes ${controls.length} ${name} controls`);
       const [x, y, width, height] = controls[0].frame;
       const point = [x + width / 2, y + height / 2];
-      const [dx, dy] = point.map((value, index) => value - aim.point[index]);
-      const screen = aim.fixed.map((value, index) => value + dx * aim.fixedAxes[0][index] + dy * aim.fixedAxes[1][index]);
+      const toScreen = (pt) => {
+        const [dx, dy] = pt.map((value, index) => value - aim.point[index]);
+        return aim.fixed.map((value, index) => value + dx * aim.fixedAxes[0][index] + dy * aim.fixedAxes[1][index]);
+      };
+      const screen = toScreen(point);
+      const winW = releaseClear ? (await session.layout()).viewport.w : 0;
+      const end = releaseClear
+        ? [Math.max(24, Math.min(winW - 24, point[0] + (point[0] > winW / 2 ? -300 : 300))), point[1]]
+        : point;
       const target = { point, screen, display: aim.display };
       const reply = await session.carrier.touches.ask(press
-        ? { ...target, op: 'drag', to: point, screenTo: screen, press, velocity: 0, hold: 0 }
+        ? { ...target, op: 'drag', to: end, screenTo: toScreen(end), press, velocity: releaseClear ? 1000 : 0, hold: 0 }
         : { ...target, op: 'tap' });
       check(reply.done === true, `search: UIKit receives ${name} (${reply.error ?? 'done'})`);
       // The runner answers once it has injected the touch, and the window dispatches the lift after that: the state
@@ -104,7 +122,7 @@ export async function searchDuo({ root, compile, plans, open, pose, settle, chec
       for (const deadline = Date.now() + 1000; !lifted && Date.now() < deadline;) {
         ({ log } = await dispatched(seq));
         const began = log.find(entry => entry.phase === 'began' && Math.hypot(entry.at[0] - point[0], entry.at[1] - point[1]) <= 1);
-        lifted = !!began && log.some(entry => entry.phase === 'ended' && entry.touch === began.touch);
+        lifted = !!began && log.some(entry => (entry.phase === 'ended' || (press > 0 && entry.phase === 'cancelled')) && entry.touch === began.touch);
         if (!lifted) await new Promise(resolve => setTimeout(resolve, 16));
       }
       check(lifted, `search: the app's window dispatches ${name} at ${point} and its lift: ${JSON.stringify(log.map(entry => [entry.phase, entry.touch, entry.at]))}`);
@@ -131,8 +149,10 @@ export async function searchDuo({ root, compile, plans, open, pose, settle, chec
 
     await tap('result-a');
     await tap('push-chapter');
+    // On Duo the side strip's Back menu opens directly under the finger with the first row highlighted;
+    // slide clear of the menu before lifting so it stays open for the history tap.
     const calibration = await touchChrome('hold on Back', elements => elements.filter(element =>
-      element.identifier === 'BackButton'), { press: 1 });
+      element.identifier === 'BackButton'), { press: 0.7, releaseClear: true });
     await touchChrome('Search Results history entry', elements => elements.filter(element =>
       element.label === 'Search Results' && element.identifier !== 'BackButton'), { calibration });
     await settle(session);

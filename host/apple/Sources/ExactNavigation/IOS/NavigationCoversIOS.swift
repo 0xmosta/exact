@@ -461,8 +461,10 @@ extension NavigationHost {
                     let bottomOff = RouteGeometry.clearanceOff(c.node) & 4 != 0
                     // A cover page's route that keeps its bottom clearance (its title scroller does not hold the
                     // bottom edge) pads it, and the scroller takes none: its safe area can still hold a tab bar
-                    // that went away until UIKit lays it out again.
-                    let keepsBottom = covered && !presented && c.tabBarController != nil && !bottomOff && node !== c.edgeScroll && !peerBottom
+                    // that went away until UIKit lays it out again. An arranged top-only peer also owns no bottom
+                    // edge and must not leak its scroll view's safe area into the kernel's bottom-inset walk.
+                    let keepsBottom = node !== c.edgeScroll && !peerBottom
+                        && (peerTop || (!bottomOff && covered && !presented && c.tabBarController != nil))
                     let bottom = keepsBottom || (noTop && node !== c.edgeScroll) ? 0 : max(0, max(safe.bottom, bottomOff ? 0 : reach) + back - node.pageBand.bottom)
                     if top > 0 || bottom > 0 { wanted[node.id] = .inset(top: top, bottom: bottom) }
                 } else if case .inset? = covers[node.id] { wanted[node.id] = covers[node.id] }
