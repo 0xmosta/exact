@@ -249,37 +249,20 @@ internal object WidgetStateWatch {
         if (android.os.Build.VERSION.SDK_INT < 31) return
         val app = context.applicationContext
         val dir = java.io.File(app.noBackupFilesDir, "exact-widgets")
-        val installed = synchronized(lock) {
+        synchronized(lock) {
             appContext = app
             ensureWatchHandlerLocked()
             if (observer != null) {
-                false
+                broadcastRetryAttempts = 0
             } else {
                 installObserverLocked(app)
-                true
+                orphanRepairNeeded = needsReconcile(dir, includeOrphanWriteRepair = true)
             }
         }
-        if (installed) {
-            val hasColdOrphan = needsReconcile(dir, includeOrphanWriteRepair = true)
-            synchronized(lock) { orphanRepairNeeded = hasColdOrphan }
-            if (needsStartupBroadcast(dir)) {
-                dispatchBroadcastNow(app)
-            }
-            if (hasColdOrphan) {
-                triggerDrainReconcileIfNeeded(app, dir, includeOrphanWriteRepair = true)
-            }
-        } else {
-            val retryOrphans = synchronized(lock) {
-                broadcastRetryAttempts = 0
-                orphanRepairNeeded
-            }
-            if (needsStartupBroadcast(dir)) {
-                dispatchBroadcastNow(app)
-            }
-            if (retryOrphans) {
-                triggerDrainReconcileIfNeeded(app, dir, includeOrphanWriteRepair = true)
-            }
+        if (needsStartupBroadcast(dir)) {
+            dispatchBroadcastNow(app)
         }
+        triggerDrainReconcileIfNeeded(app, dir, useOrphanIfNeeded = true)
     }
 
     /** Re-kick any cold-start orphan-write repair or failed startup broadcast once [Owner.boot] finishes. */
@@ -287,14 +270,11 @@ internal object WidgetStateWatch {
         if (android.os.Build.VERSION.SDK_INT < 31) return
         val app = context.applicationContext
         val dir = java.io.File(app.noBackupFilesDir, "exact-widgets")
-        val retryOrphans = synchronized(lock) {
+        synchronized(lock) {
             if (observer == null) return
             broadcastRetryAttempts = 0
-            orphanRepairNeeded
         }
-        if (retryOrphans) {
-            triggerDrainReconcileIfNeeded(app, dir, includeOrphanWriteRepair = true, wakeWaiting = true)
-        }
+        triggerDrainReconcileIfNeeded(app, dir, useOrphanIfNeeded = true, wakeWaiting = true)
         if (needsStartupBroadcast(dir)) {
             dispatchBroadcastNow(app)
         }
@@ -396,27 +376,25 @@ internal object WidgetStateWatch {
     private fun triggerDrainReconcileIfNeeded(
         app: Context,
         dir: java.io.File,
-        includeOrphanWriteRepair: Boolean = false,
+        useOrphanIfNeeded: Boolean = false,
         wakeWaiting: Boolean = false,
     ) {
-        if (!needsReconcile(dir, includeOrphanWriteRepair)) {
-            synchronized(lock) {
-                val clean = reconcileKey(dir) == null
-                if (includeOrphanWriteRepair || clean) orphanRepairNeeded = false
-                if (clean) reconcileExhaustedKey = null
-            }
-            return
-        }
         val handler = synchronized(lock) {
+            val includeOrphan = useOrphanIfNeeded && orphanRepairNeeded
+            if (!needsReconcile(dir, includeOrphan)) {
+                val clean = reconcileKey(dir) == null
+                if (includeOrphan || clean) orphanRepairNeeded = false
+                if (clean) reconcileExhaustedKey = null
+                return
+            }
             val key = reconcileKey(dir)
             if (wakeWaiting) {
                 reconcileExhaustedKey = null
             } else if (key != null && key == reconcileExhaustedKey) {
                 return
             }
-            if (includeOrphanWriteRepair) {
+            if (includeOrphan) {
                 reconcileOrphanWrites = true
-                orphanRepairNeeded = true
             }
             if (reconcilingDrain) {
                 if (wakeWaiting) {
@@ -453,18 +431,28 @@ internal object WidgetStateWatch {
                 }
                 var settled = true
                 try {
-                    settled = ExactActivity.reconcileDrainPending(app, includeOrphanWriteRepair = repairOrphans)
+                    settled = ExactActivity.reconcileDrainPending(
+                        app,
+                        includeOrphanWriteRepair = repairOrphans,
+                        onDrainSucceeded = {
+                            synchronized(lock) {
+                                orphanRepairNeeded = false
+                                reconcileOrphanWrites = false
+                            }
+                        },
+                    )
                 } finally {
                     synchronized(lock) {
                         val postKey = reconcileKey(dir)
                         if (postKey == null || (settled && repairOrphans && !reconcileOrphanWrites)) {
                             orphanRepairNeeded = false
                         }
-                        val stillNeeds = needsReconcile(dir, repairOrphans || reconcileOrphanWrites)
+                        val needOrphans = (repairOrphans && orphanRepairNeeded) || reconcileOrphanWrites
+                        val stillNeeds = needsReconcile(dir, needOrphans)
                         val sawNewWrite = reconcileWriteEpoch != attemptEpoch
                         val hasWriteNow = java.io.File(dir, "store-write-pending").exists()
                         if (!settled && reconcileRetryAttempts < 4 && stillNeeds) {
-                            if (repairOrphans) reconcileOrphanWrites = true
+                            if (repairOrphans && orphanRepairNeeded) reconcileOrphanWrites = true
                             reconcileRetryAttempts++
                             reconcilePending = false
                             reconcileWaitingRetry = this
@@ -476,11 +464,9 @@ internal object WidgetStateWatch {
                             activeReconcileKey = postKey
                             handler.post(this)
                         } else {
-                            if (postKey == null || (settled && repairOrphans && !reconcileOrphanWrites)) {
-                                orphanRepairNeeded = false
-                            }
-                            // Record pre-attempt key unless a new write appeared during the final attempt and is
-                            // still in flight (in which case record postKey so its later DELETE triggers recovery).
+                            // Record attemptKey when no new marker started during the final attempt. When a new
+                            // write started, record postKey only if it changed and is still in flight (so its
+                            // later DELETE triggers recovery); otherwise record null so recovery is not blocked.
                             reconcileExhaustedKey = if (!settled && stillNeeds && postKey != null) {
                                 if (sawNewWrite) {
                                     if (postKey != attemptKey && hasWriteNow) postKey else null
@@ -620,8 +606,17 @@ internal object WidgetStateWatch {
             }
         } else if ((isPending && isDelete) || (name == "app-revision" && isWrite)) {
             if (name == "store-write-pending" || name == "app-revision") {
+                if (name == "store-write-pending") {
+                    synchronized(lock) {
+                        val rev = java.io.File(dir, "app-revision")
+                        if (!(rev.exists() && rev.length() == 0L)) {
+                            orphanRepairNeeded = false
+                            reconcileOrphanWrites = false
+                        }
+                    }
+                }
                 triggerDrainReconcileIfNeeded(app, dir)
-            } else if (name == "store-drain-pending" && isDelete) {
+            } else if (name == "store-drain-pending") {
                 synchronized(lock) {
                     if (reconcileKey(dir) == null) {
                         reconcileExhaustedKey = null

@@ -918,19 +918,33 @@ class HeadlessLaunchTest {
             writePending.writeText("later-live-write")
             main.idle()
             assertEquals("repeated start while exhausted must NOT leak reconcileOrphanWrites onto a non-orphan reconcile", 5, native5thAttempts)
-            // Restore drainPending and let DELETE store-write-pending clear it cleanly; once disk settles,
-            // orphanRepairNeeded must also be cleared so a subsequent WidgetStateWatch.start(app) during a live write
-            // does NOT treat the live write as a cold orphan.
+            // Restore drainPending and let DELETE store-write-pending clear it cleanly; even if a brand-new live
+            // store-write-pending appears immediately after drainPending is deleted (before finally or drain DELETE
+            // runs), orphanRepairNeeded must already be cleared so neither start() nor onOwnerReady() drains it.
             drainPending.writeText("native-5th-drain")
             writePending.delete()
-            WidgetStateWatch.handleFileEvent(app, dir, android.os.FileObserver.DELETE, "store-write-pending")
-            main.idle()
+            ExactActivity.deleteDrainPendingOverride = { file ->
+                val deleted = file.delete()
+                if (deleted) {
+                    writePending.writeText("later-live-write-during-delete")
+                    WidgetStateWatch.start(app)
+                    WidgetStateWatch.onOwnerReady(app)
+                }
+                deleted
+            }
+            try {
+                WidgetStateWatch.handleFileEvent(app, dir, android.os.FileObserver.DELETE, "store-write-pending")
+                main.idle()
+            } finally {
+                ExactActivity.deleteDrainPendingOverride = null
+            }
             assertEquals("clearing store-write-pending after exhaustion reconciles remaining drain marker", 6, native5thAttempts)
             assertFalse("drain marker cleared once write settled", drainPending.exists())
-            writePending.writeText("later-live-write-after-clean")
+            assertTrue("live write created right after drain delete remains untouched", writePending.exists())
             WidgetStateWatch.start(app)
+            WidgetStateWatch.onOwnerReady(app)
             main.idle()
-            assertEquals("settled recovery must clear orphanRepairNeeded so later start() does not drain live writes", 6, native5thAttempts)
+            assertEquals("settled recovery must clear orphanRepairNeeded even when a live write begins before finally", 6, native5thAttempts)
             writePending.delete()
 
             // 12. If store-write-pending disappears right AFTER attempt 5 fails (before finally records exhaustion),

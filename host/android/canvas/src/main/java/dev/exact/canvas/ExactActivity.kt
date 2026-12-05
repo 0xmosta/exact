@@ -1277,7 +1277,11 @@ open class ExactActivity : Activity() {
         /** Reconcile a leftover `store-drain-pending` marker (and on cold startup, an orphaned
          * `store-write-pending` or 0-byte `app-revision` left by a crashed background write) once writes
          * settle cleanly. Returns `false` if the bounded drain timed out so the watcher retries after boot. */
-        internal fun reconcileDrainPending(app: Context, includeOrphanWriteRepair: Boolean = false): Boolean {
+        internal fun reconcileDrainPending(
+            app: Context,
+            includeOrphanWriteRepair: Boolean = false,
+            onDrainSucceeded: (() -> Unit)? = null,
+        ): Boolean {
             if (Build.VERSION.SDK_INT < 31) return true
             val dir = java.io.File(app.noBackupFilesDir, "exact-widgets")
             val pendingFile = java.io.File(dir, "store-drain-pending")
@@ -1294,6 +1298,7 @@ open class ExactActivity : Activity() {
                 (writePendingFile.exists() || (rev.exists() && rev.length() == 0L))
             if (snapshot == null && !orphanWriteRepair) return true
             if (!runCatching { Exact.drainStore(2_000L) }.getOrDefault(false)) return false
+            onDrainSucceeded?.invoke()
             var cleared = orphanWriteRepair
             var snapshotFailed = false
             if (snapshot != null) {
