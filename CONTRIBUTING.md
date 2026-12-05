@@ -18,4 +18,9 @@ the maintainers' direction, and the code moves faster than outside changes can b
 reviewed against it. If you have a fix, describe it in the issue, as a diff or in words:
 it will be used.
 
+**Agree on a large change before writing it.** Where a maintainer has asked you for code,
+open an issue and agree on its scope and API first when the change would add more than
+about a thousand lines, add public API, or build something `rules/DEFERRED.md` defers. A
+change of that size written first usually comes back for its scope, not its code.
+
 **A vulnerability** goes to the contact in [SECURITY.md](SECURITY.md), not to an issue.
