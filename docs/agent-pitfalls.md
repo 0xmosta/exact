@@ -224,6 +224,11 @@ This list holds what the [agent guide](contract-for-agents.md)'s rules don't mak
   (`lower-width-padding`) when the width and the padding are literal; a computed width or
   padding, and `height="100%"` with padding, it does not. Fix: `box-sizing="border-box"`
   on the box, or drop `width`: a box in a block or a `column` already fills the width.
+  A native `input` with `width="100%"` (including an `opacity=0` overlay placed with
+  `position="absolute" inset=0 width="100%"`) adds its platform chrome outside that
+  width (`content-box`, LLP 1104 D5: 32 dp across on Android/Material, 26 px on neutral
+  web and Linux); add `box-sizing="border-box"`, add `appearance="none"`, or omit
+  `width="100%"` so `inset=0` bounds the border box.
   On iOS the host pads a route's root clear of the iPhone Duo's side strip and of a
   split's list beside its detail (LLP 1123 D3, LLP 1127 D9), so a route's root with
   `width="100%"` runs past the screen by that much: place it with `position="absolute"

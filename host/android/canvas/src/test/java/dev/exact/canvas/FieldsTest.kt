@@ -471,4 +471,42 @@ class FieldsTest {
         assertEquals(80f, port.translationY, 0f)
         assertEquals(-20f, port.getChildAt(0).translationY, 0f)
     }
+
+    @Test fun textareaMeasuredAndPlacedAtOneSnappedPhysicalWidthKeepsLineCount() {
+        val before = Fields.context
+        Fields.context = RuntimeEnvironment.getApplication()
+        try {
+            val sample = "1234 5678 9012"
+            val sizePx = 21f
+            fun heightAt(w: Float): Int = ((Fields.measure(sizePx, 400, 2, 0f, 0f, "", "", "", sample, w) ushr 21) and 0x1fffff).toInt()
+            // 101 px holds two lines while 100 px wraps to a third line.
+            val h101 = heightAt(101f)
+            val h100 = heightAt(100f)
+            assertTrue("expected 100 px ($h100) to wrap taller than 101 px ($h101)", h100 > h101)
+
+            val fields = Fields(RuntimeEnvironment.getApplication())
+            // Deliver the exact same snapped physical width (101 px) to Fields.told.
+            val words = mutableListOf(1)
+            fun string(s: String) {
+                val bytes = s.toByteArray(Charsets.UTF_8)
+                words.add(bytes.size)
+                for (part in bytes.toList().chunked(4)) {
+                    words.add(part.foldIndexed(0) { i, word, b -> word or ((b.toInt() and 255) shl (i * 8)) })
+                }
+            }
+            words.addAll(listOf(1, 0, 1, 0, 17f.toBits(), 10f.toBits(), 101f.toBits(), h101.toFloat().toBits(),
+                0f.toBits(), 0f.toBits(), (-1f).toBits(), (-1f).toBits(), 0))
+            string(sample)
+            words.addAll(listOf(1, 0, 0, 0, -1, 0, -16777216, 0, 0, 0, 0, sizePx.toBits(), 400, 0, 0, 0, 0, 0))
+            repeat(5) { string("") }
+            fields.told(words.toIntArray())
+
+            val text = (fields.getChildAt(0) as FrameLayout).getChildAt(0) as EditText
+            assertEquals(101, text.width)
+            assertEquals(h101, text.height)
+            assertEquals(h101, text.layout.height)
+        } finally {
+            Fields.context = before
+        }
+    }
 }

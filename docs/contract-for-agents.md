@@ -9096,7 +9096,11 @@ CSS overflow accepts `visible`, `hidden`, `clip`, `scroll`, and `auto`.
 permits scrolling, with indicators shown only when content overflows. A visible
 axis beside hidden/scroll/auto computes to auto, as on the web. Beside `clip` it
 stays visible: `overflow-x="clip"` clips sideways overflow and leaves what
-overflows below showing, with square corners.
+overflows below showing, with square corners. Because `scroll` defaults to
+`overflow-y: auto`, an unsaid `overflow-x` computes to `auto` on graphical
+hosts, so it scrolls on either axis whose content overflows (the terminal
+scrolls vertically and clips sideways); write `overflow-x="hidden"` to keep a
+vertical `scroll` from scrolling sideways by touch or wheel.
 
 `filter` on a box or an `image` takes CSS's functions in order (`blur`,
 `brightness`, `contrast`, `drop-shadow`, `grayscale`, `hue-rotate`, `invert`,

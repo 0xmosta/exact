@@ -1388,3 +1388,109 @@ fn a_hosted_field_inside_an_open_modal_dialog_takes_focus_while_inert_fields_do_
     assert_eq!(p.focus(), Some(bg));
     assert_eq!(keyboard(&mut p), Some((1, bg as i32)));
 }
+
+#[test]
+fn hosted_textarea_measurement_and_placement_share_one_physical_width() {
+    struct WrappingMetrics(std::sync::Mutex<Vec<f32>>);
+    impl WrappingMetrics {
+        fn height_at(px: i32, font_px: f32) -> f32 {
+            // Mirrors API 31 Robolectric wrapping of "1234 5678 9012" at 21 px:
+            // two lines (48 px) at >= 101 px, three lines (72 px) at <= 100 px.
+            let line = (font_px * (24.0 / 21.0)).round().max(1.0);
+            let lines = if (font_px - 21.0).abs() < 0.5 {
+                if px >= 101 {
+                    2.0
+                } else {
+                    3.0
+                }
+            } else if px >= 265 {
+                1.0
+            } else {
+                2.0
+            };
+            lines * line
+        }
+    }
+    impl FieldMetrics for WrappingMetrics {
+        fn measure(&self, face: &FieldFace, _: &str, width: Option<f32>) -> [f32; 3] {
+            let w = width.expect("content-sized textarea measures at a definite width");
+            self.0.lock().unwrap().push(w);
+            let px = w.ceil() as i32; // mirrors Android Fields.measure
+            [px as f32, Self::height_at(px, face.size), face.size]
+        }
+    }
+
+    let bare = r#"appearance="none" border-width=0 padding=0"#;
+    let cases = [
+        (1.0_f32, 0.5_f32, 100.75_f32, 21.0_f32, "", ""),
+        (1.0, 0.5, 100.75, 21.0, bare, ""),
+        (1.0, 0.5, 100.25, 21.0, "", ""),
+        (1.0, 0.0, 100.25, 21.0, "", ""),
+        (2.625, 0.0, 100.75, 21.0, "", ""),
+        (2.625, 0.2, 100.75, 21.0, "", ""),
+        (2.625, 0.5, 100.75, 21.0, "", ""),
+        (2.625, 0.2, 38.38, 8.0, "", ""),
+        (2.625, 0.75, 38.38, 8.0, "", ""),
+        (2.625, 0.2, 38.38, 8.0, bare, ""),
+        (2.625, 0.0, 38.19, 8.0, "", ""),
+        (
+            2.625,
+            0.5,
+            38.19,
+            8.0,
+            "",
+            r#"transform="translateX(0.3px)""#,
+        ),
+        (2.625, 0.5, 38.19, 8.0, "", r#"transform="rotate(2deg)""#),
+    ];
+
+    let round_px = |v: f32| (f64::from(v) + 0.5).floor() as i32;
+    let mut failures = Vec::new();
+    for (scale, left, width, font_size, extra, transform) in cases {
+        let metrics: &'static WrappingMetrics =
+            Box::leak(Box::new(WrappingMetrics(std::sync::Mutex::new(Vec::new()))));
+        let _guard = crate::fields::host_here(metrics, scale);
+        let source = format!(
+            "component App\n  view\n    box position=\"relative\" width=400 height=300\n      textarea testId=\"ed\" field-sizing=\"content\" value=\"1234 5678 9012\" position=\"absolute\" left=\"{left}px\" top=10 width=\"{width}px\" font-size={font_size} {extra} {transform}\n"
+        );
+        let (mut p, error) = Presenter::boot_with_fixture_fonts(
+            &crate::test_plan(&source),
+            (),
+            (400., 300.),
+            scale,
+            PathBuf::new(),
+            PainterChoice::Cpu,
+        )
+        .unwrap();
+        assert!(error.is_none(), "{error:?}");
+        p.brush.enable_test_pixel_grid();
+        settle(&mut p);
+
+        let ed = id(&p, "ed");
+        let measured_raw = *metrics.0.lock().unwrap().last().expect("measured");
+        let measured_px = measured_raw.ceil() as i32;
+        let statement = read(&p.reader_fields(scale).expect("hosted statement"));
+        let field = statement.iter().find(|f| f.id == ed).unwrap();
+        let placed_px = round_px(field.rect[2]);
+        let placed_h_px = round_px(field.rect[3]);
+        let op28_px = round_px(p.brush.field_content[&ed][2] * scale);
+        let measured_h_px = WrappingMetrics::height_at(measured_px, font_size * scale) as i32;
+        let needed_h_px = WrappingMetrics::height_at(placed_px, font_size * scale) as i32;
+        if measured_px != placed_px
+            || op28_px != placed_px
+            || placed_h_px != measured_h_px
+            || needed_h_px != placed_h_px
+            || (field.rect[2] - placed_px as f32).abs() >= 1e-3
+        {
+            failures.push(format!(
+                "scale={scale} left={left} width={width} font={font_size} {extra} {transform}: measured={measured_raw}->{measured_px} placed={placed_px} (raw={}) op28={op28_px} h={measured_h_px}/{placed_h_px}/{needed_h_px}",
+                field.rect[2]
+            ));
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "hosted textarea width mismatch:\n{}",
+        failures.join("\n")
+    );
+}

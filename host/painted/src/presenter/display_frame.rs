@@ -30,7 +30,6 @@ struct Identity {
 struct Witness {
     epoch: u64,
     /// `Host::presented_generation` when this picture was painted.
-    #[cfg(any(target_os = "android", test))]
     presented: u64,
     /// The presenter's `boxes_serial` this picture was rendered at.
     serial: u64,
@@ -42,6 +41,8 @@ struct Witness {
     viewport: (f32, f32),
     #[cfg(any(target_os = "linux", target_os = "macos", target_os = "android", test))]
     scale: u32,
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "android", test))]
+    pixel_grid: bool,
     #[cfg(any(target_os = "linux", target_os = "macos", target_os = "android", test))]
     model_scroll: BTreeMap<ViewId, collection::ModelScroll>,
     menu: Option<WitnessMenu>,
@@ -256,6 +257,40 @@ impl State {
         self.active
             .then(|| self.witness().map_or((0., 0.), |a| a.viewport))
     }
+    /// Whether the acknowledged picture matches the live document, motion,
+    /// viewport and display scale (always true when no display is attached).
+    pub(super) fn is_current(
+        &self,
+        epoch: u64,
+        presented: u64,
+        viewport: (f32, f32),
+        scale: f32,
+        pixel_grid: bool,
+    ) -> bool {
+        if !self.active {
+            return true;
+        }
+        self.witness().is_some_and(|w| {
+            let current = w.epoch == epoch
+                && w.presented == presented
+                && w.viewport.0.to_bits() == viewport.0.to_bits()
+                && w.viewport.1.to_bits() == viewport.1.to_bits();
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "android", test))]
+            {
+                current && w.scale == scale.to_bits() && w.pixel_grid == pixel_grid
+            }
+            #[cfg(not(any(
+                target_os = "linux",
+                target_os = "macos",
+                target_os = "android",
+                test
+            )))]
+            {
+                let _ = (scale, pixel_grid);
+                current
+            }
+        })
+    }
     pub(super) fn menu_witness(&self) -> Option<&WitnessMenu> {
         self.witness().and_then(|a| a.menu.as_ref())
     }
@@ -369,6 +404,7 @@ impl<D: DataSource> Presenter<D> {
         next.document == shown.document
             && next.viewport == shown.viewport
             && next.scale == shown.scale
+            && next.pixel_grid == shown.pixel_grid
             && next.model_scroll.is_empty()
             && next.menu == shown.menu
             && self
@@ -481,7 +517,6 @@ impl<D: DataSource> Presenter<D> {
         let kernel = self.host.kernel();
         let mut witness = Witness {
             epoch: kernel.epoch(),
-            #[cfg(any(target_os = "android", test))]
             presented: self.host.presented_generation,
             serial: self.boxes_serial,
             origin: self.display.origin.clone(),
@@ -489,6 +524,7 @@ impl<D: DataSource> Presenter<D> {
             document: self.live_document(),
             viewport: self.viewport,
             scale: self.brush.scale.to_bits(),
+            pixel_grid: self.brush.grid().is_some(),
             model_scroll: self.painted_collection_scroll(&self.boxes),
             menu: if self.last_frame_succeeded {
                 menu_witness

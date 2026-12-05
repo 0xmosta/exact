@@ -250,7 +250,9 @@ pub(crate) fn measure(
     let scale = hosting.scale;
     let face = face(engine, &style, multiline, scale);
     let width = match request.width {
-        AxisOffer::Definite(w) if multiline => Some((w * scale).max(0.0)),
+        AxisOffer::Definite(w) if multiline => {
+            Some(crate::paint::grid::snapped_extent(w, scale) as f32)
+        }
         _ => None,
     };
     let [w, h, baseline] = hosting.metrics.measure(&face, &text, width);

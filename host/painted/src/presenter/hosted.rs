@@ -346,12 +346,25 @@ impl<D: DataSource> Presenter<D> {
         let kernel = self.host.kernel();
         let place = painted
             .filter(|_| !hidden && self.display.allows(kernel, id))
-            .zip(self.brush.field_content.get(&id).copied())
-            .map(|(at, within)| {
+            .and_then(|at| {
                 let b = &self.boxes[at];
+                let editing = b.editing?;
+                let rect = if b.on_pixel_grid() {
+                    let map = b.scroll_mapping()?;
+                    let r = b.scroll_bounds_of(&map, editing)?;
+                    [r.0, r.1, r.2, r.3]
+                } else {
+                    let r = b.scroll_rect();
+                    [
+                        b.rect.0 + (editing.0 - r.0),
+                        b.rect.1 + (editing.1 - r.1),
+                        editing.2,
+                        editing.3,
+                    ]
+                };
                 let groups = self.brush.row_groups();
                 let group = groups.iter().rfind(|g| g.1 <= at && at < g.2);
-                (b, within, group.map_or(0, |g| g.0))
+                Some((b, rect, group.map_or(0, |g| g.0)))
             });
         let mut flags = 0;
         if place.is_some() {
@@ -366,13 +379,8 @@ impl<D: DataSource> Presenter<D> {
         let group = place.as_ref().map_or(0, |p| p.2);
         out.extend([id as i32, known.generation as i32, flags, group as i32]);
         let (rect, clip) = match place {
-            Some((b, within, _)) => (
-                [
-                    b.rect.0 + within[0],
-                    b.rect.1 + within[1],
-                    within[2],
-                    within[3],
-                ],
+            Some((b, rect, _)) => (
+                rect,
                 b.clip
                     .map_or([0.0, 0.0, -1.0, -1.0], |c| [c.0, c.1, c.2, c.3]),
             ),

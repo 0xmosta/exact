@@ -537,10 +537,23 @@ impl PaintedBox {
         )
     }
 
+    /// Whether this box stayed axis-aligned and unscaled on the display's pixel grid.
+    pub(crate) fn on_pixel_grid(&self) -> bool {
+        self.projective.is_none()
+            && self
+                .affine
+                .is_none_or(|(ts, _)| !super::grid::changes_axes(ts))
+    }
+
     /// Bounds in a scroll container's plane, retaining the painter's depth clipping.
     pub(crate) fn scroll_bounds(&self, mapping: &[f32; 9]) -> Option<Rect4> {
+        self.scroll_bounds_of(mapping, self.scroll_rect())
+    }
+
+    /// Bounds of local rectangle `rect` in a scroll container's plane.
+    pub(crate) fn scroll_bounds_of(&self, mapping: &[f32; 9], rect: Rect4) -> Option<Rect4> {
         let Some(&(_, _, _, planes)) = self.projective.as_deref() else {
-            return space::mapped_bounds(mapping, self.scroll_rect());
+            return space::mapped_bounds(mapping, rect);
         };
         // Depth planes are in the projective island, after the affine transform.
         let planes = planes.map(|[x, y, z]| {
@@ -552,7 +565,7 @@ impl PaintedBox {
                 ]
             })
         });
-        let bounds = crate::placement::clipped_bounds(mapping, planes, self.scroll_rect());
+        let bounds = crate::placement::clipped_bounds(mapping, planes, rect);
         (bounds != (0., 0., 0., 0.)
             && [bounds.0, bounds.1, bounds.2, bounds.3]
                 .iter()

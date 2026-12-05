@@ -294,6 +294,11 @@ impl super::PaintedBox {
                         && crate::placement::accepts(&planes, x, y)
                 })
     }
+    /// Whether any `clip-path` or non-rectangular overflow clip applies to this box.
+    pub(crate) fn has_shape_clips(&self) -> bool {
+        !self.shape_clips.is_empty()
+    }
+
     /// Whether shape clips leave painted coverage inside this rectangle.
     pub(crate) fn visible_through_shapes(&self, rect: Rect4, scale: f32) -> bool {
         if self.shape_clips.is_empty() {

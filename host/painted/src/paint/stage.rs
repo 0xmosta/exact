@@ -939,11 +939,13 @@ impl Painter {
                 Item::Hit(id, rect) => walk.boxes.push(PaintedBox {
                     baseline: None,
                     text_origin: None,
+                    editing: None,
                     rounded_border: None,
                     shape_clips: Vec::new(),
                     id: *id,
                     pointer_hit: true,
                     visible: true,
+                    masked: false,
                     projective: None,
                     affine: Some((Transform::identity(), *rect)),
                     unpress: None,

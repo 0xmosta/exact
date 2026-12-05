@@ -259,6 +259,9 @@ pub struct PaintedBox {
     pub(crate) baseline: Option<(f32, f32)>,
     /// The paragraph's layout origin in the same plane as its border box.
     pub(crate) text_origin: Option<(f32, f32)>,
+    /// A text field's editing (content) box in the same local plane as its
+    /// border box (`paint/field.rs`).
+    pub(crate) editing: Option<Rect4>,
     /// The clip, `None` when unclipped.
     pub clip: Option<Rect4>,
     /// The scroll offset for a scroll container.
@@ -270,6 +273,8 @@ pub struct PaintedBox {
     /// Whether the node showed: by its `visibility` or a ghost's reveal, and
     /// outside any transparent (`opacity: 0`) subtree.
     pub(crate) visible: bool,
+    /// Whether this box or an ancestor painted inside a `mask-image` group.
+    pub(crate) masked: bool,
     /// Rounded box or control face in local space, used for scrollbar coverage.
     rounded_border: Option<Rc<exact_kernel::svg::Path>>,
     shape_clips: Vec<shape::HitClip>,
@@ -963,11 +968,13 @@ impl Painter {
             baseline: None,
             text_origin: (node.node_type == NodeType::Text)
                 .then(|| grid::paint_origin((node.frame.x, node.frame.y), offset)),
+            editing: None,
             rounded_border: None,
             shape_clips: Vec::new(),
             id,
             pointer_hit: pointer_events != exact_kernel::PointerEvents::None && visible,
             visible,
+            masked: false,
             projective: None,
             affine: Some((
                 if walk.in_drag_transform { hit_ts } else { ts },
@@ -1072,6 +1079,9 @@ impl Painter {
             self.backend.pop_clip();
         }
         if let Some(mask) = &mask {
+            walk.boxes[hit_start..]
+                .iter_mut()
+                .for_each(|b| b.masked = true);
             self.backend.pop_mask(&Shape::rect(rect), mask, ts);
         }
         match drawn {
@@ -1266,7 +1276,18 @@ impl Painter {
             // Its container, then its text and caret, or the shell's own
             // field in their place (`field.rs`).
             NodeType::TextInput => {
-                self.text_input(walk, node, rect, surface.outer.rect, content, &outer, ts)
+                let editing = self.field_content_rect(node, &paint, offset);
+                walk.boxes[owner].editing = Some(editing);
+                self.text_input(
+                    walk,
+                    node,
+                    rect,
+                    surface.outer.rect,
+                    content,
+                    editing,
+                    &outer,
+                    ts,
+                );
             }
             NodeType::Svg => self.svg(walk, node, paint.content_shape(&geometry), ts),
             // @ref LLP 1042.001 D5 — the poster under the picture, until

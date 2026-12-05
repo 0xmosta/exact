@@ -222,11 +222,13 @@ impl Painter {
         walk.boxes.push(PaintedBox {
             baseline: None,
             text_origin: None,
+            editing: None,
             rounded_border: None,
             shape_clips: Vec::new(),
             id: node.id,
             pointer_hit: pointer_events != exact_kernel::PointerEvents::None && visible,
             visible,
+            masked: false,
             projective: None,
             affine: Some((box_ts, rect)),
             hit: None,

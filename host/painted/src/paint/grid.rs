@@ -170,6 +170,53 @@ pub(super) fn sticky_shift(
         .offset(scroll)
 }
 
+/// Physical pixel extent of a layout `size` at display `scale`, independent of
+/// origin so hosted text-field measurement and placement agree on one width.
+pub(crate) fn snapped_extent(size: f32, scale: f32) -> f64 {
+    if !size.is_finite() || size <= 0.0 || !scale.is_finite() || scale <= 0.0 {
+        return 0.0;
+    }
+    let px = device_pixel(size, scale);
+    if px == 0.0 && f64::from(size) * f64::from(scale) > 1.0 / 16.0 {
+        1.0
+    } else {
+        px
+    }
+}
+
+/// Place a text field's editing box using position-independent
+/// [`snapped_extent`] dimensions so hosted measurement (`fields::measure`) and
+/// placement (`reader_fields`, Canvas op 28) share one physical width.
+pub(super) fn field_rect_on_grid(
+    frame: Frame,
+    offset: PaintOffset,
+    grid: Option<f32>,
+    size_scale: Option<f32>,
+) -> Rect4 {
+    if let Some(scale) = grid {
+        let k = f64::from(scale);
+        return (
+            ((device_pixel(frame.x, scale) - offset.0 * k) / k) as f32,
+            ((device_pixel(frame.y, scale) - offset.1 * k) / k) as f32,
+            (snapped_extent(frame.width, scale) / k) as f32,
+            (snapped_extent(frame.height, scale) / k) as f32,
+        );
+    }
+    let (x, y) = paint_origin((frame.x, frame.y), offset);
+    match size_scale {
+        Some(scale) => {
+            let k = f64::from(scale);
+            (
+                x,
+                y,
+                (snapped_extent(frame.width, scale) / k) as f32,
+                (snapped_extent(frame.height, scale) / k) as f32,
+            )
+        }
+        None => (x, y, frame.width, frame.height),
+    }
+}
+
 pub(super) fn rect_on_grid(frame: Frame, offset: PaintOffset, grid: Option<f32>) -> Rect4 {
     let Some(scale) = grid else {
         return paint_rect(frame, offset);
@@ -210,7 +257,7 @@ impl Painter {
     }
 
     /// The display's scale, when this painter draws on its pixels.
-    pub(super) fn grid(&self) -> Option<f32> {
+    pub(crate) fn grid(&self) -> Option<f32> {
         (self.pixel_grid && !self.grid_suspended).then_some(self.scale)
     }
 

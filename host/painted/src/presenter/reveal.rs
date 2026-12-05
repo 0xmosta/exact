@@ -549,16 +549,25 @@ impl<D: DataSource> Presenter<D> {
         }
     }
 
-    /// Move each scroll container above `id`, then the page, only as far as
-    /// it must to show the field: `scrollIntoView` with `nearest` on both axes.
+    /// Move each scroll container above `id`, then the page, only as far as it
+    /// must to show the field: `scrollIntoView` with `nearest` on both axes,
+    /// keeping horizontal offsets unchanged on a keyboard inset adjustment when
+    /// the acknowledged picture is current and the field's editing box — and,
+    /// when painted, its caret — already fits horizontally inside the viewport
+    /// and every ancestor clip, with no shape clips or `mask-image`.
     pub(super) fn keep_in_view(&mut self, id: ViewId, cause: Cause) {
+        let keep_x = matches!(cause, Cause::InsetAdjustment) && self.editing_visible_x(id);
         self.scroll_into(
             id,
             false,
             matches!(cause, Cause::FieldNavigation | Cause::FocusMove),
             |t, p| {
                 (
-                    aligned("nearest", t.0, t.0 + t.2, p.0, p.2) - p.0,
+                    if keep_x {
+                        0.0
+                    } else {
+                        aligned("nearest", t.0, t.0 + t.2, p.0, p.2) - p.0
+                    },
                     aligned("nearest", t.1, t.1 + t.3, p.1, p.3) - p.1,
                 )
             },
@@ -787,6 +796,143 @@ impl<D: DataSource> Presenter<D> {
         b.scroll_bounds(&mapping)
     }
 
+    /// Whether `id` is a flat painted text field with no shape clips or
+    /// `mask-image` whose editing box — and, for a painted field, its caret —
+    /// already fits horizontally inside the viewport and every ancestor clip on
+    /// a current presented picture, with no pending commit, motion, resize,
+    /// density change, horizontal scroll shift, or horizontal safe-area claim.
+    /// Non-field targets (`editing: None`) return `false`.
+    fn editing_visible_x(&mut self, id: ViewId) -> bool {
+        self.restore_scroll_anchors();
+        if !self.display.is_current(
+            self.host.kernel().epoch(),
+            self.host.presented_generation,
+            self.viewport,
+            self.brush.scale,
+            self.brush.grid().is_some(),
+        ) {
+            return false;
+        }
+        let Some(b) = self.reveal_box(id, Geometry::Presented) else {
+            return false;
+        };
+        let Some(editing) = b.editing else {
+            return false;
+        };
+        if editing.2 <= 0.0
+            || !b.flat()
+            || b.has_shape_clips()
+            || b.masked
+            || self.page.0 != self.boxes_page.0
+        {
+            return false;
+        }
+        let mut at = self.reveal_parent(id, Geometry::Presented);
+        while let Some(a) = at {
+            if let Some(scroller) = self.reveal_box(a, Geometry::Presented) {
+                if !scroller.flat() {
+                    return false;
+                }
+                if scroller
+                    .scroll
+                    .is_some_and(|before| before.0 != self.scroll_of(a).0)
+                {
+                    return false;
+                }
+                if scroller.claim.as_deref().is_some_and(|c| {
+                    c.insets[1] != 0.0
+                        || c.insets[3] != 0.0
+                        || c.reach[1] != 0.0
+                        || c.reach[3] != 0.0
+                }) {
+                    return false;
+                }
+            }
+            if self.is_alert_root(a) {
+                break;
+            }
+            at = self.reveal_parent(a, Geometry::Presented);
+        }
+        let Some(map) = b.scroll_mapping() else {
+            return false;
+        };
+        let Some(e) = b.scroll_bounds_of(&map, editing) else {
+            return false;
+        };
+        let (vw, _) = self.display.viewport().unwrap_or(self.viewport);
+        if !e.0.is_finite() || !e.2.is_finite() || e.2 <= 0.0 || !vw.is_finite() || vw <= 0.0 {
+            return false;
+        }
+        let (clip_l_pt, clip_r_pt) = match b.clip {
+            Some(c) => (c.0.max(0.0), (c.0 + c.2).min(vw)),
+            None => (0.0, vw),
+        };
+        if clip_r_pt <= clip_l_pt {
+            return false;
+        }
+        const EPS: f32 = 1e-3;
+        if let Some(field) = self.brush.field_text.get(&id) {
+            if self.scroll_of(id).0.clamp(0.0, field.scroll_max.0) != field.scroll.0
+                || self.field_text_ref(id) != field.value
+            {
+                return false;
+            }
+            let cursor = if self.ime_owns(id) {
+                crate::text::field::Cursor {
+                    offset: self.field_selection(id).start,
+                    upstream: false,
+                }
+            } else {
+                self.field_cursor(id)
+            };
+            let caret = field.caret_frame(cursor);
+            if !caret.0.is_finite() || !caret.2.is_finite() {
+                return false;
+            }
+            if caret.2 > 0.0 && (caret.0 < clip_l_pt - EPS || caret.0 + caret.2 > clip_r_pt + EPS) {
+                return false;
+            }
+        }
+        #[cfg(windows)]
+        if let Some([x, _, w, _]) = exact_ink::device::d3d11::fields::caret(id) {
+            let s = self.brush.scale;
+            if s.is_finite() && s > 0.0 && w > 0.0 {
+                let (cx, cw) = (x / s, w / s);
+                if !cx.is_finite()
+                    || !cw.is_finite()
+                    || cx < clip_l_pt - EPS
+                    || cx + cw > clip_r_pt + EPS
+                {
+                    return false;
+                }
+            }
+        }
+        match self.brush.grid().filter(|_| b.on_pixel_grid()) {
+            Some(scale) => {
+                debug_assert!(scale.is_finite() && scale > 0.0);
+                // Match Android `Fields.kt` (`told`/`position`) and `Player.kt`
+                // op 28 placement rounding (`Math.round`, half toward +∞).
+                let round_px = |v: f32| (f64::from(v) + 0.5).floor() as i64;
+                let at_x = round_px(e.0 * scale);
+                let w = round_px(e.2 * scale);
+                if w <= 0 {
+                    return false;
+                }
+                let (clip_l, clip_r) = match b.clip {
+                    Some(c) => (
+                        (c.0 * scale).max(0.0),
+                        (c.0 * scale + c.2 * scale).min(vw * scale),
+                    ),
+                    None => (0.0, vw * scale),
+                };
+                let left = (at_x as f32).max(clip_l);
+                let right = ((at_x + w) as f32).min(clip_r);
+                right > left && round_px(left) == at_x && round_px(right - left) == w
+            }
+            None => e.0 >= clip_l_pt - EPS && e.0 + e.2 <= clip_r_pt + EPS,
+        }
+    }
+
     pub(super) fn reveal_box(&mut self, id: ViewId, geometry: Geometry) -> Option<PaintedBox> {
         match geometry {
             Geometry::Presented => self.box_of(id),
@@ -946,3 +1092,7 @@ fn at_start(t: Rect4, p: Rect4) -> (f32, f32) {
 #[cfg(test)]
 #[path = "fragment_tests.rs"]
 mod fragment_tests;
+
+#[cfg(test)]
+#[path = "reveal_tests.rs"]
+mod reveal_tests;
