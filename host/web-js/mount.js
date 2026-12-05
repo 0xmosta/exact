@@ -567,6 +567,10 @@ function adoptAll() {
   lazyDone();
 }
 function lazyDone() {
+  // A waiting row may hold the page's scroller, which the page's marks see only once the row is adopted. The last
+  // one adopted, by a slice or by the reader's act, the marks are run (document-scroll.js `markDocument`): a change
+  // of the mark here turns the root's `display` under the rows adopted before, laid out under the mark as it was.
+  if (Lazy.length && !LazyRows.size) Hooks.documentScroll?.mark();
   if (LazyAt < Lazy.length || !Lazy.length) return;
   Lazy.length = LazyAt = 0;
   LazyRows.clear();

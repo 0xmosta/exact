@@ -243,10 +243,13 @@ if (process.argv.includes('--stress-url')) {
 // page-scroll.js `fit`): the starter's two were raised by 36 and 32 B, RealWorld's by 67 and 80 B and Caltrain's
 // closure by 5 B. Caltrain's entry measured 1 B smaller and does not move, and hello's and the video player's did
 // not change. These five moved by that change's own difference.
+// The page's scroll marks are run when the last waiting row is adopted (refs expo/exact#2652; mount.js `lazyDone`):
+// the starter's two were raised by 28 and 33 B and RealWorld's by 33 and 35 B. Hello's, the video player's and
+// Caltrain's measured smaller and do not move. These four moved by that change's own difference.
 const JS_TARGET_BYTES = {
   hello: { target: 14 * 1024, entry: 10754, eager: 10754 },
-  starter: { target: 45 * 1024, entry: 58712, eager: 72631 },
-  realworld: { target: 45 * 1024, entry: 79804, eager: 102743 },
+  starter: { target: 45 * 1024, entry: 58740, eager: 72664 },
+  realworld: { target: 45 * 1024, entry: 79837, eager: 102778 },
   'video-player': { target: 17 * 1024, entry: 35257, eager: 44091 },
   caltrain: { target: 25 * 1024, entry: 74332, eager: 112050 },
 };

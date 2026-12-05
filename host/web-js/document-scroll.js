@@ -170,7 +170,8 @@ export function markDocument() {
   // be adopted, the mark is this view's to keep or take away: a page built in place of the one served, or a row built
   // afresh in it (mount.js), may have no such scroller. The first marks come before a box of that page is built, so
   // it is built under the root's `display` it keeps: under the served mark the shell lays the root out as a grid, and
-  // a later change of `display` builds every box again.
+  // a later change of `display` builds every box again. A row that waited is adopted outside a commit, so the mount
+  // runs the marks once the last is (mount.js `lazyDone`).
   if (!Marked && !rowsWait()) Marked = !!document.documentElement?.hasAttribute?.("data-scrolldocument");
   const offer = pageOffer(ownsScroll);
   if (!Docs.size && !Marked && !Page && !offer) return;
