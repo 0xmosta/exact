@@ -5,7 +5,9 @@ import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { appleAssets, appleAssetCatalogInventory, appleAssetsKey, appleRefusals, composerFallback, rasterIconAssets, iosAssets, iosExecutableRefusal, launchImageFiles, launchImageInventory, launchScreen, nativeResourceMappings, plistFile, RESERVED_RESOURCE_ROOTS } from './assets.mjs';
+import { createHash } from 'node:crypto';
+import { appleAssets, appleAssetCatalogInventory, appleAssetsKey, appleRefusals, assetCatalogReport, composerFallback, rasterIconAssets, iosAssets, iosExecutableRefusal, launchImageFiles, launchImageInventory, launchScreen, nativeResourceMappings, plistFile, RESERVED_RESOURCE_ROOTS } from './assets.mjs';
+import { assetCatalog } from './car.mjs';
 import { pngPixels } from './image.mjs';
 import { encodePng } from '../../scripts/png.mjs';
 import { alternateIcons } from '../../scripts/app-icons.mjs';
@@ -292,3 +294,49 @@ test("the portable compiler's fallback for a project is the icons' own square PN
     assert.throws(() => composerFallback({ icons: [{ src: 'assets/small.png' }] }, dir), /256×256 px, and the older-iOS fallback needs at least 512 px/);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('appleAssetsKey versions the Linux portable compiler without changing macOS keys', () => {
+  const dir = mkdtempSync(resolve(tmpdir(), 'exact-assets-key-'));
+  try {
+    const app = { dir, name: 'fixture', manifest: {} };
+    const preTintedKey = createHash('sha256').update(JSON.stringify([[], [], { light: null, dark: null }, null, 'system', null, null,
+      '17.0', 'ios', false, false, null,
+      'live-icons-with-manifest-fallback', 'accent-color', 'launch-image-source', 'launch-image-digest', 'launch-names-digest', 'alternate-app-icons', 'icon-appearances', 'tv-brand-assets', 'launch-color-components', 'declared-alternate-icons', 'launch-ground', 'launch-per-scheme', 'launch-image-loose'])).digest('hex').slice(0, 16);
+    const darwinKey = appleAssetsKey(app, { platform: 'ios', host: 'darwin' });
+    const linuxKey = appleAssetsKey(app, { platform: 'ios', host: 'linux' });
+    assert.equal(darwinKey, preTintedKey);
+    assert.notEqual(linuxKey, preTintedKey);
+    assert.notEqual(linuxKey, darwinKey);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test.skipIf(!['darwin', 'linux'].includes(process.platform))('assetCatalogReport reads reports over 1 MiB without hitting ENOBUFS', () => {
+  if (process.platform === 'darwin') useXcode();
+  const dir = mkdtempSync(resolve(tmpdir(), 'exact-large-report-'));
+  try {
+    const pixels = Buffer.alloc(16), records = [];
+    for (let i = 0; i < 300; i++)
+      for (const dark of [false, true])
+        for (const idiom of [0, 1, 2])
+          for (const scale of [1, 2, 3])
+            records.push({ name: `ImageSet${String(i).padStart(3, '0')}`, kind: 'image', dark, idiom, scale, filename: `img_${dark ? 'dark_' : ''}${idiom}@${scale}x.png`, width: 1, height: 1, stride: 16, pixels, space: 1 });
+    const car = resolve(dir, 'Assets.car');
+    writeFileSync(car, assetCatalog(records));
+    // A pre-existing assetutil.json directory in the supplied dir must neither fail nor be deleted.
+    const existing = resolve(dir, 'assetutil.json'), marker = resolve(existing, 'keep.txt');
+    mkdirSync(existing);
+    writeFileSync(marker, 'keep');
+    const report = assetCatalogReport(car, dir);
+    assert.equal(report.length, 5401);
+    assert.ok(report.some(row => row.Name === 'ImageSet000'));
+    assert.ok(report.some(row => row.Name === 'ImageSet299'));
+    assert.equal(readFileSync(marker, 'utf8'), 'keep');
+    assert.deepEqual(readdirSync(dir).sort(), ['Assets.car', 'assetutil.json']);
+    assert.equal(assetCatalogReport(car).length, 5401);
+    const broken = resolve(dir, 'Broken.car');
+    writeFileSync(broken, Buffer.from('not a car'));
+    assert.throws(() => assetCatalogReport(broken, dir), /xcrun failed/);
+    assert.equal(readFileSync(marker, 'utf8'), 'keep');
+    assert.deepEqual(readdirSync(dir).sort(), ['Assets.car', 'Broken.car', 'assetutil.json']);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+}, 30_000);

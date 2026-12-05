@@ -14,7 +14,7 @@ import { parseColour, schemeColours } from '../../scripts/scheme-colours.mjs';
 
 const run = (cmd, args, opts = {}) => {
   const r = spawnSync(cmd, args, { ...opts, stdio: opts.stdio === 'ignore' ? ['ignore', 'ignore', 'pipe'] : opts.stdio ?? 'inherit' });
-  if (r.status !== 0) throw new Error(`${cmd} failed (${r.status ?? r.error?.message})${r.stderr?.length ? ': ' + String(r.stderr).trim() : ''}`);
+  if (r.error || r.status !== 0) throw new Error(`${cmd} failed (${r.error?.message ?? r.status})${r.stderr?.length ? ': ' + String(r.stderr).trim() : ''}`);
   return r;
 };
 const sized = (source, width, height, out) => run('sips', ['-z', String(height), String(width), source, '--out', out], { stdio: 'ignore' });
@@ -342,16 +342,29 @@ export function iosAssets(app, dir, device, options = {}) {
 }
 /** The bake graph's inputs to an app's icons and launch assets, as appleAssets and appleAssetsKey take them. */
 export const bakedAssetInputs = (graph) => ({ icons: graph.appleIcons ?? [], launch: graph.launchBackground, ground: graph.launchGround });
+/** Run `xcrun assetutil --info` into a file so large catalogs do not hit `spawnSync`'s 1 MiB pipe buffer. */
+export function assetCatalogReport(car, dir = null) {
+  const scratch = mkdtempSync(resolve(dir || tmpdir(), 'exact-assetutil-'));
+  try {
+    const report = resolve(scratch, 'assetutil.json');
+    const fd = openSync(report, 'wx');
+    try { run('xcrun', ['assetutil', '--info', car], { encoding: 'utf8', stdio: ['ignore', fd, 'pipe'] }); }
+    finally { closeSync(fd); }
+    return JSON.parse(readFileSync(report, 'utf8'));
+  } finally { rmSync(scratch, { recursive: true, force: true }); }
+}
 /** What an app's compiled icons and launch assets are made from: the key of their kept compile. */
-export function appleAssetsKey(app, { platform = 'ios', device = false, catalog = false, launch = 'system', ground = null, stamp = null, icons = [], catalogs = appleAssetCatalogInventory({ ...app, appleIcons: icons }, platform), launchImage = platform === 'ios' ? launchImageInventory(app) : null } = {}) {
+export function appleAssetsKey(app, { platform = 'ios', device = false, catalog = false, launch = 'system', ground = null, stamp = null, icons = [], catalogs = appleAssetCatalogInventory({ ...app, appleIcons: icons }, platform), launchImage = platform === 'ios' ? launchImageInventory(app) : null, host = process.platform } = {}) {
   const minimum = platform === 'watchos' ? WATCH_MINIMUM_OS : app.manifest.host?.[platform === 'tvos' ? 'ios' : platform]?.minimumOS ?? (platform === 'macos' ? '14.0' : '17.0');
   return createHash('sha256').update(JSON.stringify([catalogs, iconDigests(app.manifest, app.dir), schemeColours(app.manifest, 'background_color'), app.manifest.userInterfaceStyle ?? null, launch, ground, launchImage,
     minimum, platform, device, catalog, stamp,
     // What the compile itself writes: a cache from before `--accent-color` named no accent,
     // one from before `ExactLaunchImageSource` no launch image's source or digest,
     // one from before `digest` launch assets under fixed names, one from before
-    // `launch-image-loose` no launch image beside Assets.car
-    'live-icons-with-manifest-fallback', 'accent-color', 'launch-image-source', 'launch-image-digest', 'launch-names-digest', 'alternate-app-icons', 'icon-appearances', 'tv-brand-assets', 'launch-color-components', 'declared-alternate-icons', 'launch-ground', 'launch-per-scheme', 'launch-image-loose'])).digest('hex').slice(0, 16);
+    // `launch-image-loose` no launch image beside Assets.car, and on Linux a cache from
+    // before `portable-tinted-icons` wrote older `car.mjs` icon renditions and appearances
+    'live-icons-with-manifest-fallback', 'accent-color', 'launch-image-source', 'launch-image-digest', 'launch-names-digest', 'alternate-app-icons', 'icon-appearances', 'tv-brand-assets', 'launch-color-components', 'declared-alternate-icons', 'launch-ground', 'launch-per-scheme', 'launch-image-loose',
+    ...(host === 'linux' ? ['portable-tinted-icons'] : [])])).digest('hex').slice(0, 16);
 }
 export function appleAssets(app, dir, { platform = 'macos', device = false, catalog = false, requireIcon = catalog, kept = null, expected, expectedLaunchImage, icons = [], launch = 'system', ground = null, looseLaunchImage = true } = {}) {
   // tvOS takes the manifest's iOS section.
@@ -456,7 +469,7 @@ export function appleAssets(app, dir, { platform = 'macos', device = false, cata
     // looked for in every build, in the partial plist's roster for both idioms and in Assets.car.
     const distributed = catalog && (platform === 'ios' || platform === 'tvos') && iconName;
     if (distributed || alternates.length) {
-      const contents = JSON.parse(run('xcrun', ['assetutil', '--info', resolve(dir, 'Assets.car')], { encoding: 'utf8', stdio: 'pipe' }).stdout);
+      const contents = assetCatalogReport(resolve(dir, 'Assets.car'), work);
       const name = platform === 'tvos' ? keys.CFBundleIcons?.CFBundlePrimaryIcon : iconName;
       if (distributed && (!name || !contents.some(asset => asset.Name === name))) throw new Error(`host/apple: ${dir}/Assets.car has no ${name ?? iconName}`);
       const missing = alternates.map(alternate => alternate.name).filter(name => !contents.some(asset => asset.Name === name)

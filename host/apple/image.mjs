@@ -55,52 +55,82 @@ function exifOrientation(bytes) {
   return 1;
 }
 
-/** PNG 3 scanlines, including palettes, transparency, 16-bit samples and Adam7. */
-export function pngPixels(bytes) {
+const SRGB_CHRM = [31270, 32900, 64000, 33000, 30000, 60000, 15000, 6000];
+const P3_CHRM = [31270, 32900, 68000, 32000, 26500, 69000, 15000, 6000];
+const sameChrm = (chrm, expected) => Buffer.isBuffer(chrm) && chrm.length === 32 && expected.every((value, i) => Math.abs(chrm.readUInt32BE(i * 4) - value) <= 20);
+const fail16BitTinted = file => {
+  throw new Error(`host/apple: 16-bit tinted icon${file ? ` ${file}` : ''} is not supported by the portable compiler yet; export it at 8 bits`);
+};
+
+/** Validate the PNG signature and IHDR chunk before inspecting color profiles or decoding scanlines. */
+export function pngHeader(bytes) {
   const fail = reason => { throw new Error(`host/apple: invalid PNG: ${reason}`); };
   if (!bytes.subarray(0, 8).equals(signature)) fail('signature');
-  let width, height, depth, type, interlace, palette, transparency, gamma, profile, cicp, space, srgb = false, ended = false;
-  const data = [];
-  for (let offset = 8; offset < bytes.length;) {
+  if (bytes.length < 20) fail('truncated chunk');
+  const length = bytes.readUInt32BE(8), end = 20 + length;
+  if (end > bytes.length) fail('truncated chunk data');
+  const name = bytes.toString('ascii', 12, 16), value = bytes.subarray(16, end - 4);
+  if (crc32(bytes.subarray(12, end - 4)) !== bytes.readUInt32BE(end - 4)) fail(`${name} checksum`);
+  if (name !== 'IHDR') fail('IHDR must come first');
+  if (length !== 13) fail('IHDR');
+  const width = value.readUInt32BE(0), height = value.readUInt32BE(4), depth = value[8], type = value[9], interlace = value[12];
+  const depths = { 0: [1, 2, 4, 8, 16], 2: [8, 16], 3: [1, 2, 4, 8], 4: [8, 16], 6: [8, 16] };
+  if (!width || !height || width * height > 64 * 1024 * 1024 || !depths[type]?.includes(depth) || value[10] || value[11] || interlace > 1) fail('dimensions or format');
+  return { width, height, depth, type, interlace };
+}
+
+/** PNG 3 scanlines, including palettes, transparency, 16-bit samples and Adam7. */
+export function pngPixels(bytes, { reject16Bit = '' } = {}) {
+  const fail = reason => { throw new Error(`host/apple: invalid PNG: ${reason}`); };
+  const { width, height, depth, type, interlace } = pngHeader(bytes);
+  let palette, transparency, gamma, rawIccp, rawCicp, rawChrm, profile, cicp, space, srgb = false, ended = false;
+  const data = [], rawExifs = [];
+  for (let offset = 33; offset < bytes.length;) {
     if (offset + 12 > bytes.length) fail('truncated chunk');
     const length = bytes.readUInt32BE(offset), end = offset + 12 + length;
     if (end > bytes.length) fail('truncated chunk data');
     const name = bytes.toString('ascii', offset + 4, offset + 8), value = bytes.subarray(offset + 8, end - 4);
     if (crc32(bytes.subarray(offset + 4, end - 4)) !== bytes.readUInt32BE(end - 4)) fail(`${name} checksum`);
-    if (width === undefined && name !== 'IHDR') fail('IHDR must come first');
-    if (name === 'IHDR') {
-      if (width !== undefined || length !== 13) fail('IHDR');
-      width = value.readUInt32BE(0); height = value.readUInt32BE(4); depth = value[8]; type = value[9]; interlace = value[12];
-      const depths = { 0: [1, 2, 4, 8, 16], 2: [8, 16], 3: [1, 2, 4, 8], 4: [8, 16], 6: [8, 16] };
-      if (!width || !height || width * height > 64 * 1024 * 1024 || !depths[type]?.includes(depth) || value[10] || value[11] || interlace > 1) fail('dimensions or format');
-    } else if (name === 'PLTE') {
+    if (name === 'IHDR') fail('IHDR');
+    else if (name === 'PLTE') {
       if (!length || length % 3 || length > 768) fail('palette'); palette = value;
     } else if (name === 'tRNS') transparency = value;
     else if (name === 'gAMA') { if (length !== 4 || !value.readUInt32BE()) fail('gamma'); gamma = value.readUInt32BE(); }
     else if (name === 'sRGB') { if (length !== 1 || value[0] > 3) fail('sRGB'); srgb = true; }
+    else if (name === 'cHRM') { if (rawChrm || length !== 32) fail('cHRM'); rawChrm = value; }
     else if (name === 'IDAT') data.push(value);
     else if (name === 'IEND') { if (length || end !== bytes.length) fail('IEND'); ended = true; break; }
     else if (name === 'iCCP') {
-      const separator = value.indexOf(0); if (profile || separator < 1 || separator > 79 || value[separator + 1] !== 0) fail('color profile');
-      profile = inflateSync(value.subarray(separator + 2), { maxOutputLength: 512 * 1024 });
-      const target = profileSpace(profile); if (space != null && space !== target) fail('conflicting color spaces'); space = target;
+      const separator = value.indexOf(0); if (rawIccp || separator < 1 || separator > 79 || value[separator + 1] !== 0) fail('color profile');
+      rawIccp = value.subarray(separator + 2);
     } else if (name === 'cICP') {
-      const target = { 1: 1, 12: 3 }[value[0]];
-      if (length !== 4 || !target || value[1] !== 13 || value[2] !== 0 || value[3] !== 1 || space != null && space !== target) throw new Error('host/apple: unsupported PNG cICP color space');
-      space = target; cicp = value;
-    } else if (name === 'eXIf' && exifOrientation(value) !== 1) throw new Error('host/apple: portable PNG EXIF rotation is not implemented yet');
+      if (rawCicp || length !== 4) fail('cICP');
+      rawCicp = value;
+    } else if (name === 'eXIf') rawExifs.push(value);
     else if (name[0] === name[0].toUpperCase()) fail(`unknown critical chunk ${name}`);
     offset = end;
   }
   if (!ended || !data.length || type === 3 && !palette) fail('missing image data or palette');
+  if (transparency && (type === 0 ? transparency.length !== 2 : type === 2 ? transparency.length !== 6 : type === 3 ? transparency.length > palette.length / 3 : true)) fail('transparency');
+  if (reject16Bit && depth === 16) fail16BitTinted(reject16Bit);
+  if (rawIccp) {
+    profile = inflateSync(rawIccp, { maxOutputLength: 512 * 1024 });
+    space = profileSpace(profile);
+  }
+  if (rawCicp) {
+    const target = { 1: 1, 12: 3 }[rawCicp[0]];
+    if (!target || rawCicp[1] !== 13 || rawCicp[2] !== 0 || rawCicp[3] !== 1 || space != null && space !== target) throw new Error('host/apple: unsupported PNG cICP color space');
+    space = target; cicp = rawCicp;
+  }
+  for (const exif of rawExifs) if (exifOrientation(exif) !== 1) throw new Error('host/apple: portable PNG EXIF rotation is not implemented yet');
   if (!profile && !srgb && gamma != null && ![45455, 100000].includes(gamma)) throw new Error(`host/apple: portable PNG gamma ${gamma} is not implemented yet`);
+  const chrm = !profile && !srgb ? rawChrm : undefined;
   const channels = { 0: 1, 2: 3, 3: 1, 4: 2, 6: 4 }[type], bits = channels * depth, bpp = Math.max(1, Math.ceil(bits / 8));
   const passes = interlace ? [[0, 0, 8, 8], [4, 0, 8, 8], [0, 4, 4, 8], [2, 0, 4, 4], [0, 2, 2, 4], [1, 0, 2, 2], [0, 1, 1, 2]] : [[0, 0, 1, 1]];
   const shapes = passes.map(([x, y, dx, dy]) => ({ x, y, dx, dy, w: Math.max(0, Math.ceil((width - x) / dx)), h: Math.max(0, Math.ceil((height - y) / dy)) }));
   const size = shapes.reduce((sum, p) => sum + (p.w && p.h ? (1 + Math.ceil(p.w * bits / 8)) * p.h : 0), 0);
   const raw = inflateSync(Buffer.concat(data), { maxOutputLength: size });
   if (raw.length !== size) fail('scanline length');
-  if (transparency && (type === 0 ? transparency.length !== 2 : type === 2 ? transparency.length !== 6 : type === 3 ? transparency.length > palette.length / 3 : true)) fail('transparency');
   const output = Buffer.alloc(width * height * 4), maximum = 2 ** depth - 1;
   let offset = 0;
   for (const p of shapes) {
@@ -131,17 +161,32 @@ export function pngPixels(bytes) {
       previous = row;
     }
   }
-  return { width, height, data: output, profile, cicp, space: space ?? (!srgb && gamma === 100000 ? 5 : 1) };
+  return { width, height, data: output, depth, profile, cicp, ...(chrm ? { chrm, ...(gamma != null ? { gamma } : {}) } : {}), space: space ?? (!srgb && gamma === 100000 ? 5 : 1) };
 }
 
-export function bitmapPixels(image) {
-  const stride = Math.ceil(image.width * 4 / 16) * 16, pixels = Buffer.alloc(stride * image.height);
-  for (let y = 0; y < image.height; y++) for (let x = 0; x < image.width; x++) {
-    const source = (y * image.width + x) * 4, dest = y * stride + x * 4, alpha = image.data[source + 3];
-    for (let c = 0; c < 3; c++) pixels[dest + c] = Math.round(image.data[source + 2 - c] * alpha / 255);
-    pixels[dest + 3] = alpha;
+export function bitmapPixels(image, { monochrome = false, file = '' } = {}) {
+  if (monochrome && image.depth === 16) fail16BitTinted(file);
+  if (monochrome && (image.space ?? 1) !== 1)
+    throw new Error(`host/apple: unsupported tinted icon color space ${{ 2: 'gray gamma 22', 3: 'display-p3', 5: 'extended linear srgb' }[image.space] ?? image.space}${file ? ` in ${file}` : ''}`);
+  if (monochrome && image.chrm && !sameChrm(image.chrm, SRGB_CHRM))
+    throw new Error(`host/apple: unsupported tinted icon color space ${sameChrm(image.chrm, P3_CHRM) ? 'display-p3' : 'cHRM'} primaries${file ? ` in ${file}` : ''}`);
+  let gray = monochrome, opaque = true;
+  // Classify grayscale after premultiplying alpha, matching actool's 8-bit rounding.
+  if (gray) for (let i = 0; i < image.data.length; i += 4) {
+    const alpha = image.data[i + 3];
+    if (!alpha || (image.data[i] === image.data[i + 1] && image.data[i] === image.data[i + 2])) continue;
+    const red = Math.round(image.data[i] * alpha / 255);
+    if (red !== Math.round(image.data[i + 1] * alpha / 255) || red !== Math.round(image.data[i + 2] * alpha / 255)) { gray = false; break; }
   }
-  return { width: image.width, height: image.height, stride, pixels, space: image.space ?? 1 };
+  const bpp = gray ? 2 : 4, stride = Math.ceil(image.width * bpp / 16) * 16, pixels = Buffer.alloc(stride * image.height);
+  for (let y = 0; y < image.height; y++) for (let x = 0; x < image.width; x++) {
+    const source = (y * image.width + x) * 4, dest = y * stride + x * bpp, alpha = image.data[source + 3];
+    if (alpha !== 255) opaque = false;
+    if (gray) pixels[dest] = Math.round(image.data[source] * alpha / 255);
+    else for (let c = 0; c < 3; c++) pixels[dest + c] = Math.round(image.data[source + 2 - c] * alpha / 255);
+    pixels[dest + bpp - 1] = alpha;
+  }
+  return { width: image.width, height: image.height, stride, pixels, space: gray ? 2 : image.space ?? 1, ...(gray ? { format: 0x47413820 } : {}), ...(monochrome ? { opaque } : {}) };
 }
 
 const sinc = value => value === 0 ? 1 : Math.sin(Math.PI * value) / (Math.PI * value);
@@ -174,7 +219,7 @@ export function resizePixels(image, width, height) {
     data[to + 3] = Math.max(0, Math.min(255, Math.round(channels[3])));
     for (let c = 0; c < 3; c++) data[to + c] = data[to + 3] ? Math.max(0, Math.min(255, Math.round(channels[c] * 255 / channels[3]))) : 0;
   }
-  return { width, height, data, profile: image.profile, cicp: image.cicp, space: image.space ?? 1 };
+  return { width, height, data, profile: image.profile, cicp: image.cicp, ...(image.chrm ? { chrm: image.chrm, ...(image.gamma != null ? { gamma: image.gamma } : {}) } : {}), space: image.space ?? 1 };
 }
 
 /** Several square sizes of one PNG, decoded once: `sizes` is [[px, outPath], ...]. */
@@ -228,20 +273,19 @@ export async function rasterSvgCommand(args) {
 
 export function pngBytes(image) {
   const png = encodePng(image);
-  if (image.profile) {
-    const data = Buffer.concat([Buffer.from('Exact source profile\0\0'), deflateSync(image.profile)]), chunk = Buffer.alloc(data.length + 12);
-    chunk.writeUInt32BE(data.length); chunk.write('iCCP', 4); data.copy(chunk, 8); chunk.writeUInt32BE(crc32(chunk.subarray(4, -4)), chunk.length - 4);
-    return Buffer.concat([png.subarray(0, 33), chunk, png.subarray(33)]);
-  }
-  if (image.cicp) {
-    const chunk = Buffer.alloc(16); chunk.writeUInt32BE(4); chunk.write('cICP', 4); image.cicp.copy(chunk, 8); chunk.writeUInt32BE(crc32(chunk.subarray(4, 12)), 12);
-    return Buffer.concat([png.subarray(0, 33), chunk, png.subarray(33)]);
-  }
-  if (image.space === 5) {
-    const chunk = Buffer.alloc(16); chunk.writeUInt32BE(4); chunk.write('gAMA', 4); chunk.writeUInt32BE(100000, 8); chunk.writeUInt32BE(crc32(chunk.subarray(4, 12)), 12);
-    return Buffer.concat([png.subarray(0, 33), chunk, png.subarray(33)]);
-  }
-  return png;
+  const wrap = (name, data) => {
+    const chunk = Buffer.alloc(data.length + 12);
+    chunk.writeUInt32BE(data.length); chunk.write(name, 4); data.copy(chunk, 8);
+    chunk.writeUInt32BE(crc32(chunk.subarray(4, -4)), chunk.length - 4);
+    return chunk;
+  };
+  if (image.profile) return Buffer.concat([png.subarray(0, 33), wrap('iCCP', Buffer.concat([Buffer.from('Exact source profile\0\0'), deflateSync(image.profile)])), png.subarray(33)]);
+  const extra = [];
+  if (image.cicp) extra.push(wrap('cICP', image.cicp));
+  const gamma = !image.cicp && image.space === 5 ? 100000 : image.chrm && image.gamma != null ? image.gamma : null;
+  if (gamma != null) { const value = Buffer.alloc(4); value.writeUInt32BE(gamma); extra.push(wrap('gAMA', value)); }
+  if (image.chrm) extra.push(wrap('cHRM', image.chrm));
+  return extra.length ? Buffer.concat([png.subarray(0, 33), ...extra, png.subarray(33)]) : png;
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
