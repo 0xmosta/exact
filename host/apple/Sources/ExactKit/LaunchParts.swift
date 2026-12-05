@@ -3,6 +3,7 @@
 // launch. It runs once at the app delegate's init and receives journal events
 // in their own main-thread turn, never inside a draw, commit or apply. Its
 // heavier service, `lib<module>_service.dylib`, loads later when it asks.
+import CExact
 import Foundation
 import QuartzCore
 
@@ -139,6 +140,12 @@ public final class ExactLaunchContext {
         let identity = app["CFBundleIdentifier"] as? String ?? Bundle.main.bundleIdentifier ?? "app"
         crashDirectory = base.appendingPathComponent("exact/\(identity)/crashes", isDirectory: true).path
         try? FileManager.default.createDirectory(atPath: crashDirectory, withIntermediateDirectories: true)
+    }
+
+    /// From then on, a Rust panic first writes `{"message", "location"}` as JSON to `path`,
+    /// which a signal handler cannot read once the panic aborts. The first call in a process wins.
+    public func notePanics(at path: String) {
+        exact_note_panics(path)
     }
 
     /// Delivers every event so far, then each new one, in later main-thread turns.

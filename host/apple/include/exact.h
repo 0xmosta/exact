@@ -45,6 +45,9 @@ extern "C" {
 void exact_preloads_begin(uint32_t prewarm);
 void exact_preloads_launched(void);
 void exact_preloads_opened(void);
+/* From then on, a Rust panic first writes {"message","location"} as JSON to path, a
+ * UTF-8 file path. The first call wins. */
+void exact_note_panics(const char *path);
 /* Absolute seconds on CACurrentMediaTime's mach_absolute_time clock, zero if
  * unobserved. committed marks the Rust batch; sequence identifies its last
  * runner commit. Read from any thread; these calls never wait for launch I/O. */

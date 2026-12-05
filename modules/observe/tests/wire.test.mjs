@@ -368,9 +368,15 @@ test.skipIf(process.platform !== 'darwin')('the Apple service sends wire.json\'s
     expect(out.outOfSample).toEqual({ requests: ['logs'], names: Array(3).fill('expo.feedback'), delivered: Array(3).fill('expo.feedback'), processed: true });
     // A crash record whose row the store refused stays for the next launch, which stores it once.
     // A record counts against its session and the build that crashed, even a build with no version;
-    // one that names no build, against this one.
+    // one that names no build, against this one. A panic the host noted names its abort but not
+    // a fault, and a note with no record, of a panic that did not end its process, is removed
+    // once it is a minute old.
     expect(out.crash).toEqual({ refusedRows: 0, keptAfterRefusal: true, storedRows: 2, keptAfterStore: false,
-      crashedSessions: ['crashed', 'older'], builds: [
+      notesLeft: ['exact-observe-panic-recent.json'],
+      crashedSessions: [
+        { session: 'crashed', type: 'SIGSEGV', message: 'fatal signal 11', stacktrace: null },
+        { session: 'older', type: 'panic', message: 'index out of bounds', stacktrace: 'at src/lib.rs:7' },
+      ], builds: [
         { appVersion: fixture.app.version },
         { appBuildNumber: '5', easBuildId: '0b4c5a1e-3f0d-4c62-9d1a-7e2f8b6c4d10' },
       ] });

@@ -85,8 +85,18 @@ enum WireHarness {
                              build: ["appBuildNumber": "5", "easBuildId": "0b4c5a1e-3f0d-4c62-9d1a-7e2f8b6c4d10"])
         for s in ObserveCrash.signals { signal(s, SIG_DFL) }
         var older = Data(bytes: ObserveCrash.head!, count: ObserveCrash.headLength)
-        older.append(Data("11}\n".utf8))
+        older.append(Data("6}\n".utf8))
         try older.write(to: root.appendingPathComponent("exact-observe-pending-older.json"))
+        // The host's note of the panic that aborted, and of one that did not end its process.
+        let note = ["message": "index out of bounds", "location": "src/lib.rs:7"]
+        try JSONSerialization.data(withJSONObject: note).write(to: URL(fileURLWithPath: ObserveCrash.panicPath(directory: root.path, session: "older")))
+        // A panic that unwound before a fault, and notes of panics that did not end their
+        // process: one old enough to remove and one too recent.
+        for session in ["crashed", "caught", "recent"] {
+            try JSONSerialization.data(withJSONObject: note).write(to: URL(fileURLWithPath: ObserveCrash.panicPath(directory: root.path, session: session)))
+        }
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -120)],
+                                              ofItemAtPath: ObserveCrash.panicPath(directory: root.path, session: "caught"))
         let clientId = UUID(uuidString: fixture["clientId"] as! String)!
         let crashes = { (service: ObserveService) in
             service.queue.sync { service.store?.rows("SELECT COUNT(*) FROM logs WHERE name = 'native.exception'", []).first?.first as? Int64 ?? -1 }
@@ -106,10 +116,15 @@ enum WireHarness {
             }
         }
         let crashedSessions = stored.queue.sync {
-            stored.store?.rows("SELECT session FROM logs WHERE name = 'native.exception' ORDER BY session", []).compactMap { $0.first as? String } ?? []
+            stored.store?.rows("SELECT session, attributes FROM logs WHERE name = 'native.exception' ORDER BY session", []).map { row -> [String: Any] in
+                let a = (try? JSONSerialization.jsonObject(with: Data((row[1] as? String ?? "{}").utf8))) as? [String: Any] ?? [:]
+                return ["session": row[0] as? String ?? "", "type": a["exception.type"] ?? "", "message": a["exception.message"] ?? "",
+                        "stacktrace": a["exception.stacktrace"] ?? NSNull()]
+            } ?? []
         }
+        let notesLeft = ((try? FileManager.default.contentsOfDirectory(atPath: root.path)) ?? []).filter { $0.hasPrefix("exact-observe-panic-") }
         return ["refusedRows": refusedRows, "keptAfterRefusal": keptAfterRefusal,
-                "storedRows": crashes(stored), "crashedSessions": crashedSessions, "keptAfterStore": FileManager.default.fileExists(atPath: record.path), "builds": builds]
+                "storedRows": crashes(stored), "crashedSessions": crashedSessions, "notesLeft": notesLeft, "keptAfterStore": FileManager.default.fileExists(atPath: record.path), "builds": builds]
     }
 
     /// wire.json's events from an install outside the sample: only its feedback is sent and acknowledged.

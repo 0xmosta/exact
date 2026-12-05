@@ -1411,7 +1411,7 @@
       ]
     },
     "appleAbiExports": {
-      "ceiling": 320,
+      "ceiling": 321,
       "sites": [
         "host/apple/activityarm/ActivityArm.swift: exact_activity_close",
         "host/apple/activityarm/ActivityArm.swift: exact_activity_open",
@@ -1661,6 +1661,7 @@
         "host/apple/src/pan_velocity.rs: exact_pan_sample",
         "host/apple/src/pan_velocity.rs: exact_pan_velocity",
         "host/apple/src/pan_velocity.rs: exact_velocity",
+        "host/apple/src/panic_note.rs: exact_note_panics",
         "host/apple/src/presence_secrets.rs: exact_on_presence_keychain",
         "host/apple/src/raster_exports.rs: exact_raster_cancel",
         "host/apple/src/raster_exports.rs: exact_raster_charge_release",

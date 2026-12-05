@@ -29,6 +29,7 @@ public enum ObserveLaunch: ExactLaunchPart {
         ObserveCrash.install(directory: context.crashDirectory, session: session,
                              build: ["appVersion": app("CFBundleShortVersionString"), "appBuildNumber": app("CFBundleVersion"),
                                      "easBuildId": info["ExactEASBuildID"]].compactMapValues { $0 as? String })
+        context.notePanics(at: ObserveCrash.panicPath(directory: context.crashDirectory, session: session))
         startDeviceCaches()
         context.subscribe { event in
             // Record the device and network state as of the startup event's time.

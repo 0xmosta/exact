@@ -10,6 +10,11 @@ enum ObserveCrash {
     nonisolated(unsafe) static var headLength = 0
     /// Scratch for the signal number and "}\n", allocated at install: the handler must not allocate.
     nonisolated(unsafe) static var tail: UnsafeMutablePointer<UInt8>?
+    /// Where the host notes a Rust panic's message before the abort that the handler records.
+    static func panicPath(directory: String, session: String) -> String {
+        "\(directory)/exact-observe-panic-\(session).json"
+    }
+
     static let signals: [Int32] = [SIGABRT, SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGTRAP]
 
     /// `build` is the running build's `appVersion`, `appBuildNumber` and `easBuildId`: the next

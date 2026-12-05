@@ -263,14 +263,33 @@ final class ObserveService {
             }
             store.saveSession(crashed, start: start, metadata: crashedMetadata)
             let names = [6: "SIGABRT", 11: "SIGSEGV", 10: "SIGBUS", 4: "SIGILL", 8: "SIGFPE", 5: "SIGTRAP"]
-            let attrs: [String: Any] = ["exception.type": names[signal] ?? "SIG\(signal)", "exception.message": "fatal signal \(signal)",
+            var attrs: [String: Any] = ["exception.type": names[signal] ?? "SIG\(signal)", "exception.message": "fatal signal \(signal)",
                                         "expo.error.source": "nativeCrash", "expo.error.is_fatal": true, "expo.crash.signal_number": signal]
+            // A Rust panic aborts, so a note names an abort, and not a later fault after a
+            // panic that unwound. It is reported as the Rust service reports a panic.
+            let notePath = "\(dir)/exact-observe-panic-\(crashed).json"
+            if signal == SIGABRT, let data = FileManager.default.contents(atPath: notePath),
+               let note = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
+                attrs["exception.type"] = "panic"
+                attrs["exception.message"] = note["message"] as? String ?? ""
+                if let at = note["location"] as? String { attrs["exception.stacktrace"] = "at \(at)" }
+            }
             let modified = (try? FileManager.default.attributesOfItem(atPath: path)[.modificationDate] as? Date)?.timeIntervalSince1970 ?? start
             if store.addLog(session: crashed, time: modified, severity: "fatal", name: "native.exception", body: nil, attributes: attrs, dropped: 0) {
                 try? FileManager.default.removeItem(atPath: path)
+                try? FileManager.default.removeItem(atPath: notePath)
             } else {
                 fputs("observe: a pending crash record could not be stored and is kept for the next launch\n", stderr)
             }
+        }
+        // A panic with no signal record did not end its process. A minute's wait leaves a
+        // process that is still aborting, such as another Mac instance, time to write one.
+        let pending = Set((try? FileManager.default.contentsOfDirectory(atPath: dir)) ?? [])
+        for f in files where f.hasPrefix("exact-observe-panic-") && !f.contains(session)
+            && !pending.contains(f.replacingOccurrences(of: "exact-observe-panic-", with: "exact-observe-pending-")) {
+            let path = "\(dir)/\(f)"
+            let modified = (try? FileManager.default.attributesOfItem(atPath: path)[.modificationDate] as? Date) ?? Date()
+            if Date().timeIntervalSince(modified) > 60 { try? FileManager.default.removeItem(atPath: path) }
         }
     }
 
