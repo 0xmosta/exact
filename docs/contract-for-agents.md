@@ -4956,9 +4956,13 @@ An Apple implementation names Swift Package Manager products in its
 An implementation can ship a Swift package with `{"path":"LocalKit","products":["MapKitBridge"]}`.
 Write directory names separated by `/`, relative to `exact.json`, without spaces, `.` or `..` components.
 Links must stay inside the npm package. Its files count as native inputs because the Swift manifest can read them.
-SwiftPM evaluates `Package.swift` during locking and building. Exact uses the same SwiftPM manifest
-sandbox as a normal build. On macOS it permits file reads and restricts writes and network access.
-It covers manifest evaluation only. SwiftPM supplies no equivalent manifest sandbox on Linux.
+SwiftPM evaluates `Package.swift` during locking and building. By default, Exact uses the same SwiftPM
+manifest sandbox as a normal build: on macOS it permits file reads and restricts writes and network
+access, and covers manifest evaluation only. When `EXACT_EXTERNAL_SANDBOX=1` is set on macOS, Exact
+passes `--disable-sandbox` to SwiftPM so macOS does not refuse a nested sandbox, and manifest write and
+network restrictions depend on the outer sandbox profile
+([Exact developer reference](reference.md#build-an-ios-app-on-a-ci-machine)). SwiftPM supplies no
+equivalent manifest sandbox on Linux.
 The package must declare the products. A target those products use on an Apple destination must have no
 `unsafeFlags` setting for that destination. For every remote dependency,
 require an exact version in `Package.swift` and list the same URL and version in this `swiftPackages` array.
