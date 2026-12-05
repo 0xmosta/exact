@@ -906,8 +906,62 @@ final class NativeContextsIOSTests: XCTestCase {
         XCTAssertTrue(try row().image === img.image, "a symbol img, as itself")
         let context = try XCTUnwrap(CGContext(data: nil, width: 64, height: 32, bitsPerComponent: 8, bytesPerRow: 256,
             space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
-        XCTAssertEqual(MenuHost.rowImage(try XCTUnwrap(context.makeImage())).size, CGSize(width: 24, height: 12),
+        XCTAssertEqual(MenuHost.rowImage(try XCTUnwrap(context.makeImage()), template: false).size, CGSize(width: 24, height: 12),
                        "a bitmap, fit in the row's icon box with its ratio kept")
+    }
+
+    func testATintedRasterMenuRowUsesTemplateRenderingAndUpdatesImageKey() throws {
+        final class StubBitmap: ImageBitmap {
+            let image: CGImage
+            let naturalSize: CGSize
+            let headroom: Float = 0
+            let isHDR = false
+            init(_ image: CGImage) {
+                self.image = image
+                self.naturalSize = CGSize(width: image.width, height: image.height)
+            }
+        }
+        final class StubLease: ImageLease {
+            let id: UInt64 = 1
+            let image: any ImageBitmap
+            init(_ bitmap: StubBitmap) { image = bitmap }
+        }
+        let p = presenter(
+            [["op": "create", "id": 1, "kind": "button", "handlers": [], "props": ["popovertarget": "actions"], "style": [:]],
+             ["op": "frame", "id": 1, "x": 0.0, "y": 0.0, "w": 100.0, "h": 40.0]]
+                + view(2, ["popover": "auto", "id": "actions", "accessibilityRole": "menu"])
+                + [["op": "create", "id": 3, "kind": "button", "handlers": ["press"], "props": ["popovertarget": "actions", "popovertargetaction": "hide"], "style": [:]],
+                   ["op": "frame", "id": 3, "x": 0.0, "y": 0.0, "w": 200.0, "h": 40.0],
+                   ["op": "create", "id": 4, "kind": "image", "handlers": [], "props": ["imageSource": "assets/icons/apple-app-store.png"], "style": [:]],
+                   ["op": "frame", "id": 4, "x": 0.0, "y": 0.0, "w": 24.0, "h": 24.0],
+                   ["op": "children", "id": 3, "ids": [4]], ["op": "children", "id": 2, "ids": [3]], ["op": "roots", "ids": [1, 2]]],
+            faces: [3: face("View in App Store Connect")])
+        let pop = try XCTUnwrap(p.views[2])
+        let rowView = try XCTUnwrap(p.views[3])
+        let img = try XCTUnwrap(p.views[4])
+        let ctx = try XCTUnwrap(CGContext(data: nil, width: 72, height: 72, bitsPerComponent: 8, bytesPerRow: 288,
+            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        img.raster = StubLease(StubBitmap(try XCTUnwrap(ctx.makeImage())))
+        func actionImage() throws -> UIImage {
+            try XCTUnwrap((p.menus.items(of: pop).first as? UIAction)?.image)
+        }
+        XCTAssertEqual(try actionImage().renderingMode, .alwaysOriginal, "untinted raster menu row stays original")
+        let untintedKey = p.menus.imageKey(of: rowView)
+
+        p.apply(wireBatch([["op": "style", "id": 4, "style": ["tint_color": [[28, 32, 36, 255], [237, 238, 240, 255]]]]]))
+        XCTAssertEqual(try actionImage().renderingMode, .alwaysTemplate, "tinted raster menu row renders as template")
+        let tintedKey = p.menus.imageKey(of: rowView)
+        XCTAssertNotEqual(untintedKey, tintedKey, "imageKey changes when tint_color toggles template mode")
+
+        p.apply(wireBatch([["op": "style", "id": 4, "style": ["tint_color": NSNull()]]]))
+        XCTAssertEqual(try actionImage().renderingMode, .alwaysOriginal, "null tint_color is treated as untinted")
+        XCTAssertEqual(p.menus.imageKey(of: rowView), untintedKey)
+
+        p.apply(wireBatch([["op": "props", "id": 4, "set": ["imageSource": "symbol:sf/square.and.arrow.up", "symbolName": "square.and.arrow.up"], "clear": []]]))
+        XCTAssertNotNil(p.menus.image(of: rowView), "symbol row resolves its SF Symbol")
+        let symbolKeyUntinted = p.menus.imageKey(of: rowView)
+        p.apply(wireBatch([["op": "style", "id": 4, "style": ["tint_color": [28, 32, 36, 255]]]]))
+        XCTAssertEqual(p.menus.imageKey(of: rowView), symbolKeyUntinted, "symbol imageKey ignores raster tint_color")
     }
 }
 #endif

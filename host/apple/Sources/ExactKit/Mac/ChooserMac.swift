@@ -176,15 +176,11 @@ extension MenuHost {
         presenter?.press(node.id, fromNativeMenu: true)
     }
 
-    /// A row's item image: its symbol, custom or native (LLP 1069.011.000
-    /// D5), else its `img` — a provider's own icon — once that has loaded.
-    /// The menu reads what the hidden row already holds; opening it never
-    /// fetches, and an image still loading is no image until the next open.
     enum MenuImageKey: Equatable {
         case none
         case symbol(String)
         case viewImage(ObjectIdentifier?)
-        case raster(ObjectIdentifier)
+        case raster(ObjectIdentifier, template: Bool)
     }
     /// Identity of what `image(of:)` draws, so callers that run every batch
     /// can skip allocating a fresh `NSImage` and redrawing unchanged items.
@@ -193,20 +189,28 @@ extension MenuHost {
         if let symbol = row.face?.symbol { return .symbol(symbol) }
         guard !row.isNativeButton, let img = Self.firstImage(in: row) else { return .none }
         if img.imageSource?.hasPrefix("symbol:") == true { return .viewImage(img.image.map(ObjectIdentifier.init)) }
-        return img.raster.map { .raster(ObjectIdentifier($0.image.image)) } ?? .none
+        return img.raster.map { .raster(ObjectIdentifier($0.image.image), template: Self.isTemplateRaster(img)) } ?? .none
     }
+    /// A row's item image: its symbol, custom or native (LLP 1069.011.000
+    /// D5), else its `img` — a provider's own icon, or a template when
+    /// `-exact-tint-color` is set (LLP 1011 §3) — once that has loaded.
+    /// The menu reads what the hidden row already holds; opening it never
+    /// fetches, and an image still loading is no image until the next open.
     func image(of row: NodeView) -> NSImage? {
         guard row.isButton else { return nil }
         if let symbol = row.face?.symbol { return FaceSymbol.image(symbol) }
         guard !row.isNativeButton, let img = Self.firstImage(in: row) else { return nil }
         if img.imageSource?.hasPrefix("symbol:") == true { return img.image }
-        return img.raster.map { Self.rowImage($0.image.image) }
+        return img.raster.map { Self.rowImage($0.image.image, template: Self.isTemplateRaster(img)) }
     }
     /// A menu item's image is 16 points: fit the bitmap in it, keeping its ratio.
-    static func rowImage(_ bitmap: CGImage) -> NSImage {
+    /// Template rasters leave their ink to AppKit.
+    static func rowImage(_ bitmap: CGImage, template: Bool) -> NSImage {
         let side: CGFloat = 16, natural = CGSize(width: bitmap.width, height: bitmap.height)
         let scale = min(side / max(natural.width, 1), side / max(natural.height, 1))
-        return NSImage(cgImage: bitmap, size: NSSize(width: natural.width * scale, height: natural.height * scale))
+        let image = NSImage(cgImage: bitmap, size: NSSize(width: natural.width * scale, height: natural.height * scale))
+        image.isTemplate = template
+        return image
     }
 }
 #endif
