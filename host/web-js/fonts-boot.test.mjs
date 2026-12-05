@@ -323,6 +323,36 @@ test("a page's one-time work runs in a task before the first render's, and in th
   } finally { await browser?.close(); server?.stop(true); rmSync(dir, { recursive: true, force: true }); }
 }, 120000);
 
+// GitHub #2652. A plan that reads the viewport reads the keyboard's height as it starts (facts.js `layoutFacts`), which
+// brings layout up to date: after a served page's sheet is swapped for the plan's, that is the whole page's restyle.
+// The read is made once ahead, so the restyle is that task's and the first render's own read finds it done.
+const KEYS = [
+  'routes nav',
+  '  home "/" render=build activate=idle',
+  'shape Viewport',
+  '  width: number',
+  'component App',
+  '  resource viewport = exactViewport() as shape Viewport',
+  '  view',
+  '    text `${viewport.width}` testId="width"',
+  '',
+].join('\n');
+
+test("a page that reads the viewport reads the keyboard's height in a task before the first render's", async () => {
+  if (webCompiler().cmd === 'cargo') throw new Error('build the compiler first: cargo build -p exact-web-js');
+  const dir = await built(KEYS, false, null);
+  let browser, server;
+  try {
+    browser = await suiteBrowser();
+    server = serve(dir, null);
+    const reader = await steps(browser, server.url.href, () => {
+      const height = Object.getOwnPropertyDescriptor(VisualViewport.prototype, 'height');
+      Object.defineProperty(VisualViewport.prototype, 'height', { ...height, get() { __order.push('keys'); return height.get.call(this); } });
+    });
+    expect(reader.before).toEqual(['keys', 'post', 'task', 'keys']);
+  } finally { await browser?.close(); server?.stop(true); rmSync(dir, { recursive: true, force: true }); }
+}, 120000);
+
 // A page whose language tables are files stops waiting for its sheet at the language deadline, which an entry that
 // runs late finds already past (language-assets.js `launchLanguage`). The one-time work keeps its own task then.
 test("a page past its language deadline does its one-time work in a task before the first render's", async () => {

@@ -608,6 +608,10 @@ const auth = tsGrantSet.entries.some(([, source]) => ['auth.session', 'auth.appl
 const exportedNames = captured?.facts.exported ?? [];
 // A plan with no route rendered at build, per request or cached, nor a not-found one, is only served its shell (serve.rs).
 const { planRouteTable } = await import('../web/serve.mjs'), planRoutes = planRouteTable(readFileSync(planFile)), documents = planRoutes.some(r => r.notfound || r.render !== 'client');
+// A plan that reads the viewport reads the keyboard's height as its first render starts (facts.js `layoutFacts`), which
+// brings layout up to date: after a served page's sheet is swapped for the plan's, that is the whole page's restyle.
+// The read is made once ahead, so the restyle is that task's. The safe-area probe, where the plan has one, is such a read.
+if (documents && Object.hasOwn(sources, 'exactViewport') && !once.includes('environment')) once.push('keyboardInset');
 const seamLazy = production && ts && !existsSync(resolve(gen, 'sends.flag')) && !rust && !pageModules && !auth
   && !['tools', 'overlay', 'draw'].some(name => exportedNames.includes(name)) && !args.includes('--inline') && opt('--render') !== 'none'
   && JSON.parse(readFileSync(resolve(gen, 'pages.json'), 'utf8')).length > 0;
@@ -616,7 +620,7 @@ writeFileSync(resolve(gen, 'main.js'), [
   ...(ts || rustLinked ? ["import './store.js';"] : []), // the store's persistence, for the only code that uses it
   ...(!ts && rustLinked ? ["import { canvasCommitted } from './rt.js'; import { rt as Link } from './rt-link.js'; Link.canvasCommitted = canvasCommitted;"] : []), // a Rust request's canvas capture (admission.js; ts-link.js for app.ts)
   ...(rustHost.clock ? ["import './rust-link.js';"] : []), // what answers the clock and the seed a Rust module imports (rust-host.js)
-  `import app, { sources, wait${symbolsFirst ? ', first' : ''} } from './app.js';`, ...(once.includes('environment') ? ["import { environment } from './navigation.js';"] : []),
+  `import app, { sources, wait${symbolsFirst ? ', first' : ''} } from './app.js';`, ...(once.some(piece => piece !== 'reportPlace') ? [`import { ${once.filter(piece => piece !== 'reportPlace')} } from './navigation.js';`] : []),
   ...(devReload ? ["import { prepareDev } from './checkpoint.js';", "const finishDev = prepareDev();"] : []),
   ...(files ? ["import './files.js';"] : []),
   ...(soundTable ? [`import { install as sounds } from './sounds.js'; sounds(${soundTable});`] : []),
