@@ -16,6 +16,7 @@ ruling, and then those that wait for a device or for a Windows or Android sessio
 ## New
 
 
+
 - Apple hosts honour authored press timing (LLP 1061 D7 Timing, item 7), taking the node's list and `:active`'s from the first commit; then delete the warning's Apple row (#3306).
 - **A computed `transition` timing that is the only row in `:active` is not validated on the web JS target** (#3306, 2026-12-05; `host/web-js/src/rows.rs:695`). `StyleId::PressTransition` emits no validation when `has_press` is false, so an invalid computed timing in a timing-only `:active` block produces no JS journal entry while the wasm runner still journals it; validate the computed timing independently of whether the node carries press paint.
 - **A custom press whose base `transition` comes only from a matching `@media` rule omits `--exact-press-timing`** (#3306, 2026-12-05; `host/web-js/src/media.rs:161`). `css_text_relative` formats only the `@media` `patch` without the node's press rows, so the web glue falls back to 120 ms instead of using the matched rule's release timing.
