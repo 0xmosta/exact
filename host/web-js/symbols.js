@@ -176,7 +176,7 @@ function appSource(e, v) {
       .finally(() => inflight.n--);
   }, (e.$appMountKey ??= {}));
 }
-function refresh(targets) {
+function refresh(targets, later) {
   if (typeof window === "undefined" || globalThis.__exactRender) return; // the render host's document answers no query and computes no style; the page's glue sizes its symbols
   const symbols = [], rasters = [];
   for (const el of targets ?? Images) {
@@ -221,7 +221,7 @@ function refresh(targets) {
   });
   for (const [el, fit, position] of fits) { el.style.setProperty("--exact-symbol-fit", fit); el.style.setProperty("--exact-symbol-position", position); }
   // A symbol's new intrinsic size can change the space its raster siblings have.
-  tintPass(rasters, ScaleDown);
+  if (!later?.(rasters)) tintPass(rasters, ScaleDown);
   // Discard style writes made by refresh() itself so syncSymbolPlaceholder refits do not self-trigger.
   taken();
 }

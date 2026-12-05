@@ -221,12 +221,17 @@ if (process.argv.includes('--stress-url')) {
 // `visit_`); page-checkpoint.js and the shell's sheet hold a line each beside them: the starter's two were raised by
 // 71 and 70 B, RealWorld's by 147 and 143 B and Caltrain's by 48 and 18 B. Hello and the video player link none of
 // it and measured the same. These six moved by the two changes' own difference.
+// After the commit that adopts a served page, symbols.js's pass hands its tinted rasters to the frame, and a
+// microtask asked for before that commit ended leaves the rasters' pass to its frame (refs expo/exact#2652;
+// image-pass.js `Served`, `later`): the starter's two were raised by 48 and 56 B, RealWorld's by 33 and 101 B and
+// Caltrain's by 47 and 15 B. Hello's and the video player's did not change. These six moved by that change's own
+// difference.
 const JS_TARGET_BYTES = {
   hello: { target: 14 * 1024, entry: 10754, eager: 10754 },
-  starter: { target: 45 * 1024, entry: 58554, eager: 72462 },
-  realworld: { target: 45 * 1024, entry: 79767, eager: 102614 },
+  starter: { target: 45 * 1024, entry: 58602, eager: 72518 },
+  realworld: { target: 45 * 1024, entry: 79800, eager: 102715 },
   'video-player': { target: 17 * 1024, entry: 35257, eager: 44091 },
-  caltrain: { target: 25 * 1024, entry: 74191, eager: 111944 },
+  caltrain: { target: 25 * 1024, entry: 74238, eager: 111959 },
 };
 
 const brotli = (b) => brotliCompressSync(b, { params: { [constants.BROTLI_PARAM_QUALITY]: 11, [constants.BROTLI_PARAM_SIZE_HINT]: b.length } }).length;

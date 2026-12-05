@@ -176,13 +176,14 @@ const app = ({ n = 0, named = false, drawn = false, second = false, routes = '' 
       image (n == 2 ? ${named ? '"symbol:share"' : '`${scheme}:share`'} : ${second ? 'n == 1 ? "assets/b.svg" : ' : ''}"assets/a.svg") width=16 height=16 alt="" load=loaded testId="pic"
       text \`\${loads}\` testId="loads"${drawn ? '\n      image "symbol:heart" width=16 height=16 alt=""' : ''}
 `;
-function build(name, contract, render) {
+function build(name, contract, render, assets = {}) {
   if (webCompiler().cmd === 'cargo') throw new Error('build the compiler first: cargo build -p exact-web-js');
   mkdirSync(resolve(ROOT, 'target'), { recursive: true });
   const dir = mkdtempSync(resolve(ROOT, `target/image-source-${name}-`)), dist = resolve(dir, 'dist');
   made.push(dir);
   mkdirSync(resolve(dir, 'assets'));
   for (const name of ['a', 'b']) writeFileSync(resolve(dir, `assets/${name}.svg`), '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect width="16" height="16"/></svg>');
+  for (const [file, text] of Object.entries(assets)) writeFileSync(resolve(dir, 'assets', file), text);
   writeFileSync(resolve(dir, 'app.json'), JSON.stringify({ name: 'Image Source', app: { id: `test.image-source.${name}`, name: 'Image Source' }, host: { web: {} } }));
   writeFileSync(resolve(dir, 'app.contract'), contract);
   const built = spawnSync(process.execPath, ['host/web-js/build.mjs', `image-source-${name}`, '--out', dist, '--render', render], { cwd: ROOT, env: { ...process.env, EXACT_APP_DIR: dir }, encoding: 'utf8' });
@@ -540,22 +541,42 @@ for (const engine of ['chromium', 'webkit']) engineTest[engine](`${engine}: a pa
 
 // GitHub #2652: what the pictures cost a served page's start. The build tells the pass which classes tint and which
 // pictures a rule can fit by their box (symbols.rs `Sheet`), so the page reads no rule of its sheets; and the pass
-// that follows the adopting commit waits for the frame, so the start's task reads no picture's computed style. (The
+// over the tinted pictures that follows the adopting commit waits for the frame, so the start's task reads none's
+// computed style. `plain`'s mask is its class's and a class's rule can fit `boxed` by its box; `own`, whose source is
+// bound and whose mask is its own, is read only because a breakpoint's rule can fit it (image-pass.js `unfit`). (The
 // `load` handler is what starts the page before a reader's input.)
-const SERVED_RASTERS = `${ROUTES}component App
+const servedRasters = ({ before = '', after = '', states = '' } = {}) => `${ROUTES}component App
   state loads = 0
-  action loaded
+  state other = false
+${states}  action loaded
     loads = loads + 1
   view
     column
-      image "assets/a.svg" width=80 height=40 -exact-tint-color="#ff0000" load=loaded testId="plain"
+${before}      image "assets/a.svg" width=80 height=40 -exact-tint-color="#ff0000" load=loaded testId="plain"
       image "assets/a.svg" width=80 height=40 object-fit="scale-down" -exact-tint-color="#ff0000" testId="boxed"
-`;
-let servedRasters;
-for (const engine of ['chromium', 'webkit']) engineTest[engine](`${engine}: a served page's tinted pictures are fitted in the frame after it is adopted, and no sheet's rules are read`, async () => {
-  const dist = (servedRasters ??= build('served-rasters', SERVED_RASTERS, 'js')), server = serve(dist), browser = await suiteBrowser(engine);
+      image (other ? "assets/b.svg" : "assets/bar.svg") width=80 height=40 -exact-tint-color="#ff0000" testId="own"
+        @media (min-width: 600px)
+          object-fit="scale-down"
+${after}`;
+const SERVED = {
+  'no symbol': [servedRasters(), ['plain', 'boxed', 'own']],
+  // The symbol links symbols.js into the entry, whose pass reads every tinted raster with its symbols.
+  'a symbol in an arm it does not show': [servedRasters({ after: '      if other\n        image "symbol:share" width=16 height=16 alt=""\n' }), ['plain', 'boxed', 'own']],
+  // The first row is not as the plan projects it, so the list builds it afresh while the page is adopted
+  // (mount.js `adoptRow`), and its picture is the first to ask for the pass.
+  'a row built afresh as the page is adopted': [servedRasters({ states: '  state rows = [1, 2, 3]\n', before: `      list virtualized=true height=100 appearance="none"
+        for row in rows key=row
+          image (other ? "assets/b.svg" : "assets/bar.svg") width=80 height=20 object-fit="scale-down" -exact-tint-color="#ff0000" testId="row"
+` }), ['row', 'plain', 'boxed', 'own'], html => html.replace(/(role="listitem"[^>]*>)/, '$1<i></i>')],
+};
+const servedDists = {};
+for (const [what, [contract, read, served = html => html]] of Object.entries(SERVED)) for (const engine of ['chromium', 'webkit']) engineTest[engine](`${engine}: a served page's tinted pictures are fitted in the frame after it is adopted, and no sheet's rules are read (${what})`, async () => {
+  const dist = (servedDists[what] ??= build(`served-${Object.keys(SERVED).indexOf(what)}`, contract, 'js', { 'bar.svg': '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="10" viewBox="0 0 40 10"><rect width="40" height="10"/></svg>' }));
+  const index = resolve(dist, 'index.html'), html = readFileSync(index, 'utf8');
+  if (served(html) !== html) writeFileSync(index, served(html));
+  const server = serve(dist), browser = await suiteBrowser(engine);
   try {
-    const page = await browser.newPage(), errors = [];
+    const page = await browser.newPage({ viewport: { width: 800, height: 900 } }), errors = [];
     page.on('pageerror', error => errors.push(String(error)));
     await page.addInitScript(() => {
       // Each read of a picture's computed style in order, by whether a frame's callback made it; and each read of a
@@ -563,7 +584,7 @@ for (const engine of ['chromium', 'webkit']) engineTest[engine](`${engine}: a se
       globalThis.reads = []; globalThis.rules = 0;
       let inFrame = false;
       const computed = window.getComputedStyle, frame = window.requestAnimationFrame;
-      window.getComputedStyle = function (el, ...rest) { if (el?.localName === 'img') reads.push(`${el.dataset.testid} ${inFrame ? 'frame' : 'task'}`); return computed.call(this, el, ...rest); };
+      window.getComputedStyle = function (el, ...rest) { if (el?.localName === 'img' && el.dataset.testid) reads.push(`${el.dataset.testid} ${inFrame ? 'frame' : 'task'}`); return computed.call(this, el, ...rest); };
       window.requestAnimationFrame = f => frame.call(window, t => { inFrame = true; try { f(t); } finally { inFrame = false; } });
       const sheet = Object.getOwnPropertyDescriptor(CSSStyleSheet.prototype, 'cssRules');
       Object.defineProperty(CSSStyleSheet.prototype, 'cssRules', { ...sheet, get() { rules++; return sheet.get.call(this); } });
@@ -573,12 +594,18 @@ for (const engine of ['chromium', 'webkit']) engineTest[engine](`${engine}: a se
     await twoFrames(page);
     const seen = await page.evaluate(() => ({
       first: [...new Set(reads.slice(0, reads.findIndex(read => !read.endsWith(' frame')) >>> 0))], rules,
-      fitted: !!document.querySelector('[data-testid="boxed"]').style.getPropertyValue('--exact-tint-fit'),
-      masks: [...document.images].map(i => i.style.getPropertyValue('mask-image')),
+      masks: ['plain', 'boxed'].map(id => document.querySelector(`[data-testid="${id}"]`).style.getPropertyValue('mask-image')),
     }));
-    // The reads that come before any task's are the first pass's, of both pictures: one whose mask is its class's
-    // and one a rule can fit by its box (image-pass.js `unfit`). A later task's read, such as the one a picture's
+    // The reads that come before any task's are the first pass's. A later task's read, such as the one a picture's
     // `load` makes, is not the start's.
-    expect([engine, seen, errors]).toEqual([engine, { first: ['plain frame', 'boxed frame'], rules: 0, fitted: true, masks: ['', ''] }, []]);
+    expect([engine, seen, errors]).toEqual([engine, { first: read.map(id => `${id} frame`), rules: 0, masks: ['', ''] }, []]);
+    // The 40 by 10 file in an 80 by 40 box keeps its own size where a rule makes it `scale-down`, and fills the box
+    // on the other side of the breakpoint.
+    const size = async () => { await twoFrames(page); return page.evaluate(() => getComputedStyle(document.querySelector('[data-testid="own"]')).maskSize); };
+    expect([engine, await size()]).toEqual([engine, 'auto']);
+    await page.setViewportSize({ width: 500, height: 900 });
+    expect([engine, await size()]).toEqual([engine, '100% 100%']);
+    await page.setViewportSize({ width: 800, height: 900 });
+    expect([engine, await size()]).toEqual([engine, 'auto']);
   } finally { await browser.close(); server.stop(true); }
 }, 90000);

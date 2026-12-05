@@ -113,7 +113,7 @@ export function runFullRefresh() {
   const liveObserver = !!Root && typeof Observer?.takeRecords === "function";
   RefreshAll = false; Dirty.clear(); PendingConnect.clear();
   if (liveObserver) for (const el of Images) if (!el.isConnected) PendingConnect.add(el);
-  Refresh();
+  Refresh(undefined, later);
 }
 function flush() {
   Pending = false;
@@ -130,7 +130,7 @@ function flush() {
     for (const el of Dirty) if (el.isConnected) targets.push(el); else PendingConnect.add(el);
     Dirty.clear();
     if (!targets.length) return;
-    Refresh(targets);
+    Refresh(targets, later);
   }
 }
 // Whether the pass waits for the next frame's callbacks, where its read of computed style is the frame's own style
@@ -144,14 +144,17 @@ function flush() {
 // agent's clock, whose jump expects the pass within it, and one in a hidden document, which gets no frame. A pass
 // that draws symbols writes a symbol's placeholder, which sizes the symbol in that frame only where an image has a
 // `data:` source's size by the next microtask checkpoint, as Chromium's has; WebKit loads it in a later task, so
-// there no such pass waits. The rasters' pass (`plain`) writes none, and waits in every engine. It also waits after
-// the commit that adopts a served page, whatever task that is: the reader has seen those pictures as the document
-// fits them since it was painted, so a paint before the pass shows nothing new, and the start's task reads no style
-// for them (GitHub #2652).
-let Framed = 0, Sized;
+// there no such pass waits. The rasters' pass (`plain`) writes none, and waits in every engine.
+// Tinted rasters also wait after the commit that adopts a served page (`Served`), whatever task that is: the reader
+// has seen those pictures as the document fits them since it was painted, so a paint before the pass shows nothing
+// new, and the start's task reads no style for them (GitHub #2652). The rasters' pass waits whole, and a microtask
+// asked for before that commit ended (by a picture in a row the list builds afresh, outside the adoption) leaves the
+// pass to its frame; symbols.js's pass, which cannot wait, hands its rasters to the frame (`later`).
+let Framed = 0, Sized, Served = false;
 function framed() {
   if (!Images.size || rt.clock.agent || document.visibilityState !== "visible") return false;
-  if (Framed || Refresh.plain && rt.adopting()) return true;
+  if (rt.adopting()) Served = true;
+  if (Framed || Served && Refresh.plain) return true;
   const e = globalThis.event;
   if (!(e instanceof UIEvent) || e instanceof FocusEvent || !e.isTrusted && !rt.isInputClick(e)) return false;
   if (Refresh.plain) return true;
@@ -162,14 +165,26 @@ function framed() {
   }
   return Sized;
 }
+const frame = () => { Framed ||= requestAnimationFrame(() => { Framed = 0; Served = false; flush(); }); };
+/** Given to the pass with its targets. symbols.js's asks it before it reads its tinted `rasters`: true where they
+ * wait for the frame instead (`Served`). */
+function later(rasters) {
+  if (!Served || !rasters.length) return false;
+  for (const el of rasters) Dirty.add(el);
+  frame();
+  return true;
+}
 function schedule() {
   if (typeof window === "undefined" || globalThis.__exactRender) return Refresh?.();
-  if (framed()) { Framed ||= requestAnimationFrame(() => { Framed = 0; flush(); }); return; }
+  if (framed()) return frame();
   if (Pending) return;
   Pending = true;
   // After runs before navigation projection and queued root-font commands.
   // A microtask reads their final styles without waiting on a visible frame.
-  queueMicrotask(flush);
+  queueMicrotask(() => {
+    if (Served && Framed && Refresh.plain) Pending = false;
+    else { flush(); Served = false; }
+  });
 }
 function scheduleAll() {
   RefreshAll = true;
