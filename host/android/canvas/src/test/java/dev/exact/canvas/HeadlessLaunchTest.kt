@@ -1038,7 +1038,8 @@ class HeadlessLaunchTest {
             //     (a) lone cold store-drain-pending timeout -> deleted + live write appears before DELETE/retry;
             //     (b) stranded 0-byte app-revision timeout -> replaced cleanly while retry waits -> live write appears;
             //     (c) cold orphan store-write-pending timeout -> unlinked or atomically replaced by new inode -> retry skips it;
-            //     (d) live allowOrphanWriteRepair predicate returning false skips drainStore even when writePending exists.
+            //     (d) observer reinstall closes stale fd pin immediately and resets exhaustion for z:0 -> z:0 replacement dirs;
+            //     (e) live allowOrphanWriteRepair predicate returning false skips drainStore even when writePending exists.
             // (a) Lone cold store-drain-pending must never enable orphan write repair.
             WidgetStateWatch.resetForTests()
             WidgetStateWatch.testHandlerOverride = android.os.Handler(Looper.getMainLooper())
@@ -1154,18 +1155,38 @@ class HeadlessLaunchTest {
             main.idleFor(java.time.Duration.ofSeconds(35))
             assertEquals("DELETE of cold orphan with non-empty app-revision clears waiting retry before live write", 1, deletedOrphanAttempts)
 
-            // (d) Observer reinstall (MOVE_SELF/DELETE_SELF) closes any stale fd pin and immediately reconciles a
-            //     deferred 0-byte app-revision present in the replacement directory without waiting for another event.
+            // (d) Observer reinstall (MOVE_SELF/DELETE_SELF) closes any stale fd pin immediately (even before
+            //     reconciliation runs and while a write marker exists), resets exhaustion for the replacement
+            //     directory (z:0 -> z:0), and reconciles a deferred 0-byte app-revision without waiting for events.
             WidgetStateWatch.resetForTests()
             WidgetStateWatch.testHandlerOverride = android.os.Handler(Looper.getMainLooper())
             writePending.delete(); drainPending.delete(); appRev.delete(); lastBroadcastRev.delete()
             writePending.writeText("old-before-move-self")
             appRev.writeText("")
-            var moveSelfAttempts = 0
+            var moveSelfPinAttempts = 0
+            Host.storeDrainResult = { moveSelfPinAttempts++; false }
+            WidgetStateWatch.start(app)
+            main.idle()
+            main.idleFor(java.time.Duration.ofSeconds(60))
+            assertEquals(5, moveSelfPinAttempts)
+            assertTrue("pin active before directory move", WidgetStateWatch.isOrphanWritePinnedForTests())
+            // Keep writePending on disk and check pin BEFORE main.idle() so the close must come from handleObserverInvalidated itself.
+            WidgetStateWatch.handleObserverInvalidated(app, dir)
+            assertFalse("handleObserverInvalidated must close stale orphan fd pin immediately before reconciliation", WidgetStateWatch.isOrphanWritePinnedForTests())
+            main.idle()
+            assertEquals("replacement directory write marker must not be drained after pin closed", 5, moveSelfPinAttempts)
+
+            // z:0 -> z:0 across directory replacement: old directory exhausts on 0-byte app-revision (key "z:0"),
+            // then replacement directory also has only 0-byte app-revision; reinstall resets exhaustion and repairs it.
+            WidgetStateWatch.resetForTests()
+            WidgetStateWatch.testHandlerOverride = android.os.Handler(Looper.getMainLooper())
+            writePending.delete(); drainPending.delete(); appRev.delete(); lastBroadcastRev.delete()
+            appRev.writeText("")
+            var z0Attempts = 0
             Host.storeDrainResult = {
-                moveSelfAttempts++
-                if (moveSelfAttempts >= 6) {
-                    appRev.writeText("rev-after-move-self")
+                z0Attempts++
+                if (z0Attempts >= 6) {
+                    appRev.writeText("rev-after-z0-move-self")
                     true
                 } else {
                     false
@@ -1174,16 +1195,11 @@ class HeadlessLaunchTest {
             WidgetStateWatch.start(app)
             main.idle()
             main.idleFor(java.time.Duration.ofSeconds(60))
-            assertTrue("pin active before directory move", WidgetStateWatch.isOrphanWritePinnedForTests())
-            // Simulate directory moved aside and replacement directory containing only a 0-byte app-revision.
-            writePending.delete()
-            appRev.writeText("")
-            val beforeMoveSelf = moveSelfAttempts
+            assertEquals("old directory exhausts on z:0 at 5 attempts", 5, z0Attempts)
             WidgetStateWatch.handleObserverInvalidated(app, dir)
             main.idle()
-            assertFalse("observer reinstall must close stale orphan fd pin", WidgetStateWatch.isOrphanWritePinnedForTests())
-            assertEquals("observer reinstall must trigger deferred 0-byte app-revision repair", beforeMoveSelf + 1, moveSelfAttempts)
-            assertEquals("rev-after-move-self", appRev.readText().trim())
+            assertEquals("observer reinstall must reset z:0 exhaustion and repair replacement dir", 6, z0Attempts)
+            assertEquals("rev-after-z0-move-self", appRev.readText().trim())
 
             // (e) Live allowOrphanWriteRepair predicate returning false skips Exact.drainStore even while writePending exists.
             writePending.writeText("still-on-disk")

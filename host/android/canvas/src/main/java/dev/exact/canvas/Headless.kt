@@ -399,13 +399,26 @@ internal object WidgetStateWatch {
         orphanWriteFileKey = null
     }
 
+    private fun openReadNoFollow(file: java.io.File): java.io.FileInputStream? {
+        try {
+            val flags = android.system.OsConstants.O_RDONLY or android.system.OsConstants.O_NOFOLLOW
+            if (flags != 0) {
+                val fd = android.system.Os.open(file.path, flags, 0)
+                if (fd != null) return java.io.FileInputStream(fd)
+            }
+        } catch (_: android.system.ErrnoException) {
+            return null
+        } catch (_: Throwable) {
+            // Host JVM / Robolectric where android.system.Os.open is unimplemented.
+        }
+        return runCatching { java.io.FileInputStream(file) }.getOrNull()
+    }
+
     private fun pinColdWriteOrphanLocked(file: java.io.File) {
         closeOrphanWritePinLocked()
-        if (!file.exists()) return
-        if (runCatching { java.nio.file.Files.isSymbolicLink(file.toPath()) }.getOrDefault(true)) return
-        // Open the descriptor first so the inode is pinned before any identity check, then confirm the open
-        // fd's fstat identity matches lstat on the path so a concurrent replacement is never adopted.
-        val fis = runCatching { java.io.FileInputStream(file) }.getOrNull() ?: return
+        // Make opening the descriptor (O_NOFOLLOW on Android) the very first filesystem operation so the inode
+        // is pinned immediately, then confirm fstat(fd) == lstat(path) and regular-file type.
+        val fis = openReadNoFollow(file) ?: return
         val fdKey = fdKeyOf(fis.fd, file)
         val curKey = pathKeyOf(file)
         if (fdKey != null && curKey != null && fdKey == curKey) {
@@ -671,6 +684,7 @@ internal object WidgetStateWatch {
                 observer?.stopWatching()
                 observer = null
                 closeOrphanWritePinLocked()
+                reconcileExhaustedKey = null
                 if (!hasZeroRev(dir)) clearOrphanRepairLocked()
                 installObserverLocked(app)
                 true
@@ -678,7 +692,7 @@ internal object WidgetStateWatch {
         }
         if (replaced) {
             dispatchBroadcastNow(app)
-            triggerDrainReconcileIfNeeded(app, dir, useOrphanIfNeeded = true)
+            triggerDrainReconcileIfNeeded(app, dir, useOrphanIfNeeded = true, wakeWaiting = true)
         }
     }
 
