@@ -64,6 +64,18 @@ pub(crate) fn resolve(
     app_root: &Path,
     consulted: &mut Vec<PathBuf>,
 ) -> Result<Resolved, Refusal> {
+    resolve_with(spec, dir, from, app_root, None, consulted)
+}
+
+/// [`resolve`], also admitting `Origin::App` targets inside `real` (LLP 1091 D9).
+pub(crate) fn resolve_with(
+    spec: &str,
+    dir: &Path,
+    from: &Origin,
+    app_root: &Path,
+    real: Option<&Path>,
+    consulted: &mut Vec<PathBuf>,
+) -> Result<Resolved, Refusal> {
     if spec.starts_with("exact:") {
         return BUILTINS
             .iter()
@@ -85,7 +97,7 @@ pub(crate) fn resolve(
             });
     }
     if spec.starts_with("./") || spec.starts_with("../") {
-        return relative(spec, dir, from, app_root, consulted);
+        return relative(spec, dir, from, app_root, real, consulted);
     }
     if spec.starts_with('/') || spec.contains('\\') || spec.is_empty() {
         return Err((
@@ -117,6 +129,7 @@ fn relative(
     dir: &Path,
     from: &Origin,
     app_root: &Path,
+    real: Option<&Path>,
     consulted: &mut Vec<PathBuf>,
 ) -> Result<Resolved, Refusal> {
     let Some(root) = from.root(app_root) else {
@@ -136,14 +149,16 @@ fn relative(
         ));
     }
     let target = dir.join(spec);
+    let app = *from == Origin::App;
+    let inside = |p: &Path| p.starts_with(root) || (app && real.is_some_and(|r| p.starts_with(r)));
     // Watched by the path written (without its `.` segments, as watchers
     // name it): creating it, or retargeting a link there, builds again.
     // Both ways a watcher may name it: folded, as Node's `resolve` folds
     // `..`, and as written, through any link before the `..`. A folded path
-    // that leaves the root names no file of this program (a link before the
-    // `..` led back inside), so it is not recorded.
+    // outside what `inside` admits names no file of this program (a link
+    // before the `..` led back inside), so it is not recorded.
     let folded = lexical(&target);
-    if folded.starts_with(root) {
+    if inside(&folded) {
         consulted.push(folded);
     }
     consulted.push(
@@ -158,7 +173,7 @@ fn relative(
             format!("{}: {e}", target.display()),
         )
     })?;
-    if !key.starts_with(root) {
+    if !inside(&key) {
         let what = match from {
             Origin::Package { name, .. } => format!("the package `{name}`"),
             _ => "the app directory".to_owned(),

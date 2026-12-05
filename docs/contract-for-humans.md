@@ -148,7 +148,9 @@ app-wide, like CSS's `@font-face`.
 A `use` names one of three things:
 
 - a file of the app: `./parts.contract`, or `../lib/row.contract`, as long as
-  it stays inside the app's directory;
+  it stays inside the app's directory (or, when the entry is a symlink whose
+  real path lies outside it, inside either that directory or the directory the
+  entry's real file is in);
 - a built-in: `use Activity from "exact:motion"` is the one app-wide timeline
   for loading indicators, so every spinner keeps one rhythm;
 - a package: `use Card from "@acme/ui"` reads an installed package's

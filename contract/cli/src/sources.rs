@@ -16,7 +16,7 @@ pub use tail::GraphBase;
 
 pub(crate) use refused::Refused;
 
-use crate::resolve::{resolve, Origin};
+use crate::resolve::{resolve_with, Origin};
 use crate::CompileError;
 use contract_lower::motion;
 use contract_syntax::scope::{rescope, Elsewhere, Kind, Scope};
@@ -208,6 +208,7 @@ pub(crate) fn read_all(path: &Path, src: &str, app_root: &Path) -> Sources {
     let mut loader = Loader::new(app_root, path, path.to_path_buf(), src, &root_key);
     loader.keep_going = true;
     let _ = loader.load_source(&root_key, src, 0);
+    let _ = loader.name_sources(&root_key);
     loader.sources
 }
 
@@ -230,6 +231,7 @@ impl Loader<'_> {
             .load_entries(&root_key, src, frame)
             .and_then(|()| self.load_data_packages())
             .and_then(|()| self.load_view_packages())
+            .and_then(|()| self.name_sources(&root_key))
         {
             return Err(resolve(&self.sources, all));
         }
@@ -555,7 +557,7 @@ pub fn code_beside(root: &Path) -> bool {
     })
 }
 
-use home::{home, linked_home, named_home};
+use home::{home, Root};
 pub(crate) use uses::{apply as apply_uses, unreached, use_fixes};
 
 /// One source a compilation reads (LLP 1091 D10).
@@ -614,6 +616,8 @@ pub(crate) fn graph_base(
     let loaded = loader
         .load_entries(&root_key, src, frame)
         .and_then(|()| loader.load_rust_data_packages());
+    let named = loader.name_sources(&root_key);
+    let loaded = loaded.and(named);
     // The components' params (LLP 1121 D15), named as the build names them
     // (an icon param naming another): an icon param's SVG is read too.
     for unit in &mut loader.units {
@@ -684,9 +688,8 @@ struct Unit {
 
 struct Loader<'a> {
     app_root: &'a Path,
-    /// The root file as it was named: one linked into the app's tree is
-    /// named where the link sits ([`linked_home`]).
-    root_given: PathBuf,
+    /// The entry as named and, when linked out of `app_root`, its real directory.
+    root: Root,
     /// The unit whose first component runs. Source zero always owns the app.
     entry: usize,
     sources: Sources,
@@ -722,7 +725,7 @@ impl<'a> Loader<'a> {
     fn new(app_root: &'a Path, path: &Path, first: PathBuf, src: &str, root_key: &Path) -> Self {
         Loader {
             app_root,
-            root_given: path.to_path_buf(),
+            root: Root::new(path, root_key, app_root),
             entry: 0,
             sources: Sources {
                 frame_components: None,
@@ -792,7 +795,7 @@ impl Loader<'_> {
         } else {
             contract_syntax::parse_source_partial
         };
-        let mut file = match parse(src, source_id) {
+        let file = match parse(src, source_id) {
             Ok(file) => file,
             Err(partial) => {
                 let sources = &self.sources;
@@ -809,43 +812,6 @@ impl Loader<'_> {
                 }
             }
         };
-        // Each component's identity, its file relative to its root and its
-        // name (LLP 1121 D15): what its params are named by.
-        let origin = &self.sources.origins[source_id as usize];
-        let found = named_home(path, origin, self.app_root);
-        let linked = || match source_id {
-            0 => linked_home(&self.root_given, origin, self.app_root).map(|h| (h, None)),
-            _ => None,
-        };
-        let Some((home, owner)) = found.or_else(linked) else {
-            // `link` refuses it at the `use` first; this is the backstop.
-            let span = Span {
-                source_id,
-                ..Default::default()
-            };
-            let name = match origin {
-                Origin::Package { name, .. } => name.as_str(),
-                _ => "",
-            };
-            return Err(vec![name_error(UNNAMED, unnamed(name), span)]);
-        };
-        // A package's components know their package, whose `assets/` a
-        // literal icon default reads (stage 13): the named package their
-        // identity names, vendored ones included (round 2, Astra 1).
-        let (package, root) = match owner {
-            Some((name, dir)) => (Some(name), Some(dir.display().to_string())),
-            None => (None, None),
-        };
-        for c in &mut file.components {
-            c.params.identity = Some(format!("{home}#{}", c.name));
-            c.params.package = package.clone();
-            c.params.root = root.clone();
-        }
-        let homes = &mut self.sources.homes;
-        if homes.len() <= source_id as usize {
-            homes.resize(source_id as usize + 1, None);
-        }
-        homes[source_id as usize] = Some(home);
         let routes = contract_analyze::check_routes_root(&file, self.active.len() == 1);
         if !self.keep_going {
             routes.map_err(|e| vec![CompileError::from(e)])?;
@@ -879,11 +845,12 @@ impl Loader<'_> {
         from: &Origin,
         index: usize,
     ) -> Result<(), Vec<CompileError>> {
-        let resolved = resolve(
+        let resolved = resolve_with(
             &u.path,
             dir,
             from,
             self.app_root,
+            self.root.real.as_deref(),
             &mut self.sources.consulted,
         )
         .map_err(|(id, message)| vec![use_error(id, format!("{}: {message}", described(u)), u)])?;

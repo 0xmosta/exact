@@ -3,7 +3,7 @@
 //! component bound, and spliced into the component at its line.
 
 use super::{name_error, Loader};
-use crate::resolve::resolve;
+use crate::resolve::resolve_with;
 use crate::{CompileError, RelatedLocation};
 use contract_syntax::members::{declared, splice};
 use contract_syntax::{File, Span};
@@ -74,10 +74,10 @@ impl Loader<'_> {
             return Err(vec![name_error("contract-use-path", message, span)]);
         }
         let consulted = &mut self.sources.consulted;
-        let resolved =
-            resolve(&written, dir, from, self.app_root, consulted).map_err(|(id, message)| {
-                vec![name_error(id, format!("{described}: {message}"), span)]
-            })?;
+        let real = self.root.real.as_deref();
+        let resolved = resolve_with(&written, dir, from, self.app_root, real, consulted).map_err(
+            |(id, message)| vec![name_error(id, format!("{described}: {message}"), span)],
+        )?;
         let unit = self.load_resolved(resolved, &described, span)?;
         let part = Part {
             component,

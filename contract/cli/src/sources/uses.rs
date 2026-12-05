@@ -305,11 +305,12 @@ impl Loader<'_> {
             .ok()?
             .parent()?
             .to_path_buf();
-        let resolved = crate::resolve::resolve(
+        let resolved = crate::resolve::resolve_with(
             &spec,
             &dir,
             &self.sources.origins[from],
             self.app_root,
+            self.root.real.as_deref(),
             &mut Vec::new(),
         )
         .ok()?;
@@ -537,7 +538,6 @@ impl Loader<'_> {
                 s.paths.truncate(units);
                 s.origins.truncate(units);
                 s.digests.truncate(units);
-                s.homes.truncate(units);
                 s.texts.truncate(units);
             } else {
                 self.cache.insert(key.clone(), units);

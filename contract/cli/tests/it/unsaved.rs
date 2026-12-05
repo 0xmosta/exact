@@ -162,6 +162,21 @@ fn unsaved_text_on_stdin_gives_what_the_same_text_saved_gives() {
             "{args:?}"
         );
     }
+    // An unsaved entry under a named `package.json` keeps its app-relative identity.
+    std::fs::create_dir_all(dir.0.join("app")).unwrap();
+    std::fs::write(dir.0.join("app/package.json"), r#"{"name":"demo"}"#).unwrap();
+    let param = "component App\n  params\n    gap: length = \"4px\"\n  view\n    column gap=\"param.gap\"\n      text \"hi\"\n";
+    let unsaved = ["build", "--stdin", "app/new.contract", "-o", "unsaved.plan"];
+    assert_eq!(run(&dir, &unsaved, Some(param)).status.code(), Some(0));
+    let new = dir.0.join("app/new.contract");
+    std::fs::write(&new, param).unwrap();
+    let saved = ["build", "app/new.contract", "-o", "saved.plan"];
+    assert_eq!(run(&dir, &saved, None).status.code(), Some(0));
+    let bytes = |f| std::fs::read(dir.0.join(f)).unwrap();
+    assert_eq!(bytes("unsaved.plan"), bytes("saved.plan"));
+    let p = contract::forma_params::params_of(&new);
+    assert_eq!(p.tokens.len(), 1);
+    assert_eq!(p.tokens[0].identity, "new.contract#App");
 }
 
 /// `build --stdin-as`: the unsaved text is a file the app uses, so the app is

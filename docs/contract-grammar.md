@@ -368,7 +368,12 @@ belongs to (`contract-use-path`); an `exact:` built-in (`exact:motion`, `exact:c
 `contract-use-builtin`); or a package name, `name[/sub]` or
 `@scope/name[/sub]`, found in the nearest `node_modules` above the using file
 and mapped through its `package.json` `exports` (a string, or the `contract` or
-`default` condition), else `index.contract` (`contract-use-package`). A package
+`default` condition), else `index.contract` (`contract-use-package`). When the
+entry is a symlink whose real path lies outside the directory it is named in, an
+app file's relative `use` resolves from its real directory and is admitted when
+its real target is inside either directory; when any such `use` or `members`
+path targets a file outside the named directory, non-entry files inside the
+entry's real directory are named from it. A package
 outside the app needs a `name` in its `package.json` (`contract-package-unnamed`):
 its components' identities are named by it (LLP 1121 D15). A root file linked
 into the app's tree from elsewhere (a symlink, as conform's corpus fixtures are)
@@ -4389,8 +4394,10 @@ Syntax is only the first layer. In particular:
   nesting requirements. The bake additionally checks measured geometry.
 - One root route table supplies implicit router state and types. `path` needs a
   literal known route name and the right number of parameter values.
-- Source imports stay inside the app directory. A `.contract` import does not
-  import arbitrary executable code.
+- Source imports stay inside the app directory (or, when the entry is a symlink
+  whose real path lies outside it, inside either that directory or the directory
+  the entry's real file is in). A `.contract` import does not import arbitrary
+  executable code.
 - Timer intervals, literal-only styles, keyframe constants, font files,
   localization tables, native schemas, and optional capabilities have separate
   checks. Runtime/host coverage is not implied by successful parsing.

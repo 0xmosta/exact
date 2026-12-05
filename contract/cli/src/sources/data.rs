@@ -51,7 +51,8 @@ impl Loader<'_> {
     /// module package.
     pub(super) fn load_data_packages(&mut self) -> Result<(), Vec<crate::CompileError>> {
         if self
-            .root_given
+            .root
+            .given
             .file_name()
             .is_none_or(|n| n != "app.contract")
         {
@@ -66,7 +67,8 @@ impl Loader<'_> {
     /// notice edits to the list.
     pub(super) fn load_rust_data_packages(&mut self) -> Result<(), Vec<crate::CompileError>> {
         if self
-            .root_given
+            .root
+            .given
             .file_name()
             .is_none_or(|n| n != "app.contract")
         {

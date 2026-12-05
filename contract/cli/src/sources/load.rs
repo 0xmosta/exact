@@ -99,6 +99,10 @@ impl Loader<'_> {
                 span,
             )]);
         }
+        if resolved.origin == crate::Origin::App && !key.starts_with(self.app_root) {
+            debug_assert!(self.root.real.as_ref().is_some_and(|r| key.starts_with(r)));
+            self.root.used_real = true;
+        }
         if let Some(&used) = self.cache.get(&key) {
             return Ok(used);
         }
