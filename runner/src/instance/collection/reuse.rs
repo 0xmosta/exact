@@ -157,7 +157,7 @@ impl Reuse {
 pub(super) const HOLD: usize = 4;
 
 /// Which way an item would likely steer its row's `if` and `match` arms:
-/// per field, whether an option is present, a flag set, a list empty.
+/// per field, whether an option is present, a flag set, a string or list non-empty.
 fn steer(item: Option<&Value>) -> u64 {
     let Some(Value::Record(fields)) = item else {
         return 0;
@@ -168,21 +168,23 @@ fn steer(item: Option<&Value>) -> u64 {
             Value::Option(o) => o.is_some(),
             Value::Bool(b) => *b,
             Value::List(l) => !l.is_empty(),
-            _ => false,
+            _ => field.as_str().is_some_and(|s| !s.is_empty()),
         };
         bits |= u64::from(on) << i;
     }
     bits
 }
 
-/// The spare to rebind to `item`: the latest whose item steers its arms as
-/// `item` does, so the fewest views are destroyed and built, else the latest.
+/// The spare to rebind to `item`: the latest whose item steers its arms closest
+/// to `item`, so the fewest views are destroyed and built.
 pub(super) fn take_spare(spares: &mut Vec<Mounted>, item: &Value) -> Option<Mounted> {
     let want = steer(Some(item));
     let at = spares
         .iter()
-        .rposition(|m| steer(m.row.frame.item.as_ref()) == want)
-        .or(spares.len().checked_sub(1))?;
+        .enumerate()
+        .rev()
+        .min_by_key(|(_, m)| (steer(m.row.frame.item.as_ref()) ^ want).count_ones())
+        .map(|(i, _)| i)?;
     Some(spares.remove(at))
 }
 
@@ -256,8 +258,20 @@ impl Collection {
         }
         let reusing = self.reusing(u);
         for (position, text) in needed {
-            let spare = take_spare(&mut spares, &self.items[position]).or_else(|| {
-                let at = kept.iter().position(|(_, _, m)| reusing && self.spare(m))?;
+            let item = &self.items[position];
+            let spare = take_spare(&mut spares, item).or_else(|| {
+                if !reusing {
+                    return None;
+                }
+                let want = steer(Some(item));
+                let at = kept
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, (_, _, m))| self.spare(m))
+                    .min_by_key(|(_, (_, _, m))| {
+                        (steer(m.row.frame.item.as_ref()) ^ want).count_ones()
+                    })
+                    .map(|(i, _)| i)?;
                 Some(kept.remove(at).2)
             });
             let mounted = match spare {
@@ -391,5 +405,42 @@ impl Collection {
         u.work.rows_rebound += 1;
         self.count_row(u, |w| w.row_rebound += 1);
         Ok(mounted)
+    }
+}
+
+#[cfg(test)]
+mod steer_tests {
+    use super::steer;
+    use exact_plan::Value;
+
+    #[test]
+    fn steer_distinguishes_empty_and_nonempty_strings() {
+        let plain =
+            Value::Record(vec![Value::str("title"), Value::str(""), Value::Bool(false)].into());
+        let with_media = Value::Record(
+            vec![
+                Value::str("title"),
+                Value::str("img.png"),
+                Value::Bool(false),
+            ]
+            .into(),
+        );
+        let with_both = Value::Record(
+            vec![
+                Value::str("title"),
+                Value::str("img.png"),
+                Value::Bool(true),
+            ]
+            .into(),
+        );
+        assert_ne!(steer(Some(&plain)), steer(Some(&with_media)));
+        assert_eq!(
+            (steer(Some(&with_media)) ^ steer(Some(&with_both))).count_ones(),
+            1
+        );
+        assert_eq!(
+            (steer(Some(&plain)) ^ steer(Some(&with_both))).count_ones(),
+            2
+        );
     }
 }

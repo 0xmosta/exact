@@ -124,8 +124,13 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
     var storedAccessibilityElement = false
     /// Cached overflow flags updated in `style.didSet`: bit0=clipsOneAxis, bit1=clips, bit2=scrollsX, bit3=scrollsY.
     var overflowFlags: UInt8 = 0
+    /// Reuse/display flags: associated layoutHits live, `applyStyle` ran once, `NodeLayer.display()` ran, resize needs display, has child NodeViews.
+    var hasLayoutHits = false, styleApplied = false, boxLayerDisplayed = false, boxResizeDisplay = true, hasChildNodes = false
+    var textStyleEpoch: UInt32 = 0
     package var style: NodeStyle = [:] {
         didSet {
+            textStyleEpoch &+= 1
+            if oldValue["text_decoration_line"] != style["text_decoration_line"] { Self.textTemplateEpoch &+= 1 }
             if oldValue["display"] != style["display"] { Self.scrollLayoutEpoch &+= 1 }
             if style.isEmpty { overflowFlags = 0; return }
             let ox = style["overflow_x"]?.string ?? "visible", oy = style["overflow_y"]?.string ?? "visible"
@@ -706,8 +711,7 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
         // The box's background is the layer's (`applyBoxLayer`), never
         // UIView's: UIKit would reapply its own on a trait change.
         isOpaque = false
-        // A frame change repaints at the new width instead of stretching stale pixels.
-        contentMode = .redraw
+        // Resize repaints are dispatched selectively in `handleBoundsResize(from:)`.
         #if os(iOS)
         // Multiple simultaneous touches reach `PointerRecognizer` on nodes and their descendants (#3002);
         // `pressContact` stays single-pointer in `PointerIOS.swift`.
@@ -1175,8 +1179,7 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
     /// (`GlassGroups.moving`, boot navigation): no authored reparenting.
     package static var containerMoves = 0
     package override func didMoveToSuperview() {
-        Self.scrollLayoutEpoch &+= 1
-        presenter?.menus.kept.syncOwed = true
+        Self.scrollLayoutEpoch &+= 1; textStyleEpoch &+= 1; presenter?.menus.kept.syncOwed = true
         presenter?.session?.rasters?.destinationsChanged(under: self)
         if Self.containerMoves == 0 { pressEpoch &+= 1; cancelPressContact(reparenting: true); presenter?.unshown(self) } // a new parent: shown elsewhere
         super.didMoveToSuperview()
@@ -1197,6 +1200,8 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
         defer { video?.update(); layoutContent(); applyCssVisibility() }
         let origin = style["transform_origin"]
         let old = style
+        if skipUnchangedStyle(s) { return }
+        styleApplied = true; boxLayerDisplayed = false
         style = s
         #if os(iOS)
         // A scroller's rows are among the writer's inputs: new ones write it again with the batch's others (LLP 1123 D14)
@@ -1369,9 +1374,7 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
     /// Its parts move with its frame: in an animation UIKit has open only if the last frame showed it (`Presenter.moveOrPlace`).
     package override func layoutSubviews() {
         HostPhases.shared.count(.nodeLayouts)
-        if let presenter { presenter.moveOrPlace(self, layOutParts) } else { layOutParts() }
-        // Give a child left alone at depth 0 its depth back once a sublayer joins: Core Animation lays a layer out
-        // whenever its sublayers change, before the next update (CALayer.h `setNeedsLayout`)
+        if Presenter.animationMayBeOpen, let presenter { presenter.moveOrPlace(self, layOutParts) } else { layOutParts() }
         settleAlone()
     }
     private func layOutParts() {

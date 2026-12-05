@@ -43,6 +43,13 @@ package enum ColorRange {
     static func headroom(_ color: CGColor?) -> Float {
         guard let color, let space = color.colorSpace,
               CGColorSpaceUsesExtendedRange(space) || CGColorSpaceUsesITUR_2100TF(space) else { return 0 }
+        // Standard sRGB and gray values in [0, 1] lie within Rec. 2020 SDR white.
+        if let name = space.name, (name == CGColorSpace.extendedSRGB || name == CGColorSpace.extendedGray),
+           let c = color.components, c.count >= 2 {
+            var inUnit = true
+            for i in 0..<(c.count - 1) where c[i] < 0 || c[i] > 1 { inUnit = false; break }
+            if inUnit { return 1 }
+        }
         // Measured in linear Rec. 2020, not read off the colour: Core Graphics
         // answers 1000 nits for any untagged PQ/HLG colour.
         guard let linear = extendedLinear2020,

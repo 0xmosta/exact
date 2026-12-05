@@ -41,7 +41,7 @@ extension NodeView {
             }
             if kind == "iframe" || kind == "native" { updateEmbedded() }
             video?.update()
-            setNeedsDisplay()
+            if !boxLayerDisplayed || drawsPaint || kind == "image" || firstDraw != nil { setNeedsDisplay() }
             return
         }
         var popoverTouched = false, fixedHiddenTouched = false, fixedHostTouched = false
@@ -200,8 +200,13 @@ extension NodeView {
         }
         if kind == "iframe" || kind == "native" || web != nil { updateEmbedded() }
         video?.update()
-        let wordsOnly = isParagraph && set.keys.allSatisfy { $0 == "text" } && clear.allSatisfy { $0 == "text" }
-        if !wordsOnly || !canRasterText { setNeedsDisplay() }
+        let boxPropTouched = boxExtCleared || boxExtendEdgesCleared || listMarkerTouched || groupedSepTouched || materialTouched
+            || set["boxExtension"] != nil || set["boxExtendEdges"] != nil
+            || (kind == "control" && (storedProps["type"] == "progress" || set["type"] != nil || set["value"] != nil || clear.contains("value")))
+        if !boxLayerDisplayed || drawsPaint || kind == "image" || boxPropTouched || hasContentTransition || firstDraw != nil {
+            let wordsOnly = isParagraph && set.keys.allSatisfy { $0 == "text" } && clear.allSatisfy { $0 == "text" }
+            if !wordsOnly || !canRasterText { setNeedsDisplay() }
+        }
     }
 }
 #endif

@@ -30,7 +30,22 @@ final class TextCastLayer: CALayer {
 
 extension CALayer {
     private static let castKey = "exactTextCast"
+    #if os(iOS) || os(tvOS)
+    private var trackedTextCast: Bool {
+        get {
+            if let ink = self as? InkLayer { return ink.hasTextCast }
+            if let view = delegate as? CoverageImageView { return view.hasTextCast }
+            return true
+        }
+        set {
+            if let ink = self as? InkLayer { ink.hasTextCast = newValue }
+            else if let view = delegate as? CoverageImageView { view.hasTextCast = newValue }
+        }
+    }
+    var textCast: CALayer? { trackedTextCast ? (value(forKey: Self.castKey) as? CALayer) : nil }
+    #else
     var textCast: CALayer? { value(forKey: Self.castKey) as? CALayer }
+    #endif
 
     /// Shows `contents` under this ink layer, or removes the cast for nil.
     /// `rolling`: the transition the ink's new contents arrive with
@@ -39,6 +54,9 @@ extension CALayer {
         guard let contents, let superlayer else { dropTextCast(); return }
         let cast = textCast ?? TextCastLayer()
         if textCast == nil { setValue(cast, forKey: Self.castKey) }
+        #if os(iOS) || os(tvOS)
+        trackedTextCast = true
+        #endif
         if cast.superlayer !== superlayer { superlayer.insertSublayer(cast, below: self) }
         cast.frame = frame
         cast.contentsScale = contentsScale
@@ -49,7 +67,13 @@ extension CALayer {
     }
 
     func dropTextCast() {
+        #if os(iOS) || os(tvOS)
+        guard trackedTextCast else { return }
+        #endif
         textCast?.removeFromSuperlayer()
         setValue(nil, forKey: Self.castKey)
+        #if os(iOS) || os(tvOS)
+        trackedTextCast = false
+        #endif
     }
 }

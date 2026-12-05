@@ -37,6 +37,18 @@ extension NavigationHost {
     /// or a tab's first route while More pops to its list, which UIKit puts
     /// back in the tab's own controller as that pop ends (LLP 1075.003
     /// §9.16).
+    /// Zero-allocation check for `routesInFlight(selectedStack)` on the hot batch path.
+    var hasSelectedRouteInFlight: Bool {
+        guard let owner = tabPanels.isEmpty ? container?.id : (tabPanels.indices.contains(routerTab) ? tabPanels[routerTab] : nil),
+              let ids = logicalChildren[owner] else { return false }
+        for id in ids {
+            guard let c = controllers[id], let node = presenter.views[id], c.node === node else { continue }
+            if inFlight(c) { return true }
+            if let selected = selectedKey, c.key == selected { return false }
+        }
+        return false
+    }
+
     func routesInFlight(_ routes: [RouteController]) -> Bool {
         routes.contains(where: inFlight)
     }

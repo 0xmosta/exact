@@ -311,6 +311,10 @@ package final class ControlBars {
     /// now it is no bar, no bar is lifted over it, and no bands held for an unsettled route name it
     /// (`Presenter.routeBandsRead`). The next reach pass would find another node in its view.
     static func left(_ node: NodeView) {
+        if node.bandOver == nil, let presenter = node.presenter, let viewport = presenter.viewport as? Viewport,
+           viewport.controlBars.isEmpty, viewport.edgeBars.isEmpty, presenter.routeBandsRead.isEmpty {
+            return
+        }
         detach(node)
         if node.bandOver != nil {
             node.bandOver = nil

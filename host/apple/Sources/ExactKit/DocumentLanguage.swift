@@ -18,6 +18,7 @@ extension Presenter {
     /// in an earlier document language. Runs while `applying` is true so
     /// same-batch text consumers (`changedText`, visible text refresh) see it.
     func invalidateHyphenatedParagraphsForLanguage() {
+        NodeView.textTemplateEpoch &+= 1
         for node in views.values where node.isParagraph {
             guard let spec = node.cachedTextSpec, spec.automaticHyphens, spec.language != documentLanguage else { continue }
             node.invalidateText()

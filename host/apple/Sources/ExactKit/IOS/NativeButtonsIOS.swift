@@ -53,11 +53,12 @@ package final class NativeButtonIOS: UIButton {
         applyingActiveConfiguration = true
         defer { applyingActiveConfiguration = false }
         configuration = config
+        guard activeBackground != nil || activeTitle != nil || activeSubtitle != nil || activeSymbol != nil else { return }
         let native = __configuration
-        activeBackground?.installed = native?.value(forKeyPath: "background.backgroundColorTransformer") as AnyObject?
-        activeTitle?.installed = native?.value(forKey: "titleTextAttributesTransformer") as AnyObject?
-        activeSubtitle?.installed = native?.value(forKey: "subtitleTextAttributesTransformer") as AnyObject?
-        activeSymbol?.installed = native?.value(forKey: "imageColorTransformer") as AnyObject?
+        if activeBackground != nil { activeBackground?.installed = native?.value(forKeyPath: "background.backgroundColorTransformer") as AnyObject? }
+        if activeTitle != nil { activeTitle?.installed = native?.value(forKey: "titleTextAttributesTransformer") as AnyObject? }
+        if activeSubtitle != nil { activeSubtitle?.installed = native?.value(forKey: "subtitleTextAttributesTransformer") as AnyObject? }
+        if activeSymbol != nil { activeSymbol?.installed = native?.value(forKey: "imageColorTransformer") as AnyObject? }
     }
     package override var configurationUpdateHandler: UIButton.ConfigurationUpdateHandler? {
         get { super.configurationUpdateHandler }
@@ -94,13 +95,17 @@ package final class NativeButtonIOS: UIButton {
     }
     package override func layoutSubviews() {
         super.layoutSubviews()
-        if let written { ButtonConfigurationIOS.titleLayout(written.face.rows.title, on: self) }
+        if let written, written.face.rows.title["line_clamp"] != nil { ButtonConfigurationIOS.titleLayout(written.face.rows.title, on: self) }
         refreshActiveState()
     }
     var activeBackground: TransformerBase<UIConfigurationColorTransformer>?
     var activeTitle: TransformerBase<UIConfigurationTextAttributesTransformer>?
     var activeSubtitle: TransformerBase<UIConfigurationTextAttributesTransformer>?
     var activeSymbol: TransformerBase<UIConfigurationColorTransformer>?
+    /// Last form-accessibility values written by `applyFormAccessibility`, avoiding
+    /// swizzled `UIButtonAccessibility` getters when nothing changed.
+    var formNotEnabled = false
+    var formHint: String? = nil
     func resetActiveConfiguration() {
         activeImage = nil
         activeBackground = nil; activeTitle = nil; activeSubtitle = nil; activeSymbol = nil
@@ -110,6 +115,7 @@ package final class NativeButtonIOS: UIButton {
         if let owner { written?.active.present(on: owner, down: isEnabled && isHighlighted) }
     }
     private func updateActiveImage() {
+        guard isGlass || activeImage != nil else { return }
         guard var config = configuration else { activeImage = nil; return }
         let previous = activeImage
         let base = config.image === previous?.shown ? previous?.base : config.image
@@ -186,10 +192,19 @@ package final class NativeButtonIOS: UIButton {
         /// accessibility reads (the face's label among them). A list's next
         /// row of the same face sets no configuration on the button it reuses.
         func draws(as other: Written) -> Bool {
+            draws(as: other, ignoringTitle: false)
+        }
+        /// Whether `other` draws identically except for its title string, so a
+        /// recycled text button can update `config.title` in place.
+        func drawsExceptTitle(as other: Written) -> Bool {
+            draws(as: other, ignoringTitle: true)
+        }
+        private func draws(as other: Written, ignoringTitle: Bool) -> Bool {
             guard raster == other.raster && accent == other.accent && tint == other.tint && destructive == other.destructive
                 && enabled == other.enabled && traits == other.traits && interactive == other.interactive && padding == other.padding else { return false }
             var face = face, theirs = other.face
             face.label = nil; theirs.label = nil
+            if ignoringTitle { face.title = nil; theirs.title = nil }
             if face.rows.button["written"] != nil { face.rows.button["written"] = nil }
             if theirs.rows.button["written"] != nil { theirs.rows.button["written"] = nil }
             if face.rows.title["written"] != nil { face.rows.title["written"] = nil }
@@ -464,15 +479,27 @@ extension ControlHost {
         let redraw = previous.map { !$0.draws(as: written) } ?? true
         button.written = written
         if redraw {
-            let (_, drawn, glass) = Self.configuration(face)
-            button.isEnabled = written.enabled
-            button.isUserInteractionEnabled = written.interactive
-            ButtonConfigurationIOS.apply(face, to: button, traits: button.traitCollection, accent: accent, destructive: destructive,
-                                         padding: written.padding, raster: ButtonRasterIOS.image(face, lease: owner.raster))
-            button.drawn = drawn
-            if button.isGlass != glass {
-                button.isGlass = glass
-                owner.syncGlassSlot()
+            if let previous, previous.drawsExceptTitle(as: written),
+               previous.face.title?.isEmpty == false, written.face.title?.isEmpty == false,
+               face.image == nil, face.subtitle == nil,
+               var config = button.configuration {
+                config.title = face.title
+                button.applyActiveConfiguration(config)
+                if previous.active.properties(over: previous.face.rows) != written.active.properties(over: face.rows) {
+                    ButtonConfigurationIOS.syncActive(on: button)
+                }
+                if face.rows.title["line_clamp"] != nil { ButtonConfigurationIOS.titleLayout(face.rows.title, on: button) }
+            } else {
+                let (_, drawn, glass) = Self.configuration(face)
+                button.isEnabled = written.enabled
+                button.isUserInteractionEnabled = written.interactive
+                ButtonConfigurationIOS.apply(face, to: button, traits: button.traitCollection, accent: accent, destructive: destructive,
+                                             padding: written.padding, raster: ButtonRasterIOS.image(face, lease: owner.raster))
+                button.drawn = drawn
+                if button.isGlass != glass {
+                    button.isGlass = glass
+                    owner.syncGlassSlot()
+                }
             }
         } else if previous.map({ $0.active.properties(over: $0.face.rows) }) != written.active.properties(over: face.rows) {
             ButtonConfigurationIOS.syncActive(on: button)

@@ -40,8 +40,27 @@ extension TextEngine {
         setBaseDirection(s, bases: natural ? naturalBases(s.string, fallback: direction) : [(start: 0, rtl: direction == 1)])
     }
 
+    private static let ltrParagraphStyle: NSParagraphStyle = {
+        let p = NSMutableParagraphStyle()
+        p.baseWritingDirection = .leftToRight
+        return p.copy() as! NSParagraphStyle
+    }()
+    private static let rtlParagraphStyle: NSParagraphStyle = {
+        let p = NSMutableParagraphStyle()
+        p.baseWritingDirection = .rightToLeft
+        return p.copy() as! NSParagraphStyle
+    }()
+
     /// Each paragraph's base from its UTF-16 start to the next one's.
     package static func setBaseDirection(_ s: NSMutableAttributedString, bases: [(start: Int, rtl: Bool)]) {
+        if bases.count == 1, s.length > 0 {
+            let full = NSRange(location: 0, length: s.length)
+            var effective = NSRange()
+            if s.attribute(.paragraphStyle, at: 0, longestEffectiveRange: &effective, in: full) == nil, effective.length == s.length {
+                s.addAttribute(.paragraphStyle, value: bases[0].rtl ? rtlParagraphStyle : ltrParagraphStyle, range: full)
+                return
+            }
+        }
         for (i, base) in bases.enumerated() {
             let end = i + 1 < bases.count ? bases[i + 1].start : s.length
             guard end > base.start else { continue }
@@ -60,6 +79,11 @@ extension TextEngine {
     /// `fallback` (the layout direction) is the base of one without a strong
     /// character.
     package static func naturalBases(_ text: String, fallback: Int) -> [(start: Int, rtl: Bool)] {
+        if fallback != 1 {
+            var copy = text
+            let allASCII = copy.withUTF8 { bytes in bytes.allSatisfy { $0 < 0x80 } }
+            if allASCII { return [(0, false)] }
+        }
         var utf8 = Array(text.utf8)
         let count = utf8.withUnsafeMutableBufferPointer { exact_text_paragraph_bases($0.baseAddress, $0.count, UInt8(fallback == 1 ? 1 : 0), nil, 0) }
         guard count > 0 else { return [(0, fallback == 1)] }

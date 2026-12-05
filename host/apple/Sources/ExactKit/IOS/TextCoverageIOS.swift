@@ -98,9 +98,14 @@ extension TextRasterJob {
 /// UIKit owns the template image's layer and its colorization state.
 final class CoverageImageView: UIImageView {
     private(set) var coverage: TextCoverage?
+    private var appliedTint: CGColor?
+    private var shownMask: CGImage?
+    private var shownScale: CGFloat = 0
     var drawing: TextDrawing? { coverage?.drawing }
     /// Set while a row parks inside a batch: cleared if the view is not repainted by batch end.
     var needsDeferredClear = false
+    /// Set while `CALayer.applyTextCast` owns an HDR cast sublayer for this view's layer.
+    var hasTextCast = false
 
     init() {
         super.init(frame: .zero)
@@ -114,18 +119,23 @@ final class CoverageImageView: UIImageView {
 
     func show(_ coverage: TextCoverage, scale: CGFloat) {
         needsDeferredClear = false
-        if self.coverage.map({ !CFEqual($0.color, coverage.color) }) ?? true {
+        if appliedTint.map({ !CFEqual($0, coverage.color) }) ?? true {
+            appliedTint = coverage.color
             tintColor = UIColor(cgColor: coverage.color)
         }
         self.coverage = coverage
-        if image?.cgImage !== coverage.mask || image?.scale != scale {
+        if shownMask !== coverage.mask || shownScale != scale {
+            shownMask = coverage.mask
+            shownScale = scale
             image = coverage.templateImage(scale: scale)
         }
     }
 
     func clear() {
         needsDeferredClear = false
-        if image != nil { image = nil }
+        if shownMask != nil || image != nil { image = nil }
+        shownMask = nil
+        shownScale = 0
         coverage = nil
     }
 }

@@ -164,6 +164,7 @@ extension NodeView {
         // tvOS has no vibrancy styles; the paragraph draws plainly.
         return nil
         #else
+        if vibrancyView == nil, presenter?.materialNodes.isEmpty == true { return nil }
         let style = (isParagraph ? systemColor("text_color") : vibrantFill ? systemColor("background_color") : nil)
             .flatMap(Self.vibrancyStyle)
         let blur = style == nil ? nil : enclosingBlur.flatMap { host -> UIBlurEffect? in

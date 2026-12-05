@@ -526,8 +526,9 @@ struct TextRasterJob {
         let positions = zip(glyphs.lines, baselines).map {
             CGPoint(x: box.minX + $0.origin, y: TextEngine.paintedLine($1, top: box.minY, scale: scale, lineScale: lineScale))
         }
+        let resolvedLines = glyphs.lines.map { $0.withResolvedInk() }
         var painted = CGRect.null
-        for (line, position) in zip(glyphs.lines, positions) {
+        for (line, position) in zip(resolvedLines, positions) {
             let ink = line.ink
             if !ink.isNull, !ink.isEmpty {
                 painted = painted.union(CGRect(x: position.x + ink.minX, y: position.y - ink.maxY,
@@ -544,7 +545,7 @@ struct TextRasterJob {
         #if os(iOS) || os(tvOS)
         if !glyphs.hasColorGlyphs {
             // Retain glyph values; UIKit generates coverage when this drawing is shown
-            var out = TextRasterImage(TextDrawing(glyphs.lines, at: positions, frame: frame, scale: scale, color: color, smooths: !antialiased, pixels: CGSize(width: w, height: h)),
+            var out = TextRasterImage(TextDrawing(resolvedLines, at: positions, frame: frame, scale: scale, color: color, smooths: !antialiased, pixels: CGSize(width: w, height: h)),
                                       covered: covered.rect)
             out.ink = painted
             return out

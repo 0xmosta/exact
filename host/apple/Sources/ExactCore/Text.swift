@@ -1363,11 +1363,11 @@ package final class TextEngine {
         let intrinsic = request.width < 0
         let offer = request.width == EXACT_MIN_CONTENT ? TextAnswerKey.minContent
             : intrinsic ? TextAnswerKey.maxContent : TextAnswerKey.offer(width: CGFloat(request.width))
-        // What this measurer answered before, whatever its residency still
-        // holds: no identity, shape or paragraph is touched for it.
+        // What this measurer answered before: no identity, shape or paragraph is touched for it.
         if publishes, let answers, request.exclusion_count == 0, request.markup == 0 {
             let hash = TextAnswerKey.write(request, into: &answerKey)
-            if let metrics = answers.metrics(hash: hash, key: answerKey, offer: offer) {
+            let greedy: CGFloat? = !intrinsic && request.width > 0 && request.line_clamp == 0 && request.text_wrap_style == 0 && request.align != 3 && request.text_indent >= 0 ? CGFloat(request.width) : nil
+            if let metrics = answers.metrics(hash: hash, key: answerKey, offer: offer, greedyWidth: greedy, allowDefiniteGreedy: !Spec.insertsHyphens(Int(request.hyphens), wrap: Int(request.overflow_wrap))) {
                 measureHits += 1
                 measureSeconds += Double(clock_gettime_nsec_np(CLOCK_UPTIME_RAW)) * 1e-9 - lookupStarted
                 return metrics
@@ -1428,7 +1428,7 @@ package final class TextEngine {
             if publishes {
                 if request.width != EXACT_MIN_CONTENT && spec.lineClamp == 0 && !spec.balance {
                     publish(identity, offer: offer, p, lines: LineGeometry(p), metrics: metrics,
-                            glyphsWidth: spec.align == 0 && spec.direction == 0 && !spec.natural ? p.width : .infinity)
+                            glyphsWidth: spec.align == 0 && !p.insets.rtl && p.insets.bases.allSatisfy { !$0.rtl } ? p.width : .infinity)
                 } else { publish(identity, offer: offer, metrics, lines: nil) }
             } else { residency.put(identity, kind: kind, metrics: metrics) }
         }

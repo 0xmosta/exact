@@ -46,6 +46,8 @@ package struct GridPlace: Equatable {
     package var drawn: CGRect
     /// The box's own absolute origin, which its children are placed from.
     package var origin: GridOrigin
+    /// The parent's absolute origin this box was placed from.
+    package var parentOrigin: GridOrigin = .zero
 }
 
 package enum PixelGrid {
@@ -73,7 +75,7 @@ package enum PixelGrid {
         let px1 = pixel(x + rect.width, scale: scale), py1 = pixel(y + rect.height, scale: scale)
         let drawn = CGRect(x: CGFloat(px - parent.pixelX) / k, y: CGFloat(py - parent.pixelY) / k,
                            width: CGFloat(px1 - px) / k, height: CGFloat(py1 - py) / k)
-        return GridPlace(layout: rect, drawn: drawn, origin: GridOrigin(layoutX: x, layoutY: y, pixelX: px, pixelY: py, scale: scale))
+        return GridPlace(layout: rect, drawn: drawn, origin: GridOrigin(layoutX: x, layoutY: y, pixelX: px, pixelY: py, scale: scale), parentOrigin: parent)
     }
 
     /// How far a box placed at `place` moves, drawn, for a layout
@@ -198,7 +200,7 @@ extension Presenter {
             if v.hasLayoutBox, v.bounds.width <= 0 || v.bounds.height <= 0, v.flightLook == nil { session?.rasters?.resized(v) }
         }
         if let origin = reached?.origin ?? (v.reach != .zero && v.scrollView == nil ? .zero : nil), v.bounds.origin != origin { v.bounds.origin = origin }
-        v.textRasterGeometryChanged()
+        if v.isParagraph { v.textRasterGeometryChanged() }
         // A scroller the kernel gives terms is placed with its reach as the batch writes it (`OwnerBlocks.write`), so a
         // box and a reach that move in one batch place its scroll view once
         #if os(iOS)
@@ -208,35 +210,42 @@ extension Presenter {
         if let sv = v.scroll { let f = v.scrollFrame; if sv.frame != f { sv.frame = f } }
         #endif
         if v.fieldWaits, rect.width > 0 || rect.height > 0 { v.makeWaitingField() } // its box laid out (MenuHost.waitingFields)
-        v.layoutField()
-        v.layoutTextArea()
+        if v.field != nil { v.layoutField() }
+        if v.textArea != nil { v.layoutTextArea() }
         if let m = v.metal, m.frame != v.bounds { m.frame = v.bounds }
         if let o = v.overlay, o.frame != v.bounds { o.frame = v.bounds }
-        v.placeExtension()
+        if v.boxExtension != nil { v.placeExtension() }
         if let w = v.web, w.frame != v.bounds { w.frame = v.bounds }
         if v.reach != .zero || reached != nil { v.fitArrangement() }
-        v.fitScroll()
+        if v.scroll != nil || v.extras?.nativeScrollView != nil { v.fitScroll() }
         v.applyTransform()
         if v.surface != nil { v.applySurface() } // its size is the laid-out one plus `layoutResize`
         menus.framed(v)
         fixedOverlay.raise(in: v)
         stickies.regridded(v.id)
-        if moved { if applying { gridMoved.append(v) } else { regridChildren(of: v) } }
+        if moved, v.hasChildNodes || v.scrollportHolder != nil || flats.hasChildren(of: v.id) {
+            if applying { gridMoved.append(v) } else { regridChildren(of: v) }
+        }
     }
 
     /// `parent`'s children drawn again from its origin: those whose drawn
     /// frame changes, and theirs in turn.
     func regridChildren(of parent: NodeView) {
         let origin = parent.grid?.origin ?? .zero
+        let scale = gridScale(under: origin)
+        let targetScale = PixelGrid.scale(scale)
         func regrid(_ child: NodeView) {
             guard let old = child.grid else { return }
-            let place = PixelGrid.place(old.layout, in: origin, scale: gridScale(under: origin))
+            if old.parentOrigin == origin && old.origin.scale == targetScale { return }
+            let place = PixelGrid.place(old.layout, in: origin, scale: scale)
             guard place != old else { return }
             // Drawn where it was in its parent, which moved by whole pixels (a row below one inserted above it):
             // only the absolute origin its own children are placed from changes, and its box keeps its frame.
             if place.drawn == old.drawn {
                 child.grid = place
-                moveOrPlace(child) { child.placeTextRaster() } // its text's box is placed from its absolute origin
+                if child.isParagraph && child.textRaster != nil {
+                    moveOrPlace(child) { child.placeTextRaster() } // its text's box is placed from its absolute origin
+                }
                 menus.framed(child); stickies.regridded(child.id)
                 regridChildren(of: child)
                 return
@@ -257,12 +266,24 @@ extension Presenter {
     /// parent's final origin once, not once for each ancestor that moved.
     func regridMoved() {
         guard !gridMoved.isEmpty else { flightHost.regridSlots(); return }
-        func depth(_ v: UIView) -> Int { var d = 0, s = layoutParent(of: v); while let x = s { d += 1; s = layoutParent(of: x) }; return d }
+        var depthMemo: [ObjectIdentifier: Int] = [:]
+        func depth(_ v: UIView) -> Int {
+            let key = ObjectIdentifier(v)
+            if let cached = depthMemo[key] { return cached }
+            let d = layoutParent(of: v).map { 1 + depth($0) } ?? 0
+            depthMemo[key] = d
+            return d
+        }
         let run = {
             while !self.gridMoved.isEmpty {
                 var seen = Set<ObjectIdentifier>()
-                let round = self.gridMoved.filter { seen.insert(ObjectIdentifier($0)).inserted }.map { ($0, depth($0)) }.sorted { $0.1 < $1.1 }
-                self.gridMoved = []
+                var round: [(NodeView, Int)] = []
+                round.reserveCapacity(self.gridMoved.count)
+                for v in self.gridMoved where v.grid != nil && seen.insert(ObjectIdentifier(v)).inserted {
+                    round.append((v, depth(v)))
+                }
+                if round.count > 1 { round.sort { $0.1 < $1.1 } }
+                self.gridMoved.removeAll(keepingCapacity: true)
                 for (v, _) in round where v.grid != nil { self.regridChildren(of: v) }
             }
             self.flightHost.regridSlots()

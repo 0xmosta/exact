@@ -48,6 +48,8 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
     var contextClicked = false
     var cachedTextSpec: Spec? { didSet { cachedTextHeadroom = nil; if cachedTextSpec == nil { cachedTextSpecKey = nil; cachedNeedsTint = nil } } }
     var cachedTextSpecKey: TextSpecKey?
+    var cachedSpecTemplate: (spec: Spec, key: TextSpecKey, epoch: UInt32, global: UInt64)?
+    var textStyleEpoch: UInt32 = 0
     var cachedNeedsTint: Bool?
     var cachedTextHeadroom: Float?
     var proseMarker: CATextLayer?
@@ -78,7 +80,11 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
     package var props: [String: String] = [:] { didSet { presenter?.propsChanged(self); presenter?.mouseChain.bubbledPress?.validate() } }
     var nativeActiveRefusals: [String: String] = [:]
     package var style: NodeStyle = [:] {
-        didSet { if oldValue["display"] != style["display"] { Self.scrollLayoutEpoch &+= 1 } }
+        didSet {
+            textStyleEpoch &+= 1
+            if oldValue["text_decoration_line"] != style["text_decoration_line"] { Self.textTemplateEpoch &+= 1 }
+            if oldValue["display"] != style["display"] { Self.scrollLayoutEpoch &+= 1 }
+        }
     }
     /// `hasLayoutBox`'s cache (LayoutBox.swift).
     package static var scrollLayoutEpoch: UInt64 = 0
@@ -1189,7 +1195,7 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
     }
 
     package override func viewDidMoveToSuperview() {
-        Self.scrollLayoutEpoch &+= 1
+        Self.scrollLayoutEpoch &+= 1; textStyleEpoch &+= 1
         presenter?.session?.rasters?.destinationsChanged(under: self)
         pressMoves &+= 1
         super.viewDidMoveToSuperview()

@@ -565,24 +565,55 @@ package struct MeasuredGlyphs {
     package struct Line {
         package let runs: [Run]
         package let origin: CGFloat
-        package let ink: CGRect
+        private let cachedInk: CGRect?
+        package var ink: CGRect { cachedInk ?? Self.computeInk(runs: runs) }
         package let box: CGRect
         package let hasColorGlyphs: Bool
+        package init(runs: [Run], origin: CGFloat, ink: CGRect?, box: CGRect, hasColorGlyphs: Bool) {
+            self.runs = runs; self.origin = origin; self.cachedInk = ink; self.box = box; self.hasColorGlyphs = hasColorGlyphs
+        }
+        /// Returns a copy with `ink` already computed so callers that read it
+        /// twice (frame sizing + `TextDrawing` line filtering) compute it once.
+        package func withResolvedInk() -> Line {
+            if cachedInk != nil { return self }
+            return Line(runs: runs, origin: origin, ink: Self.computeInk(runs: runs), box: box, hasColorGlyphs: hasColorGlyphs)
+        }
+        private static func computeInk(runs: [Run]) -> CGRect {
+            var union = CGRect.null
+            var rects: [CGRect] = []
+            for run in runs where !run.glyphs.isEmpty {
+                let count = run.glyphs.count
+                if rects.count < count { rects = [CGRect](repeating: .zero, count: count) }
+                _ = CTFontGetBoundingRectsForGlyphs(run.font, .default, run.glyphs, &rects, count)
+                for i in 0..<count {
+                    let r = rects[i]
+                    guard !r.isNull, !r.isEmpty else { continue }
+                    let p = run.positions[i]
+                    union = union.union(CGRect(x: r.minX + p.x, y: r.minY + p.y, width: r.width, height: r.height))
+                }
+            }
+            return union
+        }
     }
     package let lines: [Line]
     package let hasColorGlyphs: Bool
+    /// Whether every line's origin is width-independent (left-aligned with all
+    /// paragraph bases LTR, including under natural text direction).
+    package let fixedOrigin: Bool
     package var bytes: Int { lines.reduce(32) { $0 + $1.bytes } }
     package init?(_ paragraph: Paragraph, spec: Spec, width: CGFloat) {
         guard spec.reusesMeasuredGlyphs, spec.runs.reduce(0, { $0 + $1.text.utf16.count }) <= 1024 else { return nil }
         var lines: [Line] = []
+        lines.reserveCapacity(paragraph.lines.count)
         var anyColor = false
         for (index, line) in paragraph.lines.enumerated() {
-            guard let glyphs = Line(line, origin: paragraph.origin(index, align: spec.align, width: width), allowColorGlyphs: true) else { return nil }
+            guard let glyphs = Line(line, origin: paragraph.origin(index, align: spec.align, width: width), allowColorGlyphs: true, deferInk: true) else { return nil }
             if glyphs.hasColorGlyphs { anyColor = true }
             lines.append(glyphs)
         }
         self.lines = lines
         self.hasColorGlyphs = anyColor
+        self.fixedOrigin = !spec.balance && spec.align == 0 && !paragraph.insets.rtl && paragraph.insets.bases.allSatisfy { !$0.rtl }
     }
 }
 
@@ -591,21 +622,41 @@ extension MeasuredGlyphs.Line {
     /// runs `paints` leaves out. Nil where CoreText's line drawing differs
     /// from its glyphs drawn alone: a disallowed colour glyph, a run's own text
     /// matrix, or cursive attachment with vertical offsets.
-    package init?(_ line: CTLine, origin: CGFloat, allowColorGlyphs: Bool = false, paints: (CTRun) -> Bool = { _ in true }) {
+    package init?(_ line: CTLine, origin: CGFloat, allowColorGlyphs: Bool = false, deferInk: Bool = false, paints: (CTRun) -> Bool = { _ in true }) {
+        let cfRuns = CTLineGetGlyphRuns(line)
+        let runCount = CFArrayGetCount(cfRuns)
         var runs: [MeasuredGlyphs.Run] = []
+        runs.reserveCapacity(runCount)
         var hasColor = false
-        for run in CTLineGetGlyphRuns(line) as! [CTRun] where paints(run) {
-            let attributes = CTRunGetAttributes(run) as NSDictionary
-            let font = attributes[kCTFontAttributeName] as! CTFont
+        let fontKey = Unmanaged.passUnretained(kCTFontAttributeName).toOpaque()
+        for i in 0..<runCount {
+            let run = unsafeBitCast(CFArrayGetValueAtIndex(cfRuns, i), to: CTRun.self)
+            guard paints(run) else { continue }
+            guard let rawFont = CFDictionaryGetValue(CTRunGetAttributes(run), fontKey) else { return nil }
+            let font = unsafeBitCast(rawFont, to: CTFont.self)
             let isColor = CTFontGetSymbolicTraits(font).contains(.traitColorGlyphs)
             guard (allowColorGlyphs || !isColor), CTRunGetTextMatrix(run).isIdentity else { return nil }
             if isColor { hasColor = true }
             let count = CTRunGetGlyphCount(run)
-            var glyphs = [CGGlyph](repeating: 0, count: count)
-            var positions = [CGPoint](repeating: .zero, count: count)
-            if count > 0 {
-                CTRunGetGlyphs(run, CFRange(), &glyphs)
-                CTRunGetPositions(run, CFRange(), &positions)
+            let glyphs: [CGGlyph]
+            let positions: [CGPoint]
+            if count == 0 {
+                glyphs = []; positions = []
+            } else {
+                if let ptr = CTRunGetGlyphsPtr(run) {
+                    glyphs = Array(UnsafeBufferPointer(start: ptr, count: count))
+                } else {
+                    var buf = [CGGlyph](repeating: 0, count: count)
+                    CTRunGetGlyphs(run, CFRange(), &buf)
+                    glyphs = buf
+                }
+                if let ptr = CTRunGetPositionsPtr(run) {
+                    positions = Array(UnsafeBufferPointer(start: ptr, count: count))
+                } else {
+                    var buf = [CGPoint](repeating: .zero, count: count)
+                    CTRunGetPositions(run, CFRange(), &buf)
+                    positions = buf
+                }
             }
             // CTFontDrawGlyphs differs from CTLineDraw for cursive attachment
             // with vertical offsets. Keep that ink on CoreText's line path.
@@ -614,7 +665,9 @@ extension MeasuredGlyphs.Line {
         }
         var ascent: CGFloat = 0, descent: CGFloat = 0
         let advance = CGFloat(CTLineGetTypographicBounds(line, &ascent, &descent, nil))
-        self.init(runs: runs, origin: origin, ink: CTLineGetBoundsWithOptions(line, .useGlyphPathBounds),
+        // Non-color glyph ink can be computed lazily on the raster worker from font glyph bounds.
+        let ink: CGRect? = (!deferInk || hasColor) ? CTLineGetBoundsWithOptions(line, .useGlyphPathBounds) : nil
+        self.init(runs: runs, origin: origin, ink: ink,
                   box: CGRect(x: 0, y: -ascent, width: advance, height: ascent + descent),
                   hasColorGlyphs: hasColor)
     }

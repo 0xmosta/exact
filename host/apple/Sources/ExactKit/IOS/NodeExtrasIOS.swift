@@ -41,6 +41,8 @@ final class TextSpecs {
     var cached: Spec? { didSet { headroom = nil; cachedHash = nil; if cached == nil { cachedKey = nil; needsTint = nil } } }
     var cachedHash: Int?
     var cachedKey: TextSpecKey?
+    /// Plain-text `Spec` template kept across words-only updates (e.g. recycled rows with identical style).
+    var specTemplate: (spec: Spec, key: TextSpecKey, epoch: UInt32, global: UInt64)?
     var needsTint: Bool?
     var headroom: Float?
     var raster: TextInk?
@@ -337,7 +339,41 @@ extension NodeView {
     var textRasterSpec: Spec? { get { specs?.rasterSpec } set { if newValue != nil || specs != nil { textMore.rasterSpec = newValue } } }
     var cachedTextSpec: Spec? { get { specs?.cached } set { if newValue != nil || specs != nil { textMore.cached = newValue } } }
     var cachedTextSpecKey: TextSpecKey? { get { specs?.cachedKey } set { if newValue != nil || specs != nil { textMore.cachedKey = newValue } } }
+    var cachedSpecTemplate: (spec: Spec, key: TextSpecKey, epoch: UInt32, global: UInt64)? {
+        get { specs?.specTemplate }
+        set { if newValue != nil || specs != nil { textMore.specTemplate = newValue } }
+    }
     var cachedNeedsTint: Bool? { get { specs?.needsTint } set { if newValue != nil || specs != nil { textMore.needsTint = newValue } } }
+    /// Fast path when `applyStyle` receives an unchanged `NodeStyle` on a recycled or updated view.
+    func skipUnchangedStyle(_ s: NodeStyle) -> Bool {
+        guard styleApplied, style == s, !hasBoxFilter, materialView == nil, vibrancyView == nil, scroll == nil,
+              s["filter"] == nil, s["backdrop_filter"] == nil, s["mask_image"] == nil, s["clip_path"] == nil,
+              s["background_image"] == nil, superview !== presenter?.root else { return false }
+        if s["display"]?.string == "none" || s["visibility"]?.string == "hidden" { isHidden = hostHidden }
+        if kind == "image" || symbolView != nil { updateSymbol() }
+        if textArea != nil { styleTextArea() }; if field != nil { applyFieldStyle() }
+        if !boxLayerDisplayed || drawsPaint || (kind == "image" && symbolView == nil) || firstDraw != nil { setNeedsDisplay() }
+        return true
+    }
+    /// Whether resizing this view's bounds requires `NodeLayer.display()` instead of plain `CALayer` / `boxBorder` sizing.
+    func handleBoundsResize(from oldSize: CGSize) {
+        guard oldSize != bounds.size else { return }
+        let clampedRadius = layer.cornerRadius > 0
+            && (min(oldSize.width, oldSize.height) < layer.cornerRadius * 2 + 1 || min(bounds.width, bounds.height) < layer.cornerRadius * 2 + 1)
+        if !boxLayerDisplayed || boxResizeDisplay || drawsPaint || kind == "image" || scroll != nil || clampedRadius || firstDraw != nil {
+            setNeedsDisplay()
+            return
+        }
+        if let b = boxBorder, !(b is CAShapeLayer), b.frame != bounds {
+            if Presenter.animationMayBeOpen {
+                b.frame = bounds
+            } else {
+                CATransaction.begin(); CATransaction.setDisableActions(true)
+                b.frame = bounds
+                CATransaction.commit()
+            }
+        }
+    }
     var cachedTextHeadroom: Float? { get { specs?.headroom } set { if newValue != nil || specs != nil { textMore.headroom = newValue } } }
     var textRaster: TextInk? { get { specs?.raster } set { if newValue != nil || specs != nil { textMore.raster = newValue } } }
     var textRasterLayer: CALayer? { get { specs?.rasterLayer } set { if newValue != nil || specs != nil { textMore.rasterLayer = newValue } } }

@@ -147,7 +147,7 @@ final class RasterLoader: ImageLoader {
     /// The views parked off screen (`park`), for the scroll check.
     private var parked = Set<UInt32>()
     /// Scroll travel tracker for viewport-order ranking.
-    private let scrollTracker = RasterScrollTracker()
+    let scrollTracker = RasterScrollTracker()
     #if os(macOS)
     private var scrollObserver: NSObjectProtocol?
     #else
@@ -810,6 +810,9 @@ final class RasterLoader: ImageLoader {
         } else {
             var bySource: [UInt64: (RasterSource, RasterOrder)] = [:]
             var ranked: [(id: UInt32, order: RasterOrder)] = []
+            var ancestorCache: [ObjectIdentifier: RasterScrollTracker.AncestorOrder] = [:]
+            ancestorCache.reserveCapacity(64)
+            let orderNow = CFAbsoluteTimeGetCurrent()
             ranked.reserveCapacity(rawIds.count)
             for viewID in rawIds {
                 guard let item = interests[viewID], let view = item.view,
@@ -817,7 +820,7 @@ final class RasterLoader: ImageLoader {
                     ranked.append((viewID, .unplaced))
                     continue
                 }
-                let order = item.delivered ? item.order : viewOrder(view)
+                let order = item.delivered ? item.order : scrollTracker.viewOrder(view, cache: &ancestorCache, now: orderNow)
                 orderByView[viewID] = order
                 ranked.append((viewID, order))
                 if !item.delivered && item.failure == nil && !item.noDestination {
@@ -1099,10 +1102,12 @@ final class RasterLoader: ImageLoader {
     private func release(_ bytes: Int) -> Int {
         guard bytes > 0 else { return 0 }
         var held: [(rank: UInt32, id: UInt32)] = []
+        var ancestorCache: [ObjectIdentifier: RasterScrollTracker.AncestorOrder] = [:]
+        let now = CFAbsoluteTimeGetCurrent()
         for (viewID, item) in interests where item.delivered {
             // A flying picture is a flight's stand-in until it lands.
             guard let view = item.view, view.raster != nil, view.flightLook == nil else { continue }
-            let order = viewOrder(view)
+            let order = scrollTracker.viewOrder(view, cache: &ancestorCache, now: now)
             guard !order.onScreen else { continue }
             held.append((order.rank, viewID))
         }
@@ -1142,9 +1147,11 @@ final class RasterLoader: ImageLoader {
     /// Recompute the best viewport order for `source` across remaining active views.
     private func syncSourceOrder(_ source: RasterSource) {
         var best: RasterOrder?
+        var ancestorCache: [ObjectIdentifier: RasterScrollTracker.AncestorOrder] = [:]
+        let now = CFAbsoluteTimeGetCurrent()
         for item in interests.values where item.source === source && !item.delivered && item.failure == nil && !item.noDestination {
             guard let view = item.view else { continue }
-            let order = viewOrder(view)
+            let order = scrollTracker.viewOrder(view, cache: &ancestorCache, now: now)
             best = best.map { min($0, order) } ?? order
         }
         if let best { backend.updateOrders([(source, best)]) }
@@ -1222,12 +1229,16 @@ final class RasterLoader: ImageLoader {
     /// Each scroll view above a parked or loading view (the viewport, a node's,
     /// a grouped list's), while one is parked or loading; none otherwise.
     private func watchScrolls(above view: NodeView) {
-        if scrollWatches.values.contains(where: { $0.scroller == nil }) {
-            scrollWatches = scrollWatches.filter { $0.value.scroller != nil }
-        }
+        var pruned = false
         var ancestor = view.superview
         while let current = ancestor {
             if let scroller = current as? UIScrollView, scrollWatches[ObjectIdentifier(scroller)] == nil {
+                if !pruned {
+                    pruned = true
+                    if scrollWatches.values.contains(where: { $0.scroller == nil }) {
+                        scrollWatches = scrollWatches.filter { $0.value.scroller != nil }
+                    }
+                }
                 let id = ObjectIdentifier(scroller)
                 scrollWatches[id] = ScrollWatch(scroller, scroller.observe(\.contentOffset) { [weak self, weak scroller] _, _ in
                     guard let self, let scroller, let watch = self.scrollWatches[id] else { return }
@@ -1266,12 +1277,14 @@ final class RasterLoader: ImageLoader {
         guard !deferred.isEmpty else { return }
         var candidates: [(viewID: UInt32, order: RasterOrder)] = []
         candidates.reserveCapacity(deferred.count)
+        var ancestorCache: [ObjectIdentifier: RasterScrollTracker.AncestorOrder] = [:]
+        let now = CFAbsoluteTimeGetCurrent()
         for viewID in deferred.keys {
             guard let item = deferred[viewID], let view = item.view,
                   view.loadGeneration == item.generation, item.resolver != nil else {
                 deferred.removeValue(forKey: viewID); continue
             }
-            candidates.append((viewID, viewOrder(view)))
+            candidates.append((viewID, scrollTracker.viewOrder(view, cache: &ancestorCache, now: now)))
         }
         candidates.sort { lhs, rhs in
             if lhs.order != rhs.order { return lhs.order < rhs.order }

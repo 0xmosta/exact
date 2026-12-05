@@ -358,7 +358,7 @@ package class ScrollView: UIScrollView, SafeIndicators {
         didSet {
             guard contentSize != oldValue else { return }
             fitContent()
-            setNeedsLayout()
+            syncIndicators()
             // Judge a list that holds no end under geometry it has kept, which content that shrinks to its offset puts at
             // its end with no scroll; a held end stays, since only the runner's corrections follow growth (`heldEnd`), and
             // a port never kept waits for its first scroll or batch to take its geometry

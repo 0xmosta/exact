@@ -300,6 +300,16 @@ extension NodeView {
 
     #if os(iOS) || os(tvOS)
     package func applyTransform() {
+        if flightLook == nil, translatePx == .zero, translatePercent == .zero, rotate == 0,
+           scale == CGPoint(x: 1, y: 1), pressModelFactor == 1, press.easedAbout == nil,
+           layoutOffset == .zero, stickyOffset == .zero, keyboardLift == 0, controlRide == 0,
+           contextTransform.isIdentity, zoomFactor == 1, zoomShift == .zero,
+           !standsInSpace, !isNativeButton, pressPaint.ease.from == 0, pressPaint.ease.to == 0,
+           presenter?.boxAnimations.tracks(id) != true,
+           presenter?.oneAxisClips.isEmpty != false,
+           CATransform3DIsIdentity(layer.transform) {
+            return
+        }
         let before = layer.transform
         defer {
             if !CATransform3DEqualToTransform(before, layer.transform),

@@ -1084,7 +1084,7 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
     /// there until the tab shows again (LLP 1075.003 §9.16), and a write to
     /// that stack waits for it (`writable`).
     var changing: Bool {
-        navigation.map { $0.viewIfLoaded?.window != nil && pushOrPop(on: $0) != nil } ?? false || routesInFlight(selectedStack)
+        navigation.map { $0.viewIfLoaded?.window != nil && pushOrPop(on: $0) != nil } ?? false || hasSelectedRouteInFlight
             || split.map { $0.inTransition && $0.controller.viewIfLoaded?.window != nil } ?? false
     }
     /// More's own push or pop on screen, of a plain tab it shows (`PlainTab`), which `changing` does not read: More's

@@ -427,11 +427,13 @@ extension RasterLoader {
         var waitedTotal = 0
         var landedInWait = 0
 
+        var ancestorCache: [ObjectIdentifier: RasterScrollTracker.AncestorOrder] = [:]
+        let orderNow = CFAbsoluteTimeGetCurrent()
         for view in syncViews {
             guard view.raster == nil, view.presenter?.views[view.id] === view else { continue }
             guard let sourceName = view.imageSource, !sourceName.isEmpty, !sourceName.hasPrefix("symbol:") else { continue }
             guard Self.hasDestination(view) else { continue }
-            let order = viewOrder(view)
+            let order = scrollTracker.viewOrder(view, cache: &ancestorCache, now: orderNow)
             guard order.onScreen else { continue }
 
             // Promote from ordinary `deferred` admission using the reveal header reserve.

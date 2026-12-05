@@ -640,7 +640,7 @@ extension NodeView {
     /// and its empty text hierarchy or symbol glyph view, which the next row reuses.
     func recycle() {
         resetScrollSnap()
-        layoutHits = nil
+        if hasLayoutHits { layoutHits = nil }
         ControlBars.left(self)
         trackClipboardHandlers(false)
         trackIntersections(listening: false)
@@ -662,7 +662,7 @@ extension NodeView {
             layoutColumnRules()
         }
         if let marker = proseMarker { marker.removeFromSuperlayer(); proseMarker = nil }
-        removeGroupedSeparator()
+        if extras != nil { removeGroupedSeparator() }
         if textRasterLayer != nil || textBoxLayer != nil || textRaster != nil { parkTextRaster() }
         liveText = nil
         loadGeneration += 1
@@ -670,7 +670,8 @@ extension NodeView {
         // A symbol keeps its glyph and key: the same symbol again costs no
         // image, and `finishReuse` reports its size under the new id.
         buttonRasterView = nil
-        raster = nil; imageSource = nil; hasPresenterFrame = false
+        if raster != nil { raster = nil }
+        imageSource = nil; hasPresenterFrame = false
         if symbolView == nil { image = nil }
         // Its effect is the last row's: the next row's starts afresh (LLP 1077 D12).
         if let leaf = symbolView { SymbolEffectState.of(leaf).endEffect(on: leaf) }
@@ -775,7 +776,7 @@ extension NodeView {
         }
         // The last node's summary of its actions (`childrenWithActions`), which the next one's actions make again
         actionSummary = nil
-        layoutHits = nil
+        if hasLayoutHits { layoutHits = nil }
         // The presenter's indexes for the new id (LLP 1068 §4.0): each is
         // filled by a property observer a rebind does not fire.
         if scroll != nil { presenter?.scrollers.insert(newID) }

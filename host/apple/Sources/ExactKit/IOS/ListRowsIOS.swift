@@ -24,6 +24,7 @@ package final class ListRowDependencies {
     var listHasMenus: [ObjectIdentifier: Bool] = [:]
     var rows: [UInt32: Bool] = [:]
     var rowOwners: [UInt32: UInt32] = [:]
+    var viewless: Set<UInt32> = []
     let scrollers: Set<UInt32>
     let nestedScrollers: Bool
 
@@ -112,6 +113,7 @@ extension Presenter {
                 guard views[id]?.scroll != nil && (kind == .content || kind == .children) else { return false }
                 continue
             }
+            if kind != .create, dependencies.viewless.contains(id) { continue }
             guard let owner = dependencies.rowOwners[id], collections.owns(owner), views[owner]?.scroll != nil else { return false }
             if kind == .create || kind == .style {
                 if batch.ops[i].kind == "list" || batch.ops[i].kind == "scroll" { return false }
@@ -168,6 +170,7 @@ extension Presenter {
             else if kind == .create {
                 dependencies.rows.removeValue(forKey: id)
                 dependencies.rowOwners.removeValue(forKey: id)
+                dependencies.viewless.remove(id)
                 created.insert(id)
                 // The last create of an id is the one read, as before.
                 if projected(batch.ops[i].props, kind: batch.ops[i].kind) { createdProjected.insert(id) } else { createdProjected.remove(id) }
@@ -214,6 +217,7 @@ extension Presenter {
                 // A node with no view (a layout box the presenter never
                 // makes): an op on it does nothing here.
                 result = true
+                dependencies.viewless.insert(id)
             }
             dependencies.rows[id] = result
             if result { dependencies.rowOwners[id] = owner }

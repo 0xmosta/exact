@@ -364,6 +364,7 @@ final class ScrollPumpIOSTests: XCTestCase {
         defer { session.destroy() }
         let p = session.presenter
         addLeadText(p, ids: [3])
+        p.refreshVisibleText()
         drain(p)
         p.scrollPump.reset()
         let node = try XCTUnwrap(p.views[3])

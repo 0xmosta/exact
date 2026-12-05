@@ -34,14 +34,14 @@ package enum ButtonConfigurationIOS {
         }
     }
     static func removeActive(from button: NativeButtonIOS) {
-        guard var config = button.configuration else { return }
         let owned = button.activeBackground != nil || button.activeTitle != nil || button.activeSubtitle != nil || button.activeSymbol != nil
+        guard owned, var config = button.configuration else { return }
         if let previous = button.activeBackground { config.background.backgroundColorTransformer = previous.value }
         if let previous = button.activeTitle { config.titleTextAttributesTransformer = previous.value }
         if let previous = button.activeSubtitle { config.subtitleTextAttributesTransformer = previous.value }
         if let previous = button.activeSymbol { config.imageColorTransformer = previous.value }
         button.activeBackground = nil; button.activeTitle = nil; button.activeSubtitle = nil; button.activeSymbol = nil
-        if owned { button.applyActiveConfiguration(config) }
+        button.applyActiveConfiguration(config)
     }
     private static func activeValue(_ button: NativeButtonIOS?, row: KeyPath<ButtonFaceRows, NodeStyle>, key: String) -> UIColor? {
         guard let button, button.isEnabled, button.isHighlighted, let written = button.written,
@@ -49,35 +49,43 @@ package enum ButtonConfigurationIOS {
         return activeColor(value, on: button)
     }
     static func syncActive(on button: NativeButtonIOS, requestUpdate: Bool = true) {
-        guard var config = button.configuration, let written = button.written else { return }
+        guard let written = button.written else { return }
         let rows = written.active.properties(over: written.face.rows)
+        let needBg = rows.button["background_color"] != nil
+        let needTitle = rows.title["text_color"] != nil
+        let needSub = rows.subtitle["text_color"] != nil
+        let needSym = rows.symbol["tint_color"] != nil
         let before = (button.activeBackground != nil, button.activeTitle != nil, button.activeSubtitle != nil, button.activeSymbol != nil)
-        transform(&config.background.backgroundColorTransformer, slot: &button.activeBackground, needed: rows.button["background_color"] != nil) { base in
+        guard before != (needBg, needTitle, needSub, needSym) else {
+            if requestUpdate { button.setNeedsUpdateConfiguration() }
+            return
+        }
+        guard var config = button.configuration else { return }
+        transform(&config.background.backgroundColorTransformer, slot: &button.activeBackground, needed: needBg) { base in
             UIConfigurationColorTransformer { [weak button] incoming in
                 activeValue(button, row: \.button, key: "background_color") ?? base?(incoming) ?? incoming
             }
         }
-        transform(&config.titleTextAttributesTransformer, slot: &button.activeTitle, needed: rows.title["text_color"] != nil) { base in
+        transform(&config.titleTextAttributesTransformer, slot: &button.activeTitle, needed: needTitle) { base in
             UIConfigurationTextAttributesTransformer { [weak button] incoming in
                 var outgoing = base?(incoming) ?? incoming
                 if let color = activeValue(button, row: \.title, key: "text_color") { outgoing.uiKit.foregroundColor = color }
                 return outgoing
             }
         }
-        transform(&config.subtitleTextAttributesTransformer, slot: &button.activeSubtitle, needed: rows.subtitle["text_color"] != nil) { base in
+        transform(&config.subtitleTextAttributesTransformer, slot: &button.activeSubtitle, needed: needSub) { base in
             UIConfigurationTextAttributesTransformer { [weak button] incoming in
                 var outgoing = base?(incoming) ?? incoming
                 if let color = activeValue(button, row: \.subtitle, key: "text_color") { outgoing.uiKit.foregroundColor = color }
                 return outgoing
             }
         }
-        transform(&config.imageColorTransformer, slot: &button.activeSymbol, needed: rows.symbol["tint_color"] != nil) { base in
+        transform(&config.imageColorTransformer, slot: &button.activeSymbol, needed: needSym) { base in
             UIConfigurationColorTransformer { [weak button] incoming in
                 activeValue(button, row: \.symbol, key: "tint_color") ?? base?(incoming) ?? incoming
             }
         }
-        let after = (button.activeBackground != nil, button.activeTitle != nil, button.activeSubtitle != nil, button.activeSymbol != nil)
-        if before != after { button.applyActiveConfiguration(config) }
+        button.applyActiveConfiguration(config)
         if requestUpdate { button.setNeedsUpdateConfiguration() }
     }
     /// The title, subtitle or symbol font where its author wrote a size or a
@@ -115,6 +123,18 @@ package enum ButtonConfigurationIOS {
     /// UIKit's public system-spacing constraint, evaluated on the running OS
     /// once per font: solving it takes an Auto Layout pass. Main thread.
     private static var spacings: [UIFont: CGFloat] = [:]
+    private struct TitleFontKey: Hashable {
+        let drawn: String
+        let size: UIButton.Configuration.Size
+        let category: UIContentSizeCategory
+        let legibility: Int
+        let fontSize: Double?
+        let fontWeight: Double?
+    }
+    /// Resolved title font per configuration style, size, traits, and authored
+    /// title font overrides, avoiding a throwaway `button.configuration` write
+    /// just to read `button.titleLabel?.font`. Main thread.
+    private static var titleFonts: [TitleFontKey: UIFont] = [:]
     static func systemSpacing(font: UIFont) -> CGFloat {
         if let known = spacings[font] { return known }
         let spacing = solveSystemSpacing(font: font)
@@ -307,9 +327,22 @@ package enum ButtonConfigurationIOS {
         default: button.contentHorizontalAlignment = .center
         }
         button.tintColor = accent
-        button.configuration = config
-        // Read the real title font for this style/size, after UIKit resolved the configuration.
-        let titleFont = button.titleLabel?.font ?? UIFont.preferredFont(forTextStyle: .body, compatibleWith: traits)
+        let buttonTraits = button.traitCollection
+        let fontKey = TitleFontKey(drawn: drawn, size: config.buttonSize,
+                                   category: buttonTraits.preferredContentSizeCategory,
+                                   legibility: buttonTraits.legibilityWeight.rawValue,
+                                   fontSize: rows.title["font_size"]?.number,
+                                   fontWeight: rows.title["font_weight"]?.number)
+        let titleFont: UIFont
+        if face.title?.isEmpty == false, let cached = titleFonts[fontKey] {
+            titleFont = cached
+        } else {
+            button.configuration = config
+            // Read the real title font for this style/size, after UIKit resolved the configuration.
+            let resolved = button.titleLabel?.font ?? UIFont.preferredFont(forTextStyle: .body, compatibleWith: traits)
+            if face.title?.isEmpty == false, button.titleLabel?.font != nil { titleFonts[fontKey] = resolved }
+            titleFont = resolved
+        }
         var symbolPoints = titleFont.pointSize
         if rows.symbol["font_size"] != nil || rows.symbol["font_weight"] != nil {
             let symbolFont = font(titleFont, rows: rows.symbol)
@@ -385,8 +418,8 @@ package enum ButtonConfigurationIOS {
         }
         // Only an authored clamp changes UIKit's line count. Configuration owns
         // wrapping and nowrap; replacing it restores the factory's default.
-        if let native = button as? NativeButtonIOS { syncActive(on: native) }
-        titleLayout(rows.title, on: button)
+        // `__configuration.setter` already ran `syncActive` when `button.configuration` was set above.
+        if rows.title["line_clamp"] != nil { titleLayout(rows.title, on: button) }
     }
 }
 #endif

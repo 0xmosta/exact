@@ -883,8 +883,10 @@ package final class Presenter {
         navigation.prepare(batch)
         anchorChanges.reset()
         let capturedScrolls = !rowFill
-        let anchorFocus = scrollers.isEmpty ? nil : focusedNode
-        if capturedScrolls { for id in scrollers where !collections.owns(id) { views[id]?.captureScrollPosition(focused: anchorFocus) } }
+        if capturedScrolls && !scrollers.isEmpty {
+            let anchorFocus = focusedNode
+            for id in scrollers where !collections.owns(id) { views[id]?.captureScrollPosition(focused: anchorFocus) }
+        }
         if let e = batch.error { FileHandle.standardError.write(Data("exact: \(e)\n".utf8)) }
         if let text = session?.text, svgFontsText !== text {
             svgFontsText = text
@@ -1089,8 +1091,7 @@ package final class Presenter {
                 #endif
                 owners.applied(op)
                 if let v = viewport as? Viewport { v.authoredBars[id] = nil; v.scrollportBars.remove(id); v.childLists[id] = nil }
-                listRowDependencies?.rows.removeValue(forKey: id)
-                listRowDependencies?.rowOwners.removeValue(forKey: id)
+                listRowDependencies?.rows.removeValue(forKey: id); listRowDependencies?.rowOwners.removeValue(forKey: id); listRowDependencies?.viewless.remove(id)
                 views[id]?.holdGone()
                 elements.destroyed(id)
                 stickies.forget(id); fixedOverlay.forget(id)
@@ -1280,9 +1281,8 @@ package final class Presenter {
         #if os(iOS)
         if #available(iOS 27.1, *) { arrangements.remove(id) }
         #endif
-        if listRowDependencies != nil {
-            listRowDependencies?.rows.removeValue(forKey: id)
-            listRowDependencies?.rowOwners.removeValue(forKey: id)
+        if let deps = listRowDependencies {
+            deps.rows.removeValue(forKey: id); deps.rowOwners.removeValue(forKey: id); deps.viewless.remove(id)
         }
         focusEvents.removed(id)
         if session?.canvases.isEmpty == false { session?.canvases.destroy(view: id) }
@@ -1344,6 +1344,7 @@ package final class Presenter {
             return false
         }
         let contained = NodeView.keepingGhosts(want.filter { !fixedOverlay.isLifted($0) && !heldByArrangement($0) && !navigation.ownsContainment(of: $0, under: parent) && !menus.lifted($0) && !flightHost.isFlying($0) && navigation.lifted?.holds($0, under: parent) != true }, in: container)
+        parent.hasChildNodes = !contained.isEmpty || (groupedLists?.carriesRows == true) || navigation.lifted != nil
         // Keep paragraph coverage below authored children when UIKit owns its view
         let text = parent.textView
         if let text, text.superview === container, container.subviews.first !== text {

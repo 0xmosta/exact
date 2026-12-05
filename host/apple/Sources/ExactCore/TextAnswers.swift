@@ -178,8 +178,8 @@ package final class TextAnswers: @unchecked Sendable {
     private var oldest: Entry?, newest: Entry?
     private var oldestGlyph: Entry?, newestGlyph: Entry?
     private var glyphBytes = 0
-    // Glyphs save one paint, so they occupy at most a sixteenth of the answer budget.
-    private var glyphLimit: Int { min(256 * 1024, limit / 16) }
+    // Glyphs save one paint; keep enough room for a scroll wave ahead of workers.
+    private var glyphLimit: Int { min(512 * 1024, limit / 4) }
     private var stats = Stats()
 
     package init(limit: Int = TextAnswers.defaultLimit) { self.limit = limit }
@@ -228,12 +228,24 @@ package final class TextAnswers: @unchecked Sendable {
         (offer.glyphs?.bytes ?? 0) + (offer.lines.map { 64 + (($0.ranges.count * (MemoryLayout<CFRange>.stride + MemoryLayout<CGFloat>.stride)) + 31) & ~31 } ?? 0)
     }
 
-    /// What measuring the paragraph keyed `key` at `offer` answered.
-    package func metrics(hash: Int, key: [UInt8], offer: UInt64) -> ExactMetrics? {
+    /// What measuring the paragraph keyed `key` at `offer` answered. When
+    /// `greedyWidth` is given, any cached offer whose lines are identical at
+    /// that width (an unconstrained `maxContent` that fits, or a wider definite
+    /// offer whose laid-out width still fits) answers without re-typesetting.
+    package func metrics(hash: Int, key: [UInt8], offer: UInt64, greedyWidth: CGFloat? = nil, allowDefiniteGreedy: Bool = true) -> ExactMetrics? {
         lock.lock(); defer { lock.unlock() }
-        guard let e = find(hash, key), let hit = e.offers.first(where: { $0.bits == offer }) else { return nil }
-        touch(e)
-        return hit.metrics
+        guard let e = find(hash, key) else { return nil }
+        if let hit = e.offers.first(where: { $0.bits == offer }) {
+            touch(e)
+            return hit.metrics
+        }
+        if let width = greedyWidth, let hit = e.offers.first(where: {
+            (allowDefiniteGreedy || $0.bits == TextAnswerKey.maxContent) && Self.offerMatchesGreedy($0, width: width)
+        }) {
+            touch(e)
+            return hit.metrics
+        }
+        return nil
     }
     /// Whether a cached greedy layout offer `o` produces the identical line breaks at `width`:
     /// either `maxContent` fits in `width`, or `metrics.width <= width <= offerWidth`.
@@ -269,10 +281,8 @@ package final class TextAnswers: @unchecked Sendable {
         let idx: Int?
         if let exact = e.offers.firstIndex(where: { $0.bits == offer }), e.offers[exact].glyphs != nil {
             idx = exact
-        } else if fixedOrigin {
-            idx = e.offers.firstIndex(where: { $0.glyphs != nil && Self.offerMatchesGreedy($0, width: width) })
         } else {
-            idx = nil
+            idx = e.offers.firstIndex(where: { ($0.glyphs.map { fixedOrigin || $0.fixedOrigin } ?? false) && Self.offerMatchesGreedy($0, width: width) })
         }
         guard let i = idx, let glyphs = e.offers[i].glyphs else { return nil }
         if e.glyphBytes == glyphs.bytes { unlinkGlyphs(e) }
@@ -305,10 +315,8 @@ package final class TextAnswers: @unchecked Sendable {
             let idx: Int?
             if let exact = exactIdx, e.offers[exact].glyphs != nil {
                 idx = exact
-            } else if fixedOrigin {
-                idx = e.offers.firstIndex(where: { $0.glyphs != nil && Self.offerMatchesGreedy($0, width: width) })
             } else {
-                idx = nil
+                idx = e.offers.firstIndex(where: { ($0.glyphs.map { fixedOrigin || $0.fixedOrigin } ?? false) && Self.offerMatchesGreedy($0, width: width) })
             }
             if let i = idx, let g = e.offers[i].glyphs {
                 if e.glyphBytes == g.bytes { unlinkGlyphs(e) }

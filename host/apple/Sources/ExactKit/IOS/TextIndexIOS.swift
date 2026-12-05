@@ -16,18 +16,25 @@ extension NodeView {
     package override var frame: CGRect {
         didSet {
             Self.textGeometry &+= 1
-            presenter?.noteOwedText(self)
-            overflowClipGeometryChanged()
+            if oldValue.size != frame.size { handleBoundsResize(from: oldValue.size) }
+            if isParagraph { presenter?.noteOwedText(self) }
+            if presenter?.oneAxisClips.isEmpty != true { overflowClipGeometryChanged() }
         }
     }
     package override var bounds: CGRect {
         didSet {
             Self.textGeometry &+= 1
-            presenter?.noteOwedText(self)
-            overflowClipGeometryChanged()
+            if oldValue.size != bounds.size { handleBoundsResize(from: oldValue.size) }
+            if isParagraph { presenter?.noteOwedText(self) }
+            if presenter?.oneAxisClips.isEmpty != true { overflowClipGeometryChanged() }
         }
     }
-    package override var center: CGPoint { didSet { Self.textGeometry &+= 1; overflowClipGeometryChanged() } }
+    package override var center: CGPoint {
+        didSet {
+            Self.textGeometry &+= 1
+            if presenter?.oneAxisClips.isEmpty != true { overflowClipGeometryChanged() }
+        }
+    }
     // A box under a transform is not indexed (`TextIndex.build`), so only
     // putting one on or taking it off moves what the index holds: a sticky
     // header moved each frame by its translation does not rebuild it.
@@ -187,7 +194,7 @@ final class TextIndex {
         /// transform or a view other than a node comes between.
         var origins: [ObjectIdentifier: (port: Port, shift: CGPoint)?] = [:]
         origins.reserveCapacity(views.count * 2)
-        func identity(_ view: UIView) -> Bool { view.transform.isIdentity && CATransform3DIsIdentity(view.layer.transform) }
+        func identity(_ view: UIView) -> Bool { CATransform3DIsIdentity(view.layer.transform) }
         func origin(_ view: UIView) -> (port: Port, shift: CGPoint)? {
             let key = ObjectIdentifier(view)
             if let known = origins[key] { return known }

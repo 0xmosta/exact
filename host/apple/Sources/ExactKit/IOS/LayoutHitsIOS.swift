@@ -50,6 +50,8 @@ extension UIView {
         get { objc_getAssociatedObject(self, &layoutHitsKey) as? LayoutHits }
         set {
             let old = layoutHits
+            if newValue == nil, old == nil { return }
+            if let owner = (newValue ?? old)?.owner, owner === self { owner.hasLayoutHits = newValue != nil }
             objc_setAssociatedObject(self, &layoutHitsKey, newValue, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
             for (_, _, token) in old?.boxes ?? [] where newValue?.boxes.contains(where: { $0.2 === token }) != true {
                 token.retire(from: old?.owner)

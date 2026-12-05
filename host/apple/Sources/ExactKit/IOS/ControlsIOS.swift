@@ -47,10 +47,20 @@ package final class ControlHost: NSObject {
     /// other batch keeps it, so a commit that changes no button waits on
     /// the owner thread for none.
     private var faces: [UInt32: ButtonFace] = [:]
+    private var decodedFaces: [Data: ButtonFace] = [:]
     private var selectMenus: [UInt32: SelectMenu] = [:], radioGroups: [UInt32: RadioGroup] = [:]
     func took(_ reads: [UInt32: ControlRead]) {
         for (id, read) in reads {
-            if let face = read.face { faces[id] = ButtonFace(json: face) }
+            if let face = read.face {
+                if let cached = decodedFaces[face] {
+                    faces[id] = cached
+                } else {
+                    let parsed = ButtonFace(json: face)
+                    if decodedFaces.count >= 128 { decodedFaces.removeAll(keepingCapacity: true) }
+                    decodedFaces[face] = parsed
+                    faces[id] = parsed
+                }
+            }
             if let select = read.select { selectMenus[id] = SelectMenu(json: select) }
             if let radio = read.radio { radioGroups[id] = RadioGroup(json: radio) }
         }
@@ -163,14 +173,14 @@ package final class ControlHost: NSObject {
     /// items are made from faces too, while the host hides it: the cover
     /// leaves after the box shows again. It gets one when that changes, as
     /// a field in a closed box waits for it to show.
-    private func unshown(_ node: NodeView, hiddenCovers: Set<UInt32>, memo: inout [ObjectIdentifier: Bool]) -> Bool {
+    private func unshown(_ node: NodeView, hiddenCovers: Set<UInt32>, checkClosedBoxes: Bool, memo: inout [ObjectIdentifier: Bool]) -> Bool {
         var at: UIView? = node
         var path: [ObjectIdentifier] = []
-        var checkClosed = true
+        var checkClosed = checkClosedBoxes
         var result = false
         while let view = at {
             let oid = ObjectIdentifier(view)
-            if checkClosed, let cached = memo[oid] { result = cached; break }
+            if view !== node, checkClosed == checkClosedBoxes, let cached = memo[oid] { result = cached; break }
             if let box = view as? NodeView {
                 if checkClosed, let closed = presenter.menus.closedState(box) {
                     if closed { result = true; break }
@@ -179,10 +189,10 @@ package final class ControlHost: NSObject {
                 }
                 if !hiddenCovers.isEmpty, hiddenCovers.contains(box.id), box.hiddenByHost { result = true; break }
             }
-            if checkClosed { path.append(oid) }
+            if view !== node, checkClosed == checkClosedBoxes { path.append(oid) }
             at = view.superview
         }
-        if checkClosed || result { for oid in path { memo[oid] = result } }
+        if !path.isEmpty, checkClosed == checkClosedBoxes || result { for oid in path { memo[oid] = result } }
         return result
     }
 
@@ -200,8 +210,9 @@ package final class ControlHost: NSObject {
     package func syncShown() {
         guard !waiting.isEmpty else { return }
         let hidden = currentHiddenCovers()
+        let hasClosedBoxes = !presenter.chrome.ids("popover").isEmpty || !presenter.chrome.ids("tag:dialog").isEmpty
         var memo: [ObjectIdentifier: Bool] = [:]
-        if waiting.contains(where: { presenter.views[$0].map { !unshown($0, hiddenCovers: hidden, memo: &memo) } ?? false }) {
+        if waiting.contains(where: { presenter.views[$0].map { !unshown($0, hiddenCovers: hidden, checkClosedBoxes: hasClosedBoxes, memo: &memo) } ?? false }) {
             sync(contents: false)
         }
     }
@@ -237,6 +248,8 @@ package final class ControlHost: NSObject {
         // A face read with no control (a tab's, a menu row's) goes with its view.
         for id in faces.keys where controls[id] == nil && presenter.views[id] == nil { faces.removeValue(forKey: id) }
         let hidden = currentHiddenCovers()
+        let hasClosedBoxes = !presenter.chrome.ids("popover").isEmpty || !presenter.chrome.ids("tag:dialog").isEmpty
+        let mayHaveUnshown = !hidden.isEmpty || hasClosedBoxes
         var unshownMemo: [ObjectIdentifier: Bool] = [:]
         var touchedMemo: [ObjectIdentifier: Bool] = [:]
         var owners: [NodeView] = []
@@ -244,7 +257,7 @@ package final class ControlHost: NSObject {
         var nextWaiting: Set<UInt32> = []
         for kind in ControlKinds.indexed {
             for view in presenter.carrying(kind) where view.kind == "control" {
-                if view.isNativeButton && unshown(view, hiddenCovers: hidden, memo: &unshownMemo) {
+                if mayHaveUnshown && view.isNativeButton && unshown(view, hiddenCovers: hidden, checkClosedBoxes: hasClosedBoxes, memo: &unshownMemo) {
                     nextWaiting.insert(view.id)
                 } else {
                     owners.append(view)
@@ -255,7 +268,9 @@ package final class ControlHost: NSObject {
         waiting = nextWaiting
         // A leaving control keeps drawing until its exit ends (LLP 1069.011 D9).
         let leaving: Set<UInt32> = presenter.leaving.isEmpty ? [] : Set(presenter.leaving.values.flatMap { $0.members.map(\.id) })
-        for id in Array(controls.keys) where !live.contains(id) && !leaving.contains(id) {
+        var deadControls: [UInt32] = []
+        for id in controls.keys where !live.contains(id) && !leaving.contains(id) { deadControls.append(id) }
+        for id in deadControls {
             dropControl(id)
             reported.removeValue(forKey: id)
             faces.removeValue(forKey: id)
@@ -422,6 +437,7 @@ package final class ControlHost: NSObject {
     func reset() {
         for control in controls.values { control.removeFromSuperview() }
         controls.removeAll()
+        decodedFaces.removeAll()
         for spinner in spinners.values { spinner.removeFromSuperview() }
         spinners.removeAll()
         for bar in bars.values { bar.removeFromSuperview() }

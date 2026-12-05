@@ -121,8 +121,9 @@ final class ButtonMeasureCache: @unchecked Sendable {
             let full = Self.rect(title, scale: scale)
             ink = full.width; refHeight = full.height
             if widthKind == 1 {
-                refRunInk = Self.widestRunInk(title.string, template: title, whiteSpace: whiteSpace, scale: scale)
-                refMinHeight = Self.rect(title, width: max(1, refRunInk), scale: scale).height
+                let runInfo = Self.widestRunInk(title.string, template: title, whiteSpace: whiteSpace, scale: scale, fullWidth: full.width)
+                refRunInk = runInfo.width
+                refMinHeight = (runInfo.singleRun && full.width >= 1) ? full.height : Self.rect(title, width: max(1, refRunInk), scale: scale).height
             } else {
                 refRunInk = ink; refMinHeight = refHeight
             }
@@ -132,16 +133,27 @@ final class ButtonMeasureCache: @unchecked Sendable {
                                          options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil)
             return (ceil(box.width * scale) / scale, ceil(box.height * scale) / scale)
         }
-        static func widestRunInk(_ text: String, template: NSAttributedString, whiteSpace: String?, scale: CGFloat) -> CGFloat {
-            let scratch = NSMutableAttributedString(attributedString: template)
+        static func widestRunInk(_ text: String, template: NSAttributedString, whiteSpace: String?, scale: CGFloat, fullWidth: CGFloat? = nil) -> (width: CGFloat, singleRun: Bool) {
+            var scratch: NSMutableAttributedString?
             var best: CGFloat = 0
+            var count = 0
+            var onlyWhole = false
             _ = TextEngine.widestButtonRun(text, whiteSpace: whiteSpace) { run in
-                scratch.replaceCharacters(in: NSRange(location: 0, length: scratch.length), with: run)
-                let w = Self.rect(scratch, scale: scale).width
+                count += 1
+                if count == 1, let fullWidth, run == text {
+                    onlyWhole = true
+                    best = fullWidth
+                    return fullWidth
+                }
+                onlyWhole = false
+                let s = scratch ?? NSMutableAttributedString(attributedString: template)
+                scratch = s
+                s.replaceCharacters(in: NSRange(location: 0, length: s.length), with: run)
+                let w = Self.rect(s, scale: scale).width
                 if w > best { best = w }
                 return w
             }
-            return best
+            return (best, onlyWhole && count == 1)
         }
         func answer(_ text: String, widthKind: UInt8, width: Float) -> ExactButtonMeasure? {
             guard title.length > 0 else { return nil }
@@ -158,7 +170,7 @@ final class ButtonMeasureCache: @unchecked Sendable {
                 metrics = TitleMetrics(full: full)
             }
             guard full.height == refHeight else {
-                if cachedTitles.count >= 64 { cachedTitles.removeAll(keepingCapacity: true) }
+                if cachedTitles.count >= 512 { cachedTitles.removeAll(keepingCapacity: true) }
                 cachedTitles[text] = metrics
                 return nil
             }
@@ -169,22 +181,27 @@ final class ButtonMeasureCache: @unchecked Sendable {
                 if let cachedRun = metrics?.minRun, let cachedMinH = metrics?.minHeight {
                     otherRun = cachedRun; otherMinHeight = cachedMinH
                 } else {
-                    let built = other ?? {
-                        let s = NSMutableAttributedString(attributedString: title)
-                        s.replaceCharacters(in: NSRange(location: 0, length: s.length), with: text)
-                        return s
-                    }()
-                    otherRun = Self.widestRunInk(text, template: title, whiteSpace: whiteSpace, scale: scale)
-                    otherMinHeight = Self.rect(built, width: max(1, otherRun), scale: scale).height
+                    let runInfo = Self.widestRunInk(text, template: title, whiteSpace: whiteSpace, scale: scale, fullWidth: full.width)
+                    otherRun = runInfo.width
+                    if runInfo.singleRun && full.width >= 1 {
+                        otherMinHeight = full.height
+                    } else {
+                        let built = other ?? {
+                            let s = NSMutableAttributedString(attributedString: title)
+                            s.replaceCharacters(in: NSRange(location: 0, length: s.length), with: text)
+                            return s
+                        }()
+                        otherMinHeight = Self.rect(built, width: max(1, otherRun), scale: scale).height
+                    }
                     metrics?.minRun = otherRun; metrics?.minHeight = otherMinHeight
                 }
-                if cachedTitles.count >= 64 { cachedTitles.removeAll(keepingCapacity: true) }
+                if cachedTitles.count >= 512 { cachedTitles.removeAll(keepingCapacity: true) }
                 cachedTitles[text] = metrics
                 guard otherMinHeight == refMinHeight else { return nil }
                 result.width += Float(otherRun - refRunInk)
                 return result
             }
-            if cachedTitles.count >= 64 { cachedTitles.removeAll(keepingCapacity: true) }
+            if cachedTitles.count >= 512 { cachedTitles.removeAll(keepingCapacity: true) }
             cachedTitles[text] = metrics
             result.width += Float(full.width - ink)
             // A definite offer it would not fit is measured, wrapped or not.

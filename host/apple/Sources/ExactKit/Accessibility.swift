@@ -372,6 +372,15 @@ extension NodeView {
             if description != nil || (a11yDirty & A11yDirty.hint) != 0 {
                 if accessibilityHint != description { accessibilityHint = description }
             }
+        } else if let button = target as? NativeButtonIOS {
+            if button.formNotEnabled != unavailable {
+                if button.accessibilityTraits.contains(.notEnabled) != unavailable { button.accessibilityTraits.formSymmetricDifference(.notEnabled) }
+                button.formNotEnabled = unavailable
+            }
+            if button.formHint != description {
+                button.accessibilityHint = description
+                button.formHint = description
+            }
         } else {
             if target.accessibilityTraits.contains(.notEnabled) != unavailable { target.accessibilityTraits.formSymmetricDifference(.notEnabled) }
             if target.accessibilityHint != description { target.accessibilityHint = description }
@@ -832,8 +841,11 @@ extension Presenter {
         #endif
         let nodes: [NodeView]
         if let changed {
-            let indexed = chrome.ids("accessibilityLive").union(chrome.ids("role:status")).union(chrome.ids("role:alert")).union(chrome.ids("autofocus"))
-            var ids = changed.union(indexed)
+            var ids = changed
+            for key in ["accessibilityLive", "role:status", "role:alert", "autofocus"] {
+                let extra = chrome.ids(key)
+                if !extra.isEmpty { ids.formUnion(extra) }
+            }
             if !disabledRoots.isEmpty {
                 for node in views.values {
                     #if os(macOS)

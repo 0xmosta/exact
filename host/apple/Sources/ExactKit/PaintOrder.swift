@@ -453,11 +453,19 @@ final class FlatHit {
     let frames: [CGRect]
     init(owner: NodeView, frames: [CGRect]) { self.owner = owner; self.frames = frames }
 }
-private var flatHitKey: UInt8 = 0
+protocol FlatHitLayer: CALayer {
+    var flatHitValue: FlatHit? { get set }
+}
+final class FlatLeafLayer: CALayer, FlatHitLayer {
+    var flatHitValue: FlatHit?
+}
+final class FlatRunLayer: CAShapeLayer, FlatHitLayer {
+    var flatHitValue: FlatHit?
+}
 extension CALayer {
     var flatHit: FlatHit? {
-        get { objc_getAssociatedObject(self, &flatHitKey) as? FlatHit }
-        set { objc_setAssociatedObject(self, &flatHitKey, newValue, .OBJC_ASSOCIATION_RETAIN_NONATOMIC) }
+        get { (self as? FlatHitLayer)?.flatHitValue }
+        set { (self as? FlatHitLayer)?.flatHitValue = newValue }
     }
 }
 
@@ -471,12 +479,18 @@ extension NodeView {
             if let visit { return visit(view) }
             return view.hitTest(holder.convert(point, to: view), with: event)
         }
-        let layers = holder.layer.settledSublayers ?? []
         let layoutHits = LayoutHits.at(holder)
-        guard layoutHits != nil || layers.contains(where: { $0.flatHit != nil }) else {
-            for view in hitOrder(views) { if let found = hit(view) { return found } }
+        let hasFlat = holder.layer.sublayers?.contains(where: { ($0 as? FlatHitLayer)?.flatHitValue != nil }) == true
+        guard layoutHits != nil || hasFlat else {
+            if views.count > 1 { holder.settleAlone() }
+            if !NodeView.depthsDiffer(views) {
+                for view in views.reversed() { if let found = hit(view) { return found } }
+            } else {
+                for view in hitOrder(views) { if let found = hit(view) { return found } }
+            }
             return nil
         }
+        let layers = holder.layer.settledSublayers ?? []
         let byLayer = Dictionary(uniqueKeysWithValues: views.map { (ObjectIdentifier($0.layer), $0) })
         func hitLayer(_ layer: CALayer) -> UIView? {
             if let view = byLayer[ObjectIdentifier(layer)] { return hit(view) }
