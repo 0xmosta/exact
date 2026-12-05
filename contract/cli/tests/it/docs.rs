@@ -976,3 +976,195 @@ fn content_design_readout_has_no_width_ceiling_warning() {
     assert!(result.is_ok(), "{:?}", result.err());
     assert!(warnings.is_empty(), "{warnings:?}");
 }
+
+#[test]
+fn the_unit_tests_recipe_runs_under_bun_test() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let recipe = std::fs::read_to_string(root.join("docs/recipes/unit-tests.md")).unwrap();
+    let (all, failures) = blocks();
+    assert!(failures.is_empty(), "{failures:?}");
+    let find = |info: &str| {
+        all.iter()
+            .find(|b| b.doc.ends_with("recipes/unit-tests.md") && b.info == info)
+            .unwrap_or_else(|| panic!("docs/recipes/unit-tests.md must contain a `{info}` block"))
+            .body
+            .as_str()
+    };
+    let contract_src = find("contract");
+    let app_ts = find("ts app.ts");
+    let test_ts = find("ts app.test.ts");
+
+    let dir = Scratch::new(format!("exact-unit-tests-recipe-{}", std::process::id()));
+    let app = dir.join("app");
+    let stage = dir.join("stage");
+    std::fs::create_dir_all(&app).unwrap();
+    std::fs::create_dir_all(&stage).unwrap();
+
+    let plan = contract::compile(contract_src).expect("unit-tests recipe contract compiles");
+    let declarations =
+        contract::typescript(&plan).expect("unit-tests recipe emits TypeScript types");
+    // Clipboard reads require user input (`origin: "input"`), so `paste` must be a mutation, not a mount resource.
+    assert!(
+        declarations.contains("export type MutationSource = \"paste\";"),
+        "expected paste() to be a mutation in app.contract.d.ts:\n{declarations}"
+    );
+    std::fs::write(app.join("app.contract"), contract_src).unwrap();
+    std::fs::write(app.join("app.contract.d.ts"), &declarations).unwrap();
+    std::fs::write(app.join("app.ts"), app_ts).unwrap();
+    std::fs::write(app.join("app.test.ts"), test_ts).unwrap();
+
+    let src_pkg = root.join("packages/clipboard");
+    let dst_pkg = app.join("node_modules/@exact/clipboard");
+    for file in [
+        "package.json",
+        "exact.json",
+        "android/exact.json",
+        "apple/exact.json",
+        "web/exact.json",
+        "windows/exact.json",
+    ] {
+        let dst = dst_pkg.join(file);
+        std::fs::create_dir_all(dst.parent().unwrap()).unwrap();
+        std::fs::copy(src_pkg.join(file), dst).unwrap();
+    }
+
+    let bun = std::env::var_os("BUN").unwrap_or_else(|| "bun".into());
+
+    // LLP 1086 D10: type-check app.ts against app.contract.d.ts and Exact's generated @exact/clipboard binding.
+    std::fs::write(stage.join("app.contract.d.ts"), &declarations).unwrap();
+    std::fs::write(stage.join("app.ts"), app_ts).unwrap();
+    std::fs::write(
+        stage.join("__exact_entry.ts"),
+        "import * as app from './app';\n\
+         import type { Answer } from './app.contract.d.ts';\n\
+         export const grants: string = app.grants;\n\
+         export const answer: Answer = app.answer;\n",
+    )
+    .unwrap();
+    let check_script = r#"
+import { realpathSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { dirname, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+const [root, app, stage] = process.argv.slice(1).map((p) => realpathSync.native(p));
+writeFileSync(resolve(stage, '__exact_paths.json'), JSON.stringify({ app, mounts: [] }));
+const { configure, check } = await import(pathToFileURL(resolve(root, 'js/bake/src/typescript.mjs')).href);
+const req = createRequire(resolve(root, 'package.json'));
+const { parseSync } = await import(pathToFileURL(req.resolve('rolldown/utils')).href);
+const { rolldown } = await import(pathToFileURL(req.resolve('rolldown')).href);
+const libraries = resolve(dirname(req.resolve(`@typescript/typescript-${process.platform}-${process.arch}/package.json`)), 'lib');
+const tsc = resolve(libraries, process.platform === 'win32' ? 'tsc.exe' : 'tsc');
+await configure(stage, false, parseSync, false, rolldown);
+await check(stage, tsc, libraries);
+"#;
+    let typed = std::process::Command::new(&bun)
+        .args(["--input-type=module", "-e", check_script])
+        .arg(&root)
+        .arg(&app)
+        .arg(&stage)
+        .current_dir(&stage)
+        .env_remove("EXACT_BACKEND_ORIGIN")
+        .env_remove("EXACT_BACKEND_PROVENANCE")
+        .env_remove("EXACT_UPDATE_TRUST")
+        .env_remove("EXACT_TEST_TIMING")
+        .env_remove("EXACT_CHECK_BOUND_MS")
+        .output()
+        .expect("bun runs Exact's TypeScript check");
+    assert!(
+        typed.status.success(),
+        "unit-tests recipe app.ts failed tsc against app.contract.d.ts and @exact/clipboard:\n{}{}",
+        String::from_utf8_lossy(&typed.stdout),
+        String::from_utf8_lossy(&typed.stderr)
+    );
+    let binding = std::fs::read_to_string(stage.join("__exact_modules/exact__clipboard.ts"))
+        .expect("configure generated Exact's @exact/clipboard binding");
+    assert!(
+        binding.contains("export function readText("),
+        "generated clipboard binding did not declare readText:\n{binding}"
+    );
+
+    // Without mock.module, Bun reads @exact/clipboard's exact.json and refuses the named import.
+    let bare = std::process::Command::new(&bun)
+        .args(["-e", "await import('./app.ts')"])
+        .current_dir(&app)
+        .output()
+        .expect("bun runs");
+    assert!(
+        !bare.status.success(),
+        "expected bare import of app.ts to fail against @exact/clipboard/exact.json"
+    );
+    let bare_err = format!(
+        "{}{}",
+        String::from_utf8_lossy(&bare.stdout),
+        String::from_utf8_lossy(&bare.stderr)
+    );
+    assert!(
+        bare_err.contains("Export named 'readText' not found") && bare_err.contains("exact.json"),
+        "unexpected bare import failure:\n{bare_err}"
+    );
+
+    // With the recipe's app.test.ts, both tests run and pass.
+    let ran = std::process::Command::new(&bun)
+        .args(["test", "app.test.ts"])
+        .current_dir(&app)
+        .output()
+        .expect("bun test runs");
+    let out = format!(
+        "{}{}",
+        String::from_utf8_lossy(&ran.stdout),
+        String::from_utf8_lossy(&ran.stderr)
+    );
+    assert!(ran.status.success(), "bun test failed:\n{out}");
+    assert!(
+        out.contains("2 pass") && out.contains("0 fail"),
+        "expected both recipe tests to pass:\n{out}"
+    );
+
+    // The recipe's clock preload flag must load under Bun when .exact/checkout is linked.
+    let preload = recipe
+        .split("--preload ")
+        .skip(1)
+        .filter_map(|rest| rest.split(['`', ' ', '\n']).next())
+        .find(|path| path.ends_with("test-clock-preload.mjs"))
+        .expect("docs/recipes/unit-tests.md must name the test-clock preload path");
+    let link = std::process::Command::new(&bun)
+        .args([
+            "-e",
+            "const { mkdirSync, realpathSync, symlinkSync } = require('node:fs');\n\
+             const { join } = require('node:path');\n\
+             const [root, app] = process.argv.slice(1);\n\
+             mkdirSync(join(app, '.exact'), { recursive: true });\n\
+             symlinkSync(realpathSync(root), join(app, '.exact/checkout'), process.platform === 'win32' ? 'junction' : 'dir');",
+        ])
+        .arg(&root)
+        .arg(&app)
+        .output()
+        .expect("bun links .exact/checkout");
+    assert!(
+        link.status.success(),
+        "failed to link .exact/checkout:\n{}{}",
+        String::from_utf8_lossy(&link.stdout),
+        String::from_utf8_lossy(&link.stderr)
+    );
+    let preloaded = std::process::Command::new(&bun)
+        .args(["test", "--preload", preload, "app.test.ts"])
+        .current_dir(&app)
+        .env_remove("EXACT_TEST_EPOCH")
+        .env_remove("EXACT_TEST_SEED")
+        .env_remove("EXACT_TEST_TIME_ZONE")
+        .output()
+        .expect("bun test with clock preload runs");
+    let preloaded_out = format!(
+        "{}{}",
+        String::from_utf8_lossy(&preloaded.stdout),
+        String::from_utf8_lossy(&preloaded.stderr)
+    );
+    assert!(
+        preloaded.status.success(),
+        "bun test --preload {preload} failed:\n{preloaded_out}"
+    );
+    assert!(
+        preloaded_out.contains("2 pass") && preloaded_out.contains("0 fail"),
+        "expected both recipe tests to pass with clock preload:\n{preloaded_out}"
+    );
+}

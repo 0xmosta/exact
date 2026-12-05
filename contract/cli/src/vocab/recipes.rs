@@ -128,6 +128,7 @@ pub const RECIPES: &[(&str, &str)] = &[
     recipe!("timers"),
     recipe!("tips"),
     recipe!("tools"),
+    recipe!("unit-tests"),
     recipe!("usb-hid-serial"),
     recipe!("wait-for-a-frame-click"),
     recipe!("waveform-and-tail"),

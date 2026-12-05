@@ -230,6 +230,7 @@ For Expo Build, use [iOS](recipes/expo-build-ios.md) or [Android](recipes/expo-b
 |a voice note's waveform, a bubble's tail (SVG in a row)|`waveform-and-tail`|
 |data the app ships and only reads (a JSON file `app.ts` imports)|`shipped-data`|
 |keeping each feature's data sources in its own file|[`feature-sources`](recipes/feature-sources.md)|
+|unit-testing `app.ts` with `bun test` (faking `fetch` and `@exact/*` packages)|[`unit-tests`](recipes/unit-tests.md)|
 |a floating button, a pinned row, a scroll bar's place, the keyboard, an iPhone Duo's hinge|`edges`|
 |a long list or grid that loads more|`long-lists`|
 |a large local history with live arrivals and offline sends|[`large-live-list`](recipes/large-live-list.md)|
@@ -464,7 +465,7 @@ This also works when `agent` finds a server already answering. The last drive
 using a mapping Exact created removes it. A mapping you set up stays in place,
 and a conflicting one stops the launch.
 
-Every step, launch line and `verify` flag is on the card.
+Every step, launch line and `verify` flag is on the card. To unit-test `app.ts` sources directly with `bun test` (including apps that import `@exact/*` packages), see [unit tests for `app.ts`](recipes/unit-tests.md).
 
 Interactive web drives also accept `reload` (keeps storage and fetch faults) and
 `pick <input-id> <path>`. `agent web --help all` lists driver capabilities.

@@ -1697,6 +1697,12 @@ price: answers arrive `Later`, outside the action's transaction (LLP 1027.002 D1
 
 ## Driving and testing
 
+- **`bun test` fails on an `@exact/*` import with `Export named '…' not found in module '…/exact.json'`.**
+  Capability packages export `./exact.json` from `package.json`, and Exact's build generates their
+  TypeScript binding from that declaration. Outside Exact's build, register `mock.module` (throwing on
+  any unfaked function so it names the package and says to fake it) before `await import('./app.ts')`,
+  or in a `--preload` file ([recipe](recipes/unit-tests.md)).
+
 - **`packages/speech-recognition/test/drives.mjs --help` runs the web drives.**
   That short package script has no help mode, so an unrecognized first argument
   leaves its default platform in place. Pass a platform and optional drive number,
