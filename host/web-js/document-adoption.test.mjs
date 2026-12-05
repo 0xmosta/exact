@@ -307,7 +307,8 @@ for (const how of ['js', 'rust']) chromeTest(`adopting a link, a head and bound 
 // What the render host's kernel holds another way than the runtime writes it is served as the runtime writes it: a
 // row bound to a keyword that leaves it to what it inherits, a colour bound by its name, with an alpha, in
 // `light-dark()` or as a token, and a button's bound fill among its said words, with a literal or a bound edge beside
-// it. Bun's renderer writes each row as the runtime does and says no fill, which no pointer has come over.
+// it. Bun's renderer writes each row as the runtime does and says no fill, which no pointer has come over. A row whose
+// binding can give what it read is served as the kernel holds it, which the runtime's hex colour and blank read back as.
 const KEPT_ROWS = [
   ['font-style', '"italic"', 'inherit'], ['font-style', '"italic"', 'unset'], ['font-style', '"italic"', ''],
   ['letter-spacing', '"2px"', 'inherit'], ['width', '"10px"', 'unset'], ['width', '"10px"', ''],
@@ -326,6 +327,9 @@ theme
 component App
   state hot = false
   state edge = 1
+  state on = true
+  state tint = "#0000ff"
+  state blank = ""
   action heat
     hot = true
   view
@@ -335,7 +339,9 @@ component App
       button "Edged" appearance="none" border-top-width=1 border-top-style="solid" background-color=(hot ? none : "Blue") testId="edged"
       button "Bound edge" appearance="none" border-top-width=edge background-color=(hot ? "red" : "blue") testId="bound-edge"
       button "Clear" appearance="none" background-color=(hot ? "red" : "transparent") testId="clear"
+      button "Only" background-color=(hot ? none : "blue") testId="only"
       text "Hi" font-style=(hot ? "italic" : "inherit") color=(hot ? "red" : "currentcolor") testId="t"
+      text "x" color=(on ? tint : "blue") font-style=(on ? blank : "inherit") testId="mixed"
 ${KEPT_ROWS.map(([row, other, text], at) => `      text "x" ${row}=(hot ? ${other} : "${text}") testId="r${at}"`).join('\n')}
 `;
 
@@ -361,21 +367,21 @@ chromeTest('rows and said words the render host holds another way adopt with no 
         return [t.fontStyle, t.color, getComputedStyle(q('go')).backgroundColor,
           ...rows.map(([row], at) => [row, q(`r${at}`).style.getPropertyValue(row), getComputedStyle(q(`r${at}`)).getPropertyValue(row)])];
       }, KEPT_ROWS);
-      const said = () => page.evaluate(() => ['go', 'hex', 'edged', 'bound-edge', 'clear'].map(id => document.querySelector(`[data-testid="${id}"]`).getAttribute('data-exact-said')));
+      const said = () => page.evaluate(() => ['go', 'hex', 'edged', 'bound-edge', 'clear', 'only'].map(id => document.querySelector(`[data-testid="${id}"]`).getAttribute('data-exact-said')));
       const served = await read();
       expect([how, served.slice(0, 3)]).toEqual([how, ['normal', 'rgb(17, 34, 51)', 'rgb(0, 0, 255)']]);
-      if (how === 'rust') expect(await said()).toEqual(['background-color appearance', 'background-color', 'background-color border-top appearance', 'background-color appearance', 'appearance']);
+      if (how === 'rust') expect(await said()).toEqual(['background-color appearance', 'background-color', 'background-color border-top appearance', 'background-color appearance', 'appearance', 'background-color']);
       // The pointer over a button says its fill, which the render host's page said already.
       for (const id of ['go', 'bound-edge', 'clear']) { await page.getByTestId(id).hover(); await frames(); }
       const unseen = how === 'rust' ? ['background-color', 'background-color border-top appearance'] : [null, 'border-top appearance'];
-      expect([how, await said()]).toEqual([how, ['background-color appearance', unseen[0], unseen[1], 'background-color appearance', 'appearance']]);
+      expect([how, await said()]).toEqual([how, ['background-color appearance', unseen[0], unseen[1], 'background-color appearance', 'appearance', unseen[0]]]);
       if (how === 'rust') expect(await page.evaluate(() => __writes)).toEqual({});
       // A press on another button changes every row. A fill that goes takes its word with it, from a button no
       // pointer came over since adoption kept its list, and one that comes brings it.
       await page.getByTestId('hex').click();
       await page.waitForFunction(() => getComputedStyle(document.querySelector('[data-testid="go"]')).backgroundColor === 'rgb(255, 0, 0)', null, { timeout: 10000 });
-      for (const id of ['edged', 'clear']) { await page.getByTestId(id).hover(); await frames(); }
-      expect([how, await said()]).toEqual([how, ['background-color appearance', 'background-color', 'border-top appearance', 'background-color appearance', 'background-color appearance']]);
+      for (const id of ['edged', 'clear', 'only']) { await page.getByTestId(id).hover(); await frames(); }
+      expect([how, await said()]).toEqual([how, ['background-color appearance', 'background-color', 'border-top appearance', 'background-color appearance', 'background-color appearance', null]]);
       shown[how] = [served, await read()];
       expect([how, shown[how][1].slice(0, 3)]).toEqual([how, ['italic', 'rgb(255, 0, 0)', 'rgb(255, 0, 0)']]);
     } finally { await browser.close(); server.stop(true); }

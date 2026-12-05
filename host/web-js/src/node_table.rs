@@ -25,12 +25,17 @@ impl Table {
     }
 
     /// Node `node`'s runtime writes its bound style row `row` as binding code `code` gives it. The table keeps
-    /// each text the code pushes that a document can serve as written (`exact_web::document::kept_as`). A
-    /// keyword that clears the row is kept only where the code pushes no other clear, which the kernel holds
-    /// the same way and the runtime writes as `unset`.
+    /// each text the code can give that a document can serve as written (`exact_web::document::kept_as`),
+    /// where every path through the code gives a literal ([`given`]): what a path reads can be any text, one
+    /// the kernel holds as it holds a literal among them. A text the code can also give in the form the kernel
+    /// holds it in is not kept, and a keyword that clears the row only where the code gives no other clear,
+    /// which the kernel holds the same way and the runtime writes as `unset`.
     pub(crate) fn texts(&mut self, plan: &Plan, node: u32, row: u16, code: &[u8]) {
         use exact_kernel::{StyleId, StyleValue};
         let Some(id) = StyleId::from_bit(u32::from(row)) else {
+            return;
+        };
+        let Some(mut given) = given(plan, code) else {
             return;
         };
         // A theme's name, or a role it overrides, is its entry, which the runtime's colour map writes.
@@ -38,20 +43,16 @@ impl Table {
             let is = |name| plan.str(name).eq_ignore_ascii_case(text);
             !text.is_empty() && plan.theme.iter().any(|row| is(row.name) || is(row.role))
         };
-        let pushed: BTreeSet<&str> = exact_runner::vm::transitive_instructions(plan, code)
-            .flatten()
-            .filter(|i| i.op == exact_plan::Opcode::Str)
-            .map(|i| plan.str(exact_plan::StrId(i.args[0] as u32)).trim())
-            .filter(|text| !themed(text))
-            .collect();
-        let clears = (pushed.iter())
+        given.retain(|text| !themed(text));
+        let clears = (given.iter())
             .filter(|text| StyleValue::text_unsets(text, id))
             .count();
-        for text in pushed {
+        for text in &given {
             let held = exact_web::document::kept_as(id, text);
-            if held.is_some_and(|held| held != "unset" || clears == 1) {
+            let told = |held: &str| (held != "unset" || clears == 1) && !given.contains(held);
+            if held.is_some_and(|held| told(&held)) {
                 let texts = self.3.entry(node).or_default();
-                texts.push((row, text.into()));
+                texts.push((row, (*text).into()));
             }
         }
     }
@@ -106,6 +107,89 @@ impl Table {
         }
         table.to_string()
     }
+}
+
+/// The texts `code` can give, where every path through it gives a literal; `None` where a path gives what it
+/// read or computed, or the code is more than literals, reads, comparisons, arithmetic, branches and locals.
+fn given<'a>(plan: &'a Plan, code: &[u8]) -> Option<BTreeSet<&'a str>> {
+    use exact_plan::Opcode as Op;
+    #[derive(Clone)]
+    enum Value<'a> {
+        Text(&'a str),
+        Literal,
+        Read,
+    }
+    let ins: Vec<_> = exact_runner::vm::instructions(plan.read_code(code).0)
+        .collect::<Result<_, _>>()
+        .ok()?;
+    let at = |pc: u64| ins.iter().position(|i| i.pc as u64 == pc);
+    let mut texts = BTreeSet::new();
+    let mut paths = vec![(0, Vec::<Value>::new(), Vec::<Value>::new())];
+    let mut steps = 0;
+    while let Some((mut next, mut stack, mut locals)) = paths.pop() {
+        loop {
+            steps += 1;
+            let i = ins.get(next).filter(|_| steps < 4096)?;
+            next += 1;
+            match i.op {
+                Op::Str => stack.push(Value::Text(plan.str(exact_plan::StrId(i.args[0] as u32)))),
+                Op::Number | Op::Bool | Op::None => stack.push(Value::Literal),
+                // An option's `some(x)` is `x` in the JS program (code.rs).
+                Op::Some => {}
+                Op::LoadSlot
+                | Op::LoadDerive
+                | Op::LoadResource
+                | Op::LoadParam
+                | Op::LoadItem
+                | Op::LoadBound => stack.push(Value::Read),
+                Op::Field | Op::Not | Op::Neg => {
+                    stack.pop()?;
+                    stack.push(Value::Read);
+                }
+                Op::Eq
+                | Op::Ne
+                | Op::Lt
+                | Op::Le
+                | Op::Gt
+                | Op::Ge
+                | Op::Add
+                | Op::Sub
+                | Op::Mul
+                | Op::Div
+                | Op::Rem => {
+                    stack.pop()?;
+                    stack.pop()?;
+                    stack.push(Value::Read);
+                }
+                // Either branch: the condition is not followed.
+                Op::JumpIfFalse => {
+                    stack.pop()?;
+                    paths.push((at(i.args[0])?, stack.clone(), locals.clone()));
+                }
+                Op::Jump => next = at(i.args[0])?,
+                Op::BindLocal => locals.push(stack.pop()?),
+                Op::LoadLocal => stack.push(locals.get(i.args[0] as usize)?.clone()),
+                Op::DropLocal => {
+                    locals.pop()?;
+                }
+                Op::Pop => {
+                    stack.pop()?;
+                }
+                Op::Return => {
+                    match stack.pop()? {
+                        Value::Text(text) => {
+                            texts.insert(text.trim());
+                        }
+                        Value::Literal => {}
+                        Value::Read => return None,
+                    }
+                    break;
+                }
+                _ => return None,
+            }
+        }
+    }
+    Some(texts)
 }
 
 #[cfg(test)]
@@ -196,8 +280,8 @@ mod tests {
     /// holds it another way, so adopting the page writes no style: a keyword that leaves the row to what it
     /// inherits, which the kernel holds as a clear, and a colour by its name, with an alpha or in `light-dark()`,
     /// which it holds by its channels. A text both write alike is served as before. So is a row whose binding
-    /// can give two texts the kernel holds alike, or holds its text in state: the table lists what the
-    /// binding's own code pushes.
+    /// can give two texts the kernel holds alike, or can give what it read: a held value then does not say
+    /// which text gave it, and the kernel's form of a hex colour or a blank is what the runtime's reads back as.
     #[test]
     fn a_bound_row_is_served_as_the_text_its_binding_gave_it() {
         let arm =
@@ -248,8 +332,42 @@ mod tests {
                 "unset",
             ),
             ("color=tone".to_string(), "color", "rgba(0,0,255,1)"),
+            // An arm that reads state can give any text, the one a literal beside it is held as included.
+            (
+                "color=(on ? tone : \"Blue\")".to_string(),
+                "color",
+                "rgba(0,0,255,1)",
+            ),
+            (
+                "font-style=(on ? blank : \"inherit\")".to_string(),
+                "font-style",
+                "unset",
+            ),
+            // A text the binding can give as the kernel holds it is not told from the one held that way.
+            (
+                "color=(hot ? \"rgba(0,0,255,1)\" : \"blue\")".to_string(),
+                "color",
+                "rgba(0,0,255,1)",
+            ),
+            // A text beside one the kernel holds as written, or a theme's name, is served as given.
+            (
+                "color=(on ? \"Red\" : \"oklch(0.5 0.1 200)\")".to_string(),
+                "color",
+                "Red",
+            ),
+            (
+                "color=(on ? \"Red\" : \"brand\")".to_string(),
+                "color",
+                "Red",
+            ),
+            // A literal the binding compares is none it gives.
+            (
+                "color=(tone == \"#00f\" ? \"red\" : \"blue\")".to_string(),
+                "color",
+                "blue",
+            ),
         ]);
-        let mut source = "theme\n  brand = \"#c8102e\"\n\ncomponent App\n  state hot = false\n  state pick = 0\n  state tone = \"blue\"\n  view\n    column\n".to_string();
+        let mut source = "theme\n  brand = \"#c8102e\"\n\ncomponent App\n  state hot = false\n  state pick = 0\n  state tone = \"blue\"\n  state blank = \"\"\n  state on = true\n  view\n    column\n".to_string();
         for (at, (bound, _, _)) in rows.iter().enumerate() {
             source.push_str(&format!("      text \"x\" {bound} testId=\"r{at}\"\n"));
         }
@@ -312,7 +430,7 @@ mod tests {
                 "background-color appearance",
             ),
         ];
-        let mut source = "component App\n  state hot = false\n  state edge = 1\n  state plain = \"none\"\n  action heat\n    hot = true\n  view\n    column\n      header justify-content=\"center\" appearance=plain testId=\"bar\"\n        text \"t\"\n".to_string();
+        let mut source = "component App\n  state hot = false\n  state edge = 1\n  state plain = \"none\"\n  state place = \"fixed\"\n  action heat\n    hot = true\n  view\n    column\n      header justify-content=\"center\" appearance=plain testId=\"bar\"\n        text \"t\"\n      row role=\"tablist\" border-top-width=1 position=place testId=\"tabs\"\n        text \"t\"\n      button \"n\" buttonStyle=\"bordered\" width=edge testId=\"wide\"\n".to_string();
         for (at, (rows, _)) in buttons.iter().enumerate() {
             source.push_str(&format!(
                 "      button \"b\" press=heat {rows} testId=\"b{at}\"\n"
@@ -323,9 +441,21 @@ mod tests {
             let tag = tag(&root, &format!("b{at}"));
             assert_eq!(attr(tag, "data-exact-said"), Some(*said), "{rows}: {tag}");
         }
-        // A bound `appearance` at `none` stays said, for the bar's rules before the runtime's binding says it.
-        let bar = attr(tag(&root, "bar"), "data-exact-said");
-        assert_eq!(bar, Some("justify-content appearance"), "{root}");
+        // What the kernel says of a bound row's value stays said, for the sheet's rules before the runtime runs: a
+        // bound `appearance` at `none`, and a tablist's bound `position` out of the flow. A native button's bound
+        // width is its mark alone.
+        for (id, said) in [
+            ("bar", Some("justify-content appearance")),
+            ("tabs", Some("border-top position")),
+            ("wide", None),
+        ] {
+            assert_eq!(
+                attr(tag(&root, id), "data-exact-said"),
+                said,
+                "{id}: {root}"
+            );
+        }
+        assert_eq!(root.matches(" data-exact-width ").count(), 1, "{root}");
         assert_eq!(root.matches(" data-exact-top-width ").count(), 1, "{root}");
         assert_eq!(
             root.matches(" data-exact-bottom-style ").count(),

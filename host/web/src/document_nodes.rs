@@ -23,7 +23,7 @@ pub struct NodeMarks {
     /// Whether the runtime writes the element's `id` from a binding.
     pub id: bool,
     /// The texts a bound style row's binding can give it that the runtime writes as given and the kernel holds
-    /// in another form ([`kept_as`]), by the row.
+    /// in another form ([`kept_as`]), by the row: listed where the binding gives nothing but literals.
     pub texts: Vec<(u16, String)>,
 }
 
@@ -110,8 +110,22 @@ pub(crate) fn z_index(style: &exact_kernel::StyleProps) -> Option<i32> {
 }
 
 const SAID: &str = "data-exact-said";
-/// The word a button's fill says (element.rs).
-const FILL: &str = "background-color";
+
+/// The said word (element.rs, button_css.rs) that the runtime's mark `mark` stands for beside a bound row
+/// (host/web-js `rows.rs` `style_row`).
+fn said(mark: &str) -> Option<&'static str> {
+    Some(match mark.strip_prefix("data-exact-")? {
+        "top-width" | "top-style" => "border-top",
+        "bottom-width" | "bottom-style" => "border-bottom",
+        "background-image" => "background-image",
+        "width" => "width",
+        "height" => "height",
+        "max-height" => "max-height",
+        "padding-left" | "padding-right" => "padding-inline",
+        "padding-top" | "padding-bottom" => "padding-block",
+        _ => return None,
+    })
+}
 
 impl NodeTables {
     /// The table `.gen/nodes.json` holds, without its media asset hashes;
@@ -246,8 +260,9 @@ impl NodeTables {
     /// one answer, which is there while any of them says so. A bound font size adds to `style` the property
     /// its text style's fill is kept in, and a filled row that holds nothing is written as that property. A
     /// bound `z-index` is `data-exact-zi` with its integer ([`z_index`]), which paint.js reads. A bound row is
-    /// written as the text its binding gave it where the table lists one ([`NodeMarks::texts`]) that the node's
-    /// row holds, and no other listed text is held the same way.
+    /// written as a text the table lists for it ([`NodeMarks::texts`]) where the node's row holds what that
+    /// text is held as and no other listed text is held the same way. The table lists a row's texts only
+    /// where its binding gives nothing but literals, so the text is the one the binding gave.
     pub fn write(
         &self,
         site: u32,
@@ -257,31 +272,25 @@ impl NodeTables {
     ) {
         use exact_kernel::StyleId;
         self.mark(site, attrs);
-        // The template's said words are the element's once the runtime adopts it: what a bound row says there is
-        // its mark (`bound`). The runtime adds two words to them, which the document keeps where the node says
-        // them: a button's bound fill, in front, when the pointer comes over it (button-fill.js), which adoption
-        // keeps, and a bound `appearance` at `none`, at the end (host/web-js `said.rs`).
-        let template = (self.nodes.get(&site))
-            .and_then(|marks| marks.attrs.iter().find(|(name, _)| name == SAID));
-        let said = attrs.iter_mut().find(|(name, _)| name == SAID);
-        if let (Some((_, template)), Some((_, Some(said)))) = (template, said) {
-            let adds = |word: &str| {
-                let has = |words: &str| words.split(' ').any(|w| w == word);
-                has(said) && !has(template)
-            };
-            let button = node.node_type == exact_kernel::NodeType::Pressable;
-            let (fill, appearance) = (button && adds(FILL), adds("appearance"));
-            *said = [
-                fill.then_some(FILL),
-                Some(template.as_str()),
-                appearance.then_some("appearance"),
-            ]
-            .into_iter()
-            .flatten()
-            .collect::<Vec<_>>()
-            .join(" ");
+        // A word the kernel says of a bound row that the runtime marks instead (`bound`) is the mark's to say,
+        // as in the runtime's element: the sheets read either. The other words stay, a bound value's among
+        // them, which no template holds: a button's fill, an `appearance` at `none`, a tablist's `position`.
+        let marks = self.nodes.get(&site);
+        let bound = marks.map_or(&[][..], |marks| &marks.bound);
+        let template = marks.and_then(|marks| marks.attrs.iter().find(|(name, _)| name == SAID));
+        let template = template.map_or("", |(_, words)| words);
+        let marked = |word: &str| {
+            bound.iter().any(|(_, mark, _)| said(mark) == Some(word))
+                && !template.split(' ').any(|w| w == word)
+        };
+        if let Some(at) = attrs.iter().position(|(name, _)| name == SAID) {
+            let words = attrs[at].1.as_deref().unwrap_or_default();
+            let words: Vec<&str> = words.split(' ').filter(|word| !marked(word)).collect();
+            match words.is_empty() {
+                true => drop(attrs.remove(at)),
+                false => attrs[at].1 = Some(words.join(" ")),
+            }
         }
-        let bound = self.nodes.get(&site).map_or(&[][..], |marks| &marks.bound);
         let texts = self.nodes.get(&site).map_or(&[][..], |marks| &marks.texts);
         for (row, text) in texts {
             let Some(id) = StyleId::from_bit(u32::from(*row)) else {
