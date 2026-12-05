@@ -379,7 +379,8 @@ export function refusalExpectation(logs, target) {
 /** An `expect perf` line against the last `perf` block's counts (LLP 1146 D3); null when it holds, else what was
  * counted. `query` reads a resource's asks; `built` the views created and virtual rows constructed, and `evaluated`
  * the bindings evaluated, at a component's plan sites (the development source map's names), else under the view
- * with that `testId`. A component the map declares that did no work counts 0. */
+ * with that `testId`. A component the map declares that did no work counts 0. A read past `perf`'s bounds lists
+ * some sites only, so a count of sites over it is refused; a resource's asks are whole whatever the page's size. */
 export function perfExpectation(measured, st, resources = []) {
   if (!measured) return 'no `perf` block has run before this line';
   const said = `${st.subject} ${st.subject === 'query' ? st.target : JSON.stringify(st.target)}`;
@@ -390,9 +391,10 @@ export function perfExpectation(measured, st, resources = []) {
     got = measured.whole.resources.reduce((n, r) => n + (r.name === st.target ? r.asked : 0), 0);
   } else {
     const count = st.subject === 'built' ? (x) => (x.created ?? 0) + (x.rowConstructed ?? 0) : (x) => x.evaluated ?? 0;
-    let sites = measured.whole.sites.filter((x) => x.source?.component === st.target);
-    if (!sites.length && !measured.components?.has(st.target)) sites = measured.under.get(st.target)?.sites;
+    let read = measured.whole, sites = read.sites.filter((x) => x.source?.component === st.target);
+    if (!sites.length && !measured.components?.has(st.target)) { read = measured.under.get(st.target); sites = read?.sites; }
     if (!sites) return `"${st.target}" names no component in the development source map and no view on screen when the \`perf\` block at line ${measured.line} began`;
+    if (read.truncated) return `\`expect perf ${said}\` cannot be counted: the \`perf\` block at line ${measured.line} read ${read === measured.whole ? 'the whole page' : 'that view'} past a \`perf\` read's bounds (500 sites, 20000 views; ${read.walked} walked), which leaves sites out; name the \`testId\` of a view that holds fewer`;
     got = sites.reduce((n, x) => n + count(x), 0);
     by = sites.filter((x) => count(x) > 0).sort((a, b) => count(b) - count(a)).slice(0, 3)
       .map((x) => `${x.source?.status === 'compatible' ? `${x.source.file.split('/').pop()}:${x.source.line}` : `site ${x.site}`} ${count(x)}`);
@@ -1338,8 +1340,8 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
             for (const name of new Set(named)) if (!components.has(name)) { try { under.set(name, await s.perf(name)); } catch { /* neither a component nor a view on screen: its expect says so */ } }
             for (const inner of st.steps) await runStep(inner, Infinity, `${t.name}: line ${inner.line}`);
             current = st.line;
-            measured = { line: st.line, components, whole: perfDelta(whole, await s.perf()), under: new Map() };
-            for (const [name, before] of under) measured.under.set(name, perfDelta(before, await s.perf(name)));
+            measured = { line: st.line, components, whole: perfDelta(whole, await s.perf(), { partial: true }), under: new Map() };
+            for (const [name, before] of under) measured.under.set(name, perfDelta(before, await s.perf(name), { partial: true }));
             break;
           }
           case 'expect-perf': {

@@ -1075,8 +1075,11 @@ sites (a component the plan declares and never built counts 0), else under the v
 answers are the test's, on the agent's clock, so `clock … real` is refused in a block and the
 block in a run under platform timing. `query` and `built` read the same on every host;
 `evaluated` is each runtime's own, so a test that compares it names one host. The development
-source map names components; a host without one says so. A drive's `perf <target> during "…"`
-shows the same counts while a test is being written.
+source map names components; a host without one says so. A `perf` read lists at most 500 plan
+sites and walks at most 20,000 views (LLP 1079 D2). On a page past either bound `query` still
+counts, and `built` and `evaluated` are refused for a component and count under a `testId`
+whose view is within the bounds. A drive's `perf <target> during "…"` shows the same counts
+while a test is being written.
 
 `tap "@<target>" <choice>` and `type "@<target>" "<text>"` wait as `clock data` does,
 with the virtual clock frozen, then answer the held device or package ticket named by

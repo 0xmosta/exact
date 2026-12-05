@@ -867,6 +867,22 @@ test('perf … during subtracts each resource\'s asks', () => {
   expect(perfDelta(bare, bare).resources).toBeUndefined();
 });
 
+// LLP 1079 D2: a read past its bounds lists some sites only, so a difference from one is refused. A test's `perf`
+// block (LLP 1146 D3) takes the part both reads cover, with the counts no bound touches.
+test('a partial first read is refused, or differenced over the sites both reads list', () => {
+  const read = (seq, sites, truncated) => ({ plan: 'p', incarnation: 1, seq, clock: 0, walked: 513, truncated, resources: [{ name: 'hit', asked: seq }],
+    sites: sites.map(([site, created]) => ({ site, created })), handlers: sites.map(([site]) => ({ site, event: 'press', dispatched: seq, committed: seq })) });
+  const before = read(1, [[1, 2]], true), after = read(3, [[1, 5], [2, 9]], false);
+  expect(() => perfDelta(before, after)).toThrow('the first read was partial (513 walked)');
+  const delta = perfDelta(before, after, { partial: true });
+  // Site 2 is in the second read alone: its 9 may be its lifetime's.
+  expect([delta.sites, delta.handlers]).toEqual([[{ site: 1, created: 3 }], [{ site: 1, event: 'press', dispatched: 2, committed: 2 }]]);
+  expect([delta.resources, delta.truncated]).toEqual([[{ name: 'hit', asked: 2 }], true]);
+  const whole = perfDelta({ ...before, truncated: false }, { ...after, truncated: true }, { partial: true });
+  expect([whole.sites.map(x => x.site), whole.truncated]).toEqual([[1, 2], true]);
+  expect(perfDelta({ ...before, truncated: false }, after).truncated).toBe(false);
+});
+
 test('perf deltas match list members through reordering and removal', () => {
   const member = (id, asked) => ({ name: 'items', member: `items[${id}]`, asked });
   const read = resources => ({ plan: 'p', incarnation: 1, seq: 1, clock: 0, sites: [], resources });
