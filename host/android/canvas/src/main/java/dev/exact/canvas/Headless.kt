@@ -47,6 +47,7 @@ internal object Headless {
         owner.running(false)
         owner.tell {
             Native.environment(envBytes)
+            Native.setupWidgetState(app)
             Native.trust(app)
             Native.assets(app.assets)
         }
@@ -95,14 +96,11 @@ internal object Setup {
         android.system.Os.setenv("EXACT_PACKAGE", app.packageName, true)
         widgetStateDir(app)?.let { dir ->
             android.system.Os.setenv("EXACT_WIDGET_STATE_DIR", dir, true)
-            WidgetStateWatch.start(app)
         }
         // A box's filter runs as a RenderEffect (LLP 1172.023.001 D1), which Android 12 brought; before it, exact2 runs
         // the chain on the CPU.
         if (android.os.Build.VERSION.SDK_INT < 31) android.system.Os.setenv("EXACT_FILTERS", "0", true)
     }
-
-    @Volatile private var lastWidgetStateDir: String? = null
 
     /** Resolve and create `noBackupFilesDir/exact-widgets` when this APK declares Android widgets (API 31+);
      * does NOT touch `Os.setenv` or load `Native`, so both pre-load [environment] and post-load JNI paths are safe. */
@@ -116,17 +114,11 @@ internal object Setup {
         if (!hasWidgets) return null
         val widgetDir = java.io.File(ctx.noBackupFilesDir, "exact-widgets")
         runCatching { widgetDir.mkdirs() }
-        return widgetDir.absolutePath.also { lastWidgetStateDir = it }
+        return widgetDir.absolutePath
     }
 
     /** Capture the launch environment without triggering JNI or loading the native library. */
     fun environmentBytes(): ByteArray = android.system.Os.environ().joinToString("\u0000").toByteArray(Charsets.UTF_8)
-
-    /** Called once, after the launch extras and before the library's first host thread. */
-    fun nativeEnvironment() {
-        Native.environment(environmentBytes())
-        lastWidgetStateDir?.let { runCatching { Native.setWidgetStateDir(it) } }
-    }
 
     /** Prepare `filesDir/app` for this APK install, clearing stale files from any earlier install without eagerly
      * copying APK assets on the main thread. */
@@ -159,8 +151,9 @@ internal object WidgetStateWatch {
     private var firstDirtyAt = 0L
     private var lastImmediateAt = 0L
     private var lastSettledAt = 0L
-    private val reconcilingDrain = java.util.concurrent.atomic.AtomicBoolean(false)
-    private val reconcilePending = java.util.concurrent.atomic.AtomicBoolean(false)
+    private var reconcilingDrain = false
+    private var reconcilePending = false
+    private var reconcileOrphanWrites = false
     private val settledBroadcast = Runnable {
         val ctx = synchronized(lock) {
             firstDirtyAt = 0L
@@ -192,7 +185,11 @@ internal object WidgetStateWatch {
             }
         }
         if (installed) {
-            triggerDrainReconcileIfNeeded(app, java.io.File(app.noBackupFilesDir, "exact-widgets"))
+            triggerDrainReconcileIfNeeded(
+                app,
+                java.io.File(app.noBackupFilesDir, "exact-widgets"),
+                includeOrphanWriteRepair = true,
+            )
         }
     }
 
@@ -221,28 +218,55 @@ internal object WidgetStateWatch {
         }
     }
 
-    /** If a prior stop-time drain gave up leaving `store-drain-pending` on disk while a background descriptor or
-     * write was open, reconcile that marker once a subsequent write settles cleanly without needing another Activity stop. */
-    private fun triggerDrainReconcileIfNeeded(app: Context, dir: java.io.File) {
-        if (!java.io.File(dir, "store-drain-pending").exists()) return
-        if (!reconcilingDrain.compareAndSet(false, true)) {
-            reconcilePending.set(true)
-            return
+    private fun needsReconcile(dir: java.io.File, includeOrphanWriteRepair: Boolean): Boolean {
+        if (java.io.File(dir, "store-drain-pending").exists()) return true
+        if (!includeOrphanWriteRepair) return false
+        if (java.io.File(dir, "store-write-pending").exists()) return true
+        val rev = java.io.File(dir, "app-revision")
+        return rev.exists() && rev.length() == 0L
+    }
+
+    /** Reconcile leftover `store-drain-pending` (and on cold startup, any orphaned `store-write-pending` or 0-byte
+     * `app-revision` left by a crashed background write) once writes settle cleanly, without losing concurrent wakeups. */
+    private fun triggerDrainReconcileIfNeeded(
+        app: Context,
+        dir: java.io.File,
+        includeOrphanWriteRepair: Boolean = false,
+    ) {
+        if (!needsReconcile(dir, includeOrphanWriteRepair)) return
+        val handler = synchronized(lock) {
+            if (includeOrphanWriteRepair) reconcileOrphanWrites = true
+            if (reconcilingDrain) {
+                reconcilePending = true
+                return
+            }
+            reconcilingDrain = true
+            reconcilePending = false
+            ensureWatchHandlerLocked()
         }
-        val handler = synchronized(lock) { ensureWatchHandlerLocked() }
         handler.post(object : Runnable {
             override fun run() {
-                var reschedule = false
-                try {
-                    reconcilePending.set(false)
-                    ExactActivity.reconcileDrainPending(app)
-                } finally {
-                    reconcilingDrain.set(false)
-                    if (reconcilePending.getAndSet(false) && java.io.File(dir, "store-drain-pending").exists()) {
-                        reschedule = reconcilingDrain.compareAndSet(false, true)
-                    }
+                val repairOrphans = synchronized(lock) {
+                    val v = reconcileOrphanWrites
+                    reconcileOrphanWrites = false
+                    v
                 }
-                if (reschedule) handler.post(this)
+                try {
+                    ExactActivity.reconcileDrainPending(app, includeOrphanWriteRepair = repairOrphans)
+                } finally {
+                    val reschedule = synchronized(lock) {
+                        if (reconcilePending && needsReconcile(dir, reconcileOrphanWrites)) {
+                            reconcilePending = false
+                            true
+                        } else {
+                            reconcilingDrain = false
+                            reconcilePending = false
+                            reconcileOrphanWrites = false
+                            false
+                        }
+                    }
+                    if (reschedule) handler.post(this)
+                }
             }
         })
     }

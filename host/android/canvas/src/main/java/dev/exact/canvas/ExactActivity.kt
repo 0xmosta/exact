@@ -202,11 +202,13 @@ open class ExactActivity : Activity() {
         if (hostOwner != null) {
             hostOwner.tell {
                 envBytes?.let(Native::environment)
+                Native.setupWidgetState(appContext)
                 Native.trust(appContext)
                 Native.assets(appContext.assets)
             }
         } else {
             envBytes?.let(Native::environment)
+            Native.setupWidgetState(appContext)
             Native.trust(appContext)
             Native.assets(appContext.assets)
         }
@@ -1273,38 +1275,48 @@ open class ExactActivity : Activity() {
         var hatchesLooked = false
         var hatchReader: HatchReader? = null
 
-        /** Reconcile a leftover `store-drain-pending` marker once a background descriptor or store write settles
-         * cleanly after `onStop`'s bounded retry loop exited, without requiring another Activity stop. */
-        internal fun reconcileDrainPending(app: Context) {
+        /** Reconcile a leftover `store-drain-pending` marker (and on cold startup, an orphaned
+         * `store-write-pending` or 0-byte `app-revision` left by a crashed background write) once writes
+         * settle cleanly, without requiring another Activity stop. */
+        internal fun reconcileDrainPending(app: Context, includeOrphanWriteRepair: Boolean = false) {
             if (Build.VERSION.SDK_INT < 31) return
             val dir = java.io.File(app.noBackupFilesDir, "exact-widgets")
             val pendingFile = java.io.File(dir, "store-drain-pending")
+            val writePendingFile = java.io.File(dir, "store-write-pending")
             val rev = java.io.File(dir, "app-revision")
             val snapshot = synchronized(widgetStateLock) {
-                if (!pendingFile.exists()) return
-                val onDisk = runCatching { pendingFile.readText().trim() }.getOrNull() ?: return
-                activeWidgetDrainToken to onDisk
+                if (pendingFile.exists()) {
+                    runCatching { pendingFile.readText().trim() }.getOrNull()?.let { activeWidgetDrainToken to it }
+                } else {
+                    null
+                }
             }
+            val orphanWriteRepair = includeOrphanWriteRepair &&
+                (writePendingFile.exists() || (rev.exists() && rev.length() == 0L))
+            if (snapshot == null && !orphanWriteRepair) return
             if (!runCatching { Exact.drainStore(2_000L) }.getOrDefault(false)) return
-            var cleared = false
-            synchronized(widgetStateLock) {
-                if (!pendingFile.exists()) return
-                val currentOnDisk = runCatching { pendingFile.readText().trim() }.getOrNull() ?: return
-                if (activeWidgetDrainToken == snapshot.first && currentOnDisk == snapshot.second) {
-                    val wroteRev = runCatching {
-                        dir.mkdirs()
-                        val token = java.util.UUID.randomUUID().toString()
-                        val tmp = java.io.File(dir, ".app-revision.$token.tmp")
-                        tmp.writeText(token)
-                        if (!tmp.renameTo(rev)) {
-                            rev.writeText(token)
-                            tmp.delete()
+            var cleared = orphanWriteRepair
+            if (snapshot != null) {
+                synchronized(widgetStateLock) {
+                    if (pendingFile.exists()) {
+                        val currentOnDisk = runCatching { pendingFile.readText().trim() }.getOrNull()
+                        if (activeWidgetDrainToken == snapshot.first && currentOnDisk == snapshot.second) {
+                            val wroteRev = runCatching {
+                                dir.mkdirs()
+                                val token = java.util.UUID.randomUUID().toString()
+                                val tmp = java.io.File(dir, ".app-revision.$token.tmp")
+                                tmp.writeText(token)
+                                if (!tmp.renameTo(rev)) {
+                                    rev.writeText(token)
+                                    tmp.delete()
+                                }
+                                true
+                            }.getOrDefault(false)
+                            if (wroteRev && pendingFile.delete()) {
+                                activeWidgetDrainToken = null
+                                cleared = true
+                            }
                         }
-                        true
-                    }.getOrDefault(false)
-                    if (wroteRev && pendingFile.delete()) {
-                        activeWidgetDrainToken = null
-                        cleared = true
                     }
                 }
             }

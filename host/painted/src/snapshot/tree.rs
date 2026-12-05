@@ -97,6 +97,19 @@ fn node(
                 "lines".into(),
                 Value::Array(lines(kernel, plan, text, &n, &s)),
             );
+            let inline_children: Vec<Value> = n
+                .children()
+                .into_iter()
+                .filter(|&c| {
+                    kernel.node(c).is_some_and(|cn| {
+                        cn.inline_box().is_some() && cn.frame.width > 0.0 && cn.frame.height > 0.0
+                    })
+                })
+                .filter_map(|c| node(kernel, plan, text, c, (f.x, f.y)))
+                .collect();
+            if !inline_children.is_empty() {
+                out.insert("children".into(), Value::Array(inline_children));
+            }
         }
         NodeType::Image => {
             out.insert(

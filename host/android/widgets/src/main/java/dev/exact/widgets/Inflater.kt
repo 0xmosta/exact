@@ -5,9 +5,7 @@ import android.content.Context
 import android.content.res.ColorStateList
 import android.graphics.Matrix
 import android.graphics.Path
-import android.graphics.Rect
 import android.graphics.Region
-import android.graphics.RegionIterator
 import android.graphics.drawable.Icon
 import android.text.SpannableString
 import android.text.Spanned
@@ -67,7 +65,7 @@ internal class Inflater(
         val rootRedact = keyguard && !rootPublic
         val rootComposites = shouldCompositeSubtree(root, depth = 1, isRoot = true)
         val rootFullBleedComposite = rootComposites && root.clipPath == null &&
-            !(root.clip && !root.hasUniformRoundCorners()) && root.opacity < 1f && overlaps(root)
+            !(root.clip && !root.hasUniformRoundCorners()) && root.opacity < 1f && overlaps(root, isRoot = true)
 
         if (rootComposites) {
             // Root background paints inside the single composited bitmap so clip-path, elliptical clip, or group opacity is atomic.
@@ -192,7 +190,7 @@ internal class Inflater(
 
     /** Whether [node] must render offscreen into one composited layer rather than separate child views. */
     private fun shouldCompositeSubtree(node: Node, depth: Int, isRoot: Boolean): Boolean {
-        if (node.opacity < 1f && overlaps(node)) return true
+        if (node.opacity < 1f && overlaps(node, isRoot)) return true
         val hasContent = node.children.isNotEmpty() || node.lines.isNotEmpty() || node.progress != null || node.image != null
         if (node.clipPath != null && (hasContent || isRoot)) return true
         if (node.clip && !node.hasUniformRoundCorners() && hasContent) return true
@@ -245,6 +243,7 @@ internal class Inflater(
             node, x, y, alpha, hidden, isPublic,
             clipRect = null, clipPaths = emptyList(), isRoot = true,
             out = overlays, skipNodes = skipNodes, painted = painted, nextOrder = { order++ },
+            fullBleedRoot = fullBleedInset > 0f,
         )
         // Drop any lifted overlay occluded by a later-painted sibling/node. For translucent groups with
         // overlapping painted backgrounds, keep chronometers in the saveLayerAlpha bitmap, and either apply
@@ -261,6 +260,10 @@ internal class Inflater(
             val occluded = painted.any { area ->
                 area.order > ov.order && areaIntersectsBox(area, l, t, r, b)
             }
+            if (occluded) {
+                skipNodes.remove(ov.node)
+                continue
+            }
             val overlapsBehind = ov.alpha < 1f && (
                 ov.node.background?.isVisible() == true ||
                     ov.node.gradients.any { it.isVisible() } ||
@@ -276,7 +279,7 @@ internal class Inflater(
                 }
                 else -> true
             }
-            if (occluded || doubleBlended) {
+            if (doubleBlended) {
                 skipNodes.remove(ov.node)
             } else {
                 keptOverlays.add(ov)
@@ -410,6 +413,7 @@ internal class Inflater(
         painted: MutableList<PaintedArea>,
         nextOrder: () -> Int,
         inHeading: Boolean = false,
+        fullBleedRoot: Boolean = false,
     ) {
         if (node.clipPath?.empty == true) return
         val x = if (isRoot) ox else ox + node.x
@@ -431,7 +435,8 @@ internal class Inflater(
         val contentPaths = appendRoundedClip(nextPaths, node, redact, x, y)
         val myOrder = nextOrder()
         if (alpha > 0f && node.width > 0f && node.height > 0f) {
-            val paintsBg = if (redact) {
+            val paintsDefaultRootBg = isRoot && fullBleedRoot && node.background == null && node.gradients.isEmpty()
+            val paintsBg = paintsDefaultRootBg || if (redact) {
                 node.background != null || node.gradients.isNotEmpty()
             } else {
                 node.background?.isVisible() == true || node.gradients.any { it.isVisible() }
@@ -749,64 +754,12 @@ internal class Inflater(
             region = next
             if (region.isEmpty) return null
         }
-        val bounds = largestInscribedRect(region) ?: return null
+        val bounds = WidgetAssets.largestInscribedRect(region) ?: return null
         val rl = bounds.left / HIT_SCALE
         val rt = bounds.top / HIT_SCALE
         val rr = bounds.right / HIT_SCALE
         val rb = bounds.bottom / HIT_SCALE
         return if (rr > rl && rb > rt) floatArrayOf(rl, rt, rr, rb) else null
-    }
-
-    /** Largest axis-aligned rectangle wholly contained inside [region], so cut-away clip corners never accept taps. */
-    private fun largestInscribedRect(region: Region): Rect? {
-        if (region.isEmpty) return null
-        if (region.isRect) return region.bounds
-        val bands = ArrayList<Pair<Pair<Int, Int>, MutableList<Pair<Int, Int>>>>()
-        val iter = RegionIterator(region)
-        val r = Rect()
-        while (iter.next(r)) {
-            if (r.isEmpty) continue
-            val last = bands.lastOrNull()
-            if (last != null && last.first.first == r.top && last.first.second == r.bottom) {
-                last.second.add(r.left to r.right)
-            } else {
-                bands.add((r.top to r.bottom) to mutableListOf(r.left to r.right))
-            }
-        }
-        var bestArea = 0L
-        var best: Rect? = null
-        for (i in bands.indices) {
-            val top = bands[i].first.first
-            for ((initL, initR) in bands[i].second) {
-                var curL = initL
-                var curR = initR
-                var prevBottom = top
-                for (j in i until bands.size) {
-                    val (bTop, bBot) = bands[j].first
-                    if (j > i && bTop != prevBottom) break
-                    var bestSegL = 0
-                    var bestSegR = 0
-                    for ((sl, sr) in bands[j].second) {
-                        val nl = maxOf(curL, sl)
-                        val nr = minOf(curR, sr)
-                        if (nr - nl > bestSegR - bestSegL) {
-                            bestSegL = nl
-                            bestSegR = nr
-                        }
-                    }
-                    if (bestSegR <= bestSegL) break
-                    curL = bestSegL
-                    curR = bestSegR
-                    prevBottom = bBot
-                    val area = (curR - curL).toLong() * (bBot - top).toLong()
-                    if (area > bestArea) {
-                        bestArea = area
-                        best = Rect(curL, top, curR, bBot)
-                    }
-                }
-            }
-        }
-        return best
     }
 
     /** Whether a box `[l, t, r, b]` lies completely inside every active overflow clip and `clipPath`. */
@@ -850,8 +803,14 @@ internal class Inflater(
                 continue
             }
             val sb = StringBuilder()
+            var prevRun: Run? = null
             for (run in line.runs) {
                 if (run.hidden || run.isRedacted(keyguard, nodePublic)) continue
+                if (prevRun != null && (run.start > prevRun.end || hasInlineGap(prevRun, run)) &&
+                    sb.isNotEmpty() && !sb.last().isWhitespace()
+                ) {
+                    sb.append(' ')
+                }
                 if (run.spoken != null) {
                     sb.append(run.spoken)
                 } else {
@@ -859,6 +818,7 @@ internal class Inflater(
                     val b = run.end.coerceIn(a, line.text.length)
                     if (a < b) sb.append(line.text, a, b)
                 }
+                prevRun = run
             }
             val t = sb.toString().trim()
             if (t.isNotEmpty()) lineTexts.add(t)
@@ -1189,13 +1149,13 @@ internal class Inflater(
     }
 
     /** Whether any two of the boxes [node] paints overlap: its own background and each descendant's paint or text. */
-    private fun overlaps(node: Node): Boolean {
+    private fun overlaps(node: Node, isRoot: Boolean = false): Boolean {
         val boxes = mutableListOf<FloatArray>()
-        fun collect(n: Node, ox: Float, oy: Float): Boolean {
+        fun collect(n: Node, ox: Float, oy: Float, rootNode: Boolean): Boolean {
             val x = ox + n.x
             val y = oy + n.y
             var layers = 0
-            if (n.background != null) layers++
+            if (n.background != null || (rootNode && n.gradients.isEmpty())) layers++
             layers += n.gradients.size
             if (n.hasBorder()) layers++
             if (n.lines.isNotEmpty()) layers++
@@ -1203,10 +1163,10 @@ internal class Inflater(
             if (n.image != null) layers++
             if (layers >= 2) return true
             if (layers == 1) boxes.add(floatArrayOf(x, y, x + n.width, y + n.height))
-            for (c in n.children) if (collect(c, x, y)) return true
+            for (c in n.children) if (collect(c, x, y, false)) return true
             return false
         }
-        if (collect(node, -node.x, -node.y)) return true
+        if (collect(node, -node.x, -node.y, isRoot)) return true
         for (i in boxes.indices) for (j in i + 1 until boxes.size) {
             val a = boxes[i]
             val b = boxes[j]
@@ -1215,13 +1175,19 @@ internal class Inflater(
         return false
     }
 
+    private fun hasInlineGap(prev: Run, next: Run): Boolean =
+        next.x - (prev.x + prev.width) > 0.5f || prev.x - (next.x + next.width) > 0.5f
+
     private fun canRenderNatively(line: Line, nodePublic: Boolean): Boolean {
         if (line.runs.isEmpty()) return true
         val split = groups(line, nodePublic)
         if (split.size > 1) {
             if (line.rtl) return false
             for (i in 1 until split.size) {
-                val at = split[i].first().start
+                val prev = split[i - 1].last()
+                val cur = split[i].first()
+                if (cur.start > prev.end || hasInlineGap(prev, cur)) continue
+                val at = cur.start
                 if (at <= 0 || at >= line.text.length) return false
                 if (!(line.text[at - 1].isWhitespace() || line.text[at].isWhitespace())) return false
             }
@@ -1234,12 +1200,15 @@ internal class Inflater(
         return true
     }
 
-    /** A line's runs, split where colour or keyguard redaction changes so private text never enters a `TextView`. */
+    /** A line's runs, split where colour, keyguard redaction, or inline-box continuity changes so private text and
+     * inline image gaps never merge into a single `TextView`. */
     private fun groups(line: Line, nodePublic: Boolean): List<List<Run>> {
         val out = mutableListOf<MutableList<Run>>()
         for (run in line.runs) {
             val last = out.lastOrNull()
             if (last != null &&
+                last.last().end == run.start &&
+                !hasInlineGap(last.last(), run) &&
                 last.last().color == run.color &&
                 last.last().isRedacted(keyguard, nodePublic) == run.isRedacted(keyguard, nodePublic)
             ) {
@@ -1418,11 +1387,12 @@ internal class Inflater(
             views.setFloat(R.id.exact_widget_fill, "setAlpha", 1f)
             views.setOnClickPendingIntent(android.R.id.background, open)
             views.removeAllViews(R.id.exact_widget_content)
-            val label = RemoteViews(pkg, R.layout.exact_widget_text)
+            val label = RemoteViews(pkg, R.layout.exact_widget_unavailable_text)
             label.setTextViewTextSize(R.id.exact_widget_view, COMPLEX_UNIT_DIP, 14f)
             label.setTextViewText(R.id.exact_widget_view, title?.takeIf { it.isNotBlank() } ?: "Unavailable")
             label.setColorStateList(R.id.exact_widget_view, "setTextColor", ROLES[4])
-            label.setViewLayoutMargin(R.id.exact_widget_view, RemoteViews.MARGIN_LEFT, Widgets.INSET, COMPLEX_UNIT_DIP)
+            label.setViewLayoutMargin(R.id.exact_widget_view, RemoteViews.MARGIN_START, Widgets.INSET, COMPLEX_UNIT_DIP)
+            label.setViewLayoutMargin(R.id.exact_widget_view, RemoteViews.MARGIN_END, Widgets.INSET, COMPLEX_UNIT_DIP)
             label.setViewLayoutMargin(R.id.exact_widget_view, RemoteViews.MARGIN_TOP, Widgets.INSET, COMPLEX_UNIT_DIP)
             views.addView(R.id.exact_widget_content, label)
             views.setContentDescription(android.R.id.background, null)

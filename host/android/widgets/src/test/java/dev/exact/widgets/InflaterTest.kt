@@ -901,4 +901,85 @@ class InflaterTest {
             all(lockHeading.findViewById(R.id.exact_widget_content)).count { it.isAccessibilityHeading },
         )
     }
+
+    @Test
+    fun unavailable_sizing_occluded_group_alpha_implicit_root_bg_rtl_gravity_and_inline_image_runs() {
+        // 1. Inflater.unavailable() gives its label non-zero wrap_content bounds (not 0dp).
+        val unavail = Inflater.unavailable(context, links.open(), "Offline").apply(context, FrameLayout(context))
+        val unavailText = all(unavail.findViewById(R.id.exact_widget_content)).filterIsInstance<TextView>().single()
+        val spec = View.MeasureSpec.makeMeasureSpec(300, View.MeasureSpec.AT_MOST)
+        unavail.measure(spec, spec)
+        unavail.layout(0, 0, 300, 120)
+        assertEquals("Offline", unavailText.text.toString())
+        assertTrue("unavailable label width must be > 0, got ${unavailText.measuredWidth}", unavailText.measuredWidth > 0)
+        assertTrue("unavailable label height must be > 0, got ${unavailText.measuredHeight}", unavailText.measuredHeight > 0)
+
+        // 2. Occluded translucent indeterminate bar must NOT trigger exact_widget_group wrapper (`useGroupAlpha`).
+        val occludedGroup = apply(root("""{"x":0,"y":0,"w":80,"h":40,"opacity":0.5,
+            "background":{"l":-16777216,"d":-16777216},
+            "children":[
+                {"x":10,"y":10,"w":24,"h":24,"progress":{"value":0,"max":1,"indeterminate":true,"color":{"l":-65536,"d":-65536}}},
+                {"x":0,"y":0,"w":80,"h":40,"background":{"l":-16711936,"d":-16711936}}
+            ]}"""))
+        val occludedContent = occludedGroup.findViewById<ViewGroup>(R.id.exact_widget_content)
+        val occludedAll = all(occludedContent)
+        assertEquals("occluded indeterminate bar must fold into bitmap", 0, occludedAll.filterIsInstance<android.widget.ProgressBar>().size)
+        assertEquals(
+            "occluded bar must not create an extra FrameLayout group wrapper",
+            0,
+            occludedAll.filterIsInstance<FrameLayout>().count { it !== occludedContent },
+        )
+
+        // 3. Translucent root with implicit default surface fill (background == null) composites child live chronometer
+        //    into one bitmap (no double-blending) and wraps child indeterminate bar in a single alpha group.
+        val implicitRootTimer = apply(Node.parse(JSONObject("""{"x":0,"y":0,"w":120,"h":60,"opacity":0.5,
+            "children":[
+                {"x":10,"y":10,"w":80,"h":20,"time":{"datetime":${now + 60_000},"format":"countdown"},"lines":[${line("1:00")}]}
+            ]}""")))
+        assertEquals(
+            "translucent root with implicit default surface fill must fold chronometer into bitmap to avoid double-blending",
+            0,
+            all(implicitRootTimer.findViewById(R.id.exact_widget_content)).filterIsInstance<android.widget.Chronometer>().size,
+        )
+
+        // 4. Positioned child views inside FrameLayout declare physical Gravity.LEFT|Gravity.TOP so RTL launchers
+        //    anchor MARGIN_LEFT at the left edge instead of Gravity.START (right edge).
+        val rtlHost = FrameLayout(context).apply { layoutDirection = View.LAYOUT_DIRECTION_RTL }
+        val rtlTree = Inflater(context, links, now, elapsed, bitmapScale = 1f).widget(
+            root("""{"x":0,"y":0,"w":120,"h":60,"children":[
+                {"x":10,"y":8,"w":24,"h":24,"progress":{"value":0,"max":1,"indeterminate":true,"color":{"l":-65536,"d":-65536}}},
+                {"x":40,"y":8,"w":60,"h":20,"lines":[${line("Hi")}]}
+            ]}"""),
+            inset = 0f,
+        ).apply(context, rtlHost)
+        val rtlAll = all(rtlTree.findViewById(R.id.exact_widget_content))
+        val rtlBar = rtlAll.filterIsInstance<android.widget.ProgressBar>().single()
+        val rtlText = rtlAll.filterIsInstance<TextView>().single()
+        val barGravity = (rtlBar.layoutParams as FrameLayout.LayoutParams).gravity
+        val textGravity = (rtlText.layoutParams as FrameLayout.LayoutParams).gravity
+        assertEquals("ProgressBar must use physical LEFT|TOP layout_gravity", android.view.Gravity.LEFT or android.view.Gravity.TOP, barGravity)
+        assertEquals("TextView must use physical LEFT|TOP layout_gravity", android.view.Gravity.LEFT or android.view.Gravity.TOP, textGravity)
+
+        // 5. Inline image inside text splits runs across the geometric 24dp x-gap so "cd" renders past the image
+        //    and TalkBack separates the surrounding words cleanly.
+        val inlineImgNode = root("""{"x":0,"y":0,"w":140,"h":40,"lines":[
+            {"text":"abcd","x":0,"top":0,"height":24,"baseline":18,"width":60,"rtl":false,
+             "runs":[
+                 {"start":0,"end":2,"x":0,"width":18,"size":14,"weight":400,"italic":false,"tabular":false,"letterSpacing":0,"color":{"l":-16777216,"d":-16777216}},
+                 {"start":2,"end":4,"x":42,"width":18,"size":14,"weight":400,"italic":false,"tabular":false,"letterSpacing":0,"color":{"l":-16777216,"d":-16777216}}
+             ]}
+        ],"children":[
+            {"x":18,"y":2,"w":24,"h":20,"label":"Star","image":{"src":"symbol:star","contentBox":[0,0,24,20],
+             "symbol":{"paths":[[["M",0,0],["L",10,10],["Z"]]],"viewBox":[0,0,24,24],"filled":true,"evenOdd":false,"mirror":false,"weight":400,"rect":[0,0,24,20]}}}
+        ]}""")
+        val inlineView = apply(inlineImgNode)
+        val inlineTexts = all(inlineView.findViewById(R.id.exact_widget_content)).filterIsInstance<TextView>()
+        assertEquals(listOf("ab", "cd"), inlineTexts.map { it.text.toString() })
+        val cdMarginLeft = (inlineTexts[1].layoutParams as ViewGroup.MarginLayoutParams).leftMargin
+        assertTrue("trailing text run must be placed past the inline image (got marginLeft=$cdMarginLeft)", cdMarginLeft >= 40)
+        assertEquals("ab cd", inlineTexts.first().contentDescription.toString())
+        val inlineImgs = all(inlineView.findViewById(R.id.exact_widget_content)).filterIsInstance<android.widget.ImageView>()
+        assertEquals(1, inlineImgs.size)
+        assertEquals("Star", inlineImgs.single().contentDescription?.toString())
+    }
 }

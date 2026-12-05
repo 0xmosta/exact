@@ -98,11 +98,34 @@ fn empty_landings(temporary: &Path) {
 /// directory between it and its ancestor `depth` levels up, is a symbolic
 /// link: `remove_dir_all` follows a link above the path it is given, so
 /// emptying through one deletes the `picked` and `shared` it points at.
-fn empty_landings_below(temporary: &Path, depth: usize) {
+pub(crate) fn empty_landings_below(temporary: &Path, depth: usize) {
     let refused = match first_link(temporary, depth) {
         Ok(None) => {
-            let _ = std::fs::remove_dir_all(temporary.join("picked"));
-            let _ = std::fs::remove_dir_all(temporary.join("shared"));
+            let picked = temporary.join("picked");
+            let shared = temporary.join("shared");
+            let has_picked = picked.symlink_metadata().is_ok();
+            let has_shared = shared.symlink_metadata().is_ok();
+            if has_picked || has_shared {
+                if !crate::snapshot::begin_widget_store_write() {
+                    eprintln!("exact: app:/tmp/picked and app:/tmp/shared are not emptied: widget invalidation arming failed");
+                    return;
+                }
+                let r1 = if has_picked {
+                    std::fs::remove_dir_all(&picked)
+                } else {
+                    Ok(())
+                };
+                let r2 = if has_shared {
+                    std::fs::remove_dir_all(&shared)
+                } else {
+                    Ok(())
+                };
+                let ok = (r1.is_ok()
+                    || matches!(&r1, Err(e) if e.kind() == std::io::ErrorKind::NotFound))
+                    && (r2.is_ok()
+                        || matches!(&r2, Err(e) if e.kind() == std::io::ErrorKind::NotFound));
+                let _ = crate::snapshot::end_widget_store_write(ok);
+            }
             return;
         }
         Ok(Some(at)) => format!("{} is a symbolic link", at.display()),

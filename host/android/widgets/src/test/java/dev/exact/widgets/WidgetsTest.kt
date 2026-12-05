@@ -401,4 +401,88 @@ class WidgetsTest {
         val scheduled = shadowAlarms.scheduledAlarms.last()
         assertTrue("re-armed overdue countdown alarm should fire promptly", scheduled.triggerAtTime <= System.currentTimeMillis() + 5_000L)
     }
+
+    @Test
+    fun durable_invalidation_stays_active_when_cache_deleted_without_unavailable_record() {
+        val storeDir = File(context.noBackupFilesDir, "exact-widgets").apply { mkdirs() }
+        File(storeDir, "store-write-pending").delete()
+        File(storeDir, "store-drain-pending").delete()
+        File(storeDir, "app-revision").writeText("rev-del")
+        val now = System.currentTimeMillis().toDouble()
+        val store = Store(context, "clearedkind")
+        assertTrue(store.keep(Timeline.admit("""[{"date":${now.toLong()},"props":{"n":1}}]"""), now + 600_000.0, revision = "rev-del"))
+        val oldEntry = store.entryId("rev-del")
+
+        // Simulate clear() succeeding, retry(unavailable=true) failing, and durable sibling marker written before crash.
+        assertTrue(store.clear())
+        assertTrue(store.markInvalidated("rev-del", oldEntry))
+        assertTrue("missing cache must keep durable invalidation marker active", store.isInvalidated("rev-del"))
+        assertTrue("second check must still see durable marker (not deleted on missing cache)", store.isInvalidated("rev-del"))
+
+        val shadowManager = org.robolectric.Shadows.shadowOf(android.appwidget.AppWidgetManager.getInstance(context))
+        val providerComponent = android.content.ComponentName(context.packageName, StubProvider::class.java.name)
+        val info = android.appwidget.AppWidgetProviderInfo().apply { provider = providerComponent }
+        val receiverInfo = android.content.pm.ActivityInfo().apply {
+            packageName = context.packageName
+            name = providerComponent.className
+            metaData = android.os.Bundle().apply { putString("dev.exact.widget.kind", "clearedkind") }
+        }
+        org.robolectric.Shadows.shadowOf(context.packageManager).addOrUpdateReceiver(receiverInfo)
+        shadowManager.addInstalledProvidersForProfile(null, info)
+        shadowManager.addInstalledProvidersForProfile(android.os.Process.myUserHandle(), info)
+        val id = shadowManager.createWidgets(StubProvider::class.java, R.layout.exact_widget_root, 1).single()
+        Store.savePublishedRevision(context, id, Store.publishedToken(context, "rev-del"))
+
+        Widgets.evictIfInvalidated(context, "clearedkind")
+        assertEquals(
+            "expired broadcast must evict placement with matching rev token when durable marker is active",
+            Store.PUBLISHED_UNAVAILABLE,
+            Store.publishedRevision(context, id),
+        )
+        assertTrue("marker stays active until unavailable record or replacement entry is durably persisted", store.isInvalidated("rev-del"))
+
+        // Persisting unavailable: true clears the marker cleanly.
+        assertTrue(store.retry(now + Timeline.RETRY, revision = "rev-del", unavailable = true))
+        assertFalse(store.isInvalidated("rev-del"))
+    }
+
+    @Test
+    fun expired_action_tick_caps_retry_when_timeline_entry_transition_is_overdue() {
+        val storeDir = File(context.noBackupFilesDir, "exact-widgets").apply { mkdirs() }
+        File(storeDir, "store-write-pending").delete()
+        File(storeDir, "store-drain-pending").delete()
+        File(storeDir, "app-revision").writeText("rev-overdue")
+        val now = System.currentTimeMillis().toDouble()
+        val store = Store(context, "overduekind")
+        // Entry 2 was due 1s ago, entry 3 is 2 hours away, refresh due is 2 hours away.
+        val timeline = Timeline.admit(
+            """[{"date":${(now - 60_000).toLong()},"props":{"n":1}},{"date":${(now - 1_000).toLong()},"props":{"n":2}},{"date":${(now + 7_200_000).toLong()},"props":{"n":3}}]""",
+        )
+        assertTrue(store.keep(timeline, now + 7_200_000.0, revision = "rev-overdue"))
+
+        val shadowManager = org.robolectric.Shadows.shadowOf(android.appwidget.AppWidgetManager.getInstance(context))
+        val providerComponent = android.content.ComponentName(context.packageName, StubProvider::class.java.name)
+        val info = android.appwidget.AppWidgetProviderInfo().apply { provider = providerComponent }
+        val receiverInfo = android.content.pm.ActivityInfo().apply {
+            packageName = context.packageName
+            name = providerComponent.className
+            metaData = android.os.Bundle().apply { putString("dev.exact.widget.kind", "overduekind") }
+        }
+        org.robolectric.Shadows.shadowOf(context.packageManager).addOrUpdateReceiver(receiverInfo)
+        shadowManager.addInstalledProvidersForProfile(null, info)
+        shadowManager.addInstalledProvidersForProfile(android.os.Process.myUserHandle(), info)
+        val id = shadowManager.createWidgets(StubProvider::class.java, R.layout.exact_widget_root, 1).single()
+        Store.savePublishedRevision(context, id, Store.publishedToken(context, "rev-overdue"))
+        Store.saveInstant(context, id, null)
+
+        val shadowAlarms = org.robolectric.Shadows.shadowOf(context.getSystemService(android.app.AlarmManager::class.java))
+        val before = shadowAlarms.scheduledAlarms.size
+        Widgets.evictIfInvalidated(context, "overduekind", rearmOnExpiry = true)
+        assertTrue(shadowAlarms.scheduledAlarms.size > before)
+        val triggerAt = shadowAlarms.scheduledAlarms.last().triggerAtTime
+        assertTrue(
+            "expired ACTION_TICK must re-arm promptly (<= 10s) rather than skipping 2h to next entry (got ${triggerAt - System.currentTimeMillis()}ms)",
+            triggerAt <= System.currentTimeMillis() + 10_000L,
+        )
+    }
 }

@@ -53,11 +53,20 @@ class HeadlessLaunchTest {
             val windowFolds = CopyOnWriteArrayList<List<Int>>()
             var windowGeometry = emptyList<Int>()
             val environment = HashMap<String, String>()
+            val widgetEvents = CopyOnWriteArrayList<String>()
             @JvmStatic @Implementation fun environment(bytes: ByteArray) {
                 String(bytes, Charsets.UTF_8).split('\u0000').filter { '=' in it }.forEach {
                     environment[it.substringBefore('=')] = it.substringAfter('=')
                 }
                 turns += "environment"
+                widgetEvents += "environment"
+            }
+            @JvmStatic @Implementation fun setWidgetStateDir(dir: String) {
+                widgetEvents += "setWidgetStateDir"
+            }
+            @JvmStatic @Implementation fun storeDrain(ms: Int): Boolean {
+                widgetEvents += "storeDrain"
+                return true
             }
             /** The host's boot, what it was told of the page, its turns with no reader and its data module's
              * activation, in the order its thread made them. */
@@ -157,7 +166,7 @@ class HeadlessLaunchTest {
 
     @Before fun setup() {
         savedTimeZone = java.util.TimeZone.getDefault()
-        Host.told.clear(); Host.turns.clear(); Host.windowFolds.clear(); Host.environment.clear(); Environment.values.clear()
+        Host.told.clear(); Host.turns.clear(); Host.windowFolds.clear(); Host.environment.clear(); Host.widgetEvents.clear(); Environment.values.clear()
         Host.pageHidden = false; Host.bootResult = true; Host.bootEntered = null; Host.releaseBoot = null
         Host.paint = null; Host.chrome = null
         Exact.owner = null; Exact.reader = null; Exact.live = false; Exact.unshown = false
@@ -586,5 +595,50 @@ class HeadlessLaunchTest {
         activity(Intent(Intent.ACTION_MAIN))
         assertTrue(beforeTheFirstFrame().isEmpty())
         assertTrue(Host.told.none { it.startsWith("launch") || it.startsWith("open") || it.startsWith("share") })
+    }
+
+    @Test fun widgetWatchStartsOnlyAfterNativeEnvironmentAndRepairsOrphanedWriteMarkers() {
+        val app = RuntimeEnvironment.getApplication()
+        val awm = app.getSystemService(android.appwidget.AppWidgetManager::class.java)
+        val stubProvider = android.appwidget.AppWidgetProviderInfo().apply {
+            provider = android.content.ComponentName(app.packageName, "dev.exact.app.ExactWidget0")
+        }
+        shadowOf(awm).addInstalledProvidersForProfile(null, stubProvider)
+        shadowOf(awm).addInstalledProvidersForProfile(android.os.Process.myUserHandle(), stubProvider)
+        val dir = java.io.File(app.noBackupFilesDir, "exact-widgets").apply { mkdirs() }
+        val writePending = java.io.File(dir, "store-write-pending")
+        val drainPending = java.io.File(dir, "store-drain-pending")
+        val appRev = java.io.File(dir, "app-revision")
+        writePending.delete(); drainPending.delete(); appRev.delete()
+        try {
+            // 1. Setup.environment sets EXACT_WIDGET_STATE_DIR without invoking Native or WidgetStateWatch.
+            drainPending.writeText("leftover")
+            Setup.environment(app)
+            assertEquals(dir.absolutePath, Environment.values["EXACT_WIDGET_STATE_DIR"])
+            assertTrue("Setup.environment must not invoke Native before Native.environment", Host.widgetEvents.isEmpty())
+
+            // 2. Cold headless boot runs Native.environment BEFORE Native.setWidgetStateDir (and any storeDrain).
+            headless()
+            val envIdx = Host.widgetEvents.indexOf("environment")
+            val dirIdx = Host.widgetEvents.indexOf("setWidgetStateDir")
+            assertTrue("Native.environment must run before setWidgetStateDir: ${Host.widgetEvents}", envIdx >= 0 && dirIdx > envIdx)
+
+            // 3. Cold orphan-write repair reconciles orphaned store-write-pending or 0-byte app-revision without store-drain-pending.
+            drainPending.delete()
+            writePending.writeText("crashed-write")
+            Host.widgetEvents.clear()
+            ExactActivity.reconcileDrainPending(app, includeOrphanWriteRepair = false)
+            assertFalse("live non-orphan reconcile skips store-write-pending alone", "storeDrain" in Host.widgetEvents)
+            ExactActivity.reconcileDrainPending(app, includeOrphanWriteRepair = true)
+            assertTrue("cold orphan-write repair drains orphaned store-write-pending", "storeDrain" in Host.widgetEvents)
+
+            writePending.delete()
+            appRev.writeText("")
+            Host.widgetEvents.clear()
+            ExactActivity.reconcileDrainPending(app, includeOrphanWriteRepair = true)
+            assertTrue("cold orphan-write repair drains stranded 0-byte app-revision", "storeDrain" in Host.widgetEvents)
+        } finally {
+            writePending.delete(); drainPending.delete(); appRev.delete()
+        }
     }
 }

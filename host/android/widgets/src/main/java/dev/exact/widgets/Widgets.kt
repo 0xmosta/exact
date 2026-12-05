@@ -79,6 +79,9 @@ internal object Widgets {
         }
     }
 
+    /** Retry delay when an expired `ACTION_TICK` may have missed an overdue timeline transition. */
+    private const val EXPIRED_TICK_RETRY_MS = 5_000.0
+
     /** Fast fail-closed eviction when a queued broadcast expired past [DEADLINE] behind busy work.
      * Evicts any placement whose published cohort+revision token is unknown, mismatched, or marked
      * unavailable in the store (even if the kind's cache file was already deleted or updated), and
@@ -112,6 +115,9 @@ internal object Widgets {
         var earliestDue = if (cacheStale || stalePlaced.isNotEmpty()) now + Timeline.RETRY else Double.POSITIVE_INFINITY
         var earliestInstant = Double.POSITIVE_INFINITY
         if (!cacheStale) {
+            if (rearmOnExpiry) {
+                earliestDue = minOf(earliestDue, now + EXPIRED_TICK_RETRY_MS)
+            }
             val cachedDue = store.due(rev)
             if (cachedDue > 0.0 && cachedDue.isFinite()) {
                 earliestDue = minOf(earliestDue, maxOf(now, cachedDue))
@@ -602,8 +608,8 @@ internal class Store(private val context: Context, private val kind: String) {
             return false
         }
         val superseded = parts[2]
-        val current = read(revision)
-        if (current == null || current.optBoolean("unavailable", false)) {
+        val current = read(revision) ?: return true
+        if (current.optBoolean("unavailable", false)) {
             clearInvalidated()
             return false
         }

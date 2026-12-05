@@ -4,6 +4,9 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.ImageDecoder
+import android.graphics.Rect
+import android.graphics.Region
+import android.graphics.RegionIterator
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStream
@@ -435,5 +438,57 @@ internal object WidgetAssets {
                 else -> num
             }
         }
+    }
+
+    /** Largest axis-aligned rectangle wholly contained inside [region], so cut-away clip corners never accept taps. */
+    fun largestInscribedRect(region: Region): Rect? {
+        if (region.isEmpty) return null
+        if (region.isRect) return region.bounds
+        val bands = ArrayList<Pair<Pair<Int, Int>, MutableList<Pair<Int, Int>>>>()
+        val iter = RegionIterator(region)
+        val r = Rect()
+        while (iter.next(r)) {
+            if (r.isEmpty) continue
+            val last = bands.lastOrNull()
+            if (last != null && last.first.first == r.top && last.first.second == r.bottom) {
+                last.second.add(r.left to r.right)
+            } else {
+                bands.add((r.top to r.bottom) to mutableListOf(r.left to r.right))
+            }
+        }
+        var bestArea = 0L
+        var best: Rect? = null
+        for (i in bands.indices) {
+            val top = bands[i].first.first
+            for ((initL, initR) in bands[i].second) {
+                var curL = initL
+                var curR = initR
+                var prevBottom = top
+                for (j in i until bands.size) {
+                    val (bTop, bBot) = bands[j].first
+                    if (j > i && bTop != prevBottom) break
+                    var bestSegL = 0
+                    var bestSegR = 0
+                    for ((sl, sr) in bands[j].second) {
+                        val nl = maxOf(curL, sl)
+                        val nr = minOf(curR, sr)
+                        if (nr - nl > bestSegR - bestSegL) {
+                            bestSegL = nl
+                            bestSegR = nr
+                        }
+                    }
+                    if (bestSegR <= bestSegL) break
+                    curL = bestSegL
+                    curR = bestSegR
+                    prevBottom = bBot
+                    val area = (curR - curL).toLong() * (bBot - top).toLong()
+                    if (area > bestArea) {
+                        bestArea = area
+                        best = Rect(curL, top, curR, bBot)
+                    }
+                }
+            }
+        }
+        return best
     }
 }

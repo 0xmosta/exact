@@ -923,5 +923,28 @@ fn widget_revision_advances_uniquely_for_partial_and_storage_only_commits() {
         std::fs::set_permissions(&ro_dir, std::fs::Permissions::from_mode(0o700)).unwrap();
         let _ = std::fs::remove_dir_all(&ro_dir);
     }
+
+    // Picker startup cleanup of existing app:/tmp/picked or app:/tmp/shared wraps removal in
+    // the widget write guard so widgets invalidate deleted temporary images.
+    let landing_root =
+        std::path::PathBuf::from(std::env::var_os("HOME").unwrap()).join("landing-tmp");
+    let picked = landing_root.join("picked");
+    std::fs::create_dir_all(&picked).unwrap();
+    std::fs::write(picked.join("photo.png"), b"png").unwrap();
+    let rev_before_cleanup =
+        std::fs::read_to_string(widget_dir.join("app-revision")).unwrap_or_default();
+    crate::picker::empty_landings_below(&landing_root, 1);
+    assert!(
+        !picked.exists(),
+        "empty_landings_below must remove picked dir"
+    );
+    let rev_after_cleanup =
+        std::fs::read_to_string(widget_dir.join("app-revision")).unwrap_or_default();
+    assert!(
+        !rev_after_cleanup.is_empty() && rev_after_cleanup != rev_before_cleanup,
+        "emptying existing app:/tmp/picked must advance app-revision ({rev_before_cleanup} -> {rev_after_cleanup})"
+    );
+    assert!(!pending_path.exists());
+    let _ = std::fs::remove_dir_all(&landing_root);
     let _ = std::fs::remove_file(&blocked_dir);
 }

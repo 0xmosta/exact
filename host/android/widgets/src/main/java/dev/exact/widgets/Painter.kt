@@ -1001,22 +1001,51 @@ internal class Painter(
         return RenderedLine(bitmaps, maskColor, leftDp, topDp, widthDp, heightDp)
     }
 
-    /** Measure Skia's single-line width so StaticLayout never wraps and silently drops trailing words on device fonts. */
-    private fun measureStaticLineWidth(line: Line): Float {
+    /** Split runs at inline-box gaps (character or geometric x-gap from inline images) so each segment draws at its shaped x. */
+    private fun splitContiguousRuns(line: Line): List<List<Run>> {
         val runs = line.runs
-        if (runs.isEmpty()) return 0f
-        val first = runs.first()
-        val paint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-            textSize = first.size
-            typeface = typefaceFor(first)
-            if (first.tabular) fontFeatureSettings = "tnum"
+        if (runs.isEmpty()) return emptyList()
+        val segments = ArrayList<List<Run>>(1)
+        var current = ArrayList<Run>(runs.size)
+        for (run in runs) {
+            if (current.isNotEmpty()) {
+                val prev = current.last()
+                val gap = run.start > prev.end ||
+                    run.x - (prev.x + prev.width) > 0.5f ||
+                    prev.x - (run.x + run.width) > 0.5f
+                if (gap) {
+                    segments.add(current)
+                    current = ArrayList()
+                }
+            }
+            current.add(run)
         }
-        val spannable = buildLineSpannable(line, first, 1f, dark = false, forceWhite = true)
-        return Layout.getDesiredWidth(spannable, paint)
+        if (current.isNotEmpty()) segments.add(current)
+        return segments
     }
 
-    private fun buildLineSpannable(
-        line: Line,
+    /** Measure Skia's single-line width so StaticLayout never wraps and silently drops trailing words on device fonts. */
+    private fun measureStaticLineWidth(line: Line): Float {
+        val segments = splitContiguousRuns(line)
+        if (segments.isEmpty()) return 0f
+        var maxRight = 0f
+        for (seg in segments) {
+            val first = seg.first()
+            val paint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                textSize = first.size
+                typeface = typefaceFor(first)
+                if (first.tabular) fontFeatureSettings = "tnum"
+            }
+            val spannable = buildSegmentSpannable(line.text, seg, first, 1f, dark = false, forceWhite = true)
+            val segLeft = (seg.minOf { it.x } - line.x).coerceAtLeast(0f)
+            maxRight = max(maxRight, segLeft + Layout.getDesiredWidth(spannable, paint))
+        }
+        return maxRight
+    }
+
+    private fun buildSegmentSpannable(
+        lineText: String,
+        segRuns: List<Run>,
         first: Run,
         alpha: Float,
         dark: Boolean,
@@ -1025,10 +1054,12 @@ internal class Painter(
         nodePublic: Boolean = true,
     ): SpannableString {
         val defaultInk = Color(4, 100, 0, 0)
-        val spannable = SpannableString(line.text)
-        for (run in line.runs) {
-            val a = run.start.coerceIn(0, spannable.length)
-            val b = run.end.coerceIn(a, spannable.length)
+        val segStart = segRuns.first().start.coerceIn(0, lineText.length)
+        val segEnd = segRuns.last().end.coerceIn(segStart, lineText.length)
+        val spannable = SpannableString(lineText.substring(segStart, segEnd))
+        for (run in segRuns) {
+            val a = (run.start - segStart).coerceIn(0, spannable.length)
+            val b = (run.end - segStart).coerceIn(a, spannable.length)
             if (a >= b) continue
             spannable.setSpan(TextAppearanceSpan(context, Inflater.styleOf(run)), a, b, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             if (first.size > 0f && abs(run.size - first.size) > 0.01f) {
@@ -1066,30 +1097,35 @@ internal class Painter(
         val runs = line.runs
         if (runs.isEmpty()) return
         val defaultInk = Color(4, 100, 0, 0)
-        val first = runs.first()
-        val paint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-            textSize = first.size
-            typeface = typefaceFor(first)
-            if (first.tabular) fontFeatureSettings = "tnum"
-            color = if (forceWhite) android.graphics.Color.WHITE
-            else resolveColor(first.color ?: defaultInk, dark, alpha)
+        val segments = splitContiguousRuns(line)
+        for (seg in segments) {
+            val first = seg.first()
+            val paint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                textSize = first.size
+                typeface = typefaceFor(first)
+                if (first.tabular) fontFeatureSettings = "tnum"
+                color = if (forceWhite) android.graphics.Color.WHITE
+                else resolveColor(first.color ?: defaultInk, dark, alpha)
+            }
+            // Single StaticLayout per contiguous segment preserves Arabic/Hebrew bidi joining, kerning, and LetterSpacingSpan.
+            val spannable = buildSegmentSpannable(line.text, seg, first, alpha, dark, forceWhite, keyguard, nodePublic)
+            if (spannable.isEmpty()) continue
+            val desired = Layout.getDesiredWidth(spannable, paint) + 2f
+            val segOriginX = if (segments.size == 1) originX else originX + (seg.minOf { it.x } - line.x)
+            val layoutWidth = ceil(max(if (segments.size == 1) maxWidth else desired, desired)).toInt().coerceAtLeast(1)
+            val layout = StaticLayout.Builder.obtain(spannable, 0, spannable.length, paint, layoutWidth)
+                .setAlignment(Layout.Alignment.ALIGN_NORMAL)
+                .setTextDirection(if (line.rtl) TextDirectionHeuristics.RTL else TextDirectionHeuristics.LTR)
+                .setIncludePad(false)
+                .setMaxLines(1)
+                .build()
+            val top = baselineY - layout.getLineBaseline(0)
+            // ALIGN_NORMAL right-aligns RTL paragraphs inside layoutWidth; compensate with getLineLeft(0) so glyphs anchor at segOriginX.
+            canvas.save()
+            canvas.translate(segOriginX - layout.getLineLeft(0), top)
+            layout.draw(canvas)
+            canvas.restore()
         }
-        // Single StaticLayout preserves Arabic/Hebrew bidi joining, mid-word kerning, and per-run LetterSpacingSpan.
-        val spannable = buildLineSpannable(line, first, alpha, dark, forceWhite, keyguard, nodePublic)
-        val desired = Layout.getDesiredWidth(spannable, paint) + 2f
-        val layoutWidth = ceil(max(maxWidth, desired)).toInt().coerceAtLeast(1)
-        val layout = StaticLayout.Builder.obtain(spannable, 0, spannable.length, paint, layoutWidth)
-            .setAlignment(Layout.Alignment.ALIGN_NORMAL)
-            .setTextDirection(if (line.rtl) TextDirectionHeuristics.RTL else TextDirectionHeuristics.LTR)
-            .setIncludePad(false)
-            .setMaxLines(1)
-            .build()
-        val top = baselineY - layout.getLineBaseline(0)
-        // ALIGN_NORMAL right-aligns RTL paragraphs inside layoutWidth; compensate with getLineLeft(0) so glyphs anchor at originX.
-        canvas.save()
-        canvas.translate(originX - layout.getLineLeft(0), top)
-        layout.draw(canvas)
-        canvas.restore()
 
         if (keyguard) {
             val pillH = (line.height * 0.65f).coerceAtLeast(6f)

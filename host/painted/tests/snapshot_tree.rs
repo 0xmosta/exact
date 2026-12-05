@@ -357,3 +357,53 @@ component Card
         "TalkBack spoken text must omit aria-hidden alef even across a lam-alef ligature: {line}"
     );
 }
+
+#[test]
+fn inline_images_inside_text_emit_at_shaped_boxes_with_label_and_privacy() {
+    let src = r#"shape Props
+  dummy: string
+component Card
+  props
+    dummy: string
+  view
+    column data-privacy="public"
+      text font-size=16 data-privacy="public"
+        text "ab"
+        image "symbol:star" width=24 height=20 aria-label="Star badge" data-privacy="private"
+        text "cd"
+"#;
+    let plan = compile_widget("inimg", src, json!({"dummy": ""}));
+    let envelope = render_envelope(&plan, "inimg", (200.0, 200.0));
+    let para = &envelope["sizes"][0]["root"]["children"][0];
+    let children = para["children"]
+        .as_array()
+        .expect("text paragraph with inline image must emit children");
+    assert_eq!(children.len(), 1, "{para}");
+    let img = &children[0];
+    assert_eq!(img["w"], 24.0, "{img}");
+    assert_eq!(img["h"], 20.0, "{img}");
+    assert!(
+        img["x"].as_f64().unwrap() > 0.0,
+        "inline image must be placed past leading text 'ab': {img}"
+    );
+    assert_eq!(img["label"], "Star badge", "{img}");
+    assert_eq!(img["privacy"], "private", "{img}");
+    assert_eq!(img["image"]["src"], "symbol:star", "{img}");
+    let line = &para["lines"][0];
+    let runs = line["runs"].as_array().unwrap();
+    assert_eq!(
+        runs.len(),
+        2,
+        "runs before and after inline box must stay distinct: {line}"
+    );
+    let run0_right = runs[0]["x"].as_f64().unwrap() + runs[0]["width"].as_f64().unwrap();
+    let run1_x = runs[1]["x"].as_f64().unwrap();
+    assert!(
+        run1_x - run0_right >= 23.0,
+        "runs must preserve the 24dp geometric gap for the inline image: {line} vs {img}"
+    );
+    assert!(
+        run1_x >= img["x"].as_f64().unwrap() + 23.0,
+        "trailing text run must start past the 24dp inline image: {line} vs {img}"
+    );
+}
