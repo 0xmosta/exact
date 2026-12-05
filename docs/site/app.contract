@@ -160,6 +160,7 @@ routes nav
   recipeTimers "/recipes/timers" render=build activate=idle
   recipeTips "/recipes/tips" render=build activate=idle
   recipeTools "/recipes/tools" render=build activate=idle
+  recipeUnitTests "/recipes/unit-tests" render=build activate=idle
   recipeUsbHidSerial "/recipes/usb-hid-serial" render=build activate=idle
   recipeWaitForAFrameClick "/recipes/wait-for-a-frame-click" render=build activate=idle
   recipeWaveformAndTail "/recipes/waveform-and-tail" render=build activate=idle
