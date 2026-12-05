@@ -211,7 +211,7 @@ export async function main(argv, injected = {}) {
   // A page served elsewhere keeps the API address its own build named, so neither its drive nor its tests start a
   // server of this app's (LLP 1156.006.000 D16): one started here on an empty database would be read by nothing.
   // That build may be another directory's, so they read nothing of a build here either.
-  const elsewhere = host === 'web' && /^https?:\/\//.test(flags.url ?? '');
+  const elsewhere = host === 'web' && /^https?:\/\//i.test(flags.url ?? '');
   if (host && flags.test && !help) {
     // A test's `drag` on iOS is a real gesture by itself; `--touch platform` makes every tap one too
     // (LLP 1080.000).
