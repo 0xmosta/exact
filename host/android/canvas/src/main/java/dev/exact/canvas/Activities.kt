@@ -385,11 +385,10 @@ object Activities {
             (policy == "immediate" || (policy is Number && policy.toLong() <= System.currentTimeMillis()))
         // Immediate end posts no state and uses no assets or schemas; always cancel an authenticated live notification.
         if (immediateEndNow) {
-            markDismissed(app, id, instance)
+            dismissAndForgetSync(app, id, instance)
             val op = Pending(nextMark(), null)
             pending[id] = op
             cancel(app, id)
-            forget(app, id)
             settlePush(app, id, op, SHOWN_TRIES)
             return
         }
@@ -708,23 +707,47 @@ object Activities {
         }
     }
 
-    private fun writeDismissedSet(context: Context, set: Set<String>, activeKeys: Set<String> = activeInstanceKeys(context)) {
-        val trimmed = if (set.size > MAX_PERSISTED_DISMISSED) {
-            // Never evict a tombstone whose notification is still listed in activeNotifications.
+    private fun trimDismissed(set: Set<String>, activeKeys: Set<String>): List<String> =
+        if (set.size > MAX_PERSISTED_DISMISSED) {
             val pinned = set.filter { it in activeKeys }
             val extra = set.filter { it !in activeKeys }
-            val keepExtra = (MAX_PERSISTED_DISMISSED - pinned.size).coerceAtLeast(0)
-            pinned + extra.takeLast(keepExtra)
+            pinned + extra.takeLast((MAX_PERSISTED_DISMISSED - pinned.size).coerceAtLeast(0))
         } else {
-            set
+            set.toList()
         }
-        metaPrefs(context).edit().putString(META_DISMISSED, JSONArray(trimmed).toString()).apply()
+
+    private fun writeDismissedSet(context: Context, set: Set<String>, activeKeys: Set<String> = activeInstanceKeys(context)) {
+        metaPrefs(context).edit().putString(META_DISMISSED, JSONArray(trimDismissed(set, activeKeys)).toString()).apply()
     }
 
     private fun markDismissed(context: Context, id: String, instance: String) {
         if (instance.isEmpty()) return
         val set = readDismissedSet(context)
         if (set.add("$id:$instance")) writeDismissedSet(context, set)
+    }
+
+    private fun dismissAndForgetSync(context: Context, id: String, instance: String): Boolean {
+        val mPrefs = metaPrefs(context)
+        val sPrefs = states(context)
+        val prevMeta = mPrefs.getString(id, null)
+        val prevDismissed = mPrefs.getString(META_DISMISSED, null)
+        val prevState = sPrefs.getString(id, null)
+        val set = readDismissedSet(context)
+        val metaEdit = mPrefs.edit().remove(id)
+        if (instance.isNotEmpty() && set.add("$id:$instance")) {
+            metaEdit.putString(META_DISMISSED, JSONArray(trimDismissed(set, activeInstanceKeys(context))).toString())
+        }
+        val metaOk = metaEdit.commit()
+        val stateOk = sPrefs.edit().remove(id).commit()
+        if (!metaOk || !stateOk) {
+            mPrefs.edit().apply {
+                if (prevMeta != null) putString(id, prevMeta) else remove(id)
+                if (prevDismissed != null) putString(META_DISMISSED, prevDismissed) else remove(META_DISMISSED)
+            }.apply()
+            sPrefs.edit().apply { if (prevState != null) putString(id, prevState) else remove(id) }.apply()
+            return false
+        }
+        return true
     }
 
     private fun isDismissedInstance(context: Context, id: String, instance: String?): Boolean =
@@ -870,22 +893,10 @@ object Activities {
             ).maxOrNull()
         val effectiveCommitMeta = commitMeta ?: pendingMeta?.copy(seq = highSeq) ?: reconciledMeta?.takeIf { highSeq != null }?.copy(seq = highSeq)
         post(
-            context,
-            row,
-            id,
-            System.currentTimeMillis(),
-            extras.getLong(STARTED),
-            instance,
-            state,
-            alert = alert,
-            ended = null,
-            stale = stale,
-            first = false,
-            shape = extras.getString(SHAPE),
-            assetRoot = assetRoot,
-            allowAppStorage = allowAppStorage,
-            commitMeta = effectiveCommitMeta,
-            syncPendingPost = syncPendingPost,
+            context, row, id, System.currentTimeMillis(), extras.getLong(STARTED), instance, state,
+            alert = alert, ended = null, stale = stale, first = false, shape = extras.getString(SHAPE),
+            assetRoot = assetRoot, allowAppStorage = allowAppStorage,
+            commitMeta = effectiveCommitMeta, syncPendingPost = syncPendingPost,
         )
         return id
     }
@@ -908,60 +919,44 @@ object Activities {
             policy is Number -> policy.toLong()
             else -> throw Refused("dismissal policy is immediate, default, or Unix milliseconds")
         }
-        if (until <= now && pending[id] == null && active(context, id) == null) {
-            val graceMeta = readMeta(context, id, expectedInstance = null)
-            if (graceMeta != null &&
-                graceMeta.pendingStartAtMs > 0L &&
-                now - graceMeta.pendingStartAtMs in 0 until PENDING_POST_TTL_MS &&
-                !isDismissedInstance(context, id, graceMeta.instance)
-            ) {
-                markDismissed(context, id, graceMeta.instance)
-                pending[id] = Pending(nextMark(), null)
-                cancel(context, id)
-                forget(context, id)
-                return id
+        if (until <= now) {
+            val sent = pending[id]
+            if (sent != null && sent.extras == null) throw Refused("activity $id has ended")
+            val inst = (sent?.extras ?: active(context, id)?.notification?.extras)
+                ?.getString(INSTANCE)?.takeIf { it.isNotEmpty() }
+                ?: readMeta(context, id, expectedInstance = null)?.takeIf {
+                    it.pendingStartAtMs > 0L &&
+                        now - it.pendingStartAtMs in 0 until PENDING_POST_TTL_MS &&
+                        !isDismissedInstance(context, id, it.instance)
+                }?.instance
+                ?: throw Refused("no activity $id: it ended, or the person dismissed it")
+            if (!dismissAndForgetSync(context, id, inst)) {
+                throw Refused("could not persist end of activity $id")
             }
+            pending[id] = Pending(nextMark(), null)
+            cancel(context, id)
+            return id
         }
         val (row, extras) = existing(context, id)
         val inst = extras.getString(INSTANCE)?.takeIf { it.isNotEmpty() }
             ?: throw Refused("activity $id has no instance token")
-        if (until > now) {
-            val effectiveSchema = schema ?: loadSchema(context, row.kind, assetRoot)
-            check(row, state, effectiveSchema)
-            // Reconcile any crash-persisted PendingPost before constructing kept-end metadata so seq is preserved.
-            val reconciledMeta = active(context, id)?.takeIf { it.notification.extras.getString(INSTANCE) == inst }?.let { live ->
-                reconcileDisplayedPost(context, id, inst, live.notification.extras.getLong(POST, 0L)).second
-            } ?: readMeta(context, id, inst)
-            val baseMeta = commitMeta ?: pendingFor(id, inst)?.commitMeta ?: reconciledMeta
-            val highSeq = (
-                listOfNotNull(baseMeta?.seq, reconciledMeta?.seq) +
-                    reconciledMeta?.pendingPosts.orEmpty().mapNotNull { it.seq }
-                ).maxOrNull()
-            val nextMeta = baseMeta?.copy(token = null, ended = true, endedUntil = until, seq = highSeq)
-            post(
-                context,
-                row,
-                id,
-                now,
-                extras.getLong(STARTED),
-                inst,
-                state,
-                alert = null,
-                ended = until,
-                stale = null,
-                first = false,
-                shape = extras.getString(SHAPE),
-                assetRoot = assetRoot,
-                allowAppStorage = allowAppStorage,
-                commitMeta = nextMeta,
-                syncPendingPost = syncPendingPost,
-            )
-        } else {
-            markDismissed(context, id, inst)
-            pending[id] = Pending(nextMark(), null)
-            cancel(context, id)
-            forget(context, id)
-        }
+        val effectiveSchema = schema ?: loadSchema(context, row.kind, assetRoot)
+        check(row, state, effectiveSchema)
+        val reconciledMeta = active(context, id)?.takeIf { it.notification.extras.getString(INSTANCE) == inst }?.let { live ->
+            reconcileDisplayedPost(context, id, inst, live.notification.extras.getLong(POST, 0L)).second
+        } ?: readMeta(context, id, inst)
+        val baseMeta = commitMeta ?: pendingFor(id, inst)?.commitMeta ?: reconciledMeta
+        val highSeq = (
+            listOfNotNull(baseMeta?.seq, reconciledMeta?.seq) +
+                reconciledMeta?.pendingPosts.orEmpty().mapNotNull { it.seq }
+            ).maxOrNull()
+        val nextMeta = baseMeta?.copy(token = null, ended = true, endedUntil = until, seq = highSeq)
+        post(
+            context, row, id, now, extras.getLong(STARTED), inst, state,
+            alert = null, ended = until, stale = null, first = false,
+            shape = extras.getString(SHAPE), assetRoot = assetRoot, allowAppStorage = allowAppStorage,
+            commitMeta = nextMeta, syncPendingPost = syncPendingPost,
+        )
         return id
     }
 
@@ -1345,8 +1340,14 @@ object Activities {
                 if (isValidInstance(inst)) {
                     activeKeys.add("$tag:$inst")
                 } else if (pending[tag] == null) {
-                    cancel(context, tag)
-                    forget(context, tag)
+                    val extras = posted.notification.extras
+                    val owned = posted.notification.group?.startsWith(GROUP_PREFIX) == true ||
+                        extras.containsKey(KIND) || extras.containsKey(POST) ||
+                        states.contains(tag) || metaStore.contains(tag)
+                    if (owned) {
+                        cancel(context, tag)
+                        forget(context, tag)
+                    }
                 }
             }
         }

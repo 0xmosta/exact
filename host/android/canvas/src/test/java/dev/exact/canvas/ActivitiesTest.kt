@@ -1464,6 +1464,25 @@ class ActivitiesTest {
             )))
             shadowOf(Looper.getMainLooper()).idle()
             assertEquals("S5", posts(id).single { !it.summary() }.notification.extras.getString(Notification.EXTRA_TITLE))
+
+            // 6. Immediate end succeeds even after an APK upgrade removes the activity's kind mapping from rows.
+            Activities.rows = emptyMap()
+            assertEquals(
+                "immediate end must cancel a visible activity whose kind mapping was removed",
+                200,
+                send("endActivity", id, JSONObject(), "immediate").getInt("status"),
+            )
+            assertTrue("removed-kind activity must be cancelled on immediate end", posts(id).isEmpty())
+            assertNull(metaPrefs.getString(id, null))
+
+            // 7. Unrelated tagged notification sharing the numeric ID without Exact ownership metadata is not cancelled.
+            manager.notify(
+                "unrelated-tag",
+                0x61637476,
+                Notification.Builder(context, "trips").setSmallIcon(android.R.drawable.ic_dialog_info).build(),
+            )
+            Activities.request("""{"enumerate":true}""")
+            assertEquals(1, posts("unrelated-tag").size)
         } finally {
             File(root, "plans/activities.json").delete()
             File(root, "activities/nav.schema.json").delete()
