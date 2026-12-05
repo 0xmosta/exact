@@ -15,6 +15,7 @@ ruling, and then those that wait for a device or for a Windows or Android sessio
 
 ## New
 
+- **Web: a served keyed list is adopted with its rows left on screen when the client's list is empty** (expo/exact#3068, 2026-12-05). Three lanes could not fix it by inference: with zero client items nothing in the served markup says which of a parent's children are the list's rows. The fix is a served-format change: the render hosts write each list's boundary and row count, the runtime reads that one format and refuses on a count mismatch, and a differential shows every page `origin/main` adopts is still adopted node for node (drafts and file inputs kept). The four sequences that broke the inferring versions are in the issue's last comment.
 - **Web Markdown editor** (expo/exact#2789, landing 3). A face arriving inside a styled run (`**hi @ada there**`), a face joining several segments into one atom (`x [main.rs](src/main.rs) y`), or a pill reverting to source still rebuilds the line and loses the caret as on main.
 - **Web Markdown editor**. `toDom` crosses a pill when an offset is in adjacent hidden syntax. With the face present at mount, deleting 0..2 in `# @ada Head` leaves `#  Head`.
 - **Web Markdown editor**. `domSelection` skips pills when inferring Select All (`host/web/markup-editor.js:553`), so with a pill drawn in `@bob hi` or `@ada hi\nnext`, selecting the trailing text reads as the whole source and a settled `setRangeText('X')` deletes the pill.
