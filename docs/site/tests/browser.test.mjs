@@ -818,7 +818,10 @@ test('a WebMCP search retries the same request after a transient failure', () =>
   const input = { query: ' deep link ', limit: 3 };
   expect(await call('search_docs', input)).toMatchObject({ outcome: 'failed', value: 'Search answered 503.' });
   expect(await call('search_docs', input)).toMatchObject({ outcome: 'ok', value: searchAnswer });
-  expect(requests).toEqual(Array(2).fill({ query: 'deep link', hitsPerPage: 3 }));
+  expect(requests).toEqual(Array(2).fill({
+    query: 'deep link', hitsPerPage: 3, removeWordsIfNoResults: 'lastWords', removeStopWords: ['en'], queryLanguages: ['en'],
+    analyticsTags: ['search_docs'],
+  }));
 }));
 
 test('a table-of-contents link scrolls to its heading while a WebMCP search waits for its answer', () => withPage({}, async page => {

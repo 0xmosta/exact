@@ -255,7 +255,17 @@ function sectionsIn(area: string, section: string) {
 async function searchResults(query: string, limit: number) {
   if (!query.trim()) throw new Error('query must not be empty.');
   if (!Number.isInteger(limit) || limit < 1 || limit > 20) throw new Error('limit must be a whole number from 1 to 20.');
-  const hits = await searchHits({ query: query.trim(), hitsPerPage: limit }, true);
+  // The index makes every word optional when nothing matches them all, so a question with one
+  // unknown word would return unrelated pages. An agent's question drops its stop words and then
+  // its trailing words only, so a query that matches nothing returns no hits.
+  const hits = await searchHits({
+    query: query.trim(),
+    hitsPerPage: limit,
+    removeWordsIfNoResults: 'lastWords',
+    removeStopWords: ['en'],
+    queryLanguages: ['en'],
+    analyticsTags: ['search_docs'],
+  }, true);
   return hits.map(hit => {
     const url = new URL(hit.url);
     return { title: LEVELS.map(level => hit.hierarchy[level]).filter(Boolean).join(' > '), path: `${url.pathname}${url.hash}` };
