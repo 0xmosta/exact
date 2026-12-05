@@ -1184,4 +1184,113 @@ class ActivitiesTest {
             File(root, "activities/remote.schema.json").delete()
         }
     }
+
+    @Test
+    fun round6_stateless_orphan_cancelled_stale_tap_mark_rejected_and_post_crash_pending_survives() {
+        Activities.rows = mapOf(
+            "nav" to Activities.Row(kind = "nav", channel = "trips", title = "title", text = "detail", url = "url", push = true),
+        )
+        val statesPrefs = context.getSharedPreferences("exact.activities", Context.MODE_PRIVATE)
+        val metaPrefs = context.getSharedPreferences("exact.activities.meta", Context.MODE_PRIVATE)
+
+        // 1. Orphan child with valid UUID INSTANCE but missing saved state is cancelled by report().
+        val orphanId = "orphan-no-state"
+        val orphanInst = java.util.UUID.randomUUID().toString()
+        val orphanNotif = Notification.Builder(context, "trips")
+            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setContentTitle("Ghost")
+            .setOngoing(true)
+            .setExtras(android.os.Bundle().apply {
+                putString("dev.exact.activity.kind", "nav")
+                putString("dev.exact.activity.instance", orphanInst)
+                putLong("dev.exact.activity.started", System.currentTimeMillis())
+            })
+            .build()
+        manager.notify(orphanId, 0x61637476, orphanNotif)
+        Host.reports.clear()
+        Activities.resumed()
+        assertTrue("stateless orphan child must be cancelled by report()", posts(orphanId).isEmpty())
+
+        // 2. Stale tap intent from an earlier POST mark is rejected after an update changes the URL/mark.
+        val id = send(
+            "startActivity",
+            "nav",
+            JSONObject().put("title", "Stop 1").put("detail", "Old").put("url", "/old-route"),
+        ).getJSONObject("body").getString("id")
+        val firstChild = posts(id).single { !it.summary() }.notification
+        val firstTapIntent = android.content.Intent(shadowOf(firstChild.contentIntent).savedIntent)
+        val firstInst = firstChild.extras.getString("dev.exact.activity.instance")!!
+        val summaryTapIntent = android.content.Intent()
+            .putExtra("dev.exact.activity.id", id)
+            .putExtra("dev.exact.activity.instance", firstInst)
+        assertEquals(200, send(
+            "updateActivity",
+            id,
+            JSONObject().put("title", "Stop 2").put("detail", "New").put("url", "/new-route"),
+        ).getInt("status"))
+        val secondChild = posts(id).single { !it.summary() }.notification
+        val secondTapIntent = android.content.Intent(shadowOf(secondChild.contentIntent).savedIntent)
+        assertFalse("stale tap intent from superseded post mark must be rejected", Activities.acceptTap(context, android.content.Intent(firstTapIntent)))
+        assertTrue("current post tap intent must be accepted", Activities.acceptTap(context, android.content.Intent(secondTapIntent)))
+        assertTrue("group summary tap intent (no post mark) remains accepted across child updates", Activities.acceptTap(context, android.content.Intent(summaryTapIntent)))
+
+        // 3. Post-crash queued PendingPost within 60s TTL survives first report() and reconciles once shade delivers it.
+        val currentMark = secondChild.extras.getLong("dev.exact.activity.post")
+        val queuedMark = currentMark + 99_999L
+        val metaObj = JSONObject(metaPrefs.getString(id, null)!!)
+        metaObj.put(
+            "pendingPosts",
+            JSONArray().put(
+                JSONObject()
+                    .put("mark", queuedMark)
+                    .put("state", """{"title":"Stop 3","detail":"Queued","url":"/third"}""")
+                    .put("seq", 9L)
+                    .put("at", System.currentTimeMillis()),
+            ),
+        )
+        metaPrefs.edit().putString(id, metaObj.toString()).commit()
+        Activities.resetForTests()
+        Activities.rows = mapOf(
+            "nav" to Activities.Row(kind = "nav", channel = "trips", title = "title", text = "detail", url = "url", push = true),
+        )
+        // First post-crash report() still sees currentMark in shade; queuedMark must NOT be discarded yet.
+        Activities.resumed()
+        val afterFirstReport = JSONObject(metaPrefs.getString(id, null)!!)
+        assertEquals(1, afterFirstReport.optJSONArray("pendingPosts")?.length() ?: 0)
+        // Now Android delivers queuedMark to the shade -> next report() reconciles Stop 3 & seq=9!
+        secondChild.extras.putLong("dev.exact.activity.post", queuedMark)
+        Host.reports.clear()
+        Activities.resumed()
+        val reconciled = Host.reports.last { it.has("activities") }.getJSONArray("activities").getJSONObject(0)
+        assertEquals("""{"title":"Stop 3","detail":"Queued","url":"/third"}""", reconciled.getString("state"))
+        assertEquals(9L, JSONObject(metaPrefs.getString(id, null)!!).getLong("seq"))
+        assertNotNull(statesPrefs.getString(id, null))
+
+        // 4. Null storedShape with missing pinned root must NOT fall back to current generation for state-bearing pushes.
+        val root = File(context.filesDir, "app").apply { mkdirs() }
+        try {
+            File(root, "plans").mkdirs()
+            File(root, "activities").mkdirs()
+            File(root, "plans/activities.json").writeText("""[{"kind":"nav","shape":"sha-cur"}]""")
+            File(root, "activities/nav.schema.json").writeText(
+                """{"type":"object","required":["title","detail","url"],"additionalProperties":false,
+                    "properties":{"title":{"type":"string"},"detail":{"type":"string"},"url":{"type":"string"}}}""",
+            )
+            val m = JSONObject(metaPrefs.getString(id, null)!!)
+            val tok = m.getString("token")
+            m.remove("shape")
+            m.put("root", "/nonexistent/gc-ota")
+            metaPrefs.edit().putString(id, m.toString()).commit()
+            secondChild.extras.remove("dev.exact.activity.shape")
+            assertTrue(Activities.handlePush(context, mapOf(
+                "exact_activity" to "update", "id" to id, "token" to tok, "seq" to "10",
+                "state" to """{"title":"Drifted","detail":"Bad","url":"/bad"}""",
+            )))
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals("Stop 2", posts(id).single { !it.summary() }.notification.extras.getString(Notification.EXTRA_TITLE))
+        } finally {
+            File(root, "plans/activities.json").delete()
+            File(root, "activities/nav.schema.json").delete()
+        }
+    }
 }

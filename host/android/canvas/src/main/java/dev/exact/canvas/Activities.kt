@@ -92,6 +92,7 @@ object Activities {
     private const val META_DISMISSED = "_dismissed_instances"
     private const val MAX_PERSISTED_DISMISSED = 64
     private const val MAX_PENDING_POSTS = 8
+    private const val PENDING_POST_TTL_MS = 60_000L
     private const val MAX_PINNED_SCHEMA_BYTES = 256 * 1024
     private const val PUSH_HANDOFF_GRACE_SECONDS = 2L
 
@@ -108,8 +109,8 @@ object Activities {
     )
     private val pending = HashMap<String, Pending>()
 
-    /** Tracked tap PendingIntents per activity id so cancel/dismiss can revoke them. */
-    private val tapIntents = HashMap<String, MutableSet<PendingIntent>>()
+    /** Tracked `(postMark, PendingIntent)` entries per activity id so superseded posts and cancel/dismiss revoke them. */
+    private val tapIntents = HashMap<String, MutableList<Pair<Long, PendingIntent>>>()
 
     private val random = SecureRandom()
 
@@ -137,6 +138,7 @@ object Activities {
         val seq: Long?,
         val ended: Boolean,
         val endedUntil: Long?,
+        val wallMs: Long = 0L,
     )
 
     private data class ActivityMeta(
@@ -358,10 +360,12 @@ object Activities {
         val id = intent.getStringExtra(EXTRA_ID) ?: return true
         val inst = intent.getStringExtra(INSTANCE)
         val intentEnded = intent.getLongExtra(ENDED, 0L)
+        val tapMark = intent.getLongExtra(POST, 0L)
         intent.removeExtra(EXTRA_ID)
         intent.removeExtra(INSTANCE)
         intent.removeExtra(ENDED)
-        if (inst.isNullOrEmpty()) return false
+        intent.removeExtra(POST)
+        if (!isValidInstance(inst)) return false
         val now = System.currentTimeMillis()
         // Reject expired kept-ended taps directly from the intent extra even if the process died before settle wrote meta.
         if (intentEnded != 0L && now >= intentEnded) return false
@@ -369,7 +373,7 @@ object Activities {
         if (isDismissedInstance(app, id, inst)) return false
         val livePosted = active(app, id)?.takeIf { it.notification.extras.getString(INSTANCE) == inst }
         val meta = if (livePosted != null) {
-            reconcileDisplayedPost(app, id, inst, livePosted.notification.extras.getLong(POST, 0L)).second
+            reconcileDisplayedPost(app, id, inst!!, livePosted.notification.extras.getLong(POST, 0L)).second
         } else {
             readMeta(app, id, inst)
         } ?: return false
@@ -380,15 +384,19 @@ object Activities {
             if (intentEnded == 0L) return false
         }
         val liveExtras = livePosted?.notification?.extras
+        val pendingOp = pendingFor(id, inst!!)
         if (liveExtras == null) {
             // Notification is absent from the shade: admit only if this process has an active unsettled post for it.
-            val pendingExtras = pendingFor(id, inst)?.extras ?: return false
+            val pendingExtras = pendingOp?.extras ?: return false
             val pendingEnded = pendingExtras.getLong(ENDED, 0L)
             if (pendingEnded != 0L && (now >= pendingEnded || intentEnded == 0L)) return false
+            if (tapMark != 0L && tapMark != pendingOp.mark) return false
             return true
         }
         val liveEnded = liveExtras.getLong(ENDED, 0L)
         if (liveEnded != 0L && (now >= liveEnded || intentEnded == 0L)) return false
+        val liveMark = liveExtras.getLong(POST, 0L)
+        if (tapMark != 0L && liveMark != 0L && tapMark != liveMark && pendingOp?.mark != tapMark) return false
         return true
     }
 
@@ -551,10 +559,13 @@ object Activities {
                 val inst = own.extras.getString(INSTANCE).orEmpty()
                 if (shown) {
                     reconcileDisplayedPost(context, id, inst, op.mark)
+                    pruneTapIntents(id, op.mark)
                     own.summaryUpdate?.invoke()
                 } else if (posted != null) {
                     val displayedInst = posted.notification.extras.getString(INSTANCE).orEmpty()
-                    reconcileDisplayedPost(context, id, displayedInst, posted.notification.extras.getLong(POST, 0L))
+                    val displayedMark = posted.notification.extras.getLong(POST, 0L)
+                    reconcileDisplayedPost(context, id, displayedInst, displayedMark)
+                    if (displayedMark != 0L) pruneTapIntents(id, displayedMark)
                 }
             }
         }
@@ -587,10 +598,13 @@ object Activities {
                 val inst = own.extras.getString(INSTANCE).orEmpty()
                 if (shown) {
                     reconcileDisplayedPost(context, id, inst, op.mark)
+                    pruneTapIntents(id, op.mark)
                     own.summaryUpdate?.invoke()
                 } else if (posted != null) {
                     val displayedInst = posted.notification.extras.getString(INSTANCE).orEmpty()
-                    reconcileDisplayedPost(context, id, displayedInst, posted.notification.extras.getLong(POST, 0L))
+                    val displayedMark = posted.notification.extras.getLong(POST, 0L)
+                    reconcileDisplayedPost(context, id, displayedInst, displayedMark)
+                    if (displayedMark != 0L) pruneTapIntents(id, displayedMark)
                 } else {
                     if (inst.isNotEmpty()) markDismissed(context, id, inst)
                     cancel(context, id)
@@ -639,7 +653,10 @@ object Activities {
         is AssetRoot.ResolvedRoot.Unknown -> null
     }
 
-    private fun writeMeta(context: Context, id: String, meta: ActivityMeta, sync: Boolean = false) {
+    private fun isValidInstance(inst: String?): Boolean =
+        !inst.isNullOrEmpty() && runCatching { UUID.fromString(inst) }.isSuccess
+
+    private fun writeMeta(context: Context, id: String, meta: ActivityMeta, sync: Boolean = false): Boolean {
         val obj = JSONObject()
             .put("instance", meta.instance)
             .apply {
@@ -661,6 +678,7 @@ object Activities {
                                     if (p.seq != null) put("seq", p.seq)
                                     if (p.ended) put("ended", true)
                                     if (p.endedUntil != null) put("endedUntil", p.endedUntil)
+                                    if (p.wallMs > 0L) put("at", p.wallMs)
                                 },
                         )
                     }
@@ -668,7 +686,7 @@ object Activities {
                 }
             }
         val edit = metaPrefs(context).edit().putString(id, obj.toString())
-        if (sync) edit.commit() else edit.apply()
+        return if (sync) edit.commit() else { edit.apply(); true }
     }
 
     private fun readMeta(context: Context, id: String, expectedInstance: String?): ActivityMeta? {
@@ -687,7 +705,8 @@ object Activities {
                 val pSeq = if (p.has("seq") && !p.isNull("seq")) runCatching { p.getLong("seq") }.getOrNull() else null
                 val pEnded = p.optBoolean("ended", false)
                 val pUntil = if (p.has("endedUntil") && !p.isNull("endedUntil")) runCatching { p.getLong("endedUntil") }.getOrNull() else null
-                pendingList.add(PendingPost(pMark, pState, pSeq, pEnded, pUntil))
+                val pWall = p.optLong("at", 0L)
+                pendingList.add(PendingPost(pMark, pState, pSeq, pEnded, pUntil, pWall))
             }
         }
         return ActivityMeta(
@@ -703,11 +722,7 @@ object Activities {
         )
     }
 
-    /**
-     * Reconcile the notification currently displayed in Android's shade (by its [postedMark]) against persisted
-     * candidate [ActivityMeta.pendingPosts]. Promotes the exact state/seq/ended status Android accepted even across
-     * process death or after a superseding post was dropped.
-     */
+    /** Reconcile the notification shown in Android's shade (by [postedMark]) against persisted [ActivityMeta.pendingPosts]. */
     private fun reconcileDisplayedPost(
         context: Context,
         id: String,
@@ -716,10 +731,13 @@ object Activities {
     ): Pair<String?, ActivityMeta?> {
         val meta = readMeta(context, id, inst) ?: return states(context).getString(id, null) to null
         if (meta.pendingPosts.isEmpty()) return states(context).getString(id, null) to meta
+        val now = System.currentTimeMillis()
+        val hasInFlight = pending[id] != null
+        val keepFresh: (PendingPost) -> Boolean = { hasInFlight || (it.wallMs > 0L && now - it.wallMs < PENDING_POST_TTL_MS) }
         val idx = if (postedMark != 0L) meta.pendingPosts.indexOfFirst { it.mark == postedMark } else -1
         if (idx >= 0) {
             val matched = meta.pendingPosts[idx]
-            val remaining = if (pending[id] == null) emptyList() else meta.pendingPosts.subList(idx + 1, meta.pendingPosts.size)
+            val remaining = meta.pendingPosts.subList(idx + 1, meta.pendingPosts.size).filter(keepFresh)
             val ended = meta.ended || matched.ended
             val promoted = meta.copy(
                 seq = listOfNotNull(meta.seq, matched.seq).maxOrNull(),
@@ -732,10 +750,13 @@ object Activities {
             writeMeta(context, id, promoted)
             return matched.stateJson to promoted
         }
-        if (pending[id] == null) {
-            val cleaned = meta.copy(pendingPosts = emptyList())
-            writeMeta(context, id, cleaned)
-            return states(context).getString(id, null) to cleaned
+        if (!hasInFlight) {
+            val remaining = meta.pendingPosts.filter(keepFresh)
+            if (remaining.size != meta.pendingPosts.size) {
+                val cleaned = meta.copy(pendingPosts = remaining)
+                writeMeta(context, id, cleaned)
+                return states(context).getString(id, null) to cleaned
+            }
         }
         return states(context).getString(id, null) to meta
     }
@@ -755,11 +776,12 @@ object Activities {
             val shape = expectedShape(app, kind, pinned)
             if (shape != null && (storedShape == null || shape == storedShape)) return pinned
         }
+        if (storedShape == null) return null
         val presenterLive = Exact.live && (Exact.owner?.booted != false)
         val current = AssetRoot.resolveRoot(app, presenterLive = presenterLive)
         if (current !== AssetRoot.ResolvedRoot.Unknown) {
             val shape = expectedShape(app, kind, current)
-            if (shape != null && (storedShape == null || shape == storedShape)) return current
+            if (shape != null && shape == storedShape) return current
         }
         return null
     }
@@ -817,11 +839,23 @@ object Activities {
     private fun active(context: Context, id: String) =
         rawActive(context, id)?.takeIf {
             val inst = it.notification.extras.getString(INSTANCE)
-            !inst.isNullOrEmpty() && !isDismissedInstance(context, id, inst)
+            isValidInstance(inst) && !isDismissedInstance(context, id, inst)
         }
 
     private fun cancelTapIntents(id: String) {
-        tapIntents.remove(id)?.forEach { pi -> runCatching { pi.cancel() } }
+        tapIntents.remove(id)?.forEach { (_, pi) -> runCatching { pi.cancel() } }
+    }
+
+    private fun pruneTapIntents(id: String, keepMark: Long) {
+        val list = tapIntents[id] ?: return
+        val it = list.iterator()
+        while (it.hasNext()) {
+            val (m, pi) = it.next()
+            if (m != 0L && m != keepMark) {
+                runCatching { pi.cancel() }
+                it.remove()
+            }
+        }
     }
 
     /** The summary first: Android cancels a summary's children with it, so the shade never shows it alone. */
@@ -876,9 +910,8 @@ object Activities {
             context, row, id, now, now, instance, state,
             alert = null, ended = null, stale = null, first = true,
             shape = resolvedShape, assetRoot = assetRoot, allowAppStorage = allowAppStorage,
-            commitMeta = meta,
+            commitMeta = meta, syncPendingPost = true,
         )
-        writeMeta(context, id, meta)
         return id
     }
 
@@ -1179,22 +1212,35 @@ object Activities {
         }
 
         val stateJson = state.toString()
-        if (!first) {
+        if (first) {
+            // Persist start state and metadata durably BEFORE notify() so a crash right after notify() leaves
+            // the ongoing child recoverable and enumerable by report() on the next launch.
+            val stateOk = states(context).edit().putString(id, stateJson).commit()
+            val metaOk = commitMeta?.let { writeMeta(context, id, it, sync = true) } ?: true
+            if (!stateOk || !metaOk) {
+                forget(context, id)
+                throw Refused("could not persist activity $id before posting")
+            }
+        } else {
             // Persist the candidate post keyed by `mark` BEFORE calling notify() so process death or a dropped
             // superseding update still reconciles whichever notification Android actually displays.
-            readMeta(context, id, instance)?.let { currentMeta ->
-                val candidate = PendingPost(
-                    mark = mark,
-                    stateJson = stateJson,
-                    seq = commitMeta?.seq,
-                    ended = ended != null,
-                    endedUntil = ended,
-                )
+            val currentMeta = readMeta(context, id, instance)
+            if (currentMeta != null) {
+                val candidate = PendingPost(mark, stateJson, commitMeta?.seq, ended != null, ended, now)
                 val updated = currentMeta.copy(pendingPosts = (currentMeta.pendingPosts + candidate).takeLast(MAX_PENDING_POSTS))
-                writeMeta(context, id, updated, sync = syncPendingPost)
+                if (!writeMeta(context, id, updated, sync = syncPendingPost) && syncPendingPost) {
+                    throw Refused("could not persist pending update for activity $id")
+                }
+            } else if (syncPendingPost) {
+                throw Refused("activity $id metadata missing")
             }
         }
-        manager(context).notify(id, ID, builder.build())
+        try {
+            manager(context).notify(id, ID, builder.build())
+        } catch (e: RuntimeException) {
+            if (first) forget(context, id)
+            throw e
+        }
         val summaryTitle = text(row.title)
         val keptEndSummary: (() -> Unit)? = if (ended != null) {
             {
@@ -1204,7 +1250,6 @@ object Activities {
             }
         } else null
         if (first) {
-            states(context).edit().putString(id, stateJson).apply()
             pending[id] = Pending(mark, extras, stateJson = stateJson, commitMeta = null)
         } else {
             // Defer committing updated state, metadata (seq / token revocation), and kept-end summary until settle confirms.
@@ -1230,15 +1275,19 @@ object Activities {
         } else {
             context.packageManager.getLaunchIntentForPackage(context.packageName) ?: return null
         }
-        // Use a distinct intent identifier for kept-end posts so FLAG_UPDATE_CURRENT never mutates the live
-        // ongoing notification's PendingIntent if Android drops the kept-end post.
-        val mode = if (ended != null) "ended/$mark" else "live"
+        // Key each child/action tap PendingIntent by its POST mark so an older queued tap with a stale URL
+        // cannot slip past acceptTap() after a later update changed the URL; keep summary taps mark-free.
+        val mode = if (ended != null) "ended" else "live"
+        val effectiveMark = if (suffix == "summary") 0L else mark
         intent.putExtra(EXTRA_ID, id)
             .putExtra(INSTANCE, instance)
-            .apply { if (ended != null) putExtra(ENDED, ended) }
-            .setIdentifier("activity:$id/$suffix/$mode/$instance")
+            .apply {
+                if (effectiveMark != 0L) putExtra(POST, effectiveMark)
+                if (ended != null) putExtra(ENDED, ended)
+            }
+            .setIdentifier("activity:$id/$suffix/$mode/$effectiveMark/$instance")
         val pendingIntent = PendingIntent.getActivity(context, 0, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        tapIntents.getOrPut(id) { LinkedHashSet() }.add(pendingIntent)
+        tapIntents.getOrPut(id) { ArrayList() }.add(effectiveMark to pendingIntent)
         return pendingIntent
     }
 
@@ -1323,13 +1372,13 @@ object Activities {
         var next = Long.MAX_VALUE
         val active = manager(context).activeNotifications
 
-        // Require a current per-start INSTANCE UUID on enumeration (pre-1.0 rule); clean up any orphaned child lacking one.
+        // Require a valid per-start INSTANCE UUID on enumeration (pre-1.0 rule); clean up any orphaned child lacking one.
         val activeKeys = HashSet<String>()
         for (posted in active) {
             val tag = posted.tag ?: continue
             if (posted.id == ID) {
                 val inst = posted.notification.extras.getString(INSTANCE)
-                if (!inst.isNullOrEmpty()) {
+                if (isValidInstance(inst)) {
                     activeKeys.add("$tag:$inst")
                 } else if (pending[tag] == null) {
                     cancel(context, tag)
@@ -1349,7 +1398,7 @@ object Activities {
         val shown = active.filter { posted ->
             val tag = posted.tag
             val inst = posted.notification.extras.getString(INSTANCE)
-            posted.id == ID && tag != null && !inst.isNullOrEmpty() &&
+            posted.id == ID && tag != null && isValidInstance(inst) &&
                 (pending[tag] == null || pending[tag]?.extras != null) &&
                 "$tag:$inst" !in dismissedKeys
         }
@@ -1360,7 +1409,11 @@ object Activities {
             val inst = extras.getString(INSTANCE).orEmpty()
             val postedMark = extras.getLong(POST, 0L)
             val (reconciledState, meta) = reconcileDisplayedPost(context, posted.tag, inst, postedMark)
-            val savedState = reconciledState ?: return@forEach
+            val savedState = reconciledState ?: run {
+                // Never leave an unenumerable ongoing child stranded in the shade without recoverable state.
+                if (pending[posted.tag] == null) { cancel(context, posted.tag); forget(context, posted.tag) }
+                return@forEach
+            }
             val stale = extras.getLong(STALE, 0)
             val ended = extras.getLong(ENDED, 0)
             if (ended != 0L && ended <= now) {
