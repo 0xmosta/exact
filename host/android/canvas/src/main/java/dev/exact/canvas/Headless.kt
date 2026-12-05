@@ -184,6 +184,7 @@ internal object WidgetStateWatch {
     private var reconcilePending = false
     private var reconcileOrphanWrites = false
     private var orphanRepairNeeded = false
+    private var orphanWriteFileKey: Any? = null
     private var reconcileRetryAttempts = 0
     private var reconcileWaitingRetry: Runnable? = null
     private var activeReconcileKey: String? = null
@@ -215,6 +216,7 @@ internal object WidgetStateWatch {
             reconcilePending = false
             reconcileOrphanWrites = false
             orphanRepairNeeded = false
+            orphanWriteFileKey = null
             reconcileRetryAttempts = 0
             reconcileWaitingRetry = null
             activeReconcileKey = null
@@ -256,7 +258,9 @@ internal object WidgetStateWatch {
                 broadcastRetryAttempts = 0
             } else {
                 installObserverLocked(app)
-                orphanRepairNeeded = needsReconcile(dir, includeOrphanWriteRepair = true)
+                val coldWriteKey = fileKeyOf(java.io.File(dir, "store-write-pending"))
+                orphanWriteFileKey = coldWriteKey
+                orphanRepairNeeded = coldWriteKey != null || hasZeroRev(dir)
             }
         }
         if (needsStartupBroadcast(dir)) {
@@ -347,12 +351,40 @@ internal object WidgetStateWatch {
         }, scheduled.second)
     }
 
+    private fun fileKeyOf(file: java.io.File): Any? = runCatching {
+        if (!file.exists()) return null
+        java.nio.file.Files.readAttributes(
+            file.toPath(),
+            java.nio.file.attribute.BasicFileAttributes::class.java,
+            java.nio.file.LinkOption.NOFOLLOW_LINKS,
+        ).fileKey() ?: Unit
+    }.getOrNull()
+
+    private fun hasZeroRev(dir: java.io.File): Boolean {
+        val rev = java.io.File(dir, "app-revision")
+        return rev.exists() && rev.length() == 0L
+    }
+
+    private fun clearOrphanRepairLocked() {
+        orphanRepairNeeded = false
+        orphanWriteFileKey = null
+        reconcileOrphanWrites = false
+    }
+
+    private fun isColdOrphanStillPresentLocked(dir: java.io.File): Boolean {
+        if (!orphanRepairNeeded) return false
+        val curWriteKey = fileKeyOf(java.io.File(dir, "store-write-pending"))
+        val writeMatches = orphanWriteFileKey != null && curWriteKey != null && curWriteKey == orphanWriteFileKey
+        if (writeMatches || hasZeroRev(dir)) return true
+        clearOrphanRepairLocked()
+        return false
+    }
+
     private fun needsReconcile(dir: java.io.File, includeOrphanWriteRepair: Boolean): Boolean {
         if (java.io.File(dir, "store-drain-pending").exists()) return true
         if (!includeOrphanWriteRepair) return false
         if (java.io.File(dir, "store-write-pending").exists()) return true
-        val rev = java.io.File(dir, "app-revision")
-        return rev.exists() && rev.length() == 0L
+        return hasZeroRev(dir)
     }
 
     /** Fingerprint of the pending marker state on disk using `hasWrite` presence (not write-marker text) so Rust
@@ -366,8 +398,7 @@ internal object WidgetStateWatch {
             val d = if (hasDrain) runCatching { drain.readText().trim() }.getOrDefault("") else ""
             return "m:$hasDrain:$d|$hasWrite"
         }
-        val rev = java.io.File(dir, "app-revision")
-        return if (rev.exists() && rev.length() == 0L) "z:0" else null
+        return if (hasZeroRev(dir)) "z:0" else null
     }
 
     /** Reconcile leftover `store-drain-pending` (and on cold startup, any orphaned `store-write-pending` or 0-byte
@@ -380,10 +411,10 @@ internal object WidgetStateWatch {
         wakeWaiting: Boolean = false,
     ) {
         val handler = synchronized(lock) {
-            val includeOrphan = useOrphanIfNeeded && orphanRepairNeeded
+            val includeOrphan = useOrphanIfNeeded && isColdOrphanStillPresentLocked(dir)
             if (!needsReconcile(dir, includeOrphan)) {
                 val clean = reconcileKey(dir) == null
-                if (includeOrphan || clean) orphanRepairNeeded = false
+                if (includeOrphan || clean) clearOrphanRepairLocked()
                 if (clean) reconcileExhaustedKey = null
                 return
             }
@@ -425,7 +456,7 @@ internal object WidgetStateWatch {
                     reconcileWaitingRetry = null
                     val key = reconcileKey(dir)
                     activeReconcileKey = key
-                    val v = reconcileOrphanWrites
+                    val v = reconcileOrphanWrites && isColdOrphanStillPresentLocked(dir)
                     reconcileOrphanWrites = false
                     Triple(v, key, reconcileWriteEpoch)
                 }
@@ -434,31 +465,36 @@ internal object WidgetStateWatch {
                     settled = ExactActivity.reconcileDrainPending(
                         app,
                         includeOrphanWriteRepair = repairOrphans,
+                        allowOrphanWriteRepair = if (repairOrphans) {
+                            { synchronized(lock) { isColdOrphanStillPresentLocked(dir) } }
+                        } else {
+                            { false }
+                        },
                         onDrainSucceeded = {
-                            synchronized(lock) {
-                                orphanRepairNeeded = false
-                                reconcileOrphanWrites = false
-                            }
+                            synchronized(lock) { clearOrphanRepairLocked() }
                         },
                     )
                 } finally {
                     synchronized(lock) {
                         val postKey = reconcileKey(dir)
-                        if (postKey == null || (settled && repairOrphans && !reconcileOrphanWrites)) {
-                            orphanRepairNeeded = false
+                        if (postKey == null || (settled && repairOrphans)) {
+                            clearOrphanRepairLocked()
                         }
-                        val needOrphans = (repairOrphans && orphanRepairNeeded) || reconcileOrphanWrites
+                        val orphanStillPresent = isColdOrphanStillPresentLocked(dir)
+                        val needOrphans = (repairOrphans || reconcileOrphanWrites) && orphanStillPresent
                         val stillNeeds = needsReconcile(dir, needOrphans)
                         val sawNewWrite = reconcileWriteEpoch != attemptEpoch
                         val hasWriteNow = java.io.File(dir, "store-write-pending").exists()
+                        val followUpOrphans = reconcileOrphanWrites && orphanStillPresent
+                        if (!followUpOrphans) reconcileOrphanWrites = false
                         if (!settled && reconcileRetryAttempts < 4 && stillNeeds) {
-                            if (repairOrphans && orphanRepairNeeded) reconcileOrphanWrites = true
+                            if (repairOrphans && orphanStillPresent) reconcileOrphanWrites = true
                             reconcileRetryAttempts++
                             reconcilePending = false
                             reconcileWaitingRetry = this
                             val delayMs = 2_000L shl (reconcileRetryAttempts - 1).coerceAtMost(3)
                             handler.postDelayed(this, delayMs)
-                        } else if ((reconcilePending || (sawNewWrite && !hasWriteNow)) && needsReconcile(dir, reconcileOrphanWrites)) {
+                        } else if ((reconcilePending || (sawNewWrite && !hasWriteNow)) && needsReconcile(dir, followUpOrphans)) {
                             reconcilePending = false
                             reconcileRetryAttempts = 0
                             activeReconcileKey = postKey
@@ -608,11 +644,8 @@ internal object WidgetStateWatch {
             if (name == "store-write-pending" || name == "app-revision") {
                 if (name == "store-write-pending") {
                     synchronized(lock) {
-                        val rev = java.io.File(dir, "app-revision")
-                        if (!(rev.exists() && rev.length() == 0L)) {
-                            orphanRepairNeeded = false
-                            reconcileOrphanWrites = false
-                        }
+                        orphanWriteFileKey = null
+                        if (!hasZeroRev(dir)) clearOrphanRepairLocked()
                     }
                 }
                 triggerDrainReconcileIfNeeded(app, dir)
@@ -620,7 +653,7 @@ internal object WidgetStateWatch {
                 synchronized(lock) {
                     if (reconcileKey(dir) == null) {
                         reconcileExhaustedKey = null
-                        orphanRepairNeeded = false
+                        clearOrphanRepairLocked()
                     }
                 }
             }

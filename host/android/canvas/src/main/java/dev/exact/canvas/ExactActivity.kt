@@ -1280,6 +1280,7 @@ open class ExactActivity : Activity() {
         internal fun reconcileDrainPending(
             app: Context,
             includeOrphanWriteRepair: Boolean = false,
+            allowOrphanWriteRepair: (() -> Boolean)? = null,
             onDrainSucceeded: (() -> Unit)? = null,
         ): Boolean {
             if (Build.VERSION.SDK_INT < 31) return true
@@ -1294,8 +1295,8 @@ open class ExactActivity : Activity() {
                     null
                 }
             }
-            val orphanWriteRepair = includeOrphanWriteRepair &&
-                (writePendingFile.exists() || (rev.exists() && rev.length() == 0L))
+            val orphanWriteRepair = allowOrphanWriteRepair?.invoke()
+                ?: (includeOrphanWriteRepair && (writePendingFile.exists() || (rev.exists() && rev.length() == 0L)))
             if (snapshot == null && !orphanWriteRepair) return true
             if (!runCatching { Exact.drainStore(2_000L) }.getOrDefault(false)) return false
             onDrainSucceeded?.invoke()
