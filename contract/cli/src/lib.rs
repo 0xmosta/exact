@@ -11,10 +11,11 @@
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
 mod build_advice;
+use build_advice::compile_path_all_warned_with;
 pub mod controls;
 pub use build_advice::{
-    compile_path_advised, information, resource_clock_warnings, surface_findings, warning_rank,
-    web_only, web_only_line, web_only_said, Advised,
+    compile_path_advised, compile_web_js, information, resource_clock_warnings, surface_findings,
+    warning_rank, web_only, web_only_line, web_only_said, Advised,
 };
 
 mod activities;
@@ -83,7 +84,7 @@ mod typescript;
 pub mod watch;
 pub mod watch_sync;
 pub use contract_lower::vocab::collection_edge_refusal;
-use contract_lower::SourceOutput;
+use contract_lower::{Profile, SourceOutput};
 pub use contract_types::strings::Strings;
 /// The data seam, re-exported for an app's build script: the bake asks the
 /// crate its grants for the compatibility id (`Caltrain.grants()`).
@@ -358,7 +359,7 @@ fn compile_text(src: &str, output: SourceOutput) -> Result<Plan, CompileError> {
     picker::check(&file, None)
         .and(orientationlock::check(&file, None))
         .map_err(first)?;
-    compile_file_output(&file, None, None, output, contract_lower::Profile::Web)
+    compile_file_output(&file, None, None, output, Profile::Web)
         .map(|(plan, _)| plan)
         .map_err(first)
 }
@@ -380,7 +381,7 @@ pub fn compile_warned(src: &str) -> (Result<Plan, CompileError>, Vec<CompileErro
                 None,
                 None,
                 false,
-                contract_lower::Profile::Web,
+                Profile::Web,
                 Some((
                     &contract_lower::WarningSelection::new(contract_lower::MAX_WARNINGS, [src]),
                     &mut warned,
@@ -404,7 +405,7 @@ pub fn compile_terminal(src: &str) -> Result<Plan, CompileError> {
     picker::check(&file, None)
         .and(orientationlock::check(&file, None))
         .map_err(first)?;
-    compile_file_output(&file, None, None, false, contract_lower::Profile::Terminal)
+    compile_file_output(&file, None, None, false, Profile::Terminal)
         .map(|(plan, _)| plan)
         .map_err(first)
 }
@@ -464,7 +465,7 @@ pub fn compile_path_source_all(
     src: &str,
     mapped: bool,
 ) -> Result<(Plan, Option<SourceMap>), Vec<CompileError>> {
-    compile_path_checked(path, src, mapped, true, contract_lower::Profile::Web)
+    compile_path_checked(path, src, mapped, true, Profile::Web)
 }
 
 fn first(mut all: Vec<CompileError>) -> CompileError {
@@ -632,8 +633,7 @@ pub fn compile_path_terminal(path: &Path) -> Result<Plan, Vec<CompileError>> {
             .map(|e| sources.resolve(e))
             .collect::<Vec<_>>()
     })?;
-    compile_path_checked(path, &src, false, true, contract_lower::Profile::Terminal)
-        .map(|(plan, _)| plan)
+    compile_path_checked(path, &src, false, true, Profile::Terminal).map(|(plan, _)| plan)
 }
 
 /// Compile an app's watch entry (LLP 1126.002 D4): its own file, whose first
@@ -668,7 +668,7 @@ pub fn compile_watch(app: &Path, entry: &manifest::WatchEntry) -> Result<Plan, V
         &src,
         false,
         true,
-        contract_lower::Profile::Watch,
+        Profile::Watch,
         None,
         None,
         None,
@@ -756,13 +756,13 @@ fn game_shortcut_warnings(file: &contract_syntax::File, app_root: &Path) -> Vec<
     out
 }
 
-/// [`compile_path_all`] without the surface-argument check, which the
-/// author's commands make apart ([`surface_findings`]).
+/// Lower a plan for declaration generation. Surface arguments are checked
+/// separately, and the plan can describe actions specific to the web JS host.
 pub fn compile_path_all_unchecked(
     path: &Path,
     mapped: bool,
 ) -> Result<(Plan, Option<SourceMap>), Vec<CompileError>> {
-    compile_path_all_warned(path, mapped).0
+    compile_path_all_warned_with(path, None, mapped, false, None, Profile::WebJs).0
 }
 
 /// What a build's result and warnings are: the plan or the refusals, and
@@ -772,11 +772,11 @@ pub type Warned = (
     Vec<CompileError>,
 );
 
-/// [`compile_path_all_unchecked`], with the warnings beside the result
+/// Lower a runner plan without surface-argument checks, with warnings beside the result
 /// (LLP 1116 D6), in rank order, whether lowering succeeded or refused.
 /// A file the type checker refuses has none.
 pub fn compile_path_all_warned(path: &Path, mapped: bool) -> Warned {
-    compile_path_all_warned_with(path, None, mapped, false, None)
+    compile_path_all_warned_with(path, None, mapped, false, None, Profile::Web)
 }
 
 /// [`compile_path_all`], surface arguments checked, with the warnings beside
@@ -784,44 +784,19 @@ pub fn compile_path_all_warned(path: &Path, mapped: bool) -> Warned {
 /// web's, a bake) prints, so they reach whoever ran it and not only
 /// `contract build` (LLP 1116.004 D7).
 pub fn compile_path_all_with_warnings(path: &Path, mapped: bool) -> Warned {
-    compile_path_all_warned_with(path, None, mapped, true, None)
+    compile_path_all_warned_with(path, None, mapped, true, None, Profile::Web)
 }
 
 /// [`compile_path_all_with_warnings`] for an entry belonging to `app` (such as
 /// a nested `--contract views/detail.contract`): the manifest is read from
 /// `app`, never from an `app.json` beside the entry file.
 pub fn compile_path_in_app_with_warnings(path: &Path, app: &Path, mapped: bool) -> Warned {
-    compile_path_all_warned_with(path, Some(app), mapped, true, None)
+    compile_path_all_warned_with(path, Some(app), mapped, true, None, Profile::Web)
 }
 
 /// Compile the frame's component tree with the declarations and data of the app at `path`.
 pub fn compile_frame_with_warnings(path: &Path, frame: &Path, mapped: bool) -> Warned {
-    compile_path_all_warned_with(path, None, mapped, true, Some(frame))
-}
-
-fn compile_path_all_warned_with(
-    path: &Path,
-    app: Option<&Path>,
-    mapped: bool,
-    surfaces: bool,
-    frame: Option<&Path>,
-) -> Warned {
-    let mut warned = Vec::new();
-    let result = read_source(path).map_err(|e| vec![e]).and_then(|src| {
-        compile_path_warned(
-            path,
-            &src,
-            mapped,
-            surfaces,
-            contract_lower::Profile::Web,
-            Some(&mut warned),
-            frame,
-            None,
-            app,
-        )
-    });
-    warned.sort_by_key(warning_rank);
-    (result, warned)
+    compile_path_all_warned_with(path, None, mapped, true, Some(frame), Profile::Web)
 }
 
 pub(crate) fn canonical_dir(dir: &Path, file: &Path) -> Result<PathBuf, Vec<CompileError>> {
@@ -850,7 +825,7 @@ fn compile_path_checked(
     src: &str,
     mapped: impl Into<SourceOutput>,
     surfaces: bool,
-    profile: contract_lower::Profile,
+    profile: Profile,
 ) -> Result<(Plan, Option<SourceMap>), Vec<CompileError>> {
     compile_path_warned(path, src, mapped, surfaces, profile, None, None, None, None)
 }
@@ -866,7 +841,7 @@ fn compile_path_warned(
     src: &str,
     mapped: impl Into<SourceOutput>,
     surfaces: bool,
-    profile: contract_lower::Profile,
+    profile: Profile,
     warned: Option<&mut Vec<CompileError>>,
     frame: Option<&Path>,
     capture: Option<CompileCapture<'_>>,
@@ -926,7 +901,7 @@ fn compile_loaded(
     sources: sources::Sources,
     mapped: impl Into<SourceOutput>,
     surfaces: bool,
-    profile: contract_lower::Profile,
+    profile: Profile,
     warned: Option<(&contract_lower::WarningSelection, &mut Vec<CompileError>)>,
     watch: Option<rerun::WatchOutput>,
     refused: &mut sources::Refused,
@@ -1034,7 +1009,7 @@ fn compile_file_output(
     asset_root: Option<&Path>,
     strings: Option<std::sync::Arc<contract_types::strings::Strings>>,
     mapped: impl Into<SourceOutput>,
-    profile: contract_lower::Profile,
+    profile: Profile,
 ) -> Result<(Plan, Option<contract_lower::Sites>), Vec<CompileError>> {
     compile_file_warned(file, asset_root, strings, mapped, profile, None, None)
 }
@@ -1049,7 +1024,7 @@ fn compile_file_warned(
     asset_root: Option<&Path>,
     strings: Option<std::sync::Arc<contract_types::strings::Strings>>,
     mapped: impl Into<SourceOutput>,
-    profile: contract_lower::Profile,
+    profile: Profile,
     warned: Option<(&contract_lower::WarningSelection, &mut Vec<CompileError>)>,
     watch: Option<rerun::WatchOutput>,
 ) -> Result<(Plan, Option<contract_lower::Sites>), Vec<CompileError>> {

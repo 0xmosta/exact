@@ -754,16 +754,12 @@ impl Action {
         fn walk<'a>(stmts: &'a [Stmt], call: Option<(&'a str, Span)>, out: &mut Vec<Effect<'a>>) {
             for stmt in stmts {
                 match stmt {
-                    Stmt::Assign { target, span, .. } => out.push(Effect {
+                    Stmt::Assign { target, span, .. }
+                    | Stmt::Forget { target, span }
+                    | Stmt::Send { target, span, .. } => out.push(Effect {
                         target,
                         span: *span,
-                        send: false,
-                        call,
-                    }),
-                    Stmt::Send { target, span, .. } => out.push(Effect {
-                        target,
-                        span: *span,
-                        send: true,
+                        send: matches!(stmt, Stmt::Send { .. }),
                         call,
                     }),
                     Stmt::If {
@@ -807,6 +803,13 @@ pub enum Stmt {
         target: String,
         /// The value.
         expr: Expr,
+        /// Where.
+        span: Span,
+    },
+    /// `forget slot` restores a persisted setting's initializer and removes its key (LLP 1018 D2).
+    Forget {
+        /// The persisted state.
+        target: String,
         /// Where.
         span: Span,
     },
@@ -897,6 +900,7 @@ impl Stmt {
         match self {
             Stmt::Let { span, .. }
             | Stmt::Assign { span, .. }
+            | Stmt::Forget { span, .. }
             | Stmt::Command { span, .. }
             | Stmt::Send { span, .. }
             | Stmt::Refresh { span, .. }

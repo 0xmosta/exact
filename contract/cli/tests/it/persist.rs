@@ -2,7 +2,10 @@
 //! launches — restored before the first frame where it still fits its type,
 //! written when changed by a commit that stands.
 
-use crate::source::{boxed, Source};
+use crate::{
+    scratch::Scratch,
+    source::{boxed, Source},
+};
 use exact_kernel::Kernel;
 use exact_plan::Value;
 use exact_runner::{Runner, StoreWrite};
@@ -28,6 +31,107 @@ component App
     column
       text "{tipPercent}% {units}" testId="t"
 "#;
+
+#[test]
+fn forget_requires_a_persisted_root_state_and_the_web_js_target() {
+    let src = "component App\n  state theme = \"light\" persist\n  derive color = theme\n  action clear\n    forget theme\n  view\n    button press=clear\n";
+    for (input, id, name) in [
+        (src.to_owned(), "lower-forget-host", "forget"),
+        (src.replace(" persist", ""), "type-forget-state", "theme"),
+        (
+            src.replace("forget theme", "forget color"),
+            "type-forget-state",
+            "color",
+        ),
+        (
+            format!(
+                "component Root\n  view\n    App()\n{}",
+                src.replace(" persist", "")
+            ),
+            "type-forget-state",
+            "theme",
+        ),
+    ] {
+        let Err(errors) =
+            contract::compile_path_source_all(std::path::Path::new("app.contract"), &input, false)
+        else {
+            panic!("build accepted {input}")
+        };
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        let error = &errors[0];
+        assert_eq!(error.id, id, "{error}");
+        assert!(error.message.contains(name), "{error}");
+    }
+    let child = format!("component Root\n  view\n    App()\n{src}");
+    let Err(errors) =
+        contract::compile_path_source_all(std::path::Path::new("app.contract"), &child, false)
+    else {
+        panic!("build accepted {child}")
+    };
+    assert_eq!(errors.len(), 2, "{errors:?}");
+    assert!(errors.iter().any(|e| e.id == "type-persist-child"));
+    let reset = errors.iter().find(|e| e.id == "type-forget-state").unwrap();
+    assert!(reset.message.starts_with("`forget theme`"), "{reset}");
+}
+
+#[test]
+fn forget_targets_state_even_when_a_parameter_has_its_name() {
+    let src = "component App\n  state theme = \"light\" persist\n  action clear(theme: string)\n    if theme == \"\"\n      forget theme\n  view\n    button \"Reset\" press=clear(\"\")\n";
+    let error = contract::compile(src).unwrap_err();
+    assert_eq!(error.id, "lower-forget-host", "{error}");
+}
+
+#[test]
+fn contract_test_inspects_forget_and_contract_build_refuses_it_for_the_runner() {
+    let dir = Scratch::new(format!("forget-web-validation-{}", std::process::id()));
+    let app = dir.join("app.contract");
+    let test = dir.join("app.test.contract");
+    std::fs::write(
+        &app,
+        r#"shape Saved
+  ok: bool
+
+component App
+  state theme = "system" persist
+  mutation save as shape Saved
+  action reset
+    forget theme
+    send save = saveChoice(theme)
+  view
+    button "Reset" press=reset
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        &test,
+        "test \"reset\"\n  expect sent saveChoice times == 0\n",
+    )
+    .unwrap();
+    let command = |verb, path: &std::path::Path, args: &[&str]| {
+        std::process::Command::new(env!("CARGO_BIN_EXE_contract"))
+            .arg(verb)
+            .arg(path)
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let output = command("test", &test, &[]);
+    assert!(
+        output.status.success(),
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    for args in [&["--json"][..], &["--surface", "gui", "--json"]] {
+        let output = command("build", &app, args);
+        assert_eq!(output.status.code(), Some(1), "{args:?}");
+        let refusal = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            refusal.contains("lower-forget-host") && refusal.contains("forget theme"),
+            "{args:?}: {refusal}"
+        );
+    }
+}
 
 fn boot(snapshot: Vec<(&str, &str)>) -> Runner<Source> {
     let plan = contract::compile(SRC).unwrap();

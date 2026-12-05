@@ -1043,6 +1043,12 @@ impl Emitter<'_> {
                 string(source),
                 list(args, |a| self.expr(a))?
             ),
+            Stmt::Forget { target, span } => {
+                return Err(refuse(
+                    format!("`forget {target}` requires the web JS target"),
+                    *span,
+                ));
+            }
             Stmt::Refresh { target, .. } => format!("(.refresh {})", string(target)),
             // A call by its callee's name and whole argument list (LLP 1089
             // D9), never the body the Rust compiler expanded: the semantics

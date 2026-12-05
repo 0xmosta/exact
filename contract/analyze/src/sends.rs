@@ -158,7 +158,7 @@ struct Walk<'a> {
 fn assigned<'a>(stmts: &'a [Stmt], into: &mut BTreeSet<&'a str>) {
     for stmt in stmts {
         match stmt {
-            Stmt::Assign { target, .. } => {
+            Stmt::Assign { target, .. } | Stmt::Forget { target, .. } => {
                 into.insert(target);
             }
             Stmt::Call { body, .. } => assigned(body, into),
@@ -269,7 +269,9 @@ impl<'a> Walk<'a> {
                     self.block(body, guard, sent);
                     self.frame = outer;
                 }
-                Stmt::Assign { target, .. } => changed(target, guard, sent),
+                Stmt::Assign { target, .. } | Stmt::Forget { target, .. } => {
+                    changed(target, guard, sent)
+                }
                 Stmt::If {
                     cond,
                     then,
@@ -386,7 +388,7 @@ impl<'a> Both<'a> {
                     moved(target, guard, sent);
                     moved(target, guard, assigned);
                 }
-                Stmt::Assign { target, span, .. } => {
+                Stmt::Assign { target, span, .. } | Stmt::Forget { target, span } => {
                     if self.newest_wins(target) {
                         self.meet(target, *span, guard, sent, "assigns", "sends");
                         assigned.entry(target).or_default().push((

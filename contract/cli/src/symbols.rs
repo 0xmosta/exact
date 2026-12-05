@@ -966,6 +966,9 @@ impl<'a> Resolver<'a> {
                         self.expr(arg);
                     }
                 }
+                Stmt::Forget { target, span } => {
+                    self.target(&["state"], target, self.file.names.name(*span))
+                }
                 Stmt::Refresh { target, span } => {
                     self.target(&["resource"], target, self.file.names.name(*span))
                 }

@@ -3,7 +3,7 @@ import { afterAll, afterEach, expect, mock, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { appDigest, suiteBrowser } from "../../scripts/agent-launch.mjs";
 import { engineTests } from "../../scripts/coverage.mjs";
 import { spawnOwned, stopAll } from "../../scripts/test-children.mjs";
@@ -133,17 +133,19 @@ return { stored, keep };
 function compilePersistBody(src) {
   const rtImport = /^import \{[^}]+\} from '\.\/rt\.js';\n/m;
   expect(rtImport.test(src)).toBe(true);
-  return src
+  const body = src
     .replace(rtImport, "")
+    .replace(/\bWrites\b/g, "currentWrites()")
     .replace(/\bexport function /g, "function ")
-    + "\nreturn { stored, keep };\n";
+  return body + "\nreturn { stored, keep, forget };\n";
 }
 
 function makeHarness(factory, specs, initialLocal, initialSession, opts = {}) {
   const PREFIX = "exact.app/test.diff/state.";
   const local = new Map(initialLocal), session = new Map(initialSession);
   const writes = [], journalOut = [];
-  let failRead = opts.failRead ?? 0, failWrite = opts.failWrite ?? false, readCount = 0;
+  let commits = 0;
+  let failRead = opts.failRead ?? 0, failWrite = opts.failWrite ?? false, failRemove = false, denyLocal = false, readCount = 0;
   const makeArea = (area, map) => ({
     getItem(key) {
       const idx = ++readCount;
@@ -159,7 +161,10 @@ function makeHarness(factory, specs, initialLocal, initialSession, opts = {}) {
       map.set(key, text);
       writes.push([area, key, text]);
     },
-    removeItem(key) { map.delete(key); },
+    removeItem(key) {
+      if (failRemove) throw new Error("removal blocked");
+      map.delete(key);
+    },
     clear() { map.clear(); },
   });
   const localStorage = makeArea("localStorage", local);
@@ -172,7 +177,11 @@ function makeHarness(factory, specs, initialLocal, initialSession, opts = {}) {
     const pendingAfter = [], deferred = [];
     let persistCommit = null, frozen = false, activeWrites = null, liveDiv = false;
     const fakeGlobal = {
-      localStorage, sessionStorage,
+      get localStorage() {
+        if (denyLocal) throw new DOMException("storage blocked", "SecurityError");
+        return localStorage;
+      },
+      sessionStorage,
       addEventListener(type, fn) { (listeners[type] ??= []).push(fn); },
     };
     const Origin = { asNone: fn => fn() };
@@ -182,18 +191,19 @@ function makeHarness(factory, specs, initialLocal, initialSession, opts = {}) {
       s.n.v = v;
     };
     const runCommit = (fn, { refuse = false, animate = false } = {}) => {
+      commits++;
       const prevWrites = activeWrites;
       const list = [];
       activeWrites = list;
       let ok = true;
       try {
         fn();
-        if (refuse || (liveDiv && slots.denom && slots.denom.n.v === 0)) ok = false;
+        if (refuse || (liveDiv && slots.denom && slots.denom.n.v === 0) || opts.refuse?.(slots)) ok = false;
       } catch { ok = false; }
       finally { activeWrites = prevWrites; }
       if (!ok) {
         for (let i = list.length - 1; i >= 0; i--) list[i][0].v = list[i][1];
-      } else if (persistCommit && list.length) {
+      } else if (persistCommit) {
         persistCommit(list);
       }
       const runAfter = () => { for (const f of After) f(); };
@@ -201,11 +211,16 @@ function makeHarness(factory, specs, initialLocal, initialSession, opts = {}) {
       else runAfter();
       return ok;
     };
+    const deferForReplacement = fn => {
+      if (!frozen) return false;
+      deferred.push(fn);
+      return true;
+    };
     const recommit = fn => {
-      if (frozen) { deferred.push(() => runCommit(fn)); return undefined; }
+      if (deferForReplacement(() => runCommit(fn))) return undefined;
       return runCommit(fn);
     };
-    const mod = factory(After, () => PREFIX, W, recommit, say, Origin, f => { persistCommit = f; }, fakeGlobal, localStorage, sessionStorage);
+    const mod = factory(After, () => PREFIX, W, recommit, say, Origin, f => { persistCommit = f; }, fakeGlobal, localStorage, sessionStorage, () => activeWrites, deferForReplacement);
     const slots = {};
     for (const spec of overrideSpecs) {
       const fromStore = mod.stored(spec.slot, spec.initial, spec.t, !!spec.window);
@@ -213,7 +228,7 @@ function makeHarness(factory, specs, initialLocal, initialSession, opts = {}) {
       const hasMeta = entry !== null && typeof entry === "object" && Object.hasOwn(entry, "$carried");
       const val = entry !== undefined ? (hasMeta ? entry.$carried : entry) : fromStore;
       const n = { v: val };
-      if (hasMeta && (entry.devPersist === 0 || entry.devPersist === 1 || typeof entry.devPersist === "string")) n.devPersistCarried = entry.devPersist;
+      if (hasMeta) n.devPersistCarried = entry.devPersist;
       const s = { n };
       mod.keep(s, spec.slot, spec.t, !!spec.window);
       slots[spec.slot] = s;
@@ -222,6 +237,7 @@ function makeHarness(factory, specs, initialLocal, initialSession, opts = {}) {
     tab = {
       slots,
       write: (slot, val) => W(slots[slot], val),
+      forget: slot => mod.forget(slot),
       commit: (fn, o) => runCommit(fn, o),
       setDiv: v => { liveDiv = v; },
       finishTransition() { const f = pendingAfter.shift(); if (f) f(); },
@@ -230,12 +246,12 @@ function makeHarness(factory, specs, initialLocal, initialSession, opts = {}) {
       thaw() { frozen = false; while (deferred.length) deferred.shift()(); },
       pagehide() { deferred.length = 0; frozen = false; for (const f of listeners.pagehide) f({ persisted: true }); },
       pageshow() { for (const f of listeners.pageshow) f({ persisted: true }); },
-      peer(key, newValue, area = "localStorage") {
+      peer(key, newValue, area = "localStorage", current = newValue) {
         const map = area === "localStorage" ? local : area === "sessionStorage" ? session : null;
         if (map) {
           if (key == null) map.clear();
-          else if (newValue == null) map.delete(key);
-          else map.set(key, String(newValue));
+          else if (current == null) map.delete(key);
+          else map.set(key, String(current));
         }
         const storageArea = area === "localStorage" ? localStorage : area === "sessionStorage" ? sessionStorage : otherArea;
         for (const f of listeners.storage) f({ key, newValue, storageArea });
@@ -255,10 +271,15 @@ function makeHarness(factory, specs, initialLocal, initialSession, opts = {}) {
   boot();
   return {
     get tab() { return tab; },
+    get commits() { return commits; },
     boot,
+    removeLocal: key => local.delete(key),
+    setLocal: (key, text) => local.set(key, text),
     has: (area, key) => (area === "session" ? session : local).has(key),
     setFailWrite: v => { failWrite = v; },
     setFailRead: n => { failRead = n; },
+    setFailRemove: v => { failRemove = v; },
+    setDenyLocal: v => { denyLocal = v; },
     snapshot: () => ({
       writes: writes.slice(),
       local: [...local.entries()].sort(),
@@ -268,6 +289,84 @@ function makeHarness(factory, specs, initialLocal, initialSession, opts = {}) {
     }),
   };
 }
+
+const resetTheme = { slot: "theme", initial: "system", t: "s" };
+const themeKey = "exact.app/test.diff/state.theme";
+const persistHarness = (specs, local = [], session = [], opts) => makeHarness(new Function(
+  "After", "statePrefix", "W", "recommit", "say", "Origin", "usePersistCommit", "globalThis", "localStorage", "sessionStorage", "currentWrites", "deferForReplacement",
+  compilePersistBody(readFileSync(resolve(import.meta.dir, "persist.js"), "utf8")),
+), specs, local, session, opts);
+
+test("a reset retries removal without erasing a choice newer than known absence", () => {
+  const h = persistHarness([resetTheme]);
+  h.setFailRead(() => true);
+  h.setFailRemove(true);
+  h.tab.commit(() => h.tab.forget("theme"));
+  h.setFailRead(0);
+  h.setFailRemove(false);
+  h.setLocal(themeKey, '"dark"');
+  h.tab.commit(() => {});
+  expect(h.snapshot().local).toEqual([[themeKey, '"dark"']]);
+  h.tab.peer(themeKey, '"dark"');
+  expect(h.snapshot().values.theme).toBe("dark");
+});
+
+test("a rejected peer value cannot block a later reset of another slot", () => {
+  const a = { slot: "a", initial: 1, t: "n" };
+  const h = persistHarness([resetTheme, a], [[themeKey, '"dark"']], [], { refuse: slots => slots.a.n.v === 2 });
+  h.tab.peer("exact.app/test.diff/state.a", "2");
+  expect(h.snapshot().values.a).toBe(1);
+  h.tab.peer(themeKey, null);
+  expect(h.snapshot().values).toEqual({ theme: "system", a: 1 });
+  h.tab.peer("exact.app/test.diff/state.a", "3");
+  expect(h.snapshot().values.a).toBe(3);
+});
+
+test("two peer changes that would each trap can settle together when observed separately", () => {
+  const a = { slot: "a", initial: 1, t: "n" }, b = { slot: "b", initial: 2, t: "n" };
+  const h = persistHarness([a, b], [], [], { refuse: slots => slots.a.n.v === slots.b.n.v });
+  h.tab.peer("exact.app/test.diff/state.a", "2");
+  expect(h.snapshot().values).toEqual({ a: 1, b: 2 });
+  h.tab.peer("exact.app/test.diff/state.b", "1");
+  expect(h.snapshot().values).toEqual({ a: 2, b: 1 });
+});
+
+// A derive `1 / (a - b)` traps on the intermediate state when a peer's two changes arrive one at a time.
+test("a peer change refused earlier settles with a later one that leaves both valid", () => {
+  const a = { slot: "a", initial: 1, t: "n" }, b = { slot: "b", initial: 2, t: "n" };
+  const key = slot => `exact.app/test.diff/state.${slot}`;
+  for (const [later, local, values] of [[null, [], { a: 1, b: 2 }], ["3", [[key("b"), "3"]], { a: 1, b: 3 }]]) {
+    const h = persistHarness([a, b], [[key("a"), "4"], [key("b"), "1"]], [], { refuse: slots => slots.a.n.v === slots.b.n.v });
+    h.tab.peer(key("a"), null);
+    expect(h.snapshot().values).toEqual({ a: 4, b: 1 });
+    h.tab.peer(key("b"), later);
+    expect(h.snapshot().values).toEqual(values);
+    expect(h.snapshot().local).toEqual(local);
+  }
+});
+
+test("a replacement retries pending removal and keeps any newer choice", () => {
+  for (const newer of [null, '"light"']) {
+    const h = persistHarness([resetTheme], [[themeKey, '"dark"']]);
+    h.setFailRemove(true);
+    h.tab.commit(() => h.tab.forget("theme"));
+    const checkpoint = h.tab.checkpoint();
+    expect(h.snapshot().local).toEqual([[themeKey, '"dark"']]);
+    h.setFailRemove(false);
+    if (newer) h.setLocal(themeKey, newer);
+    h.boot(checkpoint, [{ ...resetTheme, initial: "default" }]);
+    expect(h.snapshot().local).toEqual(newer ? [[themeKey, newer]] : []);
+    expect(h.snapshot().values.theme).toBe(newer ? "light" : "default");
+  }
+});
+
+test("an inaccessible local store cannot block a window store clear", () => {
+  const draft = { slot: "draft", initial: "blank", t: "s", window: true };
+  const h = persistHarness([resetTheme, draft], [], [["exact.app/test.diff/state.#window.draft", '"note"']]);
+  h.setDenyLocal(true);
+  h.tab.peer(null, null, "sessionStorage");
+  expect(h.snapshot().values.draft).toBe("blank");
+});
 
 function mulberry32(seed) {
   let a = seed >>> 0;
@@ -281,8 +380,9 @@ function mulberry32(seed) {
 
 test("differential: stored slots match origin/main byte-for-byte across commits, transitions, checkpoints, pagehide and restores", () => {
   const realSrc = readFileSync(resolve(import.meta.dir, "persist.js"), "utf8");
-  const args = ["After", "statePrefix", "W", "recommit", "say", "Origin", "usePersistCommit", "globalThis", "localStorage", "sessionStorage"];
-  const mainFactory = new Function(...args, MAIN_PERSIST_SRC);
+  const args = ["After", "statePrefix", "W", "recommit", "say", "Origin", "usePersistCommit", "globalThis", "localStorage", "sessionStorage", "currentWrites", "deferForReplacement"];
+  // Compare storage at settlement. The old runtime deferred its publication with the view.
+  const mainFactory = new Function(...args, MAIN_PERSIST_SRC.replace("After.push(flush);", "usePersistCommit(flush);"));
   const realFactory = new Function(...args, compilePersistBody(realSrc));
   const mode = ["e", ["light", "dark"]];
   const specs = [
@@ -296,7 +396,6 @@ test("differential: stored slots match origin/main byte-for-byte across commits,
   const strVals = ["default", "dark", "light", BIG_A, BIG_B];
   const numVals = [0, 1, 2, -0];
   const modeVals = ["light", "dark"];
-  const peerPayloads = [null, '"dark"', '"light"', '"default"', "42", '"system"', JSON.stringify(BIG_A), "{bad"];
 
   // 500 seeded runs with all slots starting stored (including valid and invalid boot bytes).
   for (let seed = 1; seed <= 500; seed++) {
@@ -339,8 +438,9 @@ test("differential: stored slots match origin/main byte-for-byte across commits,
         const spec = pick(specs);
         const area = rng() < 0.1 ? "other" : spec.window ? "sessionStorage" : "localStorage";
         const key = isClear ? null : rng() < 0.1 ? PREFIX + "other" : PREFIX + (spec.window ? "#window." : "") + spec.slot;
-        const payload = isClear ? null : pick(peerPayloads);
-        both(h => h.tab.peer(key, payload, area));
+        // Peer changes have dedicated tests. The legacy oracle publishes an older
+        // view back over them on refusal, so compare equivalent events here.
+        if (!isClear && area === "other") both(h => h.tab.peer(key, '"dark"', area));
       } else {
         const fw = rng() < 0.4, div = rng() < 0.2;
         both(h => { h.setFailWrite(fw); h.tab.setDiv(div); });
@@ -380,7 +480,7 @@ test("differential: stored slots match origin/main byte-for-byte across commits,
 
 test("unstored slots stay absent until a standing commit leaves rest, handle boot read throws, and avoid per-commit UTF-8 work", () => {
   const realSrc = readFileSync(resolve(import.meta.dir, "persist.js"), "utf8");
-  const args = ["After", "statePrefix", "W", "recommit", "say", "Origin", "usePersistCommit", "globalThis", "localStorage", "sessionStorage"];
+  const args = ["After", "statePrefix", "W", "recommit", "say", "Origin", "usePersistCommit", "globalThis", "localStorage", "sessionStorage", "currentWrites", "deferForReplacement"];
   const mainFactory = new Function(...args, MAIN_PERSIST_SRC);
   const realFactory = new Function(...args, compilePersistBody(realSrc));
   const PREFIX = "exact.app/test.diff/state.";
@@ -570,10 +670,10 @@ test("unstored slots stay absent until a standing commit leaves rest, handle boo
   expect(devFail.snapshot().local).toEqual([[PREFIX + "tone", '"dark"']]);
   devFail.boot(null);
   expect(devFail.tab.slots.tone.n.v).toBe("dark");
-  // Deferred view transition choice carried across dev reload flushes on replacement boot.
+  // A held transition does not delay a saved choice or lose it on replacement boot.
   const devAnim = makeHarness(realFactory, [{ slot: "tone", initial: "default", t: "s", window: false }], [], []);
   devAnim.tab.commit(() => devAnim.tab.write("tone", "dark"), { animate: true });
-  expect(devAnim.snapshot().local).toEqual([]);
+  expect(devAnim.snapshot().local).toEqual([[PREFIX + "tone", '"dark"']]);
   devAnim.boot(devAnim.tab.checkpoint(true));
   expect(devAnim.snapshot().local).toEqual([[PREFIX + "tone", '"dark"']]);
   // Chosen "dark" then returned to "default" while setItem threw -> still owed -> flushes "default" across two reloads.
@@ -664,31 +764,99 @@ test("unstored slots stay absent until a standing commit leaves rest, handle boo
   gainPersist.tab.commit(() => gainPersist.tab.write("tone", "new"));
   expect(gainPersist.snapshot().local).toEqual([[PREFIX + "tone", '"new"']]);
 
-  // 11. Stored "dark" -> peer removes key while setItem fails (or frozen) -> writes recover -> dev reload flushes.
-  const peerFailBase = makeHarness(mainFactory, [{ slot: "tone", initial: "default", t: "s", window: false }], [[PREFIX + "tone", '"dark"']], []);
-  const peerFailCur = makeHarness(realFactory, [{ slot: "tone", initial: "default", t: "s", window: false }], [[PREFIX + "tone", '"dark"']], []);
-  peerFailBase.setFailWrite(true);
-  peerFailCur.setFailWrite(true);
-  peerFailBase.tab.peer(PREFIX + "tone", null);
-  peerFailCur.tab.peer(PREFIX + "tone", null);
-  expect(peerFailCur.snapshot()).toEqual(peerFailBase.snapshot());
-  peerFailBase.setFailWrite(false);
-  peerFailCur.setFailWrite(false);
-  peerFailBase.boot(peerFailBase.tab.checkpoint());
-  peerFailCur.boot(peerFailCur.tab.checkpoint());
-  expect(peerFailCur.snapshot()).toEqual(peerFailBase.snapshot());
-  expect(peerFailCur.snapshot().local).toEqual([[PREFIX + "tone", '"default"']]);
+  // 11. A peer's removal still stands through a dev reload and a deferred commit.
+  const storedTone = [[PREFIX + "tone", '"dark"']];
+  const tone = [{ slot: "tone", initial: "default", t: "s", window: false }];
+  const peer = makeHarness(realFactory, tone, storedTone, []);
+  peer.setFailWrite(true);
+  peer.tab.peer(PREFIX + "tone", null);
+  peer.setFailWrite(false);
+  peer.boot(peer.tab.checkpoint());
+  expect(peer.tab.slots.tone.n.v).toBe("default");
+  expect(peer.snapshot().local).toEqual([]);
+  peer.tab.peer(PREFIX + "tone", '"dark"', "localStorage", null);
+  expect(peer.tab.slots.tone.n.v).toBe("default");
+  expect(peer.snapshot().local).toEqual([]);
 
-  const peerFreezeBase = makeHarness(mainFactory, [{ slot: "tone", initial: "default", t: "s", window: false }], [[PREFIX + "tone", '"dark"']], []);
-  const peerFreezeCur = makeHarness(realFactory, [{ slot: "tone", initial: "default", t: "s", window: false }], [[PREFIX + "tone", '"dark"']], []);
-  peerFreezeBase.tab.freeze();
-  peerFreezeCur.tab.freeze();
-  peerFreezeBase.tab.peer(PREFIX + "tone", null);
-  peerFreezeCur.tab.peer(PREFIX + "tone", null);
-  peerFreezeBase.boot(peerFreezeBase.tab.checkpoint());
-  peerFreezeCur.boot(peerFreezeCur.tab.checkpoint());
-  expect(peerFreezeCur.snapshot()).toEqual(peerFreezeBase.snapshot());
-  expect(peerFreezeCur.snapshot().local).toEqual([[PREFIX + "tone", '"dark"']]);
+  const owed = makeHarness(realFactory, tone, [], []);
+  owed.setFailWrite(true);
+  owed.tab.commit(() => owed.tab.write("tone", "dark"));
+  owed.tab.commit(() => owed.tab.write("tone", "default"));
+  owed.tab.peer(PREFIX + "tone", '"dark"', "localStorage", null);
+  owed.setFailWrite(false);
+  owed.tab.commit(() => {});
+  expect(owed.snapshot().local).toEqual([]);
+
+  const frozen = makeHarness(realFactory, tone, storedTone, []);
+  frozen.tab.freeze();
+  frozen.tab.peer(PREFIX + "tone", null);
+  expect(frozen.tab.slots.tone.n.v).toBe("dark");
+  expect(frozen.snapshot().local).toEqual([]);
+
+  const delayedRemoval = makeHarness(realFactory, tone, storedTone, []);
+  delayedRemoval.setFailWrite(true);
+  delayedRemoval.tab.commit(() => delayedRemoval.tab.write("tone", "light"));
+  delayedRemoval.removeLocal(PREFIX + "tone");
+  delayedRemoval.setFailWrite(false);
+  delayedRemoval.tab.commit(() => {});
+  expect(delayedRemoval.snapshot().local).toEqual([]);
+  const animatedRemoval = makeHarness(realFactory, tone, storedTone, []);
+  animatedRemoval.tab.commit(() => animatedRemoval.tab.write("tone", "light"), { animate: true });
+  expect(animatedRemoval.snapshot().local).toEqual([[PREFIX + "tone", '"light"']]);
+  animatedRemoval.removeLocal(PREFIX + "tone");
+  animatedRemoval.tab.finishTransition();
+  expect(animatedRemoval.snapshot().local).toEqual([]);
+
+  const unreadRemoval = makeHarness(realFactory, tone, storedTone, []);
+  unreadRemoval.setFailRead(1);
+  unreadRemoval.tab.peer(PREFIX + "tone", null);
+  expect(unreadRemoval.tab.slots.tone.n.v).toBe("dark");
+  unreadRemoval.tab.commit(() => {});
+  expect(unreadRemoval.tab.slots.tone.n.v).toBe("default");
+  const committed = unreadRemoval.commits;
+  unreadRemoval.tab.peer(PREFIX + "tone", null);
+  unreadRemoval.tab.peer(null, null, "other");
+  expect(unreadRemoval.commits).toBe(committed);
+
+  const unreadWrite = makeHarness(realFactory, tone, storedTone, [], { failRead: 4, failWrite: true });
+  unreadWrite.tab.commit(() => unreadWrite.tab.write("tone", "light"));
+  unreadWrite.setFailRead(0);
+  unreadWrite.setFailWrite(false);
+  unreadWrite.tab.commit(() => {});
+  expect(unreadWrite.snapshot().local).toEqual([[PREFIX + "tone", '"light"']]);
+
+  const deniedReset = makeHarness(realFactory, tone, storedTone, []);
+  deniedReset.setFailRead(() => true);
+  deniedReset.tab.commit(() => deniedReset.tab.forget("tone"));
+  deniedReset.tab.commit(() => deniedReset.tab.forget("tone"));
+  deniedReset.setFailRead(0);
+  deniedReset.tab.commit(() => {});
+  expect(deniedReset.snapshot().local).toEqual([]);
+
+  const unseenChoice = makeHarness(realFactory, tone, [], []);
+  unseenChoice.setLocal(PREFIX + "tone", '"dark"');
+  unseenChoice.setFailRead(() => true);
+  unseenChoice.tab.commit(() => unseenChoice.tab.forget("tone"));
+  unseenChoice.setFailRead(0);
+  unseenChoice.tab.commit(() => {});
+  expect(unseenChoice.snapshot().local).toEqual([]);
+
+  const deniedReplacement = makeHarness(realFactory, tone, storedTone, []);
+  deniedReplacement.setFailRemove(true);
+  deniedReplacement.tab.commit(() => deniedReplacement.tab.forget("tone"));
+  deniedReplacement.setFailWrite(true);
+  deniedReplacement.tab.commit(() => deniedReplacement.tab.write("tone", "light"));
+  expect(deniedReplacement.snapshot().local).toEqual(storedTone);
+  deniedReplacement.setFailRemove(false);
+  deniedReplacement.setFailWrite(false);
+  deniedReplacement.tab.commit(() => {});
+  expect(deniedReplacement.snapshot().local).toEqual([[PREFIX + "tone", '"light"']]);
+  delayedRemoval.tab.peer(PREFIX + "tone", null);
+  expect(delayedRemoval.tab.slots.tone.n.v).toBe("default");
+  expect(delayedRemoval.snapshot().local).toEqual([]);
+  frozen.tab.thaw();
+  expect(frozen.tab.slots.tone.n.v).toBe("default");
+  expect(frozen.snapshot().local).toEqual([]);
 
   // 12. Normal "before" -> oversized -> initializer edited to "after" during dev -> choosing "after" writes it;
   // an oversized initializer itself is never duplicated in the checkpoint.
@@ -814,6 +982,225 @@ const open = async page => {
 };
 const storeOf = (page, area = "localStorage") => page.evaluate(a => ({ ...globalThis[a] }), area);
 
+test("a plan with forget uses the JS prerenderer even when the app has a Rust entry", async () => {
+  const app = mkdtempSync(resolve(root, "target/forget-render-")), dist = resolve(app, "dist");
+  try {
+    mkdirSync(resolve(app, "linux/src/bin"), { recursive: true });
+    writeFileSync(resolve(app, "linux/src/bin", `${basename(app)}-render.rs`), "compile_error!(\"a runner cannot compile forget\");\n");
+    writeFileSync(resolve(app, "app.json"), JSON.stringify({ name: "Forget", app: { id: "test.forget-render", name: "Forget" }, host: { web: {} } }));
+    writeFileSync(resolve(app, "app.contract"), `routes nav
+  home "/" render=build
+
+component App
+  state theme = "system" persist
+  action reset
+    forget theme
+  view
+    button "Reset to default" press=reset
+`);
+    const build = options => Bun.spawnSync([process.execPath, "host/web-js/build.mjs", app, "--out", dist, ...options], { cwd: root });
+    const built = build([]);
+    expect(built.exitCode, built.stdout.toString() + built.stderr.toString()).toBe(0);
+    expect(readFileSync(resolve(dist, "index.html"), "utf8").includes(">Reset to default<")).toBe(true);
+    const refused = build(["--render", "rust"]);
+    expect(refused.exitCode).toBe(1);
+    expect(refused.stderr.toString()).toContain("forget");
+  } finally { rmSync(app, { recursive: true, force: true }); }
+}, 60000);
+
+engineTest.chromium("forget removes a choice and restores each tab's initializer", async () => {
+  const fixture = mkdtempSync(resolve(root, "target/forget-test-"));
+  const browser = await suiteBrowser("chromium");
+  const context = await browser.newContext();
+  let releases;
+  try {
+    const build = async (version, initial) => {
+      const app = resolve(fixture, version), dist = resolve(app, "dist");
+      mkdirSync(app);
+      writeFileSync(resolve(app, "app.json"), JSON.stringify({ name: "Forget", app: { id: "test.forget", name: "Forget" }, host: { web: { base: `/${version}/` } } }));
+      writeFileSync(resolve(app, "app.contract"), `routes nav
+  home "/" render=client
+
+component App
+  state theme = "${initial}" persist
+  state draft = "blank" persist window
+  state a = 1 persist
+  state b = 2 persist
+  derive ratio = 1 / (a - b)
+  action dark
+    theme = "dark"
+    draft = "note"
+  action pair
+    a = 4
+    b = 1
+${version === "old" ? `  state divisor = 1
+  derive quotient = 1 / divisor
+  action refuseReset
+    forget theme
+    divisor = 0
+  action reset
+    forget theme
+    forget draft
+  action resetPair
+    forget a
+    forget b
+  action resetAndChoose
+    forget a
+    b = 4
+  action replace
+    forget theme
+    theme = "light"
+  action tick
+    divisor = 2
+` : ""}  view
+    column
+      text theme testId="theme"
+      text draft testId="draft"
+      text (a.toString() + "," + b.toString()) testId="pair"
+      text ratio.toString()
+      button "Dark" testId="dark" press=dark
+      button "Choose pair" testId="choose-pair" press=pair
+${version === "old" ? `      text quotient.toString()
+      button "Refuse reset" testId="refuse-reset" press=refuseReset
+      button "Reset to default" testId="reset" press=reset
+      button "Reset pair" testId="reset-pair" press=resetPair
+      button "Reset and choose" testId="reset-and-choose" press=resetAndChoose
+      button "Replace" testId="replace" press=replace
+      button "Tick" testId="tick" press=tick
+` : ""}`);
+      const child = Bun.spawn([process.execPath, "host/web-js/build.mjs", app, "--production", "--render", "none", "--out", dist], {
+        cwd: root, stdout: "pipe", stderr: "pipe",
+      });
+      const [status, stdout, stderr] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
+      expect(status, stdout + stderr).toBe(0);
+    };
+    await build("old", "default");
+    await build("new", "system");
+    releases = Bun.serve({ hostname: "127.0.0.1", port: 0, async fetch(req) {
+      const [, version, ...path] = new URL(req.url).pathname.split("/");
+      const file = Bun.file(resolve(fixture, version, "dist", path.join("/") || "index.html"));
+      return await file.exists() ? new Response(file) : new Response(null, { status: 404 });
+    } });
+    const launch = async version => {
+      const page = await context.newPage();
+      await page.goto(new URL(version + "/", releases.url).href);
+      await page.waitForSelector("#exact-root[data-boot-ms]");
+      return page;
+    };
+    const first = await launch("old"), second = await launch("old");
+    const click = (id) => first.getByTestId(id).click();
+    const theme = page => page.getByTestId("theme").textContent();
+    const writes = await first.evaluate(() => {
+      const set = Storage.prototype.setItem;
+      let writes = 0;
+      Storage.prototype.setItem = function (...args) {
+        writes++;
+        set.apply(this, args);
+      };
+      try {
+        document.querySelector('[data-testid="reset"]').click();
+        return writes;
+      } finally {
+        Storage.prototype.setItem = set;
+      }
+    });
+    expect(writes).toBe(0);
+    expect(await storeOf(first)).toEqual({});
+    expect(await storeOf(first, "sessionStorage")).toEqual({});
+    await click("dark");
+    await second.getByTestId("theme").filter({ hasText: /^dark$/ }).waitFor();
+    const third = await launch("new");
+    expect(await theme(third)).toBe("dark");
+    expect(await first.getByTestId("draft").textContent()).toBe("note");
+    await click("refuse-reset");
+    expect(await theme(first)).toBe("dark");
+    expect(await storeOf(first)).toEqual({ "exact.app/test.forget/state.theme": '"dark"' });
+    expect(await first.evaluate(() => {
+      document.querySelector('[data-testid="reset"]').click();
+      return [
+        document.querySelector('[data-testid="theme"]').textContent,
+        document.querySelector('[data-testid="draft"]').textContent,
+        localStorage.getItem("exact.app/test.forget/state.theme"),
+      ];
+    })).toEqual(["default", "blank", null]);
+    expect(await storeOf(first, "sessionStorage")).toEqual({});
+    for (const [page, initial] of [[second, "default"], [third, "system"]]) {
+      await page.getByTestId("theme").filter({ hasText: new RegExp(`^${initial}$`) }).waitFor();
+      expect(await storeOf(page)).toEqual({});
+    }
+    await click("dark");
+    expect(await storeOf(first)).toEqual({ "exact.app/test.forget/state.theme": '"dark"' });
+
+    await click("choose-pair");
+    for (const page of [second, third])
+      await page.getByTestId("pair").filter({ hasText: /^4,1$/ }).waitFor();
+    await click("reset-and-choose");
+    for (const page of [first, second, third])
+      await page.getByTestId("pair").filter({ hasText: /^1,4$/ }).waitFor({ timeout: 3000 });
+    expect(await storeOf(first)).toEqual({
+      "exact.app/test.forget/state.b": "4", "exact.app/test.forget/state.theme": '"dark"',
+    });
+    await click("reset-pair");
+    for (const page of [first, second, third])
+      await page.getByTestId("pair").filter({ hasText: /^1,2$/ }).waitFor({ timeout: 3000 });
+    expect(await storeOf(first)).toEqual({ "exact.app/test.forget/state.theme": '"dark"' });
+
+    const themeKey = "exact.app/test.forget/state.theme";
+    expect(await first.evaluate(key => {
+      const { setItem, removeItem } = Storage.prototype;
+      let removals = 0;
+      Storage.prototype.removeItem = function () { removals++; return removeItem.apply(this, arguments); };
+      Storage.prototype.setItem = () => { throw new Error("storage blocked"); };
+      try {
+        document.querySelector('[data-testid="replace"]').click();
+        return [removals, localStorage.getItem(key)];
+      } finally {
+        Object.assign(Storage.prototype, { setItem, removeItem });
+      }
+    }, themeKey)).toEqual([0, '"dark"']);
+    await click("tick");
+    expect(await storeOf(first)).toEqual({ [themeKey]: '"light"' });
+    await click("dark");
+
+    expect(await first.evaluate(key => {
+      const get = Storage.prototype.getItem;
+      Storage.prototype.getItem = () => { throw new Error("storage blocked"); };
+      const reset = document.querySelector('[data-testid="reset"]');
+      try {
+        reset.click();
+        reset.click();
+      } finally {
+        Storage.prototype.getItem = get;
+      }
+      return localStorage.getItem(key);
+    }, themeKey)).toBeNull();
+    await click("tick");
+    expect(await storeOf(first)).toEqual({});
+    await click("dark");
+
+    expect(await first.evaluate(() => {
+      const remove = Storage.prototype.removeItem;
+      Storage.prototype.removeItem = () => { throw new Error("storage blocked"); };
+      try {
+        document.querySelector('[data-testid="reset"]').click();
+        return [
+          document.querySelector('[data-testid="theme"]').textContent,
+          localStorage.getItem("exact.app/test.forget/state.theme"),
+        ];
+      } finally {
+        Storage.prototype.removeItem = remove;
+      }
+    })).toEqual(["default", '"dark"']);
+    await click("tick");
+    expect(await storeOf(first)).toEqual({});
+    expect(await storeOf(first, "sessionStorage")).toEqual({});
+  } finally {
+    await context.close();
+    releases?.stop(true);
+    rmSync(fixture, { recursive: true, force: true });
+  }
+}, 120000);
+
 afterEach(() => stopAll());
 afterAll(() => {
   server?.stop(true);
@@ -921,7 +1308,7 @@ engineTest.chromium("stored invalid bytes and dropped enum members are replaced 
   expect(await storeOf(page)).toEqual({ [prefix + "tone"]: '"default"', [prefix + "mode"]: '"light"' });
 }), 60000);
 
-engineTest.chromium("dev reload flushes an unstored choice after setItem recovers while leaving untouched slots absent", async () => {
+engineTest.chromium("dev reload retries pending storage changes and leaves untouched slots absent", async () => {
   const devDir = mkdtempSync(join(tmpdir(), "exact-persist-dev-"));
   const dist = join(mkdtempSync(join(tmpdir(), "exact-persist-dev-dist-")), "dist");
   const listener = createServer();
@@ -929,8 +1316,8 @@ engineTest.chromium("dev reload flushes an unstored choice after setItem recover
   const port = listener.address().port;
   await new Promise(ok => listener.close(ok));
   const devPrefix = developmentStatePrefix(appDigest(realpathSync(devDir)));
-  const contract = (label, gainPersist) => `component App
-  state tone = "default" persist
+  const contract = (label, gainPersist, initial = "default") => `component App
+  state tone = "${initial}" persist
   state mode = "light" persist
   state a = "before" persist
   state b = a persist
@@ -941,6 +1328,8 @@ engineTest.chromium("dev reload flushes an unstored choice after setItem recover
     mode = next
   action pickA(next: string)
     a = next
+  action resetTone
+    forget tone
   view
     column
       text "${label}" testId="label"
@@ -951,6 +1340,7 @@ engineTest.chromium("dev reload flushes an unstored choice after setItem recover
       button "ModeDark" testId="mode-dark" press=pickMode("dark")
       button "ModeLight" testId="mode-light" press=pickMode("light")
       button "Change a" testId="change-a" press=pickA("after")
+      button "Reset tone" testId="reset-tone" press=resetTone
 `;
   writeFileSync(join(devDir, "app.json"), JSON.stringify({ name: "PersistDev", app: { id: "test.persist.dev", name: "PersistDev" } }));
   writeFileSync(join(devDir, "app.contract"), contract("v1", false));
@@ -1004,6 +1394,17 @@ engineTest.chromium("dev reload flushes an unstored choice after setItem recover
       [devPrefix + "tone"]: '"dark"',
       [devPrefix + "mode"]: '"light"',
     });
+    await page.evaluate(() => {
+      Storage.prototype.removeItem = () => { throw new Error("storage blocked"); };
+    });
+    await page.getByTestId("reset-tone").click();
+    expect(await page.getByTestId("tone").textContent()).toBe("Tone: default");
+    expect((await storeOf(page))[devPrefix + "tone"]).toBe('"dark"');
+    writeFileSync(join(devDir, "app.contract"), contract("v3", true, "system"));
+    await page.waitForFunction(() => document.querySelector('[data-testid="label"]')?.textContent === "v3");
+    await page.waitForSelector("#exact-root[data-boot-ms]");
+    expect(await page.getByTestId("tone").textContent()).toBe("Tone: system");
+    expect(await storeOf(page)).toEqual({ [devPrefix + "a"]: '"after"', [devPrefix + "mode"]: '"light"' });
   } finally {
     await context.close();
     await dev.stop(30_000);

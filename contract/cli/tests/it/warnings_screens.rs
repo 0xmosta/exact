@@ -303,6 +303,21 @@ fn pages_named_by_one_state_are_named_without_headings_and_when_kept() {
         "if page == \"browse\"\n{BROWSE}else if page == \"detail\"\n{ITEM}"
     ));
     assert_eq!(warned(&two), []);
+
+    let reset = pages(&format!(
+        "if page == \"browse\"\n  button press=go(\"detail\")\nelse if page == \"detail\"\n{ITEM}else if page == \"form\"\n{FORM}"
+    ))
+    .replace("state page = \"browse\"", "state page = \"browse\" persist")
+    .replace("  action edit", "  action reset\n    forget page\n  action edit")
+    .replace("press=go(\"browse\")", "press=reset");
+    let (built, warnings) = contract::compile_warned(&reset);
+    assert_eq!(built.unwrap_err().id, "lower-forget-host");
+    assert!(
+        warnings
+            .iter()
+            .any(|w| { w.id == SCREEN && w.span.line == line_of(&reset, "if page == \"browse\"") }),
+        "{warnings:?}"
+    );
 }
 
 #[test]

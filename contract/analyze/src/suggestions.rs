@@ -159,7 +159,7 @@ impl Writes<'_> {
         let mut out = BTreeSet::new();
         for stmt in body {
             match stmt {
-                Stmt::Assign { target, .. } => {
+                Stmt::Assign { target, .. } | Stmt::Forget { target, .. } => {
                     if self.slots.contains(target) {
                         out.insert(target.clone());
                     }

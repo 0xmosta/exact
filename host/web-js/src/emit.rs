@@ -95,6 +95,8 @@ pub struct Output {
     /// Build routes as JSON: locations (including the not-found page), or
     /// enumeration records with the route's name, pattern, source and arguments.
     pub pages: String,
+    /// The plan needs the web JS executor for its persisted-state resets.
+    pub forget: bool,
     /// Whether a node renders Markdown (the page fetches `markdown.wasm`).
     pub markdown: bool,
     /// The Canvas 2D surfaces nodes name (the page loads their engine,
@@ -738,6 +740,7 @@ pub fn emit(plan: &Plan, site_attrs: bool, dev_reload: bool) -> Result<Output, S
             (!facts.is_empty(), facts.as_str()),
             (symbols.is_some(), symbols.as_ref().map_or("", |s| s.0.as_str())),
             (modes.is_some() && crate::modes::runtime(plan), "import{modes as $modes,Sx}from\"./modes.js\";"),
+            (em.uses.commands.contains("@forget"), "import{forget as $forget}from\"./persist.js\";"),
             (plan.slots.iter().any(|s| s.is_persisted()), "import{stored as $stored,keep as $keep}from\"./persist.js\";"),
             (exact_runner::uses::chooses_locale(plan), "import{localeSlot as $localeSlot,setLocale as $setLocale}from\"./chosen.js\";"),
             (plan.format.is_some(), "import{formats as $formats,formatSlot as $formatSlot}from\"./format-locale.js\";"),
@@ -813,6 +816,7 @@ pub fn emit(plan: &Plan, site_attrs: bool, dev_reload: bool) -> Result<Output, S
             .json(plan, em.media_rules.node_ids(), em.site_attrs),
         names: names_js,
         pages: pages::build_pages(plan),
+        forget: em.uses.commands.contains("@forget"),
         markdown: em.markdown,
         dialogs: em.dialogs,
         navigation: navigation::unused(&em, roots),

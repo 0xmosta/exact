@@ -657,8 +657,8 @@ An action can assign only its own writable state/mutation slots, never a prop,
 derive, resource value, or arbitrary record field. Replace a record with a copied
 record. `send` targets a mutation owned by that component.
 
-Permitted statements: assignment, `let`, `send`, `refresh`, known host command,
-a call of an action, `if`/`else` (`else if c` is `else` around one nested `if`),
+Permitted statements include assignment, `let`, `send`, `refresh`, `forget`, known
+host commands, action calls, `if`/`else` (`else if c` is `else` around one nested `if`),
 and option `match`. No loops: compute the list or value with `map`, `filter` or
 `sum` and assign it once. No `return`: a value to compute is a `fn` or a derive.
 The compiler
@@ -751,6 +751,10 @@ component App
 - After a commit changes the state, a value within the limit is saved to the page's
   `localStorage`, the app's `UserDefaults` domain on Apple, or a file under the app's
   data directory on Linux. Renaming the state forgets what was kept.
+- On the web JS target, `forget units` in an action removes the stored choice
+  and restores the state's initial value in that commit. Other tabs restore
+  their own initial values when they see the key's removal. Runner hosts
+  refuse the statement at build time (LLP 1018 D2).
 - A release JS web build uses `exact.app/<app-id>/state.<name>`, or
   `exact.app/<app-id>/state.#window.<name>` in `sessionStorage` for `persist window`.
   `setScheme` saves the colour scheme under `exact.app/<app-id>/state.#scheme`, and

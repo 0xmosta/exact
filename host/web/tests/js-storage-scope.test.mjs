@@ -65,13 +65,12 @@ test('persisted state and the durable store are the app\'s own on a shared origi
   expect(a.rt.Kept('state')).toBe(`exact.state.@${appDigest(one)}/`);
   expect(unbound.rt.Kept('state')).toBe('exact.state.');
   // The first app keeps a goal of 2500 and a token (bake-off water-tracker: an earlier app's goal read as its own).
-  const goal = { n: { v: a.persist.stored('goal', 2000, 'n') } };
+  const goal = a.rt.sig(a.persist.stored('goal', 2000, 'n'));
   expect(goal.n.v).toBe(2000);
   a.persist.keep(goal, 'goal', 'n');
-  for (const f of a.rt.After) f();
+  a.rt.commit(() => {});
   expect(kept.has(`exact.state.${a.prefix}goal`)).toBe(false);
-  goal.n.v = 2500;
-  for (const f of a.rt.After) f();
+  a.rt.commit(() => a.rt.W(goal, 2500));
   a.rt.Store.set('token', 'abc'); a.rt.Store.persist();
   expect(kept.get(`exact.state.${a.prefix}goal`)).toBe('2500');
   expect(kept.get(`exact.secret.${a.prefix}token`)).toBe('abc');
@@ -261,13 +260,12 @@ test("a window restores its own slot even when shared storage holds a value of t
   } });
   try {
     kept.set(prefix + "thread", '"shared"');
-    const thread = { n: { v: persist.stored("thread", "", "s", true) } };
+    const thread = rt.sig(persist.stored("thread", "", "s", true));
     expect(thread.n.v).toBe("");
     persist.keep(thread, "thread", "s", true);
-    for (const flush of rt.After) flush();
+    rt.commit(() => {});
     expect(values.has(prefix + "#window.thread")).toBe(false);
-    thread.n.v = "one";
-    for (const flush of rt.After) flush();
+    rt.commit(() => rt.W(thread, "one"));
     expect(persist.stored("thread", "", "s", true)).toBe("one");
     expect(kept.get(prefix + "thread")).toBe('"shared"');
     expect(kept.has(prefix + "#window.thread")).toBe(false);
@@ -342,18 +340,19 @@ test('committed store writes retry without new writes, coalesce by name, and exc
 
 test('persisted state says each failed value once and retries on a later commit', async () => {
   const at = runtime('state-retry', null), rt = await import(resolve(at, 'rt.js')), persist = await import(resolve(at, 'persist.js'));
-  const storage = globalThis.localStorage, s = { n: { v: 0 } };
+  const storage = globalThis.localStorage, s = rt.sig(0);
   kept.clear(); persist.keep(s, 'count', 'n');
   let blocked = true;
-  globalThis.localStorage = { setItem(...args) { if (blocked) throw new Error('unavailable'); storage.setItem(...args); } };
-  const flush = () => { for (const f of rt.After) f(); };
+  globalThis.localStorage = { ...storage, setItem(...args) { if (blocked) throw new Error('unavailable'); storage.setItem(...args); } };
+  const flush = () => rt.commit(() => {});
+  const choose = v => rt.commit(() => rt.W(s, v));
   const warnings = () => rt.journal.filter(l => l.includes('persisted state count:') && l.includes('failed:'));
   try {
     flush(); expect(warnings()).toHaveLength(0);
-    s.n.v = 1; flush(); flush(); expect(warnings()).toHaveLength(1);
+    choose(1); flush(); expect(warnings()).toHaveLength(1);
     blocked = false; flush(); expect(kept.get('exact.state.count')).toBe('1');
-    blocked = true; s.n.v = 2; flush(); flush(); expect(warnings()).toHaveLength(2);
-    s.n.v = 3; flush(); flush(); expect(warnings()).toHaveLength(3);
+    blocked = true; choose(2); flush(); expect(warnings()).toHaveLength(2);
+    choose(3); flush(); expect(warnings()).toHaveLength(3);
     blocked = false; flush(); expect(kept.get('exact.state.count')).toBe('3');
   } finally { globalThis.localStorage = storage; }
 });

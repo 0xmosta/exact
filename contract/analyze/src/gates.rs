@@ -205,7 +205,9 @@ fn change_cycles(c: &Component) -> Vec<AnalyzeError> {
                     out.insert(target);
                     sends.insert(target);
                 }
-                Stmt::Assign { target, .. } | Stmt::Refresh { target, .. } => {
+                Stmt::Assign { target, .. }
+                | Stmt::Forget { target, .. }
+                | Stmt::Refresh { target, .. } => {
                     out.insert(target);
                 }
                 Stmt::If {

@@ -326,7 +326,7 @@ pub fn free_calls(file: &File) -> BTreeSet<crate::Span> {
                     out.extend(args);
                     statements(body, out);
                 }
-                Stmt::Refresh { .. } => {}
+                Stmt::Forget { .. } | Stmt::Refresh { .. } => {}
             }
         }
     }

@@ -134,7 +134,9 @@ fn scrub_design(input: &std::path::Path, text: &str) -> ExitCode {
         eprintln!("{}: no design, or the text unreadable", input.display());
         return ExitCode::from(1);
     };
-    match contract::with_design_text(&path, text, || contract::compile_path_all(input, false)) {
+    match contract::with_design_text(&path, text, || {
+        contract::compile_web_js(input, None, None, false).0
+    }) {
         Ok((plan, _)) => {
             let _every = modes::every(true);
             println!("{}", modes::design(&plan));
@@ -159,7 +161,7 @@ fn frame_designs(input: &std::path::Path, request: &serde_json::Value) -> serde_
             let path = contract::design_path(input)?;
             let entry = std::path::Path::new(frame["entry"].as_str()?);
             let (result, _) = contract::with_design_text(&path, text.into(), || {
-                contract::compile_frame_with_warnings(input, entry, false)
+                contract::compile_web_js(input, None, Some(entry), false)
             });
             return result.ok().map(|(plan, _)| {
                 let _ = exact_runner::bridge::role_overrides(&plan);
@@ -222,7 +224,7 @@ fn design_serve(input: &std::path::Path) -> ExitCode {
         let key = request["key"].as_str().unwrap_or_default().to_string();
         if held.as_ref().is_none_or(|(k, ..)| *k != key) {
             held = None;
-            match contract::compile_path_all(input, false) {
+            match contract::compile_web_js(input, None, None, false).0 {
                 Ok((plan, _)) => {
                     let tokens = exact_runner::design::tokens(&plan);
                     let digest = format!(
@@ -513,12 +515,13 @@ fn main() -> ExitCode {
         eprintln!("--frame requires the owning app.contract as input");
         return ExitCode::from(2);
     }
-    let compile = || match (frame.as_deref(), app.as_deref()) {
-        (Some(frame), _) => contract::compile_frame_with_warnings(path, frame, true),
-        (None, Some(app)) => {
-            contract::compile_path_in_app_with_warnings(path, std::path::Path::new(app), true)
-        }
-        (None, None) => contract::compile_path_all_with_warnings(path, true),
+    let compile = || {
+        contract::compile_web_js(
+            path,
+            app.as_deref().map(std::path::Path::new),
+            frame.as_deref(),
+            true,
+        )
     };
     // The dev loop watches every package the Contract reads (LLP 1091 D10),
     // even when this compile fails: the fix may be in the library.
@@ -817,6 +820,18 @@ fn main() -> ExitCode {
             }
             if out_files.motion {
                 let _ = std::fs::write(dir.join("motion.flag"), "");
+            }
+            let forget = dir.join("forget.flag");
+            if out_files.forget {
+                if let Err(e) = std::fs::write(&forget, "") {
+                    eprintln!("{}: {e}", forget.display());
+                    return ExitCode::from(1);
+                }
+            } else if let Err(e) = std::fs::remove_file(&forget) {
+                if e.kind() != std::io::ErrorKind::NotFound {
+                    eprintln!("{}: {e}", forget.display());
+                    return ExitCode::from(1);
+                }
             }
             if out_files.editor {
                 let _ = std::fs::write(dir.join("editor.flag"), "");

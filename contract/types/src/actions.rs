@@ -211,6 +211,13 @@ impl Cx<'_, '_> {
                     }
                 }
             }
+            Stmt::Forget { target, span } => {
+                if c.persist.iter().any(|p| p.name == *target) {
+                    return Ok(());
+                }
+                let target = contract_syntax::inline::calls::shown(target);
+                return err("type-forget-state", format!("`forget {target}` requires a root state declared `persist` or `persist window`"), *span);
+            }
             Stmt::Command { name, args, span } => {
                 // A native module's send that answers nothing (LLP 1133.004
                 // D5): its one options record, as a `send`'s arguments are.
@@ -376,7 +383,7 @@ fn read_too_early(stmt: &Stmt, scope: &Scope, lets: &Lets<'_>) -> Option<TypeErr
         Stmt::If { cond: e, .. } | Stmt::Match { subject: e, .. } => {
             names(e, &mut Vec::new(), &mut reads)
         }
-        Stmt::Refresh { .. } => {}
+        Stmt::Forget { .. } | Stmt::Refresh { .. } => {}
     }
     reads.into_iter().find_map(|(name, span)| {
         let (_, at) = lets.later.iter().find(|(n, _)| *n == name)?;

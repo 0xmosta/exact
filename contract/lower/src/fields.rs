@@ -15,6 +15,8 @@ pub enum Profile {
     /// The web and native GUI hosts.
     #[default]
     Web,
+    /// A GUI plan for the web JS executor.
+    WebJs,
     /// The terminal host (LLP 1101).
     Terminal,
     /// An app's watchOS entry (LLP 1126.002 D4): a GUI plan that the watch's

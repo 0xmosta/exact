@@ -92,7 +92,7 @@ pub(super) fn called_for_value(stmt: &Stmt, scope: &Scope, shapes: &Shapes) -> O
             Vec::new()
         }
         Stmt::Send { args, .. } | Stmt::Command { args, .. } => args.iter().collect(),
-        Stmt::Call { .. } | Stmt::Refresh { .. } => Vec::new(),
+        Stmt::Call { .. } | Stmt::Forget { .. } | Stmt::Refresh { .. } => Vec::new(),
     };
     exprs.into_iter().find_map(|e| {
         let (name, span) = inside(e, scope, shapes)?;
@@ -368,6 +368,7 @@ fn has_call(body: &[Stmt]) -> bool {
         Stmt::Match { some, none, .. } => has_call(&some.1) || has_call(none),
         Stmt::Let { .. }
         | Stmt::Assign { .. }
+        | Stmt::Forget { .. }
         | Stmt::Command { .. }
         | Stmt::Send { .. }
         | Stmt::Refresh { .. } => false,

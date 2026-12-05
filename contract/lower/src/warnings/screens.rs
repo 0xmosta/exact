@@ -526,7 +526,7 @@ fn choice(node: &Node) -> Vec<(Option<&Expr>, &[Node])> {
 fn assigned(body: &[Stmt], out: &mut BTreeSet<String>) {
     for s in body {
         match s {
-            Stmt::Assign { target, .. } => {
+            Stmt::Assign { target, .. } | Stmt::Forget { target, .. } => {
                 out.insert(target.clone());
             }
             Stmt::If {

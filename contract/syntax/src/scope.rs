@@ -653,7 +653,7 @@ impl Rewriter<'_> {
                     self.rename_source(source, *span);
                     self.exprs(args)?
                 }
-                Stmt::Refresh { .. } => {}
+                Stmt::Forget { .. } | Stmt::Refresh { .. } => {}
                 Stmt::If {
                     cond,
                     then,

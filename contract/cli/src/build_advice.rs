@@ -1,8 +1,10 @@
 //! Compilation and advice share a loaded program while retaining separate diagnostics.
 
 use crate::{
-    app_root, compile_loaded, read_source, sources, surface, CompileError, SurfaceFindings, Warned,
+    app_root, compile_loaded, compile_path_warned, read_source, sources, surface, CompileError,
+    SurfaceFindings, Warned,
 };
+use contract_lower::Profile;
 use contract_syntax::File;
 use std::path::Path;
 
@@ -46,6 +48,43 @@ pub fn web_only_line(first: &str, count: usize) -> String {
     )
 }
 
+/// Compile a web JS entry with warnings, using its frame or owning app when supplied.
+pub fn compile_web_js(
+    path: &Path,
+    app: Option<&Path>,
+    frame: Option<&Path>,
+    mapped: bool,
+) -> Warned {
+    let app = app.filter(|_| frame.is_none());
+    compile_path_all_warned_with(path, app, mapped, true, frame, Profile::WebJs)
+}
+
+pub(super) fn compile_path_all_warned_with(
+    path: &Path,
+    app: Option<&Path>,
+    mapped: bool,
+    surfaces: bool,
+    frame: Option<&Path>,
+    profile: Profile,
+) -> Warned {
+    let mut warned = Vec::new();
+    let result = read_source(path).map_err(|e| vec![e]).and_then(|src| {
+        compile_path_warned(
+            path,
+            &src,
+            mapped,
+            surfaces,
+            profile,
+            Some(&mut warned),
+            frame,
+            None,
+            app,
+        )
+    });
+    warned.sort_by_key(warning_rank);
+    (result, warned)
+}
+
 type Found<T> = Result<T, Vec<CompileError>>;
 
 /// A compilation and the CLI's independent surface and clock advice.
@@ -72,7 +111,7 @@ pub struct Advised {
 pub fn compile_path_advised(
     path: &Path,
     mapped: bool,
-    profile: contract_lower::Profile,
+    profile: Profile,
     warning_limit: usize,
 ) -> Advised {
     let mut refused = sources::Refused::default();
@@ -102,16 +141,12 @@ pub fn compile_path_advised(
         (Err(refused.errors.clone()), Vec::new())
     };
     let mut warnings = Vec::new();
-    match profile {
-        contract_lower::Profile::Terminal => {
-            let unadmitted = crate::terminal::check(&file).err().unwrap_or_default();
-            warnings.extend(unadmitted.into_iter().map(|e| CompileError {
-                pass: "warning",
-                ..sources.resolve(e)
-            }));
-        }
-        // What the watch does not admit is a refusal, in `crate::compile_watch`.
-        contract_lower::Profile::Web | contract_lower::Profile::Watch => {}
+    if profile == Profile::Terminal {
+        let unadmitted = crate::terminal::check(&file).err().unwrap_or_default();
+        warnings.extend(unadmitted.into_iter().map(|e| CompileError {
+            pass: "warning",
+            ..sources.resolve(e)
+        }));
     }
     let selection = contract_lower::WarningSelection::new(
         warning_limit,
@@ -211,12 +246,8 @@ mod tests {
         )
         .unwrap();
 
-        let advised = compile_path_advised(
-            &path,
-            false,
-            contract_lower::Profile::Web,
-            contract_lower::MAX_WARNINGS,
-        );
+        let advised =
+            compile_path_advised(&path, false, Profile::Web, contract_lower::MAX_WARNINGS);
         assert!(advised.compiled.0.is_ok());
         let surfaces = advised.surfaces.unwrap();
         assert_eq!(surfaces.newer, None);
@@ -239,7 +270,7 @@ mod tests {
         ] {
             std::fs::write(&path, source).unwrap();
             sources::LOADS.with(|loads| loads.set(0));
-            let advised = compile_path_advised(&path, true, contract_lower::Profile::Web, contract_lower::MAX_WARNINGS);
+            let advised = compile_path_advised(&path, true, Profile::Web, contract_lower::MAX_WARNINGS);
             assert_eq!(sources::LOADS.with(|loads| loads.get()), 1);
             let (compiled, warnings) = crate::compile_path_all_warned(&path, true);
             assert_eq!(diagnostics(&warnings), diagnostics(&advised.compiled.1));

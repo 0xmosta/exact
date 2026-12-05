@@ -80,15 +80,20 @@ impl<'a> Walk<'a> {
                 // or send changes (`rereads.rs`), so its facts stay on the
                 // path: a chain over `phase` steps once an action, behind a
                 // call as in the body.
-                Stmt::Assign { target, expr, span } => {
-                    self.reads(expr, guard, &Guard::new(), written, bound);
+                Stmt::Assign { target, span, .. } | Stmt::Forget { target, span } => {
+                    let fields = if let Stmt::Assign { expr, .. } = stmt {
+                        self.reads(expr, guard, &Guard::new(), written, bound);
+                        copied(target, expr)
+                    } else {
+                        None
+                    };
                     written.entry(target).or_default().push(Write {
                         frame: self.frame.0,
                         span: *span,
                         guard: guard.clone(),
                         call: self.frame.1,
                         top: self.top,
-                        fields: copied(target, expr),
+                        fields,
                     });
                 }
                 Stmt::Command { args, .. } => {

@@ -232,7 +232,7 @@ impl VisitSpans for crate::DragLeg {
 record_variants! {
     Stmt {
         Let { name, expr, span }, Assign { target, expr, span }, Command { name, args, span },
-        Send { target, source, args, span }, Refresh { target, span },
+        Send { target, source, args, span }, Refresh { target, span }, Forget { target, span },
         If { cond, then, otherwise, span }, Match { subject, some, none, span },
         Call { action, args, body, authored, curried, binding, span },
     }

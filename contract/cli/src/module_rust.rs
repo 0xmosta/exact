@@ -16,9 +16,11 @@ use std::collections::BTreeMap;
 use std::fmt::Write;
 use std::path::Path;
 
-/// Generate the module bindings for a Contract entry.
+/// Generate the module bindings for a Contract entry, from the plan
+/// [`crate::compile_path_for_rust`] compiles for `contract rust`.
 pub fn module_rust_path(path: &Path) -> Result<String, String> {
-    let plan = crate::compile_path(path).map_err(|e| e.to_string())?;
+    let (plan, _) =
+        crate::compile_path_for_rust(path).map_err(|mut all| all.swap_remove(0).to_string())?;
     module_rust(&plan).map_err(|e| format!("{}: {e}", path.display()))
 }
 

@@ -61,7 +61,7 @@ fn pushed_block<'a>(body: &'a [Stmt], nav: &str, scope: &mut Bound<'a>, out: &mu
                     selects(a, nav, scope, out);
                 }
             }
-            Stmt::Refresh { .. } => {}
+            Stmt::Forget { .. } | Stmt::Refresh { .. } => {}
             Stmt::Call { body, .. } => pushed_block(body, nav, scope, out),
             Stmt::If {
                 cond,

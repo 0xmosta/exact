@@ -59,12 +59,17 @@ impl<'a> Walk<'a> {
                     self.reads(expr, guard, &Guard::new(), written, bound);
                     bound.push(name);
                 }
-                Stmt::Assign { target, expr, span } => {
-                    self.reads(expr, guard, &Guard::new(), written, bound);
+                Stmt::Assign { target, span, .. } | Stmt::Forget { target, span } => {
+                    let fields = if let Stmt::Assign { expr, .. } = stmt {
+                        self.reads(expr, guard, &Guard::new(), written, bound);
+                        copied(target, expr)
+                    } else {
+                        None
+                    };
                     written.entry(target).or_default().push(Write {
                         span: *span,
                         guard: guard.clone(),
-                        fields: copied(target, expr),
+                        fields,
                     });
                 }
                 Stmt::Command { args, .. } | Stmt::Send { args, .. } => {

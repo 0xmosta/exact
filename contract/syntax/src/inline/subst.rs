@@ -349,6 +349,10 @@ pub(super) fn subst_stmts(
                 expr: subst_expr(expr, s),
                 span: *span,
             },
+            Stmt::Forget { target, span } => Stmt::Forget {
+                target: names.get(target).cloned().unwrap_or_else(|| target.clone()),
+                span: *span,
+            },
             Stmt::Command { name, args, span } => Stmt::Command {
                 name: name.clone(),
                 args: args.iter().map(|a| subst_expr(a, s)).collect(),
@@ -490,6 +494,7 @@ fn occurs(e: &Expr, name: &str) -> bool {
 pub(super) fn stmt_occurs(st: &Stmt, name: &str) -> bool {
     match st {
         Stmt::Assign { target, expr, .. } => target == name || occurs(expr, name),
+        Stmt::Forget { target, .. } => target == name,
         Stmt::Let { name: n, expr, .. } => n == name || occurs(expr, name),
         Stmt::Command { args, .. } | Stmt::Send { args, .. } => {
             args.iter().any(|a| occurs(a, name))

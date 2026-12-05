@@ -111,7 +111,7 @@ export function devSignal(name, initial, type, declared, router = false) {
   const carried = !!(kept && (router || shape(kept[1], declared)));
   const value = carried ? (router ? carryRouter(decode(kept[2]), launchLocation()) : decode(kept[2])) : initial;
   const out = sig(value, type, stringSlotName(type, name)); out.n.devName = name; out.n.devType = declared;
-  if (carried && (kept[3] === 0 || kept[3] === 1 || typeof kept[3] === 'string')) out.n.devPersistCarried = kept[3];
+  if (carried && kept.length > 3) out.n.devPersistCarried = kept[3];
   if (name.includes('@')) { Panels.live.add(out); Panels.used.add(name); }
   return out;
 }

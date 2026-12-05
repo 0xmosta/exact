@@ -165,7 +165,7 @@ impl Walker<'_> {
                 Stmt::Let { name, expr, .. } => {
                     self.lets.insert(name.clone(), expr.clone());
                 }
-                Stmt::Assign { target, .. } => {
+                Stmt::Assign { target, .. } | Stmt::Forget { target, .. } => {
                     let slot = target.split(['.', '[']).next().unwrap_or(target);
                     self.assigned.insert(slot.to_owned());
                 }

@@ -179,6 +179,7 @@ fn walk(root: &Component, body: &[Stmt], next: &mut Vec<usize>, out: &mut Vec<(S
                 walk(root, body, next, out);
             }
             Stmt::Let { .. } | Stmt::Assign { .. } | Stmt::Refresh { .. } => {}
+            Stmt::Forget { .. } => {}
         }
     }
 }

@@ -285,7 +285,7 @@ impl Counts<'_> {
                     }
                     self.stmts(body, &scope, chosen);
                 }
-                Stmt::Refresh { .. } => {}
+                Stmt::Forget { .. } | Stmt::Refresh { .. } => {}
             }
         }
     }

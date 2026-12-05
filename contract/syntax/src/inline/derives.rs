@@ -495,7 +495,7 @@ pub(super) fn read_outside_derives(c: &Component) -> BTreeSet<&str> {
                     args.iter().for_each(|a| expr(a, out));
                     stmts(body, out);
                 }
-                Stmt::Refresh { .. } => {}
+                Stmt::Forget { .. } | Stmt::Refresh { .. } => {}
                 Stmt::If {
                     cond,
                     then,

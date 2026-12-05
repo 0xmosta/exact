@@ -473,6 +473,7 @@ impl<'a> RootIndex<'a> {
                     self.index_stmts(body, lexical, guard);
                 }
                 Stmt::Command { .. } | Stmt::Send { .. } | Stmt::Refresh { .. } => {}
+                Stmt::Forget { .. } => {}
             }
         }
         for (name, prev) in saved.into_iter().rev() {

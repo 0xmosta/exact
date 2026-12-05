@@ -170,7 +170,7 @@ pub fn check_and_resolve_test_substitutes(
     let plan = match compiled {
         Some(plan) => plan,
         None => {
-            built = crate::compile_path(path).map_err(|e| vec![e])?;
+            built = crate::compile_web_js(path, None, None, false).0?.0;
             &built
         }
     };

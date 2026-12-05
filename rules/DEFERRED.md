@@ -2204,6 +2204,11 @@ move copies (F21); Mail's swipe (F18) is the tail call, once the docs say so.
 Take: none offered. Still refused: recursion, a return value, and an action
 passed as an argument.
 
+**Admitted (Charlie, 2026-12-05, waiver, #2792):** `forget <slot>` in an action
+removes the stored value of a root `persist` or `persist window` state and restores
+its initial value in the same commit (LLP 1018 D2). The web JS target supports
+the statement. Runner hosts refuse it until they support the same behavior.
+
 **Motion** — **in v1**, in the LLP 1002 shape: CSS's `transition` model. Targets
 are kernel style rows (`translate`, `scale`, `rotate`, `opacity`); a `transition`
 row on the node says how they get there; the web host emits it as CSS and does

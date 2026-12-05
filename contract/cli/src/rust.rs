@@ -115,7 +115,7 @@ pub fn compile_path_for_rust(
         sources,
         false,
         false,
-        contract_lower::Profile::Web,
+        contract_lower::Profile::WebJs,
         None,
         None,
         &mut refused,

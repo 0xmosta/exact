@@ -535,8 +535,10 @@ More: docs/recipes/dates-and-days.md, docs/recipes/timers.md
 ## persist: keep a setting across launches
 names: persisted, remember, localStorage, AsyncStorage, UserDefaults
 
-A root `state` that ends in `persist` is read before the first frame and saved after every
-change (the page's `localStorage`, `UserDefaults` on Apple): no data module, grant or JSON.
+The host reads a root `state` declared `persist` from storage before the first frame.
+On the web JS target, an unsaved state starts writing to storage when a commit
+first leaves it at a different value. Once saved, a return to the initial value
+is also saved.
 
 ```contract
 component App
@@ -555,6 +557,17 @@ component App
   data, kept by a source (docs/recipes/files-and-grants.md). Only the root's state
   persists, keyed by its name. A test's `reload` relaunches on the same store; a drive
   keeps it across runs with the same `--storage s1` (on the web, with `--keep-storage` too).
+
+More: docs/recipes/persisted-setting.md
+
+## forget: reset a remembered setting
+
+On the web JS target, `forget <slot>` removes the stored value of a root state
+declared `persist` or `persist window`. The action restores the state's initial
+value in the same commit. The key stays absent until a commit leaves the state
+at a different storable value. A tab that sees a shared key's removal restores
+its own initial value. Runner hosts refuse the statement at build time
+(LLP 1018 D2).
 
 More: docs/recipes/persisted-setting.md
 
@@ -981,7 +994,7 @@ component App
 ## action: what a press, an input or a key does
 names: state, useState, handler, onClick, onPress, onChange, setState, reducer
 
-`action name(params)` over indented statements: `x = expr` on its own state, `let`, `send`, `refresh`,
+`action name(params)` over indented statements: `x = expr` on its own state, `let`, `send`, `refresh`, `forget`,
 `if`/`else`, `match`, a host command, or a call of another action. No loops, awaits or returns; the
 writes commit together. An event passes the arguments the handler captured, then its payload:
 `press=add(1)`, `input=edit` (the new text), `change=toggle(i.id)` (the new bool).

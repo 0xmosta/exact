@@ -1,9 +1,9 @@
 # Recipe: a remembered setting
 
 A setting the app keeps across launches — a tip percentage, °C or °F — is a root
-`state` that ends in `persist` (LLP 1116 D5). There is no data module, grant or
-JSON to write: the runner reads the store before the first frame and writes it
-after every commit that changes the state.
+`state` that ends in `persist` (LLP 1116 D5). The host reads the stored choice
+before the first frame. On the web JS target, an unsaved setting starts writing
+to storage when a commit first leaves it at a different value.
 
 ```contract
 component App
@@ -28,9 +28,8 @@ component App
           text "°F"
 ```
 
-Each test in `app.test.contract` gets its own store. A leading `stored` line
-puts a JSON value in it before the first frame, so you can test an upgrade from
-an earlier build. On `reload` the app reads whatever the test has saved.
+Each test in `app.test.contract` has its own store. `stored` seeds a JSON
+value before the first frame. `reload` reads the saved value.
 
 ```contract-test
 test "an upgrade keeps the earlier choice"
@@ -47,20 +46,20 @@ test "a fresh install starts from the declared values"
   expect state units == "C"
 ```
 
-Run it with `bun exact.mjs test web` (or `test ios`, `test linux`). To see it by
-hand, drive twice with the same store: `bun exact.mjs agent web --storage s1 "tap
-tip-20"`, then `bun exact.mjs agent web --storage s1 --keep-storage state` shows `tipPercent:
-20`. A drive without `--storage` starts from the declared values and keeps nothing
-past the drive.
+Run `bun exact.mjs test web` (or `test ios`, `test linux`). To drive by hand,
+use `bun exact.mjs agent web --storage s1 "tap tip-20"` followed by
+`bun exact.mjs agent web --storage s1 --keep-storage state`. A drive without
+`--storage` starts from the initial values.
 
 What to know:
 
-- **The first frame.** A kept value of the state's type replaces the declared one.
-  A missing value keeps the declared one, and so does a value of another shape
-  (the state's type changed) or an enum member the app dropped; `logs` names
-  either.
+- **The first frame.** A compatible saved value replaces the initial value.
+  If the value has the wrong type or names a dropped enum member, `logs` says so.
 - **Where.** The page's `localStorage`, Apple's `UserDefaults`, or a Linux file.
   Renaming the state forgets its value.
+- **Reset a choice.** On the web JS target, `forget units` in an action removes
+  the stored value and restores the initial value in the same commit. Other
+  tabs restore their own initial values when they see the removal.
 - **Only small settings.** A number, string, `enum<…>` or bool, or an
   option or list of one, at most 16 KB as JSON. `persist` on a record or a list
   of records is refused (`type-persist-type`): keep app data in a source. A child

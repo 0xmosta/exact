@@ -117,7 +117,7 @@ fn walk_stmts(ss: &mut [Stmt], f: &mut dyn FnMut(&mut Expr, Role) -> bool) -> bo
             Stmt::Send { args, .. } | Stmt::Call { args, .. } => {
                 args.iter_mut().any(|a| walk_expr(a, Role::Plain, f))
             }
-            Stmt::Refresh { .. } => false,
+            Stmt::Forget { .. } | Stmt::Refresh { .. } => false,
             Stmt::If {
                 cond,
                 then,

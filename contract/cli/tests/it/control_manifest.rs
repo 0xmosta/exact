@@ -274,6 +274,34 @@ fn a_face_whose_tool_captures_is_pointed_at_controls() {
     face("glance").unwrap_or_else(|e| panic!("an activity alone is no capture: {e}"));
 }
 
+#[test]
+fn a_face_cannot_start_capture_through_a_forgotten_task_gate() {
+    let source = SOURCE
+        .replace(
+            "state on = false",
+            "state on = false persist\n  task mic when not on\n    after(1, capture)",
+        )
+        .replace("on = not on", "forget on");
+    let app = App::with("reset-capture", &source, &["media-capture", "recording"]);
+    std::fs::write(
+        app.0.join("app.json"),
+        json!({
+            "app": { "id": "com.exact.controls", "name": "Controls" },
+            "intents": { "tools": { "plain": { "title": "Go", "doors": ["web"] } } }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let (result, _) = contract::compile_web_js(&app.0.join("app.contract"), None, None, false);
+    let Err(errors) = result else {
+        panic!("capture face was admitted")
+    };
+    assert!(
+        errors.iter().any(|e| e.id == "intents-capture-face"),
+        "{errors:?}"
+    );
+}
+
 const SPEECH: &str = r#"use startSpeechRecognition, SpeechRecognitionInfo from "@exact/speech-recognition"
 use requestScreenRecording, ScreenRecordingStatus from "@exact/screen-capture"
 

@@ -1200,11 +1200,12 @@ impl Translator<'_> {
                         .to_string();
                     let args = self.popn(x.args[1] as usize)?;
                     self.flush();
-                    // The app's chosen language lands with the action's
-                    // writes (chosen.js, imported by a plan that runs it).
-                    if name == "setLocale" {
-                        self.out
-                            .push_str(&format!("$setLocale({});", args.join(",")));
+                    // The app's chosen language (chosen.js) and a reset (persist.js)
+                    // land with the action's writes, imported by a plan that runs them.
+                    if name == "setLocale" || name == "@forget" {
+                        let f = name.trim_start_matches('@');
+                        self.out.push_str(&format!("${f}({});", args.join(",")));
+                        self.uses.commands.insert(name);
                     } else {
                         self.uses.commands.insert(name.clone());
                         let c = self.uses.rt("C");

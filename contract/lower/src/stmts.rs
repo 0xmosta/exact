@@ -71,6 +71,17 @@ impl Lowerer<'_> {
                 expr::compile(self, asm, expr, scope, locals)?;
                 asm.store_slot(self.slot_named(target));
             }
+            Stmt::Forget { target, span } => {
+                if self.profile != crate::Profile::WebJs {
+                    return crate::err(
+                        "lower-forget-host",
+                        format!("`forget {target}` requires the web JS target"),
+                        *span,
+                    );
+                }
+                asm.str(self.b.str(target));
+                asm.command(self.b.str("@forget"), 1);
+            }
             Stmt::Send {
                 target,
                 source,

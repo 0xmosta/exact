@@ -28,7 +28,7 @@ component App
     draft = v
   action add
     added = draft.trim()
-  action forget
+  action removeAddress
     added = ""
   action toggle(id: string, bri: number, on: bool)
     send changed = setLight(id, on, bri)
@@ -66,7 +66,7 @@ component App
         button press=add testId="add"
           text "Add"
       if added != ""
-        button press=forget testId="forget"
+        button press=removeAddress testId="forget"
           text `Forget ${added}`
       button press=retry testId="retry"
         text "Try again"

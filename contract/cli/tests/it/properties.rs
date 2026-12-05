@@ -418,6 +418,7 @@ fn suggestion_values_refuse_host_parameters_resets_and_fractional_or_shadowed_bu
         ("component App\n  state n = 0\n  action a\n    n = round(0 / 0)\n", "expect state n whole", "whole"),
         ("component App\n  state n = 0\n  action a(v: number)\n    n = v\n  view\n    input timeupdate=a\n", "expect state n in 0 1", "set"),
         ("component App\n  state ready = false\n  action a\n    ready = true\n  action b\n    ready = false\n", "expect state ready stays true", "stays"),
+        ("component App\n  state ready = false persist\n  action a\n    ready = true\n  action b\n    forget ready\n", "expect state ready stays true", "stays"),
         ("component App\n  state n = -0\n", "expect state n in 0", "set"),
     ] {
         let file = contract_syntax::parse(source).unwrap();
@@ -426,6 +427,22 @@ fn suggestion_values_refuse_host_parameters_resets_and_fractional_or_shadowed_bu
         let result = contract_analyze::check_suggestions(&expanded, &file, &p);
         assert!(matches!(&result[0], contract::SuggestionCheck::Drop { rule: r, .. } if *r == rule), "{source}: {result:?}");
     }
+}
+
+#[test]
+fn suggestion_frames_count_forget_as_a_write() {
+    let file = contract_syntax::parse(
+        "component App\n  state theme = \"light\" persist\n  state count = 0\n  action reset\n    count = 0\n    forget theme\n",
+    ).unwrap();
+    let expanded = contract_syntax::expand(&file).unwrap();
+    let p = contract::properties("after \"reset\" \"frame\"\n  only writes count\n").unwrap();
+    assert_eq!(
+        contract_analyze::check_suggestions(&expanded, &file, &p),
+        [contract::SuggestionCheck::Widen(vec![
+            "count".into(),
+            "theme".into()
+        ])]
+    );
 }
 
 #[test]

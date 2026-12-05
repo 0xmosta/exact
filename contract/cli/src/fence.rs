@@ -582,7 +582,7 @@ impl<'a> Fence<'a> {
                         }
                     }
                 }
-                Stmt::Refresh { target, .. } => {
+                Stmt::Forget { target, .. } | Stmt::Refresh { target, .. } => {
                     if let Some((read, _)) = on {
                         out.push(Flow::Fed(target, read, Some(action)));
                     }

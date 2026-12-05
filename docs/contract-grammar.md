@@ -414,13 +414,13 @@ section       = "props" block(field)
               | "inject" block(field)
               | "provide" block(provider)
               | "slot" NL
-              | "state" IDENT [ ":" type ] "=" expr [ "persist" ] NL
+              | "state" IDENT [ ":" type ] "=" expr [ "persist" [ "window" ] ] NL
               | "derive" IDENT "=" expr NL
               | resource | mutation | action | task | sequence
               | "members" STRING NL
               | "view" block(node) ;
 members-block = "members" IDENT block(member) ;
-member        = "state" IDENT [ ":" type ] "=" expr [ "persist" ] NL
+member        = "state" IDENT [ ":" type ] "=" expr [ "persist" [ "window" ] ] NL
               | "derive" IDENT "=" expr NL
               | resource | mutation | action | task | sequence ;
 provider      = FIELD [ "=" expr ] NL ;
@@ -447,6 +447,7 @@ statement     = IDENT "=" expr NL
               | "let" IDENT "=" expr NL
               | "send" IDENT "=" source-call NL
               | "refresh" IDENT NL
+              | "forget" IDENT NL
               | IDENT "(" [ arguments ] ")" NL
               | if
               | statement-match ;
@@ -4290,6 +4291,13 @@ Syntax is only the first layer. In particular:
   `type-persist-child`, a derive `syntax-persist-derive`.
   `persist window` uses the same types and limit and restores the value in the
   window that saved it. A fresh window uses the initializer.
+  On the web JS target, `forget <slot>` in an action removes the stored value
+  of a root `persist` or `persist window` state and restores its initial value
+  in that commit (LLP 1018 D2). The key stays absent until a commit leaves the
+  state at a different storable value.
+  Each tab that sees a shared key's removal restores its own initial value.
+  Runner hosts refuse `forget` at build time (`lower-forget-host`), and so
+  does `contract build`, which checks the plan they run.
 - An action sends one mutation at most once on any path: a second send forgets
   the first's reply (LLP 1016 D5), so it is `analyze-send-twice` — unless the
   mutation is `queue`, whose sends each wait their turn (LLP 1092 D6), or

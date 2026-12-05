@@ -534,7 +534,7 @@ fn lower_with_sites(
             plan.surface = match profile {
                 Profile::Terminal => "terminal",
                 // The watch runs the GUI's runner and kernel.
-                Profile::Web | Profile::Watch => "gui",
+                Profile::Web | Profile::WebJs | Profile::Watch => "gui",
             }
             .into();
             Ok((plan, l.sites))

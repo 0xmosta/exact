@@ -467,6 +467,13 @@ impl<'a> Facts<'a> {
                     site: format!("action `{action}` at {span}"),
                     unchanged: matches!(expr, Expr::Ident(n, _) if n == target && !env.contains_key(n)),
                 }),
+                Stmt::Forget { target, span } => writes.push(Write {
+                    target: target.clone(),
+                    value: self.root.states.iter().find(|s| s.name == *target)
+                        .map_or(Value::Unknown, |s| self.expr(&s.expr, &Env::new())),
+                    site: format!("forget in `{action}` at {span}"),
+                    unchanged: false,
+                }),
                 Stmt::Send { target, span, .. } => writes.push(Write {
                     target: target.clone(), value: Value::Unknown,
                     site: format!("send in `{action}` at {span}"), unchanged: false,

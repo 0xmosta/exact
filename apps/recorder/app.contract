@@ -73,7 +73,7 @@ component Recorder
   mutation shown as shape ActivityHandle then capture
   mutation pressOpened as shape MediaStream then pressArm
   mutation pressStarted as shape MediaRecorderInfo then pressBegun
-  mutation ended as shape ActivityHandle then forget
+  mutation ended as shape ActivityHandle then clearActivity
   mutation allowed as shape NotificationStatus refreshes notify
   derive recording = recorderId != ""
   derive visibleTakes = library.takes.filter(t => t.name != takeName)
@@ -153,7 +153,7 @@ component Recorder
   action dismiss
     if activityId != ""
       send ended = endActivity(activityId, RecordingState(label="", startedAt=0), "immediate")
-  action forget
+  action clearActivity
     activityId = ""
   // Supersedes the microphone's request, whatever stage it is at.
   action cancelRecord

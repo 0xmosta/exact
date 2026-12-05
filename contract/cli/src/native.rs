@@ -1009,7 +1009,7 @@ fn check_modules(
     if roster.0.iter().any(|(_, hosts)| hosts.is_some()) {
         let other = match profile {
             contract_lower::Profile::Terminal | contract_lower::Profile::Watch => true,
-            contract_lower::Profile::Web => {
+            contract_lower::Profile::Web | contract_lower::Profile::WebJs => {
                 app_root.join("terminal.contract").is_file() || manifest.json.get("watch").is_some()
             }
         };
