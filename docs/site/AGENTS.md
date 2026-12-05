@@ -99,10 +99,13 @@ test, the platform checks, the feedback step and what to report.
 ## Search
 
 The search dialog (Cmd+K) asks the Algolia app and index in `constants/search.ts` with its
-search-only key, so it works the same locally and on the deployed site. As on docs.expo.dev,
-the index is the Algolia Crawler's: it crawls the deployed site from `sitemap.xml` on a schedule
-and writes DocSearch records (`hierarchy.lvl0` to `lvl6`, `content`, `url`), so nothing here
-holds a write key. Its configuration lives in the Algolia dashboard (Data sources, Crawler).
+search-only key, so it works the same locally and on the deployed site. The key allows only
+`search`, only on `exact_docs`, with 3000 queries an hour from one address and 20 hits a query
+(Algolia dashboard, API Keys). The dialog and the WebMCP tools ask for 20 hits at most, the key's
+cap. As on docs.expo.dev, the index is the Algolia Crawler's: it crawls the deployed site from
+`sitemap.xml` on a schedule and writes DocSearch records (`hierarchy.lvl0` to `lvl6`, `content`,
+`url`), so nothing here holds a write key. Its configuration lives in the Algolia dashboard (Data
+sources, Crawler).
 
 The dialog groups hits by `hierarchy.lvl0`, as docs.expo.dev groups its own by section: the
 reader's section first, then the others by name. A heading names the section's tab before the
