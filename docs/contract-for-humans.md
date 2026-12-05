@@ -615,11 +615,13 @@ component Items
 The `refreshes items` clause asks `items` again when the reply lands. To show the
 save before then, the data module exports an `overlay` for `loadItems` (the [agent
 guide](contract-for-agents.md#optimistic-writes-the-overlay) has the pattern).
-`then afterSave` runs a parameterless action in its own commit at the
-host's next clock advance, once for every answer that landed before it, so it
-reads the latest answer (the agent driver lands it at the end of the input
-that settled the answer). It does not run for a failure that brought no answer,
-and it must not send its own mutation. Do not use `then` as a general event queue.
+`then afterSave` runs an action in its own commit at the host's next clock
+advance. The agent driver runs it at the end of the input that settled the
+answer. The action may take one parameter of the mutation's answer type. It
+receives the last reply admitted before it runs, even if the slot has changed.
+A parameterless action can read the slot and is the form the web JS target
+supports. A failure without an answer runs no `then`. The action cannot send
+its own mutation.
 
 `pending(resourceOrMutation)` asks whether a request is in flight.
 `failed(resourceOrMutation)` asks whether its latest admitted request failed

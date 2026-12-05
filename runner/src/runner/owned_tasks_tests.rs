@@ -247,7 +247,7 @@ fn every_reconcile_refusal_restores_ownership() {
                 .unwrap()
                 .ticket;
             r.fulfill(detected, Outcome::Storage(vec![])).unwrap();
-            assert!(r.then_due.iter().any(|due| due.is_finite()));
+            assert!(r.then_due.iter().any(Option::is_some));
             // A parameter-reading body traps when evaluated without action arguments.
             let trap = r
                 .plan

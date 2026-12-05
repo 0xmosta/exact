@@ -299,12 +299,10 @@ theorem sendOwned_good {p : Program} {o : Oracle} {rows : List RowId} (s : Strin
       · trivial
     · simp only [throw, throwThe, MonadExceptOf.throw, GoodW]; exact ⟨trivial, by simp⟩
 
-/-- What a send of a child's mutation answers: its mutation's slot holds
-an answer of the mutation's shape. -/
+/-- A child's send returns a reply of the mutation's answer type. -/
 theorem sendOwned_ok {p : Program} {o : Oracle} {rows : List RowId} {s r}
     (h : sendOwned p o rows s = .ok r) :
-    r.1 = s.1 ∧ ∃ v, conforms p v (((p.mutations.find? (·.name == s.1)).map (·.ty)).getD .unknown) = true ∧
-      r.2.2 = .some v := by
+    r.1 = s.1 ∧ conforms p r.2.2 (((p.mutations.find? (·.name == s.1)).map (·.ty)).getD .unknown) = true := by
   obtain ⟨m, src, vs⟩ := s
   simp only [sendOwned] at h
   split at h
@@ -317,7 +315,7 @@ theorem sendOwned_ok {p : Program} {o : Oracle} {rows : List RowId} {s r}
     · next hc =>
       simp only [Except.pure_ok_iff] at h
       subst h
-      exact ⟨rfl, v, by simpa using hc, rfl⟩
+      exact ⟨rfl, by simpa using hc⟩
   · simp [throw, throwThe, MonadExceptOf.throw] at h
 
 /-- **An action is safe.** In a well-typed configuration whose slots are
@@ -365,7 +363,7 @@ theorem runAction_sound {p : Program} (hp : WellTyped p) {o c name args rows c' 
         let v ← o.ask src vs
         let ty := ((p.mutations.find? (·.name == m)).map (·.ty)).getD .unknown
         if !conforms p v ty then throw (Err.refused s!"mutation `{m}` answered with the wrong shape")
-        pure (m, Value.some v)) := by
+        pure (m, v)) := by
       refine mapM_goodW fun ⟨m, src, vs⟩ _ => GoodW.bind (ask_legit o src vs "") fun v _ => ?_
       dsimp only
       split
@@ -383,16 +381,16 @@ theorem runAction_sound {p : Program} (hp : WellTyped p) {o c name args rows c' 
     rw [he] at this; exact this
   next sent hsent =>
   -- Each of the instances' answers is of its mutation's slot type.
-  have hsentOK : ∀ w ∈ sent.map (fun (s : String × RowId × Value) => (s.1, s.2.2)),
+  have hsentOK : ∀ w ∈ sent.map (fun (s : String × RowId × Value) => (s.1, Value.some s.2.2)),
       conforms p w.2 (slotTy p w.1) = true := by
     intro w hw
     obtain ⟨r, hmem, rfl⟩ := List.mem_map.mp hw
     obtain ⟨s, hs, hf⟩ := mapM_mem hsent _ hmem
-    obtain ⟨hname, v, hconf, hv⟩ := sendOwned_ok hf
+    obtain ⟨hname, hconf⟩ := sendOwned_ok hf
     have hm := hsends _ (List.mem_filter.mp hs).1
     rw [← hname] at hconf
     obtain ⟨hty, md, hmd⟩ := slotTy_mutation hp.names (hname ▸ hm)
-    simp only [hty, hv, conforms]
+    simp only [hty, conforms]
     simpa using hconf
   split at h
   · have hfx : FxOK p fx := hexec
@@ -403,25 +401,27 @@ theorem runAction_sound {p : Program} (hp : WellTyped p) {o c name args rows c' 
     rw [unfit_typed hall] at h
     exact keep h (refusedS _)
   next hw =>
-  generalize hS : List.foldl _ c.slots (answered ++ fx.writes) = S at h
-  have hSeq : S = applyWrites c.slots (answered ++ fx.writes) := by rw [← hS]; rfl
+  let writes := answered.map (fun (m, v) => (m, Value.some v)) ++ fx.writes
+  generalize hS : List.foldl _ c.slots writes = S at h
+  have hSeq : S = applyWrites c.slots writes := by rw [← hS]; rfl
   subst hSeq
   simp only [Bool.not_eq_true', Bool.not_eq_false, List.all_eq_true] at hw
-  have hrow : ∀ w ∈ sent.map (fun (s : String × RowId × Value) => (s.1, s.2.2)) ++ fx.rowWrites,
+  have hrow : ∀ w ∈ sent.map (fun (s : String × RowId × Value) => (s.1, Value.some s.2.2)) ++ fx.rowWrites,
       conforms p w.2 (slotTy p w.1) = true := fun w hm => by
     rcases List.mem_append.mp hm with hm | hm
     · exact hsentOK w hm
     · exact hw w (List.mem_append_right _ hm)
-  have hkeys := applyWrites_keys c.slots (answered ++ fx.writes)
-  have hpres' : SlotsPresent p (applyWrites c.slots (answered ++ fx.writes)) := hpres.of_keys hkeys
+  have hkeys := applyWrites_keys c.slots writes
+  have hpres' : SlotsPresent p (applyWrites c.slots writes) := hpres.of_keys hkeys
   split at h
   · exact keep h (refusedS _)
   -- The slots after the commit, as `runAction_slotsOK` computes them.
-  have hok : SlotsOK p (applyWrites c.slots (answered ++ fx.writes)) := by
+  have hok : SlotsOK p (applyWrites c.slots writes) := by
     refine hc.slots.applyWrites fun w hw' => ?_
-    simp only [List.mem_append] at hw'
+    simp only [writes, List.mem_append] at hw'
     rcases hw' with hw' | hw'
-    · obtain ⟨⟨m, src, vs⟩, hmem, hf⟩ := mapM_mem hans w hw'
+    · obtain ⟨answer, hanswer, rfl⟩ := List.mem_map.mp hw'
+      obtain ⟨⟨m, src, vs⟩, hmem, hf⟩ := mapM_mem hans answer hanswer
       simp only [Except.bind_ok_iff] at hf
       obtain ⟨v, -, hf⟩ := hf
       split at hf
@@ -442,7 +442,7 @@ theorem runAction_sound {p : Program} (hp : WellTyped p) {o c name args rows c' 
   rw [hu] at hup
   obtain ⟨hst, hcm, hr⟩ := hup
   have hg : GoodW Strict (fun _ => True)
-      (gateStep p (applyWrites c.slots (answered ++ fx.writes)) st c.now c.timers (r.toOption.map (·.2) |>.getD []) (r.toOption.map (·.1) |>.getD [])) :=
+      (gateStep p (applyWrites c.slots writes) st c.now c.timers (r.toOption.map (·.2) |>.getD []) (r.toOption.map (·.1) |>.getD [])) :=
     gateStep_good hp (EnvGood.envOKE hp ⟨rfl, hok, hpres', RowsOK.nil, hst.1, hst.2⟩ hcm) hc.timers
   split at h
   · next e he => rw [he] at hg; exact keep h hg
@@ -657,7 +657,7 @@ theorem ConfigOK.withNow {p : Program} {c : Config} (hc : ConfigOK p c) (t : F64
 
 theorem ConfigOK.withArmed {p : Program} {c : Config} (hc : ConfigOK p c)
     (hpres : SlotsPresent p c.slots ∧ Complete p c.settled)
-    (ar : List (String × F64)) (t : F64) : ConfigOK p { c with armed := ar, now := t } :=
+    (ar : List (String × ArmedThen)) (t : F64) : ConfigOK p { c with armed := ar, now := t } :=
   ⟨hc.slots, .inl hpres, hc.settled, hc.store, hc.view, hc.timers⟩
 
 theorem ConfigOK.withSendRows {p : Program} {c : Config} (hc : ConfigOK p c)
@@ -708,9 +708,9 @@ theorem thenAction_exists {p : Program} (hp : WellTyped p) {a : String} (ha : a 
 
 /-- A `then`'s commit, from a well-typed configuration whose slots are
 present, is safe. -/
-theorem thenCommit_sound {p : Program} (hp : WellTyped p) {o c a args rows ls c' out}
+theorem thenCommit_sound {p : Program} (hp : WellTyped p) {o c a args rows ls reply c' out}
     (hc : ConfigOK p c) (hlive : SlotsPresent p c.slots ∧ Complete p c.settled)
-    (ha : a ∈ thenActions p) (h : thenCommit p o c a args rows ls = (c', out)) :
+    (ha : a ∈ thenActions p) (h : thenCommit p o c a args rows ls reply = (c', out)) :
     ConfigOK p c' ∧ OutcomeOK out := by
   simp only [thenCommit] at h
   split at h
@@ -718,9 +718,9 @@ theorem thenCommit_sound {p : Program} (hp : WellTyped p) {o c a args rows ls c'
   all_goals (simp only [Prod.mk.injEq] at h; obtain ⟨rfl, rfl⟩ := h; exact ⟨hc, by constructor⟩)
 
 /-- So is an instance's send row's `then`. -/
-theorem ownedThen_sound {p : Program} (hp : WellTyped p) {o c i a c' out}
+theorem ownedThen_sound {p : Program} (hp : WellTyped p) {o c i a reply c' out}
     (hc : ConfigOK p c) (hlive : SlotsPresent p c.slots ∧ Complete p c.settled)
-    (ha : a ∈ thenActions p) (h : ownedThen p o c i a = (c', out)) :
+    (ha : a ∈ thenActions p) (h : ownedThen p o c i a reply = (c', out)) :
     ConfigOK p c' ∧ OutcomeOK out := by
   simp only [ownedThen] at h
   split at h
@@ -778,7 +778,7 @@ theorem advance_go_sound {p : Program} (hp : WellTyped p) {o applyChanges due pi
       dsimp only
       generalize hr : thenCommit p o
         { c with armed := c.armed.filter (·.1 != m), now := if c.now < w then w else c.now }
-        a (thenArgsOf p m) [] [] = r
+        a (thenArgsOf p m) [] [] (armedReply c.armed m) = r
       obtain ⟨c₂, out₂⟩ := r
       -- Something is armed, so the slots are present (a refused boot's
       -- configuration has nothing armed).
@@ -797,7 +797,8 @@ theorem advance_go_sound {p : Program} (hp : WellTyped p) {o applyChanges due pi
     next i w a hpk =>
       dsimp only
       generalize hr : ownedThen p o
-        { c with sendRows := disarm c.sendRows i, now := if c.now < w then w else c.now } i a = r
+        { c with sendRows := disarm c.sendRows i, now := if c.now < w then w else c.now }
+        i a (ownedReply c.sendRows i) = r
       obtain ⟨c₂, out₂⟩ := r
       have hpres := hc.present.resolve_right fun ⟨_, _, _, _, _, hs⟩ => (hpickO c i w a hpk).2 hs
       have hc₁ := hc.withSendRows hpres (disarm c.sendRows i) (if c.now < w then w else c.now)

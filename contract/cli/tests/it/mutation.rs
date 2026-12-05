@@ -1027,6 +1027,141 @@ fn boot_then(later: bool) -> Runner<Source> {
 }
 
 #[test]
+fn parameterless_then_reads_none_after_a_synchronous_answer_is_cleared() {
+    let src = THEN.replace(
+        "    send session = greet(who)",
+        "    send session = greet(who)\n    session = none",
+    );
+    let mut r = Runner::boot(
+        contract::compile(&src).unwrap(),
+        boxed(Castle::default()),
+        Kernel::with_monospace(),
+        Default::default(),
+        "/",
+    )
+    .unwrap();
+    r.act("quick", vec![]).unwrap();
+    assert_eq!(r.slot("session"), Some(&Value::Option(None)));
+    assert_eq!(r.advance(0.0).unwrap().len(), 1);
+    assert_eq!(text_of(&r, "greeted").as_deref(), Some("?/1"));
+}
+
+#[test]
+fn then_accepts_equivalent_inline_and_named_enum_replies() {
+    for (answer, param) in [
+        (r#"enum<"ok", "err">"#, "r"),
+        (r#"enum<"ok", "err">[]"#, "r"),
+        ("option<Status>[]", r#"r: option<enum<"ok", "err">>[]"#),
+    ] {
+        let src = format!(
+            r#"
+enum Status
+  "ok"
+  "err"
+component App
+  state called = false
+  mutation saved as shape {answer} then record
+  action record({param})
+    called = true
+  view
+    text `${{called}}`
+"#
+        );
+        let plan = contract::compile(&src).unwrap();
+        assert!(plan.mutations[0].then_reply);
+        exact_plan::Plan::decode(&plan.encode()).unwrap();
+    }
+}
+
+#[test]
+fn then_receives_the_latest_reply_even_when_the_slot_is_cleared() {
+    let src = r#"
+shape Session
+  ok: bool
+  username: string
+  error: string
+component App
+  state log = ""
+  mutation first as shape Session then record
+  mutation second as shape Session then record
+  action sendFirst(name: string)
+    send first = greet(name)
+    first = none
+  action sendSecond(name: string)
+    send second = greet(name)
+  action record(r)
+    append(r.username)
+  action append(name)
+    log = `${log}/${name}`
+  view
+    text log testId="log"
+"#;
+    let plan = contract::compile(src).unwrap();
+    let plan = exact_plan::Plan::decode(&plan.encode()).unwrap();
+    let mut r = Runner::boot(
+        plan,
+        boxed(Castle::default()),
+        Kernel::with_monospace(),
+        Default::default(),
+        "/",
+    )
+    .unwrap();
+    r.act("sendFirst", vec![Value::str("ada")]).unwrap();
+    r.act("sendFirst", vec![Value::str("bea")]).unwrap();
+    assert_eq!(r.slot("first"), Some(&Value::Option(None)));
+    assert_eq!(r.advance(0.0).unwrap().len(), 1);
+    assert_eq!(text_of(&r, "log").as_deref(), Some("/bea"));
+    r.act("sendSecond", vec![Value::str("cam")]).unwrap();
+    assert_eq!(r.advance(0.0).unwrap().len(), 1);
+    assert_eq!(text_of(&r, "log").as_deref(), Some("/bea/cam"));
+}
+
+#[test]
+fn then_reply_survives_a_later_refusal_and_is_spent_if_its_handler_refuses() {
+    let src = r#"
+shape Session
+  ok: bool
+  username: string
+  error: string
+shape Balance
+  bricks: number
+component App
+  state selected = "start"
+  resource available = balance(selected) as shape Balance
+  mutation saved as shape Session then record
+  action save(name: string)
+    send saved = greet(name)
+  action refuse
+    send saved = greet("discarded")
+    selected = ""
+  action record(r: Session)
+    selected = r.username
+  view
+    text `${selected} ${available.bricks}`
+"#;
+    let mut r = Runner::boot(
+        contract::compile(src).unwrap(),
+        boxed(Castle::default()),
+        Kernel::with_monospace(),
+        Default::default(),
+        "/",
+    )
+    .unwrap();
+    r.source::<Castle>().fail_empty_balance = true;
+    r.act("save", vec![Value::str("kept")]).unwrap();
+    assert!(r.act("refuse", vec![]).is_err());
+    assert_eq!(r.advance(0.0).unwrap().len(), 1);
+    assert_eq!(r.slot("selected"), Some(&Value::str("kept")));
+
+    r.act("save", vec![Value::str("")]).unwrap();
+    assert!(r.land_then().error.is_some());
+    assert_eq!(r.slot("saved"), Some(&Value::some(session(true, "", ""))));
+    assert_eq!(r.slot("selected"), Some(&Value::str("kept")));
+    assert_eq!(r.timer_due_ms(), None);
+    assert!(r.land_then().receipts.is_empty());
+}
+
+#[test]
 fn then_runs_after_a_later_answer_lands_as_its_own_commit() {
     let mut r = boot_then(true);
     assert_eq!(r.timer_due_ms(), None, "nothing is armed before an answer");
@@ -1131,7 +1266,7 @@ fn land_then_runs_the_armed_then_and_no_timer() {
 }
 
 #[test]
-fn then_names_an_action_that_takes_nothing() {
+fn then_names_an_action_that_takes_nothing_or_its_reply() {
     let refuse = |edit: &str, with: &str, id: &str| {
         let e = contract::compile(&THEN.replace(edit, with)).unwrap_err();
         assert!(format!("{e}").contains(id), "{e}");
@@ -1140,7 +1275,7 @@ fn then_names_an_action_that_takes_nothing() {
     refuse(
         "action signedIn\n",
         "action signedIn(x: number)\n",
-        "analyze-handler-arity",
+        "type-then-reply",
     );
 }
 

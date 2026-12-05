@@ -603,6 +603,100 @@ fn mutations_require_an_option_slot_of_their_result_type_owned_as_they_are() {
 }
 
 #[test]
+fn a_mutation_cannot_pass_a_reply_without_a_then_action() {
+    let mut b = PlanBuilder::new(0, 0);
+    let number = b.primitive(TypeKind::Number);
+    let option = b.option(number);
+    let none = b.constant(&Value::Option(None));
+    let slot = b.slot("saved", option, none);
+    b.mutation("saved", slot, number);
+    let mut plan = b.finish().unwrap();
+    plan.mutations[0].then_reply = true;
+    assert_eq!(
+        Plan::decode(&plan.encode()),
+        Err(PlanError::BadReference {
+            table: "mutations",
+            row: 0,
+            field: "then_reply",
+        }),
+    );
+}
+
+#[test]
+fn a_mutations_then_signature_matches_its_captures_and_reply() {
+    let mut b = PlanBuilder::new(0, 0);
+    let number = b.primitive(TypeKind::Number);
+    let string = b.primitive(TypeKind::String);
+    let option = b.option(number);
+    let none = b.constant(&Value::NONE);
+    let slot = b.slot("saved", option, none);
+    let mutation = b.mutation("saved", slot, number);
+    let body = b.code(Asm::new());
+    let action = b.action("done", &[("capture", string), ("reply", number)], &[], body);
+    let no_params = b.action("noParams", &[], &[], body);
+    let capture = b.constant(&Value::str("capture"));
+    b.set_mutation_then(mutation, action, true);
+    b.set_mutation_then_args(mutation, &[capture]);
+    let valid = b.finish().unwrap();
+    assert!(Plan::decode(&valid.encode()).is_ok());
+
+    let mut wrong_arity = valid.clone();
+    wrong_arity.mutations[0].then = Some(no_params);
+    wrong_arity.mutations[0].then_args.len = 0;
+    let mut no_reply_flag = valid.clone();
+    no_reply_flag.mutations[0].then_reply = false;
+    let mut wrong_type = valid;
+    wrong_type.params[1].ty = string;
+    for (bad, field) in [
+        (wrong_arity, "then"),
+        (no_reply_flag, "then"),
+        (wrong_type, "then_reply"),
+    ] {
+        assert_eq!(
+            Plan::decode(&bad.encode()),
+            Err(PlanError::BadReference {
+                table: "mutations",
+                row: 0,
+                field
+            }),
+        );
+    }
+}
+
+#[test]
+fn a_then_reply_matches_enum_members_inside_list_and_option_types() {
+    let mut b = PlanBuilder::new(0, 0);
+    let members = ["ok".to_owned(), "err".to_owned()];
+    let nested = |b: &mut PlanBuilder, name, members| {
+        let ty = b.named_string_enum(name, members);
+        let ty = b.option(ty);
+        b.list(ty)
+    };
+    let answer = nested(&mut b, "Status", &members);
+    let param = nested(&mut b, "enum", &members);
+    let wrong = nested(&mut b, "Other", &["err".to_owned(), "ok".to_owned()]);
+    let slot_ty = b.option(answer);
+    let none = b.constant(&Value::NONE);
+    let slot = b.slot("saved", slot_ty, none);
+    let mutation = b.mutation("saved", slot, answer);
+    let body = b.code(Asm::new());
+    let action = b.action("done", &[("reply", param)], &[], body);
+    b.set_mutation_then(mutation, action, true);
+    let mut plan = b.finish().unwrap();
+    assert!(Plan::decode(&plan.encode()).is_ok());
+
+    plan.params[0].ty = wrong;
+    assert_eq!(
+        Plan::decode(&plan.encode()),
+        Err(PlanError::BadReference {
+            table: "mutations",
+            row: 0,
+            field: "then_reply",
+        }),
+    );
+}
+
+#[test]
 fn values_round_trip_and_conform_to_shapes() {
     let plan = sample();
     let station = exact_plan::TypesId(2);

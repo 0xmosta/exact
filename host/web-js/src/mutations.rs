@@ -105,12 +105,17 @@ fn then(
     let Some(action) = m.then else {
         return Ok(None);
     };
+    let declared = plan.str(m.name).split('#').next().unwrap_or_default();
+    if m.then_reply {
+        return Err(format!(
+            "mutation {declared}: a `then` that takes its reply is not built on the JS target yet"
+        ));
+    }
     let mut args = Vec::new();
     // An action that touches row slots takes the row in force first (emit.rs).
     if code::touches_rows(plan, plan.code(plan.actions[action.0 as usize].body)) {
         args.push(rows.unwrap_or("{}").to_string());
     }
-    let declared = plan.str(m.name).split('#').next().unwrap_or_default();
     for a in m.then_args.iter() {
         let e = code::expression(
             plan,

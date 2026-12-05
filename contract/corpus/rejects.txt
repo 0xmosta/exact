@@ -2330,3 +2330,51 @@ component A
   view
     box class=(main ? PaneMain : Pane)
       text "a"
+---
+== type-then-reply
+shape Ack
+  error: string
+component A
+  mutation saved as shape Ack then record
+  action record(reply: option<Ack>)
+    saved = none
+  view
+    text "a"
+---
+== type-argument
+component A
+  state savedValue = ""
+  mutation saved as shape string then record
+  action direct
+    record(1)
+  action record(reply)
+    savedValue = reply
+  view
+    button "Record" press=direct
+---
+== analyze-handler-arity
+component A
+  mutation saved as shape number then record
+  action record(reply: number, extra: number)
+    saved = none
+  view
+    text "a"
+---
+== analyze-handler-arity
+shape Ack
+  error: string
+component A
+  state message = ""
+  mutation saved as shape Ack then record
+  action record(reply, extra)
+    message = reply.error
+  view
+    text message
+---
+== type-parallel-then
+component A
+  mutation saved as shape number parallel then record
+  action record(reply: number)
+    saved = none
+  view
+    text "a"

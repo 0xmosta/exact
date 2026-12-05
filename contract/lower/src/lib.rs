@@ -751,8 +751,11 @@ fn lower_body(
         };
         l.b.set_mutation_mode(l.mutations[i], mode);
         if let Some((name, _)) = &m.then {
-            let action = l.actions[l.action_names[name.as_str()]];
-            l.b.set_mutation_then(l.mutations[i], action);
+            let ai = l.action_names[name.as_str()];
+            let captures = ex.mutation_then_args[i].len();
+            let params = root.actions[ai].params.len();
+            debug_assert!(params == captures || params == captures + 1);
+            l.b.set_mutation_then(l.mutations[i], l.actions[ai], params > captures);
         }
     }
     // Each module event the root hears, and the action it runs (LLP 1133.004 D6).

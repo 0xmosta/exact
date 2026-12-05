@@ -541,6 +541,10 @@ def RowId.same (i id : RowId) : Bool :=
   i.length == id.length &&
     (i.zip id).all fun ((t, k, d), (t', k', d')) => t == t' && d == d' && Value.same k k'
 
+structure ArmedThen where
+  due : F64
+  reply : Option Value
+
 /-- The runner's row for one instance's sends to one child's mutation
 (LLP 1035.005.004 D6): made at the instance's first send, after the
 declared mutations' rows, in the order made. It holds the mutation, the
@@ -550,7 +554,7 @@ mutation takes it (the runner's `send_row`). -/
 structure SendRow where
   mutation : String
   inst : Option RowId
-  due : F64 := F64.posInf
+  armed : Option ArmedThen := .none
   deriving Inhabited
 
 structure Config where
@@ -565,7 +569,7 @@ structure Config where
   commands : List (String × List Value) := []
   /-- The `then`s armed: each mutation answered in a commit that stood,
   whose `then` runs at the next clock advance, due at the commit's time. -/
-  armed : List (String × F64) := []
+  armed : List (String × ArmedThen) := []
   /-- The sends that wait their turn, oldest first: each a `queue`
   mutation, its source and its send-time arguments (LLP 1092 D2). -/
   queued : List (String × String × List Value) := []
@@ -657,15 +661,23 @@ def routerValid (p : Program) (slots : List (String × Value)) : Bool :=
     | .some v => (Route.routerOf p.routes v).isSome
     | .none => true
 
-/-- Arm the `then` of each mutation a commit at `now` sent into (the
-runner's `arm_then`: every answer here is synchronous, so every send
-landed); arming again moves the due time. -/
-def armThens (p : Program) (armed : List (String × F64))
-    (sends : List (String × String × List Value)) (now : F64) : List (String × F64) :=
-  sends.foldl (fun armed (m, _, _) =>
-    if (p.mutations.find? (·.name == m)).any (·.andThen.isSome) then
-      armed.filter (·.1 != m) ++ [(m, now)]
-    else armed) armed
+/-- The reply belongs to the continuation that its admission arms. -/
+def armThen (p : Program) (m : String) (v : Value) (now : F64) : Option ArmedThen := do
+  let md ← p.mutations.find? (·.name == m)
+  let a ← md.andThen
+  let takesReply := (p.actions.find? (·.name == a)).any (·.params.length == md.thenArgs.length + 1)
+  pure ⟨now, if takesReply then some v else none⟩
+
+/-- Replies admitted in one commit arm one continuation per mutation. -/
+def armThens (p : Program) (armed : List (String × ArmedThen))
+    (answers : List (String × Value)) (now : F64) : List (String × ArmedThen) :=
+  answers.foldl (fun armed (m, v) =>
+    match armThen p m v now with
+    | .some th => armed.filter (·.1 != m) ++ [(m, th)]
+    | .none => armed) armed
+
+def armedReply (armed : List (String × ArmedThen)) (m : String) : Option Value :=
+  (armed.find? (·.1 == m)).bind (·.2.reply)
 
 /-! ## A child's sends (LLP 1035.005.004 D6) -/
 
@@ -696,25 +708,28 @@ of theirs is armed, and their `then` does not run. -/
 def letGo (rs : List SendRow) (live : RowStore) : List SendRow :=
   rs.map fun r =>
     match r.inst with
-    | .some id => if (live.find id).isSome then r else { r with inst := .none, due := F64.posInf }
+    | .some id => if (live.find id).isSome then r else { r with inst := .none, armed := .none }
     | .none => r
 
 /-- After a commit at `now` that stood and rendered `live`: each send to a
 child's mutation (with the instance it went to) takes its row and arms its
 `then` (every answer here lands at once); then the rows of instances the
 render destroyed are let go. -/
-def landSends (p : Program) (rs : List SendRow) (sent : List (String × RowId)) (now : F64)
+def landSends (p : Program) (rs : List SendRow) (sent : List (String × RowId × Value)) (now : F64)
     (live : RowStore) : List SendRow :=
-  let rs := sent.foldl (fun rs (m, id) =>
+  let rs := sent.foldl (fun rs (m, id, v) =>
     let (rs, i) := sendRow rs m id
-    if (p.mutations.find? (·.name == m)).any (·.andThen.isSome) then
-      rs.mapIdx fun j r => if j == i then { r with due := now } else r
-    else rs) rs
+    rs.mapIdx fun j r => if j == i then { r with armed := armThen p m v now } else r) rs
   letGo rs live
 
 /-- Row `i`'s `then`, no longer armed. -/
 def disarm (rs : List SendRow) (i : Nat) : List SendRow :=
-  rs.mapIdx fun j r => if j == i then { r with due := F64.posInf } else r
+  rs.mapIdx fun j r => if j == i then { r with armed := .none } else r
+
+def ownedReply (rs : List SendRow) (i : Nat) : Option Value := do
+  let row ← rs[i]?
+  let th ← row.armed
+  th.reply
 
 /-! ## Gated tasks and queued sends (LLP 1092) -/
 
@@ -1032,7 +1047,7 @@ def sendOwned (p : Program) (o : Oracle) (rows : List RowId) :
     let v ← o.ask src vs
     let ty := ((p.mutations.find? (·.name == m)).map (·.ty)).getD .unknown
     if !conforms p v ty then throw (.refused s!"mutation `{m}` answered with the wrong shape")
-    pure (m, id, Value.some v)
+    pure (m, id, v)
 
 /-- Run an action as one commit. `rows` are the rows in force where the
 event arrived (none for a timer). -/
@@ -1062,7 +1077,7 @@ def runAction (p : Program) (o : Oracle) (c : Config) (name : String) (args : Li
         let v ← o.ask src vs
         let ty := ((p.mutations.find? (·.name == m)).map (·.ty)).getD .unknown
         if !conforms p v ty then throw (.refused s!"mutation `{m}` answered with the wrong shape")
-        pure (m, Value.some v)
+        pure (m, v)
       match answered with
       | .error e => refuse e
       | .ok answered =>
@@ -1073,13 +1088,14 @@ def runAction (p : Program) (o : Oracle) (c : Config) (name : String) (args : Li
         if !((fx.writes ++ fx.rowWrites).all fun (x, v) => conforms p v (slotTy p x)) then
           refuse (unfit ((fx.writes ++ fx.rowWrites).all fun (x, v) => typed p v (slotTy p x))
             "a write of a number that is not finite" "a write of the wrong type") else
-        let slots := (answered ++ fx.writes).foldl (fun s (x, v) => setSlot s x v) c.slots
+        let writes := answered.map (fun (m, v) => (m, Value.some v)) ++ fx.writes
+        let slots := writes.foldl (fun s (x, v) => setSlot s x v) c.slots
         -- The router slot must hold a valid router after every commit (the
         -- runner's `router_change`): a forged value is refused.
         if !routerValid p slots then refuse (.refused "an invalid router value") else
         -- An instance's answers land before its action's writes, as the
         -- root's do.
-        let rowWrites := sent.map (fun (s : String × RowId × Value) => (s.1, s.2.2)) ++ fx.rowWrites
+        let rowWrites := sent.map (fun s => (s.1, Value.some s.2.2)) ++ fx.rowWrites
         let store := refreshOwned p (applyRowWrites p c.store rows rowWrites) rows fx.refreshes
         match update p o slots store c.now c.settled fx.refreshes c.view with
         | .error e => refuse e
@@ -1093,8 +1109,8 @@ def runAction (p : Program) (o : Oracle) (c : Config) (name : String) (args : Li
             | .ok (view, live) =>
               (({ c with slots, settled := st, store := live, view, timers,
                          commands := c.commands ++ hostCommands fx.commands, queued,
-                         armed := armThens p c.armed split.1 c.now,
-                         sendRows := landSends p c.sendRows (sent.map fun (s : String × RowId × Value) => (s.1, s.2.1)) c.now live
+                         armed := armThens p c.armed answered c.now,
+                         sendRows := landSends p c.sendRows sent c.now live
                        }.unstall).armNexts p, .ok)
             | .error e =>
               ({ c with slots, settled := st, store, poisoned := true,
@@ -1145,7 +1161,7 @@ def nextCommit (p : Program) (o : Oracle) (c : Config) (m : String) : Config × 
           match r with
           | .ok (view, live) =>
             (({ c₀ with slots, settled := st, store := live, view, timers,
-                         armed := armThens p c.armed [(m, src, vs)] c.now,
+                         armed := armThens p c.armed [(m, v)] c.now,
                          sendRows := letGo c.sendRows live }.unstall).armNexts p, .ok)
           | .error e => ({ c₀ with slots, settled := st, poisoned := true, queued := [], stalled := [],
                                     nexts := [] }, .poisoned e)
@@ -1310,11 +1326,12 @@ def thenActions (p : Program) : List String := p.mutations.filterMap (·.andThen
 
 /-- The armed `then` due earliest by `t` (ties by declaration order): the
 mutation, its due time and its action. -/
-def dueThen (p : Program) (armed : List (String × F64)) (t : F64) :
+def dueThen (p : Program) (armed : List (String × ArmedThen)) (t : F64) :
     Option (String × F64 × String) :=
   p.mutations.foldl (fun best m =>
     match m.andThen, armed.find? (·.1 == m.name) with
-    | .some a, .some (_, w) =>
+    | .some a, .some (_, th) =>
+      let w := th.due
       if w ≤ t then
         match best with
         | .none => Option.some (m.name, w, a)
@@ -1332,14 +1349,14 @@ def sendOrder (p : Program) (rs : List SendRow) : List (SendRow × Nat) :=
 `sendOrder`: the row, its due time and its action. -/
 def dueOwned (p : Program) (rs : List SendRow) (t : F64) : Option (Nat × F64 × String) :=
   (sendOrder p rs).foldl (fun best (r, i) =>
-    match r.inst, (p.mutations.find? (·.name == r.mutation)).bind (·.andThen) with
-    | .some _, .some a =>
-      if r.due ≤ t then
+    match r.inst, r.armed, (p.mutations.find? (·.name == r.mutation)).bind (·.andThen) with
+    | .some _, .some th, .some a =>
+      if th.due ≤ t then
         match best with
-        | .none => Option.some (i, r.due, a)
-        | .some (_, b, _) => if r.due < b then Option.some (i, r.due, a) else best
+        | .none => Option.some (i, th.due, a)
+        | .some (_, b, _) => if th.due < b then Option.some (i, th.due, a) else best
       else best
-    | _, _ => best) Option.none
+    | _, _, _ => best) Option.none
 
 /-- What the clock runs besides a timer: a `queue` mutation's `next`, a
 mutation's `then`, or the `then` of an instance's send row. -/
@@ -1382,12 +1399,12 @@ evaluate refuses the commit: the checker types a child's props in its
 use's scope, which the semantics does not carry, as for a request's
 arguments (`settleOwned`). -/
 def thenCommit (p : Program) (o : Oracle) (c : Config) (a : String) (args : List Expr)
-    (rows : List RowId) (ls : Locals) : Config × Outcome :=
+    (rows : List RowId) (ls : Locals) (reply : Option Value) : Config × Outcome :=
   let env : Env := ({ prog := p, slots := c.slots, derives := c.settled.derives,
                       resources := c.settled.resources, rows := rowSlots c.store rows,
                       now := c.now, idle := c.settled.idle } : Env).withOwned
   match evalList fuel env false ls args with
-  | .ok vs => runAction p o c a vs rows
+  | .ok vs => runAction p o c a (vs ++ reply.toList) rows
   | .error (.unsupported m) => (c, .refused (.unsupported m))
   | .error (.refused m) => (c, .refused (.refused m))
   | .error _ => (c, .refused (.refused "a `then`'s arguments did not evaluate"))
@@ -1396,18 +1413,19 @@ def thenCommit (p : Program) (o : Oracle) (c : Config) (a : String) (args : List
 instance's rows, its arguments read with the locals the instance's
 elements were rendered with (none when it rendered none; its rows are
 then the prefixes of its identity, the instances around it). -/
-def ownedThen (p : Program) (o : Oracle) (c : Config) (i : Nat) (a : String) : Config × Outcome :=
+def ownedThen (p : Program) (o : Oracle) (c : Config) (i : Nat) (a : String)
+    (reply : Option Value) : Config × Outcome :=
   match c.sendRows[i]? with
   | .some { mutation, inst := .some id, .. } =>
     let scope := (instanceScope id c.view).getD
       ([], (List.range id.length).reverse.map fun k => id.take (k + 1))
-    thenCommit p o c a (thenArgsOf p mutation) scope.2 scope.1
+    thenCommit p o c a (thenArgsOf p mutation) scope.2 scope.1 reply
   | _ => (c, .ok)
 
 /-- A task's action reads its captures in its selected instance, as a child's `then` does. -/
 def timerCommit (p : Program) (o : Oracle) (c : Config) (tm : Timer) : Config × Outcome :=
   let scope := tm.selected.map (recordedScope p c.store) |>.getD ([], [])
-  thenCommit p o c tm.action tm.args scope.2 scope.1
+  thenCommit p o c tm.action tm.args scope.2 scope.1 none
 
 /-- Move the clock to `t`, firing every timer due by then in order of due
 time (ties by declaration order), each at its own due time. An armed
@@ -1446,14 +1464,16 @@ def advance (p : Program) (o : Oracle) (c : Config) (t : F64)
         | (c, .refused e) => resumeRefused applyChanges c e (go n)
         | (c, out@(.poisoned _)) => (c, out)
       | .some (.andThen m w a) =>
+        let reply := armedReply c.armed m
         let c := { c with armed := c.armed.filter (·.1 != m), now := if c.now < w then w else c.now }
-        match thenCommit p o c a (thenArgsOf p m) [] [] with
+        match thenCommit p o c a (thenArgsOf p m) [] [] reply with
         | (c, .ok) => go n c
         | (c, .refused e) => resumeRefused applyChanges (c.armNexts p) e (go n)
         | (c, out@(.poisoned _)) => (c.armNexts p, out)
       | .some (.owned i w a) =>
+        let reply := ownedReply c.sendRows i
         let c := { c with sendRows := disarm c.sendRows i, now := if c.now < w then w else c.now }
-        match ownedThen p o c i a with
+        match ownedThen p o c i a reply with
         | (c, .ok) => go n c
         | (c, .refused e) => resumeRefused applyChanges (c.armNexts p) e (go n)
         | (c, out@(.poisoned _)) => (c.armNexts p, out)

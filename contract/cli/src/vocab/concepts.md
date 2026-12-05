@@ -676,11 +676,13 @@ More: docs/recipes/timers.md
 ## mutation: a write to the data module, and its reply (send)
 names: send, mutate, post, put, patch, request
 
-`mutation name as shape T` is the reply slot, an option (`none` until the reply lands);
-`send name = source(args)` in an action asks the data module's source. `pending(name)` is true
-while it is in flight; `refreshes res` asks a resource again when the reply lands, `then act`
-runs an action (no parameters) after it. A send forgets the one in flight; `queue` keeps sends
-in order, one at a time; `parallel` asks each at once and lands every reply (no `then`).
+`mutation name as shape T` holds `option<T>`, initially `none`. In an action,
+`send name = source(args)` asks the data module. `pending(name)` reports a
+request in flight. `refreshes res` asks `res` again when the reply lands.
+`then act` can pass the last admitted reply of type `T` before the action runs,
+even if the slot changed. Web JS uses a parameterless action that can read the slot.
+A send replaces the one in flight. `queue` sends in order. `parallel` allows
+overlap and takes no `then`.
 
 ```contract
 shape Reply
@@ -696,8 +698,8 @@ component App
       text `Add (${items.length})`
 ```
 
-- One send of a mutation per path (`analyze-send-twice`): a second write needs its own mutation,
-  `queue` or `parallel`. Read the reply with `match added { case some(r) => r.ok, case none => false }`.
+- To send twice on one path, use two mutations, `queue` or `parallel`
+  (`analyze-send-twice`).
 
 More: docs/recipes/after-a-write.md
 

@@ -77,13 +77,19 @@ test "a refused add keeps its text and says why; the next one clears it"
   expect tree missing "add-error"
 ```
 
-`afterAdd` clears the draft only when its reply has `ok: true`; a request failure runs no
-`then`. The pending guard stops a second Enter replacing the first reply (without a
-`then`, `parallel` lands both). A `then` that closes a form checks the route first
-([a navigation stack](navigation-stack.md)).
+`pending` guards against a second Enter replacing the first request. A request
+failure runs no `then`. Check the [route](navigation-stack.md) before closing a form.
 
-The module has no clock or randomness: a write that dates or rolls is sent
-`time.epochAtZero + performanceNow()` and `time.seed` (`exactTime()`), the seed mixed
-with what the write changes. A row seeded at install sorts by its given stamp until a write
-restamps it. In an authored test, the driver advances the clock by 1 ms per mutation
-request after each step.
+On native hosts and wasm web, share a handler for replies of one type. It takes
+the last reply admitted before it runs, even if the slot changed. With `queue`,
+each reply runs it in send order. Web JS uses the parameterless form above.
+
+```text
+  mutation added as shape Reply refreshes tags then finish
+  mutation renamed as shape Reply refreshes tags then finish
+  action finish(reply: Reply)
+    if reply.ok
+      draft = ""
+```
+
+See [write timestamps](timer-that-survives-relaunch.md).

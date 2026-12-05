@@ -40,7 +40,7 @@ mod lists;
 mod literals;
 pub use literals::is_literal as is_literal_argument;
 mod media;
-mod mutations;
+pub mod mutations;
 mod payload;
 mod persist;
 /// Router declaration checking and compile-time path expansion (LLP 1038 D2/D3).

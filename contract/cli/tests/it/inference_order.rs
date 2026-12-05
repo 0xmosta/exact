@@ -170,3 +170,48 @@ component C
         .collect();
     assert_eq!(shown, ["none", "3"]);
 }
+
+#[test]
+fn inferred_then_reply_types_writes_before_resource_arguments() {
+    let src = r#"
+shape Reply
+  msg: string
+component App
+  mutation saved as shape Reply then record
+  state cache = []
+  resource messages = load(cache.map(x => x.msg)) as shape string[]
+  action record(r)
+    cache = [r]
+  view
+    text messages.join(",")
+"#;
+    let annotated = src.replace("record(r)", "record(r: Reply)");
+    assert_eq!(
+        contract::compile(src).unwrap().encode(),
+        contract::compile(&annotated).unwrap().encode()
+    );
+}
+
+#[test]
+fn inferring_a_then_reply_does_not_repeat_unrelated_call_inference() {
+    let src = r#"
+component App
+  state total = 0
+  mutation saved as shape bool then finish
+  action mid(v)
+    last(v)
+  action last(v)
+    total = v
+  action start
+    mid(42)
+  action finish(r)
+    if r
+      total = 1
+  view
+    text `${total}`
+"#;
+    for src in [src.to_owned(), src.replace("finish(r)", "finish(r: bool)")] {
+        let error = contract::compile(&src).unwrap_err();
+        assert!(format!("{error}").contains("type-cannot-infer"), "{error}");
+    }
+}

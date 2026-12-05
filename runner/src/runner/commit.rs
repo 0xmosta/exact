@@ -32,8 +32,8 @@ pub(super) struct Checkpoint {
     queues: super::queue::Saved,
     timers: Vec<super::Timer>,
     owned_sends: Vec<Option<super::owned_sends::OwnedSend>>,
-    then_due: Vec<f64>,
-    landed: Vec<(usize, super::provenance::Cause)>,
+    then_due: Vec<Option<super::owned_sends::ArmedThen>>,
+    landed: Vec<super::owned_sends::LandedSend>,
     render: Option<super::owned_tasks::RenderCheckpoint>,
     published: Option<Box<Published>>,
     commands: usize,
@@ -440,20 +440,6 @@ impl<D: DataSource> Runner<D> {
             && !self.sites.deps().reads_clock
     }
 
-    /// Arm the `then` action of each mutation answered in the commit just
-    /// made, if it stood. It runs as its own commit when the host next
-    /// advances the clock, which it does at once for a due time already
-    /// past (`timer_due_ms`): the answer's commit is never extended by
-    /// what it causes, and a refused `then` leaves the answer standing.
-    pub(super) fn arm_then(&mut self, stood: bool) {
-        for (m, cause) in std::mem::take(&mut self.landed) {
-            if stood && self.mutation_row(m).then.is_some() {
-                self.then_due[m] = self.armed_at();
-                self.note_then(m, cause);
-            }
-        }
-    }
-
     /// Journal the store's writes from index `since`: the names, never the
     /// values.
     pub(super) fn log_store_writes(&mut self, since: usize) {
@@ -666,8 +652,8 @@ impl<D: DataSource> Runner<D> {
             asked.push(m);
             match self.ask_send(target, source, sargs, write) {
                 Ok(super::queue::Asked::Now(slot, v)) => {
-                    answered.push((m, slot, v));
-                    self.landed.push((m, self.cause()));
+                    self.record_landing(m, &v);
+                    answered.push((m, slot, Value::some(v)));
                     landed_now.push(m);
                     // It replaces an earlier send of this action still to go
                     // out (newest wins): that request never goes.

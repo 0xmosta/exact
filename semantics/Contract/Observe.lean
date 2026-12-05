@@ -155,16 +155,18 @@ def advanceTrace (p : Program) (o : Oracle) (c : Config) (t : F64)
         | (c, .refused e) => refused c e "queue" m (go n)
         | (c, out@(.poisoned _)) => ((c, out), [⟨"queue", m, out⟩])
       | .some (.andThen m w a) =>
+        let reply := armedReply c.armed m
         let c := { c with armed := c.armed.filter (·.1 != m), now := if c.now < w then w else c.now }
-        match thenCommit p o c a (thenArgsOf p m) [] [] with
+        match thenCommit p o c a (thenArgsOf p m) [] [] reply with
         | (c, .ok) =>
           let (result, ran) := go n c
           (result, ⟨"then", a, .ok⟩ :: ran)
         | (c, .refused e) => refused (c.armNexts p) e "then" a (go n)
         | (c, out@(.poisoned _)) => ((c.armNexts p, out), [⟨"then", a, out⟩])
       | .some (.owned i w a) =>
+        let reply := ownedReply c.sendRows i
         let c := { c with sendRows := disarm c.sendRows i, now := if c.now < w then w else c.now }
-        match ownedThen p o c i a with
+        match ownedThen p o c i a reply with
         | (c, .ok) =>
           let (result, ran) := go n c
           (result, ⟨"then", a, .ok⟩ :: ran)
@@ -211,15 +213,17 @@ def land (p : Program) (o : Oracle) (c : Config) : (Config × Outcome) × List R
           (result, ⟨"queue", m, .ok⟩ :: ran)
         | (c, out) => ((c, out), [⟨"queue", m, out⟩])
       | .some (.andThen m _ a) =>
+        let reply := armedReply c.armed m
         let c := { c with armed := c.armed.filter (·.1 != m) }
-        match thenCommit p o c a (thenArgsOf p m) [] [] with
+        match thenCommit p o c a (thenArgsOf p m) [] [] reply with
         | (c, .ok) =>
           let (result, ran) := go n c
           (result, ⟨"then", a, .ok⟩ :: ran)
         | (c, out) => ((c.armNexts p, out), [⟨"then", a, out⟩])
       | .some (.owned i _ a) =>
+        let reply := ownedReply c.sendRows i
         let c := { c with sendRows := disarm c.sendRows i }
-        match ownedThen p o c i a with
+        match ownedThen p o c i a reply with
         | (c, .ok) =>
           let (result, ran) := go n c
           (result, ⟨"then", a, .ok⟩ :: ran)
@@ -455,6 +459,7 @@ deriving instance Repr for TabInfo
 deriving instance Repr for Settled
 deriving instance Repr for VNode
 deriving instance Repr for Timer
+deriving instance Repr for ArmedThen
 deriving instance Repr for SendRow
 deriving instance Repr for Config
 deriving instance Repr for Outcome
@@ -466,7 +471,7 @@ def checkedLines (p : Program) (label : String) (result twin : Config × Outcome
   else ["== " ++ label, outcome result.2] ++ ran.map Ran.line ++ ["trace disagrees"]
 
 #guard let c : Config := default
-  (checkedLines default "clock +0" (c, .ok) ({ c with armed := [("m", 0)] }, .ok) 0 []).contains "trace disagrees"
+  (checkedLines default "clock +0" (c, .ok) ({ c with armed := [("m", ⟨0, none⟩)] }, .ok) 0 []).contains "trace disagrees"
 #guard let c : Config := default
   (checkedLines default "tap" (c, .ok) (c, .refused (.refused "x")) 0 []).contains "trace disagrees"
 #guard let c : Config := { (default : Config) with now := F64.ofBits 0x7ff8000000000000 }

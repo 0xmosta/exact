@@ -481,6 +481,14 @@ def compNames (p : Program) : List String :=
   p.states.map (·.name) ++ p.derives.map (·.name) ++ p.resources.map (·.name) ++
   p.mutations.map (·.name)
 
+/-- A `then` takes its captured props, optionally followed by the answer type. -/
+def ThenSignature (m : MutationDecl) (a : ActionDecl) : Prop :=
+  a.params.length = m.thenArgs.length ∨
+    (a.params.length = m.thenArgs.length + 1 ∧ a.params.getLast?.map Prod.snd = some m.ty)
+
+instance (m : MutationDecl) (a : ActionDecl) : Decidable (ThenSignature m a) :=
+  inferInstanceAs (Decidable (_ ∨ _))
+
 /-- A well-typed program. Every declared type is complete (no `?`: the
 checker refuses a type it cannot infer), component names are distinct,
 and every body has its declared type in the scope it is evaluated in. -/
@@ -520,10 +528,9 @@ structure WellTyped (p : Program) : Prop where
   /-- A resource's `when` is well typed where its arguments are (the
   compiler's `type-when-not-bool`; LLP 1161.002 D1). -/
   resourceGates : ∀ r ∈ p.resources, ∀ g, r.gate = .some g → ∃ u, HasTy p (settleScope p) [] g u
-  /-- A mutation's `then` names an action that takes as many parameters as
-  the clock passes it: none, or a child's captured props (`thenArgs`). -/
+  /-- A mutation's `then` takes the captured props and may also take its reply. -/
   thenActions : ∀ m ∈ p.mutations, ∀ a, m.andThen = .some a →
-    ∃ ad, p.actions.find? (·.name == a) = .some ad ∧ ad.params.length = m.thenArgs.length
+    ∃ ad, p.actions.find? (·.name == a) = .some ad ∧ ThenSignature m ad
   view : NodesTy p (compScope p) [] p.view
 
 end Contract

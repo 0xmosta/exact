@@ -30,6 +30,7 @@ mod drag_name;
 mod font_generic;
 pub use font_generic::css_family_name;
 mod http_url;
+mod mutation;
 pub use drag_html::{
     canonical_html, css_number, css_value, escape_html, read_piece,
     resolve_roles as resolve_html_roles, Around, Canonical, Hole as HtmlHole, Part as HtmlPart,
@@ -559,9 +560,7 @@ impl Plan {
                 return Err(PlanError::ZeroInterval { timer: i as u32 });
             }
         }
-        for i in 0..self.mutations.len() {
-            self.validate_mutation_slot(MutationsId(i as u32))?;
-        }
+        self.validate_mutations()?;
         for (i, face) in self.faces.iter().enumerate() {
             if !is_portable_asset_path(self.str(face.source)) {
                 return Err(PlanError::FaceSource { face: i as u32 });
@@ -828,26 +827,6 @@ impl Plan {
     /// owning arm's region. `None` for a root slot.
     pub fn owner_region(&self, slot: &SlotsRow) -> Option<RegionsId> {
         slot.owner.map(|arm| self.arm(arm).region)
-    }
-
-    /// Validate the slot relation a mutation assignment relies on at runtime.
-    pub fn validate_mutation_slot(&self, mutation: MutationsId) -> Result<(), PlanError> {
-        let row = self.mutation(mutation);
-        let slot = self.slot(row.slot);
-        if slot.owner != row.owner {
-            return Err(PlanError::MutationSlotOwned {
-                mutation: mutation.0,
-                slot: row.slot.0,
-            });
-        }
-        let slot_ty = self.type_(slot.ty);
-        if slot_ty.kind != TypeKind::Option || slot_ty.elem != Some(row.ty) {
-            return Err(PlanError::MutationSlotType {
-                mutation: mutation.0,
-                slot: row.slot.0,
-            });
-        }
-        Ok(())
     }
 
     /// This plan without its resources' compiled values (`initial` and

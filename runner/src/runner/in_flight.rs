@@ -246,7 +246,7 @@ impl<D: DataSource> Runner<D> {
             .iter()
             .enumerate()
             .any(|(i, t)| self.timer_row(i).once && t.next_ms.is_finite())
-            || self.then_due.iter().any(|due| due.is_finite())
+            || self.then_due.iter().any(Option::is_some)
             || self.queues.next_due.iter().any(|due| due.is_finite())
     }
 

@@ -440,14 +440,13 @@ def taskGate (p : Program) (t : TaskDecl) : Bool :=
     | .none => true)
 def checkTask (p : Program) (t : TaskDecl) : Bool :=
   inferLe p (compScope p) [] t.ms .number && taskAction p t && (t.ms matches .num _) && (t.owner.isSome || taskGate p t)
-/-- A mutation's `then`, if any, names an action of as many parameters as
-its `then` arguments. -/
+/-- A mutation's `then`, if any, names an action with the continuation's signature. -/
 def thenAction (p : Program) (m : MutationDecl) : Bool :=
   match m.andThen with
   | .none => true
   | .some a =>
     match p.actions.find? (·.name == a) with
-    | .some ad => ad.params.length == m.thenArgs.length
+    | .some ad => decide (ThenSignature m ad)
     | .none => false
 
 /-- The checker: every part well typed. -/
@@ -1068,7 +1067,7 @@ theorem check_sound {p : Program} (h : check p = true) : WellTyped p := by
     have := hthen m hm
     simp only [thenAction, ha] at this
     split at this
-    · next ad had => exact ⟨ad, had, by simpa using this⟩
+    · next ad had => exact ⟨ad, had, of_decide_eq_true this⟩
     · simp at this
 
 -- Reduced from the seed-7 `number-styled.contract` mutant, which drops USD from `usd`.

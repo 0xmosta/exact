@@ -1,0 +1,64 @@
+shape Ack
+  n: number
+
+component App
+  mutation quick as shape Ack then record
+  mutation queued as shape Ack queue then record
+  state log = ""
+  state shown = true
+  action clear
+    send quick = first()
+    quick = none
+  action enqueue
+    send queued = first()
+    send queued = second()
+    send queued = third()
+  action record(r)
+    append(`${r.n}`)
+  action append(s: string)
+    log = `${log}/${s}`
+  action hide
+    shown = false
+  view
+    column
+      button "Clear" press=clear testId="clear"
+      button "Queue" press=enqueue testId="enqueue"
+      if shown
+        Child(label="child", append=append, hide=hide)
+      text log
+
+component Child
+  props
+    label: string
+    append: action
+    hide: action
+  mutation saved as shape Ack then record
+  action sendReply
+    send saved = first()
+    saved = none
+  action sendAndHide
+    send saved = second()
+    hide()
+  action record(r)
+    append(`${label}:${r.n}`)
+  view
+    column
+      button "Child" press=sendReply testId="child"
+      button "Hide" press=sendAndHide testId="hide"
+
+test "the reply survives clearing and queued replies run in order"
+  answer source first with {"n": 7}
+  answer source second with {"n": 3}
+  answer source third with {"n": 9}
+  tap "clear"
+  expect state log == "/7"
+  tap "enqueue"
+  expect state log == "/7/7/3/9"
+
+test "the instance supplies its props and drops the reply when removed"
+  answer source first with {"n": 7}
+  answer source second with {"n": 3}
+  tap "child"
+  expect state log == "/child:7"
+  tap "hide"
+  expect state log == "/child:7"

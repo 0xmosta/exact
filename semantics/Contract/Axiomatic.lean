@@ -394,8 +394,8 @@ inductive Answered (o : Oracle) : List (String × String × List Value) → List
   | cons : o.ask src vs = .ok v → Answered o sends ans → Answered o ((m, src, vs) :: sends) ((m, .some v) :: ans)
 
 theorem Answered.of_mapM {o : Oracle} {f : String × String × List Value → Result (String × Value)}
-    (hf : ∀ m src vs r, f (m, src, vs) = .ok r → ∃ v, o.ask src vs = .ok v ∧ r = (m, .some v)) :
-    ∀ {sends ans}, sends.mapM f = .ok ans → Answered o sends ans
+    (hf : ∀ m src vs r, f (m, src, vs) = .ok r → ∃ v, o.ask src vs = .ok v ∧ r = (m, v)) :
+    ∀ {sends ans}, sends.mapM f = .ok ans → Answered o sends (ans.map fun (m, v) => (m, .some v))
   | [], ans, h => by simp at h; subst h; exact .nil
   | (m, src, vs) :: sends, ans, h => by
     simp only [List.mapM_cons, Except.bind_ok_iff, Except.pure_ok_iff] at h
@@ -448,7 +448,8 @@ theorem runAction_commit {p o c name args rows c' out}
   split at h
   · exact (refused h).elim
   next answered hans =>
-  have hA : Answered o (splitSends p c fx.sends).1 answered := Answered.of_mapM (by
+  let answerWrites := answered.map fun (m, v) => (m, Value.some v)
+  have hA : Answered o (splitSends p c fx.sends).1 answerWrites := Answered.of_mapM (by
     intro m src vs r hr
     simp only [Except.bind_ok_iff] at hr
     obtain ⟨v, hv, hr⟩ := hr
@@ -468,9 +469,9 @@ theorem runAction_commit {p o c name args rows c' out}
   · exact (refused h).elim
   split at h
   · simp only [Prod.mk.injEq] at h; obtain ⟨rfl, -⟩ := h
-    exact ⟨a, fx, answered, ha, exec_sound hx, hA, rfl, rfl⟩
+    exact ⟨a, fx, answerWrites, ha, exec_sound hx, hA, rfl, rfl⟩
   · simp only [Prod.mk.injEq] at h; obtain ⟨rfl, -⟩ := h
-    exact ⟨a, fx, answered, ha, exec_sound hx, hA, rfl, rfl⟩
+    exact ⟨a, fx, answerWrites, ha, exec_sound hx, hA, rfl, rfl⟩
 
 /-- An action whose body has no derivation is refused. -/
 theorem runAction_stuck {p o c name args rows a}

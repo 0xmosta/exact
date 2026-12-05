@@ -1093,11 +1093,11 @@ impl<D: DataSource> Runner<D> {
                 }
                 // As a reply lands (`reply.rs`): in the instance that sent
                 // it, and only as the latest send to conclude.
+                self.record_landing(m, &value);
                 if !superseded {
                     self.failed_mut[m] = None;
-                    self.land_send(m, slot, value);
+                    self.land_send(m, slot, Value::some(value));
                 }
-                self.landed.push((m, self.cause()));
                 for r in self.declared_refreshes(m) {
                     self.force_refresh(r);
                     self.note_reasked(r);

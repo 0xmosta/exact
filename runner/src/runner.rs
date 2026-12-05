@@ -497,13 +497,13 @@ pub struct Runner<D: DataSource> {
     pending_mut: Vec<bool>,
     failed_mut: Vec<Option<crate::failure::Failure>>,
     /// Mutations whose answer landed in the commit being made; their `then` actions are armed once it stands (LLP 1016.001).
-    landed: Vec<(usize, provenance::Cause)>,
+    landed: Vec<owned_sends::LandedSend>,
     /// Sends made before the data source was ready, sent at `data_ready`
     /// (LLP 1027 D4): pending meanwhile, one per mutation but a parallel
     /// one, which keeps each.
     unsent: Vec<Unsent>,
-    /// When each mutation's `then` action is due, as a one-shot timer: infinite until an answer lands.
-    then_due: Vec<f64>,
+    /// Each armed `then` holds its due time and any reply it passes.
+    then_due: Vec<Option<owned_sends::ArmedThen>>,
     /// `queue` mutations' waiting sends, `next`s and stalls (LLP 1092).
     queues: queue::Queues,
     /// Each mutation row's instance: `None` for a declared row, a child's
@@ -1099,7 +1099,7 @@ impl<D: DataSource> Runner<D> {
             runner.ask_at_launch(i);
         }
         runner.pending_mut = vec![false; runner.plan.mutations.len()];
-        runner.then_due = vec![f64::INFINITY; runner.plan.mutations.len()];
+        runner.then_due = vec![None; runner.plan.mutations.len()];
         runner.queues = queue::Queues::new(runner.plan.mutations.len());
         runner.owned_sends = vec![None; runner.plan.mutations.len()];
         // A carried boot never takes compiled data: it was baked for the

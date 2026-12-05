@@ -443,16 +443,17 @@ impl<D: DataSource> Runner<D> {
         let then = self
             .then_due
             .iter()
-            .chain(&self.queues.next_due)
-            .chain([&answer_due])
+            .flatten()
+            .map(|then| then.at_ms)
+            .chain(self.queues.next_due.iter().copied())
+            .chain([answer_due])
             .chain(
                 self.timers
                     .iter()
                     .enumerate()
                     .filter(|(i, _)| self.timer_row(*i).change)
-                    .map(|(_, t)| &t.next_ms),
+                    .map(|(_, t)| t.next_ms),
             )
-            .copied()
             .filter(|ms| ms.is_finite())
             .reduce(f64::min);
         if then.is_none() || then != self.timer_due_ms() {
@@ -489,21 +490,21 @@ impl<D: DataSource> Runner<D> {
         loop {
             let now_ms = self.now_ms;
             // Only `then` actions required to unblock a waiting queue send (LLP
-            // 1092 D3): `idle(m)` stays false while `then_due[m]` is finite.
+            // 1092 D3): `idle(m)` stays false while its `then` is armed.
             let then = self
                 .then_due
                 .iter()
                 .enumerate()
+                .filter_map(|(m, then)| then.as_ref().map(|then| (m, then.at_ms)))
                 .filter(|(m, at)| {
-                    **at <= now_ms
+                    *at <= now_ms
                         && self.mutation_row(*m).mode == MutationMode::Queue
                         && self.queues.waits(*m)
                 })
                 .min_by(|(ia, a), (ib, b)| {
                     let site = |m: &usize| (self.mutation_site(*m), *m);
                     a.partial_cmp(b).unwrap().then(site(ia).cmp(&site(ib)))
-                })
-                .map(|(m, at)| (m, *at));
+                });
             let next = self
                 .due_next(now_ms)
                 .filter(|(_, at)| then.is_none_or(|(_, then_at)| *at < then_at));
@@ -538,11 +539,11 @@ impl<D: DataSource> Runner<D> {
                     };
                 }
                 self.now_ms = self.now_ms.max(at);
-                self.then_due[m] = f64::INFINITY;
+                let armed = self.then_due[m].take().expect("a due then is armed");
                 let action = self.mutation_row(m).then.expect("armed only with a then");
                 let was_poisoned = self.poisoned;
                 let cause = self.then_cause(m);
-                let call = match self.then_call(m) {
+                let call = match self.then_call(m, armed.reply) {
                     Ok(Some(call)) => Ok(call),
                     Ok(None) => continue,
                     Err(e) => Err(e),
@@ -878,12 +879,12 @@ impl<D: DataSource> Runner<D> {
                 .then_due
                 .iter()
                 .enumerate()
-                .filter(|(_, at)| **at <= now_ms)
+                .filter_map(|(m, then)| then.as_ref().map(|then| (m, then.at_ms)))
+                .filter(|(_, at)| *at <= now_ms)
                 .min_by(|(ia, a), (ib, b)| {
                     let site = |m: &usize| (self.mutation_site(*m), *m);
                     a.partial_cmp(b).unwrap().then(site(ia).cmp(&site(ib)))
-                })
-                .map(|(m, at)| (m, *at));
+                });
             let answer = Some(self.audio_due()[2])
                 .filter(|at| *at <= now_ms && then.is_none_or(|(_, then)| *at < then));
             let then_at = answer.or(then.map(|(_, at)| at));
@@ -994,7 +995,7 @@ impl<D: DataSource> Runner<D> {
                     };
                 }
                 self.now_ms = self.now_ms.max(at);
-                self.then_due[m] = f64::INFINITY;
+                let armed = self.then_due[m].take().expect("a due then is armed");
                 let action = self.mutation_row(m).then.expect("armed only with a then");
                 let was_poisoned = self.poisoned;
                 let ticket = self.next_ticket;
@@ -1003,7 +1004,7 @@ impl<D: DataSource> Runner<D> {
                 // (LLP 1035.005.004 D6).
                 // A `then` runs under its answer's cause (LLP 1133.023 D7a).
                 let cause = self.then_cause(m);
-                let call = match self.then_call(m) {
+                let call = match self.then_call(m, armed.reply) {
                     Ok(Some(call)) => Ok(call),
                     Ok(None) => continue,
                     Err(e) => Err(e),

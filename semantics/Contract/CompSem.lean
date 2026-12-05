@@ -699,7 +699,7 @@ structure CConfig where
   poisoned : Bool := false
   commands : List (String × List Value) := []
   /-- The `then`s armed, as `Contract.Config.armed`. -/
-  armed : List (String × F64) := []
+  armed : List (String × ArmedThen) := []
   deriving Inhabited
 
 def CConfig.empty : CConfig :=
@@ -751,7 +751,7 @@ def crunAction (p : CProgram) (o : Oracle) (c : CConfig) (f : Frame) (name : Str
         let v ← o.ask src vs
         let ty := ((rp.mutations.find? (·.name == m)).map (·.ty)).getD .unknown
         if !conforms rp v ty then throw (.refused s!"mutation `{m}` answered with the wrong shape")
-        pure (m, Value.some v)
+        pure (m, v)
       match answered with
       | .error e => refuse e
       | .ok answered =>
@@ -759,7 +759,8 @@ def crunAction (p : CProgram) (o : Oracle) (c : CConfig) (f : Frame) (name : Str
           refuse (.refused "a write of the wrong type") else
         if !(cfx.inst.all fun (_, comp, x, v) => conforms rp v (instSlotTy p comp x)) then
           refuse (.refused "a write of the wrong type") else
-        let slots := (answered ++ fx.writes).foldl (fun s (x, v) => setSlot s x v) c.slots
+        let slots := answered.foldl (fun s (m, v) => setSlot s m (.some v)) c.slots
+        let slots := fx.writes.foldl (fun s (x, v) => setSlot s x v) slots
         if !routerValid rp slots then refuse (.refused "an invalid router value") else
         let store := (applyInstWrites c.store cfx.inst).map fun (i, s) =>
           (i, s.filter fun (y, _) => !cfx.forget.any fun (j, x) => InstId.same i j && y == ownedArgs x)
@@ -770,7 +771,7 @@ def crunAction (p : CProgram) (o : Oracle) (c : CConfig) (f : Frame) (name : Str
           | .ok (view, live) =>
             ({ c with slots, settled := st, store := live, view,
                       commands := c.commands ++ hostCommands fx.commands,
-                      armed := armThens rp c.armed fx.sends c.now }, .ok)
+                      armed := armThens rp c.armed answered c.now }, .ok)
           | .error e =>
             ({ c with slots, settled := st, store, poisoned := true,
                       commands := c.commands ++ hostCommands fx.commands }, .poisoned e)
@@ -855,8 +856,9 @@ def cadvance (p : CProgram) (o : Oracle) (c : CConfig) (t : F64)
       if c.poisoned then (c, .refused (.refused "poisoned")) else
       match pick c with
       | .some (m, w, a) =>
+        let reply := armedReply c.armed m
         let c := { c with armed := c.armed.filter (·.1 != m), now := if c.now < w then w else c.now }
-        match crunAction p o c .root a [] with
+        match crunAction p o c .root a reply.toList with
         | (c, .ok) => go n c
         | (c, .refused e) => resumeRefused applyChanges c e (go n)
         | (c, out@(.poisoned _)) => (c, out)
@@ -896,8 +898,9 @@ def cland (p : CProgram) (o : Oracle) (c : CConfig) : CConfig × Outcome :=
       let (continuation, timer) := pending c
       match continuation, timer with
       | .some (m, _, a), _ =>
+        let reply := armedReply c.armed m
         let c := { c with armed := c.armed.filter (·.1 != m) }
-        match crunAction p o c .root a [] with
+        match crunAction p o c .root a reply.toList with
         | (c, .ok) => go n c
         | (c, out) => (c, out)
       | .none, .some (tm, i) =>

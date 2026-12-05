@@ -1638,12 +1638,15 @@ newest-wins, for a reply that must be droppable, such as a sign-in.
 answers synchronously (without a request) has landed, so its resources are asked
 in the sending commit. A send still in flight does not ask them; what it writes
 shows before its reply only through the data module's `overlay`, if it exports
-one (below). `then` is parameterless, runs once at the host's next clock advance
-as a new commit (under the driver, an input's own answer's `then` before the
-input's reply), reads the latest answer, does not run for a failure that brought
-no answer, and cannot send its own mutation; to repeat, use a task (see
-"Repeating while a condition holds"). Do not mistake the scheduling boundary for
-a general async workflow or a per-reply event log.
+one (below). `then` runs in its own commit at the host's next clock advance.
+Under the driver, a `then` an input arms runs before the input's reply.
+A handler with one parameter receives the last admitted reply before it runs,
+even if the slot has since changed. The mutation's answer type supplies the
+parameter's type if you omit its annotation. With `queue`, each reply reaches
+its own handler run in send order.
+A parameterless handler can read the slot and is the form the web JS target
+supports. A failure without an answer runs no `then`. A `then` cannot send its
+own mutation. To repeat while a condition holds, use a task.
 
 A long poll (`/changes?since=…&wait=…`) is a stream too: add
 `exactLongPoll: { cursor: 'since', from: 'seq' }` beside `exactStream`, and the

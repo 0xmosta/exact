@@ -130,6 +130,31 @@ fn an_action_that_runs_without_the_person_carries_the_fact() {
 }
 
 #[test]
+fn a_then_reply_parameter_shadows_a_geometry_derive() {
+    let decls = "mutation saved as shape bool then finish
+action save
+  send saved = write()
+action finish(wide: bool)
+  if wide
+    focus(\"name\")
+task saving mount
+  after(1, save)";
+    let body = "input aria-label=\"Name\" id=\"name\"";
+    assert_eq!(fenced(&route(decls, body)), None);
+
+    let reads_derive = decls.replace("finish(wide: bool)", "finish(reply: bool)");
+    refused(
+        &route(&reads_derive, body),
+        "`focus(…)` is under a branch on `wide`",
+    );
+    let feeds_reply = decls.replace("write()", "write(wide)");
+    refused(
+        &route(&feeds_reply, body),
+        "`focus(…)` is in action `finish`",
+    );
+}
+
+#[test]
 fn a_childs_fact_is_named_as_written_and_its_props_carry_it() {
     // The inliner lifts a child's resource as `g#1`; the refusal names it as the child wrote it
     let own = format!(

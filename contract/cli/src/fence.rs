@@ -449,6 +449,12 @@ impl<'a> Fence<'a> {
             // An action only the person runs reads a fact once per event, which cannot feed back
             if on.is_some() || self.auto.contains_key(name) {
                 let mut locals = captured.get(name).cloned().unwrap_or_default();
+                locals.extend(
+                    a.params
+                        .iter()
+                        .filter(|p| !p.name.starts_with("@capture:"))
+                        .map(|p| (p.name.as_str(), None)),
+                );
                 self.body(name, &a.body, on, &mut locals, out);
             }
         }

@@ -251,8 +251,8 @@ impl<D: DataSource> Runner<D> {
                 .filter(|_| !self.invocation_stops_timers()),
             self.then_due
                 .iter()
-                .copied()
-                .filter(|ms| ms.is_finite())
+                .flatten()
+                .map(|then| then.at_ms)
                 .reduce(f64::min),
             // A drop's hold waits a second for its move (LLP 1094 D8).
             self.reorder_deadline(),

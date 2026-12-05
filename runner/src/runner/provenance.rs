@@ -708,7 +708,7 @@ impl<D: DataSource> Runner<D> {
     pub(in crate::runner) fn invocation_owns(&self, id: u64) -> bool {
         !self.invocation_tickets(id).is_empty()
             || (self.origins.thens.iter())
-                .any(|(m, c)| id != 0 && c.owner() == id && self.then_due[*m].is_finite())
+                .any(|(m, c)| id != 0 && c.owner() == id && self.then_due[*m].is_some())
             || self.queued_of(id)
             || self.modules_own(id)
     }
@@ -730,7 +730,7 @@ impl<D: DataSource> Runner<D> {
             .collect();
         for m in thens {
             self.origins.thens.remove(&m);
-            self.then_due[m] = f64::INFINITY;
+            self.then_due[m] = None;
         }
     }
 

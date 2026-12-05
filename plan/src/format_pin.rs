@@ -68,10 +68,12 @@ use crate::FORMAT_DIGEST;
 /// `toFixed` (LLP 1054.000.003 D7/D9, expo/exact#2786): values outside the 24
 /// codes or whole numbers 0..=100 print `""` instead of trapping; every
 /// plan-reading host rebuilds for it.
+/// `mutations.then_reply` (LLP 1016.001 D2, expo/exact#3336) marks a handler
+/// that receives the admitted reply. Every plan-reading host rebuilds for it.
 /// The digest covers all of `tables/format.json`, including comments.
 #[test]
 fn the_format_digest_is_pinned() {
-    const PINNED: u64 = 0xf622_a003_1777_1b3d;
+    const PINNED: u64 = 0xe539_e580_801d_89eb;
     assert_eq!(
         FORMAT_DIGEST, PINNED,
         "the plan format digest moved from {PINNED:#018x} to {FORMAT_DIGEST:#018x}: \

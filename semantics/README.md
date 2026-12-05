@@ -1078,7 +1078,9 @@ meeting the source's).
 fire in order of due time, ties by declaration order. A mutation's `then`
 is armed, due at the commit's time, by every commit that stood in which a
 send into the mutation was answered (here every answer is synchronous,
-`armThens`; arming again moves the due time); it runs as its own commit
+`armThens`). Arming again replaces the due time and the captured reply. A
+`then` that takes a parameter receives that reply after any captured props,
+even if the send's action cleared the slot (LLP 1016.001 D2). It runs as its own commit
 at the next advance or `land`, before any timer due at or after its time, ties by
 the mutations' order, then an instance's (below, "A child's sends"). A frame task is the runner's virtual display while
 the host presents no frames (the harness never does): due at

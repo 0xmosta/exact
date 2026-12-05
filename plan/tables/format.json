@@ -313,7 +313,7 @@
         {
           "name": "then",
           "codec": "opt:actions",
-          "_comment": "The action a `mutation … then action` runs after each answer lands, as its own commit (LLP 1016.001). None: nothing runs."
+          "_comment": "The action a `mutation … then action` runs in its own commit after an answer lands. If more replies land before it runs, they arm the same action once (LLP 1016.001). None: nothing runs."
         },
         {
           "name": "mode",
@@ -329,6 +329,11 @@
           "name": "then_args",
           "codec": "range:args",
           "_comment": "@ref LLP 1035.005.004 D6: the arguments `then` takes, read in the frames of the instance whose send answered (the root's for a mutation without `owner`): a child's lifted action takes its captured props, as a handler passes them. Empty for the root's own mutation."
+        },
+        {
+          "name": "then_reply",
+          "codec": "bool",
+          "_comment": "@ref LLP 1016.001 D2: append the captured answer of type ty after then_args. Requires then."
         }
       ]
     },

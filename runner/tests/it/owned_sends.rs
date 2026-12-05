@@ -234,6 +234,124 @@ fn leaving_the_screen_before_its_answer_or_its_then_runs_no_then() {
 }
 
 #[test]
+fn an_owned_then_receives_props_and_the_reply_until_its_instance_leaves() {
+    let mut src = BOOKS
+        .replace("  state shown", "  state leaving = false\n  state shown")
+        .replace(
+            "  action back\n",
+            "  action refuseExit\n    nav = back(nav)\n    leaving = true\n  action back\n",
+        )
+        .replace(
+            "      for e in stack(nav)",
+            "      if leaving\n        BrokenExit()\n      for e in stack(nav)",
+        )
+        .replace(
+            "  action got\n    match detected\n      case some(d)\n        show(d.lines)\n      case none\n        show([])",
+            "  action got(reply)\n    show([id, reply.lines.join(\",\")])",
+        );
+    src.push_str(
+        r#"
+component BrokenExit
+  state ticks = 0
+  resource answer = quick("exit") as shape Lines
+  task tick when true key=(1 / (answer.lines.length - 1))
+    after(1, bump)
+  action bump
+    ticks = ticks + 1
+  view
+    text "Exit"
+"#,
+    );
+    let plan = contract::compile(&src).unwrap();
+    let mut r = Runner::boot(
+        plan,
+        Books::default(),
+        Kernel::with_monospace(),
+        Default::default(),
+        "/",
+    )
+    .unwrap();
+    open(&mut r, "1");
+    press(&mut r, "detect-1");
+    let sent = r.take_requests();
+    r.fulfill(sent[0].ticket, ok()).unwrap();
+    press(&mut r, "clear-1");
+    assert_eq!(text(&r, "state-1").as_deref(), Some("idle"));
+    let landed = r.land_then();
+    assert!(landed.error.is_none());
+    assert_eq!(landed.receipts.len(), 1);
+    assert_eq!(text(&r, "shown").as_deref(), Some("1,detect 1"));
+
+    press(&mut r, "now-1");
+    assert!(r.timer_due_ms().is_some());
+    // The replacement's task key refuses reconciliation after the old
+    // instance's sends have been dropped.
+    assert!(matches!(
+        r.act("refuseExit", vec![]),
+        Err(exact_runner::RunnerError::TaskKey { .. })
+    ));
+    assert_eq!(text(&r, "shown").as_deref(), Some("1,detect 1"));
+    let landed = r.land_then();
+    assert!(landed.error.is_none(), "{:?}", landed.error);
+    assert_eq!(landed.receipts.len(), 1);
+    assert_eq!(text(&r, "shown").as_deref(), Some("1,quick 1"));
+    assert!(r.land_then().receipts.is_empty());
+
+    press(&mut r, "detect-1");
+    let sent = r.take_requests();
+    r.fulfill(sent[0].ticket, ok()).unwrap();
+    assert!(r.timer_due_ms().is_some());
+    r.act("back", vec![]).unwrap();
+    let landed = r.land_then();
+    assert!(landed.error.is_none());
+    assert!(landed.receipts.is_empty());
+    assert_eq!(text(&r, "shown").as_deref(), Some("1,quick 1"));
+}
+
+#[test]
+fn a_queue_passes_each_reply_in_send_order() {
+    let src = r#"
+shape Lines
+  lines: string[]
+component App
+  state log = ""
+  mutation saved as shape Lines queue then record
+  action batch
+    send saved = save("1")
+    send saved = quick("2")
+    send saved = save("3")
+  action record(reply: Lines)
+    log = `${log}/${reply.lines.join(",")}`
+  view
+    text log
+"#;
+    let mut r = Runner::boot(
+        contract::compile(src).unwrap(),
+        Books::default(),
+        Kernel::with_monospace(),
+        Default::default(),
+        "/",
+    )
+    .unwrap();
+    r.act("batch", vec![]).unwrap();
+    let first = r.take_requests();
+    assert_eq!(first.len(), 1);
+    assert_eq!(r.data().asks, ["save(1)"]);
+    r.fulfill(first[0].ticket, ok()).unwrap();
+    assert_eq!(r.slot("log"), Some(&Value::str("")));
+    assert_eq!(r.data().asks, ["save(1)"]);
+
+    assert_eq!(r.advance(0.0).unwrap().len(), 4);
+    assert_eq!(r.slot("log"), Some(&Value::str("/save 1/quick 2")));
+    assert_eq!(r.data().asks, ["save(1)", "quick(2)", "save(3)"]);
+    let third = r.take_requests();
+    assert_eq!(third.len(), 1);
+    r.fulfill(third[0].ticket, ok()).unwrap();
+    assert_eq!(r.advance(0.0).unwrap().len(), 1);
+    assert_eq!(r.slot("log"), Some(&Value::str("/save 1/quick 2/save 3")));
+}
+
+#[test]
 fn a_covered_screen_keeps_its_instance_and_its_then_runs() {
     let mut r = boot();
     open(&mut r, "1");

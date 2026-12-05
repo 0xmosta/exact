@@ -229,11 +229,13 @@ theorem runAction_slotsOK {p : Program} {o c name args rows c' out} (hp : SlotTy
   · exact keep h
   next hw =>
   have hsends := (exec_sound hx).sends (hp.sends a (List.mem_of_find?_eq_some ha)) (by simp) rfl hp.sends
-  have hok : SlotsOK p (Contract.applyWrites c.slots (answered ++ fx.writes)) := by
+  have hok : SlotsOK p (Contract.applyWrites c.slots
+      (answered.map (fun (m, v) => (m, Value.some v)) ++ fx.writes)) := by
     refine hc.applyWrites fun w hw' => ?_
     simp only [List.mem_append] at hw'
     rcases hw' with hw' | hw'
-    · obtain ⟨⟨m, src, vs⟩, hmem, hf⟩ := mapM_mem hans w hw'
+    · obtain ⟨answer, hanswer, rfl⟩ := List.mem_map.mp hw'
+      obtain ⟨⟨m, src, vs⟩, hmem, hf⟩ := mapM_mem hans answer hanswer
       simp only [Except.bind_ok_iff] at hf
       obtain ⟨v, -, hf⟩ := hf
       split at hf

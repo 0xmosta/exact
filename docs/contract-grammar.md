@@ -815,8 +815,14 @@ calendar, the photo library), a data source's answer or that of a module source
 declared `kept` (LLP 1069.008.000 D7). It is refused beside `transient`, over a
 list, and on a source declared in Contract, a runner fact or any other native
 module source (`lower-resource-keep`).
-A mutation's `then` names a parameterless action and follows `refreshes` when
-both are present. `queue`, right after the shape, makes every send of the
+A mutation's `then` names an action and follows `refreshes` when both are
+present. The action may take one parameter of the mutation's answer type
+(`T` for `as shape T`) or take no parameters and read the slot. An unannotated
+reply parameter gets its type from the mutation. The runner captures the
+admitted reply even if the slot changes. When several replies land before
+the handler runs, it receives the last one.
+The web JS target currently requires a parameterless handler.
+`queue`, right after the shape, makes every send of the
 mutation wait its turn (LLP 1092): one request in flight, later sends asked in
 order, each after the reply before it and its `then`. `parallel`, in the same
 place, asks every send when it is made (LLP 1161.000): each is its own request
@@ -4400,7 +4406,7 @@ Syntax is only the first layer. In particular:
   work; its task runs in that instance's frame until destruction. Hidden instances
   stay alive, so a task that should stop while hidden needs a `when` gate.
   An action writes only its own admitted slots.
-- A `then` handler takes no parameters and must not send its own mutation.
+- A `then` handler may take the admitted reply and must not send its own mutation.
 - A state's initializer reads only props, injects and the states above it; a
   resource, derive, mutation, action or later state it names is
   `type-initializer-scope` (LLP 1088 D4).

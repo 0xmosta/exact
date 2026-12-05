@@ -329,6 +329,8 @@ pub(crate) fn check_component(
         }
         ct.actions.push(params);
     }
+    let names = crate::actions::Names::new(c);
+    super::mutations::type_then_replies(c, &names, &mut ct, sink);
     // Derives, then the slots action writes type, until neither changes: a
     // state `none` or `[]` declares is typed by its first write, and what
     // reads it (a derive, a view head, a handler's or a resource's
@@ -373,7 +375,6 @@ pub(crate) fn check_component(
     // Row initializers have just resolved the lifted child slots. Curried
     // action-prop arguments must see those types too, not the earlier scope.
     let scope = types.component_scope(c, &ct);
-    let names = crate::actions::Names::new(c);
     let mut miscounted = Vec::new();
     sink.keep_unit(refine_params_from_view(
         &c.view,

@@ -800,13 +800,16 @@ impl PlanBuilder {
             mode: MutationMode::Newest,
             owner: None,
             then_args: ArgsRange { start: 0, len: 0 },
+            then_reply: false,
         });
         MutationsId(self.plan.mutations.len() as u32 - 1)
     }
 
-    /// The action run after each of `mutation`'s answers lands.
-    pub fn set_mutation_then(&mut self, mutation: MutationsId, action: ActionsId) {
-        self.plan.mutations[mutation.0 as usize].then = Some(action);
+    /// The action run after an answer lands, and whether it takes the reply.
+    pub fn set_mutation_then(&mut self, mutation: MutationsId, action: ActionsId, reply: bool) {
+        let row = &mut self.plan.mutations[mutation.0 as usize];
+        row.then = Some(action);
+        row.then_reply = reply;
     }
 
     /// Make a mutation owned by an arm's instance (LLP 1035.005.004 D6):

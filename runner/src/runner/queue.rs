@@ -179,7 +179,7 @@ impl<D: DataSource> Runner<D> {
     /// never from the kind of commit.
     fn idle(&self, m: usize) -> bool {
         !self.queue_request_in_flight(m)
-            && !self.then_due[m].is_finite()
+            && self.then_due[m].is_none()
             && !self.queues.next_due[m].is_finite()
             && self.queues.stalled[m].is_none()
     }
@@ -426,8 +426,8 @@ impl<D: DataSource> Runner<D> {
         self.failed_mut[m] = None;
         let later = match self.ask_send(Target::Mutation(m), &head.source, &head.args, head.write) {
             Ok(Asked::Now(slot, value)) => {
-                self.land_send(m, slot, value);
-                self.landed.push((m, self.cause()));
+                self.record_landing(m, &value);
+                self.land_send(m, slot, Value::some(value));
                 None
             }
             Ok(Asked::Later(request)) => Some(request),
@@ -441,7 +441,7 @@ impl<D: DataSource> Runner<D> {
         // Answered at once, it has landed: what it changes is asked, as an
         // action's or a reply's landing asks it. In flight, its write shows
         // through the overlay.
-        if self.landed.iter().any(|(l, _)| *l == m) {
+        if self.landed.iter().any(|l| l.mutation == m) {
             for r in self.declared_refreshes(m) {
                 self.force_refresh(r);
             }
@@ -592,6 +592,7 @@ impl<D: DataSource> Runner<D> {
 // (most sends that reach the host are requests: boxing one would cost each an allocation)
 #[allow(clippy::large_enum_variant)]
 pub(super) enum Asked {
+    // The slot and the reply before the slot wraps it in `some`.
     Now(usize, Value),
     Later(Request),
     Failed,
@@ -743,7 +744,7 @@ impl<D: DataSource> Runner<D> {
                 let slot = self.mutation_slot(m)?;
                 self.conclude_send(target);
                 self.land_write(target, write, &v);
-                Ok(Asked::Now(slot, Value::some(v)))
+                Ok(Asked::Now(slot, v))
             }
             Answer::Later(_) if !staged.is_empty() => {
                 let why = "a socket mutation must answer synchronously";

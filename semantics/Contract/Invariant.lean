@@ -249,8 +249,8 @@ theorem nextCommit_frame {p o c m c' out}
 
 /-- A `then`'s commit refuses with the configuration unchanged, or runs
 its action. -/
-theorem thenCommit_cases {p o c a args rows ls c' out}
-    (h : thenCommit p o c a args rows ls = (c', out)) :
+theorem thenCommit_cases {p o c a args rows ls reply c' out}
+    (h : thenCommit p o c a args rows ls reply = (c', out)) :
     c' = c ∨ ∃ vs, runAction p o c a vs rows = (c', out) := by
   simp only [thenCommit] at h
   split at h
@@ -258,7 +258,7 @@ theorem thenCommit_cases {p o c a args rows ls c' out}
   all_goals exact .inl (Prod.mk.inj h).1.symm
 
 /-- So does the `then` of an instance's send row, in some rows. -/
-theorem ownedThen_cases {p o c i a c' out} (h : ownedThen p o c i a = (c', out)) :
+theorem ownedThen_cases {p o c i a reply c' out} (h : ownedThen p o c i a reply = (c', out)) :
     c' = c ∨ ∃ vs rows, runAction p o c a vs rows = (c', out) := by
   simp only [ownedThen] at h
   split at h
@@ -342,7 +342,7 @@ theorem advance_go {p o applyChanges due pick finish} (J : Config → Prop) (A T
       dsimp only
       generalize hr : thenCommit p o
         { c with armed := c.armed.filter (·.1 != m), now := if c.now < w then w else c.now }
-        a (thenArgsOf p m) [] [] = r
+        a (thenArgsOf p m) [] [] (armedReply c.armed m) = r
       have hJ' := hclock c c.timers (if c.now < w then w else c.now) (c.armed.filter (·.1 != m))
         c.nexts c.sendRows hJ hA
       obtain ⟨c₂, out₂⟩ := r
@@ -364,7 +364,8 @@ theorem advance_go {p o applyChanges due pick finish} (J : Config → Prop) (A T
     next i w a hp =>
       dsimp only
       generalize hr : ownedThen p o
-        { c with sendRows := disarm c.sendRows i, now := if c.now < w then w else c.now } i a = r
+        { c with sendRows := disarm c.sendRows i, now := if c.now < w then w else c.now }
+        i a (ownedReply c.sendRows i) = r
       have hJ' := hclock c c.timers (if c.now < w then w else c.now) c.armed c.nexts
         (disarm c.sendRows i) hJ hA
       obtain ⟨c₂, out₂⟩ := r
@@ -463,6 +464,7 @@ theorem dueThen_mem {p : Program} {armed t m w a} (h : dueThen p armed t = .some
   split at hr
   next a' _ _ ha' _ =>
     have hmem : a' ∈ thenActions p := List.mem_filterMap.mpr ⟨x, hx, ha'⟩
+    dsimp only at hr
     split at hr
     · split at hr
       · cases hr; exact hmem
