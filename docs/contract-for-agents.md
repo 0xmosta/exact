@@ -521,6 +521,10 @@ what to write. Nothing runs because a value changed (no `useEffect` or watch).
   target names the site alone. Arguments count from 1. A binding already names
   its site and row, so it adds only the bound. An inlined child derive or `fn`
   names its reader; the pc is local to that code body, not a source location.
+  On the JS target, a trap refusal or trap poisoning also names the first four
+  distinct actions entered in the commit. The journal line appears in a
+  development build's browser console, as do the first poisoning and the onset
+  of a binding trap. Release builds record these lines in the journal.
 - A state's initializer runs before any resource answers and before any derive:
   it reads props, injects and the states declared above it, nothing else
   (`type-initializer-scope`). Derive a value from a resource instead, or keep

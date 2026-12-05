@@ -205,12 +205,18 @@ if (process.argv.includes('--stress-url')) {
 // entries and 235 B in RealWorld's): the starter's two were raised by 36 and 39 B, RealWorld's by 184 and 186 B and
 // Caltrain's by 154 and 154 B. Hello and the video player link no router and do not move, and none of the five loads
 // menu-rows.js, which closes such a page's popovers (expo/exact#3492). These six moved by that change's own difference.
+// A refused or poisoning action is named in the journal in release builds and `Refusal` poisonings stay journal-only
+// (Part of expo/exact#2783; `poison`, `namedActions`, `EvaluationTrap` and dirty-effect action tracking in rt.js):
+// hello (`commitTraps=false`) measured smaller (-18/-18 B) and does not move; the starter (`commitTraps=false`) rose
+// by 62 and 52 B; RealWorld (`commitTraps=true`) rose by 510 and 512 B; the video player (`commitTraps=false`) rose
+// by 16 and 15 B; and Caltrain (`commitTraps=true`) rose by 455 and 501 B. These eight moved by that change's own
+// difference (LLP 1047.002 D5.1).
 const JS_TARGET_BYTES = {
   hello: { target: 14 * 1024, entry: 10754, eager: 10754 },
-  starter: { target: 45 * 1024, entry: 58421, eager: 72340 },
-  realworld: { target: 45 * 1024, entry: 79070, eager: 101927 },
-  'video-player': { target: 17 * 1024, entry: 35236, eager: 44073 },
-  caltrain: { target: 25 * 1024, entry: 73688, eager: 111425 },
+  starter: { target: 45 * 1024, entry: 58483, eager: 72392 },
+  realworld: { target: 45 * 1024, entry: 79580, eager: 102439 },
+  'video-player': { target: 17 * 1024, entry: 35252, eager: 44088 },
+  caltrain: { target: 25 * 1024, entry: 74143, eager: 111926 },
 };
 
 const brotli = (b) => brotliCompressSync(b, { params: { [constants.BROTLI_PARAM_QUALITY]: 11, [constants.BROTLI_PARAM_SIZE_HINT]: b.length } }).length;

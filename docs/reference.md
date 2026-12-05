@@ -550,6 +550,13 @@ unsets its row and journals it once until the binding succeeds again. Other
 tree evaluation traps poison the runner. Bake and boot errors carry the same
 evaluation and bound text (LLP 1090 D6, LLP 1017.003 D3).
 
+On the JS target, a commit's trap refusal or trap poisoning lists up to four
+distinct declared action names in entry order, followed by `…` if more entered.
+A development build also prints the journal line to the browser console for a
+trap refusal, the first poisoning, or a binding that starts trapping; release
+builds keep these lines in the journal only. Copying an unmounted virtual row unsets a trapped binding's projected value
+(journaling it without a console alert) and skips a row whose structure traps.
+
 ## Run a terminal app
 
 `cargo build --profile host-dev -p harness-terminal -p llp-terminal` builds
