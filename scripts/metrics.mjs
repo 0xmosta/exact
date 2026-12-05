@@ -230,12 +230,14 @@ if (process.argv.includes('--stress-url')) {
 // rasters' pass hands its own over too (refs expo/exact#2652; image-pass.js `Late`): the starter's two were raised by
 // 20 and 22 B, RealWorld's lowered by 63 and 52 B and Caltrain's by 74 and 81 B. Hello's and the video player's did
 // not change. These six moved by that change's own difference.
+// `mark` leaves the adoption cursor after an anchor it makes (tree.js; follows expo/exact#3485): Caltrain's two were
+// raised by 20 and 13 B. The starter's, RealWorld's and the video player's shrank and Hello's did not change.
 const JS_TARGET_BYTES = {
   hello: { target: 14 * 1024, entry: 10754, eager: 10754 },
   starter: { target: 45 * 1024, entry: 58622, eager: 72540 },
   realworld: { target: 45 * 1024, entry: 79737, eager: 102663 },
   'video-player': { target: 17 * 1024, entry: 35257, eager: 44091 },
-  caltrain: { target: 25 * 1024, entry: 74164, eager: 111878 },
+  caltrain: { target: 25 * 1024, entry: 74184, eager: 111891 },
 };
 
 const brotli = (b) => brotliCompressSync(b, { params: { [constants.BROTLI_PARAM_QUALITY]: 11, [constants.BROTLI_PARAM_SIZE_HINT]: b.length } }).length;

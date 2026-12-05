@@ -137,18 +137,14 @@ function adopt(p, tag, cls, attrs) {
   return e;
 }
 // A region's anchor or a head's place while adopting: the served comment at the cursor, or one made there for a page
-// served without.
+// served without. The cursor ends after the anchor either way, so a region's two ends are two comments.
 export function mark(p) {
   let n = at(p);
   // A served text's own value comes before the regions it holds.
   while (n?.nodeType === 3) n = n.nextSibling;
-  if (n?.nodeType === 8) {
-    p.$n = n.nextSibling;
-    return n;
-  }
-  const c = document.createComment('');
-  p.insertBefore(c, n);
-  return c;
+  const served = n?.nodeType === 8;
+  p.$n = served ? n.nextSibling : n;
+  return served ? n : p.insertBefore(document.createComment(''), n);
 }
 // Present means true: a bound `autofocus` false is no attribute (rows.rs writes the static one so).
 const BOOL =

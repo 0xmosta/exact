@@ -7,8 +7,9 @@ import { open, textOf } from '../../scripts/agent.mjs';
 import { webCompiler } from './module.mjs';
 
 /** `read(page, nodes)` over a page of the contract `view`, built for the JS target: its own app with no served
- * document, or with `render` (`js`, `rust`) Caltrain's build of that contract, served as that renderer wrote it. */
-async function drive(view, read, render = 'none') {
+ * document, or with `render` (`js`, `rust`) Caltrain's build of that contract, served as that renderer wrote it;
+ * `anchors` false serves it as a build that wrote no region anchors did. */
+async function drive(view, read, render = 'none', anchors = true) {
   if (webCompiler().cmd === 'cargo') throw new Error('build the compiler first: cargo build -p exact-web-js');
   const root = resolve(import.meta.dir, '../..'), dir = mkdtempSync(resolve(root, 'target/paragraph-agent-test-'));
   let browser, server;
@@ -23,7 +24,8 @@ async function drive(view, read, render = 'none') {
     expect({ status, error: status ? stdout + stderr : '' }).toEqual({ status: 0, error: '' });
     server = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(req) {
       const path = new URL(req.url).pathname, file = Bun.file(resolve(dist, /\.\w+$/.test(path) ? path.slice(1) : `.${path}/index.html`));
-      return await file.exists() ? new Response(file) : new Response('not found', { status: 404 });
+      if (!await file.exists()) return new Response('not found', { status: 404 });
+      return anchors || !file.name.endsWith('index.html') ? new Response(file) : new Response((await file.text()).replaceAll('<!---->', ''), { headers: { 'content-type': 'text/html' } });
     } });
     browser = await open({ host: 'web', url: server.url.href });
     const nodes = async () => { const t = await browser.tree(); return t.nodes ?? t; };
@@ -118,3 +120,33 @@ component ServedParagraph
     expect(await gated()).toBe('yrun');
   }, render);
 }, 240000);
+
+// Served without region anchors, the text's closed region gets both of its ends after the value: it opens, closes and
+// opens again in place.
+test('a paragraph served without anchors opens and closes the run after its value', async () => {
+  await drive(`routes nav
+  home "/" render=build
+
+component UnanchoredParagraph
+  state shown = false
+  action toggle
+    shown = not shown
+  view
+    column
+      button "toggle" press=toggle testId="toggle"
+      text "x" testId="gated"
+        if shown
+          text "run"
+      text "end"
+`, async (page, tree) => {
+    const read = async () => (await tree()).filter(n => n.type === 'Text' && n.props.text != null).map(n => n.props.text);
+    expect(await read()).toEqual(['toggle', 'x', 'end']);
+    await page.tap('toggle');
+    expect(await read()).toEqual(['toggle', 'xrun', 'run', 'end']);
+    await page.tap('toggle');
+    expect(await read()).toEqual(['toggle', 'x', 'end']);
+    await page.tap('toggle');
+    expect(await read()).toEqual(['toggle', 'xrun', 'run', 'end']);
+  }, 'js', false);
+}, 240000);
+
