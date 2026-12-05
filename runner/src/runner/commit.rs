@@ -341,8 +341,8 @@ impl<D: DataSource> Runner<D> {
         edit: Option<field::InputEdit>,
     ) -> Result<CommitReceipt, RunnerError> {
         let was_poisoned = self.poisoned;
+        // Full evaluation skips too: incremental receipts must equal its own.
         let can_skip = edit.is_none()
-            && !self.full
             && !self.presence_active()
             && !self.geometry.is_delivering()
             && self.refresh_next.is_empty()
@@ -385,7 +385,7 @@ impl<D: DataSource> Runner<D> {
         let was_poisoned = self.poisoned;
         self.start_commit();
         let outcome = self.action_outcome(action, args, frames);
-        if !self.full && matches!(&outcome, Ok(o) if self.changes_nothing(o)) {
+        if matches!(&outcome, Ok(o) if self.changes_nothing(o)) {
             self.conclude_router(true);
             self.log_router_refusals();
             self.sample();
