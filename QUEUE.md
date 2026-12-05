@@ -15,6 +15,7 @@ ruling, and then those that wait for a device or for a Windows or Android sessio
 
 ## New
 
+
 - **A staged app's frame, fonts, sounds and property check still measure from one directory** (2026-12-05, #3532; `contract/cli/src/sources/load.rs:31`, `contract/lower/src/fonts.rs:151`, `contract/lower/src/sounds.rs:120`, `contract/cli/src/properties.rs:920`). Frames, fonts and sounds still check containment against the staging directory alone, and `property_program` canonicalizes to the entry's real directory and misses a file present only in staging.
 - **A staging tree that mirrors no single source directory needs a declared mode** (2026-12-05, #3532). Layouts with generated `.contract` files present only in staging or per-file links into a content-addressed store cannot resolve relative `use`s from each target's real directory alone and need a declared mode along the lines of Node's `--preserve-symlinks`.
 - **Decide whether a linked-out entry under a named `package.json` takes that package's name or its link's** (2026-12-05, #3532; needs ruling). Keeping LLP 1121 D15 names the entry under the package (`@me/template/app.contract#App`), so its own `params` differ from an in-place build; naming every linked-out entry where its link sits makes staged and in-place plans agree for every app but changes plan bytes when an entry links into a named package.
