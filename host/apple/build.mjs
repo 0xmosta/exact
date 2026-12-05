@@ -58,7 +58,7 @@ import { appleCargo, stableLlvmToolsFault } from '../../scripts/cargo-check.mjs'
 import { linkedPlanArgs, placeLinkedPlan } from '../../scripts/linked-plan.mjs';
 import { fitReservedPlan, repackBase, repackReceipt, reservedPlan } from './native-extras.mjs';
 import { fitEntitlements, reserveEntitlements } from './sections.mjs';
-import { shippedReceipt } from './buildinfo.mjs';
+import { receiptTimestamps, shippedReceipt } from './buildinfo.mjs';
 import { appleDeadStrip, recordMinimumOS, stripForDistribution, stripProductionExecutable, appleComposition, appleProduction, appleLaunchFrameworks, appleLaunchLinkArgs, assertCapabilityFrameworks, assertLinkedSdk, compiledTargets, deploymentTargets, iosSimulatorTarget, linksByPlan } from './link.mjs';
 export { appIcon, appleEmbedOnly, iosAssets, shippedReceipt, documentTypes, exportedTypes, importedTypes, stripForDistribution, stripProductionExecutable };
 import { runMac, IPAD_ORIENTATIONS, orientationKeys, allows, chooseSimulator, deviceLaunchArgs, developmentLaunchEnvironment, identity, installedBuild, macIdentity, phone, replacedNote, profile, showSimulator, simulator, simulatorAppContainer, simulators, useXcode, appleEmbedOnly, appleSdkName, compilesSwiftHost, xcodeRefusal } from './devices.mjs';
@@ -522,11 +522,11 @@ export const macInfoPlist = (app, { development = null, icon = {}, reach = null,
   ...(app.manifest.host?.macos?.oneTimeCodeAutofill === 'marked' ? { NSAutoFillRequiresTextContentTypeForOneTimeCodeOnMac: true } : {}),
 }, reach), vendor ? app.manifest : null, 'macos', reach?.packages));
 /** The build receipt (LLP 1030 D2): what this binary was actually built from and with — the toolchain, the SDK, the identity and profile, the entitlements as signed — written beside it, never committed, so "what did this binary contain" is answered by a file. */
-export function receipt(app, fields) {
+export function receipt(app, fields, { env = process.env } = {}) {
   const version = (cmd, args) => (read(cmd, args).stdout ?? '').trim().split('\n')[0];
   return JSON.stringify({
     app: { id: app.id, name: app.displayName, origin: app.origin, declared: app.declared },
-    built: new Date().toISOString(), started: new Date(Date.now() - process.uptime() * 1000).toISOString(), // started: before this build read a source
+    ...receiptTimestamps(env),
     toolchain: { rustc: version('rustc', ['--version']), swift: version('swift', ['--version']), xcode: version('xcodebuild', ['-version']) },
     ...fields,
   }, null, 2) + '\n';

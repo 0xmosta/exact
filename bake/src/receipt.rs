@@ -197,8 +197,14 @@ pub(crate) fn emit(
         }
     };
     graph["contractSources"] = json!(contract_sources.app);
+    if !contract_sources.app_names.is_empty() {
+        graph["contractSourceNames"] = json!(contract_sources.app_names);
+    }
     if !contract_sources.watch.is_empty() {
         graph["watchContractSources"] = json!(contract_sources.watch);
+    }
+    if !contract_sources.watch_names.is_empty() {
+        graph["watchContractSourceNames"] = json!(contract_sources.watch_names);
     }
     std::fs::write(out.join("artifacts.json"), graph.to_string()).map_err(|e| e.to_string())?;
     compat.target = target.into();

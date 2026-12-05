@@ -1404,3 +1404,90 @@ fn artifact_and_plan_graphs_require_commands_icons_atoms_alternates_faces_and_co
     );
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn aliased_package_directory_records_each_sources_compiler_origin_name() {
+    let root = crate::TempDir(
+        std::env::temp_dir().join(format!("exact-bake-alias-{}", std::process::id())),
+    );
+    let app = root.join("app");
+    let shared = root.join("packages/shared");
+    let modules = app.join("node_modules");
+    std::fs::create_dir_all(&shared).unwrap();
+    std::fs::create_dir_all(&modules).unwrap();
+    std::fs::write(
+        shared.join("package.json"),
+        r#"{"name":"shared","version":"1.0.0","exports":{"./a":"./a.contract","./b":"./b.contract"}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        shared.join("a.contract"),
+        "component Alpha\n  view\n    text \"a\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        shared.join("b.contract"),
+        "component Beta\n  view\n    text \"b\"\n",
+    )
+    .unwrap();
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(&shared, modules.join("alpha")).unwrap();
+        std::os::unix::fs::symlink(&shared, modules.join("beta")).unwrap();
+    }
+    #[cfg(windows)]
+    {
+        std::os::windows::fs::symlink_dir(&shared, modules.join("alpha")).unwrap();
+        std::os::windows::fs::symlink_dir(&shared, modules.join("beta")).unwrap();
+    }
+    std::fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"com.example.alias","name":"Alias"},"watch":{"source":"watch.contract","component":"Watch"}}"#,
+    )
+    .unwrap();
+    let main = app.join("app.contract");
+    std::fs::write(
+        &main,
+        "use Alpha from \"alpha/a\"\nuse Beta from \"beta/b\"\ncomponent App\n  view\n    column\n      Alpha()\n      Beta()\n",
+    )
+    .unwrap();
+    std::fs::write(
+        app.join("watch.contract"),
+        "use Alpha from \"beta/a\"\ncomponent Watch\n  view\n    Alpha()\n",
+    )
+    .unwrap();
+
+    let manifest = Manifest::read(&app).unwrap();
+    let baked = contract::compile_path(&main).unwrap();
+    let out = root.join("out");
+    std::fs::create_dir_all(&out).unwrap();
+    std::fs::write(out.join("app.plan"), baked.encode()).unwrap();
+    let mut compat =
+        crate::compatibility_id(&app, "ios", "aarch64-apple-ios", &manifest, None, false).unwrap();
+    emit(
+        &mut compat,
+        "production",
+        &app,
+        ("ios", "aarch64-apple-ios"),
+        &manifest,
+        &out,
+        &std::collections::BTreeMap::new(),
+        None,
+    )
+    .unwrap();
+    let graph: Value =
+        serde_json::from_slice(&std::fs::read(out.join("artifacts.json")).unwrap()).unwrap();
+    let a = shared.join("a.contract").canonicalize().unwrap();
+    let b = shared.join("b.contract").canonicalize().unwrap();
+    assert_eq!(
+        graph["contractSourceNames"],
+        json!({
+            a.to_string_lossy(): "node_modules/alpha/a.contract",
+            b.to_string_lossy(): "node_modules/beta/b.contract",
+        })
+    );
+    assert_eq!(
+        graph["watchContractSourceNames"],
+        json!({ a.to_string_lossy(): "node_modules/beta/a.contract" })
+    );
+}

@@ -1435,7 +1435,7 @@ test.skipIf(process.platform !== 'darwin' || !['clang', 'codesign', 'sips', 'dsy
         assert.equal(uuid(symbols.dsym), uuid(resolve(bundle, 'AppClips/Clip.app/Clip')));
       }
       const bundled = readFileSync(resolve(bundle, 'receipt.json'), 'utf8');
-      assert.equal(bundled, production ? shippedReceipt(whole) : whole);
+      assert.equal(bundled, production ? shippedReceipt(whole, app.dir) : whole);
       if (production) {
         const sidecar = resolve(binDir, ipa ? 'Archive.receipt.json' : 'ExactClip.receipt.json');
         assert.equal(readFileSync(sidecar, 'utf8'), whole);

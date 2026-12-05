@@ -7,7 +7,8 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, relative, resolve, isAbsolute } from 'node:path';
 import { chmodSync, closeSync, lstatSync, openSync, readlinkSync, readSync, copyFileSync, realpathSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 // The build's stamp, which build.mjs merges into Info.plist beside the icon keys.
-export { buildInfo } from './buildinfo.mjs';
+export { buildInfo, sourceDateEpoch } from './buildinfo.mjs';
+import { distributionRevision, sourceDateEpoch } from './buildinfo.mjs';
 import { alternateIcons, iconDigests, pickIcon, placeRgba, writeTinted } from '../../scripts/app-icons.mjs';
 import { encodePng } from '../../scripts/png.mjs';
 import { parseColour, schemeColours } from '../../scripts/scheme-colours.mjs';
@@ -325,10 +326,12 @@ const ICON_REFUSALS = { ios: iconRefusal, tvos: tvIconRefusal, macos: macIconRef
  * the same through these same functions. `archive`: a distributed iOS or tvOS
  * bundle (`--archive`). The manifest's own files are checked when it is read
  * (scripts/app-icons.mjs `appIconProblems`, scripts/app.mjs `launchImageProblems`). */
-export function appleRefusals(app, platform, { archive = false } = {}) {
+export function appleRefusals(app, platform, { archive = false, env = process.env } = {}) {
   let catalogs;
   try { catalogs = appleAssetCatalogInventory(app, platform); } catch (e) { return [e.message]; }
   const refused = [ICON_REFUSALS[platform]?.(app, catalogs, archive)];
+  try { sourceDateEpoch(env); } catch (e) { refused.push(e.message); }
+  try { distributionRevision(env, archive || env.EXACT_UPDATE_TRUST === 'production'); } catch (e) { refused.push(e.message); }
   // Info.plist's ExactModuleConfig is `moduleConfig` as written: refused before anything compiles.
   try { plist({ moduleConfig: app.manifest.moduleConfig ?? {} }); } catch (e) { refused.push(`${app.name}: app.json's ${e.message.slice('plist: '.length)}`); }
   return refused.filter(Boolean);

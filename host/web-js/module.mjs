@@ -27,6 +27,7 @@ import { proofInputs } from '../../game/inputs.mjs';
 import { keptProducts } from '../../scripts/kept.mjs';
 import { RustMissing, compilerFrom, fromSet, fromSets, fetchedTool, launch, rustMissing, freshCompiler } from '../../scripts/tools.mjs';
 import { EXE, slashRelative, within, writtenPath } from '../../scripts/paths.mjs';
+import { sourceDateEpoch } from '../../scripts/install-page.mjs';
 // Most tables use only ECMAScript at import time. Detect a host read even under
 // `typeof` or a caught exception, so an answer for the build VM never qualifies a browser-only branch.
 async function scriptModuleTags(dist, base, factoryTags) {
@@ -937,6 +938,7 @@ export function publishWarmGame(app, stage, dist, before, build, env = process.e
   publish(stage, dist);
 }
 export function warmGameInputs(app, env = process.env) {
+  const epoch = sourceDateEpoch(env);
   if (!app.manifest.game || env.EXACT_GAME_PROOF_PROFILE !== 'gpu-dev'
       || (env.EXACT_UPDATE_TRUST ?? 'development') !== 'development') return null;
   env = warmGameEnvironment(env);
@@ -944,7 +946,7 @@ export function warmGameInputs(app, env = process.env) {
   // No key names what a build reads through a game's link to a directory.
   if (inputs.refusal) return null;
   const flags = Object.entries(env).filter(([key]) => /^(RUST|CARGO_PROFILE_|CARGO_ENCODED_|CARGO_TARGET_.*_(RUSTFLAGS|LINKER)$|EXACT_GAME_PARANOID_COMPARE$)/.test(key)).sort();
-  const configuration = JSON.stringify([app.id, app.manifest, env.EXACT_GAME_PARANOID ?? '0', env.EXACT_UPDATE_ORIGIN ?? null, env.EXACT_BACKEND_ORIGIN ?? null, env.EXACT_WEB_LINK, env.EXACT_WEB_NAMES ?? null, flags]);
+  const configuration = JSON.stringify([app.id, app.manifest, env.EXACT_GAME_PARANOID ?? '0', env.EXACT_UPDATE_ORIGIN ?? null, env.EXACT_BACKEND_ORIGIN ?? null, env.EXACT_WEB_LINK, env.EXACT_WEB_NAMES ?? null, ...(epoch ? [epoch.toISOString()] : []), flags]);
   return {...inputs, configuration, key:createHash('sha256').update(inputs.all + configuration).digest('hex')};
 }
 function warmFiles(directory) {

@@ -12,7 +12,7 @@ import { reportBuilt } from '../../scripts/help.mjs';
 import { packageStaticTrees } from '../web/serve.mjs';
 import { ensureWatchSDK, distributionToolchain } from './sdk.mjs';
 import { platformWidgetEntries, prepareWidgetCore, sharedWidgetCore, placeCoreFramework, packageWidgets, widgetId } from './widgets.mjs';
-import { installedProfiles, profilesFor, iosProfile, byExpiry, profileMisfit, METHODS } from './devices.mjs';
+import { installedProfiles, profilesFor, iosProfile, byExpiry, profileMisfit, receiptIdentity, METHODS } from './devices.mjs';
 import { extensionKinds } from './extensions.mjs';
 import { fileURLToPath } from 'node:url';
 const root = resolve(fileURLToPath(new URL('../..', import.meta.url))), pkg = resolve(root, 'host/apple');
@@ -206,7 +206,7 @@ export function embedWatch(app, { parent, namespace, device = false, production,
     packageWatch({ bin, bundle, app: watch, shared, directory, sdk, triple, device, entitlements: entitlements(widgetId(watch), extensionProfile), profile: extensionProfile ?? null, entitled: entitlementPath,
       sign, runApple, production, entries, privacyManifests: (baked.binary.privacyManifests ?? []).slice(0, 1), symbols });
     writeFileSync(resolve(directory, 'receipt.json'), receipt(app, { platform: device ? 'watchos' : 'watchos-simulator', target, sdk, bundle, compatibilityId: baked.compat.id, build: baked,
-      identity: signing?.identity ?? 'ad-hoc', profile: appProfile ? { name: appProfile.name, team: appProfile.team, expires: appProfile.expires } : null }));
+      identity: receiptIdentity(signing?.identity) ?? 'ad-hoc', profile: appProfile ? { name: appProfile.name, team: appProfile.team, expires: appProfile.expires } : null }));
     console.log(`host/apple: ${bundle}; watch group ${group}; ${entries.map(e => `${e.kind} [${e.families.join(', ')}]`).join('; ')}`);
     return bundle;
   } finally { release(); }

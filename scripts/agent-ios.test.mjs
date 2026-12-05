@@ -6,8 +6,9 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync,
 import { tmpdir } from 'node:os';
 import { dirname, resolve } from 'node:path';
 import { createHash } from 'node:crypto';
-import { appleArtifacts } from '../host/apple/build.mjs';
-import { buildFirst, nativeBuild } from './agent-build.mjs';
+import { appleArtifacts, shippedReceipt } from '../host/apple/build.mjs';
+import { buildFirst, nativeBuild, refuseBuild } from './agent-build.mjs';
+import { receiptChanges } from './agent-launch.mjs';
 import { foldTaken, rotateSimulator } from './duo/hinge.mjs';
 import { resolveApp } from './app.mjs';
 
@@ -544,6 +545,56 @@ test('macOS freshness checks the full product receipt when the bundle carries a 
     if (checkOut === undefined) delete process.env.EXACT_BUILD_CHECK_OUT; else process.env.EXACT_BUILD_CHECK_OUT = checkOut;
     if (previous === undefined) delete process.env.EXACT_APP_DIR; else process.env.EXACT_APP_DIR = previous;
     if (target === undefined) delete process.env.CARGO_TARGET_DIR; else process.env.CARGO_TARGET_DIR = target;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a development drive rebuilds after a first macOS release build with a stripped receipt', async () => {
+  const saved = { app: process.env.EXACT_APP_DIR, target: process.env.CARGO_TARGET_DIR, trust: process.env.EXACT_UPDATE_TRUST, check: process.env.EXACT_BUILD_CHECK_OUT };
+  const dir = fixture();
+  delete process.env.CARGO_TARGET_DIR;
+  delete process.env.EXACT_UPDATE_TRUST;
+  delete process.env.EXACT_BUILD_CHECK_OUT;
+  try {
+    process.env.EXACT_APP_DIR = dir;
+    const app = resolveApp(dir), paths = appleArtifacts(app);
+    const executable = resolve(paths.bundle, 'Contents/MacOS', paths.executable);
+    const bundled = resolve(paths.bundle, 'Contents/Resources/receipt.json');
+    mkdirSync(dirname(executable), { recursive: true });
+    mkdirSync(dirname(bundled), { recursive: true });
+    writeFileSync(executable, 'release binary');
+    const time = new Date(Date.now() + 60_000).toISOString();
+    const raw = JSON.stringify({
+      built: time, started: time, target: paths.target, composition: paths.composition, platform: 'macos',
+      sdk: '/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX26.4.sdk',
+      build: { trust: 'production', binary: { sha256: 'release', inputs: [], missing: [], directories: [] }, products: [] },
+    });
+    // First mac --release writes a stripped receipt into the shared bundle, with no development receipt in paths.products.
+    writeFileSync(bundled, shippedReceipt(raw, app.dir, { env: {} }));
+    const state = nativeBuild('macos', app);
+    assert.equal(state.receipt, bundled);
+    assert.deepEqual(state.changed, [bundled]);
+    assert.throws(() => refuseBuild('macos', state, app), /build is stale/);
+    assert.ok(receiptChanges(bundled, app).length > 0);
+    let rebuilt = 0;
+    const code = await buildFirst('macos', app, { wait() {}, say() {}, build: async () => { rebuilt++; return { code: 0, output: '' }; } });
+    assert.equal(code, 0);
+    assert.equal(rebuilt, 1);
+
+    // Sample host release build with no development host receipt also marks stale rather than crashing.
+    const hostPaths = appleArtifacts(app, { host: true });
+    const hostExe = resolve(hostPaths.bundle, 'Contents/MacOS', hostPaths.executable);
+    const hostBundled = resolve(hostPaths.bundle, 'Contents/Resources/receipt.json');
+    mkdirSync(dirname(hostExe), { recursive: true });
+    mkdirSync(dirname(hostBundled), { recursive: true });
+    writeFileSync(hostExe, 'release host binary');
+    writeFileSync(hostBundled, shippedReceipt(raw, app.dir, { env: {} }));
+    assert.ok(nativeBuild('macos', app, { sample: true }).changed.length > 0);
+  } finally {
+    if (saved.check === undefined) delete process.env.EXACT_BUILD_CHECK_OUT; else process.env.EXACT_BUILD_CHECK_OUT = saved.check;
+    if (saved.trust === undefined) delete process.env.EXACT_UPDATE_TRUST; else process.env.EXACT_UPDATE_TRUST = saved.trust;
+    if (saved.app === undefined) delete process.env.EXACT_APP_DIR; else process.env.EXACT_APP_DIR = saved.app;
+    if (saved.target === undefined) delete process.env.CARGO_TARGET_DIR; else process.env.CARGO_TARGET_DIR = saved.target;
     rmSync(dir, { recursive: true, force: true });
   }
 });

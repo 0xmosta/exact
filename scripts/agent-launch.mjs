@@ -1066,6 +1066,10 @@ export function refuseBinaryBackend(bin, app, { receipt, packaged = false, comma
 export function receiptChanges(receipt, app, { hashed = false, launch, retained = false } = {}) { // `hashed`: this drive compared its inputs' bytes already; `launch`: pendingBuildInputs'
   if (!receipt || !existsSync(receipt)) return [];
   const { build, target, started } = JSON.parse(readFileSync(receipt, 'utf8'));
+  // A stripped receipt drops build.binary's inputs; without them the build cannot be verified and must rebuild.
+  if (build?.binary && (!Array.isArray(build.binary.inputs) || !Array.isArray(build.binary.missing) || !Array.isArray(build.binary.directories))) {
+    return [shown(receipt)];
+  }
   // Unsaid, an iOS app's launch is a simulator's, which gives it this environment's `SIMCTL_CHILD_` variables.
   launch ??= build?.compat?.inputs?.platform === 'ios' ? simulatorLaunch() : undefined;
   // A file edited while the build ran is newer than what it read, though older than the receipt written at its end

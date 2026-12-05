@@ -61,16 +61,18 @@ export function nativeBuild(host, app, { sample = false, checked = null, hashed 
   const digest = receipt && (prior || hashed) ? digestOf(receipt) : null;
   const same = typeof prior?.receipt === 'string' && prior.receipt === digest
     && (prior.plan === null || (typeof prior.plan === 'string' && overrideFilesPresent(prior.plan)));
-  const changed = same ? [] : receiptChanges(receipt, app, { hashed: !!hashed && hashed === digest, launch });
-  if (!ios && !sample && receipt) {
-    const bundled = resolve(appleArtifacts(app).bundle, 'Contents/Resources/receipt.json');
+  const bundled = !ios && !sample && receipt ? resolve(appleArtifacts(app).bundle, 'Contents/Resources/receipt.json') : null;
+  let bundleStale = false;
+  if (bundled) {
     try {
       const selected = JSON.parse(readFileSync(receipt, 'utf8')), actual = JSON.parse(readFileSync(bundled, 'utf8'));
       const identity = r => [r.built, r.started, r.target, r.composition, r.compatibilityId, r.build?.trust, r.build?.backendOrigin, r.build?.binary?.sha256];
       // The shared .app path can have been replaced by a release in another build namespace.
-      if (actual.build?.trust !== 'development' || JSON.stringify(identity(selected)) !== JSON.stringify(identity(actual))) changed.push(bundled);
-    } catch { changed.push(bundled); }
+      if (actual.build?.trust !== 'development' || JSON.stringify(identity(selected)) !== JSON.stringify(identity(actual))) bundleStale = true;
+    } catch { bundleStale = true; }
   }
+  const changed = same || (bundleStale && receipt === bundled) ? [] : receiptChanges(receipt, app, { hashed: !!hashed && hashed === digest, launch });
+  if (bundleStale) changed.push(bundled);
   return { built, receipt, changed, backendOrigin, ...(same ? { checked: true, plan: prior.plan } : {}) };
 }
 

@@ -35,7 +35,7 @@ import { basename, dirname, relative, resolve, sep } from 'node:path';
 import { within } from '../../scripts/paths.mjs';
 import { fileURLToPath } from 'node:url';
 import { gzipSync } from 'node:zlib';
-import { sourceProvenance, writeInstallPages } from '../../scripts/install-page.mjs';
+import { sourceDateEpoch, sourceProvenance, writeInstallPages } from '../../scripts/install-page.mjs';
 import { sealEnvelope } from '../../scripts/deploy-signing.mjs';
 import { compilerWarnings, oneScheme, webInputDigests, webInputPresent } from '../../scripts/agent-launch.mjs';
 import { webBuildFailure } from '../../scripts/app-cli.mjs';
@@ -383,6 +383,7 @@ globalThis.exact.wasmViewHost = (session, options) => packageHost(${JSON.stringi
 
 async function main() {
 guardFlags('web-build', process.argv.slice(2));
+sourceDateEpoch(process.env);
 const target = ['--js', '--wasm'].find((flag) => process.argv.includes(flag));
 // `--bake` (internal, delivery's): the web crate's bake without its wasm —
 // `cargo check` runs the build script (the baked plan, its receipt, a
@@ -777,10 +778,11 @@ const webManifest = webAppManifest(app.manifest, app.displayName, manifestNotes,
 for (const note of manifestNotes) console.log(note);
 writeFileSync(resolve(stage, 'manifest.json'), JSON.stringify(webManifest, null, 2) + '\n');
 const [sourceRevision, sourceChanges] = await sourceProvenance(app.dir);
+const buildEpoch = sourceDateEpoch(buildEnv);
 writeInstallPages(stage, app.manifest, { id: buildReceipt.binary.sha256,
   source: sourceRevision,
   dirty: sourceChanges === null ? null : !!sourceChanges,
-  builtAt: buildEnv.EXACT_UPDATE_TRUST === 'production' ? null : new Date().toISOString(),
+  builtAt: buildEnv.EXACT_UPDATE_TRUST === 'production' ? null : (buildEpoch ?? new Date()).toISOString(),
   mode: buildEnv.EXACT_UPDATE_TRUST === 'production' ? 'Release build' : 'Development build', reach: bakedReceipt.reach?.rows ?? [] });
 const escapeHtml = (t) => String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
 // The shell's <style> ships without its comments and indentation: they are

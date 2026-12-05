@@ -4,6 +4,25 @@ import { networkInterfaces } from 'node:os';
 import { spawn } from 'node:child_process';
 import { resolve, extname, sep } from 'node:path';
 
+// https://reproducible-builds.org/specs/source-date-epoch/
+const EPOCH_DIGITS = /^\d+$/, MAX_EPOCH_SECONDS = 8_640_000_000_000;
+
+/** Parse `SOURCE_DATE_EPOCH` from `env` as a UTC `Date`, or `null` when unset.
+ * Any set value that is not a non-negative integer within ECMAScript `Date`
+ * range fails the build by name. */
+export function sourceDateEpoch(env = process.env) {
+  const raw = env?.SOURCE_DATE_EPOCH;
+  if (raw === undefined || raw === null) return null;
+  if (typeof raw !== 'string' || !EPOCH_DIGITS.test(raw)) {
+    throw new Error(`SOURCE_DATE_EPOCH must be a non-negative integer (seconds since the Unix epoch), got ${JSON.stringify(raw)}`);
+  }
+  const seconds = Number(raw), date = new Date(seconds * 1000);
+  if (!Number.isSafeInteger(seconds) || seconds > MAX_EPOCH_SECONDS || Number.isNaN(date.getTime())) {
+    throw new Error(`SOURCE_DATE_EPOCH must be a non-negative integer within representable UTC time, got ${JSON.stringify(raw)}`);
+  }
+  return date;
+}
+
 /** Optional source revision and porcelain status for an install page. Reading
  * status never refreshes the index. A slow git gets SIGTERM at five seconds,
  * then SIGKILL after one second and releases the read even if stdout stays open.

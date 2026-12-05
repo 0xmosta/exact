@@ -168,6 +168,14 @@ function cargoEnvironment(args, options, env) {
   return { ...options, env: environment };
 }
 
+/** How the Apple signing backend (`codesign` on macOS, `rcodesign` on Linux) interprets
+ * a raw signing selector: `ad-hoc` for `-` or unset; `p12` for Linux `rcodesign`;
+ * `keychain` for macOS `codesign`. */
+export function signingIdentityKind(identity, platform = process.platform) {
+  if (!identity || identity === '-') return 'ad-hoc';
+  return platform === 'linux' ? 'p12' : 'keychain';
+}
+
 function portableSigning(args, env) {
   const values = {}, flags = new Set();
   let path;

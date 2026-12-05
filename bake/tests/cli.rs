@@ -172,6 +172,13 @@ fn check_watch_rebake(test: &str, generated: bool) {
         graph["watchContractSources"],
         serde_json::json!([app.0.join(caption), watch])
     );
+    assert!(graph["contractSourceNames"].is_null());
+    assert_eq!(
+        graph["watchContractSourceNames"],
+        serde_json::json!({
+            app.0.join(caption).to_string_lossy(): caption,
+        })
+    );
     app.write("app.json", manifest);
     app.write("app.contract", &watch_source("WATCH_AFTER"));
     let (_, app_directives) = build();

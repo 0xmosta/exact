@@ -18,6 +18,7 @@ import { publicFileCards } from '../host/web/serve.mjs';
 import { takeWarmGame } from '../host/web-js/module.mjs';
 import { webInputDigests } from '../scripts/agent-launch.mjs';
 import { webSourceRoots } from '../host/web/build.mjs';
+import { sourceDateEpoch } from '../scripts/install-page.mjs';
 import { decodePng } from '../scripts/png.mjs';
 
 /** Some runtime-created stacks omit the informative Error message. */
@@ -200,11 +201,15 @@ export function artifactDigest(host, dist, artifacts) {
   } catch { return null; }
 }
 // Shared by the proof and its artifact lifecycle regression: mode is baked only on web.
-export function buildInputHash(host, target, mode = '0', profile = process.env.EXACT_GAME_PROOF_PROFILE ?? 'gpu-dev') {
+export function buildInputHash(host, target, mode = '0', profile = process.env.EXACT_GAME_PROOF_PROFILE ?? 'gpu-dev', env = process.env) {
   // Receipts made before complete directory checks may describe stale artifacts.
   const hash = createHash('sha256').update('exact game proof receipt v4\0').update(host).update(target);
   if (host === 'web') hash.update(mode);
   if (host === 'linux' || host === 'windows' || host === 'web') hash.update(profile);
+  if (host === 'web' || host === 'macos' || host.startsWith('ios')) {
+    const epoch = sourceDateEpoch(env);
+    if (epoch !== null) hash.update(`\0epoch=${epoch.toISOString()}`);
+  }
   return hash;
 }
 export async function ensureBuildReceipt({receipt, inputs, artifact, build}) {
@@ -862,6 +867,7 @@ async function runProof(meta, script) {
   if (device && host !== 'ios') throw new Error('--device requires the ios proof host');
   if (args.includes('--phone') && (!device || !phone || phone.startsWith('--'))) throw new Error('--phone requires --device and a device name or identifier');
   const destination = device ? 'ios-device' : host;
+  if (['web', 'macos', 'ios'].includes(host)) sourceDateEpoch(process.env);
   const out = resolve(process.env.EXACT_PROOF_OUT ?? resolve(app, 'artifacts', destination));
   const buildOut = resolve(process.env.EXACT_PROOF_BUILD_OUT ?? resolve(app, 'artifacts'));
   mkdirSync(buildOut, {recursive:true});

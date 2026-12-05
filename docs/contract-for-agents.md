@@ -7943,11 +7943,13 @@ agent operations below for Exact's native tree. Production builds
 web-view inspection disabled.
 
 An Apple build's dev menu (a four-finger tap, or ⌘D on a hardware keyboard or a simulator's; on a Mac, Develop › App Info…, ⌘D, in a development build: a Mac build with production trust, `EXACT_UPDATE_TRUST=production`, or made by `exact release` has no Develop menu and takes none of its chords unless it is built or launched with `EXACT_DEV_MENU=1`, or a person runs `defaults write <bundle id> ExactDevMenu -bool YES` and the build did not say `0`; an iOS build, a release one too, has the menu unless it is built or launched with `EXACT_DEV_MENU=0`, LLP 1115 D9) uses a native grouped navigation sheet on iOS. Project commands and diagnostics have full-width rows; Build Information opens a separate, selectable text screen. On macOS, App Info opens with the
-build it is in: the app and version, when, where and with which Xcode it was
-built, the Exact commit and the app's own (with branch and a dirty flag), the
-build kind, the device, and the app's release notes. `host/apple/build.mjs`
-stamps these into the bundle's Info.plist on every build, `--archive` included,
-so a shipped binary carries the build machine's host name and the commits too.
+build it is in: the app and version, when and (in development builds) where it
+was built, with which Xcode, the Exact commit and the app's own (with branch and
+a dirty flag), the build kind, the device, and the app's release notes.
+`host/apple/build.mjs` stamps these into the bundle's Info.plist on every build,
+`--archive` included: development builds record the build machine's hostname,
+while release and distributed builds retain the commit metadata and omit the
+hostname.
 Release notes are `release-notes.md` beside `app.contract`: UTF-8 text, shown as
 written, up to 16 KB; no file, no section. A deploy script that publishes the
 build under a revision sets `EXACT_DISTRIBUTION_REVISION` for the build to show

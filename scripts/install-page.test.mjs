@@ -13,7 +13,7 @@ import { closeFilesystemReader, filesystemRead } from './filesystem.mjs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { createServer } from 'node:http';
-import { sourceProvenance, allowHostArgs, allowHostName, developmentGate, developmentInstallPage, installData, installPage, installProblems, writeInstallPages, installBrowserOrigins, installNetworkPage, localInstallURL } from './install-page.mjs';
+import { sourceDateEpoch, sourceProvenance, allowHostArgs, allowHostName, developmentGate, developmentInstallPage, installData, installPage, installProblems, writeInstallPages, installBrowserOrigins, installNetworkPage, localInstallURL } from './install-page.mjs';
 import { readManifest, rustPolicy, rebuildPolicy } from './app.mjs';
 import { developmentOpenPage } from '../host/web/local-install.mjs';
 import { compressionCache, listPublicFiles, readStaticFile, serveBuildTree, serveStatic, staticWatchChanges, applyStaticTreeChange, warmCompression, WEB_CONTENT_TYPES } from '../host/web/serve.mjs';
@@ -37,9 +37,9 @@ test('wasm install provenance keeps source facts and records a build time only i
     const source = readFileSync(join(import.meta.dir, '../host/web/build.mjs'), 'utf8');
     const start = source.indexOf('const [sourceRevision, sourceChanges] ='), end = source.indexOf('const escapeHtml =', start);
     assert.ok(start >= 0 && end > start);
-    const generate = new (async function () {}).constructor('sourceProvenance', 'stage', 'app', 'buildReceipt', 'buildEnv', 'bakedReceipt', 'writeInstallPages', source.slice(start, end));
+    const generate = new (async function () {}).constructor('sourceProvenance', 'sourceDateEpoch', 'stage', 'app', 'buildReceipt', 'buildEnv', 'bakedReceipt', 'writeInstallPages', source.slice(start, end));
     for (const trust of ['production', 'development']) for (const [revision, changes] of [['abc1234567', ' M app.contract'], [null, null], [null, ''], ['abc1234567', null]]) {
-      await generate(async cwd => { assert.equal(cwd, dir); return [revision, changes]; },
+      await generate(async cwd => { assert.equal(cwd, dir); return [revision, changes]; }, sourceDateEpoch,
         dir, { dir, manifest }, { binary: { sha256: 'a'.repeat(64) } }, { EXACT_UPDATE_TRUST: trust }, { reach: { rows: [] } }, writeInstallPages);
       const { build, reach } = JSON.parse(readFileSync(join(dir, '.exact/install.json')));
       assert.equal(build.source, revision);
@@ -50,6 +50,18 @@ test('wasm install provenance keeps source facts and records a build time only i
       if (trust === 'production') assert.equal(build.builtAt, null);
       else assert.equal(new Date(build.builtAt).toISOString(), build.builtAt);
     }
+    await generate(async () => ['abc1234567', ''], sourceDateEpoch,
+      dir, { dir, manifest }, { binary: { sha256: 'a'.repeat(64) } }, { EXACT_UPDATE_TRUST: 'development', SOURCE_DATE_EPOCH: '1700000000' }, { reach: { rows: [] } }, writeInstallPages);
+    assert.equal(JSON.parse(readFileSync(join(dir, '.exact/install.json'))).build.builtAt, '2023-11-14T22:13:20.000Z');
+    await generate(async () => ['abc1234567', ''], sourceDateEpoch,
+      dir, { dir, manifest }, { binary: { sha256: 'a'.repeat(64) } }, { EXACT_UPDATE_TRUST: 'production', SOURCE_DATE_EPOCH: '1700000000' }, { reach: { rows: [] } }, writeInstallPages);
+    assert.equal(JSON.parse(readFileSync(join(dir, '.exact/install.json'))).build.builtAt, null);
+    await assert.rejects(() => generate(async () => ['abc1234567', ''], sourceDateEpoch,
+      dir, { dir, manifest }, { binary: { sha256: 'a'.repeat(64) } }, { EXACT_UPDATE_TRUST: 'development', SOURCE_DATE_EPOCH: 'not-a-timestamp' }, { reach: { rows: [] } }, writeInstallPages), /SOURCE_DATE_EPOCH/);
+    const badJs = spawnSync(process.execPath, [join(import.meta.dir, '../host/web-js/build.mjs'), 'hello', '--out', join(dir, 'unused')],
+      { encoding: 'utf8', env: { ...process.env, SOURCE_DATE_EPOCH: 'not-a-timestamp' } });
+    assert.notEqual(badJs.status, 0);
+    assert.match(badJs.stderr, /SOURCE_DATE_EPOCH/);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 

@@ -9,6 +9,7 @@ import { basename, dirname, resolve } from 'node:path';
 import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, readSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { decodePng, encodePng, pngDimensions } from '../../scripts/png.mjs';
 import { withSlot, withSlotSync } from '../../scripts/build-slots.mjs';
+import { signingIdentityKind } from './toolchain.mjs';
 
 /** Parse a CoreSimulator runtime identifier into an integer tuple `[major, minor, patch]`. */
 export function parseRuntimeVersion(runtime) {
@@ -1205,17 +1206,40 @@ export function developmentIdentities({ read: readSigning = read } = {}) {
   }).sort((a, b) => b.expires - a.expires || a.sha1.localeCompare(b.sha1));
 }
 
-/** Refuse a certificate excluded by any profile in the signed bundle. Selectors may name a keychain certificate
- * or, on a cross-builder, a PKCS#12 file; only the public certificate is read. */
-export function profileIdentity(selected, profiles, { env = process.env, read: readSigning = read, selector = 'EXACT_IDENTITY' } = {}) {
+const x509Sha1 = (pem, readSigning) => {
+  const x = pem ? readSigning('openssl', ['x509', '-noout', '-fingerprint', '-sha1'], { input: pem }).stdout : '';
+  return /Fingerprint=([0-9A-F:]+)/i.exec(x ?? '')?.[1].replace(/:/g, '').toUpperCase() ?? null;
+};
+
+/** SHA-1 fingerprint of a PKCS#12 file passed to `rcodesign`, or `null` when unreadable. */
+export function pkcs12Fingerprint(selected, { env = process.env, read: readSigning = read } = {}) {
+  if (typeof selected !== 'string' || !selected || !env.EXACT_APPLE_SIGN_PASSWORD_FILE) return null;
+  const file = resolve(selected), password = resolve(env.EXACT_APPLE_SIGN_PASSWORD_FILE);
+  try { if (!statSync(file).isFile()) return null; } catch { return null; }
+  return x509Sha1(readSigning('openssl', ['pkcs12', '-in', file, '-clcerts', '-nokeys', '-passin', `file:${password}`]).stdout, readSigning);
+}
+
+/** Portable signing identity for receipts: fingerprints only a PKCS#12 file passed to
+ * `rcodesign` (`kind === 'p12'`); macOS keychain selectors and ad-hoc signing pass through
+ * unchanged without probing the working directory or querying `security`. */
+export function receiptIdentity(selected, { env = process.env, read: readSigning = read, platform = process.platform, kind = signingIdentityKind(selected, platform) } = {}) {
+  if (kind !== 'p12') return selected;
+  const sha1 = pkcs12Fingerprint(selected, { env, read: readSigning });
+  if (!sha1) throw new Error(`host/apple: cannot read SHA-1 fingerprint from PKCS#12 signing file ${selected}`);
+  return sha1;
+}
+
+/** Refuse a certificate excluded by any profile in the signed bundle. Selectors name a keychain certificate
+ * on macOS or a PKCS#12 file on Linux (`rcodesign`); only the public certificate is read. */
+export function profileIdentity(selected, profiles, { env = process.env, read: readSigning = read, selector = 'EXACT_IDENTITY', platform = process.platform, kind = signingIdentityKind(selected, platform) } = {}) {
   if (!profiles.length) return selected;
   let fingerprint = selected?.toUpperCase();
-  if (!/^[0-9A-F]{40}$/.test(fingerprint ?? '')) {
-    const pem = existsSync(selected ?? '')
-      ? readSigning('openssl', ['pkcs12', '-in', selected, '-clcerts', '-nokeys', '-passin', `file:${env.EXACT_APPLE_SIGN_PASSWORD_FILE}`]).stdout
-      : readSigning('security', ['find-certificate', '-c', selected ?? '', '-p']).stdout;
-    const x = pem ? readSigning('openssl', ['x509', '-noout', '-fingerprint', '-sha1'], { input: pem }).stdout : '';
-    fingerprint = /Fingerprint=([0-9A-F:]+)/i.exec(x ?? '')?.[1].replace(/:/g, '').toUpperCase();
+  if (kind === 'ad-hoc') {
+    fingerprint = null;
+  } else if (kind === 'p12') {
+    fingerprint = pkcs12Fingerprint(selected, { env, read: readSigning }) ?? (/^[0-9A-F]{40}$/.test(fingerprint ?? '') ? fingerprint : null);
+  } else if (!/^[0-9A-F]{40}$/.test(fingerprint ?? '')) {
+    fingerprint = x509Sha1(readSigning('security', ['find-certificate', '-c', selected ?? '', '-p']).stdout, readSigning);
   }
   const excluded = profiles.find(p => !p.certificates?.includes(fingerprint));
   if (excluded) throw new Error(`host/apple: profile "${excluded.name}" does not authorize ${selected} in DeveloperCertificates; choose an authorized certificate with ${selector} or install matching profiles`);
@@ -1223,8 +1247,8 @@ export function profileIdentity(selected, profiles, { env = process.env, read: r
 }
 
 /** The team's newest valid Apple Development identity authorized by every profile; EXACT_IDENTITY is checked too. */
-export function identity(team, { env = process.env, read: readSigning = read, profiles = [] } = {}) {
-  if (env.EXACT_IDENTITY) return profileIdentity(env.EXACT_IDENTITY, profiles, { env, read: readSigning });
+export function identity(team, { env = process.env, read: readSigning = read, profiles = [], platform = process.platform } = {}) {
+  if (env.EXACT_IDENTITY) return profileIdentity(env.EXACT_IDENTITY, profiles, { env, read: readSigning, platform });
   const selected = developmentIdentities({ read: readSigning }).find(id => id.team === team && profiles.every(p => p.certificates?.includes(id.sha1)));
   if (selected) return selected.sha1;
   throw new Error(`no valid "Apple Development" identity for team ${team}${profiles.length ? ` authorized by profiles ${profiles.map(p => '"' + p.name + '"').join(', ')}` : ''} in the keychain (security find-identity -v -p codesigning); name one with EXACT_IDENTITY=<sha1>`);

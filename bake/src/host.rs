@@ -3,7 +3,11 @@
 //! It compiles the app's Contract, bakes the first frame through the source, and writes the plan, the compatibility
 //! id and the entry (`entry.rs`) the crate includes.
 use contract::DataSource;
-use std::{collections::BTreeSet, env, fs, path::Path, path::PathBuf};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    env, fs,
+    path::{Path, PathBuf},
+};
 
 /// What differs between the two generators' host crates.
 pub struct Shape {
@@ -57,7 +61,256 @@ pub struct Entry<'a> {
 #[derive(Default)]
 pub(crate) struct ContractSources {
     pub app: BTreeSet<PathBuf>,
+    pub app_names: BTreeMap<PathBuf, String>,
     pub watch: BTreeSet<PathBuf>,
+    pub watch_names: BTreeMap<PathBuf, String>,
+}
+
+fn portable_rel(rel: &Path) -> String {
+    rel.components()
+        .map(|c| c.as_os_str().to_string_lossy())
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+fn app_roots(app: &Path) -> Vec<PathBuf> {
+    let mut roots = Vec::new();
+    let entry_dir = app
+        .join("app.contract")
+        .canonicalize()
+        .ok()
+        .and_then(|p| p.parent().map(Path::to_path_buf));
+    for candidate in [entry_dir, app.canonicalize().ok(), Some(app.to_path_buf())]
+        .into_iter()
+        .flatten()
+    {
+        if !roots.contains(&candidate) {
+            roots.push(candidate);
+        }
+    }
+    roots
+}
+
+fn rel_has_node_modules(rel: &Path) -> bool {
+    let mut has_node_modules = false;
+    for component in rel.components() {
+        match component {
+            std::path::Component::Normal(seg) => {
+                if seg == "node_modules" {
+                    has_node_modules = true;
+                }
+            }
+            _ => return false,
+        }
+    }
+    has_node_modules
+}
+
+fn node_modules_rel(roots: &[PathBuf], path: &Path) -> Option<String> {
+    roots
+        .iter()
+        .filter_map(|base| {
+            let rel = path.strip_prefix(base).ok()?;
+            rel_has_node_modules(rel).then(|| portable_rel(rel))
+        })
+        .min_by_key(|rel| rel.len())
+}
+
+fn node_modules_pkg_name(dir: &Path) -> Option<String> {
+    let name = dir.file_name()?.to_str()?;
+    let parent = dir.parent()?;
+    if parent.file_name().is_some_and(|n| n == "node_modules") {
+        return Some(name.to_owned());
+    }
+    let scope = parent.file_name()?.to_str()?;
+    if scope.starts_with('@')
+        && parent
+            .parent()
+            .and_then(|gp| gp.file_name())
+            .is_some_and(|n| n == "node_modules")
+    {
+        return Some(format!("{scope}/{name}"));
+    }
+    None
+}
+
+fn record_shorter<K: Ord>(map: &mut BTreeMap<K, String>, key: K, candidate: String) -> bool {
+    match map.get(&key) {
+        Some(existing)
+            if existing.len() < candidate.len()
+                || (existing.len() == candidate.len() && existing <= &candidate) =>
+        {
+            false
+        }
+        _ => {
+            map.insert(key, candidate);
+            true
+        }
+    }
+}
+
+struct LogicalPackageDirs {
+    by_name: BTreeMap<(PathBuf, String), String>,
+    by_root: BTreeMap<PathBuf, String>,
+}
+
+/// Map each canonical package root (and `(root, name)` pair for aliased links) to its app-relative
+/// `.../node_modules/...` installation path, carrying a parent package's logical installation path
+/// through nested resolution.
+fn logical_package_dirs(
+    roots: &[PathBuf],
+    sources: &[contract::Source],
+    consulted: &[PathBuf],
+) -> LogicalPackageDirs {
+    struct Entry {
+        pkg_dir: PathBuf,
+        pkg_name: String,
+        canonical_root: PathBuf,
+    }
+    let mut entries = Vec::new();
+    let mut seen = BTreeSet::new();
+    let mut known_roots = BTreeSet::new();
+    for source in sources {
+        if let contract::Origin::Package { root, .. } = &source.origin {
+            known_roots.insert(root.clone());
+        }
+    }
+    let mut prev_symlink_manifest: Option<PathBuf> = None;
+    for candidate in consulted {
+        if candidate.file_name().is_none_or(|f| f != "package.json") {
+            prev_symlink_manifest = None;
+            continue;
+        }
+        // `resolve::package` pushes `found/package.json` followed immediately by its canonicalized
+        // target; skip the canonical target echo so a builder path cannot outcompete the symlink.
+        if prev_symlink_manifest.take().as_deref() == Some(candidate.as_path()) {
+            continue;
+        }
+        let Some(pkg_dir) = candidate.parent() else {
+            continue;
+        };
+        let Some(pkg_name) = node_modules_pkg_name(pkg_dir) else {
+            continue;
+        };
+        let Ok(canonical_manifest) = candidate.canonicalize() else {
+            continue;
+        };
+        if canonical_manifest != *candidate {
+            prev_symlink_manifest = Some(canonical_manifest.clone());
+        }
+        let Some(canonical_root) = canonical_manifest.parent().map(Path::to_path_buf) else {
+            continue;
+        };
+        if !seen.insert((pkg_dir.to_path_buf(), canonical_root.clone())) {
+            continue;
+        }
+        known_roots.insert(canonical_root.clone());
+        entries.push(Entry {
+            pkg_dir: pkg_dir.to_path_buf(),
+            pkg_name,
+            canonical_root,
+        });
+    }
+
+    let parent_links: Vec<Option<(PathBuf, String)>> = entries
+        .iter()
+        .map(|entry| {
+            known_roots
+                .iter()
+                .filter_map(|parent_root| {
+                    if entry.pkg_dir == *parent_root {
+                        return None;
+                    }
+                    let rel = entry.pkg_dir.strip_prefix(parent_root).ok()?;
+                    rel_has_node_modules(rel).then(|| (parent_root.clone(), portable_rel(rel)))
+                })
+                .max_by_key(|(parent_root, _)| parent_root.as_os_str().len())
+        })
+        .collect();
+
+    let mut dirs = LogicalPackageDirs {
+        by_name: BTreeMap::new(),
+        by_root: BTreeMap::new(),
+    };
+    let record = |dirs: &mut LogicalPackageDirs, entry: &Entry, logical: String| -> bool {
+        let a = record_shorter(
+            &mut dirs.by_name,
+            (entry.canonical_root.clone(), entry.pkg_name.clone()),
+            logical.clone(),
+        );
+        let b = record_shorter(&mut dirs.by_root, entry.canonical_root.clone(), logical);
+        a || b
+    };
+    // Packages installed directly under an app root (not nested inside another package).
+    for (entry, parent) in entries.iter().zip(&parent_links) {
+        if parent.is_none() {
+            if let Some(logical) = node_modules_rel(roots, &entry.pkg_dir) {
+                record(&mut dirs, entry, logical);
+            }
+        }
+    }
+    let propagate = |dirs: &mut LogicalPackageDirs| {
+        for _ in 0..=entries.len() {
+            let mut changed = false;
+            for (entry, parent) in entries.iter().zip(&parent_links) {
+                if let Some((parent_root, rel)) = parent {
+                    if let Some(parent_logical) = dirs.by_root.get(parent_root).cloned() {
+                        let logical = format!("{parent_logical}/{rel}");
+                        if record(dirs, entry, logical) {
+                            changed = true;
+                        }
+                    }
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+    };
+    propagate(&mut dirs);
+
+    // Top-level packages hoisted outside app roots (e.g. monorepo node_modules) still propagate
+    // their logical name to nested dependencies instead of exposing builder directories.
+    let mut seeded = false;
+    for (entry, parent) in entries.iter().zip(&parent_links) {
+        if parent.is_none()
+            && !dirs
+                .by_name
+                .contains_key(&(entry.canonical_root.clone(), entry.pkg_name.clone()))
+        {
+            record(&mut dirs, entry, format!("node_modules/{}", entry.pkg_name));
+            seeded = true;
+        }
+    }
+    if seeded {
+        propagate(&mut dirs);
+    }
+
+    dirs
+}
+
+/// App-relative `.../node_modules/...` path for a package-origin Contract source so installed,
+/// subdirectory-installed, and symlinked packages stay distinct from in-app files and each other.
+fn package_source_name(
+    roots: &[PathBuf],
+    pkg_dirs: &LogicalPackageDirs,
+    path: &Path,
+    name: &str,
+    root: &Path,
+) -> Option<String> {
+    let rel = path.strip_prefix(root).ok()?;
+    let rel_str = portable_rel(rel);
+    if let Some(logical_dir) = pkg_dirs
+        .by_name
+        .get(&(root.to_path_buf(), name.to_owned()))
+        .or_else(|| pkg_dirs.by_root.get(root))
+    {
+        return Some(format!("{logical_dir}/{rel_str}"));
+    }
+    if let Some(in_app) = node_modules_rel(roots, path) {
+        return Some(in_app);
+    }
+    Some(format!("node_modules/{name}/{rel_str}"))
 }
 
 /// Watch the app's Contract entries for Cargo and keep each entry's source paths.
@@ -68,29 +321,47 @@ pub(crate) fn watch_app<T>(
     parallel: bool,
     compile_main: impl FnOnce(contract::NativeWatch<'_>) -> T,
 ) -> Result<(ContractSources, Option<T>), String> {
+    let roots = app_roots(app);
     let watch = manifest.watch()?.map(|entry| app.join(entry.source));
     let mut sources = ContractSources::default();
     // Widgets and live activities select components from app.contract.
     let entries = [
-        (main, &mut sources.app, Some(compile_main)),
-        (watch.as_deref(), &mut sources.watch, None),
+        (
+            main,
+            &mut sources.app,
+            &mut sources.app_names,
+            Some(compile_main),
+        ),
+        (
+            watch.as_deref(),
+            &mut sources.watch,
+            &mut sources.watch_names,
+            None,
+        ),
     ];
     let mut compiled_main = None;
-    for (path, sources, compile) in entries {
+    for (path, sources, names, compile) in entries {
         let Some(path) = path else { continue };
         let (graph, compiled) =
             contract::watch_native_build(path, parallel && compile.is_some(), |watch| {
                 compile.map(|compile| compile(watch))
             });
-        sources.extend(
-            graph
-                .sources
-                .into_iter()
-                .map(|source| source.path)
-                .filter(|path| {
-                    path.is_absolute() && path.extension().is_some_and(|e| e == "contract")
-                }),
-        );
+        let pkg_dirs = logical_package_dirs(&roots, &graph.sources, &graph.consulted);
+        for source in graph.sources {
+            if !source.path.is_absolute()
+                || !source.path.extension().is_some_and(|e| e == "contract")
+            {
+                continue;
+            }
+            if let contract::Origin::Package { name, root, .. } = &source.origin {
+                if let Some(logical) =
+                    package_source_name(&roots, &pkg_dirs, &source.path, name, root)
+                {
+                    names.entry(source.path.clone()).or_insert(logical);
+                }
+            }
+            sources.insert(source.path);
+        }
         if let Some(compiled) = compiled {
             debug_assert!(compiled_main.is_none());
             compiled_main = Some(compiled);
@@ -619,5 +890,419 @@ mod tests {
         assert!(crate::hands_out_work!(work));
         assert!(crate::hands_out_work!(&work));
         const { assert!(<Named<WorkSource> as exact_runner::host_work::HostWork>::LOCAL) };
+    }
+
+    #[test]
+    fn watch_app_keeps_installed_and_symlinked_packages_under_node_modules() {
+        let root = crate::TempDir(
+            std::env::temp_dir().join(format!("exact-bake-pkg-paths-{}", std::process::id())),
+        );
+        let app = root.join("app");
+        let put = |path: std::path::PathBuf, text: &str| {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        };
+        put(
+            app.join("app.json"),
+            r#"{"app":{"id":"com.example.cards","name":"Cards"}}"#,
+        );
+        put(
+            app.join("cards/index.contract"),
+            "component LocalCard\n  view\n    text \"local\"\n",
+        );
+        put(
+            app.join("node_modules/cards/package.json"),
+            r#"{"name":"cards","version":"1.0.0","exports":{".":"./index.contract"}}"#,
+        );
+        put(
+            app.join("node_modules/cards/index.contract"),
+            "component InstalledCard\n  view\n    text \"installed\"\n",
+        );
+        let external = root.join("packages/linked");
+        put(
+            external.join("package.json"),
+            r#"{"name":"linked","version":"1.0.0","exports":{".":"./index.contract"}}"#,
+        );
+        put(
+            external.join("index.contract"),
+            "component LinkedCard\n  view\n    text \"linked\"\n",
+        );
+        let vendored = app.join("vendor/internal");
+        put(
+            vendored.join("package.json"),
+            r#"{"name":"vendored","version":"1.0.0","exports":{".":"./index.contract"}}"#,
+        );
+        put(
+            vendored.join("index.contract"),
+            "component VendoredCard\n  view\n    text \"vendored\"\n",
+        );
+        put(
+            app.join("node_modules/inner/package.json"),
+            r#"{"name":"inner","version":"1.0.0","exports":{".":"./index.contract"}}"#,
+        );
+        put(
+            app.join("node_modules/inner/index.contract"),
+            "component TopInner\n  view\n    text \"top\"\n",
+        );
+        put(
+            app.join("node_modules/outer/package.json"),
+            r#"{"name":"outer","version":"1.0.0","exports":{".":"./index.contract"}}"#,
+        );
+        put(
+            app.join("node_modules/outer/index.contract"),
+            "use NestedInner from \"inner\"\ncomponent Outer\n  view\n    NestedInner()\n",
+        );
+        let nested_target = root.join("packages/nested-inner");
+        put(
+            nested_target.join("package.json"),
+            r#"{"name":"inner","version":"2.0.0","exports":{".":"./index.contract"}}"#,
+        );
+        put(
+            nested_target.join("index.contract"),
+            "component NestedInner\n  view\n    text \"nested\"\n",
+        );
+        put(
+            app.join("feature/node_modules/cards/package.json"),
+            r#"{"name":"cards","version":"2.0.0","exports":{".":"./index.contract"}}"#,
+        );
+        put(
+            app.join("feature/node_modules/cards/index.contract"),
+            "component FeatureCard\n  view\n    text \"feature\"\n",
+        );
+        let feature_external = root.join("packages/feature-linked");
+        put(
+            feature_external.join("package.json"),
+            r#"{"name":"linked-sub","version":"1.0.0","exports":{".":"./index.contract"}}"#,
+        );
+        put(
+            feature_external.join("index.contract"),
+            "component FeatureLinkedCard\n  view\n    text \"feature-linked\"\n",
+        );
+        put(
+            app.join("feature/panel.contract"),
+            concat!(
+                "use FeatureCard from \"cards\"\n",
+                "use FeatureLinkedCard from \"linked-sub\"\n",
+                "component FeaturePanel\n  view\n    column\n      FeatureCard()\n      FeatureLinkedCard()\n",
+            ),
+        );
+        std::fs::create_dir_all(app.join("node_modules/outer/node_modules")).unwrap();
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&external, app.join("node_modules/linked")).unwrap();
+            std::os::unix::fs::symlink(&vendored, app.join("node_modules/vendored")).unwrap();
+            std::os::unix::fs::symlink(
+                &nested_target,
+                app.join("node_modules/outer/node_modules/inner"),
+            )
+            .unwrap();
+            std::os::unix::fs::symlink(
+                &feature_external,
+                app.join("feature/node_modules/linked-sub"),
+            )
+            .unwrap();
+        }
+        #[cfg(windows)]
+        {
+            std::os::windows::fs::symlink_dir(&external, app.join("node_modules/linked")).unwrap();
+            std::os::windows::fs::symlink_dir(&vendored, app.join("node_modules/vendored"))
+                .unwrap();
+            std::os::windows::fs::symlink_dir(
+                &nested_target,
+                app.join("node_modules/outer/node_modules/inner"),
+            )
+            .unwrap();
+            std::os::windows::fs::symlink_dir(
+                &feature_external,
+                app.join("feature/node_modules/linked-sub"),
+            )
+            .unwrap();
+        }
+        let main = app.join("app.contract");
+        put(
+            main.clone(),
+            concat!(
+                "use LocalCard from \"./cards/index.contract\"\n",
+                "use InstalledCard from \"cards\"\n",
+                "use FeaturePanel from \"./feature/panel.contract\"\n",
+                "use LinkedCard from \"linked\"\n",
+                "use VendoredCard from \"vendored\"\n",
+                "use TopInner from \"inner\"\n",
+                "use Outer from \"outer\"\n",
+                "component App\n  view\n    column\n      LocalCard()\n      InstalledCard()\n      FeaturePanel()\n      LinkedCard()\n      VendoredCard()\n      TopInner()\n      Outer()\n",
+            ),
+        );
+        let manifest = contract::Manifest::read(&app).unwrap();
+        let (sources, _) = super::watch_app(&app, &manifest, Some(&main), false, |_| ()).unwrap();
+        let local_card = app.join("cards/index.contract").canonicalize().unwrap();
+        let installed_card = app
+            .join("node_modules/cards/index.contract")
+            .canonicalize()
+            .unwrap();
+        let feature_card = app
+            .join("feature/node_modules/cards/index.contract")
+            .canonicalize()
+            .unwrap();
+        let feature_linked = feature_external
+            .join("index.contract")
+            .canonicalize()
+            .unwrap();
+        let linked_card = external.join("index.contract").canonicalize().unwrap();
+        let vendored_card = vendored.join("index.contract").canonicalize().unwrap();
+        let top_inner = app
+            .join("node_modules/inner/index.contract")
+            .canonicalize()
+            .unwrap();
+        let outer = app
+            .join("node_modules/outer/index.contract")
+            .canonicalize()
+            .unwrap();
+        let nested_inner = nested_target.join("index.contract").canonicalize().unwrap();
+        assert!(!sources.app_names.contains_key(&local_card));
+        assert_eq!(
+            sources.app_names.get(&installed_card).map(String::as_str),
+            Some("node_modules/cards/index.contract")
+        );
+        assert_eq!(
+            sources.app_names.get(&feature_card).map(String::as_str),
+            Some("feature/node_modules/cards/index.contract")
+        );
+        assert_eq!(
+            sources.app_names.get(&feature_linked).map(String::as_str),
+            Some("feature/node_modules/linked-sub/index.contract")
+        );
+        assert_eq!(
+            sources.app_names.get(&linked_card).map(String::as_str),
+            Some("node_modules/linked/index.contract")
+        );
+        assert_eq!(
+            sources.app_names.get(&vendored_card).map(String::as_str),
+            Some("node_modules/vendored/index.contract")
+        );
+        assert_eq!(
+            sources.app_names.get(&top_inner).map(String::as_str),
+            Some("node_modules/inner/index.contract")
+        );
+        assert_eq!(
+            sources.app_names.get(&outer).map(String::as_str),
+            Some("node_modules/outer/index.contract")
+        );
+        assert_eq!(
+            sources.app_names.get(&nested_inner).map(String::as_str),
+            Some("node_modules/outer/node_modules/inner/index.contract")
+        );
+    }
+
+    #[test]
+    fn watch_app_carries_linked_package_logical_path_through_nested_dependencies() {
+        let root = crate::TempDir(
+            std::env::temp_dir().join(format!("exact-bake-nested-linked-{}", std::process::id())),
+        );
+        let stage = root.join("stage");
+        let put = |path: std::path::PathBuf, text: &str| {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        };
+        let link = |src: &std::path::Path, dst: &std::path::Path| {
+            std::fs::create_dir_all(dst.parent().unwrap()).unwrap();
+            #[cfg(unix)]
+            std::os::unix::fs::symlink(src, dst).unwrap();
+            #[cfg(windows)]
+            std::os::windows::fs::symlink_dir(src, dst).unwrap();
+        };
+
+        put(
+            stage.join("app.json"),
+            r#"{"app":{"id":"com.example.nested","name":"Nested"}}"#,
+        );
+
+        // Linked outer inside stage/CI_BUILDER with a real nested inner and a linked mid -> scoped leaf.
+        let outer_target = stage.join("CI_BUILDER/packages/outer");
+        let mid_target = stage.join("CI_BUILDER/packages/mid");
+        put(
+            outer_target.join("package.json"),
+            r#"{"name":"outer","version":"1.0.0","exports":{".":"./index.contract"}}"#,
+        );
+        put(
+            outer_target.join("index.contract"),
+            concat!(
+                "use Inner from \"inner\"\n",
+                "use Mid from \"mid\"\n",
+                "component Outer\n  view\n    column\n      Inner()\n      Mid()\n",
+            ),
+        );
+        put(
+            outer_target.join("node_modules/inner/package.json"),
+            r#"{"name":"inner","version":"1.0.0","exports":{".":"./index.contract"}}"#,
+        );
+        put(
+            outer_target.join("node_modules/inner/index.contract"),
+            "component Inner\n  view\n    text \"inner\"\n",
+        );
+        put(
+            mid_target.join("package.json"),
+            r#"{"name":"mid","version":"1.0.0","exports":{".":"./index.contract"}}"#,
+        );
+        put(
+            mid_target.join("index.contract"),
+            "use Leaf from \"@acme/leaf\"\ncomponent Mid\n  view\n    Leaf()\n",
+        );
+        put(
+            mid_target.join("node_modules/@acme/leaf/package.json"),
+            r#"{"name":"@acme/leaf","version":"1.0.0","exports":{".":"./index.contract"}}"#,
+        );
+        put(
+            mid_target.join("node_modules/@acme/leaf/index.contract"),
+            "component Leaf\n  view\n    text \"leaf\"\n",
+        );
+        link(&mid_target, &outer_target.join("node_modules/mid"));
+        link(&outer_target, &stage.join("node_modules/outer"));
+
+        // External linked outer outside stage with its own nested inner.
+        let ext_outer = root.join("CI_BUILDER/ext-outer");
+        put(
+            ext_outer.join("package.json"),
+            r#"{"name":"ext-outer","version":"1.0.0","exports":{".":"./index.contract"}}"#,
+        );
+        put(
+            ext_outer.join("index.contract"),
+            "use ExtInner from \"inner\"\ncomponent ExtOuter\n  view\n    ExtInner()\n",
+        );
+        put(
+            ext_outer.join("node_modules/inner/package.json"),
+            r#"{"name":"inner","version":"2.0.0","exports":{".":"./index.contract"}}"#,
+        );
+        put(
+            ext_outer.join("node_modules/inner/index.contract"),
+            "component ExtInner\n  view\n    text \"ext-inner\"\n",
+        );
+        link(&ext_outer, &stage.join("node_modules/ext-outer"));
+
+        // Subdirectory linked outer inside feature/node_modules.
+        let sub_outer = stage.join("CI_BUILDER/packages/sub-outer");
+        put(
+            sub_outer.join("package.json"),
+            r#"{"name":"sub-outer","version":"1.0.0","exports":{".":"./index.contract"}}"#,
+        );
+        put(
+            sub_outer.join("index.contract"),
+            "use SubInner from \"inner\"\ncomponent SubOuter\n  view\n    SubInner()\n",
+        );
+        put(
+            sub_outer.join("node_modules/inner/package.json"),
+            r#"{"name":"inner","version":"3.0.0","exports":{".":"./index.contract"}}"#,
+        );
+        put(
+            sub_outer.join("node_modules/inner/index.contract"),
+            "component SubInner\n  view\n    text \"sub-inner\"\n",
+        );
+        link(&sub_outer, &stage.join("feature/node_modules/sub-outer"));
+        put(
+            stage.join("feature/panel.contract"),
+            "use SubOuter from \"sub-outer\"\ncomponent FeaturePanel\n  view\n    SubOuter()\n",
+        );
+
+        // Linked outer whose canonical target also sits under a builder node_modules directory.
+        let nm_outer = stage.join("CI_BUILDER/workspace/node_modules/nm-outer");
+        put(
+            nm_outer.join("package.json"),
+            r#"{"name":"nm-outer","version":"1.0.0","exports":{".":"./index.contract"}}"#,
+        );
+        put(
+            nm_outer.join("index.contract"),
+            "use NmInner from \"inner\"\ncomponent NmOuter\n  view\n    NmInner()\n",
+        );
+        put(
+            nm_outer.join("node_modules/inner/package.json"),
+            r#"{"name":"inner","version":"4.0.0","exports":{".":"./index.contract"}}"#,
+        );
+        put(
+            nm_outer.join("node_modules/inner/index.contract"),
+            "component NmInner\n  view\n    text \"nm-inner\"\n",
+        );
+        link(&nm_outer, &stage.join("node_modules/nm-outer"));
+
+        let main = stage.join("app.contract");
+        put(
+            main.clone(),
+            concat!(
+                "use Outer from \"outer\"\n",
+                "use ExtOuter from \"ext-outer\"\n",
+                "use FeaturePanel from \"./feature/panel.contract\"\n",
+                "use NmOuter from \"nm-outer\"\n",
+                "component App\n  view\n    column\n      Outer()\n      ExtOuter()\n      FeaturePanel()\n      NmOuter()\n",
+            ),
+        );
+
+        let manifest = contract::Manifest::read(&stage).unwrap();
+        let (sources, _) = super::watch_app(&stage, &manifest, Some(&main), false, |_| ()).unwrap();
+        let canon = |p: std::path::PathBuf| p.canonicalize().unwrap();
+
+        assert_eq!(
+            sources
+                .app_names
+                .get(&canon(outer_target.join("index.contract")))
+                .map(String::as_str),
+            Some("node_modules/outer/index.contract")
+        );
+        assert_eq!(
+            sources
+                .app_names
+                .get(&canon(
+                    outer_target.join("node_modules/inner/index.contract")
+                ))
+                .map(String::as_str),
+            Some("node_modules/outer/node_modules/inner/index.contract")
+        );
+        assert_eq!(
+            sources
+                .app_names
+                .get(&canon(mid_target.join("index.contract")))
+                .map(String::as_str),
+            Some("node_modules/outer/node_modules/mid/index.contract")
+        );
+        assert_eq!(
+            sources
+                .app_names
+                .get(&canon(
+                    mid_target.join("node_modules/@acme/leaf/index.contract")
+                ))
+                .map(String::as_str),
+            Some("node_modules/outer/node_modules/mid/node_modules/@acme/leaf/index.contract")
+        );
+        assert_eq!(
+            sources
+                .app_names
+                .get(&canon(ext_outer.join("node_modules/inner/index.contract")))
+                .map(String::as_str),
+            Some("node_modules/ext-outer/node_modules/inner/index.contract")
+        );
+        assert_eq!(
+            sources
+                .app_names
+                .get(&canon(sub_outer.join("node_modules/inner/index.contract")))
+                .map(String::as_str),
+            Some("feature/node_modules/sub-outer/node_modules/inner/index.contract")
+        );
+        assert_eq!(
+            sources
+                .app_names
+                .get(&canon(nm_outer.join("index.contract")))
+                .map(String::as_str),
+            Some("node_modules/nm-outer/index.contract")
+        );
+        assert_eq!(
+            sources
+                .app_names
+                .get(&canon(nm_outer.join("node_modules/inner/index.contract")))
+                .map(String::as_str),
+            Some("node_modules/nm-outer/node_modules/inner/index.contract")
+        );
+        for name in sources.app_names.values() {
+            assert!(
+                !name.contains("CI_BUILDER"),
+                "builder path leaked into logical source name: {name}"
+            );
+        }
     }
 }
