@@ -260,6 +260,27 @@ class ActivitiesCleanupTest {
         assertTrue(Activities.handlePush(context, mapOf("exact_activity" to "end", "id" to id, "token" to token, "seq" to "5", "policy" to "immediate")))
         assertNotNull(context.getSharedPreferences("exact.activities.meta", Context.MODE_PRIVATE).getString(id, null))
 
+        // Removed kind during crash-start grace must NOT be cancellable via FCM even if another kind still has push=true.
+        val removedId = "grace-removed-kind"
+        val removedInst = UUID.randomUUID().toString()
+        context.getSharedPreferences("exact.activities", Context.MODE_PRIVATE).edit()
+            .putString(removedId, """{"title":"Old","detail":"Removed"}""").commit()
+        context.getSharedPreferences("exact.activities.meta", Context.MODE_PRIVATE).edit()
+            .putString(
+                removedId,
+                JSONObject()
+                    .put("instance", removedInst)
+                    .put("token", token)
+                    .put("startedAt", now - 2_000L)
+                    .put("kind", "removed_kind")
+                    .toString(),
+            )
+            .commit()
+        assertTrue(Activities.handlePush(context, mapOf("exact_activity" to "end", "id" to removedId, "token" to token, "policy" to "immediate")))
+        assertNotNull("removed kind must not be cancelled via FCM", context.getSharedPreferences("exact.activities.meta", Context.MODE_PRIVATE).getString(removedId, null))
+        context.getSharedPreferences("exact.activities", Context.MODE_PRIVATE).edit().remove(removedId).commit()
+        context.getSharedPreferences("exact.activities.meta", Context.MODE_PRIVATE).edit().remove(removedId).commit()
+
         // Authenticated immediate end with advancing seq terminates the grace start durably and records tombstone.
         assertTrue(Activities.handlePush(context, mapOf("exact_activity" to "end", "id" to id, "token" to token, "seq" to "6", "policy" to "immediate")))
         shadowOf(Looper.getMainLooper()).idle()
@@ -286,13 +307,23 @@ class ActivitiesCleanupTest {
         val streamJson = """"stream":{"channel":"production","compatibilityId":"compat-1","seq":1}"""
         val digestA = "3".repeat(64)
         val digestB = "4".repeat(64)
-        File(otaA, "plans/activities.json").writeText("""[{"kind":"remote","shape":"$digestA"}]""")
+        File(otaA, "plans/activities.json").writeText("""[{"kind":"remote","shape":"$digestA"},{"kind":"localonly","shape":"$digestA"}]""")
         File(otaA, "activities/remote.schema.json").writeText(
             """{"type":"object","properties":{"title":{"type":"string"},"detail":{"type":"string"}},"required":["title","detail"],"additionalProperties":false}""",
         )
-        File(otaB, "plans/activities.json").writeText("""[{"kind":"remote","shape":"$digestB"}]""")
+        File(otaA, "activities/localonly.schema.json").writeText(
+            """{"type":"object","properties":{"title":{"type":"string"},"detail":{"type":"string"}},"required":["title","detail"],"additionalProperties":false}""",
+        )
+        File(otaB, "plans/activities.json").writeText("""[{"kind":"remote","shape":"$digestB"},{"kind":"localonly","shape":"$digestB"}]""")
         File(otaB, "activities/remote.schema.json").writeText(
             """{"type":"object","properties":{"title":{"type":"string"},"detail":{"type":"string"},"eta":{"type":"string"}},"required":["title","detail","eta"],"additionalProperties":false}""",
+        )
+        File(otaB, "activities/localonly.schema.json").writeText(
+            """{"type":"object","properties":{"title":{"type":"string"},"detail":{"type":"string"},"eta":{"type":"string"}},"required":["title","detail","eta"],"additionalProperties":false}""",
+        )
+        Activities.rows = mapOf(
+            "remote" to Activities.Row("remote", "trips", "title", "detail", push = true),
+            "localonly" to Activities.Row("localonly", "trips", "title", "detail", push = false),
         )
         File(updateDir, "record.json").writeText("""{"codec":2,"selected":"ota_pin_a",$streamJson}""")
         ActivitiesTest.Host.assetRootOverride = otaA.path
@@ -300,6 +331,7 @@ class ActivitiesCleanupTest {
 
         try {
             val id = send("startActivity", "remote", JSONObject().put("title", "Gen A").put("detail", "1")).getJSONObject("body").getString("id")
+            val localId = send("startActivity", "localonly", JSONObject().put("title", "Local A").put("detail", "1")).getJSONObject("body").getString("id")
             val token = JSONObject(context.getSharedPreferences("exact.activities.meta", Context.MODE_PRIVATE).getString(id, null)!!).getString("token")
 
             // Switch active generation to B and delete A (GC) so only pinned schemaJson remains.
@@ -307,6 +339,10 @@ class ActivitiesCleanupTest {
             ActivitiesTest.Host.assetRootOverride = otaB.path
             AssetRoot.recordActiveRoot(context, otaB.path)
             otaA.parentFile!!.deleteRecursively()
+
+            // Local-only (push=false) activity must also stay pinned to schema A even after OTA A is GC'd.
+            assertEquals(200, send("updateActivity", localId, JSONObject().put("title", "Local A2").put("detail", "2")).getInt("status"))
+            assertEquals(400, send("updateActivity", localId, JSONObject().put("title", "Local B").put("detail", "2").put("eta", "5m")).getInt("status"))
 
             // Local update with schema-B extra field must be rejected against pinned schema A.
             val badUpdate = send("updateActivity", id, JSONObject().put("title", "Gen B").put("detail", "2").put("eta", "5m"))

@@ -381,7 +381,7 @@ object Activities {
                 }
             } ?: return
             val row = existingPair?.first ?: meta.kind?.let { rows(app)[it] }
-            if (row != null && !row.push) return
+            if (row?.push != true) return
             if (meta.ended) return
             val expectedToken = meta.token ?: return
             if (!MessageDigest.isEqual(expectedToken.toByteArray(Charsets.UTF_8), pushToken.toByteArray(Charsets.UTF_8))) return
@@ -788,7 +788,7 @@ object Activities {
         val row = rows(context)[kind] ?: throw Refused("activity $kind has no android mapping in app.json's live_activities")
         val schema = loadSchema(context, kind, assetRoot)
         check(row, state, schema)
-        val pinnedSchemaJson = if (row.push && schema != null) {
+        val pinnedSchemaJson = if (schema != null) {
             val text = schema.toString()
             if (text.toByteArray(Charsets.UTF_8).size > MAX_PINNED_SCHEMA_BYTES) {
                 throw Refused("activity $kind's schema exceeds ${MAX_PINNED_SCHEMA_BYTES / 1024} KiB")
@@ -1457,19 +1457,20 @@ object Activities {
             }
         }
         val kept = reportedIds + pending.keys + pendingStartGrace
-        // Capture persisted IDs before pruning so base-version summaries (`group == tag`) are also cleaned up on upgrade.
+        // Cancel orphaned summaries (including base-version `group == tag` summaries) before pruning persisted IDs so
+        // an interrupted upgrade cleanup can still recognize and cancel them on retry.
         val persistedIds = states.all.keys.toSet()
+        active.filter {
+            it.id == SUMMARY && it.tag != null &&
+                ActivityStyles.isExactSummary(it.notification, it.tag, GROUP_PREFIX, persistedIds) &&
+                it.tag !in kept
+        }.forEach { manager(context).cancel(it.tag, SUMMARY) }
         states.all.keys.filter { it !in kept }.takeIf { it.isNotEmpty() }?.let { gone ->
             states.edit().apply { gone.forEach { remove(it) } }.apply()
         }
         metaStore.all.keys.filter { !it.startsWith("_") && it !in kept }.takeIf { it.isNotEmpty() }?.let { gone ->
             metaStore.edit().apply { gone.forEach { remove(it) } }.apply()
         }
-        active.filter {
-            it.id == SUMMARY && it.tag != null &&
-                ActivityStyles.isExactSummary(it.notification, it.tag, GROUP_PREFIX, persistedIds) &&
-                it.tag !in kept
-        }.forEach { manager(context).cancel(it.tag, SUMMARY) }
         tapIntents.keys.filter { it !in kept }.forEach { cancelTapIntents(it) }
         main.removeCallbacks(deadline)
         if (next != Long.MAX_VALUE) main.postDelayed(deadline, next - now + 1)
