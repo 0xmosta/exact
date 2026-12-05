@@ -308,7 +308,8 @@ for (const how of ['js', 'rust']) chromeTest(`adopting a link, a head and bound 
 // row bound to a keyword that leaves it to what it inherits, a colour bound by its name, with an alpha, in
 // `light-dark()` or as a token, and a button's bound fill among its said words, with a literal or a bound edge beside
 // it. Bun's renderer writes each row as the runtime does and says no fill, which no pointer has come over. A row whose
-// binding can give what it read is served as the kernel holds it, which the runtime's hex colour and blank read back as.
+// binding can give what it read is served as the kernel holds it, which the runtime's hex colour and blank read back as,
+// and so is one that can give a theme's name whose entry is the colour of a literal beside it.
 const KEPT_ROWS = [
   ['font-style', '"italic"', 'inherit'], ['font-style', '"italic"', 'unset'], ['font-style', '"italic"', ''],
   ['letter-spacing', '"2px"', 'inherit'], ['width', '"10px"', 'unset'], ['width', '"10px"', ''],
@@ -323,11 +324,14 @@ const KEPT = `routes nav
 theme
   brand = "#c8102e"
   mix = "color-mix(in srgb, red, blue)"
+  same = "#0000ff"
 
 component App
   state hot = false
   state edge = 1
   state on = true
+  state tall = 24
+  state choice = some(1)
   state tint = "#0000ff"
   state blank = ""
   action heat
@@ -342,6 +346,10 @@ component App
       button "Only" background-color=(hot ? none : "blue") testId="only"
       text "Hi" font-style=(hot ? "italic" : "inherit") color=(hot ? "red" : "currentcolor") testId="t"
       text "x" color=(on ? tint : "blue") font-style=(on ? blank : "inherit") testId="mixed"
+      text "x" color=(match choice { case some(n) => "blue", case none => "red" }) testId="matched"
+      text "x" color=(on ? "same" : "blue") testId="themed"
+      select appearance="none" height=tall value="a" aria-label="Pick" testId="pick"
+        option "A" value="a"
 ${KEPT_ROWS.map(([row, other, text], at) => `      text "x" ${row}=(hot ? ${other} : "${text}") testId="r${at}"`).join('\n')}
 `;
 
@@ -354,6 +362,13 @@ chromeTest('rows and said words the render host holds another way adopt with no 
     } });
     const browser = await suiteBrowser();
     try {
+      // A select of a bound height keeps the normal leading its height word gives it, served and adopted.
+      const picker = () => { const pick = document.querySelector('[data-testid="pick"]'), { width, height } = pick.getBoundingClientRect();
+        return [getComputedStyle(pick).lineHeight, width, height]; };
+      const still = await browser.newPage({ viewport: { width: 390, height: 600 }, javaScriptEnabled: false });
+      await still.goto(server.url.href);
+      const pick = await still.evaluate(picker);
+      await still.close();
       const page = await browser.newPage({ viewport: { width: 390, height: 600 } });
       await page.addInitScript(watch);
       await page.goto(server.url.href);
@@ -361,6 +376,7 @@ chromeTest('rows and said words the render host holds another way adopt with no 
       const frames = () => page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
       await frames();
       expect([how, await page.evaluate(() => __writes)]).toEqual([how, {}]);
+      expect([how, pick[0], await page.evaluate(picker)]).toEqual([how, 'normal', pick]);
       // Each row's own declaration and what it computes to, and the reporter's text.
       const read = () => page.evaluate(rows => {
         const q = id => document.querySelector(`[data-testid="${id}"]`), t = getComputedStyle(q('t'));

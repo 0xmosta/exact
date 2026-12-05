@@ -345,10 +345,12 @@ impl Em<'_> {
         // Mark bound rows while they are declared, a clear included, as the
         // kernel's written bit marks a literal one (data-exact-said): grouped
         // separators yield to authored edges and images (LLP 1084 D7), a native
-        // button's floor yields to authored size and padding, and a touch
-        // screen's tab keeps its padding even under an authored cap.
+        // button's floor yields to authored size and padding, a touch
+        // screen's tab keeps its padding even under an authored cap, and a
+        // select of an authored height keeps the normal leading (index.html).
         let button = kind == NodeType::Control && parts.props.contains_key("data-button-style");
         let image = kind == NodeType::Image;
+        let select = parts.tag == "select";
         // The rows that size an image beside its width and height (host/web `element_symbol.rs`).
         let sizes = |b: &BindingsRow| {
             use StyleId::{
@@ -383,7 +385,9 @@ impl Em<'_> {
                 Some("data-exact-hidden")
             }
             StyleId::Width if b.written && (button || image) => Some("data-exact-width"),
-            StyleId::Height if b.written && (button || image) => Some("data-exact-height"),
+            StyleId::Height if b.written && (button || image || select) => {
+                Some("data-exact-height")
+            }
             StyleId::MaxHeight if b.written && button => Some("data-exact-max-height"),
             StyleId::PaddingTop if b.written && button => Some("data-exact-padding-top"),
             StyleId::PaddingRight if b.written && button => Some("data-exact-padding-right"),

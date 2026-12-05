@@ -27,9 +27,10 @@ impl Table {
     /// Node `node`'s runtime writes its bound style row `row` as binding code `code` gives it. The table keeps
     /// each text the code can give that a document can serve as written (`exact_web::document::kept_as`),
     /// where every path through the code gives a literal ([`given`]): what a path reads can be any text, one
-    /// the kernel holds as it holds a literal among them. A text the code can also give in the form the kernel
-    /// holds it in is not kept, and a keyword that clears the row only where the code gives no other clear,
-    /// which the kernel holds the same way and the runtime writes as `unset`.
+    /// the kernel holds as it holds a literal among them. A text is not kept where the code can also give the
+    /// form the kernel holds it in, as written or as an entry of the plan's theme, and a keyword that clears
+    /// the row only where the code gives no other clear, which the kernel holds the same way and the runtime
+    /// writes as `unset`.
     pub(crate) fn texts(&mut self, plan: &Plan, node: u32, row: u16, code: &[u8]) {
         use exact_kernel::{StyleId, StyleValue};
         let Some(id) = StyleId::from_bit(u32::from(row)) else {
@@ -38,19 +39,35 @@ impl Table {
         let Some(mut given) = given(plan, code) else {
             return;
         };
-        // A theme's name, or a role it overrides, is its entry, which the runtime's colour map writes.
-        let themed = |text: &str| {
-            let is = |name| plan.str(name).eq_ignore_ascii_case(text);
-            !text.is_empty() && plan.theme.iter().any(|row| is(row.name) || is(row.role))
+        // A theme's name, or a role it overrides, is its entry, which the runtime's colour map writes and the
+        // kernel holds as it holds the entry's text, in each tuple of the app's axes.
+        let entries = |text: &str| -> Vec<&str> {
+            let is = |name| !text.is_empty() && plan.str(name).eq_ignore_ascii_case(text);
+            let mut texts = Vec::new();
+            for row in plan.theme.iter().filter(|row| is(row.name) || is(row.role)) {
+                let (start, len) = (row.slices.start as usize, row.slices.len as usize);
+                let slices = plan.theme_slices[start..start + len].iter();
+                texts.extend(std::iter::once(row.value).chain(slices.map(|slice| slice.value)));
+            }
+            texts
+                .into_iter()
+                .map(|text| plan.str(text).trim())
+                .collect()
         };
-        given.retain(|text| !themed(text));
+        let held = |text: &str| exact_web::document::kept_as(id, text);
+        let themed: BTreeSet<String> = (given.iter())
+            .flat_map(|text| entries(text))
+            .map(|entry| held(entry).unwrap_or_else(|| entry.into()))
+            .collect();
+        given.retain(|text| entries(text).is_empty());
         let clears = (given.iter())
             .filter(|text| StyleValue::text_unsets(text, id))
             .count();
         for text in &given {
-            let held = exact_web::document::kept_as(id, text);
-            let told = |held: &str| (held != "unset" || clears == 1) && !given.contains(held);
-            if held.is_some_and(|held| told(&held)) {
+            let told = |held: &str| {
+                (held != "unset" || clears == 1) && !given.contains(held) && !themed.contains(held)
+            };
+            if held(text).is_some_and(|held| told(&held)) {
                 let texts = self.3.entry(node).or_default();
                 texts.push((row, (*text).into()));
             }
@@ -134,8 +151,10 @@ fn given<'a>(plan: &'a Plan, code: &[u8]) -> Option<BTreeSet<&'a str>> {
             match i.op {
                 Op::Str => stack.push(Value::Text(plan.str(exact_plan::StrId(i.args[0] as u32)))),
                 Op::Number | Op::Bool | Op::None => stack.push(Value::Literal),
-                // An option's `some(x)` is `x` in the JS program (code.rs).
-                Op::Some => {}
+                // An option's `some(x)` is `x` in the JS program (code.rs), and a match on one leaves it in
+                // place for the arm it takes.
+                Op::Some | Op::Unwrap => {}
+                Op::JumpIfNone => paths.push((at(i.args[0])?, stack.clone(), locals.clone())),
                 Op::LoadSlot
                 | Op::LoadDerive
                 | Op::LoadResource
@@ -360,6 +379,19 @@ mod tests {
                 "color",
                 "Red",
             ),
+            // A theme's name the binding can give is held as its entry, which a text beside it can be held as too.
+            (
+                "color=(on ? \"same\" : \"blue\")".to_string(),
+                "color",
+                "rgba(0,0,255,1)",
+            ),
+            // Each arm of a match on an option gives a literal.
+            (
+                "color=(match choice { case some(n) => \"Blue\", case none => \"red\" })"
+                    .to_string(),
+                "color",
+                "Blue",
+            ),
             // A literal the binding compares is none it gives.
             (
                 "color=(tone == \"#00f\" ? \"red\" : \"blue\")".to_string(),
@@ -367,7 +399,7 @@ mod tests {
                 "blue",
             ),
         ]);
-        let mut source = "theme\n  brand = \"#c8102e\"\n\ncomponent App\n  state hot = false\n  state pick = 0\n  state tone = \"blue\"\n  state blank = \"\"\n  state on = true\n  view\n    column\n".to_string();
+        let mut source = "theme\n  brand = \"#c8102e\"\n  same = \"#0000ff\"\n\ncomponent App\n  state hot = false\n  state pick = 0\n  state choice = some(1)\n  state tone = \"blue\"\n  state blank = \"\"\n  state on = true\n  view\n    column\n".to_string();
         for (at, (bound, _, _)) in rows.iter().enumerate() {
             source.push_str(&format!("      text \"x\" {bound} testId=\"r{at}\"\n"));
         }
@@ -430,7 +462,7 @@ mod tests {
                 "background-color appearance",
             ),
         ];
-        let mut source = "component App\n  state hot = false\n  state edge = 1\n  state plain = \"none\"\n  state place = \"fixed\"\n  action heat\n    hot = true\n  view\n    column\n      header justify-content=\"center\" appearance=plain testId=\"bar\"\n        text \"t\"\n      row role=\"tablist\" border-top-width=1 position=place testId=\"tabs\"\n        text \"t\"\n      button \"n\" buttonStyle=\"bordered\" width=edge testId=\"wide\"\n".to_string();
+        let mut source = "component App\n  state hot = false\n  state edge = 1\n  state plain = \"none\"\n  state place = \"fixed\"\n  state tall = 24\n  action heat\n    hot = true\n  view\n    column\n      header justify-content=\"center\" appearance=plain testId=\"bar\"\n        text \"t\"\n      row role=\"tablist\" border-top-width=1 position=place testId=\"tabs\"\n        text \"t\"\n      button \"n\" buttonStyle=\"bordered\" width=edge testId=\"wide\"\n      select appearance=\"none\" height=tall value=\"a\" aria-label=\"Pick\" testId=\"pick\"\n        option \"A\" value=\"a\"\n".to_string();
         for (at, (rows, _)) in buttons.iter().enumerate() {
             source.push_str(&format!(
                 "      button \"b\" press=heat {rows} testId=\"b{at}\"\n"
@@ -443,11 +475,12 @@ mod tests {
         }
         // What the kernel says of a bound row's value stays said, for the sheet's rules before the runtime runs: a
         // bound `appearance` at `none`, and a tablist's bound `position` out of the flow. A native button's bound
-        // width is its mark alone.
+        // width is its mark alone, and so is a select's bound height.
         for (id, said) in [
             ("bar", Some("justify-content appearance")),
             ("tabs", Some("border-top position")),
             ("wide", None),
+            ("pick", Some("appearance")),
         ] {
             assert_eq!(
                 attr(tag(&root, id), "data-exact-said"),
@@ -456,6 +489,7 @@ mod tests {
             );
         }
         assert_eq!(root.matches(" data-exact-width ").count(), 1, "{root}");
+        assert!(tag(&root, "pick").contains(" data-exact-height "), "{root}");
         assert_eq!(root.matches(" data-exact-top-width ").count(), 1, "{root}");
         assert_eq!(
             root.matches(" data-exact-bottom-style ").count(),
