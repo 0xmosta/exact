@@ -105,12 +105,15 @@ function menuRows() {
   // another query or fragment of the page closes none.
   const opened = new Map(); // popover -> the control that opened it, null for one only its page closes
   const pages = new WeakMap(); // popover -> the page it opened on, or was first seen open on
-  const page = () => navigation.entry?.url.split(/[?#]/)[0]; // the history entry's path
+  // The history entry's path, and until the router has written an entry the path the browser was served. A trailing
+  // slash names the same page.
+  const page = () => (navigation.entry?.url ?? location.pathname).split(/[?#]/)[0].replace(/(?!^)\/+$/, "");
+  const dismissable = pop => pop.popover === "auto" || pop.popover === "hint"; // a dialog's `popover` is null
   const left = (pop, at) => {
     const was = pages.get(pop);
     if (was === at) return false;
     pages.set(pop, at);
-    return !!was && !!at && pop.popover !== "manual" && !document.querySelector("[navigationBack]");
+    return was !== undefined && dismissable(pop) && !document.querySelector("[navigationBack]");
   };
   const focus = new WeakMap();
   // A menu a pointer opens shows no highlight until the pointer or a key moves it, as NSMenu and UIMenu (LLP 1115):
@@ -137,7 +140,7 @@ function menuRows() {
     && !inertAncestor(el) && el.checkVisibility({ visibilityProperty: true });
   addEventListener("beforetoggle", e => {
     const menu = e.target;
-    if (e.newState === "open") pages.set(menu, page()); // as it opens: its `toggle` can come after the page has moved
+    if (e.newState === "open" && dismissable(menu)) pages.set(menu, page()); // as it opens: its `toggle` can come after the page has moved
     if (!menu.matches('[popover][role="menu"]')) return;
     if (e.newState === "open") focus.set(menu, { before: document.activeElement, source: e.source, quiet: quietOpening() });
     else {
@@ -215,7 +218,7 @@ function menuRows() {
   const toggled = (pop, open, source = popoverSource(pop)) => {
     menuFocus(pop, open);
     forget(pop);
-    if (!open || !source && !focus.has(pop) && pop.popover === "manual") return;
+    if (!open || !source && !focus.has(pop) && !dismissable(pop)) return;
     if (source && marks(pop, source)) source.setAttribute("data-exact-open", "");
     opened.set(pop, source);
     if (!sweeping) { sweeping = true; requestAnimationFrame(sweep); }
@@ -228,6 +231,7 @@ function menuRows() {
     const at = document.activeElement ?? document.body;
     const source = popoverSource(pop) ?? (pop.id && [at.getAttribute("popovertarget"), at.getAttribute("commandfor")].includes(pop.id) ? at : null);
     if (pop.matches('[role="menu"]') && (at === document.body || at === source)) focus.set(pop, { before: at, source, quiet: quietOpening() });
+    pages.set(pop, page());
     toggled(pop, true, source);
   }
 }

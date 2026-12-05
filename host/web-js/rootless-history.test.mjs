@@ -1,13 +1,17 @@
 // Links and the browser's Back and Forward in an app with no navigation root, so no Back control and no `navigate`
 // handler. Its page is a document (LLP 1115.000 D4.3): a link is a new visit and a new entry, as a browser's is,
 // however often its address was visited (router.js `hostGo`); a Back or Forward returns to the entry's own visit where
-// the router still holds it, and is a new visit at the entry's address where the app has left it (routes.js `popped`);
-// and a move to another page closes the popovers a light dismiss would.
+// the router still holds it at the entry's address, and is a new visit there where the app has left it or moved it
+// (routes.js `popped`); and a move to another page closes the popovers a light dismiss would.
 import { test, expect, beforeAll, afterAll } from 'bun:test';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { createServer } from 'node:http';
 import { suiteBrowser } from '../../scripts/agent-launch.mjs';
+import { serveBuildTree } from '../web/serve.mjs';
 import { webCompiler } from './module.mjs';
+import { sitePages } from './render.mjs';
+import { renderedPages } from './rendered-pages.mjs';
 
 const SOURCE = `routes nav
   home "/"
@@ -24,6 +28,8 @@ component App
     nav = push(replace(nav, "/list?q=updated"), "/list/7")
   action again
     nav = push(go(nav, "/"), "/list/7")
+  action requery
+    nav = replace(nav, "/list?q=b")
   view
     column
       text \`\${top(nav).name} q=\${searchParam(top(nav), "q")}\` testId="title"
@@ -31,6 +37,8 @@ component App
         text "A"
       link href="/list?q=b" testId="to-b"
         text "B"
+      link href="/list?q=a#part" testId="to-a-part"
+        text "A part"
       link href="/" testId="to-home"
         text "Home"
       link href="/about" testId="to-about"
@@ -56,6 +64,7 @@ component App
       button "Up" press=up testId="up"
       button "Renamed" press=renamed testId="renamed"
       button "Again" press=again testId="again"
+      button "Requery" press=requery testId="requery"
 `;
 
 let dir, server;
@@ -85,8 +94,16 @@ async function page(at, engine = 'chromium') {
   const until = (title, address) => p.waitForFunction(([title, address]) => document.querySelector('[data-testid=title]')?.textContent === title && location.pathname + location.search === address, [title, address], { timeout: 10_000 });
   // What the page said of its history: a refused traversal is journaled.
   const refusals = () => p.evaluate(() => globalThis.exact.journal.filter(line => line.includes('history:')));
+  // A traversal has landed on the entry at `index`: what is shown, the whole address, the entry's stamp and, where
+  // the engine lists its entries, the entry's place among them.
+  const lands = async (title, address, index) => {
+    await p.waitForFunction(([title, address, index]) => document.querySelector('[data-testid=title]')?.textContent === title
+      && location.pathname + location.search + location.hash === address && history.state?.exact === index, [title, address, index], { timeout: 10_000 }).catch(() => {});
+    expect(await p.evaluate(listed => [document.querySelector('[data-testid=title]')?.textContent, location.pathname + location.search + location.hash, history.state?.exact, listed ? navigation.currentEntry.index : null], engine === 'chromium'))
+      .toEqual([title, address, index, engine === 'chromium' ? index : null]);
+  };
   await p.goto(new URL(at, server.url).href);
-  return { p, errors, until, refusals, close: () => context.close() };
+  return { p, errors, until, lands, refusals, close: () => context.close() };
 }
 
 // Chromium lists the entries (the Navigation API); both engines show where Back and Forward land.
@@ -138,6 +155,48 @@ for (const engine of ['chromium', 'webkit']) test(`a link to the address the pag
   } finally { await close(); }
 }, 60_000);
 
+// A link to a fragment of the page shown is a second entry of its visit.
+for (const engine of ['chromium', 'webkit']) test(`a traversal to either of two entries of one visit lands on that entry (${engine})`, async () => {
+  const { p, errors, until, lands, refusals, close } = await page('/list', engine);
+  try {
+    await until('list q=', '/list');
+    await p.click('[data-testid=to-a]');
+    await until('list q=a', '/list?q=a');
+    await p.click('[data-testid=to-a-part]');
+    await lands('list q=a', '/list?q=a#part', 2);
+    await p.click('[data-testid=to-about]');
+    await until('about q=', '/about');
+    await p.evaluate(() => history.go(-2));
+    await lands('list q=a', '/list?q=a', 1);
+    await p.evaluate(() => history.forward());
+    await lands('list q=a', '/list?q=a#part', 2);
+    await p.evaluate(() => history.forward());
+    await lands('about q=', '/about', 3);
+    expect([errors, await refusals()]).toEqual([[], []]);
+  } finally { await close(); }
+}, 60_000);
+
+for (const engine of ['chromium', 'webkit']) test(`a traversal to an entry whose visit has since moved to another address shows the entry's address (${engine})`, async () => {
+  const { p, errors, until, lands, refusals, close } = await page('/list?q=a', engine);
+  try {
+    await until('list q=a', '/list?q=a');
+    await p.click('[data-testid=to-a-part]');
+    await lands('list q=a', '/list?q=a#part', 1);
+    // `replace` moves the visit and its second entry to another address; the first entry keeps the one it had.
+    await p.click('[data-testid=requery]');
+    await lands('list q=b', '/list?q=b', 1);
+    await p.click('[data-testid=to-about]');
+    await until('about q=', '/about');
+    await p.evaluate(() => history.go(-2));
+    await lands('list q=a', '/list?q=a', 0);
+    await p.evaluate(() => history.forward());
+    await lands('list q=b', '/list?q=b', 1);
+    await p.evaluate(() => history.forward());
+    await lands('about q=', '/about', 2);
+    expect([errors, await refusals()]).toEqual([[], []]);
+  } finally { await close(); }
+}, 60_000);
+
 // A browser's load of another page shows no open popover (menu-rows.js).
 for (const engine of ['chromium', 'webkit']) test(`a move to another page closes an open auto popover and a menu, and a manual popover stays (${engine})`, async () => {
   const { p, errors, until, close } = await page('/list', engine);
@@ -172,6 +231,39 @@ for (const engine of ['chromium', 'webkit']) test(`a move to another page closes
     expect([await open('kept'), errors]).toEqual([true, []]);
   } finally { await close(); }
 }, 60_000);
+
+// A page rendered ahead opens its drawer with no runtime, which the press in the drawer starts. That press is replayed
+// before the router has written an entry, so the drawer's page is the one the browser was served.
+for (const engine of ['chromium', 'webkit']) test(`a press replayed at activation that moves to another page closes the drawer it was in (${engine})`, async () => {
+  await renderedPages(`routes nav
+  home "/" render=build activate=interaction
+  list "/list" render=build activate=interaction
+
+component App
+  action toList
+    nav = push(nav, "/list")
+  view
+    column
+      text top(nav).name testId="title"
+      button popovertarget="drawer" testId="open-drawer"
+        text "Drawer"
+      column id="drawer" popover="auto" testId="drawer"
+        button "List" press=toList testId="drawer-list"
+`, async (_, __, dist) => {
+    const pages = sitePages(dist), rendered = createServer((req, res) => serveBuildTree(dist, req, res, { pages }));
+    await new Promise(ok => rendered.listen(0, '127.0.0.1', ok));
+    const context = await (await suiteBrowser(engine)).newContext();
+    try {
+      const p = await context.newPage();
+      await p.goto(`http://127.0.0.1:${rendered.address().port}/`);
+      await p.click('[data-testid=open-drawer]');
+      expect(await p.evaluate(() => [document.querySelector('[data-testid=drawer]').matches(':popover-open'), !!globalThis.exact?.ready])).toEqual([true, false]);
+      await p.click('[data-testid=drawer-list]');
+      await p.waitForFunction(() => location.pathname === '/list' && document.querySelector('[data-testid=title]')?.textContent === 'list', null, { timeout: 10_000 });
+      await p.waitForFunction(() => !document.querySelector('[data-testid=drawer]').matches(':popover-open'), null, { timeout: 5_000 });
+    } finally { await context.close(); rendered.closeAllConnections(); await new Promise(ok => rendered.close(ok)); }
+  });
+}, 120_000);
 
 test('Back and Forward between visits of one route follow each entry', async () => {
   const { p, errors, until, refusals, close } = await page('/list');

@@ -416,6 +416,46 @@ engineTest.chromium.each(['links', 'parameter push'])('the routes corpus keeps %
 }, 120000);
 
 
+// A page with no navigation root: the router returns to an entry's own visit, which the mount's adapter passes on
+// with the entry's address (build.mjs; router.js `hostGo`).
+for (const engine of ['chromium', 'webkit']) engineTest[engine](`a mounted page with no navigation root goes back to either entry of an address visited twice (${engine})`, async () => {
+  const dir = workspace(); let browser;
+  try {
+    save(dir, 'app.json', JSON.stringify(manifest('/app/')));
+    save(dir, 'app.contract', `routes nav
+  home "/"
+    list "/list"
+
+component App
+  view
+    column
+      text searchParam(top(nav), "q") testId="q"
+      link href="/list?q=a" testId="a"
+        text "A"
+      link href="/list?q=b" testId="b"
+        text "B"
+`);
+    const made = await build(dir, ['--render', 'none']); expect(made.status, made.output).toBe(0);
+    await serving(resolve(dir, 'dist'), async origin => {
+      browser = await suiteBrowser(engine); const page = await browser.newPage(), errors = [];
+      page.on('pageerror', error => errors.push(error.message));
+      await page.goto(origin + '/app/list');
+      for (const q of ['a', 'b', 'a', 'b']) { await page.getByTestId(q).click(); await page.waitForURL(`**/app/list?q=${q}`, { timeout: 5000 }); }
+      // The entry's stamp, the address, what is shown and, where the engine lists its entries, the entry's place.
+      const lands = async (index, q) => {
+        await page.waitForFunction(([index, q]) => history.state?.exact === index && document.querySelector('[data-testid=q]')?.textContent === q, [index, q], { timeout: 5000 }).catch(() => {});
+        expect(await page.evaluate(listed => [history.state?.exact, location.pathname + location.search, document.querySelector('[data-testid=q]')?.textContent, listed ? navigation.currentEntry.index : null], engine === 'chromium'))
+          .toEqual([index, `/app/list?q=${q}`, q, engine === 'chromium' ? index : null]);
+      };
+      await page.evaluate(() => history.go(-2)); await lands(2, 'b');
+      await page.goBack(); await lands(1, 'a');
+      await page.evaluate(() => history.go(2)); await lands(3, 'a');
+      expect(errors).toEqual([]);
+    });
+  } finally { await browser?.close(); rmSync(dir, { recursive: true, force: true }); }
+}, 120000);
+
+
 engineTest.chromium.each(['media', 'markdown', 'head', 'head-whitespace', 'one-off'])('mounted URL boundary: %s before activation', async kind => {
   const dir = workspace(); let browser;
   try {

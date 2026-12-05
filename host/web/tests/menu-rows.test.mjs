@@ -265,6 +265,13 @@ check('with no navigation root a move to another page closes the popovers a ligh
   expect(await evaluate('open()')).toEqual(['menu', 'manual']);
 }), 60000);
 
+check('a dialog is no popover: opening one starts no sweep', () => inChrome(async evaluate => {
+  await evaluate(`window.sweeps = 0; const raf = requestAnimationFrame; window.requestAnimationFrame = fn => raf(t => { if (fn.name === 'sweep') sweeps++; fn(t); })`);
+  // A dialog's `toggle` is a task of its own.
+  await evaluate(`new Promise(ok => { const d = document.getElementById('sure'); d.addEventListener('toggle', () => requestAnimationFrame(() => requestAnimationFrame(ok))); d.showModal(); })`);
+  expect(await evaluate('sweeps')).toBe(0);
+}), 60000);
+
 check('one sweep looks at the open popovers each frame, however often one reopens', () => inChrome(async (evaluate, press, until) => {
   await evaluate(`window.sweeps = 0; const raf = requestAnimationFrame; window.requestAnimationFrame = fn => raf(t => { if (fn.name === 'sweep') sweeps++; fn(t); })`);
   // Hidden and shown again from another button in one task, five times: one toggle each, open to open.

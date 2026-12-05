@@ -3684,10 +3684,12 @@ Forward and a `link` to a declared route do the same with no handler: the runner
 there itself, as `nav = go(nav, url)` would (LLP 1115.000 D4.3); a native host's link
 still needs the handler. A web page with no navigation root is a document: its link is a
 new visit, as `nav = push(nav, url)` would make, and a new history entry, however often its
-address was visited, and Back and Forward return to each entry's own visit. A move to
-another path there closes an open `popover="auto"`, a menu included, as a browser's load of
-that page shows none; a `popover="manual"` and a `dialog` stay until their own controls
-close them, and a move to another query or fragment closes nothing. A native host's Forward goes to the nearest location that Back
+address was visited. Back and Forward there return to an entry's own visit while the stack
+holds that visit beneath its top at the entry's address, and otherwise make a new visit at
+that address. A move to another path there closes an open `popover="auto"`, a menu
+included, as a browser's load of that page shows none. The move itself closes no
+`popover="manual"` and no `dialog`, and a move to another query or fragment closes none; a
+popover whose opener leaves the screen closes there as anywhere. A native host's Forward goes to the nearest location that Back
 left, as a browser's does. When the handler's `go` pops to an earlier visit at that
 location, the visits it pops are not offered to a later Forward. A web page reloaded on a deep route launches with the page's
 earlier visits beneath it, as the runner's own `go` to each in turn leaves them, so the

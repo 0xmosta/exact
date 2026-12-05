@@ -181,12 +181,14 @@ function go_(r, location) {
   if (other < 0) return push_(r, location);
   const out = copy(r), t = out[1][other][1]; if (fragment) t[t.length - 1] = arrive(t.at(-1), fragment); return select_(out, out[1][other][0]);
 }
-/** The selected stack popped to its visit `id` beneath the top, which takes `location`'s fragment as a visit `go`
- * returns to does; with no such visit, `push`. */
+/** The selected stack popped to its visit `id` beneath the top, where that visit is at `location`'s address; it takes
+ * the location's fragment, an empty one too. Otherwise `push`. Two history entries can name one visit (a link to a
+ * fragment of the page shown adds an entry and no visit), and a `replace` moves a visit an earlier entry still names,
+ * so the visit alone does not say which entry the browser went to. */
 function visit_(r, location, id) {
-  const at = stack_(r).findIndex(e => e[0] === id), fragment = fragmentOf(location);
-  if (at < 0 || at > depth_(r) - 2) return push_(r, location);
-  const out = copy(r), t = stack_(out); if (fragment) t[at] = arrive(t[at], fragment); t.length = at + 1; return out;
+  const s = stack_(r), at = s.findIndex(e => e[0] === id);
+  if (at < 0 || at > s.length - 2 || s[at][2] !== canonical(location)) return push_(r, location);
+  const out = copy(r), t = stack_(out); t[at] = arrive(t[at], fragmentOf(location)); t.length = at + 1; return out;
 }
 const stack_ = r => r[1].find(t => t[0] === r[0])?.[1] ?? [];
 const top_ = r => stack_(r).at(-1) ?? [0, "", "", "", empty(), ""];
@@ -228,7 +230,7 @@ function hostBack(id) { const r = RouterSlot?.n.v; if (r && validRouter(r) && to
  * `host_go`: a link, or a browser entry, at a location the stack holds returns to that visit, as the platform's stack
  * pops to a screen it holds. A page with no navigation root is a document: a link is a new visit, as a browser's is a
  * new entry however often its address was visited, and a Back or Forward to the entry that holds `visit` returns to
- * that visit while the stack holds it beneath the top, else makes a new one at the entry's address. */
+ * that visit while the stack holds it beneath the top at the entry's address, else makes a new one there. */
 function hostGo(location, visit) {
   const r = RouterSlot?.n.v; if (!r || !validRouter(r)) return;
   const next = navigating(pageRoot()?.querySelector("[navigationBack]") ? go_ : (r, to) => visit_(r, to, visit), r, location);
