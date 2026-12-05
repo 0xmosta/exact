@@ -222,7 +222,7 @@ function previewLoop({ app, root, appDist, base, label, cache, frame, inputs, qu
   /** Its plan's map, by its digest, its own last few (never the app's store). */
   function keepMap() {
     try {
-      const digest = createHash('sha256').update(readFileSync(resolve(dist, 'app.plan'))).digest('hex'), bytes = readFileSync(resolve(dist, 'app.plan.map.json'));
+      const digest = createHash('sha256').update(readFileSync(resolve(dist, 'app.plan'))).digest('hex'), bytes = readFileSync(resolve(dist, '.gen', 'app.plan.map.json'));
       if (JSON.parse(bytes).digest !== digest) return;
       maps.delete(digest); maps.set(digest, bytes);
       for (const old of [...maps.keys()].slice(0, Math.max(0, maps.size - MAPS))) maps.delete(old);

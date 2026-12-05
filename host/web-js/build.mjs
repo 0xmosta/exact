@@ -36,7 +36,7 @@ import { appDigest, developmentStore } from '../../scripts/agent-launch.mjs';
 import { productionManifestImports, settingLines } from '../../js/bake/src/__exact_env.mjs';
 import { colorSchemeMeta, interfaceStyle, launchBackground, launchSplash, schemeHead, withInterfaceStyle, withLook } from '../web/look.mjs';
 import { packageStaticTrees } from '../web/serve.mjs';
-import { prepareWebOutput, requireWebInputs, requireWebOutput, webBuildPath, webPathArgument } from '../../scripts/web-build.mjs';
+import { prepareWebOutput, requireWebInputs, requireWebOutput, siteSourceMap, webBuildPath, webPathArgument } from '../../scripts/web-build.mjs';
 const here = dirname(fileURLToPath(import.meta.url)), root = resolve(here, '../..');
 const args = process.argv.slice(2);
 // As with EXACT_APP_DIR, the app's path leaves its build products outside the source directory.
@@ -1402,10 +1402,10 @@ if (storageLazy) writeLazyModules(storageLazy);
 // The plan beside the pages: a render server (either renderer) reads it.
 copyBytes(planFile, resolve(out, 'app.plan'));
 writeFileSync(resolve(out, 'app.version.json'), JSON.stringify(version) + '\n');
-// A development build's source map for that plan, for the agent driver only
-// (LLP 1012.001.000 D6): never in a production build, never a stale one.
+// A development build's source map for that plan, for the agent driver only (LLP 1012.001.000 D6): never in a
+// production build, never a stale one. It names the files .gen's map gives by path (siteSourceMap).
 rmSync(resolve(out, 'app.plan.map.json'), { force: true });
-if (!production && !planPath && existsSync(resolve(gen, 'app.plan.map.json'))) copyBytes(resolve(gen, 'app.plan.map.json'), resolve(out, 'app.plan.map.json'));
+if (!production && !planPath && existsSync(resolve(gen, 'app.plan.map.json'))) writeFileSync(resolve(out, 'app.plan.map.json'), siteSourceMap(readFileSync(resolve(gen, 'app.plan.map.json'))));
 // The install pages and their data (LLP 1030.003 D6a), as the wasm build
 // writes them (a release over a bake carries its bake's, above). The build is
 // named by the program's bytes: the plan and the page's module.

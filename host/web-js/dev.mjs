@@ -120,7 +120,7 @@ function devDesign(stage) {
 function mapDesignSource(app, dir) {
   try {
     const file = realpathSync(designPath(app.dir));
-    return JSON.parse(readFileSync(resolve(dir, 'app.plan.map.json'), 'utf8')).sources?.find((s) => { try { return realpathSync(s.file) === file; } catch { return false; } })?.sha256 ?? null;
+    return JSON.parse(readFileSync(resolve(dir, '.gen', 'app.plan.map.json'), 'utf8')).sources?.find((s) => { try { return realpathSync(s.file) === file; } catch { return false; } })?.sha256 ?? null;
   } catch { return null; }
 }
 
@@ -304,14 +304,14 @@ export async function devJs({ app, dist, port, host, origins, gate, lan, allowHo
     console.log('a source moved while the first build ran: building again');
   }
   let error = built.error, logicRevision = built.logic ?? '';
-  // The page's own plan's source map (LLP 1122 T2b, the JS target), kept
-  // after each build by that plan's digest (the SHA-256 of dist's app.plan,
-  // which the page says as `planDigest` and the map must name), the 8 last:
-  // a selection on the page is joined to it, and an outline drawn from it.
+  // The page's own plan's source map (LLP 1122 T2b), the compiler's in .gen,
+  // whose files Forma opens, kept after each build by that plan's digest (the
+  // SHA-256 of dist's app.plan, which the page says as `planDigest` and the map
+  // must name), the 8 last: a selection is joined to it, an outline drawn from it.
   const pageMaps = new Map();
   const keepPageMap = () => {
     try {
-      const digest = createHash('sha256').update(readFileSync(resolve(dist, 'app.plan'))).digest('hex'), bytes = readFileSync(resolve(dist, 'app.plan.map.json'));
+      const digest = createHash('sha256').update(readFileSync(resolve(dist, 'app.plan'))).digest('hex'), bytes = readFileSync(resolve(dist, '.gen', 'app.plan.map.json'));
       if (JSON.parse(bytes).digest !== digest) return;
       pageMaps.delete(digest); pageMaps.set(digest, bytes);
       for (const old of [...pageMaps.keys()].slice(0, Math.max(0, pageMaps.size - 8))) pageMaps.delete(old);

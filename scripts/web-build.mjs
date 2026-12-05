@@ -411,6 +411,28 @@ export function contractReadReceipt(directory) {
     .map(source => [resolve(source.file), source.sha256]));
 }
 
+/** The compiler's source map as a development web root carries it (LLP 1012.001.000 D6), naming each file and
+ * holding no directory of the building machine: a source's `home`, else an absolute path's base name, else the file
+ * as written, with ` (2)`, ` (3)`… appended while an earlier source of the map holds the name. A name is text to
+ * print: code that opens a source reads the compiler's map, in the build's `.gen`. */
+export function siteSourceMap(bytes) {
+  const map = JSON.parse(bytes.toString('utf8')), names = new Map(), taken = new Set();
+  const name = (file, home) => {
+    if (names.has(file)) return names.get(file);
+    const plain = home ?? (isAbsolute(file) ? basename(file) : file);
+    let named = plain;
+    for (let n = 2; taken.has(named); n++) {
+      // Of `plain` and its first taken.size suffixed names, one is free.
+      if (n > taken.size + 1) throw new Error(`cannot happen: no free name for ${plain} among ${taken.size}`);
+      named = `${plain} (${n})`;
+    }
+    names.set(file, named); taken.add(named);
+    return named;
+  };
+  for (const source of map.sources) name(source.file, source.home);
+  return JSON.stringify(map, (key, value) => (key === 'file' && typeof value === 'string' ? name(value) : value));
+}
+
 export function changedContractReads(reads) {
   return Object.entries(reads).filter(([path, expected]) => {
     try { return createHash('sha256').update(readFileSync(path)).digest('hex') !== expected; }

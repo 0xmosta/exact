@@ -507,7 +507,13 @@ The resident Contract, TypeScript and portable Rust producers emit maps after
 baking. Temporary source captures retain the original app filenames. The dev
 server keeps the matching map at the generation's `app.plan.map.json` URL,
 declared under `dev.sourceMap`; it is never an asset or module payload. Static
-builds and production publication omit it. `agent.mjs ... "layout <target>"`
+builds and production publication omit it. In a development JS build's web
+root, `app.plan.map.json` gives each `file` as a name, not a path, so the same
+sources built in two directories give the same map: the source's `home`, else
+an absolute path's base name, else the file as written, with ` (2)`, ` (3)`…
+appended while an earlier source holds the name; the compiler's map, with
+absolute paths, stays in the build's `.gen/`, which the dev loop and a drive in
+the building checkout read. `agent.mjs ... "layout <target>"`
 reads the map beside `--plan` or from the development `--url`/`EXACT_DEV_PLAN`
 envelope. It shows the declaration, component callers and winning authored style
 origins only when the same node reply carries the matching plan digest. The

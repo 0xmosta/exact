@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, relative, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, relative, resolve } from 'node:path';
 import { chromium, webChanges, webInputDigests } from '../../scripts/agent-launch.mjs';
 import { need } from '../../scripts/coverage.mjs';
 import { versionFile, webSourceRoots } from './build.mjs';
@@ -998,3 +998,65 @@ test('web freshness ignores dev-only bins and foreign dep-info in GPU dependenci
     expect(webChanges(dist, drive).shared).toContain(libShown);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+// #3531: the root's map read by every route that could confuse a name: the app opened through a directory link whose
+// parent has a node_modules of its own, a linked package whose card.contract has the app's own card's home, two packages
+// named `cards`, a package.json inside a package, and a design file outside the app.
+function siteMapFixture(dir) {
+  const real = resolve(dir, 'real'), linked = resolve(dir, 'linked'), ext = resolve(dir, 'ext'), app = resolve(real, 'app');
+  const pkg = (at, name, files, extra = {}) => {
+    write(at, 'package.json', JSON.stringify({ name, version: '1.0.0', ...extra }));
+    for (const [file, text] of Object.entries(files)) write(at, file, text);
+  };
+  const card = 'component Card\n  view\n    column opacity=0.5\n      text "same"\n';
+  write(dir, 'shared/theme.forma', 'forma t\n\ntheme\n  ink = #111111\n');
+  write(app, 'app.json', JSON.stringify({ name: 'Portable', app: { id: 'com.example.portable', name: 'Portable' }, forma: '../../shared/theme.forma' }));
+  write(app, 'widgets/card.contract', card);
+  write(app, 'marker/card.contract', 'component Marker\n  view\n    text "marker"\n');
+  pkg(resolve(ext, 'widgets'), 'widgets', { 'card.contract': card }, { exports: { './card.contract': './card.contract' } });
+  pkg(resolve(ext, 'ui'), 'ui', { 'dist/card.contract': 'component UiCard\n  view\n    text "ui"\n' }, { exports: { '.': './dist/card.contract' } });
+  write(ext, 'ui/dist/package.json', JSON.stringify({ name: 'ui-dist', version: '1.0.0' }));
+  pkg(resolve(ext, 'outer'), 'outer', { 'lib/index.contract': 'use SubCard from "cards"\ncomponent Outer\n  view\n    SubCard()\n' }, { exports: { '.': './lib/index.contract' } });
+  for (const at of ['lib/node_modules/cards', 'node_modules/cards']) pkg(resolve(ext, 'outer', at), 'cards', { 'index.contract': 'component SubCard\n  view\n    text "nested"\n' });
+  pkg(resolve(real, 'node_modules/cards'), 'cards', { 'index.contract': 'component HoistedCard\n  view\n    text "real"\n' });
+  pkg(resolve(linked, 'node_modules/cards'), 'cards', { 'index.contract': 'component HoistedCard\n  view\n    text "link-copy"\n' });
+  mkdirSync(resolve(app, 'node_modules'));
+  for (const name of ['widgets', 'ui', 'outer']) symlinkSync(resolve(ext, name), resolve(app, 'node_modules', name), 'junction');
+  symlinkSync(app, resolve(linked, 'app'), 'junction');
+  write(app, 'app.contract', [
+    'use Card as AppCard from "./widgets/card.contract"',
+    'use Card as PkgCard from "widgets/card.contract"',
+    'use UiCard from "ui"',
+    'use Outer from "outer"',
+    'use HoistedCard from "cards"',
+    'use Marker from "./marker/card.contract"',
+    'component App',
+    '  view',
+    '    column background-color="ink"',
+    ...['AppCard', 'PkgCard', 'UiCard', 'Outer', 'HoistedCard', 'Marker'].map(name => `      ${name}()`),
+  ].join('\n') + '\n');
+  return { linkApp: resolve(linked, 'app'), dist: resolve(dir, 'dist') };
+}
+
+test("a development JS build's root map names its sources the same from any directory, and .gen keeps the compiler's paths", async () => {
+  const dirs = [0, 1].map(() => mkdtempSync(resolve(tmpdir(), 'web-site-map-'))), built = [];
+  try {
+    // One build at a time: a failure ends the test with no build still writing into a directory `finally` removes.
+    for (const dir of dirs) {
+      const { linkApp, dist } = siteMapFixture(dir);
+      const build = Bun.spawn([process.execPath, resolve(root, 'host/web/build.mjs'), '--render', 'js', '--json'], {
+        cwd: root, env: { ...process.env, EXACT_APP_DIR: linkApp, EXACT_WEB_DIST: dist }, stdout: 'pipe', stderr: 'pipe',
+      });
+      const [status, out, err] = await Promise.all([build.exited, new Response(build.stdout).text(), new Response(build.stderr).text()]);
+      expect(status, out + err).toBe(0);
+      built.push({ site: readFileSync(resolve(dist, 'app.plan.map.json'), 'utf8'), compiled: JSON.parse(readFileSync(resolve(dist, '.gen/app.plan.map.json'), 'utf8')) });
+    }
+    expect(built[1].site).toBe(built[0].site);
+    // Each place as JSON spells it, so a Windows path's backslashes match. A temporary directory's unique name stands
+    // for every spelling of its path: real, through a link, or Windows's `\\?\` form.
+    for (const place of [...dirs.map(dir => basename(dir)), root, realpathSync(root)]) expect(built[0].site).not.toContain(JSON.stringify(place).slice(1, -1));
+    expect(JSON.parse(built[0].site).sources.map(s => s.file)).toEqual(['app.contract', 'widgets/card.contract', 'widgets/card.contract (2)',
+      'ui-dist/card.contract', 'outer/lib/index.contract', 'cards/index.contract', 'cards/index.contract (2)', 'marker/card.contract', 'theme.forma']);
+    built.forEach(({ compiled }, i) => expect(compiled.sources.map(s => s.file).filter(file => !isAbsolute(file) || !file.includes(basename(dirs[i])))).toEqual([]));
+  } finally { for (const dir of dirs) rmSync(dir, { recursive: true, force: true }); }
+}, 300_000);

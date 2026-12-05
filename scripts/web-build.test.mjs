@@ -4,7 +4,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync,
 import { tmpdir } from 'node:os';
 import { basename, dirname, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { captureWebProducts, cargoContractReads, changedContractReads, contractReadReceipt, loopWebDist, privateNativeBuild, privateWebBuild } from './web-build.mjs';
+import { captureWebProducts, cargoContractReads, changedContractReads, contractReadReceipt, loopWebDist, privateNativeBuild, privateWebBuild, siteSourceMap } from './web-build.mjs';
 import { appleArtifacts } from '../host/apple/build.mjs';
 import { buildFirst, failureSummary, nativeBuild, planOverride } from './agent-build.mjs';
 import { oneScheme, webBuildFailure } from './app-cli.mjs';
@@ -153,6 +153,30 @@ test('Contract freshness compares compiled reads, including deletion and edits a
     writeFileSync(included, 'changed Rust input');
     expect(webChanges(dist, app).app).toContain(included);
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("a web root's source map names each file by its source's home, else its base name, else as written, and nothing else changes", () => {
+  const at = (file, line) => ({ file, line, col: 5, end_col: 9, component: 'Card' });
+  const compiled = {
+    digest: 'd'.repeat(64),
+    nodes: [{ ...at('/w/app/widgets/card.contract', 3), chain: [at('/w/app/node_modules/widgets/card.contract', 3)], bindings: [{ row: 'opacity', origin: 'own', at: at('/w/app/widgets/card.contract', 3) }] }],
+    sources: [
+      { file: '/w/app/widgets/card.contract', sha256: 'a', home: 'widgets/card.contract' },
+      { file: '/w/app/node_modules/widgets/card.contract', sha256: 'b', home: 'widgets/card.contract' },
+      { file: '/w/shared/theme.forma', sha256: 'c' },
+      { file: '/w/other/theme.forma', sha256: 'd' },
+      { file: 'exact:app', sha256: 'e', home: 'exact:app' },
+      { file: 'relative/entry.contract', sha256: 'f' },
+    ],
+    // A file the sources lack, named where it is first met.
+    derives: [{ name: 'Tint', at: at('/w/generated/theme.forma', 1) }, { name: 'Shade', at: at('/w/generated/theme.forma', 2) }],
+  };
+  const site = JSON.parse(siteSourceMap(Buffer.from(JSON.stringify(compiled))));
+  expect(site.sources.map(s => s.file)).toEqual(['widgets/card.contract', 'widgets/card.contract (2)', 'theme.forma', 'theme.forma (2)', 'exact:app', 'relative/entry.contract']);
+  expect([site.nodes[0].file, site.nodes[0].chain[0].file, site.nodes[0].bindings[0].at.file]).toEqual(['widgets/card.contract', 'widgets/card.contract (2)', 'widgets/card.contract']);
+  expect(site.derives.map(d => d.at.file)).toEqual(['theme.forma (3)', 'theme.forma (3)']);
+  const unplaced = map => JSON.stringify(map, (key, value) => (key === 'file' ? '' : value));
+  expect(unplaced(site)).toBe(unplaced(compiled));
 });
 
 test.each(['asset edit', 'asset deletion', 'Cargo alias', 'loop fallback', 'loop deletion'])('%s stays a Contract input', kind => {

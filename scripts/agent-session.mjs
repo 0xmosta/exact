@@ -277,7 +277,11 @@ export async function open({
           : linuxPlanBinary(a);
     return bakedPlans(bin, bakeOutput(a));
   };
-  const sourceMaps = sourceMapReaders(mapLocator ? [mapLocator] : carrier.host !== 'web' ? baked() : []);
+  // A web root's map names its files (siteSourceMap); in the checkout that built it, the compiler's map in .gen
+  // beside it gives their paths, and is read first.
+  const compiled =
+    carrier.host === 'web' && mapLocator && !/^https?:\/\//i.test(mapLocator) ? [resolve(dirname(mapLocator), '.gen', basename(mapLocator))] : [];
+  const sourceMaps = sourceMapReaders(mapLocator ? [...compiled, mapLocator] : carrier.host !== 'web' ? baked() : []);
   // Each session's journal cursors, by label, while the drive reads another (`use`).
   const journals = new Map();
   const s = {
