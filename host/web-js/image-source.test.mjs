@@ -581,11 +581,12 @@ ${states}  action loaded
   view
     column
 ${before}      image "assets/a.svg" width=80 height=40 -exact-tint-color="#ff0000" load=loaded testId="plain"
-      image "assets/a.svg" width=80 height=40 object-fit="scale-down" -exact-tint-color="#ff0000" testId="boxed"
+      image "assets/bar.svg" width=80 height=40 object-fit="scale-down" -exact-tint-color="#ff0000" testId="boxed"
       image (other ? "assets/b.svg" : "assets/bar.svg") width=80 height=40 -exact-tint-color="#ff0000" testId="own"
         @media (min-width: 600px)
           object-fit="scale-down"
 ${after}`;
+const BAR = { 'bar.svg': '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="10" viewBox="0 0 40 10"><rect width="40" height="10"/></svg>' };
 const SERVED = {
   'no symbol': [servedRasters(), ['plain', 'boxed', 'own']],
   // The symbol links symbols.js into the entry, whose pass reads every tinted raster with its symbols.
@@ -597,26 +598,38 @@ const SERVED = {
           image (other ? "assets/b.svg" : "assets/bar.svg") width=80 height=20 object-fit="scale-down" -exact-tint-color="#ff0000" testId="row"
 ` }), ['row', 'plain', 'boxed', 'own'], html => html.replace(/(role="listitem"[^>]*>)/, '$1<i></i>')],
 };
+/** Before the page's scripts: `reads` takes each read of a picture's computed style in order, by whether a frame's
+ * callback made it, and `rules` counts each read of a sheet's rules. With `hold`, no frame's callback runs until
+ * `frames()` runs those asked for so far, and `hidden` makes the document say it is not visible. */
+const watchReads = (page, hold = false) => page.addInitScript(hold => {
+  globalThis.reads = []; globalThis.rules = 0; globalThis.hidden = false;
+  let inFrame = false, last = 0;
+  const computed = window.getComputedStyle, frame = window.requestAnimationFrame, held = new Map();
+  window.getComputedStyle = function (el, ...rest) { if (el?.localName === 'img' && el.dataset.testid) reads.push(`${el.dataset.testid} ${inFrame ? 'frame' : 'task'}`); return computed.call(this, el, ...rest); };
+  const run = f => t => { inFrame = true; try { f(t); } finally { inFrame = false; } };
+  if (hold) {
+    window.requestAnimationFrame = f => { held.set(++last, f); return last; };
+    window.cancelAnimationFrame = id => { held.delete(id); };
+    globalThis.frames = () => new Promise(done => frame.call(window, t => { const now = [...held.values()]; held.clear(); for (const f of now) run(f)(t); done(); }));
+    Object.defineProperty(document, 'visibilityState', { get: () => hidden ? 'hidden' : 'visible' });
+  } else window.requestAnimationFrame = f => frame.call(window, run(f));
+  const sheet = Object.getOwnPropertyDescriptor(CSSStyleSheet.prototype, 'cssRules');
+  Object.defineProperty(CSSStyleSheet.prototype, 'cssRules', { ...sheet, get() { rules++; return sheet.get.call(this); } });
+}, hold);
+const maskSize = (page, id) => page.evaluate(id => getComputedStyle(document.querySelector(`[data-testid="${id}"]`)).maskSize, id);
 const servedDists = {};
-for (const [what, [contract, read, served = html => html]] of Object.entries(SERVED)) for (const engine of ['chromium', 'webkit']) engineTest[engine](`${engine}: a served page's tinted pictures are fitted in the frame after it is adopted, and no sheet's rules are read (${what})`, async () => {
-  const dist = (servedDists[what] ??= build(`served-${Object.keys(SERVED).indexOf(what)}`, contract, 'js', { 'bar.svg': '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="10" viewBox="0 0 40 10"><rect width="40" height="10"/></svg>' }));
+function servedDist(what, [contract, , served = html => html]) {
+  const dist = (servedDists[what] ??= build(`served-${what.replace(/\W+/g, '-')}`, contract, 'js', BAR));
   const index = resolve(dist, 'index.html'), html = readFileSync(index, 'utf8');
   if (served(html) !== html) writeFileSync(index, served(html));
-  const server = serve(dist), browser = await suiteBrowser(engine);
+  return dist;
+}
+for (const [what, fixture] of Object.entries(SERVED)) for (const engine of ['chromium', 'webkit']) engineTest[engine](`${engine}: a served page's tinted pictures are fitted in the frame after it is adopted, and no sheet's rules are read (${what})`, async () => {
+  const read = fixture[1], server = serve(servedDist(what, fixture)), browser = await suiteBrowser(engine);
   try {
     const page = await browser.newPage({ viewport: { width: 800, height: 900 } }), errors = [];
     page.on('pageerror', error => errors.push(String(error)));
-    await page.addInitScript(() => {
-      // Each read of a picture's computed style in order, by whether a frame's callback made it; and each read of a
-      // sheet's rules.
-      globalThis.reads = []; globalThis.rules = 0;
-      let inFrame = false;
-      const computed = window.getComputedStyle, frame = window.requestAnimationFrame;
-      window.getComputedStyle = function (el, ...rest) { if (el?.localName === 'img' && el.dataset.testid) reads.push(`${el.dataset.testid} ${inFrame ? 'frame' : 'task'}`); return computed.call(this, el, ...rest); };
-      window.requestAnimationFrame = f => frame.call(window, t => { inFrame = true; try { f(t); } finally { inFrame = false; } });
-      const sheet = Object.getOwnPropertyDescriptor(CSSStyleSheet.prototype, 'cssRules');
-      Object.defineProperty(CSSStyleSheet.prototype, 'cssRules', { ...sheet, get() { rules++; return sheet.get.call(this); } });
-    });
+    await watchReads(page);
     await page.goto(server.url.href);
     await booted(page);
     await twoFrames(page);
@@ -628,12 +641,62 @@ for (const [what, [contract, read, served = html => html]] of Object.entries(SER
     // `load` makes, is not the start's.
     expect([engine, seen, errors]).toEqual([engine, { first: read.map(id => `${id} frame`), rules: 0, masks: ['', ''] }, []]);
     // The 40 by 10 file in an 80 by 40 box keeps its own size where a rule makes it `scale-down`, and fills the box
-    // on the other side of the breakpoint.
-    const size = async () => { await twoFrames(page); return page.evaluate(() => getComputedStyle(document.querySelector('[data-testid="own"]')).maskSize); };
-    expect([engine, await size()]).toEqual([engine, 'auto']);
+    // on the other side of the breakpoint. Unread, a `scale-down` picture's mask is as large as its box allows.
+    const sizes = async () => { await twoFrames(page); return Promise.all(read.filter(id => id !== 'plain').map(id => maskSize(page, id))); };
+    await page.waitForFunction(() => [...document.querySelectorAll('img[data-testid]')].every(e => e.naturalWidth > 0));
+    const fitted = read.filter(id => id !== 'plain').map(() => 'auto');
+    expect([engine, await sizes()]).toEqual([engine, fitted]);
     await page.setViewportSize({ width: 500, height: 900 });
-    expect([engine, await size()]).toEqual([engine, '100% 100%']);
+    expect([engine, await sizes()]).toEqual([engine, fitted.with(-1, '100% 100%')]);
     await page.setViewportSize({ width: 800, height: 900 });
-    expect([engine, await size()]).toEqual([engine, 'auto']);
+    expect([engine, await sizes()]).toEqual([engine, fitted]);
+  } finally { await browser.close(); server.stop(true); }
+}, 90000);
+
+// A pass that draws a symbol writes its placeholder, which must not wait for a frame outside a reader's input
+// (image-pass.js `framed`), so only the tinted rasters wait after the adopting commit. Here no frame's callback runs
+// until the test says: the symbol is drawn meanwhile, and the rasters are read in the frame.
+const pollFor = (page, f) => page.waitForFunction(f, null, { polling: 20, timeout: 5000 }).then(() => true, () => false);
+const HELD = {
+  // symbols.js is a chunk that arrives after the page is adopted, while the rasters' pass waits for its frame.
+  'a served symbol whose symbols.js arrives before the frame': [servedRasters({ after: '      image (other ? "assets/b.svg" : "symbol:share") width=16 height=16 alt="" testId="pic"\n' }), true],
+  // symbols.js is in the entry (the arm's symbol), and a picture's `load` makes another picture a symbol after the
+  // adopting commit's pass has handed its rasters to the frame.
+  'a picture that becomes a symbol before the frame': [servedRasters({ after: '      image (loads > 0 ? "symbol:heart" : "assets/b.svg") width=16 height=16 alt="" testId="pic"\n      if other\n        image "symbol:share" width=16 height=16 alt=""\n' }), false],
+};
+for (const [what, fixture] of Object.entries(HELD)) for (const engine of ['chromium', 'webkit']) engineTest[engine](`${engine}: a symbol is drawn in its commit's task while a served page's tinted pictures wait for the frame (${what})`, async () => {
+  const late = fixture[1] ? heldChunk() : { release() {} }, server = serve(servedDist(what, fixture), [], fixture[1] ? late : []), browser = await suiteBrowser(engine);
+  try {
+    const page = await browser.newPage({ viewport: { width: 800, height: 900 } }), errors = [];
+    page.on('pageerror', error => errors.push(String(error)));
+    await watchReads(page, true);
+    await page.goto(server.url.href, { waitUntil: 'domcontentloaded' });
+    expect([engine, await pollFor(page, () => document.getElementById('exact-root')?.dataset.bootMs != null)]).toEqual([engine, true]);
+    late.release();
+    const drawn = await pollFor(page, () => {
+      const e = document.querySelector('[data-testid="pic"]');
+      return e.getAttribute('src')?.startsWith('data:image/svg+xml') && !!e.style.getPropertyValue('--exact-symbol-fit');
+    });
+    const tasks = () => page.evaluate(() => [...new Set(reads.filter(read => read.endsWith(' task')))]);
+    expect([engine, drawn, await tasks()]).toEqual([engine, true, ['pic task']]);
+    await page.evaluate(() => frames().then(frames));
+    // A placeholder's load asks for its symbol's fit again in a frame (symbol-geometry.js), so the symbol is left out.
+    expect([engine, await page.evaluate(() => [...new Set(reads.filter(read => /^(?!pic ).* frame$/.test(read)))].sort()), errors]).toEqual([engine, ['boxed frame', 'own frame', 'plain frame'], []]);
+  } finally { late.release(); await browser.close(); server.stop(true); }
+}, 90000);
+
+// A hidden document gets no frame. A served page hidden before the frame after its adoption fits a picture in the
+// task of the resize that follows.
+for (const engine of ['chromium', 'webkit']) engineTest[engine](`${engine}: a served page hidden before its first frame fits its tinted pictures in a later commit's task`, async () => {
+  const server = serve(servedDist('no symbol', SERVED['no symbol'])), browser = await suiteBrowser(engine);
+  try {
+    const page = await browser.newPage({ viewport: { width: 800, height: 900 } });
+    await watchReads(page, true);
+    await page.goto(server.url.href);
+    expect([engine, await pollFor(page, () => document.getElementById('exact-root')?.dataset.bootMs != null && [...document.querySelectorAll('img[data-testid]')].every(e => e.naturalWidth > 0))]).toEqual([engine, true]);
+    expect([engine, await maskSize(page, 'own')]).toEqual([engine, 'contain']);
+    await page.evaluate(() => { hidden = true; });
+    await page.setViewportSize({ width: 700, height: 900 });
+    expect([engine, await pollFor(page, () => getComputedStyle(document.querySelector('[data-testid="own"]')).maskSize === 'auto')]).toEqual([engine, true]);
   } finally { await browser.close(); server.stop(true); }
 }, 90000);

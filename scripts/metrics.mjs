@@ -226,12 +226,16 @@ if (process.argv.includes('--stress-url')) {
 // image-pass.js `Served`, `later`): the starter's two were raised by 48 and 56 B, RealWorld's by 33 and 101 B and
 // Caltrain's by 47 and 15 B. Hello's and the video player's did not change. These six moved by that change's own
 // difference.
+// The tinted rasters a pass hands to the frame after a served page's adoption have a frame of their own, and the
+// rasters' pass hands its own over too (refs expo/exact#2652; image-pass.js `Late`): the starter's two were raised by
+// 20 and 22 B, RealWorld's lowered by 63 and 52 B and Caltrain's by 74 and 81 B. Hello's and the video player's did
+// not change. These six moved by that change's own difference.
 const JS_TARGET_BYTES = {
   hello: { target: 14 * 1024, entry: 10754, eager: 10754 },
-  starter: { target: 45 * 1024, entry: 58602, eager: 72518 },
-  realworld: { target: 45 * 1024, entry: 79800, eager: 102715 },
+  starter: { target: 45 * 1024, entry: 58622, eager: 72540 },
+  realworld: { target: 45 * 1024, entry: 79737, eager: 102663 },
   'video-player': { target: 17 * 1024, entry: 35257, eager: 44091 },
-  caltrain: { target: 25 * 1024, entry: 74238, eager: 111959 },
+  caltrain: { target: 25 * 1024, entry: 74164, eager: 111878 },
 };
 
 const brotli = (b) => brotliCompressSync(b, { params: { [constants.BROTLI_PARAM_QUALITY]: 11, [constants.BROTLI_PARAM_SIZE_HINT]: b.length } }).length;

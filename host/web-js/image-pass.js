@@ -145,16 +145,21 @@ function flush() {
 // that draws symbols writes a symbol's placeholder, which sizes the symbol in that frame only where an image has a
 // `data:` source's size by the next microtask checkpoint, as Chromium's has; WebKit loads it in a later task, so
 // there no such pass waits. The rasters' pass (`plain`) writes none, and waits in every engine.
-// Tinted rasters also wait after the commit that adopts a served page (`Served`), whatever task that is: the reader
-// has seen those pictures as the document fits them since it was painted, so a paint before the pass shows nothing
-// new, and the start's task reads no style for them (GitHub #2652). The rasters' pass waits whole, and a microtask
-// asked for before that commit ended (by a picture in a row the list builds afresh, outside the adoption) leaves the
-// pass to its frame; symbols.js's pass, which cannot wait, hands its rasters to the frame (`later`).
-let Framed = 0, Sized, Served = false;
+// A tinted raster's fit also waits after the commit that adopts a served page, whatever task that is: the reader has
+// seen those pictures as the document fits them since it was painted, so a paint before they are read shows nothing
+// new, and the start's task reads no style for them (GitHub #2652). Until the frame after that commit a pass reads
+// none: it hands them to that frame (`later`), which is not the pass's own (`Framed`), so a symbol drawn meanwhile
+// does not wait with them. A hidden document gets no frame, and there a pass reads them itself.
+let Framed = 0, Sized, Late = null;
 function framed() {
   if (!Images.size || rt.clock.agent || document.visibilityState !== "visible") return false;
-  if (rt.adopting()) Served = true;
-  if (Framed || Served && Refresh.plain) return true;
+  if (rt.adopting()) Late ??= (requestAnimationFrame(() => {
+    const rasters = [...Late].filter(el => el.isConnected && el.$template);
+    Late = null;
+    tintPass(rasters, ScaleDown);
+    taken();
+  }), new Set());
+  if (Framed) return true;
   const e = globalThis.event;
   if (!(e instanceof UIEvent) || e instanceof FocusEvent || !e.isTrusted && !rt.isInputClick(e)) return false;
   if (Refresh.plain) return true;
@@ -165,26 +170,21 @@ function framed() {
   }
   return Sized;
 }
-const frame = () => { Framed ||= requestAnimationFrame(() => { Framed = 0; Served = false; flush(); }); };
-/** Given to the pass with its targets. symbols.js's asks it before it reads its tinted `rasters`: true where they
- * wait for the frame instead (`Served`). */
+/** Given to the pass with its targets, which asks it before it reads its tinted `rasters`: true where they wait for
+ * the frame after the page's adoption instead (`Late`). */
 function later(rasters) {
-  if (!Served || !rasters.length) return false;
-  for (const el of rasters) Dirty.add(el);
-  frame();
+  if (!Late || document.visibilityState !== "visible") return false;
+  for (const el of rasters) Late.add(el);
   return true;
 }
 function schedule() {
   if (typeof window === "undefined" || globalThis.__exactRender) return Refresh?.();
-  if (framed()) return frame();
+  if (framed()) { Framed ||= requestAnimationFrame(() => { Framed = 0; flush(); }); return; }
   if (Pending) return;
   Pending = true;
   // After runs before navigation projection and queued root-font commands.
   // A microtask reads their final styles without waiting on a visible frame.
-  queueMicrotask(() => {
-    if (Served && Framed && Refresh.plain) Pending = false;
-    else { flush(); Served = false; }
-  });
+  queueMicrotask(flush);
 }
 function scheduleAll() {
   RefreshAll = true;
@@ -287,11 +287,11 @@ export function rasters(tints, boxed) {
   // an `app:/` file too.
   rt.Hooks.image = e => e.hasAttribute("data-symbol-source") || template(e, e.getAttribute("src"), true);
   if (typeof document === "undefined") return template;
-  watch(targets => {
+  watch((targets, later) => {
     if (typeof window === "undefined" || globalThis.__exactRender) return; // the render host's document computes no style
     const rasters = [];
     for (const el of targets ?? Images) if (el.isConnected && el.$template && unfit(el)) rasters.push(el);
-    tintPass(rasters, ScaleDown);
+    if (!later(rasters)) tintPass(rasters, ScaleDown);
     taken();
   });
   Refresh.plain = true;
