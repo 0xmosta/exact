@@ -809,3 +809,124 @@ fn incremental_paint_order_and_hit_owner_stay_in_sync_with_full_kernel_order() {
         assert_eq!(host.ranks.get(&id).copied().unwrap_or(0), rank, "view {id}");
     }
 }
+
+#[test]
+fn incremental_skip_keeps_untouched_rows_flat_even_when_potentials_are_missing() {
+    use exact_kernel::{Op, StyleProps, StyleValue};
+    let (mut host, _) = boot(SHOP, true);
+    let rows = host.runner.collections()[0].rows.clone();
+    assert!(rows.len() >= 2);
+    let row0_root = rows[0].root;
+    let row1_root = rows[1].root;
+    let collect_flat = |host: &Host<FixtureData>, root: ViewId| {
+        let mut out = Vec::new();
+        let mut stack = vec![root];
+        while let Some(id) = stack.pop() {
+            if host.flat.nodes.contains(&id) {
+                out.push(id);
+            }
+            stack.extend(host.runner.kernel().node(id).unwrap().children());
+        }
+        out
+    };
+    let row0_flat = collect_flat(&host, row0_root);
+    let row1_flat = collect_flat(&host, row1_root);
+    assert_eq!(row0_flat.len(), 5);
+    assert_eq!(row1_flat.len(), 5);
+
+    let row1_wrapper = host.runner.kernel().node(row1_root).unwrap().children()[0];
+    let mut style = StyleProps::default();
+    style
+        .set_dynamic(StyleId::PaddingTop, &StyleValue::Number(12.))
+        .unwrap();
+    let batch = apply(
+        &mut host,
+        &[Op::SetStyle {
+            id: row1_wrapper,
+            patch: Box::new(style),
+        }],
+    );
+    assert_eq!(creates(&batch), 0);
+    assert!(!batch["ops"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|op| op["op"] == "layoutPromote"));
+    for id in row0_flat.iter().chain(&row1_flat) {
+        assert!(host.flat.nodes.contains(id), "view {id} stayed flat");
+    }
+
+    // If a mirrored row root lacks cached potentials, `prepare_flat` must scan it
+    // instead of letting `paint_order_reusing` walk it with an empty eligible set.
+    host.flat.potentials.remove(&rows[0].view);
+    host.flat.potentials.remove(&row0_root);
+    let mut style2 = StyleProps::default();
+    style2
+        .set_dynamic(StyleId::PaddingTop, &StyleValue::Number(16.))
+        .unwrap();
+    let batch = apply(
+        &mut host,
+        &[Op::SetStyle {
+            id: row1_wrapper,
+            patch: Box::new(style2),
+        }],
+    );
+    assert_eq!(creates(&batch), 0);
+    assert!(!batch["ops"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|op| op["op"] == "layoutPromote"));
+    assert!(host.flat.potentials.contains_key(&row0_root));
+    for id in row0_flat.iter().chain(&row1_flat) {
+        assert!(host.flat.nodes.contains(id), "view {id} stayed flat");
+    }
+}
+
+#[test]
+fn reparenting_a_subtree_out_of_a_row_promotes_nested_flat_descendants() {
+    use exact_kernel::Op;
+    let (mut host, _) = boot(SHOP, true);
+    let list = host.runner.collections()[0].clone();
+    assert!(list.rows.len() >= 2);
+    let root_id = host
+        .runner
+        .kernel()
+        .node_by_key(host.runner.kernel().find_first_by_test_id("root").unwrap())
+        .unwrap()
+        .id;
+    let row0_root = list.rows[0].root;
+    let row0_wrapper = host.runner.kernel().node(row0_root).unwrap().children()[0];
+    let card0 = host.runner.kernel().node(row0_wrapper).unwrap().children()[0];
+    let button0 = host.runner.kernel().node(card0).unwrap().children()[0];
+    let price_row = host.runner.kernel().node(button0).unwrap().children()[2];
+    assert!(host.flat.nodes.contains(&card0));
+    assert!(host.mirror.contains_key(&button0));
+    assert!(host.flat.nodes.contains(&price_row));
+
+    let row1_wrapper = host
+        .runner
+        .kernel()
+        .node(list.rows[1].root)
+        .unwrap()
+        .children()[0];
+    assert!(host.flat.nodes.contains(&row1_wrapper));
+
+    // Move `card0` (holding mirrored `button0` -> flat `price_row`) out of the list.
+    // `price_row` sits below an untouched cached subtree (`button0`), so incremental
+    // `paint_order_reusing` must refresh full order to promote it.
+    let mut root_children = host.runner.kernel().node(root_id).unwrap().children();
+    root_children.push(card0);
+    let batch = apply(
+        &mut host,
+        &[Op::SetChildren {
+            id: root_id,
+            children: root_children,
+        }],
+    );
+    assert!(!host.flat.nodes.contains(&card0), "{batch}");
+    assert!(!host.flat.nodes.contains(&price_row), "{batch}");
+    assert!(host.mirror.contains_key(&card0), "{batch}");
+    assert!(host.mirror.contains_key(&price_row), "{batch}");
+    assert!(host.flat.nodes.contains(&row1_wrapper));
+}

@@ -8,6 +8,8 @@ mod tests;
 
 pub(super) use crate::batch::HitRegion;
 
+const ORDER_FULL_EVERY: u32 = 64;
+
 #[derive(Default)]
 pub(super) struct Flat {
     enabled: bool,
@@ -31,6 +33,8 @@ pub(super) struct Flat {
     pub(super) order_all_dirty: bool,
     pub(super) order_increments: u32,
     eligible_lists: IdSet<ViewId>,
+    /// Flat nodes currently owned by each scanned collection `row.root`.
+    row_nodes: IdMap<ViewId, Vec<ViewId>>,
     // The last logical paths distinguish promotion from an authored move.
     pub(super) paths: IdMap<ViewId, Vec<ViewId>>,
 }
@@ -127,10 +131,9 @@ impl<D: DataSource> Host<D> {
     pub(super) fn compute_paint_order(
         &mut self,
     ) -> Vec<(ViewId, exact_kernel::paint_order::Placed)> {
-        const FULL_EVERY: u32 = 64;
         let full = self.flat.potentials.is_empty()
             || self.flat.order_all_dirty
-            || self.flat.order_increments >= FULL_EVERY;
+            || self.flat.order_increments >= ORDER_FULL_EVERY;
         let dirty = std::mem::take(&mut self.flat.order_dirty);
         self.flat.order_all_dirty = false;
         let potentials = &self.flat.potentials;
@@ -190,7 +193,7 @@ impl<D: DataSource> Host<D> {
         let mut next_lists = IdSet::default();
         let full_scan = self.flat.potentials.is_empty()
             || self.flat.order_all_dirty
-            || self.flat.order_increments >= 64;
+            || self.flat.order_increments >= ORDER_FULL_EVERY;
         let collections = self.runner.collections();
         let mut active_lists = Vec::new();
         for list in &collections {
@@ -234,15 +237,12 @@ impl<D: DataSource> Host<D> {
         let scan_all = full_scan || lists_changed;
         let mut promote_set = IdSet::default();
         let mut row_flat_nodes = Vec::new();
+        let mut active_rows = IdSet::default();
+        let mut scanned_rows = Vec::new();
+        let mut row_candidates: Vec<(ViewId, Vec<ViewId>)> = Vec::new();
         let kernel = self.runner.kernel();
         for list in active_lists {
             for row in &list.rows {
-                if !scan_all
-                    && !self.flat.order_dirty.contains(&row.root)
-                    && self.mirror.contains_key(&row.root)
-                {
-                    continue;
-                }
                 let Some(site) = self.runner.plan_site_of(row.root) else {
                     continue;
                 };
@@ -255,6 +255,15 @@ impl<D: DataSource> Host<D> {
                 {
                     continue;
                 }
+                active_rows.insert(row.root);
+                if !scan_all
+                    && !self.flat.order_dirty.contains(&row.root)
+                    && self.mirror.contains_key(&row.root)
+                    && self.flat.potentials.contains_key(&row.root)
+                {
+                    continue;
+                }
+                scanned_rows.push(row.root);
                 stack.clear();
                 candidates.clear();
                 row_flat_nodes.clear();
@@ -302,9 +311,52 @@ impl<D: DataSource> Host<D> {
                             promote_set.insert(id);
                         }
                     }
+                    if !candidates.is_empty() {
+                        row_candidates.push((row.root, std::mem::take(&mut candidates)));
+                    }
                 } else {
                     promote_set.extend(row_flat_nodes.iter().copied());
                 }
+            }
+        }
+        // Any live flat node that left its row (or whose row left the active lists)
+        // must be promoted even if its moved subtree stayed rendered and cached.
+        let mut stale_roots = Vec::new();
+        for (&root, prev_nodes) in &self.flat.row_nodes {
+            if !active_rows.contains(&root) {
+                stale_roots.push(root);
+                for &id in prev_nodes {
+                    if self.flat.nodes.contains(&id)
+                        && !eligible.contains(&id)
+                        && kernel.node(id).is_some()
+                    {
+                        promote_set.insert(id);
+                    }
+                }
+            }
+        }
+        for root in stale_roots {
+            self.flat.row_nodes.remove(&root);
+        }
+        for &root in &scanned_rows {
+            if let Some(prev_nodes) = self.flat.row_nodes.remove(&root) {
+                for id in prev_nodes {
+                    if self.flat.nodes.contains(&id)
+                        && !eligible.contains(&id)
+                        && kernel.node(id).is_some()
+                    {
+                        promote_set.insert(id);
+                    }
+                }
+            }
+        }
+        for &id in &promote_set {
+            let mut at = Some(id);
+            while let Some(cur) = at {
+                if !self.flat.order_dirty.insert(cur) {
+                    break;
+                }
+                at = kernel.node(cur).and_then(|n| n.parent);
             }
         }
         let order = self.compute_paint_order();
@@ -323,13 +375,6 @@ impl<D: DataSource> Host<D> {
             }
         }
         let mut promote: Vec<ViewId> = promote_set.into_iter().collect();
-        for id in &newly_flat {
-            if let Some(parent) = self.presented_parent(*id) {
-                self.flat.dirty_hit_parents.insert(parent);
-                self.flat.hit_owner.insert(*id, parent);
-            }
-            self.flat.dirty_path_nodes.insert(*id);
-        }
         let paths = if promote.is_empty() {
             IdMap::default()
         } else {
@@ -353,6 +398,19 @@ impl<D: DataSource> Host<D> {
             self.flat.nodes.remove(id);
             self.flat.hit_owner.remove(id);
             self.flat.paths_dirty = true;
+        }
+        for (root, mut cands) in row_candidates {
+            cands.retain(|id| self.flat.nodes.contains(id));
+            if !cands.is_empty() {
+                self.flat.row_nodes.insert(root, cands);
+            }
+        }
+        for id in &newly_flat {
+            if let Some(parent) = self.presented_parent(*id) {
+                self.flat.dirty_hit_parents.insert(parent);
+                self.flat.hit_owner.insert(*id, parent);
+            }
+            self.flat.dirty_path_nodes.insert(*id);
         }
         self.flat.order = Some(order);
         for (id, children) in promote.into_iter().zip(children) {
