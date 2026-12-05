@@ -365,6 +365,7 @@ impl<D: DataSource> Host<D> {
                 )
             })
             .map_err(HostError::Runner)?;
+        runner.set_install_id(crate::package_install_id());
         #[cfg(target_os = "macos")]
         drop(boot_trace);
         #[cfg(any(windows, target_os = "macos"))]

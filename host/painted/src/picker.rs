@@ -138,16 +138,17 @@ pub(crate) fn app_dirs(app_id: &str) -> Result<Option<([PathBuf; 3], Option<Path
     if app_id.is_empty() {
         return Ok(None);
     }
-    if !identity(app_id) {
+    let id = crate::install_id(app_id);
+    if !identity(&id) {
         return Err(DataError::Unavailable("unsafe app storage identity".into()));
     }
     #[cfg(windows)]
-    let (mut data, mut cache) = windows::bases(&local_app_data()?, app_id)?;
+    let (mut data, mut cache) = windows::bases(&local_app_data()?, &id)?;
     #[cfg(not(windows))]
     let (mut data, mut cache) = {
         let base = |variable: &str, fallback: &str| {
             xdg_base(variable, fallback)
-                .map(|base| base.join("exact").join(app_id))
+                .map(|base| base.join("exact").join(&id))
                 .ok_or_else(|| DataError::Unavailable("app storage needs an absolute HOME".into()))
         };
         (

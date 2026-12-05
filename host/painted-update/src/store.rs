@@ -7,8 +7,10 @@
 //! one byte on a socketpair the display loop polls beside the executor's,
 //! the line on a channel the presenter drains (`Presenter::poll_update`).
 //!
-//! Where the store lives: `<base>/exact/<app id>/update`, the base the host
-//! names (Linux: the data home as the app's own directories take it,
+//! Where the store lives: `<base>/exact/<install id>/update` — Android's
+//! installed package name when `EXACT_PACKAGE` is set (LLP 1211.001 D1),
+//! otherwise the baked `app.id` — under the base the host names (Linux: the
+//! data home as the app's own directories take it,
 //! `exact_painted::picker::xdg_base`; Android: the reader's no-backup
 //! directory), and no store without one; `EXACT_UPDATE_DIR` and
 //! `EXACT_UPDATE_ORIGIN` as `exact_update::client` documents, and under
@@ -61,8 +63,9 @@ impl Updates {
 
     /// Open the store for the binary whose `compat.json` and baked plan are
     /// given, with `assets` as what it embeds by name, at
-    /// `<base>/exact/<app id>/update`: the Linux host's data home, the
-    /// Android reader's no-backup directory. Refused when the binary links
+    /// `<base>/exact/<install id>/update` (Android's `EXACT_PACKAGE` when set,
+    /// else `compat.json`'s `app`, LLP 1211.001 D1): the Linux host's data home,
+    /// the Android reader's no-backup directory. Refused when the binary links
     /// no store, the directory cannot be made, or there is no `base` and no
     /// override names one.
     pub fn open(
@@ -71,7 +74,8 @@ impl Updates {
         assets: &Path,
         base: Option<&Path>,
     ) -> Result<Updates, String> {
-        let client = Client::open(base, assets, compat, plan)?;
+        let install_id = exact_painted::package_install_id();
+        let client = Client::open_for_install(base, assets, compat, plan, install_id.as_deref())?;
         ibex2::process::wait_at_exit(exact_update::client::remove_agent_store);
         Updates::from_client(client)
     }

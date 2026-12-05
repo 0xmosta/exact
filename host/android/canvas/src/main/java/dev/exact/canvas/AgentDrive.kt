@@ -85,11 +85,17 @@ class AgentDrive(name: String, private val waitSeed: Boolean = false) : Drive {
                 if (request?.optString("op") == "clean_store") {
                     val appId = request.optString("appId")
                     val store = request.optString("store")
-                    val cache = Exact.reader?.get()?.cacheDir
-                    if (cache != null && appId.isNotEmpty() && store.isNotEmpty()
-                        && !appId.contains('/') && !appId.contains("..")
+                    val reader = Exact.reader?.get()
+                    val cache = reader?.cacheDir
+                    if (cache != null && store.isNotEmpty()
                         && !store.contains('/') && !store.contains("..")) {
-                        java.io.File(cache, "exact/$appId/agent/$store").deleteRecursively()
+                        // On Android, storage keys by installed package name (LLP 1211.001 D1);
+                        // also clean the caller's appId in case a run used the baked id.
+                        for (id in linkedSetOf(reader.packageName.orEmpty(), appId)) {
+                            if (id.isNotEmpty() && !id.contains('/') && !id.contains("..")) {
+                                java.io.File(cache, "exact/$id/agent/$store").deleteRecursively()
+                            }
+                        }
                     }
                     say("{\"ok\":true}")
                     continue

@@ -243,11 +243,12 @@ fn open_vault(app_id: &str, check_capable: bool) -> Option<OpenedVault> {
     // conformance suite's mode, as on Apple.
     let real = std::env::var("EXACT_STORE").as_deref() == Ok("real");
     let agent = exact_runner::agent::carried() && !real;
+    let id = crate::install_id(app_id);
     match crate::picker::secret_root(app_id) {
         Ok(Some(root)) => {
             let reader = !agent && KEYSTORE.get().is_some();
-            let dir = std::env::var_os("HOME")
-                .map(|h| PathBuf::from(h).join("exact-presence").join(app_id));
+            let dir =
+                std::env::var_os("HOME").map(|h| PathBuf::from(h).join("exact-presence").join(&id));
             let (locked, capable) = match (agent, reader, dir) {
                 (true, ..) => (Locked::Agent, true),
                 (false, true, Some(dir)) => {

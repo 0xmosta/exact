@@ -115,6 +115,59 @@ mod wake;
 pub mod window_title;
 mod zone;
 
+#[cfg(test)]
+mod install_id_tests;
+
+#[cfg(test)]
+thread_local! {
+    static TEST_PACKAGE_INSTALL_ID: std::cell::RefCell<Option<Option<String>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// The installed Android package identity read from `EXACT_PACKAGE`, which the
+/// Android reader sets from `Context.packageName` before booting Rust
+/// (LLP 1211.001 D1). Returns `None` on non-Android targets so Linux, macOS,
+/// and Windows hosts fall back to the baked `app.id`.
+pub fn package_install_id() -> Option<String> {
+    #[cfg(test)]
+    if let Some(overridden) = TEST_PACKAGE_INSTALL_ID.with(|cell| cell.borrow().clone()) {
+        return overridden;
+    }
+    #[cfg(target_os = "android")]
+    {
+        std::env::var("EXACT_PACKAGE")
+            .ok()
+            .filter(|s| !s.is_empty())
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        None
+    }
+}
+
+/// The host storage, keystore, and breadcrumb identity for a session whose
+/// baked product identity is `app_id`: empty stays empty, otherwise Android's
+/// [`package_install_id`] overrides `app_id`.
+pub(crate) fn install_id(app_id: &str) -> String {
+    if app_id.is_empty() {
+        return String::new();
+    }
+    package_install_id().unwrap_or_else(|| app_id.to_owned())
+}
+
+#[cfg(test)]
+pub(crate) fn with_package_install_id<R>(id: Option<&str>, f: impl FnOnce() -> R) -> R {
+    struct Reset(Option<Option<String>>);
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            TEST_PACKAGE_INSTALL_ID.with(|cell| *cell.borrow_mut() = self.0.take());
+        }
+    }
+    let previous = TEST_PACKAGE_INSTALL_ID.with(|cell| cell.replace(Some(id.map(str::to_owned))));
+    let _reset = Reset(previous);
+    f()
+}
+
 /// Install the window event-loop wake for native work, images and text results.
 /// Removing it at shutdown releases the event loop without stopping shared workers.
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]

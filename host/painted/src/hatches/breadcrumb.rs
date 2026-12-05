@@ -73,9 +73,20 @@ impl Drop for Breadcrumb {
 
 /// Where this app's breadcrumbs live.
 pub(crate) fn directory(app_id: &str, agent: bool) -> PathBuf {
-    let id: String = match app_id.is_empty() {
+    // A test's presenters share a process: each test thread has its own.
+    if cfg!(test) {
+        let thread = std::thread::current().id();
+        let name = format!("exact-test-breadcrumbs-{}-{thread:?}", std::process::id());
+        return std::env::temp_dir().join(name);
+    }
+    directory_for(app_id, agent)
+}
+
+pub(crate) fn directory_for(app_id: &str, agent: bool) -> PathBuf {
+    let resolved = crate::install_id(app_id);
+    let id: String = match resolved.is_empty() {
         true => "app".into(),
-        false => app_id
+        false => resolved
             .chars()
             .map(|c| match c.is_ascii_alphanumeric() || "._-".contains(c) {
                 true => c,
@@ -83,12 +94,6 @@ pub(crate) fn directory(app_id: &str, agent: bool) -> PathBuf {
             })
             .collect(),
     };
-    // A test's presenters share a process: each test thread has its own.
-    if cfg!(test) {
-        let thread = std::thread::current().id();
-        let name = format!("exact-test-breadcrumbs-{}-{thread:?}", std::process::id());
-        return std::env::temp_dir().join(name);
-    }
     // The painting host's own, by name: the Apple host keeps the same file
     // for the same app in the same temporary directory, and neither reads
     // the other's runs.

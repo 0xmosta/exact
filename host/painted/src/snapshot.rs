@@ -86,6 +86,7 @@ impl<D: DataSource> Session<D> {
             )
         })
         .map_err(|e| format!("widget {}: boot: {e:?}", entry.kind))?;
+        runner.set_install_id(crate::package_install_id());
         if font_scale.is_finite() && font_scale > 0.0 && font_scale != 1.0 {
             runner
                 .set_root_font_size(ROOT_FONT_SIZE * f64::from(font_scale))
@@ -169,6 +170,7 @@ pub fn timeline<D: DataSource>(
         "/",
     )
     .map_err(|e| format!("widget {}: boot: {e:?}", entry.kind))?;
+    runner.set_install_id(crate::package_install_id());
     let encoded = runner.plan().encode();
     let kind = runner.plan().snapshot_entry.clone();
     let data = runner.data();
