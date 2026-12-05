@@ -3878,7 +3878,7 @@ is drawn. A new source that fails for good leaves the picture empty, not showing
 The `error` comes with a `message` that says why (`error=failed` runs `action failed(message:
 string)`; `error=failed("icon")` passes `"icon"` before it). Natively the
 message is the reason (`HTTP 404`, `Could not connect to the server.`, `not an image
-format this host decodes`), and a link it quotes has no query; the browser gives none, so the web says `the image did
+format this host decodes`, or on the painted hosts `too large for the image budget: needs N bytes, budget M` when a decode exceeds the image session's budget), and a link it quotes has no query; on the painted hosts each terminal raster refusal also writes one redacted `image <source>: <reason>` line to the session journal per source assignment; the browser gives none, so the web says `the image did
 not load`. On every native host a download that asking again may mend (the network, a lookup, TLS, a timeout, the spool,
 a 5xx, 408 or 429, an empty body) is asked again while the picture is on screen, after 1, 2, 4, 8, 16 and 30 s
 and never sooner than `Retry-After`, so its `error` comes once those are spent (about a minute of
