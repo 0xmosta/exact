@@ -172,6 +172,7 @@ routes nav
   recipeWhiteLabel "/recipes/white-label" render=build activate=idle
   recipeWindowBounds "/recipes/window-bounds" render=build activate=idle
   components "/_components" render=build activate=idle
+  controls "/reference/controls" render=build activate=idle
   contractGrammar "/reference/contract-grammar" render=build activate=idle
   referenceContractGrammarLexicalRules "/reference/contract-grammar/lexical-rules" render=build activate=idle
   referenceContractGrammarDeclarations "/reference/contract-grammar/declarations" render=build activate=idle

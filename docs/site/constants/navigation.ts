@@ -227,6 +227,12 @@ export const sections: NavSection[] = [
     tab: 'reference',
     pages: [
       {
+        route: 'controls',
+        path: '/reference/controls',
+        source: 'controls.md',
+        description: 'Native and composed UI control coverage across platforms, machine-readable vocabulary, and shadcn theme import.',
+      },
+      {
         route: 'contractGrammar',
         path: '/reference/contract-grammar',
         source: 'contract-grammar.md',
