@@ -5,6 +5,7 @@
 // from its rows and given back whole; its open submenus are found again by
 // their identifiers (`submenuIdentifier`), which keeps them open.
 #if os(iOS) || os(tvOS)
+import ExactCore
 import UIKit
 
 /// The menu `items(of:)` last built at the top: its popover, the invoker or
@@ -17,6 +18,8 @@ final class KeptMenu {
     private(set) var incarnation: UInt64 = 0
     var keeps = false
     var shape: [String] = []
+    var syncOwed = true
+    var syncedFlatPromoted = -1
     #if DEBUG
     package var syncCount = 0
     #endif
@@ -28,7 +31,8 @@ final class KeptMenu {
 
 extension MenuHost {
     /// Whether active or pending menu/dialog/context-menu state requires `sync()`
-    /// even on a list row-fill batch that touches no menu nodes (expo/exact#2895).
+    /// even on a list row-fill batch that touches no menu nodes (expo/exact#2895)
+    /// or an empty batch (expo/exact#3189).
     var needsBatchSync: Bool {
         guard let presenter else { return false }
         let surface = presenter.modals.coordinateView ?? presenter.documentHost
@@ -40,6 +44,41 @@ extension MenuHost {
         if barMenu != nil || context.needsBatchSync { return true }
         #endif
         return false
+    }
+
+    func prepareBatch(_ batch: Batch, languageChanged: Bool) -> Bool {
+        let empty = batch.ops.isEmpty && !languageChanged && !batch.replacesTree && !batch.splitChanged && !batch.facts
+            && batch.rides.isEmpty && batch.rootTabs == nil && batch.segmentGroups == nil && batch.routeInspectors == nil
+            && (batch.controlReads?.isEmpty ?? !batch.controls)
+        if !empty || presenter?.flightHost.isEmpty == false { kept.syncOwed = true }
+        return empty
+    }
+
+    func runBatchPass(needed: Bool, empty: Bool, outermost: Bool) -> Bool {
+        guard let presenter else { return needed }
+        if !presenter.flightHost.isEmpty { kept.syncOwed = true }
+        let wasInFlight = empty && (focus.suspendedForPresentation || needsBatchSync)
+        guard needed || (empty && (kept.syncOwed || wasInFlight || presenter.flats.promoted != kept.syncedFlatPromoted)) else { return false }
+        kept.syncOwed = false
+        ApplyProfile.time("pass.menus") { sync(); updateKeptMenu() }
+        kept.syncedFlatPromoted = presenter.flats.promoted
+        if !outermost || !empty || wasInFlight || !presenter.flightHost.isEmpty
+            || focus.suspendedForPresentation || needsBatchSync || hasPresentingPullDown() {
+            kept.syncOwed = true
+        }
+        return true
+    }
+
+    private func hasPresentingPullDown() -> Bool {
+        #if os(iOS)
+        guard let presenter else { return false }
+        if nativeMenus.values.contains(where: { !$0.menuAtRest }) { return true }
+        return ["popovertarget", "commandfor"].contains { key in
+            presenter.chrome.ids(key).contains { presenter.views[$0]?.subviews.contains { ($0 as? MenuButton)?.isPresentingMenu == true } == true }
+        }
+        #else
+        return false
+        #endif
     }
 
     /// The identifier of the top of every menu Exact gives UIKit, so an
@@ -98,6 +137,27 @@ extension MenuHost {
     static func updated(_ visible: UIMenu, children: [UIMenuElement], submenus: [UIMenu.Identifier: UIMenu]) -> UIMenu {
         if visible.identifier == menuIdentifier { return visible.replacingChildren(children) }
         return submenus[visible.identifier] ?? visible
+    }
+}
+
+#if os(iOS)
+final class NodeMenuInteraction: UIContextMenuInteraction {
+    weak var kept: KeptMenu?
+    private var attached = false
+
+    override func didMove(to view: UIView?) {
+        super.didMove(to: view)
+        if attached { kept?.syncOwed = true }
+        attached = view != nil
+    }
+}
+#endif
+
+extension Presenter {
+    /// `showModal(id)`, `close(id)` from an action (LLP 1115 D6): a
+    /// confirmation by its id, the platform's alert or sheet (MenusIOS).
+    func dialogCommand(_ name: String, _ id: String) {
+        if name == "showModal" { menus.showModal(id) } else { menus.closeModal(id) }
     }
 }
 #endif

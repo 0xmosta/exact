@@ -81,6 +81,12 @@ package final class ControlHost: NSObject {
     }
     #endif
 
+    private func dropControl(_ id: UInt32) {
+        guard let old = controls.removeValue(forKey: id) else { return }
+        old.removeFromSuperview()
+        if old is NativeButtonIOS { presenter.menus.kept.syncOwed = true }
+    }
+
     /// The control the node shows, made (or remade, when its kind changes).
     private func control(for node: NodeView) -> UIControl {
         let kind = ControlKinds.kind(node.props)
@@ -94,14 +100,15 @@ package final class ControlHost: NSObject {
             #if os(iOS)
             presenter.menus.adoptNativeMenu(kept, of: node.id)
             #endif
+            presenter.menus.kept.syncOwed = true
             return kept
         }
-        controls.removeValue(forKey: node.id)?.removeFromSuperview()
+        dropControl(node.id)
         menus.removeValue(forKey: node.id)
         appliedRange.removeValue(forKey: node.id)
         writtenValues.remove(node.id)
         let made: UIControl
-        if kind == "button" { made = makeNativeButton(node) } // LLP 1069.011
+        if kind == "button" { made = makeNativeButton(node); presenter.menus.kept.syncOwed = true } // LLP 1069.011
         else { made = family.make(kind, for: node) }
         made.tag = Int(node.id)
         // Its natural size follows text size, weight and scale, which no batch says.
@@ -249,7 +256,7 @@ package final class ControlHost: NSObject {
         // A leaving control keeps drawing until its exit ends (LLP 1069.011 D9).
         let leaving: Set<UInt32> = presenter.leaving.isEmpty ? [] : Set(presenter.leaving.values.flatMap { $0.members.map(\.id) })
         for id in Array(controls.keys) where !live.contains(id) && !leaving.contains(id) {
-            controls.removeValue(forKey: id)?.removeFromSuperview()
+            dropControl(id)
             reported.removeValue(forKey: id)
             faces.removeValue(forKey: id)
             kinds.removeValue(forKey: id)

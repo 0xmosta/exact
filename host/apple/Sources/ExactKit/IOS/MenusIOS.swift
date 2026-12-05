@@ -869,6 +869,7 @@ package final class MenuHost {
     /// in it first, as hiding a popover hides those above it in the stack.
     func drop(_ name: String) {
         guard let entry = agentOpen.removeValue(forKey: name) else { return }
+        kept.syncOwed = true
         for (nested, child) in agentOpen where child.ancestor == name { drop(nested) }
         if let pop = entry.popover { presenter?.tellRegion(pop.id, nil, told: &entry.block) }
         coverClosed()

@@ -757,6 +757,7 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
     package override func didMoveToWindow() {
         presenter?.movingText.remove(id)
         presenter?.noteOwedText(self)
+        presenter?.menus.kept.syncOwed = true
         super.didMoveToWindow()
         if window == nil { pressEpoch &+= 1 }
         ControlBars.moved(self)
@@ -1170,6 +1171,7 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
     package static var containerMoves = 0
     package override func didMoveToSuperview() {
         Self.scrollLayoutEpoch &+= 1
+        presenter?.menus.kept.syncOwed = true
         presenter?.session?.rasters?.destinationsChanged(under: self)
         if Self.containerMoves == 0 { pressEpoch &+= 1; cancelPressContact(reparenting: true); presenter?.unshown(self) } // a new parent: shown elsewhere
         super.didMoveToSuperview()

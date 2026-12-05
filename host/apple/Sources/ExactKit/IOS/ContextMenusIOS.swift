@@ -253,7 +253,8 @@ final class ContextMenuHost: NSObject, UIContextMenuInteractionDelegate, UIEditM
             if interactions[id] == nil {
                 // Anything else of ours on the view goes first.
                 ours(v).forEach(detach)
-                let interaction = UIContextMenuInteraction(delegate: self)
+                let interaction = NodeMenuInteraction(delegate: self)
+                interaction.kept = menus?.kept
                 let before = companions(of: v)
                 v.addInteraction(interaction)
                 interactions[id] = interaction
@@ -293,6 +294,7 @@ final class ContextMenuHost: NSObject, UIContextMenuInteractionDelegate, UIEditM
     /// the view out of the node pool for good.
     private func detach(_ interaction: UIContextMenuInteraction) {
         let added = recognizers.removeValue(forKey: ObjectIdentifier(interaction)) ?? []
+        (interaction as? NodeMenuInteraction)?.kept = nil // The host already accounts for this removal.
         if let view = interaction.view {
             view.removeInteraction(interaction)
             for other in view.interactions where added.contains(ObjectIdentifier(other)) { view.removeInteraction(other) }
@@ -578,6 +580,7 @@ final class ContextMenuHost: NSObject, UIContextMenuInteractionDelegate, UIEditM
     /// off the screen: UIKit leaves it in the window once it has returned it
     /// (filmed and logged, iOS 27.1).
     private func restore(_ owner: Open) {
+        menus?.kept.syncOwed = true
         menus?.coverClosed()
         owner.hiddenInk?.mask = nil
         owner.hiddenInk = nil

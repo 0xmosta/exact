@@ -35,6 +35,8 @@ package final class MenuFocus {
     private(set) var quiet = false
     private(set) var suspended = false
     private var waitsForTouch = false
+    /// A bar touch can leave focus aside without UIKit ever opening a menu.
+    var suspendedForPresentation: Bool { suspended && !waitsForTouch }
     /// The focus a bar's touch set aside waits for the next touch on the view.
     private(set) var untilNextTouch = false
     init(presenter: Presenter) { self.presenter = presenter }

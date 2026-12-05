@@ -37,6 +37,7 @@ final class ArrangementPaneController: UIViewController {
     /// can leave its sibling's layout, and so the calls above, untouched
     override func didMove(toParent parent: UIViewController?) {
         super.didMove(toParent: parent)
+        node.presenter?.menus.kept.syncOwed = true
         changed()
     }
 }
@@ -67,8 +68,14 @@ package final class MeasuredPaneView: UIView {
         layoutChanged?()
     }
 
+    package override func didMoveToSuperview() {
+        super.didMoveToSuperview()
+        node.presenter?.menus.kept.syncOwed = true
+    }
+
     package override func didMoveToWindow() {
         super.didMoveToWindow()
+        node.presenter?.menus.kept.syncOwed = true
         layoutChanged?()
     }
 
@@ -432,6 +439,7 @@ package final class ArrangementHost {
         let newlyShown = liveHidden.subtracting(nowHidden)
         guard !newlyHidden.isEmpty || !newlyShown.isEmpty else { return }
         NodeView.scrollLayoutEpoch &+= 1
+        presenter.menus.kept.syncOwed = true
         liveHidden = nowHidden
         guard let rasters = presenter.session?.rasters else { return }
         for id in newlyHidden {

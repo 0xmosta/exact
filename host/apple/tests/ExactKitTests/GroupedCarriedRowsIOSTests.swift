@@ -7,6 +7,93 @@ import XCTest
 /// A custom row stays in its cell through what changes no row: a box moved
 /// outside a batch, and a batch's far frames.
 final class GroupedCarriedRowsIOSTests: GroupedListFixture {
+    func testScrollingACustomRowReconcilesMenusOnTheNextEmptyBatch() throws {
+        let otherRows = Array(30..<65)
+        let model = GroupedListModel(style: "inset-grouped", sections: [
+            .init(view: 2, header: nil, footer: nil, rows: [Row(view: 10, custom: true, pressable: true)]),
+            .init(view: 3, header: nil, footer: nil, rows: otherRows.map { Row(view: UInt32($0), title: "Other") }),
+        ])
+        var ops: [[String: Any]] = [
+            ["op": "create", "id": 100, "kind": "view"],
+            ["op": "create", "id": 1, "kind": "list", "props": ["listStyle": "inset-grouped"]],
+            ["op": "create", "id": 2, "kind": "view", "props": ["semanticTag": "section", "id": "section"], "handlers": ["contextmenu"]],
+            ["op": "create", "id": 3, "kind": "view", "props": ["semanticTag": "section"]],
+            ["op": "create", "id": 4, "kind": "view"], ["op": "create", "id": 5, "kind": "view"],
+            ["op": "create", "id": 10, "kind": "button", "handlers": ["press"]],
+            ["op": "create", "id": 11, "kind": "text", "props": ["text": "Milk"]],
+            ["op": "create", "id": 12, "kind": "button", "props": ["href": "https://example.org"], "handlers": ["press"]],
+            ["op": "create", "id": 101, "kind": "button", "props": ["popovertarget": "menu", "accessibilityLabelledBy": "section"]],
+            ["op": "create", "id": 102, "kind": "view", "props": ["popover": "auto", "accessibilityRole": "menu", "id": "menu"]],
+            ["op": "create", "id": 103, "kind": "button", "handlers": ["press"]],
+            ["op": "create", "id": 104, "kind": "text", "props": ["text": "Action"]],
+        ]
+        ops += otherRows.map { ["op": "create", "id": $0, "kind": "button", "handlers": ["press"]] }
+        ops += [
+            ["op": "children", "id": 100, "ids": [1, 101, 102]], ["op": "children", "id": 1, "ids": [2, 3]],
+            ["op": "children", "id": 2, "ids": [4]], ["op": "children", "id": 3, "ids": [5]],
+            ["op": "children", "id": 4, "ids": [10]], ["op": "children", "id": 5, "ids": otherRows],
+            ["op": "children", "id": 10, "ids": [11, 12]], ["op": "children", "id": 102, "ids": [103]],
+            ["op": "children", "id": 103, "ids": [104]], ["op": "roots", "ids": [100]],
+            ["op": "frame", "id": 100, "x": 0.0, "y": 0.0, "w": 400.0, "h": 480.0],
+            ["op": "frame", "id": 1, "x": 0.0, "y": 0.0, "w": 400.0, "h": 150.0],
+            ["op": "frame", "id": 10, "x": 0.0, "y": 0.0, "w": 350.0, "h": 55.0],
+            ["op": "frame", "id": 101, "x": 0.0, "y": 0.0, "w": 100.0, "h": 44.0],
+        ]
+        ExactGroupedLists.install()
+        func mounted() throws -> (Presenter, UIWindow, GroupedListView) {
+            let p = Presenter(), window = UIWindow(frame: CGRect(x: 0, y: 0, width: 400, height: 480))
+            host(p).model = { $0 == 1 ? model : nil }
+            let controller = UIViewController()
+            window.rootViewController = controller
+            window.makeKeyAndVisible()
+            controller.view.addSubview(p.viewport)
+            p.viewport.frame = window.bounds
+            p.apply(wireBatch(ops))
+            let group = try list(p)
+            group.collection.layoutIfNeeded()
+            return (p, window, group)
+        }
+        let (actual, actualWindow, actualGroup) = try mounted()
+        let (oracle, oracleWindow, oracleGroup) = try mounted()
+        defer { actual.reset(); oracle.reset(); actualWindow.isHidden = true; oracleWindow.isHidden = true }
+        func emptyBatch() {
+            actual.apply(wireBatch([]))
+            oracle.apply(wireBatch([]))
+            oracle.menus.sync()
+            oracle.menus.updateKeptMenu()
+        }
+        func menuLabel(_ p: Presenter) -> String? {
+            p.views[101]?.subviews.compactMap { $0 as? MenuButton }.first?.accessibilityLabel
+        }
+        func hasLinkMenu(_ p: Presenter) -> Bool {
+            p.views[12]?.interactions.contains { ($0 as? UIContextMenuInteraction)?.delegate === p.menus.context } == true
+        }
+        emptyBatch()
+        XCTAssertNotNil(actualGroup.carried[10])
+        let beforeScroll = actual.menus.kept.syncCount
+        emptyBatch()
+        XCTAssertEqual(actual.menus.kept.syncCount, beforeScroll, "the carried row is idle before scrolling")
+
+        for carried in [false, true] {
+            for group in [actualGroup, oracleGroup] {
+                let scroll = group.collection
+                scroll.contentOffset.y = carried ? -scroll.adjustedContentInset.top : scroll.contentSize.height - scroll.bounds.height
+                scroll.layoutIfNeeded()
+                XCTAssertEqual(group.carried[10] != nil, carried)
+            }
+            emptyBatch()
+            XCTAssertEqual(menuLabel(actual), menuLabel(oracle), "menu label with row carried = \(carried)")
+            XCTAssertEqual(hasLinkMenu(actual), hasLinkMenu(oracle), "link interaction with row carried = \(carried)")
+            if !carried {
+                XCTAssertEqual(menuLabel(actual), "Milk")
+                XCTAssertFalse(hasLinkMenu(actual), "the section's authored context menu owns the link again")
+            }
+            let settled = actual.menus.kept.syncCount
+            emptyBatch()
+            XCTAssertEqual(actual.menus.kept.syncCount, settled, "an idle batch after scrolling skips")
+        }
+    }
+
     /// A box moved outside a batch, as a sheet's bar moving its route's edge while the list
     /// scrolls moves the list (`placeEdge`), leaves the rows in their cells and the authored
     /// sections hidden: sent home, each showed its cell empty and the sections over it for a frame.
