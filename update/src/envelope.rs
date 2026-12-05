@@ -45,7 +45,8 @@
 //! a manifest with an ordered `chunks` array of file cards. Each chunk URL
 //! resolves against the manifest. The store verifies every file by digest.
 
-use ed25519_dalek::{Signature as Ed25519Signature, VerifyingKey};
+pub use crate::signing::Signature;
+use crate::signing::{parse_signature, verify_envelope, SignatureMode, TrustRoot};
 use sha2::{Digest, Sha256};
 use std::borrow::Cow;
 use std::net::Ipv6Addr;
@@ -97,7 +98,7 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
 /// id, the `seq`, and every file digest: a head cannot be replayed onto another
 /// stream, and a bundle's files cannot be swapped under it.
 pub fn canonical_bytes(envelope_json: &str) -> Result<Vec<u8>, String> {
-    let value: serde_json::Value = serde_json::from_str(envelope_json)
+    let value = crate::document::read(envelope_json.as_bytes())
         .map_err(|e| format!("the envelope is not JSON: {e}"))?;
     let object = value
         .as_object()
@@ -105,7 +106,9 @@ pub fn canonical_bytes(envelope_json: &str) -> Result<Vec<u8>, String> {
     canonical_head(object).map(String::into_bytes)
 }
 
-fn canonical_head(object: &serde_json::Map<String, serde_json::Value>) -> Result<String, String> {
+pub(crate) fn canonical_head(
+    object: &serde_json::Map<String, serde_json::Value>,
+) -> Result<String, String> {
     let mut without = object.clone();
     without.remove("signature");
     canonical_value(&serde_json::Value::Object(without))
@@ -258,15 +261,6 @@ pub struct StreamCard {
     pub seq: u64,
 }
 
-/// The signature over the canonical bytes (LLP 1026 D11).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Signature {
-    /// Which embedded key signed it.
-    pub key_id: String,
-    /// The 64 raw Ed25519 bytes, decoded from the head's base64.
-    pub bytes: [u8; 64],
-}
-
 /// The envelope's card for its asset index.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AssetIndex {
@@ -331,17 +325,37 @@ impl Envelope {
     /// [`MAX_ENVELOPE_BYTES`]: crate::MAX_ENVELOPE_BYTES
     /// [`MAX_ASSET_INDEX_BYTES`]: crate::MAX_ASSET_INDEX_BYTES
     pub fn parse(raw: &[u8]) -> Result<Envelope, String> {
-        if raw.len() > crate::MAX_ENVELOPE_BYTES {
+        Self::parse_with_mode(raw, SignatureMode::Ed25519, raw.len())
+    }
+
+    /// Parse an envelope selecting the signature parser from `keys` (LLP 1026 D11).
+    pub fn parse_for(raw: &[u8], keys: &TrustRoot) -> Result<Envelope, String> {
+        Self::parse_with_mode(raw, keys.signature_mode(), raw.len())
+    }
+
+    /// [`Envelope::parse_for`] for the envelope a publisher record carries, as the record wrote
+    /// it. The record may indent it, so its bound is the served head's: its length written compactly.
+    pub fn parse_carried(raw: &[u8], keys: &TrustRoot) -> Result<Envelope, String> {
+        let compact = crate::document::read(raw).map_or(0, |value| value.to_string().len());
+        Self::parse_with_mode(raw, keys.signature_mode(), compact)
+    }
+
+    /// Parse a stored entry's envelope of either algorithm kind during store GC.
+    pub(crate) fn parse_stored(raw: &[u8]) -> Result<Envelope, String> {
+        Self::parse_with_mode(raw, SignatureMode::Any, raw.len())
+    }
+
+    fn parse_with_mode(raw: &[u8], mode: SignatureMode, length: usize) -> Result<Envelope, String> {
+        if length > crate::MAX_ENVELOPE_BYTES {
             return Err(format!(
-                "the envelope is {} bytes; the most is {}",
-                raw.len(),
+                "the envelope is {length} bytes; the most is {}",
                 crate::MAX_ENVELOPE_BYTES
             ));
         }
         let text =
             std::str::from_utf8(raw).map_err(|e| format!("the envelope is not UTF-8: {e}"))?;
-        let value: serde_json::Value =
-            serde_json::from_str(text).map_err(|e| format!("the envelope is not JSON: {e}"))?;
+        let value = crate::document::read(text.as_bytes())
+            .map_err(|e| format!("the envelope is not JSON: {e}"))?;
         let root = value
             .as_object()
             .ok_or_else(|| "the envelope is not a JSON object".to_string())?;
@@ -441,31 +455,7 @@ impl Envelope {
                 })
             }
         };
-        let signature = match root.get("signature") {
-            None => None,
-            Some(v) => {
-                let object = v
-                    .as_object()
-                    .ok_or_else(|| "the signature is not an object".to_string())?;
-                let key_id = object
-                    .get("keyId")
-                    .and_then(|v| v.as_str())
-                    .ok_or_else(|| "the signature names no key id".to_string())?
-                    .to_string();
-                let encoded = object
-                    .get("ed25519")
-                    .and_then(|v| v.as_str())
-                    .ok_or_else(|| "the signature carries no ed25519 member".to_string())?;
-                let decoded = base64_decode(encoded)?;
-                let bytes: [u8; 64] = decoded.as_slice().try_into().map_err(|_| {
-                    format!(
-                        "the signature is {} bytes; an Ed25519 signature is 64",
-                        decoded.len()
-                    )
-                })?;
-                Some(Signature { key_id, bytes })
-            }
-        };
+        let signature = parse_signature(root, mode)?;
         Ok(Envelope {
             raw: raw.to_vec(),
             digest: sha256_hex(canonical.as_bytes()),
@@ -630,35 +620,12 @@ impl Envelope {
         Ok(())
     }
 
-    /// Verify the head against the binary's embedded keys (LLP 1026 D11).
+    /// Verify the head against the binary's embedded trust root (LLP 1026 D11).
     ///
-    /// Empty keys fail closed. Only the store's explicit development policy
+    /// An empty root fails closed. Only the store's explicit development policy
     /// may admit unsigned heads; absence of trust roots never enables it.
-    pub fn verify(&self, keys: &[(String, [u8; 32])]) -> Result<(), String> {
-        if keys.is_empty() {
-            return Err("this binary carries no verification keys".into());
-        }
-        let signature = self
-            .signature
-            .as_ref()
-            .ok_or_else(|| "the head is unsigned and this binary carries keys".to_string())?;
-        let key = keys
-            .iter()
-            .find(|(id, _)| *id == signature.key_id)
-            .ok_or_else(|| {
-                format!(
-                    "the head is signed by {}, which this binary does not carry",
-                    signature.key_id
-                )
-            })?;
-        let verifying = VerifyingKey::from_bytes(&key.1)
-            .map_err(|e| format!("the embedded key {} is not a key: {e}", key.0))?;
-        let text = std::str::from_utf8(&self.raw)
-            .map_err(|e| format!("the envelope is not UTF-8: {e}"))?;
-        let canonical = canonical_bytes(text)?;
-        verifying
-            .verify_strict(&canonical, &Ed25519Signature::from_bytes(&signature.bytes))
-            .map_err(|_| format!("the head's signature by {} does not verify", key.0))
+    pub fn verify(&self, keys: &TrustRoot) -> Result<(), String> {
+        verify_envelope(&self.raw, self.signature.as_ref(), keys)
     }
 }
 
@@ -992,49 +959,6 @@ fn parse_port(port: &str, what: &str, text: &str) -> Result<u16, String> {
     }
     port.parse::<u16>()
         .map_err(|_| format!("{what} {text} has an invalid port"))
-}
-
-/// Standard base64 with padding, decoded strictly: the signature is 64 bytes
-/// and a baked verification key 32, and nothing else is encoded, so this is
-/// the whole need and costs no dependency.
-pub(crate) fn base64_decode(text: &str) -> Result<Vec<u8>, String> {
-    fn sextet(b: u8) -> Option<u8> {
-        match b {
-            b'A'..=b'Z' => Some(b - b'A'),
-            b'a'..=b'z' => Some(b - b'a' + 26),
-            b'0'..=b'9' => Some(b - b'0' + 52),
-            b'+' => Some(62),
-            b'/' => Some(63),
-            _ => None,
-        }
-    }
-    let bytes = text.as_bytes();
-    if bytes.is_empty() || !bytes.len().is_multiple_of(4) {
-        return Err("the signature is not padded base64".into());
-    }
-    let mut out = Vec::with_capacity(bytes.len() / 4 * 3);
-    let last = bytes.len() / 4 - 1;
-    for (index, chunk) in bytes.chunks(4).enumerate() {
-        let padding = chunk.iter().filter(|b| **b == b'=').count();
-        if padding > 2 || (padding > 0 && index != last) {
-            return Err("the signature is not padded base64".into());
-        }
-        let mut acc: u32 = 0;
-        for (i, b) in chunk.iter().enumerate() {
-            let value = if *b == b'=' {
-                if i < 4 - padding {
-                    return Err("the signature is not padded base64".into());
-                }
-                0
-            } else {
-                sextet(*b).ok_or_else(|| "the signature is not base64".to_string())?
-            };
-            acc = (acc << 6) | u32::from(value);
-        }
-        let decoded = acc.to_be_bytes();
-        out.extend_from_slice(&decoded[1..4 - padding]);
-    }
-    Ok(out)
 }
 
 #[cfg(test)]

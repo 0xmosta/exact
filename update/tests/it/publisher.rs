@@ -23,7 +23,7 @@
 //! stream does; the index's cards resolve against the index's own blob URL.
 
 use crate::support::{finished, open_store};
-use exact_update::{canonical_bytes, Check, Embedded, Envelope};
+use exact_update::{canonical_bytes, Check, Embedded, Envelope, TrustRoot};
 use std::path::{Path, PathBuf};
 
 const HEAD: &[u8] = include_bytes!("fixtures/publisher/exact.json");
@@ -58,8 +58,8 @@ fn key() -> [u8; 32] {
     out.as_slice().try_into().expect("32 raw Ed25519 bytes")
 }
 
-fn keys() -> Vec<(String, [u8; 32])> {
-    vec![(KEY_ID.into(), key())]
+fn keys() -> TrustRoot {
+    TrustRoot::ed25519([(KEY_ID.into(), key())])
 }
 
 fn text() -> &'static str {
@@ -131,20 +131,33 @@ fn a_head_the_node_publisher_signed_verifies_with_the_manifests_key() {
 
     head.verify(&keys()).unwrap();
     // A missing trust root never authenticates a signed publisher head.
-    assert!(head.verify(&[]).is_err());
+    assert!(head.verify(&TrustRoot::empty()).is_err());
     // The same key under another id is an unknown signer.
-    let err = head.verify(&[("other".into(), key())]).unwrap_err();
+    let err = head
+        .verify(&TrustRoot::ed25519([("other".into(), key())]))
+        .unwrap_err();
     assert!(err.contains("does not carry"), "{err}");
     // Another key under the right id does not verify.
     let mut other = key();
     other[0] ^= 0x01;
-    assert!(head.verify(&[(KEY_ID.into(), other)]).is_err());
+    assert!(head
+        .verify(&TrustRoot::ed25519([(KEY_ID.into(), other)]))
+        .is_err());
 }
 
 #[test]
 fn historical_ed25519_spelling_keeps_the_same_signed_bytes() {
     let bytes = include_bytes!("fixtures/publisher/historical-ed25519.json");
-    let head = Envelope::parse(bytes).unwrap();
+    let text = std::str::from_utf8(bytes).unwrap();
+    // A repeated member has no one reading (LLP 1026 D11), so the fixture as written is refused.
+    let err = Envelope::parse(bytes).unwrap_err();
+    assert!(err.contains("the member name \"seq\" repeats"), "{err}");
+    // Its other historical traits still verify: unused base64 bits and a signature extension.
+    let read_once = text
+        .replacen("\"seq\":1.5,", "", 1)
+        .replacen("\"keyId\":\"first\",", "", 1)
+        .replacen("\"ed25519\":\"ignored\",", "", 1);
+    let head = Envelope::parse(read_once.as_bytes()).unwrap();
     assert_eq!(head.stream.seq, 1);
     assert_eq!(head.digest, Envelope::parse(HEAD).unwrap().digest);
     head.verify(&keys()).unwrap();

@@ -43,6 +43,7 @@
 //!   read; nothing here touches the network until the host asks.
 //!
 //! - [`envelope`] — the envelope, its canonical bytes, and the signature.
+//! - [`document`] — the one reading of a head, a publisher receipt and a key table.
 //! - [`store`] — the store directory, selection, the crash counter, the check.
 //! - [`binary`] — what the bake wrote into the binary (`compat.json`), read
 //!   back into what the store is opened with and where it checks.
@@ -54,8 +55,10 @@
 
 pub mod binary;
 pub mod client;
+pub mod document;
 pub mod envelope;
 pub mod gpu;
+pub mod signing;
 pub mod store;
 pub use gpu::code_digest as gpu_code_digest;
 
@@ -64,6 +67,10 @@ pub use client::{Client, Outcome};
 pub use envelope::{
     canonical_bytes, check_asset_names, sha256_hex, AssetIndex, Card, Envelope, FileCard,
     StreamCard,
+};
+pub use signing::{
+    Algorithm, CompositePublicKey, CompositeSignature, ParsedKey, Signature, SignatureValue,
+    TrustRoot,
 };
 pub use store::{
     head_url, refusal::Refusal, AssetSet, Check, Embedded, EmbeddedAsset, Generation,

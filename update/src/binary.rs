@@ -6,8 +6,10 @@
 //! Trust is an explicit compatibility input. Missing or malformed trust
 //! policy refuses the updater; it never becomes development by omission.
 
-use crate::envelope::{base64_decode, sha256_hex};
+use crate::envelope::sha256_hex;
+use crate::signing::TrustRoot;
 use crate::store::{Embedded, Trust};
+use serde_json::Value;
 
 /// When a staged bundle applies (LLP 1030.000 D4, `deploy.activate`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -48,8 +50,13 @@ impl Baked {
     /// and the check need. Missing/malformed trust policy and production
     /// artifacts without trust roots fail closed before a store opens.
     pub fn from_compat(compat_json: &str, plan: &[u8]) -> Result<Baked, String> {
-        let value: serde_json::Value = serde_json::from_str(compat_json)
+        let value = crate::document::read(compat_json.as_bytes())
             .map_err(|e| format!("compat.json is not JSON: {e}"))?;
+        Self::from_compat_value(&value, plan)
+    }
+
+    /// [`Baked::from_compat`] for a `compat.json` that [`crate::document::read`] has read.
+    pub fn from_compat_value(value: &Value, plan: &[u8]) -> Result<Baked, String> {
         let compatibility_id = value
             .get("id")
             .and_then(|v| v.as_str())
@@ -76,32 +83,13 @@ impl Baked {
             .and_then(|v| v.as_str())
             .unwrap_or_default()
             .to_string();
-        let mut verification_keys = Vec::new();
-        let keys = match inputs.and_then(|i| i.get("keys")) {
-            Some(serde_json::Value::Object(keys)) => Some(keys),
-            None | Some(serde_json::Value::Null) => None,
+        let verification_keys = match inputs.and_then(|i| i.get("keys")) {
+            Some(Value::Object(keys)) => TrustRoot::parse_compat_entries(
+                keys.iter().map(|(id, key)| (id.as_str(), key.as_str())),
+            )?,
+            None | Some(Value::Null) => TrustRoot::empty(),
             _ => return Err("compat.json verification keys must be an object".into()),
         };
-        if let Some(keys) = keys {
-            for (id, encoded) in keys {
-                if id.is_empty() {
-                    return Err("compat.json verification key id is empty".into());
-                }
-                let encoded = encoded
-                    .as_str()
-                    .ok_or_else(|| format!("the verification key {id} is not a string"))?;
-                let bytes = base64_decode(encoded)
-                    .map_err(|e| format!("the verification key {id} is not base64: {e}"))?;
-                let key: [u8; 32] = bytes.as_slice().try_into().map_err(|_| {
-                    format!(
-                        "the verification key {id} is {} bytes; an Ed25519 public key is 32",
-                        bytes.len()
-                    )
-                })?;
-                verification_keys.push((id.clone(), key));
-            }
-        }
-        verification_keys.sort_by(|a, b| a.0.cmp(&b.0));
         let delivery = value.get("delivery");
         let channel = delivery
             .and_then(|d| d.get("channel"))
@@ -279,7 +267,7 @@ mod tests {
         assert_eq!(b.embedded.seq, 0);
         assert_eq!(
             b.embedded.verification_keys,
-            vec![("caltrain-2026".to_string(), [0u8; 32])]
+            TrustRoot::ed25519([("caltrain-2026".to_string(), [0u8; 32])])
         );
         assert_eq!(
             b.embedded.embedded_plan_sha256.as_deref(),

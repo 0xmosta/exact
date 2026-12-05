@@ -1062,7 +1062,7 @@ fn a_native_roster_holds_only_its_platforms_texture_family() {
     std::fs::remove_dir_all(root).unwrap();
 }
 
-fn signed_fixture() -> (Compat, Value, Vec<u8>) {
+pub(super) fn signed_fixture() -> (Compat, Value, Vec<u8>) {
     let raw = include_bytes!("../../../update/tests/it/fixtures/publisher/exact.json");
     let index = include_bytes!("../../../update/tests/it/fixtures/publisher/assets.json");
     let mut head = Envelope::parse(raw).unwrap();

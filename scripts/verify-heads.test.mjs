@@ -42,6 +42,8 @@ function fixtures() {
 }
 
 const equal = (name, text, outcome = 'authenticated', extra) => ({ name, text, equal: outcome, ...extra });
+/** The historical fixture with the first of each repeated member removed. */
+const readOnce = bytes => bytes.toString().replace('"seq":1.5,', '').replace('"keyId":"first",', '').replace('"ed25519":"ignored",', '');
 const disagreement = (name, text, native, script, reason, extra) => ({ name, text, native, script, reason, ...extra });
 
 function scriptAnswer(bytes, app, stream) {
@@ -106,7 +108,9 @@ test('native head inspection against the origin/main script reader', () => {
 
   const rows = [
     equal('current Ed25519 fixture', fixture.bytes, 'authenticated', { context: 'fixture', digest: fixture.entryDigest }),
-    disagreement('historical Ed25519 fixture', fixture.historical, 'authenticated', 'refused',
+    equal('historical Ed25519 fixture', fixture.historical, 'refused',
+      { context: 'fixture', nativeProblem: 'the member name "seq" repeats' }),
+    disagreement('historical Ed25519 fixture without its repeated members', readOnce(fixture.historical), 'authenticated', 'refused',
       'Native is right because it verifies the fixture’s canonical bytes and accepts its historical signature encoding.',
       { context: 'fixture', digest: fixture.entryDigest }),
     disagreement('a signed head after a display name change', fixture.bytes, 'authenticated', 'refused',
@@ -125,7 +129,9 @@ test('native head inspection against the origin/main script reader', () => {
     disagreement('a wide inline cohort', inlineSigned, 'authenticated', 'refused',
       'Native is right because its canonical bytes preserve the signed integer exactly.',
       { receipt: ['inlineCohort', { raw: inlineRaw, canonical: inlineCanonical, value: { signature: 'example', wide: 9007199254740993n } }] }),
-    equal('a repeated signed member', signed().replace('"release":', '"release":"ignored","release":')),
+    disagreement('a repeated signed member', signed().replace('"release":', '"release":"ignored","release":'), 'refused',
+      'authenticated', 'Native is right because a repeated member name has no one reading (LLP 1026 D11).',
+      { nativeProblem: 'the member name "release" repeats' }),
     equal('a changed signed member', signed().replace('"release":"old"', '"release":"bad"'), 'refused'),
     equal('a foreign exact 1 head', signed({ ...head, app: foreign }), 'foreignApp'),
     disagreement('a foreign exact 2 head', JSON.stringify({ exact: 2, app: foreign }), 'foreignApp', 'refused',
@@ -144,17 +150,18 @@ test('native head inspection against the origin/main script reader', () => {
     equal('a same-app head with a lone surrogate in an extension name',
       signed().replace('"signature":{', '"\\ud800":1,"signature":{'), 'refused',
       { nativeProblem: 'the envelope is not JSON:' }),
-    disagreement('a Serde-wrapped foreign head with an out-of-range extension',
-      JSON.stringify({ '$serde_json::private::RawValue': foreignWithExtension }), 'foreignApp', 'refused',
-      'Native is right because the wrapped document identifies a different app.'),
+    equal('a Serde-wrapped foreign head with an out-of-range extension',
+      JSON.stringify({ '$serde_json::private::RawValue': foreignWithExtension }), 'refused'),
     equal('an array containing a foreign head as a string',
       JSON.stringify([JSON.stringify({ exact: 2, app: foreign })]), 'refused'),
     equal('an array containing a foreign app as a string',
       JSON.stringify({ ...head, app: [JSON.stringify(foreign)] }), 'refused'),
     equal('a same-app head with an out-of-range extension', foreignWithExtension.replace(foreign.id, app.id), 'refused',
       { nativeProblem: 'number out of range' }),
-    equal('a foreign ID superseded by the current ID',
-      signed().replace(`"id":"${app.id}"`, `"id":"${foreign.id}","id":"${app.id}"`)),
+    disagreement('a foreign ID superseded by the current ID',
+      signed().replace(`"id":"${app.id}"`, `"id":"${foreign.id}","id":"${app.id}"`), 'refused', 'authenticated',
+      'Native is right because a repeated member name has no one reading (LLP 1026 D11).',
+      { nativeProblem: 'the member name "id" repeats' }),
     equal('a foreign head with malformed JSON', foreignWithExtension.slice(0, -1), 'refused', { malformedJson: true }),
     equal('a foreign head with invalid UTF-8',
       Buffer.concat([Buffer.from(foreignWithExtension.replace('1e400}', '"')), Buffer.from([0xff]), Buffer.from('"}')]),
@@ -170,9 +177,8 @@ test('native head inspection against the origin/main script reader', () => {
     equal('signed development head with keys', signed(), 'authenticated', { context: 'keyedDevelopment' }),
     equal('bad signature under development trust', signed().replace('"release":"old"', '"release":"bad"'),
       'refused', { context: 'keyedDevelopment', problem: "the head's signature by test does not verify" }),
-    disagreement('Serde-wrapped head', JSON.stringify({ '$serde_json::private::RawValue': withCard }), 'authenticated', 'refused',
-      'Native is right because installed readers decode the wrapper before verifying the signature.',
-      { receipt: ['cohortCard', { raw: cardRaw, canonical: cardCanonical, value: cohortCard }] }),
+    equal('Serde-wrapped head', JSON.stringify({ '$serde_json::private::RawValue': withCard }), 'refused',
+      { nativeProblem: 'the envelope declares no `exact` major' }),
     ...['1', '1.5', '1e-23', '9007199254740993', '"text"'].flatMap(token => {
       const signatureExtension = signed().replace('"signature":{', `"signature":{"extension":${token},`);
       const signedExtension = signed({ ...head, extension: 'value' }, text => text.replace('"value"', token));

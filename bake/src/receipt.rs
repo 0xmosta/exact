@@ -4,8 +4,8 @@
 
 use crate::compat::Compat;
 use contract::Manifest;
-use exact_update::{gpu_code_digest as code_digest, Baked, Envelope};
-use serde_json::{json, Value};
+use exact_update::{document, gpu_code_digest as code_digest, Baked, Envelope};
+use serde_json::{json, value::RawValue, Value};
 use std::path::{Path, PathBuf};
 
 pub(crate) mod watch;
@@ -1231,19 +1231,24 @@ pub fn write_development_artifacts(plan: &exact_plan::Plan) -> Result<(), String
 }
 
 fn apply_release(compat: &mut Compat, bytes: &[u8], plan: &[u8]) -> Result<(), String> {
-    let receipt: Value =
-        serde_json::from_slice(bytes).map_err(|e| format!("publisher receipt is not JSON: {e}"))?;
-    let mut envelope =
-        Envelope::parse(&serde_json::to_vec(&receipt["envelope"]).map_err(|e| e.to_string())?)?;
+    let not_json = |e: serde_json::Error| format!("publisher receipt is not JSON: {e}");
+    let receipt = match document::read(bytes).map_err(not_json)? {
+        Value::Object(_) => document::members(bytes).map_err(not_json)?,
+        _ => document::Members::default(),
+    };
+    // The verifier reads each member as the receipt wrote it; an absent one is `null`.
+    let member = |name| receipt.get(name).map_or("null", RawValue::get);
+    let baked = Baked::from_compat(&compat.to_json(), plan)?;
+    let keys = &baked.embedded.verification_keys;
+    let mut envelope = Envelope::parse_carried(member("envelope").as_bytes(), keys)?;
     if envelope.index.is_some() {
         // The record carries the asset index as JSON; its blob is that
         // value's canonical bytes, which the signed head names by digest.
-        let index = exact_update::canonical_bytes(&receipt["assets"].to_string())
+        let index = exact_update::canonical_bytes(member("assets"))
             .map_err(|e| format!("publisher receipt's asset index: {e}"))?;
         envelope.read_index(&index)?;
     }
-    let baked = Baked::from_compat(&compat.to_json(), plan)?;
-    envelope.verify(&baked.embedded.verification_keys)?;
+    envelope.verify(keys)?;
     if envelope.app_id != baked.embedded.app_id
         || envelope.stream.channel != baked.embedded.channel
         || envelope.stream.compatibility_id != compat.id
@@ -1350,6 +1355,8 @@ mod launch;
 mod launch_tests;
 #[cfg(all(test, unix))]
 mod plist_tests;
+#[cfg(test)]
+mod release_tests;
 #[cfg(test)]
 mod sources_tests;
 #[cfg(test)]

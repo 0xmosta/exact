@@ -1,0 +1,29 @@
+{
+  "acvp-ml-dsa-65-sigver.json": {
+    "source": "https://github.com/usnistgov/ACVP-Server/tree/c719d09ba78c58c8a2083f0967c23fafb2e088bc/gen-val/json-files/ML-DSA-sigVer-FIPS204",
+    "revision": "c719d09ba78c58c8a2083f0967c23fafb2e088bc",
+    "upstreamPromptSha256": "c079f98addbde09bb8a577fa37683fa592a32e82ea116f1de21c91eda8c8c9bb",
+    "upstreamExpectedResultsSha256": "09404115e6ae01df4d7da39d26923f5e7d0f4f4aa8337968e06151ec322e4013",
+    "sha256": "e3edf8271a158ff97dfd3ba1ef9b7492ca2668e93a02139a1c7fee6d98f3e7bc",
+    "tests": 15
+  },
+  "mldsa_65_verify_test.json": {
+    "source": "https://github.com/C2SP/wycheproof/blob/20b256949ea8f21a11375619b1825027ca0668bd/testvectors_v1/mldsa_65_verify_test.json",
+    "revision": "20b256949ea8f21a11375619b1825027ca0668bd",
+    "sha256": "1ca235f61928421a173a171780beb00264ae9155dc33c52a11e1766cc7979034",
+    "tests": 210
+  },
+  "rfc10073-mldsa65-ed25519-sha512.json": {
+    "source": "https://www.rfc-editor.org/rfc/rfc10073.txt",
+    "revision": "RFC 10073 (November 2026)",
+    "rfcSha256": "f3c1a1e2499eec60c54a6334281b3341307214c41938230a65dbb711dafb43c0",
+    "sha256": "01b917bbea075d906674721e0467a6636ecd863aaebcdb01955e18032ae1c8a1",
+    "tests": 2
+  },
+  "bun-composite-head.json": {
+    "source": "Bun 1.4.2 WebCrypto (throwaway key)",
+    "revision": "1.4.2",
+    "sha256": "de72120c301db7ea12d5f218fce1ce0055265ee3927af737c0ed4272c4d51b51",
+    "tests": 1
+  }
+}

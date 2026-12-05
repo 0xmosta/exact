@@ -4,7 +4,7 @@
 //! @ref LLP 1026 D9–D12 / LLP 1030 D3a, D5, D9 / LLP 1030.000 §4 stage 4
 
 use ed25519_dalek::{Signer, SigningKey};
-use exact_update::{canonical_bytes, sha256_hex, Check, Embedded, EmbeddedAsset, Store};
+use exact_update::{canonical_bytes, sha256_hex, Check, Embedded, EmbeddedAsset, Store, TrustRoot};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::RwLock;
@@ -246,7 +246,7 @@ pub(crate) fn embedded(keys: &[(&str, [u8; 32])]) -> Embedded {
         } else {
             exact_update::Trust::Production
         },
-        verification_keys: keys.iter().map(|(id, k)| ((*id).into(), *k)).collect(),
+        verification_keys: TrustRoot::ed25519(keys.iter().map(|(id, k)| ((*id).into(), *k))),
         embedded_plan_sha256: None,
         embedded_assets: None,
         entry_digest: None,

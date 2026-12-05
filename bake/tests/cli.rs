@@ -928,3 +928,354 @@ fn graph_validates_named_live_activity_entries_and_rejects_mismatched_entries() 
         assert!(stderr.contains(needle), "extra={extra:?}: {stderr}");
     }
 }
+
+#[path = "../../update/tests/it/repeated.rs"]
+mod repeated;
+
+/// `exact-bake verify-head <request>` over `frames`: its replies, or its stderr when it fails.
+fn verify_head(request: &str, frames: &[&[u8]]) -> Result<Vec<Value>, String> {
+    use std::io::Write;
+    use std::process::Stdio;
+    let mut child = Command::new(env!("CARGO_BIN_EXE_exact-bake"))
+        .args(["verify-head", request])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    {
+        let mut stdin = child.stdin.take().unwrap();
+        for frame in frames {
+            stdin
+                .write_all(&(frame.len() as u32).to_be_bytes())
+                .unwrap();
+            stdin.write_all(frame).unwrap();
+        }
+    }
+    let out = child.wait_with_output().unwrap();
+    if !out.status.success() {
+        return Err(String::from_utf8(out.stderr).unwrap());
+    }
+    Ok(String::from_utf8(out.stdout)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect())
+}
+
+#[test]
+fn verify_head_accepts_composite_and_refuses_mixed_wrapped_or_mismatched() {
+    let fixture: Value = serde_json::from_slice(include_bytes!(
+        "../../update/tests/it/fixtures/trust/bun-composite-head.json"
+    ))
+    .unwrap();
+    let key_id = fixture["keyId"].as_str().unwrap();
+    let pub_key = fixture["publicKey"].as_str().unwrap();
+    let head_str = fixture["head"].as_str().unwrap();
+    let head_json: Value = serde_json::from_str(head_str).unwrap();
+    let wrapped = serde_json::json!({ "$serde_json::private::RawValue": head_str }).to_string();
+    let ed_head = include_bytes!("../../update/tests/it/fixtures/publisher/exact.json");
+
+    let run_raw = |app: &str,
+                   channel: &str,
+                   cohort: &str,
+                   trust: &str,
+                   keys: &str,
+                   frames: &[&[u8]]|
+     -> Vec<Value> {
+        let req = format!(
+            r#"{{"app":{},"channel":{},"compatibilityId":{},"keys":{keys},"trust":{}}}"#,
+            serde_json::json!(app),
+            serde_json::json!(channel),
+            serde_json::json!(cohort),
+            serde_json::json!(trust),
+        );
+        verify_head(&req, frames).unwrap()
+    };
+    let run_with_trust =
+        |app: &str, channel: &str, cohort: &str, trust: &str, keys: Value, frames: &[&[u8]]| {
+            run_raw(app, channel, cohort, trust, &keys.to_string(), frames)
+        };
+    let run = |keys: Value, frames: &[&[u8]]| -> Vec<Value> {
+        run_with_trust(
+            head_json["app"]["id"].as_str().unwrap(),
+            head_json["stream"]["channel"].as_str().unwrap(),
+            head_json["stream"]["compatibilityId"].as_str().unwrap(),
+            "production",
+            keys,
+            frames,
+        )
+    };
+
+    // Valid composite head accepts; a member named like serde_json's raw-value token is an
+    // ordinary member, so the wrapped head names no `exact` major; a foreign Ed25519 head is
+    // refused as foreignApp.
+    let replies = run(
+        serde_json::json!({ key_id: pub_key }),
+        &[head_str.as_bytes(), wrapped.as_bytes(), ed_head],
+    );
+    assert_eq!(replies[0]["authenticated"], true, "{:?}", replies[0]);
+    assert_eq!(
+        replies[1]["problem"], "the envelope declares no `exact` major",
+        "{:?}",
+        replies[1]
+    );
+    assert_eq!(replies[2]["foreignApp"], true, "{:?}", replies[2]);
+
+    // Development trust with a composite root refuses an unsigned head; Ed25519 still admits it.
+    let mut unsigned_json = head_json.clone();
+    unsigned_json.as_object_mut().unwrap().remove("signature");
+    let unsigned_str = unsigned_json.to_string();
+    let dev_comp_replies = run_with_trust(
+        head_json["app"]["id"].as_str().unwrap(),
+        head_json["stream"]["channel"].as_str().unwrap(),
+        head_json["stream"]["compatibilityId"].as_str().unwrap(),
+        "development",
+        serde_json::json!({ key_id: pub_key }),
+        &[unsigned_str.as_bytes(), head_str.as_bytes()],
+    );
+    assert_eq!(
+        dev_comp_replies[0]["problem"],
+        "the head is unsigned and this binary carries keys"
+    );
+    assert_eq!(dev_comp_replies[1]["authenticated"], true);
+
+    let dev_ed_replies = run_with_trust(
+        head_json["app"]["id"].as_str().unwrap(),
+        head_json["stream"]["channel"].as_str().unwrap(),
+        head_json["stream"]["compatibilityId"].as_str().unwrap(),
+        "development",
+        serde_json::json!({ key_id: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=" }),
+        &[unsigned_str.as_bytes()],
+    );
+    assert_eq!(dev_ed_replies[0]["authenticated"], false);
+
+    // Composite head under Ed25519 root is refused at parse time (even on wrong channel/cohort).
+    let ed_replies = run_with_trust(
+        head_json["app"]["id"].as_str().unwrap(),
+        "other-channel",
+        "0".repeat(32).as_str(),
+        "production",
+        serde_json::json!({ key_id: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=" }),
+        &[head_str.as_bytes()],
+    );
+    assert_eq!(
+        ed_replies[0]["problem"],
+        "the signature carries no ed25519 member"
+    );
+
+    // Bare Ed25519 key with non-canonical padding bits keeps origin/main acceptance in verify-head.
+    let caltrain_json: Value = serde_json::from_slice(ed_head).unwrap();
+    let caltrain_pub =
+        include_str!("../../update/tests/it/fixtures/publisher/caltrain-2026.pub").trim();
+    let non_canon_pub = format!("{}mKR=", &caltrain_pub[..caltrain_pub.len() - 4]);
+    let caltrain_replies = run_with_trust(
+        caltrain_json["app"]["id"].as_str().unwrap(),
+        caltrain_json["stream"]["channel"].as_str().unwrap(),
+        caltrain_json["stream"]["compatibilityId"].as_str().unwrap(),
+        "production",
+        serde_json::json!({ "caltrain-2026": non_canon_pub }),
+        &[ed_head],
+    );
+    assert_eq!(
+        caltrain_replies[0]["authenticated"], true,
+        "{:?}",
+        caltrain_replies[0]
+    );
+
+    // Mixed keys root is refused naming both ids and kinds.
+    let mixed_replies = run(
+        serde_json::json!({
+            "a": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+            key_id: pub_key
+        }),
+        &[head_str.as_bytes()],
+    );
+    let problem = mixed_replies[0]["problem"].as_str().unwrap();
+    assert!(problem.contains("holds keys of two kinds"), "{problem}");
+    assert!(problem.contains("\"a\" is Ed25519"), "{problem}");
+    assert!(
+        problem.contains(&format!("\"{key_id}\" is MLDSA65-Ed25519-SHA512")),
+        "{problem}"
+    );
+
+    let request = |app: &str, channel: &str, cohort: &str, keys: &str| {
+        format!(
+            r#"{{"app":{},"channel":{},"compatibilityId":{},"keys":{keys},"trust":"production"}}"#,
+            serde_json::json!(app),
+            serde_json::json!(channel),
+            serde_json::json!(cohort),
+        )
+    };
+    let refused_request = |request: &str| verify_head(request, &[]).unwrap_err();
+    let head_app = head_json["app"]["id"].as_str().unwrap();
+    let head_channel = head_json["stream"]["channel"].as_str().unwrap();
+    let head_cohort = head_json["stream"]["compatibilityId"].as_str().unwrap();
+    let caltrain_app = caltrain_json["app"]["id"].as_str().unwrap();
+    let caltrain_channel = caltrain_json["stream"]["channel"].as_str().unwrap();
+    let caltrain_cohort = caltrain_json["stream"]["compatibilityId"].as_str().unwrap();
+
+    // A request whose key table repeats an id fails whatever the kinds or spellings, and so
+    // does one whose key table is not an object of strings.
+    let ed_zero = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
+    for keys_json in [
+        format!(r#"{{"release":"{pub_key}","release":"{ed_zero}"}}"#),
+        format!(r#"{{"release":"{ed_zero}","release":"{pub_key}"}}"#),
+        format!(r#"{{"release":"{pub_key}","\u0072elease":"{ed_zero}"}}"#),
+        format!(r#"{{"release":"{pub_key}","release":"{pub_key}"}}"#),
+        format!(r#"{{"release":"{ed_zero}","release":"{caltrain_pub}"}}"#),
+    ] {
+        let stderr = refused_request(&request(head_app, head_channel, head_cohort, &keys_json));
+        assert!(
+            stderr.contains("invalid request: the member name \"release\" repeats"),
+            "{keys_json}: {stderr}"
+        );
+    }
+    let stderr = refused_request(&request(head_app, head_channel, head_cohort, r#"{"a":0}"#));
+    assert!(stderr.contains("invalid request"), "{stderr}");
+
+    // Every member name is literal: one spelled like serde_json's raw-value token is an
+    // ordinary key id, never a wrapper around another table.
+    let raw_value = "$serde_json::private::RawValue";
+    let wrapped_table = |key: &str| {
+        let inner = serde_json::json!({ key_id: key, "caltrain-2026": key }).to_string();
+        serde_json::json!({ raw_value: inner }).to_string()
+    };
+    for (key, app, channel, cohort, frame) in [
+        (
+            pub_key,
+            head_app,
+            head_channel,
+            head_cohort,
+            head_str.as_bytes(),
+        ),
+        (
+            caltrain_pub,
+            caltrain_app,
+            caltrain_channel,
+            caltrain_cohort,
+            &ed_head[..],
+        ),
+    ] {
+        let replies = run_raw(
+            app,
+            channel,
+            cohort,
+            "production",
+            &wrapped_table(key),
+            &[frame],
+        );
+        let problem = replies[0]["problem"].as_str().unwrap();
+        assert!(
+            problem.starts_with(&format!("the verification key {raw_value} is not base64")),
+            "{problem}"
+        );
+    }
+    // Installed binaries read compat.json with the same reader.
+    let ed_envelope = exact_update::Envelope::parse(ed_head).unwrap();
+    for keys in [
+        wrapped_table(caltrain_pub),
+        serde_json::json!({
+            "caltrain-2026": { raw_value: serde_json::json!(caltrain_pub).to_string() }
+        })
+        .to_string(),
+    ] {
+        // Written out, not built as a `Value`: serde_json's own reader would unwrap it.
+        let compat = format!(
+            r#"{{"id":{},"inputs":{{"app":{},"trust":"development","keys":{keys}}},"delivery":{{"channel":{}}}}}"#,
+            serde_json::json!(caltrain_cohort),
+            serde_json::json!(caltrain_app),
+            serde_json::json!(caltrain_channel),
+        );
+        let refused = exact_update::Baked::from_compat(&compat, &[])
+            .and_then(|baked| baked.embedded.verify(&ed_envelope));
+        assert!(refused.is_err(), "{compat}");
+    }
+}
+
+#[test]
+fn verify_head_refuses_a_repeated_member_name_anywhere() {
+    let fixture: Value = serde_json::from_slice(include_bytes!(
+        "../../update/tests/it/fixtures/trust/bun-composite-head.json"
+    ))
+    .unwrap();
+    let comp_head = fixture["head"].as_str().unwrap().as_bytes();
+    let comp_keys = serde_json::json!({ fixture["keyId"].as_str().unwrap(): fixture["publicKey"] });
+    let ed_head = include_bytes!("../../update/tests/it/fixtures/publisher/exact.json");
+    let ed_key = include_str!("../../update/tests/it/fixtures/publisher/caltrain-2026.pub").trim();
+    let ed_keys = serde_json::json!({ "caltrain-2026": ed_key });
+    for (head, keys) in [(comp_head, comp_keys), (&ed_head[..], ed_keys)] {
+        let head: Value = serde_json::from_slice(head).unwrap();
+        let request = serde_json::json!({
+            "app": head["app"]["id"], "channel": head["stream"]["channel"],
+            "compatibilityId": head["stream"]["compatibilityId"], "keys": keys, "trust": "production",
+        });
+        let replies = verify_head(&request.to_string(), &[head.to_string().as_bytes()]).unwrap();
+        assert_eq!(replies[0]["authenticated"], true, "{:?}", replies[0]);
+
+        // The head: every spelling is a refusal, never a foreign app's head.
+        let spellings = repeated::repeated_member_spellings(&head);
+        for batch in spellings.chunks(64) {
+            let frames: Vec<&[u8]> = batch.iter().map(|spelling| spelling.as_bytes()).collect();
+            let replies = verify_head(&request.to_string(), &frames).unwrap();
+            assert_eq!(replies.len(), batch.len());
+            for (spelling, reply) in batch.iter().zip(&replies) {
+                let problem = reply["problem"].as_str().unwrap_or_default();
+                assert!(problem.contains("repeats"), "{spelling}: {reply}");
+                assert!(reply.get("foreignApp").is_none(), "{spelling}: {reply}");
+            }
+        }
+
+        // The request, which carries the key table.
+        for spelling in repeated::repeated_member_spellings(&request) {
+            let stderr = verify_head(&spelling, &[]).unwrap_err();
+            assert!(
+                stderr.contains("invalid request: the member name"),
+                "{spelling}: {stderr}"
+            );
+        }
+    }
+}
+
+#[test]
+fn verify_head_answers_alike_for_every_order_of_one_key_table() {
+    let fixture: Value = serde_json::from_slice(include_bytes!(
+        "../../update/tests/it/fixtures/trust/bun-composite-head.json"
+    ))
+    .unwrap();
+    let head = fixture["head"].as_str().unwrap();
+    let head_json: Value = serde_json::from_str(head).unwrap();
+    // The fixture's own id, one that sorts first, and one spelled like serde_json's raw-value
+    // token: each an ordinary name for the same key.
+    let ids = [
+        "!a",
+        "$serde_json::private::RawValue",
+        fixture["keyId"].as_str().unwrap(),
+    ];
+    for order in [
+        [0, 1, 2],
+        [0, 2, 1],
+        [1, 0, 2],
+        [1, 2, 0],
+        [2, 0, 1],
+        [2, 1, 0],
+    ] {
+        let table = order
+            .map(|i| format!("{}:{}", serde_json::json!(ids[i]), fixture["publicKey"]))
+            .join(",");
+        let request = format!(
+            r#"{{"app":{},"channel":{},"compatibilityId":{},"keys":{{{table}}},"trust":"production"}}"#,
+            head_json["app"]["id"],
+            head_json["stream"]["channel"],
+            head_json["stream"]["compatibilityId"],
+        );
+        let replies = verify_head(&request, &[head.as_bytes()]).unwrap();
+        assert_eq!(
+            replies[0]["authenticated"],
+            true,
+            "{:?}: {:?}",
+            order.map(|i| ids[i]),
+            replies[0]
+        );
+    }
+}

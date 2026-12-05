@@ -26,7 +26,12 @@ sha2 = "0.10"
 # Verification only: the developer's key is baked into the binary and the head
 # carries the signature (LLP 1026 D11). No key generation, no PEM, no batch.
 ed25519-dalek = { version = "2.1", default-features = false }
-serde_json = "1.0"
+# Confined to `update/src/signing.rs` for RFC 10073 composite verification.
+# `alloc` keeps VerifyingKey and Hint off the stack without pulling in RNG/PKCS#8.
+ml-dsa = { version = "=0.1.2", default-features = false, features = ["alloc"] }
+serde = { version = "1.0", default-features = false, features = ["std"] }
+# `raw_value` lets `document::members` hand a verifier a member's original text.
+serde_json = { version = "1.0", features = ["raw_value"] }
 # WHATWG host canonicalization (IDNA ASCII and IPv4), matching the JS publisher's `new URL`.
 url = "2.5"
 

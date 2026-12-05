@@ -1,101 +1,22 @@
 use std::{
     borrow::Cow,
     collections::BTreeMap,
-    fmt,
     io::{self, Read, Write},
 };
 
-use exact_update::{Baked, Envelope, FileCard, MAX_ENVELOPE_BYTES};
-use serde::{de, Deserialize, Deserializer};
+use exact_update::{document, Baked, Envelope, FileCard, MAX_ENVELOPE_BYTES};
+use serde::Deserialize;
 use serde_json::{json, value::RawValue, Value};
 
 const MAX_BATCH: usize = 64;
 
-#[derive(Default)]
-struct RawFields<'a> {
-    app: Option<&'a RawValue>,
-    id: Option<&'a RawValue>,
-    cohort: Option<&'a RawValue>,
-    cohort_receipt: Option<&'a RawValue>,
-}
-
-impl<'de> Deserialize<'de> for RawFields<'de> {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        struct FieldsVisitor;
-
-        impl<'de> de::Visitor<'de> for FieldsVisitor {
-            type Value = RawFields<'de>;
-
-            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-                formatter.write_str("a JSON object")
-            }
-
-            fn visit_map<M: de::MapAccess<'de>>(self, mut map: M) -> Result<Self::Value, M::Error> {
-                let mut fields = RawFields::default();
-                for _ in 0..MAX_ENVELOPE_BYTES {
-                    let Some((key, value)) = map.next_entry::<&RawValue, &RawValue>()? else {
-                        return Ok(fields);
-                    };
-                    let key = key.get();
-                    debug_assert!(key.len() >= 2 && key.starts_with('"') && key.ends_with('"'));
-                    let decoded;
-                    let name = if key.contains('\\') {
-                        // A name with a lone surrogate cannot name any of these fields.
-                        let Ok(name) = serde_json::from_str::<String>(key) else {
-                            continue;
-                        };
-                        decoded = name;
-                        &decoded
-                    } else {
-                        &key[1..key.len() - 1]
-                    };
-                    match name {
-                        "app" => fields.app = Some(value),
-                        "id" => fields.id = Some(value),
-                        "cohort" => fields.cohort = Some(value),
-                        "cohortReceipt" => fields.cohort_receipt = Some(value),
-                        _ => {}
-                    }
-                }
-                Err(de::Error::custom("too many members in the envelope object"))
-            }
-        }
-
-        deserializer.deserialize_map(FieldsVisitor)
-    }
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct WrappedJson {
-    #[serde(rename = "$serde_json::private::RawValue")]
-    raw: String,
-}
-
-fn unwrapped_json(text: &str) -> Cow<'_, str> {
-    let mut document = Cow::Borrowed(text);
-    // Serde's Value reader decodes this wrapper. Unwrap it to locate the original fields.
-    for _ in 0..text.len() {
-        if !document.trim_start().starts_with('{') {
-            break;
-        }
-        let Ok(WrappedJson { raw }) = serde_json::from_str(&document) else {
-            break;
-        };
-        debug_assert!(raw.len() < document.len());
-        document = Cow::Owned(raw);
-    }
-    document
-}
-
-fn app_id(fields: &RawFields<'_>) -> Option<String> {
-    let app = unwrapped_json(fields.app?.get());
-    let fields: RawFields = serde_json::from_str(&app).ok()?;
-    serde_json::from_str(&unwrapped_json(fields.id?.get())).ok()
+fn app_id(head: &document::Members<'_>) -> Option<String> {
+    let app = document::members(head.get("app")?.get().as_bytes()).ok()?;
+    serde_json::from_str(app.get("id")?.get()).ok()
 }
 
 fn carried_json(raw: &RawValue, inline: bool) -> Result<Value, String> {
-    let value: Value = serde_json::from_str(raw.get()).map_err(|error| error.to_string())?;
+    let value = document::read(raw.get().as_bytes()).map_err(|error| error.to_string())?;
     let mut canonical_value = Cow::Borrowed(&value);
     // The former inline-to-blob encoder used the envelope's top-level signature omission.
     if inline && value.get("signature").is_some() {
@@ -159,18 +80,17 @@ impl HeadRequest {
                 "plan": { "sha256": exact_update::sha256_hex(&[]), "bytes": 0 }
             },
         });
-        Baked::from_compat(&compat.to_string(), &[])
+        Baked::from_compat_value(&compat, &[])
     }
 
     fn inspect(&self, baked: &Baked, bytes: &[u8]) -> Result<Value, String> {
         debug_assert!(bytes.len() <= MAX_ENVELOPE_BYTES);
         let text = std::str::from_utf8(bytes)
             .map_err(|error| format!("the envelope is not UTF-8: {error}"))?;
-        let document = unwrapped_json(text);
         // A foreign version can use values this reader cannot decode. Discover its app ID
-        // from raw fields before the installed reader interprets the document.
-        let fields = serde_json::from_str::<RawFields>(&document);
-        if let Some(id) = fields
+        // from the head's members before the installed reader interprets the document.
+        let head = document::members(bytes);
+        if let Some(id) = head
             .as_ref()
             .ok()
             .and_then(app_id)
@@ -180,7 +100,7 @@ impl HeadRequest {
                 "the head is for {id}; this binary is {}", self.app
             ) }));
         }
-        let envelope = match Envelope::parse(bytes) {
+        let envelope = match Envelope::parse_for(bytes, &baked.embedded.verification_keys) {
             Ok(envelope) => envelope,
             Err(problem)
                 if problem.starts_with("the envelope is not JSON:")
@@ -194,13 +114,13 @@ impl HeadRequest {
         baked.embedded.verify(&envelope)?;
         let authenticated = envelope.signature.is_some();
 
-        let fields = fields.map_err(|error| error.to_string())?;
-        let inline_cohort = fields
-            .cohort
+        let head = head.map_err(|error| error.to_string())?;
+        let inline_cohort = head
+            .get("cohort")
             .map(|raw| carried_json(raw, true))
             .transpose()?;
-        let cohort_card = fields
-            .cohort_receipt
+        let cohort_card = head
+            .get("cohortReceipt")
             .map(|raw| carried_json(raw, false))
             .transpose()?;
         Ok(json!({
@@ -214,8 +134,9 @@ impl HeadRequest {
 }
 
 pub(super) fn run(config: &str) -> Result<(), String> {
-    let request: HeadRequest =
-        serde_json::from_str(config).map_err(|error| format!("invalid request: {error}"))?;
+    let request = document::read(config.as_bytes())
+        .and_then(HeadRequest::deserialize)
+        .map_err(|error| format!("invalid request: {error}"))?;
     let mut input = io::stdin().lock();
     let mut output = io::stdout().lock();
     let baked = request.baked();
