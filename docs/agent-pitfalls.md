@@ -881,8 +881,10 @@ This list holds what the [agent guide](contract-for-agents.md)'s rules don't mak
   seems to work: it adds 0 to that clearance. Fix: pad or place the banner with
   `var(--exact-safe-area-inset-top)`, which outside every route is the screen's
   inset and inside a route that route's own, its bars included (LLP 1123 D9):
-  `top="calc(var(--exact-safe-area-inset-top) + 8px)"`. A box that covers the screen
-  pads its top with it and its bottom with `var(--exact-safe-area-inset-bottom)`: its
+  `top="calc(var(--status-top) + 8px)"`, with
+  `--status-top="var(--exact-safe-area-inset-top)"` on the root. A `top` that reads
+  the banner's own inset warns `lower-value-moves-reader`. A box that covers the
+  screen pads its top with the inset and its bottom with `var(--exact-safe-area-inset-bottom)`: its
   background still reaches the screen's edges, and its rows start below the status
   bar and end above the home indicator. A screen shown over the whole app is a route
   with `navigationPresentation="fullscreen"`. (euxy port's "COPY SAVED" notice,

@@ -3718,15 +3718,22 @@ transparent header on the web, and the bar's material comes as the content scrol
 At the clear edge, the iOS bar's empty areas let touches reach the page; its title,
 Back and bar items keep their touches. Once scrolled, its material's band takes touches,
 as does a visible background supplied by a native hatch.
-To keep foreground controls below it, use `top="var(--exact-safe-area-inset-top)"`
-or that value as padding on the hero's content. This reads the route's safe area,
-including its bar; `env(safe-area-inset-top)` stays 0 under `viewport-fit="auto"`.
-A box in a scroller that pads by that inset under a large title follows the bar as the
-title collapses, so its content moves twice as far as the finger. Give it
-`-exact-safe-area-track="observed-max"` to hold the largest band the route has had in its
-current bars, title mode, size class, orientation and window size; `exactGeometry` still
-reads the band as it is. Until hosts report the route's configuration (LLP 1123's
-activation) it reads the band as it is too.
+To keep foreground controls below it, pad the hero's content with
+`padding-top="var(--exact-safe-area-inset-top)"`, or capture the inset on the
+route (`--bar-top="var(--exact-safe-area-inset-top)"`) and place controls with
+`top="var(--bar-top)"` (setting `top` to the box's own inset on a `relative`,
+`absolute` or `fixed` box warns `lower-value-moves-reader`).
+`var(--exact-safe-area-inset-top)` reads the route's safe area, including its
+bar; `env(safe-area-inset-top)` stays 0 under `viewport-fit="auto"`. A box in a
+vertical scroller that reads that inset live under a large title follows the bar
+as the title collapses, so its content moves twice as far as the finger; the
+build names such a box (`lower-safe-area-observed-max`). Put
+`-exact-safe-area-track="observed-max"` on that box (or, for a capture like
+`--bar-top`, on the element declaring the capture) to hold the largest band the
+route has had in its current bars, title mode, size class, orientation and
+window size; `exactGeometry` still reads the band as it is. Until hosts report
+the route's configuration (LLP 1123's activation) it reads the band as it is
+too.
 `-exact-safe-area-bar` makes a box a bar on one edge: `none`, or an edge (`top`, `right`, `bottom`, `left`,
 `start` or `end`), then `edge-effect` and `region` if wanted, in that order, as in `bottom edge-effect`; any
 other value is refused with `lower-attr-value`. With `region`, a bar of an owner's root on iOS 27.1 and later is to lie on UIKit's
@@ -9272,10 +9279,14 @@ own `frame()` measures its border box, including the area behind the chrome.
 The route's `background-color` already fills under the bars. For a background or
 picture under the bar:
 
-- Where the route is padded, pull a box at its top up and pad it back:
-  `margin-top="calc(-1 * var(--exact-safe-area-inset-top))"
-  padding-top="var(--exact-safe-area-inset-top)"`. Its content starts below the bar
-  and the boxes beside it stay where they were.
+- Where the route is padded, capture the route's top inset on the route
+  (`--bar-top="var(--exact-safe-area-inset-top)"`), then pull a box at its top
+  up and pad it back: `margin-top="calc(-1 * var(--bar-top))"
+  padding-top="var(--bar-top)"`. Its content starts below the bar and the boxes
+  beside it stay where they were. Reading a box's own inset where that length
+  moves the box itself (its `margin` or `relative`/`absolute`/`fixed` inset on
+  that edge, a centred or end-aligned box on that axis, or a box an ancestor or
+  content-sized route sizes to) warns `lower-value-moves-reader`.
 - Where a scroller fills the route's width: on iOS it reaches the display's sides unasked,
   as UIKit's does, its indicator outside the iPhone Duo's side bar and its content clear of
   it. `-exact-safe-area-reach` sets the sides it reaches on: `auto`, the default, `none`, or
@@ -9288,10 +9299,13 @@ picture under the bar:
   nothing in it reads that side's inset (`lower-safe-area-unpadded`).
 - Where the route's scroller starts at its top (a list under a large title), opt the
   top out and pad the scroller's first box: `-exact-safe-area="top"` on the route,
-  `padding-top="var(--exact-safe-area-inset-top)"` on the hero. The scroller then
-  starts under the bar, at its start the hero's background reaches the screen's top
-  and its text rests below the bar. `navigationBar="transparent"` does the same and
-  also hides the bar's background until the content scrolls under it.
+  and `padding-top="var(--exact-safe-area-inset-top)"` with
+  `-exact-safe-area-track="observed-max"` on the hero (reading it live in a
+  vertical scroller under a large title warns `lower-safe-area-observed-max`).
+  The scroller then starts under the bar, at its start the hero's background
+  reaches the screen's top and its text rests below the bar.
+  `navigationBar="transparent"` does the same and also hides the bar's
+  background until the content scrolls under it.
 
 To know the area a box drawn across the whole route covers, measure that box
 with `resize=<action>` (as `resize=fit` below), not the route or
@@ -9299,7 +9313,9 @@ with `resize=<action>` (as `resize=fit` below), not the route or
 clears a bar.
 
 A box outside every route clears the status bar with
-`top="var(--exact-safe-area-inset-top)"`.
+`padding-top="var(--exact-safe-area-inset-top)"`, or by capturing
+`--status-top="var(--exact-safe-area-inset-top)"` on the root and placing the
+box with `top="var(--status-top)"`.
 
 `-exact-safe-area-aspect-fit` takes `none` or a ratio written as `aspect-ratio` writes one
 (`auto` and a ratio that is not finite and positive are refused). On iOS and tvOS it

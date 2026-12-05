@@ -1025,8 +1025,10 @@ percentages, the safe-area insets and viewport lengths: `padding-bottom="clamp(1
 env(safe-area-inset-bottom), 60px)"`, `bottom="calc(max(15px,
 env(safe-area-inset-bottom)) + 44px)"`, `width="min(50%, 600px)"`. `env()` is the
 screen's safe area; `var(--exact-safe-area-inset-top)` (and `-right`, `-bottom`,
-`-left`) is the one where the box is: inside a route, its bars included, so
-`margin-top="calc(-1 * var(--exact-safe-area-inset-top))"` takes a background up
+`-left`) is the one where the box is: inside a route, its bars included. A margin
+that reads its own box's inset moves the edge it reads (`lower-value-moves-reader`),
+so capture the route's inset on the route, `--bar-top="var(--exact-safe-area-inset-top)"`,
+and `margin-top="calc(-1 * var(--bar-top))"` on a box in it takes a background up
 under the navigation bar (LLP 1123 D9). A route is cleared of its bars by itself, the
 clearance added to its padding unless that padding reads the inset; `-exact-safe-area`
 on the route turns it off per edge (D3, D4). Supported values
