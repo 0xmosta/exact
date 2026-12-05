@@ -15,6 +15,10 @@ mod open_url;
 mod permission;
 mod pickers;
 mod sounds;
+#[cfg(test)]
+mod string_commands;
+#[cfg(test)]
+mod tests;
 mod transfer;
 
 /// Whether a roster parameter admits `t`. The roster table spells three
@@ -987,7 +991,7 @@ pub(super) fn check_command(
             return err("type-set-mode", "`setMode(axis, value)` takes an axis of the app's design and one of its values: `setMode(\"dark-style\", \"dim\")`", span);
         };
         for a in [axis, value] {
-            if !matches!(infer(a, scope, shapes)?, Ty::String) {
+            if !infer(a, scope, shapes)?.is_string() {
                 return err(
                     "type-set-mode",
                     "`setMode(axis, value)` takes two strings: `setMode(\"dark-style\", \"dim\")`",
@@ -1045,18 +1049,24 @@ pub(super) fn check_command(
 /// `setRootFontSize(px)`, a number of CSS pixels, `setRootFontSize("125%")`,
 /// a percentage of the host's size that follows it (LLP 1121 D6), or
 /// `setRootFontSize("medium")`, CSS's keyword for the host's own size (LLP
-/// 1069.000 D3). A size the source spells as zero or less, or a string that
-/// is neither, is refused here; a computed one, when it runs.
+/// 1069.000 D3). A size the source spells as zero or less, or a string or
+/// enum value that is neither, is refused here; a computed one, when it runs.
 fn root_font_size_args(
     args: &[Expr],
     scope: &Scope,
     shapes: &Shapes,
     span: Span,
 ) -> Result<(), TypeError> {
+    let size = |s: &str| s == "medium" || exact_num::css_percent(s).is_some();
     let fits = match args {
-        [Expr::Str(s, _)] => s == "medium" || exact_num::css_percent(s).is_some(),
+        [Expr::Str(s, _)] => size(s),
         [Expr::Number(n, _)] => *n > 0.0,
-        [arg] => matches!(infer(arg, scope, shapes)?, Ty::Number | Ty::String),
+        // An enum's values are known here, so each is checked as a literal is.
+        [arg] => match infer(arg, scope, shapes)? {
+            Ty::Number | Ty::String => true,
+            Ty::Enum(e) => e.values.iter().all(|v| size(v)),
+            _ => false,
+        },
         _ => false,
     };
     if fits {
@@ -1459,39 +1469,5 @@ fn style_value(e: &Expr, scope: &Scope, shapes: &Shapes) -> Result<Ty, TypeError
         Some(t) => Ok(t),
         None if dimension(&ta) && dimension(&tb) => Ok(Ty::Unknown),
         None => Err(disagree(e, &ta, &tb, shapes)),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{can_unify, Ty};
-
-    #[test]
-    fn compatibility_preserves_unknowns_nested_types_and_action_wildcards() {
-        let atoms = vec![
-            Ty::Number,
-            Ty::String,
-            Ty::Bool,
-            Ty::Unit,
-            Ty::Unknown,
-            Ty::Record("A".into()),
-            Ty::Record("B".into()),
-            Ty::Action(vec![]),
-        ];
-        let mut types = atoms.clone();
-        for t in &atoms {
-            types.push(Ty::Option(Box::new(t.clone())));
-            types.push(Ty::List(Box::new(t.clone())));
-            types.push(Ty::Action(vec![t.clone()]));
-            types.push(Ty::Option(Box::new(Ty::List(Box::new(t.clone())))));
-            for u in &atoms {
-                types.push(Ty::Action(vec![t.clone(), u.clone()]));
-            }
-        }
-        for a in &types {
-            for b in &types {
-                assert_eq!(can_unify(a, b), a.unify(b).is_some(), "{a:?} / {b:?}");
-            }
-        }
     }
 }
