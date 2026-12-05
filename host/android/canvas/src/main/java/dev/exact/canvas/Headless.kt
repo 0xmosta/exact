@@ -183,9 +183,23 @@ internal object WidgetStateWatch {
     private var reconcilingDrain = false
     private var reconcilePending = false
     private var reconcileOrphanWrites = false
+    private class PinnedFd(
+        val fd: java.io.FileDescriptor,
+        private val closeFn: () -> Unit,
+    ) {
+        @Volatile var closed = false
+            private set
+
+        fun close() {
+            if (closed) return
+            closed = true
+            runCatching { closeFn() }
+        }
+    }
+
     private var orphanRepairNeeded = false
     private var orphanWriteFileKey: Any? = null
-    private var orphanWriteStream: java.io.FileInputStream? = null
+    private var orphanWritePin: PinnedFd? = null
     private var reconcileRetryAttempts = 0
     private var reconcileWaitingRetry: Runnable? = null
     private var activeReconcileKey: String? = null
@@ -389,43 +403,66 @@ internal object WidgetStateWatch {
         return fileKeyOf(file)
     }
 
+    internal fun orphanWriteDescriptorForTests(): java.io.FileDescriptor? = synchronized(lock) {
+        orphanWritePin?.fd
+    }
+
     internal fun isOrphanWritePinnedForTests(): Boolean = synchronized(lock) {
-        orphanWriteStream?.channel?.isOpen == true
+        orphanWritePin?.let { !it.closed && it.fd.valid() } == true
     }
 
     private fun closeOrphanWritePinLocked() {
-        runCatching { orphanWriteStream?.close() }
-        orphanWriteStream = null
+        orphanWritePin?.close()
+        orphanWritePin = null
         orphanWriteFileKey = null
     }
 
-    private fun openReadNoFollow(file: java.io.File): java.io.FileInputStream? {
+    private fun openReadNoFollow(file: java.io.File): PinnedFd? {
         try {
-            val flags = android.system.OsConstants.O_RDONLY or android.system.OsConstants.O_NOFOLLOW
-            if (flags != 0) {
+            val noFollow = android.system.OsConstants.O_NOFOLLOW
+            val nonBlock = android.system.OsConstants.O_NONBLOCK
+            val cloExec = android.system.OsConstants.O_CLOEXEC
+            if (noFollow != 0 && nonBlock != 0) {
+                val flags = android.system.OsConstants.O_RDONLY or noFollow or nonBlock or cloExec
                 val fd = android.system.Os.open(file.path, flags, 0)
-                if (fd != null) return java.io.FileInputStream(fd)
+                if (fd != null) {
+                    return PinnedFd(fd) {
+                        if (fd.valid()) runCatching { android.system.Os.close(fd) }
+                        // On Android, Os.close(fd) already invalidated fd. On Robolectric, ShadowLinux implements
+                        // Os.open without shadowing Os.close, so close the host JVM FileDescriptor if still valid.
+                        if (fd.valid()) runCatching { java.io.FileInputStream(fd).close() }
+                    }
+                }
             }
         } catch (_: android.system.ErrnoException) {
             return null
         } catch (_: Throwable) {
             // Host JVM / Robolectric where android.system.Os.open is unimplemented.
         }
-        return runCatching { java.io.FileInputStream(file) }.getOrNull()
+        val fis = runCatching { java.io.FileInputStream(file) }.getOrNull() ?: return null
+        val fd = runCatching { fis.fd }.getOrNull() ?: run {
+            runCatching { fis.close() }
+            return null
+        }
+        return PinnedFd(fd) { fis.close() }
     }
 
     private fun pinColdWriteOrphanLocked(file: java.io.File) {
         closeOrphanWritePinLocked()
-        // Make opening the descriptor (O_NOFOLLOW on Android) the very first filesystem operation so the inode
-        // is pinned immediately, then confirm fstat(fd) == lstat(path) and regular-file type.
-        val fis = openReadNoFollow(file) ?: return
-        val fdKey = fdKeyOf(fis.fd, file)
-        val curKey = pathKeyOf(file)
-        if (fdKey != null && curKey != null && fdKey == curKey) {
-            orphanWriteStream = fis
-            orphanWriteFileKey = fdKey
-        } else {
-            runCatching { fis.close() }
+        // Make opening the descriptor (O_NOFOLLOW | O_NONBLOCK on Android) the first filesystem operation so the
+        // inode is pinned immediately without blocking on a FIFO, then verify fstat(fd) == lstat(path) and regular-file type.
+        val pin = openReadNoFollow(file) ?: return
+        var kept = false
+        try {
+            val fdKey = fdKeyOf(pin.fd, file)
+            val curKey = pathKeyOf(file)
+            if (fdKey != null && curKey != null && fdKey == curKey) {
+                orphanWritePin = pin
+                orphanWriteFileKey = fdKey
+                kept = true
+            }
+        } finally {
+            if (!kept) pin.close()
         }
     }
 

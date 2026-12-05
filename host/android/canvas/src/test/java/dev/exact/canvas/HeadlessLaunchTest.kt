@@ -22,6 +22,7 @@ import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -1169,9 +1170,13 @@ class HeadlessLaunchTest {
             main.idle()
             main.idleFor(java.time.Duration.ofSeconds(60))
             assertEquals(5, moveSelfPinAttempts)
+            val capturedFd = WidgetStateWatch.orphanWriteDescriptorForTests()
+            assertNotNull("cold-start orphan must hold an open FileDescriptor", capturedFd)
+            assertTrue("captured orphan FileDescriptor must be valid before directory move", capturedFd!!.valid())
             assertTrue("pin active before directory move", WidgetStateWatch.isOrphanWritePinnedForTests())
-            // Keep writePending on disk and check pin BEFORE main.idle() so the close must come from handleObserverInvalidated itself.
+            // Keep writePending on disk and check capturedFd BEFORE main.idle() so the underlying fd close must come from handleObserverInvalidated itself.
             WidgetStateWatch.handleObserverInvalidated(app, dir)
+            assertFalse("handleObserverInvalidated must close underlying FileDescriptor immediately", capturedFd.valid())
             assertFalse("handleObserverInvalidated must close stale orphan fd pin immediately before reconciliation", WidgetStateWatch.isOrphanWritePinnedForTests())
             main.idle()
             assertEquals("replacement directory write marker must not be drained after pin closed", 5, moveSelfPinAttempts)
