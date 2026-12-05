@@ -743,6 +743,11 @@ component App
   replaces the initializer's. A missing one keeps the initializer's, and so does
   one of another shape (the state's type changed since), which `logs` names
   (`persisted state units: the stored value does not fit string: …`).
+- On the web JS target, a state with no stored value at launch stays unstored
+  until a commit that stands leaves it at another value within the limit, so a
+  later release's new initializer reaches a person who never changed it. From
+  then on every change is saved, a return to the initial value included. Native
+  hosts and the wasm web target save the initial value at launch.
 - After a commit changes the state, a value within the limit is saved to the page's
   `localStorage`, the app's `UserDefaults` domain on Apple, or a file under the app's
   data directory on Linux. Renaming the state forgets what was kept.
@@ -2307,8 +2312,9 @@ callback. Register that URL with the backend. Apple uses
 [`ASWebAuthenticationSession.Callback.https`](https://developer.apple.com/documentation/authenticationservices/aswebauthenticationsession/callback/https(host:path:));
 it requires iOS 17.4 or macOS 14.4. Android uses an
 [Auth Tab](https://developer.chrome.com/docs/android/custom-tabs/guide-auth-tab)
-when the selected browser supports it, otherwise a browser returning through
-a verified App Link on exactly `/auth/return`. HTTP loopback remains unavailable
+when Exact can target a supporting browser before launch (the default or sole
+available browser), otherwise a browser returning through a verified App Link on
+exactly `/auth/return` (a browser chooser included). HTTP loopback remains unavailable
 on Android.
 
 Serve the domain associations over HTTPS at the origin root, without redirects:
@@ -2614,10 +2620,11 @@ signOut: async (_a, store) => {
   a declared custom scheme when one is present. Apple requires iOS 17.4 or
   macOS 14.4 and the callback host's `webcredentials` association (the signed
   application identifier for devices and macOS; add `SIMULATORX.<bundle id>`
-  for iOS simulators). Android uses Auth Tab when supported, otherwise the callback's
-  verified App Link; HTTP loopback still answers 501. The [HTTPS callback
-  setup](#https-callbacks) describes the signing identities and association
-  files.
+  for iOS simulators). Android uses Auth Tab when Exact can target a supporting
+  browser before launch (the default or sole available browser), otherwise the
+  callback's verified App Link (a browser chooser included); HTTP loopback still
+  answers 501. The [HTTPS callback setup](#https-callbacks) describes the
+  signing identities and association files.
 
 ### Supabase
 
