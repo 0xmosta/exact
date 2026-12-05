@@ -535,6 +535,27 @@ export async function compareBox(s, box, path) {
   return `${Math.round((1 - result.match) * cols * rows)} of ${cols * rows} points differ from ${path}, first at (${first % cols}, ${Math.floor(first / cols)})`;
 }
 
+// Compare the reported decimals with the authored distances without rounding away small offsets.
+export function offsetBoxMeasure(left, right, offset, within) {
+  const values = [left, right, offset, within].map(value => {
+    if (!Number.isFinite(value)) throw new Error(`expect layout needs finite point values, found ${value}`);
+    const [digits, power = '0'] = String(value).split('e');
+    const decimals = digits.split('.')[1]?.length ?? 0;
+    return { coefficient: BigInt(digits.replace('.', '')), power: Number(power) - decimals };
+  });
+  // Finite doubles bound the common decimal representation to fewer than 640 digits.
+  const scale = -Math.min(0, ...values.map(({ power }) => power));
+  const [lhs, rhs, shift, tolerance] = values.map(({ coefficient, power }) => coefficient * 10n ** BigInt(power + scale));
+  const target = rhs + shift;
+  function formatTarget() {
+    if (scale === 0) return String(target);
+    const digits = String(target < 0n ? -target : target).padStart(scale + 1, '0');
+    const fraction = digits.slice(-scale).replace(/0+$/, '');
+    return `${target < 0n ? '-' : ''}${digits.slice(0, -scale)}${fraction ? `.${fraction}` : ''}`;
+  }
+  return { delta: lhs - target, tolerance, formatTarget };
+}
+
 /** The CLI's `screenshot <png> compare <reference.png>` (`args` after `screenshot`). On iOS the capture includes the
  *  status bar (`window` and `window status` may be said). Other hosts capture the viewport, rotated onto the panel's
  *  axes on Linux. */

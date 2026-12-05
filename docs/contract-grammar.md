@@ -1042,7 +1042,7 @@ step          = "tap" "midi" STRING ( HEX { HEX } | "clock" NUMBER NUMBER ) NL
               | "expect" "focused" STRING NL         (* the node that holds the keyboard focus *)
               | "expect" "sample" STRING "at" NUMBER NUMBER "==" STRING [ "within" NUMBER ] NL
               | "expect" "screenshot" STRING "matches" STRING NL
-              | "expect" "layout" STRING measure ( "==" | "<=" | ">=" ) ( [ "-" ] NUMBER | "layout" STRING measure ) [ "within" NUMBER ] NL
+              | "expect" "layout" STRING measure ( "==" | "<=" | ">=" ) ( [ "-" ] NUMBER | "layout" STRING measure [ ( "+" | "-" ) NUMBER ] ) [ "within" NUMBER ] NL
                                                      (* the border box, in viewport points *)
               | "expect" "refusal" STRING NL          (* one observed refusal of the named mutation slot *)
               | "expect" "text" STRING "==" STRING NL
@@ -1256,8 +1256,13 @@ A size that comes from text, a platform control or the window differs by host: b
 keep `==` for a size the app sets.
 The same step reads `x` or `left`, `y` or `top`, `right`, `bottom`, `centerX`, and
 `centerY` in viewport coordinates. Compare two boxes with
-`expect layout "icon" centerY == layout "label" centerY within 0.5`. The
-optional tolerance is in points and defaults to zero. On graphical hosts, `baseline`
+`expect layout "icon" centerY == layout "label" centerY within 0.5`.
+A right-hand box measure can take a single `+ <points>` or `- <points>`,
+where the distance is a bare number of zero or more. For example,
+`expect layout "row" top >= layout "row-at" top + 2` checks for a gap of at least
+2 points. The optional `within` tolerance is in points, defaults to zero, and
+applies to the shifted value. An `expect layout` step after a drag samples after
+the lift. On graphical hosts, `baseline`
 reads the first rendered text baseline in viewport points. A box without a reported
 text baseline fails the assertion.
 

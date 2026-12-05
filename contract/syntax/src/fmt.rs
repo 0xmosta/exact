@@ -351,8 +351,12 @@ impl<'a> Layout<'a> {
             let line = self.tokens[start..]
                 .iter()
                 .take_while(|t| !matches!(t.kind, TokenKind::Newline | TokenKind::Eof));
-            for (t, next) in line.clone().zip(line.skip(1)) {
-                if t.kind == TokenKind::Punct("-") {
+            for (i, (t, next)) in line.clone().zip(line.skip(1)).enumerate() {
+                // In a layout assertion only a box measure's name can precede a binary minus.
+                let after_measure = matches!(step, crate::Step::ExpectLayout { .. })
+                    && i > 0
+                    && matches!(&self.tokens[start + i - 1].kind, TokenKind::Ident(word) if word != "within");
+                if t.kind == TokenKind::Punct("-") && !after_measure {
                     self.prefixes.insert(t.span);
                 }
                 // A substitute's key keeps its `=` and value tight, as an attribute's.

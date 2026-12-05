@@ -8934,9 +8934,9 @@ declared tab's root to the first declared tab; a refusal is a note, nothing to
 go back from fails),
 `screenshot "file"`, `expect tree has|missing "id"`, `expect disabled|enabled "id"` (a control's
 `disabled`; a `tap` on a disabled one fails its step on every host), `expect focused "id"` (the
-node holding the keyboard focus), `expect layout "id" width|height ==|<=|>= n` (its laid-out
-size in points, from the box `layout <target>` prints: `expect layout "status-mark" height <= 24`
-fails for a glyph a column stretched), `expect text "id" == "…"`
+node holding the keyboard focus), `expect layout "status-mark" height <= 24`
+(reads the presented box in viewport points), `expect layout "row" top >= layout "row-at" top + 2`
+(checks a minimum gap between boxes), `expect text "id" == "…"`
 (the node's text; a control's value, so a `select` reads its chosen value, not its
 options, and a checkbox with a `checked` binding `true` or `false`; else its descendants' — a button's label — else a field's value), and
 `expect state name == <literal>`, where `name` may go on into a record's fields

@@ -12,7 +12,7 @@ import { open } from './agent.mjs';
 import { evaluateDragCheckpoints, planDragStep } from './agent-drag-during.mjs';
 import { dragExpectation } from './agent-drag-out.mjs';
 import { equalJson } from '../host/web-js/declared-values.js';
-import { compareBox, samplePoints } from './agent-compare.mjs';
+import { compareBox, offsetBoxMeasure, samplePoints } from './agent-compare.mjs';
 import { perfDelta, readBox } from './agent-inspect.mjs';
 import { compareWithFreshBuild } from './agent-rebuild.mjs';
 import { backendClock, backendClockNote, backendHead } from './agent-backend-clock.mjs';
@@ -151,12 +151,18 @@ export async function layoutExpectation(s, nodes, st) {
   if (lhs.message) return lhs;
   const rhs = typeof st.value === 'number' ? { value: st.value } : await measure(st.value);
   if (rhs.message) return rhs;
-  const delta = lhs.value - rhs.value;
-  const tolerance = st.tolerance ? st.tolerance + Number.EPSILON * Math.max(1, Math.abs(lhs.value), Math.abs(rhs.value)) : 0;
-  const holds = { equal: Math.abs(delta) <= tolerance, 'at-least': delta >= -tolerance, 'at-most': delta <= tolerance };
+  const offset = st.value?.offset;
+  const shifted = offset === undefined || offset === 0 ? null : offsetBoxMeasure(lhs.value, rhs.value, offset, st.tolerance ?? 0);
+  const delta = shifted?.delta ?? lhs.value - rhs.value;
+  const tolerance = shifted?.tolerance ?? (st.tolerance ? st.tolerance + Number.EPSILON * Math.max(1, Math.abs(lhs.value), Math.abs(rhs.value)) : 0);
+  const holds = { equal: delta >= -tolerance && delta <= tolerance, 'at-least': delta >= -tolerance, 'at-most': delta <= tolerance };
   if (holds[st.comparison]) return null;
-  const sign = { equal: '', 'at-least': '>= ', 'at-most': '<= ' }[st.comparison];
-  const expected = rhs.said ? `${rhs.said} (${rhs.value})` : rhs.value;
+  const sign = { equal: offset === undefined ? '' : '== ', 'at-least': '>= ', 'at-most': '<= ' }[st.comparison];
+  let expected = rhs.said ? `${rhs.said} (${rhs.value})` : rhs.value;
+  if (offset !== undefined) {
+    const move = offset < 0 ? `- ${-offset}` : `+ ${offset}`;
+    expected = `${rhs.said} ${move} (${rhs.value} ${move} = ${shifted?.formatTarget() ?? rhs.value})`;
+  }
   const within = st.tolerance === undefined ? '' : ` within ${st.tolerance} pt`;
   return { message: `${lhs.said} is ${lhs.value}, expected ${sign}${expected}${within} (its box is ${lhs.size})` };
 }

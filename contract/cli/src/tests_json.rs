@@ -1,6 +1,6 @@
 //! The tests as JSON for the driver (LLP 1012).
 
-use contract_syntax::{DuringOp, Expr, Step, TapForm, TestDecl, TicketAnswer};
+use contract_syntax::{DuringOp, Expr, LayoutOperand, Step, TapForm, TestDecl, TicketAnswer};
 
 /// A JSON string.
 fn q(s: &str, out: &mut String) {
@@ -709,12 +709,19 @@ fn step_json(step: &Step, s: &mut String) {
                 comparison_name(*comparison)
             ));
             match value {
-                contract_syntax::LayoutOperand::Points(n) => s.push_str(&n.to_string()),
-                contract_syntax::LayoutOperand::BoxMeasure { target, dimension } => {
+                LayoutOperand::Points(n) => s.push_str(&n.to_string()),
+                LayoutOperand::BoxMeasure {
+                    target,
+                    dimension,
+                    offset,
+                } => {
                     s.push_str("{\"target\":");
                     q(target, s);
                     s.push_str(",\"dimension\":");
                     q(dimension, s);
+                    if let Some(offset) = offset {
+                        s.push_str(&format!(",\"offset\":{offset}"));
+                    }
                     s.push('}');
                 }
             }

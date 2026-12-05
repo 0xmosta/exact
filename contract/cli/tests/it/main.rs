@@ -332,6 +332,7 @@ mod tab_panel_children;
 mod tables;
 mod target_names;
 mod tests_decl;
+mod tests_layout;
 mod tests_ticket;
 mod text_item;
 mod text_px_width;

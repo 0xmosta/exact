@@ -67,12 +67,14 @@ pub enum StateOperand {
 pub enum LayoutOperand {
     /// A viewport coordinate or length.
     Points(f64),
-    /// A measurement on another node.
+    /// A measurement on another node, optionally moved by a signed offset in points.
     BoxMeasure {
         /// The other node's testId.
         target: String,
         /// The coordinate or size to measure.
         dimension: String,
+        /// Signed offset in viewport points (`+ <points>` or `- <points>`).
+        offset: Option<f64>,
     },
 }
 
