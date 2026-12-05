@@ -419,3 +419,62 @@ for (const engine of ['chromium', 'webkit']) engineTest[engine](`a page served a
     } finally { await browser.close(); server.stop(true); }
   });
 }, 120000);
+
+// GitHub #2652. Where the author scrolls the document, the scroller the route's bar follows is the author's, as on the
+// other hosts (host/painted `content_scroller`), though the shell lays it out `overflow: visible`. A projection
+// looks for no scroller inside it: a strip there that scrolls sideways is not the route's, and a commit reads the
+// style of nothing under it.
+const AUTHORED = `routes nav
+  home "/"
+
+component Authored
+  state n = 0
+  action bump
+    n = n + 1
+  action follow(url: string)
+    nav = go(nav, url)
+  view
+    main navigationKey=\`\${top(nav).id}\` navigationBack="back" navigate=follow width="100%" height="100%"
+      for e in stack(nav) key=e.id
+        column navigationKey=\`\${e.id}\` navigationBar="transparent" position="absolute" inset=0 display="flex" flex-direction="column" testId="route"
+          header
+            text "Home" role="heading" aria-level=1
+          scroll document flex=1 min-height=0 testId="page"
+            row overflow-x="auto" testId="strip"
+              column width=900 height=40
+            button \`Bump \${n}\` press=bump testId="bump"
+            column height=1500
+`;
+
+for (const engine of ['chromium', 'webkit']) engineTest[engine](`a bar follows the document its author scrolls, and a commit reads no style inside that scroller (${engine})`, async () => {
+  await renderedPages(AUTHORED, async (_, __, dist) => {
+    const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch(req) {
+      const path = new URL(req.url).pathname, file = resolve(dist, path.slice(1));
+      return new Response(Bun.file(/\.\w+$/.test(path) && existsSync(file) ? file : resolve(dist, 'index.html')));
+    } });
+    const browser = await suiteBrowser(engine);
+    try {
+      const page = await browser.newPage({ viewport: { width: 390, height: 600 } });
+      const clear = (mark) => page.waitForFunction((mark) => document.querySelector('[data-testid="route"] > header')?.getAttribute('data-exact-clear') === mark, mark, { timeout: 5000 }).catch(() => {});
+      const bar = () => page.evaluate(() => [document.documentElement.getAttribute('data-scrolldocument'), document.querySelector('[data-testid="route"] > header').getAttribute('data-exact-clear'), scrollY > 0]);
+      await page.goto(server.url.href);
+      await page.waitForFunction(() => globalThis.exact?.ready === true, null, { timeout: 10000 });
+      await clear('');
+      expect(await bar()).toEqual(['', '', false]);
+      await page.evaluate(() => scrollTo(0, 300));
+      await clear('scrolled');
+      expect(await bar()).toEqual(['', 'scrolled', true]);
+      // The press's commit and the frame after it
+      const read = await page.evaluate(async () => {
+        const computed = globalThis.getComputedStyle, scroller = document.querySelector('[data-testid="page"]'), read = [];
+        globalThis.getComputedStyle = (el, ...rest) => { if (el !== scroller && scroller.contains(el)) read.push(el.getAttribute('data-testid') ?? el.localName); return computed(el, ...rest); };
+        try {
+          document.querySelector('[data-testid="bump"]').click();
+          await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+        } finally { globalThis.getComputedStyle = computed; }
+        return [document.querySelector('[data-testid="bump"]').textContent, read];
+      });
+      expect(read).toEqual(['Bump 1', []]);
+    } finally { await browser.close(); server.stop(true); }
+  });
+}, 120000);

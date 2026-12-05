@@ -54,11 +54,15 @@ export function projected() {
   }
 }
 
+/** Whether `el` is an authored `scroll document`. */
+const authored = (el) => el.getAttribute("data-scrolldocument") === "true";
+
 /** The scroller a route's bar follows: the one `navigationScroll` names, else the shallowest under the route that
  * scrolls up and down, eight levels at most, outside its popovers and dialogs, which show in the top layer. The page's
- * scroller is still the route's, though the document scrolls it. */
+ * scroller and an authored `scroll document` are still the route's, though the document scrolls them and the shell
+ * lays them out `overflow: visible`; the walk ends at one, so no box inside it is read. */
 export function routeScroller(route) {
-  const scrolls = (el) => el.hasAttribute(PAGE) || /^(auto|scroll)$/.test(getComputedStyle(el).overflowY), named = route.getAttribute("data-navigationscroll");
+  const scrolls = (el) => el.hasAttribute(PAGE) || authored(el) || /^(auto|scroll)$/.test(getComputedStyle(el).overflowY), named = route.getAttribute("data-navigationscroll");
   if (named) {
     return [...route.querySelectorAll(`[id="${CSS.escape(named)}"]`)].find(scrolls) ?? null;
   }
@@ -74,10 +78,10 @@ export function routeScroller(route) {
 }
 
 /** The scroller whose offset a route's bar reads (presenter/bars.rs `content_scroller`): the document's while the
- * route's own is the page's. */
+ * route's own is the page's, or an authored `scroll document` on the page. */
 export function contentScroller(route) {
   const scroller = routeScroller(route);
-  return scroller?.hasAttribute(PAGE) ? document.scrollingElement : scroller;
+  return scroller && (scroller.hasAttribute(PAGE) || authored(scroller) && !scroller.hasAttribute("data-exact-offpage")) ? document.scrollingElement : scroller;
 }
 
 /** `nav`'s selected stack shows `route` alone in the window from `start` pixels in from the window's inline start (a
