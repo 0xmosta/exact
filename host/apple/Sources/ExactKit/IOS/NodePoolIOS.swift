@@ -679,6 +679,7 @@ extension NodeView {
         needsCapture = false; paintedThisTurn = false
         // A parked view keeps no bitmap: its create ops paint it again.
         if layer.contents != nil { layer.contents = nil }
+        if hasOwnBoxShadow { clearOwnBoxShadow() }
         drewFallbackText = false
         // Nor an extension: the next node's is set for it (`setExtension`)
         if boxExtension != nil || extras?.extensionAsked != .zero { setExtension(.zero) }

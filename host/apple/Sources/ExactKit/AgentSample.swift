@@ -471,8 +471,8 @@ extension Agent {
         }
         #endif
         #if os(iOS) || os(tvOS)
-        standInForTheRenderer(in: layer, scale: scale, restore: &restore) { shown in
-            let inRoot = shown.convert(shown.bounds, to: layer)
+        standInForTheRenderer(in: layer, scale: scale, restore: &restore) { shown, area in
+            let inRoot = shown.convert(area, to: layer)
             guard !inRoot.isNull, !inRoot.isInfinite else { return true }
             let inBitmap = inRoot.applying(baseCTM).insetBy(dx: -2, dy: -2)
             return pixelRects.contains { inBitmap.intersects($0) }
@@ -541,25 +541,54 @@ extension Agent {
     /// shows a picture of what it draws, made in extended linear sRGB at `scale`, until `restore` runs: a caster its
     /// shadow, under its own sublayers and inside its mask, and a gradient itself, drawn by Core Animation with every
     /// color divided by the brightest component and brought back up in linear light.
-    private func standInForTheRenderer(in root: CALayer, scale: CGFloat, restore: inout [() -> Void], reaches: (CALayer) -> Bool) {
+    private func standInForTheRenderer(in root: CALayer, scale: CGFloat, restore: inout [() -> Void], reaches: (CALayer, CGRect) -> Bool) {
         guard let linear = CGColorSpace(name: CGColorSpace.extendedLinearSRGB) else { return }
         func visit(_ shown: CALayer) {
             guard !shown.isHidden, shown.opacity > 0 else { return }
             for child in shown.sublayers ?? [] { visit(child) }
-            if shown.shadowOpacity > 0, shown.contents == nil, let path = shown.shadowPath, let color = shown.shadowColor, reaches(shown),
-               let picture = Self.picture(of: shown.bounds, scale: scale, in: linear, draw: { ctx in
-                   ctx.setAlpha(CGFloat(shown.shadowOpacity))
-                   ctx.castShadow(path, offset: shown.shadowOffset, blur: shown.shadowRadius * 2, color: color, rule: .winding, scale: scale)
-               }) {
-                let stand = CALayer(), opacity = shown.shadowOpacity
-                stand.frame = shown.bounds
-                stand.contents = picture
-                shown.insertSublayer(stand, at: 0)
-                shown.shadowOpacity = 0
-                restore.append { stand.removeFromSuperlayer(); shown.shadowOpacity = opacity }
+            if shown.shadowOpacity > 0, shown.contents == nil, let path = shown.shadowPath, !path.isEmpty, let color = shown.shadowColor {
+                let extent: CGRect
+                if shown is ShadowCaster {
+                    extent = shown.bounds
+                } else {
+                    let reach = ceil(shown.shadowRadius * 3) + 1
+                    let shadowBounds = path.boundingBoxOfPath
+                        .offsetBy(dx: shown.shadowOffset.width, dy: shown.shadowOffset.height)
+                        .insetBy(dx: -reach, dy: -reach)
+                    extent = shown.bounds.union(shadowBounds).integral
+                }
+                if reaches(shown, extent),
+                   let picture = Self.picture(of: extent, scale: scale, in: linear, draw: { ctx in
+                       ctx.setAlpha(CGFloat(shown.shadowOpacity))
+                       ctx.castShadow(path, offset: shown.shadowOffset, blur: shown.shadowRadius * 2, color: color, rule: .winding, scale: scale)
+                   }) {
+                    let stand = CALayer(), opacity = shown.shadowOpacity
+                    stand.frame = extent
+                    stand.contents = picture
+                    shown.insertSublayer(stand, at: 0)
+                    shown.shadowOpacity = 0
+                    if let bg = shown.backgroundColor {
+                        let fill = CALayer()
+                        fill.frame = shown.bounds
+                        fill.backgroundColor = bg
+                        fill.cornerRadius = shown.cornerRadius
+                        fill.maskedCorners = shown.maskedCorners
+                        fill.cornerCurve = shown.cornerCurve
+                        shown.insertSublayer(fill, above: stand)
+                        shown.backgroundColor = nil
+                        restore.append {
+                            fill.removeFromSuperlayer()
+                            stand.removeFromSuperlayer()
+                            shown.backgroundColor = bg
+                            shown.shadowOpacity = opacity
+                        }
+                    } else {
+                        restore.append { stand.removeFromSuperlayer(); shown.shadowOpacity = opacity }
+                    }
+                }
             }
             guard let gradient = shown as? CAGradientLayer, gradient.sublayers?.isEmpty ?? true,
-                  let colors = gradient.colors as? [CGColor], reaches(gradient) else { return }
+                  let colors = gradient.colors as? [CGColor], reaches(gradient, gradient.bounds) else { return }
             let converted = colors.compactMap { $0.converted(to: linear, intent: .defaultIntent, options: nil)?.components }
             let head = converted.compactMap { $0.prefix(3).max() }.max() ?? 1
             guard converted.count == colors.count, converted.allSatisfy({ $0.count == 4 }), head > 1 else { return }

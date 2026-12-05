@@ -78,17 +78,53 @@ class BoxShadowTests: XCTestCase {
     func testAnOpaqueBoxCastsUnmaskedAndATranslucentOneMasked() throws {
         var opaque = raised
         opaque["background_color"] = [255, 255, 255, 255]
-        let caster = try XCTUnwrap(node(opaque).shadowCaster)
-        XCTAssertNotNil(caster.shadowPath)
+        let single = node(opaque)
+        XCTAssertNil(single.shadowCaster, "a lone outer shadow on an opaque unclipped box casts on its own layer")
+        XCTAssertTrue(single.hasOwnBoxShadow)
+        XCTAssertNil(single.layer.sublayers, "no ShadowCaster or cover CAShapeLayer sublayers")
+        XCTAssertEqual(single.layer.shadowOpacity, 1)
+        XCTAssertEqual(single.layer.shadowRadius, 6)
+        XCTAssertEqual(single.layer.shadowOffset, CGSize(width: 0, height: 2))
+        XCTAssertEqual(single.layer.shadowColor?.alpha ?? 0, 0.2, accuracy: 0.002)
+        XCTAssertEqual(try XCTUnwrap(single.layer.shadowPath).boundingBox, single.bounds)
+        // Clearing both shadow and fill clears the layer's own shadow (fast-path guard).
+        single.applyStyle([:])
+        single.layer.setNeedsDisplay(); single.layer.displayIfNeeded()
+        XCTAssertFalse(single.hasOwnBoxShadow)
+        XCTAssertEqual(single.layer.shadowOpacity, 0)
+        XCTAssertNil(single.layer.shadowPath)
+        // Two outer shadows on an opaque box still share an unmasked ShadowCaster with a fill cover.
+        var multi = opaque
+        multi["box_shadow"] = [["o": [0, 2], "b": 12, "s": 0, "c": [0, 0, 0, 51]],
+                               ["o": [0, 8], "b": 4, "s": 0, "c": [255, 0, 0, 128]]]
+        let multiNode = node(multi)
+        XCTAssertFalse(multiNode.hasOwnBoxShadow)
+        XCTAssertEqual(multiNode.layer.shadowOpacity, 0)
+        let caster = try XCTUnwrap(multiNode.shadowCaster)
         XCTAssertNil(caster.mask, "an opaque border box hides the shadow under it: no offscreen mask")
         let fill = try XCTUnwrap(caster.sublayers?.last as? CAShapeLayer, "the box's fill paints over the shadow under it")
         XCTAssertEqual(fill.fillColor?.components, [1, 1, 1, 1])
+        // Spread on a lone outer shadow still casts on the node's own layer.
+        var spread = opaque
+        spread["box_shadow"] = [["o": [0, 2], "b": 8, "s": 4, "c": [0, 0, 0, 128]]]
+        let spreadNode = node(spread)
+        XCTAssertNil(spreadNode.shadowCaster)
+        XCTAssertEqual(try XCTUnwrap(spreadNode.layer.shadowPath).boundingBox, spreadNode.bounds.insetBy(dx: -4, dy: -4))
+        // Recycling clears the layer's direct shadow.
+        spreadNode.recycle()
+        XCTAssertFalse(spreadNode.hasOwnBoxShadow)
+        XCTAssertEqual(spreadNode.layer.shadowOpacity, 0)
+        XCTAssertNil(spreadNode.layer.shadowPath)
         var translucent = raised
         translucent["background_color"] = [255, 255, 255, 128]
-        XCTAssertNotNil(try XCTUnwrap(node(translucent).shadowCaster).mask)
+        let translucentNode = node(translucent)
+        XCTAssertFalse(translucentNode.hasOwnBoxShadow)
+        XCTAssertNotNil(try XCTUnwrap(translucentNode.shadowCaster).mask)
         var bordered = opaque
         bordered["border_width"] = 1
-        XCTAssertNotNil(try XCTUnwrap(node(bordered).shadowCaster).mask, "a border may be translucent")
+        let borderedNode = node(bordered)
+        XCTAssertFalse(borderedNode.hasOwnBoxShadow)
+        XCTAssertNotNil(try XCTUnwrap(borderedNode.shadowCaster).mask, "a border may be translucent")
         // A node that paints into its layer backing store keeps the mask so a sublayer fill cannot cover its content.
         let prevCapturing = Capture.capturing
         Capture.capturing = true
@@ -98,6 +134,7 @@ class BoxShadowTests: XCTestCase {
         textNode.frame = CGRect(x: 0, y: 0, width: 100, height: 40)
         textNode.applyStyle(opaque)
         textNode.layer.setNeedsDisplay(); textNode.layer.displayIfNeeded()
+        XCTAssertFalse(textNode.hasOwnBoxShadow)
         XCTAssertNotNil(try XCTUnwrap(textNode.shadowCaster).mask, "backing-store content stays masked")
     }
     #endif

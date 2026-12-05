@@ -167,6 +167,34 @@ final class BoxFilterTests: XCTestCase {
         XCTAssertEqual(box.layer.shadowOpacity, 0, "an unfiltered box casts nothing")
         XCTAssertNil(box.layer.mask)
     }
+
+    func testDropShadowFilterHandsOffFromDirectBoxShadowAndBack() throws {
+        let box = node(1)
+        let boxShadow: BatchValue = [["o": [0, 4], "b": 12, "s": 0, "c": [0, 0, 0, 128]]]
+        box.applyStyle(["background_color": [255, 255, 255, 255], "box_shadow": boxShadow])
+        box.layer.displayIfNeeded()
+        XCTAssertTrue(box.hasOwnBoxShadow)
+        XCTAssertNil(box.shadowCaster)
+        XCTAssertNotNil(box.layer.shadowPath)
+        // Adding filter: drop-shadow() moves box-shadow to ShadowCaster and clears shadowPath so BoxFilter owns layer.shadow*.
+        let drop = dropShadow(dx: 0, dy: 2, sigma: 3, rgba: [1, 0, 0, 0.5])
+        box.applyStyle(["background_color": [255, 255, 255, 255], "box_shadow": boxShadow, "filter": drop])
+        p.boxFilters!.render()
+        box.layer.displayIfNeeded()
+        XCTAssertFalse(box.hasOwnBoxShadow)
+        XCTAssertNotNil(box.shadowCaster)
+        XCTAssertNil(box.layer.shadowPath, "drop-shadow casts from alpha, not stale box-shadow path")
+        XCTAssertEqual(box.layer.shadowOpacity, 0.5, accuracy: 0.001)
+        XCTAssertEqual(box.layer.shadowRadius, 3, accuracy: 0.001)
+        // Removing filter restores direct box-shadow on layer.
+        box.applyStyle(["background_color": [255, 255, 255, 255], "box_shadow": boxShadow])
+        box.layer.displayIfNeeded()
+        XCTAssertTrue(box.hasOwnBoxShadow)
+        XCTAssertNil(box.shadowCaster)
+        XCTAssertNotNil(box.layer.shadowPath)
+        XCTAssertEqual(box.layer.shadowOpacity, 1)
+        XCTAssertEqual(box.layer.shadowRadius, 6, accuracy: 0.001)
+    }
     #endif
 
     private func picture(_ node: NodeView) throws -> CGImage {

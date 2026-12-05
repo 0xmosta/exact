@@ -471,6 +471,9 @@ final class TintDimmingIOSTests: XCTestCase {
     /// The colour a node's outer shadow is cast in
     private func shadow(_ node: NodeView) throws -> [Double] {
         node.layer.displayIfNeeded()
+        if node.hasOwnBoxShadow, node.layer.shadowOpacity > 0 {
+            return try components(XCTUnwrap(node.layer.shadowColor, "the node's layer casts it"))
+        }
         let caster = try XCTUnwrap(node.shadowCaster, "the node casts a shadow")
         let cast = ([caster] + (caster.sublayers ?? [])).compactMap { $0.shadowOpacity > 0 ? $0.shadowColor : nil }
         return try components(XCTUnwrap(cast.first, "a layer casts it"))

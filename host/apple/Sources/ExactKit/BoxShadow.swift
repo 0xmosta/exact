@@ -294,11 +294,28 @@ extension NodeView {
         return (s.offset.width, s.offset.height, s.blur)
     }
 
+    #if os(iOS) || os(tvOS)
+    /// Clears a single outer `box-shadow` cast directly on `layer`, without touching `BoxFilter`'s drop-shadow.
+    package func clearOwnBoxShadow() {
+        guard hasOwnBoxShadow else { return }
+        hasOwnBoxShadow = false
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        if layer.shadowOpacity != 0 { layer.shadowOpacity = 0 }
+        if layer.shadowPath != nil { layer.shadowPath = nil }
+        if layer.shadowColor != nil { layer.shadowColor = nil }
+        if layer.shadowRadius != 0 { layer.shadowRadius = 0 }
+        if layer.shadowOffset != .zero { layer.shadowOffset = .zero }
+        CATransaction.commit()
+    }
+    #endif
+
     /// The casters onto the layer: the outer ones at its bottom, cast from
     /// the border box; the inset ones over the box's paint; or gone.
     /// `cover` is the box's opaque fill over its whole border box, which the
-    /// outer shadows then paint over themselves instead of a mask.
-    func applyShadow(outline makeOutline: @autoclosure () -> CGPath, radii precomputedRadii: [CGSize]? = nil, cover: CGColor? = nil) {
+    /// outer shadows then paint over themselves instead of a mask; `direct`
+    /// allows a single outer shadow on iOS/tvOS to cast straight from `layer`
+    /// via `shadowPath` when `layer` itself paints that opaque fill unclipped.
+    func applyShadow(outline makeOutline: @autoclosure () -> CGPath, radii precomputedRadii: [CGSize]? = nil, cover: CGColor? = nil, direct: Bool = false) {
         #if os(macOS)
         let hadShadow = shadowCaster != nil || insetCaster != nil
         defer { if materialView != nil, hadShadow != (shadowCaster != nil || insetCaster != nil) { applyTransform() } }
@@ -314,6 +331,9 @@ extension NodeView {
             #endif
         }
         if cssVisibilityHidden {
+            #if os(iOS) || os(tvOS)
+            clearOwnBoxShadow()
+            #endif
             shadowCaster?.removeFromSuperlayer(); shadowCaster = nil
             insetCaster?.removeFromSuperlayer(); insetCaster = nil
             #if os(macOS)
@@ -329,6 +349,9 @@ extension NodeView {
         let all = surface == nil && bounds.width > 0 && bounds.height > 0 ? boxShadows : []
         // No shadow, the usual case, needs no outline: a batch that frames thousands of boxes builds none.
         guard !all.isEmpty else {
+            #if os(iOS) || os(tvOS)
+            clearOwnBoxShadow()
+            #endif
             shadowCaster?.removeFromSuperlayer(); shadowCaster = nil
             #if os(macOS)
             removeShadowStand()
@@ -352,18 +375,63 @@ extension NodeView {
         let outerHost = outer.isEmpty ? nil : outerShadowHost()
         #endif
         if let outerHost {
+            let extended = extensionFrame
+            #if os(iOS) || os(tvOS)
+            if outer.count == 1, direct, cover != nil, extended == nil,
+               defaultSurfaceRadius == nil || writesCorner,
+               !clipsToBounds, !outerHost.masksToBounds, !hasBoxFilter, style["filter"] == nil {
+                shadowCaster?.removeFromSuperlayer(); shadowCaster = nil
+                let spec = outer[0]
+                let path: CGPath
+                if spec.spread == 0 {
+                    path = outline
+                } else {
+                    let grown = bounds.insetBy(dx: -spec.spread, dy: -spec.spread)
+                    if grown.width > 0 && grown.height > 0 {
+                        let radii = sizes.map { CGSize(width: BoxShadowSpec.spreadRadius($0.width, spec.spread),
+                                                       height: BoxShadowSpec.spreadRadius($0.height, spec.spread)) }
+                        path = BorderPaint.roundedRect(grown, radii, shape: shape)
+                    } else {
+                        path = CGMutablePath()
+                    }
+                }
+                CATransaction.begin(); CATransaction.setDisableActions(true)
+                outerHost.shadowPath = path
+                if outerHost.shadowColor != spec.color { outerHost.shadowColor = spec.color }
+                if outerHost.shadowOffset != spec.offset { outerHost.shadowOffset = spec.offset }
+                if outerHost.shadowRadius != spec.blur / 2 { outerHost.shadowRadius = spec.blur / 2 }
+                if outerHost.shadowOpacity != 1 { outerHost.shadowOpacity = 1 }
+                CATransaction.commit()
+                hasOwnBoxShadow = true
+            } else {
+                clearOwnBoxShadow()
+                let caster = shadowCaster ?? ShadowCaster()
+                if caster.superlayer !== outerHost { outerHost.insertSublayer(caster, at: 0) }
+                shadowCaster = caster
+                caster.cast(box: bounds, outline: outline, shadows: outer.map { spec in
+                    guard spec.spread != 0 else { return (outline, spec) }
+                    let grown = bounds.insetBy(dx: -spec.spread, dy: -spec.spread)
+                    let radii = sizes.map { CGSize(width: BoxShadowSpec.spreadRadius($0.width, spec.spread),
+                                                    height: BoxShadowSpec.spreadRadius($0.height, spec.spread)) }
+                    return (grown.width > 0 && grown.height > 0 ? BorderPaint.roundedRect(grown, radii, shape: shape) : CGMutablePath(), spec)
+                }, extended: extended, cover: cover)
+            }
+            #else
             let caster = shadowCaster ?? ShadowCaster()
             if caster.superlayer !== outerHost { outerHost.insertSublayer(caster, at: 0) }
             shadowCaster = caster
-            let extended = extensionFrame
             caster.cast(box: bounds, outline: outline, shadows: outer.map { spec in
                 guard spec.spread != 0 else { return (outline, spec) }
                 let grown = bounds.insetBy(dx: -spec.spread, dy: -spec.spread)
                 let radii = sizes.map { CGSize(width: BoxShadowSpec.spreadRadius($0.width, spec.spread),
                                                 height: BoxShadowSpec.spreadRadius($0.height, spec.spread)) }
-                return (BorderPaint.roundedRect(grown, radii, shape: shape), spec)
+                return (grown.width > 0 && grown.height > 0 ? BorderPaint.roundedRect(grown, radii, shape: shape) : CGMutablePath(), spec)
             }, extended: extended, cover: cover)
+            #endif
         } else {
+            #if os(iOS) || os(tvOS)
+            clearOwnBoxShadow()
+            #endif
             shadowCaster?.removeFromSuperlayer(); shadowCaster = nil
             #if os(macOS)
             removeShadowStand()
@@ -521,6 +589,9 @@ extension NodeView {
         syncClipBox(overflowClips && kind != "text" && scroll == nil
                     && (clipsOneAxis || shadowColor != nil && overlay == nil && canHoldChildren))
         if clipsToBounds != clipsItself { clipsToBounds = clipsItself }
+        #if os(iOS) || os(tvOS)
+        if clipsToBounds, hasOwnBoxShadow { applyBoxLayer() }
+        #endif
     }
 
     /// Whether the node's own bounds clip its children: its overflow clips and

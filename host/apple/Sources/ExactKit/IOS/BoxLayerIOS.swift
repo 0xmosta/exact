@@ -517,7 +517,7 @@ extension NodeView {
            style["border_radius"] == nil, style["border_radius_top_left"] == nil, style["border_radius_top_right"] == nil,
            style["border_radius_bottom_right"] == nil, style["border_radius_bottom_left"] == nil,
            style["corner_shape"] == nil,
-           shadowCaster == nil, insetCaster == nil, groupedShadowCard == nil, defaultSurfaceShadow == nil,
+           shadowCaster == nil, !hasOwnBoxShadow, insetCaster == nil, groupedShadowCard == nil, defaultSurfaceShadow == nil,
            boxBorder == nil, boxFill == nil, clipBox == nil, boxExtension == nil, extras?.lentFill == nil,
            vibrancyView == nil, flightLook == nil,
            layer.backgroundColor == nil, layer.borderWidth == 0, layer.cornerRadius == 0 {
@@ -619,7 +619,8 @@ extension NodeView {
         let cover = bg.flatMap { $0.alpha >= 1 && !gradient && !paintsContent && backgroundClip == "border-box" && !anyBorder
             && materialView == nil && glassBody == nil && extras?.lentFill == nil && !animatesBackground && flightLook == nil ? $0 : nil }
         applyShadow(outline: BorderPaint.roundedRect(bounds, cornerSizesCached ?? [CGSize](repeating: .zero, count: 4), shape: shape ?? CornerShape(nil)),
-                    radii: cornerSizesCached, cover: cover)
+                    radii: cornerSizesCached, cover: cover,
+                    direct: cover != nil && ground == nil && !shapedRadii && vibrancyView == nil && boxExtension == nil)
         CATransaction.begin(); CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
         if let box = clipBox {
