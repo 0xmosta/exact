@@ -1154,7 +1154,39 @@ class HeadlessLaunchTest {
             main.idleFor(java.time.Duration.ofSeconds(35))
             assertEquals("DELETE of cold orphan with non-empty app-revision clears waiting retry before live write", 1, deletedOrphanAttempts)
 
-            // (d) Live allowOrphanWriteRepair predicate returning false skips Exact.drainStore even while writePending exists.
+            // (d) Observer reinstall (MOVE_SELF/DELETE_SELF) closes any stale fd pin and immediately reconciles a
+            //     deferred 0-byte app-revision present in the replacement directory without waiting for another event.
+            WidgetStateWatch.resetForTests()
+            WidgetStateWatch.testHandlerOverride = android.os.Handler(Looper.getMainLooper())
+            writePending.delete(); drainPending.delete(); appRev.delete(); lastBroadcastRev.delete()
+            writePending.writeText("old-before-move-self")
+            appRev.writeText("")
+            var moveSelfAttempts = 0
+            Host.storeDrainResult = {
+                moveSelfAttempts++
+                if (moveSelfAttempts >= 6) {
+                    appRev.writeText("rev-after-move-self")
+                    true
+                } else {
+                    false
+                }
+            }
+            WidgetStateWatch.start(app)
+            main.idle()
+            main.idleFor(java.time.Duration.ofSeconds(60))
+            assertTrue("pin active before directory move", WidgetStateWatch.isOrphanWritePinnedForTests())
+            // Simulate directory moved aside and replacement directory containing only a 0-byte app-revision.
+            writePending.delete()
+            appRev.writeText("")
+            val beforeMoveSelf = moveSelfAttempts
+            WidgetStateWatch.handleObserverInvalidated(app, dir)
+            main.idle()
+            assertFalse("observer reinstall must close stale orphan fd pin", WidgetStateWatch.isOrphanWritePinnedForTests())
+            assertEquals("observer reinstall must trigger deferred 0-byte app-revision repair", beforeMoveSelf + 1, moveSelfAttempts)
+            assertEquals("rev-after-move-self", appRev.readText().trim())
+
+            // (e) Live allowOrphanWriteRepair predicate returning false skips Exact.drainStore even while writePending exists.
+            writePending.writeText("still-on-disk")
             Host.widgetEvents.clear()
             assertTrue(
                 ExactActivity.reconcileDrainPending(

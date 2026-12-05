@@ -185,7 +185,7 @@ internal object WidgetStateWatch {
     private var reconcileOrphanWrites = false
     private var orphanRepairNeeded = false
     private var orphanWriteFileKey: Any? = null
-    private var orphanWriteChannel: java.nio.channels.FileChannel? = null
+    private var orphanWriteStream: java.io.FileInputStream? = null
     private var reconcileRetryAttempts = 0
     private var reconcileWaitingRetry: Runnable? = null
     private var activeReconcileKey: String? = null
@@ -353,38 +353,66 @@ internal object WidgetStateWatch {
 
     private fun fileKeyOf(file: java.io.File): Any? = runCatching {
         if (!file.exists()) return null
-        java.nio.file.Files.readAttributes(
+        val attrs = java.nio.file.Files.readAttributes(
             file.toPath(),
             java.nio.file.attribute.BasicFileAttributes::class.java,
             java.nio.file.LinkOption.NOFOLLOW_LINKS,
-        ).fileKey()
+        )
+        if (attrs.isRegularFile) attrs.fileKey() else null
     }.getOrNull()
 
+    private fun fdKeyOf(fd: java.io.FileDescriptor, fallbackPath: java.io.File): Any? {
+        try {
+            val st = android.system.Os.fstat(fd)
+            if (st != null && st.st_ino != 0L) {
+                return if ((st.st_mode and 0xf000) == 0x8000) (st.st_dev to st.st_ino) else null
+            }
+        } catch (_: android.system.ErrnoException) {
+            return null
+        } catch (_: Throwable) {
+            // Host JVM / Robolectric where android.system.Os.fstat is unimplemented.
+        }
+        return fileKeyOf(fallbackPath)
+    }
+
+    private fun pathKeyOf(file: java.io.File): Any? {
+        try {
+            val st = android.system.Os.lstat(file.path)
+            if (st != null && st.st_ino != 0L) {
+                return if ((st.st_mode and 0xf000) == 0x8000) (st.st_dev to st.st_ino) else null
+            }
+        } catch (_: android.system.ErrnoException) {
+            return null
+        } catch (_: Throwable) {
+            // Host JVM / Robolectric where android.system.Os.lstat is unimplemented.
+        }
+        return fileKeyOf(file)
+    }
+
     internal fun isOrphanWritePinnedForTests(): Boolean = synchronized(lock) {
-        orphanWriteChannel?.isOpen == true
+        orphanWriteStream?.channel?.isOpen == true
     }
 
     private fun closeOrphanWritePinLocked() {
-        runCatching { orphanWriteChannel?.close() }
-        orphanWriteChannel = null
+        runCatching { orphanWriteStream?.close() }
+        orphanWriteStream = null
         orphanWriteFileKey = null
     }
 
     private fun pinColdWriteOrphanLocked(file: java.io.File) {
         closeOrphanWritePinLocked()
         if (!file.exists()) return
-        // Hold a read-only fd on the cold-start orphan until revocation so POSIX cannot reuse its inode
-        // after unlink before the observer processes DELETE. Abandon immediately if the file changes mid-open.
-        val keyBefore = fileKeyOf(file) ?: return
-        val ch = runCatching {
-            java.nio.channels.FileChannel.open(file.toPath(), java.nio.file.StandardOpenOption.READ)
-        }.getOrNull() ?: return
-        val keyAfter = fileKeyOf(file)
-        if (keyAfter != null && keyAfter == keyBefore) {
-            orphanWriteChannel = ch
-            orphanWriteFileKey = keyAfter
+        if (runCatching { java.nio.file.Files.isSymbolicLink(file.toPath()) }.getOrDefault(true)) return
+        // Open the descriptor first so the inode is pinned before any identity check, then confirm the open
+        // fd's fstat identity matches lstat on the path so a concurrent replacement is never adopted.
+        val fis = runCatching { java.io.FileInputStream(file) }.getOrNull() ?: return
+        val fdKey = fdKeyOf(fis.fd, file)
+        val curKey = pathKeyOf(file)
+        if (fdKey != null && curKey != null && fdKey == curKey) {
+            orphanWriteStream = fis
+            orphanWriteFileKey = fdKey
         } else {
-            runCatching { ch.close() }
+            runCatching { fis.close() }
         }
     }
 
@@ -402,7 +430,7 @@ internal object WidgetStateWatch {
     private fun isColdOrphanStillPresentLocked(dir: java.io.File): Boolean {
         if (!orphanRepairNeeded) return false
         val writeFile = java.io.File(dir, "store-write-pending")
-        val curWriteKey = fileKeyOf(writeFile)
+        val curWriteKey = pathKeyOf(writeFile)
         if (curWriteKey != null) {
             if (orphanWriteFileKey != null && curWriteKey == orphanWriteFileKey) return true
             // A different (live) write marker is present: never drain a live write. Drop the old orphan pin
@@ -621,19 +649,7 @@ internal object WidgetStateWatch {
             override fun onEvent(event: Int, path: String?) {
                 val masked = event and android.os.FileObserver.ALL_EVENTS
                 if ((masked and (DELETE_SELF or MOVE_SELF)) != 0 || (event and IN_IGNORED) != 0) {
-                    val replaced = synchronized(lock) {
-                        if (observer !== this) {
-                            false
-                        } else {
-                            observer?.stopWatching()
-                            observer = null
-                            closeOrphanWritePinLocked()
-                            if (!hasZeroRev(dir)) clearOrphanRepairLocked()
-                            installObserverLocked(app)
-                            true
-                        }
-                    }
-                    if (replaced) dispatchBroadcastNow(app)
+                    handleObserverInvalidated(app, dir, this)
                     return
                 }
                 val name = path ?: return
@@ -641,6 +657,29 @@ internal object WidgetStateWatch {
             }
         }
         runCatching { obs.startWatching() }.onSuccess { observer = obs }
+    }
+
+    internal fun handleObserverInvalidated(
+        app: Context,
+        dir: java.io.File,
+        source: android.os.FileObserver? = null,
+    ) {
+        val replaced = synchronized(lock) {
+            if (source != null && observer !== source) {
+                false
+            } else {
+                observer?.stopWatching()
+                observer = null
+                closeOrphanWritePinLocked()
+                if (!hasZeroRev(dir)) clearOrphanRepairLocked()
+                installObserverLocked(app)
+                true
+            }
+        }
+        if (replaced) {
+            dispatchBroadcastNow(app)
+            triggerDrainReconcileIfNeeded(app, dir, useOrphanIfNeeded = true)
+        }
     }
 
     private fun alreadyBroadcastCurrentRev(dir: java.io.File): Boolean {
