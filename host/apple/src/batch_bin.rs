@@ -77,6 +77,7 @@ pub(crate) const OP_COLLECTIONS: u8 = 0x12;
 pub(crate) const OP_TITLE: u8 = 0x13;
 pub(crate) const OP_ROLES: u8 = 0x14;
 pub(crate) const OP_COLLECTIONS_BIN: u8 = 0x15;
+pub(crate) const OP_SVG_SIMPLE: u8 = 0x16;
 pub(crate) const OP_RAW_JSON: u8 = 0xFE;
 
 thread_local! {
@@ -729,6 +730,15 @@ impl BinOpsBuf {
         self.finish_op();
     }
 
+    pub(crate) fn op_svg_simple(&mut self, id: u32, payload: &[u8]) {
+        self.buf.reserve(9 + payload.len());
+        self.buf.push(OP_SVG_SIMPLE);
+        push_u32(&mut self.buf, id);
+        push_u32(&mut self.buf, payload.len() as u32);
+        self.buf.extend_from_slice(payload);
+        self.finish_op();
+    }
+
     pub(crate) fn op_title(&mut self, title: Option<&str>, edited: bool) {
         let flags = u8::from(title.is_some()) | (u8::from(edited) << 1);
         self.buf.reserve(8 + title.map_or(0, str::len));
@@ -874,7 +884,7 @@ impl BinOpsBuf {
             let op = &self.buf[start..end];
             start = end;
             let keep = match op[0] {
-                OP_FRAME | OP_CONTENT | OP_FIELD_CONTENT | OP_LAYOUT_HITS => false,
+                OP_FRAME | OP_CONTENT | OP_FIELD_CONTENT | OP_LAYOUT_HITS | OP_SVG_SIMPLE => false,
                 OP_PRESENT | OP_PRESENT4 => {
                     if keep_motion {
                         true

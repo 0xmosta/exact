@@ -27,6 +27,9 @@ extension NodeView {
     /// The nearest material around this node, when it is a blur (not glass,
     /// which tints its content itself, nor a CSS backdrop).
     var enclosingBlur: NodeView? {
+        #if os(iOS) || os(tvOS)
+        if let p = presenter, p.materialNodes.isEmpty { return nil }
+        #endif
         var view = superview
         while let v = view {
             if let n = v as? NodeView, n.materialView != nil {

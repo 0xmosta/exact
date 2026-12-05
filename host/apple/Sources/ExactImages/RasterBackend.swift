@@ -547,17 +547,33 @@ final class RasterBackend: @unchecked Sendable {
         wake()
     }
     private func pruneLocked() {
-        sources = sources.filter { $0.value.value != nil }
-        byName = byName.filter { sources[$0.value]?.value != nil }
+        var deadSources = false
+        for box in sources.values where box.value == nil { deadSources = true; break }
+        if deadSources { sources = sources.filter { $0.value.value != nil } }
+        var deadNames = false
+        for id in byName.values where sources[id]?.value == nil { deadNames = true; break }
+        if deadNames { byName = byName.filter { sources[$0.value]?.value != nil } }
     }
     private func pendingMetadataLocked() -> Int {
-        sources.values.compactMap(\.value).filter { $0.metadata == nil && $0.failure == nil }.count
+        var n = 0
+        for box in sources.values {
+            if let s = box.value, s.metadata == nil && s.failure == nil { n += 1 }
+        }
+        return n
     }
     private func ordinaryPendingMetadataLocked() -> Int {
-        sources.values.compactMap(\.value).filter { $0.metadata == nil && $0.failure == nil && !$0.revealAdmitted }.count
+        var n = 0
+        for box in sources.values {
+            if let s = box.value, s.metadata == nil && s.failure == nil && !s.revealAdmitted { n += 1 }
+        }
+        return n
     }
     private func revealPendingMetadataLocked() -> Int {
-        sources.values.compactMap(\.value).filter { $0.metadata == nil && $0.failure == nil && $0.revealAdmitted }.count
+        var n = 0
+        for box in sources.values {
+            if let s = box.value, s.metadata == nil && s.failure == nil && s.revealAdmitted { n += 1 }
+        }
+        return n
     }
     private func retire(_ sources: [RasterSource]) {
         for source in sources { exact_raster_session_retire_generation(id, source.id) }

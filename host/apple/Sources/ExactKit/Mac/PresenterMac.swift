@@ -93,6 +93,7 @@ package final class Presenter {
     let glassGroups = GlassGroups()
     /// Views with an authored offset waiting for their frames.
     var pendingScrolls: Set<UInt32> = []
+    var oneAxisClips: Set<ObjectIdentifier> = []
     /// Scrollers that may owe a re-snap (`settleOwedSnaps`).
     var snapOwed: Set<UInt32> = []
     /// The batch's suppression triggers for scroll anchoring (`ScrollAnchoring.swift`).

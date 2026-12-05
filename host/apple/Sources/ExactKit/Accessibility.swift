@@ -363,9 +363,19 @@ extension NodeView {
         #else
         // UIKit has no property for `aria-required`, `aria-invalid`, `aria-haspopup` or `aria-current` (a button's current is its selected trait, NodeViewIOS).
         let target: UIView = field ?? presenter?.controls.controls[id] ?? textArea as UIView? ?? self
+        let unavailable = disabled || ariaUnavailable
         // Only on change: a set is kept in UIKit's associated object table.
-        if target.accessibilityTraits.contains(.notEnabled) != (disabled || ariaUnavailable) { target.accessibilityTraits.formSymmetricDifference(.notEnabled) }
-        if target.accessibilityHint != description { target.accessibilityHint = description }
+        if target === self {
+            if heldAccessibilityTraits.contains(.notEnabled) != unavailable {
+                accessibilityTraits = heldAccessibilityTraits.symmetricDifference(.notEnabled)
+            }
+            if description != nil || (a11yDirty & A11yDirty.hint) != 0 {
+                if accessibilityHint != description { accessibilityHint = description }
+            }
+        } else {
+            if target.accessibilityTraits.contains(.notEnabled) != unavailable { target.accessibilityTraits.formSymmetricDifference(.notEnabled) }
+            if target.accessibilityHint != description { target.accessibilityHint = description }
+        }
         #endif
         let hasRefs = props["accessibilityActions"] != nil
         if hasRefs || hadFormActionRefs {

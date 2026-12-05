@@ -86,7 +86,7 @@ extension Presenter {
             AriaCarriers.forget(presenter: self)
             scrollers.removeAll()
             subsystemTracked.removeAll()
-            pendingScrolls.removeAll(); snapOwed.removeAll()
+            pendingScrolls.removeAll(); snapOwed.removeAll(); oneAxisClips.removeAll()
             pendingTips.removeAll()
             regionsUntold.removeAll()
             regionMeasures = PositionArea.MeasureCache()

@@ -267,6 +267,7 @@ struct TextRasterJob {
     /// and a shadow cast 512 points to one side about 2 MB.
     static let maxShadowReach: CGFloat = 512
     private static let srgb = CGColorSpace(name: CGColorSpace.sRGB)!
+    private static let deviceGray = CGColorSpaceCreateDeviceGray()
     private static let p3 = CGColorSpace(name: CGColorSpace.displayP3)!
     private static let extended = CGColorSpace(name: CGColorSpace.extendedSRGB)!
     private static let extendedP3 = CGColorSpace(name: CGColorSpace.extendedDisplayP3)!
@@ -350,14 +351,26 @@ struct TextRasterJob {
         let ahead = down ? clip.maxY - port.maxY : port.minY - clip.minY
         return (down ? clip.maxY >= height : clip.minY <= 0) || ahead >= port.height / 2
     }
+    /// Whether `measuredGlyphs` + `color` can render without building another typesetter.
+    static func canUseMeasuredGlyphs(_ glyphs: MeasuredGlyphs, color: CGColor) -> Bool {
+        guard ColorRange.headroom(color) <= 1 else { return false }
+        #if os(iOS) || os(tvOS)
+        guard glyphs.hasColorGlyphs else { return true }
+        #endif
+        guard !ColorRange.needsExtendedComponents(color), let space = color.colorSpace else { return false }
+        if space.model == .monochrome {
+            return color.components?.first.map { (0...1).contains($0) } == true
+        }
+        if let name = space.name, name == CGColorSpace.sRGB || name == CGColorSpace.extendedSRGB {
+            return color.components?.prefix(3).allSatisfy({ (0...1).contains($0) }) == true
+        }
+        return false
+    }
+
     func render(lines reused: [CTLine]? = nil) -> TextRasterImage? {
         if let measuredGlyphs, let measuredColor, !ellipsis, clamped == nil, !justifies, shadow == nil,
-           ColorRange.headroom(measuredColor) <= 1 {
-            #if os(macOS)
-            if !ColorRange.needsExtendedComponents(measuredColor) { return render(measuredGlyphs, color: measuredColor) }
-            #else
+           Self.canUseMeasuredGlyphs(measuredGlyphs, color: measuredColor) {
             return render(measuredGlyphs, color: measuredColor)
-            #endif
         }
         var lines: [CTLine]
         if let reused {
@@ -529,10 +542,14 @@ struct TextRasterJob {
         let h = extent.pixels?.height ?? (frame.height * scale).rounded(.up)
         guard w.isFinite, h.isFinite, w > 0, h > 0, w < CGFloat(Int.max), h < CGFloat(Int.max) else { return nil }
         #if os(iOS) || os(tvOS)
-        // Retain glyph values; UIKit generates coverage when this drawing is shown
-        var out = TextRasterImage(TextDrawing(glyphs.lines, at: positions, frame: frame, scale: scale, color: color, smooths: !antialiased, pixels: CGSize(width: w, height: h)),
-                                  covered: covered.rect)
-        #else
+        if !glyphs.hasColorGlyphs {
+            // Retain glyph values; UIKit generates coverage when this drawing is shown
+            var out = TextRasterImage(TextDrawing(glyphs.lines, at: positions, frame: frame, scale: scale, color: color, smooths: !antialiased, pixels: CGSize(width: w, height: h)),
+                                      covered: covered.rect)
+            out.ink = painted
+            return out
+        }
+        #endif
         // The fast path admits sRGB ink; wide/HDR colors retain the full paint path.
         let width = Int(w), height = Int(h)
         guard let pixels = bitmap(width: width, height: height, space: Self.srgb, headroom: 0, deep: false, paint: { ctx in
@@ -543,6 +560,8 @@ struct TextRasterJob {
             ctx.flush()
         }) else { return nil }
         var out = TextRasterImage(pixels.pixels, frame: frame, covered: covered.rect, headroom: 0)
+        #if os(iOS) || os(tvOS)
+        out.diagnosticFallback = 4
         #endif
         out.ink = painted
         return out
@@ -626,7 +645,7 @@ struct TextRasterJob {
         guard !rowOverflow, !overflow else { return nil }
         return withScratch(bytes) { scratch -> (pixels: Pixels, image: CGImage?)? in
             guard let ctx = CGContext(data: scratch, width: width, height: height, bitsPerComponent: deep ? 16 : 8,
-                                      bytesPerRow: row & ~63, space: alphaOnly ? CGColorSpaceCreateDeviceGray() : space, bitmapInfo: bitmapInfo)
+                                      bytesPerRow: row & ~63, space: alphaOnly ? Self.deviceGray : space, bitmapInfo: bitmapInfo)
             else { return nil }
             paint(ctx)
             guard var image = ctx.makeImage() else { return nil }

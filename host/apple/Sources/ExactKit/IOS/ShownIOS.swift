@@ -27,18 +27,14 @@ enum Shown {
 
 extension Presenter {
     /// `view` is made as a node: a new view, or one lent to another node.
-    func made(_ view: NodeView) {
+    func made(_ view: NodeView, fresh: Bool = false) {
         view.shown = .uncopied
+        if fresh && view.window == nil { return }
         unshown(view)
     }
 
-    /// `view` is not shown by the last frame: made, put in a window, taken
-    /// out of one, or shown again (`isHidden`). Core Animation's next commit
-    /// shows it if it is in a window then, not hidden; one out of a window
-    /// waits for the commit after it moves into one (`didMoveToWindow`).
-    func unshown(_ view: NodeView) {
-        if view.shown == .showed || view.layer.presentation() != nil { view.shown = .unshown }
-        guard view.window != nil else { return }
+    private func enqueueAwaitingFrame(_ view: NodeView) {
+        guard !view.awaitingShown else { return }
         if awaitingFrame.isEmpty {
             // After Core Animation's commit (order 2000000), as `NativeViews.activateAfterCommit`
             // waits for it; exit covers a turn that never waits.
@@ -47,7 +43,19 @@ extension Presenter {
             }
             CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
         }
+        view.awaitingShown = true
         awaitingFrame.append(WeakNodeView(view: view))
+    }
+
+    /// `view` is not shown by the last frame: made, put in a window, taken
+    /// out of one, or shown again (`isHidden`). Core Animation's next commit
+    /// shows it if it is in a window then, not hidden; one out of a window
+    /// waits for the commit after it moves into one (`didMoveToWindow`).
+    func unshown(_ view: NodeView) {
+        if view.shown == .showed { view.shown = .unshown }
+        else if view.shown == .uncopied, view.layer.presentation() != nil { view.shown = .unshown }
+        guard view.window != nil else { return }
+        enqueueAwaitingFrame(view)
     }
 
     /// The turn's views that Core Animation committed in a window, shown:
@@ -62,9 +70,19 @@ extension Presenter {
         let waiting = awaitingFrame
         awaitingFrame = []
         for entry in waiting {
-            guard let view = entry.view, view.shown != .showed, let window = view.window, !view.isHidden else { continue }
-            if Self.committedInPlace(view) { view.shown = .showed }
-            else if window.windowScene != nil, !window.isHidden { unshown(view) }
+            guard let view = entry.view else { continue }
+            view.awaitingShown = false
+            guard view.shown != .showed, let window = view.window, !view.isHidden else { continue }
+            if let pres = view.layer.presentation() {
+                if !pres.isHidden && pres.position == view.layer.position && pres.bounds == view.layer.bounds {
+                    view.shown = .showed
+                } else if window.windowScene != nil, !window.isHidden {
+                    view.shown = .unshown
+                    enqueueAwaitingFrame(view)
+                }
+            } else if window.windowScene != nil, !window.isHidden {
+                enqueueAwaitingFrame(view)
+            }
         }
     }
 
@@ -91,7 +109,15 @@ extension Presenter {
     /// had it hidden, or never had it; a hide lifted before any commit (a
     /// capture's) leaves what showed as it was.
     func shownAgain(_ view: NodeView) {
-        if view.layer.presentation()?.isHidden != false { unshown(view) }
+        if view.shown == .unshown {
+            if view.window != nil { enqueueAwaitingFrame(view) }
+            return
+        }
+        let pres = view.layer.presentation()
+        if pres == nil || pres!.isHidden {
+            if view.shown == .showed || pres != nil { view.shown = .unshown }
+            if view.window != nil { enqueueAwaitingFrame(view) }
+        }
     }
 
     /// Whether the last frame showed `view` where it is: it and every node

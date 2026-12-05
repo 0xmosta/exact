@@ -12,6 +12,9 @@
 //! these properties: it tracks each animation's start and pause, and never
 //! samples it per frame.
 
+#[path = "svg_bin.rs"]
+mod svg_bin;
+
 use super::svg_lower::{specs, specs_in, transition_specs};
 use crate::batch::Batch;
 use crate::style::num;
@@ -71,6 +74,19 @@ pub(crate) fn lowered(box_motion: bool) -> Vec<Property> {
 /// A content box: x, y, width, height.
 type Rect = (f32, f32, f32, f32);
 
+#[derive(Debug, PartialEq)]
+enum SentScene {
+    Empty,
+    Json(String),
+    Simple(Vec<u8>),
+}
+
+impl SentScene {
+    fn clear(&mut self) {
+        *self = Self::Empty;
+    }
+}
+
 /// What the Apple host knows about SVG scenes and lowered animations.
 #[derive(Debug, Default)]
 pub(crate) struct SvgState {
@@ -83,7 +99,7 @@ pub(crate) struct SvgState {
     #[cfg(test)]
     pub(crate) scene_builds: usize,
     /// The last scene sent per `svg`, and its content box.
-    sent: IdMap<ViewId, (String, Rect)>,
+    sent: IdMap<ViewId, (SentScene, Rect)>,
     /// SVG roots whose cost-limit warning was logged during this node's lifetime.
     over_warned: IdSet<ViewId>,
     /// Environment used by the cached scenes, including the window unit basis.
@@ -367,10 +383,27 @@ impl SvgState {
                     notes.push(format!("svg #{root}: {note}"));
                 }
             }
+            if batch.is_binary() {
+                if let Some(bytes) =
+                    svg_bin::try_encode_simple(&resolved, engine, &self.pressable, bx)
+                {
+                    let encoded = SentScene::Simple(bytes);
+                    if self.sent.get(&root).is_none_or(|(s, _)| *s != encoded) {
+                        if let SentScene::Simple(ref bytes) = encoded {
+                            batch.svg_simple(root, bytes);
+                        }
+                        self.sent.insert(root, (encoded, bx));
+                    }
+                    continue;
+                }
+            }
             let scene = serialize(&resolved, engine, &self.pressable, bx);
-            if self.sent.get(&root).is_none_or(|(s, _)| *s != scene) {
-                batch.svg(root, &scene);
-                self.sent.insert(root, (scene, bx));
+            let encoded = SentScene::Json(scene);
+            if self.sent.get(&root).is_none_or(|(s, _)| *s != encoded) {
+                if let SentScene::Json(ref scene) = encoded {
+                    batch.svg(root, scene);
+                }
+                self.sent.insert(root, (encoded, bx));
             }
         }
         notes

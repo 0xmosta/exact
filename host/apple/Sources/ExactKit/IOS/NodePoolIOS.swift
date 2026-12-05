@@ -224,53 +224,42 @@ final class NodePool {
               list.scroll === scroll, presenter.collections.owns(list.id) else { return nil }
         return list
     }
-    /// `view`'s node children, through its logical container (its clip box,
-    /// a glass's content view); nil when the view holds a platform subview
-    /// other than its glyph, material, clip box or extension, which parking
-    /// ends (`recycle`), or a live scroll view.
-    private func children(_ view: NodeView) -> [NodeView]? {
-        guard view.scroll == nil, view.overlay == nil else { return nil }
+    /// Appends `view`'s shape into `out`, its views appended in preorder with a hole (nil) for
+    /// each heavy leaf, which goes to `leaves`; false if it cannot park.
+    private func appendShape(_ view: NodeView, into out: inout String, _ views: inout [NodeView?], _ leaves: inout [NodeView],
+                             _ lists: inout [NodeView]) -> Bool {
+        // An inner list at rest parks with its row; its content is not part
+        // of the row's shape (LLP 1068 §4.2.1).
+        if Self.scrollers.contains(view.kind), view.scroll != nil, !view.swipeOwner {
+            guard !lists.isEmpty || !views.isEmpty, atRest(view) else { return false }
+            views.append(view); lists.append(view)
+            out.append(view.kind); out.append("[]")
+            return true
+        }
+        if Self.leaves.contains(view.kind) {
+            let inside: UIView = view.overlay ?? view
+            guard !inside.subviews.contains(where: { $0 is NodeView }) else { return false }
+            if presenter.controls.parks(view) { views.append(view); out.append(Self.button); return true }
+            views.append(nil); leaves.append(view)
+            out.append(view.kind); out.append("*")
+            return true
+        }
+        guard Self.kinds.contains(view.kind), view.scroll == nil, view.overlay == nil else { return false }
         let container = view.container
         func own(_ sub: UIView) -> Bool {
             sub === view.symbolView || sub === view.materialView || sub === view.clipBox || sub === view.glassGroupView || sub === view.glassSlot
                 || sub === view.textView || sub === view.boxExtension?.view
         }
         if container !== view {
-            guard view.subviews.allSatisfy({ own($0) || ($0 === container) }) else { return nil }
+            guard view.subviews.allSatisfy({ own($0) || ($0 === container) }) else { return false }
         }
-        var out: [NodeView] = []
-        for sub in container.subviews where !(container === view && own(sub)) {
-            guard let child = sub as? NodeView else { return nil }
-            out.append(child)
-        }
-        return out
-    }
-    /// `view`'s shape, its views appended in preorder with a hole (nil) for
-    /// each heavy leaf, which goes to `leaves`; nil if it cannot park.
-    private func shape(_ view: NodeView, _ views: inout [NodeView?], _ leaves: inout [NodeView],
-                       _ lists: inout [NodeView]) -> String? {
-        // An inner list at rest parks with its row; its content is not part
-        // of the row's shape (LLP 1068 §4.2.1).
-        if Self.scrollers.contains(view.kind), view.scroll != nil, !view.swipeOwner {
-            guard !lists.isEmpty || !views.isEmpty, atRest(view) else { return nil }
-            views.append(view); lists.append(view)
-            return view.kind + "[]"
-        }
-        if Self.leaves.contains(view.kind) {
-            let inside: UIView = view.overlay ?? view
-            guard !inside.subviews.contains(where: { $0 is NodeView }) else { return nil }
-            if presenter.controls.parks(view) { views.append(view); return Self.button }
-            views.append(nil); leaves.append(view)
-            return view.kind + "*"
-        }
-        guard Self.kinds.contains(view.kind), let children = children(view) else { return nil }
         views.append(view)
-        var shape = view.kind + "("
-        for child in children {
-            guard let inner = self.shape(child, &views, &leaves, &lists) else { return nil }
-            shape += inner
+        out.append(view.kind); out.append("(")
+        for sub in container.subviews where !(container === view && own(sub)) {
+            guard let child = sub as? NodeView, appendShape(child, into: &out, &views, &leaves, &lists) else { return false }
         }
-        return shape + ")"
+        out.append(")")
+        return true
     }
     /// An inner list that nothing moves: not under the reader's hand,
     /// decelerating or animating, not being corrected, no refresh running,
@@ -330,7 +319,9 @@ final class NodePool {
     /// it is ineligible.
     private func park(_ root: NodeView, under list: NodeView?) -> Bool {
         var views: [NodeView?] = [], leaves: [NodeView] = [], lists: [NodeView] = []
-        guard let shape = shape(root, &views, &leaves, &lists), list == nil || lists.isEmpty else { return false }
+        var shape = ""
+        shape.reserveCapacity(64)
+        guard appendShape(root, into: &shape, &views, &leaves, &lists), list == nil || lists.isEmpty else { return false }
         let destroyed = destroyedIDs()
         guard views.allSatisfy({ $0.map { destroyed.contains($0.id) && recyclable($0) } ?? true }),
               leaves.allSatisfy({ destroyed.contains($0.id) && idle($0) && unhatched($0) }) else { return false }
@@ -559,33 +550,53 @@ final class NodePool {
               list.kind == "list" && presenter.collections.owns(list.id) || inner(up),
               let kind = c.kind[root], !Self.leaves.contains(kind) else { return nil }
         var ids: [UInt32] = [], holes: [String] = []
-        func shape(_ node: UInt32) -> String? {
-            guard let kind = c.kind[node] else { return nil }
+        var key = ""
+        key.reserveCapacity(64)
+        func appendShape(_ node: UInt32) -> Bool {
+            guard let kind = c.kind[node] else { return false }
             ids.append(node)
-            if node != root, inner(node) { return kind + "[]" }
+            if node != root, inner(node) { key.append(kind); key.append("[]"); return true }
             if Self.leaves.contains(kind) {
-                guard c.children[node]?.isEmpty ?? true else { return nil }
-                if c.buttons.contains(node) { return Self.button }
+                guard c.children[node]?.isEmpty ?? true else { return false }
+                if c.buttons.contains(node) { key.append(Self.button); return true }
                 holes.append(kind)
-                return kind + "*"
+                key.append(kind); key.append("*")
+                return true
             }
-            guard Self.kinds.contains(kind) else { return nil }
-            var s = kind + "("
-            for child in c.children[node] ?? [] {
-                guard let inner = shape(child) else { return nil }
-                s += inner
+            guard Self.kinds.contains(kind) else { return false }
+            key.append(kind); key.append("(")
+            if let children = c.children[node] {
+                for child in children {
+                    guard appendShape(child) else { return false }
+                }
             }
-            return s + ")"
+            key.append(")")
+            return true
         }
-        guard let key = shape(root), var trees = parked[key], !trees.isEmpty else { return nil }
-        let images = ids.lazy.compactMap { c.image[$0] }.joined(separator: "|")
+        guard appendShape(root), var trees = parked[key], !trees.isEmpty else { return nil }
+        var images = ""
+        if !c.image.isEmpty {
+            var anyImage = false
+            for nodeID in ids {
+                if let src = c.image[nodeID] {
+                    if anyImage { images.append("|") }
+                    anyImage = true
+                    images.append(src)
+                }
+            }
+        }
         // A card prefers one parked under its own (reused) list view.
-        let here = list.scroll?.content.map(ObjectIdentifier.init)
-        let mine = trees.indices.filter { trees[$0].list != nil && trees[$0].views[0]!.superview.map(ObjectIdentifier.init) == here }
-        // In the order they parked: a list's cards come back where they were.
-        let pick = mine.first { trees[$0].images == images } ?? mine.first
-            ?? trees.lastIndex { $0.images == images } ?? trees.count - 1
-        let tree = trees.remove(at: pick)
+        var pick: Int?
+        if innerCount > 0, let here = list.scroll?.content.map(ObjectIdentifier.init) {
+            var firstMine: Int?
+            for i in trees.indices where trees[i].list != nil && trees[i].views[0]!.superview.map(ObjectIdentifier.init) == here {
+                if firstMine == nil { firstMine = i }
+                if trees[i].images == images { pick = i; break }
+            }
+            if pick == nil { pick = firstMine }
+        }
+        let chosen = pick ?? trees.lastIndex { $0.images == images } ?? trees.count - 1
+        let tree = trees.remove(at: chosen)
         parked[key] = trees.isEmpty ? nil : trees
         roots.remove(ObjectIdentifier(tree.views[0]!)); parkedLayers.remove(ObjectIdentifier(tree.views[0]!.layer)); takes += 1
         if tree.list != nil { innerCount -= 1 } else { count -= 1 }

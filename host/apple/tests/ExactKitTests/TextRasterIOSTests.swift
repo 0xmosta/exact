@@ -1106,5 +1106,88 @@ final class TextRasterIOSTests: XCTestCase {
         XCTAssertFalse(node.textRasterFailed)
         XCTAssertTrue(node.canRasterText)
     }
+
+    func testEmojiMeasuredGlyphsMatchesCTLineDrawPixels() throws {
+        let engine = TextEngine(resolve: { _ in nil })
+        let run = Run(text: "Hello 😍👍🇫🇷 café\nSecond line 🚀", size: 17, weight: 400, family: 0, italic: false, lineHeight: 22, letterSpacing: 0)
+        let spec = Spec(runs: [run], align: 0, lineClamp: 0, color: [17, 27, 33, 255], overflowWrap: 0, direction: 0, whiteSpace: 0, strut: nil)
+        let width: CGFloat = 240
+        let paragraph = engine.paragraph(spec, width: width)
+        let glyphs = try XCTUnwrap(MeasuredGlyphs(paragraph, spec: spec, width: width))
+        XCTAssertTrue(glyphs.hasColorGlyphs, "emoji paragraph should produce MeasuredGlyphs with hasColorGlyphs")
+        let geometry = LineGeometry(paragraph)
+        let source = engine.attributed(spec)
+        let insets = paragraph.insets
+        let box = CGRect(x: 0, y: 0, width: width, height: paragraph.height)
+        let color = TextEngine.color(spec.color).cgColor
+
+        let fastJob = TextRasterJob(source: NSAttributedString(), ranges: geometry.ranges, baselines: geometry.baselines,
+            flush: 0, whiteSpace: 0, justifies: false, insets: LineInsets(),
+            box: box, size: box.size, scale: 2, clip: nil, room: nil,
+            ellipsis: false, crop: true, clamped: nil, shadow: nil, antialiased: false,
+            measuredGlyphs: glyphs, measuredColor: color)
+        let slowJob = TextRasterJob(source: source, ranges: geometry.ranges, baselines: geometry.baselines,
+            flush: 0, whiteSpace: 0, justifies: false, insets: insets,
+            box: box, size: box.size, scale: 2, clip: nil, room: nil,
+            ellipsis: false, crop: true, clamped: nil, shadow: nil, antialiased: false,
+            measuredGlyphs: nil, measuredColor: color)
+
+        let fastImg = try XCTUnwrap(fastJob.render())
+        let slowImg = try XCTUnwrap(slowJob.render())
+        XCTAssertEqual(fastImg.frame, slowImg.frame)
+        guard case .pixels(let fastCG) = fastImg.content, case .pixels(let slowCG) = slowImg.content else {
+            return XCTFail("both emoji rasters should produce RGBA pixels")
+        }
+        XCTAssertEqual(fastCG.width, slowCG.width)
+        XCTAssertEqual(fastCG.height, slowCG.height)
+        func rgba(_ img: CGImage) -> [UInt8] {
+            var buf = [UInt8](repeating: 0, count: img.width * img.height * 4)
+            let ctx = CGContext(data: &buf, width: img.width, height: img.height, bitsPerComponent: 8,
+                                bytesPerRow: img.width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+            ctx.draw(img, in: CGRect(x: 0, y: 0, width: img.width, height: img.height))
+            return buf
+        }
+        let a = rgba(fastCG), b = rgba(slowCG)
+        XCTAssertEqual(a, b, "MeasuredGlyphs RGBA emoji path must be pixel-identical to CTLineDraw")
+    }
+
+    func testParkTextRasterRecyclesInkLayerAndSwitchesBackToBareCoverage() throws {
+        let session = fixture("text-park-ink-layer")
+        defer { session.destroy() }
+        let p = session.presenter
+        let node = try XCTUnwrap(p.views[2])
+        p.apply(wireBatch([
+            ["op": "props", "id": 2, "set": ["text": "Emoji 😍"]],
+            ["op": "frame", "id": 2, "x": 0.0, "y": 0.0, "w": 200.0, "h": 40.0],
+        ]))
+        p.paintVisibleText()
+        p.textRasters.settleVisible([node])
+        let firstInk = try XCTUnwrap(node.textRasterLayer as? InkLayer, "emoji paragraph should use InkLayer")
+        let firstBox = try XCTUnwrap(node.textBoxLayer, "emoji paragraph should use TextBoxLayer")
+        XCTAssertNotNil(firstInk.contents)
+
+        // Parking keeps the InkLayer + TextBoxLayer mounted and only clears contents.
+        node.parkTextRaster()
+        XCTAssertTrue(node.textRasterLayer === firstInk, "parkTextRaster should retain InkLayer")
+        XCTAssertTrue(node.textBoxLayer === firstBox, "parkTextRaster should retain TextBoxLayer")
+        XCTAssertNil(firstInk.contents, "parkTextRaster should release CGImage contents")
+
+        // Reusing for another emoji text reuses the exact InkLayer + TextBoxLayer.
+        p.apply(wireBatch([["op": "props", "id": 2, "set": ["text": "Another 🚀"]]]))
+        p.paintVisibleText()
+        p.textRasters.settleVisible([node])
+        XCTAssertTrue(node.textRasterLayer === firstInk, "emoji reuse should keep the parked InkLayer")
+        XCTAssertTrue(node.textBoxLayer === firstBox, "emoji reuse should keep the parked TextBoxLayer")
+        XCTAssertNotNil(firstInk.contents)
+
+        // Switching from parked InkLayer to single-color text drops the unnecessary TextBoxLayer.
+        node.parkTextRaster()
+        p.apply(wireBatch([["op": "props", "id": 2, "set": ["text": "Plain text"]]]))
+        p.paintVisibleText()
+        p.textRasters.settleVisible([node])
+        XCTAssertTrue(node.textRasterLayer?.delegate is CoverageImageView, "single-color text should switch to CoverageImageView")
+        XCTAssertNil(node.textBoxLayer, "single-color text after parked InkLayer should drop TextBoxLayer")
+    }
 }
 #endif

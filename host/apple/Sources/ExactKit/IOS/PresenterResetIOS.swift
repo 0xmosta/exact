@@ -75,8 +75,9 @@ extension Presenter {
             stickies.reset(); fixedOverlay.reset(); tableGrid.reset(); svg?.reset(); boxAnimations.reset(); boxFilters?.reset(); canvas2d.reset(); glassGroups.reset()
             popoverEvents.reset(); anchorChanges.reset()
 
-            scrollers.removeAll(); pendingScrolls.removeAll(); snapOwed.removeAll(); materialNodes.removeAll(); contextNodes.removeAll(); contextAnchors.removeAll()
+            scrollers.removeAll(); pendingScrolls.removeAll(); snapOwed.removeAll(); materialNodes.removeAll(); oneAxisClips.removeAll(); contextNodes.removeAll(); contextAnchors.removeAll()
             routeBandsRead.removeAll(); sidesHeld = false
+            for entry in awaitingFrame { entry.view?.awaitingShown = false }
             geometryApplied.removeAll(); placedAnew.removeAll(); gridMoved.removeAll(); awaitingFrame.removeAll()
             announcedModal = nil; modalViews.removeAllObjects()
             fieldsWaiting.removeAll(); regionsUntold.removeAll(); regionMeasures = PositionArea.MeasureCache()

@@ -282,6 +282,45 @@ package final class TextAnswers: @unchecked Sendable {
         touch(e)
         return glyphs
     }
+    /// Fetch both line breaks and optional measured glyphs under a single lock and key write.
+    package func takeLayout(hash: Int, key: [UInt8], width: CGFloat, greedy: Bool,
+                            wantGlyphs: Bool, fixedOrigin: Bool) -> (lines: LineGeometry?, glyphs: MeasuredGlyphs?) {
+        let offer = TextAnswerKey.offer(width: width)
+        lock.lock(); defer { lock.unlock() }
+        guard let e = find(hash, key) else { return (nil, nil) }
+        var lines: LineGeometry?
+        var exactIdx: Int?
+        for i in e.offers.indices where e.offers[i].bits == offer {
+            exactIdx = i
+            lines = e.offers[i].lines
+            break
+        }
+        if lines == nil, greedy {
+            if let hit = e.offers.first(where: { $0.lines != nil && Self.offerMatchesGreedy($0, width: width) }) {
+                lines = hit.lines
+            }
+        }
+        var glyphs: MeasuredGlyphs?
+        if wantGlyphs {
+            let idx: Int?
+            if let exact = exactIdx, e.offers[exact].glyphs != nil {
+                idx = exact
+            } else if fixedOrigin {
+                idx = e.offers.firstIndex(where: { $0.glyphs != nil && Self.offerMatchesGreedy($0, width: width) })
+            } else {
+                idx = nil
+            }
+            if let i = idx, let g = e.offers[i].glyphs {
+                if e.glyphBytes == g.bytes { unlinkGlyphs(e) }
+                e.offers[i].glyphs = nil
+                e.glyphBytes -= g.bytes; glyphBytes -= g.bytes
+                e.bytes -= g.bytes; stats.bytes -= g.bytes
+                glyphs = g
+            }
+        }
+        if lines != nil || glyphs != nil { touch(e) }
+        return (lines, glyphs)
+    }
     package func discardGlyphs() {
         lock.lock(); defer { lock.unlock() }
         dropGlyphs()
@@ -362,4 +401,22 @@ package final class TextAnswers: @unchecked Sendable {
         stats = Stats()
     }
     deinit { dropGlyphs(); while let e = oldest { unlink(e); e.chained = nil } }
+}
+
+extension TextEngine {
+    /// Combined lookup of measured line breaks and optional glyphs in one `TextAnswerKey` write
+    /// and one `TextAnswers` lock, avoiding `residency.identity(spec)` when `answers` hits.
+    package func measuredLayout(_ spec: Spec, width: CGFloat, wantGlyphs: Bool = true) -> (lines: LineGeometry?, glyphs: MeasuredGlyphs?) {
+        if let answers {
+            let hash = TextAnswerKey.write(spec, into: &answerKey)
+            let greedy = !spec.balance && spec.lineClamp == 0 && spec.align != 3 && !spec.ellipsis
+            let canGlyphs = wantGlyphs && spec.reusesMeasuredGlyphs
+            let fixedOrigin = !spec.balance && spec.align == 0 && spec.direction == 0 && !spec.natural
+            let hit = answers.takeLayout(hash: hash, key: answerKey, width: width, greedy: greedy,
+                                         wantGlyphs: canGlyphs, fixedOrigin: fixedOrigin)
+            if hit.lines != nil { return hit }
+            return (measuredBreaks(spec, width: width), hit.glyphs)
+        }
+        return (measuredBreaks(spec, width: width), nil)
+    }
 }

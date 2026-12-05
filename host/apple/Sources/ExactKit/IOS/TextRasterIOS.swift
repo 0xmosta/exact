@@ -335,16 +335,16 @@ final class TextRasterizer {
     }
 
     private func jobWithLines(_ node: NodeView, key: TextRasterKey, engine: TextEngine) -> (job: TextRasterJob, lines: [CTLine]?)? {
-        let measured = engine.measuredBreaks(key.spec, width: key.box.width)
-        let paragraph = measured == nil ? node.paragraphLayout() : nil
-        guard let geometry = measured ?? paragraph.map(LineGeometry.init) else { return nil }
-        let glyphs = engine.measuredGlyphs(key.spec, width: key.box.width)
+        let layout = engine.measuredLayout(key.spec, width: key.box.width)
+        let paragraph = layout.lines == nil ? node.paragraphLayout() : nil
+        guard let geometry = layout.lines ?? paragraph.map(LineGeometry.init) else { return nil }
+        let glyphs = layout.glyphs
         let justifies = key.spec.align == 3
         let shadow = key.spec.hdrShadow.map(TextRunShadow.init)
         let measuredColor = TextEngine.color(key.spec.color).cgColor
         // Skip building and copying NSAttributedString and LineInsets when render() takes the MeasuredGlyphs fast path
-        let fastGlyphs = glyphs != nil && !key.spec.ellipsis && geometry.clamped == nil
-            && !justifies && shadow == nil && ColorRange.headroom(measuredColor) <= 1
+        let fastGlyphs = glyphs.map { TextRasterJob.canUseMeasuredGlyphs($0, color: measuredColor) } == true
+            && !key.spec.ellipsis && geometry.clamped == nil && !justifies && shadow == nil
         let copiedSource: NSAttributedString
         let insets: LineInsets
         if fastGlyphs {
@@ -356,7 +356,7 @@ final class TextRasterizer {
             insets = paragraph?.insets ?? LineInsets(key.spec, source: source)
         }
         // The measured glyphs' fast path pairs each of its lines with a baseline, so it takes them all
-        let lines = glyphs == nil ? Self.lines(geometry, in: key) : (geometry.ranges, geometry.baselines)
+        let lines = fastGlyphs ? (geometry.ranges, geometry.baselines) : Self.lines(geometry, in: key)
         let reused: [CTLine]? = !fastGlyphs && key.clip == nil && geometry.clamped == nil && !justifies
             ? paragraph?.lines : nil
         let built = TextRasterJob(source: copiedSource, ranges: lines.0, baselines: lines.1,
@@ -364,7 +364,7 @@ final class TextRasterizer {
             box: key.box, size: key.size, scale: key.scale, clip: key.clip, room: key.room,
             ellipsis: key.spec.ellipsis, crop: true, clamped: geometry.clamped, shadow: shadow,
             antialiased: key.spec.antialiased,
-            measuredGlyphs: glyphs,
+            measuredGlyphs: fastGlyphs ? glyphs : nil,
             measuredColor: measuredColor)
         return (built, reused)
     }
@@ -744,7 +744,11 @@ extension NodeView {
             old.dropTextCast()
             if let view = old.delegate as? CoverageImageView { view.removeFromSuperview() } else { old.removeFromSuperlayer() }
             textRasterLayer = nil
+            if coverage != nil, textBoxLayer != nil, (style["content_transition"]?.string ?? "none") == "none" {
+                removeTextBox()
+            }
         }
+        let createdInk = textRasterLayer == nil
         let ink: CALayer
         let imageView: CoverageImageView?
         if coverage != nil {
@@ -771,9 +775,14 @@ extension NodeView {
             } else if case .pixels(let pixels) = result.content { ink.contents = pixels }
         }
         if Presenter.animationMayBeOpen { UIView.performWithoutAnimation(publishInk) } else { publishInk() }
+        let hadShadow = ink.shadowOpacity != 0
         TextShadowLayer.apply(key.spec.hdrShadow == nil ? key.spec.shadow : nil, to: ink)
-        ink.applyTextRange(headroom: result.headroom, limit: style["dynamic_range_limit"]?.string)
-        ink.applyTextCast(result.cast, headroom: result.castHeadroom, limit: style["dynamic_range_limit"]?.string, rolling: roll)
+        let limit = style["dynamic_range_limit"]?.string
+        if createdInk || result.headroom > 0 || specs?.hasStoredTextHeadroom == true || hadShadow || ink.shadowOpacity != 0 || ink.textCast != nil || limit != nil {
+            ink.applyTextRange(headroom: result.headroom, limit: limit, skipZeroKVC: specs?.hasStoredTextHeadroom != true)
+            if result.headroom > 0 || specs?.hasStoredTextHeadroom == true { textMore.hasStoredTextHeadroom = result.headroom > 0 }
+        }
+        ink.applyTextCast(result.cast, headroom: result.castHeadroom, limit: limit, rolling: roll)
         textRasterLayer = ink
         presenter?.boxFilters?.changed(self)
         switch result.content {
@@ -799,33 +808,50 @@ extension NodeView {
         else { textRasterLayer?.removeFromSuperlayer() }
         textRasterLayer = nil
         removeTextBox()
+        specs?.hasNumeralRoll = false; specs?.hasStoredTextHeadroom = false
         textRaster = nil; textRasterKey = nil; textRasterReady = false; textRasterFailed = false; textRasterSpec = nil
     }
 
     /// Only row recycling keeps the empty UIKit hierarchy; eviction and off-window release still drop it.
     func parkTextRaster() {
-        guard let ink = textRasterLayer, let view = ink.delegate as? CoverageImageView else { return dropTextRaster() }
-        let needsTransaction = ink.animationKeys() != nil || ink.shadowOpacity != 0 || ink.shadowPath != nil || specs?.rasterView?.superview !== self
+        guard let ink = textRasterLayer else { return dropTextRaster() }
+        let view = ink.delegate as? CoverageImageView
+        let recycledBox = view == nil && ink is InkLayer && textBoxLayer != nil && specs?.rasterView != nil
+        guard view != nil || recycledBox else { return dropTextRaster() }
+        let boxNeedsMount = specs?.rasterView != nil
+            && specs?.rasterView?.superview !== self
+            && specs?.rasterView?.superview !== vibrancyView?.contentView
+        let hadShadow = ink.shadowOpacity != 0 || ink.shadowPath != nil
+        let hadCast = ink.textCast != nil
+        let needsTransaction = ink.animationKeys() != nil || hadShadow
+            || boxNeedsMount || (recycledBox && ink.contents != nil)
         if needsTransaction {
             CATransaction.begin()
             CATransaction.setDisableActions(true)
         }
         textBoxLayer?.reset()
         if ink.animationKeys() != nil { ink.removeAllAnimations() }
-        NumeralRoll.forget(ink)
+        NumeralRoll.forget(ink, node: self)
         ink.dropTextCast()
-        if ink.shadowOpacity != 0 || ink.shadowPath != nil { TextShadowLayer.apply(nil, to: ink) }
-        ink.applyTextRange(headroom: 0, limit: nil)
-        if let presenter, presenter.applying {
-            view.needsDeferredClear = true
-            presenter.pool.notePendingClear(view)
+        if hadShadow { TextShadowLayer.apply(nil, to: ink) }
+        if specs?.hasStoredTextHeadroom == true || hadShadow || hadCast {
+            ink.applyTextRange(headroom: 0, limit: nil, skipZeroKVC: specs?.hasStoredTextHeadroom != true)
+            specs?.hasStoredTextHeadroom = false
+        }
+        if let view {
+            if let presenter, presenter.applying {
+                view.needsDeferredClear = true
+                presenter.pool.notePendingClear(view)
+            } else {
+                view.clear()
+            }
         } else {
-            view.clear()
+            ink.contents = nil
         }
         textRaster = nil; textRasterKey = nil; textRasterReady = false; textRasterFailed = false; textRasterSpec = nil
         textMore.rasterCovered = .null; textMore.rasterRoom = .null; textMore.rasterBand = false
         textMore.rasterInk = (.null, .null); textMore.paintedSize = .zero; textMore.rasterFrame = .zero; textMore.rasterScale = 1
-        if specs?.rasterView?.superview !== self { mountTextBox() }
+        if boxNeedsMount { mountTextBox() }
         if needsTransaction { CATransaction.commit() }
         if boxFilter != nil || presenter?.boxFilters != nil { presenter?.boxFilters?.changed(self) }
     }
@@ -1116,8 +1142,8 @@ extension Presenter {
         #endif
         let port = viewport.bounds
         let culls = viewport.clipsToBounds
-        let presentations = surfaces(includingRetiring: true).filter { $0.kind != .document }
-        func presented(_ node: UIView) -> Bool { presentations.contains { node.isDescendant(of: $0.view) } }
+        let presentedViews = presentations(includingRetiring: true)
+        func presented(_ node: UIView) -> Bool { !presentedViews.isEmpty && presentedViews.contains { node.isDescendant(of: $0) } }
         var clips: TextClips?
         defer { textClips = nil }
         var owed = false

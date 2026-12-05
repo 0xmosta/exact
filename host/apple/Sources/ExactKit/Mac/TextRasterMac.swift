@@ -118,9 +118,9 @@ final class TextRasterizer {
 
     private func prepare(_ node: NodeView, key: TextRasterKey) -> TextRasterJob? {
         guard let engine = node.text else { return nil }
-        let measured = engine.measuredBreaks(key.spec, width: key.box.width)
-        let paragraph = measured == nil ? node.paragraphLayout() : nil
-        guard let geometry = measured ?? paragraph.map(LineGeometry.init) else { return nil }
+        let layout = engine.measuredLayout(key.spec, width: key.box.width, wantGlyphs: key.spec.color.count == 4)
+        let paragraph = layout.lines == nil ? node.paragraphLayout() : nil
+        guard let geometry = layout.lines ?? paragraph.map(LineGeometry.init) else { return nil }
         begin(node, key: key)
         let source = paragraph?.shape?.attributed ?? engine.attributed(key.spec)
         return TextRasterJob(source: source.copy() as! NSAttributedString,
@@ -128,7 +128,7 @@ final class TextRasterizer {
                    flush: key.spec.align == 1 ? 0.5 : key.spec.align == 2 ? 1 : 0, whiteSpace: key.spec.whiteSpace, justifies: key.spec.align == 3, insets: paragraph?.insets ?? LineInsets(key.spec, source: source),
                    box: key.box, size: key.size, scale: key.scale, lineScale: engine.lineScale, ellipsis: key.spec.ellipsis, clamped: geometry.clamped,
                    shadow: key.spec.hdrShadow.map(TextRunShadow.init), antialiased: key.spec.antialiased,
-                   measuredGlyphs: key.spec.color.count == 4 ? engine.measuredGlyphs(key.spec, width: key.box.width) : nil,
+                   measuredGlyphs: layout.glyphs,
                    measuredColor: TextEngine.color(key.spec.color).cgColor)
     }
 

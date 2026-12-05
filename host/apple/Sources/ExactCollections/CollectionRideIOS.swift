@@ -73,14 +73,28 @@ extension CollectionHost {
         let horizontal = entry.snapshot.horizontal
         let offset = (horizontal ? scroll.contentOffset.x : scroll.contentOffset.y) - portOrigin(of: scroll, horizontal: horizontal)
         let visible = scroll.bounds
+        let contentView = (scroll as? ScrollView)?.content
+        let scrollVisible = scroll.window != nil && sequence(first: scroll as UIView, next: \.superview).allSatisfy { !$0.isHidden && $0.alpha > 0.01 }
+        let contentVisible = scrollVisible && contentView.map { !$0.isHidden && $0.alpha > 0.01 } ?? false
         var starts: [UInt32: CGFloat] = [:], shown = Set<UInt32>(), parent: UIView?
+        starts.reserveCapacity(entry.snapshot.rows.count)
         func take(_ row: UInt32, _ view: UIView) {
-            starts[row] = start(of: view, in: scroll, horizontal: horizontal) - offset
-            let frame = view.superview === (scroll as? ScrollView)?.content ? view.frame : view.convert(view.bounds, to: scroll)
+            let direct = contentView != nil && view.superview === contentView
+            let frame: CGRect
+            if direct, let contentView {
+                frame = view.frame.offsetBy(dx: contentView.frame.minX - contentView.bounds.minX,
+                                            dy: contentView.frame.minY - contentView.bounds.minY)
+            } else {
+                frame = view.convert(view.bounds, to: scroll)
+            }
+            starts[row] = (horizontal ? frame.minX : frame.minY) - offset
             let overlaps = horizontal ? frame.maxX > visible.minX && frame.minX < visible.maxX : frame.maxY > visible.minY && frame.minY < visible.maxY
+            guard overlaps, (horizontal ? frame.width : frame.height) > 0 else { return }
             // Shown only in a window, it and every view above it unhidden and not clear, as the port's own check reads
-            let drawn = view.window != nil && sequence(first: view, next: \.superview).allSatisfy { !$0.isHidden && $0.alpha > 0.01 }
-            if overlaps, (horizontal ? frame.width : frame.height) > 0, drawn { shown.insert(row) }
+            let drawn = direct
+                ? (contentVisible && !view.isHidden && view.alpha > 0.01)
+                : (view.window != nil && sequence(first: view, next: \.superview).allSatisfy { !$0.isHidden && $0.alpha > 0.01 })
+            if drawn { shown.insert(row) }
         }
         for row in entry.snapshot.rows {
             guard let view = presenter.views[row.view] else { continue }
@@ -95,7 +109,13 @@ extension CollectionHost {
     /// A row's start in the scroll view along the list's axis, where its
     /// layout put it (its layer's model, not a ride under way).
     private func start(of view: UIView, in scroll: UIScrollView, horizontal: Bool) -> CGFloat {
-        let frame = view.superview === (scroll as? ScrollView)?.content ? view.frame : view.convert(view.bounds, to: scroll)
+        let frame: CGRect
+        if let contentView = (scroll as? ScrollView)?.content, view.superview === contentView {
+            frame = view.frame.offsetBy(dx: contentView.frame.minX - contentView.bounds.minX,
+                                        dy: contentView.frame.minY - contentView.bounds.minY)
+        } else {
+            frame = view.convert(view.bounds, to: scroll)
+        }
         return horizontal ? frame.minX : frame.minY
     }
 

@@ -24,6 +24,8 @@ package final class ScrollPump: NSObject, UIScrollViewDelegate {
     /// Seconds a glimpse took per row it built, per list.
     private var glimpseCosts: [UInt32: TimeInterval] = [:]
     private var textPending = false
+    /// Defers intermediate `paintVisibleText` passes inside `scrollViewDidScroll` until `scrolled(_:)` runs once.
+    var deferVisibleTextPaint = false
     private var scrolledWhileApplying = false
     private var refreshingText = false
     private var textQueued = false
@@ -243,7 +245,7 @@ package final class ScrollPump: NSObject, UIScrollViewDelegate {
         // Give pixels to what this frame shows before it commits. Queue a
         // slice only for text within reach or pending rows. Every UIKit
         // offset callback during a fling can otherwise queue another pass.
-        if p.paintVisibleText() { textPending = true }
+        if !deferVisibleTextPaint, p.paintVisibleText() { textPending = true }
         guard textPending || !p.collections.fillPending.isEmpty else { return }
         scheduleAfterScroll()
         start()
@@ -304,7 +306,7 @@ package final class ScrollPump: NSObject, UIScrollViewDelegate {
         // A batch that moved a scroll offset (whose scroll callback was skipped
         // while applying) or moved frames can expose offscreen owed paragraphs;
         // paint what now shows before this frame commits (expo/exact#2471).
-        if (movedOffset || moved), let p = presenter {
+        if (movedOffset || moved), !deferVisibleTextPaint, let p = presenter {
             p.paintVisibleText()
         }
         textPending = true

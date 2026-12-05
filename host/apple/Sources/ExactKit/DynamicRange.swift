@@ -53,7 +53,9 @@ package enum ColorRange {
 
     /// Extended components can encode SDR colors outside the storage gamut.
     static func needsExtendedComponents(_ color: CGColor?) -> Bool {
-        guard let color, let c = color.components, color.colorSpace?.model == .rgb else { return false }
+        guard let color, let space = color.colorSpace, space.model == .rgb,
+              CGColorSpaceUsesExtendedRange(space) || CGColorSpaceUsesITUR_2100TF(space),
+              let c = color.components else { return false }
         return c.prefix(3).contains { $0 < 0 || $0 > 1 }
     }
 
@@ -89,7 +91,9 @@ extension CALayer {
 
     @inline(__always)
     private static func colorHasExtended(_ c: CGColor?) -> Bool {
-        ColorRange.isHDR(c) || ColorRange.needsExtendedComponents(c)
+        guard let c, let space = c.colorSpace,
+              CGColorSpaceUsesExtendedRange(space) || CGColorSpaceUsesITUR_2100TF(space) else { return false }
+        return ColorRange.isHDR(c) || ColorRange.needsExtendedComponents(c)
     }
 
     private func hasExtendedOwnColor() -> Bool {
@@ -156,9 +160,20 @@ extension CALayer {
     static let textHeadroomKey = "exactTextHeadroom"
 
     /// A text raster's layer, and the layer of its HDR `text-shadow` under it.
-    func applyTextRange(headroom: Float? = nil, limit: String?) {
-        if let headroom { setValue(NSNumber(value: headroom), forKey: Self.textHeadroomKey) }
-        let ink = (value(forKey: Self.textHeadroomKey) as? NSNumber)?.floatValue ?? 0
+    func applyTextRange(headroom: Float? = nil, limit: String?, skipZeroKVC: Bool = false) {
+        let ink: Float
+        if let headroom {
+            if headroom > 0 {
+                setValue(NSNumber(value: headroom), forKey: Self.textHeadroomKey)
+            } else if !skipZeroKVC {
+                setValue(nil, forKey: Self.textHeadroomKey)
+            }
+            ink = headroom
+        } else if skipZeroKVC {
+            ink = 0
+        } else {
+            ink = (value(forKey: Self.textHeadroomKey) as? NSNumber)?.floatValue ?? 0
+        }
         let h = max(ink, shadowOpacity > 0 ? ColorRange.headroom(shadowColor) : 0)
         let extended = ink >= 1 || (shadowOpacity > 0 && ColorRange.needsExtendedComponents(shadowColor))
         applyDynamicRange(hdr: h > 1 || extended, headroom: max(1, h), limit: limit)
@@ -256,7 +271,11 @@ extension NodeView {
         #endif
         shadowCaster?.applyColorRange(limit: limit, deep: true)
         insetCaster?.applyColorRange(limit: limit, deep: true)
+        #if os(iOS) || os(tvOS)
+        ink?.applyTextRange(limit: limit, skipZeroKVC: specs?.hasStoredTextHeadroom != true)
+        #else
         ink?.applyTextRange(limit: limit)
+        #endif
         #if os(macOS)
         if textRaster != nil && textRasterOverflowLayer == nil { own?.applyTextRange(limit: limit) }
         #endif
@@ -297,7 +316,7 @@ extension NodeView {
                 }
             }
             for key in Self.drawnColorKeys {
-                if let c = cgColor(key) {
+                if let val = style[key], val.isWideColor, let c = cgColor(key) {
                     h = max(h, ColorRange.headroom(c))
                     if !extended && ColorRange.needsExtendedComponents(c) { extended = true }
                 }

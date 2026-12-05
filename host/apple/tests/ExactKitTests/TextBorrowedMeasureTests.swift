@@ -364,7 +364,8 @@ extension TextGeometryTests {
         var emoji = spec("colour 👩🏽‍💻")
         emoji.strut = emoji.runs[0]
         withBorrowedRequest(emoji) { _ = measurer.measure($0) }
-        XCTAssertNil(painter.measuredGlyphs(emoji, width: 160))
+        let emojiGlyphs = try XCTUnwrap(painter.measuredGlyphs(emoji, width: 160), "color glyphs reuse measured glyphs via RGBA paint")
+        XCTAssertTrue(emojiGlyphs.hasColorGlyphs)
         var arabic = spec("مرحبا، سنلتقي في المحطة غداً.")
         arabic.strut = arabic.runs[0]
         withBorrowedRequest(arabic) { _ = measurer.measure($0) }

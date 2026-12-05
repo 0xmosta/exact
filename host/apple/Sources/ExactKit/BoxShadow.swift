@@ -557,6 +557,10 @@ extension NodeView {
         let previous = clipBox
         #endif
         defer {
+            if let p = presenter {
+                if clipBox != nil && clipsOneAxis { p.oneAxisClips.insert(ObjectIdentifier(self)) }
+                else if !p.oneAxisClips.isEmpty { p.oneAxisClips.remove(ObjectIdentifier(self)) }
+            }
             placeClipBox()
             #if os(iOS) || os(tvOS)
             if previous !== clipBox { presenter?.flats.containerChanged(id) }
@@ -613,6 +617,7 @@ extension NodeView {
     /// Descendant geometry can extend the visible axis without changing this
     /// node's size. Refit each enclosing one-axis clip in the same transaction.
     package func overflowClipGeometryChanged() {
+        if let p = presenter, p.oneAxisClips.isEmpty { return }
         var view = superview
         if clipBox != nil, clipsOneAxis { placeClipBox() }
         while let current = view {

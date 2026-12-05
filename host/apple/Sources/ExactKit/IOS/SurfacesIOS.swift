@@ -29,7 +29,12 @@ extension Presenter {
 
     /// The views of the surfaces beside the document.
     package func presentations(includingRetiring: Bool = false) -> [UIView] {
-        surfaces(includingRetiring: includingRetiring).filter { $0.kind != .document }.map(\.view)
+        var out: [UIView] = []
+        if let search = navigation.searchResultsSurface { out.append(search) }
+        for s in modals.surfaces(includingRetiring: includingRetiring) where s.kind != .document { out.append(s.view) }
+        for s in dialogs.surfaces(includingRetiring: includingRetiring) where s.kind != .document { out.append(s.view) }
+        if !menus.sheetLayers.isEmpty { out.append(contentsOf: menus.sheetLayers) }
+        return out
     }
 
     /// The innermost surface containing a view; the document's scrolling

@@ -53,6 +53,7 @@ final class TextSpecs {
     /// and, while they sit in the view with no box, the box's place and size
     /// they were last placed for (`NodeView.placeTextRaster`).
     var inkFrame = CGRect.zero, placedAt = CGPoint.zero, placedSize = CGSize.zero
+    var hasNumeralRoll = false, hasStoredTextHeadroom = false
     /// What the shown pixels answer for in the paragraph's box, whether they
     /// are a band of it, the ink they were painted from (`TextRasterImage.ink`)
     /// and the room they serve (`TextRasterKey.room`).

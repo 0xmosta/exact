@@ -1090,3 +1090,84 @@ fn resized_svg_reemits_while_sibling_layout_skips_unchanged_svgs() {
     assert_eq!(host.svg.scene_builds, builds_after_boot + 1);
     assert_eq!(scene(&b2)["box"][2], 80.0);
 }
+
+#[test]
+fn simple_svg_uses_binary_op_and_complex_falls_back_to_json() {
+    let simple_app = r##"component App
+  view
+    column
+      svg width=24 height=24 viewBox="0 0 24 24"
+        path d="M2 12L9 19L22 4" fill="none" stroke="#34b7f1" stroke-width=2 stroke-linecap="round" stroke-linejoin="round"
+        circle cx=12 cy=12 r=4 fill="light-dark(#111111, #eeeeee)"
+"##;
+    let plan = contract::compile(simple_app).unwrap().encode();
+    let bytes = {
+        let _wire = crate::batch::bind_binary_wire(true);
+        let (_, reply) = Host::boot(
+            &plan,
+            NoData,
+            Box::new(MonospaceMeasurer::default()),
+            200.,
+            200.,
+        )
+        .unwrap();
+        assert_eq!(reply, "\x1bB");
+        crate::batch::take_binary_wire().expect("binary wire payload")
+    };
+    let ops_offset = u32::from_le_bytes([bytes[2], bytes[3], bytes[4], bytes[5]]) as usize;
+    let ops_slice = &bytes[ops_offset + 4..];
+    assert!(
+        ops_slice.contains(&0x16u8),
+        "simple shape-only SVG should emit OP_SVG_SIMPLE (0x16)"
+    );
+    assert!(
+        !ops_slice.windows(10).any(|w| w == b"{\"op\":\"svg"),
+        "simple SVG should not emit JSON svg op"
+    );
+
+    let complex_app = r##"component App
+  view
+    column
+      svg width=24 height=24 viewBox="0 0 24 24"
+        defs
+          linearGradient id="g"
+            stop offset=0 stop-color="#000"
+            stop offset=1 stop-color="#fff"
+        rect width=24 height=24 fill="url(#g)"
+"##;
+    let complex_plan = contract::compile(complex_app).unwrap().encode();
+    let complex_bytes = {
+        let _wire = crate::batch::bind_binary_wire(true);
+        let (_, reply) = Host::boot(
+            &complex_plan,
+            NoData,
+            Box::new(MonospaceMeasurer::default()),
+            200.,
+            200.,
+        )
+        .unwrap();
+        assert_eq!(reply, "\x1bB");
+        crate::batch::take_binary_wire().expect("binary wire payload")
+    };
+    let cops_offset = u32::from_le_bytes([
+        complex_bytes[2],
+        complex_bytes[3],
+        complex_bytes[4],
+        complex_bytes[5],
+    ]) as usize;
+    assert!(
+        complex_bytes[cops_offset + 4..]
+            .windows(10)
+            .any(|w| w == b"{\"op\":\"svg"),
+        "gradient SVG must fall back to JSON svg op"
+    );
+
+    // Withholding layout geometry strips OP_SVG_SIMPLE just like JSON svg ops.
+    let mut b = {
+        let _wire = crate::batch::bind_binary_wire(true);
+        crate::batch::Batch::new()
+    };
+    b.svg_simple(7, &[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    b.withhold(false);
+    assert!(b.is_empty(), "withhold must drop OP_SVG_SIMPLE");
+}

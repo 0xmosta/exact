@@ -567,31 +567,39 @@ package struct MeasuredGlyphs {
         package let origin: CGFloat
         package let ink: CGRect
         package let box: CGRect
+        package let hasColorGlyphs: Bool
     }
     package let lines: [Line]
+    package let hasColorGlyphs: Bool
     package var bytes: Int { lines.reduce(32) { $0 + $1.bytes } }
     package init?(_ paragraph: Paragraph, spec: Spec, width: CGFloat) {
         guard spec.reusesMeasuredGlyphs, spec.runs.reduce(0, { $0 + $1.text.utf16.count }) <= 1024 else { return nil }
         var lines: [Line] = []
+        var anyColor = false
         for (index, line) in paragraph.lines.enumerated() {
-            guard let glyphs = Line(line, origin: paragraph.origin(index, align: spec.align, width: width)) else { return nil }
+            guard let glyphs = Line(line, origin: paragraph.origin(index, align: spec.align, width: width), allowColorGlyphs: true) else { return nil }
+            if glyphs.hasColorGlyphs { anyColor = true }
             lines.append(glyphs)
         }
         self.lines = lines
+        self.hasColorGlyphs = anyColor
     }
 }
 
 extension MeasuredGlyphs.Line {
     /// A laid-out line's glyph values, its pen at `origin`, without the
     /// runs `paints` leaves out. Nil where CoreText's line drawing differs
-    /// from its glyphs drawn alone: a colour glyph, a run's own text
+    /// from its glyphs drawn alone: a disallowed colour glyph, a run's own text
     /// matrix, or cursive attachment with vertical offsets.
-    package init?(_ line: CTLine, origin: CGFloat, paints: (CTRun) -> Bool = { _ in true }) {
+    package init?(_ line: CTLine, origin: CGFloat, allowColorGlyphs: Bool = false, paints: (CTRun) -> Bool = { _ in true }) {
         var runs: [MeasuredGlyphs.Run] = []
+        var hasColor = false
         for run in CTLineGetGlyphRuns(line) as! [CTRun] where paints(run) {
             let attributes = CTRunGetAttributes(run) as NSDictionary
             let font = attributes[kCTFontAttributeName] as! CTFont
-            guard !CTFontGetSymbolicTraits(font).contains(.traitColorGlyphs), CTRunGetTextMatrix(run).isIdentity else { return nil }
+            let isColor = CTFontGetSymbolicTraits(font).contains(.traitColorGlyphs)
+            guard (allowColorGlyphs || !isColor), CTRunGetTextMatrix(run).isIdentity else { return nil }
+            if isColor { hasColor = true }
             let count = CTRunGetGlyphCount(run)
             var glyphs = [CGGlyph](repeating: 0, count: count)
             var positions = [CGPoint](repeating: .zero, count: count)
@@ -607,7 +615,8 @@ extension MeasuredGlyphs.Line {
         var ascent: CGFloat = 0, descent: CGFloat = 0
         let advance = CGFloat(CTLineGetTypographicBounds(line, &ascent, &descent, nil))
         self.init(runs: runs, origin: origin, ink: CTLineGetBoundsWithOptions(line, .useGlyphPathBounds),
-                  box: CGRect(x: 0, y: -ascent, width: advance, height: ascent + descent))
+                  box: CGRect(x: 0, y: -ascent, width: advance, height: ascent + descent),
+                  hasColorGlyphs: hasColor)
     }
 
     package var bytes: Int {
@@ -621,7 +630,9 @@ extension Spec {
     package var reusesMeasuredGlyphs: Bool {
         lineClamp == 0 && !ellipsis && align != 3 && shadow == nil && runs.allSatisfy {
             $0.opacity.isEmpty && !$0.hidden && !$0.fixedInk && ($0.color == nil || $0.color == color) && $0.decoration.isEmpty
-                && $0.decorationSpec.underline == nil && $0.decorationSpec.strike == nil && $0.background == nil && $0.shadow == nil && $0.stroke == nil && $0.href.isEmpty
+                && $0.decorationSpec.underline == nil && $0.decorationSpec.strike == nil && $0.background == nil
+                && $0.border == nil && $0.outerBackgrounds.isEmpty && $0.box == nil && $0.atomIcon == nil
+                && $0.shadow == nil && $0.stroke == nil && $0.href.isEmpty
         }
     }
 }

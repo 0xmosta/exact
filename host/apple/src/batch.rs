@@ -1326,6 +1326,13 @@ impl Batch {
             .push(format!("{{\"op\":\"svg\",\"id\":{id},\"scene\":{scene}}}"));
     }
 
+    /// Binary `OP_SVG_SIMPLE` op for a static shape-only SVG scene.
+    pub(crate) fn svg_simple(&mut self, id: u32, payload: &[u8]) {
+        if let OpsBuf::Binary(b) = &mut self.ops {
+            b.op_svg_simple(id, payload);
+        }
+    }
+
     /// `{"op":"animations","id":…,"specs":[…]}`: a view's Core Animation
     /// specs for its CSS animations (LLP 1055 D7); `[]` removes them.
     pub fn animations(&mut self, id: u32, specs: &str) {
