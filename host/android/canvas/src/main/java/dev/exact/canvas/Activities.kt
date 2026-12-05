@@ -237,7 +237,7 @@ object Activities {
         val command = data["exact_activity"]?.takeIf { it == "update" || it == "end" } ?: return false
         val app = context.applicationContext
         if (rows(app).values.none { it.push }) return false
-        val id = data["id"]?.takeIf(::isSafeActivityId) ?: return true
+        val id = data["id"]?.takeIf(ActivityStyles::isSafeActivityId) ?: return true
         val pushToken = data["token"]?.takeIf { it.isNotEmpty() && it.length <= 256 } ?: return true
         val rawSeq = data["seq"]
         val pushSeq = if (rawSeq != null) {
@@ -310,7 +310,7 @@ object Activities {
         intent.removeExtra(INSTANCE)
         intent.removeExtra(ENDED)
         intent.removeExtra(POST)
-        if (!isValidInstance(inst)) return false
+        if (!ActivityStyles.isValidInstance(inst)) return false
         val now = System.currentTimeMillis()
         // Reject expired kept-ended taps directly from the intent extra even if the process died before settle wrote meta.
         if (intentEnded != 0L && now >= intentEnded) return false
@@ -410,7 +410,7 @@ object Activities {
                 val raw = parsedState ?: return
                 if (pushShape != null && pushShape != expectedShape) return
                 if (!ActivityStyles.conformsSchema(raw, pinnedSchema)) return
-                val state = sanitizeRemoteState(row, raw, pinnedSchema) ?: return
+                val state = ActivityStyles.sanitizeRemoteState(row, raw, pinnedSchema) ?: return
                 val alert = data["alert"]?.takeIf { it.isNotEmpty() }
                 val stale = data["stale"]?.toLongOrNull()
                 val nextMeta = if (pushSeq != null) baseMeta.copy(seq = pushSeq) else baseMeta
@@ -424,7 +424,7 @@ object Activities {
                 val state = if (parsedState != null) {
                     if (pushShape != null && pushShape != expectedShape) return
                     if (!ActivityStyles.conformsSchema(parsedState, pinnedSchema)) return
-                    sanitizeRemoteState(row, parsedState, pinnedSchema) ?: return
+                    ActivityStyles.sanitizeRemoteState(row, parsedState, pinnedSchema) ?: return
                 } else {
                     (pendingOp?.stateJson ?: meta.pendingPosts.lastOrNull()?.stateJson ?: states(app).getString(id, null))
                         ?.let { runCatching { JSONObject(it) }.getOrNull() } ?: return
@@ -441,19 +441,6 @@ object Activities {
         }
         val op = pending[id] ?: return
         settlePush(app, id, op, SHOWN_TRIES)
-    }
-
-    /** Strip any `app:/` `largeIcon` supplied by a remote push before persisting state so a later local update/end
-     * reusing reported state can never open app storage from an untrusted remote path; re-validates against [schema]. */
-    private fun sanitizeRemoteState(row: Row, state: JSONObject, schema: JSONObject?): JSONObject? {
-        val field = row.largeIcon ?: return state
-        val value = state.optNullable(field) as? String ?: return state
-        if (!value.trimStart().startsWith("app:/")) return state
-        val sanitized = JSONObject(state.toString()).apply {
-            if (ActivityStyles.schemaFieldAllowsNull(schema, field)) put(field, JSONObject.NULL) else put(field, "")
-        }
-        if (schema != null && !ActivityStyles.conformsSchema(sanitized, schema)) return null
-        return sanitized
     }
 
     /** Receives swipe-away (`deleteIntent`) and explicit dismiss action buttons to clean up immediately. */
@@ -565,10 +552,23 @@ object Activities {
     }
 
     /** In front again, or the shade closed over the app: the person may have dismissed an activity or changed what
-     * Settings allows. */
+     * Settings allows. Also runs when no mappings remain so surviving pre-upgrade notifications can be enumerated or cleaned up. */
     fun resumed() {
         val context = application ?: return
-        if (rows(context).isNotEmpty()) report(context)
+        if (rows(context).isNotEmpty() || hasSurvivingState(context)) report(context)
+    }
+
+    private fun hasSurvivingState(context: Context): Boolean {
+        if (pending.isNotEmpty() || states(context).all.isNotEmpty()) return true
+        if (metaPrefs(context).all.keys.any { !it.startsWith("_") }) return true
+        val active = runCatching { manager(context).activeNotifications }.getOrNull() ?: return false
+        return active.any { posted ->
+            val extras = posted.notification.extras
+            (posted.id == ID && (ActivityStyles.isValidInstance(extras.getString(INSTANCE)) ||
+                posted.notification.group?.startsWith(GROUP_PREFIX) == true ||
+                extras.containsKey(KIND) || extras.containsKey(POST))) ||
+                (posted.id == SUMMARY && posted.notification.group?.startsWith(GROUP_PREFIX) == true)
+        }
     }
 
     private fun JSONArray.optNullable(i: Int): Any? = if (i >= length() || isNull(i)) null else get(i)
@@ -577,15 +577,6 @@ object Activities {
 
     private fun JSONObject.optNonEmptyString(key: String): String? =
         (optNullable(key) as? String)?.takeIf { it.isNotEmpty() }
-
-    private fun isSafeActivityId(id: String): Boolean =
-        id.isNotEmpty() && id.length <= 128 && id.all {
-            it in 'A'..'Z' || it in 'a'..'z' || it in '0'..'9' || it == '.' || it == '_' || it == ':' || it == '-'
-        }
-
-    private fun isSafeAppPath(url: String): Boolean =
-        url.startsWith("/") && !url.startsWith("//") && url.any { !it.isWhitespace() } &&
-            url.none { it.isISOControl() || it == '\u2028' || it == '\u2029' }
 
     private fun manager(context: Context) = context.getSystemService(NotificationManager::class.java)!!
 
@@ -602,17 +593,14 @@ object Activities {
         is AssetRoot.ResolvedRoot.Unknown -> null
     }
 
-    private fun isValidInstance(inst: String?): Boolean =
-        !inst.isNullOrEmpty() && runCatching {
-            UUID.fromString(inst).toString().equals(inst, ignoreCase = true)
-        }.getOrDefault(false)
-
     private fun writeMeta(context: Context, id: String, meta: ActivityStyles.ActivityMeta, sync: Boolean = false): Boolean {
+        if (id.startsWith("_")) return false
         val edit = metaPrefs(context).edit().putString(id, ActivityStyles.encodeMeta(meta))
         return if (sync) edit.commit() else { edit.apply(); true }
     }
 
     private fun readMeta(context: Context, id: String, expectedInstance: String?): ActivityStyles.ActivityMeta? {
+        if (id.startsWith("_")) return null
         val raw = metaPrefs(context).getString(id, null) ?: return null
         return ActivityStyles.decodeMeta(raw, expectedInstance)
     }
@@ -702,22 +690,14 @@ object Activities {
             val tag = posted.tag ?: continue
             if (posted.id == ID) {
                 val inst = posted.notification.extras.getString(INSTANCE)
-                if (isValidInstance(inst)) add("$tag:$inst")
+                if (ActivityStyles.isValidInstance(inst)) add("$tag:$inst")
             }
         }
     }
 
-    private fun trimDismissed(set: Set<String>, activeKeys: Set<String>): List<String> =
-        if (set.size > MAX_PERSISTED_DISMISSED) {
-            val pinned = set.filter { it in activeKeys }
-            val extra = set.filter { it !in activeKeys }
-            pinned + extra.takeLast((MAX_PERSISTED_DISMISSED - pinned.size).coerceAtLeast(0))
-        } else {
-            set.toList()
-        }
-
     private fun writeDismissedSet(context: Context, set: Set<String>, activeKeys: Set<String> = activeInstanceKeys(context)) {
-        metaPrefs(context).edit().putString(META_DISMISSED, JSONArray(trimDismissed(set, activeKeys)).toString()).apply()
+        val trimmed = ActivityStyles.trimDismissed(set, activeKeys, MAX_PERSISTED_DISMISSED)
+        metaPrefs(context).edit().putString(META_DISMISSED, JSONArray(trimmed).toString()).apply()
     }
 
     private fun markDismissed(context: Context, id: String, instance: String) {
@@ -726,28 +706,33 @@ object Activities {
         if (set.add("$id:$instance")) writeDismissedSet(context, set)
     }
 
-    private fun dismissAndForgetSync(context: Context, id: String, instance: String): Boolean {
+    /** Durably record dismissal and remove metadata/state before cancellation; throws [Refused] on commit failure. */
+    private fun dismissAndForgetSync(context: Context, id: String, instance: String) {
         val mPrefs = metaPrefs(context)
         val sPrefs = states(context)
-        val prevMeta = mPrefs.getString(id, null)
+        val metaKey = !id.startsWith("_")
+        val prevMeta = if (metaKey) mPrefs.getString(id, null) else null
         val prevDismissed = mPrefs.getString(META_DISMISSED, null)
         val prevState = sPrefs.getString(id, null)
         val set = readDismissedSet(context)
-        val metaEdit = mPrefs.edit().remove(id)
+        val metaEdit = mPrefs.edit().apply { if (metaKey) remove(id) }
         if (instance.isNotEmpty() && set.add("$id:$instance")) {
-            metaEdit.putString(META_DISMISSED, JSONArray(trimDismissed(set, activeInstanceKeys(context))).toString())
+            val trimmed = ActivityStyles.trimDismissed(set, activeInstanceKeys(context), MAX_PERSISTED_DISMISSED)
+            metaEdit.putString(META_DISMISSED, JSONArray(trimmed).toString())
         }
         val metaOk = metaEdit.commit()
-        val stateOk = sPrefs.edit().remove(id).commit()
-        if (!metaOk || !stateOk) {
-            mPrefs.edit().apply {
-                if (prevMeta != null) putString(id, prevMeta) else remove(id)
+        val stateOk = metaOk && sPrefs.edit().remove(id).commit()
+        if (!stateOk) {
+            val restoreMeta = mPrefs.edit().apply {
+                if (metaKey) { if (prevMeta != null) putString(id, prevMeta) else remove(id) }
                 if (prevDismissed != null) putString(META_DISMISSED, prevDismissed) else remove(META_DISMISSED)
-            }.apply()
-            sPrefs.edit().apply { if (prevState != null) putString(id, prevState) else remove(id) }.apply()
-            return false
+            }
+            if (metaOk) restoreMeta.commit() else restoreMeta.apply()
+            if (metaOk) {
+                sPrefs.edit().apply { if (prevState != null) putString(id, prevState) else remove(id) }.apply()
+            }
+            throw Refused("could not persist end of activity $id")
         }
-        return true
     }
 
     private fun isDismissedInstance(context: Context, id: String, instance: String?): Boolean =
@@ -755,7 +740,7 @@ object Activities {
 
     private fun forget(context: Context, id: String) {
         states(context).edit().remove(id).apply()
-        metaPrefs(context).edit().remove(id).apply()
+        if (!id.startsWith("_")) metaPrefs(context).edit().remove(id).apply()
     }
 
     private fun rawActive(context: Context, id: String) =
@@ -764,7 +749,7 @@ object Activities {
     private fun active(context: Context, id: String) =
         rawActive(context, id)?.takeIf {
             val inst = it.notification.extras.getString(INSTANCE)
-            isValidInstance(inst) && !isDismissedInstance(context, id, inst)
+            ActivityStyles.isValidInstance(inst) && !isDismissedInstance(context, id, inst)
         }
 
     private fun cancelTapIntents(id: String) {
@@ -930,9 +915,7 @@ object Activities {
                         !isDismissedInstance(context, id, it.instance)
                 }?.instance
                 ?: throw Refused("no activity $id: it ended, or the person dismissed it")
-            if (!dismissAndForgetSync(context, id, inst)) {
-                throw Refused("could not persist end of activity $id")
-            }
+            dismissAndForgetSync(context, id, inst)
             pending[id] = Pending(nextMark(), null)
             cancel(context, id)
             return id
@@ -1153,7 +1136,7 @@ object Activities {
                 dismissBroadcast(context, id, ACTION_DISMISS, "action/$index", instance)
             } else {
                 val targetUrl = action.url ?: text(action.urlField) ?: continue
-                if (!isSafeAppPath(targetUrl)) continue
+                if (!ActivityStyles.isSafeAppPath(targetUrl)) continue
                 tapIntent(context, id, targetUrl, instance, "action/$index", requireUrl = true, ended = ended, mark = mark) ?: continue
             }
             val actionIcon = action.icon?.takeIf { it.startsWith("symbol:") }?.let {
@@ -1225,7 +1208,7 @@ object Activities {
         ended: Long? = null,
         mark: Long = 0L,
     ): PendingIntent? {
-        val intent = if (!url.isNullOrEmpty() && isSafeAppPath(url)) {
+        val intent = if (!url.isNullOrEmpty() && ActivityStyles.isSafeAppPath(url)) {
             Activations.intent(context, "activities", "navigate", JSONArray(), url)
         } else if (requireUrl) {
             return null
@@ -1337,13 +1320,13 @@ object Activities {
             val tag = posted.tag ?: continue
             if (posted.id == ID) {
                 val inst = posted.notification.extras.getString(INSTANCE)
-                if (isValidInstance(inst)) {
+                if (ActivityStyles.isValidInstance(inst)) {
                     activeKeys.add("$tag:$inst")
                 } else if (pending[tag] == null) {
                     val extras = posted.notification.extras
                     val owned = posted.notification.group?.startsWith(GROUP_PREFIX) == true ||
                         extras.containsKey(KIND) || extras.containsKey(POST) ||
-                        states.contains(tag) || metaStore.contains(tag)
+                        states.contains(tag) || (!tag.startsWith("_") && metaStore.contains(tag))
                     if (owned) {
                         cancel(context, tag)
                         forget(context, tag)
@@ -1360,10 +1343,22 @@ object Activities {
             emptySet()
         }
 
+        // Cancel any still-posted child matching a durable dismissal (e.g. crash between dismissAndForgetSync and cancel)
+        // so a summary-less ongoing child is never stranded in the shade.
+        for (posted in active) {
+            val tag = posted.tag ?: continue
+            if (posted.id == ID && pending[tag] == null) {
+                val inst = posted.notification.extras.getString(INSTANCE)
+                if (ActivityStyles.isValidInstance(inst) && "$tag:$inst" in dismissedKeys) {
+                    cancel(context, tag)
+                }
+            }
+        }
+
         val shown = active.filter { posted ->
             val tag = posted.tag
             val inst = posted.notification.extras.getString(INSTANCE)
-            posted.id == ID && tag != null && isValidInstance(inst) &&
+            posted.id == ID && tag != null && ActivityStyles.isValidInstance(inst) &&
                 (pending[tag] == null || pending[tag]?.extras != null) &&
                 "$tag:$inst" !in dismissedKeys
         }

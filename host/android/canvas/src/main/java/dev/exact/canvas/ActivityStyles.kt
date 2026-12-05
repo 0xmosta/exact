@@ -14,6 +14,7 @@ import org.xmlpull.v1.XmlPullParser
 import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
 import java.nio.file.Files
+import java.util.UUID
 import kotlin.math.roundToInt
 
 /**
@@ -574,6 +575,42 @@ internal object ActivityStyles {
             kind = optNonEmptyString(obj, "kind"),
         )
     }
+
+    internal fun isSafeActivityId(id: String): Boolean =
+        id.isNotEmpty() && id.length <= 128 && id.all {
+            it in 'A'..'Z' || it in 'a'..'z' || it in '0'..'9' || it == '.' || it == '_' || it == ':' || it == '-'
+        }
+
+    internal fun isSafeAppPath(url: String): Boolean =
+        url.startsWith("/") && !url.startsWith("//") && url.any { !it.isWhitespace() } &&
+            url.none { it.isISOControl() || it == '\u2028' || it == '\u2029' }
+
+    internal fun isValidInstance(inst: String?): Boolean =
+        !inst.isNullOrEmpty() && runCatching {
+            UUID.fromString(inst).toString().equals(inst, ignoreCase = true)
+        }.getOrDefault(false)
+
+    /** Strip any `app:/` `largeIcon` supplied by a remote push before persisting state so a later local update/end
+     * reusing reported state can never open app storage from an untrusted remote path; re-validates against [schema]. */
+    internal fun sanitizeRemoteState(row: Activities.Row, state: JSONObject, schema: JSONObject?): JSONObject? {
+        val field = row.largeIcon ?: return state
+        val value = if (!state.has(field) || state.isNull(field)) null else state.get(field) as? String
+        if (value == null || !value.trimStart().startsWith("app:/")) return state
+        val sanitized = JSONObject(state.toString()).apply {
+            if (schemaFieldAllowsNull(schema, field)) put(field, JSONObject.NULL) else put(field, "")
+        }
+        if (schema != null && !conformsSchema(sanitized, schema)) return null
+        return sanitized
+    }
+
+    internal fun trimDismissed(set: Set<String>, activeKeys: Set<String>, maxSize: Int): List<String> =
+        if (set.size > maxSize) {
+            val pinned = set.filter { it in activeKeys }
+            val extra = set.filter { it !in activeKeys }
+            pinned + extra.takeLast((maxSize - pinned.size).coerceAtLeast(0))
+        } else {
+            set.toList()
+        }
 
     internal fun parseRows(text: String): Map<String, Activities.Row> {
         val list = JSONArray(text)

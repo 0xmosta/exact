@@ -12,6 +12,8 @@ pub(super) struct Activities {
     started: bool,
     loading: bool,
     linked: bool,
+    cleanup: bool,
+    read: bool,
 }
 impl Default for Activities {
     fn default() -> Self {
@@ -21,6 +23,8 @@ impl Default for Activities {
             started: false,
             loading: false,
             linked: false,
+            cleanup: false,
+            read: false,
         }
     }
 }
@@ -66,6 +70,17 @@ impl<D: DataSource> Runner<D> {
         self.replace_activities(next)
     }
 
+    /// Allow a shell whose current bake maps no Android activities to enumerate
+    /// and immediately end surviving pre-upgrade notifications while keeping
+    /// `linked` false.
+    pub fn link_activities_cleanup(&mut self) {
+        self.activities.cleanup = true;
+        if self.activities.read && !self.activities.started && !self.activities.loading {
+            self.activities.demanded = true;
+            self.activities.loading = true;
+        }
+    }
+
     /// A failed load is recorded by the host; the next demand may retry it.
     pub fn activities_failed(&mut self) {
         self.activities.started = false;
@@ -85,7 +100,11 @@ impl<D: DataSource> Runner<D> {
             ));
         }
         let value = decode(&self.plan, row.ty, &self.activities.snapshot).ok_or_else(|| DataError::BadArguments("exactActivities answers {linked: bool, activities: Activity[], frequentPushesEnabled: bool, canPostPromotedNotifications: bool, pushToStartToken: option<string>, pushToStartActivities: PushStartActivity[]}; Activity has id, kind, state (JSON string), activityState, token (option<string>), promoted (bool)".into()))?;
-        if self.activities.linked && !self.activities.started && !self.activities.loading {
+        self.activities.read = true;
+        if (self.activities.linked || self.activities.cleanup)
+            && !self.activities.started
+            && !self.activities.loading
+        {
             self.activities.demanded = true;
             self.activities.loading = true;
         }
@@ -154,7 +173,10 @@ impl<D: DataSource> Runner<D> {
         source: &str,
         args: &[Value],
     ) -> Result<Answer, DataError> {
-        if !self.activities.linked {
+        let immediate_cleanup = self.activities.cleanup
+            && source == "endActivity"
+            && args.get(2).and_then(Value::as_str) == Some("immediate");
+        if !self.activities.linked && !immediate_cleanup {
             return Err(DataError::Unavailable(format!(
                 "{source} is not linked into this artifact"
             )));

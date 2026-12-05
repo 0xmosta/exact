@@ -16,17 +16,24 @@ pub(super) fn mapped(compat: &str) -> bool {
 }
 
 impl<D: DataSource> Presenter<D> {
-    /// Link the sends once a shell serves requests (Android's reader) and
-    /// the bake mapped an activity. Each boot and reload asks again, since
-    /// the runner it links is new.
+    /// Link the sends once a shell serves requests (Android's reader). When
+    /// the bake mapped an activity, all sends are linked; when an upgrade
+    /// removed the last Android mapping, the shell still enumerates and
+    /// immediately ends surviving pre-upgrade notifications while `linked`
+    /// stays `false`. Each boot and reload asks again, since the runner it
+    /// links is new.
     pub(super) fn link_activities(&mut self) {
-        if !self.has_shell() || !mapped(&self.compat) {
+        if !self.has_shell() {
             return;
         }
-        if let Some(e) = self.host.link_activities() {
-            self.host.log(&e);
+        if mapped(&self.compat) {
+            if let Some(e) = self.host.link_activities() {
+                self.host.log(&e);
+            }
+        } else {
+            self.host.runner_mut().link_activities_cleanup();
         }
-        // Linking answers the source again, which demands the list: this
+        // Linking or cleanup answers the source, which demands the list: this
         // commit was the host's, so no presenter turn takes the demand.
         if self.host.runner_mut().take_activities_demand() {
             self.request(requests::Request::Activity(r#"{"enumerate":true}"#.into()));
