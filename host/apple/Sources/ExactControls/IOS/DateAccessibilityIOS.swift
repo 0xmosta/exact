@@ -11,6 +11,7 @@ import ExactKit
 /// author's placeholder or none, and activating it activates that element,
 /// which opens the calendar or wheel; where that element leaves activation
 /// to VoiceOver, VoiceOver taps its activation point, on UIKit's content.
+/// Activating one of an empty date opens Exact's calendar instead (`openEmpty`).
 final class EmptyDateElement: UIAccessibilityElement, InspectionOwned {
     private(set) weak var native: NSObject?
     private weak var picker: BoundDatePicker?
@@ -41,7 +42,10 @@ final class EmptyDateElement: UIAccessibilityElement, InspectionOwned {
     }
     override var accessibilityIdentifier: String? { get { (native as? UIAccessibilityIdentification)?.accessibilityIdentifier } set {} }
     override var accessibilityCustomActions: [UIAccessibilityCustomAction]? { get { native?.accessibilityCustomActions } set {} }
-    override func accessibilityActivate() -> Bool { ExactSession.personAct(at: native as? UIView) { native?.accessibilityActivate() ?? false } }
+    override func accessibilityActivate() -> Bool {
+        if let picker, picker.opensCalendar { return ExactSession.personAct(at: picker) { picker.openEmpty() } }
+        return ExactSession.personAct(at: native as? UIView) { native?.accessibilityActivate() ?? false }
+    }
 }
 
 #endif
