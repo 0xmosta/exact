@@ -479,4 +479,146 @@ internal object ActivityStyles {
         }
         return null
     }
+
+    internal data class PendingPost(
+        val mark: Long,
+        val stateJson: String,
+        val seq: Long?,
+        val ended: Boolean,
+        val endedUntil: Long?,
+        val wallMs: Long = 0L,
+    )
+
+    internal data class ActivityMeta(
+        val instance: String,
+        val token: String?,
+        val root: String?,
+        val shape: String?,
+        val seq: Long?,
+        val ended: Boolean = false,
+        val endedUntil: Long? = null,
+        val schemaJson: String? = null,
+        val pendingPosts: List<PendingPost> = emptyList(),
+        val pendingStartAtMs: Long = 0L,
+    )
+
+    internal fun encodeMeta(meta: ActivityMeta): String = JSONObject()
+        .put("instance", meta.instance)
+        .apply {
+            if (meta.token != null) put("token", meta.token)
+            if (meta.root != null) put("root", meta.root)
+            if (meta.shape != null) put("shape", meta.shape)
+            if (meta.seq != null) put("seq", meta.seq)
+            if (meta.ended) put("ended", true)
+            if (meta.endedUntil != null) put("endedUntil", meta.endedUntil)
+            if (meta.schemaJson != null) put("schema", meta.schemaJson)
+            if (meta.pendingStartAtMs > 0L) put("startedAt", meta.pendingStartAtMs)
+            if (meta.pendingPosts.isNotEmpty()) {
+                val arr = JSONArray()
+                for (p in meta.pendingPosts) {
+                    arr.put(
+                        JSONObject()
+                            .put("mark", p.mark)
+                            .put("state", p.stateJson)
+                            .apply {
+                                if (p.seq != null) put("seq", p.seq)
+                                if (p.ended) put("ended", true)
+                                if (p.endedUntil != null) put("endedUntil", p.endedUntil)
+                                if (p.wallMs > 0L) put("at", p.wallMs)
+                            },
+                    )
+                }
+                put("pendingPosts", arr)
+            }
+        }
+        .toString()
+
+    private fun JSONObject.optNonEmpty(key: String): String? =
+        if (!has(key) || isNull(key)) null else (get(key) as? String)?.takeIf { it.isNotEmpty() }
+
+    internal fun decodeMeta(raw: String, expectedInstance: String?): ActivityMeta? {
+        val obj = runCatching { JSONObject(raw) }.getOrNull() ?: return null
+        val instance = obj.optNonEmpty("instance") ?: return null
+        if (!expectedInstance.isNullOrEmpty() && instance != expectedInstance) return null
+        val optLong = { src: JSONObject, key: String ->
+            if (src.has(key) && !src.isNull(key)) runCatching { src.getLong(key) }.getOrNull() else null
+        }
+        val pendingList = ArrayList<PendingPost>()
+        obj.optJSONArray("pendingPosts")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val p = arr.optJSONObject(i) ?: continue
+                val pMark = optLong(p, "mark") ?: continue
+                val pState = p.optNonEmpty("state") ?: continue
+                pendingList.add(
+                    PendingPost(
+                        mark = pMark,
+                        stateJson = pState,
+                        seq = optLong(p, "seq"),
+                        ended = p.optBoolean("ended", false),
+                        endedUntil = optLong(p, "endedUntil"),
+                        wallMs = p.optLong("at", 0L),
+                    ),
+                )
+            }
+        }
+        return ActivityMeta(
+            instance = instance,
+            token = obj.optNonEmpty("token"),
+            root = obj.optNonEmpty("root"),
+            shape = obj.optNonEmpty("shape"),
+            seq = optLong(obj, "seq"),
+            ended = obj.optBoolean("ended", false),
+            endedUntil = optLong(obj, "endedUntil"),
+            schemaJson = obj.optNonEmpty("schema"),
+            pendingPosts = pendingList,
+            pendingStartAtMs = obj.optLong("startedAt", 0L),
+        )
+    }
+
+    internal fun parseRows(text: String): Map<String, Activities.Row> {
+        val list = JSONArray(text)
+        return (0 until list.length()).associate { i ->
+            val row = list.getJSONObject(i)
+            val android = row.getJSONObject("android")
+            val field = { key: String -> android.optNonEmpty(key) }
+            val kind = row.getString("kind")
+            val actionsArray = android.optJSONArray("actions")
+            val actions = if (actionsArray == null) emptyList() else List(minOf(3, actionsArray.length())) { j ->
+                val a = actionsArray.getJSONObject(j)
+                Activities.Action(
+                    title = a.getString("title"),
+                    url = a.optNonEmpty("url"),
+                    urlField = a.optNonEmpty("urlField"),
+                    dismiss = a.optBoolean("dismiss", false),
+                    icon = a.optNonEmpty("icon"),
+                )
+            }
+            kind to Activities.Row(
+                kind = kind,
+                channel = field("channel") ?: Channels.DEFAULT,
+                title = android.getString("title"),
+                text = field("text"),
+                progress = field("progress"),
+                chip = field("chip"),
+                time = field("when"),
+                subText = field("subText"),
+                indeterminate = field("indeterminate"),
+                segments = field("segments"),
+                points = field("points"),
+                metrics = field("metrics"),
+                url = field("url"),
+                largeIcon = field("largeIcon"),
+                category = field("category"),
+                chronometer = field("chronometer") ?: "auto",
+                visibility = field("visibility") ?: "private",
+                styledByProgress = android.optBoolean("styledByProgress", true),
+                icon = field("icon"),
+                trackerIcon = field("trackerIcon"),
+                startIcon = field("startIcon"),
+                endIcon = field("endIcon"),
+                actions = actions,
+                push = row.optBoolean("push", false),
+            )
+        }
+    }
 }

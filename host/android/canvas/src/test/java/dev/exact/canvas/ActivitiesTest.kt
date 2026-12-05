@@ -1293,4 +1293,131 @@ class ActivitiesTest {
             File(root, "activities/nav.schema.json").delete()
         }
     }
+
+    @Test fun postCrashSeqAndKeptEndProtectionStartGracePendingBurstCapAndMalformedOrphans() {
+        val metaPrefs = context.getSharedPreferences("exact.activities.meta", Context.MODE_PRIVATE)
+        val statesPrefs = context.getSharedPreferences("exact.activities", Context.MODE_PRIVATE)
+        val root = File(context.filesDir, "app").apply { mkdirs() }
+        File(root, "plans").mkdirs()
+        File(root, "activities").mkdirs()
+        File(root, "plans/activities.json").writeText("""[{"kind":"nav","shape":"sha-r7"}]""")
+        File(root, "activities/nav.schema.json").writeText(
+            """{"type":"object","required":["title","detail","url"],"additionalProperties":false,
+                "properties":{"title":{"type":"string"},"detail":{"type":"string"},"url":{"type":"string"}}}""",
+        )
+        try {
+            Activities.rows = mapOf(
+                "nav" to Activities.Row(kind = "nav", channel = "trips", title = "title", text = "detail", url = "url", push = true),
+            )
+            // 1. Stale push seq=6 is rejected after process death while seq=7 is queued in pendingPosts;
+            //    a queued kept-end in pendingPosts also blocks both push and local updates.
+            val id = send(
+                "startActivity",
+                "nav",
+                JSONObject().put("title", "S5").put("detail", "Live").put("url", "/s5"),
+            ).getJSONObject("body").getString("id")
+            val child = posts(id).single { !it.summary() }.notification
+            val tok = JSONObject(metaPrefs.getString(id, null)!!).getString("token")
+            val m1 = JSONObject(metaPrefs.getString(id, null)!!)
+            val curMark = child.extras.getLong("dev.exact.activity.post")
+            m1.put("seq", 5L)
+            m1.put(
+                "pendingPosts",
+                JSONArray().put(
+                    JSONObject()
+                        .put("mark", curMark + 50_000L)
+                        .put("state", """{"title":"S7","detail":"Queued","url":"/s7"}""")
+                        .put("seq", 7L)
+                        .put("at", System.currentTimeMillis()),
+                ),
+            )
+            metaPrefs.edit().putString(id, m1.toString()).commit()
+            Activities.resetForTests()
+            Activities.rows = mapOf(
+                "nav" to Activities.Row(kind = "nav", channel = "trips", title = "title", text = "detail", url = "url", push = true),
+            )
+            assertTrue(Activities.handlePush(context, mapOf(
+                "exact_activity" to "update", "id" to id, "token" to tok, "seq" to "6",
+                "state" to """{"title":"S6","detail":"Stale","url":"/s6"}""",
+            )))
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals("S5", posts(id).single { !it.summary() }.notification.extras.getString(Notification.EXTRA_TITLE))
+
+            // Queued kept-end in pendingPosts blocks both push update (even seq=8) and local update.
+            val mEnd = JSONObject(metaPrefs.getString(id, null)!!)
+            mEnd.put(
+                "pendingPosts",
+                JSONArray().put(
+                    JSONObject()
+                        .put("mark", curMark + 60_000L)
+                        .put("state", """{"title":"Ended","detail":"Done","url":"/end"}""")
+                        .put("seq", 7L)
+                        .put("ended", true)
+                        .put("endedUntil", System.currentTimeMillis() + 600_000L)
+                        .put("at", System.currentTimeMillis()),
+                ),
+            )
+            metaPrefs.edit().putString(id, mEnd.toString()).commit()
+            assertTrue(Activities.handlePush(context, mapOf(
+                "exact_activity" to "update", "id" to id, "token" to tok, "seq" to "8",
+                "state" to """{"title":"S8","detail":"AfterEnd","url":"/s8"}""",
+            )))
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals("S5", posts(id).single { !it.summary() }.notification.extras.getString(Notification.EXTRA_TITLE))
+            assertEquals(400, send("updateActivity", id, JSONObject().put("title", "Local").put("detail", "No").put("url", "/no")).getInt("status"))
+
+            // 2. Burst past MAX_PENDING_POSTS (32) refuses cleanly without evicting the first candidate.
+            val mBurst = JSONObject(metaPrefs.getString(id, null)!!)
+            val fullArr = JSONArray()
+            val nowMs = System.currentTimeMillis()
+            for (i in 1..32) {
+                fullArr.put(
+                    JSONObject()
+                        .put("mark", curMark + 100_000L + i)
+                        .put("state", """{"title":"B$i","detail":"D","url":"/b$i"}""")
+                        .put("at", nowMs),
+                )
+            }
+            mBurst.put("pendingPosts", fullArr)
+            metaPrefs.edit().putString(id, mBurst.toString()).commit()
+            assertEquals(400, send("updateActivity", id, JSONObject().put("title", "Overflow").put("detail", "No").put("url", "/ov")).getInt("status"))
+            val afterOverflow = JSONObject(metaPrefs.getString(id, null)!!).getJSONArray("pendingPosts")
+            assertEquals(32, afterOverflow.length())
+            assertEquals(curMark + 100_001L, afterOverflow.getJSONObject(0).getLong("mark"))
+
+            // 3. Newly started activity survives a post-crash report() before Android exposes the child in activeNotifications.
+            val graceId = "crash-start-grace"
+            val graceInst = java.util.UUID.randomUUID().toString()
+            statesPrefs.edit().putString(graceId, """{"title":"Fresh","detail":"Boot","url":"/fresh"}""").commit()
+            metaPrefs.edit().putString(
+                graceId,
+                JSONObject().put("instance", graceInst).put("startedAt", System.currentTimeMillis()).toString(),
+            ).commit()
+            Activities.resumed()
+            assertNotNull("start state must survive pre-shade post-crash report()", statesPrefs.getString(graceId, null))
+            assertNotNull("start meta must survive pre-shade post-crash report()", metaPrefs.getString(graceId, null))
+
+            // 4. Child missing KIND extra is cancelled as an orphan, and abbreviated UUID is rejected by acceptTap.
+            val noKindId = "orphan-no-kind"
+            val noKindInst = java.util.UUID.randomUUID().toString()
+            manager.notify(
+                noKindId,
+                0x61637476,
+                Notification.Builder(context, "trips")
+                    .setSmallIcon(android.R.drawable.ic_dialog_info)
+                    .setOngoing(true)
+                    .addExtras(android.os.Bundle().apply { putString("dev.exact.activity.instance", noKindInst) })
+                    .build(),
+            )
+            Activities.resumed()
+            assertTrue("child missing KIND extra must be cancelled as orphan", posts(noKindId).isEmpty())
+            val abbrevTap = android.content.Intent()
+                .putExtra("dev.exact.activity.id", id)
+                .putExtra("dev.exact.activity.instance", "1-1-1-1-1")
+            assertFalse("abbreviated UUID instance must be rejected", Activities.acceptTap(context, abbrevTap))
+        } finally {
+            File(root, "plans/activities.json").delete()
+            File(root, "activities/nav.schema.json").delete()
+        }
+    }
 }
