@@ -160,6 +160,7 @@ internal object WidgetStateWatch {
     private var lastImmediateAt = 0L
     private var lastSettledAt = 0L
     private val reconcilingDrain = java.util.concurrent.atomic.AtomicBoolean(false)
+    private val reconcilePending = java.util.concurrent.atomic.AtomicBoolean(false)
     private val settledBroadcast = Runnable {
         val ctx = synchronized(lock) {
             firstDirtyAt = 0L
@@ -180,11 +181,18 @@ internal object WidgetStateWatch {
     fun start(context: Context) {
         if (android.os.Build.VERSION.SDK_INT < 31) return
         val app = context.applicationContext
-        synchronized(lock) {
+        val installed = synchronized(lock) {
             appContext = app
             ensureWatchHandlerLocked()
-            if (observer != null) return
-            installObserverLocked(app)
+            if (observer != null) {
+                false
+            } else {
+                installObserverLocked(app)
+                true
+            }
+        }
+        if (installed) {
+            triggerDrainReconcileIfNeeded(app, java.io.File(app.noBackupFilesDir, "exact-widgets"))
         }
     }
 
@@ -217,15 +225,26 @@ internal object WidgetStateWatch {
      * write was open, reconcile that marker once a subsequent write settles cleanly without needing another Activity stop. */
     private fun triggerDrainReconcileIfNeeded(app: Context, dir: java.io.File) {
         if (!java.io.File(dir, "store-drain-pending").exists()) return
-        if (!reconcilingDrain.compareAndSet(false, true)) return
-        val handler = synchronized(lock) { ensureWatchHandlerLocked() }
-        handler.post {
-            try {
-                ExactActivity.reconcileDrainPending(app)
-            } finally {
-                reconcilingDrain.set(false)
-            }
+        if (!reconcilingDrain.compareAndSet(false, true)) {
+            reconcilePending.set(true)
+            return
         }
+        val handler = synchronized(lock) { ensureWatchHandlerLocked() }
+        handler.post(object : Runnable {
+            override fun run() {
+                var reschedule = false
+                try {
+                    reconcilePending.set(false)
+                    ExactActivity.reconcileDrainPending(app)
+                } finally {
+                    reconcilingDrain.set(false)
+                    if (reconcilePending.getAndSet(false) && java.io.File(dir, "store-drain-pending").exists()) {
+                        reschedule = reconcilingDrain.compareAndSet(false, true)
+                    }
+                }
+                if (reschedule) handler.post(this)
+            }
+        })
     }
 
     private fun sendWidgetBroadcasts(app: Context) {

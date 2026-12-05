@@ -115,6 +115,7 @@ internal class Inflater(
                     views, R.id.exact_widget_content, root, inset, inset,
                     alpha = root.opacity, hidden = root.hidden, isPublic = rootPublic,
                     fullBleedInset = if (rootFullBleedComposite) inset else 0f,
+                    depth = 1,
                 )
             }
         } else if (root.clip) {
@@ -164,7 +165,7 @@ internal class Inflater(
         val redact = keyguard && !publicNode
 
         if (!isRoot && shouldCompositeSubtree(node, depth, isRoot = false)) {
-            compositeSubtree(parent, parentId, node, x, y, alpha, isHidden, publicNode)
+            compositeSubtree(parent, parentId, node, x, y, alpha, isHidden, publicNode, depth = depth)
             return
         }
 
@@ -234,6 +235,7 @@ internal class Inflater(
         hidden: Boolean,
         isPublic: Boolean,
         fullBleedInset: Float = 0f,
+        depth: Int = 1,
     ) {
         val overlays = ArrayList<NativeOverlay>()
         val skipNodes = Collections.newSetFromMap(IdentityHashMap<Node, Boolean>())
@@ -244,10 +246,13 @@ internal class Inflater(
             clipRect = null, clipPaths = emptyList(), isRoot = true,
             out = overlays, skipNodes = skipNodes, painted = painted, nextOrder = { order++ },
         )
-        // Drop any lifted overlay occluded by a later-painted sibling/node, and keep chronometers
-        // inside translucent groups in the composited saveLayerAlpha bitmap whenever painted content
-        // sits behind them (preventing 0.75 alpha double-blending for an authored 0.5 group).
+        // Drop any lifted overlay occluded by a later-painted sibling/node. For translucent groups with
+        // overlapping painted backgrounds, keep chronometers in the saveLayerAlpha bitmap, and either apply
+        // group opacity once on a wrapper container for live indeterminate bars (when within RemoteViews depth)
+        // or fold nested translucent indeterminate bars into the bitmap to prevent 0.75 alpha double-blending.
         val keptOverlays = ArrayList<NativeOverlay>(overlays.size)
+        var useGroupAlpha = false
+        val canWrapGroup = alpha < 1f && depth < MAX_DEPTH
         for (ov in overlays) {
             val l = ov.x
             val t = ov.y
@@ -256,11 +261,21 @@ internal class Inflater(
             val occluded = painted.any { area ->
                 area.order > ov.order && areaIntersectsBox(area, l, t, r, b)
             }
-            val doubleBlended = ov.kind == "chronometer" && ov.alpha < 1f && (
+            val overlapsBehind = ov.alpha < 1f && (
                 ov.node.background?.isVisible() == true ||
                     ov.node.gradients.any { it.isVisible() } ||
                     painted.any { area -> area.order < ov.order && areaIntersectsBox(area, l, t, r, b) }
                 )
+            val relAlpha = if (alpha > 1e-6f) (ov.alpha / alpha).coerceIn(0f, 1f) else 0f
+            val doubleBlended = when {
+                !overlapsBehind -> false
+                ov.kind == "chronometer" -> true
+                ov.kind == "indeterminate" && canWrapGroup && relAlpha >= 0.999f -> {
+                    useGroupAlpha = true
+                    false
+                }
+                else -> true
+            }
             if (occluded || doubleBlended) {
                 skipNodes.remove(ov.node)
             } else {
@@ -272,6 +287,7 @@ internal class Inflater(
             node, parentAlpha, nowMs,
             keyguard = keyguard, inheritedPublic = isPublic,
             skipOverlayNodes = skipNodes, fullBleedInset = fullBleedInset,
+            skipRootAlpha = useGroupAlpha,
         ) ?: return
         if (rendered.redactedAny) redactedAny = true
         val headingOverlays = ArrayList<HeadingOverlay>()
@@ -304,24 +320,50 @@ internal class Inflater(
             attachDescToView || (attachHrefToView && !hidden) -> R.layout.exact_widget_image
             else -> R.layout.exact_widget_image_silent
         }
+        val groupX = x + rendered.offsetX
+        val groupY = y + rendered.offsetY
+        val targetParent: RemoteViews
+        val targetParentId: Int
+        val localOffsetX: Float
+        val localOffsetY: Float
+        if (useGroupAlpha) {
+            val group = RemoteViews(pkg, R.layout.exact_widget_group)
+            place(group, R.id.exact_widget_view, groupX, groupY, rendered.width, rendered.height)
+            group.setFloat(R.id.exact_widget_view, "setAlpha", alpha)
+            targetParent = group
+            targetParentId = R.id.exact_widget_view
+            localOffsetX = groupX
+            localOffsetY = groupY
+        } else {
+            targetParent = parent
+            targetParentId = parentId
+            localOffsetX = 0f
+            localOffsetY = 0f
+        }
         val view = RemoteViews(pkg, layout)
-        place(view, R.id.exact_widget_view, x + rendered.offsetX, y + rendered.offsetY, rendered.width, rendered.height)
+        place(view, R.id.exact_widget_view, groupX - localOffsetX, groupY - localOffsetY, rendered.width, rendered.height)
         setDualBitmap(view, R.id.exact_widget_view, rendered.bitmaps)
         if (attachDescToView) view.setContentDescription(R.id.exact_widget_view, desc)
         if (attachHrefToView) view.setOnClickPendingIntent(R.id.exact_widget_view, links.link(activeHref, linkIndex++))
-        parent.addView(parentId, view)
+        targetParent.addView(targetParentId, view)
 
         // Overlay unclipped, unoccluded live chronometers & indeterminate progress bars above the composited bitmap.
         for (ov in keptOverlays) {
+            val ovAlpha = if (useGroupAlpha) {
+                if (alpha > 1e-6f) (ov.alpha / alpha).coerceIn(0f, 1f) else 0f
+            } else {
+                ov.alpha
+            }
             if (ov.kind == "chronometer") {
                 val time = ov.node.time ?: continue
                 val line = ov.node.lines.firstOrNull() ?: continue
-                parent.addView(parentId, chronometer(line, time, ov.x, ov.y, ov.alpha, ov.hidden, ov.node.label, ov.heading))
+                targetParent.addView(targetParentId, chronometer(line, time, ov.x - localOffsetX, ov.y - localOffsetY, ovAlpha, ov.hidden, ov.node.label, ov.heading))
             } else if (ov.kind == "indeterminate") {
                 val prog = ov.node.progress ?: continue
-                renderProgress(parent, parentId, ov.node, prog, ov.x, ov.y, ov.alpha, ov.hidden, ov.node.label)
+                renderProgress(targetParent, targetParentId, ov.node, prog, ov.x - localOffsetX, ov.y - localOffsetY, ovAlpha, ov.hidden, ov.node.label)
             }
         }
+        if (useGroupAlpha) parent.addView(parentId, targetParent)
         // Clipped or overflow-expanded composited link's own href sits strictly inside its own (inscribed) box (below child links).
         if (separateOwnHref) {
             val ownPaths = appendRoundedClip(

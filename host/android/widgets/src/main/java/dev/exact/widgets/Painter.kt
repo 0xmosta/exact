@@ -1140,6 +1140,7 @@ internal class Painter(
         inheritedPublic: Boolean = true,
         skipOverlayNodes: Set<Node> = emptySet(),
         fullBleedInset: Float = 0f,
+        skipRootAlpha: Boolean = false,
     ): RenderedSubtree? {
         val bounds = if (fullBleedInset > 0f) {
             RectF(-fullBleedInset, -fullBleedInset, node.width + fullBleedInset, node.height + fullBleedInset).also { r ->
@@ -1158,7 +1159,7 @@ internal class Painter(
                 val rootPublic = node.privacy == "public"
                 val rootRedact = keyguard && !rootPublic
                 if (rootRedact && (node.background != null || node.gradients.isNotEmpty())) redactedAny = true
-                val ownAlpha = alpha * node.opacity
+                val ownAlpha = if (skipRootAlpha) 1f else alpha * node.opacity
                 if (ownAlpha < 1f) {
                     canvas.saveLayerAlpha(null, (ownAlpha * 255f).roundToInt().coerceIn(0, 255))
                 }
@@ -1180,9 +1181,9 @@ internal class Painter(
                 ) redactedAny = true
             } else {
                 if (drawSubtreeNode(
-                        canvas, node, 0f, 0f, alpha, dark, nowMs,
+                        canvas, node, 0f, 0f, if (skipRootAlpha) 1f else alpha, dark, nowMs,
                         isRoot = true, keyguard = keyguard, inheritedPublic = inheritedPublic,
-                        skipOverlayNodes = skipOverlayNodes,
+                        skipOverlayNodes = skipOverlayNodes, skipSelfAlpha = skipRootAlpha,
                     )
                 ) redactedAny = true
             }

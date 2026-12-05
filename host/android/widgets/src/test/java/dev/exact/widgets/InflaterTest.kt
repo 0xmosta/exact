@@ -456,12 +456,19 @@ class InflaterTest {
         val px45 = sub.bitmaps.light.getPixel(45, 10)
         assertTrue("overflowing child pixels rendered past parent width (px=${Integer.toHexString(px45)}, px10=${Integer.toHexString(sub.bitmaps.light.getPixel(10, 10))}, w=${sub.bitmaps.light.width})", (px45 ushr 24) > 0)
 
-        // Indeterminate progress inside translucent overlapping group overlays native indeterminate ProgressBar (not 35%).
-        val indetGroup = """{"x":0,"y":0,"w":100,"h":30,"opacity":0.8,"background":{"m":7,"a":100},
+        // Indeterminate progress inside translucent overlapping group stays live and applies group opacity ONCE on parent.
+        val indetGroup = """{"x":0,"y":0,"w":100,"h":30,"opacity":0.5,"background":{"l":-65536,"d":-65536},
             "children":[{"x":10,"y":8,"w":80,"h":12,"label":"Syncing","progress":{"value":0,"max":1,"indeterminate":true,"color":{"m":0,"a":100}}}]}"""
         val indetView = apply(root(indetGroup))
         val bar = all(indetView.findViewById(R.id.exact_widget_content)).filterIsInstance<ProgressBar>().single()
         assertTrue("indeterminate progress stays indeterminate inside composited group", bar.isIndeterminate)
+        val groupParent = bar.parent as ViewGroup
+        assertEquals("group opacity must be applied once on shared parent", 0.5f, groupParent.alpha, 0.01f)
+        assertEquals("indeterminate bar itself must not reapply group opacity", 1.0f, bar.alpha, 0.01f)
+        val bgImage = all(groupParent).filterIsInstance<ImageView>().single()
+        assertEquals("backdrop ImageView itself must not reapply group opacity", 1.0f, bgImage.alpha, 0.01f)
+        val bgBitmap = (bgImage.drawable as android.graphics.drawable.BitmapDrawable).bitmap
+        assertEquals("backdrop bitmap must be rendered opaque inside translucent parent group", 255, bgBitmap.getPixel(5, 5) ushr 24)
 
         // Root opacity with overlapping children composites into one bitmap (avoiding 0.75 overlap alpha).
         val opaqueRoot = Node.parse(JSONObject("""{"x":0,"y":0,"w":80,"h":40,"opacity":0.5,"background":{"m":3,"a":100},

@@ -21,7 +21,7 @@ open class Provider : AppWidgetProvider() {
         if (Build.VERSION.SDK_INT < 31) return
         val kind = kind(context) ?: return
         when (intent.action) {
-            ACTION_TICK -> Widgets.request(context, kind, false, null, goAsync())
+            ACTION_TICK -> Widgets.request(context, kind, false, null, goAsync(), rearmOnExpiry = true)
             Intent.ACTION_LOCALE_CHANGED, Intent.ACTION_TIME_CHANGED, Intent.ACTION_TIMEZONE_CHANGED ->
                 Widgets.request(context, kind, true, null, goAsync())
             else -> super.onReceive(context, intent)

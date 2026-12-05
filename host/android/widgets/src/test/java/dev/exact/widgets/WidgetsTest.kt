@@ -8,6 +8,8 @@ import java.io.File
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -335,5 +337,68 @@ class WidgetsTest {
         Store(context, "account").retry(System.currentTimeMillis().toDouble() + Timeline.RETRY, revision = "rev-2", unavailable = true)
         Widgets.evictIfInvalidated(context, "account")
         assertEquals("unavailable timeline at same revision must evict placement", Store.PUBLISHED_UNAVAILABLE, Store.publishedRevision(context, ids[2]))
+    }
+
+    @Test
+    fun durable_empty_invalidation_blocks_stale_entry_across_restart_and_clears_after_new_entry_stored() {
+        val storeDir = File(context.noBackupFilesDir, "exact-widgets").apply { mkdirs() }
+        File(storeDir, "store-write-pending").delete()
+        File(storeDir, "store-drain-pending").delete()
+        File(storeDir, "app-revision").writeText("rev-empty")
+        val now = System.currentTimeMillis().toDouble()
+        val store = Store(context, "acct")
+        val oldTimeline = Timeline.admit("""[{"date":${now.toLong()},"props":{"n":1}}]""")
+        assertTrue(store.keep(oldTimeline, now + 600_000.0, revision = "rev-empty"))
+        val oldEntry = store.entryId("rev-empty")
+        assertNotNull("kept timeline must record a per-entry UUID", oldEntry)
+
+        // Simulate empty refresh where clearing/overwriting acct.json failed, leaving only the durable sibling marker.
+        assertTrue(store.markInvalidated("rev-empty", oldEntry))
+        assertTrue("durable invalidation marker must invalidate un-deleted entry across process restarts", store.isInvalidated("rev-empty"))
+
+        // A later valid refresh that stores a new entry supersedes the invalidated entry even if the marker file stayed.
+        val newTimeline = Timeline.admit("""[{"date":${now.toLong()},"props":{"n":2}}]""")
+        assertTrue(store.keep(newTimeline, now + 600_000.0, revision = "rev-empty"))
+        val newEntry = store.entryId("rev-empty")
+        assertNotEquals(oldEntry, newEntry)
+        assertFalse("new entry UUID must prove old entry was durably superseded", store.isInvalidated("rev-empty"))
+    }
+
+    @Test
+    fun expired_action_tick_rearms_alarm_for_healthy_kind_with_overdue_countdown() {
+        val storeDir = File(context.noBackupFilesDir, "exact-widgets").apply { mkdirs() }
+        File(storeDir, "store-write-pending").delete()
+        File(storeDir, "store-drain-pending").delete()
+        File(storeDir, "app-revision").writeText("rev-tick")
+        val now = System.currentTimeMillis().toDouble()
+        val store = Store(context, "tickkind")
+        assertTrue(store.keep(Timeline.admit("""[{"date":${now.toLong()},"props":{"n":1}}]"""), now + 900_000.0, revision = "rev-tick"))
+
+        val shadowManager = org.robolectric.Shadows.shadowOf(android.appwidget.AppWidgetManager.getInstance(context))
+        val providerComponent = android.content.ComponentName(context.packageName, StubProvider::class.java.name)
+        val info = android.appwidget.AppWidgetProviderInfo().apply { provider = providerComponent }
+        val receiverInfo = android.content.pm.ActivityInfo().apply {
+            packageName = context.packageName
+            name = providerComponent.className
+            metaData = android.os.Bundle().apply { putString("dev.exact.widget.kind", "tickkind") }
+        }
+        org.robolectric.Shadows.shadowOf(context.packageManager).addOrUpdateReceiver(receiverInfo)
+        shadowManager.addInstalledProvidersForProfile(null, info)
+        shadowManager.addInstalledProvidersForProfile(android.os.Process.myUserHandle(), info)
+        val id = shadowManager.createWidgets(StubProvider::class.java, R.layout.exact_widget_root, 1).single()
+        val expected = Store.publishedToken(context, "rev-tick")
+        Store.savePublishedRevision(context, id, expected)
+        Store.saveInstant(context, id, now - 5_000.0)
+
+        val alarmManager = context.getSystemService(android.app.AlarmManager::class.java)
+        val shadowAlarms = org.robolectric.Shadows.shadowOf(alarmManager)
+        val beforeCount = shadowAlarms.scheduledAlarms.size
+
+        Widgets.evictIfInvalidated(context, "tickkind", rearmOnExpiry = true)
+
+        assertEquals("healthy placement must not be evicted on expired tick", expected, Store.publishedRevision(context, id))
+        assertTrue("expired ACTION_TICK must re-arm alarm for healthy kind", shadowAlarms.scheduledAlarms.size > beforeCount)
+        val scheduled = shadowAlarms.scheduledAlarms.last()
+        assertTrue("re-armed overdue countdown alarm should fire promptly", scheduled.triggerAtTime <= System.currentTimeMillis() + 5_000L)
     }
 }

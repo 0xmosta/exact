@@ -53,7 +53,14 @@ internal object Widgets {
     private val failedEmptyClear = HashSet<String>()
 
     /** Refresh [kind] (when [refresh]) and render [ids] of it (every placement when null), then finish [pending]. */
-    fun request(context: Context, kind: String, refresh: Boolean, ids: IntArray?, pending: BroadcastReceiver.PendingResult?) {
+    fun request(
+        context: Context,
+        kind: String,
+        refresh: Boolean,
+        ids: IntArray?,
+        pending: BroadcastReceiver.PendingResult?,
+        rearmOnExpiry: Boolean = false,
+    ) {
         val app = context.applicationContext
         val done = AtomicBoolean(false)
         val finish = Runnable { if (done.compareAndSet(false, true)) pending?.finish() }
@@ -62,7 +69,7 @@ internal object Widgets {
         worker.post {
             try {
                 if (SystemClock.elapsedRealtime() - received < DEADLINE) run(app, kind, refresh, ids)
-                else evictIfInvalidated(app, kind)
+                else evictIfInvalidated(app, kind, rearmOnExpiry)
             } catch (e: Throwable) {
                 Log.e(TAG, "widget $kind", e)
             } finally {
@@ -74,12 +81,13 @@ internal object Widgets {
 
     /** Fast fail-closed eviction when a queued broadcast expired past [DEADLINE] behind busy work.
      * Evicts any placement whose published cohort+revision token is unknown, mismatched, or marked
-     * unavailable in the store (even if the kind's cache file was already deleted or updated). */
-    internal fun evictIfInvalidated(context: Context, kind: String) {
+     * unavailable in the store (even if the kind's cache file was already deleted or updated), and
+     * re-arms the alarm when an expired [Provider.ACTION_TICK] consumed a healthy kind's only wakeup. */
+    internal fun evictIfInvalidated(context: Context, kind: String, rearmOnExpiry: Boolean = false) {
         val store = Store(context, kind)
         val rev = store.currentRevision()
         val expectedToken = rev?.let { Store.publishedToken(context, it) }
-        val dirtyEmpty = rev != null && "$kind|$rev" in failedEmptyClear
+        val dirtyEmpty = rev != null && ("$kind|$rev" in failedEmptyClear || store.isInvalidated(rev))
         val cacheStale = rev == null || dirtyEmpty || store.isRevisionStale(rev)
         val unavailableAtRev = rev != null && (dirtyEmpty || store.isUnavailable(rev))
         val manager = AppWidgetManager.getInstance(context)
@@ -92,7 +100,8 @@ internal object Widgets {
                     (expectedToken == null || pub != expectedToken || unavailableAtRev)
                 )
         }
-        if (!cacheStale && stalePlaced.isEmpty()) return
+        if (!cacheStale && stalePlaced.isEmpty() && !rearmOnExpiry) return
+        if (allPlaced.isEmpty() && !cacheStale) return
         if (cacheStale) store.clear()
         val staleSet = stalePlaced.toHashSet()
         for (id in stalePlaced) {
@@ -100,11 +109,16 @@ internal object Widgets {
             Store.saveInstant(context, id, null)
         }
         val now = System.currentTimeMillis().toDouble()
-        var earliestDue = now + Timeline.RETRY
+        var earliestDue = if (cacheStale || stalePlaced.isNotEmpty()) now + Timeline.RETRY else Double.POSITIVE_INFINITY
         var earliestInstant = Double.POSITIVE_INFINITY
         if (!cacheStale) {
-            store.due(rev).takeIf { it > now && it.isFinite() }?.let { earliestDue = minOf(earliestDue, it) }
-            store.timeline(rev)?.next(now)?.let { earliestDue = minOf(earliestDue, it) }
+            val cachedDue = store.due(rev)
+            if (cachedDue > 0.0 && cachedDue.isFinite()) {
+                earliestDue = minOf(earliestDue, maxOf(now, cachedDue))
+            } else {
+                earliestDue = minOf(earliestDue, now + Timeline.RETRY)
+            }
+            store.timeline(rev)?.next(now)?.let { earliestDue = minOf(earliestDue, maxOf(now, it)) }
         }
         for (id in allPlaced) {
             if (id in staleSet) continue
@@ -112,7 +126,8 @@ internal object Widgets {
                 earliestInstant = minOf(earliestInstant, maxOf(now, it))
             }
         }
-        alarm(context, kind, minOf(earliestDue, approach(earliestInstant, now)))
+        val target = minOf(earliestDue, approach(earliestInstant, now))
+        if (target.isFinite()) alarm(context, kind, target)
     }
 
     private fun run(context: Context, kind: String, refresh: Boolean, ids: IntArray?) {
@@ -128,7 +143,7 @@ internal object Widgets {
         try {
             val revisionAtStart = store.currentRevision()
             val pendingOrCorrupt = revisionAtStart == null
-            val dirtyEmpty = revisionAtStart != null && "$kind|$revisionAtStart" in failedEmptyClear
+            val dirtyEmpty = revisionAtStart != null && ("$kind|$revisionAtStart" in failedEmptyClear || store.isInvalidated(revisionAtStart))
             val invalidated = pendingOrCorrupt || dirtyEmpty || store.isRevisionStale(revisionAtStart)
             if (invalidated) store.clear()
             timeline = if (pendingOrCorrupt || dirtyEmpty) null else store.timeline(revisionAtStart)
@@ -229,21 +244,40 @@ internal object Widgets {
         }
         if (Timeline.isEmptyArray(answer)) {
             Log.w(TAG, "widget $kind: refresh returned empty timeline")
+            val priorEntry = store.entryId(revisionAtStart)
             val cleared = store.clear()
             val marked = store.retry(now + Timeline.RETRY, revision = revisionAtStart, unavailable = true)
             val dirtyKey = "$kind|$revisionAtStart"
-            if (cleared && marked) failedEmptyClear.remove(dirtyKey) else failedEmptyClear.add(dirtyKey)
+            if (cleared && marked) {
+                failedEmptyClear.remove(dirtyKey)
+                store.clearInvalidated()
+            } else {
+                failedEmptyClear.add(dirtyKey)
+                store.markInvalidated(revisionAtStart, priorEntry)
+            }
             return RefreshOutcome(null, showUnavailable = true)
         }
         return try {
             val admitted = Timeline.admit(answer)
-            store.keep(admitted, admitted.refreshDue(now), revision = revisionAtStart)
-            failedEmptyClear.remove("$kind|$revisionAtStart")
+            val priorEntry = store.entryId(revisionAtStart)
+            val stored = store.keep(admitted, admitted.refreshDue(now), revision = revisionAtStart)
+            val dirtyKey = "$kind|$revisionAtStart"
+            if (stored) {
+                failedEmptyClear.remove(dirtyKey)
+                store.clearInvalidated()
+            } else {
+                failedEmptyClear.add(dirtyKey)
+                store.markInvalidated(revisionAtStart, priorEntry)
+            }
             RefreshOutcome(admitted, showUnavailable = false)
         } catch (e: IllegalArgumentException) {
             Log.w(TAG, "widget $kind: refresh: ${e.message}")
             if (invalidated || priorUnavailable) {
-                store.retry(now + Timeline.RETRY, revision = revisionAtStart, unavailable = true)
+                val marked = store.retry(now + Timeline.RETRY, revision = revisionAtStart, unavailable = true)
+                if (marked) {
+                    failedEmptyClear.remove("$kind|$revisionAtStart")
+                    store.clearInvalidated()
+                }
                 RefreshOutcome(null, showUnavailable = true)
             } else {
                 store.retry(now + Timeline.RETRY, revision = revisionAtStart)
@@ -517,6 +551,7 @@ internal object Widgets {
  * and app revision it was made under, so an APK upgrade or foreground app session discards stale data (D8). */
 internal class Store(private val context: Context, private val kind: String) {
     private val file = File(root(context), "$kind.json")
+    private val invalidFile = File(root(context), ".invalid-$kind.txt")
 
     private fun readRaw(): JSONObject? = runCatching { JSONObject(file.readText()) }.getOrNull()
 
@@ -535,6 +570,51 @@ internal class Store(private val context: Context, private val kind: String) {
         return raw.optString("cohort") != cohort(context) || !raw.has("revision") || raw.optString("revision") != revision
     }
 
+    fun entryId(revision: String? = currentRevision()): String? =
+        read(revision)?.optString("entry")?.ifEmpty { null }
+
+    /** Persist a durable invalidation marker in a sibling file when `$kind.json` could not be cleared or replaced,
+     * keyed to the superseded entry UUID so a later process restart cannot reuse the un-deleted timeline. */
+    fun markInvalidated(revision: String, supersededEntry: String?): Boolean {
+        if (revision.isEmpty()) return false
+        val payload = "${cohort(context)}|$revision|${supersededEntry.orEmpty()}"
+        return runCatching {
+            val tmp = File(invalidFile.parentFile, ".${invalidFile.name}.tmp")
+            tmp.writeText(payload)
+            if (!tmp.renameTo(invalidFile)) {
+                invalidFile.writeText(payload)
+                tmp.delete()
+            }
+            true
+        }.getOrDefault(false)
+    }
+
+    fun clearInvalidated(): Boolean = !invalidFile.exists() || invalidFile.delete()
+
+    fun isInvalidated(revision: String? = currentRevision()): Boolean {
+        if (revision.isNullOrEmpty() || !invalidFile.exists()) return false
+        val raw = runCatching { invalidFile.readText().trim() }.getOrNull() ?: return true
+        val parts = raw.split('|')
+        if (parts.size < 3) return true
+        val c = cohort(context)
+        if (parts[0] != c || parts[1] != revision) {
+            clearInvalidated()
+            return false
+        }
+        val superseded = parts[2]
+        val current = read(revision)
+        if (current == null || current.optBoolean("unavailable", false)) {
+            clearInvalidated()
+            return false
+        }
+        val currentEntry = current.optString("entry", "")
+        if (currentEntry.isNotEmpty() && currentEntry != superseded) {
+            clearInvalidated()
+            return false
+        }
+        return true
+    }
+
     fun isUnavailable(revision: String? = currentRevision()): Boolean = read(revision)?.optBoolean("unavailable", false) == true
 
     fun timeline(revision: String? = currentRevision()): Timeline? =
@@ -542,12 +622,13 @@ internal class Store(private val context: Context, private val kind: String) {
 
     fun due(revision: String? = currentRevision()): Double = read(revision)?.optDouble("due", 0.0) ?: 0.0
 
-    fun keep(timeline: Timeline, due: Double, revision: String = currentRevision() ?: "") {
-        if (revision.isEmpty()) return
-        write(
+    fun keep(timeline: Timeline, due: Double, revision: String = currentRevision() ?: ""): Boolean {
+        if (revision.isEmpty()) return false
+        return write(
             JSONObject()
                 .put("cohort", cohort(context))
                 .put("revision", revision)
+                .put("entry", java.util.UUID.randomUUID().toString())
                 .put("timeline", org.json.JSONArray(timeline.json()))
                 .put("due", due),
         )
