@@ -294,10 +294,12 @@ class ActivitiesCleanupTest {
     }
 
     @Test fun post_ota_local_update_and_kept_end_validate_against_pinned_schema() {
-        val exactDir = File(context.filesDir, "exact/test-pin-app").apply { deleteRecursively(); mkdirs() }
+        val exactDir = File(context.noBackupFilesDir, "exact/test-pin-app").apply { deleteRecursively(); mkdirs() }
         val updateDir = File(exactDir, "update").apply { mkdirs() }
-        val otaA = File(updateDir, "gen/ota_pin_a/assets").apply { mkdirs() }
-        val otaB = File(updateDir, "gen/ota_pin_b/assets").apply { mkdirs() }
+        val otaA = File(updateDir, "entries/ota_pin_a/assets").apply { mkdirs() }
+        val otaB = File(updateDir, "entries/ota_pin_b/assets").apply { mkdirs() }
+        assertNotNull("otaA fixture must pass AssetRoot.verifyOtaDir", AssetRoot.verifyOtaDir(context, otaA))
+        assertNotNull("otaB fixture must pass AssetRoot.verifyOtaDir", AssetRoot.verifyOtaDir(context, otaB))
         File(otaA, "plans").mkdirs(); File(otaA, "activities").mkdirs()
         File(otaB, "plans").mkdirs(); File(otaB, "activities").mkdirs()
         File(otaA.parentFile!!, "app.plan").writeBytes(byteArrayOf(1))
@@ -332,22 +334,32 @@ class ActivitiesCleanupTest {
         try {
             val id = send("startActivity", "remote", JSONObject().put("title", "Gen A").put("detail", "1")).getJSONObject("body").getString("id")
             val localId = send("startActivity", "localonly", JSONObject().put("title", "Local A").put("detail", "1")).getJSONObject("body").getString("id")
-            val token = JSONObject(context.getSharedPreferences("exact.activities.meta", Context.MODE_PRIVATE).getString(id, null)!!).getString("token")
+            val localKeptId = send("startActivity", "localonly", JSONObject().put("title", "Local Kept A").put("detail", "1")).getJSONObject("body").getString("id")
+            val metaPrefs = context.getSharedPreferences("exact.activities.meta", Context.MODE_PRIVATE)
+            val remoteMeta = JSONObject(metaPrefs.getString(id, null)!!)
+            val localMeta = JSONObject(metaPrefs.getString(localId, null)!!)
+            assertTrue("push=true activity persists pinned schema snapshot", remoteMeta.optString("schema", "").isNotEmpty())
+            assertFalse("push=false activity omits persisted schema snapshot", localMeta.has("schema"))
+            val token = remoteMeta.getString("token")
 
-            // Local-only (push=false) activity validates consistently against the active generation B both before
-            // and after OTA A is GC'd, and does not enforce the 256 KiB push-pinning schema cap at startActivity.
+            // Local-only (push=false) activities validate consistently against the active generation B both before
+            // (while otaA is still verified on disk) and after OTA A is GC'd, for both update and kept end.
             File(updateDir, "record.json").writeText("""{"codec":2,"selected":"ota_pin_b","lastGood":"ota_pin_a",$streamJson}""")
             ActivitiesTest.Host.assetRootOverride = otaB.path
             AssetRoot.recordActiveRoot(context, otaB.path)
             assertEquals(200, send("updateActivity", localId, JSONObject().put("title", "Local B1").put("detail", "2").put("eta", "5m")).getInt("status"))
+            assertEquals(
+                "pre-GC kept end on push=false activity must validate against active generation B",
+                200,
+                send("endActivity", localKeptId, JSONObject().put("title", "Local Done").put("detail", "2").put("eta", "0m"), "default").getInt("status"),
+            )
             otaA.parentFile!!.deleteRecursively()
             assertEquals(200, send("updateActivity", localId, JSONObject().put("title", "Local B2").put("detail", "3").put("eta", "4m")).getInt("status"))
 
-            // Large (>256 KiB) schema on a push=false local activity still starts cleanly.
+            // Large (>256 KiB) schema on a push=false local activity still starts cleanly, while push=true refuses it.
             val hugeEnum = (0 until 6000).joinToString(",") { "\"val_${it}_${"x".repeat(40)}\"" }
-            File(otaB, "activities/localonly.schema.json").writeText(
-                """{"type":"object","properties":{"title":{"type":"string"},"detail":{"type":"string","enum":[$hugeEnum]}},"required":["title","detail"],"additionalProperties":false}""",
-            )
+            val hugeSchema = """{"type":"object","properties":{"title":{"type":"string"},"detail":{"type":"string","enum":[$hugeEnum]}},"required":["title","detail"],"additionalProperties":false}"""
+            File(otaB, "activities/localonly.schema.json").writeText(hugeSchema)
             assertEquals(
                 "local-only activity with >256 KiB schema must still start",
                 200,
@@ -371,8 +383,17 @@ class ActivitiesCleanupTest {
             shadowOf(Looper.getMainLooper()).idle()
             val posted = manager.activeNotifications.single { it.id == 0x61637476 && it.tag == id }
             assertTrue("stateless FCM kept end must succeed", posted.notification.extras.getLong("dev.exact.activity.ended", 0L) > 0L)
+
+            // Push-enabled activity still enforces the 256 KiB pinned-schema cap on startActivity.
+            File(otaB, "activities/remote.schema.json").writeText(hugeSchema)
+            assertEquals(
+                "push=true activity with >256 KiB schema must still be refused",
+                400,
+                send("startActivity", "remote", JSONObject().put("title", "BigPush").put("detail", "val_0_${"x".repeat(40)}")).getInt("status"),
+            )
         } finally {
             ActivitiesTest.Host.assetRootOverride = null
+            AssetRoot.recordActiveRoot(context, null)
             exactDir.deleteRecursively()
         }
     }
