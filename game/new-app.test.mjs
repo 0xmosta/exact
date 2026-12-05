@@ -818,6 +818,8 @@ test('a new app tells its agent where the guides are, and update keeps what the 
     assert.match(notes, /`bun exact\.mjs docs <heading words>` a guide's\s+section/);
     assert.match(notes, /`bun exact\.mjs verify`\s+when the features work, and `verify ios\|android` at the end for a\s+phone app/);
     assert.match(notes, /`bun exact\.mjs help`\s+lists the verbs/);
+    // Changes looked at in the native app reload in place under `dev`, not one native rebuild each.
+    assert.match(notes, /keep `bun exact\.mjs dev --ios` \(or `--android`, `--mac`\)\s+running/);
     assert.doesNotMatch(notes, /after each edit|milestone/);
     assert.doesNotMatch(notes, /Read\s+these|contract types|no-tells/);
     // Snapback is offered only by a checkout that has its client; without it, both commands are refused.
