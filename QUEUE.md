@@ -15,6 +15,7 @@ ruling, and then those that wait for a device or for a Windows or Android sessio
 
 ## New
 
+- **Two Apple timers whose run-loop mode is unrecorded** (2026-12-05, #3574 review). `ScrollPumpIOS.swift:420`'s `restTimer` (`Timer.scheduledTimer`, default mode) trims the session's caches (`SessionRest.rest()`) only after a finger held still on a scroller lifts, and `InspectMac.swift:324`'s overlay follows its views in no live resize or menu loop. Neither serves the clock, data or the agent; decide whether each waits for tracking to end, and say so at its site.
 
 
 
