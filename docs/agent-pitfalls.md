@@ -483,16 +483,19 @@ This list holds what the [agent guide](contract-for-agents.md)'s rules don't mak
 - **An "on return" task also runs at every launch.** Cause: a gated task arms
   when its gate becomes true and at boot when it is already true (LLP 1092 D8),
   and the page is `visible` at launch: `task returned when page.visibilityState
-  == "visible"` with `after(1, onVisible)` runs `onVisible` once at launch and
-  once after each return from the background. A gate follows a state; it is not
-  an event. Fix: have the action skip its own first run (`if launched` … then
-  `launched = true`); it then hears every return. To keep the run out of the
-  launch as well, latch the hide (`task hid when page.visibilityState ==
-  "hidden"` with `after(1, markHidden)` setting `wasHidden`) and gate the return
-  on `wasHidden and page.visibilityState == "visible"`, clearing `wasHidden` in
-  its action: that misses a return which lands before the hide's timer has fired
-  (`prefer visibility-state hidden` then `visible` with no clock step between).
-  (Web and iOS simulator, 2026-10-06.)
+  == "visible" key=page.visibilityState` with `change(onVisible)` runs `onVisible`
+  once at launch and once after each return from the background. A gate follows a
+  state; it is not an event. Fix: have the action skip its own first run (`if launched` … then
+  `launched = true`); it then hears every return. For a privacy cover shown while
+  hidden, branch directly on `page.visibilityState == "hidden"` or drive it from
+  `change(...)` (LLP 1092 D14), never `after(1, ...)`: an elapsed-time timer runs
+  after the background lifecycle callback returns and can miss iOS's app-switcher
+  snapshot. To keep a return task out of launch as well, latch the hide (`task hid
+  when page.visibilityState == "hidden" key=true` with `change(markHidden)` setting
+  `wasHidden`) and gate the return on `wasHidden and page.visibilityState == "visible"`,
+  clearing `wasHidden` in its action: under `prefer visibility-state hidden` then
+  `visible` with no `clock settle` between, a pending `change` still coalesces away.
+  (Web and iOS simulator, 2026-10-06; updated 2026-12-04.)
 - **A hidden or frozen page fact under a drive is not a suspended process.**
   `prefer visibility-state hidden` changes visibility and the background fact;
   `prefer frozen true` applies the runner transitions defined for `frozen`, such
