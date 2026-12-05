@@ -73,6 +73,34 @@ pub(super) fn stage(
         .map_err(|e| body::named_as(what, path, e))
 }
 
+/// Publish a staged `exactBodyTo` download into `app:/`, arming the host's
+/// pre-mutation widget invalidation guard strictly BEFORE admitting publication
+/// or renaming onto the target path, and completing it immediately after.
+pub(super) fn publish_guarded(
+    staged: Staged,
+    admit: impl FnOnce() -> Result<(), HostError>,
+) -> Result<(), HostError> {
+    let mut guard: Option<exact_data::storage::WriteGuard> = None;
+    let res = staged.publish_if(|| {
+        let g =
+            exact_data::storage::WriteGuard::begin().map_err(|e| HostError::Failed(e.into()))?;
+        match admit() {
+            Ok(()) => {
+                guard = Some(g);
+                Ok(())
+            }
+            Err(e) => {
+                g.finish(true);
+                Err(e)
+            }
+        }
+    });
+    if let Some(g) = guard {
+        g.finish(true);
+    }
+    res
+}
+
 /// The response: with `staged`, a 2xx body written there and published, its
 /// size in the [`BODY_WRITTEN`] header and no body; any other reply read into
 /// memory, at most [`BODY_TO_HELD_BYTES`]. Without `staged`, the body read
@@ -97,7 +125,7 @@ pub(super) fn receive(
                 staged.write_all(&chunk[..n])?;
                 written += n as u64;
             }
-            staged.publish_if(admit)?;
+            publish_guarded(staged, admit)?;
             let mut headers = r.headers;
             headers.set(BODY_WRITTEN, &written.to_string());
             (Vec::new(), headers)

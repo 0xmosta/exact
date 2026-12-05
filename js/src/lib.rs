@@ -941,29 +941,7 @@ impl Module {
         }
         self.host.secrets.clear();
         self.storage = None;
-        // Retain active pre-mutation WriteGuards until every already-submitted native
-        // storage worker finishes on disk so drain_clean cannot report clean mid-write.
-        if !guards.is_empty() {
-            match retired_ctx {
-                Some(ctx) if ctx.in_flight() > 0 => {
-                    let _ = std::thread::Builder::new()
-                        .name("exact-storage-guard-drain".into())
-                        .spawn(move || {
-                            while ctx.in_flight() > 0 {
-                                let _ = ctx.wait(std::time::Duration::from_millis(25));
-                            }
-                            for guard in guards {
-                                guard.finish_async();
-                            }
-                        });
-                }
-                _ => {
-                    for guard in guards {
-                        guard.finish_async();
-                    }
-                }
-            }
-        }
+        storage::release_write_guards(guards, retired_ctx);
         self.host.native = None;
         self.host.later = false;
         self.host.hosted = false;

@@ -122,7 +122,9 @@ fn write_all(writer: &'static Writer) {
         #[cfg(test)]
         tests::step();
         let store = stores.entry(commit.app.clone()).or_default();
-        let mutating = !commit.writes.is_empty() || store.pending();
+        // Durable receipts (e.g. already-persisted exclusive secret writes) already armed and
+        // completed their own WriteGuard; still flush them to clear pending entries without a second bump.
+        let mutating = commit.writes.iter().any(|w| !w.durable) || store.pending();
         let mut armed_this = false;
         let mut arm_failed = false;
         if mutating && !armed_pending.contains(&commit.app) {
@@ -256,15 +258,35 @@ pub fn drain(timeout: Duration) -> bool {
 /// the retry pass. Used by Android `Native.storeDrain` so a failed write or
 /// failed revision-marker update stays fail-closed rather than reporting clean.
 pub fn drain_clean(timeout: Duration) -> bool {
-    if !drain(timeout) {
-        return false;
+    let deadline = Instant::now() + timeout;
+    let mut retried = false;
+    loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        if !drain_retrying(left, &mut retried) {
+            return false;
+        }
+        if !crate::snapshot::wait_widget_inflight_zero(deadline) {
+            return false;
+        }
+        let left = deadline.saturating_duration_since(Instant::now());
+        if !drain_retrying(left, &mut retried) {
+            return false;
+        }
+        if !crate::snapshot::finish_widget_store_writes() {
+            return false;
+        }
+        let writer = writer();
+        let queue = writer.queue.lock().unwrap_or_else(|e| e.into_inner());
+        if queue.idle() && queue.pending.is_empty() && crate::snapshot::is_widget_state_clean() {
+            return true;
+        }
+        if queue.idle() && !queue.pending.is_empty() && retried {
+            return false;
+        }
+        if Instant::now() >= deadline {
+            return false;
+        }
     }
-    if !crate::snapshot::finish_widget_store_writes() {
-        return false;
-    }
-    let writer = writer();
-    let queue = writer.queue.lock().unwrap_or_else(|e| e.into_inner());
-    queue.idle() && queue.pending.is_empty() && crate::snapshot::is_widget_state_clean()
 }
 
 /// [`drain`], its one retry of what failed taken already when `retried`.

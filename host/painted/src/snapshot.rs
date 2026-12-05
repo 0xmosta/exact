@@ -446,6 +446,7 @@ static WIDGET_STATE_LOCK: std::sync::Mutex<WidgetMarkerState> =
         inflight: 0,
         dirty: false,
     });
+static WIDGET_STATE_CV: std::sync::Condvar = std::sync::Condvar::new();
 static WIDGET_REV_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
 const WIDGET_WRITE_PENDING_FILE: &str = "store-write-pending";
@@ -657,6 +658,9 @@ pub(crate) fn end_widget_store_write(succeeded: bool) -> bool {
     };
     let mut state = WIDGET_STATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     state.inflight = state.inflight.saturating_sub(1);
+    if state.inflight == 0 {
+        WIDGET_STATE_CV.notify_all();
+    }
     let Some(dir) = dir_opt else {
         if !succeeded {
             state.dirty = true;
@@ -740,6 +744,21 @@ fn widget_dir_needs_repair(dir: &Path) -> bool {
     let pending_exists = dir.join(WIDGET_WRITE_PENDING_FILE).exists();
     let rev_empty = std::fs::metadata(dir.join(WIDGET_REVISION_FILE)).is_ok_and(|m| m.len() == 0);
     pending_exists || rev_empty
+}
+
+/// Wait until all active store, secret, or `storage.fs` write guards finish or `deadline` passes.
+pub(crate) fn wait_widget_inflight_zero(deadline: Instant) -> bool {
+    let mut state = WIDGET_STATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    while state.inflight > 0 {
+        let Some(left) = deadline.checked_duration_since(Instant::now()) else {
+            return false;
+        };
+        state = WIDGET_STATE_CV
+            .wait_timeout(state, left)
+            .unwrap_or_else(|e| e.into_inner())
+            .0;
+    }
+    true
 }
 
 /// Non-mutating cleanliness check called under `writer.queue` in `store_writer::drain_clean`.

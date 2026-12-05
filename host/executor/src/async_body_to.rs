@@ -165,7 +165,7 @@ impl BodyDestination for Destination {
             let mut file = self.file.lock().unwrap();
             (file.0.take().expect("unpublished destination"), file.1)
         };
-        staged.publish_if(|| {
+        super::super::body_to::publish_guarded(staged, || {
             let mut state = self.machine.shared.state.lock().unwrap();
             if state.retired || self.abort.signal().aborted() {
                 return Err(aborted());

@@ -292,7 +292,7 @@ internal class Inflater(
         val attachHrefToView = activeHref != null && !clippedOwnHref
         val attachDescToView = desc != null && !clippedOwnHref
         val layout = when {
-            (attachDescToView || attachHrefToView) && node.heading != null -> R.layout.exact_widget_heading_image
+            (attachDescToView || attachHrefToView) && !hidden && !(keyguard && !isPublic) && node.heading != null -> R.layout.exact_widget_heading_image
             attachDescToView || attachHrefToView -> R.layout.exact_widget_image
             else -> R.layout.exact_widget_image_silent
         }
@@ -321,7 +321,7 @@ internal class Inflater(
                 node, redact = keyguard && !isPublic, x, y,
             )
             clipHitRect(x, y, x + node.width, y + node.height, null, ownPaths)?.let { hitRect ->
-                val hitLayout = if (node.heading != null) R.layout.exact_widget_heading_image else R.layout.exact_widget_link
+                val hitLayout = if (!hidden && node.heading != null) R.layout.exact_widget_heading_image else R.layout.exact_widget_link
                 val hit = RemoteViews(pkg, hitLayout)
                 place(hit, R.id.exact_widget_view, hitRect[0], hitRect[1], hitRect[2] - hitRect[0], hitRect[3] - hitRect[1])
                 hit.setOnClickPendingIntent(R.id.exact_widget_view, links.link(activeHref, linkIndex++))

@@ -818,6 +818,22 @@ fn widget_revision_advances_uniquely_for_partial_and_storage_only_commits() {
     let rev9 = read_rev().expect("WriteGuard finish_async advances app-revision");
     assert_ne!(rev8, rev9);
 
+    // drain_clean(timeout) genuinely waits on WIDGET_STATE_CV for an active slow WriteGuard
+    // rather than returning false immediately while the store queue is idle.
+    let slow_guard = exact_data::storage::WriteGuard::begin().expect("slow WriteGuard arms marker");
+    let releaser = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(60));
+        slow_guard.finish(true);
+    });
+    assert!(
+        drain_clean(Duration::from_secs(5)),
+        "drain_clean must wait for an active WriteGuard to finish within timeout"
+    );
+    releaser.join().unwrap();
+    assert!(!pending_path.exists());
+    let rev10 = read_rev().expect("slow WriteGuard advances app-revision");
+    assert_ne!(rev9, rev10);
+
     // Unwritable widget dir with an intact non-empty app-revision MUST refuse disk mutations
     // rather than writing store/secret files while the stale revision remains readable.
     #[cfg(unix)]

@@ -192,7 +192,7 @@
       var held = null;
       if (typeof global.__exact_reserve_storage === "function") held = global.__exact_reserve_storage();
       function mayChangeAppFiles(m, a) {
-        if (!/^(writeFile|atomicWriteFile|appendFile|mkdir|rm|rename|copyFile|compressImage|transformImage|chmod|symlink)$/.test(m))
+        if (!/^(writeFile|atomicWriteFile|appendFile|mkdir|rm|rename|copyFile|compressImage|transformImage|chmod|symlink|flock)$/.test(m))
           return false;
         var candidates = [
           /^(copyFile|compressImage|transformImage|symlink)$/.test(m) ? a[1] : a[0],
@@ -264,8 +264,14 @@
                     var trimmed = line.trim();
                     if (trimmed.indexOf("fs.read") !== 0 || !/\s/.test(trimmed.charAt(7))) return false;
                     var rawRoot = trimmed.slice(7).trim();
-                    if (rawRoot.length >= 2 && rawRoot.charAt(0) === '"' && rawRoot.charAt(rawRoot.length - 1) === '"')
-                      rawRoot = rawRoot.slice(1, -1);
+                    if (rawRoot.charAt(0) === '"') {
+                      try {
+                        rawRoot = JSON.parse(rawRoot);
+                      } catch (e) {
+                        return false;
+                      }
+                      if (typeof rawRoot !== "string") return false;
+                    }
                     if (!/^app:\//.test(rawRoot)) return false;
                     var root;
                     try {

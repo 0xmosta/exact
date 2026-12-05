@@ -539,6 +539,66 @@ impl Drop for Session {
     }
 }
 
+/// Retain active pre-mutation `WriteGuard`s across runtime teardown until every
+/// already-submitted native storage worker finishes on disk so `drain_clean`
+/// cannot report clean mid-write. Holding `Arc<Context>` keeps the retired
+/// runtime's locks/handles open until those already-running workers exit.
+pub(crate) fn release_write_guards(
+    guards: Vec<exact_data::storage::WriteGuard>,
+    retired_ctx: Option<Arc<Context>>,
+) {
+    if guards.is_empty() {
+        return;
+    }
+    match retired_ctx {
+        Some(ctx) if ctx.in_flight() > 0 => {
+            let shared_guards = Arc::new(Mutex::new(guards));
+            let thread_guards = Arc::clone(&shared_guards);
+            let thread_ctx = Arc::clone(&ctx);
+            let spawned = std::thread::Builder::new()
+                .name("exact-storage-guard-drain".into())
+                .spawn(move || {
+                    while thread_ctx.in_flight() > 0 {
+                        // `ctx.wait()` returns immediately when unpumped completions sit
+                        // in `ready.tasks`; sleep when work is still running to avoid spin.
+                        if thread_ctx.wait(Duration::from_millis(25)) && thread_ctx.in_flight() > 0
+                        {
+                            std::thread::sleep(Duration::from_millis(25));
+                        }
+                    }
+                    let taken = std::mem::take(
+                        &mut *thread_guards.lock().unwrap_or_else(|e| e.into_inner()),
+                    );
+                    for guard in taken {
+                        guard.finish_async();
+                    }
+                });
+            if spawned.is_err() {
+                // Thread creation failed: wait briefly inline, and if native writes
+                // remain in flight keep guards leaked so inflight stays fail-closed.
+                let limit = Instant::now() + Duration::from_secs(2);
+                while ctx.in_flight() > 0 && Instant::now() < limit {
+                    std::thread::sleep(Duration::from_millis(25));
+                }
+                let taken =
+                    std::mem::take(&mut *shared_guards.lock().unwrap_or_else(|e| e.into_inner()));
+                if ctx.in_flight() == 0 {
+                    for guard in taken {
+                        guard.finish_async();
+                    }
+                } else {
+                    std::mem::forget(taken);
+                }
+            }
+        }
+        _ => {
+            for guard in guards {
+                guard.finish_async();
+            }
+        }
+    }
+}
+
 #[cfg(all(test, unix))]
 mod tests {
     /// LLP 1069.010.000 D4: a save issued after an earlier one of the same

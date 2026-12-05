@@ -303,7 +303,12 @@ internal object Widgets {
         }
         // Clear any prior `unavailable` record BEFORE publishing live content so process death
         // before post-publication verification leaves this placement unknown (fail-closed).
-        Store.savePublishedRevision(context, id, null)
+        // Refuse live publication if clearing the prior record fails.
+        if (!Store.savePublishedRevision(context, id, null)) {
+            Log.w(TAG, "widget $kind #$id: failed to clear published record before publication; publishing unavailable")
+            publishUnavailable(context, manager, kind, id)
+            return null
+        }
         try {
             manager.updateAppWidget(id, views)
         } catch (e: RuntimeException) {
@@ -628,11 +633,11 @@ internal class Store(private val context: Context, private val kind: String) {
         fun publishedRevision(context: Context, id: Int): String? =
             runCatching { publishedFile(root(context), id).readText().trim().ifEmpty { null } }.getOrNull()
 
-        fun savePublishedRevision(context: Context, id: Int, revision: String?) {
+        fun savePublishedRevision(context: Context, id: Int, revision: String?): Boolean =
             runCatching {
                 val f = publishedFile(root(context), id)
                 if (revision.isNullOrEmpty()) {
-                    f.delete()
+                    !f.exists() || f.delete()
                 } else {
                     val tmp = File(f.parentFile, ".${f.name}.tmp")
                     tmp.writeText(revision)
@@ -640,9 +645,9 @@ internal class Store(private val context: Context, private val kind: String) {
                         f.writeText(revision)
                         tmp.delete()
                     }
+                    true
                 }
-            }
-        }
+            }.getOrDefault(false)
 
         fun saveInstant(context: Context, id: Int, next: Double?) {
             runCatching {
