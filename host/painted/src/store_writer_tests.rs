@@ -676,6 +676,7 @@ fn widget_revision_advances_uniquely_for_partial_and_storage_only_commits() {
     let widget_dir = std::path::PathBuf::from(std::env::var_os("HOME").unwrap()).join("widgets");
     std::fs::create_dir_all(&widget_dir).unwrap();
     std::env::set_var("EXACT_WIDGET_STATE_DIR", &widget_dir);
+    crate::snapshot::ensure_storage_observer();
     let read_rev = || -> Option<String> {
         std::fs::read_to_string(widget_dir.join("app-revision"))
             .ok()
@@ -683,17 +684,18 @@ fn widget_revision_advances_uniquely_for_partial_and_storage_only_commits() {
             .filter(|s| !s.is_empty())
     };
 
-    // Clean idle queue: a storage-only commit advances app-revision asynchronously.
-    let clean_app = "test.exact.store-writer-storage-only";
-    assert!(submit_with_storage(clean_app, Vec::new(), true).is_empty());
+    // Clean idle queue: a WriteGuard-backed storage.fs write advances app-revision asynchronously.
+    let g1 = exact_data::storage::WriteGuard::begin().expect("WriteGuard arms marker");
+    g1.finish_async();
     assert!(drain(Duration::from_secs(10)));
-    let rev1 = read_rev().expect("storage-only commit writes app-revision");
+    let rev1 = read_rev().expect("storage WriteGuard writes app-revision");
 
     // Deleting app-revision must never cause the next mutation to repeat rev1.
     std::fs::remove_file(widget_dir.join("app-revision")).unwrap();
-    assert!(submit_with_storage(clean_app, Vec::new(), true).is_empty());
+    let g2 = exact_data::storage::WriteGuard::begin().expect("WriteGuard arms marker");
+    g2.finish_async();
     assert!(drain(Duration::from_secs(10)));
-    let rev2 = read_rev().expect("second storage-only commit writes fresh app-revision");
+    let rev2 = read_rev().expect("second storage WriteGuard writes fresh app-revision");
     assert_ne!(rev1, rev2, "revisions must never repeat after marker loss");
 
     // Partial batch failure (one key succeeds while another fails) still advances app-revision.
@@ -718,7 +720,11 @@ fn widget_revision_advances_uniquely_for_partial_and_storage_only_commits() {
         std::path::PathBuf::from(std::env::var_os("HOME").unwrap()).join("widgets-blocked");
     std::fs::write(&blocked_dir, b"not-a-dir").unwrap();
     std::env::set_var("EXACT_WIDGET_STATE_DIR", &blocked_dir);
-    assert!(submit_with_storage(clean_app, Vec::new(), true).is_empty());
+    assert!(submit(
+        "test.exact.store-writer-blocked-rev",
+        vec![write("exact.state.blocked", Some("v"))]
+    )
+    .is_empty());
     assert!(
         !drain_clean(Duration::from_secs(10)),
         "drain_clean must fail closed when revision write stays pending"
@@ -862,6 +868,18 @@ fn widget_revision_advances_uniquely_for_partial_and_storage_only_commits() {
         std::fs::set_permissions(&locked_rev, std::fs::Permissions::from_mode(0o600)).unwrap();
         let _ = std::fs::remove_dir_all(&locked_dir);
     }
+
+    // Partial-batch revision bump MUST establish store-write-pending before replacing a
+    // 0-byte fallback app-revision so widgets stay fail-closed while retries remain.
+    std::fs::write(widget_dir.join("app-revision"), b"").unwrap();
+    let _ = std::fs::remove_file(&pending_path);
+    assert!(crate::snapshot::bump_widget_revision_keep_pending());
+    assert!(
+        pending_path.exists(),
+        "bump_widget_revision_keep_pending must create store-write-pending before restoring non-empty app-revision"
+    );
+    assert!(drain_clean(Duration::from_secs(10)));
+    assert!(!pending_path.exists());
 
     // When rename fails on an existing writable app-revision in a read-only dir,
     // truncating the existing marker leaves it 0-byte (fail-closed), never leaving stale token.

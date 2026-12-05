@@ -174,28 +174,27 @@ internal object WidgetStateWatch {
     }
 
     /** Send widget update broadcasts synchronously (used by `ExactActivity.onStop` / drain completion),
-     * cancelling any queued debounced wake so back-to-back duplicate broadcasts are suppressed. */
+     * cancelling any queued debounced wake under [lock] so back-to-back duplicate broadcasts cannot race. */
     fun broadcastNow(context: Context) {
         if (android.os.Build.VERSION.SDK_INT < 31) return
         val app = context.applicationContext
-        val handler = synchronized(lock) {
+        synchronized(lock) {
             firstDirtyAt = 0L
             lastImmediateAt = android.os.SystemClock.elapsedRealtime()
-            watchHandler
+            watchHandler?.removeCallbacks(settledBroadcast)
         }
-        handler?.removeCallbacks(settledBroadcast)
         sendWidgetBroadcasts(app)
     }
 
     /** Dispatch immediate widget broadcasts off Android's shared `FileObserver$ObserverThread`. */
     private fun dispatchBroadcastNow(app: Context) {
-        val handler = synchronized(lock) {
+        synchronized(lock) {
             firstDirtyAt = 0L
             lastImmediateAt = android.os.SystemClock.elapsedRealtime()
-            ensureWatchHandlerLocked()
+            val handler = ensureWatchHandlerLocked()
+            handler.removeCallbacks(settledBroadcast)
+            handler.post { sendWidgetBroadcasts(app) }
         }
-        handler.removeCallbacks(settledBroadcast)
-        handler.post { sendWidgetBroadcasts(app) }
     }
 
     private fun sendWidgetBroadcasts(app: Context) {
@@ -266,12 +265,12 @@ internal object WidgetStateWatch {
 
     private fun scheduleSettled(delayMs: Long) {
         val now = android.os.SystemClock.elapsedRealtime()
-        val (handler, effectiveDelay) = synchronized(lock) {
+        synchronized(lock) {
             if (firstDirtyAt == 0L) firstDirtyAt = now
             val remainingCap = (SETTLE_MAX_WAIT_MS - (now - firstDirtyAt)).coerceAtLeast(0L)
-            ensureWatchHandlerLocked() to minOf(delayMs, remainingCap)
+            val handler = ensureWatchHandlerLocked()
+            handler.removeCallbacks(settledBroadcast)
+            handler.postDelayed(settledBroadcast, minOf(delayMs, remainingCap))
         }
-        handler.removeCallbacks(settledBroadcast)
-        handler.postDelayed(settledBroadcast, effectiveDelay)
     }
 }

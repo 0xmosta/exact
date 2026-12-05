@@ -1438,3 +1438,13 @@ test('main: forgetting a parked answer waiting in resettle rejects it without ru
     expect((await race(w.ask('after'))).value).toBe('app:/data/after');
   } finally { w.done(); environment.restore(); }
 }, 20000);
+
+for (const placement of ['main', 'worker']) test(`${placement}: browser storage.fs writes to widget-readable app:/ paths do not invoke native storageWrite`, async () => {
+  const w = await moduleRealm(`if (source === 'write') {
+    return storage.fs.writeFile('app:/data/note', new Uint8Array([65, 66])).then(() => read('app:/data/note'));
+  }
+  return 'ok';`, { placement, extraGrants: [['fs.read app:/data', ['fs-read', 'app:', 'data']], ['fs.write app:/data', ['fs-write', 'app:', 'data']]] });
+  try {
+    expect((await race(w.ask('write'))).value).toBe('AB');
+  } finally { w.done(); }
+}, 20000);

@@ -309,8 +309,10 @@ pub const MAX_CONFINED_BYTES: u64 = 8 * 1024 * 1024;
 /// refusing symlinks at `base` and every traversed component via handle-based
 /// `openat(..., O_NOFOLLOW)`, and refusing files larger than `max_bytes`.
 pub fn read_confined(base: &Path, rel: &str, max_bytes: u64) -> Option<Vec<u8>> {
+    // Allow internal host prefixes (e.g. `data/exact/<appId>/data/`) on top of an
+    // authored `app:/` URI that already satisfied `MAX_APP_PATH_BYTES`.
     if rel.is_empty()
-        || rel.len() > exact_runner::storage::MAX_APP_PATH_BYTES
+        || rel.len() > exact_runner::storage::MAX_APP_PATH_BYTES + 512
         || rel.contains('\0')
         || rel.contains('\\')
     {
@@ -527,13 +529,7 @@ fn stage_widget_temp(
     }
 }
 
-fn commit_widget_staged(
-    dir: &Path,
-    name: &str,
-    staged: Result<std::path::PathBuf, ()>,
-    bytes: &[u8],
-    sync: bool,
-) -> bool {
+fn commit_widget_staged(dir: &Path, name: &str, staged: Result<std::path::PathBuf, ()>) -> bool {
     let target = dir.join(name);
     let fail_closed = || {
         // Truncate/create a 0-byte marker rather than deleting it: `:widgets` parses a present
@@ -546,12 +542,6 @@ fn commit_widget_staged(
             .open(&target);
     };
     if let Ok(tmp) = staged {
-        if std::fs::rename(&tmp, &target).is_ok() {
-            return true;
-        }
-        let _ = std::fs::remove_file(&tmp);
-    }
-    if let Ok(tmp) = stage_widget_temp(dir, name, bytes, sync) {
         if std::fs::rename(&tmp, &target).is_ok() {
             return true;
         }
@@ -692,9 +682,7 @@ pub(crate) fn end_widget_store_write(succeeded: bool) -> bool {
         return true;
     }
     let staged = staged.unwrap_or(Err(()));
-    if commit_widget_staged(&dir, WIDGET_REVISION_FILE, staged, token.as_bytes(), true)
-        && remove_write_pending(&dir)
-    {
+    if commit_widget_staged(&dir, WIDGET_REVISION_FILE, staged) && remove_write_pending(&dir) {
         state.dirty = false;
         true
     } else {
@@ -711,9 +699,37 @@ pub(crate) fn bump_widget_revision_keep_pending() -> bool {
         return true;
     };
     let token = unique_revision_token();
-    let staged = stage_widget_temp(&dir, WIDGET_REVISION_FILE, token.as_bytes(), true);
+    let staged_rev = stage_widget_temp(&dir, WIDGET_REVISION_FILE, token.as_bytes(), true);
+    let pending_path = dir.join(WIDGET_WRITE_PENDING_FILE);
+    let staged_pending = (!pending_path.exists())
+        .then(|| stage_widget_temp(&dir, WIDGET_WRITE_PENDING_FILE, token.as_bytes(), false));
     let mut state = WIDGET_STATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let ok = commit_widget_staged(&dir, WIDGET_REVISION_FILE, staged, token.as_bytes(), true);
+    // Never replace a 0-byte fallback `app-revision` with a non-empty token unless
+    // `store-write-pending` is on disk keeping widgets fail-closed for remaining retries.
+    if !pending_path.exists() {
+        let pending_ok = match staged_pending {
+            Some(Ok(tmp)) => {
+                if std::fs::rename(&tmp, &pending_path).is_ok() {
+                    true
+                } else {
+                    let _ = std::fs::remove_file(&tmp);
+                    false
+                }
+            }
+            _ => false,
+        };
+        if !pending_ok {
+            if let Ok(tmp) = staged_rev {
+                let _ = std::fs::remove_file(&tmp);
+            }
+            state.dirty = true;
+            ensure_pending_marker_fail_closed(&dir);
+            return false;
+        }
+    } else if let Some(Ok(tmp)) = staged_pending {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    let ok = commit_widget_staged(&dir, WIDGET_REVISION_FILE, staged_rev);
     if !ok {
         state.dirty = true;
     }
@@ -766,9 +782,7 @@ pub(crate) fn finish_widget_store_writes() -> bool {
         }
         return false;
     }
-    if commit_widget_staged(&dir, WIDGET_REVISION_FILE, staged, token.as_bytes(), true)
-        && remove_write_pending(&dir)
-    {
+    if commit_widget_staged(&dir, WIDGET_REVISION_FILE, staged) && remove_write_pending(&dir) {
         state.dirty = false;
         true
     } else {
@@ -786,7 +800,7 @@ pub(crate) fn note_widget_store_write_in(dir: &Path) -> bool {
     let token = unique_revision_token();
     let staged = stage_widget_temp(dir, WIDGET_REVISION_FILE, token.as_bytes(), true);
     let _guard = WIDGET_STATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    commit_widget_staged(dir, WIDGET_REVISION_FILE, staged, token.as_bytes(), true)
+    commit_widget_staged(dir, WIDGET_REVISION_FILE, staged)
 }
 
 /// Record that the app persisted a store, secret, or `storage.fs` mutation
@@ -808,8 +822,7 @@ pub(crate) fn note_widget_store_write() -> bool {
         state.dirty = true;
         return false;
     }
-    let ok = commit_widget_staged(&dir, WIDGET_REVISION_FILE, staged, token.as_bytes(), true)
-        && remove_write_pending(&dir);
+    let ok = commit_widget_staged(&dir, WIDGET_REVISION_FILE, staged) && remove_write_pending(&dir);
     state.dirty = !ok;
     ok
 }

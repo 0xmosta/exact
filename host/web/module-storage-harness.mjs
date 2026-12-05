@@ -29,13 +29,17 @@ export function isolatedAbortSignal() {
 // backend promise land in a later task. `done` closes either placement even
 // when an answer is still parked.
 export async function moduleRealm(script, {
-  placement = 'worker', key = 'k', top = '', secrets = false, stored = [],
+  placement = 'worker', key = 'k', top = '', secrets = false, stored = [], extraGrants = [],
   controlWorkerMessages = false, taskDelayedStorage = false,
 } = {}) {
   // `secrets`: true grants `token`; a list grants each name it holds.
   const names = secrets === true ? ['token'] : secrets || [];
-  const declaration = ['net.fetch https://api.castle.test', ...names.map(name => `secret.keep ${name}`)].join('\n');
-  const normalized = sealed([...GRANTS.entries, ...names.map((name, i) => [i + 2, `secret.keep ${name}`, ['secret-keep', name], null])]);
+  const declaration = ['net.fetch https://api.castle.test', ...names.map(name => `secret.keep ${name}`), ...extraGrants.map(([source]) => source)].join('\n');
+  const normalized = sealed([
+    ...GRANTS.entries,
+    ...names.map((name, i) => [i + 2, `secret.keep ${name}`, ['secret-keep', name], null]),
+    ...extraGrants.map(([source, tuple], i) => [i + 2 + names.length, source, tuple, null]),
+  ]);
   const dir = mkdtempSync(resolve(tmpdir(), 'exact-worker-storage-')), captured = {};
   const saved = Object.fromEntries(['fetch', 'document', 'location', 'exact', 'Worker', '__exact_test_storage_event', '__exact_test_release_held_storage'].map(name => [name, Object.getOwnPropertyDescriptor(globalThis, name)]));
   let realm;

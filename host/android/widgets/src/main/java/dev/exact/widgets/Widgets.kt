@@ -71,18 +71,23 @@ internal object Widgets {
     }
 
     /** Fast fail-closed eviction when a queued broadcast expired past [DEADLINE] behind busy work.
-     * Evicts any placement whose last published revision is unknown or stale (even if the kind's
-     * cache file was already deleted or updated before an earlier process kill). */
+     * Evicts any placement whose published cohort+revision token is unknown, mismatched, or marked
+     * unavailable in the store (even if the kind's cache file was already deleted or updated). */
     internal fun evictIfInvalidated(context: Context, kind: String) {
         val store = Store(context, kind)
         val rev = store.currentRevision()
+        val expectedToken = rev?.let { Store.publishedToken(context, it) }
         val cacheStale = rev == null || store.isRevisionStale(rev)
+        val unavailableAtRev = rev != null && store.isUnavailable(rev)
         val manager = AppWidgetManager.getInstance(context)
         val provider = providerOf(context, kind)
         val allPlaced = provider?.let { manager.getAppWidgetIds(ComponentName(context, it)) } ?: IntArray(0)
         val stalePlaced = allPlaced.filter { id ->
             val pub = Store.publishedRevision(context, id)
-            pub == null || (pub != Store.PUBLISHED_UNAVAILABLE && (rev == null || pub != rev))
+            pub == null || (
+                pub != Store.PUBLISHED_UNAVAILABLE &&
+                    (expectedToken == null || pub != expectedToken || unavailableAtRev)
+                )
         }
         if (!cacheStale && stalePlaced.isEmpty()) return
         if (cacheStale) store.clear()
@@ -137,9 +142,13 @@ internal object Widgets {
             }
             timeline?.next(now)?.let { due = minOf(due, it) }
             val mustReplace = invalidated || refreshed || showUnavailable
+            val expectedToken = revisionAtStart?.let { Store.publishedToken(context, it) }
             val stalePlaced = allPlaced.filter { id ->
                 val pub = Store.publishedRevision(context, id)
-                pub == null || (pub != Store.PUBLISHED_UNAVAILABLE && (pendingOrCorrupt || pub != revisionAtStart))
+                pub == null || (
+                    pub != Store.PUBLISHED_UNAVAILABLE &&
+                        (pendingOrCorrupt || pub != expectedToken || showUnavailable)
+                    )
             }
             val staleSet = stalePlaced.toSet()
             val targets = if (invalidated || wasUnavailable || showUnavailable) {
@@ -292,6 +301,9 @@ internal object Widgets {
             publishUnavailable(context, manager, kind, id)
             return null
         }
+        // Clear any prior `unavailable` record BEFORE publishing live content so process death
+        // before post-publication verification leaves this placement unknown (fail-closed).
+        Store.savePublishedRevision(context, id, null)
         try {
             manager.updateAppWidget(id, views)
         } catch (e: RuntimeException) {
@@ -304,7 +316,7 @@ internal object Widgets {
             publishUnavailable(context, manager, kind, id)
             return null
         }
-        Store.savePublishedRevision(context, id, expectedRevision)
+        Store.savePublishedRevision(context, id, Store.publishedToken(context, expectedRevision))
         return next
     }
 
@@ -547,6 +559,9 @@ internal class Store(private val context: Context, private val kind: String) {
 
     companion object {
         private fun root(context: Context) = File(context.noBackupFilesDir, "exact-widgets").apply { mkdirs() }
+
+        internal fun publishedToken(context: Context, revision: String): String =
+            "${cohort(context)}|$revision"
 
         private fun cohort(context: Context): String {
             val info = context.packageManager.getPackageInfo(context.packageName, 0)

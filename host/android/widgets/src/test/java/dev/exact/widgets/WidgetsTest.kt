@@ -311,22 +311,29 @@ class WidgetsTest {
         shadowPm.addOrUpdateReceiver(receiverInfo)
         shadowManager.addInstalledProvidersForProfile(null, info)
         shadowManager.addInstalledProvidersForProfile(android.os.Process.myUserHandle(), info)
-        val ids = shadowManager.createWidgets(StubProvider::class.java, R.layout.exact_widget_root, 4)
+        val ids = shadowManager.createWidgets(StubProvider::class.java, R.layout.exact_widget_root, 5)
         assertEquals("account", Provider.kindOf(context, StubProvider::class.java.name))
         assertEquals(StubProvider::class.java.name, Widgets.providerOf(context, "account"))
-        assertEquals(4, android.appwidget.AppWidgetManager.getInstance(context).getAppWidgetIds(providerComponent).size)
+        assertEquals(5, android.appwidget.AppWidgetManager.getInstance(context).getAppWidgetIds(providerComponent).size)
+        val expected = Store.publishedToken(context, "rev-2")
 
-        // Placement ids[0] had rev-1 published, ids[1] has no published record (unknown),
-        // ids[2] is already at rev-2, and ids[3] was already evicted to unavailable.
-        Store.savePublishedRevision(context, ids[0], "rev-1")
+        // ids[0] stale rev, ids[1] unknown, ids[2] current cohort+rev, ids[3] already unavailable, ids[4] old APK cohort.
+        Store.savePublishedRevision(context, ids[0], Store.publishedToken(context, "rev-1"))
         Store.savePublishedRevision(context, ids[1], null)
-        Store.savePublishedRevision(context, ids[2], "rev-2")
+        Store.savePublishedRevision(context, ids[2], expected)
         Store.savePublishedRevision(context, ids[3], Store.PUBLISHED_UNAVAILABLE)
+        Store.savePublishedRevision(context, ids[4], "old-cohort|rev-2")
 
         Widgets.evictIfInvalidated(context, "account")
         assertEquals("stale placement must be evicted to unavailable even with missing cache", Store.PUBLISHED_UNAVAILABLE, Store.publishedRevision(context, ids[0]))
         assertEquals("unknown placement must be evicted to unavailable even with missing cache", Store.PUBLISHED_UNAVAILABLE, Store.publishedRevision(context, ids[1]))
-        assertEquals("current placement stays at rev-2", "rev-2", Store.publishedRevision(context, ids[2]))
+        assertEquals("current placement stays at cohort+rev-2", expected, Store.publishedRevision(context, ids[2]))
         assertEquals("unavailable placement stays unavailable", Store.PUBLISHED_UNAVAILABLE, Store.publishedRevision(context, ids[3]))
+        assertEquals("old APK cohort placement must be evicted even at same revision", Store.PUBLISHED_UNAVAILABLE, Store.publishedRevision(context, ids[4]))
+
+        // Even at matching cohort+rev-2, an unavailable store record evicts live placements on expired broadcast.
+        Store(context, "account").retry(System.currentTimeMillis().toDouble() + Timeline.RETRY, revision = "rev-2", unavailable = true)
+        Widgets.evictIfInvalidated(context, "account")
+        assertEquals("unavailable timeline at same revision must evict placement", Store.PUBLISHED_UNAVAILABLE, Store.publishedRevision(context, ids[2]))
     }
 }

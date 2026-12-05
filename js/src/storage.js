@@ -191,31 +191,15 @@
       // (LLP 1097 D7). Hermes has no hook and runs the adapter at the call.
       var held = null;
       if (typeof global.__exact_reserve_storage === "function") held = global.__exact_reserve_storage();
-      function mayChangeReadableFiles(m, a) {
-        if (!/^(writeFile|atomicWriteFile|appendFile|mkdir|rm|rename|copyFile|compressImage|transformImage)$/.test(m))
+      function mayChangeAppFiles(m, a) {
+        if (!/^(writeFile|atomicWriteFile|appendFile|mkdir|rm|rename|copyFile|compressImage|transformImage|chmod|symlink)$/.test(m))
           return false;
         var candidates = [
-          /^(copyFile|compressImage|transformImage)$/.test(m) ? a[1] : a[0],
+          /^(copyFile|compressImage|transformImage|symlink)$/.test(m) ? a[1] : a[0],
           m === "rename" ? a[1] : null,
         ];
-        var extSuffix = m === "transformImage";
         return candidates.some(function (p) {
-          if (typeof p !== "string" || !/^app:\//.test(p)) return false;
-          try {
-            p = new URL(p).href.replace(/\/$/, "");
-          } catch (e) {
-            return false;
-          }
-          return String(global.exact.grants)
-            .split("\n")
-            .some(function (line) {
-              var grant = line.trim().split(/\s+/),
-                root = (grant[1] || "").replace(/\/$/, "");
-              if (grant[0] !== "fs.read" || !/^app:\//.test(root)) return false;
-              if (p === root || p.indexOf(root + "/") === 0 || root.indexOf(p + "/") === 0) return true;
-              if (extSuffix && root.indexOf(p + ".") === 0 && root.indexOf("/", p.length) < 0) return true;
-              return false;
-            });
+          return typeof p === "string" && /^app:\//.test(p);
         });
       }
       var argv = Array.prototype.slice.call(args);
@@ -237,11 +221,15 @@
               global.__exact_abandon_storage(held);
           },
           run: function () {
-            if (receiver === (nativeStorage && nativeStorage.fs) && mayChangeReadableFiles(method, argv)) {
-              host(6, "storageWrite", "begin");
-              writeArmed = true;
-            }
             try {
+              if (
+                !browserSecrets &&
+                receiver === (nativeStorage && nativeStorage.fs) &&
+                mayChangeAppFiles(method, argv)
+              ) {
+                host(6, "storageWrite", "begin");
+                writeArmed = true;
+              }
               return receiver[method].apply(receiver, argv);
             } catch (e) {
               disarmWrite();
@@ -269,17 +257,24 @@
                 method === "rename" ? argv[1] : null,
               ].some(function (path) {
                 if (typeof path !== "string" || !/^app:\//.test(path)) return false;
-                path = new URL(path).href.replace(/\/$/, "");
+                path = new URL(path).href.replace(/\/+$/, "");
                 return String(global.exact.grants)
                   .split("\n")
                   .some(function (line) {
-                    var grant = line.trim().split(/\s+/),
-                      root = (grant[1] || "").replace(/\/$/, "");
-                    return (
-                      grant[0] === "fs.read" &&
-                      /^app:\//.test(root) &&
-                      (path === root || path.indexOf(root + "/") === 0 || root.indexOf(path + "/") === 0)
-                    );
+                    var trimmed = line.trim();
+                    if (trimmed.indexOf("fs.read") !== 0 || !/\s/.test(trimmed.charAt(7))) return false;
+                    var rawRoot = trimmed.slice(7).trim();
+                    if (rawRoot.length >= 2 && rawRoot.charAt(0) === '"' && rawRoot.charAt(rawRoot.length - 1) === '"')
+                      rawRoot = rawRoot.slice(1, -1);
+                    if (!/^app:\//.test(rawRoot)) return false;
+                    var root;
+                    try {
+                      root = new URL(rawRoot).href.replace(/\/+$/, "");
+                    } catch (e) {
+                      return false;
+                    }
+                    if (root === "app:") return true;
+                    return path === root || path.indexOf(root + "/") === 0 || root.indexOf(path + "/") === 0;
                   });
               })
             )

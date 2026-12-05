@@ -27,10 +27,16 @@ impl Module {
         // Never drain a poisoned VM. Drop the adapter and its roots before
         // storage. Queued JS writes disappear; native operations already
         // submitted may finish on disk, but no completion crosses to the new VM.
+        let had_guards = !self.host.storage_write_guards.is_empty();
         self.drop_runtime();
         self.watch.take();
         self.retirement.reload = true;
         self.host.storage_changed = self.directories.is_some();
+        if self.directories.is_some() && !had_guards {
+            if let Ok(guard) = exact_data::storage::WriteGuard::begin() {
+                guard.finish_async();
+            }
+        }
         self.logs.push((
             crate::Writer::Runtime,
             format!("data module retired: {message}; a new request starts a fresh runtime"),

@@ -605,7 +605,7 @@ fn lines(
         let mut spans: Vec<(usize, usize, usize, Option<&'static str>)> = Vec::new();
         let mut logical: Vec<_> = kept().collect();
         logical.sort_by_key(|g| g.start);
-        let mut range_cursor = 0usize;
+        let mut range_cursor = run_ranges.partition_point(|(r, _)| r.end <= start);
         for g in logical {
             let (a, b) = (g.start as usize - start, g.end as usize - start);
             let run_idx = g.run(line.run_base);

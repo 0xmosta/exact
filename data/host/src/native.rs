@@ -615,43 +615,47 @@ pub(super) fn run(
             }
             AppDirectories::new(&paths.data, &paths.cache, &paths.temporary).map_err(error)
         };
-        // Arm the host's fail-closed widget marker BEFORE mutating any readable app:/ file on disk.
-        let write_guard = if may_change_readable_files(&app_grants, op, args) {
+        // Arm the host's fail-closed widget marker BEFORE mutating any `app:/` file on disk
+        // (including `fs.chmod`, `fs.symlink`, and write-only directories readable by widget rasters).
+        let write_guard = if may_change_app_files(op, args) {
             Some(exact_data::storage::WriteGuard::begin().map_err(str::to_string)?)
         } else {
             None
         };
-        let exec_result = if image {
-            // A chosen document opens through the session's lease (`documents`)
-            let provider: std::sync::Arc<fs::Documents> =
-                std::sync::Arc::new(move |path: &str, _| documents(path, owner));
-            image_request(
-                op == "fs.transformImage",
-                &grants,
-                Some(&app_directories()?),
-                Some(provider),
-                args,
-            )
-        } else if args["path"]
-            .as_str()
-            .is_some_and(exact_data::documents::is_document)
-        {
-            let directories = copies_into_app(op, args)
-                .then(app_directories)
-                .transpose()?;
-            document_request(&grants, directories.as_ref(), op, args, owner)
-        } else if native_filesystem(op, args) {
-            execute(&grants, None, op, args)
-        } else {
-            if !text(args, "path")?.starts_with("app:/") {
-                return Err("portable storage needs an app:/ path".into());
+        let exec_result = (|| -> Result<Value, String> {
+            if image {
+                // A chosen document opens through the session's lease (`documents`)
+                let provider: std::sync::Arc<fs::Documents> =
+                    std::sync::Arc::new(move |path: &str, _| documents(path, owner));
+                image_request(
+                    op == "fs.transformImage",
+                    &grants,
+                    Some(&app_directories()?),
+                    Some(provider),
+                    args,
+                )
+            } else if args["path"]
+                .as_str()
+                .is_some_and(exact_data::documents::is_document)
+            {
+                let directories = copies_into_app(op, args)
+                    .then(app_directories)
+                    .transpose()?;
+                document_request(&grants, directories.as_ref(), op, args, owner)
+            } else if native_filesystem(op, args) {
+                execute(&grants, None, op, args)
+            } else {
+                if !text(args, "path")?.starts_with("app:/") {
+                    return Err("portable storage needs an app:/ path".into());
+                }
+                execute(&grants, Some(&app_directories()?), op, args)
             }
-            execute(&grants, Some(&app_directories()?), op, args)
-        };
+        })();
         if let Some(guard) = write_guard {
-            // One-shot fs calls have no background retry: once the call returns, advancing
-            // app-revision before removing store-write-pending invalidates any cached widget
-            // timeline regardless of whether the op succeeded or failed partway.
+            // One-shot fs calls have no background retry: once the call returns (even on
+            // argument or directory errors), advancing `app-revision` before clearing
+            // `store-write-pending` invalidates any cached widget timeline without stranding
+            // the pending marker on disk.
             guard.finish(true);
         }
         let result = exec_result?;
@@ -682,7 +686,7 @@ pub(super) fn run(
     }
 }
 
-fn path_overlaps_read_grant(grants: &GrantSet, path: &str, allow_extension_suffix: bool) -> bool {
+fn path_overlaps_read_grant(grants: &GrantSet, path: &str) -> bool {
     if !path.starts_with("app:/") {
         return false;
     }
@@ -695,39 +699,28 @@ fn path_overlaps_read_grant(grants: &GrantSet, path: &str, allow_extension_suffi
             return false;
         };
         let rcomps = root.components();
-        if comps.starts_with(rcomps) || rcomps.starts_with(comps) {
-            return true;
-        }
-        if allow_extension_suffix && !comps.is_empty() && rcomps.len() >= comps.len() {
-            let last = comps.len() - 1;
-            if comps[..last] == rcomps[..last]
-                && rcomps[last].starts_with(comps[last].as_str())
-                && rcomps[last][comps[last].len()..].starts_with('.')
-            {
-                return true;
-            }
-        }
-        false
+        comps.starts_with(rcomps) || rcomps.starts_with(comps)
     })
 }
 
-/// Conservative pre-mutation check matching [`changes_readable_files`] before the
-/// filesystem op runs (for `fs.transformImage`, `args["destination"]` may lack the
-/// output extension the codec appends).
-fn may_change_readable_files(grants: &GrantSet, op: &str, args: &Value) -> bool {
-    let (paths, ext_suffix) = match op {
-        "fs.writeFile" | "fs.atomicWriteFile" | "fs.appendFile" | "fs.mkdir" | "fs.rm" => {
-            ([args["path"].as_str(), None], false)
+/// Conservative pre-mutation check for `WriteGuard`: any mutating `fs.*` op
+/// targeting an `app:/` path arms the widget invalidation marker before touching
+/// disk — including `fs.chmod`, `fs.symlink`, and write-only directories that
+/// widget rendering can still display as confined `app:/` rasters.
+fn may_change_app_files(op: &str, args: &Value) -> bool {
+    let paths = match op {
+        "fs.writeFile" | "fs.atomicWriteFile" | "fs.appendFile" | "fs.mkdir" | "fs.rm"
+        | "fs.chmod" | "fs.symlink" => [args["path"].as_str(), None],
+        "fs.rename" => [args["path"].as_str(), args["destination"].as_str()],
+        "fs.copyFile" | "fs.compressImage" | "fs.transformImage" => {
+            [args["destination"].as_str(), None]
         }
-        "fs.rename" => ([args["path"].as_str(), args["destination"].as_str()], false),
-        "fs.copyFile" | "fs.compressImage" => ([args["destination"].as_str(), None], false),
-        "fs.transformImage" => ([args["destination"].as_str(), None], true),
         _ => return false,
     };
     paths
         .into_iter()
         .flatten()
-        .any(|path| path_overlaps_read_grant(grants, path, ext_suffix))
+        .any(|path| path.starts_with("app:/"))
 }
 
 // Keep the prelude's storageCounts.writes rule: refreshes read app files only.
@@ -744,7 +737,7 @@ fn changes_readable_files(grants: &GrantSet, op: &str, args: &Value, result: &Va
     paths
         .into_iter()
         .flatten()
-        .any(|path| path_overlaps_read_grant(grants, path, false))
+        .any(|path| path_overlaps_read_grant(grants, path))
 }
 
 #[cfg(test)]
@@ -819,5 +812,26 @@ mod tests {
                 "{op} {path} -> {destination} ({actual})",
             );
         }
+        // Pre-mutation guard covers any mutating app:/ op (including chmod, symlink, and write-only dirs).
+        assert!(may_change_app_files(
+            "fs.chmod",
+            &json!({"path":"app:/data/avatar.png"})
+        ));
+        assert!(may_change_app_files(
+            "fs.symlink",
+            &json!({"path":"app:/data/link","target":"app:/data/a"})
+        ));
+        assert!(may_change_app_files(
+            "fs.rm",
+            &json!({"path":"app:/cache/write-only"})
+        ));
+        assert!(!may_change_app_files(
+            "fs.readFile",
+            &json!({"path":"app:/data/avatar.png"})
+        ));
+        assert!(!may_change_app_files(
+            "fs.writeFile",
+            &json!({"path":"doc:/picked/file"})
+        ));
     }
 }

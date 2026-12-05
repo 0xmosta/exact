@@ -1345,8 +1345,10 @@ impl<D: DataSource> Host<D> {
             self.runner.log(line);
         }
         let app_id = self.runner.data().app_id().to_string();
-        let storage_changed = self.runner.data().take_storage_changed();
-        for line in store_writer::submit_with_storage(&app_id, writes, storage_changed) {
+        // `storage.fs` mutations already advance `app-revision` once via `WriteGuard`;
+        // clear the flag here without triggering a second revision bump on `store_writer`.
+        let _ = self.runner.data().take_storage_changed();
+        for line in store_writer::submit(&app_id, writes) {
             self.runner.log(line);
         }
         paint |= self.project_navigation(!receipts.is_empty());

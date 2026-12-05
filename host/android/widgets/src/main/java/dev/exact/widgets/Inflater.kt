@@ -545,7 +545,7 @@ internal class Inflater(
                 }
                 val remainingDesc = if (isHidden) null else subtreeDescription(node, skipChildLinks = true, inheritedPublic = publicNode, skipNodes = mergedSkip)
                 val fullDesc = if (isHidden) null else subtreeDescription(node, skipChildLinks = true, inheritedPublic = publicNode, skipNodes = skipNodes)
-                val linkIsHeading = node.heading != null || (linkHeadings.isNotEmpty() && remainingDesc == null)
+                val linkIsHeading = !isHidden && (node.heading != null || (linkHeadings.size == 1 && remainingDesc == null))
                 val hitLayout = if (linkIsHeading) R.layout.exact_widget_heading_image else R.layout.exact_widget_link
                 val hit = RemoteViews(pkg, hitLayout)
                 place(hit, R.id.exact_widget_view, clipped[0], clipped[1], clipped[2] - clipped[0], clipped[3] - clipped[1])
