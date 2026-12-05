@@ -93,6 +93,9 @@ pub struct Bridge<D: DataSource> {
     /// Whether retiring list rows are rebound to new items, for every boot (`set_row_reuse`).
     row_reuse: bool,
     binary_wire: bool,
+    /// Decoded static embedded plan cached across `plan_launch_viewport_flags`
+    /// and the immediately following `boot_bytes` (consumed once at boot).
+    pub(super) decoded_static_plan: Option<(usize, usize, exact_plan::Plan)>,
     input: Vec<u8>,
     output: Vec<u8>,
 }
@@ -151,6 +154,7 @@ impl<D: DataSource> Bridge<D> {
             native_timers: false,
             row_reuse: false,
             binary_wire: false,
+            decoded_static_plan: None,
             input: Vec::new(),
             output: Vec::new(),
         }
@@ -455,6 +459,7 @@ impl<D: DataSource> Bridge<D> {
         width: f32,
         height: f32,
     ) -> u32 {
+        self.decoded_static_plan = None;
         if let Some(refusal) = self.refuse_analysis() {
             return refusal;
         }
@@ -482,7 +487,8 @@ impl<D: DataSource> Bridge<D> {
             return refusal;
         }
         let Some(delivery) = self.delivery else {
-            return self.boot_bytes(PlanBytes::Static(embedded), data(), hooks, width, height);
+            let plan = self.take_static_plan(embedded);
+            return self.boot_bytes(plan, data(), hooks, width, height);
         };
         let selected = (delivery.selected_plan)();
         if let Some((entry, bytes)) = selected {
@@ -502,11 +508,24 @@ impl<D: DataSource> Bridge<D> {
             match source.and_then(|source| {
                 self.boot_fresh(PlanBytes::Copied(&bytes), source, hooks, width, height)
             }) {
-                Ok(batch) => return self.emit(batch),
+                Ok(batch) => {
+                    self.decoded_static_plan = None;
+                    return self.emit(batch);
+                }
                 Err(e) => (delivery.entry_refused)(&entry, &e),
             }
         }
-        self.boot_bytes(PlanBytes::Static(embedded), data(), hooks, width, height)
+        let plan = self.take_static_plan(embedded);
+        self.boot_bytes(plan, data(), hooks, width, height)
+    }
+
+    fn take_static_plan(&mut self, embedded: &'static [u8]) -> PlanBytes<'static> {
+        if let Some((ptr, n, plan)) = self.decoded_static_plan.take() {
+            if ptr == embedded.as_ptr() as usize && n == embedded.len() {
+                return PlanBytes::Decoded(plan);
+            }
+        }
+        PlanBytes::Static(embedded)
     }
 
     /// What the update store has to say, into this runtime's runner (LLP

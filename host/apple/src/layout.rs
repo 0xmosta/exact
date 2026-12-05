@@ -195,6 +195,8 @@ impl<D: DataSource> Host<D> {
             !receipt.updated.is_empty() || !receipt.flow_changed.is_empty();
         self.pending_layout
             .extend(receipt.updated.iter().chain(&receipt.flow_changed).copied());
+        self.svg
+            .note_layout_updated(self.runner.kernel(), &receipt.updated);
     }
 
     pub(super) fn queue_layout(&mut self, id: ViewId) {
@@ -387,31 +389,6 @@ impl<D: DataSource> Host<D> {
             }
         }
         self.fragments = now;
-    }
-
-    /// LLP 1083.000 D4: publish ranks independently of geometry, including zero.
-    /// Only a view has one: an inline run, an SVG element and an option's
-    /// content are painted by their paragraph, scene or control, so a
-    /// paragraph of a hundred runs sends no rank when an earlier node comes
-    /// or goes.
-    pub(super) fn emit_ranks(&mut self, batch: &mut Batch) {
-        let order = self
-            .flat
-            .order
-            .take()
-            .unwrap_or_else(|| self.runner.kernel().paint_order());
-        for (id, placed) in order {
-            if self.flat.nodes.contains(&id)
-                || self.inline_runs.contains_key(&id)
-                || self.svg.is_element(id)
-                || self.option_part(id)
-            {
-                continue;
-            }
-            if self.ranks.insert(id, placed.rank) != Some(placed.rank) {
-                batch.rank(id, placed.rank);
-            }
-        }
     }
 
     /// The parent-relative frames and scroll content sizes that changed since

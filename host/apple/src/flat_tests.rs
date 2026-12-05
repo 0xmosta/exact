@@ -771,3 +771,41 @@ fn withdraws_when_layout_fails(earlier: bool) {
     });
     assert!(withdrawn, "earlier failure {earlier}: {batch}");
 }
+
+#[test]
+fn incremental_paint_order_and_hit_owner_stay_in_sync_with_full_kernel_order() {
+    use exact_kernel::{Op, StyleProps, StyleValue};
+    let (mut host, _) = boot(SHOP, true);
+    let root = host.runner.collections()[0].rows[0].root;
+    let wrapper = host.runner.kernel().node(root).unwrap().children()[0];
+    assert!(host.flat.nodes.contains(&wrapper));
+    assert_eq!(host.flat.hit_owner.get(&wrapper).copied(), Some(root));
+    // Give a sibling a z-index so incremental paint_order_reusing must recompute its rank.
+    let mut z = StyleProps::default();
+    z.set_dynamic(StyleId::ZIndex, &StyleValue::Number(5.))
+        .unwrap();
+    let _ = apply(
+        &mut host,
+        &[Op::SetStyle {
+            id: wrapper,
+            patch: Box::new(z),
+        }],
+    );
+    assert!(!host.flat.nodes.contains(&wrapper));
+    let full: BTreeMap<ViewId, i64> = host
+        .runner
+        .kernel()
+        .paint_order()
+        .into_iter()
+        .filter(|(id, _)| {
+            !host.flat.nodes.contains(id)
+                && !host.inline_runs.contains_key(id)
+                && !host.svg.is_element(*id)
+                && !host.option_part(*id)
+        })
+        .map(|(id, p)| (id, p.rank))
+        .collect();
+    for (id, rank) in full {
+        assert_eq!(host.ranks.get(&id).copied().unwrap_or(0), rank, "view {id}");
+    }
+}

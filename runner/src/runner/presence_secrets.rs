@@ -33,7 +33,7 @@ use std::sync::{Arc, Mutex};
 /// The session's presence state.
 #[derive(Default)]
 pub(in crate::runner) struct Presence {
-    backend: Option<Backend>,
+    pub(super) backend: Option<Backend>,
     /// The host keeps locked secrets: its boot snapshot said so.
     capable: bool,
     /// The data source is ready: a pending move may run (D4).
@@ -749,6 +749,10 @@ impl<D: DataSource> PresenceSecrets<D> for LinkedPresence {
                 .adopt_occupancy(&name, occupancy, || backend.plain_value(&name));
         }
         r.store.set_presence_capable(can_lock);
+    }
+
+    fn presence_active(&self, r: &Runner<D>) -> bool {
+        r.presence.backend.is_some()
     }
 }
 

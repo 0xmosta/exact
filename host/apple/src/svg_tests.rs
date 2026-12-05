@@ -1044,3 +1044,49 @@ component App
         assert_eq!(batch["motion"], !played, "{clip}");
     }
 }
+
+#[test]
+fn resized_svg_reemits_while_sibling_layout_skips_unchanged_svgs() {
+    let app = r##"component App
+  state wide = false
+  state label = "a"
+  action grow
+    wide = true
+  action rename
+    label = "longer label"
+  view
+    column
+      button testId="rename" press=rename
+        text label
+      button testId="grow" press=grow
+        text "grow"
+      svg testId="icon" width=(wide ? 80 : 40) height=40 viewBox="0 0 20 20"
+        path d="M0 0L20 20" fill="#000"
+"##;
+    let plan = contract::compile(app).unwrap().encode();
+    let (mut host, _) = Host::boot(
+        &plan,
+        NoData,
+        Box::new(MonospaceMeasurer::default()),
+        200.,
+        200.,
+    )
+    .unwrap();
+    let rename = host.runner.kernel().find_by_test_id("rename")[0];
+    let rename_id = host.runner.kernel().node_by_key(rename).unwrap().id;
+    let grow = host.runner.kernel().find_by_test_id("grow")[0];
+    let grow_id = host.runner.kernel().node_by_key(grow).unwrap().id;
+    let builds_after_boot = host.svg.scene_builds;
+    let b1 = host.dispatch_at(rename_id, Event::Press, 0.);
+    assert_eq!(host.svg.scene_builds, builds_after_boot);
+    assert!(
+        serde_json::from_str::<serde_json::Value>(&b1).unwrap()["ops"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|op| op["op"] != "svg")
+    );
+    let b2 = host.dispatch_at(grow_id, Event::Press, 16.);
+    assert_eq!(host.svg.scene_builds, builds_after_boot + 1);
+    assert_eq!(scene(&b2)["box"][2], 80.0);
+}

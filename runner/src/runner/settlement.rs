@@ -21,6 +21,7 @@ pub(super) struct Settled {
     pending_mut: Vec<bool>,
     failed_mut: Vec<Option<crate::failure::Failure>>,
     store_readers: Vec<bool>,
+    pub(super) store_revision: u64,
     pub(super) resource_args: Vec<Vec<Value>>,
 }
 
@@ -1420,6 +1421,7 @@ impl<D: DataSource> Runner<D> {
                 pending_mut: self.pending_mut.clone(),
                 failed_mut: self.failed_mut.clone(),
                 store_readers,
+                store_revision: revision,
                 resource_args,
             });
             self.derive_store_dependent = derive_store_dependent;

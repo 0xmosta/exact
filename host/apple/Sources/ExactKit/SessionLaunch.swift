@@ -9,12 +9,14 @@ import ExactCore
 /// layout overlap UIKit's construction of its window.
 final class LaunchPreboot: @unchecked Sendable {
     let size: CGSize
+    let insets: (top: CGFloat, right: CGFloat, bottom: CGFloat, left: CGFloat)
     let started: Double
     let checkpoint: TextEngine.Checkpoint
     /// Written once on `exact.owner` before main synchronizes via `Owner.shared.sync`.
     var result: (batch: Batch, svg: UInt8, early: Bool)?
-    init(size: CGSize, started: Double, checkpoint: TextEngine.Checkpoint) {
+    init(size: CGSize, insets: (top: CGFloat, right: CGFloat, bottom: CGFloat, left: CGFloat), started: Double, checkpoint: TextEngine.Checkpoint) {
         self.size = size
+        self.insets = insets
         self.started = started
         self.checkpoint = checkpoint
     }
@@ -47,20 +49,22 @@ extension ExactSession {
     /// link, activity, notification, shortcut, restoration state or external
     /// plan: the boot commits (its host, persistence and requests), so it
     /// cannot be undone for one that arrives later.
-    package func startPreboot(size: CGSize, displayScale: Double, marksInputs: Bool) {
+    package func startPreboot(size: CGSize, insets: (top: CGFloat, right: CGFloat, bottom: CGFloat, left: CGFloat) = (0, 0, 0, 0),
+                              displayScale: Double, systemDark: Bool? = nil, marksInputs: Bool) {
         guard !booted, state != .destroyed, app.lastPlan == nil, launchPlan == nil, launchPreboot == nil,
               size.width > 0, size.height > 0 else { return }
         let started = CACurrentMediaTime()
         ApplyProfile.begin(); ExactLaunch.shared.bootEntered(self)
         openStartLocation()
+        if let systemDark { self.systemDark = systemDark }
         primePreferences()
         primeTime(); shareHost.claimCold(self)
-        let geometry = Runtime.ViewChange(screen: .some(size), insets: (0, 0, 0, 0), regions: .some(nil))
+        let geometry = Runtime.ViewChange(screen: .some(size), insets: insets, regions: .some(nil))
         _ = primeView(geometry, fold: .flat, displayScale: displayScale)
         runtime.setMarksInputs(marksInputs)
         let cp = text.checkpoint()
         runtime.setProfileResolver(app.resolver)
-        let box = LaunchPreboot(size: size, started: started, checkpoint: cp)
+        let box = LaunchPreboot(size: size, insets: insets, started: started, checkpoint: cp)
         launchPreboot = box
         runtime.startBoot(width: size.width, height: size.height) { batch, svg, early in
             box.result = (batch, svg, early)

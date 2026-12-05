@@ -554,14 +554,20 @@ impl<D: DataSource> Host<D> {
                 return Err(HostError::Delivery("the baked store level does not match the linked delivery adapter; regenerate the app entry".into()));
             }
         }
-        let plan = plan_bytes.decode().map_err(HostError::Plan)?;
-        let entry_props = match plan_bytes {
+        let entry_meta = match &plan_bytes {
             PlanBytes::Entry(_, _, props, configuration)
                 if props.is_some() || configuration.is_some() =>
             {
-                Some(snapshot::slots(&plan, props, configuration).map_err(HostError::Layout)?)
+                Some((*props, *configuration))
             }
             _ => None,
+        };
+        let plan = plan_bytes.decode().map_err(HostError::Plan)?;
+        let entry_props = match entry_meta {
+            Some((props, configuration)) => {
+                Some(snapshot::slots(&plan, props, configuration).map_err(HostError::Layout)?)
+            }
+            None => None,
         };
         let carried = entry_props.as_ref().or(carried);
         // Before anything is built from it (LLP 1047.001 D5).

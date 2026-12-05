@@ -828,19 +828,26 @@ public final class ExactView: UIView {
             if boot, let pre = session.launchPreboot {
                 // Record the geometry the preboot laid out with; `fitSession()`
                 // immediately below reconciles any difference (regions, fold, resize).
+                let preInsets = UIEdgeInsets(top: pre.insets.top, left: pre.insets.left, bottom: pre.insets.bottom, right: pre.insets.right)
+                let saved = (lastSize, lastScreen, lastInsets, presenter.insets, lastRegions, presenter.regions, lastFold, presenter.fold, primedGeometry)
                 lastSize = pre.size
                 lastScreen = pre.size
-                lastInsets = .zero
-                presenter.insets = .zero
+                lastInsets = preInsets
+                presenter.insets = preInsets
                 lastRegions = []
                 presenter.regions = nil
                 lastFold = .flat
                 presenter.fold = .flat
                 primedGeometry = true
                 if session.finishPreboot() != nil {
-                    if session.booted { fitSession() }
+                    if session.booted {
+                        fitSession()
+                        return
+                    }
+                    (lastSize, lastScreen, lastInsets, presenter.insets, lastRegions, presenter.regions, lastFold, presenter.fold, primedGeometry) = saved
                     return
                 }
+                (lastSize, lastScreen, lastInsets, presenter.insets, lastRegions, presenter.regions, lastFold, presenter.fold, primedGeometry) = saved
             }
             lastSize = size
             lastScreen = screen

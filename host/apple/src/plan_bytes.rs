@@ -6,10 +6,10 @@ use exact_plan::Plan;
 /// program (whose data pool the decoded plan then keeps in place), or a
 /// snapshot entry's by its kind (LLP 1126 D2): the headless session's boot,
 /// which the running hosts never take, with its props and configuration.
-#[derive(Clone, Copy)]
 pub(crate) enum PlanBytes<'a> {
     Copied(&'a [u8]),
     Static(&'static [u8]),
+    Decoded(Plan),
     Entry(&'a [u8], &'a str, Option<&'a [u8]>, Option<&'a [u8]>),
 }
 
@@ -26,6 +26,7 @@ impl<'a> PlanBytes<'a> {
         match self {
             PlanBytes::Copied(bytes) => Plan::decode(bytes),
             PlanBytes::Static(bytes) => Plan::decode_static(bytes),
+            PlanBytes::Decoded(plan) => Ok(plan),
             PlanBytes::Entry(bytes, kind, _, _) => Plan::decode_snapshot(bytes, kind),
         }
     }

@@ -786,4 +786,23 @@ impl<D: DataSource> Runner<D> {
     pub(crate) fn sent_sources(&self) -> &std::collections::BTreeMap<String, (u64, Vec<Value>)> {
         &self.sent_log.sources
     }
+
+    /// A request a refused transaction dropped before it was handed out:
+    /// its continuation token is never dispatched, so the source forgets it.
+    pub(super) fn discard_request(&mut self, request: &Request) {
+        if let Some(token) = request.continuation {
+            self.data.discard(token);
+        } else {
+            // A plain request has no token: the source hears what is still
+            // in flight (`forgotten`) and drops the call it parked for it.
+            self.forgot = true;
+        }
+    }
+
+    /// The `Later` sends an action collected before a refusal dropped them.
+    pub(super) fn discard_later(&mut self, later: &[Later]) {
+        for (_, _, _, request) in later {
+            self.discard_request(request);
+        }
+    }
 }

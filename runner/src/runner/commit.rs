@@ -341,12 +341,36 @@ impl<D: DataSource> Runner<D> {
         edit: Option<field::InputEdit>,
     ) -> Result<CommitReceipt, RunnerError> {
         let was_poisoned = self.poisoned;
-        let checkpoint = self.checkpoint();
-        let result = self.run_action_inner(action, args, frames, edit);
-        self.conclude(checkpoint, &result, was_poisoned);
-        self.arm_then(result.is_ok());
-        self.arm_next(result.is_ok());
-        result
+        let can_skip = edit.is_none()
+            && !self.full
+            && !self.presence_active()
+            && !self.geometry.is_delivering()
+            && self.refresh_next.is_empty()
+            && self
+                .settled
+                .as_ref()
+                .is_some_and(|s| s.store_revision == self.store.revision())
+            && self.router.as_ref().is_none_or(|r| !r.fragment_due());
+        if can_skip {
+            self.start_commit();
+            let outcome = self.eval_action_outcome(action, &args, frames);
+            let idle = matches!(&outcome, Ok(o) if self.changes_nothing(o)
+                && self.router.as_ref().is_none_or(|r| !o.writes.iter().any(|(s, _)| *s == r.slot().0)));
+            if idle {
+                self.conclude_router(true);
+                self.log_router_refusals();
+                self.sample();
+                return Ok(CommitReceipt {
+                    epoch: self.kernel.epoch(),
+                    ..CommitReceipt::default()
+                });
+            }
+            let cp = self.started_checkpoint();
+            return self.finish_outcome(cp, outcome, frames, None, was_poisoned);
+        }
+        let cp = self.checkpoint();
+        let outcome = self.eval_action_outcome(action, &args, frames);
+        self.finish_outcome(cp, outcome, frames, edit, was_poisoned)
     }
 
     /// A task's firing: [`Self::run_action`], or `None` and no commit when
@@ -361,17 +385,30 @@ impl<D: DataSource> Runner<D> {
         let was_poisoned = self.poisoned;
         self.start_commit();
         let outcome = self.action_outcome(action, args, frames);
-        if matches!(&outcome, Ok(outcome) if self.changes_nothing(outcome)) {
-            // As a commit's end does: the next beat follows the body's time.
+        if !self.full && matches!(&outcome, Ok(o) if self.changes_nothing(o)) {
+            self.conclude_router(true);
+            self.log_router_refusals();
             self.sample();
             return Ok(None);
         }
-        let checkpoint = self.started_checkpoint();
-        let result = outcome.and_then(|outcome| self.commit_outcome(outcome, frames, None));
+        let cp = self.started_checkpoint();
+        self.finish_outcome(cp, outcome, frames, None, was_poisoned)
+            .map(Some)
+    }
+
+    fn finish_outcome(
+        &mut self,
+        checkpoint: Checkpoint,
+        outcome: Result<vm::Outcome, RunnerError>,
+        frames: &[Frame],
+        edit: Option<field::InputEdit>,
+        was_poisoned: bool,
+    ) -> Result<CommitReceipt, RunnerError> {
+        let result = outcome.and_then(|o| self.commit_outcome(o, frames, edit));
         self.conclude(checkpoint, &result, was_poisoned);
         self.arm_then(result.is_ok());
         self.arm_next(result.is_ok());
-        result.map(Some)
+        result
     }
 
     /// Whether committing `outcome` would change nothing a settlement, the
@@ -430,17 +467,16 @@ impl<D: DataSource> Runner<D> {
         }
     }
 
-    pub(super) fn run_action_inner(
+    fn eval_action_outcome(
         &mut self,
         action: ActionsId,
-        args: Vec<Value>,
+        args: &[Value],
         frames: &[Frame],
-        edit: Option<field::InputEdit>,
-    ) -> Result<CommitReceipt, RunnerError> {
+    ) -> Result<vm::Outcome, RunnerError> {
         if let Some(router) = self.router.as_deref() {
             router.clear_tab_back_returns();
         }
-        let mut outcome = match self.action_outcome(action, &args, frames) {
+        let mut outcome = match self.action_outcome(action, args, frames) {
             Ok(outcome) => outcome,
             Err(error) => {
                 if let Some(router) = self.router.as_deref_mut() {
@@ -459,7 +495,7 @@ impl<D: DataSource> Runner<D> {
                 router.take_tab_back(None);
             }
         }
-        self.commit_outcome(outcome, frames, edit)
+        Ok(outcome)
     }
 
     /// What the action's body asks for at `args`; nothing is applied.
@@ -1460,24 +1496,5 @@ impl<D: DataSource> Runner<D> {
         // A wait whose answer's timer came due (`data_timers.rs`).
         out.extend(self.take_woken());
         out
-    }
-
-    /// A request a refused transaction dropped before it was handed out:
-    /// its continuation token is never dispatched, so the source forgets it.
-    pub(super) fn discard_request(&mut self, request: &Request) {
-        if let Some(token) = request.continuation {
-            self.data.discard(token);
-        } else {
-            // A plain request has no token: the source hears what is still
-            // in flight (`forgotten`) and drops the call it parked for it.
-            self.forgot = true;
-        }
-    }
-
-    /// The `Later` sends an action collected before a refusal dropped them.
-    pub(super) fn discard_later(&mut self, later: &[Later]) {
-        for (_, _, _, request) in later {
-            self.discard_request(request);
-        }
     }
 }

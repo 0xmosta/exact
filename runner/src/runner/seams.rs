@@ -387,6 +387,10 @@ pub trait PresenceSecrets<D: DataSource> {
     fn presence_let_go(&self, _: &mut Runner<D>) {}
     /// The backend's occupancy, adopted into the store.
     fn adopt_presence(&self, _: &mut Runner<D>) {}
+    /// Whether a presence backend is installed on the runner.
+    fn presence_active(&self, _: &Runner<D>) -> bool {
+        false
+    }
 }
 
 /// The presence seam, not linked.
@@ -708,6 +712,10 @@ impl<D: DataSource> Runner<D> {
     pub(in crate::runner) fn adopt_presence(&mut self) {
         let p = self.seams.presence;
         p.adopt_presence(self)
+    }
+
+    pub(in crate::runner) fn presence_active(&self) -> bool {
+        self.seams.presence.presence_active(self)
     }
 
     /// The presence names, each with what the agent's `state` says of it:

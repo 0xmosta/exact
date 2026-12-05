@@ -87,6 +87,12 @@ pub(super) struct Facts {
     before: Option<Before>,
 }
 
+impl Facts {
+    pub(super) fn is_delivering(&self) -> bool {
+        self.delivering.is_some()
+    }
+}
+
 /// [`Facts::before`].
 struct Before {
     owed: BTreeSet<Owed>,

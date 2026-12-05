@@ -337,14 +337,22 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         IncomingURLBatch.deliver(incoming, development: ExactDevelopmentLink.claims,
             document: { ExactIOS.session.openDocument($0) }, location: { ExactIOS.session.openURL($0) })
         ExactEnv.stamp("before boot")
+        let w = ExactWindow(windowScene: ws)
         #if os(iOS)
         // A scene with no input of its own boots the baked start speculatively while UIKit builds its window; one
         // with a link, activity, notification, shortcut or restoration state boots with them, as the first boot
-        if prebootEligible, !hasOverride, ExactIOS.session.launchWantsWholeView, !ExactIOS.session.launchCoversViewport {
-            ExactIOS.session.startPreboot(size: ws.coordinateSpace.bounds.size, displayScale: Double(max(1, ws.screen.scale)), marksInputs: true)
+        if prebootEligible, !hasOverride {
+            let cover = ExactIOS.session.launchCoversViewport
+            if cover || ExactIOS.session.launchWantsWholeView {
+                let s = cover ? w.safeAreaInsets : .zero
+                ExactIOS.session.startPreboot(size: ws.coordinateSpace.bounds.size,
+                                              insets: (s.top, s.right, s.bottom, s.left),
+                                              displayScale: Double(max(1, ws.screen.scale)),
+                                              systemDark: ws.traitCollection.userInterfaceStyle == .dark,
+                                              marksInputs: true)
+            }
         }
         #endif
-        let w = ExactWindow(windowScene: ws)
         // The launch screen's colour until the first frame names the canvas,
         // so nothing lighter or darker shows between them.
         w.backgroundColor = launchColor

@@ -291,6 +291,8 @@ impl<D: DataSource> Host<D> {
                 .chain(&receipt.shell.flow_changed)
                 .copied(),
         );
+        self.svg
+            .note_layout_updated(self.runner.kernel(), &receipt.shell.updated);
         if region.native.is_some()
             && receipt.shell.flow_changed.iter().any(|key| {
                 self.runner

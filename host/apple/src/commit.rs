@@ -82,10 +82,26 @@ impl<D: DataSource> Host<D> {
         self.route_overflow.dirty |= receipts.iter().any(|t| !unchanged(&t.receipt));
         self.close_new_top_layer(receipts);
         if receipts.iter().any(|t| !unchanged(&t.receipt)) {
+            if self.runner.roots() != self.roots {
+                self.flat.order_all_dirty = true;
+            }
+            for t in receipts {
+                for key in &t.receipt.destroyed {
+                    if let Some(&id) = self.keys.get(key) {
+                        self.flat.potentials.remove(&id);
+                        if self.roots.contains(&id) {
+                            self.flat.order_all_dirty = true;
+                        }
+                    }
+                }
+            }
+            self.note_receipts_for_order(receipts);
             self.prepare_flat(&mut batch);
         }
         let mut repaint = Vec::new();
         let mut omitted_gone = IdSet::default();
+        let mut omitted_owners = IdSet::default();
+        let mut omitted_unknown_owner = false;
         let mut handlers = Vec::new();
         for t in receipts {
             let r = &t.receipt;
@@ -98,6 +114,8 @@ impl<D: DataSource> Host<D> {
             for key in &r.destroyed {
                 if let Some(id) = self.keys.remove(key) {
                     self.ranks.remove(&id);
+                    self.flat.potentials.remove(&id);
+                    self.flat.paths.remove(&id);
                     self.paint.runs.remove(&id);
                     self.paint.opacities.remove(&id);
                     if let Some((owner, _)) = self.inline_runs.remove(&id) {
@@ -108,8 +126,13 @@ impl<D: DataSource> Host<D> {
                         let omitted = self.flat.nodes.remove(&id);
                         if omitted {
                             omitted_gone.insert(id);
-                            self.flat.dirty_hits_all = true;
-                            self.flat.paths_dirty = true;
+                            if let Some(owner) = self.flat.hit_owner.remove(&id) {
+                                omitted_owners.insert(owner);
+                                self.flat.dirty_hit_parents.insert(owner);
+                            } else {
+                                omitted_unknown_owner = true;
+                                self.flat.dirty_hits_all = true;
+                            }
                         }
                         self.mirror.remove(&id);
                         self.end_flight_of(id);
@@ -144,7 +167,16 @@ impl<D: DataSource> Host<D> {
                 batch.props(node.id, &[("value", value.into_owned())], &[]);
             }
         }
-        self.withdraw_flat_hits(&omitted_gone, &mut batch);
+        let empty_owners = IdSet::default();
+        self.withdraw_flat_hits(
+            &omitted_gone,
+            if omitted_unknown_owner {
+                &empty_owners
+            } else {
+                &omitted_owners
+            },
+            &mut batch,
+        );
         // The `portal` movers placement moved this batch or before.
         let mut movers: Vec<ViewId> = self.declared_told.iter().map(|&(m, _)| m).collect();
         if !receipts.is_empty() {
@@ -171,15 +203,20 @@ impl<D: DataSource> Host<D> {
                     if let Some(parent) = self.presented_parent(id) {
                         self.flat.dirty_hit_parents.insert(parent);
                     }
-                } else if self.flat.hits.contains_key(&id)
-                    || self.runner.kernel().node(id).is_some_and(|n| {
-                        n.children()
-                            .into_iter()
-                            .any(|c| self.flat.nodes.contains(&c))
-                    })
-                {
+                } else if self.flat.hits.contains_key(&id) {
                     self.flat.dirty_hit_parents.insert(id);
                     self.flat.paths_dirty = true;
+                } else if let Some(node) = self.runner.kernel().node(id) {
+                    let mut saw_flat = false;
+                    for c in node.children() {
+                        if self.flat.nodes.contains(&c) {
+                            saw_flat = true;
+                            self.flat.dirty_path_nodes.insert(c);
+                        }
+                    }
+                    if saw_flat {
+                        self.flat.dirty_hit_parents.insert(id);
+                    }
                 }
             }
             self.emit_children(id, &mut batch);
@@ -194,6 +231,7 @@ impl<D: DataSource> Host<D> {
         let roots = self.runner.roots();
         if roots != self.roots {
             self.roots = roots.clone();
+            self.flat.order_all_dirty = true;
             batch.roots(&roots);
         }
         if !receipts.is_empty() {

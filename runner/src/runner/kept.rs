@@ -830,6 +830,7 @@ impl<D: DataSource> Runner<D> {
                     })
                 })?;
                 self.slots[i] = self.restore_persisted(i, initial);
+                self.settled = None;
             }
         }
         Ok(change)
