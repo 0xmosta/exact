@@ -1233,9 +1233,9 @@ test("a resident dev loop admits the native receipts `exact mac` writes to the a
     const names = (rs) => rs.map((r) => `${r.compat.inputs.platform}:${r.binary.sha256}`).sort();
     // Its own web build, not the usual folder's; the Mac build from the usual folder.
     assert.deepEqual(names(readDevBuilds(app, { EXACT_BAKE_OUTPUT: own })), ['macos:mac', 'web:resident-web']);
-    // Its own native receipt wins over the usual folder's for the same target.
-    write(own, receipt('macos', 'aarch64-apple-darwin', 'resident-mac'));
-    assert.deepEqual(names(readDevBuilds(app, { EXACT_BAKE_OUTPUT: own })), ['macos:resident-mac', 'web:resident-web']);
+    // A native receipt left in its own folder by an earlier launch is not read: the usual one is current.
+    write(own, receipt('macos', 'aarch64-apple-darwin', 'stale-mac'));
+    assert.deepEqual(names(readDevBuilds(app, { EXACT_BAKE_OUTPUT: own })), ['macos:mac', 'web:resident-web']);
     // Without its own folder, the usual one alone.
     assert.deepEqual(names(readDevBuilds(app, {})), ['macos:mac', 'web:usual-web']);
   } finally { rmSync(root, { recursive: true, force: true }); }

@@ -118,3 +118,25 @@ test('non-TTY wasm mode keeps legacy line commands without touching raw mode', a
   expect([r, t, f]).toEqual([1, 1, 1]);
   await controls.stop();
 });
+
+test("a launch from dev builds into the app's usual folders, not the loop's private web output", async () => {
+  const stdin = new FakeStdin(true);
+  const spawns = [];
+  const child = fakeChild();
+  const controls = attachDevControls({
+    app: { dir: '/repo/apps/caltrain', name: 'caltrain', displayName: 'Caltrain', id: 'com.exact.caltrain', outside: false, crate: () => 'caltrain-apple' },
+    root: '/repo',
+    url: 'http://127.0.0.1:8765/',
+    stdin, stdout: { isTTY: true, write() {} }, platform: 'darwin',
+    env: { PATH: '/bin', EXACT_WEB_DIST: '/repo/target/web-loops/1/js', EXACT_BAKE_OUTPUT: '/repo/target/web-loops/1/js-bake' },
+    spawnTool: (cmd, args, options) => { spawns.push(options.env); return child; },
+    log: () => {},
+  });
+  stdin.emit('data', 'm');
+  await new Promise((ok) => setTimeout(ok, 10));
+  expect(spawns).toHaveLength(1);
+  expect(spawns[0]).toMatchObject({ PATH: '/bin', EXACT_APP_DIR: '/repo/apps/caltrain' });
+  expect(spawns[0].EXACT_BAKE_OUTPUT).toBeUndefined();
+  expect(spawns[0].EXACT_WEB_DIST).toBeUndefined();
+  await controls.stop();
+});

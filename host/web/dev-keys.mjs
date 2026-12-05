@@ -199,9 +199,13 @@ export function attachDevControls({
         log(`${kind}: launching ${app.displayName ?? app.name}${kind === 'mac' ? ` (${url})` : ''}`);
       }
       const spec = platformLaunchCommand(kind, { app, root, url, simUdid: sim?.udid ?? null });
+      // The launch builds as `exact mac --run` would, into the app's usual folders, where
+      // the loop's producers read native receipts (dev-watch.mjs readDevBuilds), not into
+      // the loop's private web output.
+      const { EXACT_BAKE_OUTPUT, EXACT_WEB_DIST, ...launchEnv } = env;
       const child = spawnTool(spec.command, spec.args, childTreeOptions({
         cwd: spec.cwd,
-        env: { ...env, EXACT_APP_DIR: app.dir, EXACT_NON_INTERACTIVE: '1' },
+        env: { ...launchEnv, EXACT_APP_DIR: app.dir, EXACT_NON_INTERACTIVE: '1' },
         stdio: kind === 'ios' ? ['ignore', 'pipe', 'inherit'] : ['ignore', 'inherit', 'inherit'],
       }));
       if (kind === 'mac') macChild = child; else activeChild = child;
