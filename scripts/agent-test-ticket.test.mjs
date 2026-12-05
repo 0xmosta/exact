@@ -12,6 +12,20 @@ beforeAll(() => {
   if (built.status !== 0) throw new Error(`building the Contract compiler failed:\n${built.stderr}`);
 }, 600_000);
 
+test('the runner reads an authored test plan larger than 1 MiB before filtering', async () => {
+  const dir = mkdtempSync(join(root, 'target/large-authored-test-'));
+  try {
+    const file = join(dir, 'app.test.contract');
+    writeFileSync(join(dir, 'app.contract'), 'component App\n  view\n    text "Fixture" testId="fixture"\n');
+    const text = 'a'.repeat(10_000);
+    writeFileSync(file, Array.from({ length: 120 }, (_, index) =>
+      `test "case ${index}"\n  expect text "fixture" == "${text}"\n`).join(''));
+    const { runTests } = await import('./agent-test.mjs');
+    const result = await runTests({ host: 'web', app: dir, file, url: 'https://fixture.test/', only: 'no matching test' });
+    expect(result.results).toEqual([]);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('authored ticket steps route tap/type to held tickets, check always properties, and guide file pickers', () => {
   mkdirSync(join(root, 'target'), { recursive: true });
   const dir = mkdtempSync(join(root, 'target/ticket-step-test-'));
