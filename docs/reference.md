@@ -4475,12 +4475,15 @@ deadline with `exactTimeout`, in milliseconds (1 to 3600000), for the whole
 exchange, headers and body: `fetch(url, { exactTimeout: 10000 })`. When it
 passes the request is cancelled and the fetch rejects with a `FetchError`
 whose `kind` is `Timeout` (`the request timed out after 10000 ms`). The same
-holds on Apple, Linux, the web's wasm host and the web build; a stream
-(`exactStream`) takes none, except an upload (below). Any other stream stays
-open as long as the server holds it, however quiet it is, as in a browser: no
-limit of the platform's ends it once it is open. Natively a WebSocket has
-about 10 s to connect and 15 s for its handshake, and so has an HTTP stream
-for its connection and its response's head off Apple.
+holds on Apple, Linux, the web's wasm host and the web build. An ordinary
+native GET resolves when its headers arrive, so a deadline that passes
+afterwards rejects the body's read in progress or its next read, not the
+fetch, with kind `Timeout`. A stream (`exactStream`) takes no `exactTimeout`,
+except an upload (below). Any other stream stays open as long as the server
+holds it, however quiet it is, as in a browser: no limit of the platform's
+ends it once it is open. Natively a WebSocket has about 10 s to connect and
+15 s for its handshake, and so has an HTTP stream for its connection and its
+response's head off Apple.
 
 So a stream can stay open and carry nothing. Give it `exactIdleTimeout`, in
 milliseconds (1 to 3600000), and the host ends it when nothing has arrived
