@@ -62,7 +62,7 @@ pub(crate) mod press;
 #[path = "scale.rs"]
 mod scale;
 #[path = "store_writer.rs"]
-mod store_writer;
+pub(crate) mod store_writer;
 #[path = "system_support.rs"]
 pub(crate) mod system;
 #[path = "transform_binding.rs"]
@@ -311,6 +311,7 @@ impl<D: DataSource> Host<D> {
         exact_kernel::style::link_segments();
         exact_kernel::style::link_wide_colors();
         exact_kernel::timeline::link();
+        crate::snapshot::ensure_storage_observer();
         let mut kernel = Kernel::new(measurer);
         // Under the neutral look a field and a button take the page's
         // type, as they do on the web (LLP 1104 D4; LLP 1115.000 D17), so

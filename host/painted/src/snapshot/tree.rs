@@ -577,6 +577,7 @@ fn lines(
     let inherited_dec = ancestor_decoration(kernel, n);
     let mut meta = Vec::new();
     run_meta(kernel, n, inherited_dec, None, false, true, &mut meta);
+    let para_run_ranges = paragraph.run_ranges();
     let mut out = Vec::new();
     for line in paragraph.layout_runs() {
         // A clamp's or an overflow's ellipsis is glyphs with an empty range at
@@ -597,18 +598,20 @@ fn lines(
             .iter()
             .map(|g| g.x)
             .fold(f32::INFINITY, f32::min);
-        let run_ranges = paragraph.line_run_ranges(line.line_i);
+        let run_ranges = para_run_ranges.for_line(line.line_i);
         // Each emitted run's byte range and effective privacy in logical order.
         // Any glyph cluster spanning a privacy boundary (e.g. a cross-run Arabic ligature)
         // inherits the strictest privacy overlapping its source bytes so private text never leaks.
         let mut spans: Vec<(usize, usize, usize, Option<&'static str>)> = Vec::new();
         let mut logical: Vec<_> = kept().collect();
         logical.sort_by_key(|g| g.start);
+        let mut range_cursor = 0usize;
         for g in logical {
             let (a, b) = (g.start as usize - start, g.end as usize - start);
             let run_idx = g.run(line.run_base);
             let priv_override = effective_span_privacy(
-                &run_ranges,
+                run_ranges,
+                &mut range_cursor,
                 g.start as usize,
                 g.end as usize,
                 run_idx,
@@ -814,8 +817,11 @@ fn inherited_public(kernel: &Kernel, n: &NodeRef<'_>) -> bool {
 /// Effective privacy for a glyph covering `g_start..g_end` in `line.text`: if
 /// shaping merged characters from multiple source runs (e.g. a ligature across
 /// a public/private boundary), return the strictest overlapping privacy.
+/// Walks `run_ranges` monotonically with `cursor` since glyphs are processed in
+/// ascending `g_start` order (O(glyphs + runs) per line).
 fn effective_span_privacy(
     run_ranges: &[(std::ops::Range<usize>, usize)],
+    cursor: &mut usize,
     g_start: usize,
     g_end: usize,
     fallback_run: usize,
@@ -826,11 +832,19 @@ fn effective_span_privacy(
         .get(fallback_run)
         .or_else(|| (meta.len() == 1).then(|| &meta[0]))
         .and_then(|r| r.privacy);
+    while *cursor < run_ranges.len() && run_ranges[*cursor].0.end <= g_start {
+        *cursor += 1;
+    }
     let mut saw_sensitive = base == Some("sensitive");
     let mut saw_private = base == Some("private");
     let mut saw_inherited_private = base.is_none() && !paragraph_public;
     let mut overlapped = false;
-    for (range, idx) in run_ranges {
+    let mut i = *cursor;
+    while i < run_ranges.len() {
+        let (range, idx) = &run_ranges[i];
+        if range.start >= g_end {
+            break;
+        }
         if range.start < g_end && g_start < range.end {
             overlapped = true;
             let p = meta
@@ -844,6 +858,7 @@ fn effective_span_privacy(
                 _ => {}
             }
         }
+        i += 1;
     }
     if !overlapped {
         return base;

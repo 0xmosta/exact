@@ -512,6 +512,90 @@ pub fn seed_persisted<E: std::fmt::Display, S: std::fmt::Display>(
     Ok(())
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone, Copy)]
+pub struct WriteObserver {
+    /// Armed BEFORE a store, secret, or `storage.fs` mutation touches disk.
+    /// Returns `false` if neither an on-disk pending marker nor a fail-closed
+    /// revision guard could be established; callers must refuse to mutate disk.
+    pub begin: fn() -> bool,
+    /// Completed AFTER the mutation finishes on a worker/background thread.
+    pub end: fn(bool) -> bool,
+    /// Completed asynchronously from a host/commit thread without blocking on sync.
+    pub end_async: fn(),
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+static WRITE_OBSERVER: std::sync::OnceLock<WriteObserver> = std::sync::OnceLock::new();
+
+/// Register the host's process-wide pre/post storage mutation observer
+/// (e.g. Android widget `store-write-pending` / `app-revision` markers).
+#[cfg(not(target_arch = "wasm32"))]
+pub fn register_write_observer(observer: WriteObserver) {
+    let _ = WRITE_OBSERVER.set(observer);
+}
+
+/// RAII guard for a `storage.fs` mutation that writes or deletes app-readable
+/// files. Arms the host's fail-closed marker BEFORE disk mutation and finishes
+/// it explicitly (or fails closed on drop/unwind).
+#[cfg(not(target_arch = "wasm32"))]
+pub struct WriteGuard {
+    active: bool,
+    finished: bool,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl WriteGuard {
+    /// Arm the observer before mutating disk. Returns `Err` if the host refused
+    /// to allow the mutation because no fail-closed guard could be written.
+    pub fn begin() -> Result<Self, &'static str> {
+        let active = if let Some(obs) = WRITE_OBSERVER.get() {
+            if !(obs.begin)() {
+                return Err("widget state marker could not be armed");
+            }
+            true
+        } else {
+            false
+        };
+        Ok(Self {
+            active,
+            finished: false,
+        })
+    }
+
+    /// Finish the guard on a worker thread, advancing the host revision marker.
+    pub fn finish(mut self, succeeded: bool) {
+        self.finished = true;
+        if self.active {
+            if let Some(obs) = WRITE_OBSERVER.get() {
+                let _ = (obs.end)(succeeded);
+            }
+        }
+    }
+
+    /// Finish the guard from a host/commit thread by handing revision advancement
+    /// to the host's background writer thread (no sync on the commit thread).
+    pub fn finish_async(mut self) {
+        self.finished = true;
+        if self.active {
+            if let Some(obs) = WRITE_OBSERVER.get() {
+                (obs.end_async)();
+            }
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Drop for WriteGuard {
+    fn drop(&mut self) {
+        if self.active && !self.finished {
+            if let Some(obs) = WRITE_OBSERVER.get() {
+                let _ = (obs.end)(false);
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod seed_tests {
     use super::*;

@@ -368,8 +368,8 @@ impl Paragraph {
     }
 
     /// Canonical source run byte ranges within `line_i`'s `LayoutRun::text`.
-    pub(crate) fn line_run_ranges(&self, line_i: usize) -> Vec<(std::ops::Range<usize>, usize)> {
-        shaping::line_run_ranges(self, line_i)
+    pub(crate) fn run_ranges(&self) -> shaping::ParagraphRunRanges {
+        shaping::paragraph_run_ranges(self)
     }
 
     /// This width's lines, glyphs and faces (made now if it was only

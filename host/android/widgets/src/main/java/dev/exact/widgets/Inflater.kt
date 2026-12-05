@@ -202,6 +202,7 @@ internal class Inflater(
         val y: Float,
         val alpha: Float,
         val hidden: Boolean,
+        val heading: Boolean,
         val kind: String, // "chronometer" or "indeterminate"
         val order: Int,
     )
@@ -307,7 +308,7 @@ internal class Inflater(
             if (ov.kind == "chronometer") {
                 val time = ov.node.time ?: continue
                 val line = ov.node.lines.firstOrNull() ?: continue
-                parent.addView(parentId, chronometer(line, time, ov.x, ov.y, ov.alpha, ov.hidden, ov.node.label))
+                parent.addView(parentId, chronometer(line, time, ov.x, ov.y, ov.alpha, ov.hidden, ov.node.label, ov.heading))
             } else if (ov.kind == "indeterminate") {
                 val prog = ov.node.progress ?: continue
                 renderProgress(parent, parentId, ov.node, prog, ov.x, ov.y, ov.alpha, ov.hidden, ov.node.label)
@@ -336,7 +337,7 @@ internal class Inflater(
             parent.addView(parentId, hv)
         }
         // Preserve descendant tap targets over the composited bitmap, clipped to ancestor overflow and clip-path bounds.
-        addLinkOverlays(parent, parentId, node, x, y, isRoot = true, hidden = hidden, isPublic = isPublic, clipRect = null, clipPaths = emptyList())
+        addLinkOverlays(parent, parentId, node, x, y, isRoot = true, hidden = hidden, isPublic = isPublic, clipRect = null, clipPaths = emptyList(), skipNodes = skipNodes)
     }
 
     /** Collect unclipped live chronometers and indeterminate progress bars that can overlay a composited subtree natively. */
@@ -354,6 +355,7 @@ internal class Inflater(
         skipNodes: MutableSet<Node>,
         painted: MutableList<PaintedArea>,
         nextOrder: () -> Int,
+        inHeading: Boolean = false,
     ) {
         if (node.clipPath?.empty == true) return
         val x = if (isRoot) ox else ox + node.x
@@ -463,6 +465,7 @@ internal class Inflater(
             }
         }
 
+        val nodeHeading = inHeading || (!redact && node.heading != null)
         if (!redact) {
             val countdown = node.time?.takeIf(::isLiveTime)
             val hasRedactedInline = node.lines.any { l -> l.runs.any { it.isRedacted(keyguard, publicNode) } }
@@ -470,13 +473,13 @@ internal class Inflater(
                 boxInsideClips(x, y, x + node.width, y + node.height, contentClip, contentPaths)
             ) {
                 skipNodes.add(node)
-                out.add(NativeOverlay(node, x, y, alpha, isHidden, "chronometer", myOrder))
+                out.add(NativeOverlay(node, x, y, alpha, isHidden, !isHidden && nodeHeading, "chronometer", myOrder))
             }
             if (node.progress?.indeterminate == true &&
                 boxInsideClips(x, y, x + node.width, y + node.height, contentClip, contentPaths)
             ) {
                 skipNodes.add(node)
-                out.add(NativeOverlay(node, x, y, alpha, isHidden, "indeterminate", myOrder))
+                out.add(NativeOverlay(node, x, y, alpha, isHidden, false, "indeterminate", myOrder))
             }
         }
 
@@ -484,6 +487,7 @@ internal class Inflater(
             collectNativeOverlays(
                 child, x, y, alpha, isHidden, publicNode, contentClip, contentPaths,
                 isRoot = false, out = out, skipNodes = skipNodes, painted = painted, nextOrder = nextOrder,
+                inHeading = nodeHeading,
             )
         }
     }
@@ -499,6 +503,7 @@ internal class Inflater(
         isPublic: Boolean,
         clipRect: FloatArray?,
         clipPaths: List<Path>,
+        skipNodes: Set<Node>,
     ) {
         if (node.clipPath?.empty == true) return
         val x = if (isRoot) ox else ox + node.x
@@ -513,25 +518,54 @@ internal class Inflater(
         val nextPaths = appendClipPath(clipPaths, node.clipPath, x, y)
         val childPaths = appendRoundedClip(nextPaths, node, redact, x, y)
         val allowHref = !keyguard || publicNode
-
-        if (!isRoot && allowHref && node.href != null) {
-            val clipped = clipHitRect(x, y, x + node.width, y + node.height, clipRect, childPaths)
-            if (clipped != null) {
-                val hitLayout = if (node.heading != null) R.layout.exact_widget_heading_image else R.layout.exact_widget_link
-                val hit = RemoteViews(pkg, hitLayout)
-                place(hit, R.id.exact_widget_view, clipped[0], clipped[1], clipped[2] - clipped[0], clipped[3] - clipped[1])
-                hit.setOnClickPendingIntent(R.id.exact_widget_view, links.link(node.href, linkIndex++))
-                if (!isHidden) subtreeDescription(node, inheritedPublic = publicNode)?.let { hit.setContentDescription(R.id.exact_widget_view, it) }
-                parent.addView(parentId, hit)
-            }
-        }
         val bw = if (node.clip && !redact && node.border?.visible() == true) node.border.width else 0f
         val childClip = intersectRect(
             clipRect,
             if (node.clip) floatArrayOf(x + bw, y + bw, x + node.width - bw, y + node.height - bw) else null,
         )
+
+        if (!isRoot && allowHref && node.href != null) {
+            val clipped = clipHitRect(x, y, x + node.width, y + node.height, clipRect, childPaths)
+            if (clipped != null) {
+                val linkIntent = links.link(node.href, linkIndex++)
+                val linkHeadings = ArrayList<HeadingOverlay>()
+                val linkHeadingNodes = Collections.newSetFromMap(IdentityHashMap<Node, Boolean>())
+                if (!isHidden && node.heading == null) {
+                    collectHeadingOverlays(
+                        node, x, y, isRoot = true, hidden = false, isPublic = publicNode,
+                        clipRect = childClip, clipPaths = childPaths, skipNodes = skipNodes,
+                        out = linkHeadings, headingNodes = linkHeadingNodes,
+                    )
+                }
+                val mergedSkip = if (linkHeadingNodes.isEmpty()) skipNodes else {
+                    Collections.newSetFromMap(IdentityHashMap<Node, Boolean>()).apply {
+                        addAll(skipNodes)
+                        addAll(linkHeadingNodes)
+                    }
+                }
+                val remainingDesc = if (isHidden) null else subtreeDescription(node, skipChildLinks = true, inheritedPublic = publicNode, skipNodes = mergedSkip)
+                val fullDesc = if (isHidden) null else subtreeDescription(node, skipChildLinks = true, inheritedPublic = publicNode, skipNodes = skipNodes)
+                val linkIsHeading = node.heading != null || (linkHeadings.isNotEmpty() && remainingDesc == null)
+                val hitLayout = if (linkIsHeading) R.layout.exact_widget_heading_image else R.layout.exact_widget_link
+                val hit = RemoteViews(pkg, hitLayout)
+                place(hit, R.id.exact_widget_view, clipped[0], clipped[1], clipped[2] - clipped[0], clipped[3] - clipped[1])
+                hit.setOnClickPendingIntent(R.id.exact_widget_view, linkIntent)
+                val linkDesc = if (linkIsHeading) fullDesc else remainingDesc
+                if (linkDesc != null) hit.setContentDescription(R.id.exact_widget_view, linkDesc)
+                parent.addView(parentId, hit)
+                if (!linkIsHeading) {
+                    for (ho in linkHeadings) {
+                        val hv = RemoteViews(pkg, R.layout.exact_widget_heading_image)
+                        place(hv, R.id.exact_widget_view, ho.rect[0], ho.rect[1], ho.rect[2] - ho.rect[0], ho.rect[3] - ho.rect[1])
+                        hv.setOnClickPendingIntent(R.id.exact_widget_view, linkIntent)
+                        hv.setContentDescription(R.id.exact_widget_view, ho.text)
+                        parent.addView(parentId, hv)
+                    }
+                }
+            }
+        }
         for (child in node.children) {
-            addLinkOverlays(parent, parentId, child, x, y, isRoot = false, hidden = isHidden, isPublic = publicNode, clipRect = childClip, clipPaths = childPaths)
+            addLinkOverlays(parent, parentId, child, x, y, isRoot = false, hidden = isHidden, isPublic = publicNode, clipRect = childClip, clipPaths = childPaths, skipNodes = skipNodes)
         }
     }
 
@@ -906,7 +940,7 @@ internal class Inflater(
                 continue
             }
             if (!anyRedacted && countdown != null && i == 0 && line.runs.isNotEmpty()) {
-                parent.addView(parentId, chronometer(line, countdown, x, y, alpha, hidden, if (!described) node.label else null))
+                parent.addView(parentId, chronometer(line, countdown, x, y, alpha, hidden, if (!described) node.label else null, heading = !hidden && node.heading != null))
                 described = true
                 continue
             }
@@ -1222,10 +1256,15 @@ internal class Inflater(
         return Drawn(view.baseline / density, view.layout.getLineWidth(0) / density, view.measuredHeight / density)
     }
 
-    private fun chronometer(line: Line, time: Time, x: Float, y: Float, alpha: Float, hidden: Boolean, label: String?): RemoteViews {
+    private fun chronometer(line: Line, time: Time, x: Float, y: Float, alpha: Float, hidden: Boolean, label: String?, heading: Boolean = false): RemoteViews {
         val run = line.runs.first()
         val layout = when {
             hidden -> R.layout.exact_widget_chronometer_silent
+            heading && run.family == "monospace" -> R.layout.exact_widget_chronometer_heading_mono
+            heading && run.family == "serif" -> R.layout.exact_widget_chronometer_heading_serif
+            heading && run.weight >= 650 -> R.layout.exact_widget_chronometer_heading_bold
+            heading && run.weight >= 475 -> R.layout.exact_widget_chronometer_heading_medium
+            heading -> R.layout.exact_widget_chronometer_heading
             run.family == "monospace" -> R.layout.exact_widget_chronometer_mono
             run.family == "serif" -> R.layout.exact_widget_chronometer_serif
             run.weight >= 650 -> R.layout.exact_widget_chronometer_bold

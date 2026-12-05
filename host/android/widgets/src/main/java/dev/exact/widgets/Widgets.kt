@@ -70,20 +70,25 @@ internal object Widgets {
         }
     }
 
-    /** Fast fail-closed eviction when a queued broadcast expired past [DEADLINE] behind busy work. */
-    private fun evictIfInvalidated(context: Context, kind: String) {
+    /** Fast fail-closed eviction when a queued broadcast expired past [DEADLINE] behind busy work.
+     * Evicts any placement whose last published revision is unknown or stale (even if the kind's
+     * cache file was already deleted or updated before an earlier process kill). */
+    internal fun evictIfInvalidated(context: Context, kind: String) {
         val store = Store(context, kind)
         val rev = store.currentRevision()
-        if (rev != null && !store.isRevisionStale(rev)) return
-        store.clear()
+        val cacheStale = rev == null || store.isRevisionStale(rev)
         val manager = AppWidgetManager.getInstance(context)
         val provider = providerOf(context, kind)
-        if (provider != null) {
-            val allPlaced = manager.getAppWidgetIds(ComponentName(context, provider))
-            for (id in allPlaced) {
-                publishUnavailable(context, manager, kind, id)
-                Store.saveInstant(context, id, null)
-            }
+        val allPlaced = provider?.let { manager.getAppWidgetIds(ComponentName(context, it)) } ?: IntArray(0)
+        val stalePlaced = allPlaced.filter { id ->
+            val pub = Store.publishedRevision(context, id)
+            pub == null || (pub != Store.PUBLISHED_UNAVAILABLE && (rev == null || pub != rev))
+        }
+        if (!cacheStale && stalePlaced.isEmpty()) return
+        if (cacheStale) store.clear()
+        for (id in stalePlaced) {
+            publishUnavailable(context, manager, kind, id)
+            Store.saveInstant(context, id, null)
         }
         alarm(context, kind, System.currentTimeMillis().toDouble() + Timeline.RETRY)
     }
@@ -132,21 +137,33 @@ internal object Widgets {
             }
             timeline?.next(now)?.let { due = minOf(due, it) }
             val mustReplace = invalidated || refreshed || showUnavailable
-            val targets = if (invalidated || wasUnavailable || showUnavailable) allPlaced else placed
+            val stalePlaced = allPlaced.filter { id ->
+                val pub = Store.publishedRevision(context, id)
+                pub == null || (pub != Store.PUBLISHED_UNAVAILABLE && (pendingOrCorrupt || pub != revisionAtStart))
+            }
+            val staleSet = stalePlaced.toSet()
+            val targets = if (invalidated || wasUnavailable || showUnavailable) {
+                allPlaced
+            } else if (stalePlaced.isEmpty()) {
+                placed
+            } else {
+                (placed.toList() + stalePlaced).distinct().toIntArray()
+            }
             for (id in targets) {
+                val mustReplaceId = mustReplace || (id in staleSet)
                 try {
                     val next = if (showUnavailable) {
                         publishUnavailable(context, manager, kind, id)
                         null
                     } else {
-                        render(context, manager, store, kind, id, timeline, revisionAtStart!!, now, mustReplace)
+                        render(context, manager, store, kind, id, timeline, revisionAtStart!!, now, mustReplaceId)
                     }
                     Store.saveInstant(context, id, next)
                     next?.let { instant = minOf(instant, it) }
                 } catch (e: Throwable) {
                     Log.w(TAG, "widget $kind #$id: $e")
                     Store.saveInstant(context, id, null)
-                    if (mustReplace) publishUnavailable(context, manager, kind, id)
+                    if (mustReplaceId) publishUnavailable(context, manager, kind, id)
                 }
             }
             // Preserve sibling placements' earlier or overdue countdown/interval deadlines during partial updates.
@@ -218,6 +235,8 @@ internal object Widgets {
         val links = links(context, id)
         runCatching {
             manager.updateAppWidget(id, Inflater.unavailable(context, links.open(), row?.title))
+        }.onSuccess {
+            Store.savePublishedRevision(context, id, Store.PUBLISHED_UNAVAILABLE)
         }.onFailure { e ->
             Log.w(TAG, "widget $kind #$id: unavailable fallback: $e")
         }
@@ -285,6 +304,7 @@ internal object Widgets {
             publishUnavailable(context, manager, kind, id)
             return null
         }
+        Store.savePublishedRevision(context, id, expectedRevision)
         return next
     }
 
@@ -543,31 +563,40 @@ internal class Store(private val context: Context, private val kind: String) {
                 val initToken = java.util.UUID.randomUUID().toString()
                 val tmp = File(dir, ".app-revision-init-$initToken.tmp")
                 val initialized = runCatching {
-                    tmp.writeText(initToken)
+                    java.io.FileOutputStream(tmp).use { out ->
+                        out.write(initToken.toByteArray())
+                        out.fd.sync()
+                    }
                     try {
                         java.nio.file.Files.createLink(f.toPath(), tmp.toPath())
                         true
                     } catch (_: java.nio.file.FileAlreadyExistsException) {
                         true
                     } catch (_: Throwable) {
-                        // Fall back to exclusive create when the filesystem or SELinux denies hard links.
-                        try {
-                            java.nio.file.Files.newByteChannel(
-                                f.toPath(),
-                                java.nio.file.StandardOpenOption.CREATE_NEW,
-                                java.nio.file.StandardOpenOption.WRITE,
-                            ).use { ch -> ch.write(java.nio.ByteBuffer.wrap(initToken.toByteArray())) }
-                            true
-                        } catch (_: java.nio.file.FileAlreadyExistsException) {
-                            true
+                        // Fall back to an atomic rename of the fully-written temp file under an exclusive lock
+                        // when the filesystem or SELinux denies hard links, so a crash never leaves a 0-byte file.
+                        val lockFile = File(dir, ".app-revision-init.lock")
+                        java.io.RandomAccessFile(lockFile, "rw").use { raf ->
+                            raf.channel.lock().use {
+                                if (File(dir, "store-write-pending").exists() || File(dir, "store-drain-pending").exists()) {
+                                    false
+                                } else if (f.exists()) {
+                                    true
+                                } else {
+                                    tmp.renameTo(f) || f.exists()
+                                }
+                            }
                         }
                     }
                 }.getOrDefault(false)
                 tmp.delete()
+                if (File(dir, "store-write-pending").exists() || File(dir, "store-drain-pending").exists()) return null
                 if (!initialized && !f.exists()) return null
             }
             return runCatching { f.readText().trim().ifEmpty { null } }.getOrNull()
         }
+
+        internal const val PUBLISHED_UNAVAILABLE = "unavailable"
 
         private fun configurationFile(dir: File, id: Int) = File(dir, "configuration-$id.json")
 
@@ -575,9 +604,30 @@ internal class Store(private val context: Context, private val kind: String) {
 
         private fun instantFile(dir: File, id: Int) = File(dir, "instant-$id.txt")
 
+        private fun publishedFile(dir: File, id: Int) = File(dir, "published-$id.txt")
+
         fun configuration(context: Context, id: Int): String? = runCatching { configurationFile(context, id).readText() }.getOrNull()
 
         fun configure(context: Context, id: Int, choices: JSONObject) = configurationFile(context, id).writeText(choices.toString())
+
+        fun publishedRevision(context: Context, id: Int): String? =
+            runCatching { publishedFile(root(context), id).readText().trim().ifEmpty { null } }.getOrNull()
+
+        fun savePublishedRevision(context: Context, id: Int, revision: String?) {
+            runCatching {
+                val f = publishedFile(root(context), id)
+                if (revision.isNullOrEmpty()) {
+                    f.delete()
+                } else {
+                    val tmp = File(f.parentFile, ".${f.name}.tmp")
+                    tmp.writeText(revision)
+                    if (!tmp.renameTo(f)) {
+                        f.writeText(revision)
+                        tmp.delete()
+                    }
+                }
+            }
+        }
 
         fun saveInstant(context: Context, id: Int, next: Double?) {
             runCatching {
@@ -602,13 +652,15 @@ internal class Store(private val context: Context, private val kind: String) {
             val dir = root(context)
             configurationFile(dir, id).delete()
             instantFile(dir, id).delete()
+            publishedFile(dir, id).delete()
         }
 
-        /** Remap restored configurations and instants in parallel through temporary files so overlapping shifts and
-         * cycles never clobber a source waiting to move. */
+        /** Remap restored configurations, instants, and published revisions in parallel through temporary files so
+         * overlapping shifts and cycles never clobber a source waiting to move. */
         fun move(context: Context, old: IntArray, new: IntArray) {
             moveSeries(root(context), old, new, ::configurationFile, "configuration")
             moveSeries(root(context), old, new, ::instantFile, "instant")
+            moveSeries(root(context), old, new, ::publishedFile, "published")
         }
 
         private fun moveSeries(

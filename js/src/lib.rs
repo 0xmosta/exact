@@ -361,6 +361,7 @@ struct HostState {
     /// Delivering a background storage round, where draws are allowed without a store.
     in_background: bool,
     storage_changed: bool,
+    storage_write_guards: Vec<exact_data::storage::WriteGuard>,
     /// How much of module work may yet settle a waiting answer: kept
     /// requests in flight and live answers' steps they left (op 21,
     /// `module_work.rs`, LLP 1146 D2).
@@ -923,6 +924,7 @@ impl Module {
         self.host.codec_out = Vec::new();
         self.host.binary = Vec::new();
         self.host.replacing.clear();
+        self.host.storage_write_guards.clear();
         self.host.watch = None;
         self.host.socket_ops.clear();
         self.host.answer_ops.clear();

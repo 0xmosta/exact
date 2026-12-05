@@ -153,13 +153,18 @@ internal class Painter(
         val effectiveScale = min(scale, maxScale).coerceAtLeast(0.5f)
         val rawW = ceil(widthDp * effectiveScale).toInt().coerceAtLeast(1)
         val rawH = ceil(heightDp * effectiveScale).toInt().coerceAtLeast(1)
-        var shrink = min(1f, min(MAX_DIM.toFloat() / rawW, MAX_DIM.toFloat() / rawH))
-        val estBytes = (rawW * shrink).roundToInt().toLong() * (rawH * shrink).roundToInt().toLong() * 4L
+        val dimShrink = min(1f, min(MAX_DIM.toFloat() / rawW, MAX_DIM.toFloat() / rawH))
+        var w = floor(rawW * dimShrink).toInt().coerceIn(1, MAX_DIM)
+        var h = floor(rawH * dimShrink).toInt().coerceIn(1, MAX_DIM)
+        val estBytes = w.toLong() * h.toLong() * 4L
         if (estBytes > remaining && estBytes > 0L) {
-            shrink *= sqrt(remaining.toDouble() / estBytes.toDouble()).toFloat()
+            val ratio = sqrt(remaining.toDouble() / estBytes.toDouble())
+            w = floor(w * ratio).toInt().coerceAtLeast(1)
+            h = floor(h * ratio).toInt().coerceAtLeast(1)
+            while (w.toLong() * h.toLong() * 4L > remaining && (w > 1 || h > 1)) {
+                if (w >= h && w > 1) w -= 1 else if (h > 1) h -= 1 else break
+            }
         }
-        val w = (rawW * shrink).roundToInt().coerceAtLeast(1)
-        val h = (rawH * shrink).roundToInt().coerceAtLeast(1)
         if (w.toLong() * h.toLong() * 4L > remaining) {
             budget.overflowed = true
             return null
@@ -685,8 +690,12 @@ internal class Painter(
         val bounds = if (opaqueImageBoundsCache.containsKey(image.src)) {
             opaqueImageBoundsCache[image.src]
         } else {
-            val bytes = readRasterBytes(image.src)
             val probeCap = if (budget.overflowed) 0L else min(budget.remaining(), 1L * 1024L * 1024L)
+            if (probeCap < 8L) {
+                // Fail-closed without polluting the cache with a synthetic 1x1 natural size.
+                return floatArrayOf(nodeX, nodeY, nodeX + node.width, nodeY + node.height)
+            }
+            val bytes = readRasterBytes(image.src)
             val probed = bytes?.let { WidgetAssets.probeRasterOpaqueBounds(it, probeCap, MAX_DIM) }
             opaqueImageBoundsCache[image.src] = probed
             probed
@@ -729,6 +738,7 @@ internal class Painter(
         if (src.isEmpty() || src.contains('\u0000') || src.contains('\\')) return null
         if (src.startsWith("app:/")) {
             if (!allowAppStorage) return null
+            if (src.toByteArray(Charsets.UTF_8).size > WidgetAssets.MAX_APP_PATH_BYTES) return null
             val id = appId?.takeIf(WidgetAssets::isSafeAppId) ?: return null
             val parts = src.removePrefix("app:/").split('/')
             if (parts.size < 2) return null
@@ -783,14 +793,18 @@ internal class Painter(
         }
         var natW = 0
         var natH = 0
-        val bmp = runCatching {
-            val source = ImageDecoder.createSource(ByteBuffer.wrap(bytes))
-            ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
-                natW = info.size.width
-                natH = info.size.height
-                configureDecoder(decoder, natW, natH, targetW, targetH, fit, cap)
-            }
-        }.getOrNull()
+        val bmp = if (cap >= 8L) {
+            runCatching {
+                val source = ImageDecoder.createSource(ByteBuffer.wrap(bytes))
+                ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+                    natW = info.size.width
+                    natH = info.size.height
+                    configureDecoder(decoder, natW, natH, targetW, targetH, fit, cap)
+                }
+            }.getOrNull()
+        } else {
+            null
+        }
         if (bmp != null) {
             val decodedBytes = max(bmp.allocationByteCount.toLong(), bmp.width.toLong() * bmp.height.toLong() * 4L)
             if (decodedBytes > cap) {
@@ -819,7 +833,8 @@ internal class Painter(
     ) {
         decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
         if (natW <= 0 || natH <= 0) return
-        val (outW, outH) = computeDecoderTargetSize(natW, natH, targetW, targetH, fit, maxBytes)
+        // Size for worst-case RGBA_F16 (8 Bpp) so wide-gamut / 16-bit images never allocate past maxBytes.
+        val (outW, outH) = computeDecoderTargetSize(natW, natH, targetW, targetH, fit, maxBytes, bytesPerPixel = 8L)
         decoder.setTargetSize(outW, outH)
     }
 
@@ -830,7 +845,8 @@ internal class Painter(
         targetH: Float,
         fit: String,
         remaining: Long,
-    ): Pair<Int, Int> = WidgetAssets.computeDecoderTargetSize(natW, natH, targetW, targetH, fit, remaining, MAX_DIM)
+        bytesPerPixel: Long = 8L,
+    ): Pair<Int, Int> = WidgetAssets.computeDecoderTargetSize(natW, natH, targetW, targetH, fit, remaining, MAX_DIM, bytesPerPixel)
 
     private fun decodeBytesFallback(
         bytes: ByteArray,

@@ -749,9 +749,10 @@ fn widget_revision_advances_uniquely_for_partial_and_storage_only_commits() {
     let rev5 = read_rev().expect("retry after direct marker failure writes fresh app-revision");
     assert_ne!(rev4, rev5);
 
-    // Invalidate-before-mutating: submitting a write creates `store-write-pending` synchronously
-    // BEFORE the background writer mutates disk, keeps it while any write is blocked/in-flight,
-    // and removes it only after advancing `app-revision` once the write commits cleanly.
+    // Invalidate-before-mutating off the commit thread: submit() does zero disk I/O on the
+    // commit thread; the writer thread arms `store-write-pending` strictly BEFORE flushing to
+    // disk, keeps it while any write is blocked/in-flight, and removes it only after advancing
+    // `app-revision` once the write commits cleanly.
     let pending_path = widget_dir.join("store-write-pending");
     assert!(!pending_path.exists());
     let pending_app = "test.exact.store-writer-pending-order";
@@ -759,8 +760,8 @@ fn widget_revision_advances_uniquely_for_partial_and_storage_only_commits() {
     allow(Some(0));
     assert!(submit(pending_app, vec![write("exact.kept.token", Some("a"))]).is_empty());
     assert!(
-        pending_path.exists(),
-        "submit must arm store-write-pending before disk mutation begins"
+        !pending_path.exists(),
+        "submit must not touch widget marker files synchronously on the commit thread"
     );
     allow(None);
     assert!(
@@ -769,7 +770,7 @@ fn widget_revision_advances_uniquely_for_partial_and_storage_only_commits() {
     );
     assert!(
         pending_path.exists(),
-        "store-write-pending must remain on disk while failed write is pending"
+        "writer thread must arm store-write-pending before disk mutation and retain it while pending"
     );
     block_kept(pending_app, false);
     assert!(
@@ -785,7 +786,7 @@ fn widget_revision_advances_uniquely_for_partial_and_storage_only_commits() {
 
     // Direct secret begin/end ordering: begin arms store-write-pending immediately; failed end
     // keeps it on disk and fails drain_clean closed until retried cleanly.
-    crate::snapshot::begin_widget_store_write();
+    assert!(crate::snapshot::begin_widget_store_write());
     assert!(pending_path.exists());
     assert!(!crate::snapshot::end_widget_store_write(false));
     assert!(pending_path.exists());
@@ -794,8 +795,76 @@ fn widget_revision_advances_uniquely_for_partial_and_storage_only_commits() {
     let rev7 = read_rev().expect("drain_clean recovers leftover store-write-pending");
     assert_ne!(rev6, rev7);
 
-    // When rename fails on an existing app-revision (e.g. target is a directory or read-only dir),
-    // truncating a writable existing marker leaves it 0-byte (fail-closed), never absent.
+    // Stranded 0-byte app-revision (e.g. from crash during fallback init) self-heals on drain_clean.
+    std::fs::write(widget_dir.join("app-revision"), b"").unwrap();
+    assert!(read_rev().is_none());
+    assert!(drain_clean(Duration::from_secs(10)));
+    let rev8 = read_rev().expect("drain_clean repairs stranded 0-byte app-revision");
+    assert_ne!(rev7, rev8);
+
+    // exact_data::storage::WriteGuard arms store-write-pending before disk mutation and clears it
+    // cleanly via finish_async() on the writer thread without blocking the commit thread.
+    let guard = exact_data::storage::WriteGuard::begin().expect("WriteGuard arms marker");
+    assert!(pending_path.exists());
+    guard.finish_async();
+    assert!(drain_clean(Duration::from_secs(10)));
+    assert!(!pending_path.exists());
+    let rev9 = read_rev().expect("WriteGuard finish_async advances app-revision");
+    assert_ne!(rev8, rev9);
+
+    // Unwritable widget dir with an intact non-empty app-revision MUST refuse disk mutations
+    // rather than writing store/secret files while the stale revision remains readable.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let locked_dir =
+            std::path::PathBuf::from(std::env::var_os("HOME").unwrap()).join("widgets-locked");
+        std::fs::create_dir_all(&locked_dir).unwrap();
+        let locked_rev = locked_dir.join("app-revision");
+        std::fs::write(&locked_rev, b"intact-token").unwrap();
+        std::fs::set_permissions(&locked_rev, std::fs::Permissions::from_mode(0o400)).unwrap();
+        std::fs::set_permissions(&locked_dir, std::fs::Permissions::from_mode(0o500)).unwrap();
+        if std::fs::OpenOptions::new()
+            .write(true)
+            .open(&locked_rev)
+            .is_err()
+        {
+            std::env::set_var("EXACT_WIDGET_STATE_DIR", &locked_dir);
+            assert!(
+                !crate::snapshot::begin_widget_store_write(),
+                "begin must return false when neither pending marker nor revision truncation succeeds"
+            );
+            assert!(
+                exact_data::storage::WriteGuard::begin().is_err(),
+                "WriteGuard::begin must refuse storage mutation when widget markers cannot be armed"
+            );
+            let guarded_app = "test.exact.store-writer-refuse-on-unarmed";
+            assert!(submit(
+                guarded_app,
+                vec![write("exact.kept.guarded", Some("secret"))]
+            )
+            .is_empty());
+            assert!(!drain_clean(Duration::from_secs(10)));
+            assert_eq!(
+                on_disk(guarded_app, "guarded"),
+                None,
+                "store write must NOT mutate disk when widget invalidation marker cannot be armed"
+            );
+            std::env::set_var("EXACT_WIDGET_STATE_DIR", &widget_dir);
+            assert!(drain_clean(Duration::from_secs(10)));
+            assert_eq!(
+                on_disk(guarded_app, "guarded").as_deref(),
+                Some("secret"),
+                "deferred store write flushes once widget marker dir becomes writable"
+            );
+        }
+        std::fs::set_permissions(&locked_dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+        std::fs::set_permissions(&locked_rev, std::fs::Permissions::from_mode(0o600)).unwrap();
+        let _ = std::fs::remove_dir_all(&locked_dir);
+    }
+
+    // When rename fails on an existing writable app-revision in a read-only dir,
+    // truncating the existing marker leaves it 0-byte (fail-closed), never leaving stale token.
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;

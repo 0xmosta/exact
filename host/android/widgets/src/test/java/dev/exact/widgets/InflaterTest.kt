@@ -657,12 +657,16 @@ class InflaterTest {
         val tinyPainter = Painter(context, Inflater.ROLES, 1f, appId = "dev.exact.stage", budget = Painter.Budget(16 * 1024L))
         assertNull(".exact-staging must be refused in app:/ reads", tinyPainter.loadConfinedBytes("app:/data/.exact-staging/a.png"))
         assertNull("uppercase .EXACT-STAGING must be refused in app:/ reads", tinyPainter.loadConfinedBytes("app:/data/.EXACT-STAGING/a.png"))
+        assertTrue("ASCII-only case folding must accept non-ASCII .exact-ſtaging", WidgetAssets.isValidComponent(".exact-\u017Ftaging"))
+        val over4kPath = "app:/data/" + "a/".repeat(2050) + "x.png"
+        assertTrue(over4kPath.toByteArray(Charsets.UTF_8).size > WidgetAssets.MAX_APP_PATH_BYTES)
+        assertNull("app:/ URI over 4096 bytes must be refused", tinyPainter.loadConfinedBytes(over4kPath))
         assertNull("photo?.png must be refused in app:/ reads", tinyPainter.loadConfinedBytes("app:/data/photo?.png"))
         val sample = tinyPainter.computeSampleSize(16_384, 1, 100f, 1f, "contain")
         assertTrue("16384x1 under 16 KiB must downsample (sample=$sample)", sample >= 16)
         assertTrue("sampled bytes fit within 16 KiB", (16_384 / sample).toLong() * 1L * 4L <= 16 * 1024L)
         val (decW, decH) = tinyPainter.computeDecoderTargetSize(16_384, 1, 16_384f, 1f, "none", 1024L)
-        assertTrue("ImageDecoder target size must fit within 1024-byte remaining budget (${decW}x${decH})", decW.toLong() * decH.toLong() * 4L <= 1024L)
+        assertTrue("ImageDecoder target size must fit within 1024-byte remaining budget even at 8 Bpp RGBA_F16 (${decW}x${decH})", decW.toLong() * decH.toLong() * 8L <= 1024L)
 
         // Transparent text and missing-image siblings must not occlude a live Chronometer, nor cut-away corners of a rounded hollow border.
         // For radius=20 centered at (20,20), (5,5) has distance^2 = 15^2+15^2 = 450 > 20^2 = 400, strictly outside the curved border.
@@ -778,15 +782,30 @@ class InflaterTest {
             val budgetPainter = Painter(context, Inflater.ROLES, 1f, assetRoots = listOf(rasterDir), budget = tightBudget)
             val rasterNode = Node.parse(JSONObject("""{"x":0,"y":0,"w":64,"h":64,"image":{"src":"big.png","fit":"fill"}}"""))
             val outBmp = budgetPainter.renderRaster(rasterNode, rasterNode.image!!)
-            if (outBmp != null) {
-                assertTrue(
-                    "output bitmap must shrink so decoded+output never exceed remaining budget (out=${outBmp.width}x${outBmp.height})",
-                    outBmp.width.toLong() * outBmp.height.toLong() * 4L < 64L * 64L * 4L,
-                )
-                tightBudget.recycleAll()
-            } else {
-                assertTrue("tight budget marks overflow if output cannot coexist with decoded bitmap", tightBudget.overflowed)
-            }
+            assertNotNull("floor-clamped output bitmap must fit alongside decoded bitmap without spurious 1px overflow", outBmp)
+            assertTrue(
+                "output bitmap must shrink so decoded+output never exceed remaining budget (out=${outBmp!!.width}x${outBmp.height})",
+                outBmp.width.toLong() * outBmp.height.toLong() * 4L < 64L * 64L * 4L,
+            )
+            tightBudget.recycleAll()
+
+            // Composited card preserves headings nested inside descendant links AND lifted live timer headings.
+            val nestedHeadingCard = apply(root("""{"x":0,"y":0,"w":120,"h":80,"clip":true,"radii":[[0,0],[4,4],[8,8],[0,0]],
+                "children":[
+                    {"x":0,"y":0,"w":60,"h":40,"href":"/article","children":[
+                        {"x":0,"y":0,"w":60,"h":20,"heading":2,"lines":[${line("Headline")}]},
+                        {"x":0,"y":20,"w":60,"h":20,"lines":[${line("Summary")}]}
+                    ]},
+                    {"x":60,"y":10,"w":50,"h":24,"heading":2,"time":{"datetime":${now + 60_000},"format":"countdown"},"lines":[${line("1:00")}]}
+                ]}"""))
+            val nestedViews = all(nestedHeadingCard.findViewById(R.id.exact_widget_content))
+            val linkHeadings = nestedViews.filter { it.isAccessibilityHeading && it.contentDescription == "Headline" }
+            assertEquals("heading nested inside descendant link preserves accessibilityHeading", 1, linkHeadings.size)
+            assertTrue("heading overlay inside descendant link keeps link click action", linkHeadings[0].hasOnClickListeners())
+            val linkBody = nestedViews.filter { !it.isAccessibilityHeading && it.hasOnClickListeners() && it.contentDescription == "Summary" }
+            assertEquals("enclosing link announces non-heading body without duplicating heading", 1, linkBody.size)
+            val liftedHeadingTimers = nestedViews.filterIsInstance<android.widget.Chronometer>().filter { it.isAccessibilityHeading }
+            assertEquals("lifted live Chronometer heading preserves accessibilityHeading", 1, liftedHeadingTimers.size)
         } finally {
             rasterDir.deleteRecursively()
         }

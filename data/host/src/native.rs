@@ -615,7 +615,13 @@ pub(super) fn run(
             }
             AppDirectories::new(&paths.data, &paths.cache, &paths.temporary).map_err(error)
         };
-        let result = if image {
+        // Arm the host's fail-closed widget marker BEFORE mutating any readable app:/ file on disk.
+        let write_guard = if may_change_readable_files(&app_grants, op, args) {
+            Some(exact_data::storage::WriteGuard::begin().map_err(str::to_string)?)
+        } else {
+            None
+        };
+        let exec_result = if image {
             // A chosen document opens through the session's lease (`documents`)
             let provider: std::sync::Arc<fs::Documents> =
                 std::sync::Arc::new(move |path: &str, _| documents(path, owner));
@@ -641,7 +647,14 @@ pub(super) fn run(
                 return Err("portable storage needs an app:/ path".into());
             }
             execute(&grants, Some(&app_directories()?), op, args)
-        }?;
+        };
+        if let Some(guard) = write_guard {
+            // One-shot fs calls have no background retry: once the call returns, advancing
+            // app-revision before removing store-write-pending invalidates any cached widget
+            // timeline regardless of whether the op succeeded or failed partway.
+            guard.finish(true);
+        }
+        let result = exec_result?;
         if changes_readable_files(&app_grants, op, args, &result) {
             changed.store(true, Ordering::Release);
         }
@@ -669,6 +682,54 @@ pub(super) fn run(
     }
 }
 
+fn path_overlaps_read_grant(grants: &GrantSet, path: &str, allow_extension_suffix: bool) -> bool {
+    if !path.starts_with("app:/") {
+        return false;
+    }
+    let Some(path) = PathPrefix::new(path) else {
+        return false;
+    };
+    let comps = path.components();
+    grants.iter().any(|grant| {
+        let Grant::FsRead(root) = grant else {
+            return false;
+        };
+        let rcomps = root.components();
+        if comps.starts_with(rcomps) || rcomps.starts_with(comps) {
+            return true;
+        }
+        if allow_extension_suffix && !comps.is_empty() && rcomps.len() >= comps.len() {
+            let last = comps.len() - 1;
+            if comps[..last] == rcomps[..last]
+                && rcomps[last].starts_with(comps[last].as_str())
+                && rcomps[last][comps[last].len()..].starts_with('.')
+            {
+                return true;
+            }
+        }
+        false
+    })
+}
+
+/// Conservative pre-mutation check matching [`changes_readable_files`] before the
+/// filesystem op runs (for `fs.transformImage`, `args["destination"]` may lack the
+/// output extension the codec appends).
+fn may_change_readable_files(grants: &GrantSet, op: &str, args: &Value) -> bool {
+    let (paths, ext_suffix) = match op {
+        "fs.writeFile" | "fs.atomicWriteFile" | "fs.appendFile" | "fs.mkdir" | "fs.rm" => {
+            ([args["path"].as_str(), None], false)
+        }
+        "fs.rename" => ([args["path"].as_str(), args["destination"].as_str()], false),
+        "fs.copyFile" | "fs.compressImage" => ([args["destination"].as_str(), None], false),
+        "fs.transformImage" => ([args["destination"].as_str(), None], true),
+        _ => return false,
+    };
+    paths
+        .into_iter()
+        .flatten()
+        .any(|path| path_overlaps_read_grant(grants, path, ext_suffix))
+}
+
 // Keep the prelude's storageCounts.writes rule: refreshes read app files only.
 fn changes_readable_files(grants: &GrantSet, op: &str, args: &Value, result: &Value) -> bool {
     let paths = match op {
@@ -680,21 +741,10 @@ fn changes_readable_files(grants: &GrantSet, op: &str, args: &Value, result: &Va
         "fs.transformImage" => [result["path"].as_str(), None],
         _ => return false,
     };
-    paths.into_iter().flatten().any(|path| {
-        if !path.starts_with("app:/") {
-            return false;
-        }
-        let Some(path) = PathPrefix::new(path) else {
-            return false;
-        };
-        grants.iter().any(|grant| {
-            let Grant::FsRead(root) = grant else {
-                return false;
-            };
-            path.components().starts_with(root.components())
-                || root.components().starts_with(path.components())
-        })
-    })
+    paths
+        .into_iter()
+        .flatten()
+        .any(|path| path_overlaps_read_grant(grants, path, false))
 }
 
 #[cfg(test)]

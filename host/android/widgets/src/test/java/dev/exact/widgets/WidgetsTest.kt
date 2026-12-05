@@ -275,11 +275,58 @@ class WidgetsTest {
         val target = Widgets.nextAlarmTarget(context, now + 900_000.0, null, intArrayOf(10, 11), now)
         assertEquals(now + 30_000.0, target, 0.0)
 
-        // Restore remaps saved instants alongside configurations, and delete clears them.
+        // Restore remaps saved instants and published revisions alongside configurations, and delete clears them.
+        Store.savePublishedRevision(context, 10, "rev-a")
         Provider().onRestored(context, intArrayOf(10, 11), intArrayOf(11, 12))
         assertNull(Store.instant(context, 10))
+        assertNull(Store.publishedRevision(context, 10))
         assertEquals(now + 30_000.0, Store.instant(context, 11)!!, 0.0)
+        assertEquals("rev-a", Store.publishedRevision(context, 11))
         Provider().onDeleted(context, intArrayOf(11))
         assertNull(Store.instant(context, 11))
+        assertNull(Store.publishedRevision(context, 11))
+    }
+
+    class StubProvider : Provider() {
+        override fun onReceive(context: Context, intent: android.content.Intent) {}
+    }
+
+    @Test
+    fun expired_update_evicts_placements_with_unknown_or_stale_published_revision_even_when_cache_cleared() {
+        val storeDir = File(context.noBackupFilesDir, "exact-widgets").apply { mkdirs() }
+        File(storeDir, "store-write-pending").delete()
+        File(storeDir, "store-drain-pending").delete()
+        File(storeDir, "app-revision").writeText("rev-2")
+        File(storeDir, "account.json").delete()
+
+        val shadowManager = org.robolectric.Shadows.shadowOf(android.appwidget.AppWidgetManager.getInstance(context))
+        val providerComponent = android.content.ComponentName(context.packageName, StubProvider::class.java.name)
+        val info = android.appwidget.AppWidgetProviderInfo().apply { provider = providerComponent }
+        val shadowPm = org.robolectric.Shadows.shadowOf(context.packageManager)
+        val receiverInfo = android.content.pm.ActivityInfo().apply {
+            packageName = context.packageName
+            name = providerComponent.className
+            metaData = android.os.Bundle().apply { putString("dev.exact.widget.kind", "account") }
+        }
+        shadowPm.addOrUpdateReceiver(receiverInfo)
+        shadowManager.addInstalledProvidersForProfile(null, info)
+        shadowManager.addInstalledProvidersForProfile(android.os.Process.myUserHandle(), info)
+        val ids = shadowManager.createWidgets(StubProvider::class.java, R.layout.exact_widget_root, 4)
+        assertEquals("account", Provider.kindOf(context, StubProvider::class.java.name))
+        assertEquals(StubProvider::class.java.name, Widgets.providerOf(context, "account"))
+        assertEquals(4, android.appwidget.AppWidgetManager.getInstance(context).getAppWidgetIds(providerComponent).size)
+
+        // Placement ids[0] had rev-1 published, ids[1] has no published record (unknown),
+        // ids[2] is already at rev-2, and ids[3] was already evicted to unavailable.
+        Store.savePublishedRevision(context, ids[0], "rev-1")
+        Store.savePublishedRevision(context, ids[1], null)
+        Store.savePublishedRevision(context, ids[2], "rev-2")
+        Store.savePublishedRevision(context, ids[3], Store.PUBLISHED_UNAVAILABLE)
+
+        Widgets.evictIfInvalidated(context, "account")
+        assertEquals("stale placement must be evicted to unavailable even with missing cache", Store.PUBLISHED_UNAVAILABLE, Store.publishedRevision(context, ids[0]))
+        assertEquals("unknown placement must be evicted to unavailable even with missing cache", Store.PUBLISHED_UNAVAILABLE, Store.publishedRevision(context, ids[1]))
+        assertEquals("current placement stays at rev-2", "rev-2", Store.publishedRevision(context, ids[2]))
+        assertEquals("unavailable placement stays unavailable", Store.PUBLISHED_UNAVAILABLE, Store.publishedRevision(context, ids[3]))
     }
 }

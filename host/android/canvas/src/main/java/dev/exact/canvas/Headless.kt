@@ -123,7 +123,8 @@ internal object Setup {
 /**
  * Watches `noBackupFilesDir/exact-widgets/` for store/secret invalidation markers (`store-write-pending`,
  * `store-drain-pending`) and settled revision updates (`app-revision`) so background mutations (such as FCM
- * data-only push sign-outs without an Activity) wake home-screen widget providers immediately.
+ * data-only push sign-outs without an Activity) wake home-screen widget providers immediately, while active
+ * foreground writes coalesce through bounded debounce without flashing unavailable on every commit.
  */
 internal object WidgetStateWatch {
     private const val IMMEDIATE_THROTTLE_MS = 250L
@@ -138,7 +139,7 @@ internal object WidgetStateWatch {
             android.os.FileObserver.MOVE_SELF
 
     private val lock = Any()
-    private val main = Handler(Looper.getMainLooper())
+    private var watchHandler: Handler? = null
     private var appContext: Context? = null
     private var observer: android.os.FileObserver? = null
     private var firstDirtyAt = 0L
@@ -146,9 +147,19 @@ internal object WidgetStateWatch {
     private val settledBroadcast = Runnable {
         val ctx = synchronized(lock) {
             firstDirtyAt = 0L
+            lastImmediateAt = android.os.SystemClock.elapsedRealtime()
             appContext
         } ?: return@Runnable
-        broadcastNow(ctx)
+        sendWidgetBroadcasts(ctx)
+    }
+
+    private fun ensureWatchHandlerLocked(): Handler {
+        watchHandler?.let { return it }
+        val thread = android.os.HandlerThread("exact-widget-watch").apply {
+            isDaemon = true
+            start()
+        }
+        return Handler(thread.looper).also { watchHandler = it }
     }
 
     fun start(context: Context) {
@@ -156,14 +167,38 @@ internal object WidgetStateWatch {
         val app = context.applicationContext
         synchronized(lock) {
             appContext = app
+            ensureWatchHandlerLocked()
             if (observer != null) return
             installObserverLocked(app)
         }
     }
 
+    /** Send widget update broadcasts synchronously (used by `ExactActivity.onStop` / drain completion),
+     * cancelling any queued debounced wake so back-to-back duplicate broadcasts are suppressed. */
     fun broadcastNow(context: Context) {
         if (android.os.Build.VERSION.SDK_INT < 31) return
         val app = context.applicationContext
+        val handler = synchronized(lock) {
+            firstDirtyAt = 0L
+            lastImmediateAt = android.os.SystemClock.elapsedRealtime()
+            watchHandler
+        }
+        handler?.removeCallbacks(settledBroadcast)
+        sendWidgetBroadcasts(app)
+    }
+
+    /** Dispatch immediate widget broadcasts off Android's shared `FileObserver$ObserverThread`. */
+    private fun dispatchBroadcastNow(app: Context) {
+        val handler = synchronized(lock) {
+            firstDirtyAt = 0L
+            lastImmediateAt = android.os.SystemClock.elapsedRealtime()
+            ensureWatchHandlerLocked()
+        }
+        handler.removeCallbacks(settledBroadcast)
+        handler.post { sendWidgetBroadcasts(app) }
+    }
+
+    private fun sendWidgetBroadcasts(app: Context) {
         val manager = runCatching {
             app.getSystemService(android.appwidget.AppWidgetManager::class.java)
         }.getOrNull() ?: return
@@ -196,7 +231,7 @@ internal object WidgetStateWatch {
                         observer = null
                         installObserverLocked(app)
                     }
-                    broadcastNow(app)
+                    dispatchBroadcastNow(app)
                     return
                 }
                 val name = path ?: return
@@ -204,16 +239,23 @@ internal object WidgetStateWatch {
                 val isWrite = (masked and (CREATE or MOVED_TO or CLOSE_WRITE)) != 0
                 val isDelete = (masked and DELETE) != 0
                 if (isPending && isWrite) {
-                    val now = android.os.SystemClock.elapsedRealtime()
-                    val fireNow = synchronized(lock) {
-                        if (now - lastImmediateAt >= IMMEDIATE_THROTTLE_MS) {
-                            lastImmediateAt = now
-                            true
-                        } else {
-                            false
+                    if (Exact.isHidden()) {
+                        val now = android.os.SystemClock.elapsedRealtime()
+                        val fireNow = synchronized(lock) {
+                            if (now - lastImmediateAt >= IMMEDIATE_THROTTLE_MS) {
+                                lastImmediateAt = now
+                                true
+                            } else {
+                                false
+                            }
                         }
+                        if (fireNow) dispatchBroadcastNow(app) else scheduleSettled(IMMEDIATE_THROTTLE_MS)
+                    } else {
+                        // Foreground commits settle within milliseconds and emit `app-revision` / DELETE;
+                        // coalescing avoids flashing unavailable on every active foreground write, while
+                        // still waking `:widgets` within the debounce window if a write stays stuck.
+                        scheduleSettled(SETTLE_DEBOUNCE_MS)
                     }
-                    if (fireNow) broadcastNow(app) else scheduleSettled(IMMEDIATE_THROTTLE_MS)
                 } else if ((isPending && isDelete) || (name == "app-revision" && isWrite)) {
                     scheduleSettled(SETTLE_DEBOUNCE_MS)
                 }
@@ -224,12 +266,12 @@ internal object WidgetStateWatch {
 
     private fun scheduleSettled(delayMs: Long) {
         val now = android.os.SystemClock.elapsedRealtime()
-        val effectiveDelay = synchronized(lock) {
+        val (handler, effectiveDelay) = synchronized(lock) {
             if (firstDirtyAt == 0L) firstDirtyAt = now
             val remainingCap = (SETTLE_MAX_WAIT_MS - (now - firstDirtyAt)).coerceAtLeast(0L)
-            minOf(delayMs, remainingCap)
+            ensureWatchHandlerLocked() to minOf(delayMs, remainingCap)
         }
-        main.removeCallbacks(settledBroadcast)
-        main.postDelayed(settledBroadcast, effectiveDelay)
+        handler.removeCallbacks(settledBroadcast)
+        handler.postDelayed(settledBroadcast, effectiveDelay)
     }
 }

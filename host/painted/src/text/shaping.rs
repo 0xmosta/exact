@@ -1317,13 +1317,26 @@ pub struct LayoutRun<'a> {
     pub rooms: &'a [lines::LayoutRoom],
 }
 
-pub(super) fn line_run_ranges(
-    p: &Paragraph,
-    line_i: usize,
-) -> Vec<(std::ops::Range<usize>, usize)> {
+/// Source run byte ranges per line, computed once per paragraph (O(text)) so
+/// snapshot emission walks glyph privacy overlaps in linear time.
+pub(crate) enum ParagraphRunRanges {
+    Flow(Vec<(std::ops::Range<usize>, usize)>),
+    Hard(Vec<Vec<(std::ops::Range<usize>, usize)>>),
+}
+
+impl ParagraphRunRanges {
+    pub(crate) fn for_line(&self, line_i: usize) -> &[(std::ops::Range<usize>, usize)] {
+        match self {
+            Self::Flow(ranges) => ranges,
+            Self::Hard(lines) => lines.get(line_i).map(Vec::as_slice).unwrap_or(&[]),
+        }
+    }
+}
+
+pub(super) fn paragraph_run_ranges(p: &Paragraph) -> ParagraphRunRanges {
     if p.flow.as_ref().is_some_and(|f| !f.incomplete) {
         if let Some(flow_src) = p.source.flow.borrow().as_ref() {
-            return flow_src.run_ranges();
+            return ParagraphRunRanges::Flow(flow_src.run_ranges());
         }
     }
     let total: usize = p
@@ -1335,11 +1348,7 @@ pub(super) fn line_run_ranges(
         .map(|r| r.text.len())
         .sum();
     let pieces = hard_lines(&p.source.spec, 0..total);
-    pieces
-        .into_iter()
-        .nth(line_i)
-        .map(|(_, _, runs, _, _)| runs)
-        .unwrap_or_default()
+    ParagraphRunRanges::Hard(pieces.into_iter().map(|(_, _, runs, _, _)| runs).collect())
 }
 
 pub(super) struct Runs<'a> {

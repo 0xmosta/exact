@@ -1251,7 +1251,9 @@ internal object Exact {
     /** A live activity's answer or list ([Activities]), on exact2's thread. */
     fun activities(report: String) { val o = owner; if (o != null) o.call { Native.activities(report) } else Native.activities(report) }
     // Until the activity or Headless says otherwise, the host boots with a visible page.
-    private var pageHidden: Boolean? = null
+    @Volatile private var pageHidden: Boolean? = null
+    /** Whether the host page is currently hidden (stopped/backgrounded or headless). */
+    internal fun isHidden(): Boolean = pageHidden == true
     /** Execution sources: a started Activity, or a successfully promoted microphone, call or screen-capture
      * foreground service with a live claim, or an active media playback service. Agent claims grant no device execution. */
     internal fun executionEligible(): Boolean = pageHidden != true || Claims.keepsExecution

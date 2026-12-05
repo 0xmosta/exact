@@ -32,7 +32,6 @@ struct Commit {
     writes: Vec<exact_runner::StoreWrite>,
     stamps: Vec<Option<exact_data::secrets::Stamp>>,
     storage_changed: bool,
-    armed: bool,
 }
 
 #[derive(Default)]
@@ -41,6 +40,10 @@ struct Queue {
     commits: VecDeque<Commit>,
     /// The app whose commit is being written now.
     busy: Option<String>,
+    /// Async `storage.fs` end signals waiting to advance `app-revision` off the commit thread.
+    storage_ends: usize,
+    /// Whether the writer thread is currently finishing queued `storage_ends`.
+    busy_storage_ends: bool,
     /// The apps with a write that failed and waits to be tried again.
     pending: BTreeSet<String>,
     /// Each app's warnings not yet logged by one of its commits.
@@ -52,7 +55,10 @@ struct Queue {
 
 impl Queue {
     fn idle(&self) -> bool {
-        self.busy.is_none() && self.commits.is_empty()
+        self.busy.is_none()
+            && !self.busy_storage_ends
+            && self.commits.is_empty()
+            && self.storage_ends == 0
     }
 }
 
@@ -67,6 +73,7 @@ struct Writer {
 fn writer() -> &'static Writer {
     static WRITER: OnceLock<&'static Writer> = OnceLock::new();
     WRITER.get_or_init(|| {
+        crate::snapshot::ensure_storage_observer();
         let writer: &'static Writer = Box::leak(Box::new(Writer {
             queue: Mutex::new(Queue::default()),
             work: Condvar::new(),
@@ -80,12 +87,33 @@ fn writer() -> &'static Writer {
     })
 }
 
+/// Queue an asynchronous completion of an already-armed `storage.fs` write guard
+/// onto the background writer thread so commit-thread callers never block on fsync.
+pub(crate) fn queue_widget_storage_end() {
+    let writer = writer();
+    let mut queue = writer.queue.lock().unwrap_or_else(|e| e.into_inner());
+    queue.storage_ends = queue.storage_ends.saturating_add(1);
+    writer.work.notify_one();
+}
+
 fn write_all(writer: &'static Writer) {
     // Each app's pending writes, as each host kept them.
     let mut stores: BTreeMap<String, StoreWrites> = BTreeMap::new();
     let mut armed_pending: BTreeSet<String> = BTreeSet::new();
     let mut queue = writer.queue.lock().unwrap_or_else(|e| e.into_inner());
     loop {
+        if queue.storage_ends > 0 {
+            let ends = std::mem::take(&mut queue.storage_ends);
+            queue.busy_storage_ends = true;
+            drop(queue);
+            for _ in 0..ends {
+                let _ = crate::snapshot::end_widget_store_write(true);
+            }
+            queue = writer.queue.lock().unwrap_or_else(|e| e.into_inner());
+            queue.busy_storage_ends = false;
+            writer.written.notify_all();
+            continue;
+        }
         let Some(commit) = queue.commits.pop_front() else {
             queue = writer.work.wait(queue).unwrap_or_else(|e| e.into_inner());
             continue;
@@ -95,29 +123,43 @@ fn write_all(writer: &'static Writer) {
         #[cfg(test)]
         tests::step();
         let store = stores.entry(commit.app.clone()).or_default();
-        let (warnings, any_written) = store.flush_to(&commit.roots, &commit.writes, &commit.stamps);
-        let mut pending = store.pending();
-        if pending {
-            if any_written || commit.storage_changed {
-                let _ = crate::snapshot::bump_widget_revision_keep_pending();
+        let mutating = !commit.writes.is_empty() || commit.storage_changed || store.pending();
+        let mut armed_this = false;
+        let mut arm_failed = false;
+        if mutating && !armed_pending.contains(&commit.app) {
+            // Arm store-write-pending on the writer thread strictly BEFORE flushing to disk
+            // (never on the commit thread, so frames never wait on widget marker I/O).
+            if crate::snapshot::begin_widget_store_write() {
+                armed_this = true;
+            } else {
+                arm_failed = true;
             }
-            if armed_pending.insert(commit.app.clone()) {
-                if !commit.armed {
-                    crate::snapshot::begin_widget_store_write();
-                }
-            } else if commit.armed {
-                let _ = crate::snapshot::end_widget_store_write(false);
-            }
+        }
+        let (warnings, any_written) = if arm_failed {
+            store.enqueue_only(&commit.writes, &commit.stamps);
+            (
+                vec!["store write deferred: widget state marker could not be armed".into()],
+                false,
+            )
         } else {
-            let mut releases = usize::from(commit.armed);
-            if armed_pending.remove(&commit.app) {
-                releases += 1;
-            }
-            if releases > 0 {
-                for _ in 1..releases {
-                    let _ = crate::snapshot::end_widget_store_write(true);
+            store.flush_to(&commit.roots, &commit.writes, &commit.stamps)
+        };
+        let mut pending = arm_failed || store.pending();
+        if !arm_failed {
+            if pending {
+                if any_written || commit.storage_changed {
+                    let _ = crate::snapshot::bump_widget_revision_keep_pending();
                 }
-                if !crate::snapshot::end_widget_store_write(true) {
+                if armed_this {
+                    armed_pending.insert(commit.app.clone());
+                }
+            } else {
+                let was_armed = armed_this || armed_pending.remove(&commit.app);
+                if was_armed {
+                    if !crate::snapshot::end_widget_store_write(true) {
+                        pending = true;
+                    }
+                } else if !crate::snapshot::finish_widget_store_writes() {
                     pending = true;
                 }
             }
@@ -152,7 +194,6 @@ fn queue_commit(
     roots: StoreRoots,
     writes: Vec<exact_runner::StoreWrite>,
     storage_changed: bool,
-    armed: bool,
 ) -> bool {
     if writes.is_empty() && !storage_changed {
         let owed = queue.pending.contains(app)
@@ -176,7 +217,6 @@ fn queue_commit(
         writes,
         stamps,
         storage_changed,
-        armed,
     });
     true
 }
@@ -190,17 +230,13 @@ pub(super) fn submit(app_id: &str, writes: Vec<exact_runner::StoreWrite>) -> Vec
 }
 
 /// Like [`submit`], also recording whether a `storage.fs` mutation took effect
-/// in the same commit so widget revision invalidation arms `store-write-pending`
-/// BEFORE the writer thread mutates disk and clears it only after durable flush.
+/// in the same commit so the writer thread advances `app-revision` off the
+/// commit thread.
 pub(super) fn submit_with_storage(
     app_id: &str,
     writes: Vec<exact_runner::StoreWrite>,
     storage_changed: bool,
 ) -> Vec<String> {
-    let armed = !writes.is_empty() || storage_changed;
-    if armed {
-        crate::snapshot::begin_widget_store_write();
-    }
     let writer = writer();
     let mut queue = writer.queue.lock().unwrap_or_else(|e| e.into_inner());
     let warnings = queue.warnings.remove(app_id).unwrap_or_default();
@@ -210,12 +246,8 @@ pub(super) fn submit_with_storage(
         store_roots(app_id),
         writes,
         storage_changed,
-        armed,
     ) {
         writer.work.notify_one();
-    } else if armed {
-        drop(queue);
-        let _ = crate::snapshot::end_widget_store_write(true);
     }
     warnings
 }
@@ -253,7 +285,7 @@ pub fn drain_clean(timeout: Duration) -> bool {
     }
     let writer = writer();
     let queue = writer.queue.lock().unwrap_or_else(|e| e.into_inner());
-    queue.idle() && queue.pending.is_empty() && crate::snapshot::finish_widget_store_writes()
+    queue.idle() && queue.pending.is_empty() && crate::snapshot::is_widget_state_clean()
 }
 
 /// [`drain`], its one retry of what failed taken already when `retried`.
@@ -271,7 +303,7 @@ fn drain_retrying(timeout: Duration, retried: &mut bool) -> bool {
             let apps: Vec<String> = queue.pending.iter().cloned().collect();
             for app in apps {
                 if let Some(roots) = queue.roots.get(&app).cloned() {
-                    queue_commit(&mut queue, &app, roots, Vec::new(), false, false);
+                    queue_commit(&mut queue, &app, roots, Vec::new(), false);
                 }
             }
             writer.work.notify_one();

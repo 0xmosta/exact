@@ -27,6 +27,8 @@ import kotlin.math.sqrt
 internal object WidgetAssets {
     /** Upper bound on a single confined raster file read (8 MiB, matching Rust `MAX_CONFINED_BYTES`). */
     const val MAX_RASTER_BYTES = 8L * 1024L * 1024L
+    /** Maximum UTF-8 byte length of an `app:/` URI (matching Rust `exact_runner::storage::MAX_APP_PATH_BYTES`). */
+    const val MAX_APP_PATH_BYTES = 4096
 
     /** Normalized tight bounding box of non-zero alpha pixels in a decoded raster, paired with its natural dimensions. */
     class OpaqueBounds(
@@ -46,7 +48,9 @@ internal object WidgetAssets {
         fit: String,
         remaining: Long,
         maxDim: Int,
+        bytesPerPixel: Long = 4L,
     ): Pair<Int, Int> {
+        val bpp = bytesPerPixel.coerceAtLeast(1L)
         var w: Float
         var h: Float
         when (fit) {
@@ -70,14 +74,14 @@ internal object WidgetAssets {
             val shrink = min(maxSide / w, maxSide / h)
             w *= shrink; h *= shrink
         }
-        val maxPixels = (remaining / 4L).coerceAtLeast(1L)
-        val estBytes = w.toDouble() * h.toDouble() * 4.0
+        val maxPixels = (remaining / bpp).coerceAtLeast(1L)
+        val estBytes = w.toDouble() * h.toDouble() * bpp.toDouble()
         if (estBytes > remaining && estBytes > 0.0) {
             val shrink = sqrt(remaining.toDouble() / estBytes).toFloat()
             w *= shrink; h *= shrink
         }
-        var outW = w.roundToInt().coerceIn(1, maxDim)
-        var outH = h.roundToInt().coerceIn(1, maxDim)
+        var outW = floor(w).toInt().coerceIn(1, maxDim)
+        var outH = floor(h).toInt().coerceIn(1, maxDim)
         if (outW.toLong() * outH.toLong() > maxPixels) {
             val scale = sqrt(maxPixels.toDouble() / (outW.toDouble() * outH.toDouble()))
             if (outW >= outH) {
@@ -125,18 +129,19 @@ internal object WidgetAssets {
 
     @android.annotation.TargetApi(31)
     fun probeRasterOpaqueBounds(bytes: ByteArray, probeCap: Long, maxDim: Int): OpaqueBounds? {
-        if (probeCap < 4L) return OpaqueBounds(1f, 1f, 0f, 0f, 1f, 1f)
+        if (probeCap < 8L) return null
         var natW = 0
         var natH = 0
         val bmp = runCatching {
             val source = ImageDecoder.createSource(ByteBuffer.wrap(bytes))
             ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
                 decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                decoder.memorySizePolicy = ImageDecoder.MEMORY_POLICY_LOW_RAM
                 natW = info.size.width
                 natH = info.size.height
                 if (natW > 0 && natH > 0) {
                     val (outW, outH) = computeDecoderTargetSize(
-                        natW, natH, maxDim.toFloat(), maxDim.toFloat(), "contain", probeCap, maxDim,
+                        natW, natH, maxDim.toFloat(), maxDim.toFloat(), "contain", probeCap, maxDim, bytesPerPixel = 8L,
                     )
                     decoder.setTargetSize(outW, outH)
                 }
@@ -247,10 +252,16 @@ internal object WidgetAssets {
         return null
     }
 
+    private fun toAsciiUpper(s: String): String {
+        val sb = StringBuilder(s.length)
+        for (ch in s) sb.append(if (ch in 'a'..'z') (ch.code - 32).toChar() else ch)
+        return sb.toString()
+    }
+
     /** Validate one path component under the shared `app:/` policy (`runner/src/storage.rs`, `WindowsPath::validate_component`). */
     fun isValidComponent(part: String): Boolean {
         if (part.isEmpty() || part == "." || part == "..") return false
-        if (part.equals(".exact-staging", ignoreCase = true)) return false
+        if (toAsciiUpper(part) == ".EXACT-STAGING") return false
         if (part.length > 255) return false
         if (part.endsWith('.') || part.endsWith(' ')) return false
         for (ch in part) {
@@ -260,7 +271,7 @@ internal object WidgetAssets {
             ) return false
         }
         val rawBase = part.substringBefore('.')
-        val upper = rawBase.uppercase(java.util.Locale.ROOT)
+        val upper = toAsciiUpper(rawBase)
         if (upper == "CON" || upper == "PRN" || upper == "AUX" || upper == "NUL" || upper == "CLOCK$") return false
         if (upper.startsWith("COM") || upper.startsWith("LPT")) {
             val suffix = upper.substring(3)
@@ -269,7 +280,7 @@ internal object WidgetAssets {
                 suffix == "\u00B9" || suffix == "\u00B2" || suffix == "\u00B3"
             ) return false
         }
-        val trimmed = rawBase.trimEnd(' ').uppercase(java.util.Locale.ROOT)
+        val trimmed = toAsciiUpper(rawBase.trimEnd(' '))
         if (trimmed == "CONIN$" || trimmed == "CONOUT$") return false
         return true
     }

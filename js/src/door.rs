@@ -149,6 +149,23 @@ pub(crate) unsafe extern "C" fn host_door(
                 } else {
                     super::storage::kept(state.kept, &mut state.replacing, &b)
                 }
+            } else if a == "storageWrite" {
+                match b.as_ref() {
+                    "begin" => match exact_data::storage::WriteGuard::begin() {
+                        Ok(guard) => {
+                            state.storage_write_guards.push(guard);
+                            Ok(None)
+                        }
+                        Err(e) => Err(e.to_string()),
+                    },
+                    "end" => {
+                        if let Some(guard) = state.storage_write_guards.pop() {
+                            guard.finish_async();
+                        }
+                        Ok(None)
+                    }
+                    _ => Err("storageWrite: unknown action".into()),
+                }
             } else if a == "later" {
                 Ok(state.later.then(|| "later".into()))
             } else {

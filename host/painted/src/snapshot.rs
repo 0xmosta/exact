@@ -309,7 +309,11 @@ pub const MAX_CONFINED_BYTES: u64 = 8 * 1024 * 1024;
 /// refusing symlinks at `base` and every traversed component via handle-based
 /// `openat(..., O_NOFOLLOW)`, and refusing files larger than `max_bytes`.
 pub fn read_confined(base: &Path, rel: &str, max_bytes: u64) -> Option<Vec<u8>> {
-    if rel.is_empty() || rel.contains('\0') || rel.contains('\\') {
+    if rel.is_empty()
+        || rel.len() > exact_runner::storage::MAX_APP_PATH_BYTES
+        || rel.contains('\0')
+        || rel.contains('\\')
+    {
         return None;
     }
     let parts: Vec<&str> = rel.split('/').collect();
@@ -493,56 +497,93 @@ fn unique_revision_token() -> String {
     format!("{nanos}-{seq}-{hex}")
 }
 
-fn write_widget_atomic(dir: &Path, name: &str, bytes: &[u8]) -> bool {
+fn stage_widget_temp(
+    dir: &Path,
+    name: &str,
+    bytes: &[u8],
+    sync: bool,
+) -> Result<std::path::PathBuf, ()> {
     use std::io::Write;
-    let target = dir.join(name);
-    let fail_closed = || {
-        // Truncate/create a 0-byte marker rather than deleting it: `:widgets` treats a missing file as `""`
-        // (which can match a cached `""` timeline), whereas a present 0-byte file parses as `null` (fail-closed).
-        let _ = std::fs::OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .open(&target);
-    };
     if std::fs::create_dir_all(dir).is_err() {
-        fail_closed();
-        return false;
+        return Err(());
     }
     let tmp = dir.join(format!(
         ".{name}.{}.{}.tmp",
         std::process::id(),
         WIDGET_REV_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
     ));
-    for attempt in 0..2 {
-        let wrote = std::fs::File::create(&tmp).and_then(|mut f| {
-            f.write_all(bytes)?;
-            f.sync_all()
-        });
-        if wrote.is_ok() && std::fs::rename(&tmp, &target).is_ok() {
+    let wrote = std::fs::File::create(&tmp).and_then(|mut f| {
+        f.write_all(bytes)?;
+        if sync {
+            f.sync_all()?;
+        }
+        Ok(())
+    });
+    if wrote.is_ok() {
+        Ok(tmp)
+    } else {
+        let _ = std::fs::remove_file(&tmp);
+        Err(())
+    }
+}
+
+fn commit_widget_staged(
+    dir: &Path,
+    name: &str,
+    staged: Result<std::path::PathBuf, ()>,
+    bytes: &[u8],
+    sync: bool,
+) -> bool {
+    let target = dir.join(name);
+    let fail_closed = || {
+        // Truncate/create a 0-byte marker rather than deleting it: `:widgets` parses a present
+        // 0-byte file as `null` (fail-closed) instead of treating a missing file as uninitialized
+        // and minting a fresh revision token.
+        let _ = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .open(&target);
+    };
+    if let Ok(tmp) = staged {
+        if std::fs::rename(&tmp, &target).is_ok() {
             return true;
         }
         let _ = std::fs::remove_file(&tmp);
-        if attempt == 1 {
-            eprintln!("exact: failed to write widget state file {name}");
-        }
     }
+    if let Ok(tmp) = stage_widget_temp(dir, name, bytes, sync) {
+        if std::fs::rename(&tmp, &target).is_ok() {
+            return true;
+        }
+        let _ = std::fs::remove_file(&tmp);
+    }
+    eprintln!("exact: failed to write widget state file {name}");
     fail_closed();
     false
 }
 
-fn ensure_pending_marker_fail_closed(dir: &Path) {
+/// Ensure at least one fail-closed on-disk guard is active (`store-write-pending`
+/// exists OR `app-revision` is confirmed 0 bytes on disk). Returns `false` when
+/// neither guard could be written, so callers can refuse to mutate store/storage.
+fn ensure_pending_marker_fail_closed(dir: &Path) -> bool {
     let _ = std::fs::create_dir_all(dir);
-    let _ = std::fs::OpenOptions::new()
+    let pending_path = dir.join(WIDGET_WRITE_PENDING_FILE);
+    let rev_path = dir.join(WIDGET_REVISION_FILE);
+    let pending_ok = std::fs::OpenOptions::new()
         .write(true)
         .create(true)
         .truncate(true)
-        .open(dir.join(WIDGET_WRITE_PENDING_FILE));
-    let _ = std::fs::OpenOptions::new()
+        .open(&pending_path)
+        .is_ok()
+        && pending_path.exists();
+    let rev_truncated = std::fs::OpenOptions::new()
         .write(true)
         .create(true)
         .truncate(true)
-        .open(dir.join(WIDGET_REVISION_FILE));
+        .open(&rev_path)
+        .is_ok()
+        && std::fs::metadata(&rev_path).is_ok_and(|m| m.len() == 0);
+    pending_ok || rev_truncated
 }
 
 fn remove_write_pending(dir: &Path) -> bool {
@@ -553,19 +594,58 @@ fn remove_write_pending(dir: &Path) -> bool {
     }
 }
 
+/// Register the process-wide `exact_data::storage` pre/post mutation observer so
+/// `storage.fs` mutations in Rust (`exact-data-host`) and JS (`exact-js`) arm
+/// `store-write-pending` BEFORE touching disk.
+pub(crate) fn ensure_storage_observer() {
+    exact_data::storage::register_write_observer(exact_data::storage::WriteObserver {
+        begin: begin_widget_store_write,
+        end: end_widget_store_write,
+        end_async: crate::host::store_writer::queue_widget_storage_end,
+    });
+}
+
 /// Invalidate widgets BEFORE mutating store, secret, or `storage.fs` state on
 /// disk: records a `store-write-pending` marker while the write is in flight so
 /// any crash, timeout, or background wake leaves widgets fail-closed until the
 /// mutation finishes durably and advances `app-revision`.
-pub(crate) fn begin_widget_store_write() {
+///
+/// Returns `false` when neither `store-write-pending` nor a 0-byte `app-revision`
+/// could be established on disk; callers MUST refuse to mutate disk on `false`.
+pub(crate) fn begin_widget_store_write() -> bool {
+    let Some(dir) = widget_state_dir() else {
+        let mut state = WIDGET_STATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        state.inflight = state.inflight.saturating_add(1);
+        return true;
+    };
+    let token = unique_revision_token();
+    // Stage temp outside WIDGET_STATE_LOCK without fsync: pending-marker visibility
+    // survives process crash via kernel VFS, and a 0-byte file on power loss is fail-closed.
+    let staged = stage_widget_temp(&dir, WIDGET_WRITE_PENDING_FILE, token.as_bytes(), false);
     let mut state = WIDGET_STATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    state.inflight = state.inflight.saturating_add(1);
-    if let Some(dir) = widget_state_dir() {
-        let token = unique_revision_token();
-        if !write_widget_atomic(&dir, WIDGET_WRITE_PENDING_FILE, token.as_bytes()) {
-            ensure_pending_marker_fail_closed(&dir);
-            state.dirty = true;
+    let target = dir.join(WIDGET_WRITE_PENDING_FILE);
+    let ok = match staged {
+        Ok(tmp) => {
+            if std::fs::rename(&tmp, &target).is_ok() {
+                true
+            } else {
+                let _ = std::fs::remove_file(&tmp);
+                false
+            }
         }
+        Err(()) => false,
+    };
+    if ok {
+        state.inflight = state.inflight.saturating_add(1);
+        return true;
+    }
+    if ensure_pending_marker_fail_closed(&dir) {
+        state.inflight = state.inflight.saturating_add(1);
+        state.dirty = true;
+        true
+    } else {
+        state.dirty = true;
+        false
     }
 }
 
@@ -574,9 +654,20 @@ pub(crate) fn begin_widget_store_write() {
 /// does this advance `app-revision` and remove `store-write-pending`; failures
 /// keep `store-write-pending` on disk (fail-closed) and mark dirty for drain retry.
 pub(crate) fn end_widget_store_write(succeeded: bool) -> bool {
+    let dir_opt = widget_state_dir();
+    let token = unique_revision_token();
+    // Stage and sync the replacement `app-revision` outside WIDGET_STATE_LOCK so
+    // lock holders never block on flash fsync.
+    let staged = if succeeded {
+        dir_opt
+            .as_ref()
+            .map(|dir| stage_widget_temp(dir, WIDGET_REVISION_FILE, token.as_bytes(), true))
+    } else {
+        None
+    };
     let mut state = WIDGET_STATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     state.inflight = state.inflight.saturating_sub(1);
-    let Some(dir) = widget_state_dir() else {
+    let Some(dir) = dir_opt else {
         if !succeeded {
             state.dirty = true;
             return false;
@@ -587,15 +678,21 @@ pub(crate) fn end_widget_store_write(succeeded: bool) -> bool {
         return true;
     };
     if !succeeded {
+        if let Some(Ok(tmp)) = staged {
+            let _ = std::fs::remove_file(&tmp);
+        }
         state.dirty = true;
         ensure_pending_marker_fail_closed(&dir);
         return false;
     }
     if state.inflight > 0 {
+        if let Some(Ok(tmp)) = staged {
+            let _ = std::fs::remove_file(&tmp);
+        }
         return true;
     }
-    let token = unique_revision_token();
-    if write_widget_atomic(&dir, WIDGET_REVISION_FILE, token.as_bytes())
+    let staged = staged.unwrap_or(Err(()));
+    if commit_widget_staged(&dir, WIDGET_REVISION_FILE, staged, token.as_bytes(), true)
         && remove_write_pending(&dir)
     {
         state.dirty = false;
@@ -610,37 +707,66 @@ pub(crate) fn end_widget_store_write(succeeded: bool) -> bool {
 /// Advance `app-revision` while intentionally keeping `store-write-pending` on
 /// disk (e.g. partial batch success where another key still waits to retry).
 pub(crate) fn bump_widget_revision_keep_pending() -> bool {
-    let mut state = WIDGET_STATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let Some(dir) = widget_state_dir() else {
         return true;
     };
     let token = unique_revision_token();
-    let ok = write_widget_atomic(&dir, WIDGET_REVISION_FILE, token.as_bytes());
+    let staged = stage_widget_temp(&dir, WIDGET_REVISION_FILE, token.as_bytes(), true);
+    let mut state = WIDGET_STATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let ok = commit_widget_staged(&dir, WIDGET_REVISION_FILE, staged, token.as_bytes(), true);
     if !ok {
         state.dirty = true;
     }
     ok
 }
 
-/// Called by `store_writer::drain_clean`: returns `true` only when no store or
-/// secret writes remain in flight, no dirty marker retry is owed, and no
-/// leftover `store-write-pending` marker remains on disk (advancing
-/// `app-revision` before clearing any dirty or crash-leftover pending marker).
-pub(crate) fn finish_widget_store_writes() -> bool {
-    let mut state = WIDGET_STATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    if state.inflight > 0 {
+fn widget_dir_needs_repair(dir: &Path) -> bool {
+    let pending_exists = dir.join(WIDGET_WRITE_PENDING_FILE).exists();
+    let rev_empty = std::fs::metadata(dir.join(WIDGET_REVISION_FILE)).is_ok_and(|m| m.len() == 0);
+    pending_exists || rev_empty
+}
+
+/// Non-mutating cleanliness check called under `writer.queue` in `store_writer::drain_clean`.
+pub(crate) fn is_widget_state_clean() -> bool {
+    let state = WIDGET_STATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    if state.inflight > 0 || state.dirty {
         return false;
     }
     let Some(dir) = widget_state_dir() else {
-        state.dirty = false;
         return true;
     };
-    let pending_exists = dir.join(WIDGET_WRITE_PENDING_FILE).exists();
-    if !state.dirty && !pending_exists {
-        return true;
-    }
+    !widget_dir_needs_repair(&dir)
+}
+
+/// Called by `store_writer::drain_clean` and empty retry commits: returns `true`
+/// only when no store or secret writes remain in flight, no dirty marker retry
+/// is owed, no leftover `store-write-pending` remains, and `app-revision` is not
+/// a stranded 0-byte file (advancing `app-revision` before clearing pending).
+pub(crate) fn finish_widget_store_writes() -> bool {
+    let dir = {
+        let mut state = WIDGET_STATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        if state.inflight > 0 {
+            return false;
+        }
+        let Some(dir) = widget_state_dir() else {
+            state.dirty = false;
+            return true;
+        };
+        if !state.dirty && !widget_dir_needs_repair(&dir) {
+            return true;
+        }
+        dir
+    };
     let token = unique_revision_token();
-    if write_widget_atomic(&dir, WIDGET_REVISION_FILE, token.as_bytes())
+    let staged = stage_widget_temp(&dir, WIDGET_REVISION_FILE, token.as_bytes(), true);
+    let mut state = WIDGET_STATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    if state.inflight > 0 {
+        if let Ok(tmp) = staged {
+            let _ = std::fs::remove_file(&tmp);
+        }
+        return false;
+    }
+    if commit_widget_staged(&dir, WIDGET_REVISION_FILE, staged, token.as_bytes(), true)
         && remove_write_pending(&dir)
     {
         state.dirty = false;
@@ -657,26 +783,32 @@ pub(crate) fn finish_widget_store_writes() -> bool {
 /// older cached timelines and never collides after marker loss or corruption.
 #[cfg(test)]
 pub(crate) fn note_widget_store_write_in(dir: &Path) -> bool {
-    let _guard = WIDGET_STATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let token = unique_revision_token();
-    write_widget_atomic(dir, WIDGET_REVISION_FILE, token.as_bytes())
+    let staged = stage_widget_temp(dir, WIDGET_REVISION_FILE, token.as_bytes(), true);
+    let _guard = WIDGET_STATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    commit_widget_staged(dir, WIDGET_REVISION_FILE, staged, token.as_bytes(), true)
 }
 
 /// Record that the app persisted a store, secret, or `storage.fs` mutation
 /// readable by widget refreshes. Returns `true` if updated or unconfigured.
 #[cfg(test)]
 pub(crate) fn note_widget_store_write() -> bool {
-    let mut state = WIDGET_STATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    if state.inflight > 0 {
-        state.dirty = true;
-        return false;
-    }
     let Some(dir) = widget_state_dir() else {
+        let mut state = WIDGET_STATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         state.dirty = false;
         return true;
     };
     let token = unique_revision_token();
-    let ok = write_widget_atomic(&dir, WIDGET_REVISION_FILE, token.as_bytes())
+    let staged = stage_widget_temp(&dir, WIDGET_REVISION_FILE, token.as_bytes(), true);
+    let mut state = WIDGET_STATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    if state.inflight > 0 {
+        if let Ok(tmp) = staged {
+            let _ = std::fs::remove_file(&tmp);
+        }
+        state.dirty = true;
+        return false;
+    }
+    let ok = commit_widget_staged(&dir, WIDGET_REVISION_FILE, staged, token.as_bytes(), true)
         && remove_write_pending(&dir);
     state.dirty = !ok;
     ok

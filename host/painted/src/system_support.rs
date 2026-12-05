@@ -163,8 +163,11 @@ impl exact_data::secrets::Backend for SecretFiles {
         ibex2::secrets::SecretStore::get(&self.0, name).map_err(|error| error.to_string())
     }
     fn write(&self, name: &str, value: Option<&str>) -> Result<(), String> {
-        // Invalidate widgets BEFORE mutating disk so a crash or failed sync never leaves a stale cache valid.
-        crate::snapshot::begin_widget_store_write();
+        // Invalidate widgets BEFORE mutating disk; refuse to write if neither
+        // on-disk pending marker nor fail-closed revision truncation succeeds.
+        if !crate::snapshot::begin_widget_store_write() {
+            return Err("widget state marker could not be armed".into());
+        }
         let res = (|| {
             match value {
                 Some(value) => ibex2::secrets::SecretStore::set(&self.0, name, value),
@@ -386,6 +389,29 @@ impl StoreWrites {
         let roots = store_roots(app_id);
         let stamps = write_stamps(&roots, writes);
         self.flush_to(&roots, writes, &stamps).0
+    }
+
+    /// Record writes as pending without touching disk (used when the widget
+    /// invalidation marker could not be armed so disk mutation must be deferred).
+    pub(super) fn enqueue_only(
+        &mut self,
+        writes: &[exact_runner::StoreWrite],
+        stamps: &[Option<exact_data::secrets::Stamp>],
+    ) {
+        for (write, stamp) in writes.iter().zip(stamps) {
+            if write.durable {
+                self.0.remove(&write.name);
+                continue;
+            }
+            self.0.insert(
+                write.name.clone(),
+                PendingWrite {
+                    stamp: stamp.clone(),
+                    value: write.value.clone(),
+                    warned: false,
+                },
+            );
+        }
     }
 
     /// [`StoreWrites::flush`] to `roots`, resolved when the writes were

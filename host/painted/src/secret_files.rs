@@ -81,8 +81,11 @@ impl Backend for EncryptedFiles {
     }
 
     fn write(&self, name: &str, value: Option<&str>) -> Result<(), String> {
-        // Invalidate widgets BEFORE mutating disk so a crash or failed sync never leaves a stale cache valid.
-        crate::snapshot::begin_widget_store_write();
+        // Invalidate widgets BEFORE mutating disk; refuse to write if neither
+        // on-disk pending marker nor fail-closed revision truncation succeeds.
+        if !crate::snapshot::begin_widget_store_write() {
+            return Err("widget state marker could not be armed".into());
+        }
         let res = self.locked(|sealed| {
             if let Some(value) = value {
                 let encrypted = self.crypt(1, name, value)?;
